@@ -1060,6 +1060,11 @@ size_t NetPacketWrapperCommandData::readMessage(NetCommandRef &ref, NetPacketBuf
 	size_t size = 0;
 	size += network::readObject(data, buf.offset(size));
 
+	// Reject truncated headers and payloads before using their lengths to allocate.
+	if (size != sizeof(FixedData) || data.dataLength == 0 ||
+		data.dataLength > MAX_PACKET_SIZE || data.dataLength > buf.size() - size)
+		return buf.size() + 1;
+
 	NetCommandDataChunk dataChunk(data.dataLength);
 	size += network::readBytes(dataChunk.data(), dataChunk.size(), buf.offset(size));
 
@@ -1120,7 +1125,11 @@ size_t NetPacketFileCommandData::readMessage(NetCommandRef &ref, NetPacketBuf bu
 
 	size_t size = 0;
 	size += network::readStringWithNull(filename, _MAX_PATH, buf.offset(size));
+	if (size > buf.size() || buf.size() - size < sizeof(dataLength))
+		return buf.size() + 1;
 	size += network::readObject(dataLength, buf.offset(size));
+	if (dataLength > buf.size() - size)
+		return buf.size() + 1;
 
 	NetCommandDataChunk dataChunk(dataLength);
 	size += network::readBytes(dataChunk.data(), dataChunk.size(), buf.offset(size));

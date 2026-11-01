@@ -41,7 +41,16 @@ static size_t constructNetCommandRef(NetCommandRef *&ref, SmallNetPacketCommandB
 	if (ref != nullptr)
 	{
 		DEBUG_ASSERTCRASH(ref->getCommand() != nullptr, ("constructNetCommandRef: ref->getCommand() is null"));
-		size += ref->getCommand()->readMessageData(*ref, buf.offset(size));
+		const NetPacketBuf payload = buf.offset(size);
+		const size_t dataSize = ref->getCommand()->readMessageData(*ref, payload);
+		if (dataSize > payload.size())
+		{
+			deleteInstance(ref);
+			ref = nullptr;
+			// The next command boundary is unknown. Discard the rest of this packet.
+			return buf.size();
+		}
+		size += dataSize;
 	}
 
 	return size;
@@ -425,7 +434,6 @@ NetCommandList * NetPacket::getCommandList() {
 			if (ref == nullptr)
 			{
 				// we don't recognize this command, but we have to increment i so we don't fall into an infinite loop.
-				DEBUG_CRASH(("Unrecognized packet entry, ignoring."));
 				DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("NetPacket::getCommandList - Unrecognized packet entry at index %d", i));
 				dumpPacketToLog(m_packet, m_packetLen);
 				deleteInstance(lastCommand);

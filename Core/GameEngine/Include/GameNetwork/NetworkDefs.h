@@ -79,6 +79,9 @@ static constexpr const Int MAX_PACKET_SIZE = MAX_UDP_PAYLOAD_SIZE - sizeof(Trans
 static constexpr const Int MAX_NETWORK_MESSAGE_LEN = MAX_UDP_PAYLOAD_SIZE;
 #endif
 
+// Bound allocations for a reassembled command (including transferred map files).
+static constexpr const UnsignedInt MAX_WRAPPED_COMMAND_SIZE = 64 * 1024 * 1024;
+
 // TheSuperHackers @bugfix Mauller 08/02/2026 Double send and receive buffer sizes to alleviate the occurance of disconnection issues in retail and non retail code.
 static constexpr const Int MAX_MESSAGES = 256;
 

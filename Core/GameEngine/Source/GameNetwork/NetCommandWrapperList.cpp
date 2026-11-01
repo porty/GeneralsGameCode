@@ -84,6 +84,9 @@ void NetCommandWrapperListNode::copyChunkData(NetWrapperCommandMsg *msg) {
 		return;
 	}
 
+	if (msg->getNumChunks() != m_numChunks || msg->getTotalDataLength() != m_totalDataLength)
+		return;
+
 	UnsignedInt chunkNumber = msg->getChunkNumber();
 
 	if (chunkNumber >= m_numChunks) {
@@ -110,7 +113,7 @@ void NetCommandWrapperListNode::copyChunkData(NetWrapperCommandMsg *msg) {
 		return;
 	}
 
-	if (chunkDataOffset + chunkDataLength > m_totalDataLength) {
+	if (chunkDataLength > m_totalDataLength - chunkDataOffset) {
 		DEBUG_CRASH(("Data chunk exceeds data array size"));
 		return;
 	}
@@ -174,6 +177,17 @@ Int NetCommandWrapperList::getPercentComplete(UnsignedShort wrappedCommandID)
 void NetCommandWrapperList::processWrapper(NetCommandRef *ref) {
 	NetCommandWrapperListNode *temp = m_list;
 	NetWrapperCommandMsg *msg = (NetWrapperCommandMsg *)(ref->getCommand());
+
+	// Validate peer-controlled dimensions before allocating either reassembly array.
+	const UnsignedInt totalLength = msg->getTotalDataLength();
+	const UnsignedInt dataLength = msg->getDataLength();
+	if (totalLength == 0 || totalLength > MAX_WRAPPED_COMMAND_SIZE ||
+		msg->getNumChunks() == 0 || msg->getNumChunks() > totalLength ||
+		msg->getChunkNumber() >= msg->getNumChunks() ||
+		dataLength == 0 || dataLength > MAX_PACKET_SIZE ||
+		msg->getDataOffset() >= totalLength ||
+		dataLength > totalLength - msg->getDataOffset())
+		return;
 
 	while ((temp != nullptr) && (temp->getCommandID() != msg->getWrappedCommandID())) {
 		temp = temp->m_next;

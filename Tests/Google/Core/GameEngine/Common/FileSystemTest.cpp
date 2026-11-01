@@ -202,3 +202,32 @@ TEST_F(FileSystemTest, KnowsCreatedFileInAnySpelling)
 	EXPECT_TRUE(TheFileSystem->doesFileExist("data/ini/weapon.ini"));
 	EXPECT_TRUE(TheFileSystem->doesFileExist("DATA\\\\INI//WEAPON.INI"));
 }
+
+TEST_F(FileSystemTest, NextLineRespectsBufferCapacity)
+{
+	writeLooseFile("lines.txt", "abc\nsecond\nlast");
+	for (int ram = 0; ram != 2; ++ram)
+	{
+		for (Int capacity = -1; capacity <= 8; ++capacity)
+		{
+			File *file = TheFileSystem->openFile("lines.txt", File::READ | File::BINARY);
+			ASSERT_NE(file, nullptr);
+			if (ram)
+				file = file->convertToRAMFile();
+			char buffer[10];
+			memset(buffer, '!', sizeof(buffer));
+			file->nextLine(buffer, capacity);
+			if (capacity > 0)
+				EXPECT_EQ(std::string(buffer), std::string("abc\n").substr(0, capacity - 1));
+			for (Int i = capacity > 0 ? capacity : 0; i < sizeof(buffer); ++i)
+				EXPECT_EQ(buffer[i], '!');
+			file->nextLine(buffer, sizeof(buffer));
+			EXPECT_STREQ(buffer, "second\n");
+			file->nextLine(buffer, sizeof(buffer));
+			EXPECT_STREQ(buffer, "last");
+			file->nextLine(buffer, sizeof(buffer));
+			EXPECT_STREQ(buffer, "");
+			file->close();
+		}
+	}
+}

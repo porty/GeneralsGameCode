@@ -662,36 +662,24 @@ Bool LocalFile::scanString(AsciiString &newString)
 // scans to the first character after a new-line or at EOF
 void LocalFile::nextLine(Char *buf, Int bufSize)
 {
-	Char c = 0;
-	Int val;
 	Int i = 0;
-
-	// seek to the next new-line.
-	do {
-		if ((buf == nullptr) || (i >= (bufSize-1))) {
+	Char c;
+	for (;;)
+	{
 #if USE_BUFFERED_IO
-			val = fread(&c, 1, 1, m_file);
+		const Int count = fread(&c, 1, 1, m_file);
 #else
-			val = _read(m_handle, &c, 1);
+		const Int count = _read(m_handle, &c, 1);
 #endif
-		} else {
-#if USE_BUFFERED_IO
-			val = fread(buf + i, 1, 1, m_file);
-#else
-			val = _read(m_handle, buf + i, 1);
-#endif
-			c = buf[i];
-		}
-		++i;
-	} while ((val != 0) && (c != '\n'));
-
-	if (buf != nullptr) {
-		if (i < bufSize) {
-			buf[i] = 0;
-		} else {
-			buf[bufSize] = 0;
-		}
+		if (count != 1)
+			break;
+		if (buf != nullptr && bufSize > 0 && i < bufSize - 1)
+			buf[i++] = c;
+		if (c == '\n')
+			break;
 	}
+	if (buf != nullptr && bufSize > 0)
+		buf[i] = 0;
 }
 
 //=================================================================

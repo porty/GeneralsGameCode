@@ -483,33 +483,16 @@ Bool RAMFile::scanString(AsciiString &newString)
 void RAMFile::nextLine(Char *buf, Int bufSize)
 {
 	Int i = 0;
-	// seek to the next new-line character
-	while ((m_pos < m_size) && (m_data[m_pos] != '\n')) {
-		if ((buf != nullptr) && (i < (bufSize-1))) {
-			buf[i] = m_data[m_pos];
-			++i;
-		}
-		++m_pos;
+	while (m_pos < m_size)
+	{
+		const Char c = m_data[m_pos++];
+		if (buf != nullptr && bufSize > 0 && i < bufSize - 1)
+			buf[i++] = c;
+		if (c == '\n')
+			break;
 	}
-
-	// we got to the new-line character, now go one past it.
-	if (m_pos < m_size) {
-		if ((buf != nullptr) && (i < bufSize)) {
-			buf[i] = m_data[m_pos];
-			++i;
-		}
-		++m_pos;
-	}
-	if (buf != nullptr) {
-		if (i < bufSize) {
-			buf[i] = 0;
-		} else {
-			buf[bufSize] = 0;
-		}
-	}
-	if (m_pos >= m_size) {
-		m_pos = m_size;
-	}
+	if (buf != nullptr && bufSize > 0)
+		buf[i] = 0;
 }
 
 //=================================================================

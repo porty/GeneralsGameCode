@@ -63,7 +63,6 @@ NetCommandRef *NetPacket::ConstructNetCommandMsgFromRawData(const UnsignedByte *
 
 	if (ref == nullptr)
 	{
-		DEBUG_CRASH(("Unrecognized packet entry, ignoring."));
 		DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("NetPacket::ConstructNetCommandMsgFromRawData - Unrecognized packet"));
 		dumpPacketToLog(data, dataLength);
 	}

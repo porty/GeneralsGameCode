@@ -200,11 +200,11 @@ NetCommandList * NetCommandWrapperList::getReadyCommands()
 		next = temp->m_next;
 		if (temp->isComplete()) {
 			NetCommandRef *msg = NetPacket::ConstructNetCommandMsgFromRawData(temp->getRawData(), temp->getRawDataLength());
-			NetCommandRef *ret = retlist->addMessage(msg->getCommand());
-			ret->setRelay(msg->getRelay());
-
-			deleteInstance(msg);
-			msg = nullptr;
+			if (msg != nullptr) {
+				NetCommandRef *ret = retlist->addMessage(msg->getCommand());
+				ret->setRelay(msg->getRelay());
+				deleteInstance(msg);
+			}
 
 			removeFromList(temp);
 			temp = nullptr;

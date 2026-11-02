@@ -17,6 +17,10 @@ static void crashHandler(const char *message) { crashMessage = message; }
 #ifdef ALLOW_DEBUG_UTILS
 static std::vector<std::string> messages;
 static void logHandler(const char *message, const char *end) { messages.push_back(std::string(message) + end); }
+static void recursiveHandler(const char *message, const char *end) {
+    if (std::strcmp(message, "outer") == 0) DebugLog("inner");
+    messages.push_back(std::string(message) + end);
+}
 static bool ignoreAsserts() { return true; }
 static int ignored;
 static void ignoredHandler() { ++ignored; }
@@ -34,6 +38,11 @@ int main()
     DebugLog("formatted %d", 42);
     DebugLogRaw("raw");
     check(messages.size() == 2 && messages[0] == "formatted 42\n" && messages[1] == "raw", "log callback incorrect");
+    messages.clear();
+    DebugSetLogHandler(recursiveHandler);
+    DebugLog("outer");
+    check(messages.size() == 2 && messages[0] == "inner\n" && messages[1] == "outer\n", "recursive log callback corrupted messages");
+    DebugSetLogHandler(logHandler);
     DebugOpenLogFile("native_common_test_", "");
     const std::string filename = DebugGetLogFileName();
     const std::string previous = DebugGetLogFileNamePrev();

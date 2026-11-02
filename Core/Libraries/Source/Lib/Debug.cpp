@@ -53,6 +53,7 @@
 #include <Utility/time_compat.h>
 #endif
 #include <stdarg.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -507,6 +508,10 @@ void DebugOpenLogFile(const char *prefix, const char *suffix)
 	}
 
 	theLogFile = fopen(theLogFileName, "w");
+#ifndef _WIN32
+    if (!theLogFile)
+        fprintf(stderr, "Cannot open debug log %s: %s\n", theLogFileName, strerror(errno));
+#endif
 	if (theLogFile != nullptr)
 	{
 		DebugLog("Log %s opened: %s", theLogFileName, getCurrentTimeString());
@@ -530,6 +535,7 @@ void DebugLog(const char *format, ...)
 	if (theDebugFlags == 0)
 		reportDebugWarning("DebugLog - Debug not inited properly");
 
+	char theBuffer[LARGE_BUFFER];
 	prepBuffer(theBuffer);
 
 	va_list args;
@@ -557,6 +563,7 @@ void DebugLogRaw(const char *format, ...)
 	if (theDebugFlags == 0)
 		reportDebugWarning("DebugLogRaw - Debug not inited properly");
 
+	char theBuffer[LARGE_BUFFER];
 	theBuffer[0] = 0;
 
 	va_list args;

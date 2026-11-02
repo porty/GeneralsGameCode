@@ -181,3 +181,7 @@ target_link_libraries(core_wwlib PRIVATE
     core_wwcommon
     corei_always
 )
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(core_wwlib PRIVATE Threads::Threads)
+endif()

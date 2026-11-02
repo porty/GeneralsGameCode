@@ -18,8 +18,13 @@
 
 #pragma once
 
+#ifdef _UNIX
+#include <cassert>
+#include <Utility/compat.h>
+#else
 #include "always.h"
 #include "thread.h"
+#endif
 
 #if !(defined(_MSC_VER) && _MSC_VER < 1300)
 #include <atomic>
@@ -36,6 +41,10 @@
 
 class MutexClass
 {
+#ifdef _UNIX
+    MutexClass(const MutexClass&) = delete;
+    MutexClass& operator=(const MutexClass&) = delete;
+#endif
 	void* handle;
 	unsigned locked;
 
@@ -45,6 +54,7 @@ class MutexClass
 	void Unlock();
 
 public:
+	// Unix mutexes are process-local; name is ignored on Unix.
 	// Name can (and usually should) be nullptr. Use name only if you wish to create a globally unique mutex
 	MutexClass(const char* name = nullptr);
 	~MutexClass();
@@ -66,6 +76,9 @@ public:
 
 		// Returns true if the lock failed
 		bool Failed() { return failed; }
+#ifdef _UNIX
+        LockClass(const LockClass&) = delete;
+#endif
 	private:
 		LockClass &operator=(const LockClass&) { return(*this); }
 	};
@@ -81,6 +94,10 @@ public:
 
 class CriticalSectionClass
 {
+#ifdef _UNIX
+    CriticalSectionClass(const CriticalSectionClass&) = delete;
+    CriticalSectionClass& operator=(const CriticalSectionClass&) = delete;
+#endif
 	void* handle;
 	unsigned locked;
 
@@ -99,6 +116,9 @@ public:
 	public:
 		// In order to lock a mutex create a local instance of LockClass with mutex as a parameter.
 		LockClass(CriticalSectionClass& c);
+#ifdef _UNIX
+        LockClass(const LockClass&) = delete;
+#endif
 		~LockClass();
 	private:
 		LockClass &operator=(const LockClass&) { return(*this); }

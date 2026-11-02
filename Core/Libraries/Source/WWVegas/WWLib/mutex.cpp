@@ -17,9 +17,48 @@
 */
 
 #include "mutex.h"
+#ifndef _UNIX
 #include "WWDebug/wwdebug.h"
+#endif
 #ifdef _WIN32
 #include <windows.h>
+#endif
+
+#ifdef _UNIX
+#include <pthread.h>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+
+namespace {
+void CheckMutexError(int error)
+{
+    if (error) {
+        std::fprintf(stderr, "Native mutex failure: %d\n", error);
+        std::abort();
+    }
+}
+
+pthread_mutex_t* CreateNativeMutex()
+{
+    // Use libc allocation: WWLib's game allocator may itself need synchronization.
+    auto* mutex = static_cast<pthread_mutex_t*>(std::malloc(sizeof(pthread_mutex_t)));
+    if (!mutex) std::abort();
+    pthread_mutexattr_t attributes;
+    CheckMutexError(pthread_mutexattr_init(&attributes));
+    CheckMutexError(pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE));
+    CheckMutexError(pthread_mutex_init(mutex, &attributes));
+    CheckMutexError(pthread_mutexattr_destroy(&attributes));
+    return mutex;
+}
+
+void DestroyNativeMutex(void* handle)
+{
+    CheckMutexError(pthread_mutex_destroy(static_cast<pthread_mutex_t*>(handle)));
+    std::free(handle);
+}
+}
 #endif
 
 // ----------------------------------------------------------------------------
@@ -27,7 +66,8 @@
 MutexClass::MutexClass(const char* name) : handle(nullptr), locked(false)
 {
 	#ifdef _UNIX
-		//assert(0);
+		(void)name;
+        handle = CreateNativeMutex();
 	#else
 		handle=CreateMutex(nullptr,false,name);
 		WWASSERT(handle);
@@ -37,7 +77,7 @@ MutexClass::MutexClass(const char* name) : handle(nullptr), locked(false)
 MutexClass::~MutexClass()
 {
 	#ifdef _UNIX
-		//assert(0);
+		DestroyNativeMutex(handle);
 	#else
 		WWASSERT(!locked); // Can't delete locked mutex!
 		CloseHandle(handle);
@@ -47,8 +87,27 @@ MutexClass::~MutexClass()
 bool MutexClass::Lock(int time)
 {
 	#ifdef _UNIX
-		//assert(0);
-		return true;
+		if (time < 0 && time != WAIT_INFINITE) return false;
+        auto* mutex = static_cast<pthread_mutex_t*>(handle);
+        int result;
+        if (time == WAIT_INFINITE) {
+            result = pthread_mutex_lock(mutex);
+        } else if (time == 0) {
+            result = pthread_mutex_trylock(mutex);
+        } else {
+            timespec deadline;
+            if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) CheckMutexError(errno);
+            deadline.tv_sec += time / 1000;
+            deadline.tv_nsec += (time % 1000) * 1000000L;
+            if (deadline.tv_nsec >= 1000000000L) {
+                ++deadline.tv_sec;
+                deadline.tv_nsec -= 1000000000L;
+            }
+            result = pthread_mutex_timedlock(mutex, &deadline);
+        }
+        if (result == EBUSY || result == ETIMEDOUT) return false;
+        CheckMutexError(result);
+        return true;
 	#else
 		int res = WaitForSingleObject(handle,time==WAIT_INFINITE ? INFINITE : time);
 		if (res!=WAIT_OBJECT_0) return false;
@@ -60,7 +119,7 @@ bool MutexClass::Lock(int time)
 void MutexClass::Unlock()
 {
 	#ifdef _UNIX
-		//assert(0);
+		CheckMutexError(pthread_mutex_unlock(static_cast<pthread_mutex_t*>(handle)));
 	#else
 		WWASSERT(locked);
 		locked--;
@@ -93,7 +152,7 @@ MutexClass::LockClass::~LockClass()
 CriticalSectionClass::CriticalSectionClass() : handle(nullptr), locked(false)
 {
 	#ifdef _UNIX
-		//assert(0);
+		handle = CreateNativeMutex();
 	#else
 		handle=W3DNEWARRAY char[sizeof(CRITICAL_SECTION)];
 		InitializeCriticalSection((CRITICAL_SECTION*)handle);
@@ -103,7 +162,7 @@ CriticalSectionClass::CriticalSectionClass() : handle(nullptr), locked(false)
 CriticalSectionClass::~CriticalSectionClass()
 {
 	#ifdef _UNIX
-		//assert(0);
+		DestroyNativeMutex(handle);
 	#else
 		WWASSERT(!locked); // Can't delete locked mutex!
 		DeleteCriticalSection((CRITICAL_SECTION*)handle);
@@ -114,7 +173,7 @@ CriticalSectionClass::~CriticalSectionClass()
 void CriticalSectionClass::Lock()
 {
 	#ifdef _UNIX
-		//assert(0);
+		CheckMutexError(pthread_mutex_lock(static_cast<pthread_mutex_t*>(handle)));
 	#else
 		EnterCriticalSection((CRITICAL_SECTION*)handle);
 		locked++;
@@ -124,7 +183,7 @@ void CriticalSectionClass::Lock()
 void CriticalSectionClass::Unlock()
 {
 	#ifdef _UNIX
-		//assert(0);
+		CheckMutexError(pthread_mutex_unlock(static_cast<pthread_mutex_t*>(handle)));
 	#else
 		WWASSERT(locked);
 		locked--;

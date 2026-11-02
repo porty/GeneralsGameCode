@@ -226,7 +226,10 @@ void DebugIOFlat::OutputStream::Flush()
 #else
   if (m_limitedFileSize) m_fileHandle=fopen(m_fileName,"wb");
   if (!m_fileHandle) {
-    fprintf(stderr,"Cannot open debug log: %s\n",m_fileName);
+    if (!m_ioErrorReported) fprintf(stderr,"Cannot open debug log: %s\n",m_fileName);
+    m_ioErrorReported=true;
+    // Discard failed unlimited output so the next append always fits.
+    if (!m_limitedFileSize) m_bufferUsed=0;
     return;
   }
   bool ok=true;
@@ -238,7 +241,8 @@ void DebugIOFlat::OutputStream::Flush()
     ok=fwrite(m_buffer,1,m_bufferUsed,m_fileHandle)==m_bufferUsed;
   }
   if (fflush(m_fileHandle)!=0) ok=false;
-  if (!ok) fprintf(stderr,"Cannot write debug log: %s\n",m_fileName);
+  if (!ok && !m_ioErrorReported) fprintf(stderr,"Cannot write debug log: %s\n",m_fileName);
+  if (!ok) m_ioErrorReported=true;
   if (m_limitedFileSize) { fclose(m_fileHandle); m_fileHandle=nullptr; }
   else m_bufferUsed=0;
 #endif
@@ -298,6 +302,8 @@ void DebugIOFlat::ExpandMagic(const char *src, const char *splitName, char *buf)
         GetModuleFileName(nullptr,help,sizeof(help));
 #else
         {
+          // Native magic uses the basename to keep default logs in the working
+          // directory; Windows historically uses the full module path.
           char executable[4096];
           const auto length=readlink("/proc/self/exe",executable,sizeof(executable)-1);
           if (length>0) {

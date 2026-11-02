@@ -1,0 +1,4 @@
+add_executable(native_logging_io_test logging_io.cpp)
+target_link_libraries(native_logging_io_test PRIVATE core_debug core_config depsi_always deps_utility)
+add_test(NAME native_logging_io COMMAND native_logging_io_test)
+set_tests_properties(native_logging_io PROPERTIES TIMEOUT 15)

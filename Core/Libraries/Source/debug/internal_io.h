@@ -90,6 +90,7 @@ class DebugIOFlat: public DebugIOInterface
     HANDLE m_fileHandle;
 #else
     FILE *m_fileHandle;
+    bool m_ioErrorReported = false;
 #endif
 
     /// file size limited?

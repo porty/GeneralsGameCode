@@ -40,15 +40,17 @@ cmake --build build/linux-foundation \
 ctest --test-dir build/linux-foundation --output-on-failure -R '^native_'
 ```
 
+`RTS_BUILD_NATIVE_FOUNDATION_TESTS` independently enables these native tests; it does not require `RTS_BUILD_OPTION_TESTS`, which controls the separate general test suite.
+
 The tests cover integer widths, thread identity, sleep/clock progression, 64-bit log formatting and stack addresses, bounded log output, profiling counters and range append, elapsed timing, and fatal-log flushing. The common logger test covers callbacks, concurrent output, file rotation, shutdown/reinitialization, ignored crashes and abort behavior. Each foundation test run preserves its logs in a unique `/tmp/generals-foundation-test-*` directory.
 
 For AddressSanitizer and UndefinedBehaviorSanitizer, add `-DRTS_BUILD_OPTION_ASAN=ON -DCMAKE_CXX_FLAGS=-fsanitize=undefined -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined` when configuring, rebuild the test targets, and run CTest with `ASAN_OPTIONS=detect_leaks=0`. Leak detection is excluded because these legacy libraries intentionally retain process-lifetime registrations and buffers; this is not a leak-clean claim. Address and undefined-behavior checks remain enabled.
 
 Validation of this foundation passed with native GCC 14.2, with debug/profile features enabled under ASan/UBSan, and with debug/profile features disabled in Release. The two library targets also cross-compiled for Windows i686 with MinGW; a Windows runtime and VC6 regression pass remain outstanding. The common `Lib/Debug.cpp` logger now supports native console/file output, executable-relative log paths, recursive locking and crash callbacks. WWDebug has native diagnostics and system-error formatting; WWMath keeps Direct3D conversions Windows-only. `core_libraries`, `core_wwdebug`, `core_wwmath`, `core_wwlib` and `core_compression` compile natively. Compilation alone does not establish runtime correctness: WWLib still contains pre-existing Unix thread lifecycle stubs, and compression needs LP64 and file-format compatibility checks (LZHL defaults its 32-bit types to `long`).
 
-The native game build now reaches failures in the Direct3D renderer (`d3d8.h`), MiniDumper (`DbgHelpLoader.h`), WWDownload (Winsock, process APIs and registry), and the engine precompiled header (`atlbase.h`). The next substantial milestone is separating Windows renderer/platform dependencies from a headless engine target, with real native threading and services. No native game executable has been produced.
+The native game build now reaches failures in the Direct3D renderer (`d3d8.h`), MiniDumper (`DbgHelpLoader.h`), WWDownload (Winsock, process APIs and registry), and the engine precompiled header (`atlbase.h`). The next substantial milestone is separating Windows renderer/platform dependencies from a headless engine target, with real native threading and services. No native game executable has been produced; the full-game check is currently expected to fail at the documented dependencies.
 
-The three native tests passed with debug/profile enabled under ASan/UBSan (leak detection excluded as above), and with both disabled. The changed common logger, WWDebug and Direct3D matrix-conversion translation units also compiled for Windows i686 using MinGW. Building their complete Windows dependency graph remains blocked by a GameMath SSE compiler-option mismatch; Windows runtime and VC6 validation are still outstanding. Validation logs are retained under `build/linux-amd64-investigation/common/` when available.
+At the earlier common-library validation stage, the then-existing three native tests passed with debug/profile enabled under ASan/UBSan (leak detection excluded as above), and with both disabled. The changed common logger, WWDebug and Direct3D matrix-conversion translation units also compiled for Windows i686 using MinGW. Building their complete Windows dependency graph remains blocked by a GameMath SSE compiler-option mismatch; Windows runtime and VC6 validation are still outstanding. Validation logs are retained under `build/linux-amd64-investigation/common/` when available.
 
 ## Native synchronization and linking
 
@@ -56,7 +58,7 @@ Windows Direct3D, DbgHelp, Miles and Uniscribe link dependencies are now conditi
 
 WWLib `MutexClass` and `CriticalSectionClass` now use recursive pthread mutexes on Unix. Mutex acquisition supports nonblocking, timed and indefinite waits; unexpected pthread errors terminate with a diagnostic. Named mutexes remain process-local on Unix, and timed waits use the POSIX realtime-clock deadline. Thread creation, stopping and scheduling in `ThreadClass` still need implementation.
 
-All five native tests passed with debug/profile enabled under ASan/UBSan and with both disabled. The changed mutex source also cross-compiled for Windows i686. The synchronization test links the actual `core_wwlib` archive and checks exclusion, recursive locking, timeouts, RAII release and acquisition from other threads. The WWDebug test checks bounded system-error messages, errno, assertion callbacks and abort behavior.
+At the subsequent synchronization validation stage, all five then-current native tests passed with debug/profile enabled under ASan/UBSan and with both disabled. The changed mutex source also cross-compiled for Windows i686. The synchronization test links the actual `core_wwlib` archive and checks exclusion, recursive locking, timeouts, RAII release and acquisition from other threads. The WWDebug test checks bounded system-error messages, errno, assertion callbacks and abort behavior.
 
 ## Next headless milestone
 

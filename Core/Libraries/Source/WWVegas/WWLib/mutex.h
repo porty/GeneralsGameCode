@@ -18,7 +18,7 @@
 
 #pragma once
 
-#ifdef _UNIX
+#ifndef _WIN32
 #include <cassert>
 #include <Utility/compat.h>
 #else
@@ -41,7 +41,7 @@
 
 class MutexClass
 {
-#ifdef _UNIX
+#ifndef _WIN32
     MutexClass(const MutexClass&) = delete;
     MutexClass& operator=(const MutexClass&) = delete;
 #endif
@@ -76,7 +76,7 @@ public:
 
 		// Returns true if the lock failed
 		bool Failed() { return failed; }
-#ifdef _UNIX
+#ifndef _WIN32
         LockClass(const LockClass&) = delete;
 #endif
 	private:
@@ -94,7 +94,7 @@ public:
 
 class CriticalSectionClass
 {
-#ifdef _UNIX
+#ifndef _WIN32
     CriticalSectionClass(const CriticalSectionClass&) = delete;
     CriticalSectionClass& operator=(const CriticalSectionClass&) = delete;
 #endif
@@ -116,7 +116,7 @@ public:
 	public:
 		// In order to lock a mutex create a local instance of LockClass with mutex as a parameter.
 		LockClass(CriticalSectionClass& c);
-#ifdef _UNIX
+#ifndef _WIN32
         LockClass(const LockClass&) = delete;
 #endif
 		~LockClass();

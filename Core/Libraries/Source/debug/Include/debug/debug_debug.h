@@ -358,6 +358,11 @@ DLOG( "My HResult is: " << Debug::HResult(SomeHRESULTValue) << "\n" );
 
     \return true if next assert/log should be skipped, false otherwise
   */
+#if defined(__GNUC__) || defined(__clang__)
+  __attribute__((noinline))
+#elif defined(_MSC_VER) && _MSC_VER >= 1300
+  __declspec(noinline)
+#endif
   static bool SkipNext();
 
   /** \internal

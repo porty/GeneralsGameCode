@@ -17,14 +17,14 @@
 */
 
 #include "mutex.h"
-#ifndef _UNIX
+#ifdef _WIN32
 #include "WWDebug/wwdebug.h"
 #endif
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-#ifdef _UNIX
+#ifndef _WIN32
 #include <pthread.h>
 #include <cerrno>
 #include <cstdio>
@@ -65,7 +65,7 @@ void DestroyNativeMutex(void* handle)
 
 MutexClass::MutexClass(const char* name) : handle(nullptr), locked(false)
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		(void)name;
         handle = CreateNativeMutex();
 	#else
@@ -76,7 +76,7 @@ MutexClass::MutexClass(const char* name) : handle(nullptr), locked(false)
 
 MutexClass::~MutexClass()
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		DestroyNativeMutex(handle);
 	#else
 		WWASSERT(!locked); // Can't delete locked mutex!
@@ -86,7 +86,7 @@ MutexClass::~MutexClass()
 
 bool MutexClass::Lock(int time)
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		if (time < 0 && time != WAIT_INFINITE) return false;
         auto* mutex = static_cast<pthread_mutex_t*>(handle);
         int result;
@@ -118,7 +118,7 @@ bool MutexClass::Lock(int time)
 
 void MutexClass::Unlock()
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		CheckMutexError(pthread_mutex_unlock(static_cast<pthread_mutex_t*>(handle)));
 	#else
 		WWASSERT(locked);
@@ -151,7 +151,7 @@ MutexClass::LockClass::~LockClass()
 
 CriticalSectionClass::CriticalSectionClass() : handle(nullptr), locked(false)
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		handle = CreateNativeMutex();
 	#else
 		handle=W3DNEWARRAY char[sizeof(CRITICAL_SECTION)];
@@ -161,7 +161,7 @@ CriticalSectionClass::CriticalSectionClass() : handle(nullptr), locked(false)
 
 CriticalSectionClass::~CriticalSectionClass()
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		DestroyNativeMutex(handle);
 	#else
 		WWASSERT(!locked); // Can't delete locked mutex!
@@ -172,7 +172,7 @@ CriticalSectionClass::~CriticalSectionClass()
 
 void CriticalSectionClass::Lock()
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		CheckMutexError(pthread_mutex_lock(static_cast<pthread_mutex_t*>(handle)));
 	#else
 		EnterCriticalSection((CRITICAL_SECTION*)handle);
@@ -182,7 +182,7 @@ void CriticalSectionClass::Lock()
 
 void CriticalSectionClass::Unlock()
 {
-	#ifdef _UNIX
+	#ifndef _WIN32
 		CheckMutexError(pthread_mutex_unlock(static_cast<pthread_mutex_t*>(handle)));
 	#else
 		WWASSERT(locked);

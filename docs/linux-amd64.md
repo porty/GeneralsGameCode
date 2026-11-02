@@ -36,7 +36,8 @@ cmake --preset linux-amd64-experimental -B build/linux-foundation \
   -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_OPTION_PROFILE=ON
 cmake --build build/linux-foundation \
   --target native_foundation_test native_abi_test native_common_test \
-    native_wwdebug_test native_synchronization_test --parallel 2
+    native_wwdebug_test native_synchronization_test native_thread_services_test \
+    native_debug_widths_test native_logging_io_test --parallel 2
 ctest --test-dir build/linux-foundation --output-on-failure -R '^native_'
 ```
 
@@ -50,7 +51,7 @@ Validation of this foundation passed with native GCC 14.2, with debug/profile fe
 
 The native game build now reaches failures in the Direct3D renderer (`d3d8.h`), MiniDumper (`DbgHelpLoader.h`), WWDownload (Winsock, process APIs and registry), and the engine precompiled header (`atlbase.h`). The next substantial milestone is separating Windows renderer/platform dependencies from a headless engine target, with real native threading and services. No native game executable has been produced; the full-game check is currently expected to fail at the documented dependencies.
 
-At the earlier common-library validation stage, the then-existing three native tests passed with debug/profile enabled under ASan/UBSan (leak detection excluded as above), and with both disabled. The changed common logger, WWDebug and Direct3D matrix-conversion translation units also compiled for Windows i686 using MinGW. Building their complete Windows dependency graph remains blocked by a GameMath SSE compiler-option mismatch; Windows runtime and VC6 validation are still outstanding. Validation logs are retained under `build/linux-amd64-investigation/common/` when available.
+At the earlier common-library validation stage, the then-existing three native tests passed with debug/profile enabled under ASan/UBSan (leak detection excluded as above), and with both disabled. The changed common logger, WWDebug and Direct3D matrix-conversion translation units also compiled for Windows i686 using MinGW. That pass initially hit a GameMath SSE compiler-option mismatch (resolved for the library CI gate below with explicit SSE2 flags); Windows runtime and VC6 validation are still outstanding. Validation logs are retained under `build/linux-amd64-investigation/common/` when available.
 
 ## Native synchronization and linking
 
@@ -63,3 +64,13 @@ At the subsequent synchronization validation stage, all five then-current native
 ## Next headless milestone
 
 Create a separate native entry point and a bounded simulation target rather than reusing `WinMain.cpp`. The existing `-headless` command-line option still touches DX8 state and relies on parts of `GameClient`; it is not an independent server build. Split the simulation source/dependency set in `GeneralsMD/Code/GameEngine/CMakeLists.txt`, separate the Windows headers in `Core/GameEngine/Include/Precompiled/PreRTS.h`, and exclude the COM browser, WWDownload and Windows crash dumper at both their targets and callers. Real native thread lifecycle, filesystem/assets, timing and subsystem initialization must be established before claiming a working simulation update or map/replay execution.
+
+## Review fixes and current validation
+
+The integrated suite now has nine tests (eight executables, with the foundation executable also exercising `default.dbgcmd`). All nine passed with debug/profile ON under ASan/UBSan and with debug/profile OFF. Leak detection remains excluded as described above. Tests now cover startup commands after static registration, a known exported stack frame, thread-service fail-fast behavior, HRESULT width, recursive common logging, failed unlimited-log writes, copy collisions, native filename expansion and assertion aborts.
+
+GCC applications must call `Debug::Initialize()` after command-group registration; relevant existing entrypoints have been updated. Initialization is idempotent. Native executable symbol exports allow `dladdr` to identify exported application frames, but hidden/stripped symbols, inline frames and source-line resolution remain limitations.
+
+Native flat-log `*e` intentionally expands to the executable basename, placing default logs in the working directory; Windows retains its full-module-path behavior. The common `Lib` logger retains executable-relative logs and now reports open failures to stderr. Installed programs should select writable paths explicitly rather than assume their installation directory is writable. A failed native flat-log stream reports its I/O error once; lost unlimited output is discarded safely so later writes cannot overrun the buffer.
+
+The foundation CI workflow includes Linux debug/profile ON and OFF sanitizer jobs and a MinGW i686 library compile job. Local MinGW compilation uses `-msse2` for GameMath. Windows legacy profiling must remain OFF under MinGW because it uses MSVC inline assembly; this does not disable high-level profiling in the native Linux checks. Hosted CI has not run and no changes have been pushed. Windows runtime, VC6, complete game linking and Windows x64 remain unverified.

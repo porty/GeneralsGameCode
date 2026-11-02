@@ -1,6 +1,7 @@
 #include "profile/profile.h"
 #include "debug/debug.h"
 #include <chrono>
+#include <cstring>
 #include <thread>
 #include <fstream>
 #include <sstream>
@@ -11,7 +12,12 @@
 #include <unistd.h>
 
 // Startup must find the profile group registered in another translation unit.
-const char *DebugGetDefaultCommands() { return "profile.add + native-frame"; }
+static bool defaultCommandsUsed = false;
+const char *DebugGetDefaultCommands()
+{
+    defaultCommandsUsed = true;
+    return "profile.add + native-frame";
+}
 
 static bool contains(const char *file, const std::string &text)
 {
@@ -35,14 +41,22 @@ extern "C" __attribute__((noinline,visibility("default"))) bool NativeApplicatio
     return false;
 }
 
-int main()
+int main(int argc, char **argv)
 {
-  Debug::Initialize();
-  REQUIRE(NativeApplicationFrame());
     // Every test run gets its own directory, including shutdown output.
     char directory[]="/tmp/generals-foundation-test-XXXXXX";
     REQUIRE(mkdtemp(directory));
     REQUIRE(chdir(directory)==0);
+    const bool fromFile = argc > 1 && std::strcmp(argv[1], "--dbgcmd") == 0;
+    if (fromFile) {
+        std::ofstream commands("default.dbgcmd");
+        commands << "profile.add + native-frame\n";
+        REQUIRE(commands.good());
+    }
+    Debug::Initialize();
+    REQUIRE(defaultCommandsUsed != fromFile);
+    Debug::Initialize(); // Repeated startup must not re-register or rerun commands.
+    REQUIRE(NativeApplicationFrame());
     Debug::Command("debug.io flat add native.log");
     Debug::Command("debug.add l + *");
     Debug::Command("debug.alwaysflush +");

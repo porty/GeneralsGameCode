@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   native:
-    name: Native foundation (profile ${{ matrix.profile }})
+    name: Native foundation (debug/profile ${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -31,14 +31,16 @@ jobs:
         run: >-
           cmake --preset linux-amd64-experimental
           -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+          -DRTS_BUILD_OPTION_DEBUG=${{ matrix.profile }}
           -DRTS_BUILD_OPTION_PROFILE=${{ matrix.profile }}
-          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
-          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          -DRTS_BUILD_OPTION_ASAN=ON
+          -DCMAKE_CXX_FLAGS=-fsanitize=undefined
+          -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined
       - name: Build tests
         run: >-
           cmake --build build/linux-amd64-experimental --parallel 2 --target
           native_foundation_test native_abi_test native_common_test native_wwdebug_test
-          native_synchronization_test native_thread_services_test native_debug_widths_test
+          native_synchronization_test native_thread_services_test native_debug_widths_test native_logging_io_test
       - name: Run tests
         # Legacy process-lifetime allocations are outside the scope of this gate.
         env:
@@ -56,7 +58,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686
       - name: Configure
         # GameMath uses SSE2 intrinsics; i686 GCC does not enable SSE2 by default.
-        run: cmake --preset mingw-w64-i686 -DCMAKE_C_FLAGS=-msse2 -DCMAKE_CXX_FLAGS=-msse2
+        # Legacy Windows profiling uses MSVC inline assembly; keep it off for MinGW.
+        run: cmake --preset mingw-w64-i686 -DCMAKE_C_FLAGS=-msse2 -DCMAKE_CXX_FLAGS=-msse2 -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_OPTION_PROFILE=OFF -DRTS_BUILD_CORE_TOOLS=OFF -DRTS_BUILD_ZEROHOUR_TOOLS=OFF
       - name: Compile core targets
         run: >-
           cmake --build build/mingw-w64-i686 --parallel 2 --target

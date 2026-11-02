@@ -60,3 +60,9 @@ size_t narrowing remain unvalidated. Over-aligned types are unsupported.
 The existing build/linux-amd64-check directory reports "No tests were found"
 with ctest; this follow-up does not claim the nine tests passed. No build
 processes were launched or left running by this probe.
+
+Synchronization prerequisite update: both engine CriticalSection headers now provide
+recursive pthread mutexes on native builds, and avoid PerfTimer dependencies unless
+PERF_TIMERS is enabled. The GameMemory compile probe still fails on __cdecl;
+allocator lifecycle and alignment remain unvalidated. Windows source probing with
+MinGW is blocked by the unavailable ATL header atlbase.h.

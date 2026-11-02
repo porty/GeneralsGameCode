@@ -1,0 +1,7 @@
+foreach(game Generals GeneralsMD)
+    add_executable(native_engine_synchronization_${game} engine_synchronization.cpp)
+    target_include_directories(native_engine_synchronization_${game} PRIVATE ../../${game}/Code/GameEngine/Include)
+    target_link_libraries(native_engine_synchronization_${game} PRIVATE Threads::Threads)
+    add_test(NAME native_engine_synchronization_${game} COMMAND native_engine_synchronization_${game})
+    set_tests_properties(native_engine_synchronization_${game} PROPERTIES TIMEOUT 15)
+endforeach()

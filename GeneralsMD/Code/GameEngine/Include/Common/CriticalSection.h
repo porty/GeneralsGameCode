@@ -28,7 +28,13 @@
 
 #pragma once
 
+#if defined(_WIN32) || defined(PERF_TIMERS)
 #include "Common/PerfTimer.h"
+#endif
+#ifndef _WIN32
+#include <pthread.h>
+#include <cstdlib>
+#endif
 
 #ifdef PERF_TIMERS
 extern PerfGather TheCritSecPerfGather;
@@ -36,7 +42,14 @@ extern PerfGather TheCritSecPerfGather;
 
 class CriticalSection
 {
+#ifdef _WIN32
 	CRITICAL_SECTION m_windowsCriticalSection;
+#else
+	pthread_mutex_t m_mutex;
+	CriticalSection(const CriticalSection &);
+	CriticalSection &operator=(const CriticalSection &);
+	static void check(int result) { if (result != 0) std::abort(); }
+#endif
 
 	public:
 		CriticalSection()
@@ -44,7 +57,15 @@ class CriticalSection
 			#ifdef PERF_TIMERS
 			AutoPerfGather a(TheCritSecPerfGather);
 			#endif
+			#ifdef _WIN32
 			InitializeCriticalSection( &m_windowsCriticalSection );
+#else
+			pthread_mutexattr_t attr;
+			check(pthread_mutexattr_init(&attr));
+			check(pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE));
+			check(pthread_mutex_init(&m_mutex, &attr));
+			check(pthread_mutexattr_destroy(&attr));
+#endif
 		}
 
 		virtual ~CriticalSection()
@@ -52,7 +73,11 @@ class CriticalSection
 			#ifdef PERF_TIMERS
 			AutoPerfGather a(TheCritSecPerfGather);
 			#endif
+			#ifdef _WIN32
 			DeleteCriticalSection( &m_windowsCriticalSection );
+#else
+			check(pthread_mutex_destroy(&m_mutex));
+#endif
 		}
 
 	public:	// Use these when entering/exiting a critical section.
@@ -61,7 +86,11 @@ class CriticalSection
 			#ifdef PERF_TIMERS
 			AutoPerfGather a(TheCritSecPerfGather);
 			#endif
+			#ifdef _WIN32
 			EnterCriticalSection( &m_windowsCriticalSection );
+#else
+			check(pthread_mutex_lock(&m_mutex));
+#endif
 		}
 
 		void exit()
@@ -69,7 +98,11 @@ class CriticalSection
 			#ifdef PERF_TIMERS
 			AutoPerfGather a(TheCritSecPerfGather);
 			#endif
+			#ifdef _WIN32
 			LeaveCriticalSection( &m_windowsCriticalSection );
+#else
+			check(pthread_mutex_unlock(&m_mutex));
+#endif
 		}
 };
 
@@ -77,6 +110,10 @@ class ScopedCriticalSection
 {
 	private:
 		CriticalSection *m_cs;
+#ifndef _WIN32
+		ScopedCriticalSection(const ScopedCriticalSection &);
+		ScopedCriticalSection &operator=(const ScopedCriticalSection &);
+#endif
 
 	public:
 		ScopedCriticalSection( CriticalSection *cs ) : m_cs(cs)

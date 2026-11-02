@@ -4,7 +4,7 @@ This tracks private fork work, not an upstream submission. `AI_POLICY.md` strong
 
 - Commit `419292999` changes the injected `_UNIX` checks to `_WIN32` in mutex declarations and implementation, and marks `SkipNext` noinline. Validation is partial. Startup ordering and symbol fixes are assigned to Sol and are not yet done.
 - Timed mutex waits use pthread_mutex_clocklock with CLOCK_MONOTONIC when detected at configure time. The pthread_mutex_timedlock fallback uses CLOCK_REALTIME and is sensitive to wall-clock changes.
-- Open: make unsupported native thread lifecycle stubs fail fast, and implement real thread ID and yield behavior. These are known deferred work; their presence alone does not establish a newly introduced regression.
+- Native thread execution fails fast; thread IDs and yielding use the platform helpers. Priority is stored before execution, and stopping a never-started thread is safe. Native thread lifecycle support remains open.
 - Open: audit modern Windows `DebugAddress` width and HRESULT formatting, alongside Win32/VC6 preservation.
 - Open: reconcile log path and magic conventions and improve diagnostics.
 - Open: close runtime test gaps, add automated CI, and resolve MinGW SSE compiler flags for the complete Windows dependency graph.

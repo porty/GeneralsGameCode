@@ -28,6 +28,10 @@
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
+#else
+#include <sched.h>
+#include <cstdio>
+#include <cstdlib>
 #endif
 
 ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception_handler) : handle(0), running(false), thread_priority(0)
@@ -87,9 +91,9 @@ void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 void ThreadClass::Execute()
 {
 	WWASSERT(!handle);	// Only one thread at a time!
-	#ifdef _UNIX
-		// assert(0);
-		return;
+	#ifndef _WIN32
+		std::fprintf(stderr, "ThreadClass::Execute: native thread execution is unsupported\n");
+		std::abort();
 	#else
 		handle=_beginthread(&Internal_Thread_Function,0,this);
 		SetThreadPriority((HANDLE)handle,THREAD_PRIORITY_NORMAL+thread_priority);
@@ -99,9 +103,12 @@ void ThreadClass::Execute()
 
 void ThreadClass::Set_Priority(int priority)
 {
-	#ifdef _UNIX
-		// assert(0);
-		return;
+	#ifndef _WIN32
+		if (handle || running) {
+			std::fprintf(stderr, "ThreadClass::Set_Priority: native active threads are unsupported\n");
+			std::abort();
+		}
+		thread_priority=priority;
 	#else
 		thread_priority=priority;
 		if (handle) SetThreadPriority((HANDLE)handle,THREAD_PRIORITY_NORMAL+thread_priority);
@@ -110,9 +117,12 @@ void ThreadClass::Set_Priority(int priority)
 
 void ThreadClass::Stop(unsigned ms)
 {
-	#ifdef _UNIX
-		// assert(0);
-		return;
+	#ifndef _WIN32
+		(void)ms;
+		if (handle || running) {
+			std::fprintf(stderr, "ThreadClass::Stop: native active threads are unsupported\n");
+			std::abort();
+		}
 	#else
 		running=false;
 		unsigned time=TIMEGETTIME();
@@ -133,14 +143,14 @@ void ThreadClass::Sleep_Ms(unsigned ms)
 	Sleep(ms);
 }
 
-#ifndef _UNIX
+#ifdef _WIN32
 HANDLE test_event = ::CreateEvent (nullptr, FALSE, FALSE, "");
 #endif
 
 void ThreadClass::Switch_Thread()
 {
-	#ifdef _UNIX
-		return;
+	#ifndef _WIN32
+		sched_yield();
 	#else
 		//	::SwitchToThread ();
 		::WaitForSingleObject (test_event, 1);
@@ -151,11 +161,7 @@ void ThreadClass::Switch_Thread()
 // Return calling thread's unique thread id
 unsigned ThreadClass::_Get_Current_Thread_ID()
 {
-	#ifdef _UNIX
-		return 0;
-	#else
 		return GetCurrentThreadId();
-	#endif
 }
 
 bool ThreadClass::Is_Running()

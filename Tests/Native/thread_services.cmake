@@ -1,0 +1,5 @@
+add_executable(native_thread_services_test thread_services.cpp)
+target_link_libraries(native_thread_services_test PRIVATE core_wwlib core_wwcommon corei_always Threads::Threads)
+target_include_directories(native_thread_services_test PRIVATE ../../Core/Libraries/Source/WWVegas/WWLib)
+add_test(NAME native_thread_services COMMAND native_thread_services_test)
+set_tests_properties(native_thread_services PROPERTIES TIMEOUT 15)

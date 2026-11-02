@@ -50,6 +50,7 @@ public:
 	void Execute();
 
 	// Thread priority 0 is normal, positive numbers are higher and normal and negative are lower.
+	// Native builds only store the value before execution, which is unsupported.
 	void Set_Priority(int priority);
 
 	// Stop thread execution. Kill after ms milliseconds if not responding.

@@ -58,6 +58,19 @@ int main()
         check(!timed.Failed());
     });
     released.join();
+    std::atomic<bool> attempting{false};
+    std::thread timed_waiter;
+    {
+        MutexClass::LockClass held(mutex);
+        timed_waiter = std::thread([&] {
+            attempting = true;
+            MutexClass::LockClass timed(mutex, 2000);
+            check(!timed.Failed());
+        });
+        while (!attempting) std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    timed_waiter.join();
     std::atomic<bool> started{false};
     std::thread waiter;
     {

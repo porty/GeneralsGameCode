@@ -183,5 +183,17 @@ target_link_libraries(core_wwlib PRIVATE
 )
 if(NOT WIN32)
     find_package(Threads REQUIRED)
+    include(CheckCXXSourceCompiles)
+    include(CMakePushCheckState)
+    cmake_push_check_state(RESET)
+    set(CMAKE_REQUIRED_LIBRARIES Threads::Threads)
+    set(CMAKE_REQUIRED_DEFINITIONS -D_GNU_SOURCE)
+    check_cxx_source_compiles("#include <pthread.h>
+#include <time.h>
+int main() { pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER; timespec t = {}; return pthread_mutex_clocklock(&m, CLOCK_MONOTONIC, &t); }" WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK)
+    cmake_pop_check_state()
+    if(WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK)
+        target_compile_definitions(core_wwlib PRIVATE _GNU_SOURCE WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK=1)
+    endif()
     target_link_libraries(core_wwlib PRIVATE Threads::Threads)
 endif()

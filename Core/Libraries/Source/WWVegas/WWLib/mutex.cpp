@@ -96,14 +96,23 @@ bool MutexClass::Lock(int time)
             result = pthread_mutex_trylock(mutex);
         } else {
             timespec deadline;
-            if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) CheckMutexError(errno);
+#ifdef WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK
+            const clockid_t clock = CLOCK_MONOTONIC;
+#else
+            const clockid_t clock = CLOCK_REALTIME;
+#endif
+            if (clock_gettime(clock, &deadline) != 0) CheckMutexError(errno);
             deadline.tv_sec += time / 1000;
             deadline.tv_nsec += (time % 1000) * 1000000L;
             if (deadline.tv_nsec >= 1000000000L) {
                 ++deadline.tv_sec;
                 deadline.tv_nsec -= 1000000000L;
             }
+#ifdef WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK
+            result = pthread_mutex_clocklock(mutex, clock, &deadline);
+#else
             result = pthread_mutex_timedlock(mutex, &deadline);
+#endif
         }
         if (result == EBUSY || result == ETIMEDOUT) return false;
         CheckMutexError(result);

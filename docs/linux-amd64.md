@@ -56,7 +56,7 @@ At the earlier common-library validation stage, the then-existing three native t
 
 Windows Direct3D, DbgHelp, Miles and Uniscribe link dependencies are now conditional in the common WWVegas interface. This allows native consumers of the portable libraries to link; it does not port the renderer or audio backends.
 
-WWLib `MutexClass` and `CriticalSectionClass` now use recursive pthread mutexes on Unix. Mutex acquisition supports nonblocking, timed and indefinite waits; unexpected pthread errors terminate with a diagnostic. Named mutexes remain process-local on Unix, and timed waits use the POSIX realtime-clock deadline. Thread creation, stopping and scheduling in `ThreadClass` still need implementation.
+WWLib `MutexClass` and `CriticalSectionClass` now use recursive pthread mutexes on Unix. Mutex acquisition supports nonblocking, timed and indefinite waits; unexpected pthread errors terminate with a diagnostic. Named mutexes remain process-local on Unix, and timed waits use a monotonic deadline when pthread_mutex_clocklock is available; otherwise pthread_mutex_timedlock uses a realtime deadline that can be affected by wall-clock changes. Thread creation, stopping and scheduling in `ThreadClass` still need implementation.
 
 At the subsequent synchronization validation stage, all five then-current native tests passed with debug/profile enabled under ASan/UBSan and with both disabled. The changed mutex source also cross-compiled for Windows i686. The synchronization test links the actual `core_wwlib` archive and checks exclusion, recursive locking, timeouts, RAII release and acquisition from other threads. The WWDebug test checks bounded system-error messages, errno, assertion callbacks and abort behavior.
 

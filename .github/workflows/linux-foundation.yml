@@ -1,0 +1,63 @@
+name: Linux Foundation
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: Native foundation (profile ${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ['ON', 'OFF']
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure
+        run: >-
+          cmake --preset linux-amd64-experimental
+          -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+          -DRTS_BUILD_OPTION_PROFILE=${{ matrix.profile }}
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: Build tests
+        run: >-
+          cmake --build build/linux-amd64-experimental --parallel 2 --target
+          native_foundation_test native_abi_test native_common_test native_wwdebug_test
+          native_synchronization_test native_thread_services_test native_debug_widths_test
+      - name: Run tests
+        # Legacy process-lifetime allocations are outside the scope of this gate.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build/linux-amd64-experimental --output-on-failure -R '^native_'
+
+  mingw:
+    name: MinGW i686 core compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686
+      - name: Configure
+        # GameMath uses SSE2 intrinsics; i686 GCC does not enable SSE2 by default.
+        run: cmake --preset mingw-w64-i686 -DCMAKE_C_FLAGS=-msse2 -DCMAKE_CXX_FLAGS=-msse2
+      - name: Compile core targets
+        run: >-
+          cmake --build build/mingw-w64-i686 --parallel 2 --target
+          core_libraries core_debug core_profile_legacy core_wwdebug core_wwmath core_wwlib

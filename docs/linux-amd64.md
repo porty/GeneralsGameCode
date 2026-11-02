@@ -37,7 +37,8 @@ cmake --preset linux-amd64-experimental -B build/linux-foundation \
 cmake --build build/linux-foundation \
   --target native_foundation_test native_abi_test native_common_test \
     native_wwdebug_test native_synchronization_test native_thread_services_test \
-    native_debug_widths_test native_logging_io_test --parallel 2
+    native_debug_widths_test native_logging_io_test \
+    native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD --parallel 2
 ctest --test-dir build/linux-foundation --output-on-failure -R '^native_'
 ```
 
@@ -80,3 +81,16 @@ The native thread execution fail-fast stub has now been replaced by the bounded
 lifecycle calls deliberately abort; nonzero priorities remain unsupported. This
 supersedes the historical thread-stub statements above, without expanding the
 native engine or headless support boundary.
+
+## Allocator lifecycle gate
+
+The standalone allocator tests exercise the production allocator with always-active checks, including in Release. Run the release and sanitizer configurations in separate directories:
+
+```sh
+cmake -S Tests/Memory -B build/allocator-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/allocator-release --parallel 2 --target check_allocator
+cmake -S Tests/Memory -B build/allocator-sanitizers -DCMAKE_BUILD_TYPE=RelWithDebInfo -DALLOCATOR_SANITIZERS=ON
+cmake --build build/allocator-sanitizers --parallel 2 --target check_allocator
+```
+
+The foundation workflow runs both configurations. Hosted workflow execution remains unverified.

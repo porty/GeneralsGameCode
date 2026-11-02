@@ -41,12 +41,28 @@ jobs:
           cmake --build build/linux-amd64-experimental --parallel 2 --target
           native_foundation_test native_abi_test native_common_test native_wwdebug_test
           native_synchronization_test native_thread_services_test native_debug_widths_test native_logging_io_test
+          native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD
       - name: Run tests
         # Legacy process-lifetime allocations are outside the scope of this gate.
         env:
           ASAN_OPTIONS: detect_leaks=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build/linux-amd64-experimental --output-on-failure -R '^native_'
+
+  allocator:
+    name: Allocator lifecycle (release and sanitizers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Configure and test release
+        run: |
+          cmake -S Tests/Memory -B build/allocator-release -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/allocator-release --parallel 2 --target check_allocator
+      - name: Configure and test ASan and UBSan
+        run: |
+          cmake -S Tests/Memory -B build/allocator-sanitizers -DCMAKE_BUILD_TYPE=RelWithDebInfo -DALLOCATOR_SANITIZERS=ON
+          cmake --build build/allocator-sanitizers --parallel 2 --target check_allocator
 
   mingw:
     name: MinGW i686 core compile

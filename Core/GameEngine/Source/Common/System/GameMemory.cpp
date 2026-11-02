@@ -52,6 +52,7 @@
 #include "Common/GameMemory.h"
 #include "Common/CriticalSection.h"
 #include "Common/Errors.h"
+#include "Common/GameMemorySize.h"
 #include "Common/GlobalData.h"
 #include "Common/PerfTimer.h"
 #ifdef MEMORYPOOL_DEBUG
@@ -227,7 +228,7 @@ static inline void preMainInitMemoryManager()
 /** round up to the nearest multiple of MEM_BOUND_ALIGNMENT */
 static Int roundUpMemBound(Int i)
 {
-	return (i + (MEM_BOUND_ALIGNMENT-1)) & ~(MEM_BOUND_ALIGNMENT-1);
+	return GameMemorySize::roundUp(i, MEM_BOUND_ALIGNMENT);
 }
 
 //-----------------------------------------------------------------------------
@@ -240,6 +241,8 @@ static Int roundUpMemBound(Int i)
 */
 static void* sysAllocateDoNotZero(Int numBytes)
 {
+	if (numBytes <= 0)
+		throw ERROR_OUT_OF_MEMORY;
 	void* p = ::GlobalAlloc(GMEM_FIXED, numBytes);
 	if (!p)
 		throw ERROR_OUT_OF_MEMORY;
@@ -564,9 +567,9 @@ inline void* MemoryPoolSingleBlock::getUserData()
 */
 inline /*static*/ Int MemoryPoolSingleBlock::calcRawBlockSize(Int logicalSize)
 {
-	Int s = ::roundUpMemBound(logicalSize) + sizeof(MemoryPoolSingleBlock);
+	Int s = GameMemorySize::add(::roundUpMemBound(logicalSize), sizeof(MemoryPoolSingleBlock));
 	#ifdef MEMORYPOOL_BOUNDINGWALL
-	s += WALLSIZE*2;
+	s = GameMemorySize::add(s, WALLSIZE*2);
 	#endif
 	return s;
 }
@@ -1192,7 +1195,7 @@ void MemoryPoolBlob::initBlob(MemoryPool *owningPool, Int allocationCount)
 	m_usedBlocksInBlob = 0;
 
 	Int rawBlockSize = MemoryPoolSingleBlock::calcRawBlockSize(m_owningPool->getAllocationSize());
-	m_blockData = (char *)::sysAllocateDoNotZero(rawBlockSize * m_totalBlocksInBlob);	// throws on failure
+	m_blockData = (char *)::sysAllocateDoNotZero(GameMemorySize::multiply(rawBlockSize, m_totalBlocksInBlob));	// throws on failure
 
 	// set up the list of free blocks in the blob (namely, all of 'em)
 	MemoryPoolSingleBlock *block = (MemoryPoolSingleBlock *)m_blockData;

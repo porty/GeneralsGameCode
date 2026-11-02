@@ -79,3 +79,7 @@ Acceptance: explicit matrix of supported peer/build/replay combinations with rep
 - Which native graphics/audio dependencies should be chosen after prototypes, and which compatibility combinations should be release requirements?
 
 No reliable calendar estimate is assigned before the headless and renderer prototypes. Full game execution, Windows runtime regression, VC6 regression and multiplayer compatibility remain unverified.
+
+Allocator prerequisite progress: checked pool size arithmetic is implemented;
+[remaining layout and isolation blockers](linux-memory-alignment.md) still block
+step 1.5 and headless execution. No native allocator lifecycle claim is made.

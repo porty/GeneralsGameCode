@@ -21,12 +21,22 @@
 #include <stdint.h>
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && defined(_MSC_VER)
 typedef __int64 DebugInt64;
 typedef unsigned __int64 DebugUInt64;
-typedef unsigned DebugAddress;
 #else
 typedef long long DebugInt64;
 typedef unsigned long long DebugUInt64;
+#endif
+
+#ifdef _WIN64
+typedef DebugUInt64 DebugAddress;
+#elif defined(_WIN32)
+typedef unsigned DebugAddress;
+#else
 typedef uintptr_t DebugAddress;
+#endif
+
+#if !defined(_MSC_VER) || _MSC_VER > 1200
+typedef char DebugAddressMustMatchPointerSize[sizeof(DebugAddress)==sizeof(void *) ? 1 : -1];
 #endif

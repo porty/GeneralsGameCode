@@ -1097,7 +1097,7 @@ Debug& Debug::operator<<(HResult hres)
       return *this;
   (*this) << "HResult:0x";
   char help[2*sizeof(void *)+1];
-  return (*this) << _ultoa(hres.m_hresult,help,16);
+  return (*this) << _ultoa(static_cast<unsigned long>(static_cast<unsigned int>(hres.m_hresult)),help,16);
 }
 
 bool Debug::IsLogEnabled(const char *fileOrGroup)

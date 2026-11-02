@@ -45,6 +45,7 @@
 #ifdef _WIN32
 #include "PreRTS.h" // Legacy Windows engine precompiled environment.
 #else
+#include "Utility/compat.h"
 #include "Precompiled/precompiled.h"
 #include "Precompiled/BaseTypes.h"
 #include <cstdlib>
@@ -212,8 +213,11 @@ static Bool theMainInitFlag = false;
 // PRIVATE PROTOTYPES
 // ----------------------------------------------------------------------------
 
-/// @todo srj -- make this work for 8
+#ifdef _WIN32
 #define MEM_BOUND_ALIGNMENT 4
+#else
+#define MEM_BOUND_ALIGNMENT alignof(std::max_align_t)
+#endif
 
 static Int roundUpMemBound(Int i);
 static void *sysAllocateDoNotZero(Int numBytes);
@@ -588,10 +592,11 @@ inline void **BlockCheckpointInfo::getStacktraceInfo() { return m_stacktrace; }
 */
 inline void* MemoryPoolSingleBlock::getUserDataNoDbg()
 {
-	char* p = ((char*)this) + sizeof(MemoryPoolSingleBlock);
-	#ifdef MEMORYPOOL_BOUNDINGWALL
-	p += WALLSIZE;
-	#endif
+	Int offset = sizeof(MemoryPoolSingleBlock);
+#ifdef MEMORYPOOL_BOUNDINGWALL
+	offset = GameMemorySize::add(offset, WALLSIZE);
+#endif
+	char* p = ((char*)this) + roundUpMemBound(offset);
 	return (void*)p;
 }
 
@@ -614,11 +619,15 @@ inline void* MemoryPoolSingleBlock::getUserData()
 */
 inline /*static*/ Int MemoryPoolSingleBlock::calcRawBlockSize(Int logicalSize)
 {
-	Int s = GameMemorySize::add(::roundUpMemBound(logicalSize), sizeof(MemoryPoolSingleBlock));
+	Int s = GameMemorySize::add(::roundUpMemBound(logicalSize), ::roundUpMemBound(sizeof(MemoryPoolSingleBlock)
+#ifdef MEMORYPOOL_BOUNDINGWALL
+ + WALLSIZE
+#endif
+));
 	#ifdef MEMORYPOOL_BOUNDINGWALL
-	s = GameMemorySize::add(s, WALLSIZE*2);
+	s = GameMemorySize::add(s, WALLSIZE);
 	#endif
-	return s;
+	return roundUpMemBound(s);
 }
 
 /**
@@ -960,10 +969,11 @@ void MemoryPoolSingleBlock::initBlock(Int logicalSize, MemoryPoolBlob *owningBlo
 	DEBUG_ASSERTCRASH(pUserData, ("null pUserData"));
 	if (!pUserData)
 		return nullptr;
-	char* p = ((char*)pUserData) - sizeof(MemoryPoolSingleBlock);
-	#ifdef MEMORYPOOL_BOUNDINGWALL
-	p -= WALLSIZE;
-	#endif
+	Int offset = sizeof(MemoryPoolSingleBlock);
+#ifdef MEMORYPOOL_BOUNDINGWALL
+	offset = GameMemorySize::add(offset, WALLSIZE);
+#endif
+	char* p = ((char*)pUserData) - roundUpMemBound(offset);
 	MemoryPoolSingleBlock *block = (MemoryPoolSingleBlock *)p;
 // yes, verify the block in this case for plain debug mode (not intense-verify mode)
 #ifdef MEMORYPOOL_DEBUG
@@ -1613,7 +1623,7 @@ MemoryPool::~MemoryPool()
 */
 MemoryPoolBlob* MemoryPool::createBlob(Int allocationCount)
 {
-	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%MEM_BOUND_ALIGNMENT==0, ("bad allocationCount (must be >0 and evenly divisible by %d)",MEM_BOUND_ALIGNMENT));
+	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%4==0, ("bad allocationCount (must be >0 and evenly divisible by %d)",MEM_BOUND_ALIGNMENT));
 
 	MemoryPoolBlob* blob = new (::sysAllocateDoNotZero(sizeof(MemoryPoolBlob))) MemoryPoolBlob;	// will throw on failure
 
@@ -3355,6 +3365,7 @@ void STLSpecialAlloc::deallocate(void* __p, size_t)
 /**
 	overload for global operator new; send requests to TheDynamicMemoryAllocator.
 */
+#ifndef GAMEMEMORY_NO_GLOBAL_OVERRIDES
 void *operator new(size_t size)
 {
 	LINK_TESTER_INCREMENT();
@@ -3519,6 +3530,8 @@ void *realloc(void *p, size_t s)
 	throw ERROR_OUT_OF_MEMORY;
 }
 #endif
+
+#endif // GAMEMEMORY_NO_GLOBAL_OVERRIDES
 
 //-----------------------------------------------------------------------------
 /**

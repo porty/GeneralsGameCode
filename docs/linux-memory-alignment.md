@@ -66,3 +66,20 @@ recursive pthread mutexes on native builds, and avoid PerfTimer dependencies unl
 PERF_TIMERS is enabled. The GameMemory compile probe still fails on __cdecl;
 allocator lifecycle and alignment remain unvalidated. Windows source probing with
 MinGW is blocked by the unavailable ATL header atlbase.h.
+
+Native pool layout follow-up: production GameMemory.cpp now compiles and links
+with a direct Utility/compat.h include. Native header/user offsets and complete
+strides round to alignof(std::max_align_t); Windows retains four-byte rounding.
+Allocation-count divisibility stays four independently of byte alignment.
+Tests/Memory is a standalone CMake boundary; its check_allocator target builds
+production GameMemory.cpp with UBSan and real engine recursive critical sections.
+The release pool lifecycle test passed for sizes 1..99, twenty simultaneous blocks
+(across growth blobs), two reuse passes, free/header recovery and placement
+construction of max_align_t when the block is large enough.
+Global operator overrides are explicitly excluded from this harness; unrelated
+services are discarded by linker section collection. DMA, overflow lifecycle,
+debug walls/checkpoint layouts and Windows runtime remain unvalidated. This is
+partial progress, not completion of the native allocator gate. Over-aligned types
+remain outside the supported fundamental-alignment contract.
+Reproduce: cmake -S Tests/Memory -B /tmp/generals-allocator-test, then
+cmake --build /tmp/generals-allocator-test --target check_allocator -j2.

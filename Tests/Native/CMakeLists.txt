@@ -24,6 +24,7 @@ target_include_directories(native_synchronization_test PRIVATE ../../Core/Librar
 add_test(NAME native_synchronization COMMAND native_synchronization_test)
 set_tests_properties(native_synchronization PROPERTIES TIMEOUT 15)
 include(thread_services.cmake)
+include(engine_synchronization.cmake)
 include(logging_io.cmake)
 add_executable(native_debug_widths_test debug_widths.cpp)
 target_link_libraries(native_debug_widths_test PRIVATE core_debug core_config depsi_always deps_utility)

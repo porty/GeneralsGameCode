@@ -1627,7 +1627,16 @@ MemoryPoolBlob* MemoryPool::createBlob(Int allocationCount)
 
 	MemoryPoolBlob* blob = new (::sysAllocateDoNotZero(sizeof(MemoryPoolBlob))) MemoryPoolBlob;	// will throw on failure
 
-	blob->initBlob(this, allocationCount);	// will throw on failure
+	try
+	{
+		blob->initBlob(this, allocationCount);
+	}
+	catch (...)
+	{
+		blob->~MemoryPoolBlob();
+		::sysFree(blob);
+		throw;
+	}
 
 	blob->addBlobToList(&m_firstBlob, &m_lastBlob);
 
@@ -3348,10 +3357,11 @@ void verifyLinkTester()
 //-----------------------------------------------------------------------------
 void* STLSpecialAlloc::allocate(size_t __n)
 {
+	const Int checkedSize = GameMemorySize::fromSize(__n);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager before calling global operator new"));
-	return TheDynamicMemoryAllocator->allocateBytes(__n, "STL_");
+	return TheDynamicMemoryAllocator->allocateBytes(checkedSize, "STL_");
 }
 
 //-----------------------------------------------------------------------------
@@ -3369,10 +3379,11 @@ void STLSpecialAlloc::deallocate(void* __p, size_t)
 #ifndef GAMEMEMORY_NO_GLOBAL_OVERRIDES
 void *operator new(size_t size)
 {
+	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager before calling global operator new"));
-	return TheDynamicMemoryAllocator->allocateBytes(size, "global operator new");
+	return TheDynamicMemoryAllocator->allocateBytes(checkedSize, "global operator new");
 }
 
 //-----------------------------------------------------------------------------
@@ -3381,10 +3392,11 @@ void *operator new(size_t size)
 */
 void *operator new[](size_t size)
 {
+	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager before calling global operator new"));
-	return TheDynamicMemoryAllocator->allocateBytes(size, "global operator new[]");
+	return TheDynamicMemoryAllocator->allocateBytes(checkedSize, "global operator new[]");
 }
 
 //-----------------------------------------------------------------------------
@@ -3437,13 +3449,14 @@ void operator delete[](void *p, size_t)
 */
 void* operator new(size_t size, const char * fname, int)
 {
+	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager before calling global operator new"));
 #ifdef MEMORYPOOL_DEBUG
-	return TheDynamicMemoryAllocator->allocateBytesImplementation(size, fname);
+	return TheDynamicMemoryAllocator->allocateBytesImplementation(checkedSize, fname);
 #else
-	return TheDynamicMemoryAllocator->allocateBytesImplementation(size);
+	return TheDynamicMemoryAllocator->allocateBytesImplementation(checkedSize);
 #endif
 }
 
@@ -3466,13 +3479,14 @@ void operator delete(void * p, const char *, int)
 */
 void* operator new[](size_t size, const char * fname, int)
 {
+	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager before calling global operator new"));
 #ifdef MEMORYPOOL_DEBUG
-	return TheDynamicMemoryAllocator->allocateBytesImplementation(size, fname);
+	return TheDynamicMemoryAllocator->allocateBytesImplementation(checkedSize, fname);
 #else
-	return TheDynamicMemoryAllocator->allocateBytesImplementation(size);
+	return TheDynamicMemoryAllocator->allocateBytesImplementation(checkedSize);
 #endif
 }
 
@@ -3493,10 +3507,11 @@ void operator delete[](void * p, const char *, int)
 #ifdef MEMORYPOOL_OVERRIDE_MALLOC
 void *calloc(size_t a, size_t b)
 {
+	const Int checkedSize = GameMemorySize::productFromSize(a, b);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager"));
-	return TheDynamicMemoryAllocator->allocateBytes(a * b, "calloc");
+	return TheDynamicMemoryAllocator->allocateBytes(checkedSize, "calloc");
 }
 #endif
 
@@ -3516,10 +3531,11 @@ void  free(void * p)
 #ifdef MEMORYPOOL_OVERRIDE_MALLOC
 void *malloc(size_t a)
 {
+	const Int checkedSize = GameMemorySize::fromSize(a);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager"));
-	return TheDynamicMemoryAllocator->allocateBytesDoNotZero(a, "malloc");
+	return TheDynamicMemoryAllocator->allocateBytesDoNotZero(checkedSize, "malloc");
 }
 #endif
 

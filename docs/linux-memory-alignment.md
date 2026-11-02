@@ -22,7 +22,12 @@ cmake --build /tmp/dma-san --target check_allocator -j2
 ```
 
 Global overrides are explicitly excluded with GAMEMEMORY_NO_GLOBAL_OVERRIDES.
-Global size_t narrowing, deterministic allocation failures and exception cleanup,
+Global entry points now check size_t narrowing before initialization, including
+calloc product overflow. Blob initialization failure destroys and system-frees the
+constructed blob. Repeated real overflow growth tests exercise this cleanup and
+pool recovery with leak detection enabled. Boundary helpers are tested; global
+overrides and STL startup paths are not runtime exercised by this harness.
+Remaining gates include
 debug guard placement with aligned padding, checkpoint/debug combinations, Windows
 runtime/VC6, startup recursion and engine headless startup remain gates. Debug
 layouts are not validated by this target and must not be enabled based on these

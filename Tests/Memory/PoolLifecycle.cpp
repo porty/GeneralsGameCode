@@ -20,6 +20,32 @@ CriticalSection *TheDmaCriticalSection = &dmaLock;
 void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
 int main()
 {
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        MemoryPool pool;
+        pool.init(nullptr, "failed growth", 32, 4, INT_MAX - 3);
+        void *blocks[4];
+        for (auto &p : blocks) p = pool.allocateBlockImplementation();
+        bool rejected = false;
+        try { pool.allocateBlockImplementation(); }
+        catch (ErrorCode error) { CHECK(error == ERROR_OUT_OF_MEMORY); rejected = true; }
+        CHECK(rejected);
+        CHECK(pool.getUsedBlockCount() == 4);
+        for (auto p : blocks) pool.freeBlock(p);
+        void *recovered = pool.allocateBlockImplementation();
+        pool.freeBlock(recovered);
+    }
+    CHECK(GameMemorySize::fromSize(INT_MAX) == INT_MAX);
+    CHECK(GameMemorySize::productFromSize(0, static_cast<size_t>(-1)) == 0);
+    for (size_t size : {static_cast<size_t>(INT_MAX) + 1, static_cast<size_t>(-1)}) {
+        bool rejected = false;
+        try { GameMemorySize::fromSize(size); }
+        catch (ErrorCode error) { CHECK(error == ERROR_OUT_OF_MEMORY); rejected = true; }
+        CHECK(rejected);
+        rejected = false;
+        try { GameMemorySize::productFromSize(size, size); }
+        catch (ErrorCode error) { CHECK(error == ERROR_OUT_OF_MEMORY); rejected = true; }
+        CHECK(rejected);
+    }
     MemoryPoolFactory factory;
     factory.init();
     DynamicMemoryAllocator *dma = factory.createDynamicMemoryAllocator(0, nullptr);

@@ -1,5 +1,7 @@
 # Experimental native Linux amd64
 
+See the [implementation plan](linux-amd64-plan.md) for staged work, ABI requirements and acceptance gates.
+
 This is port development infrastructure, not a working game release. The preset selects Zero Hour and disables the authoring tools. It does not use vcpkg or select a Windows toolchain.
 
 On Linux x86-64, provide CMake 3.28 or newer, Ninja, a native C and C++ compiler, Git, and `file`. Configuration may download dependencies and therefore needs network access. No packages are installed by the check. Use a fresh build directory when changing compilers or toolchains.

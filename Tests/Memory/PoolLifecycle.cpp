@@ -5,13 +5,46 @@
 #include "Common/CriticalSection.h"
 #include <cstddef>
 #include <cstdint>
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <climits>
+#include <initializer_list>
+#include "Common/GameMemorySize.h"
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "check failed: %s:%d: %s\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
 #include <new>
 CriticalSection poolLock, dmaLock;
 CriticalSection *TheMemoryPoolCriticalSection = &poolLock;
 CriticalSection *TheDmaCriticalSection = &dmaLock;
+// Standalone configuration callback: retain the requested pool counts.
+void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
 int main()
 {
+    MemoryPoolFactory factory;
+    factory.init();
+    DynamicMemoryAllocator *dma = factory.createDynamicMemoryAllocator(0, nullptr);
+    const int sizes[] = {0, 1, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257, 512, 513, 1024, 1025, 4097};
+    for (int pass = 0; pass < 3; ++pass) {
+        void *blocks[sizeof(sizes)/sizeof(sizes[0])];
+        for (unsigned i = 0; i < sizeof(sizes)/sizeof(sizes[0]); ++i) {
+            blocks[i] = dma->allocateBytes(sizes[i], "lifecycle");
+            CHECK(reinterpret_cast<uintptr_t>(blocks[i]) % alignof(std::max_align_t) == 0);
+            for (int j = 0; j < sizes[i]; ++j) CHECK(static_cast<unsigned char *>(blocks[i])[j] == 0);
+            std::memset(blocks[i], 0xa5, sizes[i]);
+        }
+        for (auto block : blocks) dma->freeBytes(block);
+    }
+    for (int invalid : {-1, INT_MAX}) {
+        bool rejected = false;
+        try { dma->allocateBytes(invalid, "invalid"); } catch (...) { rejected = true; }
+        CHECK(rejected);
+    }
+    dma->freeBytes(nullptr);
+    factory.destroyDynamicMemoryAllocator(dma);
+    CHECK(GameMemorySize::add(INT_MAX, 0) == INT_MAX);
+    bool overflow = false;
+    try { GameMemorySize::multiply(INT_MAX, 2); } catch (...) { overflow = true; }
+    CHECK(overflow);
     for (int size = 1; size < 100; ++size) {
         MemoryPool pool;
         pool.init(nullptr, "alignment", size, 4, 4);
@@ -19,13 +52,13 @@ int main()
         for (int pass = 0; pass < 2; ++pass) {
             for (auto &p : blocks) {
                 p = pool.allocateBlockImplementation();
-                assert(reinterpret_cast<uintptr_t>(p) % alignof(std::max_align_t) == 0);
+                CHECK(reinterpret_cast<uintptr_t>(p) % alignof(std::max_align_t) == 0);
                 if (pool.getAllocationSize() >= sizeof(std::max_align_t))
                     new (p) std::max_align_t{};
             }
-            assert(pool.getUsedBlockCount() == 20);
+            CHECK(pool.getUsedBlockCount() == 20);
             for (auto p : blocks) pool.freeBlock(p);
-            assert(pool.getUsedBlockCount() == 0);
+            CHECK(pool.getUsedBlockCount() == 0);
         }
     }
 }

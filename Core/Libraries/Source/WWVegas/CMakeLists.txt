@@ -1,13 +1,15 @@
 # Interface libraries to set common defines and includes, avoid duplication later
 add_library(core_wwcommon INTERFACE)
 
-target_link_libraries(core_wwcommon INTERFACE
-    d3d8lib
-    deps_dbghelp
-    deps_miles
-    deps_usp10
-    stlport
-)
+target_link_libraries(core_wwcommon INTERFACE stlport)
+if(WIN32)
+    target_link_libraries(core_wwcommon INTERFACE
+        d3d8lib
+        deps_dbghelp
+        deps_miles
+        deps_usp10
+    )
+endif()
 
 target_include_directories(core_wwcommon INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}

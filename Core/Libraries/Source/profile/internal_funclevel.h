@@ -29,7 +29,9 @@
 
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 class ProfileFuncLevelTracer
 {
@@ -89,13 +91,13 @@ public:
   struct Profile
   {
     /// call count
-    __int64 callCount;
+    DebugInt64 callCount;
 
     /// pure time
-    __int64 tickPure;
+    DebugInt64 tickPure;
 
     /// total time
-    __int64 tickTotal;
+    DebugInt64 tickTotal;
 
     /// caller list
     UnsignedMap caller;
@@ -267,10 +269,10 @@ private:
     unsigned retVal;
 
     /// enter tick count
-    __int64 tickEnter;
+    DebugInt64 tickEnter;
 
     /// time spend in called functions
-    __int64 tickSubTime;
+    DebugInt64 tickSubTime;
   };
 
   /// map of functions

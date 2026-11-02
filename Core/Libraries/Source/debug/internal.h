@@ -30,7 +30,9 @@
 #pragma once
 
 // make sure we're not omitting the frame pointer
+#ifdef _MSC_VER
 #pragma optimize("y",off)
+#endif
 
 // We're doing our own little internal asserts for full debug
 // builds (until this library is proven & stable)

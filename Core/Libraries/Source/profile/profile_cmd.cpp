@@ -168,7 +168,7 @@ bool ProfileCmdInterface::Execute(class Debug& dbg, const char *cmd, CommandMode
   // command: caller
   if (strcmp(cmd,"caller") == 0)
   {
-#ifdef HAS_PROFILE
+#if defined(HAS_PROFILE) && defined(_WIN32)
     if (argn)
     {
       if (*argv[0]=='+')
@@ -180,6 +180,8 @@ bool ProfileCmdInterface::Execute(class Debug& dbg, const char *cmd, CommandMode
       dbg << "Record caller: " << (ProfileFuncLevelTracer::recordCaller?"on":"off");
     else
       dbg << (ProfileFuncLevelTracer::recordCaller?"1":"0");
+#else
+    dbg << "Function instrumentation is unavailable in this build.\n";
 #endif
 
     return true;

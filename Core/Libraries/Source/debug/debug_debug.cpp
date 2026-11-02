@@ -29,10 +29,20 @@
 
 #include "debug/debug.h"
 #include "internal.h"
+#ifdef _WIN32
 #include "internal_except.h"
+#endif
 #include "internal_io.h"
 #include <stdlib.h>
+#include <stdarg.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <chrono>
+#include <ctime>
+#include <unistd.h>
+#include "native_support.h"
+#endif
 #include <Utility/stdio_adapter.h>
 #include <Utility/stringex.h>
 #include <new>      // needed for placement new prototype
@@ -54,15 +64,15 @@ void *Debug::PreStatic=&Debug::PreStaticInit;
 #pragma data_seg(".CRT$XCY")
 void *Debug::PostStatic=&Debug::PostStaticInit;
 #pragma data_seg()
-#elif defined(__GNUC__) && defined(_WIN32)
-// For GCC/MinGW-w64 targeting Windows, use constructor attributes
+#elif defined(__GNUC__)
+// GCC (including MinGW) provides constructor priorities.
 // Use priority 101 for PreStatic (very early) and 65434 for PostStatic (very late)
-void __attribute__((constructor(101))) GccPreStaticInit() { Debug::PreStaticInit(); }
-void __attribute__((constructor(65434))) GccPostStaticInit() { Debug::PostStaticInit(); }
+void GccPreStaticInit() { Debug::PreStaticInit(); }
+void GccPostStaticInit() { Debug::PostStaticInit(); }
 void *Debug::PreStatic = nullptr;
 void *Debug::PostStatic = nullptr;
 #else
-#error "Unsupported compiler or platform. This code requires MSVC or GCC/MinGW-w64 targeting Windows."
+#error "Unsupported compiler: debug startup requires MSVC or GCC-compatible constructors."
 #endif
 
 Debug::LogDescription::LogDescription(const char *fileOrGroup, const char *description)
@@ -74,7 +84,7 @@ Debug::LogDescription::LogDescription(const char *fileOrGroup, const char *descr
 Debug Debug::Instance;
 
 // more class static members
-unsigned Debug::curStackFrame;
+DebugAddress Debug::curStackFrame;
 
 // this constructor is empty on purpose because all construction
 // work is done in PreStaticInit (and some in PostStaticInit)
@@ -119,7 +129,9 @@ void Debug::PreStaticInit()
   Instance.m_fillChar=' ';
 
   /// install exception handler
+#ifdef _WIN32
   SetUnhandledExceptionFilter(DebugExceptionhandler::ExceptionFilter);
+#endif
 }
 
 void Debug::PostStaticInit()
@@ -127,16 +139,27 @@ void Debug::PostStaticInit()
   InstallExceptionHandler();
 
   // register our default IO classes
+#ifdef _WIN32
   AddIOFactory("con","Console window",DebugIOCon::Create);
+#else
+  AddIOFactory("con","Standard error (output only)",DebugIOCon::Create);
+#endif
   AddIOFactory("flat","Flat local file(s)",DebugIOFlat::Create);
+#ifdef _WIN32
   AddIOFactory("net","Network via named pipe",DebugIONet::Create);
+#endif
+#ifdef _WIN32
   AddIOFactory("ods","OutputDebugString function",DebugIOOds::Create);
+#else
+  AddIOFactory("ods","Standard error debug output",DebugIOOds::Create);
+#endif
 
   // add debug command handler
   AddCommands("debug",new (DebugAllocMemory(sizeof(DebugCmdInterfaceDebug))) DebugCmdInterfaceDebug);
 
   /// exec dbgcmd file
   char ioBuffer[2048];
+#ifdef _WIN32
   GetModuleFileName(nullptr,ioBuffer,sizeof(ioBuffer));
   char *q=strrchr(ioBuffer,'.');
   if (q)
@@ -148,14 +171,35 @@ void Debug::PostStaticInit()
                       FILE_ATTRIBUTE_NORMAL,nullptr);
   if (h!=INVALID_HANDLE_VALUE)
   {
+#else
+  ssize_t pathLength=readlink("/proc/self/exe",ioBuffer,sizeof(ioBuffer)-8);
+  FILE *h=nullptr;
+  if (pathLength>0)
+  {
+    ioBuffer[pathLength]=0;
+    strcat(ioBuffer,".dbgcmd");
+    h=fopen(ioBuffer,"rb");
+  }
+  if (!h) h=fopen("default.dbgcmd","rb");
+  if (h)
+  {
+#endif
     char cmdBuffer[512];
     unsigned long ioCur=0,ioUsed=0,cmdCur=0;
+#ifdef _WIN32
     ReadFile(h,ioBuffer,sizeof(ioBuffer),&ioUsed,nullptr);
+#else
+    ioUsed=fread(ioBuffer,1,sizeof(ioBuffer),h);
+#endif
     for (;;)
     {
       if (ioCur==ioUsed)
       {
+#ifdef _WIN32
         ReadFile(h,ioBuffer,sizeof(ioBuffer),&ioUsed,nullptr);
+#else
+        ioUsed=fread(ioBuffer,1,sizeof(ioBuffer),h);
+#endif
         ioCur=0;
       }
       if (ioCur==ioUsed||ioBuffer[ioCur]=='\n'||ioBuffer[ioCur]=='\r')
@@ -176,7 +220,11 @@ void Debug::PostStaticInit()
         ioCur++;
       }
     }
+#ifdef _WIN32
     CloseHandle(h);
+#else
+    fclose(h);
+#endif
   }
   else
   {
@@ -195,6 +243,7 @@ void Debug::PostStaticInit()
     }
   }
 
+#ifdef _WIN32
   // check: are we using an old dbghelp.dll?
   if (DebugStackwalk::IsOldDbghelp())
   {
@@ -213,6 +262,7 @@ void Debug::PostStaticInit()
     // flush output only if there is already an active I/O class
     Instance.FlushOutput(false);
   }
+#endif
 }
 
 void Debug::StaticExit()
@@ -293,7 +343,7 @@ void Debug::InstallExceptionHandler()
   // MinGW-w64 doesn't support _set_se_translator, use Vectored Exception Handler
   AddVectoredExceptionHandler(1, LocalVectoredExceptionHandler);
 #else
-  #error "Unsupported compiler for exception handling"
+  // Native faults are handled by the OS/core debugger; no Windows SEH installed.
 #endif
 }
 
@@ -306,7 +356,7 @@ bool Debug::SkipNext()
 
   // do not implement this function inline, we do need
   // a valid frame pointer here!
-  unsigned help;
+  DebugAddress help;
 #if defined(_MSC_VER)
   __asm
   {
@@ -322,7 +372,7 @@ bool Debug::SkipNext()
     : "memory"
   );
 #else
-  #error "Unsupported compiler or architecture for inline assembly"
+  help=reinterpret_cast<DebugAddress>(__builtin_extract_return_addr(__builtin_return_address(0)));
 #endif
   curStackFrame=help;
 
@@ -409,6 +459,13 @@ bool Debug::AssertDone()
     operator<<("\n\n");
     FlushOutput();
 
+#ifndef _WIN32
+    fputs(help,stderr);
+    fflush(stderr);
+    for (IOFactoryListEntry *io=firstIOFactory;io;io=io->next)
+      if (io->io) io->io->EmergencyFlush();
+    abort();
+#else
     // show dialog box only if running windowed
     if (IsWindowed())
     {
@@ -428,7 +485,7 @@ bool Debug::AssertDone()
             // build 'pattern'
             char help[200];
             __ASSERT(strlen(curFrameEntry->fileOrGroup)<190);
-            wsprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
+            sprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
                                    curFrameEntry->line);
             AddPatternEntry(FrameTypeAssert,false,help);
             curFrameEntry->status=Skip;
@@ -465,13 +522,14 @@ bool Debug::AssertDone()
         // build 'pattern'
         char help[200];
         __ASSERT(strlen(curFrameEntry->fileOrGroup)<190);
-        wsprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
+        sprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
                                curFrameEntry->line);
         AddPatternEntry(FrameTypeAssert,false,help);
 
         curFrameEntry->status=Skip;
       }
     }
+#endif
   }
 
   curFrameEntry=nullptr;
@@ -549,7 +607,7 @@ bool Debug::CheckDone()
       // build 'pattern'
       char help[200];
       __ASSERT(strlen(curFrameEntry->fileOrGroup)<190);
-      wsprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
+      sprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
                              curFrameEntry->line);
       AddPatternEntry(FrameTypeCheck,false,help);
 
@@ -618,7 +676,7 @@ Debug& Debug::CrashBegin(const char *file, int line)
   Instance.curFrameEntry=Instance.GetFrameEntry(curStackFrame,FrameTypeAssert,file,line);
   if (Instance.curFrameEntry->status==NoSkip)
   {
-    Instance.StartOutput(DebugIOInterface::StringType::Crash,"%s(%i)",file,line);
+    Instance.StartOutput(DebugIOInterface::StringType::Crash,"%s(%i)",file?file:"",line);
     ++Instance.curFrameEntry->hits;
 
     Instance << "\n" << RepeatChar('=',80) << "\n";
@@ -682,6 +740,16 @@ bool Debug::CrashDone(bool die)
     operator<<("\n\n");
     FlushOutput();
 
+#ifndef _WIN32
+    fputs(help,stderr);
+    fflush(stderr);
+    if (die) {
+      for (IOFactoryListEntry *io=firstIOFactory;io;io=io->next)
+        if (io->io) io->io->EmergencyFlush();
+      _exit(1);
+    }
+    DebugFreeMemory(help);
+#else
     // now display message, wait for user input
 #ifdef HAS_LOGS
     // show dialog box only if running windowed
@@ -705,7 +773,7 @@ bool Debug::CrashDone(bool die)
               // build 'pattern'
               char help[200];
               __ASSERT(strlen(curFrameEntry->fileOrGroup)<190);
-              wsprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
+              sprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
                                      curFrameEntry->line);
               AddPatternEntry(FrameTypeAssert,false,help);
               curFrameEntry->status=Skip;
@@ -742,7 +810,7 @@ bool Debug::CrashDone(bool die)
           // build 'pattern'
           char help[200];
           __ASSERT(strlen(curFrameEntry->fileOrGroup)<190);
-          wsprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
+          sprintf(help,"%s(%i)",curFrameEntry->fileOrGroup,
                                  curFrameEntry->line);
           AddPatternEntry(FrameTypeAssert,false,help);
 
@@ -758,6 +826,7 @@ bool Debug::CrashDone(bool die)
       curFrameEntry=nullptr;
       _exit(1);
     }
+#endif
   }
 
   curFrameEntry=nullptr;
@@ -815,7 +884,7 @@ Debug& Debug::operator<<(unsigned val)
   // usually having a fixed size buffer and a function
   // that doesn't check for buffer overflow isn't a good idea
   // but in this case we know how long it can be at max...
-  char help[32+1]; // 32 digits, NUL
+  char help[8*sizeof(unsigned long)+1]; // all digits, NUL
   AddOutput(m_prefix,strlen(m_prefix));
   return (*this) << _ultoa(val,help,m_radix);
 }
@@ -825,9 +894,13 @@ Debug& Debug::operator<<(long val)
   // usually having a fixed size buffer and a function
   // that doesn't check for buffer overflow isn't a good idea
   // but in this case we know how long it can be at max...
-  char help[1+32+1]; // sign, 32 digits, NUL
+  char help[1+8*sizeof(long)+1]; // sign, all digits, NUL
   AddOutput(m_prefix,strlen(m_prefix));
+#ifdef _WIN32
   return (*this) << _itoa(val,help,m_radix);
+#else
+  return (*this) << _i64toa(val,help,m_radix);
+#endif
 }
 
 Debug& Debug::operator<<(unsigned long val)
@@ -835,7 +908,7 @@ Debug& Debug::operator<<(unsigned long val)
   // usually having a fixed size buffer and a function
   // that doesn't check for buffer overflow isn't a good idea
   // but in this case we know how long it can be at max...
-  char help[32+1]; // 32 digits, NUL
+  char help[8*sizeof(unsigned long)+1]; // all digits, NUL
   AddOutput(m_prefix,strlen(m_prefix));
   return (*this) << _ultoa(val,help,m_radix);
 }
@@ -881,7 +954,7 @@ Debug& Debug::operator<<(unsigned short val)
   return (*this) << _itoa(val,help,m_radix);
 }
 
-Debug& Debug::operator<<(__int64 val)
+Debug& Debug::operator<<(DebugInt64 val)
 {
   // usually having a fixed size buffer and a function
   // that doesn't check for buffer overflow isn't a good idea
@@ -891,7 +964,7 @@ Debug& Debug::operator<<(__int64 val)
   return (*this) << _i64toa(val,help,m_radix);
 }
 
-Debug& Debug::operator<<(unsigned __int64 val)
+Debug& Debug::operator<<(DebugUInt64 val)
 {
   // usually having a fixed size buffer and a function
   // that doesn't check for buffer overflow isn't a good idea
@@ -906,7 +979,7 @@ Debug& Debug::operator<<(const void *ptr)
   (*this) << "ptr:";
   if (ptr)
   {
-    char help[9];
+    char help[2*sizeof(void *)+1];
     (*this) << "0x" << _ultoa((unsigned long)ptr,help,16);
   }
   else
@@ -938,8 +1011,12 @@ Debug& Debug::operator<<(const MemDump &dump)
   for (unsigned i=0;i<dump.m_numItems;i+=itemPerLine,cur+=itemPerLine*dump.m_bytePerItem)
   {
     // address
-    char buf[9];
-    sprintf(buf,"%08x",dump.m_absAddr?unsigned(cur):cur-dump.m_startPtr);
+    char buf[2*sizeof(void *)+1];
+#ifdef _WIN32
+    sprintf(buf,"%08x",dump.m_absAddr?unsigned(cur):unsigned(cur-dump.m_startPtr));
+#else
+    snprintf(buf,sizeof(buf),"%08lx",dump.m_absAddr?reinterpret_cast<unsigned long>(cur):static_cast<unsigned long>(cur-dump.m_startPtr));
+#endif
     operator<<(buf);
 
     // items
@@ -954,11 +1031,13 @@ Debug& Debug::operator<<(const MemDump &dump)
         for (unsigned l=dump.m_bytePerItem;l;--l)
           operator<<("  ");
       }
+#ifdef _WIN32
       else if (IsBadReadPtr(curByte,dump.m_bytePerItem))
       {
         for (unsigned l=dump.m_bytePerItem;l;--l)
           operator<<("??");
       }
+#endif
       else
       {
         curByte+=dump.m_bytePerItem;
@@ -979,11 +1058,13 @@ Debug& Debug::operator<<(const MemDump &dump)
     {
       if (k+i>=dump.m_numItems)
         break;
+#ifdef _WIN32
       else if (IsBadReadPtr(curByte,dump.m_bytePerItem))
       {
         for (unsigned l=dump.m_bytePerItem;l;--l)
           operator<<("?");
       }
+#endif
       else
       {
         buf[1]=0;
@@ -1007,7 +1088,7 @@ Debug& Debug::operator<<(HResult hres)
     if (hrTranslators[k].func(*this,hres.m_hresult,hrTranslators[k].user))
       return *this;
   (*this) << "HResult:0x";
-  char help[9];
+  char help[2*sizeof(void *)+1];
   return (*this) << _ultoa(hres.m_hresult,help,16);
 }
 
@@ -1017,9 +1098,9 @@ bool Debug::IsLogEnabled(const char *fileOrGroup)
   // to be used from the D_ISLOG macros only and those guarantee
   // that we are having real static strings let's use
   // that strings address as frame address...
-  FrameHashEntry *e=Instance.LookupFrame((unsigned)fileOrGroup);
+  FrameHashEntry *e=Instance.LookupFrame((DebugAddress)fileOrGroup);
   if (!e)
-    e=Instance.AddFrameEntry((unsigned)fileOrGroup,FrameTypeLog,fileOrGroup,0);
+    e=Instance.AddFrameEntry((DebugAddress)fileOrGroup,FrameTypeLog,fileOrGroup,0);
   if (e->status==Unknown)
     Instance.UpdateFrameStatus(*e);
   return e->status==NoSkip;
@@ -1202,7 +1283,7 @@ void Debug::Update()
   }
 }
 
-Debug::FrameHashEntry* Debug::AddFrameEntry(unsigned addr, unsigned type,
+Debug::FrameHashEntry* Debug::AddFrameEntry(DebugAddress addr, unsigned type,
                                             const char *fileOrGroup, int line)
 {
   __ASSERT(LookupFrame(addr)==nullptr);
@@ -1250,7 +1331,7 @@ void Debug::UpdateFrameStatus(FrameHashEntry &entry)
   char help[512];
   if (entry.frameType==FrameTypeAssert||
       entry.frameType==FrameTypeCheck)
-    wsprintf(help,"%s(%i)",entry.fileOrGroup,entry.line);
+    sprintf(help,"%s(%i)",entry.fileOrGroup?entry.fileOrGroup:"",entry.line);
   else
     strlcpy(help, entry.fileOrGroup, sizeof(help));
 
@@ -1318,7 +1399,7 @@ void Debug::StartOutput(DebugIOInterface::StringType type, const char *fmt, ...)
   // potentially dangerous (fixed string buffer...)
   va_list va;
   va_start(va,fmt);
-  wvsprintf(curSource,fmt,va);
+  vsnprintf(curSource,sizeof(curSource),fmt,va);
   va_end(va);
   __ASSERT(curSource[sizeof(curSource)-1]==0);
 }
@@ -1339,12 +1420,20 @@ void Debug::AddOutput(const char *str, unsigned remainingLen)
       // add timestamp now?
       if (ioBuffer[curType].lastWasCR)
       {
+        char ts[40];
+#ifdef _WIN32
         SYSTEMTIME systime;
         GetLocalTime(&systime);
-
-        char ts[40];
-        wsprintf(ts,"[%02i:%02i.%02i.%03i] ",systime.wHour,systime.wMinute,
+        sprintf(ts,"[%02i:%02i.%02i.%03i] ",systime.wHour,systime.wMinute,
                       systime.wSecond,systime.wMilliseconds);
+#else
+        const auto now=std::chrono::system_clock::now();
+        const time_t seconds=std::chrono::system_clock::to_time_t(now);
+        tm local{};
+        localtime_r(&seconds,&local);
+        const auto millis=std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()%1000;
+        snprintf(ts,sizeof(ts),"[%02i:%02i.%02i.%03i] ",local.tm_hour,local.tm_min,local.tm_sec,int(millis));
+#endif
 
         unsigned tsLen=strlen(ts);
         memcpy(ioBuffer[curType].buffer+ioBuffer[curType].used,ts,tsLen+1);
@@ -1352,7 +1441,7 @@ void Debug::AddOutput(const char *str, unsigned remainingLen)
       }
 
       // search for next '\n'
-      const char *p=strchr(str,'\n');
+      const char *p=static_cast<const char *>(memchr(str,'\n',remainingLen));
       p=p?p+1:str+remainingLen;
       len=p-str;
     }
@@ -1368,8 +1457,9 @@ void Debug::AddOutput(const char *str, unsigned remainingLen)
     }
 
     // add to buffer (with NUL)
-    memcpy(ioBuffer[curType].buffer+ioBuffer[curType].used,str,len+1);
+    memcpy(ioBuffer[curType].buffer+ioBuffer[curType].used,str,len);
     ioBuffer[curType].used+=len;
+    ioBuffer[curType].buffer[ioBuffer[curType].used]=0;
 
     // last char CR?
     ioBuffer[curType].lastWasCR=str[len-1]=='\n';
@@ -1421,12 +1511,20 @@ void Debug::FlushOutput(bool defaultLog)
 #ifdef HAS_LOGS
     // then force output to a very simple default log file
     // (non-Release builds only)
+#ifdef _WIN32
     HANDLE h=CreateFile("default.log",GENERIC_WRITE,0,nullptr,
                         OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     SetFilePointer(h,0,nullptr,FILE_END);
     DWORD dwDummy;
     WriteFile(h,ioBuffer[curType].buffer,strlen(ioBuffer[curType].buffer),&dwDummy,nullptr);
     CloseHandle(h);
+#else
+    if (FILE *h=fopen("default.log","ab"))
+    {
+      fputs(ioBuffer[curType].buffer,h);
+      fclose(h);
+    }
+#endif
 #endif
   }
 
@@ -1653,6 +1751,7 @@ void Debug::ExecCommand(const char *cmdstart, const char *cmdend)
   DebugFreeMemory(strbuf);
 }
 
+#ifdef _WIN32
 // little helper to get app window
 static BOOL CALLBACK EnumThreadWndProc(HWND hwnd, LPARAM lParam)
 {
@@ -1681,12 +1780,16 @@ bool Debug::IsWindowed()
   return m_isWindowed>0;
 }
 
+#else
+bool Debug::IsWindowed() { return false; }
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 
 // And finally for a little list of C/C++ runtime replacement functions.
 
 // Abort process due to fatal heap error
-void __cdecl _heap_abort()
+void _heap_abort()
 {
   DCRASH_RELEASE("Fatal heap error.");
 }

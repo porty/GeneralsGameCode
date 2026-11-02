@@ -34,11 +34,17 @@
 #include "internal_highlevel.h"
 #include "internal_cmd.h"
 #include "internal_result.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <chrono>
+#endif
 
 #if !(defined(_MSC_VER) && _MSC_VER < 1300)
 #include <atomic>
+#ifdef _WIN32
 #include <Utility/intrin_compat.h>
+#endif
 #endif
 
 class ProfileFastCS
@@ -46,7 +52,9 @@ class ProfileFastCS
   ProfileFastCS(const ProfileFastCS&) FUNCTION_DELETE;
   ProfileFastCS& operator=(const ProfileFastCS&) FUNCTION_DELETE;
 
+#ifdef _WIN32
 	static HANDLE testEvent;
+#endif
 
 #if defined(_MSC_VER) && _MSC_VER < 1300
 	volatile unsigned m_Flag;
@@ -137,7 +145,7 @@ void *ProfileAllocMemory(unsigned numBytes);
 void *ProfileReAllocMemory(void *oldPtr, unsigned newSize);
 void ProfileFreeMemory(void *ptr);
 
-__forceinline void ProfileGetTime(__int64 &t)
+inline void ProfileGetTime(DebugInt64 &t)
 {
 #if defined(_MSC_VER) && _MSC_VER < 1300
   __asm
@@ -152,6 +160,10 @@ __forceinline void ProfileGetTime(__int64 &t)
     pop eax
   };
 #else
-  t = static_cast<__int64>(_rdtsc());
+#ifdef _WIN32
+  t = static_cast<DebugInt64>(_rdtsc());
+#else
+  t=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
 #endif
 }

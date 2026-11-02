@@ -29,6 +29,12 @@
 
 #pragma once
 
+#if defined(__GNUC__)
+// Put priorities on the first declaration, before the friend declarations.
+void GccPreStaticInit() __attribute__((constructor(101)));
+void GccPostStaticInit() __attribute__((constructor(65434)));
+#endif
+
 /**
   \class Debug
 
@@ -566,7 +572,7 @@ DLOG( "My HResult is: " << Debug::HResult(SomeHRESULTValue) << "\n" );
     \param val signed 64 bit integer
     \return *this
   */
-  Debug& operator<<(__int64 val);
+  Debug& operator<<(DebugInt64 val);
 
   /** \internal
 
@@ -575,7 +581,7 @@ DLOG( "My HResult is: " << Debug::HResult(SomeHRESULTValue) << "\n" );
     \param val unsigned 64 bit integer
     \return *this
   */
-  Debug& operator<<(unsigned __int64 val);
+  Debug& operator<<(DebugUInt64 val);
 
   /** \internal
 
@@ -731,8 +737,8 @@ DLOG( "My HResult is: " << Debug::HResult(SomeHRESULTValue) << "\n" );
   void WriteBuildInfo();
 
 private:
-#if defined(__GNUC__) && defined(_WIN32)
-  // For GCC/MinGW-w64 targeting Windows, allow constructor functions to call init methods
+#if defined(__GNUC__)
+  // Allow GCC constructor-priority functions to call the initialization methods.
   friend void GccPreStaticInit();
   friend void GccPostStaticInit();
 #endif
@@ -872,7 +878,7 @@ private:
   CmdInterfaceListEntry *firstCmdGroup;
 
   /// \internal current stack frame (used by SkipNext)
-  static unsigned curStackFrame;
+  static DebugAddress curStackFrame;
 
   /** \internal
 
@@ -920,7 +926,7 @@ private:
     FrameHashEntry *next;
 
     /// frame address
-    unsigned frameAddr;
+    DebugAddress frameAddr;
 
     /// frame type (FrameTypeAssert, FrameTypeCheck, or FrameTypeLog)
     unsigned frameType;
@@ -960,7 +966,7 @@ private:
     \param addr frame address
     \return FrameHashEntry found or 0 if nothing found
   */
-  __forceinline FrameHashEntry *LookupFrame(unsigned addr)
+  inline FrameHashEntry *LookupFrame(DebugAddress addr)
   {
     for (FrameHashEntry *e=frameHash[addr%FRAME_HASH_SIZE];e;e=e->next)
       if (e->frameAddr==addr)
@@ -980,7 +986,7 @@ private:
     \param line line number
     \return the entry just added
   */
-  FrameHashEntry *AddFrameEntry(unsigned addr, unsigned type,
+  FrameHashEntry *AddFrameEntry(DebugAddress addr, unsigned type,
                                 const char *fileOrGroup, int line);
 
   /** \internal
@@ -1002,7 +1008,7 @@ private:
     \param line line number
     \return the entry just added (or the already existing entry)
   */
-  FrameHashEntry *GetFrameEntry(unsigned addr, unsigned type,
+  FrameHashEntry *GetFrameEntry(DebugAddress addr, unsigned type,
                                 const char *fileOrGroup, int line)
   {
     FrameHashEntry *e=LookupFrame(addr);

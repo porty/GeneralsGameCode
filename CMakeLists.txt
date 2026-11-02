@@ -79,6 +79,15 @@ else()
     add_library(core_profile_tracy INTERFACE)
 endif()
 
+option(RTS_BUILD_NATIVE_FOUNDATION_TESTS "Build standalone Linux amd64 foundation tests" OFF)
+if(RTS_BUILD_NATIVE_FOUNDATION_TESTS)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
+        OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+        message(FATAL_ERROR "Native foundation tests require Linux amd64")
+    endif()
+    enable_testing()
+endif()
+
 if(RTS_BUILD_OPTION_TESTS)
     # Must come before the subdirectories that add tests.
     enable_testing()
@@ -94,6 +103,10 @@ add_subdirectory(Dependencies)
 add_subdirectory(resources)
 
 add_subdirectory(Core)
+
+if(RTS_BUILD_NATIVE_FOUNDATION_TESTS)
+    add_subdirectory(Tests/Native)
+endif()
 
 # Add main build targets
 if(RTS_BUILD_ZEROHOUR)

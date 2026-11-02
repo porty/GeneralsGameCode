@@ -18,6 +18,9 @@
 
 #pragma once
 
+#include <wctype.h>
+#include <wchar.h>
+
 #include <string.h>
 #include <ctype.h>
 

@@ -43,7 +43,15 @@
 // ----------------------------------------------------------------------------
 
 // SYSTEM INCLUDES
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <limits.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <Utility/thread_compat.h>
+#include <Utility/time_compat.h>
+#endif
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,13 +92,20 @@
 // because DebugInit can be called during static module initialization before the main function is called.
 #ifdef DEBUG_LOGGING
 static FILE *theLogFile = nullptr;
-static char theLogFileName[ _MAX_PATH ];
-static char theLogFileNamePrev[ _MAX_PATH ];
+#ifdef _WIN32
+static const size_t DebugPathCapacity = _MAX_PATH;
+#else
+static const size_t DebugPathCapacity = PATH_MAX;
+#endif
+static char theLogFileName[ DebugPathCapacity ];
+static char theLogFileNamePrev[ DebugPathCapacity ];
 #endif
 #define LARGE_BUFFER	8192
 static char theBuffer[ LARGE_BUFFER ];	// make it big to avoid weird overflow bugs in debug mode
 static int theDebugFlags = 0;
+#ifdef _WIN32
 static DWORD theMainThreadID = 0;
+#endif
 static DebugCrashHandler theCrashHandler = nullptr;
 #ifdef ALLOW_DEBUG_UTILS
 static DebugIgnoreAssertsQuery theIgnoreAssertsQuery = nullptr;
@@ -102,8 +117,26 @@ static DebugLogHandler theLogHandler = nullptr;
 #if defined(DEBUG_LOGGING) && defined(DEBUG_THREADSAFE)
 // Created in DebugInit and never deleted, because other threads can be inside a log function
 // when DebugShutdown is called.
+#ifdef _WIN32
 static CRITICAL_SECTION theLogCriticalSection;
 static bool theLogCriticalSectionInitialized = false;
+#else
+// Constant initialization is safe even when logging starts from static constructors.
+static pthread_mutex_t theLogCriticalSection;
+static pthread_once_t theLogCriticalSectionOnce = PTHREAD_ONCE_INIT;
+static void initializeLogMutex()
+{
+    pthread_mutexattr_t attr;
+    if (pthread_mutexattr_init(&attr) != 0 ||
+        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE) != 0 ||
+        pthread_mutex_init(&theLogCriticalSection, &attr) != 0)
+    {
+        fputs("Cannot initialize debug log mutex\n", stderr);
+        abort();
+    }
+    pthread_mutexattr_destroy(&attr);
+}
+#endif
 #endif
 // ----------------------------------------------------------------------------
 // PUBLIC DATA
@@ -128,7 +161,7 @@ static void prepBuffer(char *buffer);
 static void doLogOutput(const char *buffer);
 static void doLogOutput(const char *buffer, const char *endline);
 #endif
-#ifdef DEBUG_CRASHING
+#if defined(DEBUG_CRASHING) && defined(_WIN32)
 static int doCrashBox(const char *buffer, Bool logResult);
 #endif
 static void whackFunnyCharacters(char *buf);
@@ -148,6 +181,7 @@ inline Bool ignoringAsserts()
 }
 
 // ----------------------------------------------------------------------------
+#ifdef _WIN32
 inline HWND getThreadHWND()
 {
 	if (theMainThreadID == GetCurrentThreadId() && theMainWindowQuery != nullptr)
@@ -165,26 +199,45 @@ static int MessageBoxWrapper( LPCSTR lpText, LPCSTR lpCaption, UINT uType )
 }
 #endif
 
+static void reportDebugWarning(const char *message)
+{
+#ifdef _WIN32
+    MessageBoxWrapper(message, "", MB_OK|MB_TASKMODAL);
+#else
+    fprintf(stderr, "%s\n", message);
+#endif
+}
+#endif
+
 #if defined(DEBUG_LOGGING) && defined(DEBUG_THREADSAFE)
 // ----------------------------------------------------------------------------
-// Serializes the log functions. Does nothing before DebugInit.
+// Serializes the log functions. Windows initializes the lock in DebugInit;
+// native calls initialize it lazily, including calls from static constructors.
 class ScopedLogLock
 {
 public:
-	ScopedLogLock() : m_isLocked(theLogCriticalSectionInitialized)
-	{
-		if (m_isLocked)
-			::EnterCriticalSection(&theLogCriticalSection);
-	}
-
-	~ScopedLogLock()
-	{
-		if (m_isLocked)
-			::LeaveCriticalSection(&theLogCriticalSection);
-	}
-
+#ifdef _WIN32
+    ScopedLogLock() : m_isLocked(theLogCriticalSectionInitialized)
+    {
+        if (m_isLocked) ::EnterCriticalSection(&theLogCriticalSection);
+    }
+    ~ScopedLogLock()
+    {
+        if (m_isLocked) ::LeaveCriticalSection(&theLogCriticalSection);
+    }
 private:
-	const bool m_isLocked;
+    const bool m_isLocked;
+#else
+    ScopedLogLock()
+    {
+        if (pthread_once(&theLogCriticalSectionOnce, initializeLogMutex) != 0 ||
+            pthread_mutex_lock(&theLogCriticalSection) != 0)
+            abort();
+    }
+    ~ScopedLogLock() { pthread_mutex_unlock(&theLogCriticalSection); }
+#endif
+    ScopedLogLock(const ScopedLogLock&) FUNCTION_DELETE;
+    ScopedLogLock& operator=(const ScopedLogLock&) FUNCTION_DELETE;
 };
 #endif
 
@@ -211,7 +264,7 @@ static const char *getCurrentTimeString()
 static const char *getCurrentTickString()
 {
 	static char TheTickString[32];
-	snprintf(TheTickString, ARRAY_SIZE(TheTickString), "(T=%08lx)", ::GetTickCount());
+	snprintf(TheTickString, ARRAY_SIZE(TheTickString), "(T=%08lx)", static_cast<unsigned long>(::GetTickCount()));
 	return TheTickString;
 }
 
@@ -262,8 +315,12 @@ static void doLogOutput(const char *buffer, const char *endline)
 	// log message to dev studio output window
 	if (theDebugFlags & DEBUG_FLAG_LOG_TO_CONSOLE)
 	{
+#ifdef _WIN32
 		::OutputDebugString(buffer);
 		::OutputDebugString(endline);
+#else
+        fprintf(stderr, "%s%s", buffer, endline);
+#endif
 	}
 
 	if (theLogHandler != nullptr)
@@ -280,7 +337,7 @@ static void doLogOutput(const char *buffer, const char *endline)
 	we exit the app, break into debugger, or continue execution.
 */
 // ----------------------------------------------------------------------------
-#ifdef DEBUG_CRASHING
+#if defined(DEBUG_CRASHING) && defined(_WIN32)
 static int doCrashBox(const char *buffer, Bool logResult)
 {
 	int result;
@@ -343,7 +400,7 @@ static void doStackDump()
 // ----------------------------------------------------------------------------
 static void whackFunnyCharacters(char *buf)
 {
-	for (char *p = buf + strlen(buf) - 1; p >= buf; --p)
+	for (char *p = buf; *p; ++p)
 	{
 		// ok, these are naughty magic numbers, but I'm guessing you know ASCII....
 		if (*p >= 0 && *p < 32 && *p != 10 && *p != 13)
@@ -366,6 +423,9 @@ static void whackFunnyCharacters(char *buf)
 */
 void DebugInit(int flags)
 {
+#if defined(DEBUG_LOGGING) && defined(DEBUG_THREADSAFE) && !defined(_WIN32)
+    ScopedLogLock scopedLogLock;
+#endif
 //	if (theDebugFlags != 0)
 //		::MessageBox(nullptr, "Debug already inited", "", MB_OK|MB_APPLMODAL);
 
@@ -374,9 +434,11 @@ void DebugInit(int flags)
 	{
 		theDebugFlags = flags;
 
+#ifdef _WIN32
 		theMainThreadID = GetCurrentThreadId();
+#endif
 
-	#if defined(DEBUG_LOGGING) && defined(DEBUG_THREADSAFE)
+	#if defined(DEBUG_LOGGING) && defined(DEBUG_THREADSAFE) && defined(_WIN32)
 		if (!theLogCriticalSectionInitialized)
 		{
 			::InitializeCriticalSection(&theLogCriticalSection);
@@ -400,8 +462,21 @@ void DebugInit(int flags)
 */
 void DebugOpenLogFile(const char *prefix, const char *suffix)
 {
-	char dirbuf[ _MAX_PATH ];
+#ifdef DEBUG_THREADSAFE
+    ScopedLogLock scopedLogLock;
+#endif
+    char dirbuf[ DebugPathCapacity ];
+#ifdef _WIN32
 	::GetModuleFileName( nullptr, dirbuf, sizeof( dirbuf ) );
+#else
+    const ssize_t length = readlink("/proc/self/exe", dirbuf, sizeof(dirbuf) - 1);
+    if (length < 0 || static_cast<size_t>(length) >= sizeof(dirbuf) - 1)
+    {
+        reportDebugWarning("Cannot determine executable path for debug log");
+        return;
+    }
+    dirbuf[length] = 0;
+#endif
 	if (char *pEnd = getLastPathSeparator(dirbuf))
 	{
 		*(pEnd + 1) = 0;
@@ -453,7 +528,7 @@ void DebugLog(const char *format, ...)
 #endif
 
 	if (theDebugFlags == 0)
-		MessageBoxWrapper("DebugLog - Debug not inited properly", "", MB_OK|MB_TASKMODAL);
+		reportDebugWarning("DebugLog - Debug not inited properly");
 
 	prepBuffer(theBuffer);
 
@@ -464,7 +539,7 @@ void DebugLog(const char *format, ...)
 	va_end(args);
 
 	if (strlen(theBuffer) >= sizeof(theBuffer))
-		MessageBoxWrapper("String too long for debug buffer", "", MB_OK|MB_TASKMODAL);
+		reportDebugWarning("String too long for debug buffer");
 
 	whackFunnyCharacters(theBuffer);
 	doLogOutput(theBuffer);
@@ -480,7 +555,7 @@ void DebugLogRaw(const char *format, ...)
 #endif
 
 	if (theDebugFlags == 0)
-		MessageBoxWrapper("DebugLogRaw - Debug not inited properly", "", MB_OK|MB_TASKMODAL);
+		reportDebugWarning("DebugLogRaw - Debug not inited properly");
 
 	theBuffer[0] = 0;
 
@@ -490,7 +565,7 @@ void DebugLogRaw(const char *format, ...)
 	va_end(args);
 
 	if (strlen(theBuffer) >= sizeof(theBuffer))
-		MessageBoxWrapper("String too long for debug buffer", "", MB_OK|MB_TASKMODAL);
+		reportDebugWarning("String too long for debug buffer");
 
 	doLogOutput(theBuffer, "");
 }
@@ -561,6 +636,7 @@ void DebugCrash(const char *format, ...)
 		return;
 	}
 
+#ifdef _WIN32
 	strlcat(theCrashBuffer, "\n\nAbort->exception; Retry->debugger; Ignore->continue", ARRAY_SIZE(theCrashBuffer));
 
 	const int result = doCrashBox(theCrashBuffer, useLogging);
@@ -583,6 +659,18 @@ void DebugCrash(const char *format, ...)
 			theCrashIgnoredHandler();
 		}
 	}
+
+#else
+    if (ignoringAsserts())
+    {
+        if (TheCurrentIgnoreCrashPtr != nullptr) *TheCurrentIgnoreCrashPtr = 1;
+        if (theCrashIgnoredHandler != nullptr) theCrashIgnoredHandler();
+        return;
+    }
+    fprintf(stderr, "%s\n", theCrashBuffer);
+    fflush(stderr);
+    abort();
+#endif
 
 }
 #endif

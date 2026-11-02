@@ -6,6 +6,7 @@ set(DEBUG_SRC
     "Include/debug/debug_macro.h"
     "Include/debug/debug_stack.h"
     "Include/debug/debug.h"
+    "Include/debug/debug_types.h"
     "debug_cmd.cpp"
     "debug_debug.cpp"
     "debug_except.cpp"
@@ -21,21 +22,28 @@ set(DEBUG_SRC
     "internal.h"
 )
 
+if(NOT WIN32)
+    list(REMOVE_ITEM DEBUG_SRC debug_except.cpp debug_internal.cpp debug_io_con.cpp
+        debug_io_net.cpp debug_io_ods.cpp debug_stack.cpp internal_except.h)
+    list(APPEND DEBUG_SRC debug_native.cpp native_support.h)
+endif()
+
 add_library(core_debug STATIC)
 
 target_sources(core_debug PRIVATE ${DEBUG_SRC})
 
-target_include_directories(core_debug PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/Include
-)
+if(MSVC)
+    target_include_directories(core_debug PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+else()
+    # libstdc++ also has <debug/debug.h>; project headers use quoted includes.
+    target_compile_options(core_debug PUBLIC "SHELL:-iquote ${CMAKE_CURRENT_SOURCE_DIR}/Include")
+endif()
 
 target_precompile_headers(core_debug PRIVATE
     [["Precompiled/precompiled.h"]] # Must be first
     "Include/debug/debug.h"
     "internal.h"
-    "internal_except.h"
     "internal_io.h"
-    <windows.h>
 )
 
 target_link_libraries(core_debug PRIVATE
@@ -44,3 +52,11 @@ target_link_libraries(core_debug PRIVATE
     deps_utility
     stlport
 )
+
+if(NOT WIN32)
+    target_link_libraries(core_debug PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
+if(WIN32)
+    target_precompile_headers(core_debug PRIVATE "internal_except.h" <windows.h>)
+endif()

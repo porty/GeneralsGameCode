@@ -65,9 +65,11 @@
 #include "matrix4.h"
 #include "quat.h"
 
+#ifdef _WIN32
 #include "WWLib/win.h"
 #include <d3d8types.h>
 #include <d3dx8math.h>
+#endif
 
 // some static matrices which are sometimes useful
 const Matrix3D Matrix3D::Identity
@@ -1292,6 +1294,7 @@ bool Matrix3D::Solve_Linear_System(Matrix3D & system)
 }
 
 
+#ifdef _WIN32
 void To_D3DMATRIX(_D3DMATRIX& dxm, const Matrix3D& m)
 {
 	dxm.m[0][0] = m[0][0];
@@ -1328,3 +1331,5 @@ D3DXMATRIX To_D3DXMATRIX(const Matrix3D& m)
 	To_D3DMATRIX(dxm, m);
 	return dxm;
 }
+
+#endif // _WIN32

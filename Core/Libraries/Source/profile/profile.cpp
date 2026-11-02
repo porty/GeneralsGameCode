@@ -30,7 +30,9 @@
 #include "profile/profile.h"
 #include "internal.h"
 #include <new>
+#ifdef _WIN32
 #include "mmsystem.h"
+#endif
 
 // yuk, I'm doing this so weird because the destructor
 // of cmd must never be called...
@@ -41,6 +43,7 @@ static ProfileCmdInterface &cmd=*(ProfileCmdInterface *)new
 // be linked in as well...
 static bool __RegisterDebugCmdGroup_Profile=Debug::AddCommands("profile",&cmd);
 
+#ifdef _WIN32
 void *ProfileAllocMemory(unsigned numBytes)
 {
   HGLOBAL h=GlobalAlloc(GMEM_FIXED,numBytes);
@@ -85,9 +88,26 @@ void ProfileFreeMemory(void *ptr)
     GlobalFree((HGLOBAL)ptr);
 }
 
+#else
+void *ProfileAllocMemory(unsigned bytes)
+{
+  void *p=malloc(bytes ? bytes : 1);
+  if (!p) { fputs("Profile allocation failed\n",stderr); abort(); }
+  return p;
+}
+void *ProfileReAllocMemory(void *old, unsigned bytes)
+{
+  if (!bytes) { free(old); return nullptr; }
+  void *p=realloc(old,bytes);
+  if (!p) { fputs("Profile reallocation failed\n",stderr); abort(); }
+  return p;
+}
+void ProfileFreeMemory(void *p) { free(p); }
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 
-static _int64 GetClockCyclesFast()
+static DebugInt64 GetClockCyclesFast()
 {
   // this is where we're adding our internal result functions
   Profile::AddResultFunction(ProfileResultFileCSV::Create,
@@ -97,11 +117,15 @@ static _int64 GetClockCyclesFast()
                               "file_dot",
                               "[ file [ frame_name [ fold_threshold ] ] ]");
 
+#ifndef _WIN32
+  // ProfileGetTime uses steady-clock nanoseconds on native platforms.
+  return 1000000000LL;
+#else
   // this must not take a very huge CPU hit...
 
   // measure clock cycles 3 times for 20 msec each
   // then take the 2 counts that are closest, average
-  _int64 n[3];
+  DebugInt64 n[3];
   for (int k=0;k<3;k++)
   {
     // wait for end of current tick
@@ -109,7 +133,7 @@ static _int64 GetClockCyclesFast()
     while (timeGetTime()<timeEnd);
 
     // get cycles
-    _int64 start,startQPC,endQPC;
+    DebugInt64 start,startQPC,endQPC;
     QueryPerformanceCounter((LARGE_INTEGER *)&startQPC);
     ProfileGetTime(start);
     timeEnd+=20;
@@ -120,7 +144,7 @@ static _int64 GetClockCyclesFast()
     // convert to 1 second
     if (QueryPerformanceCounter((LARGE_INTEGER *)&endQPC))
     {
-      _int64 freq;
+      DebugInt64 freq;
       QueryPerformanceFrequency((LARGE_INTEGER *)&freq);
       n[k]=(n[k]*freq)/(endQPC-startQPC);
     }
@@ -131,11 +155,11 @@ static _int64 GetClockCyclesFast()
   }
 
   // find two closest values
-  _int64 d01=n[1]-n[0],d02=n[2]-n[0],d12=n[2]-n[1];
+  DebugInt64 d01=n[1]-n[0],d02=n[2]-n[0],d12=n[2]-n[1];
   if (d01<0) d01=-d01;
   if (d02<0) d02=-d02;
   if (d12<0) d12=-d12;
-  _int64 avg;
+  DebugInt64 avg;
   if (d01<d02)
   {
     avg=d01<d12?n[0]+n[1]:n[1]+n[2];
@@ -148,13 +172,14 @@ static _int64 GetClockCyclesFast()
   // return result
   // (rounded to the next MHz)
   return ((avg/2+500000)/1000000)*1000000;
+#endif
 }
 
 unsigned Profile::m_rec;
 char **Profile::m_recNames;
 unsigned Profile::m_names;
 Profile::FrameName *Profile::m_frameNames;
-_int64 Profile::m_clockCycles=GetClockCyclesFast();
+DebugInt64 Profile::m_clockCycles=GetClockCyclesFast();
 Profile::PatternListEntry *Profile::firstPatternEntry;
 Profile::PatternListEntry *Profile::lastPatternEntry;
 
@@ -199,7 +224,7 @@ void Profile::StartRange(const char *range)
 
   if (active)
   {
-#ifdef RTS_PROFILE_LEGACY
+#if defined(RTS_PROFILE_LEGACY) && defined(_WIN32)
     m_frameNames[k].funcIndex=ProfileFuncLevelTracer::FrameStart();
     DASSERT(m_frameNames[k].funcIndex>=0);
 #endif
@@ -250,7 +275,7 @@ void Profile::AppendRange(const char *range)
 
   if (active)
   {
-#ifdef RTS_PROFILE_LEGACY
+#if defined(RTS_PROFILE_LEGACY) && defined(_WIN32)
     m_frameNames[k].funcIndex=ProfileFuncLevelTracer::FrameStart();
     DASSERT(m_frameNames[k].funcIndex>=0);
 #endif
@@ -281,7 +306,7 @@ void Profile::StopRange(const char *range)
   // stop recording
   m_frameNames[k].isRecording=false;
   if (
-#ifdef RTS_PROFILE_LEGACY
+#if defined(RTS_PROFILE_LEGACY) && defined(_WIN32)
     m_frameNames[k].funcIndex>=0 ||
 #endif
     m_frameNames[k].highIndex>=0
@@ -296,11 +321,11 @@ void Profile::StopRange(const char *range)
       m_frameNames[k].lastGlobalIndex=m_rec;
       m_recNames=(char **)ProfileReAllocMemory(m_recNames,(m_rec+1)*sizeof(char *));
       m_recNames[m_rec]=(char *)ProfileAllocMemory(strlen(range)+1+6);
-      wsprintf(m_recNames[m_rec++],"%s:%i",range,++m_frameNames[k].frames);
+      sprintf(m_recNames[m_rec++],"%s:%i",range,++m_frameNames[k].frames);
     }
     else
       atIndex=m_frameNames[k].lastGlobalIndex;
-#ifdef RTS_PROFILE_LEGACY
+#if defined(RTS_PROFILE_LEGACY) && defined(_WIN32)
     if (m_frameNames[k].funcIndex>=0)
       ProfileFuncLevelTracer::FrameEnd(m_frameNames[k].funcIndex,atIndex);
     if (m_frameNames[k].highIndex>=0)
@@ -329,13 +354,13 @@ const char *Profile::GetFrameName(unsigned frame)
 
 void Profile::ClearTotals()
 {
-#ifdef RTS_PROFILE_LEGACY
+#if defined(RTS_PROFILE_LEGACY) && defined(_WIN32)
   ProfileFuncLevelTracer::ClearTotals();
 #endif
   ProfileId::ClearTotals();
 }
 
-_int64 Profile::GetClockCyclesPerSecond()
+DebugInt64 Profile::GetClockCyclesPerSecond()
 {
   return m_clockCycles;
 }
@@ -372,12 +397,16 @@ bool Profile::SimpleMatch(const char *str, const char *pattern)
 
 static void ProfileShutdown()
 {
-#ifdef RTS_PROFILE_LEGACY
+#if defined(RTS_PROFILE_LEGACY) && defined(_WIN32)
   ProfileFuncLevelTracer::Shutdown();
 #endif
   ProfileId::Shutdown();
 
+#ifdef _WIN32
   DLOG("CPU speed is " << unsigned(Profile::GetClockCyclesPerSecond()) << " Hz.\n");
+#else
+  DLOG("Profile clock uses steady-clock nanoseconds.\n");
+#endif
 
   cmd.RunResultFunctions();
 }

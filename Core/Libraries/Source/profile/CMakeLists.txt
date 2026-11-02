@@ -28,13 +28,22 @@ target_precompile_headers(core_profile_legacy PRIVATE
     [["Precompiled/precompiled.h"]] # Must be first
     "Include/profile/profile.h"
     "internal.h"
-    <windows.h>
 )
 
 target_link_libraries(core_profile_legacy PRIVATE
     depsi_always # Gives force included headers. Link early.
     core_config
-    core_debug
     deps_utility
     stlport
 )
+
+if(WIN32)
+    target_precompile_headers(core_profile_legacy PRIVATE <windows.h>)
+endif()
+
+# Public profile types share the debug integer/address declarations.
+target_link_libraries(core_profile_legacy PUBLIC core_debug)
+
+if(NOT WIN32 AND RTS_BUILD_OPTION_PROFILE)
+    message(STATUS "Native legacy profiling: high-level counters/timing only; function instrumentation unavailable")
+endif()

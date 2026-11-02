@@ -32,7 +32,14 @@
 #include "internal.h"
 #include "internal_io.h"
 #include <stdlib.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <filesystem>
+#include <unistd.h>
+#include <pwd.h>
+#include <ctime>
+#endif
 #include <Utility/stringex.h>
 #include <new>      // needed for placement new prototype
 
@@ -47,9 +54,13 @@ DebugIOFlat::OutputStream::OutputStream(const char *filename, unsigned maxSize):
   m_buffer=(char *)DebugAllocMemory(m_bufferSize);
 
   if (!m_limitedFileSize)
+#ifdef _WIN32
     m_fileHandle=CreateFile(m_fileName,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH,
                             nullptr);
+#else
+    m_fileHandle=fopen(m_fileName,"wb");
+#endif
 }
 
 DebugIOFlat::OutputStream::~OutputStream()
@@ -65,10 +76,15 @@ void DebugIOFlat::OutputStream::Delete(const char *path)
 {
   Flush();
   if (!m_limitedFileSize)
+#ifdef _WIN32
     CloseHandle(m_fileHandle);
+#else
+    if (m_fileHandle) fclose(m_fileHandle);
+#endif
 
   if (path&&*path)
   {
+#ifdef _WIN32
     // copy file to given path
     int run=-1;
     char *ext=strrchr(m_fileName,'.');
@@ -102,6 +118,19 @@ void DebugIOFlat::OutputStream::Delete(const char *path)
       if (GetLastError()!=ERROR_FILE_EXISTS)
         break;
     }
+#else
+    const std::filesystem::path source(m_fileName);
+    auto destination=std::filesystem::path(path)/source.filename();
+    for (unsigned run=0;;++run) {
+      std::error_code error;
+      if (std::filesystem::copy_file(source,destination,std::filesystem::copy_options::none,error)) break;
+      if (error!=std::errc::file_exists) {
+        fprintf(stderr,"Cannot copy debug log: %s\n",error.message().c_str());
+        break;
+      }
+      destination=std::filesystem::path(path)/(source.stem().string()+"("+std::to_string(run+1)+")"+source.extension().string());
+    }
+#endif
   }
 
   DebugFreeMemory(m_buffer);
@@ -169,6 +198,8 @@ void DebugIOFlat::OutputStream::InternalWrite(const char *src, unsigned len)
 
 void DebugIOFlat::OutputStream::Flush()
 {
+#ifdef _WIN32
+
   if (!m_limitedFileSize)
   {
     // simple flush to file
@@ -192,6 +223,25 @@ void DebugIOFlat::OutputStream::Flush()
     }
     CloseHandle(m_fileHandle);
   }
+#else
+  if (m_limitedFileSize) m_fileHandle=fopen(m_fileName,"wb");
+  if (!m_fileHandle) {
+    fprintf(stderr,"Cannot open debug log: %s\n",m_fileName);
+    return;
+  }
+  bool ok=true;
+  if (m_limitedFileSize && m_bufferUsed==m_bufferSize) {
+    const unsigned tail=m_bufferUsed-m_nextChar;
+    ok=fwrite(m_buffer+m_nextChar,1,tail,m_fileHandle)==tail;
+    ok=(fwrite(m_buffer,1,m_nextChar,m_fileHandle)==m_nextChar) && ok;
+  } else {
+    ok=fwrite(m_buffer,1,m_bufferUsed,m_fileHandle)==m_bufferUsed;
+  }
+  if (fflush(m_fileHandle)!=0) ok=false;
+  if (!ok) fprintf(stderr,"Cannot write debug log: %s\n",m_fileName);
+  if (m_limitedFileSize) { fclose(m_fileHandle); m_fileHandle=nullptr; }
+  else m_bufferUsed=0;
+#endif
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -235,32 +285,61 @@ void DebugIOFlat::ExpandMagic(const char *src, const char *splitName, char *buf)
       *dst++='-';
 
     char help[256];
+#ifdef _WIN32
     DWORD size=sizeof(help);
+#endif
     *help=0;
 
     switch(*src++)
     {
       case 'e':
       case 'E':
+#ifdef _WIN32
         GetModuleFileName(nullptr,help,sizeof(help));
+#else
+        {
+          char executable[4096];
+          const auto length=readlink("/proc/self/exe",executable,sizeof(executable)-1);
+          if (length>0) {
+            executable[length]=0;
+            snprintf(help,sizeof(help),"%s",std::filesystem::path(executable).filename().string().c_str());
+          }
+        }
+#endif
         break;
       case 'm':
       case 'M':
+#ifdef _WIN32
         GetComputerName(help,&size);
+#else
+        gethostname(help,sizeof(help)-1);
+        help[sizeof(help)-1]=0;
+#endif
         break;
       case 'u':
       case 'U':
+#ifdef _WIN32
         GetUserName(help,&size);
+#else
+        if (const passwd *user=getpwuid(getuid())) snprintf(help,sizeof(help),"%s",user->pw_name);
+#endif
         break;
       case 't':
       case 'T':
         {
+#ifdef _WIN32
           SYSTEMTIME systime;
           GetLocalTime(&systime);
 
           wsprintf(help,"%04i%02i%02i-%02i%02i-%02i",
                    systime.wYear,systime.wMonth,systime.wDay,
                    systime.wHour,systime.wMinute,systime.wSecond);
+#else
+          const time_t now=time(nullptr);
+          tm local{};
+          localtime_r(&now,&local);
+          strftime(help,sizeof(help),"%Y%m%d-%H%M-%S",&local);
+#endif
         }
         break;
       case 'n':

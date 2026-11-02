@@ -45,6 +45,11 @@ target_link_libraries(core_libraries PRIVATE
     gamemath
 )
 
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(core_libraries PRIVATE Threads::Threads)
+endif()
+
 # Makes the game base macros and types available in every C++ translation unit
 # of the targets that link this.
 # Force included rather than precompiled, because a precompiled header entry

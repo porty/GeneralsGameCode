@@ -29,6 +29,11 @@
 
 #pragma once
 
+#include "debug/debug_types.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 /**
   \page lib_var Library variants
 

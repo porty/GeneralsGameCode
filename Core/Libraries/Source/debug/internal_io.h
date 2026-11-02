@@ -29,7 +29,11 @@
 
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <stdio.h>
+#endif
 
 /// \internal \brief con debug I/O class
 class DebugIOCon: public DebugIOInterface
@@ -82,7 +86,11 @@ class DebugIOFlat: public DebugIOInterface
     char *m_fileName;
 
     /// output file handle (only if unlimited output buffer size)
+#ifdef _WIN32
     HANDLE m_fileHandle;
+#else
+    FILE *m_fileHandle;
+#endif
 
     /// file size limited?
     bool m_limitedFileSize;
@@ -221,6 +229,7 @@ public:
 };
 
 /// \internal \brief net debug I/O class
+#ifdef _WIN32
 class DebugIONet: public DebugIOInterface
 {
   /// our pipe handle
@@ -237,6 +246,8 @@ public:
   static DebugIOInterface *Create();
   virtual void Delete() override;
 };
+
+#endif
 
 /// \internal \brief ods debug I/O class
 class DebugIOOds: public DebugIOInterface

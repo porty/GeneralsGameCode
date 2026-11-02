@@ -32,7 +32,7 @@
 #include "debug/debug.h"
 #include <new>
 
-#ifdef HAS_PROFILE
+#if defined(HAS_PROFILE) && defined(_WIN32)
 
 // TLS index (-1 if not yet initialized)
 static int TLSIndex=-1;
@@ -193,7 +193,7 @@ void ProfileFuncLevelTracer::Enter(unsigned addr, unsigned esp, unsigned ret)
 unsigned ProfileFuncLevelTracer::Leave(unsigned esp)
 {
   // get current "time"
-  __int64 cur;
+  DebugInt64 cur;
   ProfileGetTime(cur);
 
   while (usedStack>0)
@@ -217,7 +217,7 @@ unsigned ProfileFuncLevelTracer::Leave(unsigned esp)
     f->glob.callCount++;
 
     // add total time
-    __int64 delta=cur-s.tickEnter;
+    DebugInt64 delta=cur-s.tickEnter;
     if (!f->depth)
       f->glob.tickTotal+=delta;
 
@@ -617,7 +617,7 @@ unsigned ProfileFuncLevel::Id::GetLine() const
   return func->funcLine;
 }
 
-unsigned _int64 ProfileFuncLevel::Id::GetCalls(unsigned frame) const
+DebugUInt64 ProfileFuncLevel::Id::GetCalls(unsigned frame) const
 {
   if (!m_funcPtr)
     return 0;
@@ -634,7 +634,7 @@ unsigned _int64 ProfileFuncLevel::Id::GetCalls(unsigned frame) const
   }
 }
 
-unsigned _int64 ProfileFuncLevel::Id::GetTime(unsigned frame) const
+DebugUInt64 ProfileFuncLevel::Id::GetTime(unsigned frame) const
 {
   if (!m_funcPtr)
     return 0;
@@ -651,7 +651,7 @@ unsigned _int64 ProfileFuncLevel::Id::GetTime(unsigned frame) const
   }
 }
 
-unsigned _int64 ProfileFuncLevel::Id::GetFunctionTime(unsigned frame) const
+DebugUInt64 ProfileFuncLevel::Id::GetFunctionTime(unsigned frame) const
 {
   if (!m_funcPtr)
     return 0;
@@ -755,17 +755,17 @@ unsigned ProfileFuncLevel::Id::GetLine() const
   return 0;
 }
 
-unsigned _int64 ProfileFuncLevel::Id::GetCalls(unsigned frame) const
+DebugUInt64 ProfileFuncLevel::Id::GetCalls(unsigned frame) const
 {
   return 0;
 }
 
-unsigned _int64 ProfileFuncLevel::Id::GetTime(unsigned frame) const
+DebugUInt64 ProfileFuncLevel::Id::GetTime(unsigned frame) const
 {
   return 0;
 }
 
-unsigned _int64 ProfileFuncLevel::Id::GetFunctionTime(unsigned frame) const
+DebugUInt64 ProfileFuncLevel::Id::GetFunctionTime(unsigned frame) const
 {
   return 0;
 }
@@ -792,4 +792,6 @@ ProfileFuncLevel::ProfileFuncLevel()
 #endif // !defined HAS_PROFILE
 
 ProfileFuncLevel ProfileFuncLevel::Instance;
+#ifdef _WIN32
 HANDLE ProfileFastCS::testEvent=::CreateEvent(nullptr,FALSE,FALSE,"");
+#endif

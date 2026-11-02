@@ -23,6 +23,7 @@
 #include "BaseType.h"
 #include <Utility/stringex.h>
 #include <string.h>
+#include <wchar.h>
 
 inline char getNativePathSeparator()
 {

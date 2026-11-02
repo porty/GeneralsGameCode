@@ -18,16 +18,30 @@
 
 // This file contains thread related functions for compatibility with non-windows platforms.
 #pragma once
+#include <cerrno>
+#include <ctime>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#else
 #include <pthread.h>
+#endif
 #include <unistd.h>
 
+// Linux thread IDs fit the existing engine's integer ID fields. pthread_t is
+// an opaque handle and must not be narrowed into those fields.
 inline int GetCurrentThreadId()
 {
+#if defined(__linux__)
+  return static_cast<int>(syscall(SYS_gettid));
+#else
   return pthread_self();
+#endif
 }
 
 inline void Sleep(int ms)
 {
-  usleep(ms * 1000);
+  if (ms < 0)
+    return;
+  timespec remaining{ms / 1000, (ms % 1000) * 1000000L};
+  while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {}
 }
-

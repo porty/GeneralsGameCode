@@ -1,0 +1,48 @@
+# Experimental native Linux amd64
+
+This is port development infrastructure, not a working game release. The preset selects Zero Hour and disables the authoring tools. It does not use vcpkg or select a Windows toolchain.
+
+On Linux x86-64, provide CMake 3.28 or newer, Ninja, a native C and C++ compiler, Git, and `file`. Configuration may download dependencies and therefore needs network access. No packages are installed by the check. Use a fresh build directory when changing compilers or toolchains.
+
+```sh
+cmake --preset linux-amd64-experimental
+cmake --build --preset linux-amd64-experimental --parallel 2
+```
+
+Alternatively, configure, validate the compiler probe and build in a separate directory:
+
+```sh
+./scripts/linux-amd64-check.sh
+JOBS=4 BUILD_DIR=build/my-linux-check ./scripts/linux-amd64-check.sh
+```
+
+The script defaults to two build jobs and accepts 1–64 via `JOBS`. It checks that the compiler ABI probe is 64-bit x86-64 ELF. After a successful build it also checks that `GeneralsMD/generalszh` is an x86-64 ELF executable. This check expects the default empty output suffix. That probe is a compiler test, not a game artifact; a successful probe or configure does not establish that a game executable was built or runs.
+
+The investigation found Windows platform and DirectX dependencies in the game build, as well as Linux LP64, Unicode serialization, alignment, networking and determinism concerns. Work is ongoing and builds may fail. Milestones are native foundation and ABI checks, a headless Zero Hour executable, rendered gameplay, feature coverage, and separately validated multiplayer and compatibility. Retail compatibility is not established. See `build/linux-amd64-investigation/REPORT.md` when available for the investigation details.
+
+## Foundation implemented
+
+The native `core_debug` and `core_profile_legacy` library targets build independently of the game. Native logging supports stderr (`con` and `ods`), flat/split files, bounded ring buffers, timestamps, log copying, and current-stack traces with module/symbol names. Debug addresses and numeric formatting preserve 64-bit values. Native assertions terminate with a diagnostic; fatal errors flush bounded logs before exiting.
+
+High-level profile counters, ranges and elapsed-time blocks use steady-clock nanoseconds. The old function-entry instrumentation, Windows named-pipe logger, interactive console input, Windows exception-context decoding and source-line symbol resolution are unavailable. Native faults use the operating system's normal core/debugger handling. Memory dumps require readable input buffers. Legacy profiling block display scaling and labels are unchanged.
+
+The targeted Linux tests can be built without building the game or fetching Google Test:
+
+```sh
+cmake --preset linux-amd64-experimental -B build/linux-foundation \
+  -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON \
+  -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_OPTION_PROFILE=ON
+cmake --build build/linux-foundation \
+  --target native_foundation_test native_abi_test native_common_test --parallel 2
+ctest --test-dir build/linux-foundation --output-on-failure -R '^native_'
+```
+
+The tests cover integer widths, thread identity, sleep/clock progression, 64-bit log formatting and stack addresses, bounded log output, profiling counters and range append, elapsed timing, and fatal-log flushing. The common logger test covers callbacks, concurrent output, file rotation, shutdown/reinitialization, ignored crashes and abort behavior. Each foundation test run preserves its logs in a unique `/tmp/generals-foundation-test-*` directory.
+
+For AddressSanitizer and UndefinedBehaviorSanitizer, add `-DRTS_BUILD_OPTION_ASAN=ON -DCMAKE_CXX_FLAGS=-fsanitize=undefined -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined` when configuring, rebuild the test targets, and run CTest with `ASAN_OPTIONS=detect_leaks=0`. Leak detection is excluded because these legacy libraries intentionally retain process-lifetime registrations and buffers; this is not a leak-clean claim. Address and undefined-behavior checks remain enabled.
+
+Validation of this foundation passed with native GCC 14.2, with debug/profile features enabled under ASan/UBSan, and with debug/profile features disabled in Release. The two library targets also cross-compiled for Windows i686 with MinGW; a Windows runtime and VC6 regression pass remain outstanding. The common `Lib/Debug.cpp` logger now supports native console/file output, executable-relative log paths, recursive locking and crash callbacks. WWDebug has native diagnostics and system-error formatting; WWMath keeps Direct3D conversions Windows-only. `core_libraries`, `core_wwdebug`, `core_wwmath`, `core_wwlib` and `core_compression` compile natively. Compilation alone does not establish runtime correctness: WWLib still contains pre-existing Unix thread/mutex stubs, and compression needs LP64 and file-format compatibility checks (LZHL defaults its 32-bit types to `long`).
+
+The native game build now reaches failures in the Direct3D renderer (`d3d8.h`), MiniDumper (`DbgHelpLoader.h`), WWDownload (Winsock, process APIs and registry), and the engine precompiled header (`atlbase.h`). The next substantial milestone is separating Windows renderer/platform dependencies from a headless engine target, with real native threading and services. No native game executable has been produced.
+
+The three native tests passed with debug/profile enabled under ASan/UBSan (leak detection excluded as above), and with both disabled. The changed common logger, WWDebug and Direct3D matrix-conversion translation units also compiled for Windows i686 using MinGW. Building their complete Windows dependency graph remains blocked by a GameMath SSE compiler-option mismatch; Windows runtime and VC6 validation are still outstanding. Validation logs are retained under `build/linux-amd64-investigation/common/` when available.

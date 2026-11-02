@@ -29,6 +29,11 @@
 
 #pragma once
 
+#include "debug/debug_types.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 // include all our public header files (use double quotes here)
 #include "profile_doc.h"
 #include "profile_highlevel.h"
@@ -116,7 +121,7 @@ public:
 
     \return number of CPU clock cycles per second
   */
-  static _int64 GetClockCyclesPerSecond();
+  static DebugInt64 GetClockCyclesPerSecond();
 
   /**
     \brief Add the given result function interface.
@@ -201,5 +206,5 @@ private:
   static FrameName *m_frameNames;
 
   /// CPU clock cycles/second
-  static _int64 m_clockCycles;
+  static DebugInt64 m_clockCycles;
 };

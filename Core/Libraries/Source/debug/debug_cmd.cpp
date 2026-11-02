@@ -29,8 +29,14 @@
 #include "debug/debug.h"
 #include "debug/debug_cmd.h"
 #include "internal.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#ifdef _WIN32
 #include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 bool DebugCmdInterfaceDebug::Execute(class Debug& dbg, const char *cmd,
                                      CommandMode cmdmode, unsigned argn,
@@ -186,7 +192,7 @@ bool DebugCmdInterfaceDebug::Execute(class Debug& dbg, const char *cmd,
                 continue;
 
               char help[256];
-              wsprintf(help,"%s(%i)",cur->fileOrGroup,cur->line);
+              sprintf(help,"%s(%i)",cur->fileOrGroup,cur->line);
               if (Debug::SimpleMatch(help,pattern))
               {
                 dbg << help << " (" << cur->hits << " hits)";

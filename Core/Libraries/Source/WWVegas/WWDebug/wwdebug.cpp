@@ -49,6 +49,7 @@
 #include <Utility/stdio_adapter.h>
 #include <assert.h>
 #include <signal.h>
+#include <string.h>
 #include "WWLib/Except.h"
 
 #ifdef _WIN32
@@ -68,7 +69,7 @@ static ProfileFunc		_CurProfileStopHandler = nullptr;
 
 void Convert_System_Error_To_String(int id, char* buffer, int buf_len)
 {
-#ifndef _UNIX
+#ifdef _WIN32
 	FormatMessage(
 		FORMAT_MESSAGE_FROM_SYSTEM,
 		nullptr,
@@ -77,6 +78,10 @@ void Convert_System_Error_To_String(int id, char* buffer, int buf_len)
 		buffer,
 		buf_len,
 		nullptr);
+#else
+	if (buffer != nullptr && buf_len > 0) {
+		snprintf(buffer, buf_len, "%s", strerror(id));
+	}
 #endif
 }
 
@@ -302,6 +307,7 @@ void WWDebug_Assert_Fail(const char * expr,const char * file, int line)
 
 	} else {
 
+#ifdef _WIN32
 		/*
 		// If the exception handler is try to quit the game then don't show an assert.
 		*/
@@ -323,6 +329,11 @@ void WWDebug_Assert_Fail(const char * expr,const char * file, int line)
 			WWDEBUG_BREAK
       	return;
 		}
+#else
+		fprintf(stderr, "%s (%d) Assert: %s\n", file, line, expr);
+		fflush(stderr);
+		abort();
+#endif
    }
 }
 #endif
@@ -468,6 +479,7 @@ void WWDebug_Profile_Stop( const char * title)
 void WWDebug_DBWin32_Message_Handler( const char * str )
 {
 
+#ifdef _WIN32
     HANDLE heventDBWIN;  /* DBWIN32 synchronization object */
     HANDLE heventData;   /* data passing synch object */
     HANDLE hSharedFile;  /* memory mapped file shared data */
@@ -522,5 +534,9 @@ void WWDebug_DBWin32_Message_Handler( const char * str )
     CloseHandle(hSharedFile);
     CloseHandle(heventData);
     CloseHandle(heventDBWIN);
+#else
+    fputs(str, stderr);
+    fflush(stderr);
+#endif
 }
 #endif // WWDEBUG

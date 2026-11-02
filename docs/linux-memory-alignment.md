@@ -37,3 +37,38 @@ This is partial allocator progress, not headless readiness or allocator completi
 Historical prerequisites established native malloc size accounting, recursive
 pthread synchronization, checked signed arithmetic and production-source linking.
 Earlier compile failures and four-byte native pool descriptions are superseded.
+
+## Global entrypoint gate
+
+`global_lifecycle` now links production global new/new[] and STLSpecialAlloc
+without GAMEMEMORY_NO_GLOBAL_OVERRIDES. It runs through check_allocator (and
+therefore the existing CI jobs), with a 30-second subprocess timeout and fatal
+sanitizer diagnostics. Release checks are independent of assert/NDEBUG.
+It checks oversized scalar, array, filename/line scalar and array, and STL
+requests before bootstrap; pre-main allocation; explicit init preserving the
+same DMA; normal scalar/array and STL allocation/deallocation; shutdown retaining
+the pre-main DMA; and a static destructor deleting its allocation after main.
+The application callbacks select default DMA configuration, register no extra
+pools, and retain pool counts. No engine lifecycle substitutes are linked.
+
+Runtime contract for this gate: startup is single threaded, callbacks before DMA
+publication must not allocate through global new, and real pool/DMA critical
+sections must already be constructed and must outlive every delete. The test
+orders locks before its allocating global object in one translation unit.
+Pre-main bootstrap uses placement construction and native malloc internally;
+no global C malloc/calloc/free overrides are enabled. Native malloc override
+recursion remains unresolved; calloc override runtime support is not claimed.
+
+Audit: first-use pointer publication is unsynchronized, so concurrent first-use
+is not supported by this gate. A callback allocating before DMA publication can
+reenter incomplete startup. This change adds coverage, not a concurrency fix.
+Pre-main initialization deliberately retains the allocator for process lifetime,
+including after explicit init/shutdown, so global owners never reference a freed
+allocator. The OS reclaims that retained storage. Applications with main-only
+initialization must still ensure all global owners are gone before shutdown;
+that alternative destruction path is not validated here. Cross-translation-unit
+lock destruction ordering remains the application's responsibility.
+Debug-layout/checkpoint combinations, injected DMA initialization failure recovery,
+Windows runtime and VC6 remain unvalidated. Filename/line entrypoint checks in
+this Release harness do not validate MEMORYPOOL_DEBUG layout. The eleven existing
+foundation tests and existing pool lifecycle source are unchanged.

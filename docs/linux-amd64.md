@@ -74,3 +74,9 @@ GCC applications must call `Debug::Initialize()` after command-group registratio
 Native flat-log `*e` intentionally expands to the executable basename, placing default logs in the working directory; Windows retains its full-module-path behavior. The common `Lib` logger retains executable-relative logs and now reports open failures to stderr. Installed programs should select writable paths explicitly rather than assume their installation directory is writable. A failed native flat-log stream reports its I/O error once; lost unlimited output is discarded safely so later writes cannot overrun the buffer.
 
 The foundation CI workflow includes Linux debug/profile ON and OFF sanitizer jobs and a MinGW i686 library compile job. Local MinGW compilation uses `-msse2` for GameMath. Windows legacy profiling must remain OFF under MinGW because it uses MSVC inline assembly; this does not disable high-level profiling in the native Linux checks. Hosted CI has not run and no changes have been pushed. Windows runtime, VC6, complete game linking and Windows x64 remain unverified.
+
+The native thread execution fail-fast stub has now been replaced by the bounded
+[lifecycle implementation](linux-thread-lifecycle.md). Stop timeout and non-owner
+lifecycle calls deliberately abort; nonzero priorities remain unsupported. This
+supersedes the historical thread-stub statements above, without expanding the
+native engine or headless support boundary.

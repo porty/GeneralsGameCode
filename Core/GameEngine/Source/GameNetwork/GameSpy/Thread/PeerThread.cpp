@@ -571,6 +571,9 @@ void GameSpyPeerMessageQueue::startThread()
 
 void GameSpyPeerMessageQueue::endThread()
 {
+#ifndef _WIN32
+	if (m_thread) m_thread->Stop();
+#endif
 	delete m_thread;
 	m_thread = nullptr;
 }
@@ -1799,7 +1802,7 @@ void PeerThreadClass::Thread_Function()
 		Switch_Thread();
 	}
 
-	DEBUG_LOG(("voluntarily ending peer thread %d", running));
+	DEBUG_LOG(("voluntarily ending peer thread %d", bool(running)));
 	peerShutdown( peer );
 
 	} catch ( ... ) {

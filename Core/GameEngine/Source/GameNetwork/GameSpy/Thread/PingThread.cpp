@@ -130,6 +130,9 @@ void Pinger::endThreads()
 {
 	for (Int i=0; i<NumWorkerThreads; ++i)
 	{
+#ifndef _WIN32
+		if (m_workerThreads[i]) m_workerThreads[i]->Stop();
+#endif
 		delete m_workerThreads[i];
 		m_workerThreads[i] = nullptr;
 	}

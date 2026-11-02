@@ -34,7 +34,13 @@
 #include <cstdlib>
 #endif
 
-ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception_handler) : handle(0), running(false), thread_priority(0)
+ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception_handler) : running(false),
+#ifdef _WIN32
+ handle(0),
+#else
+ owner(std::this_thread::get_id()), active(false),
+#endif
+ thread_priority(0)
 {
 	if (thread_name) {
 		size_t nameLen = strlcpy(ThreadName, thread_name, ARRAY_SIZE(ThreadName));
@@ -43,6 +49,7 @@ ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception
 		strcpy(ThreadName, "No name");
 	}
 
+	ThreadID = 0;
 	ExceptionHandler = exception_handler;
 }
 
@@ -54,7 +61,9 @@ ThreadClass::~ThreadClass()
 void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 {
 	ThreadClass* tc=reinterpret_cast<ThreadClass*>(params);
+#ifdef _WIN32
 	tc->running=true;
+#endif
 	tc->ThreadID = GetCurrentThreadId();
 
 #ifdef _WIN32
@@ -84,17 +93,30 @@ void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 #ifdef _WIN32
 	Unregister_Thread_ID(tc->ThreadID, tc->ThreadName);
 #endif // _WIN32
+#ifdef _WIN32
 	tc->handle=0;
 	tc->ThreadID = 0;
+#else
+	tc->running = false;
+	tc->active = false;
+	tc->completion.set_value();
+#endif
 }
 
 void ThreadClass::Execute()
 {
-	WWASSERT(!handle);	// Only one thread at a time!
 	#ifndef _WIN32
-		std::fprintf(stderr, "ThreadClass::Execute: native thread execution is unsupported\n");
-		std::abort();
+        Check_Owner();
+        if (active.load()) { std::fprintf(stderr, "ThreadClass: Execute while active\n"); std::abort(); }
+        if (worker.joinable()) worker.join();
+        completion = std::promise<void>();
+        completed = completion.get_future();
+        running = true;
+        active = true;
+        try { worker = std::thread(&Internal_Thread_Function, this); }
+        catch (...) { active = false; running = false; throw; }
 	#else
+		WWASSERT(!handle);
 		handle=_beginthread(&Internal_Thread_Function,0,this);
 		SetThreadPriority((HANDLE)handle,THREAD_PRIORITY_NORMAL+thread_priority);
 		WWDEBUG_SAY(("ThreadClass::Execute: Started thread %s, thread ID is %X", ThreadName, handle));
@@ -104,11 +126,12 @@ void ThreadClass::Execute()
 void ThreadClass::Set_Priority(int priority)
 {
 	#ifndef _WIN32
-		if (handle || running) {
-			std::fprintf(stderr, "ThreadClass::Set_Priority: native active threads are unsupported\n");
-			std::abort();
-		}
-		thread_priority=priority;
+        Check_Owner();
+        if (priority != 0) {
+            std::fprintf(stderr, "ThreadClass: nonzero native priority unsupported\n");
+            std::abort();
+        }
+        thread_priority=priority;
 	#else
 		thread_priority=priority;
 		if (handle) SetThreadPriority((HANDLE)handle,THREAD_PRIORITY_NORMAL+thread_priority);
@@ -118,11 +141,15 @@ void ThreadClass::Set_Priority(int priority)
 void ThreadClass::Stop(unsigned ms)
 {
 	#ifndef _WIN32
-		(void)ms;
-		if (handle || running) {
-			std::fprintf(stderr, "ThreadClass::Stop: native active threads are unsupported\n");
-			std::abort();
-		}
+        Check_Owner();
+        running = false;
+        if (worker.joinable()) {
+            if (completed.wait_for(std::chrono::milliseconds(ms)) != std::future_status::ready) {
+                std::fprintf(stderr, "ThreadClass: cooperative stop timed out\n");
+                std::abort();
+            }
+            worker.join();
+        }
 	#else
 		running=false;
 		unsigned time=TIMEGETTIME();
@@ -166,5 +193,19 @@ unsigned ThreadClass::_Get_Current_Thread_ID()
 
 bool ThreadClass::Is_Running()
 {
+#ifdef _WIN32
 	return !!handle;
+#else
+	return active.load();
+#endif
 }
+
+#ifndef _WIN32
+void ThreadClass::Check_Owner() const
+{
+    if (std::this_thread::get_id() != owner) {
+        std::fprintf(stderr, "ThreadClass: lifecycle call from non-owner (including self-stop)\n");
+        std::abort();
+    }
+}
+#endif

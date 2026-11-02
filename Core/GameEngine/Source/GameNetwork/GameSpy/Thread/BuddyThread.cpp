@@ -180,6 +180,9 @@ void GameSpyBuddyMessageQueue::startThread()
 
 void GameSpyBuddyMessageQueue::endThread()
 {
+#ifndef _WIN32
+	if (m_thread) m_thread->Stop();
+#endif
 	delete m_thread;
 	m_thread = nullptr;
 }

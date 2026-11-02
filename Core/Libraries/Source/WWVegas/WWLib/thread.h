@@ -20,6 +20,11 @@
 
 #include "always.h"
 #include "Vector.h"
+#ifndef _WIN32
+#include <atomic>
+#include <thread>
+#include <future>
+#endif
 
 struct _EXCEPTION_POINTERS;
 
@@ -34,7 +39,7 @@ struct _EXCEPTION_POINTERS;
 // If the flag is false you must exit the asap. Stop() is the function that
 // will clear the flag and expect you to exit from the thread. If you are
 // not exiting in certain time (defined as a parameter to Stop()) it will
-// force-kill the thread to prevent the program from halting.
+// force-kill on Windows. Native timeout aborts the process; see docs/linux-thread-lifecycle.md.
 //
 // ****************************************************************************
 
@@ -50,10 +55,12 @@ public:
 	void Execute();
 
 	// Thread priority 0 is normal, positive numbers are higher and normal and negative are lower.
-	// Native builds only store the value before execution, which is unsupported.
+	// Native builds support zero only; nonzero requests abort explicitly.
 	void Set_Priority(int priority);
 
-	// Stop thread execution. Kill after ms milliseconds if not responding.
+	// Stop cooperatively and join. Native timeout aborts after ms milliseconds.
+	// Native Execute/Stop/Set_Priority/destruction require the constructing thread.
+	// Derived state must remain alive until Stop returns; stop before derived teardown.
 	void Stop(unsigned ms=3000);
 
 	// Put current thread sleep for ms milliseconds (can be called from any thread, ThreadClass or other)
@@ -79,7 +86,11 @@ protected:
 	// User defined thread function. The thread function should check for "running" flag every now and then
 	// and exit the thread if running is false.
 	virtual void Thread_Function() = 0;
+#ifdef _WIN32
 	volatile bool running;
+#else
+	std::atomic<bool> running;
+#endif
 
 	// Name of thread.
 	char ThreadName[64];
@@ -92,6 +103,15 @@ protected:
 
 private:
 	static void __cdecl Internal_Thread_Function(void*);
+#ifdef _WIN32
 	volatile unsigned long handle;
+#else
+	std::thread worker;
+	std::promise<void> completion;
+	std::future<void> completed;
+	const std::thread::id owner;
+	std::atomic<bool> active;
+	void Check_Owner() const;
+#endif
 	int thread_priority;
 };

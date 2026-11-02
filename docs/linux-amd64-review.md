@@ -14,3 +14,14 @@ Windows runtime and VC6 behavior remain unverified. See the [plan](linux-amd64-p
 The parent integrated thread-services and HRESULT tests into CTest. All seven tests passed in the production-linked debug/profile ON build under ASan/UBSan, with legacy process-lifetime leak detection excluded. All seven also passed with debug/profile OFF.
 
 Final integrated validation: all nine native tests pass with debug/profile ON under ASan/UBSan (leak detection excluded) and with both OFF. Full native game execution, full thread lifecycle, Windows x64 and Windows runtime/VC6 compatibility remain separate milestones.
+
+Native lifecycle follow-up: see [contract and caller audit](linux-thread-lifecycle.md).
+Thread execution now supports cooperative stop, owner-only join and restart, with
+atomic stop/running state. Native timeout and owner violations abort explicitly.
+GameSpy shutdown stops workers before deleting derived objects. Nonzero priorities
+remain explicitly unsupported. Windows lifecycle implementation is retained.
+Validation: nine tests passed debug/profile OFF and ON with ASan/UBSan
+(ASAN_OPTIONS=detect_leaks=0). MinGW i686 core_wwlib compiled successfully.
+Standalone TSan instrumentation of production thread.cpp and its regression test
+passed, linked against uninstrumented existing dependency archives; this is not
+whole-engine race coverage. Windows runtime and VC6 remain untested.

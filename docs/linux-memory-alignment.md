@@ -28,3 +28,35 @@ exercise multiple blobs, reuse, max_align_t construction, ownership, and failure
 DMA/global new size_t-to-Int narrowing, calloc multiplication, statistics overflow,
 exception cleanup after blob initialization failure, and startup recursion/locking
 remain to audit. Header arithmetic tests do not establish any of those properties.
+
+Follow-up extraction (incomplete): GameMemory.cpp now selects the minimal
+Precompiled/precompiled.h and Precompiled/BaseTypes.h on non-Windows, with
+standard C allocation headers. GameMemory.h selects <new> there. GlobalData
+and PerfTimer are direct dependencies only when MEMORYPOOL_DEBUG is enabled.
+The native OS boundary uses malloc/free with a max_align_t-aligned prefix
+recording requested bytes for system statistics. Windows retains GlobalAlloc,
+GlobalSize and GlobalFree. This does not fix the pool header offset or stride.
+
+Reproducible compile probe (GCC, C++17, release/no RTS_DEBUG):
+
+```
+g++ -std=c++17 -fsyntax-only \
+ -I Dependencies/Precompiled -I Dependencies/Utility \
+ -I Core/GameEngine/Include -I Generals/Code/GameEngine/Include \
+ -I Core/Libraries/Source/Lib/Include \
+ -I Core/Libraries/Source/WWVegas \
+ Core/GameEngine/Source/Common/System/GameMemory.cpp
+```
+
+This fails: GameMemory.h:858 and following declarations require __cdecl;
+CriticalSection.h:39 requires CRITICAL_SECTION and its four Windows lifecycle
+functions. Its PerfTimer/GameCommon transitive includes also require PI and
+unqualified min/max in RealRange.h. No link was reached. No stateful services
+were stubbed. Native synchronization still needs extraction or a real platform
+implementation. No supported native allocator configuration or lifecycle test
+has been established. Debug walls, checkpointing, global new, startup and
+size_t narrowing remain unvalidated. Over-aligned types are unsupported.
+
+The existing build/linux-amd64-check directory reports "No tests were found"
+with ctest; this follow-up does not claim the nine tests passed. No build
+processes were launched or left running by this probe.

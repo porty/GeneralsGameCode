@@ -42,7 +42,15 @@
 //
 // ----------------------------------------------------------------------------
 
-#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#ifdef _WIN32
+#include "PreRTS.h" // Legacy Windows engine precompiled environment.
+#else
+#include "Precompiled/precompiled.h"
+#include "Precompiled/BaseTypes.h"
+#include <cstdlib>
+#include <cstddef>
+#include <cstring>
+#endif
 
 #ifndef DISABLE_GAMEMEMORY
 
@@ -53,8 +61,10 @@
 #include "Common/CriticalSection.h"
 #include "Common/Errors.h"
 #include "Common/GameMemorySize.h"
+#ifdef MEMORYPOOL_DEBUG
 #include "Common/GlobalData.h"
 #include "Common/PerfTimer.h"
+#endif
 #ifdef MEMORYPOOL_DEBUG
 #include "GameClient/ClientRandomValue.h"
 #endif
@@ -239,11 +249,44 @@ static Int roundUpMemBound(Int i)
 
 	note: throws ERROR_OUT_OF_MEMORY on failure; never returns null
 */
+#ifndef _WIN32
+// malloc supplies fundamental alignment; the prefix preserves it while retaining
+// the requested size for the allocator's system-allocation statistics.
+union NativeSystemAllocationHeader
+{
+ std::max_align_t alignment;
+ size_t size;
+};
+static size_t nativeSystemSize(void* p)
+{
+ return (static_cast<NativeSystemAllocationHeader*>(p) - 1)->size;
+}
+#endif
+
+static size_t systemAllocationSize(void* p)
+{
+#ifdef _WIN32
+ return ::GlobalSize(p);
+#else
+ return nativeSystemSize(p);
+#endif
+}
+
 static void* sysAllocateDoNotZero(Int numBytes)
 {
 	if (numBytes <= 0)
 		throw ERROR_OUT_OF_MEMORY;
-	void* p = ::GlobalAlloc(GMEM_FIXED, numBytes);
+	#ifdef _WIN32
+ void* p = ::GlobalAlloc(GMEM_FIXED, numBytes);
+#else
+ if (static_cast<size_t>(numBytes) > static_cast<size_t>(-1) - sizeof(NativeSystemAllocationHeader))
+  throw ERROR_OUT_OF_MEMORY;
+ NativeSystemAllocationHeader* allocation = static_cast<NativeSystemAllocationHeader*>(
+  std::malloc(sizeof(NativeSystemAllocationHeader) + static_cast<size_t>(numBytes)));
+ if (!allocation) throw ERROR_OUT_OF_MEMORY;
+ allocation->size = numBytes;
+ void* p = allocation + 1;
+#endif
 	if (!p)
 		throw ERROR_OUT_OF_MEMORY;
 #ifdef MEMORYPOOL_DEBUG
@@ -252,10 +295,10 @@ static void* sysAllocateDoNotZero(Int numBytes)
 		#ifdef USE_FILLER_VALUE
 		{
 			USE_PERF_TIMER(MemoryPoolInitFilling)
-			::memset32(p, s_initFillerValue, ::GlobalSize(p));
+			::memset32(p, s_initFillerValue, systemAllocationSize(p));
 		}
 		#endif
-		theTotalSystemAllocationInBytes += ::GlobalSize(p);
+		theTotalSystemAllocationInBytes += systemAllocationSize(p);
 		if (thePeakSystemAllocationInBytes < theTotalSystemAllocationInBytes)
 			thePeakSystemAllocationInBytes = theTotalSystemAllocationInBytes;
 	}
@@ -275,11 +318,15 @@ static void sysFree(void* p)
 #ifdef MEMORYPOOL_DEBUG
 		{
 			USE_PERF_TIMER(MemoryPoolDebugging)
-			::memset32(p, GARBAGE_FILL_VALUE, ::GlobalSize(p));
-			theTotalSystemAllocationInBytes -= ::GlobalSize(p);
+			::memset32(p, GARBAGE_FILL_VALUE, systemAllocationSize(p));
+			theTotalSystemAllocationInBytes -= systemAllocationSize(p);
 		}
 #endif
-		::GlobalFree(p);
+		#ifdef _WIN32
+ ::GlobalFree(p);
+#else
+ std::free(static_cast<NativeSystemAllocationHeader*>(p) - 1);
+#endif
 	}
 }
 

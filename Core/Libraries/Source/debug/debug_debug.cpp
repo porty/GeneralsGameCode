@@ -66,9 +66,9 @@ void *Debug::PostStatic=&Debug::PostStaticInit;
 #pragma data_seg()
 #elif defined(__GNUC__)
 // GCC (including MinGW) provides constructor priorities.
-// Use priority 101 for PreStatic (very early) and 65434 for PostStatic (very late)
+// Only early storage setup uses a constructor; startup commands run explicitly.
 void GccPreStaticInit() { Debug::PreStaticInit(); }
-void GccPostStaticInit() { Debug::PostStaticInit(); }
+
 void *Debug::PreStatic = nullptr;
 void *Debug::PostStatic = nullptr;
 #else
@@ -134,8 +134,16 @@ void Debug::PreStaticInit()
 #endif
 }
 
+void Debug::Initialize()
+{
+  PostStaticInit();
+}
+
 void Debug::PostStaticInit()
 {
+  static bool initialized=false;
+  if (initialized) return;
+  initialized=true;
   InstallExceptionHandler();
 
   // register our default IO classes

@@ -28,6 +28,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #define STRICT
 #include <windows.h>
+#include "debug/debug.h"
 #include <commctrl.h>
 #include <stdio.h>
 
@@ -177,6 +178,7 @@ BOOL CALLBACK DialogProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 int CALLBACK WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 {
+  Debug::Initialize();
   // show dialog box first
   InitCommonControls();
   DialogBox(hInst,MAKEINTRESOURCE(100),nullptr,DialogProc);

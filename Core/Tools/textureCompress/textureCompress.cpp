@@ -21,6 +21,7 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 //#include <afxwin.h>
+#include "debug/debug.h"
 #include <windows.h>
 #include <lmcons.h>
 #include <stdlib.h>
@@ -592,6 +593,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
                      LPSTR     lpCmdLine,
                      int       nCmdShow)
 {
+  Debug::Initialize();
 	/*
 	** Convert WinMain arguments to simple main argc and argv
 	*/
@@ -608,6 +610,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
 #else
 int main(int argc, const char **argv)
 {
+  Debug::Initialize();
 #endif // USE_WINMAIN
 
 	if (argc != 6)

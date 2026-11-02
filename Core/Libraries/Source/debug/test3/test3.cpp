@@ -33,6 +33,7 @@ unsigned divByNull;
 
 void main()
 {
+  Debug::Initialize();
   // switch to debug group
   Debug::Command("debug.");
 

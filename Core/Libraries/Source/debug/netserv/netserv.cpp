@@ -28,6 +28,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #define STRICT
 #include <windows.h>
+#include "debug/debug.h"
 #include <malloc.h>
 
 // Note: This implementation is quick'n'ugly. I've developed this
@@ -272,6 +273,7 @@ public:
 
 int CALLBACK WinMain(HINSTANCE,HINSTANCE,LPSTR,int)
 {
+  Debug::Initialize();
   InitConsole();
 
   char buf1[200],buf2[400];

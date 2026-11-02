@@ -1,4 +1,5 @@
 #include "Lib/Debug.h"
+#include "debug/debug.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +23,7 @@ static void ignoredHandler() { ++ignored; }
 #endif
 int main()
 {
+  Debug::Initialize();
     DebugSetCrashHandler(crashHandler);
     check(DebugGetCrashHandler() == crashHandler, "crash handler registration failed");
 #ifdef ALLOW_DEBUG_UTILS

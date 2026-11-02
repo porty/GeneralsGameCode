@@ -30,6 +30,7 @@
 
 void main()
 {
+  Debug::Initialize();
   for (int i=0;i<30;i++)
     DCHECK_MSG(i>100,"run#" << i);
   Debug::Command("list c");

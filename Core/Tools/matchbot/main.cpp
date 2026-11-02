@@ -19,6 +19,7 @@
 #ifdef _WIN32
 #include <process.h>
 #endif
+#include "debug/debug.h"
 #include <cstdlib>
 #include <csignal>
 #include <Utility/iostream_adapter.h>
@@ -116,6 +117,7 @@ GeneralsClientMatcher *s_generalsClientMatcher = nullptr;
 
 int main(int argc, char ** argv)
 {
+  Debug::Initialize();
 	Wstring config_fname = "matchbot.cfg";
 
 	// You can specify the config file on the command line

@@ -20,6 +20,7 @@
 //
 
 #include "StdAfx.h"
+#include "debug/debug.h"
 #include <windows.h>
 #include <mmsystem.h>
 #include <Utility/iostream_adapter.h>
@@ -92,6 +93,7 @@ void InitPrecisionTimer()
 
 int main(int argc, char* argv[])
 {
+  Debug::Initialize();
 	INT64 startTime, endTime, totalTime = 0;
 	InitPrecisionTimer();
 	FILE *out = fopen("output.txt", "w");

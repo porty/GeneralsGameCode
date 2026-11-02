@@ -48,6 +48,7 @@ void func3()
 
 void main()
 {
+  Debug::Initialize();
   try
   {
     func3();

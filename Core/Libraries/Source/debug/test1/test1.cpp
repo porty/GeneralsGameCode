@@ -46,4 +46,5 @@ bool thisWillCrash=crash();
 
 void main()
 {
+  Debug::Initialize();
 }

@@ -35,6 +35,7 @@ const char *DebugGetDefaultCommands()
 
 void main()
 {
+  Debug::Initialize();
   // turn on all logs
   Debug::Command("add l + *");
 

@@ -17,6 +17,7 @@
 */
 
 #include "debug.h"
+#include "debug/debug.h"
 #include "expander.h"
 #include "KVPair.h"
 #include "misc.h"
@@ -187,6 +188,7 @@ void dumpQueued()
 
 int main(int argc, char *argv[])
 {
+  Debug::Initialize();
 	atexit(exitWait);
 	const char *inFname[2];
 	const char *outFname = "out.html";

@@ -55,6 +55,8 @@ target_link_libraries(core_debug PRIVATE
 
 if(NOT WIN32)
     target_link_libraries(core_debug PRIVATE ${CMAKE_DL_LIBS})
+    # dladdr can only name application frames present in the dynamic symbol table.
+    target_link_options(core_debug INTERFACE "-Wl,--export-dynamic")
 endif()
 
 if(WIN32)

@@ -68,6 +68,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
                      LPSTR     lpCmdLine,
                      int       nCmdShow)
 {
+  Debug::Initialize();
  	// TODO: Place code here.
 	MSG msg;
 	HACCEL hAccelTable;

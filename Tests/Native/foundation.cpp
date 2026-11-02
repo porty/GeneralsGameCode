@@ -1,5 +1,5 @@
-#include "debug/debug.h"
 #include "profile/profile.h"
+#include "debug/debug.h"
 #include <chrono>
 #include <thread>
 #include <fstream>
@@ -10,8 +10,8 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
-// Exercise library startup without writing a default log beside the executable.
-const char *DebugGetDefaultCommands() { return ""; }
+// Startup must find the profile group registered in another translation unit.
+const char *DebugGetDefaultCommands() { return "profile.add + native-frame"; }
 
 static bool contains(const char *file, const std::string &text)
 {
@@ -23,8 +23,22 @@ static bool contains(const char *file, const std::string &text)
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr,"Failed at line %d: %s\n",__LINE__,#expr); return 1; } } while (false)
 
+extern "C" __attribute__((noinline,visibility("default"))) bool NativeApplicationFrame()
+{
+    char symbol[512];
+    DebugStackwalk::Signature frames;
+    DebugStackwalk::StackWalk(frames);
+    for (unsigned i=0;i<frames.Size();++i) {
+        DebugStackwalk::Signature::GetSymbol(frames.GetAddress(i),symbol,sizeof(symbol));
+        if (strstr(symbol,"NativeApplicationFrame")) return true;
+    }
+    return false;
+}
+
 int main()
 {
+  Debug::Initialize();
+  REQUIRE(NativeApplicationFrame());
     // Every test run gets its own directory, including shutdown output.
     char directory[]="/tmp/generals-foundation-test-XXXXXX";
     REQUIRE(mkdtemp(directory));
@@ -68,7 +82,6 @@ int main()
     count.Increment(5);
     REQUIRE(std::strtod(count.GetTotalValue(),nullptr)==12);
     Debug::Command("debug.io con add");
-    Debug::Command("profile.add + native-frame");
     Profile::StartRange("native-frame");
     count.Increment(3);
     Profile::StopRange("native-frame");

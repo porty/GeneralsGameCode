@@ -80,6 +80,7 @@ void showResults()
 
 void main()
 {
+  Debug::Initialize();
   for (int k=0;k<100;k++)
     if (k%2&&k>80)
       calcThat();

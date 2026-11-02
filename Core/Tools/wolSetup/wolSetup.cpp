@@ -21,6 +21,7 @@
 // Author: Matthew D. Campbell, December 2001
 
 #include <windows.h>
+#include "debug/debug.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -58,6 +59,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
                      LPSTR     lpCmdLine,
                      int       nCmdShow)
 {
+  Debug::Initialize();
 	g_hInst = hInstance;
 
 	checkInstalledWolapiVersion();

@@ -17,6 +17,7 @@
 */
 
 #include <windows.h>
+#include "debug/debug.h"
 #include <stdio.h>
 #include <vector>
 
@@ -95,11 +96,13 @@ static int runBenchmarks(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+  Debug::Initialize();
 	return runBenchmarks(argc, argv);
 }
 
 // The engine refers to WinMain when it dumps exception info, so the executable must define it.
 Int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, Int nCmdShow)
 {
+  Debug::Initialize();
 	return runBenchmarks(__argc, __argv);
 }

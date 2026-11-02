@@ -32,7 +32,6 @@
 #if defined(__GNUC__)
 // Put priorities on the first declaration, before the friend declarations.
 void GccPreStaticInit() __attribute__((constructor(101)));
-void GccPostStaticInit() __attribute__((constructor(65434)));
 #endif
 
 /**
@@ -49,6 +48,8 @@ class Debug
   friend class DebugExceptionhandler;
 
 public:
+  // Call once from the application entrypoint, after static registration.
+  static void Initialize();
   enum
   {
     /// maximum number of times a check can be hit before it is turned off
@@ -745,7 +746,6 @@ private:
 #if defined(__GNUC__)
   // Allow GCC constructor-priority functions to call the initialization methods.
   friend void GccPreStaticInit();
-  friend void GccPostStaticInit();
 #endif
 
   // no assignment, no copy constructor

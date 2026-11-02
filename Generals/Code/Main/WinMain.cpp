@@ -32,6 +32,7 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <windows.h>
+#include "debug/debug.h"
 #include <stdlib.h>
 #include <crtdbg.h>
 #include <eh.h>
@@ -794,6 +795,7 @@ static LONG WINAPI UnHandledExceptionFilter( struct _EXCEPTION_POINTERS* e_info 
 Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 {
+  Debug::Initialize();
 	Int exitcode = 1;
 	try {
 

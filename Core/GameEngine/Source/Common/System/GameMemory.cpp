@@ -276,8 +276,15 @@ static size_t systemAllocationSize(void* p)
 #endif
 }
 
+#ifdef GAMEMEMORY_FAILURE_TEST
+int gameMemoryFailureCountdown = -1;
+#endif
 static void* sysAllocateDoNotZero(Int numBytes)
 {
+#ifdef GAMEMEMORY_FAILURE_TEST
+	if (gameMemoryFailureCountdown == 0) throw ERROR_OUT_OF_MEMORY;
+	if (gameMemoryFailureCountdown > 0) --gameMemoryFailureCountdown;
+#endif
 	if (numBytes <= 0)
 		throw ERROR_OUT_OF_MEMORY;
 	#ifdef _WIN32
@@ -2113,15 +2120,26 @@ void DynamicMemoryAllocator::init(MemoryPoolFactory *factory, Int numSubPools, c
 	}
 
 
+	if (numSubPools < 0) throw ERROR_OUT_OF_MEMORY;
 	m_factory = factory;
 	m_numPools = numSubPools;
 	if (m_numPools > MAX_DYNAMICMEMORYALLOCATOR_SUBPOOLS)
 		m_numPools = MAX_DYNAMICMEMORYALLOCATOR_SUBPOOLS;
 	m_usedBlocksInDma = 0;
+	MemoryPool *created[MAX_DYNAMICMEMORYALLOCATOR_SUBPOOLS];
+	Int createdCount = 0;
+	try {
 	for (Int i = 0; i < m_numPools; i++)
 	{
 		DEBUG_ASSERTCRASH(i == 0 || pParms[i].allocationSize > pParms[i-1].allocationSize, ("alloc size must increase monotonically for DMA"));
+		MemoryPool *existing = m_factory->findMemoryPool(pParms[i].poolName);
 		m_pools[i] = m_factory->createMemoryPool(&pParms[i]);
+		if (!existing) created[createdCount++] = m_pools[i];
+	}
+	} catch (...) {
+		while (createdCount) m_factory->destroyMemoryPool(created[--createdCount]);
+		m_numPools = 0;
+		throw;
 	}
 }
 
@@ -2699,15 +2717,12 @@ void MemoryPoolFactory::init()
 */
 MemoryPoolFactory::~MemoryPoolFactory()
 {
-	while (m_firstPoolInFactory)
-	{
-		destroyMemoryPool(m_firstPoolInFactory);
-	}
-
 	while (m_firstDmaInFactory)
 	{
 		destroyDynamicMemoryAllocator(m_firstDmaInFactory);
 	}
+	while (m_firstPoolInFactory)
+		destroyMemoryPool(m_firstPoolInFactory);
 }
 
 //-----------------------------------------------------------------------------
@@ -2741,7 +2756,8 @@ MemoryPool *MemoryPoolFactory::createMemoryPool(const char *poolName, Int alloca
 	}
 
 	pool = new (::sysAllocateDoNotZero(sizeof(MemoryPool))) MemoryPool;	// will throw on failure
-	pool->init(this, poolName, allocationSize, initialAllocationCount, overflowAllocationCount);	// will throw on failure
+	try { pool->init(this, poolName, allocationSize, initialAllocationCount, overflowAllocationCount); }
+	catch (...) { pool->~MemoryPool(); ::sysFree(pool); throw; }
 
 	pool->addToList(&m_firstPoolInFactory);
 
@@ -2796,7 +2812,8 @@ DynamicMemoryAllocator *MemoryPoolFactory::createDynamicMemoryAllocator(Int numS
 	DynamicMemoryAllocator *dma;
 
 	dma = new (::sysAllocateDoNotZero(sizeof(DynamicMemoryAllocator))) DynamicMemoryAllocator;	// will throw on failure
-	dma->init(this, numSubPools, pParms);	// will throw on failure
+	try { dma->init(this, numSubPools, pParms); }
+	catch (...) { dma->~DynamicMemoryAllocator(); ::sysFree(dma); throw; }
 
 	dma->addToList(&m_firstDmaInFactory);
 
@@ -3561,10 +3578,20 @@ void initMemoryManager()
 		Int numSubPools;
 		const PoolInitRec *pParms;
 		userMemoryManagerGetDmaParms(&numSubPools, &pParms);
+		try {
 		TheMemoryPoolFactory = new (::sysAllocateDoNotZero(sizeof(MemoryPoolFactory))) MemoryPoolFactory;	// will throw on failure
 		TheMemoryPoolFactory->init();	// will throw on failure
 		TheDynamicMemoryAllocator = TheMemoryPoolFactory->createDynamicMemoryAllocator(numSubPools, pParms);	// will throw on failure
 		userMemoryManagerInitPools();
+		} catch (...) {
+			if (TheMemoryPoolFactory) {
+				TheMemoryPoolFactory->~MemoryPoolFactory();
+				::sysFree(TheMemoryPoolFactory);
+			}
+			TheMemoryPoolFactory = nullptr;
+			TheDynamicMemoryAllocator = nullptr;
+			throw;
+		}
 		thePreMainInitFlag = false;
 
 		GAME_DEBUG_INIT(DEBUG_FLAGS_DEFAULT);
@@ -3610,11 +3637,21 @@ static NOINLINE void preMainInitMemoryManagerImpl()
 		Int numSubPools;
 		const PoolInitRec *pParms;
 		userMemoryManagerGetDmaParms(&numSubPools, &pParms);
+		try {
 		TheMemoryPoolFactory = new (::sysAllocateDoNotZero(sizeof(MemoryPoolFactory))) MemoryPoolFactory;	// will throw on failure
 		TheMemoryPoolFactory->init();	// will throw on failure
 
 		TheDynamicMemoryAllocator = TheMemoryPoolFactory->createDynamicMemoryAllocator(numSubPools, pParms);	// will throw on failure
 		userMemoryManagerInitPools();
+		} catch (...) {
+			if (TheMemoryPoolFactory) {
+				TheMemoryPoolFactory->~MemoryPoolFactory();
+				::sysFree(TheMemoryPoolFactory);
+			}
+			TheMemoryPoolFactory = nullptr;
+			TheDynamicMemoryAllocator = nullptr;
+			throw;
+		}
 		thePreMainInitFlag = true;
 
 		GAME_DEBUG_INIT(DEBUG_FLAGS_DEFAULT);

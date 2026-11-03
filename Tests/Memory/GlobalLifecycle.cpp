@@ -11,6 +11,7 @@
 CriticalSection poolLock, dmaLock;
 CriticalSection *TheMemoryPoolCriticalSection = &poolLock;
 CriticalSection *TheDmaCriticalSection = &dmaLock;
+extern int gameMemoryFailureCountdown;
 void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
 void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)
 { *count = 0; *params = nullptr; }
@@ -37,6 +38,14 @@ struct Lifetime {
         try { void *p = ::operator new[](oversized, __FILE__, __LINE__); ::operator delete[](p); }
         catch (ErrorCode) { rejected = true; }
         CHECK(rejected && TheDynamicMemoryAllocator == nullptr);
+        for (int stage = 0; stage < 23; ++stage) {
+            gameMemoryFailureCountdown = stage;
+            bool failed = false;
+            try { void *p = ::operator new(sizeof(int)); ::operator delete(p); } catch (ErrorCode) { failed = true; }
+            CHECK(failed && !TheMemoryPoolFactory && !TheDynamicMemoryAllocator);
+            CHECK(!isMemoryManagerOfficiallyInited());
+        }
+        gameMemoryFailureCountdown = -1;
         value = new int(73);
     }
     ~Lifetime() { CHECK(*value == 73); delete value; }

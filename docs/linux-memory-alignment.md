@@ -72,3 +72,28 @@ Debug-layout/checkpoint combinations, injected DMA initialization failure recove
 Windows runtime and VC6 remain unvalidated. Filename/line entrypoint checks in
 this Release harness do not validate MEMORYPOOL_DEBUG layout. The eleven existing
 foundation tests and existing pool lifecycle source are unchanged.
+
+## Initialization failure recovery gate
+
+`failure_recovery` is now a check_allocator dependency (including CI). Its
+always-active checks fail each of the 23 system allocations in default bootstrap:
+factory, DMA, and each of seven pool objects, blob objects, and blob backing
+allocations. Each failure clears the globals, retries initialization, allocates
+and frees, and shuts down. It also exercises actual pool-count callback rejection
+and a throwing pool-registration callback. Release and ASan+UBSan pass with leak
+detection explicitly enabled for this owning lifecycle. `global_lifecycle` also
+fails all 23 bootstrap allocations through real global new before successful
+pre-main retry, and retains its final-delete coverage. Instrumentation is a
+nonallocating countdown at sysAllocateDoNotZero, compiled only with
+GAMEMEMORY_FAILURE_TEST; C malloc overrides remain disabled.
+
+Failed pool/DMA construction now releases partial storage; DMA rollback removes
+only pools created by that attempt. Factory destruction disposes of DMAs before
+remaining pools. Fresh bootstrap rolls back its factory and globals if any init
+step throws. An already live pre-main manager is still preserved by explicit
+init/shutdown. Callbacks must not retain allocations from a failed fresh startup.
+Publication remains temporary during pool-registration callbacks, which require
+the globals. This is single-threaded, nonrecursive startup recovery; concurrent
+or recursively allocating callbacks remain unsupported. Debug layouts, Windows
+runtime/VC6, cross-translation-unit lock lifetime, and C malloc override recursion
+remain unvalidated; no optional engine debug dependencies were added.

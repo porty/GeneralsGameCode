@@ -122,3 +122,17 @@
  #endif
  
  #define LZMIN 4
+--- a/Huff.cpp
++++ b/Huff.cpp
+@@ -509,7 +509,10 @@
+         if( nBits > 8 )
+             {
+             nBits -= 8;
+-            disp |= _get( src, endSrc, 8 ) << nBits;
++            int high = _get( src, endSrc, 8 );
++            if( high < 0 )
++                return FALSE;
++            disp |= high << nBits;
+             }
+         assert( nBits <= 8 );
+         int got = _get( src, endSrc, nBits );

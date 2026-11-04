@@ -171,6 +171,12 @@ UnsignedInt CalcNewSize		(UnsignedInt rawSize)
 	return LZHLCompressorCalcMaxBuf(rawSize);
 }
 
+// Decodes consecutive LZHL blocks into at most outSize bytes; outSize returns the
+// number produced. Like the original decoder, bytes left over once the output is
+// full are treated as padding and ignored, unless they decode as a further
+// non-empty block (CompressMemory never emits more than BLOCKSIZE bytes per block),
+// which is an overrun. A block that is truncated, corrupt or would decode past the
+// output capacity fails the whole call.
 Bool DecompressMemory		(void *inBufferVoid, Int inSize, void *outBufferVoid, Int& outSize)
 {
 	const Int capacity = outSize;
@@ -181,7 +187,8 @@ Bool DecompressMemory		(void *inBufferVoid, Int inSize, void *outBufferVoid, Int
 	if (!decoder) return FALSE;
 	size_t remainingInput = (size_t)inSize, remainingOutput = (size_t)capacity;
 	Bool success = TRUE;
-	while (remainingInput)
+	Bool decodedBlock = FALSE;
+	while (remainingInput && !(decodedBlock && remainingOutput == 0))
 	{
 		const size_t beforeInput = remainingInput, beforeOutput = remainingOutput;
 		if (!LZHLDecompress(decoder,
@@ -193,7 +200,20 @@ Bool DecompressMemory		(void *inBufferVoid, Int inSize, void *outBufferVoid, Int
 			success = FALSE;
 			break;
 		}
+		decodedBlock = TRUE;
 		outSize = capacity - (Int)remainingOutput;
+	}
+	if (success && remainingInput)
+	{
+		// Output is full: the rest must not be another real block.
+		unsigned char *probe = (unsigned char *)malloc(BLOCKSIZE);
+		size_t probeOutput = BLOCKSIZE;
+		if (!probe ||
+			(LZHLDecompress(decoder, probe, &probeOutput,
+				(unsigned char *)inBufferVoid + ((size_t)inSize - remainingInput), &remainingInput) &&
+			probeOutput != BLOCKSIZE))
+			success = FALSE;
+		free(probe);
 	}
 	LZHLDestroyDecompressor(decoder);
 	return success;

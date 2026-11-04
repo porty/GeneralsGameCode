@@ -41,6 +41,9 @@
 #include <ctime>
 #endif
 #include <Utility/stringex.h>
+#ifndef _WIN32
+#include <Utility/executable_path.h>
+#endif
 #include <new>      // needed for placement new prototype
 
 DebugIOFlat::OutputStream::OutputStream(const char *filename, unsigned maxSize):
@@ -305,9 +308,7 @@ void DebugIOFlat::ExpandMagic(const char *src, const char *splitName, char *buf)
           // Native magic uses the basename to keep default logs in the working
           // directory; Windows historically uses the full module path.
           char executable[4096];
-          const auto length=readlink("/proc/self/exe",executable,sizeof(executable)-1);
-          if (length>0) {
-            executable[length]=0;
+          if (getExecutablePath(executable,sizeof(executable))) {
             snprintf(help,sizeof(help),"%s",std::filesystem::path(executable).filename().string().c_str());
           }
         }

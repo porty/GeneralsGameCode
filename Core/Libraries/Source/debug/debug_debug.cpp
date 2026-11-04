@@ -45,7 +45,10 @@
 #endif
 #include <Utility/stdio_adapter.h>
 #include <Utility/stringex.h>
+#ifndef _WIN32
 #include <Utility/assert_policy.h>
+#include <Utility/executable_path.h>
+#endif
 #include <new>      // needed for placement new prototype
 
 // a little dummy variable that makes the linker actually include
@@ -181,11 +184,9 @@ void Debug::PostStaticInit()
   if (h!=INVALID_HANDLE_VALUE)
   {
 #else
-  ssize_t pathLength=readlink("/proc/self/exe",ioBuffer,sizeof(ioBuffer)-8);
   FILE *h=nullptr;
-  if (pathLength>0)
+  if (getExecutablePath(ioBuffer,sizeof(ioBuffer)-8))
   {
-    ioBuffer[pathLength]=0;
     strcat(ioBuffer,".dbgcmd");
     h=fopen(ioBuffer,"rb");
   }

@@ -1,4 +1,5 @@
 #include "debug/debug.h"
+#include "Utility/executable_path.h"
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -71,7 +72,10 @@ int main()
     Debug::Command("debug.io flat add *n");
     Debug::Command("debug.io flat remove");
     if (!std::filesystem::exists(".log")) return 3;
-    const auto executable = std::filesystem::read_symlink("/proc/self/exe").filename();
+    char executablePath[4096];
+    if (!getExecutablePath(executablePath, sizeof(executablePath))) return 11;
+    const auto executable = std::filesystem::path(executablePath).filename();
+    if (executablePath[0] != '/' || !std::filesystem::is_regular_file(executablePath)) return 12;
     Debug::Command("debug.io flat add *e");
     Debug::Command("debug.io flat remove");
     if (!std::filesystem::exists(executable.string() + ".log")) return 4;

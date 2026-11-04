@@ -50,6 +50,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <Utility/assert_policy.h>
+#include <Utility/executable_path.h>
 #include <Utility/thread_compat.h>
 #include <Utility/time_compat.h>
 #endif
@@ -471,13 +472,11 @@ void DebugOpenLogFile(const char *prefix, const char *suffix)
 #ifdef _WIN32
 	::GetModuleFileName( nullptr, dirbuf, sizeof( dirbuf ) );
 #else
-    const ssize_t length = readlink("/proc/self/exe", dirbuf, sizeof(dirbuf) - 1);
-    if (length < 0 || static_cast<size_t>(length) >= sizeof(dirbuf) - 1)
+    if (!getExecutablePath(dirbuf, sizeof(dirbuf)))
     {
         reportDebugWarning("Cannot determine executable path for debug log");
         return;
     }
-    dirbuf[length] = 0;
 #endif
 	if (char *pEnd = getLastPathSeparator(dirbuf))
 	{

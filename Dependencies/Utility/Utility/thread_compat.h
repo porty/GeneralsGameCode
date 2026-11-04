@@ -22,19 +22,33 @@
 #include <ctime>
 #if defined(__linux__)
 #include <sys/syscall.h>
-#else
+#elif defined(__APPLE__)
 #include <pthread.h>
+#include <cstdint>
+#else
+#include <atomic>
 #endif
 #include <unistd.h>
 
-// Linux thread IDs fit the existing engine's integer ID fields. pthread_t is
-// an opaque handle and must not be narrowed into those fields.
+// Returns a positive id that is unique among the process's live threads and
+// fits the engine's integer thread-id fields. pthread_t is an opaque handle
+// (a pointer on macOS) and must not be narrowed into those fields.
 inline int GetCurrentThreadId()
 {
 #if defined(__linux__)
+  // Kernel thread id: matches debuggers, top and /proc.
   return static_cast<int>(syscall(SYS_gettid));
+#elif defined(__APPLE__)
+  // System-wide 64-bit thread id; the kernel assigns these sequentially, so the
+  // low 31 bits stay unique for any realistic process lifetime.
+  uint64_t id = 0;
+  pthread_threadid_np(nullptr, &id);
+  return static_cast<int>(id & 0x7fffffff);
 #else
-  return pthread_self();
+  // Portable fallback: process-local sequential ids, assigned on first use.
+  static std::atomic<int> next{1};
+  thread_local const int id = next.fetch_add(1, std::memory_order_relaxed);
+  return id;
 #endif
 }
 

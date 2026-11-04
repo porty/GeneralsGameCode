@@ -1,4 +1,3 @@
-#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals Zero Hour(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -32,6 +31,7 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "Common/STLTypedefs.h"
+#include "Common/CalendarTimestamp.h"
 #include "Common/Snapshot.h"
 #include "Common/SubsystemInterface.h"
 #include "Common/UnicodeString.h"

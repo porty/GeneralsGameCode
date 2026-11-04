@@ -1,4 +1,3 @@
-#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -25,6 +24,7 @@
 
 #pragma once
 
+#include "Common/CalendarTimestamp.h"
 #include "Common/MessageStream.h"
 #include "GameNetwork/GameInfo.h"
 

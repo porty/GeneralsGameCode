@@ -5,9 +5,11 @@ startup sequence headless, using production subsystem code, as far as the
 ported closure allows. Probes and inventories are not progress unless a linked,
 tested target grows.
 
-Baseline: `native_engine_link_diagnostic` (GameEngine.cpp + GameLogic.cpp
-objects, `build/linux-amd64-check`, release options) has **608** unique
-unresolved symbols ([delta](probes/native-strings-symbol-delta.md)).
+Measure: `native_engine_link_diagnostic` (GameEngine.cpp + GameLogic.cpp
+objects plus the ported slices, `build/linux-amd64-check`, release options),
+unique unresolved symbols. 608 at batch 3
+([delta](probes/native-strings-symbol-delta.md)), 594 after batch 4, **593**
+after batch 5 (see below for why it is not lower).
 
 ## Startup order to reproduce
 
@@ -20,19 +22,19 @@ linked target; **open** = not attempted or blocked.
 |---|------|-------------------|--------|
 | 1 | `Debug::Initialize`, four critical sections | core_debug, CriticalSection.h | linked |
 | 2 | `initMemoryManager` + pool/DMA tables | GameMemory.cpp, GameMemoryInit.cpp, CriticalSection.cpp | linked |
-| 3 | `CommandLine::parseCommandLineForStartup` -> `createGlobalData` | CommandLine.cpp, GlobalData.cpp | open (GlobalData pulls INI parsers) |
+| 3 | `CommandLine::parseCommandLineForStartup` -> `createGlobalData` | CommandLine.cpp, GlobalData.cpp, WorkingDirectory.cpp, ClientInstance.cpp | linked |
 | 4 | Window/minidump/ClientInstance | WinMain.cpp | skipped headless (Windows-only by design) |
-| 5 | `TheVersion` | Version.cpp | open |
-| 6 | `GameMain`: `TheFramePacer`, `CreateGameEngine` | GameMain.cpp, FramePacer.cpp, a native GameEngine subclass | open |
-| 7 | `TheSubsystemList`, `InitRandom` | SubsystemInterface.cpp, RandomValue.cpp | SubsystemInterface linked |
+| 5 | `TheVersion` | version.cpp | linked |
+| 6 | `GameMain`: `TheFramePacer`, `CreateGameEngine` | GameMain.cpp, FramePacer.cpp, a native GameEngine subclass | TheFramePacer linked (TheNetwork null); engine object open |
+| 7 | `TheSubsystemList`, `InitRandom` | SubsystemInterface.cpp, RandomValue.cpp | SubsystemInterface linked; InitRandom open |
 | 8 | `TheFileSystem = createFileSystem()` | FileSystem.cpp | linked |
 | 9 | `TheNameKeyGenerator` | NameKeyGenerator.cpp | linked |
 | 10 | `TheCommandList` | MessageStream.cpp | open |
-| 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | open |
+| 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | open: Xfer's virtuals need ScienceStore, UpgradeCenter, GameState |
 | 12 | `TheLocalFileSystem` | LocalFileSystem.cpp, LocalFile.cpp, StdLocalFileSystem.cpp, StdLocalFile.cpp | linked |
 | 13 | `TheArchiveFileSystem` (after 12) | ArchiveFileSystem.cpp, ArchiveFile.cpp, BIGFileSystem.cpp, RAMFile.cpp, StreamingArchiveFile.cpp, registry.cpp | linked |
-| 14 | GlobalData INI (`Data\INI\Default\GameData`, `Data\INI\GameData`) | INI.cpp, GlobalData.cpp | open: INI.cpp's `theTypeTable` references every block parser |
-| 15 | `parseCommandLineForEngineInit`, `loadMods`, `GameLODManager` | CommandLine.cpp, GameLOD.cpp | open |
+| 14 | GlobalData INI (`Data\INI\Default\GameData`, `Data\INI\GameData`) | INI.cpp, INIGameData.cpp, GlobalData.cpp | linked, without the INI CRC (step 11) |
+| 15 | `parseCommandLineForEngineInit`, `loadMods`, `GameLODManager` | CommandLine.cpp, BIGFileSystem.cpp, GameLOD.cpp | command line and loadMods linked; GameLODManager open |
 | 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | various | open |
 | 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream | GameAudio.cpp + a non-Miles dummy | open |
 | 18 | Templates and stores (Rank..ThingFactory, Upgrade) | GameLogic/Common | open |
@@ -111,15 +113,10 @@ link (split the block table out of the tokenizer/field parsers, or link the
 stores it names), then GlobalData.cpp and CommandLine.cpp, which completes
 WinMain step 3 and GameEngine step 14.
 
-### Known gaps
+### Known gaps (batch 4; resolved or restated in batch 5)
 
-- The native slices do not link `core_config`, so `RTS_BUILD_OPTION_DEBUG` and
-  `RTS_BUILD_OPTION_ASAN` do not reach them: no `RTS_DEBUG`, and they use
-  GameMemory.cpp where an ASan engine build would use GameMemoryNull.cpp.
-  Linking it surfaced (and this batch fixed) two RTS_DEBUG-only compile errors;
-  the rest of that switch is next-batch work.
-- Under GCC ASan+UBSan the slice compiles with `-fno-sanitize=vptr` (ASan global
-  metadata keeps vptr descriptors naming AudioEventRTS typeinfo alive).
+- The slices did not link `core_config` (fixed in batch 5).
+- The `-fno-sanitize=vptr` exemption: see batch 5.
 - `native_headless_main` opens no retail data in tests; real-asset startup is
   unverified. Clang-built tests pass; macOS and arm64 are CI-only.
 
@@ -135,3 +132,122 @@ Fixed: `GameMemoryInit` pool-name `sscanf` was unbounded. Listed, not changed:
   not correctness).
 - No pointer/int casts or size-dependent structs were found in the file layer;
   the BIG header structs are pinned by `static_assert` (16 and 8 bytes).
+
+## Batch 5 results
+
+Commits: build configuration, INI split, GlobalData + command line,
+FramePacer/TheNetwork, pool report (this document is the sixth).
+
+### Build configuration
+
+The slices link `core_config` and `core_libraries` like `corei_always`
+(`rts_native_startup_slice` in `Tests/Native/startup_strings.cmake`), so
+`RTS_BUILD_OPTION_DEBUG`, the logging/crashing switches, memory-pool options and
+`RTS_FLAGS` reach them; ASan comes from `RTS_BUILD_OPTION_ASAN` and UBSan from
+`CMAKE_CXX_FLAGS`. ASan builds select `GameMemoryNull.cpp` as the engine does.
+`NATIVE_STARTUP_SANITIZERS` is gone. `Headless/game_debug_native.cpp` provides
+`GameDebugInit` (production's needs the DX8 window, input and client instance):
+console logging, asserts per `RTS_ASSERT_POLICY`.
+
+UBSan's vptr check stays off for the slices (`-fno-sanitize=vptr`, any
+compiler). Tried and measured: defining key functions of unported classes so
+their typeinfo exists. It works for classes with empty production destructors
+(AudioEventRTS, Xfer) under GCC, but:
+- Clang (ASan+UBSan, `build/b5-clang-asan`): live code calls virtuals on Xfer
+  (`INI::readLine`) and AudioManager (BIGFileSystem); the key-function stand-in
+  emits a vtable that names every virtual, so it needs Xfer.cpp (ScienceStore,
+  UpgradeCenter, GameState) and GameAudio.cpp.
+- GCC with ASan keeps every UBSan type descriptor of a linked unit alive, so
+  each unit needs typeinfo of every class it names, called or not; GlobalData's
+  closure added Player, PlayerList, GameLogic, ScriptEngine, DisplayString,
+  PlayerTemplateStore, GameInfo, ObjectModule and AcademyStats.
+Re-enable for Clang once Xfer.cpp and GameAudio.cpp are native.
+
+### INI
+
+`INI.cpp` is the reader (line handling, block dispatch, primitive field
+parsers). `INIBlockTable.cpp` holds `theTypeTable` and `findINIBlockParse`
+(moved verbatim; MinGW i686 objects: same 62 table relocations in the same
+order, same INI symbols plus `findINIBlockParse`). `INIStoreFields.cpp` holds
+the field parsers that resolve names through stores. Natively each executable
+supplies `findINIBlockParse`: `Headless/ini_block_table.cpp` lists `GameData`;
+`native_startup_ini_test` uses synthetic blocks. Fixed:
+`getNextQuotedAsciiString` read `buff[-1]` after a lone opening quote (ASan
+stack-buffer-underflow, reproduced by the test).
+
+### GlobalData and the command line
+
+`native_headless_main` parses the production command line in both phases
+(`CommandLine::setProcessArguments` replaces the CRT `__argc/__argv` natively),
+always with `-headless`; `--root DIR` is `-setCwd DIR` (default: the
+executable's directory, as on Windows). It creates `TheVersion`, `TheFramePacer`,
+then loads `Data\INI\Default\GameData` and `Data\INI\GameData` through
+`initSubsystem`, `parseCustomDefinition`, `GameDataDebug` (RTS_DEBUG, required as
+in production), `parseCommandLineForEngineInit` and `loadMods`. `--selftest`
+checks a default value, an override, `-win`, `-xres` applied after INI, the
+frame limit reaching the pacer, and a user data folder inside the fixture.
+
+Native policies: user data folder `$XDG_DATA_HOME` or `~/.local/share`
+(macOS `~/Library/Application Support`) plus the registry-default leaf;
+double-click time 500 ms; exe CRC over `getExecutablePath`; working directory
+via getcwd/chdir; ClientInstance's named mutex is a flock on
+`$TMPDIR/<guid>[-n].lock`; IPEnumeration uses BSD sockets without WSAStartup;
+FrameRateLimit counts `steady_clock` nanoseconds. Production splits:
+`WeaponBonus.cpp` (from Weapon.cpp), `texturefiltermode.cpp` (from
+texturefilter.cpp), `NetworkInterface.cpp` (`TheNetwork`, from Network.cpp).
+Null owners/aborting members in `Headless/unported_owners.cpp`: TheAudio,
+TheGameLogic, TheScriptEngine, TheTacticalView, `GameLogic::isGamePaused`,
+`ScriptEngine::isTimeFast`, and RTS_DEBUG option globals.
+
+Not done: the INI CRC (`XferCRC`, step 11) is not computed, so multiplayer INI
+checks are meaningless natively.
+
+### Closure
+
+`native_engine_link_diagnostic` now also links the INI, GlobalData and
+FramePacer slices: **593** unique unresolved symbols (594 at batch start, 592
+after the build-configuration commit, 605 after GlobalData, 593 after
+FramePacer). The total falls slowly because each newly linked unit exposes its
+own imports (22 for the GlobalData closure: Money -> AcademyStats/audio,
+OptionPreferences -> GameLOD/map lookups, INI -> random variables and damage
+names). Imports made directly by GameEngine.cpp/GameLogic.cpp fell from 317
+to **296**.
+
+Next blockers on the GameEngine::init path (direct import counts):
+
+| # | Owner | Symbols | Recommendation |
+|---|-------|--------:|----------------|
+| 1 | Xfer.cpp + XferCRC.cpp | 5 | Port; Xfer's virtual xferScienceType/xferUpgradeMask/xferMapName need ScienceStore and UpgradeCenter (port, they are INI stores on the path anyway) and GameState's map-path helpers (split or stub) |
+| 2 | RandomValue.cpp (`InitRandom`), MessageStream.cpp (`TheCommandList`) | 2 + 2 | Port (steps 7 and 10) |
+| 3 | GameLOD.cpp (`GameLODManager`, `parseReallyLowMHz`) | 3 | Port; OptionPreferences already references it |
+| 4 | GameText.cpp, GlobalLanguage.cpp; Water/Weather blocks | 2+ | Port with a native file-backed GameText; add WaterSet/Weather to the native block table (step 16) |
+| 5 | Object, Player, PlayerList, Thing, PartitionManager | 15, 11, 8, 4, 5 | The simulation block (unchanged recommendation), after the INI stores |
+
+### 64-bit audit of touched code
+
+Fixed: `BOGUSPTR` cast pointers to `unsigned int` (did not compile for 64-bit
+with DEBUG_CRASHING). Checked, no change needed: `parseBitInInt32` already
+casts user data through `uintptr_t`; `FieldParse::offset` (Int) holds
+`offsetof`; no `long`, pointer/int casts or size-dependent structs in the
+touched units; CRC, FrameRateLimit (Int64) and IPEnumeration (4-byte check)
+are width-safe. Listed, not changed:
+- `INI::scanInt/scanUnsignedInt` parse into Int64 and narrow with
+  `static_cast`: out-of-range values wrap (`2147483648` -> INT_MIN, `-1` as
+  unsigned -> 4294967295) on every platform. VC6's sscanf path is not
+  bit-identical for out-of-range input; retail data has none known.
+- `INI::parseBitString32` shifts `1 << bitIndex`, undefined for flag lists
+  longer than 32 names (not 64-bit specific).
+- Native `_MAX_PATH` is 260: longer working directories or executable paths
+  fail `getcwd`/`getExecutablePath` and fall back as on Windows errors.
+- `-mod` uses `stat` on the engine path, which may contain backslashes natively.
+- The exe CRC is of the native binary, so it never matches a Windows build.
+- Memory pools: counts in `GameMemoryInitPools_*.inl` are per-object, sizes are
+  `sizeof` at creation, so 64-bit only grows initial blocks. `--pool-report`
+  writes the production usage CSV; the headless startup touches about a dozen
+  pools, so re-tuning needs a real-data session (deferred).
+
+### Unverified
+
+macOS and arm64 (CI only), VC6 (MinGW i686 `-fsyntax-only` and object
+comparisons only; no MSVC build here), a full Windows link, and startup over
+real Zero Hour data.

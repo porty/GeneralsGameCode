@@ -3,8 +3,9 @@
 The native (non-Windows) port targets 64-bit Linux and macOS on x86_64 and arm64.
 The portable foundation (debug/profile/WWLib libraries, allocator, LZHL,
 Unicode and engine-boundary tests) and a headless startup slice build natively.
-`native_headless_main` runs the production startup order through the archive
-file system and stops before the GlobalData INI load; it is not a playable game
+`native_headless_main` runs the production startup order through the command
+line, the archive file system and the GlobalData INI load, and stops before the
+Water/Weather INI; it is not a playable game
 ([headless milestone](headless-milestone.md)). Windows 32-bit (VC6, MSVC, MinGW)
 remains the reference build.
 

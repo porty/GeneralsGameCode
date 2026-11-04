@@ -24,6 +24,21 @@
 #include <string.h>
 #include <ctype.h>
 
+// C libraries that already declare the BSD functions (glibc 2.38+, macOS).
+// Redefining them conflicts with their C declarations under Clang.
+#if !defined(_WIN32) && (defined(__APPLE__) || \
+	(defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 38))))
+#ifndef HAVE_STRLCPY
+#define HAVE_STRLCPY
+#endif
+#ifndef HAVE_STRLCAT
+#define HAVE_STRLCAT
+#endif
+#ifndef HAVE_WCSLCPY
+#define HAVE_WCSLCPY
+#endif
+#endif
+
 
 // Declaration
 
@@ -146,8 +161,10 @@ inline size_t strlcpy(char *dst, const char *src, size_t dstsize) { return strlc
 #ifndef HAVE_STRLCAT
 inline size_t strlcat(char *dst, const char *src, size_t dstsize) { return strlcat_t(dst, src, dstsize); }
 #endif
+#ifndef HAVE_WCSLCPY
 inline size_t wcslcpy(unichar *dst, const unichar *src, size_t dstsize) { return strlcpy_t(dst, src, dstsize); }
 inline size_t wcslcat(unichar *dst, const unichar *src, size_t dstsize) { return strlcat_t(dst, src, dstsize); }
+#endif
 
 // Templated strlmove. Prefer using this over strlcpy if dst and src overlap.
 // Moves src into dst until dstsize minus one. Always null terminates.

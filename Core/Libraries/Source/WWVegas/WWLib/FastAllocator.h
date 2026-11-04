@@ -39,7 +39,11 @@
 #include "always.h"
 #include "WWDebug/wwdebug.h"
 #include "mutex.h"
+#ifdef __APPLE__
+#include <stdlib.h> // Darwin has no <malloc.h>
+#else
 #include <malloc.h>
+#endif
 #include <stddef.h> //size_t & ptrdiff_t definition
 
 ///////////////////////////////////////////////////////////////////////////////

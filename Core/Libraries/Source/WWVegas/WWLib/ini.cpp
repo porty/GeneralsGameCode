@@ -94,7 +94,11 @@
 #include	"win.h"
 #include "XPIPE.h"
 #include "XSTRAW.h"
+#ifdef __APPLE__
+#include <stdlib.h> // Darwin has no <malloc.h>
+#else
 #include <malloc.h>
+#endif
 #ifdef _UNIX
 #include <ctype.h>
 #endif

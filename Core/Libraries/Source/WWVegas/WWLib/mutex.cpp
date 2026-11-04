@@ -30,6 +30,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#ifdef __APPLE__
+#include <chrono>
+#include <thread>
+#endif
 
 namespace {
 void CheckMutexError(int error)
@@ -94,6 +98,15 @@ bool MutexClass::Lock(int time)
             result = pthread_mutex_lock(mutex);
         } else if (time == 0) {
             result = pthread_mutex_trylock(mutex);
+#if defined(__APPLE__) && !defined(WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK)
+        } else {
+            // Darwin has neither pthread_mutex_clocklock nor pthread_mutex_timedlock:
+            // poll trylock against a steady-clock deadline.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(time);
+            while ((result = pthread_mutex_trylock(mutex)) == EBUSY &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+#else
         } else {
             timespec deadline;
 #ifdef WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK
@@ -112,6 +125,7 @@ bool MutexClass::Lock(int time)
             result = pthread_mutex_clocklock(mutex, clock, &deadline);
 #else
             result = pthread_mutex_timedlock(mutex, &deadline);
+#endif
 #endif
         }
         if (result == EBUSY || result == ETIMEDOUT) return false;

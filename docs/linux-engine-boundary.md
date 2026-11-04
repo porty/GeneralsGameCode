@@ -70,126 +70,35 @@ simulation remain gates. Existing allocator/compression/foundation tests do not
 satisfy them. A complete transitive client symbol inventory, exact version/asset
 manifest and full engine compiler diagnostics remain follow-up work.
 
-## CURRENT: production unit diagnostic probes
+## Current production boundary (supersedes earlier probe diagnostics)
 
-`native_probe_GameEngine` and `native_probe_GameLogic` are excluded-from-ALL
-object targets for the actual Zero Hour sources, without service substitutions.
-Their non-Windows dependency entry is Common/PortableEngineDependencies.h;
-Windows retains PreRTS. This is a diagnostic boundary, not a completed portable
-engine. No object or link-import inventory exists yet because compilation fails.
-View.h no longer includes camera.h: it uses PlaneClass and collision constants
-from its remaining explicit headers, and declares no CameraClass dependency.
-All view/client contracts remain present.
+Both actual `native_probe_GameEngine` and `native_probe_GameLogic` compile with
+GNU native C++ in build/linux-amd64-check, with -j2. No executable is linked.
+The complete demangled undefined object imports, grouped by subsystem, are in
+[the link inventory](probes/native-link-inventory.md). Grouping is a navigation aid;
+imports shared between subsystems still require their actual implementation.
 
-Reproduce (GNU native compiler):
+GameEngine's window-title helper, its ClientInstance include and invocation are
+Windows-only. Windows retains both ANSI and Unicode title updates and instance
+suffix behavior. Native headless has no window and emits a diagnostic that desktop
+instance management and title updates are disabled; it supplies no instance IDs,
+mutex handles or successful OS substitutes. The unused HWND extern was removed.
+ClientInstance owns Windows named mutex acquisition and closure. Other consumers
+remain Debug initialization/log suffixes, OptionPreferences filenames, CommandLine
+multi-instance flags and IPEnumeration address selection. Those paths still need
+explicit native policy before they can join a native startup target. Disabling the
+window helper does not implement those services or authorize shared writable roots.
 
-```sh
-cmake -S . -B build/linux-amd64-check -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
-cmake --build build/linux-amd64-check --target native_probe_GameEngine -j2
-cmake --build build/linux-amd64-check --target native_probe_GameLogic -j2
-cmake --build build/linux-amd64-check --target native_foundation_test native_simulation_spatial_test -j2
-ctest --test-dir build/linux-amd64-check -R '^(native_foundation|native_simulation_spatial)$' --output-on-failure
-```
+Next minimal link target: an excluded-from-ALL diagnostic executable linking these
+two actual objects plus production foundation libraries (core_libraries,
+core_profile_legacy, core_debug, core_config, deps_utility and Threads), with a
+clearly diagnostic entry point. Capture the residual linker errors before adding
+actual subsystem implementations in initialization order. It must not be presented
+as an engine: filesystem/archive/configuration, subsystem lifecycle, client/model,
+network/replay and simulation imports remain. No model or asset contracts were
+removed. A real startup entry must preserve allocator and shutdown ownership.
 
-Both probes still fail truthfully. KeyDefs now declares the historical scan-code
-values numerically, preserving all 113 KEY-to-DIK mappings and the Windows
-DirectInput include path. Audit found no direct DIK uses in the remaining
-GeneralsMD GameEngine sources. The native key-code test asserts every numeric
-mapping; compiling the same test with x86_64-w64-mingw32-g++ also asserts each
-mapping against the installed real dinput.h. Both pass.
-
-The pinned Gamespy FetchContent checkout contains include/gamespy/gp/gp.h;
-its production gsinterface target supplies both include roots and SDK compile
-definitions. Both probes now consume that interface rather than fabricated SDK
-headers or networking exclusions.
-
-GameEngine now stops at Core GameNetwork/WOLBrowser/WebBrowser.h:46, atlbase.h.
-This requires a deliberate browser-service boundary around its ATL/COM contract.
-GameLogic passes the Gamespy include and exposes missing fundamental Real/Bool
-in Lib/BaseFunctions.h and RealRange.h, followed by further transitive type and
-container diagnostics. Neither production unit has compiled successfully; these
-are diagnostic object targets, not runtime or startup validation. Foundation,
-spatial and exhaustive key-code regression tests pass (three CTest tests).
-No startup ordering changed and no assets are needed for these compile checks.
-
-Next asset verification must identify the installation edition, language, retail
-patch and source compatibility (not yet established), enumerate BIG archives and
-loose overrides with sizes and hashes, and check archive precedence and filename
-case against every startup INI request listed above. A complete required manifest
-cannot yet be asserted. Actual archive opening and required model lookup must pass
-before claiming startup; maps/replays need separate workload manifests. No assets
-or synthetic INIs were used in these compile probes.
-
-## Follow-up production probe audit
-
-GameEngine.cpp includes WebBrowser only on Windows now. Its only browser creation
-line (638 before subsequent edits) is commented out; no active browser requests,
-update or shutdown calls exist in this unit. The Windows ATL module declarations,
-constructor Init and destructor Term are Windows-only too. Native probes therefore
-exclude COM lifecycle without providing COM substitutes. This is only the native
-production-unit diagnostic boundary, not a runnable offline engine feature or a
-browser-request API. Unsupported request reporting in UI/browser consumers remains
-unimplemented; those consumers are outside these object targets. Windows retains
-its original include and module lifecycle. Client model state is unchanged.
-
-BaseFunctions now consumes existing BasePrecomp types and declares cmath;
-RealRange receives Real/Bool through that contract. View explicitly declares
-ViewportClass and UnicodeString declares cwchar. Both actual probes were rerun
-with -j2 after these changes and still fail. Larger boundaries now visible:
-GameState.h:247-248 and Recorder.h:146 expose SYSTEMTIME in save/replay contracts;
-ClientInstance.h:51 exposes HANDLE; GameEngine.cpp's window title path exposes
-HWND/SetWindowText. LANAPI.h:272 rejects native LANMessage size, requiring a wire
-layout audit rather than disabling its assertion. GameLogic.cpp:215-223 requires
-Windows floating-point reset/status/precision controls: preserving simulation
-precision needs an explicit platform implementation and determinism validation.
-ZoneBlock.h:50-51 uses __fastcall. Gamespy gsplatform.h:427 conflicts with
-Utility/string_compat.h's C++ linkage for _strlwr. AsciiString.h:523,530 still
-requires _stricmp compatibility. These diagnostics preclude object/link success;
-no startup, archive or simulation execution is claimed.
-
-MinGW C++20 syntax validation of RealRange (transitively BaseFunctions) passes
-with the production forced precompiled header and utility include roots. Native
-foundation, spatial and exhaustive key-code tests pass. Full Windows GameEngine
-validation still requires ATL, unavailable in MinGW. No assets used.
-
-## Floating-point setup follow-up
-
-Zero Hour GameLogic now calls a narrow Linux amd64 helper, with checked fenv
-reset and hardware control readback; failure aborts instead of continuing with an
-unknown environment. Windows retains its original code (isolated function compiled
-with i686 MinGW). The old CHOP comment is misleading: active code selects nearest,
-24-bit x87 precision after _fpreset. The Linux contract clears flags, masks all
-exceptions, selects nearest in both units, resets the x87 stack, and uses gradual
-underflow (SSE FTZ/DAZ off). Controls affect the calling thread only. x87 precision
-does not change SSE precision or establish retail deterministic compatibility.
-Existing reset call sites remain in initialization, update/load and reset paths;
-SimulationMathCrc also calls setFPMode but still has a Windows-only _fpreset tail.
-Original Generals is outside this change.
-
-The new native_simulation_floating_point test perturbs rounding, flags and FTZ/DAZ,
-checks hardware controls and repeated reset, and verifies child-thread changes do
-not modify the parent. It passes normally and with ASan/UBSan. Foundation, spatial
-and key-code tests pass. A full CTest attempt also found nine other executables
-unbuilt in this directory; that attempt is not a full-suite pass.
-
-Both production probes were rerun, and neither compiles yet. Shared blockers:
-AsciiString _stricmp, incomplete ViewportClass in View.h, SYSTEMTIME in GameState
-and Recorder. GameLogic additionally exposes __fastcall in ZoneBlock. GameEngine
-exposes HANDLE in ClientInstance, gameTitle, HWND/ApplicationHWnd and additional
-Windows startup dependencies. These require real type/service ownership decisions,
-not aliases hiding unsupported functionality. No assets are needed for these probes.
-
-## Header follow-up
-
-AsciiString now calls POSIX strcasecmp on native platforms; View includes the
-actual WW3D2 camera definition required for its default ViewportClass argument.
-ZoneBlock consumes a narrow compiler compatibility header preserving Windows
-compiler calling conventions. The Gamespy _strlwr declaration now agrees with
-the utility inline function's C linkage. Both actual probes were rerun with -j2;
-remaining exact diagnostics are in probes/native-header-followup.log.
-The timestamp migration inventory and distinct replay/save field orders are in
-probes/timestamp-usage.txt. No timestamp alias or window service stub was added.
-Foundation, spatial, key and FP CTests pass (4/4). The standalone
-CompilerStringCompatibilityTest compiles and runs with native GCC and compiles
-with i686 MinGW. FP CRC cleanup remains pending because the simulation helper's
-24-bit precision is not the trailing CRT reset's default precision contract.
+Foundation, spatial, exhaustive key-code, floating-point and timestamp tests pass
+(5/5). Builds used at most two jobs. Full Windows GameEngine compile remains
+unavailable here because ATL is absent; the guarded title body is unchanged.
+Archive initialization is not runnable yet and assets are not requested.

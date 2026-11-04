@@ -90,7 +90,9 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
 
+#ifdef _WIN32
 #include "GameClient/ClientInstance.h"
+#endif
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/Keyboard.h"
@@ -184,6 +186,7 @@ extern CComModule _Module;
 static void updateTGAtoDDS();
 
 //-------------------------------------------------------------------------------------------------
+#ifdef _WIN32
 static void updateWindowTitle()
 {
 	// TheSuperHackers @tweak Now prints product and version information in the Window title.
@@ -250,6 +253,8 @@ static void updateWindowTitle()
 		}
 	}
 }
+
+#endif // _WIN32: native headless has no window or desktop instance identity.
 
 //-------------------------------------------------------------------------------------------------
 GameEngine::GameEngine()
@@ -509,7 +514,11 @@ void GameEngine::init()
 		initSubsystem(TheDeepCRCSanityCheck, "TheDeepCRCSanityCheck", MSGNEW("GameEngineSubystem") DeepCRCSanityCheck, nullptr);
 #endif // DEBUG_CRC
 		initSubsystem(TheGameText, "TheGameText", CreateGameTextInterface(), nullptr);
+#ifdef _WIN32
 		updateWindowTitle();
+#else
+		DEBUG_LOG(("Native headless: window title and desktop client instance management disabled.\n"));
+#endif
 
 	#ifdef DUMP_PERF_STATS///////////////////////////////////////////////////////////////////////////
 	GetPrecisionTimer(&endTime64);//////////////////////////////////////////////////////////////////
@@ -925,7 +934,6 @@ void GameEngine::update()
 
 // Horrible reference, but we really, really need to know if we are windowed.
 extern bool DX8Wrapper_IsWindowed;
-extern HWND ApplicationHWnd;
 
 /** -----------------------------------------------------------------------------------------------
  * The "main loop" of the game engine. It will not return until the game exits.

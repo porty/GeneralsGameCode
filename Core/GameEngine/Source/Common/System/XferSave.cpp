@@ -29,6 +29,7 @@
 
 // USER INCLUDES //////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/LegacyUnicode.h"
 #include "Common/XferSave.h"
 #include "Common/Snapshot.h"
 #include "Common/GameMemory.h"
@@ -316,23 +317,13 @@ void XferSave::xferAsciiString( AsciiString *asciiStringData )
 // ------------------------------------------------------------------------------------------------
 void XferSave::xferUnicodeString( UnicodeString *unicodeStringData )
 {
-
-	// sanity
-	if( unicodeStringData->getLength() > 255 )
-	{
-
-		DEBUG_CRASH(( "XferSave cannot save this unicode string because it's too long.  Change the size of the length header (but be sure to preserve save file compatability" ));
-		throw XFER_STRING_ERROR;
-
-	}
-
-	// save length of string to follow
-	UnsignedByte len = unicodeStringData->getLength();
-	xferUnsignedByte( &len );
-
-	// save string data
-	if( len > 0 )
-		xferUser( (void *)unicodeStringData->str(), sizeof( WideChar ) * len );
+ std::vector<unsigned char> bytes;
+ if (!LegacyUnicode::encode(unicodeStringData->str(), unicodeStringData->getLength(), bytes))
+  throw XFER_STRING_ERROR;
+ if (bytes.size()/2 > 255) throw XFER_STRING_ERROR;
+ UnsignedByte len = static_cast<UnsignedByte>(bytes.size()/2);
+ xferUnsignedByte(&len);
+ if (!bytes.empty()) xferUser(&bytes[0], static_cast<Int>(bytes.size()));
 
 }
 

@@ -29,6 +29,7 @@
 
 // USER INCLUDES //////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/LegacyUnicode.h"
 #include "Common/Debug.h"
 #include "Common/GameState.h"
 #include "Common/Snapshot.h"
@@ -219,21 +220,12 @@ void XferLoad::xferAsciiString( AsciiString *asciiStringData )
 // ------------------------------------------------------------------------------------------------
 void XferLoad::xferUnicodeString( UnicodeString *unicodeStringData )
 {
-
-	// read bytes of string length to follow
-	UnsignedByte len;
-	xferUnsignedByte( &len );
-
-	// read all the string data
-	const Int MAX_XFER_LOAD_STRING_BUFFER = 1024;
-	static WideChar buffer[ MAX_XFER_LOAD_STRING_BUFFER ];
-
-	if( len > 0 )
-		xferUser( buffer, sizeof( WideChar ) * len );
-	buffer[ len ] = 0;  // terminate
-
-	// save into unicode string
-	unicodeStringData->set( buffer );
+ UnsignedByte len; xferUnsignedByte(&len);
+ unsigned char bytes[510];
+ if (len) xferUser(bytes, 2 * len);
+ std::vector<WideChar> text;
+ if (!LegacyUnicode::decode(bytes, len, text)) throw XFER_STRING_ERROR;
+ unicodeStringData->set(&text[0]);
 
 }
 

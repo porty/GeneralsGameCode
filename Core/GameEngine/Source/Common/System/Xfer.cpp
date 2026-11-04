@@ -31,6 +31,7 @@
 
 // USER INCLUDES //////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/LegacyUnicode.h"
 #include "Common/Upgrade.h"
 #include "Common/GameState.h"
 #include "Common/Xfer.h"
@@ -209,8 +210,10 @@ void Xfer::xferMarkerLabel( AsciiString asciiStringData )
 // ------------------------------------------------------------------------------------------------
 void Xfer::xferUnicodeString( UnicodeString *unicodeStringData )
 {
-
-	xferImplementation( (void *)unicodeStringData->str(), sizeof( WideChar ) * unicodeStringData->getLength() );
+ std::vector<unsigned char> bytes;
+ if (!LegacyUnicode::encode(unicodeStringData->str(), unicodeStringData->getLength(), bytes))
+  throw XFER_STRING_ERROR;
+ if (!bytes.empty()) xferImplementation(&bytes[0], static_cast<Int>(bytes.size()));
 
 }
 

@@ -94,3 +94,9 @@ cmake --build build/allocator-sanitizers --parallel 2 --target check_allocator
 ```
 
 The foundation workflow runs both configurations. Hosted workflow execution remains unverified.
+
+## Compression regression verification
+
+At base commit `a45e163d0ad1c06026aafff7c94512a8a6bdfbc0`, `core_compression` and the current foundation test targets rebuilt successfully with debug/profile ON and OFF, both with ASan and UBSan; all 11 native CTest cases passed in each configuration (leak detection disabled as above). The standalone allocator `check_allocator` target passed all eight tests in Release and in RelWithDebInfo with ASan/UBSan. The standalone LZHL compatibility and Nox decompression tests passed with ASan/UBSan, including the 21 Windows fixture comparisons and plaintext checks.
+
+Concurrent, uncommitted Unicode changes to engine Xfer sources were present during this verification, so the worktree was not a pristine snapshot of that commit. Compression and allocator sources were unchanged. This is a local Linux result, not a Windows runtime or hosted CI result.

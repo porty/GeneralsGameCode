@@ -27,21 +27,29 @@ endif()
 target_sources(native_startup_filesystem PRIVATE
  ../../GeneralsMD/Code/GameEngine/Source/Common/System/registry.cpp)
 
-# WinMain/GameEngine::init ordering over the production slice above, with the
-# production pool tables and critical sections.
-# OBJECT, not STATIC: GameMemoryInit's user pool callbacks are referenced from the
-# allocator archive, which links after this one.
-add_library(native_headless_startup OBJECT
- Headless/headless_startup.cpp
- Headless/unported_owners.cpp
+# Production allocator tables and critical sections. OBJECT, not STATIC: the user
+# pool callbacks are referenced from the allocator archive, which links later.
+# Object libraries do not propagate, so executables link this one directly.
+add_library(native_startup_runtime OBJECT
  ../../GeneralsMD/Code/GameEngine/Source/Common/System/CriticalSection.cpp
  ${rts_core_system}/GameMemoryInit.cpp)
+target_link_libraries(native_startup_runtime PUBLIC native_startup_filesystem)
+target_compile_options(native_startup_runtime PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
+
+# WinMain/GameEngine::init ordering over the production slice above.
+add_library(native_headless_startup OBJECT
+ Headless/headless_startup.cpp
+ Headless/unported_owners.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(native_headless_startup PUBLIC native_startup_filesystem)
+target_link_libraries(native_headless_startup PUBLIC native_startup_runtime)
 target_compile_options(native_headless_startup PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
 
+# The engine diagnostic links the production slice (not the headless owners,
+# which GameEngine.cpp defines itself) to measure the remaining closure.
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_runtime)
+
 add_executable(native_startup_filesystem_test startup_filesystem.cpp)
-target_link_libraries(native_startup_filesystem_test PRIVATE native_headless_startup)
+target_link_libraries(native_startup_filesystem_test PRIVATE native_headless_startup native_startup_runtime)
 if(APPLE)
  target_link_options(native_startup_filesystem_test PRIVATE -Wl,-dead_strip)
 else()
@@ -52,7 +60,7 @@ set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
 
 # Native headless entry: WinMain/GameEngine::init order as far as the slice goes.
 add_executable(native_headless_main Headless/headless_main.cpp)
-target_link_libraries(native_headless_main PRIVATE native_headless_startup)
+target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime)
 if(APPLE)
  target_link_options(native_headless_main PRIVATE -Wl,-dead_strip)
 else()

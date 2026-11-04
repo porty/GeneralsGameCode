@@ -1,5 +1,8 @@
 # First native simulation slice
 
+> Startup status and the current link closure now live in
+> [headless-milestone.md](headless-milestone.md); sections below are history.
+
 The direct-call inventory is in linux-client-inventory.md. It is a bounded inventory,
 not a complete transitive client separation proof. GameClient.h's headless contract
 explicitly retains the Display asset manager, terrain and bridge model state.

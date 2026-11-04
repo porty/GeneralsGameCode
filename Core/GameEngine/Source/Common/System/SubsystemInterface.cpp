@@ -170,6 +170,14 @@ void SubsystemInterfaceList::initSubsystem(SubsystemInterface* sys, const char* 
 }
 
 //-----------------------------------------------------------------------------
+void SubsystemInterfaceList::initSubsystem(SubsystemInterface* sys, AsciiString name)
+{
+	sys->setName(name);
+	sys->init();
+	m_subsystems.push_back(sys);
+}
+
+//-----------------------------------------------------------------------------
 void SubsystemInterfaceList::postProcessLoadAll()
 {
 	for (SubsystemList::iterator it = m_subsystems.begin(); it != m_subsystems.end(); ++it)

@@ -1,0 +1,177 @@
+#include "headless_startup.h"
+
+#include "Common/ArchiveFileSystem.h"
+#include "Common/BIGFileSystem.h"
+#include "Common/CriticalSection.h"
+#include "Common/FileSystem.h"
+#include "Common/GameMemory.h"
+#include "Common/LocalFileSystem.h"
+#include "Common/NameKeyGenerator.h"
+#include "Common/SubsystemInterface.h"
+#include "StdDevice/Common/StdLocalFileSystem.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+
+namespace headless {
+
+// WinMain: "Necessary to allow memory managers and such to have useful critical sections".
+static CriticalSection critSec1, critSec2, critSec3, critSec4;
+
+Startup::Startup() : m_memory(false), m_engine(false)
+{
+}
+
+Startup::~Startup()
+{
+	shutdownFileSystems();
+	shutdownMemory();
+}
+
+void Startup::initMemory()
+{
+	TheAsciiStringCriticalSection = &critSec1;
+	TheUnicodeStringCriticalSection = &critSec2;
+	TheDmaCriticalSection = &critSec3;
+	TheMemoryPoolCriticalSection = &critSec4;
+
+	initMemoryManager();
+	m_memory = true;
+}
+
+void Startup::initFileSystems()
+{
+	DEBUG_ASSERTCRASH(m_memory, ("initMemory must run first"));
+
+	TheSubsystemList = MSGNEW("GameEngineSubsystem") SubsystemInterfaceList;
+
+	// GameEngine::createFileSystem
+	TheFileSystem = MSGNEW("GameEngineSubsystem") FileSystem;
+
+	// not part of the subsystem list, because it should normally never be reset!
+	TheNameKeyGenerator = MSGNEW("GameEngineSubsystem") NameKeyGenerator;
+	TheNameKeyGenerator->init();
+
+	// The native device factories (Win32GameEngine uses Win32LocalFileSystem).
+	TheLocalFileSystem = MSGNEW("GameEngineSubsystem") StdLocalFileSystem;
+	TheSubsystemList->initSubsystem(TheLocalFileSystem, "TheLocalFileSystem");
+	// this MUST come after TheLocalFileSystem creation
+	TheArchiveFileSystem = MSGNEW("GameEngineSubsystem") BIGFileSystem;
+	TheSubsystemList->initSubsystem(TheArchiveFileSystem, "TheArchiveFileSystem");
+
+	m_engine = true;
+}
+
+void Startup::shutdownFileSystems()
+{
+	if (m_engine)
+	{
+		// ~GameEngine: reset, shutdownAll (reverse order), then the singletons
+		// that are not on the subsystem list.
+		TheSubsystemList->resetAll();
+		TheSubsystemList->shutdownAll();
+		delete TheSubsystemList;
+		TheSubsystemList = nullptr;
+		TheArchiveFileSystem = nullptr;
+		TheLocalFileSystem = nullptr;
+
+		delete TheNameKeyGenerator;
+		TheNameKeyGenerator = nullptr;
+
+		delete TheFileSystem;
+		TheFileSystem = nullptr;
+		m_engine = false;
+	}
+}
+
+void Startup::shutdownMemory()
+{
+	DEBUG_ASSERTCRASH(!m_engine, ("shutdownFileSystems must run first"));
+	if (m_memory)
+	{
+		shutdownMemoryManager();
+		TheUnicodeStringCriticalSection = nullptr;
+		TheDmaCriticalSection = nullptr;
+		TheMemoryPoolCriticalSection = nullptr;
+		m_memory = false;
+	}
+}
+
+//-----------------------------------------------------------------------------
+
+Fixture::Fixture(const char *tag)
+{
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	m_previous = fs::current_path(ec).string();
+	std::string pattern = (fs::temp_directory_path(ec) / (std::string("rts_") + tag + "_XXXXXX")).string();
+	if (char *made = mkdtemp(&pattern[0]))
+		m_root = made;
+	if (m_root.empty() || (fs::current_path(m_root, ec), ec))
+	{
+		std::fprintf(stderr, "headless::Fixture: cannot create scratch root for %s\n", tag);
+		std::abort();
+	}
+}
+
+Fixture::~Fixture()
+{
+	std::error_code ec;
+	std::filesystem::current_path(m_previous, ec);
+	std::filesystem::remove_all(m_root, ec);
+}
+
+void Fixture::writeFile(const std::string &relativePath, const std::string &data) const
+{
+	const std::filesystem::path path = std::filesystem::path(m_root) / relativePath;
+	std::error_code ec;
+	std::filesystem::create_directories(path.parent_path(), ec);
+	FILE *fp = std::fopen(path.string().c_str(), "wb");
+	if (fp == nullptr || std::fwrite(data.data(), 1, data.size(), fp) != data.size())
+	{
+		std::fprintf(stderr, "headless::Fixture: cannot write %s\n", path.string().c_str());
+		std::abort();
+	}
+	std::fclose(fp);
+}
+
+static void appendBigEndian32(std::string &out, uint32_t value)
+{
+	out.push_back(char(value >> 24));
+	out.push_back(char(value >> 16));
+	out.push_back(char(value >> 8));
+	out.push_back(char(value));
+}
+
+void Fixture::writeBig(const std::string &relativePath,
+	const std::vector<std::pair<std::string, std::string> > &entries) const
+{
+	// Layout read by BIGFileSystem::openArchiveFile: 16 byte header, then per
+	// entry {offset, size} big endian and a NUL terminated path, then the data.
+	uint32_t directorySize = 0;
+	for (size_t i = 0; i < entries.size(); ++i)
+		directorySize += 8 + uint32_t(entries[i].first.size()) + 1;
+	const uint32_t firstData = 16 + directorySize;
+
+	std::string directory, data;
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		appendBigEndian32(directory, firstData + uint32_t(data.size()));
+		appendBigEndian32(directory, uint32_t(entries[i].second.size()));
+		directory += entries[i].first;
+		directory.push_back('\0');
+		data += entries[i].second;
+	}
+
+	const uint32_t total = firstData + uint32_t(data.size());
+	std::string big("BIGF");
+	for (int shift = 0; shift < 32; shift += 8) // archive size is little endian
+		big.push_back(char(total >> shift));
+	appendBigEndian32(big, uint32_t(entries.size()));
+	appendBigEndian32(big, firstData);
+	writeFile(relativePath, big + directory + data);
+}
+
+} // namespace headless

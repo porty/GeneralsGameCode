@@ -9,6 +9,8 @@ target_include_directories(native_startup_strings PUBLIC
  ../../GeneralsMD/Code/GameEngine/Include ../../Core/GameEngine/Include
  ../../Core/Libraries/Source/Lib/Include ../../Core/Libraries/Source/WWVegas)
 target_link_libraries(native_startup_strings PUBLIC deps_utility core_debug Threads::Threads)
+# Zero Hour slice: every native startup library and its consumers see the same game.
+target_compile_definitions(native_startup_strings PUBLIC RTS_ZEROHOUR=1)
 target_compile_options(native_startup_strings PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
 add_executable(native_startup_strings_test startup_strings.cpp)
 target_link_libraries(native_startup_strings_test PRIVATE native_startup_strings)

@@ -148,6 +148,7 @@ public:
 	~SubsystemInterfaceList();
 
 	void initSubsystem(SubsystemInterface* sys, const char* path1, const char* path2, Xfer *pXfer, AsciiString name="");
+	void initSubsystem(SubsystemInterface* sys, AsciiString name);	///< as above for a subsystem without INI data; does not need the INI parser
 	void addSubsystem(SubsystemInterface* sys);
 	void removeSubsystem(SubsystemInterface* sys);
 	void postProcessLoadAll();

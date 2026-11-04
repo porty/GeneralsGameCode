@@ -26,7 +26,11 @@
 // Bryan Cleveland, August 2002
 /////////////////////////////////////////////////////////////
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/BIGFileSystem.h"
 
@@ -92,8 +96,14 @@ void BIGFileSystem::init() {
     // load original Generals assets
     AsciiString installPath;
     GetStringFromGeneralsRegistry("", "InstallPath", installPath );
+#ifdef _WIN32
     //@todo this will need to be ramped up to a crash for release
     DEBUG_ASSERTCRASH(!installPath.isEmpty(), ("Be 1337! Go install Generals!"));
+#else
+    // Native builds have no registry, so the Generals install path is always unknown
+    // until a native install-root policy exists. Not finding it is expected here.
+    DEBUG_ASSERTLOG(!installPath.isEmpty(), ("BIGFileSystem::init - no Generals install path; base Generals archives not loaded"));
+#endif
     if (!installPath.isEmpty())
       loadArchiveFilesFromDirectory(installPath, "*.big");
 #endif

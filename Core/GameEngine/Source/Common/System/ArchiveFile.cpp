@@ -26,7 +26,11 @@
 // Bryan Cleveland, August 2002
 ////////////////////////////////////////////////
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/ArchiveFile.h"
 #include "Common/ArchiveFileSystem.h"

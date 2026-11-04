@@ -41,7 +41,12 @@
 // Desc:      Memory manager
 //
 // ----------------------------------------------------------------------------
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#include <Utility/executable_path.h>
+#endif
 
 #ifndef DISABLE_GAMEMEMORY
 
@@ -113,12 +118,21 @@ void userMemoryManagerInitPools()
 	// since we're called prior to main, the cur dir might not be what
 	// we expect. so do it the hard way.
 	char buf[_MAX_PATH];
+#ifdef _WIN32
 	::GetModuleFileName(nullptr, buf, sizeof(buf));
+#else
+	getExecutablePath(buf, sizeof(buf));
+#endif
 	if (char* pEnd = getLastPathSeparator(buf))
 	{
 		*pEnd = 0;
 	}
+#ifdef _WIN32
 	strlcat(buf, "\\Data\\INI\\MemoryPools.ini", ARRAY_SIZE(buf));
+#else
+	// Native file names are case sensitive; the optional override is Data/INI/MemoryPools.ini.
+	strlcat(buf, "/Data/INI/MemoryPools.ini", ARRAY_SIZE(buf));
+#endif
 
 	FILE* fp = fopen(buf, "r");
 	if (fp)
@@ -129,7 +143,7 @@ void userMemoryManagerInitPools()
 		{
 			if (buf[0] == ';')
 				continue;
-			if (sscanf(buf, "%s %d %d", poolName, &initial, &overflow ) == 3)
+			if (sscanf(buf, "%255s %d %d", poolName, &initial, &overflow ) == 3)
 			{
 				for (PoolSizeRec* p = PoolSizes; p->name != nullptr; ++p)
 				{

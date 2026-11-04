@@ -45,7 +45,11 @@
 //         Includes
 //----------------------------------------------------------------------------
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include <assert.h>
 #include <stdarg.h>

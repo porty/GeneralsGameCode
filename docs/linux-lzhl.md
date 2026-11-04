@@ -77,3 +77,8 @@ The standalone nox_decompression target compiles the production Nox source and
 uses the real bounded library; sanitizer diagnostics are fatal and tests time out.
 The codec has no checksum: arbitrary bit corruption can still produce accepted
 but incorrect plaintext. Structural rejection is not an integrity guarantee.
+
+Configuration copies the pinned sources and applies `cmake/lzhl-bounds.patch` with
+Git, or with POSIX `patch` when Git is unavailable. Without network or Git, set
+`LZHL_SOURCE_DIR` to an existing checkout of the pinned commit; without either
+patch tool, set `LZHL_PATCHED_SOURCE_DIR` to sources that already carry the patch.

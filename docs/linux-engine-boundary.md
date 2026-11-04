@@ -118,3 +118,32 @@ The five focused foundation/spatial/key-code/floating-point/timestamp regression
 passed after this addition. No subsystem implementation or asset runtime has
 been validated by this diagnostic. Filesystem/name-key/archive startup and root
 routing remain unfinished; assets are not the current blocker.
+
+## Real startup string/name slice
+
+native_startup_strings builds production AsciiString, UnicodeString, UTF conversion,
+GameMemory, NameKeyGenerator and SubsystemInterface. Windows retains PreRTS.
+Native explicit includes avoid rendering; the unused Xfer umbrella was removed.
+The test registers real critical sections and the application's allocator callbacks,
+including a factory-owned NameKeyBucketPool. It scopes strings and names before
+shutdownMemoryManager; the production allocator retains its process-lifetime policy.
+No name/string/allocator implementations or globals are substituted.
+
+native_startup_strings_test checks repeated IDs, case-sensitive separation,
+canonical lowercase lookup, reverse lookup, exact polynomial hash collisions,
+ASCII copy-on-write and Unicode copy/concatenation through the real allocator.
+CTest and check_native_startup_strings run it. NATIVE_STARTUP_SANITIZERS=ON
+instruments this library and test with ASan/UBSan; that run passed, as did the five
+focused regressions. Builds used -j2. CI builds the new runnable target.
+Hidden library visibility allows section collection despite the project's
+export-dynamic flag; uncalled INI parsing still requires production INI at integration.
+
+The engine diagnostic includes this library. Its still-failing linker transcript
+is native-engine-link-strings.log; native-strings-symbol-delta.md compares unique
+imports against the prior transcript. This is no engine executable.
+Next filesystem closure requires FileSystem.cpp, LocalFileSystem.cpp/LocalFile.cpp,
+ArchiveFileSystem.cpp, BIGFileSystem.cpp, ArchiveFile.cpp and StreamingArchiveFile.cpp,
+plus a chosen real device backend (StdLocalFileSystem/StdLocalFile versus Win32).
+INI loading and archive precedence/root routing remain integration dependencies.
+Assets are not needed for this test. Windows PreRTS compilation remains unverified
+in this slice because the existing full Windows boundary requires ATL.

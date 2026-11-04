@@ -86,3 +86,4 @@ target_include_directories(native_engine_link_diagnostic PRIVATE ../../Core/Libr
 target_link_libraries(native_engine_link_diagnostic PRIVATE
     core_libraries core_profile_legacy core_debug core_config deps_utility
     gsinterface Threads::Threads)
+include(startup_strings.cmake)

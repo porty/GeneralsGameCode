@@ -39,7 +39,7 @@ jobs:
       - name: Build tests
         run: >-
           cmake --build build/linux-amd64-experimental --parallel 2 --target
-          native_foundation_test native_abi_test native_common_test native_wwdebug_test
+          native_startup_strings_test native_foundation_test native_abi_test native_common_test native_wwdebug_test
           native_synchronization_test native_thread_services_test native_debug_widths_test native_logging_io_test
           native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD
       - name: Run tests

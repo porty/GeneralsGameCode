@@ -24,10 +24,14 @@
 
 // FILE: SubsystemInterface.cpp
 // ----------------------------------------------------------------------------
-#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#ifdef _WIN32
+#include "PreRTS.h"
+#else
+#include "Utility/compat.h"
+#include "Precompiled/BasePrecomp.h"
+#endif	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/SubsystemInterface.h"
-#include "Common/Xfer.h"
 
 
 #ifdef DUMP_PERF_STATS

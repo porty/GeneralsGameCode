@@ -28,7 +28,14 @@
 // Desc:      Name key system to translate between names and unique key ids
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Utility/compat.h"
+#include "Precompiled/BasePrecomp.h"
+#include "Common/NameKeyGenerator.h"
+#include "Common/INI.h"
+#endif
 
 // Public Data ////////////////////////////////////////////////////////////////////////////////////
 NameKeyGenerator *TheNameKeyGenerator = nullptr;  ///< name key gen. singleton
@@ -208,7 +215,7 @@ NameKeyType NameKeyGenerator::nameToLowercaseKey(const char *name)
 	const Bucket *b;
 	for (b = m_sockets[hash]; b; b = b->m_nextInSocket)
 	{
-		if (_stricmp(name, b->m_nameString.str()) == 0)
+		if (stricmp(name, b->m_nameString.str()) == 0)
 			return b->m_key;
 	}
 

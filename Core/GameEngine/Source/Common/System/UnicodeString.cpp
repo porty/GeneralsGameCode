@@ -42,8 +42,19 @@
 //
 //-----------------------------------------------------------------------------
 ///////////////////////////////////////////////////////////////////////////////
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Utility/compat.h"
+#include "Precompiled/BasePrecomp.h"
+#include "Common/UnicodeString.h"
+#include "Common/AsciiString.h"
+#endif
 
+#include "Common/GameMemory.h"
+#include "Utility/stringex.h"
+#include <cstdio>
+#include <cwctype>
 #include "Common/CriticalSection.h"
 #include "WWLib/utf8.h"
 

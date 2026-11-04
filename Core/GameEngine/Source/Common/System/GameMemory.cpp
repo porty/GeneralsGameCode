@@ -156,7 +156,11 @@ DECLARE_PERF_TIMER(MemoryPoolInitFilling)
 
 #ifdef MEMORYPOOL_BOUNDINGWALL
 
+	#ifdef _WIN32
 	#define WALLCOUNT (2)	// default setting of 8 requires 4*4*2==32 extra bytes PER BLOCK
+	#else
+	#define WALLCOUNT ((Int)(alignof(std::max_align_t) / sizeof(Int)))	// WALLSIZE must be a multiple of MEM_BOUND_ALIGNMENT
+	#endif
 	#define WALLSIZE	(WALLCOUNT * sizeof(Int))
 
 #endif
@@ -251,10 +255,20 @@ static Bool theMainInitFlag = false;
 // PRIVATE PROTOTYPES
 // ----------------------------------------------------------------------------
 
+// Global operator new is replaced by this allocator, so every pointer it hands
+// out must satisfy fundamental alignment. 8 suffices for the legacy 32-bit
+// Windows build, but native 64-bit ABIs (e.g. x86_64 and aarch64 Linux) have
+// alignof(std::max_align_t) == __STDCPP_DEFAULT_NEW_ALIGNMENT__ == 16, and the
+// compiler may assume that alignment for new'd memory (long double, SSE spills).
 #ifdef _WIN32
-#define MEM_BOUND_ALIGNMENT 4
+#define MEM_BOUND_ALIGNMENT 8
 #else
-#define MEM_BOUND_ALIGNMENT alignof(std::max_align_t)
+#define MEM_BOUND_ALIGNMENT ((Int)alignof(std::max_align_t))
+static_assert(MEM_BOUND_ALIGNMENT >= 8, "native allocator alignment must not be weaker than the legacy layout");
+#endif
+static_assert((MEM_BOUND_ALIGNMENT & (MEM_BOUND_ALIGNMENT-1)) == 0, "MEM_BOUND_ALIGNMENT must be a power of two");
+#ifdef MEMORYPOOL_BOUNDINGWALL
+static_assert(WALLSIZE % MEM_BOUND_ALIGNMENT == 0, "WALLSIZE must keep user data aligned");
 #endif
 
 static Int roundUpMemBound(Int i);
@@ -268,11 +282,11 @@ static void doStackDump(void **stacktrace, int size);
 static NOINLINE void preMainInitMemoryManagerImpl();
 static inline void preMainInitMemoryManager()
 {
-	#ifndef _WIN32
- if (nativeBootstrap) { NativeBootstrapGuard rejectRecursion; }
+#ifndef _WIN32
+	if (nativeBootstrap) { NativeBootstrapGuard rejectRecursion; }
 #endif
- if (TheDynamicMemoryAllocator == nullptr)
-  preMainInitMemoryManagerImpl();
+	if (TheDynamicMemoryAllocator == nullptr)
+		preMainInitMemoryManagerImpl();
 }
 
 // ----------------------------------------------------------------------------
@@ -283,7 +297,7 @@ static inline void preMainInitMemoryManager()
 /** round up to the nearest multiple of MEM_BOUND_ALIGNMENT */
 static Int roundUpMemBound(Int i)
 {
-	return GameMemorySize::roundUp(i, MEM_BOUND_ALIGNMENT);
+	return (i + (MEM_BOUND_ALIGNMENT-1)) & ~(MEM_BOUND_ALIGNMENT-1);
 }
 
 //-----------------------------------------------------------------------------
@@ -299,21 +313,21 @@ static Int roundUpMemBound(Int i)
 // the requested size for the allocator's system-allocation statistics.
 union NativeSystemAllocationHeader
 {
- std::max_align_t alignment;
- size_t size;
+	std::max_align_t alignment;
+	size_t size;
 };
 static size_t nativeSystemSize(void* p)
 {
- return (static_cast<NativeSystemAllocationHeader*>(p) - 1)->size;
+	return (static_cast<NativeSystemAllocationHeader*>(p) - 1)->size;
 }
 #endif
 
 static size_t systemAllocationSize(void* p)
 {
 #ifdef _WIN32
- return ::GlobalSize(p);
+	return ::GlobalSize(p);
 #else
- return nativeSystemSize(p);
+	return nativeSystemSize(p);
 #endif
 }
 
@@ -328,19 +342,19 @@ static void* sysAllocateDoNotZero(Int numBytes)
 #endif
 	if (numBytes <= 0)
 		throw ERROR_OUT_OF_MEMORY;
-	#ifdef _WIN32
- void* p = ::GlobalAlloc(GMEM_FIXED, numBytes);
+#ifdef _WIN32
+	void* p = ::GlobalAlloc(GMEM_FIXED, numBytes);
 #else
- if (static_cast<size_t>(numBytes) > static_cast<size_t>(-1) - sizeof(NativeSystemAllocationHeader))
-  throw ERROR_OUT_OF_MEMORY;
- NativeSystemAllocationHeader* allocation = static_cast<NativeSystemAllocationHeader*>(
-  std::malloc(sizeof(NativeSystemAllocationHeader) + static_cast<size_t>(numBytes)));
- if (!allocation) throw ERROR_OUT_OF_MEMORY;
- allocation->size = numBytes;
- void* p = allocation + 1;
+	// numBytes is a positive Int, so the header addition cannot overflow size_t.
+	NativeSystemAllocationHeader* allocation = static_cast<NativeSystemAllocationHeader*>(
+		std::malloc(sizeof(NativeSystemAllocationHeader) + static_cast<size_t>(numBytes)));
+	void* p = allocation ? static_cast<void*>(allocation + 1) : nullptr;
+	if (allocation)
+		allocation->size = static_cast<size_t>(numBytes);
 #endif
 	if (!p)
 		throw ERROR_OUT_OF_MEMORY;
+	DEBUG_ASSERTCRASH(((size_t)p & (MEM_BOUND_ALIGNMENT-1)) == 0, ("system allocation is not %d byte aligned", MEM_BOUND_ALIGNMENT));
 #ifdef MEMORYPOOL_DEBUG
 	{
 		USE_PERF_TIMER(MemoryPoolDebugging)
@@ -374,10 +388,10 @@ static void sysFree(void* p)
 			theTotalSystemAllocationInBytes -= systemAllocationSize(p);
 		}
 #endif
-		#ifdef _WIN32
- ::GlobalFree(p);
+#ifdef _WIN32
+		::GlobalFree(p);
 #else
- std::free(static_cast<NativeSystemAllocationHeader*>(p) - 1);
+		std::free(static_cast<NativeSystemAllocationHeader*>(p) - 1);
 #endif
 	}
 }
@@ -570,6 +584,14 @@ public:
 #endif
 
 };
+
+#ifdef MEMORYPOOL_BOUNDINGWALL
+static const Int SINGLEBLOCK_USERDATA_OFFSET = (sizeof(MemoryPoolSingleBlock) + WALLSIZE + MEM_BOUND_ALIGNMENT-1) & ~(MEM_BOUND_ALIGNMENT-1);
+#else
+static const Int SINGLEBLOCK_USERDATA_OFFSET = (sizeof(MemoryPoolSingleBlock) + MEM_BOUND_ALIGNMENT-1) & ~(MEM_BOUND_ALIGNMENT-1);
+#endif
+static_assert(SINGLEBLOCK_USERDATA_OFFSET % MEM_BOUND_ALIGNMENT == 0, "SINGLEBLOCK_USERDATA_OFFSET must keep user data aligned");
+
 // ----------------------------------------------------------------------------
 class MemoryPoolBlob
 {
@@ -640,12 +662,7 @@ inline void **BlockCheckpointInfo::getStacktraceInfo() { return m_stacktrace; }
 */
 inline void* MemoryPoolSingleBlock::getUserDataNoDbg()
 {
-	Int offset = sizeof(MemoryPoolSingleBlock);
-#ifdef MEMORYPOOL_BOUNDINGWALL
-	offset = GameMemorySize::add(offset, WALLSIZE);
-#endif
-	char* p = ((char*)this) + roundUpMemBound(offset);
-	return (void*)p;
+	return ((char*)this) + SINGLEBLOCK_USERDATA_OFFSET;
 }
 
 /**
@@ -657,6 +674,7 @@ inline void* MemoryPoolSingleBlock::getUserData()
 	// yes, verify the block in this case for plain debug mode (not intense-verify mode)
 	#ifdef MEMORYPOOL_DEBUG
 	debugVerifyBlock();
+	DEBUG_ASSERTCRASH(((size_t)getUserDataNoDbg() & (MEM_BOUND_ALIGNMENT-1)) == 0, ("user data is not %d byte aligned", MEM_BOUND_ALIGNMENT));
 	#endif
 	return getUserDataNoDbg();
 }
@@ -667,15 +685,11 @@ inline void* MemoryPoolSingleBlock::getUserData()
 */
 inline /*static*/ Int MemoryPoolSingleBlock::calcRawBlockSize(Int logicalSize)
 {
-	Int s = GameMemorySize::add(::roundUpMemBound(logicalSize), ::roundUpMemBound(sizeof(MemoryPoolSingleBlock)
-#ifdef MEMORYPOOL_BOUNDINGWALL
- + WALLSIZE
-#endif
-));
+	Int s = ::roundUpMemBound(logicalSize) + SINGLEBLOCK_USERDATA_OFFSET;
 	#ifdef MEMORYPOOL_BOUNDINGWALL
-	s = GameMemorySize::add(s, WALLSIZE);
+	s += WALLSIZE;
 	#endif
-	return roundUpMemBound(s);
+	return s;
 }
 
 /**
@@ -1017,12 +1031,7 @@ void MemoryPoolSingleBlock::initBlock(Int logicalSize, MemoryPoolBlob *owningBlo
 	DEBUG_ASSERTCRASH(pUserData, ("null pUserData"));
 	if (!pUserData)
 		return nullptr;
-	Int offset = sizeof(MemoryPoolSingleBlock);
-#ifdef MEMORYPOOL_BOUNDINGWALL
-	offset = GameMemorySize::add(offset, WALLSIZE);
-#endif
-	char* p = ((char*)pUserData) - roundUpMemBound(offset);
-	MemoryPoolSingleBlock *block = (MemoryPoolSingleBlock *)p;
+	MemoryPoolSingleBlock *block = (MemoryPoolSingleBlock *)(((char*)pUserData) - SINGLEBLOCK_USERDATA_OFFSET);
 // yes, verify the block in this case for plain debug mode (not intense-verify mode)
 #ifdef MEMORYPOOL_DEBUG
 	block->debugVerifyBlock();
@@ -1041,6 +1050,10 @@ void MemoryPoolSingleBlock::initBlock(Int logicalSize, MemoryPoolBlob *owningBlo
 	MemoryPoolFactory *owningFactory
 	DECLARE_LITERALSTRING_ARG2)
 {
+	// Raw blocks are the only unbounded request path; reject sizes whose raw
+	// layout would overflow Int here, away from the pooled fast path.
+	if (logicalSize < 0 || logicalSize > INT_MAX - calcRawBlockSize(0) - MEM_BOUND_ALIGNMENT)
+		throw ERROR_OUT_OF_MEMORY;
 	MemoryPoolSingleBlock *block = (MemoryPoolSingleBlock *)::sysAllocateDoNotZero(calcRawBlockSize(logicalSize));
 	block->initBlock(logicalSize, nullptr, owningFactory PASS_LITERALSTRING_ARG2);
 	block->setNextRawBlock(*pRawListHead);
@@ -1644,7 +1657,7 @@ void MemoryPool::init(MemoryPoolFactory *factory, const char *poolName, Int allo
 {
 	m_factory = factory;
 	m_poolName = poolName;
-	m_allocationSize = ::roundUpMemBound(allocationSize);	// round up to four-byte boundary
+	m_allocationSize = ::roundUpMemBound(allocationSize);
 	m_initialAllocationCount = initialAllocationCount;
 	m_overflowAllocationCount = overflowAllocationCount;
 	m_usedBlocksInPool = 0;
@@ -1680,7 +1693,7 @@ MemoryPool::~MemoryPool()
 */
 MemoryPoolBlob* MemoryPool::createBlob(Int allocationCount)
 {
-	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%4==0, ("bad allocationCount (must be >0 and evenly divisible by %d)",4));
+	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%4==0, ("bad allocationCount (must be >0 and evenly divisible by 4)"));
 
 	MemoryPoolBlob* blob = new (::sysAllocateDoNotZero(sizeof(MemoryPoolBlob))) MemoryPoolBlob;	// will throw on failure
 
@@ -2221,10 +2234,12 @@ DynamicMemoryAllocator::~DynamicMemoryAllocator()
 */
 MemoryPool *DynamicMemoryAllocator::findPoolForSize(Int allocSize)
 {
+	// Compare unsigned so a negative size matches no subpool and is rejected by
+	// the (cold) raw-block path instead of costing a branch on every pooled hit.
 	for (Int i = 0; i < m_numPools; i++)
 	{
 		DEBUG_ASSERTCRASH(m_pools[i], ("null pool"));
-		if (allocSize <= m_pools[i]->getAllocationSize())
+		if ((UnsignedInt)allocSize <= (UnsignedInt)m_pools[i]->getAllocationSize())
 			return m_pools[i];
 	}
 	return nullptr;
@@ -2305,7 +2320,6 @@ void DynamicMemoryAllocator::debugIgnoreLeaksForThisBlock(void* pBlockPtr)
 */
 void *DynamicMemoryAllocator::allocateBytesDoNotZeroImplementation(Int numBytes DECLARE_LITERALSTRING_ARG2)
 {
-	GameMemorySize::roundUp(numBytes, MEM_BOUND_ALIGNMENT); // validate before pool selection or memset
 	ScopedCriticalSection scopedCriticalSection(TheDmaCriticalSection);
 
 	void *result = nullptr;
@@ -2393,7 +2407,7 @@ void *DynamicMemoryAllocator::allocateBytesDoNotZeroImplementation(Int numBytes 
 
 #if defined(RTS_DEBUG)
   // check alignment
-  if (unsigned(result)&3)
+  if ((size_t)result & (MEM_BOUND_ALIGNMENT-1))
     throw ERROR_OUT_OF_MEMORY;
 #endif
 
@@ -2793,7 +2807,7 @@ MemoryPool *MemoryPoolFactory::createMemoryPool(const char *poolName, Int alloca
 	MemoryPool *pool = findMemoryPool(poolName);
 	if (pool)
 	{
-		DEBUG_ASSERTCRASH(allocationSize == pool->getAllocationSize(), ("pool size mismatch"));
+		DEBUG_ASSERTCRASH(::roundUpMemBound(allocationSize) == pool->getAllocationSize(), ("pool size mismatch"));
 		return pool;
 	}
 
@@ -3785,7 +3799,7 @@ void* createW3DMemPool(const char *poolName, int allocationSize)
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	MemoryPool* pool = TheMemoryPoolFactory->createMemoryPool(poolName, allocationSize, 0, 0);
-	DEBUG_ASSERTCRASH(pool && pool->getAllocationSize() == allocationSize, ("bad w3d pool"));
+	DEBUG_ASSERTCRASH(pool && pool->getAllocationSize() == ::roundUpMemBound(allocationSize), ("bad w3d pool"));
 	return pool;
 }
 
@@ -3793,7 +3807,7 @@ void* createW3DMemPool(const char *poolName, int allocationSize)
 void* allocateFromW3DMemPool(void* pool, int allocationSize)
 {
 	DEBUG_ASSERTCRASH(pool, ("pool is null"));
-	DEBUG_ASSERTCRASH(pool && ((MemoryPool*)pool)->getAllocationSize() == allocationSize, ("bad w3d pool size %s",((MemoryPool*)pool)->getPoolName()));
+	DEBUG_ASSERTCRASH(pool && ((MemoryPool*)pool)->getAllocationSize() == ::roundUpMemBound(allocationSize), ("bad w3d pool size %s",((MemoryPool*)pool)->getPoolName()));
 	return ((MemoryPool*)pool)->allocateBlock("allocateFromW3DMemPool");
 }
 
@@ -3801,7 +3815,7 @@ void* allocateFromW3DMemPool(void* pool, int allocationSize)
 void* allocateFromW3DMemPool(void* pool, int allocationSize, const char* msg, int unused)
 {
 	DEBUG_ASSERTCRASH(pool, ("pool is null"));
-	DEBUG_ASSERTCRASH(pool && ((MemoryPool*)pool)->getAllocationSize() == allocationSize, ("bad w3d pool size %s",((MemoryPool*)pool)->getPoolName()));
+	DEBUG_ASSERTCRASH(pool && ((MemoryPool*)pool)->getAllocationSize() == ::roundUpMemBound(allocationSize), ("bad w3d pool size %s",((MemoryPool*)pool)->getPoolName()));
 	return ((MemoryPool*)pool)->allocateBlock(msg);
 }
 

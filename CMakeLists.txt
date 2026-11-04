@@ -79,11 +79,18 @@ else()
     add_library(core_profile_tracy INTERFACE)
 endif()
 
-option(RTS_BUILD_NATIVE_FOUNDATION_TESTS "Build standalone Linux amd64 foundation tests" OFF)
+option(RTS_BUILD_NATIVE_FOUNDATION_TESTS "Build standalone native (Linux/macOS, 64-bit) foundation tests" OFF)
 if(RTS_BUILD_NATIVE_FOUNDATION_TESTS)
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
-        OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-        message(FATAL_ERROR "Native foundation tests require Linux amd64")
+    # Linux amd64 is CI-verified; Linux arm64 and macOS x86_64/arm64 are experimental.
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+        set(rts_native_arch "${CMAKE_OSX_ARCHITECTURES}")
+    else()
+        set(rts_native_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
+        OR NOT rts_native_arch MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
+        message(FATAL_ERROR "Native foundation tests require 64-bit Linux or macOS on x86_64 or arm64 "
+            "(got ${CMAKE_SYSTEM_NAME} ${rts_native_arch})")
     endif()
     enable_testing()
 endif()

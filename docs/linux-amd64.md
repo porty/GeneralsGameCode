@@ -1,6 +1,6 @@
 # Experimental native Linux amd64
 
-See the [implementation plan](linux-amd64-plan.md) for staged work, ABI requirements and acceptance gates.
+See the [implementation plan](linux-amd64-plan.md) for staged work, ABI requirements and acceptance gates. Linux arm64 and macOS presets for the portable foundation are described in [platform status](platform-status.md).
 
 This is port development infrastructure, not a working game release. The preset selects Zero Hour and disables the authoring tools. It does not use vcpkg or select a Windows toolchain.
 

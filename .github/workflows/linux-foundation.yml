@@ -46,6 +46,42 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build/linux-amd64-experimental --output-on-failure -R '^native_'
 
+  portable:
+    # Experimental hosts for the portable foundation; not yet sanitizer-gated.
+    name: Native foundation (${{ matrix.preset }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: linux-arm64-experimental
+            runner: ubuntu-24.04-arm
+          - preset: macos-arm64-experimental
+            runner: macos-15
+          - preset: macos-x86_64-experimental
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Configure
+        # Clang rejects the forced-include headers in front of a precompiled header
+        # (va_list mismatch); precompiled headers are disabled for these jobs.
+        run: >-
+          cmake --preset ${{ matrix.preset }}
+          -DRTS_BUILD_OPTION_DEBUG=ON
+          -DRTS_BUILD_OPTION_PROFILE=ON
+          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+      - name: Build tests
+        run: cmake --build --preset ${{ matrix.preset }} --parallel 3
+      - name: Run tests
+        run: ctest --preset ${{ matrix.preset }}
+
   allocator:
     name: Allocator lifecycle (release and sanitizers)
     runs-on: ubuntu-latest

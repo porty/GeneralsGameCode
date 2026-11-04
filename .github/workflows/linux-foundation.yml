@@ -80,3 +80,11 @@ jobs:
         run: >-
           cmake --build build/mingw-w64-i686 --parallel 2 --target
           core_libraries core_debug core_profile_legacy core_wwdebug core_wwmath core_wwlib
+
+  lzhl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - run: cmake -S Tests/LZHL -B build/lzhl -DLZHL_SANITIZERS=ON
+      - run: cmake --build build/lzhl --parallel 2
+      - run: ctest --test-dir build/lzhl --output-on-failure

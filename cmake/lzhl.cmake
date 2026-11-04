@@ -21,3 +21,10 @@ target_sources(liblzhl PRIVATE
 )
 
 target_include_directories(liblzhl PUBLIC ${LZHL_DIR} ${LZHL_DIR}/..)
+
+# Target-private forced include also works with the legacy VC6 compiler.
+if(MSVC)
+    target_compile_options(liblzhl PRIVATE /FI"${CMAKE_CURRENT_LIST_DIR}/lzhl-widths.h")
+else()
+    target_compile_options(liblzhl PRIVATE -include "${CMAKE_CURRENT_LIST_DIR}/lzhl-widths.h")
+endif()

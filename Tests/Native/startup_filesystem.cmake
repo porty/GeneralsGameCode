@@ -49,3 +49,19 @@ else()
 endif()
 add_test(NAME native_startup_filesystem COMMAND native_startup_filesystem_test)
 set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
+
+# Native headless entry: WinMain/GameEngine::init order as far as the slice goes.
+add_executable(native_headless_main Headless/headless_main.cpp)
+target_link_libraries(native_headless_main PRIVATE native_headless_startup)
+if(APPLE)
+ target_link_options(native_headless_main PRIVATE -Wl,-dead_strip)
+else()
+ target_link_options(native_headless_main PRIVATE -Wl,--gc-sections)
+endif()
+add_test(NAME native_headless_main_selftest COMMAND native_headless_main --selftest)
+# Without Zero Hour data the entry must fail rather than report a started engine.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)
+add_test(NAME native_headless_main_no_assets
+ COMMAND native_headless_main --root ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)
+set_tests_properties(native_headless_main_no_assets PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(native_headless_main_selftest native_headless_main_no_assets PROPERTIES TIMEOUT 30)

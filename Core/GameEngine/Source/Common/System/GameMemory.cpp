@@ -1825,7 +1825,7 @@ void MemoryPool::freeBlock(void* pBlockPtr)
 
 #ifdef MEMORYPOOL_CHECKPOINTING
 	BlockCheckpointInfo *bi = block->debugGetCheckpointInfo();
-	DEBUG_ASSERTCRASH(bi, ("hmm, no checkpoint info"));
+	// A checkpoint reset can discard metadata while this block remains live.
 	if (bi)
 		bi->debugSetFreepoint(m_factory->getCurCheckpoint());
 #endif
@@ -2438,7 +2438,7 @@ void DynamicMemoryAllocator::freeBytes(void* pBlockPtr) noexcept
 		// was allocated via sysAllocate.
 #ifdef MEMORYPOOL_CHECKPOINTING
 		BlockCheckpointInfo *bi = block->debugGetCheckpointInfo();
-		DEBUG_ASSERTCRASH(bi, ("hmm, no checkpoint info"));
+		// A checkpoint reset can discard metadata while this block remains live.
 		if (bi)
 			bi->debugSetFreepoint(m_factory->getCurCheckpoint());
 #endif

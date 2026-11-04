@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <Precompiled/BasePrecomp.h>
+#include <cmath>
 #include <Utility/bit_adapter.h>
 #include "BaseDefines.h"
 

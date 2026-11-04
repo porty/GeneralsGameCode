@@ -119,3 +119,35 @@ case against every startup INI request listed above. A complete required manifes
 cannot yet be asserted. Actual archive opening and required model lookup must pass
 before claiming startup; maps/replays need separate workload manifests. No assets
 or synthetic INIs were used in these compile probes.
+
+## Follow-up production probe audit
+
+GameEngine.cpp includes WebBrowser only on Windows now. Its only browser creation
+line (638 before subsequent edits) is commented out; no active browser requests,
+update or shutdown calls exist in this unit. The Windows ATL module declarations,
+constructor Init and destructor Term are Windows-only too. Native probes therefore
+exclude COM lifecycle without providing COM substitutes. This is only the native
+production-unit diagnostic boundary, not a runnable offline engine feature or a
+browser-request API. Unsupported request reporting in UI/browser consumers remains
+unimplemented; those consumers are outside these object targets. Windows retains
+its original include and module lifecycle. Client model state is unchanged.
+
+BaseFunctions now consumes existing BasePrecomp types and declares cmath;
+RealRange receives Real/Bool through that contract. View explicitly declares
+ViewportClass and UnicodeString declares cwchar. Both actual probes were rerun
+with -j2 after these changes and still fail. Larger boundaries now visible:
+GameState.h:247-248 and Recorder.h:146 expose SYSTEMTIME in save/replay contracts;
+ClientInstance.h:51 exposes HANDLE; GameEngine.cpp's window title path exposes
+HWND/SetWindowText. LANAPI.h:272 rejects native LANMessage size, requiring a wire
+layout audit rather than disabling its assertion. GameLogic.cpp:215-223 requires
+Windows floating-point reset/status/precision controls: preserving simulation
+precision needs an explicit platform implementation and determinism validation.
+ZoneBlock.h:50-51 uses __fastcall. Gamespy gsplatform.h:427 conflicts with
+Utility/string_compat.h's C++ linkage for _strlwr. AsciiString.h:523,530 still
+requires _stricmp compatibility. These diagnostics preclude object/link success;
+no startup, archive or simulation execution is claimed.
+
+MinGW C++20 syntax validation of RealRange (transitively BaseFunctions) passes
+with the production forced precompiled header and utility include roots. Native
+foundation, spatial and exhaustive key-code tests pass. Full Windows GameEngine
+validation still requires ATL, unavailable in MinGW. No assets used.

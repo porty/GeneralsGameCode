@@ -44,6 +44,7 @@
 
 // FORWARD DECLARATIONS ///////////////////////////////////////////////////////////////////////////
 class Drawable;
+class ViewportClass;
 class ViewLocation;
 class Thing;
 class Waypoint;

@@ -50,3 +50,9 @@ Generated from production sources; direct singleton calls only. Drawable and oth
 | GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:4398 | `destroyDrawable` | `TheGameClient->destroyDrawable( draw );` | Retain identity, lifetime, frame or model-state semantics; cannot replace with a no-op |
 | GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:4487 | `getDrawableList` | `Drawable *drawable = TheGameClient->getDrawableList();` | Retain identity, lifetime, frame or model-state semantics; cannot replace with a no-op |
 | GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:4501 | `getDrawableList` | `Drawable *drawable = TheGameClient->getDrawableList();` | Retain identity, lifetime, frame or model-state semantics; cannot replace with a no-op |
+
+GameEngine browser follow-up: WebBrowser include and ATL module lifetime are
+Windows-only; creation remains commented out and no browser update/shutdown
+request occurs in this unit. Native diagnostic probes exclude the service while
+retaining client state. This does not yet define unsupported-request behavior for
+UI/browser consumers outside the probes; see linux-engine-boundary.md.

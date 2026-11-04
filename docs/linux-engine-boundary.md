@@ -178,3 +178,18 @@ and Recorder. GameLogic additionally exposes __fastcall in ZoneBlock. GameEngine
 exposes HANDLE in ClientInstance, gameTitle, HWND/ApplicationHWnd and additional
 Windows startup dependencies. These require real type/service ownership decisions,
 not aliases hiding unsupported functionality. No assets are needed for these probes.
+
+## Header follow-up
+
+AsciiString now calls POSIX strcasecmp on native platforms; View includes the
+actual WW3D2 camera definition required for its default ViewportClass argument.
+ZoneBlock consumes a narrow compiler compatibility header preserving Windows
+compiler calling conventions. The Gamespy _strlwr declaration now agrees with
+the utility inline function's C linkage. Both actual probes were rerun with -j2;
+remaining exact diagnostics are in probes/native-header-followup.log.
+The timestamp migration inventory and distinct replay/save field orders are in
+probes/timestamp-usage.txt. No timestamp alias or window service stub was added.
+Foundation, spatial, key and FP CTests pass (4/4). The standalone
+CompilerStringCompatibilityTest compiles and runs with native GCC and compiles
+with i686 MinGW. FP CRC cleanup remains pending because the simulation helper's
+24-bit precision is not the trailing CRT reset's default precision contract.

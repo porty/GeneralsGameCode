@@ -44,7 +44,7 @@
 
 // FORWARD DECLARATIONS ///////////////////////////////////////////////////////////////////////////
 class Drawable;
-class ViewportClass;
+#include "WW3D2/camera.h"
 class ViewLocation;
 class Thing;
 class Waypoint;

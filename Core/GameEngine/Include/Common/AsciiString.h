@@ -46,6 +46,9 @@
 #pragma once
 
 #include <stdarg.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 #include "Lib/BaseType.h"
 #include "Common/Debug.h"
 #include "Common/Errors.h"
@@ -520,14 +523,18 @@ inline int AsciiString::compare(const char* s) const
 inline int AsciiString::compareNoCase(const AsciiString& stringSrc) const
 {
 	validate();
-	return _stricmp(this->str(), stringSrc.str());
+	return compareNoCase(stringSrc.str());
 }
 
 // -----------------------------------------------------
 inline int AsciiString::compareNoCase(const char* s) const
 {
 	validate();
+	#ifdef _WIN32
 	return _stricmp(this->str(), s);
+#else
+	return strcasecmp(this->str(), s);
+#endif
 }
 
 // -----------------------------------------------------

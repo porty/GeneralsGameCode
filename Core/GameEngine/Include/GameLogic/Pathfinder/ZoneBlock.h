@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "Utility/compiler_compat.h"
+
 #include "GameLogic/LocomotorSet.h"
 
 class PathfindCell;

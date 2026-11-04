@@ -1,0 +1,667 @@
+Timestamp usage audit at 3cde2fe73 (Zero Hour; original Generals has parallel sites).
+
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGuard.cpp:49:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AITNGuard.cpp:48:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIDock.cpp:35:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIDock.cpp:36:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIDock.cpp:791:		return STATE_SUCCESS; // Success in an Enter is like success in an update.  We're all fine here
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AI.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AISkirmishPlayer.cpp:50:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AISkirmishPlayer.cpp:51:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AISkirmishPlayer.cpp:56:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:65:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:68:#include "GameLogic/Module/JetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:69:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:70:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:882:		// TheSuperHackers @bugfix Okladnoj 08/10/2026 Check that the temporary state still exists as it can be cleared from the state machine within the states update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:6811:	getMachine()->lock("AIGuardState::update");	// We don't want to switch out of guard during the update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp:7089:	getMachine()->lock("AITunnelNetworkGuardState::update");	// We don't want to switch out of guard during the update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPlayer.cpp:55:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPlayer.cpp:56:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPlayer.cpp:59:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPlayer.cpp:61:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPlayer.cpp:62:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGuardRetaliate.cpp:48:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/TurretAI.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:48:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:52:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:55:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptConditions.cpp:49:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptConditions.cpp:53:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptConditions.cpp:2015:	// perform the update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CleanupAreaPower.cpp:51:#include "GameLogic/Module/CleanupHazardUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/SpyVisionSpecialPower.cpp:37:#include "GameLogic/Module/SpyVisionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/FireWeaponPower.cpp:57:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/SpecialPowerModule.cpp:47:#include "GameLogic/Module/DeletionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/DemoralizeSpecialPower.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptEngine.cpp:53:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptEngine.cpp:8334:						// make sure that this system is fully up to date.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/InternetHackContain.cpp:36:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/ParachuteContain.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/ParachuteContain.cpp:43:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:52:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:53:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:54:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:946:	// chance to hit an exitState::Update.  At least we would clean them up in onDelete.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:1026:		// at all, which is required for DeliverPayloadAIUpdate.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:1145:		// at all, which is required for DeliverPayloadAIUpdate.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp:1539:		// Object deletion is finalized in a Game Logic update. This will lead to strange behavior
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/RailedTransportContain.cpp:35:#include "GameLogic/Module/RailedTransportDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/RiderChangeContain.cpp:51:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/RiderChangeContain.cpp:53:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/RiderChangeContain.cpp:54:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptActions.cpp:70:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptActions.cpp:72:#include "GameLogic/Module/CommandButtonHuntUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptActions.cpp:74:#include "GameLogic/Module/DeliverPayloadAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptActions.cpp:76:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptActions.cpp:79:#include "GameLogic/Module/RailroadGuideAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptActions.cpp:80:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/TransportContain.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/TransportContain.cpp:43:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/TransportContain.cpp:44:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/CaveContain.cpp:42:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/TunnelContain.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/GarrisonContain.cpp:46:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:99:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:2545: * same at the start of the update as it is at the end of the update. */
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:3106:		DEBUG_CRASH(("You should not call setWakeFrame() from inside your update(), because it will be ignored, in favor of the return code from update."));
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:3144:		// validate. (harmless except in debug mode)
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:3760:	// TheSuperHackers @info Updates the frozen time status because it may have changed after the script engine update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:3863:				DEBUG_CRASH(("Null update. should not happen."));
+GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp:4098:/** Mark the object as destroyed, and place on list for deletion at the end of the next update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/MobNexusContain.cpp:40:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/MobNexusContain.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/MobNexusContain.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp:48:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp:50:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Body/ActiveBody.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/GameEngine.cpp:871:		// The logic time step is now decoupled from the render update.
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ResourceGatheringManager.cpp:39:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ResourceGatheringManager.cpp:40:#include "GameLogic/Module/SupplyCenterDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ResourceGatheringManager.cpp:41:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Upgrade/PowerPlantUpgrade.cpp:39:#include "GameLogic/Module/PowerPlantUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Upgrade/RadarUpgrade.cpp:38:#include "GameLogic/Module/RadarUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Upgrade/LocomotorSetUpgrade.cpp:36:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:55:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:56:#include "GameLogic/Module/RailroadGuideAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:57:#include "GameLogic/Module/RailedTransportDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:59:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:60:#include "GameLogic/Module/SupplyCenterDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:61:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:63:#include "GameLogic/Module/SpecialAbilityUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Team.cpp:49:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/FXListDie.cpp:43:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/DamDie.cpp:39:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:92:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:94:#include "GameLogic/Module/AutoDepositUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:95:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:97:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:98:#include "GameLogic/Module/BattlePlanUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:99:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/CreateObjectDie.cpp:33:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/RebuildHoleExposeDie.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/CreateCrateDie.cpp:44:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Recorder.cpp:897:	m_file->read(&header.timeVal, sizeof(header.timeVal));
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EnemyNearUpdate.cpp:25:// FILE: EnemyNearUpdate.cpp ///////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EnemyNearUpdate.cpp:37:#include "GameLogic/Module/EnemyNearUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EnemyNearUpdate.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureToppleUpdate.cpp:25:// FILE: StructureToppleUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureToppleUpdate.cpp:40:#include "GameLogic/Module/BoneFXUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureToppleUpdate.cpp:41:#include "GameLogic/Module/StructureToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureToppleUpdate.cpp:42:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/LaserUpdate.cpp:25:// FILE: LaserUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/LaserUpdate.cpp:44:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FloatUpdate.cpp:25:// FILE: FloatUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FloatUpdate.cpp:36:#include "GameLogic/Module/FloatUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:56:#include "GameLogic/Module/HelicopterSlowDeathUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:57:#include "GameLogic/Module/NeutronMissileSlowDeathUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:106:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:107:#include "GameLogic/Module/AnimationSteeringUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:108:#include "GameLogic/Module/AssistedTargetingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:109:#include "GameLogic/Module/BaseRegenerateUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:110:#include "GameLogic/Module/BoneFXUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:111:#include "GameLogic/Module/ChinookAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:112:#include "GameLogic/Module/DefaultProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:113:#include "GameLogic/Module/DeletionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:114:#include "GameLogic/Module/SmartBombTargetHomingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:115:#include "GameLogic/Module/DeliverPayloadAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:116:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:117:#include "GameLogic/Module/DynamicGeometryInfoUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:118:#include "GameLogic/Module/DynamicShroudClearingRangeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:119:#include "GameLogic/Module/EnemyNearUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:120:#include "GameLogic/Module/FireSpreadUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:121:#include "GameLogic/Module/FirestormDynamicGeometryInfoUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:122:#include "GameLogic/Module/FireWeaponUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:123:#include "GameLogic/Module/FlammableUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:124:#include "GameLogic/Module/FloatUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:125:#include "GameLogic/Module/TensileFormationUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:126:#include "GameLogic/Module/HackInternetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:127:#include "GameLogic/Module/DeployStyleAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:128:#include "GameLogic/Module/AssaultTransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:129:#include "GameLogic/Module/HeightDieUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:130:#include "GameLogic/Module/HordeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:131:#include "GameLogic/Module/JetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:132:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:133:#include "GameLogic/Module/PointDefenseLaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:134:#include "GameLogic/Module/CleanupHazardUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:135:#include "GameLogic/Module/AutoFindHealingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:136:#include "GameLogic/Module/CommandButtonHuntUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:137:#include "GameLogic/Module/PilotFindVehicleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:138:#include "GameLogic/Module/DemoTrapUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:139:#include "GameLogic/Module/ParticleUplinkCannonUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:140:#include "GameLogic/Module/SpectreGunshipUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:141:#include "GameLogic/Module/SpectreGunshipDeploymentUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:143:#include "GameLogic/Module/BattlePlanUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:144:#include "GameLogic/Module/LifetimeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:145:#include "GameLogic/Module/RadiusDecalUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:146:#include "GameLogic/Module/AutoDepositUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:147:#include "GameLogic/Module/MissileAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:148:#include "GameLogic/Module/NeutronMissileUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:149:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:150:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:152:#include "GameLogic/Module/POWTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:154:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:155:#include "GameLogic/Module/ProjectileStreamUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:156:#include "GameLogic/Module/ProneUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:157:#include "GameLogic/Module/QueueProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:158:#include "GameLogic/Module/RadarUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:159:#include "GameLogic/Module/RepairDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:161:#include "GameLogic/Module/PrisonDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:163:#include "GameLogic/Module/RailedTransportDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:164:#include "GameLogic/Module/RailedTransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:165:#include "GameLogic/Module/RailroadGuideAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:166:#include "GameLogic/Module/SlavedUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:167:#include "GameLogic/Module/MobMemberSlavedUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:168:#include "GameLogic/Module/SpecialAbilityUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:169:#include "GameLogic/Module/MissileLauncherBuildingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:170:#include "GameLogic/Module/StealthDetectorUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:171:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:172:#include "GameLogic/Module/SpawnPointProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:174:#include "GameLogic/Module/SpyVisionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:175:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:176:#include "GameLogic/Module/FireOCLAfterWeaponCooldownUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:177:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:178:#include "GameLogic/Module/StructureCollapseUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:179:#include "GameLogic/Module/StructureToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:180:#include "GameLogic/Module/SupplyCenterDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:181:#include "GameLogic/Module/SupplyCenterProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:182:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:183:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:184:#include "GameLogic/Module/ToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:185:#include "GameLogic/Module/TransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:186:#include "GameLogic/Module/WanderAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:187:#include "GameLogic/Module/WaveGuideUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:188:#include "GameLogic/Module/WeaponBonusUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:189:#include "GameLogic/Module/WorkerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:190:#include "GameLogic/Module/PowerPlantUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:191:#include "GameLogic/Module/CheckpointUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:192:#include "GameLogic/Module/EMPUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:279:#include "GameClient/Module/AnimatedParticleSysBoneClientUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:280:#include "GameClient/Module/SwayClientUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp:281:#include "GameClient/Module/BeaconClientUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SlavedUpdate.cpp:25:// FILE: SlavedUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SlavedUpdate.cpp:48:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SlavedUpdate.cpp:50:#include "GameLogic/Module/SlavedUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SlavedUpdate.cpp:181:	//to satisfy the conditions to set it again for the next update.
+GeneralsMD/Code/GameEngine/Source/Common/StateMachine.cpp:431:		// for example if something kills the entity of this state machine as a result of this state update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PhysicsUpdate.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PhysicsUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PowerPlantUpdate.cpp:25:// FILE: PowerPlantUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PowerPlantUpdate.cpp:39:#include "GameLogic/Module/PowerPlantUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SmartBombTargetHomingUpdate.cpp:25:// FILE: SmartBombTargetHomingUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SmartBombTargetHomingUpdate.cpp:36:#include "GameLogic/Module/SmartBombTargetHomingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EMPUpdate.cpp:25:// FILE: EMPUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EMPUpdate.cpp:39:#include "GameLogic/Module/EMPUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EMPUpdate.cpp:42:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EMPUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp:25:// FILE: BattlePlanUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp:58:#include "GameLogic/Module/BattlePlanUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp:59:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp:61:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp:62:#include "GameLogic/Module/StealthDetectorUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp:25:// FILE: WaveGuideUpdate.cpp //////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp:45:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp:46:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp:47:#include "GameLogic/Module/WaveGuideUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp:48:#include "GameLogic/Module/ToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/System/BuildAssistant.cpp:51:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/System/BuildAssistant.cpp:55:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HordeUpdate.cpp:25:// FILE: HordeUpdate.cpp ////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HordeUpdate.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HordeUpdate.cpp:42:#include "GameLogic/Module/HordeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp:25:// FILE: StealthUpdate.cpp ////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp:58:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp:59:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp:60:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp:682:				//We're finished removing disguise so turn off stealth update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireOCLAfterWeaponCooldownUpdate.cpp:25:// FILE: FireOCLAfterWeaponCooldownUpdate.cpp //////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireOCLAfterWeaponCooldownUpdate.cpp:49:#include "GameLogic/Module/FireOCLAfterWeaponCooldownUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireOCLAfterWeaponCooldownUpdate.cpp:50:#include "GameLogic/Module/LifetimeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireOCLAfterWeaponCooldownUpdate.cpp:51:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoDepositUpdate.cpp:25:// FILE: AutoDepositUpdate.cpp /////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoDepositUpdate.cpp:37://	Filename: 	AutoDepositUpdate.cpp
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoDepositUpdate.cpp:63:#include "GameLogic/Module/AutoDepositUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoDepositUpdate.cpp:64:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:81:	date.day					= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:82:	date.dayOfWeek		= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:83:	date.hour					= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:84:	date.milliseconds = 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:85:	date.minute				= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:86:	date.month				= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:87:	date.second				= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:88:	date.year					= 0;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:207:UnicodeString getUnicodeDateBuffer(SYSTEMTIME timeVal)
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:222:										 &timeVal,
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:232:								 &timeVal,
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:240:UnicodeString getUnicodeTimeBuffer(SYSTEMTIME timeVal)
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:254:										 &timeVal,
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:266:								 &timeVal,
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1163:			if( newInfo->saveGameInfo.date.isNewerThan( &curr->saveGameInfo.date ) )
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1240:		systemTime.wYear = saveGameInfo->date.year;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1241:		systemTime.wMonth = saveGameInfo->date.month;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1242:		systemTime.wDayOfWeek = saveGameInfo->date.dayOfWeek;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1243:		systemTime.wDay = saveGameInfo->date.day;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1244:		systemTime.wHour = saveGameInfo->date.hour;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1245:		systemTime.wMinute = saveGameInfo->date.minute;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1246:		systemTime.wSecond = saveGameInfo->date.second;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1247:		systemTime.wMilliseconds = saveGameInfo->date.milliseconds;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1250:		UnicodeString displayDateBuffer = getUnicodeDateBuffer(systemTime);
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1253:		UnicodeString displayTimeBuffer = getUnicodeTimeBuffer(systemTime);
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1652:	saveGameInfo->date.year = systemTime.wYear;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1653:	xfer->xferUnsignedShort( &saveGameInfo->date.year );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1654:	saveGameInfo->date.month = systemTime.wMonth;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1655:	xfer->xferUnsignedShort( &saveGameInfo->date.month );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1656:	saveGameInfo->date.day = systemTime.wDay;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1657:	xfer->xferUnsignedShort( &saveGameInfo->date.day );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1658:	saveGameInfo->date.dayOfWeek = systemTime.wDayOfWeek;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1659:	xfer->xferUnsignedShort( &saveGameInfo->date.dayOfWeek );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1660:	saveGameInfo->date.hour = systemTime.wHour;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1661:	xfer->xferUnsignedShort( &saveGameInfo->date.hour );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1662:	saveGameInfo->date.minute = systemTime.wMinute;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1663:	xfer->xferUnsignedShort( &saveGameInfo->date.minute );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1664:	saveGameInfo->date.second = systemTime.wSecond;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1665:	xfer->xferUnsignedShort( &saveGameInfo->date.second );
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1666:	saveGameInfo->date.milliseconds = systemTime.wMilliseconds;
+GeneralsMD/Code/GameEngine/Source/Common/System/SaveGame/GameState.cpp:1667:	xfer->xferUnsignedShort( &saveGameInfo->date.milliseconds );
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FlammableUpdate.cpp:25:// FILE: FlammableUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FlammableUpdate.cpp:40:#include "GameLogic/Module/FlammableUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FlammableUpdate.cpp:41:#include "GameLogic/Module/FireSpreadUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileSlowDeathUpdate.cpp:43:#include "GameLogic/Module/FlammableUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileSlowDeathUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileSlowDeathUpdate.cpp:45:#include "GameLogic/Module/NeutronMissileSlowDeathUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileSlowDeathUpdate.cpp:46:#include "GameLogic/Module/ToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SupplyCenterProductionExitUpdate.cpp:25:// FILE: SupplyCenterProductionExitUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SupplyCenterProductionExitUpdate.cpp:38:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SupplyCenterProductionExitUpdate.cpp:39:#include "GameLogic/Module/SupplyCenterProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SupplyCenterProductionExitUpdate.cpp:40:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SupplyCenterProductionExitUpdate.cpp:135:			//Only grant temporary stealth to the default stealth update. It's
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp:25:// FILE: QueueProductionExitUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp:39:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp:40:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp:41:#include "GameLogic/Module/QueueProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/DefaultProductionExitUpdate.cpp:25:// FILE: DefaultProductionExitUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/DefaultProductionExitUpdate.cpp:38:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/DefaultProductionExitUpdate.cpp:39:#include "GameLogic/Module/DefaultProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SpawnPointProductionExitUpdate.cpp:25:// FILE: SpawnPointProductionExitUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/SpawnPointProductionExitUpdate.cpp:40:#include "GameLogic/Module/SpawnPointProductionExitUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AnimationSteeringUpdate.cpp:25:// FILE: AnimationSteeringUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AnimationSteeringUpdate.cpp:38:#include "GameLogic/Module/AnimationSteeringUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AnimationSteeringUpdate.cpp:39:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp:25:// FILE: FireWeaponUpdate.h /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp:35:#include "GameLogic/Module/FireWeaponUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HeightDieUpdate.cpp:25:// FILE: HeightDieUpdate.cpp //////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HeightDieUpdate.cpp:42:#include "GameLogic/Module/HeightDieUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HeightDieUpdate.cpp:43:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HelicopterSlowDeathUpdate.cpp:47:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HelicopterSlowDeathUpdate.cpp:50:#include "GameLogic/Module/HelicopterSlowDeathUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HelicopterSlowDeathUpdate.cpp:51:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DynamicGeometryInfoUpdate.cpp:25:// FILE: DynamicGeometryInfoUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DynamicGeometryInfoUpdate.cpp:34:#include "GameLogic/Module/DynamicGeometryInfoUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/RadarUpdate.cpp:25:// FILE: RadarUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/RadarUpdate.cpp:38:#include "GameLogic/Module/RadarUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WeaponBonusUpdate.cpp:25:// FILE: WeaponBonusUpdate.cpp /////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WeaponBonusUpdate.cpp:37://	Filename: 	WeaponBonusUpdate.cpp
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WeaponBonusUpdate.cpp:56:#include "GameLogic/Module/WeaponBonusUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:57:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:60:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:61:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:62:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:63:#include "GameLogic/Module/BattlePlanUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:2603:			// TheSuperHackers @tweak The stealth opacity fade time step is now decoupled from the render update.
+GeneralsMD/Code/GameEngine/Source/GameClient/Drawable.cpp:5510:	// TheSuperHackers @tweak The tint time step is now decoupled from the render update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipUpdate.cpp:25:// FILE: SpectreGunshipUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipUpdate.cpp:59:#include "GameLogic/Module/SpectreGunshipUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipUpdate.cpp:60:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipUpdate.cpp:61:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipUpdate.cpp:63:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/RadiusDecalUpdate.cpp:25:// FILE: RadiusDecalUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/RadiusDecalUpdate.cpp:34:#include "GameLogic/Module/RadiusDecalUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProneUpdate.cpp:25:// FILE: ProneUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProneUpdate.cpp:39:#include "GameLogic/Module/ProneUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CommandButtonHuntUpdate.cpp:25:// FILE: CommandButtonHuntUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CommandButtonHuntUpdate.cpp:48:#include "GameLogic/Module/CommandButtonHuntUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CommandButtonHuntUpdate.cpp:49:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CommandButtonHuntUpdate.cpp:51:#include "GameLogic/Module/SpecialAbilityUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DemoTrapUpdate.cpp:25:// FILE: DemoTrapUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DemoTrapUpdate.cpp:43:#include "GameLogic/Module/DemoTrapUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DemoTrapUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MissileLauncherBuildingUpdate.cpp:25:// FILE: MissileLauncherBuildingUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MissileLauncherBuildingUpdate.cpp:39:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MissileLauncherBuildingUpdate.cpp:40:#include "GameLogic/Module/MissileLauncherBuildingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PilotFindVehicleUpdate.cpp:25:// FILE: PilotFindVehicleUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PilotFindVehicleUpdate.cpp:47:#include "GameLogic/Module/PilotFindVehicleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PilotFindVehicleUpdate.cpp:48:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CleanupHazardUpdate.cpp:25:// FILE: CleanupHazardUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CleanupHazardUpdate.cpp:43:#include "GameLogic/Module/CleanupHazardUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CleanupHazardUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CleanupHazardUpdate.cpp:47:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/DockUpdate.cpp:25:// FILE: DockUpdate.cpp /////////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/DockUpdate.cpp:37:#include "GameLogic/Module/DockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyCenterDockUpdate.cpp:25:// FILE: SupplyCenterDockUpdate.h /////////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyCenterDockUpdate.cpp:34:#include "GameLogic/Module/SupplyCenterDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyCenterDockUpdate.cpp:35:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyCenterDockUpdate.cpp:132:			//Only grant temporary stealth to the default stealth update. It's
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/RepairDockUpdate.cpp:25:// FILE: RepairDockUpdate.h ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/RepairDockUpdate.cpp:36:#include "GameLogic/Module/RepairDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/RailedTransportDockUpdate.cpp:25:// FILE: RailedTransportDockUpdate.cpp ////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/RailedTransportDockUpdate.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/RailedTransportDockUpdate.cpp:43:#include "GameLogic/Module/RailedTransportDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyWarehouseDockUpdate.cpp:25:// FILE: SupplyWarehouseDockUpdate.h /////////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyWarehouseDockUpdate.cpp:35:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyWarehouseDockUpdate.cpp:36:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/PrisonDockUpdate.cpp:25:// FILE: PrisonDockUpdate.cpp /////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/PrisonDockUpdate.cpp:37:#include "GameLogic/Module/POWTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/PrisonDockUpdate.cpp:38:#include "GameLogic/Module/PrisonDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:25:// AIUpdate.cpp //
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:58:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:61:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:62:#include "GameLogic/Module/ProneUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:63:#include "GameLogic/Module/DeliverPayloadAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:64:#include "GameLogic/Module/HackInternetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:65:#include "GameLogic/Module/HordeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MobMemberSlavedUpdate.cpp:26:// MobMemberSlavedUpdate.cpp ///////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MobMemberSlavedUpdate.cpp:46:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MobMemberSlavedUpdate.cpp:48:#include "GameLogic/Module/MobMemberSlavedUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StickyBombUpdate.cpp:25:// FILE: StickyBombUpdate.cpp //////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StickyBombUpdate.cpp:33:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StickyBombUpdate.cpp:45:#include "GameLogic/Module/LifetimeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StickyBombUpdate.cpp:46:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/OCLUpdate.cpp:25:// FILE: OCLUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/OCLUpdate.cpp:42:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BaseRenerateUpdate.cpp:25:// FILE: BaseRegenerateUpdate.cpp /////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BaseRenerateUpdate.cpp:36:#include "GameLogic/Module/BaseRegenerateUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/WOLLoginMenu.cpp:229:			fprintf(fp, "date_%s = %s\n", dateIt->first.str(), date.str());
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/WOLLoginMenu.cpp:261:	date.format("%c%c", fullDate.getCharAt(2), fullDate.getCharAt(3));
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/WOLLoginMenu.cpp:1282:								date.concat(day);
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/WOLLoginMenu.cpp:1283:								date.concat(year);
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/WOLLoginMenu.cpp:1371:								date.concat(day);
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/WOLLoginMenu.cpp:1372:								date.concat(year);
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ToppleUpdate.cpp:25:// FILE: ToppleUpdate.cpp ///////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ToppleUpdate.cpp:42:#include "GameLogic/Module/ToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ToppleUpdate.cpp:46:#include "GameClient/Module/SwayClientUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ToppleUpdate.cpp:47:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipDeploymentUpdate.cpp:25:// FILE: SpectreGunshipDeploymentUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipDeploymentUpdate.cpp:57:#include "GameLogic/Module/SpectreGunshipDeploymentUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipDeploymentUpdate.cpp:58:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipDeploymentUpdate.cpp:59:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpectreGunshipDeploymentUpdate.cpp:61:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HijackerUpdate.cpp:27:// FILE: HijackerUpdate.cpp
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HijackerUpdate.cpp:43:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HijackerUpdate.cpp:44:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProjectileStreamUpdate.cpp:25:// FILE: ProjectileStreamUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProjectileStreamUpdate.cpp:36:#include "GameLogic/Module/ProjectileStreamUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProjectileStreamUpdate.cpp:121:	DEBUG_ASSERTCRASH( m_nextFreeIndex != m_firstValidIndex, ("Need to increase the allowed number of simultaneous particles in ProjectileStreamUpdate.") );
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/TensileFormationUpdate.cpp:25:// FILE: TensileFormationUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/TensileFormationUpdate.cpp:38:#include "GameLogic/Module/TensileFormationUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:25:// FILE: SpecialAbilityUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:58:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:59:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:60:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:61:#include "GameLogic/Module/SpecialAbilityUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:63:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:64:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:100:This is the brains of the entire special ability update. There are several optional steps and
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:112:  6 -- FINISH: Clean up the states, and turn off the update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:609:    //leave the special ability update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:995:        //Specialized code that specifically creates and looks up a laser update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:1055:        //Specialized code that specifically creates and looks up a laser update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpecialAbilityUpdate.cpp:1177:      //Specialized code that specifically creates and looks up a laser update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BoneFXUpdate.cpp:25:// FILE: BoneFXUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BoneFXUpdate.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BoneFXUpdate.cpp:45:#include "GameLogic/Module/BoneFXUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileUpdate.cpp:25:// FILE: NeutronMissileUpdate.cpp
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileUpdate.cpp:42:#include "GameLogic/Module/NeutronMissileUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileUpdate.cpp:43:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/NeutronMissileUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthDetectorUpdate.cpp:25:// FILE: StealthDetectorUpdate.cpp ////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthDetectorUpdate.cpp:49:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthDetectorUpdate.cpp:50:#include "GameLogic/Module/StealthDetectorUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireSpreadUpdate.cpp:25:// FILE: FireSpreadUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireSpreadUpdate.cpp:39:#include "GameLogic/Module/FireSpreadUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireSpreadUpdate.cpp:40:#include "GameLogic/Module/FlammableUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DeletionUpdate.cpp:25:// FILE: DeletionUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DeletionUpdate.cpp:36:#include "GameLogic/Module/DeletionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionUpdate.cpp:25:// FILE: ProductionUpdate.cpp /////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionUpdate.cpp:54:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/ReplayMenu.cpp:290:			const UnicodeString displayTimeBuffer = getUnicodeTimeBuffer(header.timeVal);
+GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GUICallbacks/Menus/ReplayMenu.cpp:291:			const UnicodeString displayDateBuffer = getUnicodeDateBuffer(header.timeVal);
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CheckpointUpdate.cpp:25:// FILE: CheckpointUpdate.cpp ///////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CheckpointUpdate.cpp:36:#include "GameLogic/Module/CheckpointUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CheckpointUpdate.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FirestormDynamicGeometryInfoUpdate.cpp:25:// FILE: FirestormDynamicGeometryInfoUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FirestormDynamicGeometryInfoUpdate.cpp:46:#include "GameLogic/Module/FirestormDynamicGeometryInfoUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/POWTruckAIUpdate.cpp:25:// FILE: POWTruckAIUpdate.cpp /////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/POWTruckAIUpdate.cpp:43:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/POWTruckAIUpdate.cpp:45:#include "GameLogic/Module/POWTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailroadGuideAIUpdate.cpp:37:#include "GameLogic/Module/RailroadGuideAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailroadGuideAIUpdate.cpp:41:#include "GameLogic/Module/DemoTrapUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/AssaultTransportAIUpdate.cpp:25:// AssaultTransportAIUpdate.cpp ////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/AssaultTransportAIUpdate.cpp:40:#include "GameLogic/Module/AssaultTransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/AssaultTransportAIUpdate.cpp:41:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/MissileAIUpdate.cpp:25:// FILE: MissileAIUpdate.cpp
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/MissileAIUpdate.cpp:40:#include "GameLogic/Module/MissileAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/MissileAIUpdate.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/MissileAIUpdate.cpp:43:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/TransportAIUpdate.cpp:25:// TransportAIUpdate.cpp //////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/TransportAIUpdate.cpp:32:#include "GameLogic/Module/TransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:85:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:87:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:88:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:89:#include "GameLogic/Module/MobMemberSlavedUpdate.h"//ML
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:2096:		// TheSuperHackers @tweak The camera rotation and zoom are now decoupled from the render update.
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:2536:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameClient/InGameUI.cpp:5732:	// TheSuperHackers @tweak bobtista World animation Z-rise is now decoupled from the render update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeployStyleAIUpdate.cpp:25:// DeployStyleAIUpdate.cpp ////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeployStyleAIUpdate.cpp:46:#include "GameLogic/Module/DeployStyleAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeployStyleAIUpdate.cpp:47:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeployStyleAIUpdate.cpp:276:	//into busy state during the update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp:25:// FILE: WorkerAIUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp:59:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp:60:#include "GameLogic/Module/SupplyCenterDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp:61:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp:62:#include "GameLogic/Module/WorkerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp:25:// FILE: AssistedTargetingUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp:41:#include "GameLogic/Module/AssistedTargetingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp:42:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeliverPayloadAIUpdate.cpp:25:// DeliverPayloadAIUpdate.cpp ////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeliverPayloadAIUpdate.cpp:41:#include "GameLogic/Module/SmartBombTargetHomingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeliverPayloadAIUpdate.cpp:43:#include "GameLogic/Module/DeliverPayloadAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeliverPayloadAIUpdate.cpp:46:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp:25:// ChinookAIUpdate.cpp //////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp:49:#include "GameLogic/Module/ChinookAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp:50:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DozerAIUpdate.cpp:25:// FILE: DozerAIUpdate.cpp ////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DozerAIUpdate.cpp:55:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WanderAIUpdate.cpp:25:// WanderAIUpdate.cpp //////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WanderAIUpdate.cpp:32:#include "GameLogic/Module/WanderAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/HackInternetAIUpdate.cpp:25:// HackInternetAIUpdate.cpp ////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/HackInternetAIUpdate.cpp:40:#include "GameLogic/Module/HackInternetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/HackInternetAIUpdate.cpp:41:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailedTransportAIUpdate.cpp:25:// FILE: RailedTransportAIUpdate.cpp //////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailedTransportAIUpdate.cpp:36:#include "GameLogic/Module/RailedTransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailedTransportAIUpdate.cpp:37:#include "GameLogic/Module/RailedTransportDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Damage/BoneFXDamage.cpp:38:#include "GameLogic/Module/BoneFXUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp:25:// JetAIUpdate.cpp //////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp:42:#include "GameLogic/Module/JetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp:44:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp:1527:				// Do not transfer the runway again in the next update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp:25:// SupplyTruckAIUpdate.cpp ////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp:36:#include "GameLogic/Module/SupplyTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp:37:#include "GameLogic/Module/SupplyCenterDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp:38:#include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp:39:#include "GameLogic/Module/WorkerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoFindHealingUpdate.cpp:25:// FILE: AutoFindHealingUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoFindHealingUpdate.cpp:46:#include "GameLogic/Module/AutoFindHealingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoFindHealingUpdate.cpp:47:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoFindHealingUpdate.cpp:50:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/SquishCollide.cpp:38:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/SquishCollide.cpp:39:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/SquishCollide.cpp:40:#include "GameLogic/Module/SpecialAbilityUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/SquishCollide.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ParticleUplinkCannonUpdate.cpp:25:// FILE: ParticleUplinkCannonUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ParticleUplinkCannonUpdate.cpp:57:#include "GameLogic/Module/ParticleUplinkCannonUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ParticleUplinkCannonUpdate.cpp:58:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ParticleUplinkCannonUpdate.cpp:671:			// Originally the damageRadius was calculated with a value updated by LaserUpdate::clientUpdate.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ParticleUplinkCannonUpdate.cpp:672:			// To no longer rely on GameClient updates, this class now maintains a copy of the LaserRadiusUpdate.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ParticleUplinkCannonUpdate.cpp:1556:		// settings from the Drawable's LaserUpdate to the local LaserRadiusUpdate.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/LifetimeUpdate.cpp:25:// FILE: LifetimeUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/LifetimeUpdate.cpp:36:#include "GameLogic/Module/LifetimeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureCollapseUpdate.cpp:25:// FILE: StructureCollapseUpdate.cpp ///////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureCollapseUpdate.cpp:41:#include "GameLogic/Module/BoneFXUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureCollapseUpdate.cpp:42:#include "GameLogic/Module/StructureCollapseUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StructureCollapseUpdate.cpp:43:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotagePowerPlantCrateCollide.cpp:51:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotagePowerPlantCrateCollide.cpp:53:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotagePowerPlantCrateCollide.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DynamicShroudClearingRangeUpdate.cpp:25:// FILE: DynamicShroudClearingRangeUpdate.cpp /////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DynamicShroudClearingRangeUpdate.cpp:35:#include "GameLogic/Module/DynamicShroudClearingRangeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpyVisionUpdate.cpp:25:// FILE: SpyVisionUpdate.cpp /////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpyVisionUpdate.cpp:39:#include "GameLogic/Module/SpyVisionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpyVisionUpdate.cpp:93:		//Mark it so we can turn it on again on next update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp:59:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp:60:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp:138:	//a specific OCLUpdate.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PointDefenseLaserUpdate.cpp:25:// FILE: PointDefenseLaserUpdate.cpp //////////////////////////////////////////////////////////////////////////
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PointDefenseLaserUpdate.cpp:44:#include "GameLogic/Module/PointDefenseLaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PointDefenseLaserUpdate.cpp:45:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageCommandCenterCrateCollide.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageCommandCenterCrateCollide.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageCommandCenterCrateCollide.cpp:59:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageCommandCenterCrateCollide.cpp:60:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/VeterancyCrateCollide.cpp:39:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageFakeBuilding.cpp:51:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageFakeBuilding.cpp:53:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageFakeBuilding.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/ConvertToHijackedVehicleCrateCollide.cpp:50:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/ConvertToHijackedVehicleCrateCollide.cpp:52:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/ConvertToHijackedVehicleCrateCollide.cpp:57:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyCenterCrateCollide.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyCenterCrateCollide.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyCenterCrateCollide.cpp:59:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyCenterCrateCollide.cpp:60:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSuperweaponCrateCollide.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSuperweaponCrateCollide.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSuperweaponCrateCollide.cpp:59:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSuperweaponCrateCollide.cpp:60:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageMilitaryFactoryCrateCollide.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageMilitaryFactoryCrateCollide.cpp:58:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageMilitaryFactoryCrateCollide.cpp:59:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageMilitaryFactoryCrateCollide.cpp:60:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/POWTruckBehavior.cpp:36:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/POWTruckBehavior.cpp:37:#include "GameLogic/Module/POWTruckAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp:56:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp:59:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp:60:#include "GameLogic/Module/HijackerUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp:61:#include "GameLogic/Module/OCLUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp:63:#include "GameLogic/Module/SpyVisionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BattleBusSlowDeathBehavior.cpp:43:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BattleBusSlowDeathBehavior.cpp:45:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/ConvertToCarBombCrateCollide.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/OverchargeBehavior.cpp:42:#include "GameLogic/Module/PowerPlantUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/GenerateMinefieldBehavior.cpp:49:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/NeutonBlastBehavior.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/CountermeasuresBehavior.cpp:45:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/InstantDeathBehavior.cpp:47:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/RebuildHoleBehavior.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/RebuildHoleBehavior.cpp:43:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/RebuildHoleBehavior.cpp:343:		// deleted our generated worker since we do that in our update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/FlightDeckBehavior.cpp:52:#include "GameLogic/Module/JetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/FlightDeckBehavior.cpp:53:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/GrantStealthBehavior.cpp:42:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BridgeBehavior.cpp:49:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/MinefieldBehavior.cpp:41:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/MinefieldBehavior.cpp:43:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/FireWeaponWhenDamagedBehavior.cpp:46:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SlowDeathBehavior.cpp:45:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SlowDeathBehavior.cpp:47:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SlowDeathBehavior.cpp:48:#include "GameLogic/Module/SlavedUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BunkerBusterBehavior.cpp:37:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BunkerBusterBehavior.cpp:141:      DEBUG_ASSERTCRASH( victim, ("BunkerBusterBehavior::update... AIUpdateInterface reports no victim." ) );
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/JetSlowDeathBehavior.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/JetSlowDeathBehavior.cpp:42:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/FireWeaponWhenDeadBehavior.cpp:46:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/PropagandaCenterBehavior.cpp:38:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/DumbProjectileBehavior.cpp:45:#include "GameLogic/Module/MissileAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/DumbProjectileBehavior.cpp:46:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp:45:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp:47:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/ParkingPlaceBehavior.cpp:38:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/ParkingPlaceBehavior.cpp:41:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/ParkingPlaceBehavior.cpp:42:#include "GameLogic/Module/JetAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ObjectCreationList.cpp:58:#include "GameLogic/Module/DeliverPayloadAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ObjectCreationList.cpp:59:#include "GameLogic/Module/FloatUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ObjectCreationList.cpp:60:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ObjectCreationList.cpp:62:#include "GameLogic/Module/LifetimeUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ObjectCreationList.cpp:63:#include "GameLogic/Module/RadiusDecalUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SpawnBehavior.cpp:40:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SpawnBehavior.cpp:46:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp:70:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp:74:#include "GameLogic/Module/StealthUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp:1269:			// and if this is the local player, do the Client update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp:1305:			// and if this is the local player, do the Client update.
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:70:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:79:#include "GameLogic/Module/DeletionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:82:#include "GameLogic/Module/DozerAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:88:#include "GameLogic/Module/PhysicsUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:90:#include "GameLogic/Module/ProductionUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:95:#include "GameLogic/Module/SpecialAbilityUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:97:#include "GameLogic/Module/StickyBombUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:100:#include "GameLogic/Module/ToppleUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:110:#include "GameLogic/Module/RadarUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:111:#include "GameLogic/Module/PowerPlantUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp:64:#include "GameLogic/Module/LaserUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp:67:#include "GameLogic/Module/AssaultTransportAIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp:73:#include "GameLogic/Module/AIUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp:74:#include "GameLogic/Module/AssistedTargetingUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp:75:#include "GameLogic/Module/ProjectileStreamUpdate.h"
+GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp:76:#include "GameLogic/Module/PhysicsUpdate.h"
+
+Contract and migration requirements:
+Recorder.cpp:572-574 writes raw SYSTEMTIME; :897 reads the same 16 bytes.
+Windows WORD fields at offsets 0,2,4,6,8,10,12,14 are year, month,
+dayOfWeek, day, hour, minute, second, milliseconds (little endian).
+GameState.cpp:1653-1667 instead transfers unsigned shorts in order year,
+month, day, dayOfWeek, hour, minute, second, milliseconds. Do not reuse
+raw replay encoding for save metadata: day and weekday swap positions.
+GameState.cpp:1231-1253 reconstructs SYSTEMTIME from SaveDate for display.
+GameState.cpp:207-273 uses Windows version detection and locale date/time
+formatters (ANSI Win9x and wide paths); preserve these with explicit Windows
+conversion when replacing public signatures at GameState.h:247-248.
+Recorder.h:146 embeds timestamp in ReplayHeader. ReplayMenu.cpp:290-291
+passes that timestamp to the formatters. Recorder.cpp:721-726 populates
+local time for archive filenames. InGameUI.cpp:6311-6315 populates local
+wall clock for HUD. Save population is GameState.cpp:1648-1667.
+A portable model must provide actual local civil time including milliseconds,
+checked Windows conversion, size/offset assertions, and separate golden byte
+tests for replay and save encoding. No portable timestamp was introduced here.
+Core screenshot/debug/minidumper time uses are separate service consumers;
+original Generals counterparts must be handled if migrating both editions.
+
+FP follow-up: SimulationMathCrc's trailing _fpreset restores CRT defaults,
+whereas resetSimulationFloatingPoint selects 24-bit x87 precision. Substituting
+that helper is not equivalent; retain pending an explicit default-environment
+helper and Windows precision evidence. This translation unit is not built by
+the two diagnostic object probes.

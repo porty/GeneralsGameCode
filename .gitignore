@@ -67,3 +67,5 @@ build.ninja
 ## Python
 __pycache__/
 *.pyc
+# Raw linker/probe transcripts; regenerate locally, keep only summaries in docs/probes.
+docs/probes/*.log

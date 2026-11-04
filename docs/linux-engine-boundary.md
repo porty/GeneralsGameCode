@@ -112,8 +112,10 @@ these references keep their method sections live even with section GC. It does
 not initialize or run a headless game. Build with `cmake --build
 build/linux-amd64-check --target native_engine_link_diagnostic -j2`.
 The entry compiles; the executable link fails on real engine dependencies.
-Captured linker output is in probes/native-engine-link.log. This is expected
-current diagnostic behavior, not a successful executable validation.
+The failing link is expected current diagnostic behavior, not a successful
+executable validation. Raw linker transcripts are not committed (they are
+ignored under `docs/probes/*.log`); regenerate one by redirecting the build
+output above, and see probes/native-link-inventory.md for the summarized imports.
 The five focused foundation/spatial/key-code/floating-point/timestamp regressions
 passed after this addition. No subsystem implementation or asset runtime has
 been validated by this diagnostic. Filesystem/name-key/archive startup and root
@@ -138,9 +140,9 @@ focused regressions. Builds used -j2. CI builds the new runnable target.
 Hidden library visibility allows section collection despite the project's
 export-dynamic flag; uncalled INI parsing still requires production INI at integration.
 
-The engine diagnostic includes this library. Its still-failing linker transcript
-is native-engine-link-strings.log; native-strings-symbol-delta.md compares unique
-imports against the prior transcript. This is no engine executable.
+The engine diagnostic includes this library and its link still fails;
+probes/native-strings-symbol-delta.md summarizes the unique imports resolved
+relative to the prior (uncommitted) transcript. This is no engine executable.
 Next filesystem closure requires FileSystem.cpp, LocalFileSystem.cpp/LocalFile.cpp,
 ArchiveFileSystem.cpp, BIGFileSystem.cpp, ArchiveFile.cpp and StreamingArchiveFile.cpp,
 plus a chosen real device backend (StdLocalFileSystem/StdLocalFile versus Win32).

@@ -69,6 +69,14 @@
 #include "Common/PerfTimer.h"
 #endif
 #ifdef MEMORYPOOL_DEBUG
+#ifdef _WIN32
+// Original path: VC6 has neither <random> nor thread_local.
+#include "GameClient/ClientRandomValue.h"
+static Int allocatorFillerIndex(Int maximum)
+{
+	return GameClientRandomValue(0, maximum);
+}
+#else
 #include <random>
 // Filler choice is allocator diagnostics, independent of client random state.
 static Int allocatorFillerIndex(Int maximum)
@@ -76,6 +84,7 @@ static Int allocatorFillerIndex(Int maximum)
  static thread_local std::mt19937 generator(std::random_device{}());
  return std::uniform_int_distribution<Int>(0, maximum)(generator);
 }
+#endif
 #endif
 #ifdef MEMORYPOOL_STACKTRACE
 	#include "Common/StackDump.h"

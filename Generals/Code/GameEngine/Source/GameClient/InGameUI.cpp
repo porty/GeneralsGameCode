@@ -1,3 +1,4 @@
+#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -6175,8 +6176,8 @@ void InGameUI::drawRenderFps(Int &x, Int &y)
 void InGameUI::drawSystemTime(Int &x, Int &y)
 {
 	// current system time
-	SYSTEMTIME systemTime;
-	GetLocalTime( &systemTime );
+	CalendarTimestamp systemTime;
+	requireLocalCalendarTimestamp( &systemTime );
 
 	UnicodeString TimeString;
 	TimeString.format(L"%2.2d:%2.2d:%2.2d", systemTime.wHour, systemTime.wMinute, systemTime.wSecond);

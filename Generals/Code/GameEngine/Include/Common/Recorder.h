@@ -1,3 +1,4 @@
+#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -143,7 +144,7 @@ public:
 	{
 		AsciiString filename;
 		UnicodeString replayName;
-		SYSTEMTIME timeVal;
+		CalendarTimestamp timeVal;
 		UnicodeString versionString;
 		UnicodeString versionTimeString;
 		UnsignedInt versionNumber;

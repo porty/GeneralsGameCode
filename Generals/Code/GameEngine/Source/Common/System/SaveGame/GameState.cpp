@@ -1,3 +1,4 @@
+#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -204,7 +205,7 @@ GameState::SnapshotBlock *GameState::findBlockInfoByToken( AsciiString token, Sn
 
 // TheSuperHackers @tweak Use the user's default locale instead of the system default to match Windows regional settings.
 // This allows regional formats such as Europe (English) to use 24-hour and DD/MM/YYYY formats in-game.
-UnicodeString getUnicodeDateBuffer(SYSTEMTIME timeVal)
+UnicodeString getUnicodeDateBuffer(CalendarTimestamp timeVal)
 {
 	// setup date buffer for local region date format
 	#define DATE_BUFFER_SIZE 256
@@ -237,7 +238,7 @@ UnicodeString getUnicodeDateBuffer(SYSTEMTIME timeVal)
 	//displayDateBuffer.format( L"%ls", dateBuffer );
 }
 
-UnicodeString getUnicodeTimeBuffer(SYSTEMTIME timeVal)
+UnicodeString getUnicodeTimeBuffer(CalendarTimestamp timeVal)
 {
 	// setup time buffer for local region time format
 	UnicodeString displayTimeBuffer;
@@ -1228,7 +1229,7 @@ void GameState::populateSaveGameListbox( GameWindow *listbox, SaveLoadLayoutType
 	// add all games found to the list box
 	AvailableGameInfo *info;
 	SaveGameInfo *saveGameInfo;
-	SYSTEMTIME systemTime;
+	CalendarTimestamp systemTime;
 	UnsignedInt count = 0;
 	for( info = m_availableGames; info; info = info->next, count++ )
 	{
@@ -1645,8 +1646,8 @@ void GameState::xfer( Xfer *xfer )
 	}
 
 	// current system time
-	SYSTEMTIME systemTime;
-	GetLocalTime( &systemTime );
+	CalendarTimestamp systemTime;
+	requireLocalCalendarTimestamp( &systemTime );
 
 	// date and time
 	saveGameInfo->date.year = systemTime.wYear;

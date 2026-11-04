@@ -1,3 +1,4 @@
+#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -244,5 +245,5 @@ private:
 extern GameState *TheGameState;
 
 
-UnicodeString getUnicodeTimeBuffer(SYSTEMTIME timeVal);
-UnicodeString getUnicodeDateBuffer(SYSTEMTIME timeVal);
+UnicodeString getUnicodeTimeBuffer(CalendarTimestamp timeVal);
+UnicodeString getUnicodeDateBuffer(CalendarTimestamp timeVal);

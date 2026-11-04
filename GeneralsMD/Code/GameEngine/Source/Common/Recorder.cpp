@@ -1,3 +1,4 @@
+#include "Common/CalendarTimestamp.h"
 /*
 **	Command & Conquer Generals Zero Hour(tm)
 **	Copyright 2025 Electronic Arts Inc.
@@ -569,8 +570,8 @@ void RecorderClass::startRecording(GameDifficulty diff, GameMode originalGameMod
 	m_file->writeChar(L"\0");
 
 	// Date and Time
-	SYSTEMTIME systemTime;
-	GetLocalTime( &systemTime );
+	CalendarTimestamp systemTime;
+	requireLocalCalendarTimestamp( &systemTime );
 	m_file->write(&systemTime, sizeof(systemTime));
 
 	// write out version info
@@ -718,8 +719,8 @@ void RecorderClass::stopRecording() {
  */
 void RecorderClass::archiveReplay(AsciiString fileName)
 {
-	SYSTEMTIME st;
-	GetLocalTime(&st);
+	CalendarTimestamp st;
+	requireLocalCalendarTimestamp(&st);
 
 	AsciiString archiveFileName;
 	// Use a standard YYYYMMDD_HHMMSS format for simplicity and to avoid conflicts.

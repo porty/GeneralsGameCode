@@ -68,3 +68,7 @@ add_executable(native_simulation_floating_point_test SimulationFloatingPointTest
 target_include_directories(native_simulation_floating_point_test PRIVATE ../../Core/GameEngine/Include)
 target_link_libraries(native_simulation_floating_point_test PRIVATE Threads::Threads)
 add_test(NAME native_simulation_floating_point COMMAND native_simulation_floating_point_test)
+
+add_executable(native_timestamp_test timestamp.cpp)
+target_include_directories(native_timestamp_test PRIVATE ../../Core/GameEngine/Include)
+add_test(NAME native_timestamp COMMAND native_timestamp_test)

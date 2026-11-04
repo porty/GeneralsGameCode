@@ -230,6 +230,7 @@ DECLARE_PERF_TIMER(MemoryPoolInitFilling)
 // Constant-initialized, process-lifetime gate. TLS depth permits internal calls
 // without requiring a dynamically constructed recursive mutex.
 #ifndef _WIN32
+#include <atomic>
 #include <pthread.h>
 #include <unistd.h>
 static pthread_mutex_t nativeEntryMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -258,7 +259,12 @@ struct NativeBootstrapGuard {
 #endif
 
 static Bool thePreMainInitFlag = false;
+#ifndef _WIN32
+// Atomic so isMemoryManagerOfficiallyInited can read it without the entry lock.
+static std::atomic<Bool> theMainInitFlag(false);
+#else
 static Bool theMainInitFlag = false;
+#endif
 
 // ----------------------------------------------------------------------------
 // PRIVATE PROTOTYPES
@@ -3696,9 +3702,12 @@ void initMemoryManager()
 		}
 	}
 
-	#ifndef _WIN32
- nativeBootstrap = false;
- #endif
+#ifndef _WIN32
+	// Not dead: the bootstrap guard is still in scope, and VERIFY_LINK_TESTER
+	// (DEBUG_CRASHING builds) allocates through the replaced operator new, which
+	// would otherwise be rejected as recursive bootstrap allocation.
+	nativeBootstrap = false;
+#endif
 	VERIFY_LINK_TESTER();
 
 	theMainInitFlag = true;
@@ -3708,7 +3717,6 @@ void initMemoryManager()
 //-----------------------------------------------------------------------------
 Bool isMemoryManagerOfficiallyInited()
 {
- NATIVE_ENTRY_GUARD
 	return theMainInitFlag;
 }
 

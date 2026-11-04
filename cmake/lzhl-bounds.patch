@@ -1,0 +1,124 @@
+--- a/Lz.cpp
++++ b/Lz.cpp
+@@ -12,6 +12,7 @@
+  *     not be misrepresented as being the original software.
+  */
+ 
++// Altered locally: bounded hash lookahead with deterministic zero tail.
+ #define LZHLINTERNAL
+ #include "_huff.h"
+ #include "_lz.h"
+@@ -52,6 +53,19 @@
+         }
+     return hash;
+     }
++
++// The rolling hash treats bytes outside this input block as zero. Avoid even
++// forming an out-of-range pointer; only index after checking the distance.
++#define UPDATE_HASH_BOUNDED(hash, src, end) { \
++    const BYTE* boundedSrc = (src); \
++    BYTE tail[LZMATCH + 1] = {0}; \
++    int available = (int)((end) - boundedSrc); \
++    if (available > LZMATCH) { UPDATE_HASH_EX(hash, boundedSrc); } \
++    else { \
++        for (int j = 0; j < available; ++j) tail[j] = boundedSrc[j]; \
++        UPDATE_HASH_EX(hash, tail); \
++    } \
++}
+ 
+ //*****************************************************************************
+ 
+@@ -95,7 +109,7 @@
+     delete [] table;
+     }
+ 
+-inline LZHASH LZHLCompressor::_updateTable( LZHASH hash, const BYTE* src, LZPOS pos, int len )
++inline LZHASH LZHLCompressor::_updateTable( LZHASH hash, const BYTE* src, LZPOS pos, int len, const BYTE* srcEnd )
+     {
+     if( len <= 0 )
+         return 0;
+@@ -104,21 +118,21 @@
+         {
+         ++src;
+         hash = 0;
+-        const BYTE* pEnd = src + len + LZMATCH;
+-        for( const BYTE* p=src+len; p < pEnd ; )
++        const BYTE* pEnd = src + len;
++        for( int j=0; j < LZMATCH; ++j )
+             {
+-            UPDATE_HASH( hash, *p++ );
++            UPDATE_HASH( hash, j < srcEnd - pEnd ? pEnd[j] : 0 );
+             }
+         return hash;
+         }
+ 
+-    UPDATE_HASH_EX( hash, src );
++    UPDATE_HASH_BOUNDED( hash, src, srcEnd );
+     ++src;
+ 
+     for( int i=0; i < len ; ++i )
+         {
+         table[ HASH_POS( hash ) ] = (LZTableItem)_wrap( pos + i );
+-        UPDATE_HASH_EX( hash, src + i );
++        UPDATE_HASH_BOUNDED( hash, src + i, srcEnd );
+         }
+ 
+     return hash;
+@@ -230,7 +244,7 @@
+                 if( matchLen > lazyMatchLen )
+                     {
+                     coder.putMatch( src, nRaw, matchLen - LZMIN, _distance( wrapBufPos - hashPos ) );
+-                    hash = _updateTable( hash, src + nRaw, bufPos + 1, min( matchLen - 1, srcEnd - (src + nRaw + 1) ) );
++                    hash = _updateTable( hash, src + nRaw, bufPos + 1, min( matchLen - 1, srcEnd - (src + nRaw + 1) ) , srcEnd );
+                     _toBuf( src + nRaw, matchLen );
+                     src += nRaw + matchLen;
+                     break;//for( nRaw )
+@@ -244,7 +258,7 @@
+                     UPDATE_HASH_EX( hash, src + nRaw );
+ 
+                     coder.putMatch( src, nRaw, lazyMatchLen - LZMIN, _distance( bufPos - lazyMatchHashPos ) );
+-                    hash = _updateTable( hash, src + nRaw + 1, bufPos + 2, min( lazyMatchLen - 2, srcEnd - (src + nRaw + 2) ) );
++                    hash = _updateTable( hash, src + nRaw + 1, bufPos + 2, min( lazyMatchLen - 2, srcEnd - (src + nRaw + 2) ) , srcEnd );
+                     _toBuf( src + nRaw, lazyMatchLen );
+                     src += nRaw + lazyMatchLen;
+                     break;//for( nRaw )
+@@ -267,7 +281,7 @@
+                 #endif
+                 {
+                 coder.putMatch( src, nRaw, matchLen - LZMIN, _distance( wrapBufPos - hashPos ) );
+-                hash = _updateTable( hash, src + nRaw, bufPos + 1, min( matchLen - 1, srcEnd - (src + nRaw + 1) ) );
++                hash = _updateTable( hash, src + nRaw, bufPos + 1, min( matchLen - 1, srcEnd - (src + nRaw + 1) ) , srcEnd );
+                 _toBuf( src + nRaw, matchLen );
+                 src += nRaw + matchLen;
+                 break;//for( nRaw )
+@@ -284,7 +298,7 @@
+                 if( lazyMatchLen >= LZMIN )
+                     {
+                     coder.putMatch( src, nRaw, lazyMatchLen - LZMIN, _distance( bufPos - lazyMatchHashPos ) );
+-                    hash = _updateTable( hash, src + nRaw, bufPos + 1, min( lazyMatchLen - 1, srcEnd - (src + nRaw + 1) ) );
++                    hash = _updateTable( hash, src + nRaw, bufPos + 1, min( lazyMatchLen - 1, srcEnd - (src + nRaw + 1) ) , srcEnd );
+                     _toBuf( src + nRaw, lazyMatchLen );
+                     src += nRaw + lazyMatchLen;
+                     break;//for( nRaw )
+--- a/_lz.h
++++ b/_lz.h
+@@ -70,7 +70,7 @@
+ 
+     private:
+     void _wrapTable();
+-    LZHASH _updateTable( LZHASH hash, const BYTE* src, LZPOS pos, int len );
++    LZHASH _updateTable( LZHASH hash, const BYTE* src, LZPOS pos, int len, const BYTE* srcEnd );
+     };
+ 
+ class LZHLDecompressor : private LZBuffer, private LZHLDecoderStat
+--- a/_lzhl.h
++++ b/_lzhl.h
+@@ -65,7 +65,7 @@
+ #pragma intrinsic( memcpy, memset, _rotl )
+ #define ROTL( x, y ) _rotl( x, y )
+ #else
+-#define ROTL( x, y ) ( ( (x) << (y) ) | ( (x) >> (32-(y)) ) )
++#define ROTL( x, y ) ( ( (UINT32)(x) << (y) ) | ( (UINT32)(x) >> (32-(y)) ) )
+ #endif
+ 
+ #define LZMIN 4

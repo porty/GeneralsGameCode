@@ -6,6 +6,19 @@ FetchContent_Populate(lzhl DOWNLOAD_EXTRACT_TIMESTAMP
     SOURCE_DIR     ${LZHL_DIR}
 )
 
+# Apply the checked-in patch to a build-local copy on every configure.
+find_package(Git REQUIRED)
+set(LZHL_PINNED_DIR "${LZHL_DIR}")
+set(LZHL_DIR "${CMAKE_CURRENT_BINARY_DIR}/lzhl-bounded")
+file(MAKE_DIRECTORY "${LZHL_DIR}")
+file(COPY "${LZHL_PINNED_DIR}/" DESTINATION "${LZHL_DIR}")
+execute_process(COMMAND "${GIT_EXECUTABLE}" apply --unsafe-paths
+    "${CMAKE_CURRENT_LIST_DIR}/lzhl-bounds.patch"
+    WORKING_DIRECTORY "${LZHL_DIR}" RESULT_VARIABLE LZHL_PATCH_RESULT)
+if(NOT LZHL_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "Pinned LZHL bounds patch failed")
+endif()
+
 add_library(liblzhl STATIC)
 
 target_sources(liblzhl PRIVATE

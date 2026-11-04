@@ -88,3 +88,6 @@ jobs:
       - run: cmake -S Tests/LZHL -B build/lzhl -DLZHL_SANITIZERS=ON
       - run: cmake --build build/lzhl --parallel 2
       - run: ctest --test-dir build/lzhl --output-on-failure
+        env:
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1

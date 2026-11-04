@@ -20,17 +20,37 @@ reference decompression equals generated plaintext. Windows execution also
 checks plaintext. This is MinGW/Wine evidence, not VC6/retail validation.
 
 Configure Tests/LZHL standalone with LZHL_SANITIZERS=ON and run CTest.
-ASan/UBSan passed with explicitly padded input. IMPORTANT: the unmodified
-compressor reads beyond the logical input during hash table updates. Initial
-unpadded ASan testing detected this; the harness supplies 16 zero bytes to
-bound that legacy behavior. This is an unresolved production safety defect,
-not a claim that arbitrary input buffers are safe. Fixtures were initially
-generated with one padding byte; output remains identical with 16 bytes.
+ASan/UBSan pass with fatal diagnostics and unpadded inputs. The original
+19-byte constant input produced a heap-buffer-overflow at pinned Lz.cpp:121
+in _updateTable (called from compress:247): rolling hash maintenance reads
+LZMATCH bytes ahead even when a match reaches the input boundary.
+
+cmake/lzhl-bounds.patch is applied on every configure to a build-local copy
+of the pinned dependency; failure stops configuration. Fetched sources remain
+unchanged. Both short rolling updates and the skip-hash path now check the
+remaining distance before reading, treating absent bytes as zero. The short
+path uses a fixed LZMATCH+1 stack tail only at the boundary; there is no
+input-sized copy or public API allocation cost. Table entries for incomplete
+windows persist across calls, so simply skipping updates could change future
+blocks. Zero-tail semantics preserve all 21 independently generated fixtures;
+legacy callers whose accessible tail contained nonzero data may see different
+compressed bytes, while the decoding format remains unchanged. The portable
+rotate also casts to unsigned 32-bit before shifting to avoid signed-shift UB.
+
+The harness retains the fixture streams and adds three persistent streams
+with exact new[] allocations for lengths 0..32 and 67 blocks above 64 KiB.
+Every block is decompressed and compared. Fixture files and checksums are
+unchanged. MinGW static compilation and Wine execution pass against these
+fixtures; native fatal ASan/UBSan passes. The 11 existing native foundation
+tests and eight allocator sanitizer tests also pass (at most two jobs).
+Original ASan reproduction: remove the +16 input padding from the prior
+harness and run the standalone sanitizer build; the first nonempty constant
+block fails immediately after its 19-byte allocation.
 
 NoxCompress uses persistent compressor state across blocks and consumes
 remaining-size outputs from decompression. It rejects empty inputs and its
 decompression wrapper returns TRUE even after decoder failure. These wrapper
 issues remain outside this width change. CompressionManager integration is
-not runtime validated. Existing native/allocator regressions were not rerun.
+not runtime validated.
 Unicode serialization, network services, simulation determinism, retail
 replay compatibility and actual VC6 execution remain outstanding.

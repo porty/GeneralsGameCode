@@ -16,6 +16,7 @@
 #include "Headless/headless_startup.h"
 
 #include "Common/CommandLine.h"
+#include "Common/FramePacer.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/INIException.h"
@@ -176,6 +177,11 @@ int main(int argc, char **argv)
 		AsciiString(__TIME__), AsciiString(__DATE__));
 	step("WinMain: TheVersion", "ok");
 
+	// GameMain
+	TheFramePacer = new FramePacer();
+	TheFramePacer->enableFramesPerSecondLimit(TRUE);
+	step("GameMain: TheFramePacer (TheNetwork stays null)", "ok");
+
 	int exitCode = 1;
 	{
 		// GameMain -> GameEngine::init
@@ -212,14 +218,19 @@ int main(int argc, char **argv)
 		else
 		{
 			std::printf("     user data: '%s'\n", TheGlobalData->getPath_UserData().str());
+			// The end of GameEngine::init applies the INI frame limit to the pacer.
+			TheFramePacer->setFramesPerSecondLimit(TheGlobalData->m_framesPerSecondLimit);
 			step("GameEngine::init: Water/Weather INI, GameLOD, GameText...", "stop: not ported");
 		}
 
 		if (selftest)
-			exitCode = loaded && selfTestChecks() ? 0 : 1;
+			exitCode = loaded && selfTestChecks() && TheFramePacer->getActualFramesPerSecondLimit() == 30 ? 0 : 1;
 		else
 			exitCode = loaded ? 0 : 1;
 
+		// GameMain deletes the pacer, then the engine.
+		delete TheFramePacer;
+		TheFramePacer = nullptr;
 		startup.shutdownFileSystems();
 		step("~GameEngine: resetAll, shutdownAll, singletons", "ok");
 	}

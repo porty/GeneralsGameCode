@@ -36,6 +36,7 @@ add_library(native_headless_startup OBJECT
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_globaldata)
 rts_native_startup_slice(native_headless_startup)
+target_include_directories(native_headless_startup PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas) # View.h
 
 # The engine diagnostic links the production slice (not the headless owners,
 # which GameEngine.cpp defines itself) to measure the remaining closure.
@@ -51,7 +52,7 @@ set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
 # Headless/ini_block_table.cpp: the INI block types the slice can parse (the
 # engine's table is INIBlockTable.cpp); tests that parse their own blocks omit it.
 add_executable(native_headless_main Headless/headless_main.cpp Headless/ini_block_table.cpp)
-target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime)
+target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime native_startup_framepacer)
 rts_native_gc_sections(native_headless_main)
 add_test(NAME native_headless_main_selftest COMMAND native_headless_main --selftest)
 # Without Zero Hour data the entry must fail rather than report a started engine.

@@ -47,3 +47,13 @@ target_link_libraries(native_startup_globaldata PRIVATE gsinterface resources)
 # The engine diagnostic links the ported INI and GlobalData closure as well (not
 # a block table: the engine's INIBlockTable.cpp is not ported).
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_globaldata)
+
+# GameMain's TheFramePacer, and TheNetwork (null: no network implementation).
+add_library(native_startup_framepacer STATIC
+ ../../Core/GameEngine/Source/Common/FramePacer.cpp
+ ../../Core/GameEngine/Source/Common/FrameRateLimit.cpp
+ ../../Core/GameEngine/Source/GameNetwork/NetworkInterface.cpp)
+target_link_libraries(native_startup_framepacer PUBLIC native_startup_globaldata)
+rts_native_startup_slice(native_startup_framepacer)
+target_include_directories(native_startup_framepacer PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_framepacer)

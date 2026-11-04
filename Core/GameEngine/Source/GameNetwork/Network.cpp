@@ -89,8 +89,7 @@ static const int CmdMsgLen = 6; //< Minimum size of a command packet (Int + Unsi
 
 // PUBLIC DATA ////////////////////////////////////////////////////////////////
 
-/// The Network singleton instance
-NetworkInterface *TheNetwork = nullptr;
+// The Network singleton instance, TheNetwork, is defined in NetworkInterface.cpp.
 
 // PRIVATE PROTOTYPES /////////////////////////////////////////////////////////
 

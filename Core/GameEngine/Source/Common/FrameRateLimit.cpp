@@ -16,8 +16,31 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 #include "Common/FrameRateLimit.h"
+
+#ifndef _WIN32
+#include <chrono>
+
+// Native stand-ins for the performance counter: steady_clock in nanoseconds.
+typedef struct { Int64 QuadPart; } LARGE_INTEGER;
+typedef unsigned int DWORD;
+
+static void QueryPerformanceFrequency(LARGE_INTEGER *freq)
+{
+	freq->QuadPart = 1000000000;
+}
+
+static void QueryPerformanceCounter(LARGE_INTEGER *tick)
+{
+	tick->QuadPart = std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+#endif
 
 
 FrameRateLimit::FrameRateLimit()

@@ -104,7 +104,6 @@ static char theLogFileName[ DebugPathCapacity ];
 static char theLogFileNamePrev[ DebugPathCapacity ];
 #endif
 #define LARGE_BUFFER	8192
-static char theBuffer[ LARGE_BUFFER ];	// make it big to avoid weird overflow bugs in debug mode
 static int theDebugFlags = 0;
 #ifdef _WIN32
 static DWORD theMainThreadID = 0;

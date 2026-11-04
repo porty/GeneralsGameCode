@@ -16,7 +16,11 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/AddonCompat.h"
 #include "Common/FileSystem.h"

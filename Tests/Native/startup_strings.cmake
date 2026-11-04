@@ -7,9 +7,27 @@
 # come from the global compile options (RTS_BUILD_OPTION_ASAN, CMAKE_CXX_FLAGS).
 # Section/visibility flags let --gc-sections drop the uncalled closure; they are
 # the only slice-specific settings.
+#
+# UBSan builds compile the slices without the vptr check. Each vptr check names
+# the typeinfo of the polymorphic class it guards, which is emitted only with the
+# class's key function, i.e. by the unit that owns the class:
+# - Clang: live slice code calls virtuals through Xfer (INI::readLine) and
+#   AudioManager (BIGFileSystem); Xfer.cpp needs ScienceStore, UpgradeCenter and
+#   GameState, GameAudio.cpp the client and Miles. A key-function stand-in would
+#   emit a vtable naming every virtual, so neither can be stubbed short of a port.
+# - GCC with ASan additionally keeps every UBSan type descriptor of a linked unit
+#   alive (its ASan global descriptor array spans the unit), so even uncalled code
+#   needs typeinfo: AudioEventRTS for the file layer; Player, PlayerList,
+#   GameLogic, ScriptEngine, DisplayString, PlayerTemplateStore, GameInfo,
+#   ObjectModule and AcademyStats for GlobalData's closure.
+# Revisit when Xfer.cpp and GameAudio.cpp are native (Clang), and for GCC when
+# the slice links whole subsystems. PUBLIC: consumers include the same headers.
 function(rts_native_startup_slice target)
  target_link_libraries(${target} PUBLIC core_libraries core_config)
  target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
+ if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*(undefined|vptr)")
+  target_compile_options(${target} PUBLIC -fno-sanitize=vptr)
+ endif()
 endfunction()
 function(rts_native_gc_sections target)
  if(APPLE)
@@ -29,9 +47,7 @@ add_library(native_startup_strings STATIC
  ../../Core/GameEngine/Source/Common/System/GameMemoryNull.cpp
  ../../GeneralsMD/Code/GameEngine/Source/Common/NameKeyGenerator.cpp
  # Native stand-in for Debug.cpp's GameDebugInit (window/keyboard hooks).
- Headless/game_debug_native.cpp
- # Empty production key functions of unported classes; see the file.
- Headless/key_functions.cpp)
+ Headless/game_debug_native.cpp)
 target_include_directories(native_startup_strings PUBLIC
  ../../GeneralsMD/Code/GameEngine/Include ../../Core/GameEngine/Include
  ../../Core/Libraries/Source/Lib/Include ../../Core/Libraries/Source/WWVegas)

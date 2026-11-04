@@ -6,25 +6,17 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "Common/GameAudio.h"
-#include "Common/GlobalData.h"
+#include "Common/CRCDebug.h"
 #include "Common/SubsystemInterface.h"
 
-#include <cstdlib>
-
 SubsystemInterfaceList *TheSubsystemList = nullptr; // GeneralsMD GameEngine.cpp
-// Only reached through BIGFileSystem::closeArchiveFile (music archive) and
-// BIGFileSystem::loadMods; the headless slice calls neither.
+// Only reached through BIGFileSystem::closeArchiveFile (music archive), which the
+// headless slice does not call.
 AudioManager *TheAudio = nullptr; // Core Audio/GameAudio.cpp (client audio closure)
 
-// AudioManager's key function (GameAudio.cpp), defined only so its typeinfo exists:
-// UBSan's vptr check on the TheAudio calls above names `typeinfo for AudioManager`,
-// and GCC's ASan global metadata keeps that reference alive past --gc-sections.
-// The vtable this emits is collected (nothing constructs an AudioManager). If a
-// native AudioManager is ever destroyed before GameAudio.cpp is ported, stop
-// rather than skip the production cleanup.
-AudioManager::~AudioManager()
-{
-	DEBUG_CRASH(("AudioManager is not ported natively (GameAudio.cpp)"));
-	std::abort();
-}
-GlobalData *TheWritableGlobalData = nullptr; // GeneralsMD GlobalData.cpp (needs INI.cpp)
+// Owned by the DX8 wrapper; CommandLine's -headless clears it as production does.
+bool DX8Wrapper_IsWindowed = true; // Core WW3D2/dx8wrapper.cpp
+// Set by RTS_DEBUG command-line options; initial values as in their owners.
+Int DX8Wrapper_PreserveFPU = 0; // Core WW3D2/dx8wrapper.cpp (-FPUPreserve)
+Bool g_useStringFile = TRUE; // Core GameClient/GameText.cpp (-UseCSF)
+Int REPLAY_CRC_INTERVAL = 100; // GeneralsMD Common/Recorder.cpp (-ReplayCRCInterval)

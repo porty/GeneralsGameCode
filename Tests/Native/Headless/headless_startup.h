@@ -22,9 +22,18 @@ public:
 
 	// WinMain: critical sections, then initMemoryManager (production pool tables).
 	void initMemory();
+	// WinMain: CommandLine::parseCommandLineForStartup over these arguments
+	// (argv[0] is the executable). Creates TheWritableGlobalData and applies the
+	// working directory (-setCwd/-useCwd, otherwise the executable's directory).
+	void parseCommandLineForStartup(int argc, char **argv);
 	// GameEngine::init up to the archive file system: TheSubsystemList,
 	// TheFileSystem, TheNameKeyGenerator, TheLocalFileSystem, TheArchiveFileSystem.
 	void initFileSystems();
+	// GameEngine::init: TheWritableGlobalData from Data\INI\Default\GameData and
+	// Data\INI\GameData, parseCustomDefinition, (RTS_DEBUG) GameDataDebug,
+	// parseCommandLineForEngineInit and loadMods. The INI CRC is not computed:
+	// XferCRC needs Xfer.cpp. Throws what the INI reader throws.
+	void initGlobalData();
 	// ~GameEngine order: reset, shutdownAll, then the non-subsystem singletons.
 	void shutdownFileSystems();
 	// WinMain: shutdownMemoryManager, then clear the critical sections.
@@ -33,6 +42,8 @@ public:
 private:
 	bool m_memory;
 	bool m_engine;
+	std::vector<std::string> m_arguments;
+	std::vector<char *> m_argv;
 };
 
 // A scratch directory that becomes the working directory, as the game's install

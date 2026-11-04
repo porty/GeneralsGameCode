@@ -2,9 +2,12 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/BIGFileSystem.h"
+#include "Common/CommandLine.h"
 #include "Common/CriticalSection.h"
 #include "Common/FileSystem.h"
 #include "Common/GameMemory.h"
+#include "Common/GlobalData.h"
+#include "Common/INI.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/SubsystemInterface.h"
@@ -41,6 +44,19 @@ void Startup::initMemory()
 	m_memory = true;
 }
 
+void Startup::parseCommandLineForStartup(int argc, char **argv)
+{
+	DEBUG_ASSERTCRASH(m_memory, ("initMemory must run first"));
+	// Keep a private copy: the engine keeps argv for later parsing phases.
+	m_arguments.assign(argv, argv + argc);
+	m_argv.clear();
+	for (size_t i = 0; i < m_arguments.size(); ++i)
+		m_argv.push_back(&m_arguments[i][0]);
+	m_argv.push_back(nullptr);
+	CommandLine::setProcessArguments(argc, &m_argv[0]);
+	CommandLine::parseCommandLineForStartup();
+}
+
 void Startup::initFileSystems()
 {
 	DEBUG_ASSERTCRASH(m_memory, ("initMemory must run first"));
@@ -64,6 +80,26 @@ void Startup::initFileSystems()
 	m_engine = true;
 }
 
+void Startup::initGlobalData()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	DEBUG_ASSERTCRASH(TheWritableGlobalData, ("TheWritableGlobalData expected to be created"));
+	TheSubsystemList->initSubsystem(TheWritableGlobalData, "Data\\INI\\Default\\GameData",
+		"Data\\INI\\GameData", nullptr, "TheWritableGlobalData");
+	TheWritableGlobalData->parseCustomDefinition();
+
+#if defined(RTS_DEBUG)
+	// If we're in Debug, load the Debug settings as well.
+	INI ini;
+	ini.loadFileDirectory("Data\\INI\\GameDataDebug", INI_LOAD_OVERWRITE, nullptr);
+#endif
+
+	// special-case: parse command-line parameters after loading global data
+	CommandLine::parseCommandLineForEngineInit();
+
+	TheArchiveFileSystem->loadMods();
+}
+
 void Startup::shutdownFileSystems()
 {
 	if (m_engine)
@@ -84,6 +120,10 @@ void Startup::shutdownFileSystems()
 		TheFileSystem = nullptr;
 		m_engine = false;
 	}
+	// The subsystem list owns TheWritableGlobalData once initGlobalData added it;
+	// before that (or if its INI load threw) the startup parse's instance is ours.
+	delete TheWritableGlobalData;
+	TheWritableGlobalData = nullptr;
 }
 
 void Startup::shutdownMemory()

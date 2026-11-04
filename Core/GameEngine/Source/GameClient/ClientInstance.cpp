@@ -15,14 +15,52 @@
 **	You should have received a copy of the GNU General Public License
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include <cstdlib>
+#include <string>
+#endif
 #include "GameClient/ClientInstance.h"
 
 #define GENERALS_GUID "685EAFF2-3216-4265-B047-251C5F4B82F3"
 
 namespace rts
 {
+#ifdef _WIN32
 HANDLE ClientInstance::s_mutexHandle = nullptr;
+#else
+void* ClientInstance::s_mutexHandle = nullptr;
+
+// Native stand-in for the named mutex: an exclusive flock on a per-instance file in
+// the temporary directory, released by the OS when the process exits. Returns the
+// held descriptor, -1 if another process holds the lock (ERROR_ALREADY_EXISTS), or
+// -2 if the lock file cannot be opened.
+static int s_lockFile = -1;
+
+static int lockInstanceName(const std::string &name)
+{
+	const char *tmp = std::getenv("TMPDIR");
+	std::string path = (tmp != nullptr && tmp[0] != '\0') ? tmp : "/tmp";
+	path += "/" + name + ".lock";
+	const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0)
+	{
+		DEBUG_LOG(("ClientInstance: cannot open lock file '%s'", path.c_str()));
+		return -2;
+	}
+	if (::flock(fd, LOCK_EX | LOCK_NB) != 0)
+	{
+		::close(fd);
+		return -1;
+	}
+	return fd;
+}
+#endif
 UnsignedInt ClientInstance::s_instanceIndex = 0;
 
 #if defined(RTS_MULTI_INSTANCE)
@@ -38,6 +76,7 @@ bool ClientInstance::initialize()
 		return true;
 	}
 
+#ifdef _WIN32
 	// Create a mutex with a unique name to Generals in order to determine if our app is already running.
 	// WARNING: DO NOT use this number for any other application except Generals.
 	while (true)
@@ -80,6 +119,31 @@ bool ClientInstance::initialize()
 		}
 		break;
 	}
+
+#else
+	while (true)
+	{
+		std::string name = getFirstInstanceName();
+		if (isMultiInstance() && s_instanceIndex > 0u)
+		{
+			name.push_back('-');
+			name.append(std::to_string(s_instanceIndex));
+		}
+		s_lockFile = lockInstanceName(name);
+		if (s_lockFile == -2)
+			return false;
+		if (s_lockFile < 0)
+		{
+			if (!isMultiInstance())
+				return false;
+			// Try again with a new instance.
+			++s_instanceIndex;
+			continue;
+		}
+		s_mutexHandle = &s_lockFile;
+		break;
+	}
+#endif
 
 	return true;
 }

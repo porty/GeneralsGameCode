@@ -40,24 +40,7 @@
 #include "texturefilter.h"
 #include "dx8wrapper.h"
 
-const char* const TextureFilterClass::TextureFilterModeString[] = {
-	"None",
-	"Point",
-	"Bilinear",
-	"Trilinear",
-	"Anisotropic"
-};
-static_assert(ARRAY_SIZE(TextureFilterClass::TextureFilterModeString) == TextureFilterClass::TEXTURE_FILTER_COUNT, "Incorrect array size");
-
-TextureFilterClass::TextureFilterMode TextureFilterClass::getTextureFilterMode(const char* str) {
-	for (int i = 0; i < TextureFilterClass::TEXTURE_FILTER_COUNT; ++i) {
-		if (stricmp(str, TextureFilterClass::TextureFilterModeString[i]) == 0) {
-			return (TextureFilterClass::TextureFilterMode)i;
-		}
-	}
-
-	return TextureFilterClass::TEXTURE_FILTER_NONE;
-}
+// TextureFilterModeString and getTextureFilterMode are in texturefiltermode.cpp.
 
 unsigned _MinTextureFilters[MAX_TEXTURE_STAGES][TextureFilterClass::FILTER_TYPE_COUNT];
 unsigned _MagTextureFilters[MAX_TEXTURE_STAGES][TextureFilterClass::FILTER_TYPE_COUNT];

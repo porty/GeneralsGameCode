@@ -36,6 +36,12 @@ public:
 	static void parseCommandLineForStartup();
 	static void parseCommandLineForEngineInit();
 
+#ifndef _WIN32
+	// Records the process arguments, which Windows builds read from the CRT's
+	// __argc/__argv. Call from main() before parsing; argv[0] is the executable.
+	static void setProcessArguments(int argc, char **argv);
+#endif
+
 	// Returns true if command-line parsing consumed the zero-based argument index.
 	// The index excludes the executable name.
 	static bool wasCommandLineArgumentParsed(int argIndex);

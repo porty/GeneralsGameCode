@@ -48,7 +48,7 @@ public:
 	static const char* getFirstInstanceName();
 
 private:
-	static HANDLE s_mutexHandle;
+	static void* s_mutexHandle; // HANDLE of the instance mutex (Windows) or the held lock (native)
 	static UnsignedInt s_instanceIndex;
 	static Bool s_isMultiInstance;
 };

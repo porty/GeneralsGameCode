@@ -34,7 +34,7 @@ add_library(native_headless_startup OBJECT
  Headless/headless_startup.cpp
  Headless/unported_owners.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(native_headless_startup PUBLIC native_startup_runtime)
+target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_globaldata)
 rts_native_startup_slice(native_headless_startup)
 
 # The engine diagnostic links the production slice (not the headless owners,
@@ -48,7 +48,9 @@ add_test(NAME native_startup_filesystem COMMAND native_startup_filesystem_test)
 set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
 
 # Native headless entry: WinMain/GameEngine::init order as far as the slice goes.
-add_executable(native_headless_main Headless/headless_main.cpp)
+# Headless/ini_block_table.cpp: the INI block types the slice can parse (the
+# engine's table is INIBlockTable.cpp); tests that parse their own blocks omit it.
+add_executable(native_headless_main Headless/headless_main.cpp Headless/ini_block_table.cpp)
 target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime)
 rts_native_gc_sections(native_headless_main)
 add_test(NAME native_headless_main_selftest COMMAND native_headless_main --selftest)
@@ -57,4 +59,8 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)
 add_test(NAME native_headless_main_no_assets
  COMMAND native_headless_main --root ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)
 set_tests_properties(native_headless_main_no_assets PROPERTIES WILL_FAIL TRUE)
+# GlobalData creates its user data folder (~/.local/share/...); keep it in the build tree.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_user_data)
+set_tests_properties(native_headless_main_no_assets PROPERTIES
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/headless_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/headless_user_data")
 set_tests_properties(native_headless_main_selftest native_headless_main_no_assets PROPERTIES TIMEOUT 30)

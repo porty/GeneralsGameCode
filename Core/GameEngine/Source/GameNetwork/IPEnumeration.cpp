@@ -22,7 +22,16 @@
 //																																						//
 ////////////////////////////////////////////////////////////////////////////////
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#include <errno.h>
+#include <netdb.h>
+#include <unistd.h>
+// Native: the BSD socket calls need no WSAStartup, and errno replaces WSAGetLastError.
+#define WSAGetLastError() errno
+#endif
 
 #include "GameNetwork/IPEnumeration.h"
 #include "GameNetwork/networkutil.h"
@@ -36,11 +45,13 @@ IPEnumeration::IPEnumeration()
 
 IPEnumeration::~IPEnumeration()
 {
+#ifdef _WIN32
 	if (m_isWinsockInitialized)
 	{
 		WSACleanup();
 		m_isWinsockInitialized = false;
 	}
+#endif
 
 	EnumeratedIP *ip = m_IPlist;
 	while (ip)
@@ -56,6 +67,7 @@ EnumeratedIP * IPEnumeration::getAddresses()
 	if (m_IPlist)
 		return m_IPlist;
 
+#ifdef _WIN32
 	if (!m_isWinsockInitialized)
 	{
 		WORD verReq = MAKEWORD(2, 2);
@@ -72,6 +84,7 @@ EnumeratedIP * IPEnumeration::getAddresses()
 		}
 		m_isWinsockInitialized = true;
 	}
+#endif
 
 	// get the local machine's host name
 	char hostname[256];
@@ -83,7 +96,7 @@ EnumeratedIP * IPEnumeration::getAddresses()
 	DEBUG_LOG(("Hostname is '%s'", hostname));
 
 	// get host information from the host name
-	HOSTENT* hostEnt = gethostbyname(hostname);
+	struct hostent* hostEnt = gethostbyname(hostname);
 	if (hostEnt == nullptr)
 	{
 		DEBUG_LOG(("Failed call to gethostbyname; WSAGetLastError returned %d", WSAGetLastError()));
@@ -165,6 +178,7 @@ void IPEnumeration::addNewIP( UnsignedByte a, UnsignedByte b, UnsignedByte c, Un
 
 AsciiString IPEnumeration::getMachineName()
 {
+#ifdef _WIN32
 	if (!m_isWinsockInitialized)
 	{
 		WORD verReq = MAKEWORD(2, 2);
@@ -181,6 +195,7 @@ AsciiString IPEnumeration::getMachineName()
 		}
 		m_isWinsockInitialized = true;
 	}
+#endif
 
 	// get the local machine's host name
 	char hostname[256];

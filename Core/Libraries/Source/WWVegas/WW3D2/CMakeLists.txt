@@ -209,6 +209,7 @@ set(WW3D2_SRC
     texture.cpp
     texture.h
     texturefilter.cpp
+    texturefiltermode.cpp
     texturefilter.h
     textureloader.cpp
     textureloader.h

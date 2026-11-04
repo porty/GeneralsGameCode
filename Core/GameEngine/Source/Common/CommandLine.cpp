@@ -23,7 +23,11 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/CommandLine.h"
@@ -1098,14 +1102,23 @@ Int parseMod(char *args[], Int num)
 		}
 
 		// now check for dir-ness
+#ifdef _WIN32
 		struct _stat statBuf;
 		if (_stat(modPath.str(), &statBuf) != 0)
+#else
+		struct stat statBuf;
+		if (stat(modPath.str(), &statBuf) != 0)
+#endif
 		{
 			DEBUG_LOG(("Could not _stat() mod."));
 			return 2; // could not stat the file/dir.
 		}
 
+#ifdef _WIN32
 		if (statBuf.st_mode & _S_IFDIR)
+#else
+		if (S_ISDIR(statBuf.st_mode))
+#endif
 		{
 			if (!modPath.endsWith("\\") && !modPath.endsWith("/"))
 				modPath.concat('\\');
@@ -1361,11 +1374,29 @@ static CommandLineParam paramsForEngineInit[] =
 
 };
 
+#ifndef _WIN32
+// Native processes have no CRT argument globals (__argc/__argv); main() records
+// its arguments with CommandLine::setProcessArguments before any parsing.
+static int s_processArgc = 0;
+static char **s_processArgv = nullptr;
+
+void CommandLine::setProcessArguments(int argc, char **argv)
+{
+	s_processArgc = argc;
+	s_processArgv = argv;
+}
+#endif
+
 static void parseCommandLine(const CommandLineParam* params, int numParams, BoolVector &parsedArguments)
 {
 	// Startup parsing can run from static constructors, before WinMain.
+#ifdef _WIN32
 	int argc = __argc;
 	char **argv = __argv;
+#else
+	int argc = s_processArgc;
+	char **argv = s_processArgv;
+#endif
 	if (argc > 0)
 	{
 		// Skip the first argument which is the executable file name.

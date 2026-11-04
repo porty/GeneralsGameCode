@@ -24,7 +24,11 @@
 
 // GameType.cpp ///////////////////////////////////////////////////////////////////////////////////
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 const char *const TimeOfDayNames[] =
 {

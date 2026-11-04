@@ -16,7 +16,14 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#include "Utility/executable_path.h"
+#include <errno.h>
+#include <unistd.h>
+#endif
 
 #include "Common/WorkingDirectory.h"
 
@@ -41,8 +48,13 @@ Bool WorkingDirectory::saveStartupWorkingDirectory()
 {
 	// An earlier static constructor may call a setter before our initializer runs.
 	// Cache the first capture, including failure, without logging or allocating.
+#ifdef _WIN32
 	static const DWORD len = ::GetCurrentDirectory(ARRAY_SIZE(s_startupWorkingDirectory), s_startupWorkingDirectory);
 	return len > 0 && len < ARRAY_SIZE(s_startupWorkingDirectory);
+#else
+	static const bool saved = ::getcwd(s_startupWorkingDirectory, ARRAY_SIZE(s_startupWorkingDirectory)) != nullptr;
+	return saved;
+#endif
 }
 
 Bool WorkingDirectory::setWorkingDirectory(const char *path)
@@ -53,11 +65,19 @@ Bool WorkingDirectory::setWorkingDirectory(const char *path)
 		return FALSE;
 	}
 
+#ifdef _WIN32
 	if (::SetCurrentDirectory(path) == 0)
 	{
 		DEBUG_LOG(("Failed to set working directory to '%s' (error %d)", path, GetLastError()));
 		return FALSE;
 	}
+#else
+	if (::chdir(path) != 0)
+	{
+		DEBUG_LOG(("Failed to set working directory to '%s' (error %d)", path, errno));
+		return FALSE;
+	}
+#endif
 
 	s_hasSetWorkingDirectory = TRUE;
 	return TRUE;
@@ -78,6 +98,7 @@ Bool WorkingDirectory::setExecutableWorkingDirectory()
 	saveStartupWorkingDirectory();
 
 	Char buffer[_MAX_PATH];
+#ifdef _WIN32
 	const DWORD len = GetModuleFileName(nullptr, buffer, ARRAY_SIZE(buffer));
 	if (len == 0)
 	{
@@ -89,6 +110,13 @@ Bool WorkingDirectory::setExecutableWorkingDirectory()
 		DEBUG_LOG(("Executable path exceeds the working directory path buffer"));
 		return FALSE;
 	}
+#else
+	if (!getExecutablePath(buffer, ARRAY_SIZE(buffer)))
+	{
+		DEBUG_LOG(("Failed to get executable path for working directory"));
+		return FALSE;
+	}
+#endif
 
 	Char *pEnd = getLastPathSeparator(buffer);
 	if (pEnd == nullptr)

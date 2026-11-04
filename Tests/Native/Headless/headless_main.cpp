@@ -1,28 +1,53 @@
 // Native headless Zero Hour entry point (milestone driver, not a playable game).
 //
-// Runs WinMain's allocator setup and GameEngine::init in production order for
-// the subsystems the native closure supports, then tears down in ~GameEngine and
+// Runs WinMain's startup and GameEngine::init in production order for the
+// subsystems the native closure supports, then tears down in ~GameEngine and
 // WinMain order. Every step that is not ported yet is reported, not faked.
 //
-//   native_headless_main [--root DIR]   start in DIR (default: working directory),
-//                                       exit 0 when Zero Hour INI data resolves
-//   native_headless_main --selftest     start over a synthetic BIG/loose fixture
+//   native_headless_main [--root DIR] [game options]
+//       start in DIR (the production -setCwd DIR; default: the executable's
+//       directory, as on Windows) and load GlobalData from its Zero Hour INI data
+//   native_headless_main --selftest [game options]
+//       the same over a synthetic BIG/loose fixture, checking the loaded values
+//
+// Game options are the production command line (-win, -noaudio, -xres 800,
+// -setCwd DIR, -useCwd, ...), parsed by CommandLine.cpp in its two production phases. The
+// entry always adds -headless, as a headless process has no window.
 #include "Headless/headless_startup.h"
 
+#include "Common/CommandLine.h"
 #include "Common/FileSystem.h"
+#include "Common/GlobalData.h"
+#include "Common/INIException.h"
+#include "Common/version.h"
 #include "Common/file.h"
 #include "debug/debug.h"
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
-#include <unistd.h>
+#include <vector>
 
 namespace {
 
 const char kGameDataPath[] = "Data\\INI\\Default\\GameData.ini";
-const char kGameData[] = "GameData\r\n  Gravity = -1.0\r\nEnd\r\n";
+// Synthetic data: defaults in Default\GameData.ini, then an override of one value
+// in GameData.ini, as the retail data is split.
+const char kDefaultGameData[] =
+	"; synthetic default game data\r\n"
+	"GameData\r\n"
+	"  Gravity = -1.0\r\n"
+	"  MaxCameraHeight = 310.0\r\n"
+	"  UseFPSLimit = Yes\r\n"
+	"  FramesPerSecondLimit = 30\r\n"
+	"End\r\n";
+const char kGameDataOverride[] =
+	"GameData\r\n"
+	"  MaxCameraHeight = 400.0\r\n"
+	"End\r\n";
 
 int s_step = 0;
 
@@ -39,20 +64,39 @@ Int countIniFiles()
 	return Int(files.size());
 }
 
+bool near(Real a, Real b) { return std::fabs(a - b) < 1e-4f; }
+
+// The fixture's values reached TheGlobalData through INI.cpp and GlobalData.cpp,
+// and the command line was applied in both phases.
 bool selfTestChecks()
 {
-	File *file = TheFileSystem->openFile(kGameDataPath, File::READ | File::BINARY);
-	if (file == nullptr)
+	bool ok = true;
+	auto expect = [&ok](bool condition, const char *what)
+	{
+		if (!condition)
+		{
+			std::fprintf(stderr, "selftest: %s\n", what);
+			ok = false;
+		}
+	};
+	expect(TheGlobalData != nullptr, "TheGlobalData exists");
+	if (TheGlobalData == nullptr)
 		return false;
-	char *data = file->readEntireAndClose();
-	const bool same = data != nullptr && std::strncmp(data, kGameData, sizeof(kGameData) - 1) == 0;
-	delete[] data;
-	return same && countIniFiles() == 2;
+	expect(near(TheGlobalData->m_gravity, -1.0f / 900.0f), "Gravity from Default\\GameData.ini (per frame^2)");
+	expect(near(TheGlobalData->m_maxCameraHeight, 400.0f), "MaxCameraHeight overridden by GameData.ini");
+	expect(TheGlobalData->m_useFpsLimit == TRUE, "UseFPSLimit");
+	expect(TheGlobalData->m_framesPerSecondLimit == 30, "FramesPerSecondLimit");
+	expect(TheGlobalData->m_headless == TRUE, "-headless (startup phase)");
+	expect(TheGlobalData->m_windowed == TRUE, "-win (startup phase)");
+	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
+	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
+	expect(countIniFiles() == 4, "four INI files in the merged file system");
+	return ok;
 }
 
 int usage(const char *argv0)
 {
-	std::fprintf(stderr, "usage: %s [--selftest | --root DIR]\n", argv0);
+	std::fprintf(stderr, "usage: %s [--selftest | --root DIR] [game options]\n", argv0);
 	return 2;
 }
 
@@ -62,22 +106,58 @@ int main(int argc, char **argv)
 {
 	bool selftest = false;
 	const char *root = nullptr;
+	std::vector<std::string> gameArgs;
+	gameArgs.push_back(argv[0]);
+	gameArgs.push_back("-headless");
 	for (int i = 1; i < argc; ++i)
 	{
 		if (std::strcmp(argv[i], "--selftest") == 0)
 			selftest = true;
-		else if (std::strcmp(argv[i], "--root") == 0 && i + 1 < argc)
+		else if (std::strcmp(argv[i], "--root") == 0)
+		{
+			if (i + 1 >= argc)
+				return usage(argv[0]);
 			root = argv[++i];
-		else
+		}
+		else if (std::strncmp(argv[i], "--", 2) == 0)
 			return usage(argv[0]);
+		else
+			gameArgs.push_back(argv[i]); // production options, unknown ones ignored as on Windows
 	}
 	if (selftest && root != nullptr)
 		return usage(argv[0]);
-	if (root != nullptr && chdir(root) != 0)
+
+	std::unique_ptr<headless::Fixture> fixture;
+	if (selftest)
 	{
-		std::fprintf(stderr, "cannot enter %s\n", root);
-		return 2;
+		// The fixture's root is the game directory (-setCwd); production otherwise
+		// switches to the executable's directory, and -useCwd would restore the
+		// directory the process started in.
+		fixture.reset(new headless::Fixture("headless_main"));
+		fixture->writeBig("INIZH.big", {
+			{ kGameDataPath, kDefaultGameData },
+			{ "Data\\INI\\Weather.ini", "Weather\r\nEnd\r\n" },
+		});
+		fixture->writeFile("Data/INI/GameData.ini", kGameDataOverride);
+		// RTS_DEBUG builds also load (and require) GameDataDebug, as GameEngine::init does.
+		fixture->writeFile("Data/INI/GameDataDebug.ini", "GameData\r\nEnd\r\n");
+		// GlobalData creates its user data folder; keep it inside the fixture.
+		setenv("XDG_DATA_HOME", fixture->root().c_str(), 1);
+		setenv("HOME", fixture->root().c_str(), 1);
+		gameArgs.push_back("-setCwd");
+		gameArgs.push_back(fixture->root());
+		gameArgs.push_back("-win");
+		gameArgs.push_back("-xres");
+		gameArgs.push_back("1024");
 	}
+	else if (root != nullptr)
+	{
+		gameArgs.push_back("-setCwd");
+		gameArgs.push_back(root);
+	}
+	std::vector<char *> gameArgv;
+	for (size_t i = 0; i < gameArgs.size(); ++i)
+		gameArgv.push_back(&gameArgs[i][0]);
 
 	// WinMain
 	Debug::Initialize();
@@ -86,22 +166,18 @@ int main(int argc, char **argv)
 	headless::Startup startup;
 	startup.initMemory();
 	step("WinMain: critical sections, initMemoryManager", "ok");
-	step("WinMain: CommandLine::parseCommandLineForStartup", "not ported (GlobalData, INI)");
+	startup.parseCommandLineForStartup(int(gameArgv.size()), &gameArgv[0]);
+	step("WinMain: CommandLine::parseCommandLineForStartup", "ok");
 	step("WinMain: window, minidump, client instance", "skipped (headless)");
-	step("WinMain: TheVersion", "not ported");
+	// Set up version info: the values GeneralsMD/Code/Main/CMakeLists.txt writes to
+	// BuildVersion.h and GeneratedVersion.h for WinMain.
+	TheVersion = NEW Version;
+	TheVersion->setVersion(1, 4, 601, 0, AsciiString(""), AsciiString(""),
+		AsciiString(__TIME__), AsciiString(__DATE__));
+	step("WinMain: TheVersion", "ok");
 
 	int exitCode = 1;
 	{
-		std::unique_ptr<headless::Fixture> fixture;
-		if (selftest)
-		{
-			fixture.reset(new headless::Fixture("headless_main"));
-			fixture->writeBig("INIZH.big", {
-				{ kGameDataPath, kGameData },
-				{ "Data\\INI\\Weather.ini", "Weather\r\nEnd\r\n" },
-			});
-		}
-
 		// GameMain -> GameEngine::init
 		startup.initFileSystems();
 		step("GameEngine::init: TheSubsystemList, TheFileSystem", "ok");
@@ -114,20 +190,46 @@ int main(int argc, char **argv)
 		const bool haveGameData = TheFileSystem->doesFileExist(kGameDataPath);
 		std::printf("     %d INI file(s) under Data\\INI, %s %s\n", int(countIniFiles()),
 			kGameDataPath, haveGameData ? "found" : "missing");
-		step("GameEngine::init: TheWritableGlobalData INI", "stop: INI.cpp not ported");
+
+		bool loaded = false;
+		try
+		{
+			startup.initGlobalData();
+			loaded = true;
+			step("GameEngine::init: TheWritableGlobalData INI (no INI CRC)", "ok");
+			step("GameEngine::init: parseCommandLineForEngineInit, loadMods", "ok");
+		}
+		catch (INIException &e)
+		{
+			std::fprintf(stderr, "GlobalData INI: %s\n", e.mFailureMessage ? e.mFailureMessage : "error");
+		}
+		catch (...)
+		{
+			std::fprintf(stderr, "GlobalData INI: %s not loaded\n", kGameDataPath);
+		}
+		if (!loaded)
+			step("GameEngine::init: TheWritableGlobalData INI", "failed");
+		else
+		{
+			std::printf("     user data: '%s'\n", TheGlobalData->getPath_UserData().str());
+			step("GameEngine::init: Water/Weather INI, GameLOD, GameText...", "stop: not ported");
+		}
 
 		if (selftest)
-			exitCode = selfTestChecks() ? 0 : 1;
+			exitCode = loaded && selfTestChecks() ? 0 : 1;
 		else
-			exitCode = haveGameData ? 0 : 1;
+			exitCode = loaded ? 0 : 1;
 
 		startup.shutdownFileSystems();
 		step("~GameEngine: resetAll, shutdownAll, singletons", "ok");
 	}
+	delete TheVersion;
+	TheVersion = nullptr;
 	startup.shutdownMemory();
 	step("WinMain: shutdownMemoryManager", "ok");
+	fixture.reset();
 
 	if (exitCode != 0)
-		std::fprintf(stderr, selftest ? "selftest failed\n" : "no Zero Hour INI data under the start directory\n");
+		std::fprintf(stderr, selftest ? "selftest failed\n" : "no Zero Hour GameData INI under the start directory\n");
 	return exitCode;
 }

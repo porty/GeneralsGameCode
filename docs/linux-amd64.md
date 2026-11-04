@@ -75,8 +75,9 @@ Native flat-log `*e` intentionally expands to the executable basename, placing d
 The foundation CI workflow includes Linux debug/profile ON and OFF sanitizer jobs and a MinGW i686 library compile job. Local MinGW compilation uses `-msse2` for GameMath. Windows legacy profiling must remain OFF under MinGW because it uses MSVC inline assembly; this does not disable high-level profiling in the native Linux checks. Hosted CI has not run and no changes have been pushed. Windows runtime, VC6, complete game linking and Windows x64 remain unverified.
 
 The native thread execution fail-fast stub has now been replaced by the bounded
-[lifecycle implementation](linux-thread-lifecycle.md). Stop timeout and non-owner
-lifecycle calls deliberately abort; nonzero priorities remain unsupported. This
+[lifecycle implementation](linux-thread-lifecycle.md). A Stop timeout detaches
+the worker and logs (Windows force-kills); non-owner lifecycle calls deliberately
+abort; nonzero priorities remain unsupported. This
 supersedes the historical thread-stub statements above, without expanding the
 native engine or headless support boundary.
 

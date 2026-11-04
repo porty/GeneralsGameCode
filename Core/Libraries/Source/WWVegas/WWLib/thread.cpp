@@ -29,16 +29,25 @@
 #include <process.h>
 #include <windows.h>
 #else
-#include <sched.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+
+// Shared between the owner and the worker so that a detached worker never
+// touches its (possibly destroyed) ThreadClass after Thread_Function returns.
+struct ThreadClass::NativeControl
+{
+	std::atomic<bool> active{true};
+	std::promise<void> completion;
+	std::future<void> completed = completion.get_future();
+};
 #endif
 
 ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception_handler) : running(false),
 #ifdef _WIN32
  handle(0),
 #else
- owner(std::this_thread::get_id()), active(false),
+ owner(std::this_thread::get_id()),
 #endif
  thread_priority(0)
 {
@@ -60,13 +69,11 @@ ThreadClass::~ThreadClass()
 
 void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 {
-	ThreadClass* tc=reinterpret_cast<ThreadClass*>(params);
 #ifdef _WIN32
+	ThreadClass* tc=reinterpret_cast<ThreadClass*>(params);
 	tc->running=true;
-#endif
 	tc->ThreadID = GetCurrentThreadId();
 
-#ifdef _WIN32
 	Register_Thread_ID(tc->ThreadID, tc->ThreadName);
 
 #if defined(_MSC_VER)
@@ -86,35 +93,37 @@ void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 	#error "ThreadClass::Internal_Thread_Function: Unsupported compiler. This code requires MSVC or GCC/MinGW-w64 targeting Windows."
 #endif
 
-#else //_WIN32
-	tc->Thread_Function();
-#endif //_WIN32
 
-#ifdef _WIN32
 	Unregister_Thread_ID(tc->ThreadID, tc->ThreadName);
-#endif // _WIN32
-#ifdef _WIN32
 	tc->handle=0;
 	tc->ThreadID = 0;
 #else
-	tc->running = false;
-	tc->active = false;
-	tc->completion.set_value();
-#endif
+	(void)params; // Native workers run Native_Thread_Function.
+#endif // _WIN32
 }
+
+#ifndef _WIN32
+void ThreadClass::Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> ctl)
+{
+	tc->ThreadID = GetCurrentThreadId();
+	tc->Thread_Function();
+	// tc may have been destroyed after a timed-out Stop detached this worker;
+	// only the shared control block is touched from here on.
+	ctl->active = false;
+	ctl->completion.set_value();
+}
+#endif
 
 void ThreadClass::Execute()
 {
 	#ifndef _WIN32
         Check_Owner();
-        if (active.load()) { std::fprintf(stderr, "ThreadClass: Execute while active\n"); std::abort(); }
+        if (Is_Running()) { std::fprintf(stderr, "ThreadClass: Execute while active\n"); std::abort(); }
         if (worker.joinable()) worker.join();
-        completion = std::promise<void>();
-        completed = completion.get_future();
+        control = std::make_shared<NativeControl>();
         running = true;
-        active = true;
-        try { worker = std::thread(&Internal_Thread_Function, this); }
-        catch (...) { active = false; running = false; throw; }
+        try { worker = std::thread(&Native_Thread_Function, this, control); }
+        catch (...) { control.reset(); running = false; throw; }
 	#else
 		WWASSERT(!handle);
 		handle=_beginthread(&Internal_Thread_Function,0,this);
@@ -144,12 +153,17 @@ void ThreadClass::Stop(unsigned ms)
         Check_Owner();
         running = false;
         if (worker.joinable()) {
-            if (completed.wait_for(std::chrono::milliseconds(ms)) != std::future_status::ready) {
-                std::fprintf(stderr, "ThreadClass: cooperative stop timed out\n");
-                std::abort();
+            if (control->completed.wait_for(std::chrono::milliseconds(ms)) != std::future_status::ready) {
+                // Windows force-kills here. A native thread cannot be killed safely,
+                // so detach it: the base class never touches this object again.
+                std::fprintf(stderr, "ThreadClass: '%s' did not stop within %u ms; detaching it\n", ThreadName, ms);
+                WWDEBUG_WARNING(("ThreadClass: '%s' did not stop within %u ms; detaching it", ThreadName, ms));
+                worker.detach();
+            } else {
+                worker.join();
             }
-            worker.join();
         }
+        control.reset();
 	#else
 		running=false;
 		unsigned time=TIMEGETTIME();
@@ -177,7 +191,8 @@ HANDLE test_event = ::CreateEvent (nullptr, FALSE, FALSE, "");
 void ThreadClass::Switch_Thread()
 {
 	#ifndef _WIN32
-		sched_yield();
+		// Matches the Windows 1 ms event wait so polling loops do not spin a core.
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	#else
 		//	::SwitchToThread ();
 		::WaitForSingleObject (test_event, 1);
@@ -196,7 +211,7 @@ bool ThreadClass::Is_Running()
 #ifdef _WIN32
 	return !!handle;
 #else
-	return active.load();
+	return control && control->active.load();
 #endif
 }
 

@@ -24,6 +24,7 @@
 #include <atomic>
 #include <thread>
 #include <future>
+#include <memory>
 #endif
 
 struct _EXCEPTION_POINTERS;
@@ -39,7 +40,8 @@ struct _EXCEPTION_POINTERS;
 // If the flag is false you must exit the asap. Stop() is the function that
 // will clear the flag and expect you to exit from the thread. If you are
 // not exiting in certain time (defined as a parameter to Stop()) it will
-// force-kill on Windows. Native timeout aborts the process; see docs/linux-thread-lifecycle.md.
+// force-kill on Windows. Native builds cannot kill a thread safely; on timeout the
+// worker is detached and a diagnostic is logged. See docs/linux-thread-lifecycle.md.
 //
 // ****************************************************************************
 
@@ -58,7 +60,10 @@ public:
 	// Native builds support zero only; nonzero requests abort explicitly.
 	void Set_Priority(int priority);
 
-	// Stop cooperatively and join. Native timeout aborts after ms milliseconds.
+	// Stop cooperatively and join. After ms milliseconds Windows force-kills the thread;
+	// native builds detach it, log a diagnostic and return. A detached worker keeps
+	// running user code, so a derived Thread_Function must not touch freed state after
+	// running becomes false. The base class itself never touches the object again.
 	// Native Execute/Stop/Set_Priority/destruction require the constructing thread.
 	// Derived state must remain alive until Stop returns; stop before derived teardown.
 	void Stop(unsigned ms=3000);
@@ -106,11 +111,11 @@ private:
 #ifdef _WIN32
 	volatile unsigned long handle;
 #else
+	struct NativeControl;
+	static void Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> control);
 	std::thread worker;
-	std::promise<void> completion;
-	std::future<void> completed;
+	std::shared_ptr<NativeControl> control;
 	const std::thread::id owner;
-	std::atomic<bool> active;
 	void Check_Owner() const;
 #endif
 	int thread_priority;

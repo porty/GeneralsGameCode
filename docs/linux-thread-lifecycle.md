@@ -16,11 +16,20 @@ control objects. Early completion retains the joinable thread; Execute reaps it
 before restart. Execute while active aborts. Never-started Stop is harmless.
 
 Stop clears atomic running, waits using the standard library relative steady-clock
-future wait, then joins. Timeout aborts the process with a diagnostic because this
-void API cannot return a safe live object for destruction. There is no cancellation
-or detach. The completion handshake precedes join; the tiny runtime thread-exit
-cleanup after the signal is joined without a separate deadline. Worker exceptions
-retain std::thread's terminate policy. No native startup event is created.
+future wait, then joins. Windows force-kills a worker that misses the deadline; a
+native thread cannot be killed safely, so native Stop logs a diagnostic (stderr and
+WWDEBUG_WARNING), detaches the worker and returns. Is_Running then reports false and
+the object may be restarted or destroyed, as on Windows. Completion state lives in a
+control block shared with the worker, so the base-class epilogue never touches a
+destroyed object; the derived Thread_Function, however, keeps running and must not
+use freed state once running is false (the same hazard Windows has between the
+deadline and TerminateThread). The completion handshake precedes join; the tiny
+runtime thread-exit cleanup after the signal is joined without a separate deadline.
+Worker exceptions retain std::thread's terminate policy. No native startup event is
+created.
+
+Switch_Thread sleeps for 1 ms, matching the Windows 1 ms event wait, so polling
+worker loops do not spin a core.
 
 Only priority zero is supported. Nonzero requests abort explicitly, including the
 texture loader's -4 request; Windows scheduling equivalence is not claimed.
@@ -38,5 +47,6 @@ queue and rendering data synchronization remains outside this foundation; these
 sources are not a supported native engine build. No worker calls Stop itself.
 
 Tests link production WWLib: immediate stop, nonzero worker ID, natural completion,
-restart, repeated cycles, never-started destruction, and subprocess timeout/self-stop.
+restart, repeated cycles, never-started destruction, timed-out detach with restart
+and destruction under ASan, Switch_Thread sleeping, and subprocess self-stop abort.
 This milestone establishes neither headless execution nor a playable game.

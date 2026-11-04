@@ -40,3 +40,21 @@ add_executable(native_simulation_spatial_test simulation_spatial.cpp)
 target_link_libraries(native_simulation_spatial_test PRIVATE native_simulation_spatial)
 add_test(NAME native_simulation_spatial COMMAND native_simulation_spatial_test)
 target_link_libraries(native_simulation_spatial PUBLIC deps_utility)
+
+# Excluded from ALL: diagnostic production-unit probes may expose porting blockers.
+foreach(unit GameEngine GameLogic)
+    if(unit STREQUAL "GameEngine")
+        set(probe_source Common/GameEngine.cpp)
+    else()
+        set(probe_source GameLogic/System/GameLogic.cpp)
+    endif()
+    add_library(native_probe_${unit} OBJECT EXCLUDE_FROM_ALL
+        ../../GeneralsMD/Code/GameEngine/Source/${probe_source})
+    target_include_directories(native_probe_${unit} PRIVATE
+        ../../GeneralsMD/Code/GameEngine/Include
+        ../../Core/GameEngine/Include
+        ../../Core/Libraries/Source/Lib/Include)
+    target_include_directories(native_probe_${unit} PRIVATE ../../Core/Libraries/Source/WWVegas)
+    target_include_directories(native_probe_${unit} PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+    target_link_libraries(native_probe_${unit} PRIVATE deps_utility)
+endforeach()

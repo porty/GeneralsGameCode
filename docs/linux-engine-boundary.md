@@ -69,3 +69,42 @@ real BIG/loose-file validation, complete initialization/shutdown and determinist
 simulation remain gates. Existing allocator/compression/foundation tests do not
 satisfy them. A complete transitive client symbol inventory, exact version/asset
 manifest and full engine compiler diagnostics remain follow-up work.
+
+## CURRENT: production unit diagnostic probes
+
+`native_probe_GameEngine` and `native_probe_GameLogic` are excluded-from-ALL
+object targets for the actual Zero Hour sources, without service substitutions.
+Their non-Windows dependency entry is Common/PortableEngineDependencies.h;
+Windows retains PreRTS. This is a diagnostic boundary, not a completed portable
+engine. No object or link-import inventory exists yet because compilation fails.
+View.h no longer includes camera.h: it uses PlaneClass and collision constants
+from its remaining explicit headers, and declares no CameraClass dependency.
+All view/client contracts remain present.
+
+Reproduce (GNU native compiler):
+
+```sh
+cmake -S . -B build/linux-amd64-check -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+cmake --build build/linux-amd64-check --target native_probe_GameEngine -j2
+cmake --build build/linux-amd64-check --target native_probe_GameLogic -j2
+cmake --build build/linux-amd64-check --target native_foundation_test native_simulation_spatial_test -j2
+ctest --test-dir build/linux-amd64-check -R '^(native_foundation|native_simulation_spatial)$' --output-on-failure
+```
+
+Both probes currently fail, intentionally without converting errors into success.
+GameEngine reaches GameClient/KeyDefs.h:62 -> dinput.h (absent native SDK).
+GameLogic reaches GameNetwork/GameSpy/BuddyThread.h:31 -> gamespy/gp/gp.h
+(absent SDK). Earlier compiler evidence showed GameCommon -> WWLib/WWCommon.h,
+resolved with the production WWVegas include directory, then View -> camera.h,
+removed as unused. Further errors remain hidden behind these fatal diagnostics.
+Foundation and spatial regression tests pass. Windows compilation of the changed
+View header has not been verified; renderer users depending on its incidental
+camera include may need their own explicit include. No startup code was reordered.
+
+Next asset verification must identify the installation edition, language, retail
+patch and source compatibility (not yet established), enumerate BIG archives and
+loose overrides with sizes and hashes, and check archive precedence and filename
+case against every startup INI request listed above. A complete required manifest
+cannot yet be asserted. Actual archive opening and required model lookup must pass
+before claiming startup; maps/replays need separate workload manifests. No assets
+or synthetic INIs were used in these compile probes.

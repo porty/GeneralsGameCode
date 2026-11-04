@@ -26,7 +26,12 @@
 // Implementation of the Game Engine singleton
 // Author: Michael S. Booth, April 2001
 
-#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#ifdef _WIN32
+#include "PreRTS.h"
+#else
+#include "Common/PortableEngineDependencies.h"
+#endif // _WIN32
+
 
 #include "Common/ActionManager.h"
 #include "Common/AudioAffect.h"

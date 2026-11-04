@@ -141,6 +141,11 @@ public:
 	friend class Lock;
 };
 
+// Defined by core_debug (debug_internal.cpp / debug_native.cpp).
+void *DebugAllocMemory(unsigned numBytes);
+void *DebugReAllocMemory(void *oldPtr, unsigned newSize);
+void DebugFreeMemory(void *ptr);
+
 void *ProfileAllocMemory(unsigned numBytes);
 void *ProfileReAllocMemory(void *oldPtr, unsigned newSize);
 void ProfileFreeMemory(void *ptr);

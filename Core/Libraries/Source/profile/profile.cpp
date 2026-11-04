@@ -43,67 +43,22 @@ static ProfileCmdInterface &cmd=*(ProfileCmdInterface *)new
 // be linked in as well...
 static bool __RegisterDebugCmdGroup_Profile=Debug::AddCommands("profile",&cmd);
 
-#ifdef _WIN32
+// Profile allocations share core_debug's allocator (GlobalAlloc on Windows,
+// checked malloc natively) instead of keeping a second copy here.
 void *ProfileAllocMemory(unsigned numBytes)
 {
-  HGLOBAL h=GlobalAlloc(GMEM_FIXED,numBytes);
-  if (!h)
-    DCRASH_RELEASE("Debug mem alloc failed");
-  return (void *)h;
+  return DebugAllocMemory(numBytes);
 }
 
 void *ProfileReAllocMemory(void *oldPtr, unsigned newSize)
 {
-  // Windows doesn't like ReAlloc with null handle/ptr...
-  if (!oldPtr)
-    return newSize?ProfileAllocMemory(newSize):nullptr;
-
-  // Shrinking to 0 size is basically freeing memory
-  if (!newSize)
-  {
-    GlobalFree((HGLOBAL)oldPtr);
-    return nullptr;
-  }
-
-  // now try GlobalReAlloc first
-  HGLOBAL h=GlobalReAlloc((HGLOBAL)oldPtr,newSize,0);
-  if (!h)
-  {
-    // this failed (Windows doesn't like ReAlloc'ing larger
-    // fixed memory blocks) - go with Alloc/Free instead
-    h=GlobalAlloc(GMEM_FIXED,newSize);
-    if (!h)
-      DCRASH_RELEASE("Debug mem realloc failed");
-    unsigned oldSize=GlobalSize((HGLOBAL)oldPtr);
-    memcpy((void *)h,oldPtr,oldSize<newSize?oldSize:newSize);
-    GlobalFree((HGLOBAL)oldPtr);
-  }
-
-  return (void *)h;
+  return DebugReAllocMemory(oldPtr,newSize);
 }
 
 void ProfileFreeMemory(void *ptr)
 {
-  if (ptr)
-    GlobalFree((HGLOBAL)ptr);
+  DebugFreeMemory(ptr);
 }
-
-#else
-void *ProfileAllocMemory(unsigned bytes)
-{
-  void *p=malloc(bytes ? bytes : 1);
-  if (!p) { fputs("Profile allocation failed\n",stderr); abort(); }
-  return p;
-}
-void *ProfileReAllocMemory(void *old, unsigned bytes)
-{
-  if (!bytes) { free(old); return nullptr; }
-  void *p=realloc(old,bytes);
-  if (!p) { fputs("Profile reallocation failed\n",stderr); abort(); }
-  return p;
-}
-void ProfileFreeMemory(void *p) { free(p); }
-#endif
 
 //////////////////////////////////////////////////////////////////////////////
 

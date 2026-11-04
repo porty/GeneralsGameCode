@@ -21,6 +21,8 @@ int main() {
     t.wMilliseconds=0; t.wYear=10000; assert(!validCalendarTimestamp(t));
     t.wYear=1; assert(validCalendarTimestamp(t));
     assert(readCalendarTimestamp(t,true)); assert(validCalendarTimestamp(t));
+    CalendarTimestamp shown; assert(tryReadLocalCalendarTimestamp(&shown) && validCalendarTimestamp(shown));
+    assert(!tryReadLocalCalendarTimestamp(0));
 #ifndef _WIN32
     setenv("TZ","UTC0",1); tzset();
     CalendarTimestamp local; assert(readCalendarTimestamp(local,false));

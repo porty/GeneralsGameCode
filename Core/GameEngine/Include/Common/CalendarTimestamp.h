@@ -1,10 +1,11 @@
+// Self-contained: does not rely on PreRTS.h or any prior include.
 #ifndef CALENDAR_TIMESTAMP_H
 #define CALENDAR_TIMESTAMP_H
-#include <stddef.h>
-#include <time.h>
-#include <stdlib.h>
+#include <stddef.h> // offsetof
+#include <time.h>   // clock_gettime, gmtime_r, localtime_r
+#include <stdlib.h> // abort
 #ifdef _WIN32
-#include <windows.h>
+#include <windows.h> // SYSTEMTIME, GetSystemTime, GetLocalTime
 // Honest alias preserves Win32 formatting APIs and the historical replay ABI.
 typedef SYSTEMTIME CalendarTimestamp;
 #else
@@ -43,7 +44,12 @@ inline bool readCalendarTimestamp(CalendarTimestamp &out, bool utc) {
     if(!validCalendarTimestamp(value)) return false;
     out=value; return true;
 }
+// Non-fatal local acquisition for display paths; false leaves *out untouched.
+inline bool tryReadLocalCalendarTimestamp(CalendarTimestamp *out) {
+    return out && readCalendarTimestamp(*out,false);
+}
+// Fatal local acquisition for persisted data (replay and save headers).
 inline void requireLocalCalendarTimestamp(CalendarTimestamp *out) {
-    if(!out || !readCalendarTimestamp(*out,false)) abort();
+    if(!tryReadLocalCalendarTimestamp(out)) abort();
 }
 #endif

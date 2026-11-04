@@ -6176,11 +6176,11 @@ void InGameUI::drawRenderFps(Int &x, Int &y)
 void InGameUI::drawSystemTime(Int &x, Int &y)
 {
 	// current system time
+	// Drawn every frame: an unreadable clock draws an empty string instead of aborting.
 	CalendarTimestamp systemTime;
-	requireLocalCalendarTimestamp( &systemTime );
-
 	UnicodeString TimeString;
-	TimeString.format(L"%2.2d:%2.2d:%2.2d", systemTime.wHour, systemTime.wMinute, systemTime.wSecond);
+	if (tryReadLocalCalendarTimestamp( &systemTime ))
+		TimeString.format(L"%2.2d:%2.2d:%2.2d", systemTime.wHour, systemTime.wMinute, systemTime.wSecond);
 	m_systemTimeString->setText(TimeString);
 
 	// TheSuperHackers @info at the HUD anchor this draws inline and advances x otherwise uses configured position

@@ -91,15 +91,26 @@ cmake --build build/linux-amd64-check --target native_foundation_test native_sim
 ctest --test-dir build/linux-amd64-check -R '^(native_foundation|native_simulation_spatial)$' --output-on-failure
 ```
 
-Both probes currently fail, intentionally without converting errors into success.
-GameEngine reaches GameClient/KeyDefs.h:62 -> dinput.h (absent native SDK).
-GameLogic reaches GameNetwork/GameSpy/BuddyThread.h:31 -> gamespy/gp/gp.h
-(absent SDK). Earlier compiler evidence showed GameCommon -> WWLib/WWCommon.h,
-resolved with the production WWVegas include directory, then View -> camera.h,
-removed as unused. Further errors remain hidden behind these fatal diagnostics.
-Foundation and spatial regression tests pass. Windows compilation of the changed
-View header has not been verified; renderer users depending on its incidental
-camera include may need their own explicit include. No startup code was reordered.
+Both probes still fail truthfully. KeyDefs now declares the historical scan-code
+values numerically, preserving all 113 KEY-to-DIK mappings and the Windows
+DirectInput include path. Audit found no direct DIK uses in the remaining
+GeneralsMD GameEngine sources. The native key-code test asserts every numeric
+mapping; compiling the same test with x86_64-w64-mingw32-g++ also asserts each
+mapping against the installed real dinput.h. Both pass.
+
+The pinned Gamespy FetchContent checkout contains include/gamespy/gp/gp.h;
+its production gsinterface target supplies both include roots and SDK compile
+definitions. Both probes now consume that interface rather than fabricated SDK
+headers or networking exclusions.
+
+GameEngine now stops at Core GameNetwork/WOLBrowser/WebBrowser.h:46, atlbase.h.
+This requires a deliberate browser-service boundary around its ATL/COM contract.
+GameLogic passes the Gamespy include and exposes missing fundamental Real/Bool
+in Lib/BaseFunctions.h and RealRange.h, followed by further transitive type and
+container diagnostics. Neither production unit has compiled successfully; these
+are diagnostic object targets, not runtime or startup validation. Foundation,
+spatial and exhaustive key-code regression tests pass (three CTest tests).
+No startup ordering changed and no assets are needed for these compile checks.
 
 Next asset verification must identify the installation edition, language, retail
 patch and source compatibility (not yet established), enumerate BIG archives and

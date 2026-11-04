@@ -102,3 +102,19 @@ Foundation, spatial, exhaustive key-code, floating-point and timestamp tests pas
 (5/5). Builds used at most two jobs. Full Windows GameEngine compile remains
 unavailable here because ATL is absent; the guarded title body is unchanged.
 Archive initialization is not runnable yet and assets are not requested.
+
+## Retained production link diagnostic
+
+`native_engine_link_diagnostic` is now excluded from ALL and explicitly includes
+both production object units and the production foundation libraries. Its entry
+retains volatile member pointers to GameEngine::update and GameLogic::update;
+these references keep their method sections live even with section GC. It does
+not initialize or run a headless game. Build with `cmake --build
+build/linux-amd64-check --target native_engine_link_diagnostic -j2`.
+The entry compiles; the executable link fails on real engine dependencies.
+Captured linker output is in probes/native-engine-link.log. This is expected
+current diagnostic behavior, not a successful executable validation.
+The five focused foundation/spatial/key-code/floating-point/timestamp regressions
+passed after this addition. No subsystem implementation or asset runtime has
+been validated by this diagnostic. Filesystem/name-key/archive startup and root
+routing remain unfinished; assets are not the current blocker.

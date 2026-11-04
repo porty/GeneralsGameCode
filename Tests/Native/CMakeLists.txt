@@ -72,3 +72,17 @@ add_test(NAME native_simulation_floating_point COMMAND native_simulation_floatin
 add_executable(native_timestamp_test timestamp.cpp)
 target_include_directories(native_timestamp_test PRIVATE ../../Core/GameEngine/Include)
 add_test(NAME native_timestamp COMMAND native_timestamp_test)
+
+# Deliberately unresolved until the production startup closure is portable.
+# Explicit object inclusion and retained method references prevent a false pass.
+add_executable(native_engine_link_diagnostic EXCLUDE_FROM_ALL
+    link_diagnostic.cpp
+    $<TARGET_OBJECTS:native_probe_GameEngine>
+    $<TARGET_OBJECTS:native_probe_GameLogic>)
+target_include_directories(native_engine_link_diagnostic PRIVATE
+    ../../GeneralsMD/Code/GameEngine/Include ../../Core/GameEngine/Include
+    ../../Core/Libraries/Source/Lib/Include)
+target_include_directories(native_engine_link_diagnostic PRIVATE ../../Core/Libraries/Source/WWVegas ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE
+    core_libraries core_profile_legacy core_debug core_config deps_utility
+    gsinterface Threads::Threads)

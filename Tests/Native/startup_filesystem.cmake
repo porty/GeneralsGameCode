@@ -65,3 +65,7 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_user_data)
 set_tests_properties(native_headless_main_no_assets PROPERTIES
  ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/headless_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/headless_user_data")
 set_tests_properties(native_headless_main_selftest native_headless_main_no_assets PROPERTIES TIMEOUT 30)
+# The production pool usage report (peak/unused KB per pool) at native object sizes.
+add_test(NAME native_headless_main_pool_report
+ COMMAND native_headless_main --selftest --pool-report ${CMAKE_CURRENT_BINARY_DIR}/headless_pool_usage)
+set_tests_properties(native_headless_main_pool_report PROPERTIES TIMEOUT 30)

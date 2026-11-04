@@ -9,6 +9,11 @@
 //       directory, as on Windows) and load GlobalData from its Zero Hour INI data
 //   native_headless_main --selftest [game options]
 //       the same over a synthetic BIG/loose fixture, checking the loaded values
+//   --pool-report FILE (with either form)
+//       before shutdown, write the production memory pool usage report
+//       (FILE.csv: per pool peak and unused initial KB at this build's object
+//       sizes). Needs the game memory allocator with MEMORYPOOL_DEBUG, so not
+//       RTS_BUILD_OPTION_ASAN builds, which use the null allocator.
 //
 // Game options are the production command line (-win, -noaudio, -xres 800,
 // -setCwd DIR, -useCwd, ...), parsed by CommandLine.cpp in its two production phases. The
@@ -17,6 +22,7 @@
 
 #include "Common/CommandLine.h"
 #include "Common/FramePacer.h"
+#include "Common/GameMemory.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/INIException.h"
@@ -97,7 +103,7 @@ bool selfTestChecks()
 
 int usage(const char *argv0)
 {
-	std::fprintf(stderr, "usage: %s [--selftest | --root DIR] [game options]\n", argv0);
+	std::fprintf(stderr, "usage: %s [--selftest | --root DIR] [--pool-report FILE] [game options]\n", argv0);
 	return 2;
 }
 
@@ -107,6 +113,7 @@ int main(int argc, char **argv)
 {
 	bool selftest = false;
 	const char *root = nullptr;
+	const char *poolReport = nullptr;
 	std::vector<std::string> gameArgs;
 	gameArgs.push_back(argv[0]);
 	gameArgs.push_back("-headless");
@@ -119,6 +126,12 @@ int main(int argc, char **argv)
 			if (i + 1 >= argc)
 				return usage(argv[0]);
 			root = argv[++i];
+		}
+		else if (std::strcmp(argv[i], "--pool-report") == 0)
+		{
+			if (i + 1 >= argc)
+				return usage(argv[0]);
+			poolReport = argv[++i];
 		}
 		else if (std::strncmp(argv[i], "--", 2) == 0)
 			return usage(argv[0]);
@@ -227,6 +240,19 @@ int main(int argc, char **argv)
 			exitCode = loaded && selfTestChecks() && TheFramePacer->getActualFramesPerSecondLimit() == 30 ? 0 : 1;
 		else
 			exitCode = loaded ? 0 : 1;
+
+		if (poolReport != nullptr)
+		{
+#if !defined(DISABLE_GAMEMEMORY) && defined(MEMORYPOOL_DEBUG)
+			// Pools are sized by sizeof at creation, so 64-bit objects make each
+			// initial block larger; peak versus initial count shows whether the
+			// (32-bit era) counts in GameMemoryInitPools_*.inl still fit.
+			TheMemoryPoolFactory->memoryPoolUsageReport(poolReport);
+			std::printf("     memory pool usage report: %s.csv\n", poolReport);
+#else
+			std::printf("     memory pool usage report: unavailable (null allocator or no MEMORYPOOL_DEBUG)\n");
+#endif
+		}
 
 		// GameMain deletes the pacer, then the engine.
 		delete TheFramePacer;

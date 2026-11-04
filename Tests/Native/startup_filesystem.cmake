@@ -16,14 +16,7 @@ add_library(native_startup_filesystem STATIC
  ${rts_std_device}/StdLocalFileSystem.cpp)
 target_include_directories(native_startup_filesystem PUBLIC ../../Core/GameEngineDevice/Include)
 target_link_libraries(native_startup_filesystem PUBLIC native_startup_strings)
-target_compile_options(native_startup_filesystem PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
-# PreRTSPortable.h emits inline AudioEventRTS code in every unit. GCC's ASan global
-# metadata keeps its UBSan vptr descriptors alive past --gc-sections, and those name
-# typeinfo owned by AudioEventRTS.cpp, which is not portable yet (GameClient closure).
-# Drop only the vptr check for consumers of this slice until AudioEventRTS links.
-if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*undefined")
- target_compile_options(native_startup_filesystem PUBLIC -fno-sanitize=vptr)
-endif()
+rts_native_startup_slice(native_startup_filesystem)
 target_sources(native_startup_filesystem PRIVATE
  ../../GeneralsMD/Code/GameEngine/Source/Common/System/registry.cpp)
 
@@ -34,7 +27,7 @@ add_library(native_startup_runtime OBJECT
  ../../GeneralsMD/Code/GameEngine/Source/Common/System/CriticalSection.cpp
  ${rts_core_system}/GameMemoryInit.cpp)
 target_link_libraries(native_startup_runtime PUBLIC native_startup_filesystem)
-target_compile_options(native_startup_runtime PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
+rts_native_startup_slice(native_startup_runtime)
 
 # WinMain/GameEngine::init ordering over the production slice above.
 add_library(native_headless_startup OBJECT
@@ -42,7 +35,7 @@ add_library(native_headless_startup OBJECT
  Headless/unported_owners.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(native_headless_startup PUBLIC native_startup_runtime)
-target_compile_options(native_headless_startup PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
+rts_native_startup_slice(native_headless_startup)
 
 # The engine diagnostic links the production slice (not the headless owners,
 # which GameEngine.cpp defines itself) to measure the remaining closure.
@@ -50,22 +43,14 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_runti
 
 add_executable(native_startup_filesystem_test startup_filesystem.cpp)
 target_link_libraries(native_startup_filesystem_test PRIVATE native_headless_startup native_startup_runtime)
-if(APPLE)
- target_link_options(native_startup_filesystem_test PRIVATE -Wl,-dead_strip)
-else()
- target_link_options(native_startup_filesystem_test PRIVATE -Wl,--gc-sections)
-endif()
+rts_native_gc_sections(native_startup_filesystem_test)
 add_test(NAME native_startup_filesystem COMMAND native_startup_filesystem_test)
 set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
 
 # Native headless entry: WinMain/GameEngine::init order as far as the slice goes.
 add_executable(native_headless_main Headless/headless_main.cpp)
 target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime)
-if(APPLE)
- target_link_options(native_headless_main PRIVATE -Wl,-dead_strip)
-else()
- target_link_options(native_headless_main PRIVATE -Wl,--gc-sections)
-endif()
+rts_native_gc_sections(native_headless_main)
 add_test(NAME native_headless_main_selftest COMMAND native_headless_main --selftest)
 # Without Zero Hour data the entry must fail rather than report a started engine.
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)

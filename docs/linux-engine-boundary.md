@@ -137,9 +137,9 @@ No name/string/allocator implementations or globals are substituted.
 native_startup_strings_test checks repeated IDs, case-sensitive separation,
 canonical lowercase lookup, reverse lookup, exact polynomial hash collisions,
 ASCII copy-on-write and Unicode copy/concatenation through the real allocator.
-CTest and check_native_startup_strings run it. NATIVE_STARTUP_SANITIZERS=ON
-instruments this library and test with ASan/UBSan; that run passed, as did the five
-focused regressions. Builds used -j2. CI builds the new runnable target.
+CTest and check_native_startup_strings run it. The library takes the engine's
+core_config, so RTS_BUILD_OPTION_ASAN (with UBSan from CMAKE_CXX_FLAGS) instruments
+it like the rest of the build and selects GameMemoryNull.cpp. Builds used -j2. CI builds the new runnable target.
 Hidden library visibility allows section collection despite the project's
 export-dynamic flag; uncalled INI parsing still requires production INI at integration.
 

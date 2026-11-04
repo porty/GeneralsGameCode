@@ -11,10 +11,12 @@ CriticalSection *TheMemoryPoolCriticalSection = &poolLock;
 CriticalSection *TheDmaCriticalSection = &dmaLock;
 CriticalSection *TheAsciiStringCriticalSection = &asciiLock;
 CriticalSection *TheUnicodeStringCriticalSection = &unicodeLock;
+#ifndef DISABLE_GAMEMEMORY // RTS_BUILD_OPTION_ASAN builds use the null allocator
 void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
 void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)
 { *count = 0; *params = nullptr; }
 void userMemoryManagerInitPools() { TheMemoryPoolFactory->createMemoryPool("NameKeyBucketPool", sizeof(Bucket), 64, 64); }
+#endif
 int main() {
  initMemoryManager();
  {

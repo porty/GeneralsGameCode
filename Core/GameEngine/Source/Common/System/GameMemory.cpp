@@ -1153,12 +1153,14 @@ Bool MemoryPoolSingleBlock::debugCheckUnderrun()
 	USE_PERF_TIMER(MemoryPoolDebugging)
 
 #ifdef MEMORYPOOL_BOUNDINGWALL
-	Int *p = (Int*)(((char*)getUserDataNoDbg()) - WALLSIZE);
-	for (Int i = 0; i < WALLCOUNT; i++, p++)
+	char *p = ((char*)getUserDataNoDbg()) - WALLSIZE;
+	for (Int i = 0; i < WALLCOUNT; i++, p += sizeof(Int))
 	{
-		if (*p != m_wallPattern+i)
+		Int value;
+		memcpy(&value, p, sizeof(value));
+		if (value != m_wallPattern+i)
 		{
-			DEBUG_CRASH(("memory underrun for block \"%s\" (expected %08x, got %08x)",m_debugLiteralTagString,m_wallPattern+i,*p));
+			DEBUG_CRASH(("memory underrun for block \"%s\" (expected %08x, got %08x)",m_debugLiteralTagString,m_wallPattern+i,value));
 			return true;
 		}
 	}
@@ -1178,12 +1180,14 @@ Bool MemoryPoolSingleBlock::debugCheckOverrun()
 	USE_PERF_TIMER(MemoryPoolDebugging)
 
 #ifdef MEMORYPOOL_BOUNDINGWALL
-	Int *p = (Int*)(((char*)getUserDataNoDbg()) + m_logicalSize);
-	for (Int i = 0; i < WALLCOUNT; i++, p++)
+	char *p = ((char*)getUserDataNoDbg()) + m_logicalSize;
+	for (Int i = 0; i < WALLCOUNT; i++, p += sizeof(Int))
 	{
-		if (*p != m_wallPattern-i)
+		Int value;
+		memcpy(&value, p, sizeof(value));
+		if (value != m_wallPattern-i)
 		{
-			DEBUG_CRASH(("memory overrun for block \"%s\" (expected %08x, got %08x)",m_debugLiteralTagString,m_wallPattern+i,*p));
+			DEBUG_CRASH(("memory overrun for block \"%s\" (expected %08x, got %08x)",m_debugLiteralTagString,m_wallPattern+i,value));
 			return true;
 		}
 	}
@@ -1199,16 +1203,21 @@ Bool MemoryPoolSingleBlock::debugCheckOverrun()
 */
 void MemoryPoolSingleBlock::debugFillInWalls()
 {
-	Int *p;
+	// The trailing wall immediately follows the logical payload, which need not
+	// have Int alignment. Copy its words without forming misaligned Int pointers.
+	char *p = ((char*)getUserDataNoDbg()) - WALLSIZE;
 	Int i;
-
-	p = (Int*)(((char*)getUserDataNoDbg()) - WALLSIZE);
-	for (i = 0; i < WALLCOUNT; i++)
-		*p++ = m_wallPattern+i;
-
-	p = (Int*)(((char*)getUserDataNoDbg()) + m_logicalSize);
-	for (i = 0; i < WALLCOUNT; i++)
-		*p++ = m_wallPattern-i;
+	for (i = 0; i < WALLCOUNT; i++, p += sizeof(Int))
+	{
+		Int value = m_wallPattern+i;
+		memcpy(p, &value, sizeof(value));
+	}
+	p = ((char*)getUserDataNoDbg()) + m_logicalSize;
+	for (i = 0; i < WALLCOUNT; i++, p += sizeof(Int))
+	{
+		Int value = m_wallPattern-i;
+		memcpy(p, &value, sizeof(value));
+	}
 
 	#ifdef MEMORYPOOL_INTENSE_VERIFY
 	debugVerifyBlock();

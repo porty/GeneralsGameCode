@@ -97,3 +97,20 @@ the globals. This is single-threaded, nonrecursive startup recovery; concurrent
 or recursively allocating callbacks remain unsupported. Debug layouts, Windows
 runtime/VC6, cross-translation-unit lock lifetime, and C malloc override recursion
 remain unvalidated; no optional engine debug dependencies were added.
+
+## Partial debug wall audit
+
+Trailing walls follow the logical byte count, so they can be unaligned even
+when the user pointer has max_align_t alignment. Wall initialization and checking
+now copy Int words with memcpy, preserving the existing bytes and immediate
+under/overrun boundaries without misaligned typed accesses. Header recovery and
+user offsets are unchanged. Release and ASan/UBSan check_allocator pass after
+this change, but those configurations do not execute debug guards.
+
+The native debug validation gate is still incomplete: no debug/checkpoint or
+MPSB_DLINK runtime matrix is supported by the standalone harness yet. Stacktrace,
+checkpoint retention, filler and cookie validation, fatal guard subprocess tests,
+and optional engine service isolation remain outstanding. No claim of native
+stack capture support or debug-without-stacktrace runtime validation is made.
+Bootstrap concurrency, recursive callbacks, C malloc overrides, Windows runtime
+and VC6 limitations described above remain unchanged.

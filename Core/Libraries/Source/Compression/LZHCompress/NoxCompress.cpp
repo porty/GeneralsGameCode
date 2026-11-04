@@ -21,8 +21,10 @@
 // Author: Jeff Brown, January 1999
 
 #include <stdlib.h>
+#include <stdio.h>
+#include <limits.h>
 #include "NoxCompress.h"
-#include "CompLibHeader/lzhl.h"
+#include "lzhl.h"
 
 
 #define BLOCKSIZE 500000
@@ -33,88 +35,43 @@
 
 Bool DecompressFile		(char *infile, char *outfile)
 {
-	UnsignedInt	rawSize = 0, compressedSize = 0;
-	FILE *inFilePtr = nullptr;
-	FILE *outFilePtr= nullptr;
-	char *inBlock		= nullptr;
-	char *outBlock	= nullptr;
-	LZHL_DHANDLE decompress;
-	Int ok = 0;
-	size_t srcSz, dstSz;
-
-	// Parameter checking
-
-	if (( infile == nullptr ) || ( outfile == nullptr ))
-		return FALSE;
-
-	inFilePtr = fopen( infile, "rb" );
-	if ( inFilePtr )
+	if (!infile || !outfile) return FALSE;
+	FILE *input = fopen(infile, "rb");
+	if (!input) return FALSE;
+	UnsignedInt rawSize = 0;
+	long length = -1;
+	Bool valid = fseek(input, 0, SEEK_END) == 0 &&
+		(length = ftell(input)) >= (long)sizeof(rawSize) &&
+		length - (long)sizeof(rawSize) <= INT_MAX &&
+		fseek(input, 0, SEEK_SET) == 0 &&
+		fread(&rawSize, sizeof(rawSize), 1, input) == 1 && rawSize <= INT_MAX;
+	size_t packedSize = valid ? (size_t)length - sizeof(rawSize) : 0;
+	char *packed = valid ? (char *)malloc(packedSize ? packedSize : 1) : nullptr;
+	char *plain = valid ? (char *)malloc(rawSize ? rawSize : 1) : nullptr;
+	valid = valid && packed && plain && fread(packed, 1, packedSize, input) == packedSize;
+	if (fclose(input) != 0) valid = FALSE;
+	Int produced = (Int)rawSize;
+	if (valid)
 	{
-		// Allocate the appropriate amount of memory
-		// Get compressed size of file.
-		fseek( inFilePtr, 0, SEEK_END );
-		compressedSize = ftell( inFilePtr );
-		fseek( inFilePtr, 0, SEEK_SET );
-
-		compressedSize -= sizeof(UnsignedInt);
-
-		// Get uncompressed size. Don't worry about endian,
-		// this is always INTEL baby!
-		NoxRead(&rawSize, 1, sizeof(UnsignedInt), inFilePtr);
-
-		// This is ick, but allocate a BIIIIG chunk o' memory x 2
-		inBlock = (char *) DbgMalloc( compressedSize );
-		outBlock= (char *) DbgMalloc( rawSize );
-
-		if (( inBlock == nullptr ) || ( outBlock == nullptr ))
-		{
-			if (inBlock) DbgFree(inBlock);
-			if (outBlock) DbgFree(outBlock);
-			return FALSE;
-		}
-
-		// Read in a big chunk o file
-		NoxRead(inBlock, 1, compressedSize, inFilePtr);
-
-		fclose(inFilePtr);
-
-		// Decompress
-		srcSz = compressedSize;
-		dstSz = rawSize;
-
-		// Just Do it!
-		decompress = LZHLCreateDecompressor();
-
-		for (;;)
-		{
-			ok = LZHLDecompress( decompress, outBlock + rawSize - dstSz, &dstSz,
-																			 inBlock + compressedSize - srcSz, &srcSz);
-
-			if ( !ok )
-				break;
-
-			if (srcSz <= 0)
-				break;
-		}
-
-		DEBUG_LOG(("Decompressed %s to %s, output size = %d", infile, outfile, rawSize));
-
-		Bool success = FALSE;
-		LZHLDestroyDecompressor(decompress);
-		outFilePtr = fopen(outfile, "wb");
-		if (outFilePtr)
-		{
-			fwrite (outBlock, rawSize, 1, outFilePtr);
-			fclose(outFilePtr);
-			success = TRUE;
-		}
-
-		DbgFree(inBlock);
-		DbgFree(outBlock);
-		return success;
+		// CompressFile represents an empty file with only its size header.
+		valid = rawSize == 0 && packedSize == 0 ? TRUE :
+			DecompressMemory(packed, (Int)packedSize, plain, produced);
+		valid = valid && produced == (Int)rawSize;
 	}
-
-	return FALSE;
+	if (valid)
+	{
+		FILE *output = fopen(outfile, "wb");
+		valid = output != nullptr;
+		if (output)
+		{
+			valid = fwrite(plain, 1, rawSize, output) == rawSize;
+			if (fclose(output) != 0) valid = FALSE;
+			if (!valid) remove(outfile);
+		}
+	}
+	free(packed);
+	free(plain);
+	return valid;
 }
 
 
@@ -216,49 +173,30 @@ UnsignedInt CalcNewSize		(UnsignedInt rawSize)
 
 Bool DecompressMemory		(void *inBufferVoid, Int inSize, void *outBufferVoid, Int& outSize)
 {
-	UnsignedByte *inBuffer = (UnsignedByte *)inBufferVoid;
-	UnsignedByte *outBuffer = (UnsignedByte *)outBufferVoid;
-	UnsignedInt	rawSize = 0, compressedSize = 0;
-	LZHL_DHANDLE decompress;
-	Int ok = 0;
-	size_t srcSz, dstSz;
-
-	// Parameter checking
-
-	if (( inBuffer == nullptr ) || ( outBuffer == nullptr ) || ( inSize < 4 ) || ( outSize == 0 ))
+	const Int capacity = outSize;
+	outSize = 0;
+	if (!inBufferVoid || !outBufferVoid || inSize <= 0 || capacity < 0)
 		return FALSE;
-
-	// Get compressed size of file.
-	compressedSize = inSize;
-
-	// Get uncompressed size.
-	rawSize = outSize;
-
-	// Decompress
-	srcSz = compressedSize;
-	dstSz = rawSize;
-
-	// Just Do it!
-	decompress = LZHLCreateDecompressor();
-
-	for (;;)
+	LZHL_DHANDLE decoder = LZHLCreateDecompressor();
+	if (!decoder) return FALSE;
+	size_t remainingInput = (size_t)inSize, remainingOutput = (size_t)capacity;
+	Bool success = TRUE;
+	while (remainingInput)
 	{
-		ok = LZHLDecompress( decompress, outBuffer + rawSize - dstSz, &dstSz,
-																		 inBuffer + compressedSize - srcSz, &srcSz);
-
-		if ( !ok )
+		const size_t beforeInput = remainingInput, beforeOutput = remainingOutput;
+		if (!LZHLDecompress(decoder,
+			(unsigned char *)outBufferVoid + outSize, &remainingOutput,
+			(unsigned char *)inBufferVoid + ((size_t)inSize - remainingInput), &remainingInput) ||
+			remainingInput > beforeInput || remainingOutput > beforeOutput ||
+			remainingInput == beforeInput)
+		{
+			success = FALSE;
 			break;
-
-		if (srcSz <= 0)
-			break;
+		}
+		outSize = capacity - (Int)remainingOutput;
 	}
-
-	LZHLDestroyDecompressor(decompress);
-
-	outSize = rawSize;
-
-	return TRUE;
-
+	LZHLDestroyDecompressor(decoder);
+	return success;
 }
 
 Bool CompressMemory			(void *inBufferVoid, Int inSize, void *outBufferVoid, Int& outSize)

@@ -54,3 +54,21 @@ issues remain outside this width change. CompressionManager integration is
 not runtime validated.
 Unicode serialization, network services, simulation determinism, retail
 replay compatibility and actual VC6 execution remain outstanding.
+
+Nox decompression now propagates decoder rejection and rejects negative lengths.
+Memory outSize is capacity on entry and completed-block output on return (zero
+for invalid arguments or failure in the first block). The failing block may have
+modified the destination: pinned Huff.cpp returns before updating its remaining
+counts on failure, so its partial output cannot be measured by this API. Callers
+must discard output on FALSE. Complete short streams return TRUE with their
+actual size; CompressionManager already returns this updated size. All input is
+required to decode, including trailing bytes, with persistent state across blocks.
+Zero capacity can decode an empty encoded block with nonnull buffers; empty input
+is rejected. Files additionally require exact header size, check reads and reject
+short headers before allocation, and do not open output until decoding succeeds.
+A header-only zero-size file remains compatible with CompressFile.
+
+The standalone nox_decompression target compiles the production Nox source and
+uses the real bounded library; sanitizer diagnostics are fatal and tests time out.
+The codec has no checksum: arbitrary bit corruption can still produce accepted
+but incorrect plaintext. Structural rejection is not an integrity guarantee.

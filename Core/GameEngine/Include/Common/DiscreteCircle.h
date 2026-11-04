@@ -29,6 +29,9 @@
 
 #pragma once
 
+#include <vector>
+#include "Precompiled/BaseTypes.h"
+
 //-------------------------------------------------------------------------------------------------
 /**
 	One horizontal line of the circle we are going to generate, the points drawn should be from

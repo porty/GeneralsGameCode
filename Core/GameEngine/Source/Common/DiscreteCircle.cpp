@@ -42,7 +42,9 @@
 //
 //-----------------------------------------------------------------------------
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#endif
 #include "Common/DiscreteCircle.h"
 
 //-------------------------------------------------------------------------------------------------
@@ -73,7 +75,7 @@ void DiscreteCircle::generateEdgePairs(Int xCenter, Int yCenter, Int radius)
 	// Uses Bresenham to generate points.
 	Int x = 0;
 	Int y = radius;
-	Int d = (1 - radius) << 1;
+	Int d = (1 - radius) * 2;
 
 	while (y >= 0) {
 		HorzLine hl;

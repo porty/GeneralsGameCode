@@ -30,3 +30,13 @@ add_executable(native_debug_widths_test debug_widths.cpp)
 target_link_libraries(native_debug_widths_test PRIVATE core_debug core_config depsi_always deps_utility)
 add_test(NAME native_debug_widths COMMAND native_debug_widths_test)
 set_tests_properties(native_debug_widths PROPERTIES TIMEOUT 15)
+
+# Production spatial-query primitive; no device or presentation dependency.
+add_library(native_simulation_spatial STATIC
+    ../../Core/GameEngine/Source/Common/DiscreteCircle.cpp)
+target_include_directories(native_simulation_spatial PUBLIC
+    ../../Core/GameEngine/Include ../../Core/Libraries/Source/Lib/Include)
+add_executable(native_simulation_spatial_test simulation_spatial.cpp)
+target_link_libraries(native_simulation_spatial_test PRIVATE native_simulation_spatial)
+add_test(NAME native_simulation_spatial COMMAND native_simulation_spatial_test)
+target_link_libraries(native_simulation_spatial PUBLIC deps_utility)

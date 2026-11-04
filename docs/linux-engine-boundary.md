@@ -1,0 +1,71 @@
+# First native simulation slice
+
+The direct-call inventory is in linux-client-inventory.md. It is a bounded inventory,
+not a complete transitive client separation proof. GameClient.h's headless contract
+explicitly retains the Display asset manager, terrain and bridge model state.
+LaserUpdate::update uses findDrawableByID for parent/target state; destruction and
+save restoration of drawable IDs (GarrisonContain, PrisonBehavior) require stable
+identity and ownership. GameLogic::setFrame updates client time. Object movement
+notifies terrain state. These are not renderer calls that can safely disappear.
+Scorch and preload requests are presentation candidates, pending downstream audit.
+
+## Selected boundary and evidence
+
+native_simulation_spatial compiles the actual Core DiscreteCircle.cpp. PartitionManager.cpp
+uses it at lines 4048, 4176, 4202, 4235, 4268 and 4301 for spatial cell traversal.
+The header now declares its vector and integer dependencies. Windows retains PreRTS;
+Linux does not consume that Windows precompiled umbrella. Multiplication replaces
+one negative signed shift without changing the Bresenham recurrence.
+This target supports circle edge generation and scanline callbacks only. Engine
+startup, devices, maps and replay execution are unavailable; there is no engine main.
+
+GNU 14.2 build initially diagnosed missing Utility/compat.h and then missing Int
+when using Lib/BaseType.h. The correct defining header is Precompiled/BaseTypes.h.
+The completed static archive's nm -u output contains only C++ allocation/exception
+and memcpy/memmove runtime imports, no GameClient, Windows or renderer imports.
+The linked test runs radii 0..32, checks center inclusion and reflected callback
+coverage, including the radius-zero single cell. This is not a bounded game update.
+
+Reproduce with RTS_BUILD_NATIVE_FOUNDATION_TESTS=ON, build target
+native_simulation_spatial_test with -j2, then ctest -R '^native_simulation_spatial$'.
+
+## Startup graph and remaining blockers
+
+Main selects WinMain.cpp; z_gameengine links corei_gameengine_private,
+corei_gameengine_public, zi_always and publicly z_wwvegas. The core device interface
+injects device sources and corei_main, with optional FFmpeg. This is not yet a
+portable simulation target graph. PreRTS includes shlobj, snmp, vfw, wininet,
+winreg and dinput unconditionally. A full engine compile remains blocked there.
+CommandLine::parseHeadless still changes DX8Wrapper window state. Existing
+headless branches select dummy radar/ghost/window services and omit keyboard,
+mouse and scenes; they do not remove the client model/asset dependency.
+
+GameEngine::init creates filesystem and name keys before local filesystem,
+then archive filesystem (explicit ordering requirement), then loads GameData,
+Water, Weather, Science and Multiplayer configuration. Its destructor calls
+TheSubsystemList->shutdownAll before deleting filesystem and remaining managers.
+A native entry must also preserve WinMain memory setup, command-line/version
+setup and teardown ordering; none has been extracted here.
+
+## Assets and roots
+
+Assets become necessary at archive filesystem initialization and the subsequent
+GameData loads in GameEngine.cpp:438-448, before client initialization or a frame.
+Actual requested logical directories include Data/INI/Default/GameData,
+Data/INI/GameData, Data/INI/Default/Water, Data/INI/Water,
+Data/INI/Default/Weather, Data/INI/Weather, Data/INI/Default/Science,
+Data/INI/Science and multiplayer counterparts. These may resolve through archives;
+creating empty directories or synthetic INI files is not a valid startup test.
+The required set is Zero Hour data matching the selected source/config version;
+no exact retail patch compatibility or complete archive manifest is established.
+Model assets remain necessary even headless. Maps/replays add workload-specific data.
+
+Propose an explicit read-only installation asset root for archive/loose lookup,
+with a separate writable user root for options, saves, replays and logs. This is a
+proposal, not implemented path routing: current relative paths and Windows user
+folder discovery still need auditing, including case sensitivity and archive
+precedence. No proprietary files were copied. Unicode serialization integration,
+real BIG/loose-file validation, complete initialization/shutdown and deterministic
+simulation remain gates. Existing allocator/compression/foundation tests do not
+satisfy them. A complete transitive client symbol inventory, exact version/asset
+manifest and full engine compiler diagnostics remain follow-up work.

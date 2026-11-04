@@ -82,4 +82,4 @@ No reliable calendar estimate is assigned before the headless and renderer proto
 
 Allocator prerequisite progress: checked pool size arithmetic is implemented;
 [remaining layout and isolation blockers](linux-memory-alignment.md) still block
-step 1.5 and headless execution. No native allocator lifecycle claim is made.
+step 1.5 and headless execution. Native allocator lifecycle coverage now exists; see linux-memory-alignment.md for tested paths and remaining integration limits.

@@ -30,7 +30,7 @@
 #ifdef _WIN32
 #include "PreRTS.h"
 #else
-#include "Common/PortableEngineDependencies.h"
+#include "Precompiled/PreRTSPortable.h"
 #include "Common/SimulationFloatingPoint.h"
 #include <cstdlib>
 #endif // _WIN32

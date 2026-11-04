@@ -29,7 +29,7 @@
 #ifdef _WIN32
 #include "PreRTS.h"
 #else
-#include "Common/PortableEngineDependencies.h"
+#include "Precompiled/PreRTSPortable.h"
 #endif // _WIN32
 
 

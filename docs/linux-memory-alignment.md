@@ -1,10 +1,21 @@
 # Native allocator current supported matrix
 
-Tests/Memory links actual GameMemory.cpp and native recursive locks. Native user
-pointers and strides support max_align_t; Windows retains its four-byte layout.
-Over-aligned allocation is unsupported.
+Tests/Memory links actual GameMemory.cpp and native recursive locks. The block
+layout follows upstream's 8-byte design (#3609): `SINGLEBLOCK_USERDATA_OFFSET`
+plus static_asserts that the offset and `WALLSIZE` are multiples of
+`MEM_BOUND_ALIGNMENT`. Windows uses upstream's 8. Native builds use
+`alignof(std::max_align_t)` (16 on x86_64 and aarch64 Linux) because this
+allocator replaces global operator new, which must honour
+`__STDCPP_DEFAULT_NEW_ALIGNMENT__`. Native `WALLCOUNT` scales so the walls stay
+one alignment unit. Over-aligned allocation is unsupported.
 
-check_allocator includes seven runtime tests, verified in Release and Release with
+The pooled allocation path does no checked arithmetic. A negative DMA size misses
+every subpool (unsigned compare) and, with oversized sizes, is rejected by the
+raw-block path. Blob size multiplication stays checked because it runs only when
+a blob is created. Global operator new keeps one size_t-to-Int narrowing check,
+which LP64 needs.
+
+check_allocator includes eight runtime tests, verified in Release and Release with
 ALLOCATOR_SANITIZERS=ON (ASan+UBSan, no recovery), built with at most two jobs:
 
 - pool_lifecycle: sizes 1..99, blob growth, reuse, DMA size classes and raw blocks,

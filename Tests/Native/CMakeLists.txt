@@ -93,7 +93,7 @@ target_include_directories(native_memory_size_test PRIVATE ../../Core/GameEngine
 add_test(NAME native_memory_size COMMAND native_memory_size_test)
 
 add_executable(native_lan_wire_string_test lan_wire_string.cpp)
-target_include_directories(native_lan_wire_string_test PRIVATE ../../Core/GameEngine/Include)
+target_include_directories(native_lan_wire_string_test PRIVATE ../../Core/GameEngine/Include ../../Dependencies/Precompiled)
 add_test(NAME native_lan_wire_string COMMAND native_lan_wire_string_test)
 
 add_executable(native_compiler_string_compat_test CompilerStringCompatibilityTest.cpp)

@@ -27,7 +27,7 @@
 // Author: Matthew D. Campbell, October 2001
 
 #pragma once
-#include <cstdint>
+#include "Precompiled/stdint_adapter.h" // VC6 has no <cstdint>
 
 #include "GameNetwork/Transport.h"
 #include "GameNetwork/NetworkInterface.h"

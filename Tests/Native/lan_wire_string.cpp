@@ -1,5 +1,6 @@
 #include <string>
 #include <cassert>
+#include <cstring>
 class UnicodeString {
  std::wstring value;
 public:

@@ -214,6 +214,36 @@ DECLARE_PERF_TIMER(MemoryPoolInitFilling)
 
 #endif
 
+// Constant-initialized, process-lifetime gate. TLS depth permits internal calls
+// without requiring a dynamically constructed recursive mutex.
+#ifndef _WIN32
+#include <pthread.h>
+#include <unistd.h>
+static pthread_mutex_t nativeEntryMutex = PTHREAD_MUTEX_INITIALIZER;
+static thread_local unsigned nativeEntryDepth;
+static thread_local bool nativeBootstrap;
+struct NativeEntryGuard {
+ NativeEntryGuard() { if (nativeEntryDepth++ == 0) pthread_mutex_lock(&nativeEntryMutex); }
+ ~NativeEntryGuard() { if (--nativeEntryDepth == 0) pthread_mutex_unlock(&nativeEntryMutex); }
+};
+struct NativeBootstrapGuard {
+ NativeBootstrapGuard() {
+  if (nativeBootstrap) {
+   static const char message[] = "GameMemory: recursive allocation during bootstrap\n";
+   (void)!write(2, message, sizeof(message)-1);
+   abort();
+  }
+  nativeBootstrap = true;
+ }
+ ~NativeBootstrapGuard() { nativeBootstrap = false; }
+};
+#define NATIVE_ENTRY_GUARD NativeEntryGuard nativeEntryGuard;
+#define NATIVE_BOOTSTRAP_GUARD NativeBootstrapGuard nativeBootstrapGuard;
+#else
+#define NATIVE_ENTRY_GUARD
+#define NATIVE_BOOTSTRAP_GUARD
+#endif
+
 static Bool thePreMainInitFlag = false;
 static Bool theMainInitFlag = false;
 
@@ -238,8 +268,11 @@ static void doStackDump(void **stacktrace, int size);
 static NOINLINE void preMainInitMemoryManagerImpl();
 static inline void preMainInitMemoryManager()
 {
-	if (TheDynamicMemoryAllocator == nullptr)
-		preMainInitMemoryManagerImpl();
+	#ifndef _WIN32
+ if (nativeBootstrap) { NativeBootstrapGuard rejectRecursion; }
+#endif
+ if (TheDynamicMemoryAllocator == nullptr)
+  preMainInitMemoryManagerImpl();
 }
 
 // ----------------------------------------------------------------------------
@@ -3391,6 +3424,7 @@ void verifyLinkTester()
 //-----------------------------------------------------------------------------
 void* STLSpecialAlloc::allocate(size_t __n)
 {
+ NATIVE_ENTRY_GUARD
 	const Int checkedSize = GameMemorySize::fromSize(__n);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
@@ -3401,6 +3435,7 @@ void* STLSpecialAlloc::allocate(size_t __n)
 //-----------------------------------------------------------------------------
 void STLSpecialAlloc::deallocate(void* __p, size_t)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	DEBUG_ASSERTCRASH(TheDynamicMemoryAllocator != nullptr, ("must init memory manager before calling global operator new"));
 	TheDynamicMemoryAllocator->freeBytes(__p);
@@ -3413,6 +3448,7 @@ void STLSpecialAlloc::deallocate(void* __p, size_t)
 #ifndef GAMEMEMORY_NO_GLOBAL_OVERRIDES
 void *operator new(size_t size)
 {
+ NATIVE_ENTRY_GUARD
 	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
@@ -3426,6 +3462,7 @@ void *operator new(size_t size)
 */
 void *operator new[](size_t size)
 {
+ NATIVE_ENTRY_GUARD
 	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
@@ -3439,6 +3476,7 @@ void *operator new[](size_t size)
 */
 void operator delete(void *p)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	if (p == nullptr)
 		return;
@@ -3448,6 +3486,7 @@ void operator delete(void *p)
 
 void operator delete(void *p, size_t)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	if (p == nullptr)
 		return;
@@ -3461,6 +3500,7 @@ void operator delete(void *p, size_t)
 */
 void operator delete[](void *p)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	if (p == nullptr)
 		return;
@@ -3470,6 +3510,7 @@ void operator delete[](void *p)
 
 void operator delete[](void *p, size_t)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	if (p == nullptr)
 		return;
@@ -3483,6 +3524,7 @@ void operator delete[](void *p, size_t)
 */
 void* operator new(size_t size, const char * fname, int)
 {
+ NATIVE_ENTRY_GUARD
 	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
@@ -3500,6 +3542,7 @@ void* operator new(size_t size, const char * fname, int)
 */
 void operator delete(void * p, const char *, int)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	if (p == nullptr)
 		return;
@@ -3513,6 +3556,7 @@ void operator delete(void * p, const char *, int)
 */
 void* operator new[](size_t size, const char * fname, int)
 {
+ NATIVE_ENTRY_GUARD
 	const Int checkedSize = GameMemorySize::fromSize(size);
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
@@ -3530,6 +3574,7 @@ void* operator new[](size_t size, const char * fname, int)
 */
 void operator delete[](void * p, const char *, int)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	if (p == nullptr)
 		return;
@@ -3590,6 +3635,8 @@ void *realloc(void *p, size_t s)
 */
 void initMemoryManager()
 {
+ NATIVE_ENTRY_GUARD
+ NATIVE_BOOTSTRAP_GUARD
 	if (TheMemoryPoolFactory == nullptr)
 	{
 		Int numSubPools;
@@ -3626,6 +3673,9 @@ void initMemoryManager()
 		}
 	}
 
+	#ifndef _WIN32
+ nativeBootstrap = false;
+ #endif
 	VERIFY_LINK_TESTER();
 
 	theMainInitFlag = true;
@@ -3635,6 +3685,7 @@ void initMemoryManager()
 //-----------------------------------------------------------------------------
 Bool isMemoryManagerOfficiallyInited()
 {
+ NATIVE_ENTRY_GUARD
 	return theMainInitFlag;
 }
 
@@ -3649,6 +3700,8 @@ Bool isMemoryManagerOfficiallyInited()
 #endif
 static NOINLINE void preMainInitMemoryManagerImpl()
 {
+ NATIVE_ENTRY_GUARD
+ NATIVE_BOOTSTRAP_GUARD
 	if (TheMemoryPoolFactory == nullptr)
 	{
 		Int numSubPools;
@@ -3686,6 +3739,7 @@ static NOINLINE void preMainInitMemoryManagerImpl()
 */
 void shutdownMemoryManager()
 {
+ NATIVE_ENTRY_GUARD
 	if (thePreMainInitFlag)
 	{
 	#ifdef MEMORYPOOL_DEBUG
@@ -3727,6 +3781,7 @@ void shutdownMemoryManager()
 //-----------------------------------------------------------------------------
 void* createW3DMemPool(const char *poolName, int allocationSize)
 {
+ NATIVE_ENTRY_GUARD
 	LINK_TESTER_INCREMENT();
 	preMainInitMemoryManager();
 	MemoryPool* pool = TheMemoryPoolFactory->createMemoryPool(poolName, allocationSize, 0, 0);

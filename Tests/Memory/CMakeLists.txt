@@ -117,3 +117,16 @@ target_compile_options(checkpoint_singly PRIVATE "SHELL:-include Utility/compat.
 
 
 set_tests_properties(guard_runtime guard_singly checkpoint_runtime checkpoint_singly PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1:detect_leaks=1")
+
+add_executable(concurrent_bootstrap ConcurrentBootstrap.cpp ${ROOT}/Core/GameEngine/Source/Common/System/GameMemory.cpp)
+target_compile_features(concurrent_bootstrap PRIVATE cxx_std_17)
+target_compile_definitions(concurrent_bootstrap PRIVATE GAMEMEMORY_FAILURE_TEST)
+target_include_directories(concurrent_bootstrap PRIVATE ${memory_includes})
+target_link_libraries(concurrent_bootstrap PRIVATE Threads::Threads)
+if(ALLOCATOR_SANITIZERS)
+ target_compile_options(concurrent_bootstrap PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+ target_link_options(concurrent_bootstrap PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME concurrent_bootstrap COMMAND concurrent_bootstrap)
+set_tests_properties(concurrent_bootstrap PROPERTIES TIMEOUT 30)
+add_dependencies(check_allocator concurrent_bootstrap)

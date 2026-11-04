@@ -50,11 +50,35 @@ cmake -S Tests/Memory -B /tmp/allocator-san -DCMAKE_BUILD_TYPE=Release -DALLOCAT
 cmake --build /tmp/allocator-san --target check_allocator -j2
 ```
 
-Startup remains single threaded: first-use publication is unsynchronized,
-recursively allocating registration callbacks are unsupported, and locks must
-outlive all deletes. Cross-translation-unit lock lifetime remains an application
+Native global new/delete and STL entrypoints serialize through a constant-initialized
+process-lifetime pthread gate, including bootstrap, rollback, flags and shutdown.
+Concurrent first use publishes once; an exception unlocks the gate and allows retry.
+Configuration callbacks may access the factory for registration but must not call
+global allocation or explicit initialization before bootstrap completes: recursive
+entry aborts with an allocation-free diagnostic. After readiness, nested entry is
+allowed. Direct external reads of global pointers require application synchronization.
+Shutdown requires application quiescence and no outstanding allocations when it
+actually destroys the allocator; the gate alone cannot make stale pointers safe.
+Pool/DMA locks must outlive all deletes. Concurrent direct pool operations and
+debug/statistics operations outside global entrypoints are not covered by this gate. Cross-translation-unit lock lifetime remains an application
 responsibility. C malloc/calloc/free overrides and recursion, Windows runtime/VC6,
 native stack capture, and engine headless startup remain unvalidated. Tests use
 configuration callbacks, no fake stateful engine services. The global test retains
 its process-lifetime allocator; owning tests validate reclamation. This matrix is
 allocator coverage, not evidence of engine headless readiness.
+
+concurrent_bootstrap races eight allocation-free pthread workers through production
+global new/delete and STL entrypoints (1000 iterations each), with Release-active
+checks and a 30-second timeout. The first configuration callback deterministically throws once; workers retry,
+and checks require exactly two attempts and one failure. A forked recursive
+callback child must emit the bootstrap diagnostic and die with SIGABRT, with a
+five-second alarm and the enclosing CTest timeout preventing hangs.
+
+Validation: all eight tests passed in Release and Release ASan+UBSan using the
+commands above. TSan concurrent_bootstrap was built with CMAKE_CXX_FLAGS and
+CMAKE_EXE_LINKER_FLAGS set to -fsanitize=thread.
+The final TSan concurrent_bootstrap run passed, including failure/retry and the
+recursive callback child. Global-entrypoint serialization also protects their
+link-test counters and shared allocator statistics; this does not extend to
+independent factories or direct debug/report calls made concurrently outside it.
+The Windows/VC6 branch retains its existing behavior and has not been tested.

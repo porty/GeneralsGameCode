@@ -63,3 +63,8 @@ add_executable(native_key_codes_test key_codes.cpp)
 target_include_directories(native_key_codes_test PRIVATE ../../Core/GameEngine/Include ../../GeneralsMD/Code/GameEngine/Include ../../Core/Libraries/Source/Lib/Include)
 target_link_libraries(native_key_codes_test PRIVATE deps_utility)
 add_test(NAME native_key_codes COMMAND native_key_codes_test)
+
+add_executable(native_simulation_floating_point_test SimulationFloatingPointTest.cpp)
+target_include_directories(native_simulation_floating_point_test PRIVATE ../../Core/GameEngine/Include)
+target_link_libraries(native_simulation_floating_point_test PRIVATE Threads::Threads)
+add_test(NAME native_simulation_floating_point COMMAND native_simulation_floating_point_test)

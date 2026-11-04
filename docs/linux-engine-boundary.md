@@ -151,3 +151,30 @@ MinGW C++20 syntax validation of RealRange (transitively BaseFunctions) passes
 with the production forced precompiled header and utility include roots. Native
 foundation, spatial and exhaustive key-code tests pass. Full Windows GameEngine
 validation still requires ATL, unavailable in MinGW. No assets used.
+
+## Floating-point setup follow-up
+
+Zero Hour GameLogic now calls a narrow Linux amd64 helper, with checked fenv
+reset and hardware control readback; failure aborts instead of continuing with an
+unknown environment. Windows retains its original code (isolated function compiled
+with i686 MinGW). The old CHOP comment is misleading: active code selects nearest,
+24-bit x87 precision after _fpreset. The Linux contract clears flags, masks all
+exceptions, selects nearest in both units, resets the x87 stack, and uses gradual
+underflow (SSE FTZ/DAZ off). Controls affect the calling thread only. x87 precision
+does not change SSE precision or establish retail deterministic compatibility.
+Existing reset call sites remain in initialization, update/load and reset paths;
+SimulationMathCrc also calls setFPMode but still has a Windows-only _fpreset tail.
+Original Generals is outside this change.
+
+The new native_simulation_floating_point test perturbs rounding, flags and FTZ/DAZ,
+checks hardware controls and repeated reset, and verifies child-thread changes do
+not modify the parent. It passes normally and with ASan/UBSan. Foundation, spatial
+and key-code tests pass. A full CTest attempt also found nine other executables
+unbuilt in this directory; that attempt is not a full-suite pass.
+
+Both production probes were rerun, and neither compiles yet. Shared blockers:
+AsciiString _stricmp, incomplete ViewportClass in View.h, SYSTEMTIME in GameState
+and Recorder. GameLogic additionally exposes __fastcall in ZoneBlock. GameEngine
+exposes HANDLE in ClientInstance, gameTitle, HWND/ApplicationHWnd and additional
+Windows startup dependencies. These require real type/service ownership decisions,
+not aliases hiding unsupported functionality. No assets are needed for these probes.

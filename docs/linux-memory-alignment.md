@@ -114,3 +114,26 @@ and optional engine service isolation remain outstanding. No claim of native
 stack capture support or debug-without-stacktrace runtime validation is made.
 Bootstrap concurrency, recursive callbacks, C malloc overrides, Windows runtime
 and VC6 limitations described above remain unchanged.
+
+## Guard runtime gate
+
+`Tests/Memory` now registers `guard_runtime` in `check_allocator`, linking actual
+GameMemory.cpp and Lib/Debug.cpp (native logger and aborting assertions).
+MEMORYPOOL_DEBUG and MEMORYPOOL_BOUNDINGWALL are enabled; stacktrace and
+checkpointing are explicitly disabled, with no RTS_DEBUG requirement. C++20 and
+the normal native BasePrecomp forced headers support the existing debug library.
+GlobalData is included only for stack capture; disabled performance timers no
+longer import GameCommon. Debug filler selection uses an allocator-local,
+thread-local random generator rather than client random services.
+
+The test checks aligned pool allocations for odd requested sizes and DMA
+allocations of odd byte counts with valid writes and frees. Two forked children
+corrupt actual leading/trailing pool walls; the parent requires the corresponding
+native diagnostic and SIGABRT. Pool corruption uses the rounded allocation size.
+Assertions are explicitly enabled even in Release and checked at compile time.
+
+Verified with CMake Release in /tmp/guard-build and Release with
+ALLOCATOR_SANITIZERS=ON in /tmp/guard-san, using cmake --build <directory>
+--target check_allocator -j2. All four registered tests pass in each build;
+the sanitizer build uses ASan+UBSan with no sanitizer recovery. Checkpoint,
+MPSB_DLINK and stack capture variants remain separate, unvalidated work.

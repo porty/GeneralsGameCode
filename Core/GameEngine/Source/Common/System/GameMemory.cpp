@@ -63,11 +63,19 @@
 #include "Common/Errors.h"
 #include "Common/GameMemorySize.h"
 #ifdef MEMORYPOOL_DEBUG
+#ifdef MEMORYPOOL_STACKTRACE
 #include "Common/GlobalData.h"
+#endif
 #include "Common/PerfTimer.h"
 #endif
 #ifdef MEMORYPOOL_DEBUG
-#include "GameClient/ClientRandomValue.h"
+#include <random>
+// Filler choice is allocator diagnostics, independent of client random state.
+static Int allocatorFillerIndex(Int maximum)
+{
+ static thread_local std::mt19937 generator(std::random_device{}());
+ return std::uniform_int_distribution<Int>(0, maximum)(generator);
+}
 #endif
 #ifdef MEMORYPOOL_STACKTRACE
 	#include "Common/StackDump.h"
@@ -2707,7 +2715,7 @@ MemoryPoolFactory::MemoryPoolFactory() :
 		m_physBytesSpecialPeak[i] = 0;
 	}
 	#ifdef USE_FILLER_VALUE
-	calcFillerValue(GameClientRandomValue(0, MAX_INIT_FILLER_COUNT-1));
+	calcFillerValue(allocatorFillerIndex(MAX_INIT_FILLER_COUNT-1));
 	#endif
 #endif
 }
@@ -2880,7 +2888,7 @@ void MemoryPoolFactory::reset()
 		m_physBytesSpecialPeak[i] = 0;
 	}
 	#ifdef USE_FILLER_VALUE
-	calcFillerValue(GameClientRandomValue(0, MAX_INIT_FILLER_COUNT-1));
+	calcFillerValue(allocatorFillerIndex(MAX_INIT_FILLER_COUNT-1));
 	#endif
 #endif
 }
@@ -2942,7 +2950,7 @@ void MemoryPoolFactory::debugSetInitFillerIndex(Int index)
 {
 	#ifdef USE_FILLER_VALUE
 	if (index < 0 || index >= MAX_INIT_FILLER_COUNT)
-		index = GameClientRandomValue(0, MAX_INIT_FILLER_COUNT-1);
+		index = allocatorFillerIndex(MAX_INIT_FILLER_COUNT-1);
 	calcFillerValue(index);
 	#endif
 }
@@ -3078,7 +3086,7 @@ void MemoryPoolFactory::memoryPoolUsageReport( const char* filename, FILE *appen
 	if( !appendToFileInstead )
 	{
 		char tmp[256];
-		strlcpy(tmp, filename, ARRAY_SIZE(tmp));
+		strlcpy(tmp, filename, sizeof(tmp));
 		strlcat(tmp, ".csv", ARRAY_SIZE(tmp));
 		perfStatsFile = fopen(tmp, "w");
 	}

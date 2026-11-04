@@ -40,7 +40,9 @@
 	#define NO_PERF_TIMERS
 #endif
 
+#ifndef NO_PERF_TIMERS
 #include "Common/GameCommon.h"	// ensure we get DUMP_PERF_STATS, or not
+#endif
 
 #ifdef PERF_TIMERS
 #include "GameLogic/GameLogic.h"

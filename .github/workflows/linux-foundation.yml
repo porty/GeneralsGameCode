@@ -37,11 +37,8 @@ jobs:
           -DCMAKE_CXX_FLAGS=-fsanitize=undefined
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined
       - name: Build tests
-        run: >-
-          cmake --build build/linux-amd64-experimental --parallel 2 --target
-          native_startup_strings_test native_foundation_test native_abi_test native_common_test native_wwdebug_test
-          native_synchronization_test native_thread_services_test native_debug_widths_test native_logging_io_test
-          native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD
+        # native_tests aggregates every executable in Tests/Native, Tests/Memory and Tests/LZHL.
+        run: cmake --build build/linux-amd64-experimental --parallel 2 --target native_tests
       - name: Run tests
         # Legacy process-lifetime allocations are outside the scope of this gate.
         env:

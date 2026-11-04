@@ -34,13 +34,11 @@ The targeted Linux tests can be built without building the game or fetching Goog
 cmake --preset linux-amd64-experimental -B build/linux-foundation \
   -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON \
   -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_OPTION_PROFILE=ON
-cmake --build build/linux-foundation \
-  --target native_foundation_test native_abi_test native_common_test \
-    native_wwdebug_test native_synchronization_test native_thread_services_test \
-    native_debug_widths_test native_logging_io_test \
-    native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD --parallel 2
+cmake --build build/linux-foundation --target native_tests --parallel 2
 ctest --test-dir build/linux-foundation --output-on-failure -R '^native_'
 ```
+
+`native_tests` builds every executable defined in `Tests/Native`, plus the allocator (`Tests/Memory`) and LZHL (`Tests/LZHL`) suites, which this gate adds as subdirectories with `native_memory_` and `native_` test-name prefixes. `native_lan_wire_layout` regenerates the packed `LANMessage` probe with `Tests/Native/lan_wire_layout.py` and compiles it with the configured compiler. Both suites remain usable standalone with their original test names.
 
 `RTS_BUILD_NATIVE_FOUNDATION_TESTS` independently enables these native tests; it does not require `RTS_BUILD_OPTION_TESTS`, which controls the separate general test suite.
 

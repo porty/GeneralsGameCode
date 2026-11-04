@@ -87,3 +87,46 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE
     core_libraries core_profile_legacy core_debug core_config deps_utility
     gsinterface Threads::Threads)
 include(startup_strings.cmake)
+
+add_executable(native_memory_size_test memory_size.cpp)
+target_include_directories(native_memory_size_test PRIVATE ../../Core/GameEngine/Include)
+add_test(NAME native_memory_size COMMAND native_memory_size_test)
+
+add_executable(native_lan_wire_string_test lan_wire_string.cpp)
+target_include_directories(native_lan_wire_string_test PRIVATE ../../Core/GameEngine/Include)
+add_test(NAME native_lan_wire_string COMMAND native_lan_wire_string_test)
+
+add_executable(native_compiler_string_compat_test CompilerStringCompatibilityTest.cpp)
+target_link_libraries(native_compiler_string_compat_test PRIVATE deps_utility)
+add_test(NAME native_compiler_string_compat COMMAND native_compiler_string_compat_test)
+
+# Extract the packed production LANMessage declaration and compile it with the
+# configured C++ compiler; its static_asserts pin size and field offsets.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME native_lan_wire_layout
+    COMMAND ${CMAKE_COMMAND}
+        -DPYTHON=${Python3_EXECUTABLE}
+        -DCXX=${CMAKE_CXX_COMPILER}
+        -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/lan_wire_layout.py
+        -DOUT=${CMAKE_CURRENT_BINARY_DIR}/lan_wire_layout.cpp
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/lan_wire_layout.cmake
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(native_lan_wire_layout PROPERTIES TIMEOUT 60)
+
+# Standalone allocator and LZHL suites, renamed into the '^native_' CTest set.
+add_subdirectory(../Memory ${CMAKE_CURRENT_BINARY_DIR}/Memory)
+add_subdirectory(../LZHL ${CMAKE_CURRENT_BINARY_DIR}/LZHL)
+
+# Aggregate target for CI: every executable defined by the native test tree.
+set(native_test_targets)
+foreach(dir ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../Memory ${CMAKE_CURRENT_SOURCE_DIR}/../LZHL)
+    get_property(dir_targets DIRECTORY ${dir} PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target ${dir_targets})
+        get_target_property(target_type ${target} TYPE)
+        get_target_property(target_excluded ${target} EXCLUDE_FROM_ALL)
+        if(target_type STREQUAL "EXECUTABLE" AND NOT target_excluded)
+            list(APPEND native_test_targets ${target})
+        endif()
+    endforeach()
+endforeach()
+add_custom_target(native_tests DEPENDS ${native_test_targets})

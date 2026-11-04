@@ -10,6 +10,9 @@ FetchContent_Populate(lzhl DOWNLOAD_EXTRACT_TIMESTAMP
 find_package(Git REQUIRED)
 set(LZHL_PINNED_DIR "${LZHL_DIR}")
 set(LZHL_DIR "${CMAKE_CURRENT_BINARY_DIR}/lzhl-bounded")
+# Start from a clean copy; otherwise file(COPY) can leave already-patched sources
+# in place and the patch fails to re-apply on reconfigure.
+file(REMOVE_RECURSE "${LZHL_DIR}")
 file(MAKE_DIRECTORY "${LZHL_DIR}")
 file(COPY "${LZHL_PINNED_DIR}/" DESTINATION "${LZHL_DIR}")
 execute_process(COMMAND "${GIT_EXECUTABLE}" apply --unsafe-paths

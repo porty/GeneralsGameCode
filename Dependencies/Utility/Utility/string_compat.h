@@ -19,6 +19,7 @@
 // This file contains string macros and alias functions to help compiling on non-windows platforms
 #pragma once
 #include <ctype.h>
+#include <strings.h> // strcasecmp, strncasecmp
 
 typedef const char* LPCSTR;
 typedef char* LPSTR;
@@ -32,6 +33,10 @@ extern "C" inline char *_strlwr(char *str) {
 }
 
 #define strlwr _strlwr
+// MSVC (including VC6) and MinGW provide _stricmp natively; this is the shim for
+// glibc and macOS, so engine code can use _stricmp on every platform.
+#define _stricmp strcasecmp
+#define _strnicmp strncasecmp
 #define stricmp strcasecmp
 #define strnicmp strncasecmp
 #define strcmpi strcasecmp

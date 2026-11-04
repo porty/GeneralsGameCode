@@ -215,7 +215,7 @@ NameKeyType NameKeyGenerator::nameToLowercaseKey(const char *name)
 	const Bucket *b;
 	for (b = m_sockets[hash]; b; b = b->m_nextInSocket)
 	{
-		if (stricmp(name, b->m_nameString.str()) == 0)
+		if (_stricmp(name, b->m_nameString.str()) == 0)
 			return b->m_key;
 	}
 

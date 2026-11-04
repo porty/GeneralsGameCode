@@ -49,6 +49,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <Utility/assert_policy.h>
 #include <Utility/thread_compat.h>
 #include <Utility/time_compat.h>
 #endif
@@ -675,8 +676,27 @@ void DebugCrash(const char *format, ...)
         return;
     }
     fprintf(stderr, "%s\n", theCrashBuffer);
+    // Native stand-in for the crash box; see Utility/assert_policy.h.
+    switch (rts::GetAssertPolicy())
+    {
+    case rts::AssertPolicy::Ignore:
+        // Same as answering 'Ignore' and then 'Yes' to "Ignore this crash from now on?"
+        if (TheCurrentIgnoreCrashPtr != nullptr) *TheCurrentIgnoreCrashPtr = 1;
+        fputs("RTS_ASSERT_POLICY=ignore: continuing; this site is now ignored.\n", stderr);
+        break;
+    case rts::AssertPolicy::Log:
+        fputs("RTS_ASSERT_POLICY=log: continuing.\n", stderr);
+        break;
+    case rts::AssertPolicy::Abort:
+    default:
+        fputs(rts::AssertPolicyHint(), stderr);
+        fflush(stderr);
+        abort();
+    }
     fflush(stderr);
-    abort();
+    // As on Windows, the ignored handler runs for ignores of DEBUG_CRASH sites.
+    if (TheCurrentIgnoreCrashPtr != nullptr && theCrashIgnoredHandler != nullptr)
+        theCrashIgnoredHandler();
 #endif
 
 }

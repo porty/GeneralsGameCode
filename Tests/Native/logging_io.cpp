@@ -9,6 +9,37 @@
 
 const char *DebugGetDefaultCommands() { return ""; }
 
+// One stable assertion/crash site each; returns true when the site was skipped.
+__attribute__((noinline)) static bool assertSite()
+{
+    if (Debug::SkipNext()) return true;
+    Debug::AssertBegin(__FILE__, __LINE__, "policy assertion").AssertDone();
+    return false;
+}
+__attribute__((noinline)) static bool crashSite()
+{
+    if (Debug::SkipNext()) return true;
+    (Debug::CrashBegin(__FILE__, __LINE__) << "policy crash").CrashDone(false);
+    return false;
+}
+
+// Runs body in a child with RTS_ASSERT_POLICY=policy; returns its wait status.
+template<class F> static int inChild(const char *policy, F body)
+{
+    const pid_t child = fork();
+    if (child < 0) return -1;
+    if (child == 0) {
+        const rlimit noCore = {0, 0};
+        setrlimit(RLIMIT_CORE, &noCore);
+        if (policy) setenv("RTS_ASSERT_POLICY", policy, 1); else unsetenv("RTS_ASSERT_POLICY");
+        _exit(body());
+    }
+    int status = 0;
+    return waitpid(child, &status, 0) == child ? status : -1;
+}
+static bool aborted(int status) { return status != -1 && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT; }
+static bool exitedWith(int status, int code) { return status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == code; }
+
 int main()
 {
     char directory[] = "/tmp/native-logging-XXXXXX";
@@ -56,6 +87,19 @@ int main()
     int status = 0;
     if (waitpid(child, &status, 0) != child || !WIFSIGNALED(status) ||
         WTERMSIG(status) != SIGABRT) return 6;
+    // RTS_ASSERT_POLICY: abort by default and for unknown values; log continues on
+    // every hit ("ignore once"); ignore continues and skips the site afterwards.
+    for (auto site : {assertSite, crashSite}) {
+        if (!aborted(inChild(nullptr, [site] { site(); return 0; }))) return 7;
+        if (!aborted(inChild("bogus", [site] { site(); return 0; }))) return 8;
+        if (!exitedWith(inChild("log", [site] {
+                for (int i = 0; i < 3; ++i) if (site()) return 1;
+                return 0; }), 0)) return 9;
+        if (!exitedWith(inChild("ignore", [site] {
+                if (site()) return 1;
+                for (int i = 0; i < 3; ++i) if (!site()) return 2;
+                return 0; }), 0)) return 10;
+    }
     std::filesystem::current_path("/tmp");
     std::filesystem::remove_all(directory);
 }

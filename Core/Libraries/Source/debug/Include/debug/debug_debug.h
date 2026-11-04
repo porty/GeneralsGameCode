@@ -1155,6 +1155,13 @@ private:
   */
   void AddPatternEntry(unsigned types, bool isActive, const char *pattern);
 
+#ifndef _WIN32
+  /** \internal Applies RTS_ASSERT_POLICY after a native assertion or crash report.
+      \param frameType frame type used for an 'ignore always' pattern
+  */
+  void NativeAssertPolicy(unsigned frameType);
+#endif
+
   /** \internal
 
     Executes the given command.

@@ -45,6 +45,7 @@
 #endif
 #include <Utility/stdio_adapter.h>
 #include <Utility/stringex.h>
+#include <Utility/assert_policy.h>
 #include <new>      // needed for placement new prototype
 
 // a little dummy variable that makes the linker actually include
@@ -398,6 +399,39 @@ bool Debug::SkipNext()
   return e->status==Skip;
 }
 
+#ifndef _WIN32
+// Native stand-in for the Windows abort/retry/ignore dialog; see Utility/assert_policy.h.
+void Debug::NativeAssertPolicy(unsigned frameType)
+{
+  switch (rts::GetAssertPolicy())
+  {
+    case rts::AssertPolicy::Ignore:
+      {
+        // same as the dialog's 'ignore': skip this site from now on
+        char pattern[200];
+        __ASSERT(strlen(curFrameEntry->fileOrGroup)<190);
+        snprintf(pattern,sizeof(pattern),"%s(%i)",curFrameEntry->fileOrGroup,
+                 curFrameEntry->line);
+        AddPatternEntry(frameType,false,pattern);
+        curFrameEntry->status=Skip;
+        fputs("RTS_ASSERT_POLICY=ignore: continuing; this site is now ignored.\n",stderr);
+      }
+      break;
+    case rts::AssertPolicy::Log:
+      fputs("RTS_ASSERT_POLICY=log: continuing.\n",stderr);
+      break;
+    case rts::AssertPolicy::Abort:
+    default:
+      fputs(rts::AssertPolicyHint(),stderr);
+      fflush(stderr);
+      for (IOFactoryListEntry *io=firstIOFactory;io;io=io->next)
+        if (io->io) io->io->EmergencyFlush();
+      abort();
+  }
+  fflush(stderr);
+}
+#endif
+
 Debug& Debug::AssertBegin(const char *file, int line, const char *expr)
 {
   // avoid infinite recursion...
@@ -447,10 +481,14 @@ bool Debug::AssertDone()
       operator<<("\n");
 
     // yes, duplicate message
+#ifdef _WIN32
     const char *addInfo="\nPress 'abort' to abort the program,\n"
                         "'retry' for breaking into the debugger, or\n"
                         "'ignore' for ignoring this assertion for the\n"
                         "time being (stops logging this assertion as well).";
+#else
+    const char *addInfo="\n";
+#endif
     char *help=(char *)DebugAllocMemory(ioBuffer[curType].used+strlen(addInfo)+1);
     strcpy(help,ioBuffer[curType].buffer+82);
     strcat(help, addInfo);
@@ -469,10 +507,8 @@ bool Debug::AssertDone()
 
 #ifndef _WIN32
     fputs(help,stderr);
-    fflush(stderr);
-    for (IOFactoryListEntry *io=firstIOFactory;io;io=io->next)
-      if (io->io) io->io->EmergencyFlush();
-    abort();
+    DebugFreeMemory(help);
+    NativeAssertPolicy(FrameTypeAssert);
 #else
     // show dialog box only if running windowed
     if (IsWindowed())
@@ -724,7 +760,10 @@ bool Debug::CrashDone(bool die)
     const char *addInfo=
       "\nBecause of the severity of this error the "
       "game will now exit.";
-#ifdef HAS_LOGS
+#ifndef _WIN32
+    if (!die)
+      addInfo="\n";
+#elif defined(HAS_LOGS)
     if (IsWindowed()&&!die)
       addInfo=
         "\nPress 'abort' to abort the program,\n"
@@ -751,12 +790,13 @@ bool Debug::CrashDone(bool die)
 #ifndef _WIN32
     fputs(help,stderr);
     fflush(stderr);
+    DebugFreeMemory(help);
     if (die) {
       for (IOFactoryListEntry *io=firstIOFactory;io;io=io->next)
         if (io->io) io->io->EmergencyFlush();
       _exit(1);
     }
-    DebugFreeMemory(help);
+    NativeAssertPolicy(FrameTypeCheck);
 #else
     // now display message, wait for user input
 #ifdef HAS_LOGS

@@ -91,3 +91,16 @@ jobs:
         env:
           ASAN_OPTIONS: halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
+
+  unicode:
+    name: Unicode boundaries (release and sanitizers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - run: Tests/Unicode/ci/run.sh build/unicode-release
+      - run: Tests/Unicode/ci/run.sh build/unicode-sanitizers
+        env:
+          UNICODE_SANITIZERS: 'ON'
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1

@@ -14,19 +14,31 @@ Run from the repository root:
 Tests/Unicode/ci/run.sh
 ```
 
-The standalone CMake project extracts all four production method definitions
-at configure time, compiling them as C++98 against narrow transport and string
-substitutes for both character widths. It checks a hand-derived Windows byte
-fixture, save/load reserialization, DeepCRC input bytes, base payload length,
-empty through 256-unit limits, truncated input, raw surrogates and embedded null
-load behavior. The fixture follows the original Windows memory layout; it is
-not output captured from the unchanged Windows executable. MinGW and Wine are
-available here but a Windows fixture generator has not yet been run.
+The standalone harness extracts all four production methods and uses string and
+transport substitutes, not actual UnicodeString integration. Release and
+ASan/UBSan CTest runs have 20 second per-test limits and assertions enabled.
+CI invokes the script with at most two build jobs.
 
-Evidence: GCC 14 C++98 builds and both CTest cases pass. This does not establish
-VC6 compiler compatibility, actual file transport exception behavior, the
-DeepCRC hash algorithm, or full PreRTS/UnicodeString integration. The vector
-helper uses C++98 constructs, but VC6 remains untested. Full engine boundary
-validation remains outstanding. The dedicated CI shell entry point is ready
-for parent workflow integration; shared linux-amd64 documentation and workflows
-were deliberately left untouched during concurrent work.
+Run `Tests/Unicode/ci/reference.sh` to regenerate the Windows evidence from
+`git show a45e163d0` method bodies, compiled unchanged with static MinGW i686
+C++98 and real 16-bit wchar_t, executed under Wine with a 60 second limit.
+`Tests/Unicode/windows-reference.txt` records eight cases, each with save,
+DeepCRC input, base payload, and loaded-then-saved output: empty, ASCII, BMP,
+surrogate pair, separated raw surrogates, embedded null, 254 and 255 units.
+The comparator checks native16/native32 against the reference and explicitly
+checks the sole observed discrepancy: legacy signed Byte suppresses DeepCRC
+payload at 254/255 units; patched code includes it. This intentionally changes
+CRC input at that boundary and is not evidence of retail CRC compatibility.
+Save/load bytes match. Embedded null truncation matches Windows.
+
+Oversized save/CRC inputs are rejected by patched code, as in the reference
+for UTF16 lengths above 255; wchar32 supplementary characters count as two
+units. Invalid wchar32 values above U+10FFFF are rejected, with no equivalent
+Windows wchar16 input. Truncated transport throws in the substitute; actual
+engine transport exception behavior remains unverified.
+
+Actual UnicodeString integration, engine file transport, the DeepCRC hash,
+VC6 compilation, full engine compilation and retail compatibility remain
+unverified. UnicodeString depends on engine allocation and PreRTS facilities;
+these captures deliberately isolate method behavior and do not claim that
+integration coverage.

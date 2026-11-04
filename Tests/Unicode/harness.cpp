@@ -2,11 +2,15 @@
 #include <cassert>
 #include <cstring>
 #include <string>
-#if WIDTH == 16
+#if defined(REFERENCE)
+typedef wchar_t WideChar;
+#elif WIDTH == 16
 typedef unsigned short WideChar;
 #else
 typedef wchar_t WideChar;
 #endif
+typedef char Byte;
+#define DEBUG_CRASH(x) ((void)0)
 typedef int Int;
 typedef unsigned char UnsignedByte;
 const int XFER_STRING_ERROR = 1;
@@ -24,6 +28,7 @@ struct Xfer {
   if (loading) { if (pos+n>data.size()) throw 2; std::memcpy(p,&data[pos],n); pos+=n; }
   else { unsigned char* b=static_cast<unsigned char*>(p); data.insert(data.end(),b,b+n); }
  }
+ void xferByte(Byte* p) { xferImplementation(p,1); }
  void xferUnsignedByte(UnsignedByte* p) { xferImplementation(p,1); }
  void xferUser(void* p,Int n) { xferImplementation(p,n); }
  void xferUnicodeString(UnicodeString*);

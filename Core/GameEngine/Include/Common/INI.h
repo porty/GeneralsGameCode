@@ -155,6 +155,10 @@ public:
 typedef void (*INIBlockParse)( INI *ini );
 typedef void (*BuildMultiIniFieldProc)(MultiIniFieldParse& p);
 
+/// The parser for an INI block type token such as "GameData", or null if the type is unknown.
+/// Defined with the table of block types in INIBlockTable.cpp.
+INIBlockParse findINIBlockParse( const char *token );
+
 //-------------------------------------------------------------------------------------------------
 /** INI Reader interface */
 //-------------------------------------------------------------------------------------------------

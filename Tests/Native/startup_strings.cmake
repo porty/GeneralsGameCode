@@ -30,8 +30,8 @@ add_library(native_startup_strings STATIC
  ../../GeneralsMD/Code/GameEngine/Source/Common/NameKeyGenerator.cpp
  # Native stand-in for Debug.cpp's GameDebugInit (window/keyboard hooks).
  Headless/game_debug_native.cpp
- # AudioEventRTS.cpp's (empty) key function; see the file for why it is needed.
- Headless/audio_event_rts_key.cpp)
+ # Empty production key functions of unported classes; see the file.
+ Headless/key_functions.cpp)
 target_include_directories(native_startup_strings PUBLIC
  ../../GeneralsMD/Code/GameEngine/Include ../../Core/GameEngine/Include
  ../../Core/Libraries/Source/Lib/Include ../../Core/Libraries/Source/WWVegas)

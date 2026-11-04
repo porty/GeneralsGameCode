@@ -93,6 +93,7 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE
     gsinterface Threads::Threads)
 include(startup_strings.cmake)
 include(startup_filesystem.cmake)
+include(startup_ini.cmake)
 
 add_executable(native_memory_size_test memory_size.cpp)
 target_include_directories(native_memory_size_test PRIVATE ../../Core/GameEngine/Include)

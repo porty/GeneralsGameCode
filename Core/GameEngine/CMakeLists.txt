@@ -602,6 +602,7 @@ set(GAMEENGINE_SRC
     Source/Common/INI/INIAiData.cpp
     Source/Common/INI/INIAnimation.cpp
     Source/Common/INI/INIAudioEventInfo.cpp
+    Source/Common/INI/INIBlockTable.cpp
     Source/Common/INI/INICommandButton.cpp
     Source/Common/INI/INICommandSet.cpp
     Source/Common/INI/INIControlBarScheme.cpp
@@ -618,6 +619,7 @@ set(GAMEENGINE_SRC
     Source/Common/INI/INIObject.cpp
     Source/Common/INI/INIParticleSys.cpp
     Source/Common/INI/INISpecialPower.cpp
+    Source/Common/INI/INIStoreFields.cpp
     Source/Common/INI/INITerrain.cpp
     Source/Common/INI/INITerrainBridge.cpp
     Source/Common/INI/INITerrainRoad.cpp

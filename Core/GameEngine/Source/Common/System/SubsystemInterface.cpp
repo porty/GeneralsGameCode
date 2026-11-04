@@ -69,8 +69,8 @@ SubsystemInterface::~SubsystemInterface()
 static const Real MIN_TIME_THRESHOLD = 0.0002f; // .2 msec. [8/13/2003]
 void SubsystemInterface::UPDATE()
 {
-	__int64 startTime64;
-	__int64 endTime64,freq64;
+	Int64 startTime64;
+	Int64 endTime64,freq64;
 	GetPrecisionTimerTicksPerSec(&freq64);
 	GetPrecisionTimer(&startTime64);
 	m_startTimeConsumed = s_msConsumed;
@@ -95,8 +95,8 @@ void SubsystemInterface::UPDATE()
 }
 void SubsystemInterface::DRAW()
 {
-	__int64 startTime64;
-	__int64 endTime64,freq64;
+	Int64 startTime64;
+	Int64 endTime64,freq64;
 	GetPrecisionTimerTicksPerSec(&freq64);
 	GetPrecisionTimer(&startTime64);
 	m_startDrawTimeConsumed = s_msConsumed;

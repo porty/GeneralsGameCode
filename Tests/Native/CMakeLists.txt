@@ -1,5 +1,6 @@
 find_package(Threads REQUIRED)
 add_executable(native_foundation_test foundation.cpp)
+rts_export_debug_symbols(native_foundation_test) # stack test names an application frame
 target_link_libraries(native_foundation_test PRIVATE
     core_profile_legacy core_debug core_config depsi_always deps_utility Threads::Threads)
 add_executable(native_abi_test abi.cpp)

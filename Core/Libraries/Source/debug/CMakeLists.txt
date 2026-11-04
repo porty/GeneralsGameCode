@@ -55,9 +55,17 @@ target_link_libraries(core_debug PRIVATE
 
 if(NOT WIN32)
     target_link_libraries(core_debug PRIVATE ${CMAKE_DL_LIBS})
-    # dladdr can only name application frames present in the dynamic symbol table.
-    target_link_options(core_debug INTERFACE "-Wl,--export-dynamic")
 endif()
+
+# dladdr can only name application frames present in the dynamic symbol table.
+# Executables that want symbolized native stack traces opt in; ENABLE_EXPORTS maps
+# to -rdynamic with GNU ld/lld and to ld64's default executable exports on macOS,
+# so no linker-specific flag leaks into every core_debug consumer.
+function(rts_export_debug_symbols target)
+    if(NOT WIN32)
+        set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
+    endif()
+endfunction()
 
 if(WIN32)
     target_precompile_headers(core_debug PRIVATE "internal_except.h" <windows.h>)

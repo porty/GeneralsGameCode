@@ -18,6 +18,17 @@ template<class Char> bool encode(const Char* text, unsigned length, std::vector<
  }
  return true;
 }
+// Never fails: units that cannot be encoded (wchar32 above U+10FFFF, which a
+// 16-bit wchar_t cannot hold) become U+FFFD. For CRC input, which must not throw.
+template<class Char> void encodeReplacing(const Char* text, unsigned length, std::vector<unsigned char>& bytes) {
+ if (encode(text, length, bytes)) return;
+ bytes.clear();
+ std::vector<unsigned char> unit;
+ for (unsigned i=0; i<length; ++i) {
+  if (!encode(text+i, 1, unit)) { unit.clear(); unit.push_back(0xfd); unit.push_back(0xff); }
+  bytes.insert(bytes.end(), unit.begin(), unit.end());
+ }
+}
 template<class Char> bool decode(const unsigned char* bytes, unsigned units, std::vector<Char>& text) {
  text.clear();
  for (unsigned i=0; i<units; ++i) {

@@ -210,9 +210,10 @@ void Xfer::xferMarkerLabel( AsciiString asciiStringData )
 // ------------------------------------------------------------------------------------------------
 void Xfer::xferUnicodeString( UnicodeString *unicodeStringData )
 {
+ // Only XferCRC reaches this (save, load and deep CRC override it), once per
+ // CRC frame: never throw. The original hashed the raw WideChar data unconditionally.
  std::vector<unsigned char> bytes;
- if (!LegacyUnicode::encode(unicodeStringData->str(), unicodeStringData->getLength(), bytes))
-  throw XFER_STRING_ERROR;
+ LegacyUnicode::encodeReplacing(unicodeStringData->str(), unicodeStringData->getLength(), bytes);
  if (!bytes.empty()) xferImplementation(&bytes[0], static_cast<Int>(bytes.size()));
 
 }

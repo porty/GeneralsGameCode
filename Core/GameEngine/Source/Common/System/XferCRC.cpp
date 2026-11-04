@@ -324,8 +324,8 @@ void XferDeepCRC::xferAsciiString( AsciiString *asciiStringData )
 void XferDeepCRC::xferUnicodeString( UnicodeString *unicodeStringData )
 {
  std::vector<unsigned char> bytes;
- if (!LegacyUnicode::encode(unicodeStringData->str(), unicodeStringData->getLength(), bytes))
-  throw XFER_STRING_ERROR;
+ LegacyUnicode::encodeReplacing(unicodeStringData->str(), unicodeStringData->getLength(), bytes);
+ // As in the original, strings over 255 UTF-16 units are rejected.
  if (bytes.size()/2 > 255) throw XFER_STRING_ERROR;
  UnsignedByte len = static_cast<UnsignedByte>(bytes.size()/2);
  xferUnsignedByte(&len);

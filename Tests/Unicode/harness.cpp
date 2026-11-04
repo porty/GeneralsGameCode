@@ -66,6 +66,15 @@ int main() {
  }
  const unsigned char embedded[]={3,65,0,0,0,66,0};
  XferLoad nulls; nulls.loading=true; nulls.data.assign(embedded,embedded+7); nulls.xferUnicodeString(&s); assert(s.getLength()==1);
+#if !defined(REFERENCE) && WIDTH == 32
+ // CRC inputs never throw for values a 16-bit wchar_t cannot hold; they hash as U+FFFD.
+ s.value.assign(1,0x41); s.value.push_back(static_cast<WideChar>(0x110000));
+ Xfer badBase; badBase.xferUnicodeString(&s);
+ const unsigned char replaced[]={0x41,0,0xfd,0xff};
+ assert(badBase.data.size()==4 && !std::memcmp(&badBase.data[0],replaced,4));
+ XferDeepCRC badDeep; badDeep.xferUnicodeString(&s);
+ assert(badDeep.data.size()==5 && badDeep.data[0]==2 && !std::memcmp(&badDeep.data[1],replaced,4));
+#endif
  s.value.assign(1,0xd800); XferSave raw; raw.xferUnicodeString(&s); assert(raw.data[1]==0 && raw.data[2]==0xd8);
  return 0;
 }

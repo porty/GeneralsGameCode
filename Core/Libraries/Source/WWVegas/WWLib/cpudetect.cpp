@@ -138,6 +138,7 @@ const char* CPUDetectClass::Get_Processor_Manufacturer_Name()
 
 #define ASM_RDTSC __asm _emit 0x0f __asm _emit 0x31
 
+#if RTS_TICK_COUNTER_IS_X86_TSC
 static unsigned Calculate_Processor_Speed(sint64& ticks_per_second)
 {
 	sint64 timer0=0;
@@ -155,9 +156,18 @@ static unsigned Calculate_Processor_Speed(sint64& ticks_per_second)
 	ticks_per_second=(sint64)((1000.0/(double)elapsed)*(double)t);	// Ticks per second
 	return unsigned((double)t/(double)(elapsed*1000));
 }
+#endif // RTS_TICK_COUNTER_IS_X86_TSC
 
 void CPUDetectClass::Init_Processor_Speed()
 {
+#if !RTS_TICK_COUNTER_IS_X86_TSC
+	// Not x86: _rdtsc reads a counter with a fixed, known rate (the arm64 generic
+	// timer or CLOCK_MONOTONIC), so no calibration loop is needed. That rate says
+	// nothing about the CPU clock, which is reported as unknown (0).
+	ProcessorSpeed=0;
+	ProcessorTicksPerSecond=(sint64)rts_tick_counter_frequency();
+	InvProcessorTicksPerSecond=ProcessorTicksPerSecond ? 1.0/double(ProcessorTicksPerSecond) : 0.0;
+#else
 	if (!Has_RDTSC_Instruction()) {
 		ProcessorSpeed=0;
 		return;
@@ -180,6 +190,7 @@ void CPUDetectClass::Init_Processor_Speed()
 	// If no two subsequent samples where close enough, use intermediate
 	ProcessorSpeed=total_speed/6;
 	InvProcessorTicksPerSecond=1.0/double(ProcessorTicksPerSecond);
+#endif // !RTS_TICK_COUNTER_IS_X86_TSC
 }
 
 void CPUDetectClass::Init_Processor_Manufacturer()
@@ -856,9 +867,13 @@ void CPUDetectClass::Init_CPUID_Instruction()
      __asm__(" pop %ebx");
 #endif
 	HasCPUIDInstruction=!!cpuid_available;
-#else
+#elif RTS_TICK_COUNTER_IS_X86_TSC
 	// TheSuperHackers @info Mauller 30/3/2020 All modern CPUs have the CPUID instruction, VS22 code will not run on a cpu that doesn't.
 	HasCPUIDInstruction = true;
+#else
+	// Not x86 (e.g. arm64): there is no CPUID, so none of the x86 vendor, family,
+	// cache or feature probing runs.
+	HasCPUIDInstruction = false;
 #endif	// defined(_MSC_VER) && _MSC_VER < 1300
 }
 

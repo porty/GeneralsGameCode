@@ -19,6 +19,14 @@
 // This file contains macros to help compiling on non-windows platforms and VC6 compatibility macros.
 #pragma once
 
+// 1 when _rdtsc reads the x86 time-stamp counter, so CPUID and TSC calibration
+// apply; 0 on other architectures (see _rdtsc below).
+#if defined(_WIN32) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)
+#define RTS_TICK_COUNTER_IS_X86_TSC 1
+#else
+#define RTS_TICK_COUNTER_IS_X86_TSC 0
+#endif
+
 // VC6 macros
 #if defined(_MSC_VER) && _MSC_VER < 1300
 
@@ -89,20 +97,52 @@ static inline uint32_t _lrotl(uint32_t value, int shift)
 #pragma intrinsic(__rdtsc)
 #endif // _WIN32
 #endif // _rdtsc
+// _rdtsc is a free-running tick counter, not necessarily the CPU clock:
+// - Windows and x86 (GCC/Clang): the time-stamp counter (RDTSC). Its rate must be
+//   calibrated (CPUDetectClass does so at startup).
+// - arm64: the generic timer's virtual count CNTVCT_EL0, readable from user space
+//   on Linux and macOS, at the fixed rate CNTFRQ_EL0. __builtin_readcyclecounter
+//   is not used there: on arm64 it reads PMCCNTR_EL0, which user space normally
+//   cannot access (SIGILL).
+// - anything else: CLOCK_MONOTONIC nanoseconds.
+// RTS_TICK_COUNTER_IS_X86_TSC (defined at the top, for VC6 too) is 1 only when
+// the counter is the x86 TSC; rts_tick_counter_frequency() returns the counter's
+// fixed rate in ticks per second, or 0 when it must be calibrated.
+#if !defined(_WIN32) && !RTS_TICK_COUNTER_IS_X86_TSC && !defined(__aarch64__)
+#include <time.h>
+#endif
+
 #ifndef _rdtsc
 static inline uint64_t _rdtsc()
 {
 #ifdef _WIN32
     return __rdtsc();
-#elif defined(__has_builtin) && __has_builtin(__builtin_readcyclecounter)
-    return __builtin_readcyclecounter();
-#elif defined(__has_builtin) && __has_builtin(__builtin_ia32_rdtsc)
+#elif defined(__i386__) || defined(__x86_64__)
     return __builtin_ia32_rdtsc();
+#elif defined(__aarch64__)
+    uint64_t ticks;
+    __asm__ __volatile__("isb\n\tmrs %0, cntvct_el0" : "=r"(ticks) : : "memory");
+    return ticks;
 #else
-#error "No implementation for _rdtsc"
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
 #endif
 }
 #endif // _rdtsc
+
+static inline uint64_t rts_tick_counter_frequency()
+{
+#if RTS_TICK_COUNTER_IS_X86_TSC
+    return 0;
+#elif defined(__aarch64__)
+    uint64_t frequency;
+    __asm__ __volatile__("mrs %0, cntfrq_el0" : "=r"(frequency));
+    return frequency;
+#else
+    return 1000000000u;
+#endif
+}
 
 #ifdef _WIN32
 #include <intrin.h>

@@ -24,6 +24,12 @@ target_link_libraries(native_synchronization_test PRIVATE core_wwlib core_wwcomm
 target_include_directories(native_synchronization_test PRIVATE ../../Core/Libraries/Source/WWVegas/WWLib)
 add_test(NAME native_synchronization COMMAND native_synchronization_test)
 set_tests_properties(native_synchronization PROPERTIES TIMEOUT 15)
+# Production cpudetect.cpp (static-init CPU probe and the _rdtsc rate) on this architecture.
+add_executable(native_cpu_detect_test cpu_detect.cpp)
+target_link_libraries(native_cpu_detect_test PRIVATE core_wwlib core_wwcommon corei_always)
+target_include_directories(native_cpu_detect_test PRIVATE ../../Core/Libraries/Source/WWVegas/WWLib)
+add_test(NAME native_cpu_detect COMMAND native_cpu_detect_test)
+set_tests_properties(native_cpu_detect PROPERTIES TIMEOUT 30)
 include(thread_services.cmake)
 include(engine_synchronization.cmake)
 include(logging_io.cmake)

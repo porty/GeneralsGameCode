@@ -327,6 +327,11 @@ void XferDeepCRC::xferUnicodeString( UnicodeString *unicodeStringData )
  LegacyUnicode::encodeReplacing(unicodeStringData->str(), unicodeStringData->getLength(), bytes);
  // As in the original, strings over 255 UTF-16 units are rejected.
  if (bytes.size()/2 > 255) throw XFER_STRING_ERROR;
+ // Intentional divergence from the original: it stored the length in a signed
+ // Byte and only hashed the payload when len > 0, so strings of 128..255 units
+ // contributed their length byte but not their characters. This hashes the
+ // characters too; deep CRC dumps differ from the original for those lengths.
+ // See docs/linux-unicode.md.
  UnsignedByte len = static_cast<UnsignedByte>(bytes.size()/2);
  xferUnsignedByte(&len);
  if (!bytes.empty()) xferUser(&bytes[0], static_cast<Int>(bytes.size()));

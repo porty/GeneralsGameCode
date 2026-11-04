@@ -137,3 +137,21 @@ endif()
 add_test(NAME ${MEMORY_TEST_PREFIX}concurrent_bootstrap COMMAND concurrent_bootstrap)
 set_tests_properties(${MEMORY_TEST_PREFIX}concurrent_bootstrap PROPERTIES TIMEOUT 30)
 add_dependencies(check_allocator concurrent_bootstrap)
+
+# RTS_DEBUG configuration of the production allocator (debug-only alignment and
+# W3D pool size assertions). Stack capture and checkpointing stay disabled as in
+# the guard variants because native stack capture is not implemented.
+add_executable(debug_w3d DebugW3D.cpp ${ROOT}/Core/GameEngine/Source/Common/System/GameMemory.cpp ${ROOT}/Core/Libraries/Source/Lib/Debug.cpp)
+target_compile_features(debug_w3d PRIVATE cxx_std_20)
+target_include_directories(debug_w3d PRIVATE ${memory_includes})
+target_compile_definitions(debug_w3d PRIVATE RTS_DEBUG DISABLE_MEMORYPOOL_STACKTRACE DISABLE_MEMORYPOOL_CHECKPOINTING DEBUG_CRASHING DEBUG_LOGGING DISABLE_DEBUG_STACKTRACE)
+target_compile_options(debug_w3d PRIVATE -ffunction-sections -fdata-sections "SHELL:-include Utility/compat.h" "SHELL:-include Precompiled/BasePrecomp.h")
+target_link_options(debug_w3d PRIVATE -Wl,--gc-sections)
+target_link_libraries(debug_w3d PRIVATE Threads::Threads)
+if(ALLOCATOR_SANITIZERS)
+ target_compile_options(debug_w3d PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+ target_link_options(debug_w3d PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME ${MEMORY_TEST_PREFIX}debug_w3d COMMAND debug_w3d)
+set_tests_properties(${MEMORY_TEST_PREFIX}debug_w3d PROPERTIES TIMEOUT 30 ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1")
+add_dependencies(check_allocator debug_w3d)

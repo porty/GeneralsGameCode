@@ -15,7 +15,7 @@ raw-block path. Blob size multiplication stays checked because it runs only when
 a blob is created. Global operator new keeps one size_t-to-Int narrowing check,
 which LP64 needs.
 
-check_allocator includes eight runtime tests, verified in Release and Release with
+check_allocator includes nine runtime tests, verified in Release and Release with
 ALLOCATOR_SANITIZERS=ON (ASan+UBSan, no recovery), built with at most two jobs:
 
 - pool_lifecycle: sizes 1..99, blob growth, reuse, DMA size classes and raw blocks,
@@ -29,6 +29,8 @@ ALLOCATOR_SANITIZERS=ON (ASan+UBSan, no recovery), built with at most two jobs:
 - guard_singly: debug walls, singly linked raw list, checkpointing disabled.
 - checkpoint_runtime: debug walls, doubly linked raw list, checkpointing enabled.
 - checkpoint_singly: debug walls, singly linked raw list, checkpointing enabled.
+- debug_w3d: RTS_DEBUG build with global overrides; covers the debug-only DMA
+  pointer-alignment check and the W3D pool size asserts with unaligned sizes.
 
 The four guard variants link native Lib/Debug.cpp, enable crashing assertions in
 Release, and explicitly disable stack capture. Checkpoint targets explicitly set

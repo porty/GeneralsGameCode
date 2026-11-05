@@ -39,6 +39,7 @@ struct TestBlock
 	Int index = -1;
 	Int lookup = -1;
 	UnsignedInt bits = 0;
+	UnsignedInt wideBits = 0;
 	std::vector<AsciiString> list;
 	UnsignedByte byteValue = 0; // parseUnsignedByte stores through Byte*
 	Short shortValue = 0;
@@ -49,6 +50,11 @@ struct TestBlock
 const char *const kIndexNames[] = { "Zero", "One", "Two", nullptr };
 const LookupListRec kLookup[] = { { "Low", 10 }, { "High", 99 }, { nullptr, 0 } };
 const char *const kBitNames[] = { "A", "B", "C", "D", nullptr };
+// 34 names: the last two have no bit in a 32-bit field.
+const char *const kWideBitNames[] = {
+	"N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "N11", "N12", "N13", "N14", "N15", "N16",
+	"N17", "N18", "N19", "N20", "N21", "N22", "N23", "N24", "N25", "N26", "N27", "N28", "N29", "N30", "N31",
+	"N32", "N33", nullptr };
 
 const FieldParse kTestFields[] =
 {
@@ -64,6 +70,7 @@ const FieldParse kTestFields[] =
 	{ "Index",         INI::parseIndexList,          kIndexNames, offsetof(TestBlock, index) },
 	{ "Lookup",        INI::parseLookupList,         kLookup,     offsetof(TestBlock, lookup) },
 	{ "Bits",          INI::parseBitString32,        kBitNames,   offsetof(TestBlock, bits) },
+	{ "WideBits",      INI::parseBitString32,        kWideBitNames, offsetof(TestBlock, wideBits) },
 	{ "List",          INI::parseAsciiStringVector,  nullptr,     offsetof(TestBlock, list) },
 	{ "Byte",          INI::parseUnsignedByte,       nullptr,     offsetof(TestBlock, byteValue) },
 	{ "Short",         INI::parseShort,              nullptr,     offsetof(TestBlock, shortValue) },
@@ -166,6 +173,7 @@ int main()
 		"  Index = two\r\n"
 		"  Lookup = High\r\n"
 		"  Bits = A C\r\n"
+		"  WideBits = N0 N31\r\n"
 		"  List = x y z\r\n"
 		"  Byte = 255\r\n"
 		"  Short = -32768\r\n"
@@ -198,6 +206,7 @@ int main()
 		CHECK(b.index == 2);
 		CHECK(b.lookup == 99);
 		CHECK(b.bits == ((1u << 0) | (1u << 2)));
+		CHECK(b.wideBits == 0x80000001u); // the 32nd name is the top bit
 		CHECK(b.list.size() == 3 && b.list[2].compare("z") == 0);
 		CHECK(b.byteValue == 255 && b.shortValue == -32768 && b.unsignedShortValue == 65535);
 		CHECK(near(b.positive, 0.125f));
@@ -274,6 +283,7 @@ int main()
 		"Byte = 256", "Byte = -1", "Short = 32768", "UnsignedShort = -1", "Positive = 0",
 		"Bool = maybe", "Index = Three", "Lookup = Middle", "Color = R:1 G:2", "Color = R:1 G:2 B:256",
 		"Position = X:1 Y:2", "Bits = A +B", "Real = x",
+		"WideBits = N32", "WideBits = +N33", "Int = 4294967296", "Unsigned = -4294967296",
 	};
 	for (size_t i = 0; i < ARRAY_SIZE(badValues); ++i)
 	{
@@ -358,6 +368,23 @@ int main()
 	CHECK(INI::scanInt("+5") == 5);
 	CHECK(INI::scanInt("12abc") == 12); // like sscanf, trailing text is ignored
 	CHECK(INI::scanUnsignedInt("4294967295") == 4294967295u);
+	// 32-bit magnitudes convert modulo 2^32 as before; larger ones are invalid
+	// (they used to wrap through Int64 or saturate past it).
+	CHECK(INI::scanInt("2147483648") == (-2147483647 - 1));
+	CHECK(INI::scanInt("4294967295") == -1);
+	CHECK(INI::scanInt("-2147483648") == (-2147483647 - 1));
+	CHECK(INI::scanUnsignedInt("-1") == 4294967295u);
+	CHECK(INI::scanUnsignedInt("-4294967295") == 1u);
+	{
+		const char *const tooWide[] = { "4294967296", "-4294967296", "99999999999999999999", "-99999999999999999999" };
+		for (const char *token : tooWide)
+		{
+			bool intThrew = false, unsignedThrew = false;
+			try { INI::scanInt(token); } catch (...) { intThrew = true; }
+			try { INI::scanUnsignedInt(token); } catch (...) { unsignedThrew = true; }
+			CHECK(intThrew && unsignedThrew);
+		}
+	}
 	CHECK(near(INI::scanReal("-0.25"), -0.25f));
 	CHECK(near(INI::scanReal("1e3"), 1000.0f));
 	{

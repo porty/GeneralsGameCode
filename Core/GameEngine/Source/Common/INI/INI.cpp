@@ -772,6 +772,18 @@ void INI::parseBitString8( INI* ini, void * /*instance*/, void *store, const voi
 	* in the buffer, if the token is in the userData table of strings, we will set the
 	* according bit flag for it */
 //-------------------------------------------------------------------------------------------------
+// TheSuperHackers @bugfix A name list longer than 32 entries shifted 1 by 32 or
+// more (undefined); such a name cannot be stored in the 32-bit field.
+static UnsignedInt bitString32Bit( Int bitIndex )
+{
+	if (bitIndex < 0 || bitIndex >= 32)
+	{
+		DEBUG_CRASH(("parseBitString32: flag index %d does not fit 32 bits", bitIndex));
+		throw INI_INVALID_NAME_LIST;
+	}
+	return 1u << bitIndex;
+}
+
 void INI::parseBitString32( INI* ini, void * /*instance*/, void *store, const void* userData )
 {
 	ConstCharPtrArray flagList = (ConstCharPtrArray)userData;
@@ -808,7 +820,7 @@ void INI::parseBitString32( INI* ini, void * /*instance*/, void *store, const vo
 				throw INI_INVALID_NAME_LIST;
 			}
 			Int bitIndex = INI::scanIndexList(token+1, flagList);	// this throws if the token is not found
-			*bits |= (1 << bitIndex);
+			*bits |= bitString32Bit(bitIndex);
 			foundAddOrSub = true;
 		}
 		else if (token[0] == '-')
@@ -819,7 +831,7 @@ void INI::parseBitString32( INI* ini, void * /*instance*/, void *store, const vo
 				throw INI_INVALID_NAME_LIST;
 			}
 			Int bitIndex = INI::scanIndexList(token+1, flagList);	// this throws if the token is not found
-			*bits &= ~(1 << bitIndex);
+			*bits &= ~bitString32Bit(bitIndex);
 			foundAddOrSub = true;
 		}
 		else
@@ -834,7 +846,7 @@ void INI::parseBitString32( INI* ini, void * /*instance*/, void *store, const vo
 				*bits = 0;
 
 			Int bitIndex = INI::scanIndexList(token, flagList);	// this throws if the token is not found
-			*bits |= (1 << bitIndex);
+			*bits |= bitString32Bit(bitIndex);
 			foundNormal = true;
 		}
 	}
@@ -1208,22 +1220,35 @@ Type scanType(const char* tokenString)
 	std::conditional_t<std::is_integral_v<Type>, Int64, Type> result{};
 	const auto [ptr, ec] = std::from_chars(token.data() + tokenOffset, token.data() + token.size(), result);
 
-	// Preserve legacy range handling with defined strto* conversions.
-	if (ec == std::errc::result_out_of_range)
+	if constexpr (std::is_integral_v<Type>)
 	{
-		char* end;
-		Type value;
-		if constexpr (std::is_floating_point_v<Type>)
-			value = std::strtof(tokenString, &end);
-		else if constexpr (std::is_signed_v<Type>)
-			value = static_cast<Type>(std::strtoll(tokenString, &end, 10));
-		else
-			value = static_cast<Type>(std::strtoull(tokenString, &end, 10));
-
-		if (end == tokenString)
+		// TheSuperHackers @bugfix Magnitudes up to 2^32 - 1 convert modulo 2^32 as
+		// before (2147483648 -> INT_MIN, -1 as unsigned -> UINT_MAX, like sscanf's %u).
+		// Larger ones are invalid data: they wrapped through Int64, or saturated past
+		// it through strtoll, which no 32-bit field can mean.
+		static_assert(sizeof(Type) == 4, "the range check below is for 32-bit fields");
+		const Int64 limit = Int64(0xFFFFFFFFu);
+		if (ec == std::errc::result_out_of_range || (ec == std::errc{} && (result < -limit || result > limit)))
+		{
 			throw INI_INVALID_DATA;
+		}
+		if (ec == std::errc{})
+		{
+			return static_cast<Type>(static_cast<UnsignedInt>(result));
+		}
+	}
 
-		return value;
+	// Preserve legacy range handling with defined strto* conversions.
+	if constexpr (std::is_floating_point_v<Type>)
+	{
+		if (ec == std::errc::result_out_of_range)
+		{
+			char* end;
+			const Type value = std::strtof(tokenString, &end);
+			if (end == tokenString)
+				throw INI_INVALID_DATA;
+			return value;
+		}
 	}
 
 	if (ec != std::errc{})

@@ -241,7 +241,8 @@ are width-safe. Listed, not changed:
   longer than 32 names (not 64-bit specific).
 - Native `_MAX_PATH` is 260: longer working directories or executable paths
   fail `getcwd`/`getExecutablePath` and fall back as on Windows errors.
-- `-mod` uses `stat` on the engine path, which may contain backslashes natively.
+- `-mod` used `stat` on the engine path, which could contain backslashes
+  natively (fixed in batch 6: backslashes are normalized).
 - The exe CRC is of the native binary, so it never matches a Windows build.
 - Memory pools: counts in `GameMemoryInitPools_*.inl` are per-object, sizes are
   `sizeof` at creation, so 64-bit only grows initial blocks. `--pool-report`
@@ -253,3 +254,41 @@ are width-safe. Listed, not changed:
 macOS and arm64 (CI only), VC6 (MinGW i686 `-fsyntax-only` and object
 comparisons only; no MSVC build here), a full Windows link, and startup over
 real Zero Hour data.
+
+## Batch 6 (review fixes)
+
+Fixes from a review of batches 1-5; see [platform status](platform-status.md)
+for what was run and what was only compiled.
+
+- arm64 `_rdtsc` reads CNTVCT_EL0, not the PMU cycle counter; CPUID probing
+  is x86 only. `native_cpu_detect` passes under qemu-aarch64.
+- Allocator alignment follows `__STDCPP_DEFAULT_NEW_ALIGNMENT__` (16 on arm64
+  macOS, where `max_align_t` is 8) and `__BIGGEST_ALIGNMENT__`; Tests/Memory
+  checks the compiler's value, not the production constant.
+- `initMemoryManager` ends the native bootstrap window before
+  `GAME_DEBUG_INIT`, so an allocating `GameDebugInit` no longer aborts
+  (DebugW3D reproduces it). Production `Common/System/Debug.cpp` is still
+  not linked natively: its `GameDebugInit` parses the command line from the
+  first allocation, before `main` can pass the arguments natively (see
+  `Headless/game_debug_native.cpp`). It compiles natively once its window,
+  message-box and stack-dump calls are guarded; that change is not committed.
+- `ThreadClass::running` moved into the shared control block, and Execute
+  has a started handshake.
+- `PreRTSConfig.h` selects the STLport allocator before either PreRTS half,
+  and the Windows umbrella no longer includes the 13 portable C headers a
+  second time. The original PreRTS.h claimed a token-identical result, which
+  held for MinGW preprocessing only because of include guards; the include
+  list itself now matches the original.
+- NOXLZH trailing input: empty blocks followed by a block with data are
+  rejected; padding is still accepted.
+- Hygiene: `native_unported_owners` static library (per-owner members); a
+  per-user instance lock with a clear error; the user data folder created
+  with its parents; `-mod` backslashes normalized; `RTS_ASSERT_POLICY` read
+  once; `headless::Startup` frees its argument copies before the memory
+  manager shuts down (found by the new `native_startup_paths`).
+- Universal macOS architectures are accepted; Clang precompiled headers work
+  with libstdc++ (see platform status).
+
+Deferred: a native GameDebugInit that matches production (needs
+OS-provided process arguments before `main`), arm64 and macOS runs, VC6/MSVC
+builds.

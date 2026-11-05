@@ -9,27 +9,41 @@ Water/Weather INI; it is not a playable game
 ([headless milestone](headless-milestone.md)). Windows 32-bit (VC6, MSVC, MinGW)
 remains the reference build.
 
-| Host | Preset | Foundation tests | Status |
+"Run" below means the native tests were executed on that host and passed;
+"compiled" means only compilation (or cross-compilation) was checked. No CI
+runner has executed any of these jobs, so the CI matrix is not evidence.
+
+| Host | Preset | What was checked | Status |
 | --- | --- | --- | --- |
-| Linux x86_64 | `linux-amd64-experimental` + `-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` | GCC with ASan/UBSan, Clang | Verified locally and in CI |
-| Linux arm64 | `linux-arm64-experimental` | CI job only | Not yet run |
-| macOS arm64 | `macos-arm64-experimental` | CI job only | Not yet run |
-| macOS x86_64 | `macos-x86_64-experimental` | CI job only | Not yet run |
+| Linux x86_64 | `linux-amd64-experimental` + `-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` | `ctest -R '^native_'` with GCC (ASan+UBSan, and release with the real allocator) and Clang (debug), with and without precompiled headers; Tests/Memory, Tests/LZHL, Tests/Unicode standalone under ASan+UBSan | Run locally |
+| Linux arm64 | `linux-arm64-experimental` | Clang cross build (Debian arm64 sysroot) of `native_cpu_detect_test` and its libraries, run under qemu-aarch64 user mode (batch 6) | One test run under emulation; the rest not built |
+| macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
+| macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
+| macOS universal | `CMAKE_OSX_ARCHITECTURES="x86_64;arm64"` | configure check accepts the list (tested with `cmake -P`); code is selected per architecture by predefined macros | Never configured on macOS |
+| Windows i686 | MinGW-w64 toolchain | `-fsyntax-only` of the touched engine units; MinGW `-E` output of FileSystem/GlobalData/INI/CommandLine identical to the pre-split PreRTS.h | Compiled (syntax only); VC6 and MSVC not available here |
 
 The new presets enable the foundation tests and build `native_tests`:
 
 ```sh
-cmake --preset macos-arm64-experimental -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+cmake --preset macos-arm64-experimental
 cmake --build --preset macos-arm64-experimental
 ctest --preset macos-arm64-experimental
 ```
 
-Clang currently rejects the forced-include headers placed in front of a
-precompiled header (a `va_list` mismatch), so Clang builds, including Apple
-Clang, should disable precompiled headers until that is fixed.
+Precompiled headers with Clang: Clang 19 with libstdc++ fails any unit that
+includes `<string>` after a PCH containing `<stdlib.h>` but not `<string>`
+("reference to '__builtin_va_list' is ambiguous", then `__va_list_tag *`
+conversion errors; `-fsyntax-only` passes). This is independent of the
+forced includes. `Precompiled/precompiled.h`, the first entry of every PCH
+here, now includes `<string>` under Clang with libstdc++; Linux Clang builds
+with PCH pass the native tests. Apple Clang uses libc++ and was not tested;
+if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
 
 ## Per-OS leaves
 
+- Tick counter (`Utility/intrin_compat.h` `_rdtsc`): RDTSC on x86 (rate
+  calibrated by CPUDetectClass), CNTVCT_EL0 on arm64 (fixed rate CNTFRQ_EL0),
+  CLOCK_MONOTONIC elsewhere. CPUID probing runs on x86 only.
 - Thread ids (`Utility/thread_compat.h`): Linux `gettid`, macOS
   `pthread_threadid_np` (low 31 bits), otherwise a process-local counter.
 - Executable path (`Utility/executable_path.h`): `/proc/self/exe`,
@@ -47,5 +61,12 @@ Clang, should disable precompiled headers until that is fixed.
 
 - `ThreadClass::Stop` timeout: the worker is detached and logged (Windows
   force-kills it). See [thread lifecycle](linux-thread-lifecycle.md).
-- Assertions: `RTS_ASSERT_POLICY=abort|log|ignore`, default `abort`. See
-  [Linux amd64](linux-amd64.md).
+- `ThreadClass::running` lives in the control block shared with the worker,
+  so a detached worker may keep reading it after its object is deleted.
+- Assertions: `RTS_ASSERT_POLICY=abort|log|ignore`, default `abort`, read once
+  at the first assertion. See [Linux amd64](linux-amd64.md).
+- Allocator alignment: the largest of `alignof(std::max_align_t)`,
+  `__STDCPP_DEFAULT_NEW_ALIGNMENT__` and `__BIGGEST_ALIGNMENT__` (16 on x86_64
+  and arm64 Linux and macOS; more with -mavx2/-mavx512f). Windows keeps 8.
+- Instance lock: `$XDG_RUNTIME_DIR/<guid>.lock`, else `$TMPDIR` (or `/tmp`)
+  `/<guid>-<uid>.lock`.

@@ -1,3 +1,4 @@
+#include "ExpectedAlignment.h"
 #include "Utility/compat.h"
 #include "Precompiled/precompiled.h"
 #include "Precompiled/BaseTypes.h"
@@ -54,7 +55,7 @@ int main()
         void *blocks[sizeof(sizes)/sizeof(sizes[0])];
         for (unsigned i = 0; i < sizeof(sizes)/sizeof(sizes[0]); ++i) {
             blocks[i] = dma->allocateBytes(sizes[i], "lifecycle");
-            CHECK(reinterpret_cast<uintptr_t>(blocks[i]) % alignof(std::max_align_t) == 0);
+            CHECK(isAllocatorAligned(blocks[i]));
             for (int j = 0; j < sizes[i]; ++j) CHECK(static_cast<unsigned char *>(blocks[i])[j] == 0);
             std::memset(blocks[i], 0xa5, sizes[i]);
         }
@@ -78,7 +79,7 @@ int main()
         for (int pass = 0; pass < 2; ++pass) {
             for (auto &p : blocks) {
                 p = pool.allocateBlockImplementation();
-                CHECK(reinterpret_cast<uintptr_t>(p) % alignof(std::max_align_t) == 0);
+                CHECK(isAllocatorAligned(p));
                 if (pool.getAllocationSize() >= sizeof(std::max_align_t))
                     new (p) std::max_align_t{};
             }

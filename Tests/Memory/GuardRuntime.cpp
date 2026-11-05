@@ -1,3 +1,4 @@
+#include "ExpectedAlignment.h"
 #include <initializer_list>
 #include "Utility/compat.h"
 #include "Precompiled/precompiled.h"
@@ -46,7 +47,7 @@ int main()
   for (int pass=0;pass<2;++pass) {
    for (auto &p : blocks) {
     p = pool.allocateBlockImplementation("guard-test");
-    CHECK(reinterpret_cast<uintptr_t>(p) % alignof(std::max_align_t) == 0);
+    CHECK(isAllocatorAligned(p));
     std::memset(p, 0xa5, size);
    }
    for (auto p : blocks) pool.freeBlock(p);
@@ -58,12 +59,12 @@ int main()
  auto *dma = factory.createDynamicMemoryAllocator(0, nullptr);
  for (int size = 1; size < 100; size += 2) {
   void *p = dma->allocateBytes(size, "odd-dma");
-  CHECK(reinterpret_cast<uintptr_t>(p) % alignof(std::max_align_t) == 0);
+  CHECK(isAllocatorAligned(p));
   std::memset(p, 0x5a, size);
   dma->freeBytes(p);
  }
  void *raw[7];
- for (int i=0;i<7;++i) { raw[i]=dma->allocateBytes(4097+i,"raw-list"); CHECK(reinterpret_cast<uintptr_t>(raw[i]) % alignof(std::max_align_t)==0); }
+ for (int i=0;i<7;++i) { raw[i]=dma->allocateBytes(4097+i,"raw-list"); CHECK(isAllocatorAligned(raw[i])); }
 #ifdef MEMORYPOOL_CHECKPOINTING
  CHECK(factory.debugSetCheckpoint() == 2);
 #endif

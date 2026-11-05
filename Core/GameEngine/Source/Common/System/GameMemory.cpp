@@ -168,7 +168,7 @@ DECLARE_PERF_TIMER(MemoryPoolInitFilling)
 	#ifdef _WIN32
 	#define WALLCOUNT (2)	// default setting of 8 requires 4*4*2==32 extra bytes PER BLOCK
 	#else
-	#define WALLCOUNT ((Int)(alignof(std::max_align_t) / sizeof(Int)))	// WALLSIZE must be a multiple of MEM_BOUND_ALIGNMENT
+	#define WALLCOUNT ((Int)(MEM_BOUND_ALIGNMENT / sizeof(Int)))	// WALLSIZE must be a multiple of MEM_BOUND_ALIGNMENT
 	#endif
 	#define WALLSIZE	(WALLCOUNT * sizeof(Int))
 
@@ -271,15 +271,36 @@ static Bool theMainInitFlag = false;
 // ----------------------------------------------------------------------------
 
 // Global operator new is replaced by this allocator, so every pointer it hands
-// out must satisfy fundamental alignment. 8 suffices for the legacy 32-bit
-// Windows build, but native 64-bit ABIs (e.g. x86_64 and aarch64 Linux) have
-// alignof(std::max_align_t) == __STDCPP_DEFAULT_NEW_ALIGNMENT__ == 16, and the
-// compiler may assume that alignment for new'd memory (long double, SSE spills).
+// out must be aligned for any type the compiler places in new'd memory without
+// an explicit alignment argument. 8 suffices for the legacy 32-bit Windows build.
+// Natively the requirement is the largest of:
+// - alignof(std::max_align_t), the fundamental alignment;
+// - __STDCPP_DEFAULT_NEW_ALIGNMENT__, what the compiler assumes ::operator new
+//   returns. It can exceed max_align_t: on arm64 macOS max_align_t is 8 (long
+//   double is a double) but new'd memory is assumed 16-byte aligned;
+// - __BIGGEST_ALIGNMENT__ (GCC/Clang), the largest alignment of any scalar or
+//   vector type on the target (16 on x86_64 and arm64, 32 or 64 with -mavx or
+//   -mavx512f), so vector spills in new'd objects stay aligned.
 #ifdef _WIN32
 #define MEM_BOUND_ALIGNMENT 8
 #else
-#define MEM_BOUND_ALIGNMENT ((Int)alignof(std::max_align_t))
+#define MEM_ALIGN_MAX(a, b) ((a) > (b) ? (a) : (b))
+#ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
+#define MEM_ALIGN_DEFAULT_NEW ((size_t)__STDCPP_DEFAULT_NEW_ALIGNMENT__)
+#else
+#define MEM_ALIGN_DEFAULT_NEW ((size_t)1)
+#endif
+#ifdef __BIGGEST_ALIGNMENT__
+#define MEM_ALIGN_BIGGEST ((size_t)__BIGGEST_ALIGNMENT__)
+#else
+#define MEM_ALIGN_BIGGEST ((size_t)1)
+#endif
+#define MEM_BOUND_ALIGNMENT ((Int)MEM_ALIGN_MAX(MEM_ALIGN_MAX(alignof(std::max_align_t), MEM_ALIGN_DEFAULT_NEW), MEM_ALIGN_BIGGEST))
 static_assert(MEM_BOUND_ALIGNMENT >= 8, "native allocator alignment must not be weaker than the legacy layout");
+static_assert((size_t)MEM_BOUND_ALIGNMENT >= alignof(std::max_align_t), "allocator alignment below fundamental alignment");
+#ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
+static_assert((size_t)MEM_BOUND_ALIGNMENT >= __STDCPP_DEFAULT_NEW_ALIGNMENT__, "allocator alignment below the default new alignment");
+#endif
 #endif
 static_assert((MEM_BOUND_ALIGNMENT & (MEM_BOUND_ALIGNMENT-1)) == 0, "MEM_BOUND_ALIGNMENT must be a power of two");
 #ifdef MEMORYPOOL_BOUNDINGWALL
@@ -324,13 +345,14 @@ static Int roundUpMemBound(Int i)
 	note: throws ERROR_OUT_OF_MEMORY on failure; never returns null
 */
 #ifndef _WIN32
-// malloc supplies fundamental alignment; the prefix preserves it while retaining
-// the requested size for the allocator's system-allocation statistics.
-union NativeSystemAllocationHeader
+// The prefix retains the requested size for the allocator's system-allocation
+// statistics. It is MEM_BOUND_ALIGNMENT bytes, so the memory after it keeps the
+// alignment of the underlying allocation.
+struct alignas(MEM_BOUND_ALIGNMENT) NativeSystemAllocationHeader
 {
-	std::max_align_t alignment;
 	size_t size;
 };
+static_assert(sizeof(NativeSystemAllocationHeader) == (size_t)MEM_BOUND_ALIGNMENT, "system allocation prefix must preserve MEM_BOUND_ALIGNMENT");
 static size_t nativeSystemSize(void* p)
 {
 	return (static_cast<NativeSystemAllocationHeader*>(p) - 1)->size;
@@ -361,8 +383,17 @@ static void* sysAllocateDoNotZero(Int numBytes)
 	void* p = ::GlobalAlloc(GMEM_FIXED, numBytes);
 #else
 	// numBytes is a positive Int, so the header addition cannot overflow size_t.
-	NativeSystemAllocationHeader* allocation = static_cast<NativeSystemAllocationHeader*>(
-		std::malloc(sizeof(NativeSystemAllocationHeader) + static_cast<size_t>(numBytes)));
+	// malloc only guarantees alignof(std::max_align_t); ask for more when needed.
+	const size_t systemBytes = sizeof(NativeSystemAllocationHeader) + static_cast<size_t>(numBytes);
+	NativeSystemAllocationHeader* allocation = nullptr;
+	if ((size_t)MEM_BOUND_ALIGNMENT <= alignof(std::max_align_t))
+		allocation = static_cast<NativeSystemAllocationHeader*>(std::malloc(systemBytes));
+	else
+	{
+		void* aligned = nullptr;
+		if (posix_memalign(&aligned, (size_t)MEM_BOUND_ALIGNMENT, systemBytes) == 0)
+			allocation = static_cast<NativeSystemAllocationHeader*>(aligned);
+	}
 	void* p = allocation ? static_cast<void*>(allocation + 1) : nullptr;
 	if (allocation)
 		allocation->size = static_cast<size_t>(numBytes);

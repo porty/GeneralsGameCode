@@ -1,6 +1,7 @@
 // RTS_DEBUG build of production GameMemory.cpp: exercises the debug-only DMA
 // pointer-alignment check and the W3D pool size asserts with sizes that are
 // not multiples of MEM_BOUND_ALIGNMENT (the asserts must compare rounded sizes).
+#include "ExpectedAlignment.h"
 #include "Utility/compat.h"
 #include "Precompiled/precompiled.h"
 #include "Precompiled/BaseTypes.h"
@@ -39,7 +40,7 @@ int main()
  initMemoryManager();
  for (int size : {1, 13, 17, 33, 4097}) {
   void *p = TheDynamicMemoryAllocator->allocateBytes(size, "debug-dma");
-  CHECK(reinterpret_cast<uintptr_t>(p) % alignof(std::max_align_t) == 0);
+  CHECK(isAllocatorAligned(p));
   std::memset(p, 0x5a, size);
   TheDynamicMemoryAllocator->freeBytes(p);
  }
@@ -51,8 +52,8 @@ int main()
   CHECK(pool == createW3DMemPool(name, size));
   void *a = allocateFromW3DMemPool(pool, size);
   void *b = allocateFromW3DMemPool(pool, size, "w3d-msg", 0);
-  CHECK(reinterpret_cast<uintptr_t>(a) % alignof(std::max_align_t) == 0);
-  CHECK(reinterpret_cast<uintptr_t>(b) % alignof(std::max_align_t) == 0);
+  CHECK(isAllocatorAligned(a));
+  CHECK(isAllocatorAligned(b));
   std::memset(a, 0x11, size); std::memset(b, 0x22, size);
   freeFromW3DMemPool(pool, b);
   freeFromW3DMemPool(pool, a);

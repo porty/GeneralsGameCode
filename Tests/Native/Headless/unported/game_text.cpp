@@ -6,5 +6,11 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
+#include "GameClient/GameText.h"
+
 // Core GameClient/GameText.cpp (-UseCSF).
 Bool g_useStringFile = TRUE;
+
+// INI::parseAndTranslateLabel (INIStoreFields.cpp) translates through it; only
+// block parsers that are not in the native block table call that field parser.
+GameTextInterface *TheGameText = nullptr;

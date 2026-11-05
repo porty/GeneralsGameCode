@@ -28,7 +28,11 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 // USER INCLUDES //////////////////////////////////////////////////////////////////////////////////
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 #include "Common/LegacyUnicode.h"
 
 #include "Common/XferCRC.h"
@@ -123,18 +127,23 @@ void XferCRC::xferSnapshot( Snapshot *snapshot )
 //-------------------------------------------------------------------------------------------------
 void XferCRC::xferImplementation( void *data, Int dataSize )
 {
-	const UnsignedInt *uintPtr = (const UnsignedInt *) (data);
+	// TheSuperHackers @bugfix Callers pass byte buffers (INI lines, strings) at any
+	// alignment; load each 4-byte block with memcpy instead of dereferencing a
+	// misaligned UnsignedInt pointer. Same value, without the undefined behavior.
+	const unsigned char *c = (const unsigned char *) (data);
 	dataSize *= (data != nullptr);
 
 	int dataBytes = (dataSize / 4);
 
 	for (Int i=0 ; i<dataBytes; ++i)
 	{
-		addCRC (*uintPtr++);
+		UnsignedInt block;
+		memcpy(&block, c, sizeof(block));
+		addCRC (block);
+		c += sizeof(block);
 	}
 
 	UnsignedInt val = 0;
-	const unsigned char *c = (const unsigned char *)uintPtr;
 
 	switch(dataSize & 3)
 	{

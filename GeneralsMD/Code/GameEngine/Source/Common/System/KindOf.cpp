@@ -26,7 +26,11 @@
 // Part of header detangling
 // John McDonald, Aug 2002
 
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/KindOf.h"
 #include "Common/BitFlagsIO.h"

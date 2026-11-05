@@ -47,9 +47,11 @@ add_library(native_unported_owners STATIC
  Headless/unported/game_audio.cpp
  Headless/unported/game_engine.cpp
  Headless/unported/game_logic.cpp
+ Headless/unported/game_state.cpp
  Headless/unported/game_text.cpp
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp
+ Headless/unported/upgrade_center.cpp
  Headless/unported/view.cpp)
 # Headers and configuration of the slices; the resulting static-library cycle
 # with native_startup_strings is linked repeatedly by CMake, as cycles are.

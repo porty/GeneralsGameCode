@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+class XferCRC;
+
 namespace headless {
 
 // One startup/shutdown cycle. Steps must be called in declaration order; the
@@ -27,13 +29,20 @@ public:
 	// working directory (-setCwd/-useCwd, otherwise the executable's directory).
 	void parseCommandLineForStartup(int argc, char **argv);
 	// GameEngine::init up to the archive file system: TheSubsystemList,
-	// TheFileSystem, TheNameKeyGenerator, TheLocalFileSystem, TheArchiveFileSystem.
+	// TheFileSystem, TheNameKeyGenerator, the INI CRC (XferCRC "lightCRC"),
+	// TheLocalFileSystem, TheArchiveFileSystem.
 	void initFileSystems();
 	// GameEngine::init: TheWritableGlobalData from Data\INI\Default\GameData and
-	// Data\INI\GameData, parseCustomDefinition, (RTS_DEBUG) GameDataDebug,
-	// parseCommandLineForEngineInit and loadMods. The INI CRC is not computed:
-	// XferCRC needs Xfer.cpp. Throws what the INI reader throws.
+	// Data\INI\GameData (both into the INI CRC), parseCustomDefinition,
+	// (RTS_DEBUG) GameDataDebug (not in the CRC), parseCommandLineForEngineInit and
+	// loadMods. Throws what the INI reader throws.
 	void initGlobalData();
+	// The INI CRC that INI loads after initFileSystems feed, as GameEngine::init
+	// passes its XferCRC to the CRC'd subsystems and INI files.
+	XferCRC *iniCRC() const { return m_xferCRC; }
+	// End of GameEngine::init: close the INI CRC and store it in
+	// TheWritableGlobalData->m_iniCRC. Returns the value.
+	UnsignedInt finishINICRC();
 	// ~GameEngine order: reset, shutdownAll, then the non-subsystem singletons.
 	void shutdownFileSystems();
 	// WinMain: shutdownMemoryManager, then clear the critical sections.
@@ -42,6 +51,7 @@ public:
 private:
 	bool m_memory;
 	bool m_engine;
+	XferCRC *m_xferCRC;
 	std::vector<std::string> m_arguments;
 	std::vector<char *> m_argv;
 };

@@ -19,6 +19,7 @@
 // -setCwd DIR, -useCwd, ...), parsed by CommandLine.cpp in its two production phases. The
 // entry always adds -headless, as a headless process has no window.
 #include "Headless/headless_startup.h"
+#include "Reference/xfer_crc_inputs.h"
 
 #include "Common/CommandLine.h"
 #include "Common/FramePacer.h"
@@ -41,20 +42,14 @@
 namespace {
 
 const char kGameDataPath[] = "Data\\INI\\Default\\GameData.ini";
-// Synthetic data: defaults in Default\GameData.ini, then an override of one value
-// in GameData.ini, as the retail data is split.
-const char kDefaultGameData[] =
-	"; synthetic default game data\r\n"
-	"GameData\r\n"
-	"  Gravity = -1.0\r\n"
-	"  MaxCameraHeight = 310.0\r\n"
-	"  UseFPSLimit = Yes\r\n"
-	"  FramesPerSecondLimit = 30\r\n"
-	"End\r\n";
-const char kGameDataOverride[] =
-	"GameData\r\n"
-	"  MaxCameraHeight = 400.0\r\n"
-	"End\r\n";
+// Synthetic data (shared with the Windows INI CRC reference): defaults in
+// Default\GameData.ini, then an override of one value in GameData.ini, as the
+// retail data is split.
+using xfer_crc_inputs::kDefaultGameData;
+using xfer_crc_inputs::kGameDataOverride;
+// Tests/Native/Reference/xfer_crc_windows.txt, "gamedata": the INI CRC the
+// original code computes over those two files.
+const UnsignedInt kSelfTestINICRC = 0xE6F1EE14;
 
 int s_step = 0;
 
@@ -98,6 +93,7 @@ bool selfTestChecks()
 	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
 	expect(countIniFiles() == 4, "four INI files in the merged file system");
+	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	return ok;
 }
 
@@ -202,7 +198,8 @@ int main(int argc, char **argv)
 		step("GameEngine::init: TheSubsystemList, TheFileSystem", "ok");
 		step("GameEngine::init: InitRandom", "not ported (RandomValue.cpp)");
 		step("GameEngine::init: TheNameKeyGenerator", "ok");
-		step("GameEngine::init: TheCommandList, XferCRC", "not ported (MessageStream, Xfer)");
+		step("GameEngine::init: TheCommandList", "not ported (MessageStream)");
+		step("GameEngine::init: XferCRC (INI CRC)", "ok");
 		step("GameEngine::init: TheLocalFileSystem (StdLocalFileSystem)", "ok");
 		step("GameEngine::init: TheArchiveFileSystem (BIGFileSystem)", "ok");
 
@@ -215,7 +212,7 @@ int main(int argc, char **argv)
 		{
 			startup.initGlobalData();
 			loaded = true;
-			step("GameEngine::init: TheWritableGlobalData INI (no INI CRC)", "ok");
+			step("GameEngine::init: TheWritableGlobalData INI", "ok");
 			step("GameEngine::init: parseCommandLineForEngineInit, loadMods", "ok");
 		}
 		catch (INIException &e)
@@ -231,9 +228,11 @@ int main(int argc, char **argv)
 		else
 		{
 			std::printf("     user data: '%s'\n", TheGlobalData->getPath_UserData().str());
-			// The end of GameEngine::init applies the INI frame limit to the pacer.
-			TheFramePacer->setFramesPerSecondLimit(TheGlobalData->m_framesPerSecondLimit);
 			step("GameEngine::init: Water/Weather INI, GameLOD, GameText...", "stop: not ported");
+			// The end of GameEngine::init closes the INI CRC (over the INI files
+			// loaded so far) and applies the INI frame limit to the pacer.
+			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));
+			TheFramePacer->setFramesPerSecondLimit(TheGlobalData->m_framesPerSecondLimit);
 		}
 
 		if (selftest)

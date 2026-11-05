@@ -11,6 +11,7 @@
 #include "Common/LocalFileSystem.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/SubsystemInterface.h"
+#include "Common/XferCRC.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
 #include <cstdint>
@@ -23,7 +24,7 @@ namespace headless {
 // WinMain: "Necessary to allow memory managers and such to have useful critical sections".
 static CriticalSection critSec1, critSec2, critSec3, critSec4;
 
-Startup::Startup() : m_memory(false), m_engine(false)
+Startup::Startup() : m_memory(false), m_engine(false), m_xferCRC(nullptr)
 {
 }
 
@@ -70,6 +71,10 @@ void Startup::initFileSystems()
 	TheNameKeyGenerator = MSGNEW("GameEngineSubsystem") NameKeyGenerator;
 	TheNameKeyGenerator->init();
 
+	// (TheCommandList: MessageStream.cpp is not ported.)
+	m_xferCRC = new XferCRC;
+	m_xferCRC->open("lightCRC");
+
 	// The native device factories (Win32GameEngine uses Win32LocalFileSystem).
 	TheLocalFileSystem = MSGNEW("GameEngineSubsystem") StdLocalFileSystem;
 	TheSubsystemList->initSubsystem(TheLocalFileSystem, "TheLocalFileSystem");
@@ -85,7 +90,7 @@ void Startup::initGlobalData()
 	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
 	DEBUG_ASSERTCRASH(TheWritableGlobalData, ("TheWritableGlobalData expected to be created"));
 	TheSubsystemList->initSubsystem(TheWritableGlobalData, "Data\\INI\\Default\\GameData",
-		"Data\\INI\\GameData", nullptr, "TheWritableGlobalData");
+		"Data\\INI\\GameData", m_xferCRC, "TheWritableGlobalData");
 	TheWritableGlobalData->parseCustomDefinition();
 
 #if defined(RTS_DEBUG)
@@ -100,8 +105,20 @@ void Startup::initGlobalData()
 	TheArchiveFileSystem->loadMods();
 }
 
+UnsignedInt Startup::finishINICRC()
+{
+	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
+	m_xferCRC->close();
+	TheWritableGlobalData->m_iniCRC = m_xferCRC->getCRC();
+	DEBUG_LOG(("INI CRC is 0x%8.8X", TheGlobalData->m_iniCRC));
+	return TheGlobalData->m_iniCRC;
+}
+
 void Startup::shutdownFileSystems()
 {
+	// GameEngine::init's XferCRC is a local of init.
+	delete m_xferCRC;
+	m_xferCRC = nullptr;
 	if (m_engine)
 	{
 		// ~GameEngine: reset, shutdownAll (reverse order), then the singletons

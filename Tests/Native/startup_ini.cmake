@@ -48,12 +48,37 @@ target_link_libraries(native_startup_globaldata PRIVATE gsinterface resources)
 # a block table: the engine's INIBlockTable.cpp is not ported).
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_globaldata)
 
+# The INI CRC (GameEngine::init's XferCRC): the Xfer base, XferCRC/XferDeepCRC and
+# what Xfer's virtual members name: ScienceStore (Science.cpp, with the store
+# field parsers of INIStoreFields.cpp; the Science block is not in the native
+# block table yet) and the KindOf names. UpgradeCenter and GameState's map path
+# helpers are unported owners (Headless/unported/).
+add_library(native_startup_xfer STATIC
+ ../../Core/GameEngine/Source/Common/System/Xfer.cpp
+ ../../Core/GameEngine/Source/Common/System/XferCRC.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/Science.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/System/KindOf.cpp
+ ../../Core/GameEngine/Source/Common/INI/INIStoreFields.cpp)
+target_link_libraries(native_startup_xfer PUBLIC native_startup_globaldata)
+rts_native_startup_slice(native_startup_xfer)
+target_include_directories(native_startup_xfer PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_xfer)
+
 # GameMain's TheFramePacer, and TheNetwork (null: no network implementation).
 add_library(native_startup_framepacer STATIC
  ../../Core/GameEngine/Source/Common/FramePacer.cpp
  ../../Core/GameEngine/Source/Common/FrameRateLimit.cpp
  ../../Core/GameEngine/Source/GameNetwork/NetworkInterface.cpp)
-target_link_libraries(native_startup_framepacer PUBLIC native_startup_globaldata)
+target_link_libraries(native_startup_framepacer PUBLIC native_startup_xfer)
 rts_native_startup_slice(native_startup_framepacer)
 target_include_directories(native_startup_framepacer PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_framepacer)
+
+# Production XferCRC, Xfer and the INI line CRC against the Windows reference
+# captured from the original code (Reference/reference.sh regenerates it).
+add_executable(native_xfer_crc_test xfer_crc.cpp)
+target_link_libraries(native_xfer_crc_test PRIVATE native_headless_startup native_startup_runtime native_startup_xfer)
+rts_native_gc_sections(native_xfer_crc_test)
+add_test(NAME native_xfer_crc
+ COMMAND native_xfer_crc_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/xfer_crc_windows.txt)
+set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)

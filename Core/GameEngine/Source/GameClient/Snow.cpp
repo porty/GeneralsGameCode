@@ -27,7 +27,11 @@
 // Author: Mark Wilczynski, July 2003
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the Game
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 #include "GameClient/Snow.h"
 #include "GameClient/View.h"
 

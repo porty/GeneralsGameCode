@@ -50,7 +50,11 @@
 //-----------------------------------------------------------------------------
 // USER INCLUDES //////////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
+#ifdef _WIN32
 #include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/AddonCompat.h"
 #include "Common/INI.h"
@@ -141,7 +145,9 @@ GlobalLanguage::~GlobalLanguage()
 	while( it != m_localFonts.end())
 	{
 		AsciiString font = *it;
+#ifdef _WIN32
 		RemoveFontResource(font.str());
+#endif
 		//SendMessage( HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
 		++it;
 	}
@@ -161,6 +167,7 @@ void GlobalLanguage::init()
 	while( it != m_localFonts.end())
 	{
 		AsciiString font = *it;
+#ifdef _WIN32
 		if(AddFontResource(font.str()) == 0)
 		{
 			DEBUG_CRASH(("GlobalLanguage::init Failed to add font %s", font.str()));
@@ -169,6 +176,11 @@ void GlobalLanguage::init()
 		{
 			//SendMessage( HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
 		}
+#else
+		// TheSuperHackers @info Native builds have no GDI font table to add the
+		// language's local fonts to; a native renderer loads font files itself.
+		DEBUG_LOG(("GlobalLanguage::init: local font %s not registered natively", font.str()));
+#endif
 		++it;
 	}
 

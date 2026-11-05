@@ -42,6 +42,18 @@ public:
 	// both required, then the static detail from the user's Options.ini). The
 	// executable's INI block table must list the GameLOD blocks.
 	void initGameLOD();
+	// GameEngine::init after the LOD manager, in order (each requires the steps
+	// above): Data\INI\[Default\]Water and Weather into the INI CRC; TheGameText
+	// (data\<language>\Generals.csf, or data\Generals.str); TheScienceStore
+	// (Default\Science, Science, into the INI CRC); TheGlobalLanguageData
+	// (Data\<language>\Language, then parseCustomDefinition). Production loads the
+	// multiplayer, terrain and road INI between the science store and the language,
+	// which are not ported. The block table must list WaterSet,
+	// WaterTransparency, Weather, Science and Language.
+	void initWaterWeather();
+	void initGameText();
+	void initScienceStore();
+	void initGlobalLanguage();
 	// The INI CRC that INI loads after initFileSystems feed, as GameEngine::init
 	// passes its XferCRC to the CRC'd subsystems and INI files.
 	XferCRC *iniCRC() const { return m_xferCRC; }

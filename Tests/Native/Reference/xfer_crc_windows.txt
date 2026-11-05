@@ -30,4 +30,11 @@ upgrademask 9106001E
 ini Default/GameData.ini B0E75D54
 ini GameData.ini FB70B125
 ini Lines.ini B4CFC14E
+ini Default/Water.ini 0CC818D9
+ini Water.ini 11CE7E56
+ini Default/Weather.ini 00000000
+ini Weather.ini 3D21D058
+ini Default/Science.ini 974335C6
+ini Science.ini ECB21C19
 gamedata E6F1EE14
+startup F7C49578

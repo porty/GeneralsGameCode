@@ -23,9 +23,14 @@ const BlockParse theNativeTypeTable[] =
 	{ "BenchProfile",                   INI::parseBenchProfile },
 	{ "DynamicGameLOD",                 INI::parseDynamicGameLODDefinition },
 	{ "GameData",                       INI::parseGameDataDefinition },
+	{ "Language",                       INI::parseLanguageDefinition },
 	{ "LODPreset",                      INI::parseLODPreset },
 	{ "ReallyLowMHz",                   parseReallyLowMHz },
+	{ "Science",                        INI::parseScienceDefinition },
 	{ "StaticGameLOD",                  INI::parseStaticGameLODDefinition },
+	{ "WaterSet",                       INI::parseWaterSettingDefinition },
+	{ "WaterTransparency",              INI::parseWaterTransparencyDefinition },
+	{ "Weather",                        INI::parseWeatherDefinition },
 };
 
 } // namespace

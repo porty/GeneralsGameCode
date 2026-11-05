@@ -46,6 +46,18 @@ const FieldParse kSinkFields[] =
 	{ "FramesPerSecondLimit", INI::parseAsciiString, nullptr, 0 },
 	{ "Value",                INI::parseAsciiString, nullptr, 0 },
 	{ "Text",                 INI::parseAsciiString, nullptr, 0 },
+	{ "SkyTexture",           INI::parseAsciiString, nullptr, 0 },
+	{ "WaterRepeatCount",     INI::parseAsciiString, nullptr, 0 },
+	{ "UScrollPerMS",         INI::parseAsciiString, nullptr, 0 },
+	{ "TransparentWaterDepth", INI::parseAsciiString, nullptr, 0 },
+	{ "StandingWaterColor",   INI::parseAsciiString, nullptr, 0 },
+	{ "DiffuseColor",         INI::parseAsciiString, nullptr, 0 },
+	{ "SnowEnabled",          INI::parseAsciiString, nullptr, 0 },
+	{ "SnowBoxDimensions",    INI::parseAsciiString, nullptr, 0 },
+	{ "SciencePurchasePointCost", INI::parseAsciiString, nullptr, 0 },
+	{ "IsGrantable",          INI::parseAsciiString, nullptr, 0 },
+	{ "DisplayName",          INI::parseAsciiString, nullptr, 0 },
+	{ "PrerequisiteSciences", INI::parseAsciiString, nullptr, 0 },
 	{ nullptr,                nullptr,               nullptr, 0 }
 };
 
@@ -66,7 +78,11 @@ void loadIni(XferCRC &crc, const IniFile &file)
 
 INIBlockParse findINIBlockParse(const char *token)
 {
-	return (std::strcmp(token, "Test") == 0 || std::strcmp(token, "GameData") == 0) ? parseSinkBlock : nullptr;
+	static const char *const kBlocks[] = { "Test", "GameData", "WaterSet", "WaterTransparency", "Weather", "Science" };
+	for (const char *block : kBlocks)
+		if (std::strcmp(token, block) == 0)
+			return parseSinkBlock;
+	return nullptr;
 }
 
 int main(int argc, char **argv)
@@ -152,6 +168,12 @@ int main(int argc, char **argv)
 			loadIni(crc, kIniFiles[0]);
 			loadIni(crc, kIniFiles[1]);
 			report("gamedata %08X", crc.getCRC());
+		}
+		{
+			XferCRC crc;
+			for (unsigned index : kStartupSequence)
+				loadIni(crc, kIniFiles[index]);
+			report("startup %08X", crc.getCRC());
 		}
 		s_sink.clear(); // engine-allocated: release before the allocator shuts down
 		startup.shutdownFileSystems();

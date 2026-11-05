@@ -43,13 +43,13 @@ rts_native_startup_slice(native_headless_startup)
 # it is searched after every slice archive that refers to an owner. The engine
 # link diagnostic sets RTS_NATIVE_NO_UNPORTED_OWNERS to measure the real gaps.
 add_library(native_unported_owners STATIC
+ Headless/unported/display.cpp
  Headless/unported/dx8wrapper.cpp
  Headless/unported/game_audio.cpp
  Headless/unported/game_client.cpp
  Headless/unported/game_engine.cpp
  Headless/unported/game_logic.cpp
  Headless/unported/game_state.cpp
- Headless/unported/game_text.cpp
  Headless/unported/player_list.cpp
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp
@@ -69,7 +69,7 @@ set_property(TARGET native_engine_link_diagnostic PROPERTY RTS_NATIVE_NO_UNPORTE
 # which GameEngine.cpp defines itself) to measure the remaining closure.
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_runtime)
 
-add_executable(native_startup_filesystem_test startup_filesystem.cpp)
+add_executable(native_startup_filesystem_test startup_filesystem.cpp Headless/ini_block_table.cpp)
 target_link_libraries(native_startup_filesystem_test PRIVATE native_headless_startup native_startup_runtime)
 rts_native_gc_sections(native_startup_filesystem_test)
 add_test(NAME native_startup_filesystem COMMAND native_startup_filesystem_test)
@@ -77,7 +77,7 @@ set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
 
 # Native paths in the startup units: per-user instance lock, nested user data
 # folder, Windows-style -mod paths.
-add_executable(native_startup_paths_test startup_paths.cpp)
+add_executable(native_startup_paths_test startup_paths.cpp Headless/ini_block_table.cpp)
 target_link_libraries(native_startup_paths_test PRIVATE native_headless_startup native_startup_runtime)
 rts_native_gc_sections(native_startup_paths_test)
 add_test(NAME native_startup_paths COMMAND native_startup_paths_test)

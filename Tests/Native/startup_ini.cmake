@@ -86,7 +86,7 @@ set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)
 
 # Production RandomValue.cpp (InitRandom, the logic/client/audio streams) against
 # the Windows reference of the original generator (Reference/reference.sh).
-add_executable(native_random_value_test random_value.cpp)
+add_executable(native_random_value_test random_value.cpp Headless/ini_block_table.cpp)
 target_link_libraries(native_random_value_test PRIVATE native_headless_startup native_startup_runtime)
 rts_native_gc_sections(native_random_value_test)
 add_test(NAME native_random_value
@@ -95,12 +95,20 @@ add_test(NAME native_random_value
 # assert on them as caller errors, so this test logs assertions instead.
 set_tests_properties(native_random_value PROPERTIES TIMEOUT 30 ENVIRONMENT RTS_ASSERT_POLICY=log)
 
-# GameEngine::init after GlobalData: TheCommandList (MessageStream.cpp) and
+# GameEngine::init after GlobalData: TheCommandList (MessageStream.cpp),
 # TheGameLODManager (GameLOD.cpp, with the headless testMinimumRequirements: CPU
-# and memory from CPUDetectClass, no display chipset).
+# and memory from CPUDetectClass, no display chipset), the water and weather
+# INI settings (INIWater.cpp, Water.cpp, Snow.cpp), TheGameText (GameText.cpp,
+# LanguageFilter.cpp) and TheGlobalLanguageData (GlobalLanguage.cpp).
 add_library(native_startup_engineinit STATIC
  ../../Core/GameEngine/Source/Common/MessageStream.cpp
  ../../GeneralsMD/Code/GameEngine/Source/Common/GameLOD.cpp
+ ../../Core/GameEngine/Source/Common/INI/INIWater.cpp
+ ../../Core/GameEngine/Source/GameClient/Water.cpp
+ ../../Core/GameEngine/Source/GameClient/Snow.cpp
+ ../../Core/GameEngine/Source/GameClient/GameText.cpp
+ ../../Core/GameEngine/Source/GameClient/LanguageFilter.cpp
+ ../../Core/GameEngine/Source/GameClient/GlobalLanguage.cpp
  Headless/minimum_requirements.cpp)
 target_link_libraries(native_startup_engineinit PUBLIC native_startup_framepacer core_wwlib)
 rts_native_startup_slice(native_startup_engineinit)

@@ -13,14 +13,23 @@
 #include "Common/MessageStream.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/RandomValue.h"
+#include "Common/Science.h"
 #include "Common/SubsystemInterface.h"
 #include "Common/XferCRC.h"
+#include "GameClient/GameText.h"
+#include "GameClient/GlobalLanguage.h"
+#include "GameClient/Snow.h"
+#include "GameClient/Water.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+
+// WinMain.cpp's string table paths, which GameText reads.
+const Char *g_strFile = "data\\Generals.str";
+const Char *g_csfFile = "data\\%s\\Generals.csf";
 
 namespace headless {
 
@@ -122,6 +131,40 @@ void Startup::initGameLOD()
 	TheGameLODManager->init();
 }
 
+void Startup::initWaterWeather()
+{
+	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
+	// read the water settings from INI (must do prior to initing GameClient, apparently)
+	INI ini;
+	ini.loadFileDirectory( "Data\\INI\\Default\\Water", INI_LOAD_OVERWRITE, m_xferCRC );
+	ini.loadFileDirectory( "Data\\INI\\Water", INI_LOAD_OVERWRITE, m_xferCRC );
+	ini.loadFileDirectory( "Data\\INI\\Default\\Weather", INI_LOAD_OVERWRITE, m_xferCRC );
+	ini.loadFileDirectory( "Data\\INI\\Weather", INI_LOAD_OVERWRITE, m_xferCRC );
+}
+
+void Startup::initGameText()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	TheGameText = CreateGameTextInterface();
+	TheSubsystemList->initSubsystem(TheGameText, "TheGameText");
+}
+
+void Startup::initScienceStore()
+{
+	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
+	TheScienceStore = MSGNEW("GameEngineSubsystem") ScienceStore();
+	TheSubsystemList->initSubsystem(TheScienceStore, "Data\\INI\\Default\\Science", "Data\\INI\\Science",
+		m_xferCRC, "TheScienceStore");
+}
+
+void Startup::initGlobalLanguage()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	TheGlobalLanguageData = MSGNEW("GameEngineSubsystem") GlobalLanguage;
+	TheSubsystemList->initSubsystem(TheGlobalLanguageData, "TheGlobalLanguageData"); // must be before the game text
+	TheGlobalLanguageData->parseCustomDefinition();
+}
+
 UnsignedInt Startup::finishINICRC()
 {
 	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
@@ -146,6 +189,20 @@ void Startup::shutdownFileSystems()
 		TheSubsystemList = nullptr;
 		TheArchiveFileSystem = nullptr;
 		TheLocalFileSystem = nullptr;
+		TheGameText = nullptr;
+		TheScienceStore = nullptr;
+		TheGlobalLanguageData = nullptr;
+
+		// The settings the water and weather INI create; the W3D water renderer and
+		// the client's SnowManager delete them in production.
+		deleteInstance((WaterTransparencySetting*)TheWaterTransparency.getNonOverloadedPointer());
+		TheWaterTransparency = nullptr;
+		deleteInstance((WeatherSetting*)TheWeatherSetting.getNonOverloadedPointer());
+		TheWeatherSetting = nullptr;
+		// WaterSettings[] is a static array: release its strings while the
+		// allocator exists (its destructors run at exit, after shutdownMemory).
+		for (Int i = 0; i < TIME_OF_DAY_COUNT; ++i)
+			WaterSettings[i] = WaterSetting();
 
 		delete TheCommandList;
 		TheCommandList = nullptr;

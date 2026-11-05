@@ -30,6 +30,11 @@
 #include "Common/MessageStream.h"
 #include "Common/INIException.h"
 #include "Common/RandomValue.h"
+#include "Common/Science.h"
+#include "GameClient/GameText.h"
+#include "GameClient/GlobalLanguage.h"
+#include "GameClient/Snow.h"
+#include "GameClient/Water.h"
 #include "Common/version.h"
 #include "Common/file.h"
 #include "debug/debug.h"
@@ -51,9 +56,10 @@ const char kGameDataPath[] = "Data\\INI\\Default\\GameData.ini";
 // retail data is split.
 using xfer_crc_inputs::kDefaultGameData;
 using xfer_crc_inputs::kGameDataOverride;
-// Tests/Native/Reference/xfer_crc_windows.txt, "gamedata": the INI CRC the
-// original code computes over those two files.
-const UnsignedInt kSelfTestINICRC = 0xE6F1EE14;
+// Tests/Native/Reference/xfer_crc_windows.txt, "startup": the INI CRC the
+// original code computes over GameData, Water, Weather and Science
+// (xfer_crc_inputs::kStartupSequence).
+const UnsignedInt kSelfTestINICRC = 0xF7C49578;
 // GameLOD.ini is required (and not in the INI CRC); its Low level is selected by
 // the user's Options.ini. ReallyLowMHz and DynamicGameLOD come from the same file.
 const char kGameLOD[] =
@@ -74,6 +80,74 @@ const char kGameLODPresets[] =
 	"LODPreset Low P3 800 TNT2 128\r\n"
 	"BenchProfile P4 2200 1.0 1.0 1.0\r\n";
 const char kOptions[] = "StaticGameLOD = Low\n";
+// Data\<language>\Language.ini (GetRegistryLanguage: "english" without a registry).
+const char kLanguage[] =
+	"Language\r\n"
+	"  UnicodeFontName = \"Arial Unicode MS\"\r\n"
+	"  LocalFontFile = NativeTest.ttf\r\n"
+	"  MilitaryCaptionSpeed = 2\r\n"
+	"  DefaultWindowFont = \"Times New Roman\" 12 Yes\r\n"
+	"End\r\n";
+
+// A compiled string table (data\<language>\Generals.csf): little-endian Int
+// fields and UTF-16LE strings with every unit bitwise inverted.
+struct CsfEntry
+{
+	const char *label;
+	std::u16string text;
+	const char *wave; // nullptr: a plain string
+};
+
+void appendInt(std::string &out, Int value)
+{
+	for (int shift = 0; shift < 32; shift += 8)
+		out.push_back(char(UnsignedInt(value) >> shift));
+}
+
+Int fourCC(const char (&id)[5])
+{
+	return Int((UnsignedInt(UnsignedByte(id[0])) << 24) | (UnsignedInt(UnsignedByte(id[1])) << 16)
+		| (UnsignedInt(UnsignedByte(id[2])) << 8) | UnsignedByte(id[3]));
+}
+
+std::string makeCsf(const std::vector<CsfEntry> &entries)
+{
+	std::string out;
+	appendInt(out, fourCC("CSF "));
+	appendInt(out, 3); // version
+	appendInt(out, Int(entries.size())); // labels
+	appendInt(out, Int(entries.size())); // strings
+	appendInt(out, 0); // skip
+	appendInt(out, 0); // language: US
+	for (const CsfEntry &entry : entries)
+	{
+		appendInt(out, fourCC("LBL "));
+		appendInt(out, 1);
+		appendInt(out, Int(std::strlen(entry.label)));
+		out += entry.label;
+		appendInt(out, fourCC(entry.wave ? "STRW" : "STR "));
+		appendInt(out, Int(entry.text.size()));
+		for (char16_t unit : entry.text)
+		{
+			out.push_back(char(~unit & 0xFF));
+			out.push_back(char((~unit >> 8) & 0xFF));
+		}
+		if (entry.wave)
+		{
+			appendInt(out, Int(std::strlen(entry.wave)));
+			out += entry.wave;
+		}
+	}
+	return out;
+}
+
+// U+1F600 is a surrogate pair in the file; a stored 0 unit ends a string.
+const std::vector<CsfEntry> kStrings =
+{
+	{ "GUI:NativeHello", u"H\u00e9llo \U0001F600", nullptr },
+	{ "GUI:NativeTruncated", std::u16string(u"Ab") + char16_t(0) + u"c", nullptr },
+	{ "SCIENCE:NativeTest", u"Native Science", "native.wav" },
+};
 
 int s_step = 0;
 
@@ -116,7 +190,7 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheGlobalData->m_windowed == TRUE, "-win (startup phase)");
 	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
-	expect(countIniFiles() == 6, "six INI files in the merged file system");
+	expect(countIniFiles() == 11, "eleven INI files in the merged file system");
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
 	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
@@ -131,6 +205,51 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	}
 	expect(TheGlobalData->m_maxParticleCount == 1234, "GameLOD.ini Low MaxParticleCount applied to GlobalData");
 	expect(TheGlobalData->m_useShadowVolumes == FALSE, "GameLOD.ini Low UseShadowVolumes applied to GlobalData");
+
+	// Water and weather INI (the morning set from Default\Water, the night one from Water).
+	expect(WaterSettings[TIME_OF_DAY_MORNING].m_skyTextureFile == "TSMorningSky.tga"
+		&& WaterSettings[TIME_OF_DAY_MORNING].m_waterRepeatCount == 4, "WaterSet Morning");
+	expect(WaterSettings[TIME_OF_DAY_NIGHT].m_waterDiffuseColor.alpha == 4, "WaterSet Night");
+	expect(TheWaterTransparency != nullptr && near(TheWaterTransparency->m_transparentWaterDepth, 3.5f), "WaterTransparency");
+	expect(TheWeatherSetting != nullptr && TheWeatherSetting->m_snowEnabled && near(TheWeatherSetting->m_snowBoxDimensions, 200.0f), "Weather");
+
+	// The CSF string table: UTF-16 decoded to native wide characters.
+	expect(TheGameText != nullptr, "TheGameText");
+	if (TheGameText != nullptr)
+	{
+		Bool exists = FALSE;
+		expect(TheGameText->fetch("GUI:NativeHello", &exists) == UnicodeString(L"H\u00e9llo \U0001F600") && exists,
+			"CSF string with a surrogate pair");
+		expect(TheGameText->fetch("GUI:NativeTruncated") == UnicodeString(L"Ab"), "CSF string ends at a stored 0 unit");
+		TheGameText->fetch("GUI:NativeMissing", &exists);
+		expect(!exists, "missing CSF label");
+	}
+
+	// The science store, its display name translated through the CSF table.
+	expect(TheScienceStore != nullptr, "TheScienceStore");
+	if (TheScienceStore != nullptr)
+	{
+		const ScienceType test = TheScienceStore->getScienceFromInternalName("SCIENCE_NativeTest");
+		const ScienceType followUp = TheScienceStore->getScienceFromInternalName("SCIENCE_NativeFollowUp");
+		UnicodeString name, description;
+		expect(test != SCIENCE_INVALID && followUp != SCIENCE_INVALID, "sciences from Default\\Science and Science");
+		expect(TheScienceStore->getNameAndDescription(test, name, description) && name == UnicodeString(L"Native Science"),
+			"science display name from the CSF table");
+		expect(TheScienceStore->isScienceGrantable(test) && TheScienceStore->getSciencePurchaseCost(followUp) == 2,
+			"science fields");
+	}
+
+	// GlobalLanguage from Data\English\Language.ini.
+	expect(TheGlobalLanguageData != nullptr, "TheGlobalLanguageData");
+	if (TheGlobalLanguageData != nullptr)
+	{
+		expect(TheGlobalLanguageData->m_unicodeFontName == "Arial Unicode MS", "Language UnicodeFontName");
+		expect(TheGlobalLanguageData->m_militaryCaptionSpeed == 2, "Language MilitaryCaptionSpeed");
+		expect(TheGlobalLanguageData->m_defaultWindowFont.name == "Times New Roman"
+			&& TheGlobalLanguageData->m_defaultWindowFont.size == 12 && TheGlobalLanguageData->m_defaultWindowFont.bold,
+			"Language DefaultWindowFont");
+		expect(TheGlobalLanguageData->m_localFonts.size() == 1, "Language LocalFontFile (listed, not registered natively)");
+	}
 	return ok;
 }
 
@@ -205,9 +324,16 @@ int main(int argc, char **argv)
 		fixture.reset(new headless::Fixture("headless_main"));
 		fixture->writeBig("INIZH.big", {
 			{ kGameDataPath, kDefaultGameData },
-			{ "Data\\INI\\Weather.ini", "Weather\r\nEnd\r\n" },
+			{ "Data\\INI\\Default\\Water.ini", xfer_crc_inputs::kDefaultWater },
+			{ "Data\\INI\\Default\\Weather.ini", xfer_crc_inputs::kDefaultWeather },
+			{ "Data\\INI\\Weather.ini", xfer_crc_inputs::kWeather },
+			{ "Data\\INI\\Default\\Science.ini", xfer_crc_inputs::kDefaultScience },
 			{ "Data\\INI\\GameLOD.ini", kGameLOD },
 		});
+		fixture->writeFile("Data/INI/Water.ini", xfer_crc_inputs::kWater);
+		fixture->writeFile("Data/INI/Science.ini", xfer_crc_inputs::kScience);
+		fixture->writeFile("Data/English/Language.ini", kLanguage);
+		fixture->writeFile("Data/English/Generals.csf", makeCsf(kStrings));
 		fixture->writeFile("Data/INI/GameLODPresets.ini", kGameLODPresets);
 		// The user's detail choice, in the user data folder GlobalData names.
 		fixture->writeFile("Command and Conquer Generals Zero Hour Data/Options.ini", kOptions);
@@ -279,8 +405,19 @@ int main(int argc, char **argv)
 			loaded = runStage("GameEngine::init: TheGameLODManager", [&startup] { startup.initGameLOD(); });
 		}
 		if (loaded)
+			loaded = runStage("GameEngine::init: Water/Weather INI", [&startup] { startup.initWaterWeather(); });
+		if (loaded)
+			loaded = runStage("GameEngine::init: TheGameText", [&startup] { startup.initGameText(); });
+		if (loaded)
+			loaded = runStage("GameEngine::init: TheScienceStore", [&startup] { startup.initScienceStore(); });
+		if (loaded)
 		{
-			step("GameEngine::init: Water/Weather INI, GameText...", "stop: not ported");
+			step("GameEngine::init: Multiplayer, Terrain, Roads INI", "skipped: not ported");
+			loaded = runStage("GameEngine::init: TheGlobalLanguageData", [&startup] { startup.initGlobalLanguage(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: TheAudio, FunctionLexicon, ModuleFactory...", "stop: not ported");
 			// The end of GameEngine::init closes the INI CRC (over the INI files
 			// loaded so far) and applies the INI frame limit to the pacer.
 			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));

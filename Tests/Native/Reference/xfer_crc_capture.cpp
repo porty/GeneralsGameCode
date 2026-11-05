@@ -203,5 +203,11 @@ int main()
 		loadIni(crc, kIniFiles[1]);
 		std::printf("gamedata %08X\n", crc.getCRC());
 	}
+	{
+		XferCRC crc;
+		for (unsigned i = 0; i < sizeof(kStartupSequence) / sizeof(kStartupSequence[0]); ++i)
+			loadIni(crc, kIniFiles[kStartupSequence[i]]);
+		std::printf("startup %08X\n", crc.getCRC());
+	}
 	return 0;
 }

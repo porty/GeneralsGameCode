@@ -21,6 +21,41 @@ static const char kGameDataOverride[] =
 	"  MaxCameraHeight = 400.0\r\n"
 	"End\r\n";
 
+// The rest of the CRC'd startup INI in GameEngine::init order: water, weather
+// (one Weather and one WaterTransparency block in all: a second one throws) and
+// the science store, whose display names translate through the CSF string table.
+static const char kDefaultWater[] =
+	"WaterSet Morning\r\n"
+	"  SkyTexture = TSMorningSky.tga\r\n"
+	"  WaterRepeatCount = 4\r\n"
+	"  UScrollPerMS = 0.0005\r\n"
+	"End\r\n"
+	"WaterTransparency\r\n"
+	"  TransparentWaterDepth = 3.5\r\n"
+	"  StandingWaterColor = R:10 G:20 B:30\r\n"
+	"End\r\n";
+static const char kWater[] =
+	"WaterSet Night\r\n"
+	"  DiffuseColor = R:1 G:2 B:3 A:4\r\n"
+	"End\r\n";
+static const char kDefaultWeather[] = "; the Weather block is in Weather.ini\r\n";
+static const char kWeather[] =
+	"Weather\r\n"
+	"  SnowEnabled = Yes\r\n"
+	"  SnowBoxDimensions = 200.0\r\n"
+	"End\r\n";
+static const char kDefaultScience[] =
+	"Science SCIENCE_NativeTest\r\n"
+	"  SciencePurchasePointCost = 1\r\n"
+	"  IsGrantable = Yes\r\n"
+	"  DisplayName = SCIENCE:NativeTest\r\n"
+	"End\r\n";
+static const char kScience[] =
+	"Science SCIENCE_NativeFollowUp\r\n"
+	"  PrerequisiteSciences = SCIENCE_NativeTest\r\n"
+	"  SciencePurchasePointCost = 2\r\n"
+	"End\r\n";
+
 // Line handling that reaches the CRC: comments (whole line and trailing, with
 // text after the ';'), blank lines, CR/LF and LF endings, control characters
 // turned into spaces, lengths of every residue mod 4, no trailing newline.
@@ -46,7 +81,16 @@ static const IniFile kIniFiles[] =
 	{ "Default/GameData.ini", kDefaultGameData, sizeof(kDefaultGameData) - 1 },
 	{ "GameData.ini", kGameDataOverride, sizeof(kGameDataOverride) - 1 },
 	{ "Lines.ini", kLines, sizeof(kLines) - 1 },
+	{ "Default/Water.ini", kDefaultWater, sizeof(kDefaultWater) - 1 },
+	{ "Water.ini", kWater, sizeof(kWater) - 1 },
+	{ "Default/Weather.ini", kDefaultWeather, sizeof(kDefaultWeather) - 1 },
+	{ "Weather.ini", kWeather, sizeof(kWeather) - 1 },
+	{ "Default/Science.ini", kDefaultScience, sizeof(kDefaultScience) - 1 },
+	{ "Science.ini", kScience, sizeof(kScience) - 1 },
 };
+// native_headless_main --selftest's INI CRC: kIniFiles in this order (GlobalData,
+// water, weather, science; GameLOD and the language are not CRC'd).
+static const unsigned kStartupSequence[] = { 0, 1, 3, 4, 5, 6, 7, 8 };
 
 // Raw xferUser buffers: bytes 0x01.. of every length 0..9 (all tails mod 4).
 static const unsigned kRawMaxLength = 9;

@@ -43,7 +43,11 @@
 //         Includes
 //----------------------------------------------------------------------------
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "GameClient/GameText.h"
 #include "Common/Language.h"
@@ -56,6 +60,7 @@
 #include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/version.h"
+#include "Common/LegacyUnicode.h"
 
 
 
@@ -117,6 +122,8 @@ struct CSFHeader
 	Int langid;
 
 };
+// The file layout: six little-endian 32-bit fields on every platform.
+static_assert(sizeof(CSFHeader) == 24, "CSFHeader is read from .csf files");
 
 //===============================
 // struct NoString
@@ -914,6 +921,13 @@ Bool GameTextManager::parseCSF( const Char *filename )
 
 		file->read ( &len, sizeof ( Int ) );
 
+		// TheSuperHackers @bugfix Reject labels and counts the buffers cannot hold
+		// instead of writing past them (malformed files only).
+		if ( len < 0 || len >= MAX_UITEXT_LENGTH || listCount >= m_textCount )
+		{
+			goto quit;
+		}
+
 		if ( len )
 		{
 			file->read ( m_buffer, len );
@@ -942,27 +956,35 @@ Bool GameTextManager::parseCSF( const Char *filename )
 
 		 	file->read ( &len, sizeof ( Int ) );
 
+			if ( len < 0 || len >= MAX_UITEXT_LENGTH )
+			{
+				goto quit;
+			}
+
+			// TheSuperHackers @bugfix The strings are UTF-16LE units, each bitwise
+			// inverted. They were read straight into the WideChar buffer, which only
+			// works where WideChar is 16 bits; read the bytes and decode them instead.
+			// As before, a unit stored as 0 ends the string.
+			std::vector<unsigned char> units( len * 2 );
 			if ( len )
 			{
-				file->read ( m_tbuffer, len*sizeof(WideChar) );
+				file->read ( &units[0], len * 2 );
 			}
 
 			if ( num == 0 )
 			{
 				// only use the first string found
-				m_tbuffer[len] = 0;
-
+				Int textUnits = 0;
+				while ( textUnits < len && (units[textUnits * 2] | units[textUnits * 2 + 1]) != 0 )
 				{
-					WideChar *ptr;
-
-					ptr = m_tbuffer;
-
-					while ( *ptr )
-					{
-						*ptr = ~*ptr;
-						ptr++;
-					}
+					units[textUnits * 2] = ~units[textUnits * 2];
+					units[textUnits * 2 + 1] = ~units[textUnits * 2 + 1];
+					++textUnits;
 				}
+
+				std::vector<WideChar> text;
+				LegacyUnicode::decode( units.empty() ? nullptr : &units[0], textUnits, text );
+				memcpy( m_tbuffer, &text[0], text.size() * sizeof(WideChar) );
 
 				stripSpaces ( m_tbuffer );
 				m_stringInfo[listCount].text = m_tbuffer;
@@ -971,6 +993,10 @@ Bool GameTextManager::parseCSF( const Char *filename )
 			if ( id == CSF_STRINGWITHWAVE )
 			{
 			 	file->read ( &len, sizeof ( Int ) );
+				if ( len < 0 || len >= MAX_UITEXT_LENGTH )
+				{
+					goto quit;
+				}
 				if ( len )
 				{
 					file->read ( m_buffer, len );

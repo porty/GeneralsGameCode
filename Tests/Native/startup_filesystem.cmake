@@ -50,6 +50,8 @@ add_library(native_unported_owners STATIC
  Headless/unported/game_engine.cpp
  Headless/unported/game_logic.cpp
  Headless/unported/game_state.cpp
+ Headless/unported/keyboard.cpp
+ Headless/unported/mouse.cpp
  Headless/unported/player_list.cpp
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp

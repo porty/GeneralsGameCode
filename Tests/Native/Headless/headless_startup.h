@@ -92,4 +92,12 @@ private:
 	std::string m_previous;
 };
 
+// Runs this executable again with the given arguments (argv[1..]) and extra
+// environment variables, and returns its exit status (-1 if it could not run or
+// did not exit). The engine reads the command line and environment when the
+// process starts (GameDebugInit can run before main), so a harness that needs
+// different ones prepares them and starts a new process, as a launcher would.
+int runSelf(const std::vector<std::string> &args,
+	const std::vector<std::pair<std::string, std::string> > &environment);
+
 } // namespace headless

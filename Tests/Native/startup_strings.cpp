@@ -11,6 +11,15 @@ CriticalSection *TheMemoryPoolCriticalSection = &poolLock;
 CriticalSection *TheDmaCriticalSection = &dmaLock;
 CriticalSection *TheAsciiStringCriticalSection = &asciiLock;
 CriticalSection *TheUnicodeStringCriticalSection = &unicodeLock;
+// initMemoryManager's debug hook. The engine's (Debug.cpp) also parses the
+// command line into GlobalData, whose memory pools this minimal pool table does
+// not have; this test checks strings and name keys only.
+#ifdef ALLOW_DEBUG_UTILS
+DEBUG_EXTERN_C void GameDebugInit(int flags)
+{
+ if (DebugGetFlags() == 0) DebugInit(flags);
+}
+#endif
 #ifndef DISABLE_GAMEMEMORY // RTS_BUILD_OPTION_ASAN builds use the null allocator
 void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
 void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)

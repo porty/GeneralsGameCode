@@ -45,9 +45,7 @@ add_library(native_startup_strings STATIC
  # Exactly one of these is non-empty: GameMemoryNull.cpp when DISABLE_GAMEMEMORY.
  ../../Core/GameEngine/Source/Common/System/GameMemory.cpp
  ../../Core/GameEngine/Source/Common/System/GameMemoryNull.cpp
- ../../GeneralsMD/Code/GameEngine/Source/Common/NameKeyGenerator.cpp
- # Native stand-in for Debug.cpp's GameDebugInit (window/keyboard hooks).
- Headless/game_debug_native.cpp)
+ ../../GeneralsMD/Code/GameEngine/Source/Common/NameKeyGenerator.cpp)
 target_include_directories(native_startup_strings PUBLIC
  ../../GeneralsMD/Code/GameEngine/Include ../../Core/GameEngine/Include
  ../../Core/Libraries/Source/Lib/Include ../../Core/Libraries/Source/WWVegas)
@@ -56,6 +54,9 @@ target_link_libraries(native_startup_strings PUBLIC deps_utility core_debug Thre
 target_compile_definitions(native_startup_strings PUBLIC RTS_ZEROHOUR=1)
 rts_native_startup_slice(native_startup_strings)
 add_executable(native_startup_strings_test startup_strings.cpp)
+# initMemoryManager calls the engine's GameDebugInit (Debug.cpp, in the
+# engine-init slice with its GlobalData and command line closure), which
+# native_startup_strings pulls in.
 target_link_libraries(native_startup_strings_test PRIVATE native_startup_strings)
 rts_native_gc_sections(native_startup_strings_test)
 add_test(NAME native_startup_strings COMMAND native_startup_strings_test)

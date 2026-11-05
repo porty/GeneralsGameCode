@@ -16,8 +16,15 @@
 //       RTS_BUILD_OPTION_ASAN builds, which use the null allocator.
 //
 // Game options are the production command line (-win, -noaudio, -xres 800,
-// -setCwd DIR, -useCwd, ...), parsed by CommandLine.cpp in its two production phases. The
-// entry always adds -headless, as a headless process has no window.
+// -setCwd DIR, -useCwd, ...), parsed by CommandLine.cpp in its two production
+// phases. The engine reads the command line (and the environment, for the user
+// data folder) when the process starts: GameDebugInit parses it from the first
+// allocation, which can precede main. So this entry is a launcher: it prepares
+// the game command line (always -headless, as a headless process has no window;
+// -setCwd for --root and the self-test fixture; the fixture's environment) and
+// runs itself with it, adding --run, which unknown-option parsing ignores:
+//   native_headless_main --run [--selftest] [--pool-report FILE] [game options]
+//       the prepared process: the command line is used as given.
 #include "Headless/headless_startup.h"
 #include "Reference/xfer_crc_inputs.h"
 
@@ -277,7 +284,7 @@ bool runStage(const char *what, Stage stage)
 
 int usage(const char *argv0)
 {
-	std::fprintf(stderr, "usage: %s [--selftest | --root DIR] [--pool-report FILE] [game options]\n", argv0);
+	std::fprintf(stderr, "usage: %s [--selftest | --root DIR | --run] [--pool-report FILE] [game options]\n", argv0);
 	return 2;
 }
 
@@ -288,13 +295,14 @@ int main(int argc, char **argv)
 	bool selftest = false;
 	const char *root = nullptr;
 	const char *poolReport = nullptr;
+	bool run = false;
 	std::vector<std::string> gameArgs;
-	gameArgs.push_back(argv[0]);
-	gameArgs.push_back("-headless");
 	for (int i = 1; i < argc; ++i)
 	{
 		if (std::strcmp(argv[i], "--selftest") == 0)
 			selftest = true;
+		else if (std::strcmp(argv[i], "--run") == 0)
+			run = true;
 		else if (std::strcmp(argv[i], "--root") == 0)
 		{
 			if (i + 1 >= argc)
@@ -312,51 +320,64 @@ int main(int argc, char **argv)
 		else
 			gameArgs.push_back(argv[i]); // production options, unknown ones ignored as on Windows
 	}
-	if (selftest && root != nullptr)
+	if ((selftest || run) && root != nullptr)
 		return usage(argv[0]);
 
-	std::unique_ptr<headless::Fixture> fixture;
-	if (selftest)
+	if (!run)
 	{
-		// The fixture's root is the game directory (-setCwd); production otherwise
-		// switches to the executable's directory, and -useCwd would restore the
-		// directory the process started in.
-		fixture.reset(new headless::Fixture("headless_main"));
-		fixture->writeBig("INIZH.big", {
-			{ kGameDataPath, kDefaultGameData },
-			{ "Data\\INI\\Default\\Water.ini", xfer_crc_inputs::kDefaultWater },
-			{ "Data\\INI\\Default\\Weather.ini", xfer_crc_inputs::kDefaultWeather },
-			{ "Data\\INI\\Weather.ini", xfer_crc_inputs::kWeather },
-			{ "Data\\INI\\Default\\Science.ini", xfer_crc_inputs::kDefaultScience },
-			{ "Data\\INI\\GameLOD.ini", kGameLOD },
-		});
-		fixture->writeFile("Data/INI/Water.ini", xfer_crc_inputs::kWater);
-		fixture->writeFile("Data/INI/Science.ini", xfer_crc_inputs::kScience);
-		fixture->writeFile("Data/English/Language.ini", kLanguage);
-		fixture->writeFile("Data/English/Generals.csf", makeCsf(kStrings));
-		fixture->writeFile("Data/INI/GameLODPresets.ini", kGameLODPresets);
-		// The user's detail choice, in the user data folder GlobalData names.
-		fixture->writeFile("Command and Conquer Generals Zero Hour Data/Options.ini", kOptions);
-		fixture->writeFile("Data/INI/GameData.ini", kGameDataOverride);
-		// RTS_DEBUG builds also load (and require) GameDataDebug, as GameEngine::init does.
-		fixture->writeFile("Data/INI/GameDataDebug.ini", "GameData\r\nEnd\r\n");
-		// GlobalData creates its user data folder; keep it inside the fixture.
-		setenv("XDG_DATA_HOME", fixture->root().c_str(), 1);
-		setenv("HOME", fixture->root().c_str(), 1);
-		gameArgs.push_back("-setCwd");
-		gameArgs.push_back(fixture->root());
-		gameArgs.push_back("-win");
-		gameArgs.push_back("-xres");
-		gameArgs.push_back("1024");
+		// Launcher: prepare the game command line and environment, then run them.
+		std::vector<std::string> childArgs(1, "-headless");
+		std::vector<std::pair<std::string, std::string> > environment;
+		std::unique_ptr<headless::Fixture> fixture;
+		if (selftest)
+		{
+			// The fixture's root is the game directory (-setCwd); production otherwise
+			// switches to the executable's directory, and -useCwd would restore the
+			// directory the process started in.
+			fixture.reset(new headless::Fixture("headless_main"));
+			fixture->writeBig("INIZH.big", {
+				{ kGameDataPath, kDefaultGameData },
+				{ "Data\\INI\\Default\\Water.ini", xfer_crc_inputs::kDefaultWater },
+				{ "Data\\INI\\Default\\Weather.ini", xfer_crc_inputs::kDefaultWeather },
+				{ "Data\\INI\\Weather.ini", xfer_crc_inputs::kWeather },
+				{ "Data\\INI\\Default\\Science.ini", xfer_crc_inputs::kDefaultScience },
+				{ "Data\\INI\\GameLOD.ini", kGameLOD },
+			});
+			fixture->writeFile("Data/INI/Water.ini", xfer_crc_inputs::kWater);
+			fixture->writeFile("Data/INI/Science.ini", xfer_crc_inputs::kScience);
+			fixture->writeFile("Data/English/Language.ini", kLanguage);
+			fixture->writeFile("Data/English/Generals.csf", makeCsf(kStrings));
+			fixture->writeFile("Data/INI/GameLODPresets.ini", kGameLODPresets);
+			// The user's detail choice, in the user data folder GlobalData names.
+			fixture->writeFile("Command and Conquer Generals Zero Hour Data/Options.ini", kOptions);
+			fixture->writeFile("Data/INI/GameData.ini", kGameDataOverride);
+			// RTS_DEBUG builds also load (and require) GameDataDebug, as GameEngine::init does.
+			fixture->writeFile("Data/INI/GameDataDebug.ini", "GameData\r\nEnd\r\n");
+			// GlobalData creates its user data folder; keep it inside the fixture.
+			environment.push_back(std::make_pair(std::string("XDG_DATA_HOME"), fixture->root()));
+			environment.push_back(std::make_pair(std::string("HOME"), fixture->root()));
+			const char *const options[] = { "-setCwd", fixture->root().c_str(), "-win", "-xres", "1024" };
+			childArgs.insert(childArgs.end(), options, options + ARRAY_SIZE(options));
+		}
+		else if (root != nullptr)
+		{
+			childArgs.push_back("-setCwd");
+			childArgs.push_back(root);
+		}
+		childArgs.insert(childArgs.end(), gameArgs.begin(), gameArgs.end());
+		childArgs.push_back("--run");
+		if (selftest)
+			childArgs.push_back("--selftest");
+		if (poolReport != nullptr)
+		{
+			childArgs.push_back("--pool-report");
+			childArgs.push_back(poolReport);
+		}
+		const int status = headless::runSelf(childArgs, environment);
+		if (status < 0)
+			std::fprintf(stderr, "%s: cannot run the prepared process\n", argv[0]);
+		return status < 0 ? 1 : status;
 	}
-	else if (root != nullptr)
-	{
-		gameArgs.push_back("-setCwd");
-		gameArgs.push_back(root);
-	}
-	std::vector<char *> gameArgv;
-	for (size_t i = 0; i < gameArgs.size(); ++i)
-		gameArgv.push_back(&gameArgs[i][0]);
 
 	// WinMain
 	Debug::Initialize();
@@ -366,7 +387,8 @@ int main(int argc, char **argv)
 	headless::Startup startup;
 	startup.initMemory();
 	step("WinMain: critical sections, initMemoryManager", "ok");
-	startup.parseCommandLineForStartup(int(gameArgv.size()), &gameArgv[0]);
+	// The process's own command line: the one GameDebugInit may already have parsed.
+	startup.parseCommandLineForStartup(argc, argv);
 	step("WinMain: CommandLine::parseCommandLineForStartup", "ok");
 	step("WinMain: window, minidump, client instance", "skipped (headless)");
 	// Set up version info: the values GeneralsMD/Code/Main/CMakeLists.txt writes to
@@ -452,8 +474,6 @@ int main(int argc, char **argv)
 	TheVersion = nullptr;
 	startup.shutdownMemory();
 	step("WinMain: shutdownMemoryManager", "ok");
-	fixture.reset();
-
 	if (exitCode != 0)
 		std::fprintf(stderr, selftest ? "selftest failed\n" : "no Zero Hour GameData INI under the start directory\n");
 	return exitCode;

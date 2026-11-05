@@ -37,8 +37,10 @@ public:
 	static void parseCommandLineForEngineInit();
 
 #ifndef _WIN32
-	// Records the process arguments, which Windows builds read from the CRT's
-	// __argc/__argv. Call from main() before parsing; argv[0] is the executable.
+	// Replaces the process arguments, which parsing otherwise reads from the OS
+	// (Windows builds: the CRT's __argc/__argv); argv[0] is the executable and
+	// null argv restores the OS arguments. A startup phase that already ran from
+	// the OS arguments (GameDebugInit, before main) is parsed again from these.
 	static void setProcessArguments(int argc, char **argv);
 #endif
 

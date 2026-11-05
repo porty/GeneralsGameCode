@@ -31,6 +31,9 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/CommandLine.h"
+#ifndef _WIN32
+#include "Utility/process_arguments.h"
+#endif
 #include "Common/CRCDebug.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/version.h"
@@ -1395,15 +1398,30 @@ static CommandLineParam paramsForEngineInit[] =
 };
 
 #ifndef _WIN32
-// Native processes have no CRT argument globals (__argc/__argv); main() records
-// its arguments with CommandLine::setProcessArguments before any parsing.
+// Native processes have no CRT argument globals (__argc/__argv). Parsing reads
+// the process arguments from the OS (getProcessArguments), which works before
+// main as __argv does; main() may replace them with setProcessArguments.
+static bool s_hasProcessArguments = false;
 static int s_processArgc = 0;
 static char **s_processArgv = nullptr;
 
 void CommandLine::setProcessArguments(int argc, char **argv)
 {
+	s_hasProcessArguments = argv != nullptr;
 	s_processArgc = argc;
 	s_processArgv = argv;
+
+	// GameDebugInit (DEBUG_LOGGING) parses the startup phase from the first
+	// allocation, which can precede main, so it may already have parsed the OS
+	// arguments. Arguments given by main replace those: the startup phase is
+	// parsed again from them. Its handlers assign settings, so options present in
+	// both keep their values; the working directory is applied again.
+	if (TheGlobalData != nullptr && TheGlobalData->m_commandLineData.m_hasParsedCommandLineForStartup
+		&& !TheGlobalData->m_commandLineData.m_hasParsedCommandLineForEngineInit)
+	{
+		TheWritableGlobalData->m_commandLineData.m_hasParsedCommandLineForStartup = false;
+		TheWritableGlobalData->m_commandLineData.m_parsedArguments.clear();
+	}
 }
 #endif
 
@@ -1416,6 +1434,11 @@ static void parseCommandLine(const CommandLineParam* params, int numParams, Bool
 #else
 	int argc = s_processArgc;
 	char **argv = s_processArgv;
+	if (!s_hasProcessArguments && !getProcessArguments(argc, argv))
+	{
+		argc = 0;
+		argv = nullptr;
+	}
 #endif
 	if (argc > 0)
 	{

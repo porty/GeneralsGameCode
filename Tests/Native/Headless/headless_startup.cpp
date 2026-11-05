@@ -22,14 +22,14 @@
 #include "GameClient/Water.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
+#include "Utility/executable_path.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-
-// WinMain.cpp's string table paths, which GameText reads.
-const Char *g_strFile = "data\\Generals.str";
-const Char *g_csfFile = "data\\%s\\Generals.csf";
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace headless {
 
@@ -314,6 +314,39 @@ void Fixture::writeBig(const std::string &relativePath,
 	appendBigEndian32(big, uint32_t(entries.size()));
 	appendBigEndian32(big, firstData);
 	writeFile(relativePath, big + directory + data);
+}
+
+//-----------------------------------------------------------------------------
+
+int runSelf(const std::vector<std::string> &args,
+	const std::vector<std::pair<std::string, std::string> > &environment)
+{
+	char self[4096];
+	if (!getExecutablePath(self, sizeof(self)))
+		return -1;
+	// Prepared before fork: the child only sets the environment and execs.
+	std::vector<std::string> arguments(1, std::string(self));
+	arguments.insert(arguments.end(), args.begin(), args.end());
+	std::vector<char *> argv;
+	for (size_t i = 0; i < arguments.size(); ++i)
+		argv.push_back(&arguments[i][0]);
+	argv.push_back(nullptr);
+
+	std::fflush(nullptr);
+	const pid_t child = fork();
+	if (child < 0)
+		return -1;
+	if (child == 0)
+	{
+		for (size_t i = 0; i < environment.size(); ++i)
+			setenv(environment[i].first.c_str(), environment[i].second.c_str(), 1);
+		execv(self, &argv[0]);
+		_exit(127);
+	}
+	int status = 0;
+	if (waitpid(child, &status, 0) != child || !WIFEXITED(status))
+		return -1;
+	return WEXITSTATUS(status);
 }
 
 } // namespace headless

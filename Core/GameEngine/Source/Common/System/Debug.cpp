@@ -23,7 +23,11 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 // SYSTEM INCLUDES
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 
 // USER INCLUDES
@@ -42,17 +46,24 @@
 #include "GameClient/GameText.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/Mouse.h"
-#if defined(DEBUG_STACKTRACE) || defined(IG_DEBUG_STACKTRACE)
+// The stack dumper (StackDump.cpp, dbghelp) is Windows-only; native builds
+// write crash reports and debug crashes without a stack.
+#if defined(_WIN32) && (defined(DEBUG_STACKTRACE) || defined(IG_DEBUG_STACKTRACE))
 	#include "Common/StackDump.h"
+	#define RTS_GAME_STACKDUMP 1
 #endif
-#ifdef RTS_ENABLE_CRASHDUMP
+// MiniDumper (dbghelp) is Windows-only too.
+#if defined(_WIN32) && defined(RTS_ENABLE_CRASHDUMP)
 #include "MiniDumper/MiniDumper.h"
+	#define RTS_GAME_MINIDUMP 1
 #endif
 
 
 // Horrible reference, but we really, really need to know if we are windowed.
 extern bool DX8Wrapper_IsWindowed;
+#ifdef _WIN32
 extern HWND ApplicationHWnd;
+#endif
 
 extern const char *gAppPrefix; /// So WB can have a different log file name.
 
@@ -75,10 +86,14 @@ static bool queryIgnoreAsserts()
 // ----------------------------------------------------------------------------
 static void *queryMainWindow()
 {
+#ifdef _WIN32
 	return ApplicationHWnd;
+#else
+	return nullptr; // no native window
+#endif
 }
 
-#ifdef DEBUG_STACKTRACE
+#if defined(DEBUG_STACKTRACE) && defined(RTS_GAME_STACKDUMP)
 // ----------------------------------------------------------------------------
 static void handleStackDump(void (*output)(const char *line))
 {
@@ -128,7 +143,7 @@ void GameDebugInit(int flags)
 
 	DebugSetIgnoreAssertsQuery(queryIgnoreAsserts);
 	DebugSetMainWindowQuery(queryMainWindow);
-#ifdef DEBUG_STACKTRACE
+#if defined(DEBUG_STACKTRACE) && defined(RTS_GAME_STACKDUMP)
 	DebugSetStackDumpHandler(handleStackDump);
 #endif
 	DebugSetCrashIgnoredHandler(handleCrashIgnored);
@@ -193,7 +208,7 @@ static const char *getCurrentTimeString()
 
 static void TriggerMiniDump()
 {
-#ifdef RTS_ENABLE_CRASHDUMP
+#ifdef RTS_GAME_MINIDUMP
 	if (TheMiniDumper && TheMiniDumper->IsInitialized())
 	{
 		// Create both minimal and full memory dumps
@@ -216,11 +231,13 @@ void ReleaseCrash(const char *reason)
 
 	/// do additional reporting on the crash, if possible
 
+#ifdef _WIN32
 	if (!DX8Wrapper_IsWindowed) {
 		if (ApplicationHWnd) {
 			ShowWindow(ApplicationHWnd, SW_HIDE);
 		}
 	}
+#endif
 
 	TriggerMiniDump();
 
@@ -254,30 +271,38 @@ void ReleaseCrash(const char *reason)
 	if (theReleaseCrashLogFile)
 	{
 		fprintf(theReleaseCrashLogFile, "Release Crash at %s; Reason %s\n", getCurrentTimeString(), reason);
+#ifdef _WIN32 // FillStackAddresses/StackDumpFromAddresses: dbghelp
 		fprintf(theReleaseCrashLogFile, "\nLast error:\n%s\n\nCurrent stack:\n", g_LastErrorDump.str());
 		const int STACKTRACE_SIZE	= 12;
 		const int STACKTRACE_SKIP = 6;
 		void* stacktrace[STACKTRACE_SIZE];
 		::FillStackAddresses(stacktrace, STACKTRACE_SIZE, STACKTRACE_SKIP);
 		::StackDumpFromAddresses(stacktrace, STACKTRACE_SIZE, releaseCrashLogOutput);
+#endif
 
 		fflush(theReleaseCrashLogFile);
 		fclose(theReleaseCrashLogFile);
 		theReleaseCrashLogFile = nullptr;
 	}
 
+#ifdef _WIN32
 	if (!DX8Wrapper_IsWindowed) {
 		if (ApplicationHWnd) {
 			ShowWindow(ApplicationHWnd, SW_HIDE);
 		}
 	}
+#endif
 
 #if defined(RTS_DEBUG)
 	/* static */ char buff[8192]; // not so static so we can be threadsafe
 	snprintf(buff, 8192, "Sorry, a serious error occurred. (%s)", reason);
 	if (crashHandler == nullptr && !(TheGlobalData && TheGlobalData->m_headless))
 	{
+#ifdef _WIN32
 		::MessageBox(nullptr, buff, "Technical Difficulties...", MB_OK|MB_SYSTEMMODAL|MB_ICONERROR);
+#else
+		fprintf(stderr, "%s\n", buff); // no native message box
+#endif
 	}
 #else
 // crash error messaged changed 3/6/03 BGC
@@ -287,9 +312,13 @@ void ReleaseCrash(const char *reason)
 // crash error message changed again 8/22/03 M Lorenzen... made this message box modal to the system so it will appear on top of any task-modal windows, splash-screen, etc.
 	if (crashHandler == nullptr && !(TheGlobalData && TheGlobalData->m_headless))
 	{
+#ifdef _WIN32
 		::MessageBox(nullptr, "You have encountered a serious error.  Serious errors can be caused by many things including viruses, overheated hardware and hardware that does not meet the minimum specifications for the game. Please visit the forums at www.generals.ea.com for suggested courses of action or consult your manual for Technical Support contact information.",
 			"Technical Difficulties...",
 			MB_OK|MB_SYSTEMMODAL|MB_ICONERROR);
+#else
+		fprintf(stderr, "Technical Difficulties...: a serious error occurred (%s)\n", reason); // no native message box
+#endif
 	}
 
 
@@ -320,15 +349,21 @@ void ReleaseCrashLocalized(const AsciiString& p, const AsciiString& m)
 
 	/// do additional reporting on the crash, if possible
 
+#ifdef _WIN32
 	if (!DX8Wrapper_IsWindowed) {
 		if (ApplicationHWnd) {
 			ShowWindow(ApplicationHWnd, SW_HIDE);
 		}
 	}
+#endif
 
 	if (crashHandler == nullptr && !(TheGlobalData && TheGlobalData->m_headless))
 	{
+#ifdef _WIN32
 		::MessageBoxW(nullptr, mesg.str(), prompt.str(), MB_OK | MB_SYSTEMMODAL | MB_ICONERROR);
+#else
+		fprintf(stderr, "%ls: %ls\n", prompt.str(), mesg.str()); // no native message box
+#endif
 	}
 
 	char prevbuf[ _MAX_PATH ];
@@ -358,11 +393,13 @@ void ReleaseCrashLocalized(const AsciiString& p, const AsciiString& m)
 	{
 		fprintf(theReleaseCrashLogFile, "Release Crash at %s; Reason %ls\n", getCurrentTimeString(), mesg.str());
 
+#ifdef _WIN32 // FillStackAddresses/StackDumpFromAddresses: dbghelp
 		const int STACKTRACE_SIZE	= 12;
 		const int STACKTRACE_SKIP = 6;
 		void* stacktrace[STACKTRACE_SIZE];
 		::FillStackAddresses(stacktrace, STACKTRACE_SIZE, STACKTRACE_SKIP);
 		::StackDumpFromAddresses(stacktrace, STACKTRACE_SIZE, releaseCrashLogOutput);
+#endif
 
 		fflush(theReleaseCrashLogFile);
 		fclose(theReleaseCrashLogFile);

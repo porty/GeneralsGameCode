@@ -99,7 +99,10 @@ set_tests_properties(native_random_value PROPERTIES TIMEOUT 30 ENVIRONMENT RTS_A
 # TheGameLODManager (GameLOD.cpp, with the headless testMinimumRequirements: CPU
 # and memory from CPUDetectClass, no display chipset), the water and weather
 # INI settings (INIWater.cpp, Water.cpp, Snow.cpp), TheGameText (GameText.cpp,
-# LanguageFilter.cpp) and TheGlobalLanguageData (GlobalLanguage.cpp).
+# LanguageFilter.cpp) and TheGlobalLanguageData (GlobalLanguage.cpp). The engine's
+# GameDebugInit (Debug.cpp: assert policy, startup command line, client instance
+# and log file) is here because it needs GlobalData, CommandLine and GameText;
+# Headless/main_globals.cpp has WinMain's gAppPrefix and string table paths.
 add_library(native_startup_engineinit STATIC
  ../../Core/GameEngine/Source/Common/MessageStream.cpp
  ../../GeneralsMD/Code/GameEngine/Source/Common/GameLOD.cpp
@@ -109,8 +112,13 @@ add_library(native_startup_engineinit STATIC
  ../../Core/GameEngine/Source/GameClient/GameText.cpp
  ../../Core/GameEngine/Source/GameClient/LanguageFilter.cpp
  ../../Core/GameEngine/Source/GameClient/GlobalLanguage.cpp
+ ../../Core/GameEngine/Source/Common/System/Debug.cpp
+ Headless/main_globals.cpp
  Headless/minimum_requirements.cpp)
 target_link_libraries(native_startup_engineinit PUBLIC native_startup_framepacer core_wwlib)
+# The allocator in the bottom slice calls GameDebugInit: close the static-library
+# cycle so the linker searches this archive again after native_startup_strings.
+target_link_libraries(native_startup_strings INTERFACE native_startup_engineinit)
 rts_native_startup_slice(native_startup_engineinit)
 target_include_directories(native_startup_engineinit PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_engineinit)

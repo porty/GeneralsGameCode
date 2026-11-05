@@ -11,14 +11,17 @@
 #include "Common/INI.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/MessageStream.h"
+#include "Common/MultiplayerSettings.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/RandomValue.h"
 #include "Common/Science.h"
 #include "Common/SubsystemInterface.h"
+#include "Common/TerrainTypes.h"
 #include "Common/XferCRC.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Snow.h"
+#include "GameClient/TerrainRoads.h"
 #include "GameClient/Water.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
@@ -157,6 +160,20 @@ void Startup::initScienceStore()
 		m_xferCRC, "TheScienceStore");
 }
 
+void Startup::initMultiplayerTerrainRoads()
+{
+	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
+	TheMultiplayerSettings = MSGNEW("GameEngineSubsystem") MultiplayerSettings();
+	TheSubsystemList->initSubsystem(TheMultiplayerSettings, "Data\\INI\\Default\\Multiplayer",
+		"Data\\INI\\Multiplayer", m_xferCRC, "TheMultiplayerSettings");
+	TheTerrainTypes = MSGNEW("GameEngineSubsystem") TerrainTypeCollection();
+	TheSubsystemList->initSubsystem(TheTerrainTypes, "Data\\INI\\Default\\Terrain", "Data\\INI\\Terrain",
+		m_xferCRC, "TheTerrainTypes");
+	TheTerrainRoads = MSGNEW("GameEngineSubsystem") TerrainRoadCollection();
+	TheSubsystemList->initSubsystem(TheTerrainRoads, "Data\\INI\\Default\\Roads", "Data\\INI\\Roads",
+		m_xferCRC, "TheTerrainRoads");
+}
+
 void Startup::initGlobalLanguage()
 {
 	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
@@ -191,6 +208,9 @@ void Startup::shutdownFileSystems()
 		TheLocalFileSystem = nullptr;
 		TheGameText = nullptr;
 		TheScienceStore = nullptr;
+		TheMultiplayerSettings = nullptr;
+		TheTerrainTypes = nullptr;
+		TheTerrainRoads = nullptr;
 		TheGlobalLanguageData = nullptr;
 
 		// The settings the water and weather INI create; the W3D water renderer and

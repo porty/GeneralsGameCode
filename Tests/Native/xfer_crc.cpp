@@ -58,6 +58,26 @@ const FieldParse kSinkFields[] =
 	{ "IsGrantable",          INI::parseAsciiString, nullptr, 0 },
 	{ "DisplayName",          INI::parseAsciiString, nullptr, 0 },
 	{ "PrerequisiteSciences", INI::parseAsciiString, nullptr, 0 },
+	{ "StartCountdownTimer",  INI::parseAsciiString, nullptr, 0 },
+	{ "MaxBeaconsPerPlayer",  INI::parseAsciiString, nullptr, 0 },
+	{ "UseShroud",            INI::parseAsciiString, nullptr, 0 },
+	{ "ShowRandomColor",      INI::parseAsciiString, nullptr, 0 },
+	{ "RGBColor",             INI::parseAsciiString, nullptr, 0 },
+	{ "RGBNightColor",        INI::parseAsciiString, nullptr, 0 },
+	{ "TooltipName",          INI::parseAsciiString, nullptr, 0 },
+	{ "Default",              INI::parseAsciiString, nullptr, 0 },
+	{ "Texture",              INI::parseAsciiString, nullptr, 0 },
+	{ "Class",                INI::parseAsciiString, nullptr, 0 },
+	{ "BlendEdges",           INI::parseAsciiString, nullptr, 0 },
+	{ "RestrictConstruction", INI::parseAsciiString, nullptr, 0 },
+	{ "RoadWidth",            INI::parseAsciiString, nullptr, 0 },
+	{ "RoadWidthInTexture",   INI::parseAsciiString, nullptr, 0 },
+	{ "BridgeScale",          INI::parseAsciiString, nullptr, 0 },
+	{ "RadarColor",           INI::parseAsciiString, nullptr, 0 },
+	{ "BridgeModelName",      INI::parseAsciiString, nullptr, 0 },
+	{ "NumFXPerType",         INI::parseAsciiString, nullptr, 0 },
+	{ "TowerObjectNameFromLeft", INI::parseAsciiString, nullptr, 0 },
+	{ "TransitionToOCL",      INI::parseAsciiString, nullptr, 0 },
 	{ nullptr,                nullptr,               nullptr, 0 }
 };
 
@@ -78,7 +98,8 @@ void loadIni(XferCRC &crc, const IniFile &file)
 
 INIBlockParse findINIBlockParse(const char *token)
 {
-	static const char *const kBlocks[] = { "Test", "GameData", "WaterSet", "WaterTransparency", "Weather", "Science" };
+	static const char *const kBlocks[] = { "Test", "GameData", "WaterSet", "WaterTransparency", "Weather", "Science",
+		"MultiplayerSettings", "MultiplayerColor", "MultiplayerStartingMoneyChoice", "Terrain", "Road", "Bridge" };
 	for (const char *block : kBlocks)
 		if (std::strcmp(token, block) == 0)
 			return parseSinkBlock;

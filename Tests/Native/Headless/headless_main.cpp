@@ -35,12 +35,15 @@
 #include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/MessageStream.h"
+#include "Common/MultiplayerSettings.h"
 #include "Common/INIException.h"
 #include "Common/RandomValue.h"
 #include "Common/Science.h"
+#include "Common/TerrainTypes.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Snow.h"
+#include "GameClient/TerrainRoads.h"
 #include "GameClient/Water.h"
 #include "Common/version.h"
 #include "Common/file.h"
@@ -64,9 +67,9 @@ const char kGameDataPath[] = "Data\\INI\\Default\\GameData.ini";
 using xfer_crc_inputs::kDefaultGameData;
 using xfer_crc_inputs::kGameDataOverride;
 // Tests/Native/Reference/xfer_crc_windows.txt, "startup": the INI CRC the
-// original code computes over GameData, Water, Weather and Science
-// (xfer_crc_inputs::kStartupSequence).
-const UnsignedInt kSelfTestINICRC = 0xF7C49578;
+// original code computes over GameData, Water, Weather, Science, Multiplayer,
+// Terrain and Roads (xfer_crc_inputs::kStartupSequence).
+const UnsignedInt kSelfTestINICRC = 0x25CC174C;
 // GameLOD.ini is required (and not in the INI CRC); its Low level is selected by
 // the user's Options.ini. ReallyLowMHz and DynamicGameLOD come from the same file.
 const char kGameLOD[] =
@@ -197,7 +200,7 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheGlobalData->m_windowed == TRUE, "-win (startup phase)");
 	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
-	expect(countIniFiles() == 11, "eleven INI files in the merged file system");
+	expect(countIniFiles() == 17, "seventeen INI files in the merged file system");
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
 	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
@@ -244,6 +247,41 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 			"science display name from the CSF table");
 		expect(TheScienceStore->isScienceGrantable(test) && TheScienceStore->getSciencePurchaseCost(followUp) == 2,
 			"science fields");
+	}
+
+	// Multiplayer settings, terrain types and roads (Default\ then the plain file).
+	expect(TheMultiplayerSettings != nullptr, "TheMultiplayerSettings");
+	if (TheMultiplayerSettings != nullptr)
+	{
+		expect(TheMultiplayerSettings->getStartCountdownTimerSeconds() == 5
+			&& TheMultiplayerSettings->getMaxBeaconsPerPlayer() == 4
+			&& TheMultiplayerSettings->showRandomColor() == FALSE, "MultiplayerSettings fields");
+		expect(TheMultiplayerSettings->getNumColors() == 2, "two MultiplayerColor blocks");
+		const MultiplayerColorDefinition *blue = TheMultiplayerSettings->findMultiplayerColorDefinitionByName("Color:Blue");
+		expect(blue != nullptr && blue->getColor() == Color(0xFF0000FF) && blue->getNightColor() == Color(0xFF000080),
+			"MultiplayerColor colors (opaque ARGB)");
+		expect(TheMultiplayerSettings->getStartingMoneyList().size() == 2
+			&& TheMultiplayerSettings->getDefaultStartingMoney().countMoney() == 10000, "starting money choices, default");
+	}
+	expect(TheTerrainTypes != nullptr, "TheTerrainTypes");
+	if (TheTerrainTypes != nullptr)
+	{
+		TerrainType *grass = TheTerrainTypes->findTerrain("NativeGrass");
+		TerrainType *cliff = TheTerrainTypes->findTerrain("NativeCliff");
+		expect(grass != nullptr && grass->getTexture() == "TNGrass.tga" && grass->getClass() == TERRAIN_GRASS,
+			"Terrain from Default\\Terrain");
+		expect(cliff != nullptr && cliff->getClass() == TERRAIN_CLIFF && cliff->getRestrictConstruction(),
+			"Terrain from Terrain");
+	}
+	expect(TheTerrainRoads != nullptr, "TheTerrainRoads");
+	if (TheTerrainRoads != nullptr)
+	{
+		TerrainRoadType *road = TheTerrainRoads->findRoad("NativeRoad");
+		TerrainRoadType *bridge = TheTerrainRoads->findBridge("NativeBridge");
+		expect(road != nullptr && !road->isBridge() && near(road->getRoadWidth(), 35.0f), "Road");
+		expect(bridge != nullptr && bridge->isBridge() && near(bridge->getBridgeScale(), 1.5f)
+			&& bridge->getNumFXPerType() == 2 && bridge->getTowerObjectName(BRIDGE_TOWER_FROM_LEFT) == "NativeTower"
+			&& bridge->getDamageToOCLString(BODY_DAMAGED, 0) == "OCL_NativeDebris", "Bridge with a transition OCL");
 	}
 
 	// GlobalLanguage from Data\English\Language.ini.
@@ -342,7 +380,13 @@ int main(int argc, char **argv)
 				{ "Data\\INI\\Weather.ini", xfer_crc_inputs::kWeather },
 				{ "Data\\INI\\Default\\Science.ini", xfer_crc_inputs::kDefaultScience },
 				{ "Data\\INI\\GameLOD.ini", kGameLOD },
+				{ "Data\\INI\\Default\\Multiplayer.ini", xfer_crc_inputs::kDefaultMultiplayer },
+				{ "Data\\INI\\Default\\Terrain.ini", xfer_crc_inputs::kDefaultTerrain },
+				{ "Data\\INI\\Default\\Roads.ini", xfer_crc_inputs::kDefaultRoads },
 			});
+			fixture->writeFile("Data/INI/Multiplayer.ini", xfer_crc_inputs::kMultiplayer);
+			fixture->writeFile("Data/INI/Terrain.ini", xfer_crc_inputs::kTerrain);
+			fixture->writeFile("Data/INI/Roads.ini", xfer_crc_inputs::kRoads);
 			fixture->writeFile("Data/INI/Water.ini", xfer_crc_inputs::kWater);
 			fixture->writeFile("Data/INI/Science.ini", xfer_crc_inputs::kScience);
 			fixture->writeFile("Data/English/Language.ini", kLanguage);
@@ -433,10 +477,9 @@ int main(int argc, char **argv)
 		if (loaded)
 			loaded = runStage("GameEngine::init: TheScienceStore", [&startup] { startup.initScienceStore(); });
 		if (loaded)
-		{
-			step("GameEngine::init: Multiplayer, Terrain, Roads INI", "skipped: not ported");
+			loaded = runStage("GameEngine::init: Multiplayer, Terrain, Roads INI", [&startup] { startup.initMultiplayerTerrainRoads(); });
+		if (loaded)
 			loaded = runStage("GameEngine::init: TheGlobalLanguageData", [&startup] { startup.initGlobalLanguage(); });
-		}
 		if (loaded)
 		{
 			step("GameEngine::init: TheAudio, FunctionLexicon, ModuleFactory...", "stop: not ported");

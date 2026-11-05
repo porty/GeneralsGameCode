@@ -36,5 +36,11 @@ ini Default/Weather.ini 00000000
 ini Weather.ini 3D21D058
 ini Default/Science.ini 974335C6
 ini Science.ini ECB21C19
+ini Default/Multiplayer.ini 3A69F6F8
+ini Multiplayer.ini 1E6EE200
+ini Default/Terrain.ini 423B10B6
+ini Terrain.ini 9FA8D4A2
+ini Default/Roads.ini 02A98FB3
+ini Roads.ini 668F2D70
 gamedata E6F1EE14
-startup F7C49578
+startup 25CC174C

@@ -99,7 +99,8 @@ set_tests_properties(native_random_value PROPERTIES TIMEOUT 30 ENVIRONMENT RTS_A
 # TheGameLODManager (GameLOD.cpp, with the headless testMinimumRequirements: CPU
 # and memory from CPUDetectClass, no display chipset), the water and weather
 # INI settings (INIWater.cpp, Water.cpp, Snow.cpp), TheGameText (GameText.cpp,
-# LanguageFilter.cpp) and TheGlobalLanguageData (GlobalLanguage.cpp). The engine's
+# LanguageFilter.cpp), TheMultiplayerSettings, TheTerrainTypes and TheTerrainRoads
+# (their stores and INI block parsers) and TheGlobalLanguageData (GlobalLanguage.cpp). The engine's
 # GameDebugInit (Debug.cpp: assert policy, startup command line, client instance
 # and log file) is here because it needs GlobalData, CommandLine and GameText;
 # Headless/main_globals.cpp has WinMain's gAppPrefix and string table paths.
@@ -112,6 +113,13 @@ add_library(native_startup_engineinit STATIC
  ../../Core/GameEngine/Source/GameClient/GameText.cpp
  ../../Core/GameEngine/Source/GameClient/LanguageFilter.cpp
  ../../Core/GameEngine/Source/GameClient/GlobalLanguage.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/MultiplayerSettings.cpp
+ ../../Core/GameEngine/Source/Common/INI/INIMultiplayer.cpp
+ ../../Core/GameEngine/Source/Common/TerrainTypes.cpp
+ ../../Core/GameEngine/Source/Common/INI/INITerrain.cpp
+ ../../Core/GameEngine/Source/GameClient/Terrain/TerrainRoads.cpp
+ ../../Core/GameEngine/Source/Common/INI/INITerrainRoad.cpp
+ ../../Core/GameEngine/Source/Common/INI/INITerrainBridge.cpp
  ../../Core/GameEngine/Source/Common/System/Debug.cpp
  Headless/main_globals.cpp
  Headless/minimum_requirements.cpp)

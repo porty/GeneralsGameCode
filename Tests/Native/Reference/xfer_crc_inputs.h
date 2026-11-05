@@ -56,6 +56,62 @@ static const char kScience[] =
 	"  SciencePurchasePointCost = 2\r\n"
 	"End\r\n";
 
+// The multiplayer settings, terrain types and roads, CRC'd after the science store
+// (GameEngine::init): Default\ then the plain file for each.
+static const char kDefaultMultiplayer[] =
+	"MultiplayerSettings\r\n"
+	"  StartCountdownTimer = 5\r\n"
+	"  MaxBeaconsPerPlayer = 4\r\n"
+	"  UseShroud = Yes\r\n"
+	"  ShowRandomColor = No\r\n"
+	"End\r\n"
+	"MultiplayerColor ColorGold\r\n"
+	"  RGBColor = R:255 G:200 B:0\r\n"
+	"  RGBNightColor = R:128 G:100 B:0\r\n"
+	"  TooltipName = Color:Gold\r\n"
+	"End\r\n"
+	"MultiplayerStartingMoneyChoice\r\n"
+	"  Value = 5000\r\n"
+	"End\r\n";
+static const char kMultiplayer[] =
+	"MultiplayerColor ColorBlue\r\n"
+	"  RGBColor = R:0 G:0 B:255\r\n"
+	"  RGBNightColor = R:0 G:0 B:128\r\n"
+	"  TooltipName = Color:Blue\r\n"
+	"End\r\n"
+	"MultiplayerStartingMoneyChoice\r\n"
+	"  Value = 10000\r\n"
+	"  Default = Yes\r\n"
+	"End\r\n";
+static const char kDefaultTerrain[] =
+	"Terrain NativeGrass\r\n"
+	"  Texture = TNGrass.tga\r\n"
+	"  Class = GRASS\r\n"
+	"  BlendEdges = No\r\n"
+	"End\r\n";
+static const char kTerrain[] =
+	"Terrain NativeCliff\r\n"
+	"  Texture = TNCliff.tga\r\n"
+	"  Class = CLIFF\r\n"
+	"  RestrictConstruction = Yes\r\n"
+	"End\r\n";
+static const char kDefaultRoads[] =
+	"Road NativeRoad\r\n"
+	"  Texture = TRNative.tga\r\n"
+	"  RoadWidth = 35.0\r\n"
+	"  RoadWidthInTexture = 0.8\r\n"
+	"End\r\n";
+static const char kRoads[] =
+	"Bridge NativeBridge\r\n"
+	"  BridgeScale = 1.5\r\n"
+	"  RadarColor = R:10 G:20 B:30\r\n"
+	"  BridgeModelName = NBridge\r\n"
+	"  Texture = NBridge.tga\r\n"
+	"  NumFXPerType = 2\r\n"
+	"  TowerObjectNameFromLeft = NativeTower\r\n"
+	"  TransitionToOCL = Transition:Damage ToState:DAMAGED EffectNum:1 OCL:OCL_NativeDebris\r\n"
+	"End\r\n";
+
 // Line handling that reaches the CRC: comments (whole line and trailing, with
 // text after the ';'), blank lines, CR/LF and LF endings, control characters
 // turned into spaces, lengths of every residue mod 4, no trailing newline.
@@ -87,10 +143,17 @@ static const IniFile kIniFiles[] =
 	{ "Weather.ini", kWeather, sizeof(kWeather) - 1 },
 	{ "Default/Science.ini", kDefaultScience, sizeof(kDefaultScience) - 1 },
 	{ "Science.ini", kScience, sizeof(kScience) - 1 },
+	{ "Default/Multiplayer.ini", kDefaultMultiplayer, sizeof(kDefaultMultiplayer) - 1 },
+	{ "Multiplayer.ini", kMultiplayer, sizeof(kMultiplayer) - 1 },
+	{ "Default/Terrain.ini", kDefaultTerrain, sizeof(kDefaultTerrain) - 1 },
+	{ "Terrain.ini", kTerrain, sizeof(kTerrain) - 1 },
+	{ "Default/Roads.ini", kDefaultRoads, sizeof(kDefaultRoads) - 1 },
+	{ "Roads.ini", kRoads, sizeof(kRoads) - 1 },
 };
 // native_headless_main --selftest's INI CRC: kIniFiles in this order (GlobalData,
-// water, weather, science; GameLOD and the language are not CRC'd).
-static const unsigned kStartupSequence[] = { 0, 1, 3, 4, 5, 6, 7, 8 };
+// water, weather, science, multiplayer, terrain, roads; GameLOD and the language
+// are not CRC'd).
+static const unsigned kStartupSequence[] = { 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
 
 // Raw xferUser buffers: bytes 0x01.. of every length 0..9 (all tails mod 4).
 static const unsigned kRawMaxLength = 9;

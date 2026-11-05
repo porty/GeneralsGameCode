@@ -45,14 +45,16 @@ public:
 	// GameEngine::init after the LOD manager, in order (each requires the steps
 	// above): Data\INI\[Default\]Water and Weather into the INI CRC; TheGameText
 	// (data\<language>\Generals.csf, or data\Generals.str); TheScienceStore
-	// (Default\Science, Science, into the INI CRC); TheGlobalLanguageData
-	// (Data\<language>\Language, then parseCustomDefinition). Production loads the
-	// multiplayer, terrain and road INI between the science store and the language,
-	// which are not ported. The block table must list WaterSet,
-	// WaterTransparency, Weather, Science and Language.
+	// (Default\Science, Science, into the INI CRC); TheMultiplayerSettings,
+	// TheTerrainTypes and TheTerrainRoads (Default\ and plain Multiplayer, Terrain
+	// and Roads, into the INI CRC); TheGlobalLanguageData
+	// (Data\<language>\Language, then parseCustomDefinition). The block table
+	// must list WaterSet, WaterTransparency, Weather, Science, the Multiplayer*,
+	// Terrain, Road and Bridge blocks and Language.
 	void initWaterWeather();
 	void initGameText();
 	void initScienceStore();
+	void initMultiplayerTerrainRoads();
 	void initGlobalLanguage();
 	// The INI CRC that INI loads after initFileSystems feed, as GameEngine::init
 	// passes its XferCRC to the CRC'd subsystems and INI files.

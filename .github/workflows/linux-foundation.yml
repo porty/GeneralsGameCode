@@ -70,13 +70,13 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja
       - name: Configure
-        # Clang rejects the forced-include headers in front of a precompiled header
-        # (va_list mismatch); precompiled headers are disabled for these jobs.
+        # Precompiled headers are enabled: the Clang/libstdc++ PCH failure is worked
+        # around in Precompiled/precompiled.h (docs/platform-status.md). Apple
+        # Clang with libc++ has not been run with them yet.
         run: >-
           cmake --preset ${{ matrix.preset }}
           -DRTS_BUILD_OPTION_DEBUG=ON
           -DRTS_BUILD_OPTION_PROFILE=ON
-          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
       - name: Build tests
         run: cmake --build --preset ${{ matrix.preset }} --parallel 3
       - name: Run tests

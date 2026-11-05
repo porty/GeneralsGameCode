@@ -23,6 +23,21 @@
 	#include "CppMacros.h"
 	#include "CppTypes.h"
 
+	// Clang with libstdc++ (seen with Clang 19 on Linux): a precompiled header
+	// that includes <stdlib.h> without <string> breaks every unit that then
+	// includes <string> and is compiled to an object. The error is "reference to
+	// '__builtin_va_list' is ambiguous" in c++locale.h, followed by
+	// "cannot initialize a parameter of type '__va_list_tag *'". -fsyntax-only
+	// passes. With <string> already in the header, the PCH works. This header is
+	// the first entry of every precompiled header here. GCC, MSVC and libc++ are
+	// not affected.
+	#if defined(__clang__) && !defined(_MSC_VER)
+		#include <cstddef> // defines __GLIBCXX__ for libstdc++
+		#if defined(__GLIBCXX__)
+			#include <string>
+		#endif
+	#endif
+
 #else
 
 	#if !(defined(_MSC_VER) && _MSC_VER < 1300)

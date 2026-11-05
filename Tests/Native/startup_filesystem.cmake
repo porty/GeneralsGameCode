@@ -33,7 +33,7 @@ rts_native_startup_slice(native_startup_runtime)
 add_library(native_headless_startup OBJECT
  Headless/headless_startup.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_engineinit)
+target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_audio)
 rts_native_startup_slice(native_headless_startup)
 
 # Null globals (and aborting members) whose owning production unit is not linked
@@ -43,6 +43,7 @@ rts_native_startup_slice(native_headless_startup)
 # it is searched after every slice archive that refers to an owner. The engine
 # link diagnostic sets RTS_NATIVE_NO_UNPORTED_OWNERS to measure the real gaps.
 add_library(native_unported_owners STATIC
+ Headless/unported/control_bar.cpp
  Headless/unported/display.cpp
  Headless/unported/dx8wrapper.cpp
  Headless/unported/game_audio.cpp
@@ -50,8 +51,12 @@ add_library(native_unported_owners STATIC
  Headless/unported/game_engine.cpp
  Headless/unported/game_logic.cpp
  Headless/unported/game_state.cpp
+ Headless/unported/game_utility.cpp
  Headless/unported/keyboard.cpp
  Headless/unported/mouse.cpp
+ Headless/unported/object.cpp
+ Headless/unported/partition_manager.cpp
+ Headless/unported/player.cpp
  Headless/unported/player_list.cpp
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp

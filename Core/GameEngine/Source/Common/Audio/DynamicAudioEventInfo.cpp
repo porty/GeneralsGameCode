@@ -26,7 +26,11 @@
 // Derivation of AudioEventInfo structure, for customized sounds
 // Author: Ian Barkley-Yeung, June 2003
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/DynamicAudioEventInfo.h"
 #include "Common/Xfer.h"

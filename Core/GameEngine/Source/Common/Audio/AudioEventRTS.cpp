@@ -36,7 +36,11 @@
 /* Revision History:                                                         */
 /*		3/21/2002 : Initial creation                                           */
 /*---------------------------------------------------------------------------*/
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/AudioEventRTS.h"
 

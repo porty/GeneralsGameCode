@@ -28,7 +28,12 @@
 #include "Headless/headless_startup.h"
 #include "Reference/xfer_crc_inputs.h"
 
+#include "Common/AudioEventInfo.h"
+#include "Common/AudioEventRTS.h"
+#include "Common/AudioManagerDummy.h"
+#include "Common/AudioSettings.h"
 #include "Common/CommandLine.h"
+#include "Common/MiscAudio.h"
 #include "Common/FramePacer.h"
 #include "Common/GameMemory.h"
 #include "Common/FileSystem.h"
@@ -97,6 +102,63 @@ const char kLanguage[] =
 	"  LocalFontFile = NativeTest.ttf\r\n"
 	"  MilitaryCaptionSpeed = 2\r\n"
 	"  DefaultWindowFont = \"Times New Roman\" 12 Yes\r\n"
+	"End\r\n";
+
+// The audio INI AudioManager::init loads (not CRC'd). Each path must resolve.
+const char kAudioSettings[] =
+	"AudioSettings\r\n"
+	"  AudioRoot = Data\\Audio\r\n"
+	"  SoundsFolder = Sounds\r\n"
+	"  SoundsExtension = wav\r\n"
+	"  SampleCount2D = 6\r\n"
+	"  SampleCount3D = 24\r\n"
+	"  MinSampleVolume = 5%\r\n"
+	"  Default3DSpeakerType = \"2 Speakers\"\r\n"
+	"End\r\n";
+const char kDefaultMusic[] =
+	"MusicTrack DefaultMusicTrack\r\n"
+	"  Volume = 80%\r\n"
+	"End\r\n";
+const char kMusic[] =
+	"MusicTrack NativeTrack\r\n"
+	"  Filename = NativeTrack.mp3\r\n"
+	"End\r\n";
+const char kDefaultSoundEffects[] =
+	"AudioEvent DefaultSoundEffect\r\n"
+	"  Priority = NORMAL\r\n"
+	"  Volume = 100%\r\n"
+	"  Type = WORLD EVERYONE\r\n"
+	"End\r\n";
+const char kSoundEffects[] =
+	"AudioEvent NativeClick\r\n"
+	"  Sounds = click1 click2\r\n"
+	"  Control = RANDOM\r\n"
+	"  Type = UI EVERYONE\r\n"
+	"  Priority = HIGH\r\n"
+	"  Volume = 70%\r\n"
+	"  Limit = 2\r\n"
+	"End\r\n"
+	"AudioEvent NativePlayerOnly\r\n"
+	"  Sounds = mine\r\n"
+	"  Type = WORLD PLAYER\r\n"
+	"End\r\n";
+const char kDefaultSpeech[] = "; no default dialog\r\n";
+const char kSpeech[] =
+	"DialogEvent NativeSpeech\r\n"
+	"  Filename = NativeSpeech.wav\r\n"
+	"  Type = UI EVERYONE\r\n"
+	"End\r\n";
+const char kDefaultVoice[] = "; no default voice\r\n";
+const char kVoice[] =
+	"AudioEvent NativeVoice\r\n"
+	"  Sounds = voice1\r\n"
+	"  Type = UI VOICE EVERYONE\r\n"
+	"  Delay = 10 20\r\n"
+	"  PitchShift = -10 10\r\n"
+	"End\r\n";
+const char kMiscAudio[] =
+	"MiscAudio\r\n"
+	"  GUIClickSound = NativeClick\r\n"
 	"End\r\n";
 
 // A compiled string table (data\<language>\Generals.csf): little-endian Int
@@ -200,7 +262,7 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheGlobalData->m_windowed == TRUE, "-win (startup phase)");
 	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
-	expect(countIniFiles() == 17, "seventeen INI files in the merged file system");
+	expect(countIniFiles() == 27, "27 INI files in the merged file system");
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
 	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
@@ -282,6 +344,52 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		expect(bridge != nullptr && bridge->isBridge() && near(bridge->getBridgeScale(), 1.5f)
 			&& bridge->getNumFXPerType() == 2 && bridge->getTowerObjectName(BRIDGE_TOWER_FROM_LEFT) == "NativeTower"
 			&& bridge->getDamageToOCLString(BODY_DAMAGED, 0) == "OCL_NativeDebris", "Bridge with a transition OCL");
+	}
+
+	// TheAudio: the audio INI reached the production AudioManager, and the headless
+	// manager accepts add/remove requests and discards them on update.
+	AudioManagerDummy *audio = dynamic_cast<AudioManagerDummy *>(TheAudio);
+	expect(audio != nullptr, "TheAudio is the headless AudioManagerDummy");
+	if (audio != nullptr)
+	{
+		const AudioSettings *settings = audio->getAudioSettings();
+		expect(settings->m_sampleCount2D == 6 && settings->m_sampleCount3D == 24 && near(settings->m_minVolume, 0.05f),
+			"AudioSettings");
+		const AudioEventInfo *click = audio->findAudioEventInfo("NativeClick");
+		expect(click != nullptr && click->m_soundType == AT_SoundEffect && click->m_priority == AP_HIGH
+			&& click->m_sounds.size() == 2 && click->m_limit == 2 && BitIsSet(click->m_control, AC_RANDOM)
+			&& BitIsSet(click->m_type, ST_UI | ST_EVERYONE) && near(click->m_volume, 0.7f), "AudioEvent NativeClick");
+		const AudioEventInfo *track = audio->findAudioEventInfo("NativeTrack");
+		expect(track != nullptr && track->m_soundType == AT_Music && near(track->m_volume, 0.8f)
+			&& track->m_filename == "NativeTrack.mp3", "MusicTrack from the DefaultMusicTrack");
+		const AudioEventInfo *speech = audio->findAudioEventInfo("NativeSpeech");
+		expect(speech != nullptr && speech->m_soundType == AT_Streaming, "DialogEvent");
+		const AudioEventInfo *voice = audio->findAudioEventInfo("NativeVoice");
+		expect(voice != nullptr && voice->m_delayMin == 10 && voice->m_delayMax == 20
+			&& near(voice->m_pitchShiftMin, 0.9f) && near(voice->m_pitchShiftMax, 1.1f), "Voice AudioEvent delay and pitch");
+		expect(audio->getMiscAudio()->m_guiClickSound.getEventName() == "NativeClick", "MiscAudio GUIClickSound");
+		AudioEventRTS clickEvent("NativeClick");
+		expect(audio->isValidAudioEvent(&clickEvent), "NativeClick is a valid event");
+
+		const UnsignedInt plays = audio->getDiscardedRequestCount(AR_Play);
+		const UnsignedInt stops = audio->getDiscardedRequestCount(AR_Stop);
+		const AudioHandle clickHandle = audio->addAudioEvent(&clickEvent);
+		AudioEventRTS trackEvent("NativeTrack");
+		const AudioHandle trackHandle = audio->addAudioEvent(&trackEvent);
+		expect(clickHandle >= AHSV_FirstHandle && trackHandle > clickHandle, "sound and music events get handles");
+		AudioEventRTS playerEvent("NativePlayerOnly");
+		expect(audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal, "a player sound without a player list is not local");
+		AudioEventRTS noSound("NoSound");
+		expect(audio->addAudioEvent(&noSound) == AHSV_NoSound, "NoSound");
+		audio->removeAudioEvent(clickHandle);
+		expect(audio->getPendingRequestCount() == 3, "two play requests and one stop request pending");
+		audio->update();
+		expect(audio->getPendingRequestCount() == 0 && audio->getDiscardedRequestCount(AR_Play) == plays + 2
+			&& audio->getDiscardedRequestCount(AR_Stop) == stops + 1, "update discards the requests");
+		audio->setOn(FALSE, AudioAffect_Sound);
+		expect(audio->addAudioEvent(&clickEvent) == AHSV_NoSound && audio->getPendingRequestCount() == 0,
+			"sounds switched off");
+		audio->setOn(TRUE, AudioAffect_Sound);
 	}
 
 	// GlobalLanguage from Data\English\Language.ini.
@@ -384,6 +492,16 @@ int main(int argc, char **argv)
 				{ "Data\\INI\\Default\\Terrain.ini", xfer_crc_inputs::kDefaultTerrain },
 				{ "Data\\INI\\Default\\Roads.ini", xfer_crc_inputs::kDefaultRoads },
 			});
+			fixture->writeFile("Data/INI/AudioSettings.ini", kAudioSettings);
+			fixture->writeFile("Data/INI/Default/Music.ini", kDefaultMusic);
+			fixture->writeFile("Data/INI/Music.ini", kMusic);
+			fixture->writeFile("Data/INI/Default/SoundEffects.ini", kDefaultSoundEffects);
+			fixture->writeFile("Data/INI/SoundEffects.ini", kSoundEffects);
+			fixture->writeFile("Data/INI/Default/Speech.ini", kDefaultSpeech);
+			fixture->writeFile("Data/INI/Speech.ini", kSpeech);
+			fixture->writeFile("Data/INI/Default/Voice.ini", kDefaultVoice);
+			fixture->writeFile("Data/INI/Voice.ini", kVoice);
+			fixture->writeFile("Data/INI/MiscAudio.ini", kMiscAudio);
 			fixture->writeFile("Data/INI/Multiplayer.ini", xfer_crc_inputs::kMultiplayer);
 			fixture->writeFile("Data/INI/Terrain.ini", xfer_crc_inputs::kTerrain);
 			fixture->writeFile("Data/INI/Roads.ini", xfer_crc_inputs::kRoads);
@@ -481,12 +599,15 @@ int main(int argc, char **argv)
 		if (loaded)
 			loaded = runStage("GameEngine::init: TheGlobalLanguageData", [&startup] { startup.initGlobalLanguage(); });
 		if (loaded)
+			loaded = runStage("GameEngine::init: TheAudio (AudioManagerDummy)", [&startup] { startup.initAudio(); });
+		if (loaded)
 		{
-			step("GameEngine::init: TheAudio, FunctionLexicon, ModuleFactory...", "stop: not ported");
+			step("GameEngine::init: FunctionLexicon, ModuleFactory...", "stop: not ported");
 			// The end of GameEngine::init closes the INI CRC (over the INI files
 			// loaded so far) and applies the INI frame limit to the pacer.
 			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));
 			TheFramePacer->setFramesPerSecondLimit(TheGlobalData->m_framesPerSecondLimit);
+			startup.applyAudioOptions();
 		}
 
 		if (selftest)

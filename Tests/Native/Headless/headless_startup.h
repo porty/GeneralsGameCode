@@ -56,6 +56,13 @@ public:
 	void initScienceStore();
 	void initMultiplayerTerrainRoads();
 	void initGlobalLanguage();
+	// GameEngine::init's TheAudio: createAudioManager(headless) is the device-free
+	// AudioManagerDummy natively (Windows: MilesAudioManagerDummy). AudioManager::init
+	// loads AudioSettings, [Default\]Music, SoundEffects, Speech, Voice and MiscAudio
+	// (not CRC'd). Then, with RETAIL_COMPATIBLE_CRC, syncNameKeyID as production does.
+	void initAudio();
+	// End of GameEngine::init: TheAudio on/off from GlobalData's audio options.
+	void applyAudioOptions();
 	// The INI CRC that INI loads after initFileSystems feed, as GameEngine::init
 	// passes its XferCRC to the CRC'd subsystems and INI files.
 	XferCRC *iniCRC() const { return m_xferCRC; }

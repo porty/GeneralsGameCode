@@ -20,15 +20,20 @@ struct BlockParse
 
 const BlockParse theNativeTypeTable[] =
 {
+	{ "AudioEvent",                     INI::parseAudioEventDefinition },
+	{ "AudioSettings",                  INI::parseAudioSettingsDefinition },
 	{ "BenchProfile",                   INI::parseBenchProfile },
 	{ "Bridge",                         INI::parseTerrainBridgeDefinition },
+	{ "DialogEvent",                    INI::parseDialogDefinition },
 	{ "DynamicGameLOD",                 INI::parseDynamicGameLODDefinition },
 	{ "GameData",                       INI::parseGameDataDefinition },
 	{ "Language",                       INI::parseLanguageDefinition },
 	{ "LODPreset",                      INI::parseLODPreset },
+	{ "MiscAudio",                      INI::parseMiscAudio },
 	{ "MultiplayerColor",               INI::parseMultiplayerColorDefinition },
 	{ "MultiplayerSettings",            INI::parseMultiplayerSettingsDefinition },
 	{ "MultiplayerStartingMoneyChoice", INI::parseMultiplayerStartingMoneyChoiceDefinition },
+	{ "MusicTrack",                     INI::parseMusicTrackDefinition },
 	{ "ReallyLowMHz",                   parseReallyLowMHz },
 	{ "Road",                           INI::parseTerrainRoadDefinition },
 	{ "Science",                        INI::parseScienceDefinition },

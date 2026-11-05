@@ -8,7 +8,8 @@
 
 #include "Common/GameAudio.h"
 
-// Core Common/Audio/GameAudio.cpp (client audio closure). Only reached through
-// BIGFileSystem::closeArchiveFile (music archive), which the headless slice does
-// not call.
+// Core Common/Audio/GameAudio.cpp. Linked natively by native_startup_audio (with
+// the headless AudioManagerDummy); this null global serves the tests that link
+// only the lower slices, which reach TheAudio through
+// BIGFileSystem::closeArchiveFile (music archive) and do not call it.
 AudioManager *TheAudio = nullptr;

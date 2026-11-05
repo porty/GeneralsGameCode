@@ -1,6 +1,7 @@
 #include "headless_startup.h"
 
 #include "Common/ArchiveFileSystem.h"
+#include "Common/AudioManagerDummy.h"
 #include "Common/BIGFileSystem.h"
 #include "Common/CommandLine.h"
 #include "Common/CriticalSection.h"
@@ -182,6 +183,27 @@ void Startup::initGlobalLanguage()
 	TheGlobalLanguageData->parseCustomDefinition();
 }
 
+void Startup::initAudio()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	// Win32GameEngine::createAudioManager(dummy): the native engine has no device manager.
+	TheAudio = MSGNEW("GameEngineSubsystem") AudioManagerDummy;
+	TheSubsystemList->initSubsystem(TheAudio, "TheAudio");
+
+#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_CRC
+	TheNameKeyGenerator->syncNameKeyID();
+#endif
+}
+
+void Startup::applyAudioOptions()
+{
+	DEBUG_ASSERTCRASH(TheAudio != nullptr, ("initAudio must run first"));
+	TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_musicOn, AudioAffect_Music);
+	TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_soundsOn, AudioAffect_Sound);
+	TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_sounds3DOn, AudioAffect_Sound3D);
+	TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_speechOn, AudioAffect_Speech);
+}
+
 UnsignedInt Startup::finishINICRC()
 {
 	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
@@ -212,6 +234,7 @@ void Startup::shutdownFileSystems()
 		TheTerrainTypes = nullptr;
 		TheTerrainRoads = nullptr;
 		TheGlobalLanguageData = nullptr;
+		TheAudio = nullptr;
 
 		// The settings the water and weather INI create; the W3D water renderer and
 		// the client's SnowManager delete them in production.

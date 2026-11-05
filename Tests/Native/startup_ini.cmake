@@ -130,3 +130,26 @@ target_link_libraries(native_startup_strings INTERFACE native_startup_engineinit
 rts_native_startup_slice(native_startup_engineinit)
 target_include_directories(native_startup_engineinit PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_engineinit)
+
+# GameEngine::init's TheAudio: the device-independent AudioManager (GameAudio.cpp:
+# audio INI, event lookup, volumes, handles), its events (AudioEventRTS,
+# DynamicAudioEventInfo), requests, the music and sound managers, the audio INI
+# block parsers, and AudioManagerDummy, the device-free headless manager (Windows
+# keeps MilesAudioManagerDummy).
+add_library(native_startup_audio STATIC
+ ../../Core/GameEngine/Source/Common/Audio/GameAudio.cpp
+ ../../Core/GameEngine/Source/Common/Audio/AudioEventRTS.cpp
+ ../../Core/GameEngine/Source/Common/Audio/AudioRequest.cpp
+ ../../Core/GameEngine/Source/Common/Audio/DynamicAudioEventInfo.cpp
+ ../../Core/GameEngine/Source/Common/Audio/GameMusic.cpp
+ ../../Core/GameEngine/Source/Common/Audio/GameSounds.cpp
+ ../../Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
+ ../../Core/GameEngine/Source/Common/INI/INIAudioEventInfo.cpp
+ ../../Core/GameEngine/Source/Common/INI/INIMiscAudio.cpp)
+# WWMath (Matrix3D, for the listener) does not declare its WWLib dependency
+# (multilist), so the two are searched as a group.
+target_link_libraries(native_startup_audio PUBLIC native_startup_engineinit
+ "$<LINK_GROUP:RESCAN,core_wwmath,core_wwlib>")
+rts_native_startup_slice(native_startup_audio)
+target_include_directories(native_startup_audio PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_audio)

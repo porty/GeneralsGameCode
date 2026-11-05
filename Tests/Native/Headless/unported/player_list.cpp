@@ -12,3 +12,13 @@
 // GameMessage's constructor reads the local player, so no message can be created
 // natively until the player list is ported.
 PlayerList *ThePlayerList = nullptr;
+
+#include <cstdlib>
+
+// AudioManager::shouldPlayLocally asks the player list about the owning player;
+// AudioManagerDummy only calls it once a player list exists.
+Player *PlayerList::getNthPlayer(Int)
+{
+	DEBUG_CRASH(("PlayerList is not ported natively"));
+	std::abort();
+}

@@ -38,7 +38,8 @@ add_library(native_startup_globaldata STATIC
  ../../GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponBonus.cpp
  ../../Core/GameEngine/Source/GameNetwork/IPEnumeration.cpp
  ../../Core/Libraries/Source/WWVegas/WW3D2/texturefiltermode.cpp
- ../../Core/GameEngine/Source/Common/version.cpp)
+ ../../Core/GameEngine/Source/Common/version.cpp
+ ../../Core/GameEngine/Source/Common/RandomValue.cpp)
 target_link_libraries(native_startup_globaldata PUBLIC native_startup_ini)
 rts_native_startup_slice(native_startup_globaldata)
 target_include_directories(native_startup_globaldata PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
@@ -82,3 +83,14 @@ rts_native_gc_sections(native_xfer_crc_test)
 add_test(NAME native_xfer_crc
  COMMAND native_xfer_crc_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/xfer_crc_windows.txt)
 set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)
+
+# Production RandomValue.cpp (InitRandom, the logic/client/audio streams) against
+# the Windows reference of the original generator (Reference/reference.sh).
+add_executable(native_random_value_test random_value.cpp)
+target_link_libraries(native_random_value_test PRIVATE native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_random_value_test)
+add_test(NAME native_random_value
+ COMMAND native_random_value_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/random_windows.txt)
+# Logic draws with lo > hi keep the original (out of range) values; debug builds
+# assert on them as caller errors, so this test logs assertions instead.
+set_tests_properties(native_random_value PROPERTIES TIMEOUT 30 ENVIRONMENT RTS_ASSERT_POLICY=log)

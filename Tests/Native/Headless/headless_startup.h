@@ -29,7 +29,7 @@ public:
 	// working directory (-setCwd/-useCwd, otherwise the executable's directory).
 	void parseCommandLineForStartup(int argc, char **argv);
 	// GameEngine::init up to the archive file system: TheSubsystemList,
-	// TheFileSystem, TheNameKeyGenerator, the INI CRC (XferCRC "lightCRC"),
+	// InitRandom (seeded from the time), TheFileSystem, TheNameKeyGenerator, the INI CRC (XferCRC "lightCRC"),
 	// TheLocalFileSystem, TheArchiveFileSystem.
 	void initFileSystems();
 	// GameEngine::init: TheWritableGlobalData from Data\INI\Default\GameData and

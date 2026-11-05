@@ -27,6 +27,7 @@
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/INIException.h"
+#include "Common/RandomValue.h"
 #include "Common/version.h"
 #include "Common/file.h"
 #include "debug/debug.h"
@@ -35,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <string>
 #include <vector>
@@ -70,7 +72,7 @@ bool near(Real a, Real b) { return std::fabs(a - b) < 1e-4f; }
 
 // The fixture's values reached TheGlobalData through INI.cpp and GlobalData.cpp,
 // and the command line was applied in both phases.
-bool selfTestChecks()
+bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 {
 	bool ok = true;
 	auto expect = [&ok](bool condition, const char *what)
@@ -94,6 +96,8 @@ bool selfTestChecks()
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
 	expect(countIniFiles() == 4, "four INI files in the merged file system");
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
+	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
+	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
 	return ok;
 }
 
@@ -173,6 +177,7 @@ int main(int argc, char **argv)
 	Debug::Initialize();
 	step("WinMain: Debug::Initialize", "ok");
 
+	const UnsignedInt startSeconds = static_cast<UnsignedInt>(time(nullptr));
 	headless::Startup startup;
 	startup.initMemory();
 	step("WinMain: critical sections, initMemoryManager", "ok");
@@ -196,7 +201,7 @@ int main(int argc, char **argv)
 		// GameMain -> GameEngine::init
 		startup.initFileSystems();
 		step("GameEngine::init: TheSubsystemList, TheFileSystem", "ok");
-		step("GameEngine::init: InitRandom", "not ported (RandomValue.cpp)");
+		step("GameEngine::init: InitRandom", "ok");
 		step("GameEngine::init: TheNameKeyGenerator", "ok");
 		step("GameEngine::init: TheCommandList", "not ported (MessageStream)");
 		step("GameEngine::init: XferCRC (INI CRC)", "ok");
@@ -236,7 +241,7 @@ int main(int argc, char **argv)
 		}
 
 		if (selftest)
-			exitCode = loaded && selfTestChecks() && TheFramePacer->getActualFramesPerSecondLimit() == 30 ? 0 : 1;
+			exitCode = loaded && selfTestChecks(startSeconds, static_cast<UnsignedInt>(time(nullptr))) && TheFramePacer->getActualFramesPerSecondLimit() == 30 ? 0 : 1;
 		else
 			exitCode = loaded ? 0 : 1;
 

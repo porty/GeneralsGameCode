@@ -10,6 +10,7 @@
 #include "Common/INI.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/NameKeyGenerator.h"
+#include "Common/RandomValue.h"
 #include "Common/SubsystemInterface.h"
 #include "Common/XferCRC.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
@@ -63,6 +64,9 @@ void Startup::initFileSystems()
 	DEBUG_ASSERTCRASH(m_memory, ("initMemory must run first"));
 
 	TheSubsystemList = MSGNEW("GameEngineSubsystem") SubsystemInterfaceList;
+
+	// (The engine adds itself to the list here: the engine object is not ported.)
+	InitRandom();
 
 	// GameEngine::createFileSystem
 	TheFileSystem = MSGNEW("GameEngineSubsystem") FileSystem;

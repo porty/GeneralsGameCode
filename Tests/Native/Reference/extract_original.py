@@ -1,8 +1,11 @@
 """Extract original EA definitions for the Windows reference captures.
 
-Usage: extract_original.py OUT.inc [COMMIT]
-Writes the named member functions, verbatim, from COMMIT (default: the initial
-EA source drop) so the capture compiles the original code without PreRTS.h.
+Usage: extract_original.py {xfer|random} OUT.inc [COMMIT]
+Writes the named definitions, verbatim, from COMMIT (default: the initial EA
+source drop) so a capture compiles the original code without PreRTS.h. A name
+ending in '(' or containing one is matched as written (to pick an overload); a
+name starting with 'static ' is a namespace-scope variable, copied through ';';
+one starting with '#define ' is a macro, copied to the end of its line.
 """
 import pathlib
 import re
@@ -10,19 +13,40 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-COMMIT = sys.argv[2] if len(sys.argv) > 2 else '3d0ee53a0'
+GROUP = sys.argv[1]
+COMMIT = sys.argv[3] if len(sys.argv) > 3 else '3d0ee53a0'
 ZH = 'GeneralsMD/Code/GameEngine/Source/Common/'
-FUNCTIONS = [
-    (ZH + 'System/XferCRC.cpp', ['XferCRC::addCRC', 'XferCRC::xferImplementation', 'XferCRC::getCRC']),
-    (ZH + 'System/Xfer.cpp', ['Xfer::xferVersion', 'Xfer::xferInt', 'Xfer::xferInt64', 'Xfer::xferUnsignedInt',
-                              'Xfer::xferUnsignedShort', 'Xfer::xferReal', 'Xfer::xferAsciiString',
-                              'Xfer::xferUser', 'Xfer::xferUpgradeMask']),
-    (ZH + 'INI/INI.cpp', ['INI::readLine']),
-]
+GROUPS = {
+    'xfer': [
+        (ZH + 'System/XferCRC.cpp', ['XferCRC::addCRC', 'XferCRC::xferImplementation', 'XferCRC::getCRC']),
+        (ZH + 'System/Xfer.cpp', ['Xfer::xferVersion', 'Xfer::xferInt', 'Xfer::xferInt64', 'Xfer::xferUnsignedInt',
+                                  'Xfer::xferUnsignedShort', 'Xfer::xferReal', 'Xfer::xferAsciiString',
+                                  'Xfer::xferUser', 'Xfer::xferUpgradeMask']),
+        (ZH + 'INI/INI.cpp', ['INI::readLine']),
+    ],
+    'random': [
+        (ZH + 'crc.cpp', ['CRC::addCRC', 'CRC::computeCRC', 'CRC::get']),
+        (ZH + 'RandomValue.cpp', ['static const Real theMultFactor', 'static UnsignedInt theGameClientSeed',
+                                  'static UnsignedInt theGameAudioSeed', 'static UnsignedInt theGameLogicBaseSeed',
+                                  'static UnsignedInt theGameLogicSeed',
+                                  '#define ADC', 'randomValue', 'seedRandom', 'GetGameLogicRandomSeed', 'GetGameLogicRandomSeedCRC',
+                                  'InitRandom( UnsignedInt seed )',
+                                  'GetGameLogicRandomValue', 'GetGameClientRandomValue', 'GetGameAudioRandomValue',
+                                  'GetGameLogicRandomValueReal', 'GetGameClientRandomValueReal',
+                                  'GetGameAudioRandomValueReal']),
+    ],
+}
 
 
 def extract(source, name):
-    match = re.search(r'^[A-Za-z][^\n;]*\b' + re.escape(name) + r'\s*\(', source, re.M)
+    if name.startswith('#define '):
+        start = source.index(name)
+        return source[start:source.index('\n', start)]
+    if name.startswith('static '):
+        start = source.index(name)
+        return source[start:source.index(';', start) + 1]
+    pattern = re.escape(name) if '(' in name else r'\b' + re.escape(name) + r'\s*\('
+    match = re.search(r'^[A-Za-z][^\n;]*' + pattern, source, re.M)
     if match is None:
         raise SystemExit('missing ' + name)
     brace = source.index('{', match.end())
@@ -34,9 +58,9 @@ def extract(source, name):
 
 
 out = ['// Extracted from %s by extract_original.py; do not edit.' % COMMIT]
-for path, names in FUNCTIONS:
+for path, names in GROUPS[GROUP]:
     source = subprocess.check_output(['git', '-C', str(ROOT), 'show', COMMIT + ':' + path], text=True)
     for name in names:
         out.append('// %s: %s' % (path, name))
         out.append(extract(source, name))
-pathlib.Path(sys.argv[1]).write_text('\n'.join(out) + '\n')
+pathlib.Path(sys.argv[2]).write_text('\n'.join(out) + '\n')

@@ -26,7 +26,11 @@
 // Pseudo-random number generators
 // Author: Michael S. Booth, January 1998
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/RandomValue.h"
 #include "Common/crc.h"
@@ -103,7 +107,9 @@ void InitRandom()
 	seedRandom(0, theGameLogicSeed);
 	theGameLogicBaseSeed = 0;
 #else
-	const time_t seconds = time( nullptr );
+	// TheSuperHackers @info The seed is the low 32 bits of the time, as with the
+	// original 32-bit time_t (time_t is 64-bit on native and modern MSVC targets).
+	const UnsignedInt seconds = static_cast<UnsignedInt>(time( nullptr ));
 
 	seedRandom(seconds, theGameAudioSeed);
 	seedRandom(seconds, theGameClientSeed);
@@ -175,6 +181,20 @@ static UnsignedInt randomValue(UnsignedInt (&seed)[6])
 	return ax;
 }
 
+// TheSuperHackers @bugfix The range arithmetic is done in UnsignedInt. The
+// original computed hi - lo + 1 and the final + lo in Int, which overflows (undefined
+// behavior) for the full Int range (where the 32-bit wrap to delta 0 is relied on)
+// and for lo > hi; two's complement wrapping gives the same values for every input.
+static inline UnsignedInt rangeDelta(int lo, int hi)
+{
+	return static_cast<UnsignedInt>(hi) - static_cast<UnsignedInt>(lo) + 1u;
+}
+
+static inline Int offsetInRange(UnsignedInt value, UnsignedInt delta, int lo)
+{
+	return static_cast<Int>(value % delta + static_cast<UnsignedInt>(lo));
+}
+
 //
 // It is necessary to separate the GameClient and GameLogic usage of random
 // values to ensure that the GameLogic remains deterministic, regardless
@@ -189,8 +209,8 @@ Int GetGameAudioRandomValue( int lo, int hi, const char *file, int line )
 	if (lo >= hi)
 		return hi;
 
-	const UnsignedInt delta = hi - lo + 1;
-	const Int rval = ((Int)(randomValue(theGameAudioSeed) % delta)) + lo;
+	const UnsignedInt delta = rangeDelta(lo, hi);
+	const Int rval = offsetInRange(randomValue(theGameAudioSeed), delta, lo);
 
 #ifdef DEBUG_RANDOM_AUDIO
 	DEBUG_LOG(( "%d: GetGameAudioRandomValue = %d (%d - %d), %s line %d",
@@ -229,8 +249,8 @@ Int GetGameClientRandomValue( int lo, int hi, const char *file, int line )
 	if (lo >= hi)
 		return hi;
 
-	const UnsignedInt delta = hi - lo + 1;
-	const Int rval = ((Int)(randomValue(theGameClientSeed) % delta)) + lo;
+	const UnsignedInt delta = rangeDelta(lo, hi);
+	const Int rval = offsetInRange(randomValue(theGameClientSeed), delta, lo);
 
 #ifdef DEBUG_RANDOM_CLIENT
 	DEBUG_LOG(( "%d: GetGameClientRandomValue = %d (%d - %d), %s line %d",
@@ -267,17 +287,17 @@ Real GetGameClientRandomValueReal( Real lo, Real hi, const char *file, int line 
 Int GetGameLogicRandomValue( int lo, int hi, const char *file, int line )
 {
 #if RETAIL_COMPATIBLE_CRC
-	const UnsignedInt delta = hi - lo + 1;
+	const UnsignedInt delta = rangeDelta(lo, hi);
 	if (delta == 0)
 		return hi;
 #else
 	if (lo >= hi)
 		return hi;
 
-	const UnsignedInt delta = hi - lo + 1;
+	const UnsignedInt delta = rangeDelta(lo, hi);
 #endif
 
-	const Int rval = ((Int)(randomValue(theGameLogicSeed) % delta)) + lo;
+	const Int rval = offsetInRange(randomValue(theGameLogicSeed), delta, lo);
 
 #ifdef DEBUG_RANDOM_LOGIC
 	DEBUG_LOG(( "%d: GetGameLogicRandomValue = %d (%d - %d), %s line %d",
@@ -333,8 +353,8 @@ Int GetGameLogicRandomValueUnchanged( int lo, int hi, const char *file, int line
 	UnsignedInt seed[ARRAY_SIZE(theGameLogicSeed)];
 	memcpy(&seed[0], &theGameLogicSeed[0], sizeof(seed));
 
-	const UnsignedInt delta = hi - lo + 1;
-	const Int rval = ((Int)(randomValue(seed) % delta)) + lo;
+	const UnsignedInt delta = rangeDelta(lo, hi);
+	const Int rval = offsetInRange(randomValue(seed), delta, lo);
 
 #ifdef DEBUG_RANDOM_LOGIC
 	DEBUG_LOG(( "%d: GetGameLogicRandomValueUnchanged = %d (%d - %d), %s line %d",

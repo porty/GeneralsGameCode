@@ -8,8 +8,8 @@ tested target grows.
 Measure: `native_engine_link_diagnostic` (GameEngine.cpp + GameLogic.cpp
 objects plus the ported slices, `build/linux-amd64-check`, release options),
 unique unresolved symbols. 608 at batch 3
-([delta](probes/native-strings-symbol-delta.md)), 594 after batch 4, **593**
-after batch 5 (see below for why it is not lower).
+([delta](probes/native-strings-symbol-delta.md)), 594 after batch 4, 593
+after batch 5 (see below for why it is not lower), **575** after batch 7.
 
 ## Startup order to reproduce
 
@@ -20,22 +20,22 @@ linked target; **open** = not attempted or blocked.
 
 | # | Step | Production source | Status |
 |---|------|-------------------|--------|
-| 1 | `Debug::Initialize`, four critical sections | core_debug, CriticalSection.h | linked |
+| 1 | `Debug::Initialize`, four critical sections, `GameDebugInit` | core_debug, CriticalSection.h, Debug.cpp | linked (production Debug.cpp since batch 7) |
 | 2 | `initMemoryManager` + pool/DMA tables | GameMemory.cpp, GameMemoryInit.cpp, CriticalSection.cpp | linked |
 | 3 | `CommandLine::parseCommandLineForStartup` -> `createGlobalData` | CommandLine.cpp, GlobalData.cpp, WorkingDirectory.cpp, ClientInstance.cpp | linked |
 | 4 | Window/minidump/ClientInstance | WinMain.cpp | skipped headless (Windows-only by design) |
 | 5 | `TheVersion` | version.cpp | linked |
 | 6 | `GameMain`: `TheFramePacer`, `CreateGameEngine` | GameMain.cpp, FramePacer.cpp, a native GameEngine subclass | TheFramePacer linked (TheNetwork null); engine object open |
-| 7 | `TheSubsystemList`, `InitRandom` | SubsystemInterface.cpp, RandomValue.cpp | SubsystemInterface linked; InitRandom open |
+| 7 | `TheSubsystemList`, `InitRandom` | SubsystemInterface.cpp, RandomValue.cpp | linked |
 | 8 | `TheFileSystem = createFileSystem()` | FileSystem.cpp | linked |
 | 9 | `TheNameKeyGenerator` | NameKeyGenerator.cpp | linked |
-| 10 | `TheCommandList` | MessageStream.cpp | open |
-| 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | open: Xfer's virtuals need ScienceStore, UpgradeCenter, GameState |
+| 10 | `TheCommandList` | MessageStream.cpp | linked (no messages: GameMessage needs ThePlayerList) |
+| 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | linked; UpgradeCenter and GameState map paths are unported owners |
 | 12 | `TheLocalFileSystem` | LocalFileSystem.cpp, LocalFile.cpp, StdLocalFileSystem.cpp, StdLocalFile.cpp | linked |
 | 13 | `TheArchiveFileSystem` (after 12) | ArchiveFileSystem.cpp, ArchiveFile.cpp, BIGFileSystem.cpp, RAMFile.cpp, StreamingArchiveFile.cpp, registry.cpp | linked |
-| 14 | GlobalData INI (`Data\INI\Default\GameData`, `Data\INI\GameData`) | INI.cpp, INIGameData.cpp, GlobalData.cpp | linked, without the INI CRC (step 11) |
-| 15 | `parseCommandLineForEngineInit`, `loadMods`, `GameLODManager` | CommandLine.cpp, BIGFileSystem.cpp, GameLOD.cpp | command line and loadMods linked; GameLODManager open |
-| 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | various | open |
+| 14 | GlobalData INI (`Data\INI\Default\GameData`, `Data\INI\GameData`) | INI.cpp, INIGameData.cpp, GlobalData.cpp | linked, into the INI CRC |
+| 15 | `parseCommandLineForEngineInit`, `loadMods`, `GameLODManager` | CommandLine.cpp, BIGFileSystem.cpp, GameLOD.cpp | linked |
+| 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | INIWater, Water, Snow, GameText, LanguageFilter, Science, GlobalLanguage | linked except Multiplayer, Terrain, Roads (skipped) |
 | 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream | GameAudio.cpp + a non-Miles dummy | open |
 | 18 | Templates and stores (Rank..ThingFactory, Upgrade) | GameLogic/Common | open |
 | 19 | GameClient (headless), AI, GameLogic, teams, players, recorder, radar dummy | GameClient/GameLogic/W3D | open (largest closure) |
@@ -292,3 +292,157 @@ for what was run and what was only compiled.
 Deferred: a native GameDebugInit that matches production (needs
 OS-provided process arguments before `main`), arm64 and macOS runs, VC6/MSVC
 builds.
+
+## Batch 7 results
+
+Commits: INI CRC (Xfer/XferCRC), RandomValue, MessageStream + GameLOD,
+water/weather/text/science/language, production Debug.cpp, vptr re-measure,
+INI 32-bit fixes; this document is the eighth.
+
+`native_headless_main --selftest` now runs GameEngine::init through
+TheGlobalLanguageData (steps 1-16 above except the multiplayer, terrain and
+road INI) and computes the INI CRC over GlobalData, Water, Weather and Science.
+
+### Windows references (`Tests/Native/Reference`)
+
+As in Tests/Unicode: `extract_original.py` copies the original EA definitions
+verbatim from the initial source drop (`3d0ee53a0`), the captures compile them
+with i686 MinGW (C++98) and `reference.sh` runs them under Wine and diffs the
+committed output. No retail data.
+- `xfer_crc_windows.txt`: original XferCRC, Xfer typed members and
+  INI::readLine over synthetic inputs (`xfer_crc_inputs.h`): raw tails of
+  length 0..9, typed values, the 16-byte upgrade mask, INI files and the
+  selftest's startup sequence. `native_xfer_crc` compares the production code
+  (INI files through the real INI::load); `--selftest` requires the reference
+  "startup" CRC (0xF7C49578).
+- `random_windows.txt`: original generator, seeding, Int/Real draws of the
+  logic, client and audio streams, a 200000-draw run and the seed CRC, with the
+  x87 control word setFPMode sets (24-bit, nearest), built at -O0 and -O2 (same
+  output). `native_random_value` matches it bit for bit on x86_64 (SSE),
+  including Real draws and the seed that carries through all six words.
+  Client/audio draws with lo >= hi changed upstream (they return hi without
+  drawing), so only lo < hi is compared for those streams.
+
+### Production code now native
+
+Xfer.cpp, XferCRC.cpp, Science.cpp, KindOf.cpp, INIStoreFields.cpp,
+RandomValue.cpp, MessageStream.cpp, GameLOD.cpp, INIWater.cpp, Water.cpp,
+Snow.cpp, GameText.cpp, LanguageFilter.cpp, GlobalLanguage.cpp, Debug.cpp.
+New null owners/aborting members: TheUpgradeCenter (+ firstUpgradeTemplate,
+findUpgrade; Upgrade.cpp holds AudioEventRTS members and caches images),
+TheGameState (+ the map path helpers), TheGameClient, TheTerrainVisual,
+ThePlayerList, TheDisplay, TheKeyboard (+ resetKeys), TheMouse. The
+game_text owner is gone. Headless implementations: `testMinimumRequirements`
+(CPU/memory via CPUDetectClass, no chipset) and WinMain's globals
+(`main_globals.cpp`).
+
+### GameDebugInit and the command line
+
+Production Debug.cpp replaced `game_debug_native.cpp`. Its GameDebugInit
+parses the startup command line from the first allocation, which precedes main
+in RTS_DEBUG builds with the game allocator (`linux-foundation`). CommandLine
+now reads the arguments from the OS when main has not set them
+(`Utility/process_arguments.h`: `/proc/self/cmdline`, `_NSGetArgc/_NSGetArgv`;
+malloc'd, never the game allocator; `native_process_arguments`), and
+`setProcessArguments` re-parses a startup phase that already ran.
+Consequences, all production behaviour: the environment is read at process
+start (GlobalData's user data folder), GameDebugInit takes the client instance
+lock and opens `DebugLogFile*.txt` next to the executable, and asserts are
+ignored once `-headless` is parsed (RTS_ASSERT_POLICY still applies to tests
+without -headless). `native_headless_main` is therefore a launcher: it prepares
+the game command line and fixture environment and runs itself with `--run`;
+`native_startup_paths` runs each case as a new process; `native_startup_strings`
+keeps a minimal GameDebugInit (its pool table has no GlobalData pools).
+
+### UBSan vptr
+
+Re-measured on Clang (b5-clang-asan) with the exemption removed: Xfer's
+typeinfo now links, but UpgradeTemplate/UpgradeCenter, Player/PlayerList,
+GameState, GameLogic, ScriptEngine, AudioManager, GameClient, TerrainVisual,
+View, Mouse and Keyboard typeinfo is still missing. The exemption stays for
+both compilers (comment in `startup_strings.cmake`).
+
+### Closure
+
+`native_engine_link_diagnostic` (`build/linux-amd64-check`): **575** unique
+unresolved symbols (593 at batch start, re-measured on `c89050460` with the
+same count); imports made directly by GameEngine.cpp/GameLogic.cpp: **263**
+(296). 37 resolved, 19 newly exposed, mostly store lookups named by
+INIStoreFields.cpp (Armor, DamageFX, FXList, OCL, ParticleSystem,
+SpecialPower, Weapon, Anim2D, MappedImage), AudioEventRTS,
+UpgradeCenter/GameState members and `Player::hasScience`.
+
+Direct imports by owner: Object 15, Player 11, PlayerList 8, Dict 7,
+GameInfo 6, then PartitionManager, SidesList, ScriptEngine, Recorder,
+Pathfinder, ControlBar 5 each.
+
+Next blockers on the GameEngine::init path:
+
+| # | Owner | Recommendation |
+|---|-------|----------------|
+| 1 | MultiplayerSettings, TerrainTypes, TerrainRoads (the skipped CRC'd INI) | Port; completes the INI CRC order up to the language |
+| 2 | GameAudio.cpp + a non-Miles headless AudioManager; AudioEventRTS.cpp | Port (step 17: TheAudio; unblocks Upgrade.cpp and Clang vptr for AudioManager) |
+| 3 | Upgrade.cpp (UpgradeCenter) | Port after 2; needs TheMappedImageCollection (null owner is enough headless) |
+| 4 | PlayerList/Player | Port with the simulation block; GameMessage (TheCommandList) and Science prerequisites need it |
+| 5 | FunctionLexicon, ModuleFactory, then the template stores (Rank..ThingFactory: Object, Thing, PartitionManager) | The simulation block, as recommended since batch 4 |
+
+Recommended batch 8: items 1-3 (multiplayer/terrain/road INI, a headless
+AudioManager with GameAudio.cpp and AudioEventRTS.cpp, Upgrade.cpp), then
+re-measure the Clang vptr exemption and start the store block (FunctionLexicon,
+ModuleFactory, RankInfoStore, PlayerTemplateStore).
+
+### 32/64-bit audit of touched code
+
+Fixed:
+- XferCRC loaded 4-byte blocks through a misaligned `UnsignedInt*` (UB; INI
+  lines and strings): memcpy, same values.
+- RandomValue: `hi - lo + 1` and `+ lo` overflowed Int for the full range and
+  lo > hi (UBSan): unsigned arithmetic, same values (reference-tested);
+  InitRandom() narrows time_t explicitly to its low 32 bits.
+- GameText read UTF-16 CSF strings into the WideChar buffer (4 bytes
+  natively): decoded via LegacyUnicode, surrogate pairs become one wchar_t;
+  lengths and label counts bounded; `static_assert(sizeof(CSFHeader) == 24)`.
+- INI integers (listed in batch 5): magnitudes up to 2^32 - 1 convert modulo
+  2^32 as before; larger ones (wrapped through Int64 or saturated by strtoll)
+  are INI_INVALID_DATA. The sscanf path (VC6) is unchanged.
+- `parseBitString32` (listed in batch 5): `1u << index`; a name past bit 31 is
+  an invalid name list.
+- GetRegistryLanguage's cached string is never destroyed (its static
+  destructor freed through a null allocator after shutdown with
+  DISABLE_GAMEMEMORY).
+
+Checked, no change: Xfer's typed members use fixed-width types; the
+RETAIL_COMPATIBLE_CRC upgrade mask hashes the first 16 bytes of
+`bitset<512>`, byte-identical for 32- and 64-bit words on little-endian
+(reference-tested); XferCRC is endian-neutral; GameLOD's MemValueType is 64-bit
+except VC6; CRC (crc.cpp) is byte-wise.
+
+Listed, not changed:
+- `GameMessageArgumentType::wChar` is WideChar, 4 bytes natively: Recorder.cpp
+  writes `sizeof(arg.wChar)` into replays and NetPacketStructs.cpp sizes
+  wide-char arguments with `sizeof(WideChar)`, so native replays and packets
+  with wide-char arguments differ from Windows. Fix with the recorder/network
+  port (write 2-byte units).
+- Static engine objects holding AsciiStrings (e.g. `WaterSettings[]`) are
+  destroyed after shutdownMemoryManager. The game allocator survives this by
+  initializing before main; with the null allocator the frees go through a null
+  TheDynamicMemoryAllocator. The headless startup resets `WaterSettings[]`;
+  the general pattern remains (Generals' registry.cpp has the same cache).
+- Real draws match the MinGW x87 reference; VC6 code generation itself was not
+  run.
+
+### Verified / not verified
+
+Run here: `ctest -R '^native_'` (42 tests) under GCC ASan+UBSan
+(`linux-amd64-experimental`), Clang ASan+UBSan (`b5-clang-asan`), GCC debug
+with the game allocator and pre-main init (`linux-foundation`) and GCC release
+options (`linux-amd64-check`), no UBSan reports in the logs; the Windows
+references rebuilt under Wine. MinGW i686 `-fsyntax-only` of every touched
+engine unit; MinGW debug and release `-E` output identical to batch start
+(file names and line numbers aside) except the intended XferCRC, RandomValue,
+GameText, INI and registry changes.
+Not verified: VC6/MSVC builds and a Windows run of the changed units, macOS
+(the `_NSGetArgv` path was not compiled), arm64 for this batch, startup over
+real Zero Hour data. Tests/Memory and Tests/LZHL ran inside the `^native_`
+set (11 tests) in both sanitizer builds; Tests/Unicode standalone passed with
+UNICODE_SANITIZERS under GCC and Clang, and its Wine reference still matches.

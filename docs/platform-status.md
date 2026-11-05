@@ -4,8 +4,9 @@ The native (non-Windows) port targets 64-bit Linux and macOS on x86_64 and arm64
 The portable foundation (debug/profile/WWLib libraries, allocator, LZHL,
 Unicode and engine-boundary tests) and a headless startup slice build natively.
 `native_headless_main` runs the production startup order through the command
-line, the archive file system and the GlobalData INI load, and stops before the
-Water/Weather INI; it is not a playable game
+line, the archive file system, GlobalData, GameLOD, Water/Weather, GameText,
+the science store and GlobalLanguage with the INI CRC, and stops before the
+audio manager; it is not a playable game
 ([headless milestone](headless-milestone.md)). Windows 32-bit (VC6, MSVC, MinGW)
 remains the reference build.
 
@@ -48,6 +49,9 @@ if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
   `pthread_threadid_np` (low 31 bits), otherwise a process-local counter.
 - Executable path (`Utility/executable_path.h`): `/proc/self/exe`,
   `_NSGetExecutablePath`, `GetModuleFileNameA`.
+- Process arguments before main (`Utility/process_arguments.h`, CommandLine's
+  native source for `__argc/__argv`): `/proc/self/cmdline`, `_NSGetArgc/_NSGetArgv`
+  (macOS path not compiled yet).
 - Timed mutex locks: `pthread_mutex_clocklock` where available, otherwise
   `pthread_mutex_timedlock`; macOS polls `trylock` against a steady deadline.
 - Simulation floating point (`Common/SimulationFloatingPoint.h`): x87 control

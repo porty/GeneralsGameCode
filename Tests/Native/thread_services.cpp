@@ -27,8 +27,64 @@ public:
         while (running.load()) Switch_Thread();
     }
 };
+// Keeps testing the running flag after its owner timed out in Stop and deleted
+// it. The flag lives in the shared control block, so these reads must not touch
+// the freed object (ASan reports a heap-use-after-free if they do).
+static std::atomic<bool> g_spinRelease{false};
+static std::atomic<int> g_spinReadsAfterStop{0};
+static std::atomic<bool> g_spinSawRunning{false};
+static std::atomic<bool> g_spinExited{false};
+class SpinOnRunning : public ThreadClass {
+public:
+    std::promise<void> entered;
+    ~SpinOnRunning() { Stop(); }
+    void Thread_Function() override {
+        entered.set_value(); // last use of this object's own state
+        while (!g_spinRelease.load()) {
+            if (running) g_spinSawRunning = true;
+            else ++g_spinReadsAfterStop;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        while (running) Switch_Thread(); // the production loop shape; already false
+        g_spinExited = true;
+    }
+};
+// Touches no member state: Execute's start handshake must keep the base class
+// from using a deleted object however quickly Stop and delete follow.
+class QuickSpin : public ThreadClass {
+public:
+    ~QuickSpin() { Stop(); }
+    void Thread_Function() override { while (running) Switch_Thread(); }
+};
+class QuickReturn : public ThreadClass {
+public:
+    ~QuickReturn() { Stop(); }
+    void Thread_Function() override {}
+};
 int main() {
     { TestThread t; t.Stop(); }
+    // Execute; Stop(10); delete, with workers that loop on running or return at once.
+    for (int i = 0; i < 300; ++i) {
+        ThreadClass* q = i % 2 ? static_cast<ThreadClass*>(new QuickReturn) : new QuickSpin;
+        q->Execute();
+        q->Stop(10);
+        delete q;
+    }
+    {
+        SpinOnRunning* spinner = new SpinOnRunning;
+        auto ready = spinner->entered.get_future();
+        spinner->Execute(); ready.get();
+        spinner->Stop(10); // times out: the worker ignores the request for now
+        delete spinner;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (g_spinReadsAfterStop.load() < 20 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        g_spinRelease = true;
+        while (!g_spinExited.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!g_spinSawRunning.load() || g_spinReadsAfterStop.load() < 20 || !g_spinExited.load()) return 10;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // let the epilogue run
+    }
     for (int i=0;i<50;++i) {
         TestThread t;
         auto ready=t.entered.get_future();

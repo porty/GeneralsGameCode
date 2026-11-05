@@ -94,7 +94,17 @@ protected:
 #ifdef _WIN32
 	volatile bool running;
 #else
-	std::atomic<bool> running;
+	// Native: the flag lives in the control block shared by the owner and the
+	// worker, not in this object, so a worker detached by a timed-out Stop can keep
+	// testing it after the ThreadClass is deleted. Thread_Function reads it as on
+	// Windows ("while (running)"); a read answers for the calling worker thread's
+	// own ThreadClass, and is false on any other thread.
+	struct NativeRunningFlag
+	{
+		bool load() const;
+		operator bool() const { return load(); }
+	};
+	static constexpr NativeRunningFlag running{};
 #endif
 
 	// Name of thread.
@@ -113,6 +123,7 @@ private:
 #else
 	struct NativeControl;
 	static void Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> control);
+	static thread_local NativeControl* current_control; // the worker's own block
 	std::thread worker;
 	std::shared_ptr<NativeControl> control;
 	const std::thread::id owner;

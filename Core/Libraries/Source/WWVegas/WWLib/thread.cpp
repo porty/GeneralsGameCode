@@ -33,18 +33,31 @@
 #include <cstdio>
 #include <cstdlib>
 
-// Shared between the owner and the worker so that a detached worker never
-// touches its (possibly destroyed) ThreadClass after Thread_Function returns.
+// Shared between the owner and the worker (both hold a reference), so that a
+// worker detached by a timed-out Stop never touches its possibly destroyed
+// ThreadClass for the running flag or after Thread_Function returns.
 struct ThreadClass::NativeControl
 {
-	std::atomic<bool> active{true};
+	std::atomic<bool> running{true}; // cleared by Stop; read through ThreadClass::running
+	std::atomic<bool> active{true};  // false once Thread_Function has returned
+	std::promise<void> start;        // set by the worker before it calls Thread_Function
+	std::future<void> started = start.get_future();
 	std::promise<void> completion;
 	std::future<void> completed = completion.get_future();
 };
+
+thread_local ThreadClass::NativeControl* ThreadClass::current_control = nullptr;
+
+bool ThreadClass::NativeRunningFlag::load() const
+{
+	const NativeControl* control = current_control;
+	return control != nullptr && control->running.load();
+}
 #endif
 
-ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception_handler) : running(false),
+ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception_handler) :
 #ifdef _WIN32
+ running(false),
  handle(0),
 #else
  owner(std::this_thread::get_id()),
@@ -105,10 +118,16 @@ void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 #ifndef _WIN32
 void ThreadClass::Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> ctl)
 {
+	// ctl outlives this frame's use of it: this worker holds its own reference.
+	current_control = ctl.get();
+	// Execute waits for this handshake, so the owner cannot Stop or delete tc
+	// before this worker has written ThreadID and reached the virtual call.
 	tc->ThreadID = GetCurrentThreadId();
+	ctl->start.set_value();
 	tc->Thread_Function();
 	// tc may have been destroyed after a timed-out Stop detached this worker;
 	// only the shared control block is touched from here on.
+	current_control = nullptr;
 	ctl->active = false;
 	ctl->completion.set_value();
 }
@@ -121,9 +140,11 @@ void ThreadClass::Execute()
         if (Is_Running()) { std::fprintf(stderr, "ThreadClass: Execute while active\n"); std::abort(); }
         if (worker.joinable()) worker.join();
         control = std::make_shared<NativeControl>();
-        running = true;
         try { worker = std::thread(&Native_Thread_Function, this, control); }
-        catch (...) { control.reset(); running = false; throw; }
+        catch (...) { control.reset(); throw; }
+        // Started handshake: return only once the worker is done with the object
+        // for its own bookkeeping and is entering Thread_Function.
+        control->started.wait();
 	#else
 		WWASSERT(!handle);
 		handle=_beginthread(&Internal_Thread_Function,0,this);
@@ -151,7 +172,7 @@ void ThreadClass::Stop(unsigned ms)
 {
 	#ifndef _WIN32
         Check_Owner();
-        running = false;
+        if (control) control->running = false;
         if (worker.joinable()) {
             if (control->completed.wait_for(std::chrono::milliseconds(ms)) != std::future_status::ready) {
                 // Windows force-kills here. A native thread cannot be killed safely,

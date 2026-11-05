@@ -63,9 +63,11 @@ counts on failure, so its partial output cannot be measured by this API. Callers
 must discard output on FALSE. Complete short streams return TRUE with their
 actual size; CompressionManager already returns this updated size. Blocks decode
 with persistent state. Once the output is full, remaining input is ignored as
-padding, as the original decoder did, unless it decodes as another non-empty
-block (at most BLOCKSIZE bytes, probed into a scratch buffer), which is rejected
-as an overrun. Padding cannot mask truncation: a cut block still fails. The
+padding, as the original decoder did (it ignored everything after that point).
+The remainder is decoded block by block into a BLOCKSIZE scratch buffer: empty
+blocks are skipped, the first input that does not decode ends the check as
+padding, and any block that produces data is rejected as an overrun, also when
+empty blocks come before it. Padding cannot mask truncation: a cut block still fails. The
 pinned Huff.cpp is patched to fail, rather than shift a negative value, when
 input ends inside a long displacement.
 Zero capacity can decode an empty encoded block with nonnull buffers; empty input

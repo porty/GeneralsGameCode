@@ -1,5 +1,6 @@
 #include "nox-types.h"
 #include "NoxCompress.h"
+#include "lzhl.h"
 #include <cstdlib>
 #include <vector>
 #include <cstring>
@@ -38,6 +39,34 @@ int main() {
   small.resize(sn); small.push_back(0); small.push_back(0);
   char out[sizeof(text)]; size=sizeof(out);
   check(DecompressMemory(small.data(),small.size(),out,size) && size==(Int)sizeof(text) && !memcmp(out,text,sizeof(text)));
+ }
+ // After the output is full, empty blocks may precede padding, but a block with
+ // data after them is still an overrun (the old probe looked at one block only).
+ {
+  const char first[]="first block of real data, first block of real data";
+  const char second[]="second block that does not fit";
+  LZHL_CHANDLE c = LZHLCreateCompressor();
+  std::vector<unsigned char> stream(LZHLCompressorCalcMaxBuf(sizeof(first)) + 2*LZHLCompressorCalcMaxBuf(sizeof(second)));
+  size_t used = LZHLCompress(c, stream.data(), first, sizeof(first));
+  const size_t afterFirst = used;
+  const size_t emptyBlock = LZHLCompress(c, stream.data()+used, first, 0);
+  check(emptyBlock > 0); // an empty block is a real (non-padding) encoding
+  used += emptyBlock;
+  const size_t afterEmpty = used;
+  used += LZHLCompress(c, stream.data()+used, second, sizeof(second));
+  LZHLDestroyCompressor(c);
+  char out[sizeof(first)];
+  // Baseline: the first block alone, and followed by padding.
+  size=sizeof(out); check(DecompressMemory(stream.data(),afterFirst,out,size) && size==(Int)sizeof(first) && !memcmp(out,first,sizeof(first)));
+  // Empty block, then real data: rejected.
+  size=sizeof(out); check(!DecompressMemory(stream.data(),used,out,size));
+  // Empty block alone, or followed by padding: accepted.
+  size=sizeof(out); check(DecompressMemory(stream.data(),afterEmpty,out,size) && size==(Int)sizeof(first));
+  for (int fill : {0x00, 0xff, 0x5a}) {
+   std::vector<unsigned char> padded(stream.begin(), stream.begin()+afterEmpty);
+   padded.insert(padded.end(), 16, (unsigned char)fill);
+   size=sizeof(out); check(DecompressMemory(padded.data(),padded.size(),out,size) && size==(Int)sizeof(first) && !memcmp(out,first,sizeof(first)));
+  }
  }
  FILE *f=fopen("nox-test.nxz","wb"); unsigned raw=input.size();
  fwrite(&raw,4,1,f); fwrite(packed.data(),1,n,f); fclose(f);

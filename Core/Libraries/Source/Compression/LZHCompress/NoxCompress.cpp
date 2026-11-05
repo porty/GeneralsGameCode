@@ -173,10 +173,11 @@ UnsignedInt CalcNewSize		(UnsignedInt rawSize)
 
 // Decodes consecutive LZHL blocks into at most outSize bytes; outSize returns the
 // number produced. Like the original decoder, bytes left over once the output is
-// full are treated as padding and ignored, unless they decode as a further
-// non-empty block (CompressMemory never emits more than BLOCKSIZE bytes per block),
-// which is an overrun. A block that is truncated, corrupt or would decode past the
-// output capacity fails the whole call.
+// full are treated as padding and ignored. Padding is what does not decode as a
+// block: the remainder is decoded block by block, empty blocks are skipped, and
+// the first block that produces data (CompressMemory never emits more than
+// BLOCKSIZE bytes per block) is an overrun, even after empty blocks. A block that
+// is truncated, corrupt or would decode past the output capacity fails the call.
 Bool DecompressMemory		(void *inBufferVoid, Int inSize, void *outBufferVoid, Int& outSize)
 {
 	const Int capacity = outSize;
@@ -205,14 +206,22 @@ Bool DecompressMemory		(void *inBufferVoid, Int inSize, void *outBufferVoid, Int
 	}
 	if (success && remainingInput)
 	{
-		// Output is full: the rest must not be another real block.
+		// Output is full: the rest may be padding or empty blocks, never a block
+		// with data. Stop at the first thing that does not decode (padding).
 		unsigned char *probe = (unsigned char *)malloc(BLOCKSIZE);
-		size_t probeOutput = BLOCKSIZE;
-		if (!probe ||
-			(LZHLDecompress(decoder, probe, &probeOutput,
-				(unsigned char *)inBufferVoid + ((size_t)inSize - remainingInput), &remainingInput) &&
-			probeOutput != BLOCKSIZE))
+		if (!probe)
 			success = FALSE;
+		while (success && remainingInput)
+		{
+			const size_t beforeInput = remainingInput;
+			size_t probeOutput = BLOCKSIZE;
+			if (!LZHLDecompress(decoder, probe, &probeOutput,
+					(unsigned char *)inBufferVoid + ((size_t)inSize - remainingInput), &remainingInput) ||
+				remainingInput >= beforeInput)
+				break; // padding
+			if (probeOutput != BLOCKSIZE)
+				success = FALSE; // a block with data after the output is full
+		}
 		free(probe);
 	}
 	LZHLDestroyDecompressor(decoder);

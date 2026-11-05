@@ -66,7 +66,8 @@ Targets (all in `native_tests`, run by the Linux Foundation CI job):
 - `native_startup_filesystem` (library): steps 8, 12, 13 plus registry.cpp.
 - `native_startup_runtime` (objects): GameMemoryInit.cpp, CriticalSection.cpp.
 - `native_headless_startup` (objects): the step ordering
-  (`Tests/Native/Headless/headless_startup.cpp`) and `unported_owners.cpp`,
+  (`Tests/Native/Headless/headless_startup.cpp`) and `unported_owners.cpp`
+  (now `Headless/unported/`, a static library),
   which holds the null globals whose owners are not linked yet
   (`TheSubsystemList`: GameEngine.cpp; `TheAudio`: GameAudio.cpp;
   `TheWritableGlobalData`: GlobalData.cpp).
@@ -191,11 +192,12 @@ Native policies: user data folder `$XDG_DATA_HOME` or `~/.local/share`
 (macOS `~/Library/Application Support`) plus the registry-default leaf;
 double-click time 500 ms; exe CRC over `getExecutablePath`; working directory
 via getcwd/chdir; ClientInstance's named mutex is a flock on
-`$TMPDIR/<guid>[-n].lock`; IPEnumeration uses BSD sockets without WSAStartup;
+`$XDG_RUNTIME_DIR/<guid>[-n].lock`, else `$TMPDIR/<guid>[-n]-<uid>.lock` (batch 6: per user); IPEnumeration uses BSD sockets without WSAStartup;
 FrameRateLimit counts `steady_clock` nanoseconds. Production splits:
 `WeaponBonus.cpp` (from Weapon.cpp), `texturefiltermode.cpp` (from
 texturefilter.cpp), `NetworkInterface.cpp` (`TheNetwork`, from Network.cpp).
-Null owners/aborting members in `Headless/unported_owners.cpp`: TheAudio,
+Null owners/aborting members in `Headless/unported/` (batch 6: the
+`native_unported_owners` static library, one member per owner): TheAudio,
 TheGameLogic, TheScriptEngine, TheTacticalView, `GameLogic::isGamePaused`,
 `ScriptEngine::isTimeFast`, and RTS_DEBUG option globals.
 

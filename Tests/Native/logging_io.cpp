@@ -1,5 +1,6 @@
 #include "debug/debug.h"
 #include "Utility/executable_path.h"
+#include <Utility/assert_policy.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -33,6 +34,7 @@ template<class F> static int inChild(const char *policy, F body)
         const rlimit noCore = {0, 0};
         setrlimit(RLIMIT_CORE, &noCore);
         if (policy) setenv("RTS_ASSERT_POLICY", policy, 1); else unsetenv("RTS_ASSERT_POLICY");
+        rts::ResetAssertPolicyForTests(); // the child inherits the parent's cached policy
         _exit(body());
     }
     int status = 0;

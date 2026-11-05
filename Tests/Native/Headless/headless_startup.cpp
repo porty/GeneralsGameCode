@@ -131,6 +131,11 @@ void Startup::shutdownMemory()
 	DEBUG_ASSERTCRASH(!m_engine, ("shutdownFileSystems must run first"));
 	if (m_memory)
 	{
+		// The argument copies were allocated by the engine allocator, which a full
+		// (not pre-main) initialization shuts down here; release them first.
+		CommandLine::setProcessArguments(0, nullptr);
+		std::vector<std::string>().swap(m_arguments);
+		std::vector<char *>().swap(m_argv);
 		shutdownMemoryManager();
 		TheUnicodeStringCriticalSection = nullptr;
 		TheDmaCriticalSection = nullptr;

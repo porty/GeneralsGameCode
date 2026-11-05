@@ -1,5 +1,6 @@
 #include "Lib/Debug.h"
 #include "debug/debug.h"
+#include <Utility/assert_policy.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -77,18 +78,22 @@ int main()
     pid_t child = fork(); check(child >= 0, "fork failed"); if (child == 0) { DebugCrash("expected abort"); _exit(0); }
     int status = 0; check(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "crash did not abort");
     // RTS_ASSERT_POLICY=log continues on every hit; =ignore also marks the site ignored.
-    setenv("RTS_ASSERT_POLICY", "log", 1);
+    setenv("RTS_ASSERT_POLICY", "log", 1); rts::ResetAssertPolicyForTests();
     int hits = 0;
     for (int i = 0; i < 3; ++i) { ++hits; DEBUG_CRASH(("policy log %d", i)); }
     check(hits == 3, "log policy did not continue");
     char site = 0; TheCurrentIgnoreCrashPtr = &site; DebugCrash("policy log"); TheCurrentIgnoreCrashPtr = nullptr;
     check(site == 0, "log policy ignored the site");
+    // The policy is cached: without the reset the change is not seen.
     setenv("RTS_ASSERT_POLICY", "ignore", 1);
+    check(rts::GetAssertPolicy() == rts::AssertPolicy::Log, "assert policy not cached");
+    rts::ResetAssertPolicyForTests();
+    check(rts::GetAssertPolicy() == rts::AssertPolicy::Ignore, "assert policy reset did not re-read");
     DebugSetCrashIgnoredHandler(ignoredHandler);
     TheCurrentIgnoreCrashPtr = &site; DebugCrash("policy ignore"); TheCurrentIgnoreCrashPtr = nullptr;
     check(site == 1 && ignored == 2, "ignore policy did not ignore the site");
     DebugSetCrashIgnoredHandler(nullptr);
-    unsetenv("RTS_ASSERT_POLICY");
+    unsetenv("RTS_ASSERT_POLICY"); rts::ResetAssertPolicyForTests();
 #endif
 #endif
 #endif

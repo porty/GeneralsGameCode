@@ -35,6 +35,8 @@
 #else
 #include "Precompiled/PreRTSPortable.h"
 #include "Utility/executable_path.h"
+#include <filesystem>
+#include <system_error>
 #endif
 
 #include "WW3D2/ww3d.h"
@@ -1061,8 +1063,14 @@ GlobalData::GlobalData()
 #ifdef _WIN32
 	CreateDirectory(m_userDataDir.str(), nullptr);
 #else
+	// The native path (e.g. ~/.local/share/<game>/) may lack parents that Windows'
+	// Documents folder always has, so create them too. Failures are ignored, like
+	// CreateDirectory's.
 	if (!m_userDataDir.isEmpty())
-		mkdir(m_userDataDir.str(), 0777); // like CreateDirectory: the leaf only, failures ignored
+	{
+		std::error_code ignored;
+		std::filesystem::create_directories(std::filesystem::path(m_userDataDir.str()), ignored);
+	}
 #endif
 
 	//-allAdvice feature

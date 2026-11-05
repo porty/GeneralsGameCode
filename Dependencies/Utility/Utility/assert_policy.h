@@ -23,11 +23,13 @@
 //   abort  (default, also for unset or unknown values) - report and abort().
 //   log    - report every hit and continue ("ignore once" each time).
 //   ignore - report the first hit, then skip that site ("ignore always").
-// Fatal release crashes ignore the policy and always terminate.
+// Fatal release crashes ignore the policy and always terminate. The variable is
+// read once, at the first assertion; ResetAssertPolicyForTests re-reads it.
 
 #pragma once
 
 #ifndef _WIN32
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -40,7 +42,7 @@ enum class AssertPolicy
 	Ignore,
 };
 
-inline AssertPolicy GetAssertPolicy()
+inline AssertPolicy ReadAssertPolicyFromEnvironment()
 {
 	const char *value = std::getenv("RTS_ASSERT_POLICY");
 	if (value != nullptr)
@@ -51,6 +53,38 @@ inline AssertPolicy GetAssertPolicy()
 			return AssertPolicy::Ignore;
 	}
 	return AssertPolicy::Abort;
+}
+
+// The policy as of the first assertion, -1 until then. One cache per process
+// (inline function statics are shared by every unit). Reading the environment
+// once keeps assertions on other threads from calling getenv while the program
+// may be calling setenv.
+inline std::atomic<int> &AssertPolicyCache()
+{
+	static std::atomic<int> cache(-1);
+	return cache;
+}
+
+inline AssertPolicy GetAssertPolicy()
+{
+	std::atomic<int> &cache = AssertPolicyCache();
+	int policy = cache.load(std::memory_order_acquire);
+	if (policy < 0)
+	{
+		int expected = -1;
+		policy = static_cast<int>(ReadAssertPolicyFromEnvironment());
+		// If another thread got there first, use its value.
+		if (!cache.compare_exchange_strong(expected, policy, std::memory_order_acq_rel))
+			policy = expected;
+	}
+	return static_cast<AssertPolicy>(policy);
+}
+
+// Test hook: forget the cached policy, so the next assertion reads
+// RTS_ASSERT_POLICY again. Not for use while other threads may assert.
+inline void ResetAssertPolicyForTests()
+{
+	AssertPolicyCache().store(-1, std::memory_order_release);
 }
 
 inline const char *AssertPolicyHint()

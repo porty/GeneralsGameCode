@@ -31,12 +31,34 @@ rts_native_startup_slice(native_startup_runtime)
 
 # WinMain/GameEngine::init ordering over the production slice above.
 add_library(native_headless_startup OBJECT
- Headless/headless_startup.cpp
- Headless/unported_owners.cpp)
+ Headless/headless_startup.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_globaldata)
 rts_native_startup_slice(native_headless_startup)
-target_include_directories(native_headless_startup PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas) # View.h
+
+# Null globals (and aborting members) whose owning production unit is not linked
+# yet, one archive member per owner: the linker pulls a member only when nothing
+# else defined its symbols, so a ported owner overrides it without duplicate
+# definitions. The archive hangs off native_startup_strings, the bottom slice, so
+# it is searched after every slice archive that refers to an owner. The engine
+# link diagnostic sets RTS_NATIVE_NO_UNPORTED_OWNERS to measure the real gaps.
+add_library(native_unported_owners STATIC
+ Headless/unported/dx8wrapper.cpp
+ Headless/unported/game_audio.cpp
+ Headless/unported/game_engine.cpp
+ Headless/unported/game_logic.cpp
+ Headless/unported/game_text.cpp
+ Headless/unported/recorder.cpp
+ Headless/unported/script_engine.cpp
+ Headless/unported/view.cpp)
+# Headers and configuration of the slices; the resulting static-library cycle
+# with native_startup_strings is linked repeatedly by CMake, as cycles are.
+target_link_libraries(native_unported_owners PRIVATE native_startup_framepacer)
+rts_native_startup_slice(native_unported_owners)
+target_include_directories(native_unported_owners PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas) # View.h
+target_link_libraries(native_startup_strings INTERFACE
+ $<$<NOT:$<BOOL:$<TARGET_PROPERTY:RTS_NATIVE_NO_UNPORTED_OWNERS>>>:native_unported_owners>)
+set_property(TARGET native_engine_link_diagnostic PROPERTY RTS_NATIVE_NO_UNPORTED_OWNERS ON)
 
 # The engine diagnostic links the production slice (not the headless owners,
 # which GameEngine.cpp defines itself) to measure the remaining closure.
@@ -47,6 +69,14 @@ target_link_libraries(native_startup_filesystem_test PRIVATE native_headless_sta
 rts_native_gc_sections(native_startup_filesystem_test)
 add_test(NAME native_startup_filesystem COMMAND native_startup_filesystem_test)
 set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
+
+# Native paths in the startup units: per-user instance lock, nested user data
+# folder, Windows-style -mod paths.
+add_executable(native_startup_paths_test startup_paths.cpp)
+target_link_libraries(native_startup_paths_test PRIVATE native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_startup_paths_test)
+add_test(NAME native_startup_paths COMMAND native_startup_paths_test)
+set_tests_properties(native_startup_paths PROPERTIES TIMEOUT 30)
 
 # Native headless entry: WinMain/GameEngine::init order as far as the slice goes.
 # Headless/ini_block_table.cpp: the INI block types the slice can parse (the

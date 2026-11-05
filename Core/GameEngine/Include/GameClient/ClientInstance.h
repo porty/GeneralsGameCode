@@ -16,6 +16,10 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifndef _WIN32
+#include <string>
+#endif
+
 namespace rts
 {
 
@@ -46,6 +50,11 @@ public:
 
 	// Returns the instance name of the first game client.
 	static const char* getFirstInstanceName();
+
+#ifndef _WIN32
+	// Path of the per-user lock file that stands in for the named instance mutex.
+	static std::string getLockFilePath(const char *instanceName);
+#endif
 
 private:
 	static void* s_mutexHandle; // HANDLE of the instance mutex (Windows) or the held lock (native)

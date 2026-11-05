@@ -22,7 +22,10 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #endif
 #include "GameClient/ClientInstance.h"
@@ -36,21 +39,38 @@ HANDLE ClientInstance::s_mutexHandle = nullptr;
 #else
 void* ClientInstance::s_mutexHandle = nullptr;
 
-// Native stand-in for the named mutex: an exclusive flock on a per-instance file in
-// the temporary directory, released by the OS when the process exits. Returns the
-// held descriptor, -1 if another process holds the lock (ERROR_ALREADY_EXISTS), or
-// -2 if the lock file cannot be opened.
+// Native stand-in for the named mutex: an exclusive flock on a per-instance file,
+// released by the OS when the process exits. The file is per user, like the
+// session-local Windows mutex: in $XDG_RUNTIME_DIR (private to the user) when it
+// is set, otherwise in $TMPDIR or /tmp with the user id in the name, so another
+// user's lock file cannot block or be blocked by this user. Returns the held
+// descriptor, -1 if another process holds the lock (ERROR_ALREADY_EXISTS), or -2
+// if the lock file cannot be opened.
 static int s_lockFile = -1;
+
+std::string ClientInstance::getLockFilePath(const char *name)
+{
+	const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+	if (runtime != nullptr && runtime[0] == '/')
+		return std::string(runtime) + "/" + name + ".lock";
+	const char *tmp = std::getenv("TMPDIR");
+	std::string path = (tmp != nullptr && tmp[0] != '\0') ? tmp : "/tmp";
+	if (path.size() > 1 && path[path.size() - 1] == '/')
+		path.erase(path.size() - 1);
+	return path + "/" + name + "-" + std::to_string(static_cast<unsigned long>(::getuid())) + ".lock";
+}
 
 static int lockInstanceName(const std::string &name)
 {
-	const char *tmp = std::getenv("TMPDIR");
-	std::string path = (tmp != nullptr && tmp[0] != '\0') ? tmp : "/tmp";
-	path += "/" + name + ".lock";
-	const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	const std::string path = ClientInstance::getLockFilePath(name.c_str());
+	// O_NOFOLLOW: a shared temporary directory must not redirect the lock file.
+	const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
 	if (fd < 0)
 	{
-		DEBUG_LOG(("ClientInstance: cannot open lock file '%s'", path.c_str()));
+		const int error = errno;
+		std::fprintf(stderr, "ClientInstance: cannot open the instance lock file '%s': %s\n",
+			path.c_str(), std::strerror(error));
+		DEBUG_LOG(("ClientInstance: cannot open the instance lock file '%s': %s", path.c_str(), std::strerror(error)));
 		return -2;
 	}
 	if (::flock(fd, LOCK_EX | LOCK_NB) != 0)

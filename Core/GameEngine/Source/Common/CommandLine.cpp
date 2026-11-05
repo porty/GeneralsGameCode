@@ -1080,18 +1080,34 @@ Int parseUpdateImages(char *args[], int num)
 	return 1;
 }
 
+#ifndef _WIN32
+// -mod paths are documented and scripted with Windows separators.
+static AsciiString normalizeNativeModPath(const AsciiString &path)
+{
+	AsciiString result;
+	for (const char *c = path.str(); *c != '\0'; ++c)
+		result.concat(*c == '\\' ? '/' : *c);
+	return result;
+}
+#endif
+
 Int parseMod(char *args[], Int num)
 {
 	if (num > 1)
 	{
 		AsciiString modPath = args[1];
+#ifndef _WIN32
+		// Backslashes ("Mods\\MyMod") are directory separators, as on Windows.
+		modPath = normalizeNativeModPath(modPath);
+#endif
 		if (strchr(modPath.str(), ':') || modPath.startsWith("/") || modPath.startsWith("\\"))
 		{
 			// full path passed in.  Don't append base path.
 		}
 		else
 		{
-			modPath.format("%s%s", TheGlobalData->getPath_UserData().str(), args[1]);
+			const AsciiString relativePath = modPath;
+			modPath.format("%s%s", TheGlobalData->getPath_UserData().str(), relativePath.str());
 		}
 		DEBUG_LOG(("Looking for mod '%s'", modPath.str()));
 
@@ -1121,7 +1137,11 @@ Int parseMod(char *args[], Int num)
 #endif
 		{
 			if (!modPath.endsWith("\\") && !modPath.endsWith("/"))
+#ifdef _WIN32
 				modPath.concat('\\');
+#else
+				modPath.concat('/');
+#endif
 			DEBUG_LOG(("Mod dir is '%s'.", modPath.str()));
 			TheWritableGlobalData->m_modDir = modPath;
 		}

@@ -25,11 +25,15 @@
 // Portable half of PreRTS.h: standard C headers and the engine headers that nearly
 // every GameEngine translation unit needs. It must not include windows.h, ATL,
 // DirectX or STLport-specific headers. Windows builds reach it through PreRTS.h
-// after PreRTSWindows.h (so the system includes below are no-ops there); native
-// builds include it directly.
+// after PreRTSWindows.h, which already included the C headers below in the
+// original order, so they are skipped there; the Windows umbrella's include
+// list is the original one. Native builds include it directly.
 
 #pragma once
 
+#include "PreRTSConfig.h" // first, so the STL allocator does not depend on include order
+
+#ifndef RTS_PRERTS_WINDOWS_SYSTEM_HEADERS
 #include <assert.h>
 #include <ctype.h>
 #include <float.h>
@@ -43,6 +47,7 @@
 #include <sys/types.h>
 #include <time.h>
 #include <Utility/fstream_adapter.h>
+#endif
 
 //------------------------------------------------------------------------------------ STL Includes
 // srj sez: no, include STLTypesdefs below, instead, thanks

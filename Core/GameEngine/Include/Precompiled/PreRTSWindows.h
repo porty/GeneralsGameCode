@@ -22,17 +22,17 @@
 //																																						//
 ////////////////////////////////////////////////////////////////////////////////
 
-// Windows half of PreRTS.h: STLport allocator selection, ATL and the Win32/DirectX
-// system headers, in their original order. Include through PreRTS.h only; native
+// Windows half of PreRTS.h: ATL and the Win32/DirectX system headers, in their
+// original order (the STLport allocator selection is in PreRTSConfig.h). Include through PreRTS.h only; native
 // (non-Windows) code uses PreRTSPortable.h instead.
 
 #pragma once
 
-//-----------------------------------------------------------------------------
-// srj sez: this must come first, first, first.
-#define _STLP_USE_NEWALLOC					1
-//#define _STLP_USE_CUSTOM_NEWALLOC		STLSpecialAlloc
-class STLSpecialAlloc;
+#include "PreRTSConfig.h" // STLport allocator selection: first, first, first.
+
+// Tells PreRTSPortable.h that the C library headers below are already included,
+// so the umbrella sees exactly the original system include list.
+#define RTS_PRERTS_WINDOWS_SYSTEM_HEADERS 1
 
 
 // We actually don't use Windows for much other than timeGetTime, but it was included in 40

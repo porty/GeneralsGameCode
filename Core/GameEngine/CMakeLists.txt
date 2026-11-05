@@ -570,6 +570,7 @@ set(GAMEENGINE_SRC
     Include/GameNetwork/WOLBrowser/FEBDispatch.h
     Include/GameNetwork/WOLBrowser/WebBrowser.h
     Include/Precompiled/PreRTS.h
+    Include/Precompiled/PreRTSConfig.h
     Include/Precompiled/PreRTSPortable.h
     Include/Precompiled/PreRTSWindows.h
     Source/Common/AddonCompat.cpp

@@ -33,7 +33,7 @@ rts_native_startup_slice(native_startup_runtime)
 add_library(native_headless_startup OBJECT
  Headless/headless_startup.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_audio)
+target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_stores)
 rts_native_startup_slice(native_headless_startup)
 
 # Null globals (and aborting members) whose owning production unit is not linked
@@ -52,6 +52,7 @@ add_library(native_unported_owners STATIC
  Headless/unported/game_logic.cpp
  Headless/unported/game_state.cpp
  Headless/unported/game_utility.cpp
+ Headless/unported/image_collection.cpp
  Headless/unported/keyboard.cpp
  Headless/unported/mouse.cpp
  Headless/unported/object.cpp
@@ -61,7 +62,6 @@ add_library(native_unported_owners STATIC
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp
  Headless/unported/terrain_visual.cpp
- Headless/unported/upgrade_center.cpp
  Headless/unported/view.cpp)
 # Headers and configuration of the slices; the resulting static-library cycle
 # with native_startup_strings is linked repeatedly by CMake, as cycles are.

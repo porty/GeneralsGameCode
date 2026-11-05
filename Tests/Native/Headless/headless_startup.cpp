@@ -14,15 +14,18 @@
 #include "Common/MessageStream.h"
 #include "Common/MultiplayerSettings.h"
 #include "Common/NameKeyGenerator.h"
+#include "Common/PlayerTemplate.h"
 #include "Common/RandomValue.h"
 #include "Common/Science.h"
 #include "Common/SubsystemInterface.h"
 #include "Common/TerrainTypes.h"
+#include "Common/Upgrade.h"
 #include "Common/XferCRC.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Snow.h"
 #include "GameClient/TerrainRoads.h"
+#include "GameLogic/RankInfo.h"
 #include "GameClient/Water.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
@@ -195,6 +198,24 @@ void Startup::initAudio()
 #endif
 }
 
+void Startup::initRankAndPlayerTemplates()
+{
+	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
+	TheRankInfoStore = MSGNEW("GameEngineSubsystem") RankInfoStore();
+	TheSubsystemList->initSubsystem(TheRankInfoStore, nullptr, "Data\\INI\\Rank", m_xferCRC, "TheRankInfoStore");
+	ThePlayerTemplateStore = MSGNEW("GameEngineSubsystem") PlayerTemplateStore();
+	TheSubsystemList->initSubsystem(ThePlayerTemplateStore, "Data\\INI\\Default\\PlayerTemplate",
+		"Data\\INI\\PlayerTemplate", m_xferCRC, "ThePlayerTemplateStore");
+}
+
+void Startup::initUpgradeCenter()
+{
+	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
+	TheUpgradeCenter = MSGNEW("GameEngineSubsystem") UpgradeCenter;
+	TheSubsystemList->initSubsystem(TheUpgradeCenter, "Data\\INI\\Default\\Upgrade", "Data\\INI\\Upgrade",
+		m_xferCRC, "TheUpgradeCenter");
+}
+
 void Startup::applyAudioOptions()
 {
 	DEBUG_ASSERTCRASH(TheAudio != nullptr, ("initAudio must run first"));
@@ -235,6 +256,9 @@ void Startup::shutdownFileSystems()
 		TheTerrainRoads = nullptr;
 		TheGlobalLanguageData = nullptr;
 		TheAudio = nullptr;
+		TheRankInfoStore = nullptr;
+		ThePlayerTemplateStore = nullptr;
+		TheUpgradeCenter = nullptr;
 
 		// The settings the water and weather INI create; the W3D water renderer and
 		// the client's SnowManager delete them in production.

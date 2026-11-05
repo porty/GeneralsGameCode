@@ -61,6 +61,16 @@ public:
 	// loads AudioSettings, [Default\]Music, SoundEffects, Speech, Voice and MiscAudio
 	// (not CRC'd). Then, with RETAIL_COMPATIBLE_CRC, syncNameKeyID as production does.
 	void initAudio();
+	// GameEngine::init after TheAudio, skipping the unported FunctionLexicon,
+	// ModuleFactory, MessageStream, SidesList and CaveSystem (none loads INI):
+	// TheRankInfoStore (Data\INI\Rank) and ThePlayerTemplateStore
+	// ([Default\]PlayerTemplate), both into the INI CRC.
+	void initRankAndPlayerTemplates();
+	// GameEngine::init's TheUpgradeCenter ([Default\]Upgrade, into the INI CRC).
+	// Production loads the particle system, FX, weapon, OCL, locomotor, special
+	// power, damage FX, armor and object stores before it; they are not ported, so
+	// the INI CRC here covers the files this slice loads, in production order.
+	void initUpgradeCenter();
 	// End of GameEngine::init: TheAudio on/off from GlobalData's audio options.
 	void applyAudioOptions();
 	// The INI CRC that INI loads after initFileSystems feed, as GameEngine::init

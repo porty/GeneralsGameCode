@@ -62,15 +62,7 @@
 
 #include "GameLogic/Module/ContainModule.h"
 
-
-const char *const TheAcademyClassificationTypeNames[] =
-{
-	"ACT_NONE",
-	"ACT_UPGRADE_RADAR",
-	"ACT_SUPERPOWER",
-	nullptr
-};
-static_assert(ARRAY_SIZE(TheAcademyClassificationTypeNames) == ACT_COUNT + 1, "Incorrect array size");
+// TheAcademyClassificationTypeNames is in AcademyClassification.cpp (upgrade templates parse it).
 
 #define FRAMES_BETWEEN_UPDATES 30
 

@@ -51,9 +51,9 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_globa
 
 # The INI CRC (GameEngine::init's XferCRC): the Xfer base, XferCRC/XferDeepCRC and
 # what Xfer's virtual members name: ScienceStore (Science.cpp, with the store
-# field parsers of INIStoreFields.cpp; the Science block is not in the native
-# block table yet) and the KindOf names. UpgradeCenter and GameState's map path
-# helpers are unported owners (Headless/unported/).
+# field parsers of INIStoreFields.cpp) and the KindOf names. UpgradeCenter is in
+# native_startup_stores (below); GameState's map path helpers are unported
+# owners (Headless/unported/).
 add_library(native_startup_xfer STATIC
  ../../Core/GameEngine/Source/Common/System/Xfer.cpp
  ../../Core/GameEngine/Source/Common/System/XferCRC.cpp
@@ -153,3 +153,25 @@ target_link_libraries(native_startup_audio PUBLIC native_startup_engineinit
 rts_native_startup_slice(native_startup_audio)
 target_include_directories(native_startup_audio PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_audio)
+
+# The template stores GameEngine::init loads without the simulation closure:
+# TheRankInfoStore (RankInfo.cpp), ThePlayerTemplateStore (PlayerTemplate.cpp) and
+# TheUpgradeCenter (Upgrade.cpp with its block parser INIUpgrade.cpp; the
+# veterancy and academy classification names they parse, GameCommon.cpp and
+# AcademyClassification.cpp; the player templates' Handicap.cpp; upgrade
+# templates hold AudioEventRTS members, so this slice sits on the audio slice).
+add_library(native_startup_stores STATIC
+ ../../Core/GameEngine/Source/GameLogic/System/RankInfo.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/PlayerTemplate.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/System/Upgrade.cpp
+ ../../Core/GameEngine/Source/Common/INI/INIUpgrade.cpp
+ ../../Core/GameEngine/Source/Common/RTS/AcademyClassification.cpp
+ ../../Core/GameEngine/Source/Common/System/GameCommon.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/Handicap.cpp)
+target_link_libraries(native_startup_stores PUBLIC native_startup_audio)
+rts_native_startup_slice(native_startup_stores)
+target_include_directories(native_startup_stores PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_stores)
+# Xfer (in the lower xfer slice) names TheUpgradeCenter: the stores join the
+# static-library cycle that the bottom slice closes.
+target_link_libraries(native_startup_strings INTERFACE native_startup_stores)

@@ -112,6 +112,56 @@ static const char kRoads[] =
 	"  TransitionToOCL = Transition:Damage ToState:DAMAGED EffectNum:1 OCL:OCL_NativeDebris\r\n"
 	"End\r\n";
 
+// The template stores GameEngine::init CRCs after the audio: Rank (no default
+// file), PlayerTemplate, then (after the stores the headless slice does not
+// load) Upgrade. Display names translate through the CSF string table.
+static const char kRank[] =
+	"Rank 1\r\n"
+	"  RankName = GUI:NativeHello\r\n"
+	"  SkillPointsNeeded = 0\r\n"
+	"  SciencePurchasePointsGranted = 1\r\n"
+	"End\r\n"
+	"Rank 2\r\n"
+	"  SkillPointsNeeded = 200\r\n"
+	"  SciencesGranted = SCIENCE_NativeTest\r\n"
+	"  SciencePurchasePointsGranted = 2\r\n"
+	"End\r\n";
+static const char kDefaultPlayerTemplate[] =
+	"PlayerTemplate FactionNative\r\n"
+	"  Side = Native\r\n"
+	"  BaseSide = Native\r\n"
+	"  PlayableSide = Yes\r\n"
+	"  StartMoney = 10000\r\n"
+	"  PreferredColor = R:0 G:0 B:255\r\n"
+	"  IntrinsicSciences = SCIENCE_NativeTest\r\n"
+	"  ProductionCostChange = NativeTank 50%\r\n"
+	"  ProductionVeterancyLevel = NativeTank VETERAN\r\n"
+	"End\r\n";
+static const char kPlayerTemplate[] =
+	"PlayerTemplate FactionObserver\r\n"
+	"  Side = Observer\r\n"
+	"  IsObserver = Yes\r\n"
+	"End\r\n"
+	"PlayerTemplate FactionNative\r\n"
+	"  StartingBuilding = NativeCommandCenter\r\n"
+	"End\r\n";
+static const char kDefaultUpgrade[] =
+	"Upgrade DefaultUpgrade\r\n"
+	"  BuildTime = 10.0\r\n"
+	"End\r\n";
+static const char kUpgrade[] =
+	"Upgrade Upgrade_NativeArmor\r\n"
+	"  DisplayName = UPGRADE:NativeArmor\r\n"
+	"  Type = PLAYER\r\n"
+	"  BuildCost = 800\r\n"
+	"  ResearchSound = NativeClick\r\n"
+	"  AcademyClassify = ACT_UPGRADE_RADAR\r\n"
+	"End\r\n"
+	"Upgrade Upgrade_NativeObject\r\n"
+	"  Type = OBJECT\r\n"
+	"  BuildTime = 5.0\r\n"
+	"End\r\n";
+
 // Line handling that reaches the CRC: comments (whole line and trailing, with
 // text after the ';'), blank lines, CR/LF and LF endings, control characters
 // turned into spaces, lengths of every residue mod 4, no trailing newline.
@@ -149,11 +199,16 @@ static const IniFile kIniFiles[] =
 	{ "Terrain.ini", kTerrain, sizeof(kTerrain) - 1 },
 	{ "Default/Roads.ini", kDefaultRoads, sizeof(kDefaultRoads) - 1 },
 	{ "Roads.ini", kRoads, sizeof(kRoads) - 1 },
+	{ "Rank.ini", kRank, sizeof(kRank) - 1 },
+	{ "Default/PlayerTemplate.ini", kDefaultPlayerTemplate, sizeof(kDefaultPlayerTemplate) - 1 },
+	{ "PlayerTemplate.ini", kPlayerTemplate, sizeof(kPlayerTemplate) - 1 },
+	{ "Default/Upgrade.ini", kDefaultUpgrade, sizeof(kDefaultUpgrade) - 1 },
+	{ "Upgrade.ini", kUpgrade, sizeof(kUpgrade) - 1 },
 };
 // native_headless_main --selftest's INI CRC: kIniFiles in this order (GlobalData,
-// water, weather, science, multiplayer, terrain, roads; GameLOD and the language
-// are not CRC'd).
-static const unsigned kStartupSequence[] = { 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
+// water, weather, science, multiplayer, terrain, roads, rank, player templates,
+// upgrades; GameLOD, the language and the audio are not CRC'd).
+static const unsigned kStartupSequence[] = { 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
 
 // Raw xferUser buffers: bytes 0x01.. of every length 0..9 (all tails mod 4).
 static const unsigned kRawMaxLength = 9;

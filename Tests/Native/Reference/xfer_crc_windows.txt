@@ -42,5 +42,10 @@ ini Default/Terrain.ini 423B10B6
 ini Terrain.ini 9FA8D4A2
 ini Default/Roads.ini 02A98FB3
 ini Roads.ini 668F2D70
+ini Rank.ini D53A1EAD
+ini Default/PlayerTemplate.ini 5942603E
+ini PlayerTemplate.ini A7E3F037
+ini Default/Upgrade.ini 02F74CA8
+ini Upgrade.ini 4887F442
 gamedata E6F1EE14
-startup 25CC174C
+startup 1D59F5DF

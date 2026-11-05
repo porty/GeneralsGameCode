@@ -78,6 +78,25 @@ const FieldParse kSinkFields[] =
 	{ "NumFXPerType",         INI::parseAsciiString, nullptr, 0 },
 	{ "TowerObjectNameFromLeft", INI::parseAsciiString, nullptr, 0 },
 	{ "TransitionToOCL",      INI::parseAsciiString, nullptr, 0 },
+	{ "RankName",            INI::parseAsciiString, nullptr, 0 },
+	{ "SkillPointsNeeded",   INI::parseAsciiString, nullptr, 0 },
+	{ "SciencePurchasePointsGranted", INI::parseAsciiString, nullptr, 0 },
+	{ "SciencesGranted",     INI::parseAsciiString, nullptr, 0 },
+	{ "Side",                INI::parseAsciiString, nullptr, 0 },
+	{ "BaseSide",            INI::parseAsciiString, nullptr, 0 },
+	{ "PlayableSide",        INI::parseAsciiString, nullptr, 0 },
+	{ "StartMoney",          INI::parseAsciiString, nullptr, 0 },
+	{ "PreferredColor",      INI::parseAsciiString, nullptr, 0 },
+	{ "IntrinsicSciences",   INI::parseAsciiString, nullptr, 0 },
+	{ "ProductionCostChange", INI::parseAsciiString, nullptr, 0 },
+	{ "ProductionVeterancyLevel", INI::parseAsciiString, nullptr, 0 },
+	{ "IsObserver",          INI::parseAsciiString, nullptr, 0 },
+	{ "StartingBuilding",    INI::parseAsciiString, nullptr, 0 },
+	{ "BuildTime",           INI::parseAsciiString, nullptr, 0 },
+	{ "Type",                INI::parseAsciiString, nullptr, 0 },
+	{ "BuildCost",           INI::parseAsciiString, nullptr, 0 },
+	{ "ResearchSound",       INI::parseAsciiString, nullptr, 0 },
+	{ "AcademyClassify",     INI::parseAsciiString, nullptr, 0 },
 	{ nullptr,                nullptr,               nullptr, 0 }
 };
 
@@ -99,7 +118,8 @@ void loadIni(XferCRC &crc, const IniFile &file)
 INIBlockParse findINIBlockParse(const char *token)
 {
 	static const char *const kBlocks[] = { "Test", "GameData", "WaterSet", "WaterTransparency", "Weather", "Science",
-		"MultiplayerSettings", "MultiplayerColor", "MultiplayerStartingMoneyChoice", "Terrain", "Road", "Bridge" };
+		"MultiplayerSettings", "MultiplayerColor", "MultiplayerStartingMoneyChoice", "Terrain", "Road", "Bridge",
+		"Rank", "PlayerTemplate", "Upgrade" };
 	for (const char *block : kBlocks)
 		if (std::strcmp(token, block) == 0)
 			return parseSinkBlock;

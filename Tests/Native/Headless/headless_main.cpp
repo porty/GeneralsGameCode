@@ -28,6 +28,7 @@
 #include "Headless/headless_startup.h"
 #include "Reference/xfer_crc_inputs.h"
 
+#include "Common/AcademyStats.h"
 #include "Common/AudioEventInfo.h"
 #include "Common/AudioEventRTS.h"
 #include "Common/AudioManagerDummy.h"
@@ -43,12 +44,15 @@
 #include "Common/MultiplayerSettings.h"
 #include "Common/INIException.h"
 #include "Common/RandomValue.h"
+#include "Common/PlayerTemplate.h"
 #include "Common/Science.h"
 #include "Common/TerrainTypes.h"
+#include "Common/Upgrade.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Snow.h"
 #include "GameClient/TerrainRoads.h"
+#include "GameLogic/RankInfo.h"
 #include "GameClient/Water.h"
 #include "Common/version.h"
 #include "Common/file.h"
@@ -73,8 +77,9 @@ using xfer_crc_inputs::kDefaultGameData;
 using xfer_crc_inputs::kGameDataOverride;
 // Tests/Native/Reference/xfer_crc_windows.txt, "startup": the INI CRC the
 // original code computes over GameData, Water, Weather, Science, Multiplayer,
-// Terrain and Roads (xfer_crc_inputs::kStartupSequence).
-const UnsignedInt kSelfTestINICRC = 0x25CC174C;
+// Terrain, Roads, Rank, PlayerTemplate and Upgrade
+// (xfer_crc_inputs::kStartupSequence).
+const UnsignedInt kSelfTestINICRC = 0x1D59F5DF;
 // GameLOD.ini is required (and not in the INI CRC); its Low level is selected by
 // the user's Options.ini. ReallyLowMHz and DynamicGameLOD come from the same file.
 const char kGameLOD[] =
@@ -219,6 +224,7 @@ const std::vector<CsfEntry> kStrings =
 	{ "GUI:NativeHello", u"H\u00e9llo \U0001F600", nullptr },
 	{ "GUI:NativeTruncated", std::u16string(u"Ab") + char16_t(0) + u"c", nullptr },
 	{ "SCIENCE:NativeTest", u"Native Science", "native.wav" },
+	{ "UPGRADE:NativeArmor", u"Native Armor", nullptr },
 };
 
 int s_step = 0;
@@ -262,7 +268,7 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheGlobalData->m_windowed == TRUE, "-win (startup phase)");
 	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
-	expect(countIniFiles() == 27, "27 INI files in the merged file system");
+	expect(countIniFiles() == 32, "32 INI files in the merged file system");
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
 	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
@@ -392,6 +398,62 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		audio->setOn(TRUE, AudioAffect_Sound);
 	}
 
+	// The rank, player template and upgrade stores.
+	expect(TheRankInfoStore != nullptr, "TheRankInfoStore");
+	if (TheRankInfoStore != nullptr)
+	{
+		const RankInfo *rank1 = TheRankInfoStore->getRankInfo(1);
+		const RankInfo *rank2 = TheRankInfoStore->getRankInfo(2);
+		expect(TheRankInfoStore->getRankLevelCount() == 2 && rank1 != nullptr && rank2 != nullptr, "two ranks");
+		if (rank1 != nullptr && rank2 != nullptr)
+		{
+			expect(rank1->m_rankName == UnicodeString(L"H\u00e9llo \U0001F600") && rank1->m_sciencePurchasePointsGranted == 1,
+				"rank 1 name translated through the CSF table");
+			expect(rank2->m_skillPointsNeeded == 200 && rank2->m_sciencesGranted.size() == 1
+				&& rank2->m_sciencesGranted[0] == TheScienceStore->getScienceFromInternalName("SCIENCE_NativeTest"),
+				"rank 2 sciences granted");
+		}
+	}
+	expect(ThePlayerTemplateStore != nullptr, "ThePlayerTemplateStore");
+	if (ThePlayerTemplateStore != nullptr)
+	{
+		const PlayerTemplate *native = ThePlayerTemplateStore->findPlayerTemplate(NAMEKEY("FactionNative"));
+		const PlayerTemplate *observer = ThePlayerTemplateStore->findPlayerTemplate(NAMEKEY("FactionObserver"));
+		expect(ThePlayerTemplateStore->getPlayerTemplateCount() == 2 && native != nullptr && observer != nullptr,
+			"two player templates (FactionNative extended by PlayerTemplate.ini)");
+		if (native != nullptr && observer != nullptr)
+		{
+			expect(native->getSide() == "Native" && native->isPlayableSide() && native->getMoney()->countMoney() == 10000
+				&& native->getStartingBuilding() == "NativeCommandCenter" && native->getIntrinsicSciences().size() == 1,
+				"FactionNative fields");
+			expect(native->getProductionCostChanges().size() == 1 && native->getProductionVeterancyLevels().size() == 1
+				&& native->getProductionVeterancyLevels().begin()->second == LEVEL_VETERAN, "FactionNative production changes");
+			expect(observer->isObserver() && ThePlayerTemplateStore->getTemplateNumByName("FactionObserver") == 1,
+				"FactionObserver");
+		}
+	}
+	expect(TheUpgradeCenter != nullptr, "TheUpgradeCenter");
+	if (TheUpgradeCenter != nullptr)
+	{
+		const UpgradeTemplate *armor = TheUpgradeCenter->findUpgrade("Upgrade_NativeArmor");
+		const UpgradeTemplate *object = TheUpgradeCenter->findUpgrade("Upgrade_NativeObject");
+		expect(armor != nullptr && object != nullptr, "upgrades from Default\\Upgrade and Upgrade");
+		if (armor != nullptr && object != nullptr)
+		{
+			expect(armor->getUpgradeType() == UPGRADE_TYPE_PLAYER && object->getUpgradeType() == UPGRADE_TYPE_OBJECT
+				&& armor->getAcademyClassificationType() == ACT_UPGRADE_RADAR
+				&& armor->getResearchCompleteSound()->getEventName() == "NativeClick", "upgrade fields");
+			// (Build time and cost are only read per player: calcTimeToBuild/calcCostToBuild.)
+			// Each template has its own mask bit (DefaultUpgrade takes the first).
+			UpgradeMaskType both = armor->getUpgradeMask();
+			both.set(object->getUpgradeMask());
+			expect(!armor->getUpgradeMask().testForAny(object->getUpgradeMask()) && both.testForAll(armor->getUpgradeMask()),
+				"distinct upgrade mask bits");
+			UnicodeString name = TheGameText->fetch(armor->getDisplayNameLabel());
+			expect(name == UnicodeString(L"Native Armor"), "upgrade display name label");
+		}
+	}
+
 	// GlobalLanguage from Data\English\Language.ini.
 	expect(TheGlobalLanguageData != nullptr, "TheGlobalLanguageData");
 	if (TheGlobalLanguageData != nullptr)
@@ -502,6 +564,11 @@ int main(int argc, char **argv)
 			fixture->writeFile("Data/INI/Default/Voice.ini", kDefaultVoice);
 			fixture->writeFile("Data/INI/Voice.ini", kVoice);
 			fixture->writeFile("Data/INI/MiscAudio.ini", kMiscAudio);
+			fixture->writeFile("Data/INI/Rank.ini", xfer_crc_inputs::kRank);
+			fixture->writeFile("Data/INI/Default/PlayerTemplate.ini", xfer_crc_inputs::kDefaultPlayerTemplate);
+			fixture->writeFile("Data/INI/PlayerTemplate.ini", xfer_crc_inputs::kPlayerTemplate);
+			fixture->writeFile("Data/INI/Default/Upgrade.ini", xfer_crc_inputs::kDefaultUpgrade);
+			fixture->writeFile("Data/INI/Upgrade.ini", xfer_crc_inputs::kUpgrade);
 			fixture->writeFile("Data/INI/Multiplayer.ini", xfer_crc_inputs::kMultiplayer);
 			fixture->writeFile("Data/INI/Terrain.ini", xfer_crc_inputs::kTerrain);
 			fixture->writeFile("Data/INI/Roads.ini", xfer_crc_inputs::kRoads);
@@ -602,7 +669,18 @@ int main(int argc, char **argv)
 			loaded = runStage("GameEngine::init: TheAudio (AudioManagerDummy)", [&startup] { startup.initAudio(); });
 		if (loaded)
 		{
-			step("GameEngine::init: FunctionLexicon, ModuleFactory...", "stop: not ported");
+			step("GameEngine::init: FunctionLexicon, ModuleFactory, MessageStream, SidesList, CaveSystem", "skipped: not ported");
+			loaded = runStage("GameEngine::init: TheRankInfoStore, ThePlayerTemplateStore",
+				[&startup] { startup.initRankAndPlayerTemplates(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: particles, FX..Armor stores, BuildAssistant, ThingFactory", "skipped: not ported");
+			loaded = runStage("GameEngine::init: TheUpgradeCenter", [&startup] { startup.initUpgradeCenter(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: TheGameClient, AI, GameLogic, ...", "stop: not ported");
 			// The end of GameEngine::init closes the INI CRC (over the INI files
 			// loaded so far) and applies the INI frame limit to the pacer.
 			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));

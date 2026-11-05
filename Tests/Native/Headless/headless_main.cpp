@@ -25,7 +25,9 @@
 #include "Common/FramePacer.h"
 #include "Common/GameMemory.h"
 #include "Common/FileSystem.h"
+#include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
+#include "Common/MessageStream.h"
 #include "Common/INIException.h"
 #include "Common/RandomValue.h"
 #include "Common/version.h"
@@ -52,6 +54,26 @@ using xfer_crc_inputs::kGameDataOverride;
 // Tests/Native/Reference/xfer_crc_windows.txt, "gamedata": the INI CRC the
 // original code computes over those two files.
 const UnsignedInt kSelfTestINICRC = 0xE6F1EE14;
+// GameLOD.ini is required (and not in the INI CRC); its Low level is selected by
+// the user's Options.ini. ReallyLowMHz and DynamicGameLOD come from the same file.
+const char kGameLOD[] =
+	"StaticGameLOD Low\r\n"
+	"  MaxParticleCount = 1234\r\n"
+	"  UseShadowVolumes = No\r\n"
+	"  TextureReductionFactor = 2\r\n"
+	"End\r\n"
+	"StaticGameLOD High\r\n"
+	"  MaxParticleCount = 5000\r\n"
+	"End\r\n"
+	"DynamicGameLOD Low\r\n"
+	"  MinimumFPS = 10\r\n"
+	"  SlowDeathScale = 0.5\r\n"
+	"End\r\n"
+	"ReallyLowMHz = 300\r\n";
+const char kGameLODPresets[] =
+	"LODPreset Low P3 800 TNT2 128\r\n"
+	"BenchProfile P4 2200 1.0 1.0 1.0\r\n";
+const char kOptions[] = "StaticGameLOD = Low\n";
 
 int s_step = 0;
 
@@ -94,11 +116,44 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheGlobalData->m_windowed == TRUE, "-win (startup phase)");
 	expect(TheGlobalData->m_xResolution == 1024, "-xres 1024 (engine-init phase, after INI)");
 	expect(CommandLine::wasCommandLineArgumentParsed(0), "first argument consumed");
-	expect(countIniFiles() == 4, "four INI files in the merged file system");
+	expect(countIniFiles() == 6, "six INI files in the merged file system");
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
 	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
+	// (Messages cannot be created yet: GameMessage's constructor reads the local
+	// player's index from ThePlayerList, which is not ported.)
+	expect(TheCommandList != nullptr && TheCommandList->getFirstMessage() == nullptr, "TheCommandList, empty");
+	expect(TheGameLODManager != nullptr, "TheGameLODManager");
+	if (TheGameLODManager != nullptr)
+	{
+		expect(TheGameLODManager->getStaticLODLevel() == STATIC_GAME_LOD_LOW, "static LOD Low from Options.ini");
+		expect(TheGameLODManager->getLevelTextureReduction(STATIC_GAME_LOD_LOW) == 2, "GameLOD.ini TextureReductionFactor");
+	}
+	expect(TheGlobalData->m_maxParticleCount == 1234, "GameLOD.ini Low MaxParticleCount applied to GlobalData");
+	expect(TheGlobalData->m_useShadowVolumes == FALSE, "GameLOD.ini Low UseShadowVolumes applied to GlobalData");
 	return ok;
+}
+
+// Runs one GameEngine::init stage; INI errors are reported, not fatal to teardown.
+template <typename Stage>
+bool runStage(const char *what, Stage stage)
+{
+	try
+	{
+		stage();
+		step(what, "ok");
+		return true;
+	}
+	catch (INIException &e)
+	{
+		std::fprintf(stderr, "%s: %s\n", what, e.mFailureMessage ? e.mFailureMessage : "INI error");
+	}
+	catch (...)
+	{
+		std::fprintf(stderr, "%s: failed\n", what);
+	}
+	step(what, "failed");
+	return false;
 }
 
 int usage(const char *argv0)
@@ -151,7 +206,11 @@ int main(int argc, char **argv)
 		fixture->writeBig("INIZH.big", {
 			{ kGameDataPath, kDefaultGameData },
 			{ "Data\\INI\\Weather.ini", "Weather\r\nEnd\r\n" },
+			{ "Data\\INI\\GameLOD.ini", kGameLOD },
 		});
+		fixture->writeFile("Data/INI/GameLODPresets.ini", kGameLODPresets);
+		// The user's detail choice, in the user data folder GlobalData names.
+		fixture->writeFile("Command and Conquer Generals Zero Hour Data/Options.ini", kOptions);
 		fixture->writeFile("Data/INI/GameData.ini", kGameDataOverride);
 		// RTS_DEBUG builds also load (and require) GameDataDebug, as GameEngine::init does.
 		fixture->writeFile("Data/INI/GameDataDebug.ini", "GameData\r\nEnd\r\n");
@@ -203,7 +262,7 @@ int main(int argc, char **argv)
 		step("GameEngine::init: TheSubsystemList, TheFileSystem", "ok");
 		step("GameEngine::init: InitRandom", "ok");
 		step("GameEngine::init: TheNameKeyGenerator", "ok");
-		step("GameEngine::init: TheCommandList", "not ported (MessageStream)");
+		step("GameEngine::init: TheCommandList", "ok");
 		step("GameEngine::init: XferCRC (INI CRC)", "ok");
 		step("GameEngine::init: TheLocalFileSystem (StdLocalFileSystem)", "ok");
 		step("GameEngine::init: TheArchiveFileSystem (BIGFileSystem)", "ok");
@@ -212,28 +271,16 @@ int main(int argc, char **argv)
 		std::printf("     %d INI file(s) under Data\\INI, %s %s\n", int(countIniFiles()),
 			kGameDataPath, haveGameData ? "found" : "missing");
 
-		bool loaded = false;
-		try
-		{
-			startup.initGlobalData();
-			loaded = true;
-			step("GameEngine::init: TheWritableGlobalData INI", "ok");
-			step("GameEngine::init: parseCommandLineForEngineInit, loadMods", "ok");
-		}
-		catch (INIException &e)
-		{
-			std::fprintf(stderr, "GlobalData INI: %s\n", e.mFailureMessage ? e.mFailureMessage : "error");
-		}
-		catch (...)
-		{
-			std::fprintf(stderr, "GlobalData INI: %s not loaded\n", kGameDataPath);
-		}
-		if (!loaded)
-			step("GameEngine::init: TheWritableGlobalData INI", "failed");
-		else
+		bool loaded = runStage("GameEngine::init: GlobalData INI, command line, loadMods",
+			[&startup] { startup.initGlobalData(); });
+		if (loaded)
 		{
 			std::printf("     user data: '%s'\n", TheGlobalData->getPath_UserData().str());
-			step("GameEngine::init: Water/Weather INI, GameLOD, GameText...", "stop: not ported");
+			loaded = runStage("GameEngine::init: TheGameLODManager", [&startup] { startup.initGameLOD(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: Water/Weather INI, GameText...", "stop: not ported");
 			// The end of GameEngine::init closes the INI CRC (over the INI files
 			// loaded so far) and applies the INI frame limit to the pacer.
 			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));

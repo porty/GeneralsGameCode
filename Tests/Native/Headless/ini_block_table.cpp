@@ -8,6 +8,8 @@
 
 #include "Common/INI.h"
 
+extern void parseReallyLowMHz( INI* ini);		// GameLOD.cpp, as INIBlockTable.cpp declares it
+
 namespace {
 
 struct BlockParse
@@ -18,7 +20,12 @@ struct BlockParse
 
 const BlockParse theNativeTypeTable[] =
 {
+	{ "BenchProfile",                   INI::parseBenchProfile },
+	{ "DynamicGameLOD",                 INI::parseDynamicGameLODDefinition },
 	{ "GameData",                       INI::parseGameDataDefinition },
+	{ "LODPreset",                      INI::parseLODPreset },
+	{ "ReallyLowMHz",                   parseReallyLowMHz },
+	{ "StaticGameLOD",                  INI::parseStaticGameLODDefinition },
 };
 
 } // namespace

@@ -6,9 +6,11 @@
 #include "Common/CriticalSection.h"
 #include "Common/FileSystem.h"
 #include "Common/GameMemory.h"
+#include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/INI.h"
 #include "Common/LocalFileSystem.h"
+#include "Common/MessageStream.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/RandomValue.h"
 #include "Common/SubsystemInterface.h"
@@ -75,7 +77,10 @@ void Startup::initFileSystems()
 	TheNameKeyGenerator = MSGNEW("GameEngineSubsystem") NameKeyGenerator;
 	TheNameKeyGenerator->init();
 
-	// (TheCommandList: MessageStream.cpp is not ported.)
+	// not part of the subsystem list, because it should normally never be reset!
+	TheCommandList = MSGNEW("GameEngineSubsystem") CommandList;
+	TheCommandList->init();
+
 	m_xferCRC = new XferCRC;
 	m_xferCRC->open("lightCRC");
 
@@ -109,6 +114,14 @@ void Startup::initGlobalData()
 	TheArchiveFileSystem->loadMods();
 }
 
+void Startup::initGameLOD()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	// doesn't require resets so just create a single instance here.
+	TheGameLODManager = MSGNEW("GameEngineSubsystem") GameLODManager;
+	TheGameLODManager->init();
+}
+
 UnsignedInt Startup::finishINICRC()
 {
 	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
@@ -134,11 +147,17 @@ void Startup::shutdownFileSystems()
 		TheArchiveFileSystem = nullptr;
 		TheLocalFileSystem = nullptr;
 
+		delete TheCommandList;
+		TheCommandList = nullptr;
+
 		delete TheNameKeyGenerator;
 		TheNameKeyGenerator = nullptr;
 
 		delete TheFileSystem;
 		TheFileSystem = nullptr;
+
+		delete TheGameLODManager;
+		TheGameLODManager = nullptr;
 		m_engine = false;
 	}
 	// The subsystem list owns TheWritableGlobalData once initGlobalData added it;

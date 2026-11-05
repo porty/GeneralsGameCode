@@ -94,3 +94,15 @@ add_test(NAME native_random_value
 # Logic draws with lo > hi keep the original (out of range) values; debug builds
 # assert on them as caller errors, so this test logs assertions instead.
 set_tests_properties(native_random_value PROPERTIES TIMEOUT 30 ENVIRONMENT RTS_ASSERT_POLICY=log)
+
+# GameEngine::init after GlobalData: TheCommandList (MessageStream.cpp) and
+# TheGameLODManager (GameLOD.cpp, with the headless testMinimumRequirements: CPU
+# and memory from CPUDetectClass, no display chipset).
+add_library(native_startup_engineinit STATIC
+ ../../Core/GameEngine/Source/Common/MessageStream.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/GameLOD.cpp
+ Headless/minimum_requirements.cpp)
+target_link_libraries(native_startup_engineinit PUBLIC native_startup_framepacer core_wwlib)
+rts_native_startup_slice(native_startup_engineinit)
+target_include_directories(native_startup_engineinit PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_engineinit)

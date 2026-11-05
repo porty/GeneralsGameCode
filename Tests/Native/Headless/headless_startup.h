@@ -29,7 +29,8 @@ public:
 	// working directory (-setCwd/-useCwd, otherwise the executable's directory).
 	void parseCommandLineForStartup(int argc, char **argv);
 	// GameEngine::init up to the archive file system: TheSubsystemList,
-	// InitRandom (seeded from the time), TheFileSystem, TheNameKeyGenerator, the INI CRC (XferCRC "lightCRC"),
+	// InitRandom (seeded from the time), TheFileSystem, TheNameKeyGenerator,
+	// TheCommandList, the INI CRC (XferCRC "lightCRC"),
 	// TheLocalFileSystem, TheArchiveFileSystem.
 	void initFileSystems();
 	// GameEngine::init: TheWritableGlobalData from Data\INI\Default\GameData and
@@ -37,6 +38,10 @@ public:
 	// (RTS_DEBUG) GameDataDebug (not in the CRC), parseCommandLineForEngineInit and
 	// loadMods. Throws what the INI reader throws.
 	void initGlobalData();
+	// GameEngine::init: TheGameLODManager (Data\INI\GameLOD and GameLODPresets,
+	// both required, then the static detail from the user's Options.ini). The
+	// executable's INI block table must list the GameLOD blocks.
+	void initGameLOD();
 	// The INI CRC that INI loads after initFileSystems feed, as GameEngine::init
 	// passes its XferCRC to the CRC'd subsystems and INI files.
 	XferCRC *iniCRC() const { return m_xferCRC; }

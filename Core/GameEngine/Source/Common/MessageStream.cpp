@@ -26,7 +26,11 @@
 // Implementation of the message stream
 // Author: Michael S. Booth, February 2001
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/MessageStream.h"
 #include "Common/Player.h"

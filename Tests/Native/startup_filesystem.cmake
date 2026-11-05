@@ -33,7 +33,7 @@ rts_native_startup_slice(native_startup_runtime)
 add_library(native_headless_startup OBJECT
  Headless/headless_startup.cpp)
 target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_globaldata)
+target_link_libraries(native_headless_startup PUBLIC native_startup_runtime native_startup_engineinit)
 rts_native_startup_slice(native_headless_startup)
 
 # Null globals (and aborting members) whose owning production unit is not linked
@@ -45,12 +45,15 @@ rts_native_startup_slice(native_headless_startup)
 add_library(native_unported_owners STATIC
  Headless/unported/dx8wrapper.cpp
  Headless/unported/game_audio.cpp
+ Headless/unported/game_client.cpp
  Headless/unported/game_engine.cpp
  Headless/unported/game_logic.cpp
  Headless/unported/game_state.cpp
  Headless/unported/game_text.cpp
+ Headless/unported/player_list.cpp
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp
+ Headless/unported/terrain_visual.cpp
  Headless/unported/upgrade_center.cpp
  Headless/unported/view.cpp)
 # Headers and configuration of the slices; the resulting static-library cycle
@@ -84,7 +87,7 @@ set_tests_properties(native_startup_paths PROPERTIES TIMEOUT 30)
 # Headless/ini_block_table.cpp: the INI block types the slice can parse (the
 # engine's table is INIBlockTable.cpp); tests that parse their own blocks omit it.
 add_executable(native_headless_main Headless/headless_main.cpp Headless/ini_block_table.cpp)
-target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime native_startup_framepacer)
+target_link_libraries(native_headless_main PRIVATE native_headless_startup native_startup_runtime native_startup_engineinit)
 rts_native_gc_sections(native_headless_main)
 add_test(NAME native_headless_main_selftest COMMAND native_headless_main --selftest)
 # Without Zero Hour data the entry must fail rather than report a started engine.

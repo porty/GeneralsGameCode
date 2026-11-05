@@ -82,15 +82,25 @@ endif()
 option(RTS_BUILD_NATIVE_FOUNDATION_TESTS "Build standalone native (Linux/macOS, 64-bit) foundation tests" OFF)
 if(RTS_BUILD_NATIVE_FOUNDATION_TESTS)
     # Linux amd64 is CI-verified; Linux arm64 and macOS x86_64/arm64 are experimental.
+    # A universal macOS build lists several architectures ("x86_64;arm64"); each
+    # must be supported. Architecture-specific code is selected per translation
+    # unit by the compiler's predefined macros, never at configure time, so every
+    # slice of a universal build compiles its own variant.
     if(APPLE AND CMAKE_OSX_ARCHITECTURES)
-        set(rts_native_arch "${CMAKE_OSX_ARCHITECTURES}")
+        set(rts_native_archs ${CMAKE_OSX_ARCHITECTURES})
     else()
-        set(rts_native_arch "${CMAKE_SYSTEM_PROCESSOR}")
+        set(rts_native_archs ${CMAKE_SYSTEM_PROCESSOR})
     endif()
+    set(rts_native_arch_ok TRUE)
+    foreach(rts_native_arch IN LISTS rts_native_archs)
+        if(NOT rts_native_arch MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
+            set(rts_native_arch_ok FALSE)
+        endif()
+    endforeach()
     if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
-        OR NOT rts_native_arch MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
+        OR NOT rts_native_archs OR NOT rts_native_arch_ok)
         message(FATAL_ERROR "Native foundation tests require 64-bit Linux or macOS on x86_64 or arm64 "
-            "(got ${CMAKE_SYSTEM_NAME} ${rts_native_arch})")
+            "(got ${CMAKE_SYSTEM_NAME} ${rts_native_archs})")
     endif()
     enable_testing()
 endif()

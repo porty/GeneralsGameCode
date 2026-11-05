@@ -214,6 +214,13 @@ void Startup::initFunctionLexiconAndModuleFactory()
 	TheSubsystemList->initSubsystem(TheModuleFactory, "TheModuleFactory");
 }
 
+void Startup::initMessageStream()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	TheMessageStream = MSGNEW("GameEngineSubsystem") MessageStream;
+	TheSubsystemList->initSubsystem(TheMessageStream, "TheMessageStream");
+}
+
 void Startup::initSidesList()
 {
 	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));

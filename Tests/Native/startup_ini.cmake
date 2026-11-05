@@ -264,3 +264,14 @@ add_test(NAME native_factories COMMAND native_factories_test)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/factories_user_data)
 set_tests_properties(native_factories PROPERTIES TIMEOUT 30
  ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/factories_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/factories_user_data")
+
+# GameEngine::init's TheMessageStream (MessageStream.cpp, in the engine-init slice):
+# messages for the local player through translators to TheCommandList, with
+# WIDECHAR arguments as UTF-16 units (WideCharWire.h).
+add_executable(native_message_stream_test message_stream.cpp Headless/ini_block_table.cpp)
+target_link_libraries(native_message_stream_test PRIVATE native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_message_stream_test)
+add_test(NAME native_message_stream COMMAND native_message_stream_test)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data)
+set_tests_properties(native_message_stream PROPERTIES TIMEOUT 30
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data")

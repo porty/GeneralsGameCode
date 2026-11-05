@@ -278,9 +278,19 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheGlobalData->m_iniCRC == kSelfTestINICRC, "INI CRC equals the Windows reference");
 	// InitRandom() seeds from the low 32 bits of the time (as with a 32-bit time_t).
 	expect(GetGameLogicRandomSeed() - startSeconds <= endSeconds - startSeconds, "InitRandom seeded from the time");
-	// (Messages cannot be created yet: GameMessage's constructor reads the local
-	// player's index from ThePlayerList, which is not ported.)
 	expect(TheCommandList != nullptr && TheCommandList->getFirstMessage() == nullptr, "TheCommandList, empty");
+	// A message for the local player passes the (translator-free) stream to the command list.
+	expect(TheMessageStream != nullptr && TheMessageStream->isReadyForMessages(), "TheMessageStream, ready");
+	if (TheMessageStream != nullptr && ThePlayerList != nullptr)
+	{
+		GameMessage *msg = TheMessageStream->appendMessage(GameMessage::MSG_CLEAR_GAME_DATA);
+		msg->appendWideCharArgument(L'\u00e9');
+		TheMessageStream->propagateMessages();
+		const GameMessage *received = TheCommandList->getFirstMessage();
+		expect(received == msg && received->getPlayerIndex() == 0 && received->getArgument(0)->wChar == L'\u00e9',
+			"a message reaches TheCommandList");
+		TheCommandList->reset();
+	}
 	expect(TheGameLODManager != nullptr, "TheGameLODManager");
 	if (TheGameLODManager != nullptr)
 	{
@@ -701,8 +711,8 @@ int main(int argc, char **argv)
 		}
 		if (loaded)
 		{
-			step("GameEngine::init: TheMessageStream", "skipped: not ported");
-			loaded = runStage("GameEngine::init: TheSidesList", [&startup] { startup.initSidesList(); });
+			loaded = runStage("GameEngine::init: TheMessageStream, TheSidesList",
+				[&startup] { startup.initMessageStream(); startup.initSidesList(); });
 		}
 		if (loaded)
 		{

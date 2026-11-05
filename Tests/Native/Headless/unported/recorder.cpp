@@ -10,3 +10,23 @@
 
 // GeneralsMD Common/Recorder.cpp (-ReplayCRCInterval).
 Int REPLAY_CRC_INTERVAL = 100;
+
+#include "Common/Recorder.h"
+
+#include <cstdlib>
+
+// The replay recorder itself. MessageStream's debug-command filter (RTS_DEBUG)
+// asks it about multiplayer recording, only once TheGameLogic exists.
+RecorderClass *TheRecorder = nullptr;
+
+Bool RecorderClass::isMultiplayer()
+{
+	DEBUG_CRASH(("RecorderClass is not ported natively"));
+	std::abort();
+}
+
+RecorderModeType RecorderClass::getMode()
+{
+	DEBUG_CRASH(("RecorderClass is not ported natively"));
+	std::abort();
+}

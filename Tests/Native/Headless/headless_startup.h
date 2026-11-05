@@ -66,8 +66,11 @@ public:
 	// callback tables, no module classes: Headless/function_lexicon_tables.cpp and
 	// module_registry.cpp).
 	void initFunctionLexiconAndModuleFactory();
-	// GameEngine::init after TheMessageStream (not ported): TheSidesList, the map's
-	// side and team lists (empty until a map loads). TheCaveSystem is not ported.
+	// GameEngine::init after TheModuleFactory: TheMessageStream (createMessageStream:
+	// the engine's stream; translators are attached by the client), then
+	// TheSidesList, the map's side and team lists (empty until a map loads).
+	// TheCaveSystem is not ported.
+	void initMessageStream();
 	void initSidesList();
 	// GameEngine::init after TheCaveSystem: TheRankInfoStore (Data\INI\Rank) and
 	// ThePlayerTemplateStore ([Default\]PlayerTemplate), both into the INI CRC.

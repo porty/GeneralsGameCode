@@ -178,7 +178,7 @@ target_link_libraries(native_startup_strings INTERFACE native_startup_stores)
 
 # WideChar wire formats (WideCharWire.h, NetPacketStructs.h string helpers)
 # against the Windows reference of the original bytes (Reference/reference.sh).
-add_executable(native_wide_char_wire_test wide_char_wire.cpp)
+add_executable(native_wide_char_wire_test wide_char_wire.cpp Headless/ini_block_table.cpp)
 target_link_libraries(native_wide_char_wire_test PRIVATE native_headless_startup native_startup_runtime)
 rts_native_gc_sections(native_wide_char_wire_test)
 add_test(NAME native_wide_char_wire

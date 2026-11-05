@@ -63,10 +63,11 @@ target_link_libraries(native_startup_strings PUBLIC deps_utility core_debug Thre
 # Zero Hour slice: every native startup library and its consumers see the same game.
 target_compile_definitions(native_startup_strings PUBLIC RTS_ZEROHOUR=1)
 rts_native_startup_slice(native_startup_strings)
-add_executable(native_startup_strings_test startup_strings.cpp)
+add_executable(native_startup_strings_test startup_strings.cpp Headless/ini_block_table.cpp)
 # initMemoryManager calls the engine's GameDebugInit (Debug.cpp, in the
 # engine-init slice with its GlobalData and command line closure), which
-# native_startup_strings pulls in.
+# native_startup_strings pulls in. Since batch 8 that closure keeps INI::load
+# (the audio and upgrade stores), which needs a block table: the headless one.
 target_link_libraries(native_startup_strings_test PRIVATE native_startup_strings)
 rts_native_gc_sections(native_startup_strings_test)
 add_test(NAME native_startup_strings COMMAND native_startup_strings_test)

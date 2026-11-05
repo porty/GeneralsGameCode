@@ -74,6 +74,7 @@ int main() {
         SpinOnRunning* spinner = new SpinOnRunning;
         auto ready = spinner->entered.get_future();
         spinner->Execute(); ready.get();
+        while (!g_spinSawRunning.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         spinner->Stop(10); // times out: the worker ignores the request for now
         delete spinner;
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -82,7 +83,7 @@ int main() {
         g_spinRelease = true;
         while (!g_spinExited.load() && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        if (!g_spinSawRunning.load() || g_spinReadsAfterStop.load() < 20 || !g_spinExited.load()) return 10;
+        if (g_spinReadsAfterStop.load() < 20 || !g_spinExited.load()) return 10;
         std::this_thread::sleep_for(std::chrono::milliseconds(50)); // let the epilogue run
     }
     for (int i=0;i<50;++i) {

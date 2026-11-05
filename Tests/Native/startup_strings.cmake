@@ -11,17 +11,21 @@
 # UBSan builds compile the slices without the vptr check. Each vptr check names
 # the typeinfo of the polymorphic class it guards, which is emitted only with the
 # class's key function, i.e. by the unit that owns the class:
-# - Clang: live slice code calls virtuals through Xfer (INI::readLine) and
-#   AudioManager (BIGFileSystem); Xfer.cpp needs ScienceStore, UpgradeCenter and
-#   GameState, GameAudio.cpp the client and Miles. A key-function stand-in would
-#   emit a vtable naming every virtual, so neither can be stubbed short of a port.
+# - Clang: re-measured in batch 7 with Xfer.cpp native (Xfer's typeinfo now
+#   links). Still missing, from units the slices use but do not link:
+#   UpgradeTemplate/UpgradeCenter (Upgrade.cpp: audio events, mapped images),
+#   Player/PlayerList, GameState, GameLogic, ScriptEngine, AudioManager
+#   (GameAudio.cpp: client and Miles), GameClient, TerrainVisual, View, Mouse
+#   and Keyboard. A key-function stand-in would emit a vtable naming every
+#   virtual, so none of these can be stubbed short of a port.
 # - GCC with ASan additionally keeps every UBSan type descriptor of a linked unit
 #   alive (its ASan global descriptor array spans the unit), so even uncalled code
 #   needs typeinfo: AudioEventRTS for the file layer; Player, PlayerList,
 #   GameLogic, ScriptEngine, DisplayString, PlayerTemplateStore, GameInfo,
 #   ObjectModule and AcademyStats for GlobalData's closure.
-# Revisit when Xfer.cpp and GameAudio.cpp are native (Clang), and for GCC when
-# the slice links whole subsystems. PUBLIC: consumers include the same headers.
+# Revisit for Clang when Upgrade.cpp, PlayerList.cpp and GameAudio.cpp are
+# native, and for GCC when the slice links whole subsystems. PUBLIC: consumers
+# include the same headers.
 function(rts_native_startup_slice target)
  target_link_libraries(${target} PUBLIC core_libraries core_config)
  target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)

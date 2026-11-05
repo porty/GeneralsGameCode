@@ -184,3 +184,48 @@ rts_native_gc_sections(native_wide_char_wire_test)
 add_test(NAME native_wide_char_wire
  COMMAND native_wide_char_wire_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/wide_wire_windows.txt)
 set_tests_properties(native_wide_char_wire PROPERTIES TIMEOUT 30)
+
+# The player block: the map's side and team lists (SidesList.cpp, with Dict.cpp,
+# the dictionaries they hold, and the well-known keys), TheTeamFactory and teams
+# (Team.cpp), ThePlayerList and players (PlayerList.cpp, Player.cpp) with the
+# per-player state a Player owns (Energy, MissionStats, ScoreKeeper, AcademyStats,
+# Squad, TunnelTracker, ResourceGatheringManager), the observed/local player
+# helpers (GameUtility.cpp) and the CRC debug log (CRCDebug.cpp) Player and Team
+# write to. Objects, AI players, scripts and the client are owners in
+# Headless/unported/: natively only human and neutral players, without objects.
+add_library(native_startup_players STATIC
+ ../../Core/GameEngine/Source/Common/Dict.cpp
+ ../../Core/GameEngine/Source/GameLogic/Map/SidesList.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/Team.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/PlayerList.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/Energy.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/MissionStats.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/ScoreKeeper.cpp
+ ../../Core/GameEngine/Source/Common/RTS/AcademyStats.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/GameLogic/AI/Squad.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/TunnelTracker.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/ResourceGatheringManager.cpp
+ ../../Core/GameEngine/Source/Common/GameUtility.cpp
+ ../../Core/GameEngine/Source/Common/CRCDebug.cpp
+ Headless/well_known_keys.cpp)
+target_link_libraries(native_startup_players PUBLIC native_startup_stores)
+rts_native_startup_slice(native_startup_players)
+target_include_directories(native_startup_players PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_players)
+# MessageStream (GameMessage) and the audio manager name ThePlayerList: the player
+# block joins the static-library cycle that the bottom slice closes.
+target_link_libraries(native_startup_strings INTERFACE native_startup_players)
+# The unported owners come last in the cycle, after every slice that names them
+# (Headless/unported/: a member is pulled only for symbols no slice defined).
+target_link_libraries(native_startup_strings INTERFACE
+ $<$<NOT:$<BOOL:$<TARGET_PROPERTY:RTS_NATIVE_NO_UNPORTED_OWNERS>>>:native_unported_owners>)
+
+# The player block over synthetic side and team dictionaries and INI player templates.
+add_executable(native_players_test players.cpp Headless/ini_block_table.cpp)
+target_link_libraries(native_players_test PRIVATE native_headless_startup native_startup_runtime native_startup_players)
+rts_native_gc_sections(native_players_test)
+add_test(NAME native_players COMMAND native_players_test)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/players_user_data)
+set_tests_properties(native_players PROPERTIES TIMEOUT 30
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/players_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/players_user_data")

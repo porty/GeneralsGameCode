@@ -6,17 +6,14 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Common/GameUtility.h"
+#include "GameLogic/AIPathfind.h"
 
 #include <cstdlib>
 
-// Core Common/GameUtility.cpp (player and observer helpers over ThePlayerList and
-// the control bar). SoundManager names it for shrouded positional sounds.
-namespace rts
+// GeneralsMD GameLogic/AI/AIPathfind.cpp. Team::deleteTeam reclassifies its
+// objects' footprints; no Object exists natively.
+void Pathfinder::classifyObjectFootprint(Object *, Bool)
 {
-Player *getObservedOrLocalPlayer()
-{
-	DEBUG_CRASH(("GameUtility is not ported natively"));
+	DEBUG_CRASH(("Pathfinder is not ported natively"));
 	std::abort();
-}
 }

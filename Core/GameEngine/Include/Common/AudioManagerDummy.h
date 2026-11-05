@@ -107,9 +107,9 @@ public:
 	UnsignedInt getPendingRequestCount() const { return UnsignedInt(m_audioRequests.size()); }
 
 protected:
-	// Until a player list exists (the native slices do not have one yet), only events that
-	// need no player play locally: music and ST_EVERYONE sounds. With a player list this is
-	// the production decision.
+	// Until a player list exists (GameEngine::init creates it after the audio), only events
+	// that need no player play locally: music and ST_EVERYONE sounds. With a player list
+	// this is the production decision.
 	virtual Bool shouldPlayLocally(const AudioEventRTS *audioEvent) override;
 
 	virtual void setDeviceListenerPosition() override {}

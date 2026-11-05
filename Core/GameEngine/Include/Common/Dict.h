@@ -266,7 +266,9 @@ private:
 	void releaseData();
 	DictPair *ensureUnique(int numPairsNeeded, Bool preserveData, DictPair *pairToTranslate);
 
-	enum DictPairKeyType
+	// Holds (NameKeyType << 8) | DataType, beyond the range of the enumerator:
+	// fixed to 32 bits where the language allows (as VC6 makes it).
+	enum DictPairKeyType CPP_11(: UnsignedInt)
 	{
 		DICTPAIRKEY_ILLEGAL = 0
 	};
@@ -309,7 +311,14 @@ private:
 		UnicodeString* asUnicodeString() { return (UnicodeString*)&m_value; }
 	};
 
+	// The pairs follow this header in the same allocation. On Windows the header
+	// is 6 bytes and the pairs start there, misaligned (harmless on x86); natively
+	// the header is padded to the pairs' alignment (8 bytes with 64-bit pointers).
+#ifdef _WIN32
 	struct DictPairData
+#else
+	struct alignas(DictPair) DictPairData
+#endif
 	{
 		unsigned short	m_refCount;						// reference count
 		unsigned short	m_numPairsAllocated;  // length of data allocated

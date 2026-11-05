@@ -11,3 +11,26 @@
 // GeneralsMD GameClient/GUI/ControlBar/ControlBar.cpp (GUI). AudioManager names
 // it for the observed player once a player list exists.
 ControlBar *TheControlBar = nullptr;
+
+#include <cstdlib>
+
+// Player marks the command bar dirty and looks up command sets only when the
+// control bar exists or for objects (none natively).
+
+void ControlBar::markUIDirty()
+{
+	DEBUG_CRASH(("ControlBar is not ported natively"));
+	std::abort();
+}
+
+const CommandSet *ControlBar::findCommandSet(const AsciiString &)
+{
+	DEBUG_CRASH(("ControlBar is not ported natively"));
+	std::abort();
+}
+
+const CommandButton *CommandSet::getCommandButton(Int) const
+{
+	DEBUG_CRASH(("ControlBar is not ported natively"));
+	std::abort();
+}

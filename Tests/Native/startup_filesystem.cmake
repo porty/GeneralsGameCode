@@ -39,37 +39,47 @@ rts_native_startup_slice(native_headless_startup)
 # Null globals (and aborting members) whose owning production unit is not linked
 # yet, one archive member per owner: the linker pulls a member only when nothing
 # else defined its symbols, so a ported owner overrides it without duplicate
-# definitions. The archive hangs off native_startup_strings, the bottom slice, so
-# it is searched after every slice archive that refers to an owner. The engine
+# definitions. The archive hangs off native_startup_strings, the bottom slice,
+# after every slice in the cycle (startup_ini.cmake links it last), so it is
+# searched after every slice archive that refers to an owner. The engine
 # link diagnostic sets RTS_NATIVE_NO_UNPORTED_OWNERS to measure the real gaps.
 add_library(native_unported_owners STATIC
+ Headless/unported/ai.cpp
  Headless/unported/control_bar.cpp
  Headless/unported/display.cpp
+ Headless/unported/drawable.cpp
  Headless/unported/dx8wrapper.cpp
  Headless/unported/game_audio.cpp
  Headless/unported/game_client.cpp
  Headless/unported/game_engine.cpp
+ Headless/unported/game_info.cpp
  Headless/unported/game_logic.cpp
  Headless/unported/game_state.cpp
- Headless/unported/game_utility.cpp
  Headless/unported/image_collection.cpp
+ Headless/unported/in_game_ui.cpp
  Headless/unported/keyboard.cpp
  Headless/unported/mouse.cpp
  Headless/unported/object.cpp
  Headless/unported/partition_manager.cpp
- Headless/unported/player.cpp
- Headless/unported/player_list.cpp
+ Headless/unported/pathfinder.cpp
+ Headless/unported/radar.cpp
  Headless/unported/recorder.cpp
  Headless/unported/script_engine.cpp
+ Headless/unported/scripts.cpp
+ Headless/unported/terrain_logic.cpp
  Headless/unported/terrain_visual.cpp
+ Headless/unported/thing.cpp
+ Headless/unported/thing_factory.cpp
+ Headless/unported/victory_conditions.cpp
  Headless/unported/view.cpp)
-# Headers and configuration of the slices; the resulting static-library cycle
-# with native_startup_strings is linked repeatedly by CMake, as cycles are.
-target_link_libraries(native_unported_owners PRIVATE native_startup_framepacer)
+# The owners take the slices' usage requirements but no link dependency, so the
+# archive is placed after the slices that refer to it, not before their chain.
+foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
+ set_property(TARGET native_unported_owners APPEND PROPERTY ${property}
+  $<TARGET_PROPERTY:native_startup_framepacer,INTERFACE_${property}>)
+endforeach()
 rts_native_startup_slice(native_unported_owners)
 target_include_directories(native_unported_owners PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas) # View.h
-target_link_libraries(native_startup_strings INTERFACE
- $<$<NOT:$<BOOL:$<TARGET_PROPERTY:RTS_NATIVE_NO_UNPORTED_OWNERS>>>:native_unported_owners>)
 set_property(TARGET native_engine_link_diagnostic PROPERTY RTS_NATIVE_NO_UNPORTED_OWNERS ON)
 
 # The engine diagnostic links the production slice (not the headless owners,

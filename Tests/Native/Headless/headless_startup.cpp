@@ -14,10 +14,12 @@
 #include "Common/MessageStream.h"
 #include "Common/MultiplayerSettings.h"
 #include "Common/NameKeyGenerator.h"
+#include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/RandomValue.h"
 #include "Common/Science.h"
 #include "Common/SubsystemInterface.h"
+#include "Common/Team.h"
 #include "Common/TerrainTypes.h"
 #include "Common/Upgrade.h"
 #include "Common/XferCRC.h"
@@ -26,6 +28,7 @@
 #include "GameClient/Snow.h"
 #include "GameClient/TerrainRoads.h"
 #include "GameLogic/RankInfo.h"
+#include "GameLogic/SidesList.h"
 #include "GameClient/Water.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
@@ -198,6 +201,13 @@ void Startup::initAudio()
 #endif
 }
 
+void Startup::initSidesList()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	TheSidesList = MSGNEW("GameEngineSubsystem") SidesList();
+	TheSubsystemList->initSubsystem(TheSidesList, "TheSidesList");
+}
+
 void Startup::initRankAndPlayerTemplates()
 {
 	DEBUG_ASSERTCRASH(m_xferCRC != nullptr, ("initFileSystems must run first"));
@@ -214,6 +224,15 @@ void Startup::initUpgradeCenter()
 	TheUpgradeCenter = MSGNEW("GameEngineSubsystem") UpgradeCenter;
 	TheSubsystemList->initSubsystem(TheUpgradeCenter, "Data\\INI\\Default\\Upgrade", "Data\\INI\\Upgrade",
 		m_xferCRC, "TheUpgradeCenter");
+}
+
+void Startup::initTeamsAndPlayers()
+{
+	DEBUG_ASSERTCRASH(ThePlayerTemplateStore != nullptr, ("initRankAndPlayerTemplates must run first"));
+	TheTeamFactory = MSGNEW("GameEngineSubsystem") TeamFactory();
+	TheSubsystemList->initSubsystem(TheTeamFactory, "TheTeamFactory");
+	ThePlayerList = MSGNEW("GameEngineSubsystem") PlayerList();
+	TheSubsystemList->initSubsystem(ThePlayerList, "ThePlayerList");
 }
 
 void Startup::applyAudioOptions()

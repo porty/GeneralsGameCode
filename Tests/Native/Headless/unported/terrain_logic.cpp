@@ -6,20 +6,8 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Common/Player.h"
+#include "GameLogic/TerrainLogic.h"
 
-#include <cstdlib>
-
-// GeneralsMD Common/RTS/Player.cpp (simulation). AudioManager::shouldPlayLocally
-// names these; no Player exists natively (see player_list.cpp).
-Bool Player::isPlayerActive() const
-{
-	DEBUG_CRASH(("Player is not ported natively"));
-	std::abort();
-}
-
-Relationship Player::getRelationship(const Team *) const
-{
-	DEBUG_CRASH(("Player is not ported natively"));
-	std::abort();
-}
+// GeneralsMD GameLogic/Map/TerrainLogic.cpp (the loaded map). Team looks up home
+// and current waypoints in it, only for teams with waypoints.
+TerrainLogic *TheTerrainLogic = nullptr;

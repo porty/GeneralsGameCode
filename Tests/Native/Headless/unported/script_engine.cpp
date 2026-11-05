@@ -18,3 +18,15 @@ Bool ScriptEngine::isTimeFast()
 	DEBUG_CRASH(("ScriptEngine is not ported natively"));
 	std::abort();
 }
+
+void ScriptEngine::AppendDebugMessage(const AsciiString &, Bool)
+{
+	DEBUG_CRASH(("ScriptEngine is not ported natively"));
+	std::abort();
+}
+
+void ScriptEngine::notifyOfTeamDestruction(Team *)
+{
+	DEBUG_CRASH(("ScriptEngine is not ported natively"));
+	std::abort();
+}

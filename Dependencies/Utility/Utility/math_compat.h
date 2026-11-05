@@ -16,7 +16,8 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// This file contains the MSVC CRT floating point classification functions used in the codebase.
+// This file contains the MSVC CRT floating point classification functions and
+// min/max macros used in the codebase.
 #pragma once
 
 #include <cmath>
@@ -26,3 +27,11 @@ inline int _isnan(double x)
 {
 	return std::isnan(x) ? 1 : 0;
 }
+
+// __max/__min: the MSVC <stdlib.h> macros, with the same double evaluation.
+#ifndef __max
+#define __max(a, b) (((a) > (b)) ? (a) : (b))
+#endif
+#ifndef __min
+#define __min(a, b) (((a) < (b)) ? (a) : (b))
+#endif

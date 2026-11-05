@@ -43,7 +43,11 @@
 //
 //-----------------------------------------------------------------------------
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/DataChunk.h"
 #include "Common/GameState.h"

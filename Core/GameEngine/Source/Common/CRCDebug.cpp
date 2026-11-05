@@ -23,7 +23,11 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/CRCDebug.h"
 #include "Common/Debug.h"
@@ -32,6 +36,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameNetwork/IPEnumeration.h"
 #include <cstdarg>
+#include <cstdio>
 
 
 #ifdef DEBUG_CRC
@@ -120,7 +125,11 @@ void CRCDebugStartNewGame()
 	if (g_saveDebugCRCPerFrame)
 	{
 		// Create folder for frame data, if it doesn't exist yet.
+#ifdef _WIN32
 		CreateDirectory(g_saveDebugCRCPerFrameDir.str(), nullptr);
+#else
+		TheLocalFileSystem->createDirectory(g_saveDebugCRCPerFrameDir);
+#endif
 
 		// Delete existing files
 		FilenameList files;
@@ -130,7 +139,11 @@ void CRCDebugStartNewGame()
 		FilenameList::iterator it;
 		for (it = files.begin(); it != files.end(); ++it)
 		{
+#ifdef _WIN32
 			DeleteFile(it->str());
+#else
+			std::remove(it->str());
+#endif
 		}
 	}
 	nextDebugString = 0;

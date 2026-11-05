@@ -20,3 +20,15 @@ CellShroudStatus PartitionManager::getShroudStatusForPlayer(Int, const Coord3D *
 	DEBUG_CRASH(("PartitionManager is not ported natively"));
 	std::abort();
 }
+
+SimpleObjectIterator *PartitionManager::iterateAllObjects(PartitionFilter **)
+{
+	DEBUG_CRASH(("PartitionManager is not ported natively"));
+	std::abort();
+}
+
+void PartitionManager::unRegisterObject(Object *)
+{
+	DEBUG_CRASH(("PartitionManager is not ported natively"));
+	std::abort();
+}

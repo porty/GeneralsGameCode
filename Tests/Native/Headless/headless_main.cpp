@@ -44,7 +44,10 @@
 #include "Common/MultiplayerSettings.h"
 #include "Common/INIException.h"
 #include "Common/RandomValue.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
+#include "Common/Team.h"
 #include "Common/Science.h"
 #include "Common/TerrainTypes.h"
 #include "Common/Upgrade.h"
@@ -53,6 +56,7 @@
 #include "GameClient/Snow.h"
 #include "GameClient/TerrainRoads.h"
 #include "GameLogic/RankInfo.h"
+#include "GameLogic/SidesList.h"
 #include "GameClient/Water.h"
 #include "Common/version.h"
 #include "Common/file.h"
@@ -384,7 +388,8 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		const AudioHandle trackHandle = audio->addAudioEvent(&trackEvent);
 		expect(clickHandle >= AHSV_FirstHandle && trackHandle > clickHandle, "sound and music events get handles");
 		AudioEventRTS playerEvent("NativePlayerOnly");
-		expect(audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal, "a player sound without a player list is not local");
+		// (ThePlayerList exists: GameEngine::init made it after the audio.)
+		expect(audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal, "a player sound without an owning player is not local");
 		AudioEventRTS noSound("NoSound");
 		expect(audio->addAudioEvent(&noSound) == AHSV_NoSound, "NoSound");
 		audio->removeAudioEvent(clickHandle);
@@ -392,6 +397,10 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		audio->update();
 		expect(audio->getPendingRequestCount() == 0 && audio->getDiscardedRequestCount(AR_Play) == plays + 2
 			&& audio->getDiscardedRequestCount(AR_Stop) == stops + 1, "update discards the requests");
+		// Even the local (neutral) player's own sound is not local before a game: the
+		// production decision needs the local player's default team.
+		playerEvent.setPlayerIndex(ThePlayerList->getLocalPlayer()->getPlayerIndex());
+		expect(audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal, "no local sound without a default team");
 		audio->setOn(FALSE, AudioAffect_Sound);
 		expect(audio->addAudioEvent(&clickEvent) == AHSV_NoSound && audio->getPendingRequestCount() == 0,
 			"sounds switched off");
@@ -453,6 +462,15 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 			expect(name == UnicodeString(L"Native Armor"), "upgrade display name label");
 		}
 	}
+
+	// The sides list (empty: no map is loaded) and the player list, whose
+	// constructor made the neutral player local; no team exists before a game.
+	expect(TheSidesList != nullptr && TheSidesList->getNumSides() == 0 && TheSidesList->getNumTeams() == 0,
+		"TheSidesList, empty");
+	expect(TheTeamFactory != nullptr && TheTeamFactory->findTeam("team") == nullptr, "TheTeamFactory, no teams");
+	expect(ThePlayerList != nullptr && ThePlayerList->getPlayerCount() == 1
+		&& ThePlayerList->getLocalPlayer() == ThePlayerList->getNeutralPlayer()
+		&& ThePlayerList->getNeutralPlayer()->getPlayerIndex() == 0, "ThePlayerList: the neutral player is local");
 
 	// GlobalLanguage from Data\English\Language.ini.
 	expect(TheGlobalLanguageData != nullptr, "TheGlobalLanguageData");
@@ -669,7 +687,12 @@ int main(int argc, char **argv)
 			loaded = runStage("GameEngine::init: TheAudio (AudioManagerDummy)", [&startup] { startup.initAudio(); });
 		if (loaded)
 		{
-			step("GameEngine::init: FunctionLexicon, ModuleFactory, MessageStream, SidesList, CaveSystem", "skipped: not ported");
+			step("GameEngine::init: FunctionLexicon, ModuleFactory, MessageStream", "skipped: not ported");
+			loaded = runStage("GameEngine::init: TheSidesList", [&startup] { startup.initSidesList(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: TheCaveSystem", "skipped: not ported");
 			loaded = runStage("GameEngine::init: TheRankInfoStore, ThePlayerTemplateStore",
 				[&startup] { startup.initRankAndPlayerTemplates(); });
 		}
@@ -680,7 +703,13 @@ int main(int argc, char **argv)
 		}
 		if (loaded)
 		{
-			step("GameEngine::init: TheGameClient, AI, GameLogic, ...", "stop: not ported");
+			step("GameEngine::init: TheGameClient, TheAI, TheGameLogic", "skipped: not ported");
+			loaded = runStage("GameEngine::init: TheTeamFactory, ThePlayerList (TheCrateSystem skipped)",
+				[&startup] { startup.initTeamsAndPlayers(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: TheRecorder, TheRadar, TheVictoryConditions, ...", "stop: not ported");
 			// The end of GameEngine::init closes the INI CRC (over the INI files
 			// loaded so far) and applies the INI frame limit to the pacer.
 			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));

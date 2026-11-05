@@ -6,19 +6,22 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Common/PlayerList.h"
-
-// GeneralsMD Common/RTS/PlayerList.cpp (simulation). MessageStream.cpp names it:
-// GameMessage's constructor reads the local player, so no message can be created
-// natively until the player list is ported.
-PlayerList *ThePlayerList = nullptr;
+#include "GameNetwork/GameInfo.h"
 
 #include <cstdlib>
 
-// AudioManager::shouldPlayLocally asks the player list about the owning player;
-// AudioManagerDummy only calls it once a player list exists.
-Player *PlayerList::getNthPlayer(Int)
+// Core GameNetwork/GameInfo.cpp (the multiplayer game setup). PlayerList and
+// Player read the slots only when TheGameInfo exists (a network or skirmish game).
+GameInfo *TheGameInfo = nullptr;
+
+const GameSlot *GameInfo::getConstSlot(Int) const
 {
-	DEBUG_CRASH(("PlayerList is not ported natively"));
+	DEBUG_CRASH(("GameInfo is not ported natively"));
+	std::abort();
+}
+
+Bool GameSlot::isOccupied() const
+{
+	DEBUG_CRASH(("GameInfo is not ported natively"));
 	std::abort();
 }

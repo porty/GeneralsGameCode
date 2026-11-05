@@ -216,6 +216,12 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_playe
 # MessageStream (GameMessage) and the audio manager name ThePlayerList: the player
 # block joins the static-library cycle that the bottom slice closes.
 target_link_libraries(native_startup_strings INTERFACE native_startup_players)
+# Slices refer to each other in both directions (each closes over the ones below
+# and the bottom slice's allocator calls GameDebugInit at the top), so the static
+# libraries form one cycle, which CMake repeats on the link line. Two passes are
+# not enough for every executable since the player block (a member first pulled
+# late in one pass can need one earlier in the list): three.
+set_property(TARGET native_startup_strings PROPERTY LINK_INTERFACE_MULTIPLICITY 3)
 # The unported owners come last in the cycle, after every slice that names them
 # (Headless/unported/: a member is pulled only for symbols no slice defined).
 target_link_libraries(native_startup_strings INTERFACE
@@ -229,3 +235,32 @@ add_test(NAME native_players COMMAND native_players_test)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/players_user_data)
 set_tests_properties(native_players PROPERTIES TIMEOUT 30
  ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/players_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/players_user_data")
+
+# GameEngine::init's TheFunctionLexicon and TheModuleFactory: the production lookup
+# (FunctionLexicon.cpp) and factory (ModuleFactory.cpp). Their engine init lists,
+# FunctionLexiconTables.cpp (every GUI callback) and ModuleFactoryRegistry.cpp
+# (every module class), are not linked: the headless startup supplies the
+# headless ones (no window callbacks, no ported module classes), as the INI block
+# table does for INI.cpp.
+add_library(native_startup_factories STATIC
+ ../../GeneralsMD/Code/GameEngine/Source/Common/System/FunctionLexicon.cpp
+ ../../GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp)
+target_link_libraries(native_startup_factories PUBLIC native_startup_players)
+rts_native_startup_slice(native_startup_factories)
+target_include_directories(native_startup_factories PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
+target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_factories)
+# (Objects of the headless startup, so every startup executable links them: the
+# factory archive's vtables name init.)
+target_sources(native_headless_startup PRIVATE
+ Headless/function_lexicon_tables.cpp
+ Headless/module_registry.cpp)
+target_link_libraries(native_headless_startup PUBLIC native_startup_factories)
+
+# The lexicon and factory machinery with test tables and a test module.
+add_executable(native_factories_test factories.cpp)
+target_link_libraries(native_factories_test PRIVATE native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_factories_test)
+add_test(NAME native_factories COMMAND native_factories_test)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/factories_user_data)
+set_tests_properties(native_factories PROPERTIES TIMEOUT 30
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/factories_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/factories_user_data")

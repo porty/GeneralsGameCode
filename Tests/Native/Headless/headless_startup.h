@@ -61,9 +61,13 @@ public:
 	// loads AudioSettings, [Default\]Music, SoundEffects, Speech, Voice and MiscAudio
 	// (not CRC'd). Then, with RETAIL_COMPATIBLE_CRC, syncNameKeyID as production does.
 	void initAudio();
-	// GameEngine::init after TheAudio (FunctionLexicon, ModuleFactory and
-	// MessageStream are not ported): TheSidesList, the map's side and team lists
-	// (empty until a map loads). TheCaveSystem is not ported.
+	// GameEngine::init after TheAudio: TheFunctionLexicon and TheModuleFactory,
+	// the production lookup and factory with the headless registries (no window
+	// callback tables, no module classes: Headless/function_lexicon_tables.cpp and
+	// module_registry.cpp).
+	void initFunctionLexiconAndModuleFactory();
+	// GameEngine::init after TheMessageStream (not ported): TheSidesList, the map's
+	// side and team lists (empty until a map loads). TheCaveSystem is not ported.
 	void initSidesList();
 	// GameEngine::init after TheCaveSystem: TheRankInfoStore (Data\INI\Rank) and
 	// ThePlayerTemplateStore ([Default\]PlayerTemplate), both into the INI CRC.

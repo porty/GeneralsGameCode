@@ -639,6 +639,7 @@ set(GAMEENGINE_SRC
 #    Source/Common/System/File.cpp
 #    Source/Common/System/FileSystem.cpp
     Source/Common/System/FunctionLexicon.cpp
+    Source/Common/System/FunctionLexiconTables.cpp
 #    Source/Common/System/GameCommon.cpp
     #Source/Common/System/GameMemory.cpp
 #    Source/Common/System/GameType.cpp
@@ -669,6 +670,7 @@ set(GAMEENGINE_SRC
     Source/Common/Thing/DrawModule.cpp
     Source/Common/Thing/Module.cpp
     Source/Common/Thing/ModuleFactory.cpp
+    Source/Common/Thing/ModuleFactoryRegistry.cpp
     Source/Common/Thing/Thing.cpp
     Source/Common/Thing/ThingFactory.cpp
 #    Source/Common/Thing/ThingTemplate.cpp

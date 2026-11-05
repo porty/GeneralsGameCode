@@ -38,9 +38,11 @@
 #include "Common/FramePacer.h"
 #include "Common/GameMemory.h"
 #include "Common/FileSystem.h"
+#include "Common/FunctionLexicon.h"
 #include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/MessageStream.h"
+#include "Common/ModuleFactory.h"
 #include "Common/MultiplayerSettings.h"
 #include "Common/INIException.h"
 #include "Common/RandomValue.h"
@@ -463,6 +465,13 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		}
 	}
 
+	// The function lexicon and module factory with the headless registries.
+	expect(TheFunctionLexicon != nullptr && TheFunctionLexicon->validate()
+		&& TheFunctionLexicon->gameWinSystemFunc(NAMEKEY("GameWinDefaultSystem")) == nullptr,
+		"TheFunctionLexicon, no window callbacks");
+	expect(TheModuleFactory != nullptr && TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) == 0,
+		"TheModuleFactory, no module classes");
+
 	// The sides list (empty: no map is loaded) and the player list, whose
 	// constructor made the neutral player local; no team exists before a game.
 	expect(TheSidesList != nullptr && TheSidesList->getNumSides() == 0 && TheSidesList->getNumTeams() == 0,
@@ -687,7 +696,12 @@ int main(int argc, char **argv)
 			loaded = runStage("GameEngine::init: TheAudio (AudioManagerDummy)", [&startup] { startup.initAudio(); });
 		if (loaded)
 		{
-			step("GameEngine::init: FunctionLexicon, ModuleFactory, MessageStream", "skipped: not ported");
+			loaded = runStage("GameEngine::init: TheFunctionLexicon, TheModuleFactory (headless registries)",
+				[&startup] { startup.initFunctionLexiconAndModuleFactory(); });
+		}
+		if (loaded)
+		{
+			step("GameEngine::init: TheMessageStream", "skipped: not ported");
 			loaded = runStage("GameEngine::init: TheSidesList", [&startup] { startup.initSidesList(); });
 		}
 		if (loaded)

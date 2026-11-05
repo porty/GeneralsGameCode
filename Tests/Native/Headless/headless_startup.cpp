@@ -6,12 +6,14 @@
 #include "Common/CommandLine.h"
 #include "Common/CriticalSection.h"
 #include "Common/FileSystem.h"
+#include "Common/FunctionLexicon.h"
 #include "Common/GameMemory.h"
 #include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/INI.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/MessageStream.h"
+#include "Common/ModuleFactory.h"
 #include "Common/MultiplayerSettings.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/PlayerList.h"
@@ -199,6 +201,17 @@ void Startup::initAudio()
 #if RTS_ZEROHOUR && RETAIL_COMPATIBLE_CRC
 	TheNameKeyGenerator->syncNameKeyID();
 #endif
+}
+
+void Startup::initFunctionLexiconAndModuleFactory()
+{
+	DEBUG_ASSERTCRASH(m_engine, ("initFileSystems must run first"));
+	// Win32GameEngine::createFunctionLexicon is the W3D lexicon (its draw tables);
+	// the headless engine has no device, so the engine's own.
+	TheFunctionLexicon = MSGNEW("GameEngineSubsystem") FunctionLexicon;
+	TheSubsystemList->initSubsystem(TheFunctionLexicon, "TheFunctionLexicon");
+	TheModuleFactory = MSGNEW("GameEngineSubsystem") ModuleFactory;
+	TheSubsystemList->initSubsystem(TheModuleFactory, "TheModuleFactory");
 }
 
 void Startup::initSidesList()

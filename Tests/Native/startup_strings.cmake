@@ -10,26 +10,32 @@
 #
 # UBSan builds compile the slices without the vptr check. Each vptr check names
 # the typeinfo of the polymorphic class it guards, which is emitted only with the
-# class's key function, i.e. by the unit that owns the class:
-# - Clang: re-measured in batch 7 with Xfer.cpp native (Xfer's typeinfo now
-#   links). Still missing, from units the slices use but do not link:
-#   UpgradeTemplate/UpgradeCenter (Upgrade.cpp: audio events, mapped images),
-#   Player/PlayerList, GameState, GameLogic, ScriptEngine, AudioManager
-#   (GameAudio.cpp: client and Miles), GameClient, TerrainVisual, View, Mouse
-#   and Keyboard. A key-function stand-in would emit a vtable naming every
-#   virtual, so none of these can be stubbed short of a port.
-# - GCC with ASan additionally keeps every UBSan type descriptor of a linked unit
-#   alive (its ASan global descriptor array spans the unit), so even uncalled code
-#   needs typeinfo: AudioEventRTS for the file layer; Player, PlayerList,
-#   GameLogic, ScriptEngine, DisplayString, PlayerTemplateStore, GameInfo,
-#   ObjectModule and AcademyStats for GlobalData's closure.
-# Revisit for Clang when Upgrade.cpp, PlayerList.cpp and GameAudio.cpp are
-# native, and for GCC when the slice links whole subsystems. PUBLIC: consumers
-# include the same headers.
+# class's key function, i.e. by the unit that owns the class. Configure with
+# -DRTS_NATIVE_SLICE_VPTR_CHECK=ON to measure (the link errors list the missing
+# typeinfo). Re-measured in batch 8, with Xfer.cpp, GameAudio.cpp and Upgrade.cpp
+# native (`ninja -k 0 native_tests`):
+# - Clang 19 (b5-clang-asan): AudioManager, Xfer and UpgradeCenter typeinfo now
+#   link; still missing, from units the slices name but do not link: Player (76
+#   references), GameLogic (45), PlayerList (34), View (29), Thing (21),
+#   GameClient, Object, GameState, Drawable, ControlBar (14 each),
+#   PartitionManager, TerrainVisual, ImageCollection, Mouse, Keyboard,
+#   ScriptEngine and ObjectModule (and UpgradeTemplate in the executables that
+#   reach Xfer without the stores slice). A key-function stand-in would emit a
+#   vtable naming every virtual, so none of these can be stubbed short of a port.
+# - GCC 14 with ASan additionally keeps every UBSan type descriptor of a linked
+#   unit alive (its ASan global descriptor array spans the unit), so even uncalled
+#   code needs typeinfo: the Clang list plus DisplayString (118), Display,
+#   ThingFactory, ThingTemplate, SpecialPowerStore, GameInfo, RecorderClass, the
+#   weapon/OCL/FX/damage FX/armor stores, ParticleSystemManager, Anim2DCollection
+#   and AcademyStats.
+# The exemption therefore stays for both compilers. Revisit for Clang when
+# PlayerList/Player, GameLogic, GameClient and the Thing/Object block are native,
+# and for GCC when the slice links whole subsystems. PUBLIC: consumers include
+# the same headers.
 function(rts_native_startup_slice target)
  target_link_libraries(${target} PUBLIC core_libraries core_config)
  target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
- if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*(undefined|vptr)")
+ if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*(undefined|vptr)" AND NOT RTS_NATIVE_SLICE_VPTR_CHECK)
   target_compile_options(${target} PUBLIC -fno-sanitize=vptr)
  endif()
 endfunction()

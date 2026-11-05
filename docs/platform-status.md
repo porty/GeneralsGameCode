@@ -5,8 +5,9 @@ The portable foundation (debug/profile/WWLib libraries, allocator, LZHL,
 Unicode and engine-boundary tests) and a headless startup slice build natively.
 `native_headless_main` runs the production startup order through the command
 line, the archive file system, GlobalData, GameLOD, Water/Weather, GameText,
-the science store and GlobalLanguage with the INI CRC, and stops before the
-audio manager; it is not a playable game
+the science, multiplayer, terrain and road INI, GlobalLanguage, a
+device-free audio manager and the rank, player template and upgrade stores
+with the INI CRC, and stops before the game client; it is not a playable game
 ([headless milestone](headless-milestone.md)). Windows 32-bit (VC6, MSVC, MinGW)
 remains the reference build.
 

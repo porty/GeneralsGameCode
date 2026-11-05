@@ -9,7 +9,8 @@ Measure: `native_engine_link_diagnostic` (GameEngine.cpp + GameLogic.cpp
 objects plus the ported slices, `build/linux-amd64-check`, release options),
 unique unresolved symbols. 608 at batch 3
 ([delta](probes/native-strings-symbol-delta.md)), 594 after batch 4, 593
-after batch 5 (see below for why it is not lower), **575** after batch 7.
+after batch 5 (see below for why it is not lower), 575 after batch 7, **548**
+after batch 8.
 
 ## Startup order to reproduce
 
@@ -30,14 +31,14 @@ linked target; **open** = not attempted or blocked.
 | 8 | `TheFileSystem = createFileSystem()` | FileSystem.cpp | linked |
 | 9 | `TheNameKeyGenerator` | NameKeyGenerator.cpp | linked |
 | 10 | `TheCommandList` | MessageStream.cpp | linked (no messages: GameMessage needs ThePlayerList) |
-| 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | linked; UpgradeCenter and GameState map paths are unported owners |
+| 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | linked (UpgradeCenter native since batch 8); GameState map paths are an unported owner |
 | 12 | `TheLocalFileSystem` | LocalFileSystem.cpp, LocalFile.cpp, StdLocalFileSystem.cpp, StdLocalFile.cpp | linked |
 | 13 | `TheArchiveFileSystem` (after 12) | ArchiveFileSystem.cpp, ArchiveFile.cpp, BIGFileSystem.cpp, RAMFile.cpp, StreamingArchiveFile.cpp, registry.cpp | linked |
 | 14 | GlobalData INI (`Data\INI\Default\GameData`, `Data\INI\GameData`) | INI.cpp, INIGameData.cpp, GlobalData.cpp | linked, into the INI CRC |
 | 15 | `parseCommandLineForEngineInit`, `loadMods`, `GameLODManager` | CommandLine.cpp, BIGFileSystem.cpp, GameLOD.cpp | linked |
-| 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | INIWater, Water, Snow, GameText, LanguageFilter, Science, GlobalLanguage | linked except Multiplayer, Terrain, Roads (skipped) |
-| 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream | GameAudio.cpp + a non-Miles dummy | open |
-| 18 | Templates and stores (Rank..ThingFactory, Upgrade) | GameLogic/Common | open |
+| 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | INIWater, Water, Snow, GameText, LanguageFilter, Science, GlobalLanguage | linked (Multiplayer, Terrain, Roads since batch 8) |
+| 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream | GameAudio.cpp + AudioManagerDummy | TheAudio linked (batch 8); FunctionLexicon, ModuleFactory, MessageStream, SidesList, CaveSystem open |
+| 18 | Templates and stores (Rank..ThingFactory, Upgrade) | GameLogic/Common | Rank, PlayerTemplate, Upgrade linked (batch 8); particle..armor stores, BuildAssistant, ThingFactory open |
 | 19 | GameClient (headless), AI, GameLogic, teams, players, recorder, radar dummy | GameClient/GameLogic/W3D | open (largest closure) |
 | 20 | MetaMap, ActionManager, GameState, GameResultsQueue | various | open |
 
@@ -446,3 +447,161 @@ Not verified: VC6/MSVC builds and a Windows run of the changed units, macOS
 real Zero Hour data. Tests/Memory and Tests/LZHL ran inside the `^native_`
 set (11 tests) in both sanitizer builds; Tests/Unicode standalone passed with
 UNICODE_SANITIZERS under GCC and Clang, and its Wine reference still matches.
+
+## Batch 8 results
+
+Commits: multiplayer/terrain/road INI, GameAudio with a headless audio
+manager, upgrade/rank/player template stores, vptr re-measure, WideChar wire
+boundary, two follow-up fixes (block table for two tests, RTS_DEBUG-only
+override), and this document.
+
+`native_headless_main --selftest` now runs GameEngine::init through
+TheUpgradeCenter: steps 1-16, TheAudio, TheRankInfoStore,
+ThePlayerTemplateStore and TheUpgradeCenter, reporting FunctionLexicon,
+ModuleFactory, MessageStream, SidesList, CaveSystem and the particle..armor
+stores, BuildAssistant and ThingFactory as skipped. The INI CRC covers
+GameData, Water, Weather, Science, Multiplayer, Terrain, Roads, Rank,
+PlayerTemplate and Upgrade and must equal the Windows reference "startup"
+value (0x1D59F5DF, regenerated under Wine from the original code).
+
+### Production code now native
+
+MultiplayerSettings, TerrainTypes, TerrainRoads and their parsers
+(INIMultiplayer, INITerrain, INITerrainRoad, INITerrainBridge); GameAudio,
+AudioEventRTS, AudioRequest, DynamicAudioEventInfo, GameMusic, GameSounds,
+INIAudioEventInfo, INIMiscAudio and WWMath (`native_startup_audio`);
+RankInfo, PlayerTemplate, Handicap, Upgrade, INIUpgrade, GameCommon and
+AcademyClassification (`native_startup_stores`).
+
+- `AudioManagerDummy` (`Common/AudioManagerDummy.h`, not in any Windows
+  target; Windows keeps `MilesAudioManagerDummy`): no device, accepts every
+  request and releases it on update, nothing ever plays. Its update does not
+  place the listener (no view), and until a player list exists only music and
+  ST_EVERYONE events play locally. The selftest loads AudioSettings,
+  [Default\]Music, SoundEffects, Speech, Voice and MiscAudio and adds/removes
+  events.
+- `TheAcademyClassificationTypeNames` moved from AcademyStats.cpp to
+  AcademyClassification.cpp (added to the Core engine list); MinGW `-E` of
+  AcademyStats differs only by that array (and `NEW` line numbers).
+- `Utility/math_compat.h`: `_isnan` natively (compat.h is native-only).
+- New null owners/aborting members: TheControlBar, TheMappedImageCollection
+  (+ findImageByName), ThePartitionManager (+ shroud status),
+  `rts::getObservedOrLocalPlayer`, `Player::isPlayerActive/getRelationship`,
+  `PlayerList::getNthPlayer`, `Object::getControllingPlayer`. The UpgradeCenter
+  stand-in is gone.
+
+### UBSan vptr
+
+Re-measured with `-DRTS_NATIVE_SLICE_VPTR_CHECK=ON` (new option): AudioManager,
+Xfer and UpgradeCenter typeinfo now link, but Clang still misses 17 classes
+(Player, GameLogic, PlayerList, View, Thing, GameClient, Object, GameState,
+Drawable, ControlBar, ...) and GCC+ASan those plus DisplayString, Display, the
+Thing/template stores, RecorderClass and AcademyStats. The exemption stays for
+both (lists in `startup_strings.cmake`).
+
+### WideChar wire boundary (decision)
+
+Decision: WideChar stays `wchar_t` in memory (UTF-32 natively); every
+serialization boundary carries UTF-16 units, through `Common/WideCharWire.h`
+(on LegacyUnicode, like the Xfer strings and LANWireString). On Windows each
+helper is the identity on the units, so bytes are unchanged; a non-BMP
+character natively is a surrogate pair on the wire. Done:
+- GameMessage WIDECHAR arguments: one UTF-16 unit, 2 bytes in
+  NetPacketStructs (size, write, read) and in both games' replay recorder;
+  beacon text is sent as units (ControlBarCallback) and joined
+  (GameLogic::onSetBeaconText).
+- Chat and disconnect chat packets: the length byte counts units (max 255),
+  `network::read/writeStringWithoutNull` encode/decode.
+- Replay header strings (name, version, build time): `writeUnicodeString`
+  writes units + 0 unit (the old `writeFormat(L"%s")` was also a narrow `%s`
+  for glibc); `readUnicodeString` reads units, keeps at most 1023, and no
+  longer writes past its buffer on unterminated input.
+- Tested: `Reference/wide_wire_capture.cpp` (MinGW, Wine) records the
+  original bytes for chat, arguments and header strings (incl. the 255 unit
+  cut through a surrogate pair) and checks WideCharWire.h writes the same on
+  Windows; `native_wide_char_wire` writes the same text natively through
+  WideCharWire.h and the production NetPacketStructs.h helpers and reads it back.
+
+Remaining 4-byte paths (not changed; each needs the same treatment):
+- `QuotedPrintable.cpp` (both games; natively linked through
+  OptionPreferences): `UnicodeStringToQuotedPrintable` walks the string as
+  byte pairs and stops at the first 00 00 pair, i.e. after the first
+  character natively; `QuotedPrintableToUnicodeString` rebuilds 2-byte units
+  into a `WideChar` buffer. Affects persisted user strings (preferences,
+  MapCache, GameSpy).
+- `DataChunk.cpp` (both games) `DataChunkOutput::writeUnicodeString` /
+  `DataChunkInput::readUnicodeString`: `len * sizeof(WideChar)` (map files:
+  Dict unicode values, script text).
+- `LanguageFilter.cpp`: reads the bad-words file `sizeof(WideChar)` at a time.
+- `LocalFile`/`RAMFile` `readWideChar`, `writeFormat(const WideChar*)`,
+  `writeChar(const WideChar*)`: `sizeof(WideChar)`; no game caller left after
+  this batch, but the API still implies 2 bytes.
+- GameSpy (peer/chat/buddy) text conversions: not audited.
+- Save games and CRC: already UTF-16 (Xfer, batch 2).
+
+### Closure
+
+`native_engine_link_diagnostic` (`build/linux-amd64-check`): **548** unique
+unresolved symbols (575 at batch start, re-measured on `289882576` with the
+same count): 32 resolved, 5 newly exposed (`Dict::getReal`,
+`ImageCollection::findImageByName`, `PartitionManager::getShroudStatusForPlayer`,
+`Player::getRelationship`, `rts::getObservedOrLocalPlayer`). Direct
+GameEngine.cpp/GameLogic.cpp imports: **264**, against 265 at batch start by
+this batch's counting script (batch 7's method reported 263 for the start; the
+one resolved is `typeinfo for AudioEventRTS`). Most direct imports are the AI
+state classes GameLogic.cpp names (141).
+
+Unresolved symbols by owner (all referencing units): Object 15, Player 13,
+Dict 9, PlayerList 8, GameInfo 6, ScriptEngine 6, Pathfinder 6,
+PartitionManager 6, SidesList, RecorderClass, ControlBar 5 each.
+
+Next blockers on the GameEngine::init path:
+
+| # | Owner | Recommendation |
+|---|-------|----------------|
+| 1 | PlayerList/Player (+ Team, Dict) | Port as one block: GameMessage (TheCommandList), audio locality, science prerequisites and three aborting stand-ins need it |
+| 2 | FunctionLexicon, ModuleFactory | Port (step 17); ModuleFactory registers every module type, so measure its closure first and split the registry if it pulls the simulation |
+| 3 | MessageStream (TheMessageStream), SidesList, CaveSystem | Port with 1 (SidesList is the map side list players are built from) |
+| 4 | Template stores: ParticleSystemManager (headless dummy), FXList, Weapon, OCL, Locomotor, SpecialPower, DamageFX, Armor, BuildAssistant | Port in INI order; most are INI stores whose lookups INIStoreFields already names |
+| 5 | ThingFactory/ThingTemplate (+ Object, Thing, PartitionManager) | The simulation block; after 4 |
+
+Recommended batch 9: PlayerList/Player/Team with Dict and SidesList (removing
+the batch 8 stand-ins), FunctionLexicon and ModuleFactory (measured first),
+TheMessageStream, so GameMessage can be created natively and the replay
+recorder's argument path can be tested end to end; then fix
+QuotedPrintable's WideChar handling (it is already linked natively).
+
+### 32/64-bit audit of touched code
+
+Checked, no change needed: MultiplayerSettings `0xFF << 24` (defined from
+C++14 as the value is representable unsigned; VC6 as before), color count
+`size()` to Int; RankInfo's signed/unsigned rank comparisons (guarded by
+`rank < 1`); PlayerTemplate counts; Upgrade `xferUser(&m_status,
+sizeof(UpgradeStatusType))` (enum with Int underlying type, 4 bytes everywhere);
+the upgrade mask (batch 7); audio handles (UnsignedInt), mute bits
+(`1u <<`), DynamicAudioEventInfo xfer (fixed-width members); no pointer/int
+casts in the touched units. Fixed: the WideChar boundaries above.
+Listed: the remaining WideChar paths above; replay header strings of 1024 or
+more characters (the original `vswprintf` into 1024 units failed; now they are
+written whole).
+
+### Verified / not verified
+
+Run here: `ctest -R '^native_'` (43 tests, Tests/Memory and Tests/LZHL
+included) under GCC 14 ASan+UBSan (`linux-amd64-experimental`), Clang 19
+ASan+UBSan (`b5-clang-asan`), GCC debug with the game allocator
+(`linux-foundation`) and GCC release options (`linux-amd64-check`), no
+sanitizer reports; Tests/Unicode standalone with UNICODE_SANITIZERS under GCC
+and Clang; `Reference/reference.sh` (xfer CRC, random, wide wire) under Wine.
+MinGW i686 `-fsyntax-only` of every touched engine unit (including Recorder.cpp
+of both games, NetPacketStructs, ControlBarCallback, GameLogicDispatch, the
+new AcademyClassification.cpp and AudioManagerDummy.cpp); MinGW debug `-E`
+identical to batch start for the PreRTS-guarded units except `NEW` line
+numbers; the WideChar units differ in tokens, and their Windows bytes are
+shown identical by the Wine capture, not by a Windows run.
+Not verified: VC6/MSVC builds, a full MinGW link (the build directory was not
+reconfigured for AcademyClassification.cpp), a Windows run of changed network,
+replay or beacon code, Generals (vanilla) beyond syntax, macOS and arm64,
+startup over real Zero Hour data, and a native replay or packet round trip
+through the Recorder/NetPacket code itself (not linked natively).
+

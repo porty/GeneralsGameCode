@@ -31,6 +31,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/WideCharWire.h"
 #include "Common/GameUtility.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/Player.h"
@@ -465,10 +466,13 @@ WindowMsgHandledType ControlBarSystem( GameWindow *window, UnsignedInt msg,
 					GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_SET_BEACON_TEXT );
 					UnicodeString newText = GadgetTextEntryGetText( control );
 					TheLanguageFilter->filterLine(newText);
-					const WideChar * c = newText.str();
-					while ( c && *c )
+					// One UTF-16 unit per argument (WideCharWire.h): the characters themselves
+					// with the 2-byte Windows WideChar, surrogate pairs as two arguments natively.
+					std::vector<WideCharWire::Unit> units;
+					WideCharWire::appendUnits( newText.str(), newText.getLength(), units );
+					for ( size_t i = 0; i < units.size(); ++i )
 					{
-						msg->appendWideCharArgument( *c++ );
+						msg->appendWideCharArgument( WideCharWire::fromUnit( units[i] ) );
 					}
 					msg->appendWideCharArgument( L'\0' ); // trailing null terminator
 				}

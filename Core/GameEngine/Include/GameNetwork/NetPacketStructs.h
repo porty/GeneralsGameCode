@@ -20,6 +20,7 @@
 
 #include "GameNetwork/NetworkDefs.h"
 #include "Utility/stringex.h"
+#include "Common/WideCharWire.h"
 
 class AsciiString;
 class UnicodeString;
@@ -117,16 +118,20 @@ inline size_t readBytes(UnsignedByte *dest, size_t destLen, NetPacketBuf src)
 	return readLen;
 }
 
+// Unicode text travels as UTF-16 units (WideCharWire.h); maxStrLen counts units.
 inline size_t readStringWithoutNull(UnicodeString &str, size_t maxStrLen, NetPacketBuf src)
 {
-	const size_t strLen = min(maxStrLen, src.size() / sizeof(WideChar));
-	const size_t cpyLen = strLen * sizeof(WideChar);
+	const size_t strLen = min(maxStrLen, src.size() / WideCharWire::UnitBytes);
+	const size_t cpyLen = strLen * WideCharWire::UnitBytes;
 
 	if (strLen > 0)
 	{
-		WideChar *strBuf = str.getBufferForRead(strLen);
-		memcpy(strBuf, src.data(), cpyLen);
-		strBuf[strLen] = 0;
+		std::vector<WideChar> text;
+		WideCharWire::decode(src.data(), static_cast<unsigned>(strLen), text);
+		const size_t textLen = text.size() - 1; // without the terminator
+		WideChar *strBuf = str.getBufferForRead(static_cast<Int>(textLen));
+		memcpy(strBuf, &text[0], textLen * sizeof(WideChar));
+		strBuf[textLen] = 0;
 	}
 	return cpyLen;
 }
@@ -167,12 +172,20 @@ inline size_t writeBytes(UnsignedByte *dest, const UnsignedByte *src, size_t len
 	return len;
 }
 
+// The UTF-16 unit count of value, as the wire length fields count it.
+inline size_t unicodeUnitCount(const UnicodeString &value)
+{
+	return WideCharWire::unitCount(value.str(), static_cast<unsigned>(value.getLength()));
+}
+
+// Writes the first maxLen UTF-16 units of value.
 inline size_t writeStringWithoutNull(UnsignedByte *dest, const UnicodeString &value, size_t maxLen)
 {
-	const size_t copyLen = std::min<size_t>(value.getLength(), maxLen);
-	const size_t copyBytes = copyLen * sizeof(WideChar);
-	memcpy(dest, value.str(), copyBytes);
-	return copyBytes;
+	std::vector<unsigned char> bytes;
+	WideCharWire::encode(value.str(), static_cast<unsigned>(value.getLength()), static_cast<unsigned>(maxLen), bytes);
+	if (!bytes.empty())
+		memcpy(dest, &bytes[0], bytes.size());
+	return bytes.size();
 }
 
 inline size_t writeStringWithNull(UnsignedByte *dest, const AsciiString &value)

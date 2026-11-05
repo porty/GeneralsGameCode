@@ -72,5 +72,11 @@ if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
 - Allocator alignment: the largest of `alignof(std::max_align_t)`,
   `__STDCPP_DEFAULT_NEW_ALIGNMENT__` and `__BIGGEST_ALIGNMENT__` (16 on x86_64
   and arm64 Linux and macOS; more with -mavx2/-mavx512f). Windows keeps 8.
+- WideChar on the wire: `wchar_t` is 4 bytes natively, 2 on Windows. Replays
+  (WIDECHAR GameMessage arguments, header strings) and network chat text are
+  written and read as UTF-16 units through `Common/WideCharWire.h` (as Xfer
+  strings and the LAN wire already are), so the bytes match Windows; a
+  non-BMP character is a surrogate pair. Remaining 4-byte paths are listed in
+  the [headless milestone](headless-milestone.md) (batch 8).
 - Instance lock: `$XDG_RUNTIME_DIR/<guid>.lock`, else `$TMPDIR` (or `/tmp`)
   `/<guid>-<uid>.lock`.

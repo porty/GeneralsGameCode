@@ -30,6 +30,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/WideCharWire.h"
 #include "Common/CRCDebug.h"
 #include "Common/FramePacer.h"
 #include "Common/GameAudio.h"
@@ -2253,10 +2254,18 @@ bool GameLogic::onSetBeaconText(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &curre
 				Drawable *beaconDrawable = beacon->getDrawable();
 				if (beaconDrawable)
 				{
-					UnicodeString s;
+					// One UTF-16 unit per argument (WideCharWire.h): joined into native text.
+					std::vector<WideCharWire::Unit> units;
 					for( int i=0; i<msg->getArgumentCount(); i++ )
 					{
-						s.concat( msg->getArgument(i)->wChar );
+						units.push_back( WideCharWire::toUnit( msg->getArgument(i)->wChar ) );
+					}
+					std::vector<WideChar> text;
+					WideCharWire::decodeUnits( units, text );
+					UnicodeString s;
+					for( size_t i = 0; i + 1 < text.size(); i++ )
+					{
+						s.concat( text[i] );
 					}
 
 					if (s.isEmpty())

@@ -59,7 +59,7 @@ union GameMessageArgumentType														///< Union of possible data for given
 	ICoord2D				pixel;
 	IRegion2D				pixelRegion;
 	UnsignedInt			timestamp;
-	WideChar				wChar;
+	WideChar				wChar;					///< one UTF-16 unit; 2 bytes in packets and replays (WideCharWire.h)
 };
 
 enum GameMessageArgumentDataType CPP_11(: Int)

@@ -25,6 +25,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/Recorder.h"
+#include "Common/WideCharWire.h"
 #include "Common/CalendarTimestamp.h"
 #include "Common/file.h"
 #include "Common/FileSystem.h"
@@ -566,8 +567,7 @@ void RecorderClass::startRecording(GameDifficulty diff, GameMode originalGameMod
 	// Print out the name of the replay.
 	UnicodeString replayName;
 	replayName = TheGameText->fetch("GUI:LastReplay");
-	m_file->writeFormat(L"%s", replayName.str());
-	m_file->writeChar(L"\0");
+	writeUnicodeString(replayName);
 
 	// Date and Time
 	CalendarTimestamp systemTime;
@@ -578,10 +578,8 @@ void RecorderClass::startRecording(GameDifficulty diff, GameMode originalGameMod
 	UnicodeString versionString = TheVersion->getUnicodeVersion();
 	UnicodeString versionTimeString = TheVersion->getUnicodeBuildTime();
 	UnsignedInt versionNumber = TheVersion->getVersionNumber();
-	m_file->writeFormat(L"%s", versionString.str());
-	m_file->writeChar(L"\0");
-	m_file->writeFormat(L"%s", versionTimeString.str());
-	m_file->writeChar(L"\0");
+	writeUnicodeString(versionString);
+	writeUnicodeString(versionTimeString);
 	m_file->write(&versionNumber, sizeof(versionNumber));
 	m_file->write(&(TheGlobalData->m_exeCRC), sizeof(TheGlobalData->m_exeCRC));
 	m_file->write(&(TheGlobalData->m_iniCRC), sizeof(TheGlobalData->m_iniCRC));
@@ -839,8 +837,12 @@ void RecorderClass::writeArgument(GameMessageArgumentDataType type, const GameMe
 			m_file->write( &(arg.timestamp), sizeof(arg.timestamp) );
 			break;
 		case ARGUMENTDATATYPE_WIDECHAR:
-			m_file->write( &(arg.wChar), sizeof(arg.wChar) );
+		{
+			// One UTF-16 unit, as with the 2-byte Windows WideChar (WideCharWire.h).
+			const WideCharWire::Unit unit = WideCharWire::toUnit(arg.wChar);
+			m_file->write( &unit, sizeof(unit) );
 			break;
+		}
 		default:
 			DEBUG_LOG(("Unknown GameMessageArgumentDataType in RecorderClass::writeArgument"));
 			break;
@@ -1273,28 +1275,38 @@ Bool RecorderClass::playbackFile(AsciiString filename)
  * Read a unicode string from the current file position. The string is assumed to be 0-terminated.
  */
 UnicodeString RecorderClass::readUnicodeString() {
-	WideChar str[1024] = L"";
-	Int index = 0;
-
-	Int c = m_file->readWideChar();
-	if (c == EOF) {
-		str[index] = 0;
-	}
-	str[index] = c;
-
-	while (index < 1024 && str[index] != 0) {
-		++index;
-		Int c = m_file->readWideChar();
-		if (c == EOF) {
-			str[index] = 0;
+	// UTF-16 units up to a 0 unit or the end of the file (WideCharWire.h); at most
+	// 1023 units are kept, as the original 1024 character buffer did.
+	std::vector<unsigned char> bytes;
+	for (;;) {
+		unsigned char unit[WideCharWire::UnitBytes];
+		if (m_file->read(unit, sizeof(unit)) != sizeof(unit)) {
 			break;
 		}
-		str[index] = c;
+		if (unit[0] == 0 && unit[1] == 0) {
+			break;
+		}
+		if (bytes.size() < 1023 * sizeof(unit)) {
+			bytes.insert(bytes.end(), unit, unit + sizeof(unit));
+		}
 	}
-	str[1023] = L'\0';
 
-	UnicodeString retval(str);
+	std::vector<WideChar> text;
+	WideCharWire::decode(bytes.empty() ? nullptr : &bytes[0], static_cast<unsigned>(bytes.size() / WideCharWire::UnitBytes), text);
+	UnicodeString retval(&text[0]);
 	return retval;
+}
+
+/**
+ * Write a 0-terminated unicode string as UTF-16 units: the bytes the original
+ * writeFormat(L"%s") and writeChar(L"\0") wrote with the 2-byte Windows WideChar.
+ */
+void RecorderClass::writeUnicodeString(const UnicodeString &str) {
+	std::vector<unsigned char> bytes;
+	WideCharWire::encode(str.str(), static_cast<unsigned>(str.getLength()), static_cast<unsigned>(str.getLength()) * 2, bytes);
+	bytes.push_back(0);
+	bytes.push_back(0);
+	m_file->write(&bytes[0], static_cast<Int>(bytes.size()));
 }
 
 /**
@@ -1580,8 +1592,9 @@ void RecorderClass::readArgument(GameMessageArgumentDataType type, GameMessage *
 			break;
 		}
 		case ARGUMENTDATATYPE_WIDECHAR: {
-			WideChar theid;
-			m_file->read(&theid, sizeof(theid));
+			WideCharWire::Unit unit = 0;
+			m_file->read(&unit, sizeof(unit));
+			const WideChar theid = WideCharWire::fromUnit(unit);
 			msg->appendWideCharArgument(theid);
 #ifdef DEBUG_LOGGING
 			if (m_doingAnalysis)

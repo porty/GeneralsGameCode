@@ -175,3 +175,12 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_store
 # Xfer (in the lower xfer slice) names TheUpgradeCenter: the stores join the
 # static-library cycle that the bottom slice closes.
 target_link_libraries(native_startup_strings INTERFACE native_startup_stores)
+
+# WideChar wire formats (WideCharWire.h, NetPacketStructs.h string helpers)
+# against the Windows reference of the original bytes (Reference/reference.sh).
+add_executable(native_wide_char_wire_test wide_char_wire.cpp)
+target_link_libraries(native_wide_char_wire_test PRIVATE native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_wide_char_wire_test)
+add_test(NAME native_wide_char_wire
+ COMMAND native_wide_char_wire_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/wide_wire_windows.txt)
+set_tests_properties(native_wide_char_wire PROPERTIES TIMEOUT 30)

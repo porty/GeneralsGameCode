@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #if !defined(RTS_DEBUG) || !defined(DEBUG_CRASHING) || !defined(MEMORYPOOL_DEBUG)
 #error RTS_DEBUG allocator assertions must be compiled in
 #endif
@@ -29,8 +30,20 @@ void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)
 { *count = 2; *params = dmaParms; }
 void userMemoryManagerInitPools() {}
 // The engine's GameDebugInit (Common/System/Debug.cpp) needs GlobalData and the
-// client; only the Lib logger it forwards to is needed here.
-DEBUG_EXTERN_C void GameDebugInit(int flags) { if (DebugGetFlags() == 0) DebugInit(flags); }
+// client, so it is linked by native_headless_main instead. This one does what it
+// does to the allocator: initMemoryManager calls it once the allocator exists,
+// and it allocates through the replaced operator new (CommandLine parsing,
+// ClientInstance's std::string) before forwarding to the Lib logger. The
+// allocator must not still treat that as recursive bootstrap allocation.
+static bool gameDebugInitAllocated = false;
+DEBUG_EXTERN_C void GameDebugInit(int flags)
+{
+ if (DebugGetFlags() != 0) return;
+ std::string instanceName(64, 'x');
+ instanceName += "-instance";
+ gameDebugInitAllocated = instanceName.size() == 73;
+ DebugInit(flags);
+}
 void* createW3DMemPool(const char *poolName, int allocationSize);
 void* allocateFromW3DMemPool(void* pool, int allocationSize);
 void* allocateFromW3DMemPool(void* pool, int allocationSize, const char* msg, int unused);
@@ -38,6 +51,7 @@ void freeFromW3DMemPool(void* pool, void* p);
 int main()
 {
  initMemoryManager();
+ CHECK(gameDebugInitAllocated);
  for (int size : {1, 13, 17, 33, 4097}) {
   void *p = TheDynamicMemoryAllocator->allocateBytes(size, "debug-dma");
   CHECK(isAllocatorAligned(p));

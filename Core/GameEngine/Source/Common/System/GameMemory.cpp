@@ -253,9 +253,15 @@ struct NativeBootstrapGuard {
 };
 #define NATIVE_ENTRY_GUARD NativeEntryGuard nativeEntryGuard;
 #define NATIVE_BOOTSTRAP_GUARD NativeBootstrapGuard nativeBootstrapGuard;
+// Ends the bootstrap window once TheDynamicMemoryAllocator is published: from
+// then on operator new on this thread finds the allocator and does not recurse
+// into bootstrap, so the hooks that follow (GameDebugInit parses the command line
+// and builds the client instance name) may allocate. The entry lock stays held.
+#define NATIVE_BOOTSTRAP_DONE nativeBootstrap = false;
 #else
 #define NATIVE_ENTRY_GUARD
 #define NATIVE_BOOTSTRAP_GUARD
+#define NATIVE_BOOTSTRAP_DONE
 #endif
 
 static Bool thePreMainInitFlag = false;
@@ -3718,6 +3724,7 @@ void initMemoryManager()
 		}
 		thePreMainInitFlag = false;
 
+		NATIVE_BOOTSTRAP_DONE
 		GAME_DEBUG_INIT(DEBUG_FLAGS_DEFAULT);
 		DEBUG_LOG(("*** Initialized the Memory Manager"));
 	}
@@ -3733,12 +3740,9 @@ void initMemoryManager()
 		}
 	}
 
-#ifndef _WIN32
-	// Not dead: the bootstrap guard is still in scope, and VERIFY_LINK_TESTER
-	// (DEBUG_CRASHING builds) allocates through the replaced operator new, which
-	// would otherwise be rejected as recursive bootstrap allocation.
-	nativeBootstrap = false;
-#endif
+	// Also on the already-initialized path: VERIFY_LINK_TESTER (DEBUG_CRASHING
+	// builds) allocates through the replaced operator new.
+	NATIVE_BOOTSTRAP_DONE
 	VERIFY_LINK_TESTER();
 
 	theMainInitFlag = true;
@@ -3786,6 +3790,7 @@ static NOINLINE void preMainInitMemoryManagerImpl()
 		}
 		thePreMainInitFlag = true;
 
+		NATIVE_BOOTSTRAP_DONE
 		GAME_DEBUG_INIT(DEBUG_FLAGS_DEFAULT);
 		DEBUG_LOG(("*** Initialized the Memory Manager prior to main!"));
 	}

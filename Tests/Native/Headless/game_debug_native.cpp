@@ -11,7 +11,18 @@
 //   RTS_ASSERT_POLICY (abort by default) instead;
 // - no log file: messages go to the console, as production does before
 //   DebugOpenLogFile, so parallel tests do not share a log next to the binary.
-// Delete this file when Debug.cpp joins the native build.
+// Delete this file when Debug.cpp joins the native build. Debug.cpp itself
+// compiles natively once its window, message-box and dbghelp stack-dump calls
+// are behind _WIN32 and RTS_ENABLE_CRASHDUMP is Windows-only, but in DEBUG_LOGGING
+// builds its GameDebugInit calls CommandLine::parseCommandLineForStartup from
+// initMemoryManager, i.e. from the first allocation (often before main). On
+// Windows __argv is valid then; natively CommandLine only sees arguments after
+// main calls CommandLine::setProcessArguments, so that early parse would lock in
+// an empty command line. That needs OS-provided arguments first (/proc/self/
+// cmdline or an init_array hook on Linux, _NSGetArgv on macOS).
+//
+// The allocator side of that call (GameDebugInit allocates while
+// initMemoryManager is still running) is covered by Tests/Memory/DebugW3D.cpp.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 

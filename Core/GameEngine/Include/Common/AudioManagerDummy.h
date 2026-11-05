@@ -42,7 +42,9 @@ public:
 
 	virtual void update() override;
 
+#if defined(RTS_DEBUG)
 	virtual void audioDebugDisplay(DebugDisplayInterface *dd, void *userData, FILE *fp) override {}
+#endif
 
 	virtual void stopAudio(AudioAffect which) override {}
 	virtual void pauseAudio(AudioAffect which) override {}

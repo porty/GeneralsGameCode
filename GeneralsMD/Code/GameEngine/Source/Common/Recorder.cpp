@@ -1277,10 +1277,19 @@ Bool RecorderClass::playbackFile(AsciiString filename)
 UnicodeString RecorderClass::readUnicodeString() {
 	// UTF-16 units up to a 0 unit or the end of the file (WideCharWire.h); at most
 	// 1023 units are kept, as the original 1024 character buffer did.
+	// At the end of the file the original kept U+FFFF: on Windows readWideChar
+	// returns WEOF, the unsigned 0xFFFF, which never equalled EOF, so the buffer
+	// filled with it up to its 1023 characters. The same string is returned here.
+	// (A string longer than 1023 units is read up to its terminator, where the
+	// original stopped after its buffer and left the rest unread.)
 	std::vector<unsigned char> bytes;
 	for (;;) {
 		unsigned char unit[WideCharWire::UnitBytes];
 		if (m_file->read(unit, sizeof(unit)) != sizeof(unit)) {
+			while (bytes.size() < 1023 * sizeof(unit)) {
+				bytes.push_back(0xFF);
+				bytes.push_back(0xFF);
+			}
 			break;
 		}
 		if (unit[0] == 0 && unit[1] == 0) {

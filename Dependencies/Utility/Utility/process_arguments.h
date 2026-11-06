@@ -95,9 +95,17 @@ inline bool getProcessArguments(int &argc, char **&argv)
 		}
 #endif
 	}
+	// An empty command line (argc 0, possible on Darwin and with older Linux
+	// kernels) counts as not provided.
+	if (s_argc <= 0 || s_argv == NULL)
+	{
+		argc = 0;
+		argv = NULL;
+		return false;
+	}
 	argc = s_argc;
 	argv = s_argv;
-	return s_argv != NULL;
+	return true;
 }
 
 #endif // !_WIN32

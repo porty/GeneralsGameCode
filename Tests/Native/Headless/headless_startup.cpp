@@ -427,9 +427,15 @@ void Fixture::writeBig(const std::string &relativePath,
 int runSelf(const std::vector<std::string> &args,
 	const std::vector<std::pair<std::string, std::string> > &environment)
 {
-	char self[4096];
-	if (!getExecutablePath(self, sizeof(self)))
-		return -1;
+	// No fixed path limit: grow the buffer until the path fits.
+	std::vector<char> path(4096);
+	while (!getExecutablePath(&path[0], path.size()))
+	{
+		if (path.size() >= (1u << 20))
+			return -1;
+		path.resize(path.size() * 2);
+	}
+	const char *self = &path[0];
 	// Prepared before fork: the child only sets the environment and execs.
 	std::vector<std::string> arguments(1, std::string(self));
 	arguments.insert(arguments.end(), args.begin(), args.end());

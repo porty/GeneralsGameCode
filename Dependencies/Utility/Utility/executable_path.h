@@ -49,18 +49,30 @@ inline bool getExecutablePath(char *buffer, size_t size)
 	}
 	return true;
 #elif defined(__APPLE__)
-	// _NSGetExecutablePath may return a path with symlinks or "..".
-	char raw[PATH_MAX];
-	uint32_t rawSize = sizeof(raw);
+	// _NSGetExecutablePath may return a path with symlinks or ".."; it reports the
+	// size it needs when the first buffer is too small, and realpath allocates.
+	char stackRaw[PATH_MAX];
+	char *raw = stackRaw;
+	uint32_t rawSize = sizeof(stackRaw);
 	if (_NSGetExecutablePath(raw, &rawSize) != 0)
-		return false;
-	char resolved[PATH_MAX];
-	const char *path = realpath(raw, resolved) != NULL ? resolved : raw;
+	{
+		raw = (char *)malloc(rawSize);
+		if (raw == NULL || _NSGetExecutablePath(raw, &rawSize) != 0)
+		{
+			free(raw);
+			return false;
+		}
+	}
+	char *resolved = realpath(raw, NULL);
+	const char *path = resolved != NULL ? resolved : raw;
 	const size_t length = strlen(path);
-	if (length >= size)
-		return false;
-	memcpy(buffer, path, length + 1);
-	return true;
+	const bool fits = length < size;
+	if (fits)
+		memcpy(buffer, path, length + 1);
+	free(resolved);
+	if (raw != stackRaw)
+		free(raw);
+	return fits;
 #elif defined(__linux__)
 	const ssize_t length = readlink("/proc/self/exe", buffer, size - 1);
 	if (length <= 0 || (size_t)length >= size - 1)

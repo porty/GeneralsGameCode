@@ -151,3 +151,15 @@ foreach(dir ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../Memory ${
     endforeach()
 endforeach()
 add_custom_target(native_tests DEPENDS ${native_test_targets})
+
+# The native port's progress metric: compile every Zero Hour game unit from the
+# engine and WWVegas sources with its target's native flags and classify the
+# failures (docs/native-compile-coverage.md). Needs CMAKE_EXPORT_COMPILE_COMMANDS
+# and a configure that includes the Zero Hour game targets.
+add_custom_target(native_engine_compile_coverage
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/compile_coverage.py ${CMAKE_BINARY_DIR}
+        --output ${CMAKE_SOURCE_DIR}/docs/native-compile-coverage.md
+        --json ${CMAKE_BINARY_DIR}/native-compile-coverage.json
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    USES_TERMINAL
+    COMMENT "Measuring native compile coverage of the Zero Hour game sources")

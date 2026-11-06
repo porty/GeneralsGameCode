@@ -207,7 +207,7 @@ add_test(NAME native_wide_char_wire
 set_tests_properties(native_wide_char_wire PROPERTIES TIMEOUT 30)
 
 # The player block: the map's side and team lists (SidesList.cpp, with Dict.cpp,
-# the dictionaries they hold, and the well-known keys), TheTeamFactory and teams
+# the dictionaries they hold, and the well-known keys, WellKnownKeys.cpp), TheTeamFactory and teams
 # (Team.cpp), ThePlayerList and players (PlayerList.cpp, Player.cpp) with the
 # per-player state a Player owns (Energy, MissionStats, ScoreKeeper, AcademyStats,
 # Squad, TunnelTracker, ResourceGatheringManager), the observed/local player
@@ -229,8 +229,9 @@ add_library(native_startup_players STATIC
  ../../GeneralsMD/Code/GameEngine/Source/Common/RTS/ResourceGatheringManager.cpp
  ../../Core/GameEngine/Source/Common/GameUtility.cpp
  ../../Core/GameEngine/Source/Common/CRCDebug.cpp
- Headless/well_known_keys.cpp)
+ ../../Core/GameEngine/Source/Common/WellKnownKeys.cpp)
 target_link_libraries(native_startup_players PUBLIC native_startup_stores)
+target_include_directories(native_startup_players PRIVATE ../../Core/GameEngine/Include/Precompiled) # PreRTS.h
 rts_native_startup_slice(native_startup_players)
 target_include_directories(native_startup_players PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_players)

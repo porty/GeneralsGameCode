@@ -630,6 +630,7 @@ set(GAMEENGINE_SRC
     Source/Common/INI/INIWeapon.cpp
     Source/Common/INI/INIWebpageURL.cpp
     Source/Common/Language.cpp
+    Source/Common/MapObject.cpp
     Source/Common/MessageStream.cpp
     Source/Common/MiniLog.cpp
 #    Source/Common/MultiplayerSettings.cpp
@@ -714,6 +715,7 @@ set(GAMEENGINE_SRC
     Source/Common/Thing/ThingTemplate.cpp
     Source/Common/UserPreferences.cpp
     Source/Common/version.cpp
+    Source/Common/WellKnownKeys.cpp
     Source/Common/WorkerProcess.cpp
     Source/Common/WorkingDirectory.cpp
     Source/GameClient/ClientInstance.cpp

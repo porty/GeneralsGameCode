@@ -15,8 +15,10 @@ not a playable game ([headless milestone](headless-milestone.md)). The
 renderer (`z_ww3d2`, Direct3D 8) does not build natively; the options are
 studied in [renderer strategy](renderer-strategy.md). Windows 32-bit (VC6,
 MSVC, MinGW) remains the reference build. Progress is measured by
-[native compile coverage](native-compile-coverage.md) and the link closure of
-the engine library (20 device symbols, none engine-internal).
+[native compile coverage](native-compile-coverage.md) (692 of 801 engine and
+WWVegas units, all of them without the precompiled header too; the device
+layers and WinMain 0 of 122, counted separately; batch 12) and the link
+closure of the engine library (20 device symbols, none engine-internal).
 
 "Run" below means the native tests were executed on that host and passed;
 "compiled" means only compilation (or cross-compilation) was checked. No CI

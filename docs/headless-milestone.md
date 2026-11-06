@@ -1216,8 +1216,23 @@ precompiled header (`-fsyntax-only`, as `CMAKE_DISABLE_PRECOMPILE_HEADERS`
 builds compile) and a hollowness pass (the share of a compiled unit's own code
 lines that are inactive natively under a Windows conditional), compiles the
 device layers and WinMain separately from the headline, and states its scope
-(Zero Hour only). Results: [native-compile-coverage.md](native-compile-coverage.md)
-(regenerated with this batch; numbers in the next commit).
+(Zero Hour only). Results ([native-compile-coverage.md](native-compile-coverage.md)):
+**692 of 801** headline units compile (batch 11: 690 of 799; +2 for
+WorldHeightMapData.cpp and TileData.cpp), `z_gameengine` **606 of 606**; the
+109 failures are all `z_ww3d2` at `<d3d8.h>`. Without the precompiled header:
+**692 of 692** compile (no unit relied on an include the PCH supplied; GCC,
+`-fsyntax-only`; Clang without PCH builds the engine too, `b5-clang-asan`). The
+device layers and WinMain, now counted: **0 of 122** compile with their own
+target flags (`z_gameenginedevice` 103, `z_wwaudio` 18, `z_generals` 1: the
+device target's precompiled header includes `windows.h`, and WWAudio needs
+Miles; the StdDevice units do compile with the engine's flags in the headless
+device layer). All Zero Hour game units: 692 of 923. Hollowness: 3,866 of
+274,344 code lines (1.4%) of the compiled headline units are inactive natively
+under a Windows conditional; units at 25% or more are listed (StackDump.cpp and
+WWLib's Except.cpp 100%, IMEManager.cpp 97%, the two registry.cpp 87% and 70%,
+WorkerProcess.cpp 48% (its Windows half; the native half is posix_spawn),
+WebBrowser.cpp 46%, WWMath's matrix4.cpp 42%, StagingRoomGameInfo.cpp 34%,
+wwdebug.cpp 31%, PingThread.cpp 29%, ClientInstance.cpp 27%).
 
 ### Configurations run
 

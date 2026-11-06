@@ -126,11 +126,12 @@ set_tests_properties(native_headless_main_pool_report PROPERTIES TIMEOUT 30)
 # primary instance, so the run is instance 2).
 add_test(NAME native_headless_main_second_instance COMMAND native_headless_main --hold-instance --selftest)
 set_tests_properties(native_headless_main_second_instance PROPERTIES
- PASS_REGULAR_EXPRESSION "WinMain: client instance +failed: another instance is running")
+ PASS_REGULAR_EXPRESSION "WinMain: client instance +failed: another instance is running"
+ FAIL_REGULAR_EXPRESSION "runtime error|AddressSanitizer|LeakSanitizer|unexpected assertion")
 add_test(NAME native_headless_main_multi_instance
  COMMAND native_headless_main --hold-instance --selftest -replay NoSuchReplay.rep)
 set_tests_properties(native_headless_main_multi_instance PROPERTIES PASS_REGULAR_EXPRESSION "instance 2 \\(multi-instance\\)")
-set_tests_properties(native_headless_main_multi_instance PROPERTIES FAIL_REGULAR_EXPRESSION "selftest failed|unexpected assertion")
+set_tests_properties(native_headless_main_multi_instance PROPERTIES FAIL_REGULAR_EXPRESSION "selftest failed|unexpected assertion|runtime error|AddressSanitizer|LeakSanitizer")
 # Each run takes the per-user instance lock: give every test its own lock
 # directory so parallel runs (and a game running on the host) do not collide.
 foreach(test native_headless_main_selftest native_headless_main_no_assets native_headless_main_pool_report

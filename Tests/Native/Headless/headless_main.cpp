@@ -744,6 +744,9 @@ int main(int argc, char **argv)
 		std::fprintf(stderr, "Generals is already running...Bail!\n");
 		delete TheVersion;
 		TheVersion = nullptr;
+		// (WinMain then shuts the memory manager down; GlobalData, made by the
+		// command line parse, goes first here so no string outlives the allocator.)
+		startup.shutdownFileSystems();
 		startup.shutdownMemory();
 		return 3;
 	}

@@ -6,6 +6,7 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
+#include "GameClient/Display.h"
 #include "GameClient/GameWindow.h"
 #include "WW3D2/ww3d.h"
 
@@ -53,3 +54,16 @@ WindowMsgHandledType MOTDSystem( GameWindow *window, UnsignedInt msg, WindowMsgD
 {
 	return MSG_IGNORED;
 }
+
+// W3DDevice/GameClient/W3DDisplay.cpp: the mouse position the debug picking in
+// WindowXlat records, and the debug statistics display page (RTS_DEBUG builds;
+// no draw statistics without a renderer).
+ICoord2D TheMousePos;
+void StatDebugDisplay( DebugDisplayInterface *dd, void *, FILE *fp ) {}
+
+// W3DDevice/GameClient/W3DAssetManager.cpp: the asset load timers GameLogic's
+// load-time log prints (debug builds); no assets are loaded.
+__int64 Total_Get_Texture_Time = 0;
+__int64 Total_Get_HAnim_Time = 0;
+__int64 Total_Create_Render_Obj_Time = 0;
+__int64 Total_Load_3D_Assets = 0;

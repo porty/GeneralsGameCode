@@ -2,8 +2,11 @@
 
 usage: link_diagnostic_count.py LOG [--list FILE]
   ninja -k 0 native_engine_link_diagnostic > LOG 2>&1   (build/linux-amd64-check)
-Prints the unique unresolved symbols and those imported directly by the
-GameEngine.cpp/GameLogic.cpp probe objects, counted two ways:
+Prints the unique unresolved symbols. Since batch 11 the diagnostic links every
+z_gameengine object without the headless device layer, so every unresolved
+symbol is one the device layer or WinMain supplies; the per-probe counts below
+(batches 8-10, when it linked the GameEngine.cpp/GameLogic.cpp probe objects)
+are 0. They were counted two ways:
 - "batch 8 method": a reference counts only when its own line names a probe
   object, which misses every reference ld reports with a source line (the
   counts docs/headless-milestone.md gives for batches 8 and 9);

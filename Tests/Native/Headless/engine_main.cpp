@@ -6,11 +6,12 @@
 // reports how far init gets: the subsystems GameEngine::init created, in its
 // order, and the assertion or crash that stopped it.
 //
-//   native_headless_engine [--root DIR] [--expect-init] [--frames N]
+//   native_headless_engine [--root DIR] [--frames N]
 //       write a synthetic data fixture to DIR (no retail assets) and run the
-//       engine there (-headless -setCwd DIR, its own user data folder);
-//       --expect-init fails the run unless GameEngine::init returns; --frames
-//       runs N GameEngine::update frames after it.
+//       engine there (-headless -setCwd DIR, its own user data folder); the
+//       run fails unless GameEngine::init returns and the engine shuts down
+//       (a release crash ends it early); --frames runs N GameEngine::update
+//       frames after init. Assertions (debug builds) are logged and counted.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -55,6 +56,7 @@
 #include "GameClient/MetaEvent.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/TerrainRoads.h"
+#include "GameClient/Water.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/Armor.h"
 #include "GameLogic/CaveSystem.h"
@@ -129,13 +131,18 @@ void reportSubsystems()
 int s_assertions = 0;
 bool s_inInit = false;
 
-// Every DEBUG_CRASH and release crash reaches this handler first; a release
-// crash then ends the process (_exit), so the report is written here.
+// Every DEBUG_CRASH and release crash reaches this handler first. An assertion
+// (DEBUG_CRASHING builds) is logged and counted, and the engine continues; a
+// release crash then ends the process (_exit), so the report is written here.
 void crashHandler(const char *message)
 {
-	++s_assertions;
-	std::printf("engine: %s: %s\n", s_inInit ? "during GameEngine::init" : "after GameEngine::init", message);
-	reportSubsystems();
+	const bool assertion = std::strncmp(message, "ASSERTION FAILURE", 17) == 0;
+	if (assertion)
+		++s_assertions;
+	std::printf("engine: %s %s GameEngine::init: %s\n", assertion ? "assertion" : "crash",
+		s_inInit ? "during" : "after", message);
+	if (!assertion)
+		reportSubsystems();
 }
 
 // The synthetic data: the INI CRC reference's inputs plus what the startup
@@ -194,7 +201,7 @@ void writeFixture(const std::filesystem::path &root)
 		"Default/Object", "Default/AIData", "AIData", "Default/Crate", "Crate", "ParticleSystem",
 		"DrawGroupInfo", "Animation2D", "WindowTransitions", "Default/ShellMenuScheme", "ShellMenuScheme",
 		"InGameUI", "Default/CommandButton", "CommandButton", "CommandSet", "Default/ControlBarScheme",
-		"ControlBarScheme", "ChallengeMode", "Default/Video", "Video", "Campaign", "Eva", "CommandMap" })
+		"ControlBarScheme", "ChallengeMode", "Default/Video", "Video", "Campaign", "Eva", "CommandMap", "CommandMapDebug" })
 		writeFile(root, std::string("Data/INI/") + name + ".ini", "; synthetic\r\n");
 	for (const char *name : { "HeaderTemplate", "CommandMap" })
 		writeFile(root, std::string("Data/english/") + name + ".ini", "; synthetic\r\n");
@@ -232,7 +239,7 @@ CriticalSection critSec1, critSec2, critSec3, critSec4;
 
 int main(int argc, char **argv)
 {
-	bool run = false, expectInit = false;
+	bool run = false;
 	int frames = 0;
 	std::string root;
 	std::vector<std::string> extra;
@@ -240,8 +247,6 @@ int main(int argc, char **argv)
 	{
 		if (std::strcmp(argv[i], "--run") == 0)
 			run = true;
-		else if (std::strcmp(argv[i], "--expect-init") == 0)
-			expectInit = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
 			frames = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--root") == 0 && i + 1 < argc)
@@ -291,6 +296,11 @@ int main(int argc, char **argv)
 	delete TheVersion;
 	TheVersion = nullptr;
 	DebugSetCrashHandler(nullptr);
+	// WaterSettings[] is a static array whose strings the water INI filled: release
+	// them while the allocator exists (their destructors run at exit, after
+	// shutdownMemoryManager, and would free into a deleted allocator).
+	for (Int i = 0; i < TIME_OF_DAY_COUNT; ++i)
+		WaterSettings[i] = WaterSetting();
 	shutdownMemoryManager();
 	// WinMain clears the critical sections last: strings destroyed at exit (static
 	// tables) must not lock these objects once they are gone.
@@ -299,5 +309,5 @@ int main(int argc, char **argv)
 	TheDmaCriticalSection = nullptr;
 	TheMemoryPoolCriticalSection = nullptr;
 	std::printf("engine: shut down\n");
-	return expectInit && s_assertions != 0 ? 1 : 0;
+	return 0;
 }

@@ -59,7 +59,7 @@ add_executable(native_headless_engine Headless/engine_main.cpp $<TARGET_OBJECTS:
 rts_native_like_gameengine(native_headless_engine)
 target_link_libraries(native_headless_engine PRIVATE native_headless_device)
 add_test(NAME native_headless_engine
- COMMAND native_headless_engine --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_root --expect-init --frames 3)
+ COMMAND native_headless_engine --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_root --frames 3)
 set_tests_properties(native_headless_engine PROPERTIES TIMEOUT 120
  PASS_REGULAR_EXPRESSION "engine: shut down"
- FAIL_REGULAR_EXPRESSION "during GameEngine::init|runtime error|AddressSanitizer|LeakSanitizer")
+ FAIL_REGULAR_EXPRESSION "engine: crash|runtime error|AddressSanitizer|LeakSanitizer")

@@ -24,6 +24,7 @@
 #include "GameClient/Snow.h"
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/VideoPlayer.h"
+#include "GameClient/Water.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
@@ -80,6 +81,13 @@ public:
 class NullTerrainVisual : public TerrainVisual
 {
 public:
+	virtual ~NullTerrainVisual() override
+	{
+		// The water renderer W3DTerrainVisual owns deletes the transparency
+		// settings the water INI created (W3DWater.cpp); there is none headless.
+		deleteInstance((WaterTransparencySetting*)TheWaterTransparency.getNonOverloadedPointer());
+		TheWaterTransparency = nullptr;
+	}
 	virtual void getTerrainColorAt( Real x, Real y, RGBColor *pColor ) override { pColor->red = pColor->green = pColor->blue = 0.0f; }
 	virtual TerrainType *getTerrainTile( Real x, Real y ) override { return nullptr; }
 	virtual void enableWaterGrid( Bool enable ) override {}

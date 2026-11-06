@@ -34,6 +34,18 @@
 #endif
 #endif
 
+// __int64 (MSVC): the 64-bit integer the engine's Int64 is, so a pointer to one
+// converts to the other as on Windows (int64_t is long on LP64 Linux). MSVC's
+// "signed __int64"/"unsigned __int64" are not available natively; use Int64 and
+// UnsignedInt64.
+#include <stdint.h>
+#ifndef __int64
+#define __int64 int64_t
+#endif
+#ifndef _int64
+#define _int64 int64_t
+#endif
+
 // _cdecl / __cdecl
 #ifndef _cdecl
 #define _cdecl

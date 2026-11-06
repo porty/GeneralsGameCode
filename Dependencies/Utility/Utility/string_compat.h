@@ -41,3 +41,31 @@ extern "C" inline char *_strlwr(char *str) {
 #define strnicmp strncasecmp
 #define strcmpi strcasecmp
 
+// _itoa / itoa (MSVC CRT): base 10 prints negative values with a sign; other
+// bases print the 32-bit two's complement bits, as the CRT does. Bases outside
+// 2..36 give an empty string.
+inline char *_itoa(int value, char *buffer, int radix)
+{
+  if (radix < 2 || radix > 36) {
+    buffer[0] = '\0';
+    return buffer;
+  }
+  const bool negative = radix == 10 && value < 0;
+  unsigned int magnitude = negative ? 0u - static_cast<unsigned int>(value) : static_cast<unsigned int>(value);
+  char digits[33];
+  int count = 0;
+  do {
+    const unsigned int digit = magnitude % static_cast<unsigned int>(radix);
+    digits[count++] = static_cast<char>(digit < 10 ? '0' + digit : 'a' + digit - 10);
+    magnitude /= static_cast<unsigned int>(radix);
+  } while (magnitude != 0);
+  char *out = buffer;
+  if (negative)
+    *out++ = '-';
+  while (count > 0)
+    *out++ = digits[--count];
+  *out = '\0';
+  return buffer;
+}
+#define itoa _itoa
+

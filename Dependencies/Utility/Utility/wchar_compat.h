@@ -19,12 +19,18 @@
 // This file contains WCHAR and related macros for compatibility with non-windows platforms.
 #pragma once
 
+#include <stddef.h>
+#include <wchar.h>
+
 // WCHAR
 typedef wchar_t WCHAR;
 typedef const WCHAR* LPCWSTR;
 typedef WCHAR* LPWSTR;
 
 #define _wcsicmp wcscasecmp
+// _wtoi and iswascii (MSVC CRT).
+#define _wtoi(str) static_cast<int>(wcstol((str), NULL, 10))
+#define iswascii(c) (static_cast<unsigned int>(c) < 0x80u)
 #define wcsicmp wcscasecmp
 
 // MultiByteToWideChar

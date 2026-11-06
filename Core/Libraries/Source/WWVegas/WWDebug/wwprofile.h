@@ -39,7 +39,7 @@
 //#define ENABLE_TIME_AND_MEMORY_LOG
 #include "WWLib/wwstring.h"
 
-#ifdef _UNIX
+#if defined(_UNIX) && !defined(__int64) // Utility/compat.h defines both natively
 typedef signed long long __int64;
 typedef signed long long _int64;
 #endif

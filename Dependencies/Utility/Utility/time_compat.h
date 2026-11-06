@@ -38,6 +38,31 @@ inline unsigned int timeGetTime()
 #endif
   return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+// The Windows performance counter: a monotonic count of nanoseconds, so the
+// frequency is 10^9. Callers use QuadPart (or cast an __int64 to LARGE_INTEGER*).
+typedef union _LARGE_INTEGER
+{
+  struct
+  {
+    unsigned int LowPart;
+    int HighPart;
+  };
+  long long QuadPart;
+} LARGE_INTEGER;
+static_assert(sizeof(LARGE_INTEGER) == 8, "LARGE_INTEGER is 64 bits");
+inline int QueryPerformanceCounter(LARGE_INTEGER *count)
+{
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  count->QuadPart = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+  return 1;
+}
+inline int QueryPerformanceFrequency(LARGE_INTEGER *frequency)
+{
+  frequency->QuadPart = 1000000000LL;
+  return 1;
+}
+
 inline unsigned int GetTickCount()
 {
   struct timespec ts;

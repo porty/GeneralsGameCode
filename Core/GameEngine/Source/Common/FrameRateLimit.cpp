@@ -24,22 +24,8 @@
 #include "Common/FrameRateLimit.h"
 
 #ifndef _WIN32
-#include <chrono>
-
-// Native stand-ins for the performance counter: steady_clock in nanoseconds.
-typedef struct { Int64 QuadPart; } LARGE_INTEGER;
+// The performance counter comes from Utility/time_compat.h.
 typedef unsigned int DWORD;
-
-static void QueryPerformanceFrequency(LARGE_INTEGER *freq)
-{
-	freq->QuadPart = 1000000000;
-}
-
-static void QueryPerformanceCounter(LARGE_INTEGER *tick)
-{
-	tick->QuadPart = std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 #endif
 
 

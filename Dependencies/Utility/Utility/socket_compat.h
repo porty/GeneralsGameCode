@@ -60,18 +60,19 @@ typedef struct in_addr IN_ADDR;
 inline int closesocket(SOCKET s) { return close(s); }
 
 // FIONBIO is the only command the engine sends: nonzero *argp makes the socket
-// non-blocking.
+// non-blocking. Any other command fails with EINVAL.
 inline int ioctlsocket(SOCKET s, long command, unsigned long *argp)
 {
-	if (command == (long)FIONBIO)
+	if (command != (long)FIONBIO)
 	{
-		const int flags = fcntl(s, F_GETFL, 0);
-		if (flags < 0)
-			return SOCKET_ERROR;
-		const int wanted = *argp ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-		return fcntl(s, F_SETFL, wanted) < 0 ? SOCKET_ERROR : 0;
+		errno = EINVAL;
+		return SOCKET_ERROR;
 	}
-	return ioctl(s, (unsigned long)command, argp) < 0 ? SOCKET_ERROR : 0;
+	const int flags = fcntl(s, F_GETFL, 0);
+	if (flags < 0)
+		return SOCKET_ERROR;
+	const int wanted = *argp ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+	return fcntl(s, F_SETFL, wanted) < 0 ? SOCKET_ERROR : 0;
 }
 
 inline int WSAGetLastError() { return errno; }

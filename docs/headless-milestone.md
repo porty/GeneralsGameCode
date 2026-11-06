@@ -5,13 +5,16 @@ startup sequence headless, using production subsystem code, as far as the
 ported closure allows. Probes and inventories are not progress unless a linked,
 tested target grows.
 
-Measure: `native_engine_link_diagnostic` (GameEngine.cpp + GameLogic.cpp
-objects plus the ported slices, `build/linux-amd64-check`, release options),
+Measure: `native_engine_link_diagnostic` (`build/linux-amd64-check`),
 unique unresolved symbols, counted by `Tests/Native/link_diagnostic_count.py`.
-608 at batch 3 ([delta](probes/native-strings-symbol-delta.md)), 594 after
-batch 4, 593 after batch 5 (see below for why it is not lower), 575 after
-batch 7, 548 after batch 8, **603** after batch 9 (higher: the player block
-resolved 62 symbols and exposed 117 of its own; see batch 9).
+Until batch 10 it linked the GameEngine.cpp + GameLogic.cpp objects plus the
+ported slices: 608 at batch 3 ([delta](probes/native-strings-symbol-delta.md)),
+594 after batch 4, 593 after batch 5, 575 after batch 7, 548 after batch 8,
+603 after batch 9. Since batch 11 it links **every z_gameengine object**
+without the headless device layer: **19** unresolved, all owned by the
+renderer, the W3D/Win32 devices or WinMain, none by engine code (batch 11).
+With the device layer the whole engine links (`native_engine_link_check`) and
+`native_headless_engine` runs the production `GameEngine::init`.
 
 ## Startup order to reproduce
 
@@ -27,7 +30,7 @@ linked target; **open** = not attempted or blocked.
 | 3 | `CommandLine::parseCommandLineForStartup` -> `createGlobalData` | CommandLine.cpp, GlobalData.cpp, WorkingDirectory.cpp, ClientInstance.cpp | linked |
 | 4 | Window/minidump/ClientInstance | WinMain.cpp | skipped headless (Windows-only by design) |
 | 5 | `TheVersion` | version.cpp | linked |
-| 6 | `GameMain`: `TheFramePacer`, `CreateGameEngine` | GameMain.cpp, FramePacer.cpp, a native GameEngine subclass | TheFramePacer linked (TheNetwork null); engine object open |
+| 6 | `GameMain`: `TheFramePacer`, `CreateGameEngine` | GameMain.cpp, FramePacer.cpp, a native GameEngine subclass | linked and run: `headless::GameEngine` (Headless/device/) since batch 11 |
 | 7 | `TheSubsystemList`, `InitRandom` | SubsystemInterface.cpp, RandomValue.cpp | linked |
 | 8 | `TheFileSystem = createFileSystem()` | FileSystem.cpp | linked |
 | 9 | `TheNameKeyGenerator` | NameKeyGenerator.cpp | linked |
@@ -40,8 +43,14 @@ linked target; **open** = not attempted or blocked.
 | 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | INIWater, Water, Snow, GameText, LanguageFilter, Science, GlobalLanguage | linked (Multiplayer, Terrain, Roads since batch 8) |
 | 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream, SidesList | GameAudio.cpp + AudioManagerDummy, FunctionLexicon.cpp, ModuleFactory.cpp, MessageStream.cpp, SidesList.cpp | TheAudio linked (batch 8); FunctionLexicon and ModuleFactory with headless registries, MessageStream, SidesList linked (batch 9); CaveSystem open |
 | 18 | Templates and stores (Rank..ThingFactory, Upgrade) | GameLogic/Common | Rank, PlayerTemplate, Upgrade linked (batch 8); particle..armor stores, BuildAssistant, ThingFactory open |
-| 19 | GameClient (headless), AI, GameLogic, teams, players, recorder, radar dummy | GameClient/GameLogic/W3D, Team.cpp, PlayerList.cpp | TheTeamFactory and ThePlayerList linked (batch 9; no team can be created: ScriptEngine); GameClient, AI, GameLogic, CrateSystem, Recorder, Radar open (largest closure) |
-| 20 | MetaMap, ActionManager, GameState, GameResultsQueue | various | open |
+| 19 | GameClient (headless), AI, GameLogic, teams, players, recorder, radar dummy | GameClient/GameLogic, Team.cpp, PlayerList.cpp | linked and run in `native_headless_engine` (batch 11): the production GameClient over the headless device classes, AI, GameLogic, crates, recorder, RadarDummy |
+| 20 | MetaMap, ActionManager, GameState, GameResultsQueue | various | linked and run (batch 11) |
+
+Batch 11: `native_headless_engine` runs every step above through the
+production `GameEngine::init` (steps 7-20, all 46 subsystems) over synthetic
+data, three `GameEngine::update` frames and the teardown. The table's
+per-step "linked" entries for steps 1-18 refer to the startup slices
+(`native_headless_main`), which remain as tests.
 
 Teardown mirrors this: `~GameEngine` resets, `shutdownAll`, deletes the
 non-subsystem singletons, then WinMain deletes `TheVersion` and calls

@@ -190,7 +190,9 @@ public:
 	void setPristineMapName( AsciiString name ) { m_gameInfo.pristineMapName = name; }
 	AsciiString getPristineMapName() { return m_gameInfo.pristineMapName; }
 
-	AsciiString getSaveDirectory() const;
+	// Static: GameStateMap's destructor asks for it after TheGameState was deleted
+	// (subsystems shut down in reverse creation order).
+	static AsciiString getSaveDirectory();
 	AsciiString getFilePathInSaveDirectory(const AsciiString& leaf) const;
 	AsciiString getSaveGamePathForRead(const AsciiString& filenameOrPath) const;
 	Bool isInSaveDirectory(const AsciiString& path) const;

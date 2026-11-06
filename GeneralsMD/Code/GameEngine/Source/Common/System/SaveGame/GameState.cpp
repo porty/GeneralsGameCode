@@ -856,7 +856,7 @@ void GameState::loadQueuedSaveGame()
 }
 
 //-------------------------------------------------------------------------------------------------
-AsciiString GameState::getSaveDirectory() const
+AsciiString GameState::getSaveDirectory()
 {
 	AsciiString tmp = TheGlobalData->getPath_UserData();
 	tmp.concat("Save\\");

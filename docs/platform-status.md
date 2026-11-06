@@ -11,7 +11,11 @@ registries), the message stream, the sides list, the rank, player template
 and upgrade stores with the INI CRC, then the team factory and player list
 (the game client, AI and logic are skipped), and stops before the recorder;
 it is not a playable game ([headless milestone](headless-milestone.md)).
-Windows 32-bit (VC6, MSVC, MinGW) remains the reference build.
+Windows 32-bit (VC6, MSVC, MinGW) remains the reference build. Progress
+towards a native game build is measured by
+[native compile coverage](native-compile-coverage.md): 638 of 778 game units
+compile natively (batch 10), which says nothing yet about linking or running
+them.
 
 "Run" below means the native tests were executed on that host and passed;
 "compiled" means only compilation (or cross-compilation) was checked. No CI
@@ -110,5 +114,12 @@ does on Windows builds too:
   the [headless milestone](headless-milestone.md) (batch 9).
 - Dict pairs: natively the pair array is aligned after its 6-byte header
   (Windows keeps the original, misaligned layout; it is never serialized).
+- macOS specifics fixed by inspection only (never built): `timeGetTime` uses
+  `CLOCK_MONOTONIC` (no `CLOCK_BOOTTIME`), WWMath/WWLib link without a RESCAN
+  group, INI Reals use sscanf with libc++ (no float `from_chars` before LLVM 20
+  or on older deployment targets).
+- `native_headless_main` takes the client instance (exit 3 when another
+  single-instance client runs) and fails on any assertion after the startup
+  parse that the test did not declare.
 - Instance lock: `$XDG_RUNTIME_DIR/<guid>.lock`, else `$TMPDIR` (or `/tmp`)
   `/<guid>-<uid>.lock`.

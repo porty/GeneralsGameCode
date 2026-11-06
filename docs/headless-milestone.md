@@ -822,3 +822,104 @@ units to the Zero Hour engine library), a Windows run of the changed units
 (QuotedPrintable's Windows branch ran only inside the Wine capture), Generals
 (vanilla), macOS and arm64, startup over real Zero Hour data, team creation
 and `PlayerList::newGame` (blocked, above).
+
+## Batch 10 results
+
+Commits: four macOS fixes, the ThreadClass lifetime policy, the client
+instance and assertion hook in `native_headless_main`, reference provenance
+and smaller review fixes, then the compile coverage metric and the shims it
+pointed at, and this record.
+
+### Review fixes (batches 6-9)
+
+- macOS, by inspection only (no macOS SDK here): `timeGetTime` falls back to
+  `CLOCK_MONOTONIC` where `CLOCK_BOOTTIME` is missing (Darwin's monotonic clock
+  counts sleep; the fallback branch was compiled and run on Linux with the
+  macro removed); the WWMath/WWLib `RESCAN` link group is GNU-only and Apple
+  links the two plainly (no other `LINK_GROUP`, `--start-group` or `-Wl,--`
+  use outside `if(APPLE)` branches); INI Reals use `std::from_chars` only where
+  the library advertises `__cpp_lib_to_chars` and is not libc++, else the
+  legacy sscanf path (`native_startup_ini_float_fallback` runs it on Linux;
+  MinGW keeps from_chars, preprocessing unchanged); `_NSGetExecutablePath`
+  no longer assumes `PATH_MAX`. A grep for `sched_*`, `pthread_*_np`,
+  `prctl`, `/proc`, `strchrnul`, `<malloc.h>`, `execinfo` and similar found
+  each already behind a per-OS branch.
+- `letoh` converted 4- and 8-byte values (and float/double) with `le16toh`,
+  which truncates on glibc and Darwin: BIGFileSystem's archive size was cut to
+  16 bits natively. `native_endian` covers every width (it fails on the old
+  header). Windows' `leNNtoh` are identities.
+- ThreadClass: see [thread lifecycle](linux-thread-lifecycle.md). A deleted
+  object whose detached worker still runs keeps its memory until the worker
+  returns; Execute resolves the Thread_Function overrider on the owner thread,
+  so no vptr is read during destruction. ASan tests: `Execute(); Stop(0);
+  delete` and a worker writing its object after `Stop(10); delete` (GCC and
+  Clang x86_64, arm64 under qemu).
+- `native_headless_main` calls `ClientInstance::initialize` where WinMain does
+  (exit 3 and "already running" for a second single-instance client;
+  `-replay` or `RTS_DEBUG_MULTI_INSTANCE` run as the next instance), tested
+  with `--hold-instance` (`native_headless_main_second_instance`,
+  `native_headless_main_multi_instance`). `setProcessArguments` no longer
+  re-parses identical arguments (it duplicated `-replay`'s replay and asserted).
+- Assertions after the startup parse go to a crash handler and fail the run
+  unless declared with `expectAssert`. The three the selftest fired were its
+  own negative probes and are now declared: a player sound without an owning
+  player (AudioManager), `Player::getDefaultTeam` before a game, and the
+  unknown module name `AutoHealBehavior`.
+- Reference files carry provenance lines; `reference.sh` no longer claims the
+  wide-wire "original" is extracted code (it is the capture's model of the
+  byte layout) and says both WideChar checks are MinGW builds.
+- `readUnicodeString` at end of file returns the original's U+FFFF padding
+  (Windows' WEOF never equalled EOF); CSF strings up to `m_tbuffer`'s size
+  load again (the selftest loads 15001 units); an empty command line counts as
+  absent; `runSelf` has no path length limit.
+- docs/platform-status.md lists the INI range and bit-name rejections that
+  apply on Windows as well.
+
+### Compile coverage (the progress metric from now on)
+
+`Tests/Native/compile_coverage.py` (target `native_engine_compile_coverage`)
+compiles every unit of `z_gameengine` and the WWVegas libraries the game links
+with its target's native command (`-c`) and classifies the first error;
+[native-compile-coverage.md](native-compile-coverage.md) is the generated
+report. Excluded and listed: the GameSpy services directory and units
+including the SDK, the WOL browser, the PCH unit; device code and Miles
+(`z_wwaudio`) are outside the measured targets.
+
+| Step | Compiled of 778 |
+| --- | ---: |
+| Baseline (all of `z_gameengine` stopped at `<atlbase.h>`) | 83 |
+| `PreRTS.h` includes `PreRTSWindows.h` on Windows only | 622 |
+| `__int64`, performance counter, `itoa`, `_wtoi`, `iswascii` shims | 632 |
+| D3DX math subset for the Bezier code; `VK_RETURN`, `DeleteFile` | 638 |
+
+`z_gameengine` compiles 555 of 583 units. Remaining: `z_ww3d2` on `<d3d8.h>`
+(109, the renderer), and 28 engine units on Win32 APIs (file finding, OS
+version, date formatting, registry, `CreateProcess` in WorkerProcess, WinSock
+in udp/Transport/FirewallHelper and WWDownload, the WOL browser's ATL, IME).
+Compiling is not linking or running: these units have not been executed
+natively. No new owner stubs were added.
+
+### Verified / not verified
+
+Run here: `ctest -R '^native_'` (51 tests) under GCC 14 ASan+UBSan, Clang 19
+ASan+UBSan and the release-options GCC build (`linux-amd64-check`), no
+sanitizer reports; Tests/Memory (allocator-sanitizers), Tests/Unicode (GCC and
+Clang) and Tests/LZHL standalone; `reference.sh` under Wine; the thread test
+on arm64 under qemu. MinGW i686 `-fsyntax-only` of INI.cpp, thread.cpp,
+CommandLine.cpp, Recorder.cpp, GameText.cpp, FrameRateLimit.cpp,
+BIGFileSystem.cpp, XferCRC.cpp, wwprofile.cpp and the Bezier units; `-E` of
+INI.cpp, Color.cpp (PreRTS.h) and the Bezier units identical, of thread.cpp
+and CommandLine.cpp identical but for `__LINE__`.
+Not verified: anything on macOS (no SDK: the Darwin branches of time_compat,
+executable_path and the CMake link are unbuilt), libc++'s float fallback
+under libc++ itself, VC6/MSVC, a full Windows link or run, Recorder.cpp
+natively (not built), the empty-command-line path (Linux 6.12 inserts an
+empty argv[0]).
+
+Recommended batch 11: drive the remaining 28 `z_gameengine` units to compile
+with per-file portable branches (file enumeration and dates through the
+engine's local file system, `OSVERSIONINFO`/`MEMORYSTATUS` users,
+WorkerProcess on posix_spawn, a socket shim for udp/Transport/WWDownload),
+then link `z_gameengine` natively and re-base the link diagnostic on it;
+decide the renderer path for `z_ww3d2` (null device versus a DX8-on-Vulkan
+layer) before porting it.

@@ -52,3 +52,14 @@ add_executable(native_engine_link_check
  $<TARGET_OBJECTS:z_gameengine>)
 rts_native_like_gameengine(native_engine_link_check)
 target_link_libraries(native_engine_link_check PRIVATE native_headless_device)
+
+# GameMain over the whole engine: the production GameEngine::init with the
+# headless engine (Headless/engine_main.cpp), over synthetic data.
+add_executable(native_headless_engine Headless/engine_main.cpp $<TARGET_OBJECTS:z_gameengine>)
+rts_native_like_gameengine(native_headless_engine)
+target_link_libraries(native_headless_engine PRIVATE native_headless_device)
+add_test(NAME native_headless_engine
+ COMMAND native_headless_engine --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_root --expect-init --frames 3)
+set_tests_properties(native_headless_engine PROPERTIES TIMEOUT 120
+ PASS_REGULAR_EXPRESSION "engine: shut down"
+ FAIL_REGULAR_EXPRESSION "during GameEngine::init|runtime error|AddressSanitizer|LeakSanitizer")

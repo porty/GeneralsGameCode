@@ -14,6 +14,13 @@
 //       the engine shut down, and the assertions (debug builds) were exactly
 //       the expected ones (kExpectedAssertions; none in release builds). A
 //       crash ends the process early with a non-zero status.
+//   native_headless_engine --map [--root DIR] [--frames N]
+//       as above with a synthetic map (Maps/NativeTest/NativeTest.map, written
+//       in the DataChunk format: a 16x16 height ramp with a border, blend tile
+//       data with one cliff cell, the world dict, two sides and two teams,
+//       objects, two linked waypoints and the global lighting), started with
+//       -file as GameEngine::init allows; after the frames the map's terrain
+//       logic, objects, sides and waypoints are checked against the file.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -65,6 +72,15 @@
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Locomotor.h"
+#include "GameLogic/TerrainLogic.h"
+#include "Common/MapObject.h"
+#include "Common/MapReaderWriterInfo.h"
+#include "Common/Player.h"
+#include "Common/ThingTemplate.h"
+#include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/Object.h"
+#include "Common/WorldHeightMap.h"
+#include "GameClient/TerrainVisual.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/RankInfo.h"
 #include "GameLogic/SidesList.h"
@@ -72,6 +88,8 @@
 #include "GameLogic/Weapon.h"
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -150,10 +168,13 @@ ExpectedAssertion kExpectedAssertions[] = {
 	// ControlBar.cpp setControlCommand, from ControlBar::init: with -headless,
 	// GameClient::init creates the engine's GameWindowManagerDummy on every
 	// platform (not the device's window manager), whose windows are not buttons,
-	// so a Windows -headless run asserts here the same 6 times. Not caused by
-	// the synthetic data or the native port.
+	// so a Windows -headless run asserts here the same 6 times, and once more
+	// when a game starts (ControlBarSchemeManager::setControlBarSchemeByPlayer,
+	// counted by kGameStartAssertions). Not caused by the synthetic data or the
+	// native port.
 	{ "setControlCommand: Window is not a button", 6, 0 },
 };
+const int kGameStartAssertions = 1;
 #ifdef DEBUG_CRASHING
 const bool kAssertionsCompiled = true;
 #else
@@ -203,6 +224,103 @@ const char kLanguage[] =
 const char kAudioSettings[] =
 	"AudioSettings\r\n  AudioRoot = Data\\Audio\r\n  SoundsFolder = Sounds\r\n  SoundsExtension = wav\r\nEnd\r\n";
 const char kMiscAudio[] = "MiscAudio\r\nEnd\r\n";
+const char kWeapon[] =
+	"Weapon NativeGun\r\n"
+	"  PrimaryDamage = 10.0\r\n"
+	"  PrimaryDamageRadius = 0.0\r\n"
+	"  AttackRange = 100.0\r\n"
+	"  DamageType = ARMOR_PIERCING\r\n"
+	"  DeathType = NORMAL\r\n"
+	"  WeaponSpeed = 999999.0\r\n"
+	"  DelayBetweenShots = 1000\r\n"
+	"  ClipSize = 0\r\n"
+	"End\r\n"
+	// PhysicsBehavior's crash weapons, which retail data defines.
+	"Weapon VehicleCrashesIntoBuildingWeapon\r\n"
+	"  PrimaryDamage = 50.0\r\n"
+	"  DamageType = CRUSH\r\n"
+	"End\r\n"
+	"Weapon VehicleCrashesIntoNonBuildingWeapon\r\n"
+	"  PrimaryDamage = 50.0\r\n"
+	"  DamageType = CRUSH\r\n"
+	"End\r\n";
+const char kArmor[] =
+	"Armor NativeArmor\r\n"
+	"  Armor = DEFAULT 100%\r\n"
+	"End\r\n";
+const char kLocomotor[] =
+	"Locomotor NativeWheels\r\n"
+	"  Surfaces = GROUND\r\n"
+	"  Speed = 30\r\n"
+	"  SpeedDamaged = 20\r\n"
+	"  TurnRate = 90\r\n"
+	"  Acceleration = 50\r\n"
+	"  Braking = 50\r\n"
+	"  MinTurnSpeed = 10\r\n"
+	"  ZAxisBehavior = NO_Z_MOTIVE_FORCE\r\n"
+	"  Appearance = FOUR_WHEELS\r\n"
+	"End\r\n";
+const char kObjects[] =
+	"Object NativeTestObject\r\n"
+	"  Side = Native\r\n"
+	"  EditorSorting = VEHICLE\r\n"
+	"  KindOf = SELECTABLE CAN_ATTACK VEHICLE\r\n"
+	"  Draw = W3DTankDraw ModuleTag_01\r\n"
+	"    OkToChangeModelColor = Yes\r\n"
+	"    DefaultConditionState\r\n"
+	"      Model = NVTank\r\n"
+	"    End\r\n"
+	"    ConditionState = REALLYDAMAGED\r\n"
+	"      Model = NVTank_D\r\n"
+	"    End\r\n"
+	"    TreadAnimationRate = 2.0\r\n"
+	"  End\r\n"
+	"  Body = ActiveBody ModuleTag_02\r\n"
+	"    MaxHealth = 300.0\r\n"
+	"    InitialHealth = 300.0\r\n"
+	"  End\r\n"
+	"  WeaponSet\r\n"
+	"    Conditions = None\r\n"
+	"    Weapon = PRIMARY NativeGun\r\n"
+	"  End\r\n"
+	"  ArmorSet\r\n"
+	"    Conditions = None\r\n"
+	"    Armor = NativeArmor\r\n"
+	"  End\r\n"
+	"  Behavior = AIUpdateInterface ModuleTag_03\r\n"
+	"  End\r\n"
+	"  Locomotor = SET_NORMAL NativeWheels\r\n"
+	"  Behavior = PhysicsBehavior ModuleTag_04\r\n"
+	"    Mass = 50.0\r\n"
+	"  End\r\n"
+	"  Geometry = BOX\r\n"
+	"  GeometryMajorRadius = 10.0\r\n"
+	"  GeometryMinorRadius = 5.0\r\n"
+	"  GeometryHeight = 8.0\r\n"
+	"  GeometryIsSmall = No\r\n"
+	"End\r\n"
+	"Object NativeTestProp\r\n"
+	"  EditorSorting = MISC_MAN_MADE\r\n"
+	"  Draw = W3DModelDraw ModuleTag_01\r\n"
+	"    DefaultConditionState\r\n"
+	"      Model = NVProp\r\n"
+	"    End\r\n"
+	"  End\r\n"
+	"  Body = ImmortalBody ModuleTag_02\r\n"
+	"    MaxHealth = 1.0\r\n"
+	"  End\r\n"
+	"  WeaponSet\r\n"
+	"    Conditions = None\r\n"
+	"  End\r\n"
+	"  ArmorSet\r\n"
+	"    Conditions = None\r\n"
+	"    Armor = NativeArmor\r\n"
+	"  End\r\n"
+	"  Geometry = CYLINDER\r\n"
+	"  GeometryMajorRadius = 3.0\r\n"
+	"  GeometryHeight = 4.0\r\n"
+	"  GeometryIsSmall = No\r\n"
+	"End\r\n";
 
 void writeFile(const std::filesystem::path &root, const std::string &name, const std::string &data)
 {
@@ -243,8 +361,8 @@ void writeFixture(const std::filesystem::path &root)
 	// schemes, in-game UI, command buttons and sets, challenge mode, videos,
 	// campaigns, EVA) and the command map. These were found by running init
 	// until it stopped at the next missing file.
-	for (const char *name : { "Default/FXList", "FXList", "Weapon", "Default/ObjectCreationList",
-		"ObjectCreationList", "Locomotor", "Default/SpecialPower", "SpecialPower", "DamageFX", "Armor",
+	for (const char *name : { "Default/FXList", "FXList", "Default/ObjectCreationList",
+		"ObjectCreationList", "Default/SpecialPower", "SpecialPower", "DamageFX",
 		"Default/Object", "Default/AIData", "AIData", "Default/Crate", "Crate", "ParticleSystem",
 		"DrawGroupInfo", "Animation2D", "WindowTransitions", "Default/ShellMenuScheme", "ShellMenuScheme",
 		"InGameUI", "Default/CommandButton", "CommandButton", "CommandSet", "Default/ControlBarScheme",
@@ -257,9 +375,299 @@ void writeFixture(const std::filesystem::path &root)
 	// ControlBarSchemeManager::init asserts that the list it just read is empty.
 	writeFile(root, "Data/INI/ControlBarScheme.ini",
 		"ControlBarScheme NativeTest8x6\r\n  ScreenCreationRes X:800 Y:600\r\n  Side Observer\r\nEnd\r\n");
-	// The thing factory needs one object: ThingFactory::reset (the end of init)
-	// reads the first template's ID, as retail data always has templates.
-	writeFile(root, "Data/INI/Object.ini", "Object NativeTestObject\r\nEnd\r\n");
+	// Retail-like objects: a vehicle with a W3D draw module (the headless module
+	// factory registers null draw modules under the W3D names), a body, a weapon,
+	// an armor set, a locomotor, AI and physics; and a prop with only a draw
+	// module. ThingFactory::reset (the end of init) also needs at least one.
+	writeFile(root, "Data/INI/Weapon.ini", kWeapon);
+	writeFile(root, "Data/INI/Armor.ini", kArmor);
+	writeFile(root, "Data/INI/Locomotor.ini", kLocomotor);
+	writeFile(root, "Data/INI/Object.ini", kObjects);
+}
+
+// A DataChunk file writer (DataChunkOutput's format without the engine): the
+// "CkMp" table of chunk and key names, then the chunks (id, version, size, data).
+class ChunkWriter
+{
+public:
+	void openChunk(const char *name, unsigned short version)
+	{
+		u32(id(name));
+		raw(&version, 2);
+		m_open.push_back(m_body.size());
+		i32(0);
+	}
+	void closeChunk()
+	{
+		const size_t at = m_open.back();
+		m_open.pop_back();
+		const int32_t size = int32_t(m_body.size() - at - 4);
+		std::memcpy(&m_body[at], &size, 4);
+	}
+	void i32(int32_t v) { raw(&v, 4); }
+	void u32(uint32_t v) { raw(&v, 4); }
+	void real(float v) { raw(&v, 4); }
+	void byte(int8_t v) { raw(&v, 1); }
+	void bytes(const void *data, size_t n) { raw(data, n); }
+	void string(const std::string &v)
+	{
+		const uint16_t n = uint16_t(v.size());
+		raw(&n, 2);
+		raw(v.data(), v.size());
+	}
+	// A Dict: pairs of (key name id << 8 | type, value); Dict::DataType values.
+	struct Value { std::string key; int type; int32_t i; float r; std::string s; };
+	static Value boolean(const char *k, bool v) { return { k, 0, v ? 1 : 0, 0, "" }; }
+	static Value integer(const char *k, int32_t v) { return { k, 1, v, 0, "" }; }
+	static Value text(const char *k, const char *v) { return { k, 3, 0, 0, v }; }
+	static Value wide(const char *k, const char *v) { return { k, 4, 0, 0, v }; }
+	void dict(const std::vector<Value> &values)
+	{
+		const uint16_t n = uint16_t(values.size());
+		raw(&n, 2);
+		for (const Value &v : values)
+		{
+			i32(int32_t((id(v.key) << 8) | uint32_t(v.type)));
+			switch (v.type)
+			{
+			case 0: byte(int8_t(v.i)); break;
+			case 1: i32(v.i); break;
+			case 2: real(v.r); break;
+			case 3: string(v.s); break;
+			default:
+			{
+				// UTF-16 units of an ASCII text
+				const uint16_t len = uint16_t(v.s.size());
+				raw(&len, 2);
+				for (char c : v.s)
+				{
+					const uint16_t unit = uint16_t(c);
+					raw(&unit, 2);
+				}
+			}
+			}
+		}
+	}
+	std::string file() const
+	{
+		std::string out("CkMp", 4);
+		const int32_t count = int32_t(m_names.size());
+		out.append(reinterpret_cast<const char *>(&count), 4);
+		for (size_t i = 0; i < m_names.size(); ++i)
+		{
+			out.push_back(char(m_names[i].size()));
+			out += m_names[i];
+			const uint32_t entry = uint32_t(i + 1);
+			out.append(reinterpret_cast<const char *>(&entry), 4);
+		}
+		return out + m_body;
+	}
+
+private:
+	uint32_t id(const std::string &name)
+	{
+		for (size_t i = 0; i < m_names.size(); ++i)
+			if (m_names[i] == name)
+				return uint32_t(i + 1);
+		m_names.push_back(name);
+		return uint32_t(m_names.size());
+	}
+	void raw(const void *data, size_t n) { m_body.append(static_cast<const char *>(data), n); }
+	std::string m_body;
+	std::vector<std::string> m_names;
+	std::vector<size_t> m_open;
+};
+
+// The synthetic map. Heights rise 2 per vertex along x (10 + 2x), so the
+// ground height is exact anywhere inside: (10 + 2 * (x / MAP_XY_FACTOR + border)) *
+// MAP_HEIGHT_SCALE. Cell (8, 8) of the bordered grid is flagged as a cliff.
+const int kMapSize = 16;
+const int kMapBorder = 2;
+const int kCliffCell = 8;
+int mapHeightSample(int x, int /*y*/) { return 10 + 2 * x; }
+
+std::string syntheticMap()
+{
+	ChunkWriter w;
+	const int dataSize = kMapSize * kMapSize;
+	w.openChunk("HeightMapData", K_HEIGHT_MAP_VERSION_4);
+	w.i32(kMapSize);
+	w.i32(kMapSize);
+	w.i32(kMapBorder);
+	w.i32(1);
+	w.i32(kMapSize - 2 * kMapBorder);
+	w.i32(kMapSize - 2 * kMapBorder);
+	w.i32(dataSize);
+	for (int y = 0; y < kMapSize; ++y)
+		for (int x = 0; x < kMapSize; ++x)
+			w.byte(int8_t(mapHeightSample(x, y)));
+	w.closeChunk();
+
+	w.openChunk("BlendTileData", K_BLEND_TILE_VERSION_8);
+	w.i32(dataSize);
+	const std::vector<int16_t> zeros(dataSize, 0);
+	for (int array = 0; array < 4; ++array) // tiles, blends, extra blends, cliff info
+		w.bytes(zeros.data(), zeros.size() * sizeof(int16_t));
+	const int flipStateWidth = (kMapSize + 7) / 8;
+	std::vector<uint8_t> cliffs(kMapSize * flipStateWidth, 0);
+	cliffs[kCliffCell * flipStateWidth + (kCliffCell >> 3)] |= uint8_t(1 << (kCliffCell & 7));
+	w.bytes(cliffs.data(), cliffs.size());
+	w.i32(1); // bitmap tiles
+	w.i32(1); // blended tiles (the implied transparent one)
+	w.i32(1); // cliff infos (the default one)
+	w.i32(1); // texture classes
+	w.i32(0); w.i32(1); w.i32(1); w.i32(0); w.string("NativeGrass");
+	w.i32(0); // edge tiles
+	w.i32(0); // edge texture classes
+	w.closeChunk();
+
+	w.openChunk("WorldInfo", K_WORLDDICT_VERSION_1);
+	w.dict({ ChunkWriter::integer("weather", 0) });
+	w.closeChunk();
+
+	w.openChunk("SidesList", 3 /* K_SIDES_DATA_VERSION_3 */);
+	w.i32(2);
+	w.dict({ ChunkWriter::text("playerName", ""), ChunkWriter::boolean("playerIsHuman", false),
+		ChunkWriter::wide("playerDisplayName", "Neutral"), ChunkWriter::text("playerFaction", ""),
+		ChunkWriter::text("playerAllies", ""), ChunkWriter::text("playerEnemies", "") });
+	w.i32(0); // build list
+	w.dict({ ChunkWriter::text("playerName", "ThePlayer"), ChunkWriter::boolean("playerIsHuman", true),
+		ChunkWriter::wide("playerDisplayName", "The Player"), ChunkWriter::text("playerFaction", "FactionNative"),
+		ChunkWriter::text("playerAllies", ""), ChunkWriter::text("playerEnemies", "") });
+	w.i32(0);
+	w.i32(2); // teams
+	w.dict({ ChunkWriter::text("teamName", "team"), ChunkWriter::text("teamOwner", ""),
+		ChunkWriter::boolean("teamIsSingleton", true) });
+	w.dict({ ChunkWriter::text("teamName", "teamThePlayer"), ChunkWriter::text("teamOwner", "ThePlayer"),
+		ChunkWriter::boolean("teamIsSingleton", true) });
+	w.closeChunk();
+
+	w.openChunk("ObjectsList", K_OBJECTS_VERSION_3);
+	struct Placed { float x, y; const char *name; std::vector<ChunkWriter::Value> dict; };
+	const Placed objects[] = {
+		{ 35.0f, 40.0f, "NativeTestObject", { ChunkWriter::text("originalOwner", "teamThePlayer") } },
+		{ 55.0f, 45.0f, "NativeTestProp", { ChunkWriter::text("originalOwner", "team") } },
+		{ 20.0f, 20.0f, "*Waypoints/Waypoint",
+			{ ChunkWriter::integer("waypointID", 1), ChunkWriter::text("waypointName", "NativeWaypointA") } },
+		{ 80.0f, 60.0f, "*Waypoints/Waypoint",
+			{ ChunkWriter::integer("waypointID", 2), ChunkWriter::text("waypointName", "NativeWaypointB") } },
+	};
+	for (const Placed &o : objects)
+	{
+		w.openChunk("Object", K_OBJECTS_VERSION_3);
+		w.real(o.x);
+		w.real(o.y);
+		w.real(0.0f);
+		w.real(0.0f); // angle
+		w.i32(0); // flags
+		w.string(o.name);
+		w.dict(o.dict);
+		w.closeChunk();
+	}
+	w.closeChunk();
+
+	w.openChunk("WaypointsList", K_WAYPOINTS_VERSION_1);
+	w.i32(1);
+	w.i32(1);
+	w.i32(2);
+	w.closeChunk();
+
+	w.openChunk("GlobalLighting", K_LIGHTING_VERSION_3);
+	w.i32(TIME_OF_DAY_AFTERNOON);
+	for (int t = 0; t < 4; ++t)
+		for (int light = 0; light < 6; ++light) // terrain, object, 2 more object, 2 more terrain
+			for (int v = 0; v < 9; ++v)
+				w.real(v == 8 ? -1.0f : 0.5f);
+	w.i32(0x7f000000); // shadow color
+	w.closeChunk();
+	return w.file();
+}
+
+// After the frames of a --map run: the started game against the file.
+int checkMap()
+{
+	int failures = 0;
+	auto check = [&failures](bool ok, const char *what) {
+		std::printf("map: %s %s\n", ok ? "ok  " : "FAIL", what);
+		if (!ok)
+			++failures;
+	};
+	check(TheGameLogic != nullptr && TheGameLogic->isInGame(), "GameLogic is in a game");
+	check(TheTerrainLogic != nullptr && TheTerrainLogic->getSourceFilename().endsWithNoCase("NativeTest.map"),
+		"the terrain logic loaded the map");
+	if (TheTerrainLogic == nullptr)
+		return failures;
+	Region3D extent;
+	TheTerrainLogic->getExtent(&extent);
+	const Real playable = (kMapSize - 2 * kMapBorder) * MAP_XY_FACTOR;
+	check(extent.hi.x == playable && extent.hi.y == playable, "extent is the playable boundary");
+	check(extent.lo.z == mapHeightSample(0, 0) * MAP_HEIGHT_SCALE
+		&& extent.hi.z == mapHeightSample(kMapSize - 1, 0) * MAP_HEIGHT_SCALE, "extent z is the height range");
+	const Real xs[] = { 35.0f, 12.5f, 71.25f };
+	const Real ys[] = { 40.0f, 77.0f, 13.0f };
+	bool heights = true;
+	for (int i = 0; i < 3; ++i)
+	{
+		Coord3D normal;
+		const Real h = TheTerrainLogic->getGroundHeight(xs[i], ys[i], &normal);
+		const Real want = (10.0f + 2.0f * (xs[i] / MAP_XY_FACTOR + kMapBorder)) * MAP_HEIGHT_SCALE;
+		std::printf("map: ground height at (%g, %g) = %g (expected %g), normal (%.3f, %.3f, %.3f)\n",
+			xs[i], ys[i], h, want, normal.x, normal.y, normal.z);
+		heights = heights && std::fabs(h - want) < 1e-3f && normal.x < 0.0f && normal.z > 0.0f;
+	}
+	check(heights, "ground heights and normals follow the ramp");
+	const Real cliffX = (kCliffCell - kMapBorder) * MAP_XY_FACTOR + 1.0f;
+	check(TheTerrainLogic->isCliffCell(cliffX, cliffX) && !TheTerrainLogic->isCliffCell(cliffX + MAP_XY_FACTOR, cliffX),
+		"the flagged cell, and only it, is a cliff");
+	Coord3D low = { 5.0f, 50.0f, 0.0f };
+	Coord3D high = { 105.0f, 50.0f, 0.0f };
+	check(!TheTerrainLogic->isClearLineOfSight(low, high), "the ramp blocks a line of sight along the ground");
+	low.z = high.z = 200.0f;
+	check(TheTerrainLogic->isClearLineOfSight(low, high), "a line of sight above the ramp is clear");
+	int mapObjects = 0, waypoints = 0;
+	for (MapObject *o = MapObject::getFirstMapObject(); o; o = o->getNext())
+	{
+		++mapObjects;
+		if (o->isWaypoint())
+			++waypoints;
+	}
+	std::printf("map: %d map objects, %d waypoints\n", mapObjects, waypoints);
+	check(mapObjects == 4 && waypoints == 2, "the map's object list");
+	Waypoint *a = TheTerrainLogic->getWaypointByName("NativeWaypointA");
+	Waypoint *b = TheTerrainLogic->getWaypointByName("NativeWaypointB");
+	check(a != nullptr && b != nullptr && a->getNumLinks() == 1 && a->getLink(0) == b, "waypoints and their link");
+	std::printf("map: %d sides, %d players\n", TheSidesList ? TheSidesList->getNumSides() : -1,
+		ThePlayerList ? ThePlayerList->getPlayerCount() : -1);
+	check(TheSidesList != nullptr && TheSidesList->getNumSides() >= 2, "the map's sides");
+	Player *player = ThePlayerList ? ThePlayerList->findPlayerWithNameKey(NAMEKEY("ThePlayer")) : nullptr;
+	check(player != nullptr, "the map's human player exists");
+	// The map's objects were spawned through the thing factory, with the null
+	// draw modules for their W3D draw modules, and sit on the terrain.
+	int vehicles = 0, props = 0;
+	bool placed = true, owned = true, drawn = true;
+	for (Object *obj = TheGameLogic ? TheGameLogic->getFirstObject() : nullptr; obj; obj = obj->getNextObject())
+	{
+		const AsciiString &name = obj->getTemplate()->getName();
+		const bool vehicle = name == "NativeTestObject";
+		if (!vehicle && name != "NativeTestProp")
+			continue;
+		++(vehicle ? vehicles : props);
+		const Coord3D *pos = obj->getPosition();
+		const Real ground = TheTerrainLogic->getGroundHeight(pos->x, pos->y);
+		std::printf("map: object %s at (%g, %g, %g), ground %g, owner %s, health %g\n", name.str(), pos->x, pos->y,
+			pos->z, ground, obj->getControllingPlayer() ? obj->getControllingPlayer()->getPlayerNameKey() ==
+			NAMEKEY("ThePlayer") ? "ThePlayer" : "other" : "none",
+			obj->getBodyModule() ? obj->getBodyModule()->getHealth() : -1.0f);
+		placed = placed && std::fabs(pos->z - ground) < 0.01f;
+		if (vehicle)
+			owned = owned && obj->getControllingPlayer() == player;
+		drawn = drawn && obj->getDrawable() != nullptr;
+	}
+	check(vehicles == 1 && props == 1, "one vehicle and one prop were spawned from the map");
+	check(placed, "spawned objects stand on the ground");
+	check(owned, "the vehicle belongs to the human player (its team)");
+	check(drawn, "spawned objects have drawables (null W3D draw modules)");
+	return failures;
 }
 
 int launch(const char *self, const std::string &root, const std::vector<std::string> &extra)
@@ -290,7 +698,10 @@ CriticalSection critSec1, critSec2, critSec3, critSec4;
 
 int main(int argc, char **argv)
 {
+	// Line buffered: a crash in the exit-time destructors must not lose the report.
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	bool run = false;
+	bool map = false;
 	int frames = 0;
 	std::string root;
 	std::vector<std::string> extra;
@@ -298,6 +709,8 @@ int main(int argc, char **argv)
 	{
 		if (std::strcmp(argv[i], "--run") == 0)
 			run = true;
+		else if (std::strcmp(argv[i], "--map") == 0)
+			map = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
 			frames = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--root") == 0 && i + 1 < argc)
@@ -313,6 +726,13 @@ int main(int argc, char **argv)
 		if (root.empty())
 			root = (std::filesystem::temp_directory_path() / "native_headless_engine").string();
 		writeFixture(root);
+		if (map)
+		{
+			writeFile(root, "Maps/NativeTest/NativeTest.map", syntheticMap());
+			extra.push_back("-file");
+			// CommandLine turns the short form into Maps\\NativeTest\\NativeTest.map.
+			extra.push_back("Maps\\NativeTest.map");
+		}
 		return launch(argv[0], std::filesystem::absolute(root).string(), extra);
 	}
 
@@ -340,6 +760,7 @@ int main(int argc, char **argv)
 		TheGameEngine->update();
 	if (frames > 0)
 		std::printf("engine: %d GameEngine::update frame(s) ran\n", frames);
+	const int mapFailures = map ? checkMap() : 0;
 
 	// GameMain and WinMain teardown.
 	delete TheFramePacer;
@@ -370,6 +791,11 @@ int main(int argc, char **argv)
 		std::printf("engine: FAIL: %d of %d subsystems created\n", created, subsystems);
 		++failures;
 	}
+	if (mapFailures != 0)
+	{
+		std::printf("engine: FAIL: %d map check(s)\n", mapFailures);
+		++failures;
+	}
 	if (s_unexpectedAssertions != 0)
 	{
 		std::printf("engine: FAIL: %d unexpected assertion(s)\n", s_unexpectedAssertions);
@@ -377,7 +803,7 @@ int main(int argc, char **argv)
 	}
 	for (const ExpectedAssertion &e : kExpectedAssertions)
 	{
-		const int want = kAssertionsCompiled ? e.count : 0;
+		const int want = kAssertionsCompiled ? e.count + (map ? kGameStartAssertions : 0) : 0;
 		if (e.seen != want)
 		{
 			std::printf("engine: FAIL: '%s' asserted %d time(s), expected %d\n", e.message, e.seen, want);

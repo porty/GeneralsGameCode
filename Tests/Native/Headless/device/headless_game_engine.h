@@ -7,7 +7,12 @@
 // ...) have: nothing is drawn, heard or read from a device. It holds no
 // engine-internal stand-ins: those owners are linked from the engine library.
 #include "Common/GameEngine.h"
+#include "Common/ModuleFactory.h"
 #include "GameClient/GameClient.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/TerrainLogic.h"
+
+class WorldHeightMap;
 
 namespace headless {
 
@@ -44,6 +49,61 @@ protected:
 	virtual void setFrameRate(Real msecsPerFrame) override {}
 };
 
+// The terrain logic of a headless process (W3DTerrainLogic's role): the map's
+// logical data (size, boundaries, objects, sides, triggers) from the engine's
+// WorldHeightMap, and the ground height, cliff and line-of-sight queries over the
+// logic height map the terrain visual loaded (TheTerrainVisual->getLogicHeightMap(),
+// as W3D's height map render object answers them). The queries repeat the
+// render object's arithmetic (BaseHeightMap.cpp) without the render object.
+class TerrainLogic : public ::TerrainLogic
+{
+public:
+	TerrainLogic();
+	virtual ~TerrainLogic() override;
+
+	virtual void init() override;
+	virtual void reset() override;
+
+	virtual Bool loadMap( AsciiString filename, Bool query ) override;
+
+	virtual Real getGroundHeight( Real x, Real y, Coord3D* normal = nullptr ) const override;
+	virtual Real getLayerHeight( Real x, Real y, PathfindLayerEnum layer, Coord3D* normal = nullptr, Bool clip = true ) const override;
+	virtual Bool isCliffCell( Real x, Real y ) const override;
+	virtual void getExtent( Region3D *extent ) const override;
+	virtual void getMaximumPathfindExtent( Region3D *extent ) const override;
+	virtual void getExtentIncludingBorder( Region3D *extent ) const override;
+	virtual Bool isClearLineOfSight( const Coord3D& pos, const Coord3D& posOther ) const override;
+
+protected:
+	virtual void crc( Xfer *xfer ) override;
+	virtual void xfer( Xfer *xfer ) override;
+	virtual void loadPostProcess() override;
+
+	Real m_mapMinZ;	///< Minimum terrain z value.
+	Real m_mapMaxZ;	///< Maximum terrain z value.
+	Int m_borderSize;	///< the map's border, from its logical data
+};
+
+// The module factory of a headless process (W3DModuleFactory's role): the
+// engine's modules and a null draw module under each W3D draw module name
+// (headless_draw_modules.cpp).
+class ModuleFactory : public ::ModuleFactory
+{
+public:
+	virtual void init() override;
+};
+
+// The game logic of a headless process (W3DGameLogic's role): the headless
+// terrain logic; everything else is the engine's.
+class GameLogic : public ::GameLogic
+{
+protected:
+	virtual ::TerrainLogic *createTerrainLogic() override;
+};
+
+// The logic height map of the terrain visual of the last loaded map, or null.
+WorldHeightMap *logicHeightMap();
+
 // The game engine of a headless process (Win32GameEngine's role): the Std
 // local file system, BIG archives, the device-independent logic, the headless
 // client, the engine's module factory, thing factory and function lexicon
@@ -59,7 +119,7 @@ protected:
 	virtual ArchiveFileSystem *createArchiveFileSystem() override;
 	virtual ::GameLogic *createGameLogic() override;
 	virtual ::GameClient *createGameClient() override;
-	virtual ModuleFactory *createModuleFactory() override;
+	virtual ::ModuleFactory *createModuleFactory() override;
 	virtual ThingFactory *createThingFactory() override;
 	virtual FunctionLexicon *createFunctionLexicon() override;
 	virtual Radar *createRadar(Bool dummy) override;

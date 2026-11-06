@@ -26,6 +26,8 @@
 #include "GameClient/VideoPlayer.h"
 #include "GameClient/Water.h"
 #include "GameClient/View.h"
+#include "Common/MapReaderWriterInfo.h"
+#include "Common/WorldHeightMap.h"
 #include "GameLogic/GameLogic.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 
@@ -77,17 +79,34 @@ public:
 };
 
 // Terrain visual without a height map renderer: the engine's TerrainVisual
-// keeps the map name; water, bibs, props and heights are not visualised.
+// keeps the map name and, as W3DTerrainVisual does, the logic height map (the
+// whole map, read again in full: heights, blend tiles and cliff flags, the
+// global lighting); water, bibs, props and the terrain are not visualised.
 class NullTerrainVisual : public TerrainVisual
 {
 public:
 	virtual ~NullTerrainVisual() override
 	{
+		REF_PTR_RELEASE( m_logicHeightMap );
 		// The water renderer W3DTerrainVisual owns deletes the transparency
 		// settings the water INI created (W3DWater.cpp); there is none headless.
 		deleteInstance((WaterTransparencySetting*)TheWaterTransparency.getNonOverloadedPointer());
 		TheWaterTransparency = nullptr;
 	}
+	virtual Bool load( AsciiString filename ) override
+	{
+		if( TerrainVisual::load( filename ) == FALSE )
+			return FALSE;
+		CachedFileInputStream fileStrm;
+		if( !fileStrm.open(filename) )
+			return FALSE;
+		ChunkInputStream *pStrm = &fileStrm;
+		REF_PTR_RELEASE( m_logicHeightMap );
+		m_logicHeightMap = NEW WorldHeightMap(pStrm);
+		return TRUE;
+	}
+	virtual WorldHeightMap* getLogicHeightMap() override { return m_logicHeightMap; }
+	virtual WorldHeightMap* getClientHeightMap() override { return nullptr; }
 	virtual void getTerrainColorAt( Real x, Real y, RGBColor *pColor ) override { pColor->red = pColor->green = pColor->blue = 0.0f; }
 	virtual TerrainType *getTerrainTile( Real x, Real y ) override { return nullptr; }
 	virtual void enableWaterGrid( Bool enable ) override {}
@@ -119,6 +138,9 @@ public:
 	virtual void updateSeismicSimulations() override {}
 	virtual void addSeismicSimulation( const SeismicSimulationNode& sim ) override {}
 #endif
+
+private:
+	WorldHeightMap *m_logicHeightMap = nullptr;
 };
 
 // The engine's snow settings without drawing.
@@ -175,9 +197,9 @@ SnowManager *GameClient::createSnowManager() { return NEW NullSnowManager; }
 
 LocalFileSystem *GameEngine::createLocalFileSystem() { return NEW StdLocalFileSystem; }
 ArchiveFileSystem *GameEngine::createArchiveFileSystem() { return NEW BIGFileSystem; }
-::GameLogic *GameEngine::createGameLogic() { return NEW ::GameLogic; }
+::GameLogic *GameEngine::createGameLogic() { return NEW GameLogic; }
 ::GameClient *GameEngine::createGameClient() { return NEW GameClient; }
-ModuleFactory *GameEngine::createModuleFactory() { return NEW ModuleFactory; }
+::ModuleFactory *GameEngine::createModuleFactory() { return NEW ModuleFactory; }
 ThingFactory *GameEngine::createThingFactory() { return NEW ThingFactory; }
 FunctionLexicon *GameEngine::createFunctionLexicon() { return NEW FunctionLexicon; }
 Radar *GameEngine::createRadar(Bool dummy) { return NEW RadarDummy; }

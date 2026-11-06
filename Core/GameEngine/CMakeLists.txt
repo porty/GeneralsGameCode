@@ -128,6 +128,7 @@ set(GAMEENGINE_SRC
 #    Include/Common/ThingFactory.h
 #    Include/Common/ThingSort.h
     Include/Common/ThingTemplate.h
+    Include/Common/TileData.h
 #    Include/Common/TunnelTracker.h
     Include/Common/UnicodeString.h
 #    Include/Common/UnitTimings.h
@@ -138,6 +139,7 @@ set(GAMEENGINE_SRC
 #    Include/Common/WellKnownKeys.h
     Include/Common/WorkerProcess.h
     Include/Common/WorkingDirectory.h
+    Include/Common/WorldHeightMap.h
     Include/Common/Xfer.h
     Include/Common/XferCRC.h
     Include/Common/XferDeepCRC.h
@@ -713,11 +715,13 @@ set(GAMEENGINE_SRC
 #    Source/Common/Thing/Thing.cpp
 #    Source/Common/Thing/ThingFactory.cpp
     Source/Common/Thing/ThingTemplate.cpp
+    Source/Common/TileData.cpp
     Source/Common/UserPreferences.cpp
     Source/Common/version.cpp
     Source/Common/WellKnownKeys.cpp
     Source/Common/WorkerProcess.cpp
     Source/Common/WorkingDirectory.cpp
+    Source/Common/WorldHeightMapData.cpp
     Source/GameClient/ClientInstance.cpp
     Source/GameClient/Color.cpp
     Source/GameClient/Credits.cpp

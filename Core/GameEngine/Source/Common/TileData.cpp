@@ -25,9 +25,12 @@
 // TileData.cpp
 // Class to handle tile data.
 // Author: John Ahlquist, April 2001
+// Moved from the W3D device (batch 12): the map's tile bitmaps are map data.
 
-#include "W3DDevice/GameClient/TileData.h"
-#include "W3DDevice/GameClient/WorldHeightMap.h"
+#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include "Common/TileData.h"
+#include "Common/WorldHeightMap.h"
 
 
 

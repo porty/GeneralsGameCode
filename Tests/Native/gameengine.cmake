@@ -24,6 +24,8 @@ endfunction()
 # owners are linked from the engine objects, never stood in for.
 add_library(native_headless_device STATIC
  Headless/device/headless_game_engine.cpp
+ Headless/device/headless_draw_modules.cpp
+ Headless/device/headless_terrain.cpp
  Headless/device/renderer_globals.cpp
  Headless/main_globals.cpp
  Headless/minimum_requirements.cpp
@@ -55,9 +57,10 @@ add_executable(native_engine_link_check
 rts_native_like_gameengine(native_engine_link_check)
 target_link_libraries(native_engine_link_check PRIVATE native_headless_device)
 add_test(NAME native_engine_link_check
- COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DEXECUTABLE=$<TARGET_FILE:native_engine_link_check>
+ COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DEXECUTABLE=$<TARGET_FILE:native_engine_link_check> -DNM=${CMAKE_NM}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/engine_link_check.cmake)
-set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800)
+# RUN_SERIAL: it runs the build system, which must not race the other tests.
+set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
@@ -71,3 +74,11 @@ add_test(NAME native_headless_engine
 # do not change the status (UBSan without halt_on_error).
 set_tests_properties(native_headless_engine PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+# The same driver over a synthetic map (--map): GameEngine::init with -file,
+# the frames that start the game, and the map's terrain logic, objects, sides
+# and waypoints checked against the file.
+add_test(NAME native_headless_map
+ COMMAND native_headless_engine --map --root ${CMAKE_CURRENT_BINARY_DIR}/headless_map_root --frames 30)
+set_tests_properties(native_headless_map PROPERTIES TIMEOUT 120
+ FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+

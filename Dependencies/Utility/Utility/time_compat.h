@@ -28,7 +28,14 @@ static inline MMRESULT timeEndPeriod(int) { return TIMERR_NOERROR; }
 inline unsigned int timeGetTime()
 {
   struct timespec ts;
+#ifdef CLOCK_BOOTTIME
+  // Linux: counts time spent suspended, like the Windows system time.
   clock_gettime(CLOCK_BOOTTIME, &ts);
+#else
+  // Darwin has no CLOCK_BOOTTIME; its CLOCK_MONOTONIC already counts time
+  // asleep (CLOCK_UPTIME_RAW is the one that stops), so it is the equivalent.
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
   return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 inline unsigned int GetTickCount()

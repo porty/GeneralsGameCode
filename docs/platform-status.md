@@ -3,18 +3,20 @@
 The native (non-Windows) port targets 64-bit Linux and macOS on x86_64 and arm64.
 The portable foundation (debug/profile/WWLib libraries, allocator, LZHL,
 Unicode and engine-boundary tests) builds natively, and so does the whole
-Zero Hour engine library: every `z_gameengine` unit compiles (604 of 604) and
-links into one native executable with a headless device layer in place of the
-W3D, Win32 and Miles devices. `native_headless_engine` runs the production
+Zero Hour engine library: every `z_gameengine` unit compiles and links into
+one native archive (`native_engine`) with a headless device layer in place of
+the W3D, Win32 and Miles devices. `native_headless_engine` runs the production
 `GameEngine::init` over synthetic data (all 46 subsystems, the game client
-over null display, input and audio devices), three `GameEngine::update`
-frames and the teardown. It loads no map and draws nothing; it is not a
-playable game ([headless milestone](headless-milestone.md)). The renderer
-(`z_ww3d2`, Direct3D 8: 109 units) does not build natively. Windows 32-bit
-(VC6, MSVC, MinGW) remains the reference build. Progress is measured by
-[native compile coverage](native-compile-coverage.md) (690 of 799 game units,
-batch 11) and the link closure of the engine library (19 device symbols,
-none engine-internal).
+over null display, input and audio devices) and, with `--map`
+(`native_headless_map`), loads a synthetic map through
+`GameLogic::startNewGame`, spawns its objects (with null draw modules under
+the W3D names) and runs 30 frames. It draws nothing and plays no sound; it is
+not a playable game ([headless milestone](headless-milestone.md)). The
+renderer (`z_ww3d2`, Direct3D 8) does not build natively; the options are
+studied in [renderer strategy](renderer-strategy.md). Windows 32-bit (VC6,
+MSVC, MinGW) remains the reference build. Progress is measured by
+[native compile coverage](native-compile-coverage.md) and the link closure of
+the engine library (20 device symbols, none engine-internal).
 
 "Run" below means the native tests were executed on that host and passed;
 "compiled" means only compilation (or cross-compilation) was checked. No CI
@@ -22,14 +24,29 @@ runner has executed any of these jobs, so the CI matrix is not evidence.
 
 | Host | Preset | What was checked | Status |
 | --- | --- | --- | --- |
-| Linux x86_64 | `linux-amd64-experimental` + `-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` | `ctest -R '^native_'` (54 tests, including the whole engine's `GameEngine::init`) with GCC (ASan+UBSan, and release options) and Clang ASan+UBSan without precompiled headers; Tests/Memory, Tests/LZHL, Tests/Unicode standalone under ASan+UBSan | Run locally |
+| Linux x86_64 | `linux-amd64-asan`, `linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` (or `linux-amd64-experimental` with the same options) | `ctest -R '^native_'` (58 tests, including `GameEngine::init` and the synthetic map) under GCC 14 ASan+UBSan, Clang 19 ASan+UBSan without precompiled headers and GCC -O2 (RelWithDebInfo, no RTS_DEBUG); the `thread` label under TSan; Tests/Memory and Tests/LZHL are in the set; Tests/Unicode standalone under ASan+UBSan (batch 11) | Run locally |
 | Linux arm64 | `linux-arm64-experimental` | Clang cross build (Debian arm64 sysroot) of `native_cpu_detect_test` and its libraries, run under qemu-aarch64 user mode (batch 6) | One test run under emulation; the rest not built |
 | macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
 | macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
 | macOS universal | `CMAKE_OSX_ARCHITECTURES="x86_64;arm64"` | configure check accepts the list (tested with `cmake -P`); code is selected per architecture by predefined macros | Never configured on macOS |
 | Windows i686 | MinGW-w64 toolchain | `-fsyntax-only` of the touched engine units; `-E` output compared with the previous batch; object symbol sets for split units; the Windows references in `Tests/Native/Reference` (original code and, where rewritten, the new Windows branch) run under Wine | Compiled (syntax only) and reference code run under Wine; no full Windows link or game run; VC6 and MSVC not available here |
 
-The new presets enable the foundation tests and build `native_tests`:
+Native Linux presets (configure, build and test presets; all enable the
+native tests and build `native_tests`, the TSan one only the thread tests):
+
+| Preset | Compiler, build type | Engine options | Sanitizers (CMake options) | Test environment |
+| --- | --- | --- | --- | --- |
+| `linux-amd64-asan` | GCC, Debug | `RTS_BUILD_OPTION_DEBUG` | `RTS_BUILD_OPTION_ASAN`, `RTS_BUILD_OPTION_UBSAN` | `ASAN_OPTIONS=halt_on_error=1:detect_leaks=0:strict_init_order=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` |
+| `linux-amd64-clang-asan` | Clang, Debug, `CMAKE_DISABLE_PRECOMPILE_HEADERS` | as above | as above | as above |
+| `linux-amd64-tsan` | GCC, Debug | `RTS_BUILD_OPTION_DEBUG` | `RTS_BUILD_OPTION_TSAN` (GameMemory off, as with ASan) | `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`; label `thread` |
+| `linux-amd64-release` | GCC, RelWithDebInfo (-O2 -g -DNDEBUG) | release (no RTS_DEBUG) | none | - |
+
+Leak detection is off: the engine keeps process-lifetime singletons and
+statics until exit by design (as on Windows), which LeakSanitizer reports.
+`RTS_BUILD_OPTION_UBSAN` and `RTS_BUILD_OPTION_TSAN` are GCC/Clang only;
+TSan cannot be combined with ASan.
+
+The macOS and arm64 presets enable the foundation tests and build `native_tests`:
 
 ```sh
 cmake --preset macos-arm64-experimental
@@ -104,10 +121,22 @@ does on Windows builds too:
 
 - Headless device layer (`Tests/Native/Headless/device/`): what a native process
   supplies instead of the W3D, Win32 and Miles devices and WinMain. It
-  implements engine interfaces (GameEngine, GameClient, Display,
-  TerrainVisual, Keyboard, InGameUI, SnowManager) with no device and defines
-  the renderer/device globals with their no-device values; it stands in for
-  no engine code.
+  implements engine interfaces (GameEngine, GameClient, GameLogic,
+  TerrainLogic, ModuleFactory, Display, TerrainVisual, InGameUI,
+  SnowManager) with no device and defines the renderer/device globals with
+  their no-device values; it stands in for no engine code. With `-headless`
+  (how the native drivers run) `GameClient::init` creates no keyboard and uses
+  the engine's dummy window manager, font library, display string manager and
+  mouse, so the layer's keyboard, mouse and window manager overrides are not
+  reached. Since batch 12 it also has the W3D half of `WorldHeightMap` without
+  textures, a terrain logic answering ground height, cliff and line-of-sight
+  queries over the logic height map (the W3D render object's arithmetic), and
+  null draw modules registered under the 19 W3D draw module names (any field
+  accepted, ConditionState blocks skipped).
+- Map files: their Unicode strings are UTF-16 units (DataChunk), decoded
+  through `Common/WideCharWire.h` natively; directory listings name files as
+  Win32LocalFileSystem does (the directory as given, backslashes), which
+  MapCache relies on.
 - Replay simulation workers: posix_spawn with a non-blocking output pipe; no
   job object, so a worker outlives an abruptly killed parent.
 - Sockets: BSD sockets under the WinSock names (`Utility/socket_compat.h`);
@@ -142,9 +171,10 @@ does on Windows builds too:
   Zero Hour's quoted-printable strings (preferences, map cache) are written
   and read as UTF-16 units through `Common/WideCharWire.h` (as Xfer strings
   and the LAN wire already are), so the bytes match Windows; a non-BMP
-  character is a surrogate pair. Remaining 4-byte paths (DataChunk map
-  strings, LanguageFilter, the wide File methods, GameSpy text) are listed in
-  the [headless milestone](headless-milestone.md) (batch 9).
+  character is a surrogate pair. Map file strings (DataChunk) and the
+  language filter's word list use UTF-16 units too since batch 12. Remaining
+  4-byte paths (the wide File methods, GameSpy text) are listed in the
+  [headless milestone](headless-milestone.md) (batch 9).
 - Dict pairs: natively the pair array is aligned after its 6-byte header
   (Windows keeps the original, misaligned layout; it is never serialized).
 - macOS specifics fixed by inspection only (never built): `timeGetTime` uses

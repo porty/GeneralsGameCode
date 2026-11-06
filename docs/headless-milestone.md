@@ -12,9 +12,13 @@ ported slices: 608 at batch 3 ([delta](probes/native-strings-symbol-delta.md)),
 594 after batch 4, 593 after batch 5, 575 after batch 7, 548 after batch 8,
 603 after batch 9. Since batch 11 it links **every z_gameengine object**
 without the headless device layer: **19** unresolved, all owned by the
-renderer, the W3D/Win32 devices or WinMain, none by engine code (batch 11).
-With the device layer the whole engine links (`native_engine_link_check`) and
-`native_headless_engine` runs the production `GameEngine::init`.
+renderer, the W3D/Win32 devices or WinMain, none by engine code (batch 11);
+**20** in batch 12 (`build/linux-amd64-release`, -O2: WorldHeightMap's map data
+moved into the engine, which now names the device half's destructor/vtable and
+lighting chunk). With the device layer the whole engine links
+(`native_engine_link_check`, a CTest test since batch 12),
+`native_headless_engine` runs the production `GameEngine::init`, and
+`native_headless_map` loads a synthetic map and spawns objects (batch 12).
 
 ## Startup order to reproduce
 
@@ -49,8 +53,9 @@ linked target; **open** = not attempted or blocked.
 Batch 11: `native_headless_engine` runs every step above through the
 production `GameEngine::init` (steps 7-20, all 46 subsystems) over synthetic
 data, three `GameEngine::update` frames and the teardown. The table's
-per-step "linked" entries for steps 1-18 refer to the startup slices
-(`native_headless_main`), which remain as tests.
+per-step "linked" entries for steps 1-18 referred to the startup slices;
+since batch 12 every test (including `native_headless_main`) links the
+engine library itself and the slices are gone.
 
 Teardown mirrors this: `~GameEngine` resets, `shutdownAll`, deletes the
 non-subsystem singletons, then WinMain deletes `TheVersion` and calls
@@ -991,8 +996,9 @@ The headless device layer (`Tests/Native/Headless/device/`, library
 (Win32GameEngine's role: Std file system, BIG archives, the engine's
 GameLogic, ModuleFactory, ThingFactory and FunctionLexicon, RadarDummy,
 ParticleSystemManagerDummy, AudioManagerDummy, no web browser),
-`headless::GameClient` (null Display, TerrainVisual, Keyboard, InGameUI and
-SnowManager; the engine's GameWindowManagerDummy, FontLibraryDummy,
+`headless::GameClient` (null Display, TerrainVisual, InGameUI and
+SnowManager, and a null keyboard that a `-headless` run never creates: see the
+batch 12 corrections; the engine's GameWindowManagerDummy, FontLibraryDummy,
 DisplayStringManagerDummy, MouseDummy, NullVideoPlayer), the renderer and
 device globals with their no-device values, `CreateGameEngine`, WinMain's
 globals and the headless `testMinimumRequirements`. With it the whole engine
@@ -1018,7 +1024,8 @@ INI and one object (`ThingFactory::reset` reads the first template's ID, as
 retail data always has one); the files were found by running init until it
 stopped at the next missing one.
 
-Result (GCC release options, GCC and Clang ASan+UBSan): all **46**
+Result (GCC "release options" -- an unoptimized Debug build without RTS_DEBUG,
+see the batch 12 corrections -- and GCC and Clang ASan+UBSan): all **46**
 `GameEngine::init` subsystems are created in order through
 `TheGameResultsQueue`, init returns, three frames run, and the engine shuts
 down without a sanitizer report. Debug builds assert 7 times over the empty
@@ -1086,3 +1093,190 @@ terrain logic's height queries) from the W3D renderer so `startNewGame` can
 load a synthetic map headless; register null draw modules for the W3D module
 names; move the slice tests onto the engine library and delete
 `Headless/unported/`; then decide the renderer path for `z_ww3d2`.
+
+## Batch 12 results
+
+Commits: the review fixes of batches 10-11 (ThreadClass lifetime and
+allocation, TSan and sanitizer options, FTP's non-blocking connect, the
+headless driver's verdict and the link check test, pointer formats), the
+WorldHeightMap split and a synthetic map loaded headless with the native
+fixes it needed, the slice tests moved onto the engine library, the compile
+coverage passes, the renderer study, and this record.
+
+### Review fixes (batches 10-11)
+
+| Finding | Fix | Evidence |
+| --- | --- | --- |
+| `ThreadClass::operator delete` unlocked a lifetime mutex after the erase that could free it | holds a reference until both locks are released | TSan: 16 of 60 runs failed before; 0 of 1,240 runs of the thread tests after (`linux-amd64-tsan`), 0 of 1,960 under ASan+UBSan except one run without a sanitizer report, status not captured, while a parallel -O2 build loaded the 2-core host (1,320 later runs passed) |
+| A detached worker returning after `shutdownMemoryManager` freed through a null allocator | natively the worker is a POSIX thread and the object, control blocks, held-object table and start arguments use `malloc` | `native_thread_after_shutdown` with the real GameMemory.cpp (heap-use-after-free before) |
+| `defined(__has_feature) && __has_feature(...)` in one `#if` | nested `#if` | preprocessed with `g++ -U__has_feature` (GCC before 14), GCC 14, Clang (x86_64, arm64e-apple, aarch64 `-fptrauth-calls`) |
+| FTP's non-blocking connect failed on EINPROGRESS natively | treated as pending (native branch only) | `native_ftp_connect` (loopback server, production `Cftp::ConnectToServer`; failed before) |
+| `native_headless_engine` gated on output only | exit status: 46 of 46 subsystems and exactly the declared assertions (debug: 6 `setControlCommand` assertions during init, 1 more when a game starts, all from the engine's GameWindowManagerDummy under `-headless`, the same on Windows; release: none); the fixture gained a ControlBarScheme | both configurations |
+| `native_engine_link_check` was no test | CTest runs the link through the build system, runs the result, and fails if the engine defines `close`/`ioctl`/`open`/`read`/`write`/`socket` | see the `close()` clash below |
+| Sanitizer presets claimed but not real; "release options" were an unoptimized Debug build | `RTS_BUILD_OPTION_UBSAN`, `RTS_BUILD_OPTION_TSAN`, presets `linux-amd64-asan`, `-clang-asan` (no PCH), `-tsan` (CTest label `thread`), `-release` (RelWithDebInfo, -O2) with test environments | all four run (below) |
+| `%X` of pointers, `(void*)` of an IP, `int` timer | `%p`, `uintptr_t`, `time_t` | MinGW `-E`: only those lines |
+| Old MinGW without float `from_chars` | documented in platform-status (sscanf path, as libc++) | - |
+
+### WorldHeightMap's map data in the engine
+
+`Core/GameEngine/Source/Common/WorldHeightMapData.cpp` holds, moved verbatim
+from the W3D device's WorldHeightMap.cpp: both constructors, the chunk
+parsers (height map, size only, blend tiles and texture classes, world dict,
+objects), the height/cliff/flip/seismic state, the tile bitmap readers and
+`setupAlphaTiles`, and the texture class and terrain name lookups. TileData.cpp
+and both headers moved to the engine too (`Common/WorldHeightMap.h`,
+`Common/TileData.h`; the W3DDevice headers forward). The device keeps the
+destructor (the class's key function, so the vtable stays there), the lighting
+chunk (it sets the W3D shadow color) and the terrain textures and UV mapping.
+MinGW i686 objects for Zero Hour and Generals: the three new units define
+exactly the old WorldHeightMap.obj and TileData.obj symbols plus the ATL module
+globals every engine object carries; `-E` of the device unit and the moved code
+is otherwise unchanged. One change in moved code: `ParseObjectDataChunk` called
+a member through `file.m_userData`, which nothing sets (a null `this`, undefined
+behaviour that UBSan's vptr check faults on); it uses the parse's `userData`,
+the same height map.
+
+The renderer's "terrain height queries" are not WorldHeightMap's: the ground
+height, normal, cliff and line-of-sight answers W3D gives the logic come from
+the height map render object (BaseHeightMap.cpp) reading the terrain visual's
+logic height map. The headless device layer repeats that arithmetic in
+`headless::TerrainLogic` (W3DTerrainLogic's role) over the logic height map its
+terrain visual loads, as W3DTerrainVisual does; the render object stays
+renderer code. Moving these queries into the engine for Windows too is the
+upstream "logic-client separation" work its comments name; not done here.
+
+### A synthetic map headless
+
+`native_headless_map` (driver `--map`) writes `Maps/NativeTest/NativeTest.map`
+in the DataChunk format (a 16x16 height ramp with a 2-cell border, blend tile
+data with one cliff cell, the world dict, two sides and two teams, a vehicle,
+a prop and two linked waypoints, the global lighting) and starts it as
+GameEngine::init starts a `-file` map. `GameLogic::startNewGame` runs to the
+end: map cache, terrain logic and visual, sides, teams and players, the map's
+objects through the thing factory, scripts, the first frames. Checked against
+the file after 30 frames: in a game; extent and height range; ground heights
+and normals at three points (exact on the ramp); the cliff cell; line of sight
+along and above the ramp; 4 map objects with 2 waypoints and their link; 3
+sides and players with the human player; the vehicle (W3D tank draw, body,
+weapon, armor, locomotor, AI, physics) and the prop spawned, standing on the
+ground, the vehicle owned by the human player, both with drawables. Clean under
+GCC and Clang ASan+UBSan (halt on error) and at -O2.
+
+Null draw modules: the headless module factory (W3DModuleFactory's role)
+registers a null draw module under each of the 19 W3D draw module names; its
+data accepts any field (the INI wildcard field entry) and skips ConditionState,
+DefaultConditionState and TransitionState blocks, so retail-style definitions
+load. The fixture gained retail-like weapon, armor, locomotor and object
+definitions (and PhysicsBehavior's crash weapons).
+
+Found and fixed on the way (all in production code):
+- `StdLocalFileSystem` listed loose files with native separators and dropped
+  the parent directory below one recursion level; MapCache's
+  `name\name.map` match failed. Natively it now lists as Win32LocalFileSystem
+  (`native_startup_filesystem` checks a nested directory).
+- DataChunk Unicode strings (every map's player names) were read and written
+  with `sizeof(WideChar)`, 4 bytes natively; now UTF-16 units through
+  WideCharWire. The language filter's word list likewise.
+- The GameSpy SDK defines `closesocket` as `close` on Unix; where its header
+  came first, socket_compat.h's `closesocket` became a recursive `close()` with
+  C linkage that replaced libc's `close` in the whole engine. A second instance
+  closing its lock file overflowed the stack. The compat functions are now only
+  defined without those macros; the link check guards it.
+- MapUtil's world dict and boundaries and PartitionManager's debug
+  `theObjName` were file statics freed at exit after the memory manager was
+  gone (all platforms); released with their owners now.
+- `-file` is debug-only; the driver starts the map itself so release builds run
+  the same test.
+
+### The slice tests on the engine library
+
+Every test that linked a startup slice now links `native_engine`: one archive
+of all z_gameengine objects and the headless device layer (now an object
+library), so the linker resolves engine and device against each other and each
+test sees the production INI block table, function lexicon tables, module
+classes and owners. Deleted: the slice libraries (four .cmake files),
+`Headless/unported/` (28 stand-ins), the headless INI block table, module
+registry and function lexicon tables, and `fp_mode.cpp`; with them the UBSan
+vptr exemption the slices needed. Kept and documented: the INI reader tests
+(`native_startup_ini`, its float fallback twin, `native_xfer_crc`,
+`native_factories`) parse test block types through their own
+`findINIBlockParse`, the only symbol of INIBlockTable.cpp, so that member is not
+linked into them; the float fallback test compiles its own INI.cpp. The two
+drivers stay separate: `native_headless_main` is the step-by-step WinMain and
+startup driver (instance lock, INI CRC, pool report, no-assets failure),
+`native_headless_engine` the whole GameEngine::init with `--map`. Test
+expectations that described the empty headless registries now check the
+engine's. The slices did not link at -O2 (missing members the unoptimized
+builds dropped); the engine library does.
+
+### Compile coverage
+
+`Tests/Native/compile_coverage.py` gains a pass without the forced
+precompiled header (`-fsyntax-only`, as `CMAKE_DISABLE_PRECOMPILE_HEADERS`
+builds compile) and a hollowness pass (the share of a compiled unit's own code
+lines that are inactive natively under a Windows conditional), compiles the
+device layers and WinMain separately from the headline, and states its scope
+(Zero Hour only). Results: [native-compile-coverage.md](native-compile-coverage.md)
+(regenerated with this batch; numbers in the next commit).
+
+### Configurations run
+
+| Configuration | What ran | Result |
+| --- | --- | --- |
+| GCC 14 ASan+UBSan, debug (`linux-amd64-experimental` with `RTS_BUILD_OPTION_ASAN` and `-fsanitize=undefined`: the options of `linux-amd64-asan`, whose configure and compile flags were checked separately) | `ctest -R '^native_' -j2`, `ASAN_OPTIONS=halt_on_error=1:detect_leaks=0`, `UBSAN_OPTIONS=halt_on_error=1` | 58 of 58 (Tests/Memory and Tests/LZHL included) |
+| Clang 19 ASan+UBSan, debug, no PCH (`b5-clang-asan`: the options of `linux-amd64-clang-asan`, likewise checked) | the same | 58 of 58 |
+| GCC 14 -O2 release (`linux-amd64-release`, RelWithDebInfo, no RTS_DEBUG) | `ctest --preset linux-amd64-release` | 58 of 58 |
+| GCC 14 TSan (`linux-amd64-tsan`) | `ctest --preset linux-amd64-tsan` (label `thread`: 5 tests), thread tests 300+ times | 5 of 5; 0 of 1,240 |
+| MinGW i686 | `-fsyntax-only` and `-E` against batch start of every touched Windows-visible unit (both games where shared); symbol sets of the WorldHeightMap split | as above |
+
+Leak detection stays off in the presets (`detect_leaks=0`): the engine's
+process-lifetime singletons and statics are not released at exit by design
+(as on Windows); turning it on reports those, not regressions. Tests/Unicode
+was not re-run (untouched).
+
+Not verified: VC6 and MSVC (no compiler here), a full MinGW link and a
+Windows run of the split units; macOS (pthread-based ThreadClass, the
+GameSpy macro guard and the null draw modules are compiled only on Linux);
+arm64; retail data (the map and objects are synthetic; the null draw modules
+accept any field, so retail INI was not proven to load); bridges and roads
+(W3DTerrainLogic::newMap loads them through the render object; the headless
+terrain logic has none); Generals (the headless device layer is Zero Hour
+only).
+
+### 32/64-bit audit of touched code
+
+Fixed: PeerThread's `%X` of pointers, LANAPICallbacks' IP-to-pointer cast,
+FTP's `int` copy of `time(nullptr)`, DataChunk and LanguageFilter's
+`sizeof(WideChar)` file formats. Checked: the map writer and the chunk reader
+use 32-bit fields throughout; WorldHeightMapData.cpp has no pointer
+truncation (the `Int` sizes are map-format limits, validated by
+`isValidTotalMapSize`).
+
+Next blockers:
+
+| # | Blocker | Why |
+| --- | --- | --- |
+| 1 | Retail data | BIG archives and retail INI under the null draw modules; data that names client-only INI the fixture lacks; the 2-player retail maps with bridges and roads (the headless terrain logic has no bridges) |
+| 2 | Replay determinism | run a Windows-recorded replay natively and compare the logic CRC per frame; the floating point mode and `GetGameLogicRandomValue` paths are ported but never compared on a real game |
+| 3 | The headless device layer's home | it lives in `Tests/`; a dedicated server or replay checker needs it as a supported device library |
+| 4 | Logic-side terrain queries | the ground height/cliff/line-of-sight arithmetic exists twice (render object, headless terrain logic) until upstream moves it into the engine |
+
+Recommended batch 13: retail-data loading and replay CRC comparison
+(blockers 1 and 2) with the headless device layer moved to a supported
+library; then the first renderer milestone of
+[renderer-strategy.md](renderer-strategy.md) (`z_ww3d2` compiling against
+DXVK-native's D3D8 headers).
+
+### Corrections to batch 11
+
+- "headless::GameClient (null ... Keyboard ...)": with `-headless`
+  `GameClient::init` creates no keyboard and uses the engine's dummy window
+  manager, font library, display string manager and mouse; the device layer's
+  overrides of those are never instantiated by the drivers.
+- "GCC release options (`linux-amd64-check`)" was a Debug (unoptimized) build
+  without RTS_DEBUG, not an optimized one; batch 12 adds `linux-amd64-release`
+  (-O2) and runs the suite in it.
+- "GCC and Clang ASan+UBSan" referred to hand-configured flags
+  (`RTS_BUILD_OPTION_ASAN` plus `CMAKE_CXX_FLAGS=-fsanitize=undefined`), not to
+  presets; batch 12 adds the options and presets.
+- `native_engine_link_check` was a build target, not a test; it is a test now.

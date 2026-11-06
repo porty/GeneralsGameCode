@@ -932,3 +932,157 @@ WorkerProcess on posix_spawn, a socket shim for udp/Transport/WWDownload),
 then link `z_gameengine` natively and re-base the link diagnostic on it;
 decide the renderer path for `z_ww3d2` (null device versus a DX8-on-Vulkan
 layer) before porting it.
+
+## Batch 11 results
+
+Commits: the remaining engine units compiled natively in groups (file, date,
+OS version and IME units; WorkerProcess; WinSock and WWDownload; the web
+page URL table; ScriptEngine; the GameSpy engine units), MapObject and the
+well-known keys moved into the engine library, the whole engine linked with a
+headless device layer, the production `GameEngine::init` run natively, the
+ASan/UBSan and Clang fixes it needed, and this record.
+
+### Compile coverage
+
+[native-compile-coverage.md](native-compile-coverage.md), regenerated:
+**690 of 799** units compile (batch 10: 638 of 778; the measured set grew by the 18 GameSpy units, WebBrowser.cpp and the two new engine units); `z_gameengine` **604 of 604** (batch 10: 555 of 583). Every unit of `z_gameengine`,
+`z_wwdownload` and the WWVegas libraries compiles; the 109 failures are all
+`z_ww3d2` (the Direct3D 8 renderer, stopping at `<d3d8.h>`). The GameSpy
+engine units are measured now (the SDK builds natively, so they compile
+against it); only `PreRTS.cpp` (no code) is excluded. Remainder by class:
+renderer 109; tools, device code (W3D, Win32, Miles, Bink devices) and
+`z_wwaudio` (Miles) are outside the measured targets; nothing else.
+
+| Group | Units | Native approach |
+| --- | --- | --- |
+| File enumeration, dates, OS version | GameState, GameStateMap, Image, PopupPlayerInfo, Keyboard, GameClient, Recorder, PopupReplay, ReplayMenu, LANAPI, MiniLog, GadgetListBox, SimulationMathCrc, SkirmishGameOptionsMenu, InGamePopupMessage | `TheLocalFileSystem` listings (extensions now match without case natively, as FindFirstFile); strftime dates; Win9x checks and the keyboard layout probe Windows-only; `Utility/fileapi_compat.h` (CopyFile, FormatMessage over errno) and `Utility/sysinfo_compat.h` (GlobalMemoryStatus, GetComputerName, GetUserName) |
+| IME, stack dump | IMEManager, StackDump | a null IME manager natively; StackDump.cpp is Windows-only by design (empty natively) |
+| Worker processes | WorkerProcess, ReplaySimulation | posix_spawn, a non-blocking pipe, waitpid/SIGKILL; `native_worker_process` runs it |
+| WinSock, WWDownload | udp, Transport, FirewallHelper, DownloadManager, DownloadMenu, Download, FTP, registry | `Utility/socket_compat.h` (BSD sockets under WinSock names), `Utility/hresult_compat.h`; `native_udp_loopback` runs udp.cpp |
+| Web browser | INIWebpageURL, WOLLadderScreen, WOLLoginMenu, WebBrowser | the URL table without the ATL/COM dispatch; no browser is created on any platform |
+| Script engine | ScriptEngine | `Utility/dynlib_compat.h`: the tool DLL probes over dlopen (find nothing) |
+| GameSpy engine units | PingThread, StagingRoomGameInfo, MainMenuUtils, PeerDefs, PeerThread, GameResultsThread, MainMenu, WOLWelcomeMenu, ... | ICMP echo over a datagram socket; the local chat address from a connected UDP socket; synchronous DNS; the SDK's min/max macros undefined after its headers |
+
+### Link
+
+`native_engine_link_diagnostic` links every `z_gameengine` object (the game
+target's own build) without a device layer. Unresolved: **19** symbols with
+release options (`linux-amd64-check`), 26 in debug builds (`linux-amd64-experimental`); **0 engine-internal**.
+
+| Owner (not built natively) | Symbols |
+| --- | --- |
+| W3D device | `testMinimumRequirements` (W3DShaderManager), `MOTDSystem` (W3DMOTD), `ReloadAllTextures`, `doSkyBoxSet`, `oversizeTheTerrain`, `addIcon`, `TheProjectedShadowManager`, `TheSmudgeManager`; debug builds: `TheMousePos`, `StatDebugDisplay` (W3DDisplay), four `Total_*` asset timers (W3DAssetManager) |
+| WW3D2 renderer library | `DX8Wrapper_IsWindowed`, `DX8Wrapper_PreserveFPU`, `WW3D::SyncTime`, `WW3D::PreviousSyncTime`, `WW3D::Get_Texture_Reduction`, `TextureFilterClass::TextureFilterModeString`, `getTextureFilterMode` (the last two: the portable `texturefiltermode.cpp`, linked as is) |
+| Win32 device | `OSDisplaySetBusyState` |
+| WinMain | `CreateGameEngine`, `g_strFile`, `g_csfFile`; debug builds: `gAppPrefix` |
+| Audio device (Miles), video (Bink), network SDK (GameSpy) | none: the engine names no Miles or Bink symbol, and the GameSpy SDK links natively |
+
+Before the move, 112 more were engine-internal: `MapObject` (8 members) and
+the `TheKey_*` instances, which the W3D device's WorldHeightMap.cpp defined.
+They are now `Common/MapObject.cpp` and `Common/WellKnownKeys.cpp` in the
+engine library (moved verbatim; the MinGW i686 objects of WorldHeightMap.cpp,
+MapObject.cpp and WellKnownKeys.cpp define exactly the original
+WorldHeightMap.obj's symbols for Zero Hour and Generals, plus the ATL module
+globals every engine object carries). `Headless/well_known_keys.cpp` is
+deleted.
+
+The headless device layer (`Tests/Native/Headless/device/`, library
+`native_headless_device`) supplies those 19 (26): `headless::GameEngine`
+(Win32GameEngine's role: Std file system, BIG archives, the engine's
+GameLogic, ModuleFactory, ThingFactory and FunctionLexicon, RadarDummy,
+ParticleSystemManagerDummy, AudioManagerDummy, no web browser),
+`headless::GameClient` (null Display, TerrainVisual, Keyboard, InGameUI and
+SnowManager; the engine's GameWindowManagerDummy, FontLibraryDummy,
+DisplayStringManagerDummy, MouseDummy, NullVideoPlayer), the renderer and
+device globals with their no-device values, `CreateGameEngine`, WinMain's
+globals and the headless `testMinimumRequirements`. With it the whole engine
+links (`native_engine_link_check`). Natively `z_gameengine` no longer links
+the browser dispatch, minidumper, Direct3D 8 and dbghelp interfaces, and
+`z_wwvegas` no longer links `z_ww3d2` (both `if(WIN32)` splits).
+
+Not done: the startup slices and their tests (including `native_headless_main`)
+still link `Headless/unported/` (28 owner stand-ins); every owner now exists in
+the engine library, but the slices are subsets of it with headless registries
+(function lexicon, module factory, INI block table), so they cannot link the
+library without duplicate definitions. No engine target uses the stand-ins.
+
+### GameEngine::init natively
+
+`native_headless_engine` (`Headless/engine_main.cpp`) is WinMain plus GameMain
+over the whole engine: critical sections, the memory manager, the startup
+command line (`-headless -setCwd <fixture>`), `TheVersion`, `TheFramePacer`,
+`CreateGameEngine`, the production `GameEngine::init`, three
+`GameEngine::update` frames, then the production teardown. The synthetic
+fixture is the INI CRC reference's data plus empty template stores and client
+INI and one object (`ThingFactory::reset` reads the first template's ID, as
+retail data always has one); the files were found by running init until it
+stopped at the next missing one.
+
+Result (GCC release options, GCC and Clang ASan+UBSan): all **46**
+`GameEngine::init` subsystems are created in order through
+`TheGameResultsQueue`, init returns, three frames run, and the engine shuts
+down without a sanitizer report. Debug builds assert 7 times over the empty
+client data (no control bar scheme; `setControlCommand` on dummy windows);
+release builds do not assert. A crash handler reports how far init got when it
+stops (`engine: N of 46 ... last/next`).
+
+Found and fixed on the way: `GameStateMap`'s destructor called
+`TheGameState->getSaveDirectory()` after GameState was deleted (on every
+platform; now a static member), three pathfinder units did not include
+PreRTS.h, the static `WaterSettings[]` strings outlive the memory manager
+(released by the driver before shutdown, as the slice startup does), and the
+water transparency setting is deleted by the null terrain visual as by the W3D
+water renderer.
+
+Next blockers:
+
+| # | Blocker | Why |
+| --- | --- | --- |
+| 1 | Map and terrain loading | `GameLogic::startNewGame` loads a map through the terrain logic and WorldHeightMap (W3D device, Direct3D types); the map chunk parsing must be split from the height map renderer, as MapObject was |
+| 2 | Real data | Retail INI defines objects with W3D draw modules (W3DModuleFactory registers them); the headless module factory has only engine modules. Needs a headless draw module set or a null draw module registration |
+| 3 | The GUI | `GameWindowManagerDummy` creates no real windows, so the shell and control bar cannot be driven (the debug assertions above); a headless window manager over the engine's GameWindow would be needed for menus |
+| 4 | Slice tests | Move them onto the engine library (one object library, test-local registries only where a test needs them) and delete `Headless/unported/` |
+
+### 32/64-bit audit of touched code
+
+Fixed: FTP.cpp read IPv4 addresses as `unsigned long` (8 bytes natively, an
+over-read): 4 bytes natively. HRESULT is `int32_t` natively (Windows `long`).
+The native MEMORYSTATUS fields saturate at 32 bits. Socket lengths are
+`socklen_t` natively. WorkerProcess exit codes are 32-bit.
+
+Listed, not changed (Windows-side, 64-bit Windows only): GameClient's preload
+memory log prints `SIZE_T` fields with `%d`; `IMEManagerInterface::serviceIMEMessage`
+takes WPARAM/LPARAM as `Int`; StagingRoomGameInfo's SNMP code stores addresses
+in `unsigned long` (32-bit on Win64, fine); FTP's `MyIPAddress` returns the
+address as `unsigned long` (natively 8 bytes holding a 4-byte value; callers
+format it bytewise).
+
+### Verified / not verified
+
+Run here: `ctest -R '^native_'` (54 tests, including `native_headless_engine`,
+`native_engine_link_check`, `native_worker_process`, `native_udp_loopback`)
+under GCC 14 ASan+UBSan (`linux-amd64-experimental`), Clang 19 ASan+UBSan
+without precompiled headers (`b5-clang-asan`) and GCC release options
+(`linux-amd64-check`), no sanitizer reports (Tests/Memory and Tests/LZHL are
+in that set); Tests/Unicode standalone with UNICODE_SANITIZERS under GCC and
+Clang. MinGW i686
+`-fsyntax-only` of every touched engine and WWDownload unit; MinGW `-E -P`
+comparison with batch start: identical for Transport, FTP, Download,
+registry, IPEnumeration, DownloadManager, WorkerProcess, ReplaySimulation,
+MainMenu, the GameSpy units and GameEngine/GameLogic (up to `__LINE__`);
+udp.cpp differs only in type spellings (`int`/`BOOL` vs the same types under
+new names), StdLocalFileSystem and LANAPI in equivalent declarations; object
+symbol sets for the MapObject split.
+Not verified: VC6/MSVC and a full MinGW link (MapObject.cpp and
+WellKnownKeys.cpp join both engine libraries); the Windows branch of
+WebBrowser.h with the generated EABrowserDispatch header (absent from the
+MinGW tree before and after); macOS (posix_spawn, ICMP datagram sockets,
+`sysinfo` is Linux-only so macOS reports zero memory, dlopen) and arm64 for the
+engine library; WWDownload's FTP, the GameSpy threads, PingThread's ICMP and
+the LAN/Transport layer beyond udp.cpp were compiled, not run.
+
+Recommended batch 12: split WorldHeightMap's map chunk parsing (and the
+terrain logic's height queries) from the W3D renderer so `startNewGame` can
+load a synthetic map headless; register null draw modules for the W3D module
+names; move the slice tests onto the engine library and delete
+`Headless/unported/`; then decide the renderer path for `z_ww3d2`.

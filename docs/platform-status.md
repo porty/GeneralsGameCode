@@ -2,20 +2,19 @@
 
 The native (non-Windows) port targets 64-bit Linux and macOS on x86_64 and arm64.
 The portable foundation (debug/profile/WWLib libraries, allocator, LZHL,
-Unicode and engine-boundary tests) and a headless startup slice build natively.
-`native_headless_main` runs the production startup order through the command
-line, the archive file system, GlobalData, GameLOD, Water/Weather, GameText,
-the science, multiplayer, terrain and road INI, GlobalLanguage, a
-device-free audio manager, the function lexicon and module factory (headless
-registries), the message stream, the sides list, the rank, player template
-and upgrade stores with the INI CRC, then the team factory and player list
-(the game client, AI and logic are skipped), and stops before the recorder;
-it is not a playable game ([headless milestone](headless-milestone.md)).
-Windows 32-bit (VC6, MSVC, MinGW) remains the reference build. Progress
-towards a native game build is measured by
-[native compile coverage](native-compile-coverage.md): 638 of 778 game units
-compile natively (batch 10), which says nothing yet about linking or running
-them.
+Unicode and engine-boundary tests) builds natively, and so does the whole
+Zero Hour engine library: every `z_gameengine` unit compiles (604 of 604) and
+links into one native executable with a headless device layer in place of the
+W3D, Win32 and Miles devices. `native_headless_engine` runs the production
+`GameEngine::init` over synthetic data (all 46 subsystems, the game client
+over null display, input and audio devices), three `GameEngine::update`
+frames and the teardown. It loads no map and draws nothing; it is not a
+playable game ([headless milestone](headless-milestone.md)). The renderer
+(`z_ww3d2`, Direct3D 8: 109 units) does not build natively. Windows 32-bit
+(VC6, MSVC, MinGW) remains the reference build. Progress is measured by
+[native compile coverage](native-compile-coverage.md) (690 of 799 game units,
+batch 11) and the link closure of the engine library (19 device symbols,
+none engine-internal).
 
 "Run" below means the native tests were executed on that host and passed;
 "compiled" means only compilation (or cross-compilation) was checked. No CI
@@ -23,7 +22,7 @@ runner has executed any of these jobs, so the CI matrix is not evidence.
 
 | Host | Preset | What was checked | Status |
 | --- | --- | --- | --- |
-| Linux x86_64 | `linux-amd64-experimental` + `-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` | `ctest -R '^native_'` with GCC (ASan+UBSan, and release with the real allocator) and Clang (debug), with and without precompiled headers; Tests/Memory, Tests/LZHL, Tests/Unicode standalone under ASan+UBSan | Run locally |
+| Linux x86_64 | `linux-amd64-experimental` + `-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` | `ctest -R '^native_'` (54 tests, including the whole engine's `GameEngine::init`) with GCC (ASan+UBSan, and release options) and Clang ASan+UBSan without precompiled headers; Tests/Memory, Tests/LZHL, Tests/Unicode standalone under ASan+UBSan | Run locally |
 | Linux arm64 | `linux-arm64-experimental` | Clang cross build (Debian arm64 sysroot) of `native_cpu_detect_test` and its libraries, run under qemu-aarch64 user mode (batch 6) | One test run under emulation; the rest not built |
 | macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
 | macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
@@ -77,6 +76,9 @@ does on Windows builds too:
   `pthread_threadid_np` (low 31 bits), otherwise a process-local counter.
 - Executable path (`Utility/executable_path.h`): `/proc/self/exe`,
   `_NSGetExecutablePath`, `GetModuleFileNameA`.
+- Memory status (`Utility/sysinfo_compat.h`, debug logs only): `sysinfo` on
+  Linux; zero elsewhere (macOS not implemented). Computer and user names:
+  `gethostname` (cut at the first dot) and `$USER`/`getlogin`.
 - Process arguments before main (`Utility/process_arguments.h`, CommandLine's
   native source for `__argc/__argv`): `/proc/self/cmdline`, `_NSGetArgc/_NSGetArgv`
   (macOS path not compiled yet).
@@ -90,6 +92,28 @@ does on Windows builds too:
   `rts_export_debug_symbols()` (CMake `ENABLE_EXPORTS`).
 
 ## Native runtime policies
+
+- Headless device layer (`Tests/Native/Headless/device/`): what a native process
+  supplies instead of the W3D, Win32 and Miles devices and WinMain. It
+  implements engine interfaces (GameEngine, GameClient, Display,
+  TerrainVisual, Keyboard, InGameUI, SnowManager) with no device and defines
+  the renderer/device globals with their no-device values; it stands in for
+  no engine code.
+- Replay simulation workers: posix_spawn with a non-blocking output pipe; no
+  job object, so a worker outlives an abruptly killed parent.
+- Sockets: BSD sockets under the WinSock names (`Utility/socket_compat.h`);
+  WinSock error codes are the errno values. Ping uses unprivileged ICMP
+  datagram sockets (Linux: within `net.ipv4.ping_group_range`). The local
+  chat address comes from a connected UDP socket (Windows: SNMP MIB-II). DNS
+  lookups that Windows runs on a thread (patch check, FTP) are synchronous.
+- No input method editor (a null IME manager), no embedded web browser (the
+  URL table only), no tool DLLs (DebugWindow/ParticleEditor probes go through
+  dlopen and find nothing), no Win9x font fallbacks, no keyboard layout probe
+  (French key names follow the game language only), no World Builder launch.
+- Save, replay and date display: directory listings through the local file
+  system (extensions match without case, as FindFirstFile), dates through
+  strftime (`%x`, 24-hour `%H:%M`), the desktop is `$HOME/Desktop`.
+- WWDownload's registry, like the engine's, reports nothing natively.
 
 - `ThreadClass::Stop` timeout: the worker is detached and logged (Windows
   force-kills it). See [thread lifecycle](linux-thread-lifecycle.md).

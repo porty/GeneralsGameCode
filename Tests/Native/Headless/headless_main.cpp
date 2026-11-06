@@ -236,6 +236,8 @@ const std::vector<CsfEntry> kStrings =
 	{ "GUI:NativeTruncated", std::u16string(u"Ab") + char16_t(0) + u"c", nullptr },
 	{ "SCIENCE:NativeTest", u"Native Science", "native.wav" },
 	{ "UPGRADE:NativeArmor", u"Native Armor", nullptr },
+	// Longer than MAX_UITEXT_LENGTH units, within the text buffer (twice that).
+	{ "GUI:NativeLong", std::u16string(15000, u'x') + u"!", nullptr },
 };
 
 int s_step = 0;
@@ -360,6 +362,8 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		expect(TheGameText->fetch("GUI:NativeHello", &exists) == UnicodeString(L"H\u00e9llo \U0001F600") && exists,
 			"CSF string with a surrogate pair");
 		expect(TheGameText->fetch("GUI:NativeTruncated") == UnicodeString(L"Ab"), "CSF string ends at a stored 0 unit");
+		const UnicodeString longText = TheGameText->fetch("GUI:NativeLong");
+		expect(longText.getLength() == 15001 && longText.getCharAt(15000) == L'!', "a CSF string of 15001 units loads whole");
 		TheGameText->fetch("GUI:NativeMissing", &exists);
 		expect(!exists, "missing CSF label");
 	}

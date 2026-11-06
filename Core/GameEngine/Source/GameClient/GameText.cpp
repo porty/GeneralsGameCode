@@ -956,7 +956,9 @@ Bool GameTextManager::parseCSF( const Char *filename )
 
 		 	file->read ( &len, sizeof ( Int ) );
 
-			if ( len < 0 || len >= MAX_UITEXT_LENGTH )
+			// The string goes to m_tbuffer (twice MAX_UITEXT_LENGTH units): as the
+			// original accepted, up to its size less the terminator.
+			if ( len < 0 || len >= (Int)ARRAY_SIZE(m_tbuffer) )
 			{
 				goto quit;
 			}

@@ -147,9 +147,16 @@ add_library(native_startup_audio STATIC
  ../../Core/GameEngine/Source/Common/INI/INIAudioEventInfo.cpp
  ../../Core/GameEngine/Source/Common/INI/INIMiscAudio.cpp)
 # WWMath (Matrix3D, for the listener) does not declare its WWLib dependency
-# (multilist), so the two are searched as a group.
-target_link_libraries(native_startup_audio PUBLIC native_startup_engineinit
- "$<LINK_GROUP:RESCAN,core_wwmath,core_wwlib>")
+# (multilist), so the two are searched as a group. ld64 has no RESCAN feature (it
+# already resolves against every archive regardless of order), so Apple links
+# them plainly.
+if(APPLE)
+ target_link_libraries(native_startup_audio PUBLIC native_startup_engineinit
+  core_wwmath core_wwlib)
+else()
+ target_link_libraries(native_startup_audio PUBLIC native_startup_engineinit
+  "$<LINK_GROUP:RESCAN,core_wwmath,core_wwlib>")
+endif()
 rts_native_startup_slice(native_startup_audio)
 target_include_directories(native_startup_audio PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
 target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_audio)

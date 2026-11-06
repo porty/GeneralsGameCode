@@ -54,6 +54,15 @@
 #define __cdecl
 #endif
 
+// VK_RETURN: the carriage return the GUI compares typed characters with.
+#ifndef VK_RETURN
+#define VK_RETURN 0x0D
+#endif
+
+// DeleteFile: nonzero when the file was removed, as the Win32 call.
+#include <stdio.h>
+inline int DeleteFile(const char *path) { return remove(path) == 0; }
+
 // OutputDebugString
 #ifndef OutputDebugString
 #define OutputDebugString(str) printf("%s\n", str)

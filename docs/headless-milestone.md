@@ -1246,8 +1246,9 @@ wwdebug.cpp 31%, PingThread.cpp 29%, ClientInstance.cpp 27%).
 
 Leak detection stays off in the presets (`detect_leaks=0`): the engine's
 process-lifetime singletons and statics are not released at exit by design
-(as on Windows); turning it on reports those, not regressions. Tests/Unicode
-was not re-run (untouched).
+(as on Windows); turning it on reports those, not regressions.
+Tests/Unicode standalone (`Tests/Unicode/ci/run.sh`, UNICODE_SANITIZERS) under
+GCC and Clang ASan+UBSan: 2 of 2 each.
 
 Not verified: VC6 and MSVC (no compiler here), a full MinGW link and a
 Windows run of the split units; macOS (pthread-based ThreadClass, the

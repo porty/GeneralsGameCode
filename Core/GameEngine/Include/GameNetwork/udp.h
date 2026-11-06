@@ -45,6 +45,7 @@
 #include <sys/time.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <Utility/socket_compat.h> // WinSock names over BSD sockets
 #endif
 
 #ifdef AIX

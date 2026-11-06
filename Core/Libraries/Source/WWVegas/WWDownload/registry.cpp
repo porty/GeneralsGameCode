@@ -24,6 +24,8 @@
 #include <string>
 #include "WWLib/win.h"
 
+#ifdef _WIN32
+
 bool  getStringFromRegistry(HKEY root, std::string path, std::string key, std::string& val)
 {
 	HKEY handle;
@@ -170,3 +172,29 @@ bool SetUnsignedIntInRegistry( std::string path, std::string key, unsigned int v
 	return setUnsignedIntInRegistry( HKEY_CURRENT_USER, fullPath, key, val );
 }
 
+#else // !_WIN32
+
+// Native builds have no registry, as the engine's registry.cpp: lookups report
+// "not found" (the URL builder keeps its defaults) and stores fail.
+
+bool GetStringFromRegistry(std::string path, std::string key, std::string& val)
+{
+	return false;
+}
+
+bool GetUnsignedIntFromRegistry(std::string path, std::string key, unsigned int& val)
+{
+	return false;
+}
+
+bool SetStringInRegistry( std::string path, std::string key, std::string val)
+{
+	return false;
+}
+
+bool SetUnsignedIntInRegistry( std::string path, std::string key, unsigned int val)
+{
+	return false;
+}
+
+#endif // _WIN32

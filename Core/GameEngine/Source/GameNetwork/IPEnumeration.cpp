@@ -29,8 +29,8 @@
 #include <errno.h>
 #include <netdb.h>
 #include <unistd.h>
-// Native: the BSD socket calls need no WSAStartup, and errno replaces WSAGetLastError.
-#define WSAGetLastError() errno
+// Native: the BSD socket calls need no WSAStartup; WSAGetLastError (errno) comes
+// from Utility/socket_compat.h through GameNetwork/udp.h.
 #endif
 
 #include "GameNetwork/IPEnumeration.h"

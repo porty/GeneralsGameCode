@@ -23,7 +23,12 @@
 //#include "../resource.h"       // main symbols
 
 #include <cstddef>
+#ifdef _WIN32
 #include <winsock.h>
+#else
+#include <Utility/socket_compat.h> // WinSock names over BSD sockets
+#include <Utility/hresult_compat.h>
+#endif
 #include <Utility/stdio_adapter.h>
 
 #include "ftpdefs.h"

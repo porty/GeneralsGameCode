@@ -24,21 +24,70 @@
 
 
 #include <sys/types.h>
+#ifdef _WIN32
 #include <sys/timeb.h>
+#endif
 #include <stdlib.h>
+#ifdef _WIN32
 #include <process.h>
+#endif
 #include <sys/stat.h>
+#ifdef _WIN32
 #include <io.h>
+#endif
 #include <time.h>
 #include "assert.h"
 #include "ftp.h"
 #include <time.h>
+#ifdef _WIN32
 #include <direct.h>
+#endif
 #include <errno.h>
 #include <WWLib/WWCommon.h>
 //#include "wlib/wstring.h"
 
 #include "DownloadDebug.h"
+
+#ifndef _WIN32
+// The MSVC CRT calls this file uses, natively.
+#include <Utility/compat.h>
+#include <stdint.h>
+#include <unistd.h>
+#define _getcwd getcwd
+#define _chmod chmod
+#define _S_IWRITE S_IWUSR
+#define _S_IREAD S_IRUSR
+
+// _splitpath without a drive: directory (with its trailing separator), file
+// name and extension (with its dot); either separator.
+static void _splitpath(const char *path, char *drive, char *dir, char *fname, char *ext)
+{
+	const char *slash = nullptr;
+	for (const char *p = path; *p; ++p)
+		if (*p == '/' || *p == '\\')
+			slash = p;
+	const char *base = slash ? slash + 1 : path;
+	const char *dot = strrchr(base, '.');
+	if (dot == nullptr)
+		dot = base + strlen(base);
+	if (drive)
+		drive[0] = '\0';
+	if (dir)
+	{
+		const size_t n = (size_t)(base - path);
+		memcpy(dir, path, n);
+		dir[n] = '\0';
+	}
+	if (fname)
+	{
+		const size_t n = (size_t)(dot - base);
+		memcpy(fname, base, n);
+		fname[n] = '\0';
+	}
+	if (ext)
+		strcpy(ext, dot);
+}
+#endif
 
 // umm... what?? BGC 3/27/03
 //#ifndef RTS_DEBUG
@@ -118,6 +167,9 @@ bool Prepare_Directories(const char *rootdir, const char *filename);
 //
 static bool Use_Non_Blocking_Mode()
 {
+#ifndef _WIN32
+	return true; // no registry natively: the default
+#else
 	HKEY regKey;
 	LONG regRetval;
 	DWORD bufsiz=0;
@@ -141,6 +193,7 @@ static bool Use_Non_Blocking_Mode()
 		return(TRUE);
 
 	return bool(value);
+#endif
 }
 
 
@@ -242,6 +295,22 @@ void Cftp::ZeroStuff()
 }
 
 
+#ifndef _WIN32
+
+// Natively the name is resolved synchronously (no resolver thread), with the
+// same result: the address, or 0.0.0.0 when the name does not resolve.
+int Cftp::AsyncGetHostByName(char * szName, struct sockaddr_in &address )
+{
+	memset(&address, 0, sizeof(address));
+	HOSTENT *he = gethostbyname( (const char *)szName );
+	if (he && he->h_length == (int)sizeof(address.sin_addr))
+		memcpy(&address.sin_addr, he->h_addr, sizeof(address.sin_addr));
+	address.sin_family=AF_INET;
+	return( FTP_SUCCEEDED );
+}
+
+#else
+
 DWORD WINAPI gethostbynameA( void * szName )
 {
 	HOSTENT *he = gethostbyname( (const char *)szName );
@@ -289,6 +358,8 @@ int Cftp::AsyncGetHostByName(char * szName, struct sockaddr_in &address )
 
 	return( FTP_TRYING );
 }
+
+#endif // _WIN32
 
 
 
@@ -1009,10 +1080,15 @@ unsigned long MyIPAddress( int sockfd )
 
 	if( sockfd != -1 )
 	{
+#ifdef _WIN32
 		i = sizeof( sin );
 		getsockname( sockfd, (struct sockaddr *)&sin, &i );
+#else
+		socklen_t sinLength = sizeof( sin );
+		getsockname( sockfd, (struct sockaddr *)&sin, &sinLength );
+#endif
 
-		ip = sin.sin_addr.S_un.S_addr;
+		ip = sin.sin_addr.s_addr;
 	}
 	else
 	{
@@ -1041,7 +1117,14 @@ unsigned long MyIPAddress( int sockfd )
 		while( ( pAddr = pHE->h_addr_list[ i++ ] ) != nullptr )
 		{
 
+#ifdef _WIN32
 			ip = *((unsigned long *)pAddr );
+#else
+			// An IPv4 address is 4 bytes; unsigned long is 8 natively.
+			uint32_t address4;
+			memcpy( &address4, pAddr, sizeof( address4 ) );
+			ip = address4;
+#endif
 
 			if( ( ip != 0 ) && ( ip != inet_addr( "127.0.0.1" ) ) )
 			{
@@ -1126,9 +1209,14 @@ int Cftp::SendNewPort()
 		}
 
 
+#ifdef _WIN32
 		i = sizeof( m_DataSockAddr);
 
 		getsockname( m_iDataSocket, (struct sockaddr *)&m_DataSockAddr, &i );
+#else
+		socklen_t dataAddressLength = sizeof( m_DataSockAddr );
+		getsockname( m_iDataSocket, (struct sockaddr *)&m_DataSockAddr, &dataAddressLength );
+#endif
 
 		listen( m_iDataSocket, 5 );
 
@@ -1829,9 +1917,18 @@ bool Prepare_Directories(const char *rootdir, const char *filename)
 	while((cptr=getFirstPathSeparator(cptr)) != nullptr)
 	{
 		strlcpy(tempstr,filename,cptr-filename + 1);
+#ifdef _WIN32
 		snprintf(newdir, ARRAY_SIZE(newdir), "%s\\%s", rootdir, tempstr);
 		if (!CreateDirectory(newdir, nullptr))
 			return false;
+#else
+		snprintf(newdir, ARRAY_SIZE(newdir), "%s/%s", rootdir, tempstr);
+		for (char *c = newdir; *c; ++c)
+			if (*c == '\\')
+				*c = '/';
+		if (mkdir(newdir, 0777) != 0 && errno != EEXIST)
+			return false;
+#endif
 		//if ((_mkdir(newdir) == -1) && ((errno == ENOENT || errno==EACCES)))
 			//return(false);
 		cptr++;

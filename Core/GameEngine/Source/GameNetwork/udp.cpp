@@ -114,6 +114,13 @@ AsciiString GetWSAErrorString( Int error )
 
 //-------------------------------------------------------------------------
 
+// The address and option length type: int in WinSock, socklen_t in BSD sockets.
+#ifdef _WIN32
+typedef int UDPSocketLength;
+#else
+typedef socklen_t UDPSocketLength;
+#endif
+
 UDP::UDP()
 {
   fd=0;
@@ -163,13 +170,12 @@ Int UDP::Bind(UnsignedInt IP,UnsignedShort Port)
 
   retval=bind(fd,(struct sockaddr *)&addr,sizeof(addr));
 
-  #ifdef _WIN32
+  // WinSock natively through Utility/socket_compat.h (errno).
   if (retval==SOCKET_ERROR)
 	{
     retval=-1;
 		m_lastError = WSAGetLastError();
 	}
-  #endif
   if (retval==-1)
   {
     status=GetStatus();
@@ -179,7 +185,7 @@ Int UDP::Bind(UnsignedInt IP,UnsignedShort Port)
     return(status);
   }
 
-  int namelen=sizeof(addr);
+  UDPSocketLength namelen=sizeof(addr);
   getsockname(fd, (struct sockaddr *)&addr, &namelen);
 
   myIP=ntohl(addr.sin_addr.s_addr);
@@ -246,7 +252,7 @@ Int UDP::Write(const unsigned char *msg,UnsignedInt len,UnsignedInt IP,UnsignedS
 
   ClearStatus();
   retval=sendto(fd,(const char *)msg,len,0,(struct sockaddr *)&to,sizeof(to));
-  #ifdef _WIN32
+  // WinSock natively through Utility/socket_compat.h (errno).
   if (retval==SOCKET_ERROR)
 	{
     retval=-1;
@@ -256,7 +262,6 @@ Int UDP::Write(const unsigned char *msg,UnsignedInt len,UnsignedInt IP,UnsignedS
 #endif
 		DEBUG_ASSERTLOG(errCount++ > 100, ("UDP::Write() - WSA error is %s", GetWSAErrorString(WSAGetLastError()).str()));
 	}
-  #endif
 
   return(retval);
 }
@@ -264,12 +269,12 @@ Int UDP::Write(const unsigned char *msg,UnsignedInt len,UnsignedInt IP,UnsignedS
 Int UDP::Read(unsigned char *msg,UnsignedInt len,sockaddr_in *from)
 {
   Int retval;
-  int    alen=sizeof(sockaddr_in);
+  UDPSocketLength alen=sizeof(sockaddr_in);
 
   if (from!=nullptr)
   {
     retval=recvfrom(fd,(char *)msg,len,0,(struct sockaddr *)from,&alen);
-    #ifdef _WIN32
+    // WinSock natively through Utility/socket_compat.h (errno).
     if (retval == SOCKET_ERROR)
 		{
 			if (WSAGetLastError() != WSAEWOULDBLOCK)
@@ -285,12 +290,11 @@ Int UDP::Read(unsigned char *msg,UnsignedInt len,sockaddr_in *from)
 				retval = 0;
 			}
 		}
-    #endif
   }
   else
   {
     retval=recvfrom(fd,(char *)msg,len,0,nullptr,nullptr);
-    #ifdef _WIN32
+    // WinSock natively through Utility/socket_compat.h (errno).
     if (retval==SOCKET_ERROR)
 		{
 			if (WSAGetLastError() != WSAEWOULDBLOCK)
@@ -306,7 +310,6 @@ Int UDP::Read(unsigned char *msg,UnsignedInt len,sockaddr_in *from)
 				retval = 0;
 			}
 		}
-    #endif
   }
   return(retval);
 }
@@ -373,8 +376,10 @@ UDP::sockStat UDP::GetStatus()
       return TIMEDOUT;
     case EALREADY:
       return ALREADY;
+#if EAGAIN != EWOULDBLOCK
     case EAGAIN:
       return AGAIN;
+#endif
     case EWOULDBLOCK:
       return WOULDBLOCK;
     case EBADF:
@@ -507,7 +512,8 @@ Int UDP::SetOutputBuffer(UnsignedInt bytes)
 
 int UDP::GetInputBuffer()
 {
-   int retval,arg=0,len=sizeof(int);
+   int retval,arg=0;
+   UDPSocketLength len=sizeof(int);
 
    retval=getsockopt(fd,SOL_SOCKET,SO_RCVBUF,
      (char *)&arg,&len);
@@ -517,7 +523,8 @@ int UDP::GetInputBuffer()
 
 int UDP::GetOutputBuffer()
 {
-   int retval,arg=0,len=sizeof(int);
+   int retval,arg=0;
+   UDPSocketLength len=sizeof(int);
 
    retval=getsockopt(fd,SOL_SOCKET,SO_SNDBUF,
      (char *)&arg,&len);
@@ -527,8 +534,8 @@ int UDP::GetOutputBuffer()
 Int UDP::AllowBroadcasts(Bool status)
 {
 	int retval;
-	BOOL val = status;
-	retval = setsockopt(fd, SOL_SOCKET, SO_BROADCAST, (char *)&val, sizeof(BOOL));
+	int val = status; // BOOL
+	retval = setsockopt(fd, SOL_SOCKET, SO_BROADCAST, (char *)&val, sizeof(int));
 	if (retval == 0)
 		return TRUE;
 	else

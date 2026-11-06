@@ -106,7 +106,7 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE
     core_libraries core_profile_legacy core_debug core_config deps_utility
     gsinterface Threads::Threads)
 include(startup_strings.cmake)
-include(worker_process.cmake)
+include(os_services.cmake)
 include(startup_filesystem.cmake)
 include(startup_ini.cmake)
 

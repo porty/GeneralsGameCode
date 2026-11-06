@@ -20,11 +20,35 @@
 #include "DownloadDebug.h"
 #include "Download.h"
 #include "Utility/stringex.h"
+#ifdef _WIN32
 #include <mmsystem.h>
+#endif
 #include <assert.h>
+#ifdef _WIN32
 #include <direct.h>
+#endif
 #include <stdlib.h>
 #include <sys/stat.h>
+
+#ifndef _WIN32
+// The MSVC CRT and Win32 calls this file uses, natively.
+#include <Utility/compat.h> // _strnicmp, timeGetTime
+#include <stdint.h>
+#define _mkdir(path) mkdir((path), 0777)
+#define _stat stat
+// MulDiv: a * b / c with a 64-bit product, rounded half away from zero; -1 when c is 0.
+static int MulDiv(int a, int b, int c)
+{
+	if (c == 0)
+		return -1;
+	int64_t product = (int64_t)a * b;
+	const bool negative = (product < 0) != (c < 0);
+	const int64_t magnitude = product < 0 ? -product : product;
+	const int64_t divisor = c < 0 ? -(int64_t)c : (int64_t)c;
+	const int64_t quotient = (magnitude + divisor / 2) / divisor;
+	return (int)(negative ? -quotient : quotient);
+}
+#endif
 
 /////////////////////////////////////////////////////////////////////////////
 // CDownload

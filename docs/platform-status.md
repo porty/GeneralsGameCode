@@ -6,10 +6,12 @@ Unicode and engine-boundary tests) and a headless startup slice build natively.
 `native_headless_main` runs the production startup order through the command
 line, the archive file system, GlobalData, GameLOD, Water/Weather, GameText,
 the science, multiplayer, terrain and road INI, GlobalLanguage, a
-device-free audio manager and the rank, player template and upgrade stores
-with the INI CRC, and stops before the game client; it is not a playable game
-([headless milestone](headless-milestone.md)). Windows 32-bit (VC6, MSVC, MinGW)
-remains the reference build.
+device-free audio manager, the function lexicon and module factory (headless
+registries), the message stream, the sides list, the rank, player template
+and upgrade stores with the INI CRC, then the team factory and player list
+(the game client, AI and logic are skipped), and stops before the recorder;
+it is not a playable game ([headless milestone](headless-milestone.md)).
+Windows 32-bit (VC6, MSVC, MinGW) remains the reference build.
 
 "Run" below means the native tests were executed on that host and passed;
 "compiled" means only compilation (or cross-compilation) was checked. No CI
@@ -22,7 +24,7 @@ runner has executed any of these jobs, so the CI matrix is not evidence.
 | macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
 | macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
 | macOS universal | `CMAKE_OSX_ARCHITECTURES="x86_64;arm64"` | configure check accepts the list (tested with `cmake -P`); code is selected per architecture by predefined macros | Never configured on macOS |
-| Windows i686 | MinGW-w64 toolchain | `-fsyntax-only` of the touched engine units; MinGW `-E` output of FileSystem/GlobalData/INI/CommandLine identical to the pre-split PreRTS.h | Compiled (syntax only); VC6 and MSVC not available here |
+| Windows i686 | MinGW-w64 toolchain | `-fsyntax-only` of the touched engine units; `-E` output compared with the previous batch; object symbol sets for split units; the Windows references in `Tests/Native/Reference` (original code and, where rewritten, the new Windows branch) run under Wine | Compiled (syntax only) and reference code run under Wine; no full Windows link or game run; VC6 and MSVC not available here |
 
 The new presets enable the foundation tests and build `native_tests`:
 
@@ -74,10 +76,14 @@ if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
   `__STDCPP_DEFAULT_NEW_ALIGNMENT__` and `__BIGGEST_ALIGNMENT__` (16 on x86_64
   and arm64 Linux and macOS; more with -mavx2/-mavx512f). Windows keeps 8.
 - WideChar on the wire: `wchar_t` is 4 bytes natively, 2 on Windows. Replays
-  (WIDECHAR GameMessage arguments, header strings) and network chat text are
-  written and read as UTF-16 units through `Common/WideCharWire.h` (as Xfer
-  strings and the LAN wire already are), so the bytes match Windows; a
-  non-BMP character is a surrogate pair. Remaining 4-byte paths are listed in
-  the [headless milestone](headless-milestone.md) (batch 8).
+  (WIDECHAR GameMessage arguments, header strings), network chat text and
+  Zero Hour's quoted-printable strings (preferences, map cache) are written
+  and read as UTF-16 units through `Common/WideCharWire.h` (as Xfer strings
+  and the LAN wire already are), so the bytes match Windows; a non-BMP
+  character is a surrogate pair. Remaining 4-byte paths (DataChunk map
+  strings, LanguageFilter, the wide File methods, GameSpy text) are listed in
+  the [headless milestone](headless-milestone.md) (batch 9).
+- Dict pairs: natively the pair array is aligned after its 6-byte header
+  (Windows keeps the original, misaligned layout; it is never serialized).
 - Instance lock: `$XDG_RUNTIME_DIR/<guid>.lock`, else `$TMPDIR` (or `/tmp`)
   `/<guid>-<uid>.lock`.

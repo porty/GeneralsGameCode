@@ -7,10 +7,11 @@ tested target grows.
 
 Measure: `native_engine_link_diagnostic` (GameEngine.cpp + GameLogic.cpp
 objects plus the ported slices, `build/linux-amd64-check`, release options),
-unique unresolved symbols. 608 at batch 3
-([delta](probes/native-strings-symbol-delta.md)), 594 after batch 4, 593
-after batch 5 (see below for why it is not lower), 575 after batch 7, **548**
-after batch 8.
+unique unresolved symbols, counted by `Tests/Native/link_diagnostic_count.py`.
+608 at batch 3 ([delta](probes/native-strings-symbol-delta.md)), 594 after
+batch 4, 593 after batch 5 (see below for why it is not lower), 575 after
+batch 7, 548 after batch 8, **603** after batch 9 (higher: the player block
+resolved 62 symbols and exposed 117 of its own; see batch 9).
 
 ## Startup order to reproduce
 
@@ -30,16 +31,16 @@ linked target; **open** = not attempted or blocked.
 | 7 | `TheSubsystemList`, `InitRandom` | SubsystemInterface.cpp, RandomValue.cpp | linked |
 | 8 | `TheFileSystem = createFileSystem()` | FileSystem.cpp | linked |
 | 9 | `TheNameKeyGenerator` | NameKeyGenerator.cpp | linked |
-| 10 | `TheCommandList` | MessageStream.cpp | linked (no messages: GameMessage needs ThePlayerList) |
+| 10 | `TheCommandList` | MessageStream.cpp | linked (messages since batch 9) |
 | 11 | `XferCRC` | Xfer.cpp, XferCRC.cpp | linked (UpgradeCenter native since batch 8); GameState map paths are an unported owner |
 | 12 | `TheLocalFileSystem` | LocalFileSystem.cpp, LocalFile.cpp, StdLocalFileSystem.cpp, StdLocalFile.cpp | linked |
 | 13 | `TheArchiveFileSystem` (after 12) | ArchiveFileSystem.cpp, ArchiveFile.cpp, BIGFileSystem.cpp, RAMFile.cpp, StreamingArchiveFile.cpp, registry.cpp | linked |
 | 14 | GlobalData INI (`Data\INI\Default\GameData`, `Data\INI\GameData`) | INI.cpp, INIGameData.cpp, GlobalData.cpp | linked, into the INI CRC |
 | 15 | `parseCommandLineForEngineInit`, `loadMods`, `GameLODManager` | CommandLine.cpp, BIGFileSystem.cpp, GameLOD.cpp | linked |
 | 16 | Water/Weather INI, GameText, Science, Multiplayer, Terrain, Roads, GlobalLanguage | INIWater, Water, Snow, GameText, LanguageFilter, Science, GlobalLanguage | linked (Multiplayer, Terrain, Roads since batch 8) |
-| 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream | GameAudio.cpp + AudioManagerDummy | TheAudio linked (batch 8); FunctionLexicon, ModuleFactory, MessageStream, SidesList, CaveSystem open |
+| 17 | Audio (headless dummy), FunctionLexicon, ModuleFactory, MessageStream, SidesList | GameAudio.cpp + AudioManagerDummy, FunctionLexicon.cpp, ModuleFactory.cpp, MessageStream.cpp, SidesList.cpp | TheAudio linked (batch 8); FunctionLexicon and ModuleFactory with headless registries, MessageStream, SidesList linked (batch 9); CaveSystem open |
 | 18 | Templates and stores (Rank..ThingFactory, Upgrade) | GameLogic/Common | Rank, PlayerTemplate, Upgrade linked (batch 8); particle..armor stores, BuildAssistant, ThingFactory open |
-| 19 | GameClient (headless), AI, GameLogic, teams, players, recorder, radar dummy | GameClient/GameLogic/W3D | open (largest closure) |
+| 19 | GameClient (headless), AI, GameLogic, teams, players, recorder, radar dummy | GameClient/GameLogic/W3D, Team.cpp, PlayerList.cpp | TheTeamFactory and ThePlayerList linked (batch 9; no team can be created: ScriptEngine); GameClient, AI, GameLogic, CrateSystem, Recorder, Radar open (largest closure) |
 | 20 | MetaMap, ActionManager, GameState, GameResultsQueue | various | open |
 
 Teardown mirrors this: `~GameEngine` resets, `shutdownAll`, deletes the
@@ -488,7 +489,8 @@ AcademyClassification (`native_startup_stores`).
   (+ findImageByName), ThePartitionManager (+ shroud status),
   `rts::getObservedOrLocalPlayer`, `Player::isPlayerActive/getRelationship`,
   `PlayerList::getNthPlayer`, `Object::getControllingPlayer`. The UpgradeCenter
-  stand-in is gone.
+  stand-in is gone. (Batch 9 replaced the player, player list and
+  GameUtility stand-ins with the production units.)
 
 ### UBSan vptr
 
@@ -522,13 +524,9 @@ character natively is a surrogate pair on the wire. Done:
   Windows; `native_wide_char_wire` writes the same text natively through
   WideCharWire.h and the production NetPacketStructs.h helpers and reads it back.
 
-Remaining 4-byte paths (not changed; each needs the same treatment):
-- `QuotedPrintable.cpp` (both games; natively linked through
-  OptionPreferences): `UnicodeStringToQuotedPrintable` walks the string as
-  byte pairs and stops at the first 00 00 pair, i.e. after the first
-  character natively; `QuotedPrintableToUnicodeString` rebuilds 2-byte units
-  into a `WideChar` buffer. Affects persisted user strings (preferences,
-  MapCache, GameSpy).
+Remaining 4-byte paths (not changed in batch 8; each needs the same treatment):
+- `QuotedPrintable.cpp`: fixed for Zero Hour in batch 9 (see there); the
+  Generals copy is unchanged.
 - `DataChunk.cpp` (both games) `DataChunkOutput::writeUnicodeString` /
   `DataChunkInput::readUnicodeString`: `len * sizeof(WideChar)` (map files:
   Dict unicode values, script text).
@@ -605,3 +603,222 @@ replay or beacon code, Generals (vanilla) beyond syntax, macOS and arm64,
 startup over real Zero Hour data, and a native replay or packet round trip
 through the Recorder/NetPacket code itself (not linked natively).
 
+## Batch 9 results
+
+Commits: the player block, FunctionLexicon/ModuleFactory, TheMessageStream,
+QuotedPrintable, the vptr re-measure, and this document (with
+`link_diagnostic_count.py`, the counting script batches 8 and 9 used).
+
+`native_headless_main --selftest` now runs GameEngine::init through
+TheAudio, TheFunctionLexicon and TheModuleFactory (headless registries),
+TheMessageStream, TheSidesList, the rank and player template stores,
+TheUpgradeCenter, then (with TheGameClient, TheAI and TheGameLogic reported as
+skipped) TheTeamFactory and ThePlayerList, and stops before TheRecorder. It
+sends one message through the stream to TheCommandList and checks the neutral
+player is local. The INI CRC is unchanged (no new INI is loaded).
+
+### Production code now native
+
+- Player block (`native_startup_players`): Dict, SidesList, Team, Player,
+  PlayerList, and what a Player owns or calls: Energy, MissionStats,
+  ScoreKeeper, AcademyStats, Squad, TunnelTracker, ResourceGatheringManager,
+  GameUtility, CRCDebug. `Headless/well_known_keys.cpp` instantiates the
+  well-known Dict keys (the engine does it in the W3D device's
+  WorldHeightMap.cpp). Batch 8's ThePlayerList, Player, PlayerList and
+  GameUtility stand-ins are gone.
+- `native_startup_factories`: FunctionLexicon.cpp and ModuleFactory.cpp.
+- MessageStream.cpp was already linked; TheMessageStream is now created and
+  GameMessage can be constructed (it reads the local player).
+- New null owners/aborting members (`Headless/unported/`, one member per
+  owner): TheAI and AIPlayer (computer players; its two constructors are
+  defined by their Itanium ABI names, as a C++ stand-in would need the
+  vtable), Drawable, TheGameInfo/GameSlot, TheInGameUI, Pathfinder, TheRadar,
+  Script/ScriptList, TheTerrainLogic, Thing, TheThingFactory/ThingTemplate,
+  TheVictoryConditions, TheRecorder; more members of Object, ControlBar,
+  PartitionManager and ScriptEngine. Every member aborts; the tests reach none.
+
+What the player block can and cannot do natively (blocker for this step):
+- Runs: the player list (all slots, the neutral player local), the sides
+  list (add, find, `validateSides` repairing a missing default team),
+  `Player::initFromDict` (templates, colors, UTF-32 display names, handicap,
+  per-player state), player relationships, local player changes, reset.
+- Does not run: **team creation**. Every `Team` constructor calls
+  `TheScriptEngine->AppendDebugMessage`, so `TeamFactory::initFromSides`, and
+  with it `PlayerList::newGame` and `Player::setDefaultTeam`, need
+  ScriptEngine.cpp (10.4k lines: its debug-window DLL hooks, ~15
+  `GetProcAddress` sites, and the `SPECIAL_SCRIPT_PROFILING` timers are
+  Windows-only; its vtable names script execution, so ScriptActions and
+  ScriptConditions would be owners). Also blocked: money deposits and energy
+  (`AcademyStats::recordIncome` and `Energy` read `TheGameLogic->getFrame()`),
+  a player acquiring a science (`TheScriptEngine->notifyOfAcquiredScience`)
+  and computer players (`TheAI->getAiData()`, AIPlayer). The tests therefore
+  use human sides and templates without starting sciences, and call
+  `initFromDict` as `newGame` would. Map files are not read: the sides are
+  synthetic dictionaries (SidesList's chunk parser needs DataChunk).
+
+### FunctionLexicon and ModuleFactory (measured, then split)
+
+`FunctionLexicon::init` loads seven tables naming 242 GUI callbacks (every
+menu, gadget and window callback); `ModuleFactory::init` registers 205
+module classes, whose creation procs name the constructor and vtable of every
+behavior, update, body, draw and client module. Neither list can be linked or
+stubbed natively short of porting the GUI and the object simulation; the
+lookup and the factory name none of it. As INIBlockTable.cpp was split from
+INI.cpp, the lists moved verbatim to `FunctionLexiconTables.cpp` and
+`ModuleFactoryRegistry.cpp` (Zero Hour only); the MinGW i686 objects of the
+two halves define and import exactly the original unit's symbols (232/283
+and 4632/864). Natively the headless startup supplies both inits
+(`Headless/function_lexicon_tables.cpp`: no tables, validation only;
+`Headless/module_registry.cpp`: no module classes yet). `native_factories`
+tests the lookup with a device lexicon's tables (device table first for
+TABLE_ANY, duplicate addresses rejected, reset) and the factory with a test
+module (interface mask per module type, module data from an INI block with
+its tag).
+
+### TheMessageStream
+
+`native_message_stream`: typed messages for the local player, an inserted
+message, three translators (priority order, attach order for equal
+priorities, one destroying a message), the survivors and their arguments in
+TheCommandList, translator removal. Beacon text crosses the WideCharWire
+boundary as production sends and joins it: one WIDECHAR argument per UTF-16
+unit (U+1F600 is a surrogate pair: six units for five native characters),
+joined back with `decodeUnits`.
+
+### QuotedPrintable (WideChar)
+
+Zero Hour's `QuotedPrintable.cpp` now defines its Unicode forms over UTF-16LE
+units: on Windows the string's own memory, as before; natively the units of
+the text (non-BMP characters as surrogate pairs) and back. The byte loops are
+unchanged. Memory safety on both platforms, without changing any output the
+original produced within its buffers: the encoder's static buffer holds the
+up to 1027 characters it could write (its bound was checked once per unit),
+and the two decoders, which never advanced their counter, stop at the end of
+their buffers. The odd-length Unicode decode still runs on into what an
+earlier call left in the static buffer, as on Windows.
+Reference: `Reference/quoted_printable_capture.cpp` runs the Windows code as
+of `c6be01695` (upstream had made its byte reads unsigned after the initial
+drop) and, in its own namespace, the checked-out code's Windows branch, under
+Wine; they write the same, and `native_quoted_printable` matches all 39
+reference lines natively (accented, CJK, surrogate pair, lone surrogate, zero
+low bytes, punctuation, the longest output that fits, malformed and
+odd-length input), plus the overflowing inputs and a non-BMP round trip.
+Generals' copy is unchanged.
+
+### UBSan vptr
+
+Re-measured with `-DRTS_NATIVE_SLICE_VPTR_CHECK=ON`: every slice executable
+still fails to link. Player, PlayerList and Team typeinfo now link, but the
+player block names more of the simulation: Clang 19 misses 34 classes
+(Object, GameLogic, Thing, ScriptEngine, AIPlayer, ThingTemplate, Script,
+ControlBar, ...), GCC 14 with ASan 61. The exemption stays for both (lists in
+`startup_strings.cmake`).
+
+### Closure
+
+`native_engine_link_diagnostic` (`build/linux-amd64-check`): **603** unique
+unresolved symbols (548 at batch start: batch 8's log of the same code,
+recounted with the committed script): 62 resolved (Dict, Player, PlayerList, SidesList, Team,
+TheMessageStream, FunctionLexicon/ModuleFactory members, ...), 117 newly
+exposed by the player block and the factories: AIPlayer and computer
+players, Object members, DataChunk (SidesList and PlayerList map chunks),
+ControlBar, ScriptEngine, AI states the Squad/Team code names, and the two
+registry inits (`FunctionLexicon::init`, `ModuleFactory::init`, deliberately
+not linked into the diagnostic).
+
+Direct GameEngine.cpp/GameLogic.cpp imports: **264** by batch 8's script,
+unchanged. That script counts a reference only when its own ld line names a
+probe object, which misses every reference ld reports with a source line, so
+none of the player block's direct imports was in its 264. Counting each
+reference by its "in function" object, direct imports fell from **518** to
+**461** (57 resolved). Both are printed by `link_diagnostic_count.py`; use the
+second from now on.
+
+Unresolved symbols by group (direct imports in parentheses): AI states and
+AIGroup 209 (204), Object/Thing/modules 105 (60), client (ControlBar,
+InGameUI, Drawable, DisplayString, ...) 39 (27), ScriptEngine/Scripts 22
+(15), AI/AIPlayer/Pathfinder 22 (10), DataChunk 17 (4), PartitionManager 13
+(6), GameInfo 6.
+
+Next blockers:
+
+| # | Owner | Why | Recommendation |
+|---|-------|-----|----------------|
+| 1 | ScriptEngine.cpp + Scripts.cpp | Every Team constructor; `newGame`, default teams, sciences | Port the engine core: guard the debug-window DLL hooks and profiling timers as Windows-only, ScriptActions/ScriptConditions as owners |
+| 2 | DataChunk.cpp (with its UTF-16 fix) | Map side/team lists (`SidesList::ParseSidesDataChunk`), Dict chunks | Port with WideChar strings as UTF-16 units (WideCharWire), then load a test-written map chunk into `newGame` |
+| 3 | GameLogic (frame, `isInGame`) | Money deposits, Energy, AcademyStats, CRCDebug | GameLogic.cpp is the probe itself (461 direct imports); measure whether its frame/state members can be reached without the AI states, else defer |
+| 4 | AI block: TheAI (AIData INI, CRC'd), AIPlayer/AISkirmishPlayer, AIStates (204 direct imports), Pathfinder | Computer players; GameLogic.cpp's largest import group | After 1-3, as one simulation block with Object/Thing |
+| 5 | Template stores in INI order, ThingFactory, Object/Thing/PartitionManager | ParticleSystem..Armor stores, BuildAssistant; Object is 51 symbols | Unchanged from batch 8 (#4, #5) |
+
+Recommended batch 10: ScriptEngine.cpp and Scripts.cpp natively (Windows-only
+debug hooks guarded, ScriptActions/ScriptConditions as owners) so teams can be
+created, then DataChunk.cpp with its WideChar strings as UTF-16 units, and an
+end-to-end `PlayerList::newGame` over a sides/teams chunk written by the test
+(`SidesList::ParseSidesDataChunk`, default teams, relationships between
+teams). Then measure GameLogic's frame dependency before starting the AI
+block.
+
+### Known deferrals
+
+- DataChunk (`DataChunkOutput::writeUnicodeString`/`readUnicodeString`:
+  `len * sizeof(WideChar)`; map Dict unicode values and script text): not
+  linked natively yet; fix when ported (batch 10 candidate).
+- LanguageFilter (linked natively): reads the bad-words file
+  `sizeof(WideChar)` at a time, so natively it reads 4-byte units of a 2-byte
+  file. Not reached by the tests (no bad-words file); fix next to DataChunk.
+- `LocalFile`/`RAMFile` `readWideChar`, `writeFormat(const WideChar*)`,
+  `writeChar(const WideChar*)`: still `sizeof(WideChar)`; no game caller.
+- GameSpy (peer/chat/buddy) wide text: not audited; not built natively.
+- Generals (vanilla): QuotedPrintable, FunctionLexicon and ModuleFactory are
+  unchanged (the native milestone builds Zero Hour only).
+
+### 32/64-bit audit of touched code
+
+Fixed:
+- Dict stored its pairs right after a 6-byte header, misaligning every pair
+  (8-byte aligned natively; UBSan reported it on the first Dict). Natively the
+  header is aligned to the pairs; Windows keeps the original layout (never
+  serialized). `DictPairKeyType`, which holds `key << 8 | type`, has a fixed
+  32-bit underlying type where C++11 allows (it exceeded its enumerators'
+  range; same size everywhere).
+- QuotedPrintable's 4-byte WideChar handling and buffer overruns (above).
+- CRCDebug used `CreateDirectory`/`DeleteFile` unconditionally (Windows only
+  now; natively the local file system and `std::remove`).
+- `__max`/`__min` (MSVC CRT macros used by Player and simulation units) in
+  the native-only `math_compat.h`.
+
+Checked, no change needed: the player block's xfer of `TeamID`,
+`TeamPrototypeID`, `Relationship`, `ScienceType`, `ObjectID` (32-bit typedefs
+or enums with an `Int` underlying type) and `Bool` arrays (`bool`, 1 byte
+everywhere); score/mission statistics as `Int` arrays; AcademyStats passes
+`this` as callback user data (pointer, no narrowing); FunctionLexicon stores
+function pointers as `void*` (same size on every target); GameMessage
+WIDECHAR arguments go through WideCharWire (batch 8).
+
+Listed, not changed:
+- `ModuleFactory::makeDecoratedNameKey` copies a module name into a 256-byte
+  stack buffer with `strcpy` (overflows for names of 255 characters or more;
+  not 64-bit specific).
+- CRCDebug's `DebugStrings` is a 62.5 MB static array in DEBUG_CRC builds (as
+  on Windows).
+- Team.cpp's debug dumps print IDs with `%d` (UnsignedInt; values fit).
+
+### Verified / not verified
+
+Run here: `ctest -R '^native_'` (47 tests: Tests/Memory and Tests/LZHL
+included) under GCC 14 ASan+UBSan (`linux-amd64-experimental`), Clang 19
+ASan+UBSan (`b5-clang-asan`), GCC debug with the game allocator
+(`linux-foundation`) and GCC release options (`linux-amd64-check`), no
+sanitizer reports in the logs; Tests/Unicode standalone with
+UNICODE_SANITIZERS under GCC and Clang; `Reference/reference.sh` (xfer CRC,
+random, wide wire, quoted-printable) under Wine. MinGW i686 `-fsyntax-only`
+of every touched engine unit; MinGW debug `-E` of the player block units
+identical to batch start except `NEW`/`__LINE__` line numbers, the Dict
+enum's fixed type and CRCDebug's added `<cstdio>`; the split units' object
+symbol sets equal the originals'; QuotedPrintable differs by design (its
+Windows output is the Wine capture's evidence).
+Not verified: VC6/MSVC builds and a full MinGW link (the split adds two
+units to the Zero Hour engine library), a Windows run of the changed units
+(QuotedPrintable's Windows branch ran only inside the Wine capture), Generals
+(vanilla), macOS and arm64, startup over real Zero Hour data, team creation
+and `PlayerList::newGame` (blocked, above).

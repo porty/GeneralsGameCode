@@ -169,6 +169,8 @@ int main(int argc, char **argv)
 		testLongInput();
 		testRoundTrip();
 	}
+	// (GameDebugInit created TheWritableGlobalData from the command line.)
+	startup.shutdownFileSystems();
 	startup.shutdownMemory();
 	std::printf("native_quoted_printable: %zu reference lines match\n", reference.size());
 	return 0;

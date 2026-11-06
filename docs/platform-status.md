@@ -43,6 +43,27 @@ here, now includes `<string>` under Clang with libstdc++; Linux Clang builds
 with PCH pass the native tests. Apple Clang uses libc++ and was not tested;
 if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
 
+## Intentional changes that also apply to Windows
+
+These are deliberate, not native-only, and change what some malformed data
+does on Windows builds too:
+
+- INI integers (`INI::scanInt`, `scanUnsignedInt`) with a magnitude of 2^32 or
+  more are `INI_INVALID_DATA` on every compiler that takes the `std::from_chars`
+  path: MSVC, MinGW, GCC and Clang. Before, they wrapped through `Int64` or
+  saturated past it. Magnitudes up to 2^32 - 1 still convert modulo 2^32, as
+  sscanf did (`2147483648` is `INT_MIN`, `-1` as unsigned is `UINT_MAX`). VC6
+  keeps the sscanf path and its behaviour.
+- A 32-bit INI bit-name list (`INI::parseBitString32`) rejects a name past bit 31
+  (`INI_INVALID_NAME_LIST`, after a DEBUG_CRASH) on every compiler, VC6 included.
+  The old `1 << index` was undefined there; on x86 it set bit `index % 32`.
+  No retail flag list has more than 32 names.
+- Floating point INI values (`INI::scanReal`) use `std::from_chars` where the
+  standard library has the full feature (MSVC STL, libstdc++ 11+, as before),
+  and the legacy sscanf path with libc++ (Apple Clang, LLVM before 20). Both
+  accept the same tokens in `native_startup_ini` and
+  `native_startup_ini_float_fallback`.
+
 ## Per-OS leaves
 
 - Tick counter (`Utility/intrin_compat.h` `_rdtsc`): RDTSC on x86 (rate

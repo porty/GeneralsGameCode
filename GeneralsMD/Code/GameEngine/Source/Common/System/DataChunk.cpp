@@ -31,6 +31,10 @@
 #include "stdlib.h"
 #include "Compression.h"
 #include "Common/DataChunk.h"
+#ifndef _WIN32
+#include "Common/WideCharWire.h"
+#include <vector>
+#endif
 #include "Common/file.h"
 #include "Common/FileSystem.h"
 
@@ -355,9 +359,19 @@ void DataChunkOutput::writeAsciiString( const AsciiString& theString )
 
 void DataChunkOutput::writeUnicodeString( UnicodeString theString )
 {
+#ifdef _WIN32
 	UnsignedShort len = theString.getLength();
 	::fwrite( (const char *)&len, sizeof(UnsignedShort) , 1, m_tmp_file );
 	::fwrite( theString.str(), len*sizeof(WideChar) , 1, m_tmp_file );
+#else
+	// Map files hold UTF-16 units (the 2-byte Windows wchar_t); wchar_t is 4 bytes
+	// natively. The length counts units, as on Windows.
+	std::vector<unsigned char> bytes;
+	UnsignedShort len = (UnsignedShort)WideCharWire::encode(theString.str(), theString.getLength(), 0xFFFF, bytes);
+	::fwrite( (const char *)&len, sizeof(UnsignedShort) , 1, m_tmp_file );
+	if (len > 0)
+		::fwrite( &bytes[0], len*WideCharWire::UnitBytes , 1, m_tmp_file );
+#endif
 }
 
 void DataChunkOutput::writeNameKey( const NameKeyType key )
@@ -971,11 +985,22 @@ UnicodeString DataChunkInput::readUnicodeString()
 	DEBUG_ASSERTCRASH(m_chunkStack->dataLeft>=len, ("Read past end of chunk."));
 	UnicodeString theString;
 	if (len>0) {
+#ifdef _WIN32
 		WideChar *str = theString.getBufferForRead(len);
 		m_file->read( (char*)str, len*sizeof(WideChar) );
 		decrementDataLeft( len*sizeof(WideChar) );
 		// add null delimiter to string.  Note that getBufferForRead allocates space for terminating null.
 		str[len] = '\000';
+#else
+		// len UTF-16 units (map files were written with the 2-byte Windows
+		// wchar_t); natively decoded into wchar_t text.
+		std::vector<unsigned char> bytes(len*WideCharWire::UnitBytes);
+		m_file->read( (char*)&bytes[0], len*WideCharWire::UnitBytes );
+		decrementDataLeft( len*WideCharWire::UnitBytes );
+		std::vector<wchar_t> text;
+		WideCharWire::decode(&bytes[0], len, text);
+		theString = UnicodeString(&text[0]);
+#endif
 	}
 
 	return theString;

@@ -154,6 +154,18 @@ void LanguageFilter::unHaxor(UnicodeString &word) {
 	word.set(newWord);
 }
 
+#ifndef _WIN32
+// One character of langdata.dat, which holds UTF-16 units (the 2-byte Windows
+// wchar_t; wchar_t is 4 bytes natively). Returns the bytes read, as File::read.
+static Int readFileWideChar(File *file, WideChar *c)
+{
+	UnsignedShort unit = 0;
+	const Int val = file->read(&unit, sizeof(unit));
+	*c = (WideChar)unit;
+	return val;
+}
+#endif
+
 // returning true means that there are more words in the file.
 Bool LanguageFilter::readWord(File *file1, WideChar *buf) {
 	Int index = 0;
@@ -162,7 +174,11 @@ Bool LanguageFilter::readWord(File *file1, WideChar *buf) {
 
 	WideChar c;
 
+#ifdef _WIN32
 	val = file1->read(&c, sizeof(WideChar));
+#else
+	val = readFileWideChar(file1, &c);
+#endif
 	if ((val == -1) || (val == 0)) {
 		buf[index] = 0;
 		return FALSE;
@@ -171,7 +187,11 @@ Bool LanguageFilter::readWord(File *file1, WideChar *buf) {
 
 	while (buf[index] != L' ') {
 		++index;
+#ifdef _WIN32
 		val = file1->read(&c, sizeof(WideChar));
+#else
+		val = readFileWideChar(file1, &c);
+#endif
 		if ((val == -1) || (val == 0)) {
 			c = WEOF;
 		}

@@ -244,7 +244,15 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 			(strcmp(filenameStr.c_str(), ".") != 0 && strcmp(filenameStr.c_str(), "..") != 0)) {
 			// if we haven't already, add this filename to the list.
 			// a stl set should only allow one copy of each filename
+#ifdef _WIN32
 			AsciiString newFilename = iter->path().string().c_str();
+#else
+			// As Win32LocalFileSystem: the directory as the caller spelled it (the
+			// engine's backslashes) followed by the name, so callers that match the
+			// path's tail ("name\\name.map" in MapCache) work natively.
+			AsciiString newFilename = directory;
+			newFilename.concat(filenameStr.c_str());
+#endif
 			if (filenameList.find(newFilename) == filenameList.end()) {
 				filenameList.insert(newFilename);
 			}
@@ -264,7 +272,15 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 			std::string filenameStr = iter->path().filename().string();
 			if(iter->is_directory() &&
 				(strcmp(filenameStr.c_str(), ".") != 0 && strcmp(filenameStr.c_str(), "..") != 0)) {
+#ifdef _WIN32
 				AsciiString tempsearchstr(filenameStr.c_str());
+#else
+				// As Win32LocalFileSystem: the subdirectory below the current one,
+				// with a separator, so nested directories keep their whole path.
+				AsciiString tempsearchstr = currentDirectory;
+				tempsearchstr.concat(filenameStr.c_str());
+				tempsearchstr.concat('\\');
+#endif
 
 				// recursively add files in subdirectories if required.
 				getFileListInDirectory(tempsearchstr, originalDirectory, searchName, filenameList, searchSubdirectories);

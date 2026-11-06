@@ -43,6 +43,7 @@ int main()
 		{ "Data\\INI\\Override.ini", kOverridden },
 	});
 	fixture.writeFile("data/ini/override.ini", kLoose); // lower case on disk on purpose
+	fixture.writeFile("Maps/Nested/Deeper/Deep.map", kLoose);
 
 	startup.initFileSystems();
 
@@ -94,6 +95,14 @@ int main()
 			if (it->endsWithNoCase("gamedata.ini") || it->endsWithNoCase("tank.ini") || it->endsWithNoCase("override.ini"))
 				++found;
 		CHECK(found >= 3);
+	}
+	// Loose files are listed as Win32LocalFileSystem lists them: the directory as
+	// given (backslashes) and the path below it, at any depth (MapCache matches
+	// the "name\name.map" tail).
+	{
+		FilenameList files;
+		TheFileSystem->getFileListInDirectory("Maps\\", "*.map", files, TRUE);
+		CHECK(files.size() == 1 && *files.begin() == "Maps\\Nested\\Deeper\\Deep.map");
 	}
 
 	// File info for an archived file reports its stored size.

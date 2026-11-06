@@ -2607,6 +2607,13 @@ PartitionManager::~PartitionManager()
 
 	shutdown();
 
+#if defined(RTS_DEBUG)
+	// TheSuperHackers @bugfix The debug copy of the last object's name is a file
+	// static: release it with the partition manager, while the memory manager
+	// exists, not in its destructor at exit.
+	theObjName.clear();
+#endif
+
 }
 
 //-----------------------------------------------------------------------------

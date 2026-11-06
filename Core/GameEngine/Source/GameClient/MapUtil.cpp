@@ -253,6 +253,13 @@ static void resetMap()
 
 	m_techPositions.clear();
 	m_supplyPositions.clear();
+
+	// TheSuperHackers @bugfix The world dict and the boundaries are file statics too:
+	// release them here, while the memory manager exists. Left filled after a map was
+	// cached, their destructors at exit freed into the dynamic memory allocator after
+	// shutdownMemoryManager had deleted it.
+	worldDict.clear();
+	std::vector<ICoord2D>().swap(m_boundaries);
 }
 
 static void getExtent( Region3D *extent )

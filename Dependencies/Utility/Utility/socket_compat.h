@@ -57,8 +57,16 @@ typedef struct sockaddr SOCKADDR;
 typedef struct sockaddr_in SOCKADDR_IN;
 typedef struct in_addr IN_ADDR;
 
+// The GameSpy SDK's gsplatformsocket.h defines closesocket as close and
+// ioctlsocket as ioctl on Unix. Where it comes first, these definitions would
+// instead define close() (calling itself, and with C linkage taking the C
+// library's place in the whole program) and an ioctl() overload; its macros
+// already make the right calls, so the functions are only defined without them.
+#ifndef closesocket
 inline int closesocket(SOCKET s) { return close(s); }
+#endif
 
+#ifndef ioctlsocket
 // FIONBIO is the only command the engine sends: nonzero *argp makes the socket
 // non-blocking. Any other command fails with EINVAL.
 inline int ioctlsocket(SOCKET s, long command, unsigned long *argp)
@@ -74,6 +82,7 @@ inline int ioctlsocket(SOCKET s, long command, unsigned long *argp)
 	const int wanted = *argp ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
 	return fcntl(s, F_SETFL, wanted) < 0 ? SOCKET_ERROR : 0;
 }
+#endif
 
 inline int WSAGetLastError() { return errno; }
 inline void WSASetLastError(int error) { errno = error; }

@@ -24,6 +24,9 @@
 #include <set>
 
 #include "Common/GameState.h"
+#ifndef _WIN32
+#include "Common/LocalFileSystem.h"
+#endif
 #include "Common/RandomValue.h"
 #include "Common/IgnorePreferences.h"
 #include "Common/CustomMatchPreferences.h"
@@ -603,11 +606,19 @@ void SetUpGameSpy( const char *motdBuffer, const char *configBuffer )
 	TearDownGameSpy();
 
 	AsciiString dir = TheGlobalData->getPath_UserData();
+#ifdef _WIN32
 	CreateDirectory(dir.str(), nullptr);
 	dir.format("%sGeneralsOnline", TheGlobalData->getPath_UserData().str());
 	CreateDirectory(dir.str(), nullptr);
 	dir.format("%sGeneralsOnline\\Ladders", TheGlobalData->getPath_UserData().str());
 	CreateDirectory(dir.str(), nullptr);
+#else
+	TheLocalFileSystem->createDirectory(dir);
+	dir.format("%sGeneralsOnline", TheGlobalData->getPath_UserData().str());
+	TheLocalFileSystem->createDirectory(dir);
+	dir.format("%sGeneralsOnline\\Ladders", TheGlobalData->getPath_UserData().str());
+	TheLocalFileSystem->createDirectory(dir);
+#endif
 
 	TheGameSpyBuddyMessageQueue = GameSpyBuddyMessageQueueInterface::createNewMessageQueue();
 	TheGameSpyBuddyMessageQueue->startThread();

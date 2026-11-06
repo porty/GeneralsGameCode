@@ -42,16 +42,12 @@ SOURCE_ROOTS = ['Core/GameEngine/Source/', 'GeneralsMD/Code/GameEngine/Source/',
 # Units not measured, by path prefix or file content, with the reason. Device
 # code (W3D/Win32/Miles/Bink devices: GameEngineDevice, z_wwaudio) is outside
 # the measured targets altogether.
+# The GameSpy engine units are measured (since batch 11): the SDK builds natively
+# (the gamespy targets), so units that include it compile against it.
 EXCLUDE_PATHS = [
-    ('Core/GameEngine/Source/GameNetwork/GameSpy/', 'GameSpy SDK (online services)'),
-    ('Core/GameEngine/Source/GameNetwork/GameSpyOverlay.cpp', 'GameSpy SDK (online services)'),
     ('Core/GameEngine/Source/Precompiled/PreRTS.cpp', 'precompiled-header unit (no code)'),
 ]
 EXCLUDE_CONTENT = [
-    # The SDK itself (engine headers under GameNetwork/GameSpy/ that wrap it are
-    # measured: GameEngine.cpp and GameLogic.cpp include them).
-    (re.compile(r'#\s*include\s*[<"](?:gamespy/|GameSpy/(?:gp|peer|gstats|ghttp|chat|qr2|natneg|gcdkey)/)'),
-     'includes GameSpy SDK headers'),
     (re.compile(r'#\s*include\s*[<"](?:mss\.h|Miles)', re.I), 'includes the Miles SDK'),
     (re.compile(r'#\s*include\s*[<"]bink\.h', re.I), 'includes the Bink SDK'),
 ]

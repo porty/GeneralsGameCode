@@ -29,6 +29,12 @@
 #pragma once
 
 #include "gamespy/gp/gp.h"
+#ifndef _WIN32
+// The SDK defines function-like min and max where windows.h has not; natively
+// they break the standard headers included after it (<chrono>, <algorithm>).
+#undef min
+#undef max
+#endif
 
 void GPRecvBuddyRequestCallback(GPConnection * connection, GPRecvBuddyRequestArg * arg, void * param);
 void GPRecvBuddyMessageCallback(GPConnection * pconnection, GPRecvBuddyMessageArg * arg, void * param);

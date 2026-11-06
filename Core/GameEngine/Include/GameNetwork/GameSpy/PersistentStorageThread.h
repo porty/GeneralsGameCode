@@ -29,6 +29,12 @@
 #pragma once
 
 #include "gamespy/gstats/gpersist.h"
+#ifndef _WIN32
+// The SDK defines function-like min and max where windows.h has not; natively
+// they break the standard headers included after it (<chrono>, <algorithm>).
+#undef min
+#undef max
+#endif
 
 #define MAX_BUDDY_CHAT_LEN 128
 

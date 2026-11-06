@@ -67,6 +67,45 @@ GameSpyGameSlot::GameSpyGameSlot()
 }
 
 // Helper Functions ----------------------------------------
+#ifndef _WIN32
+
+// Natively the kernel picks the local address: a UDP socket connected to the
+// chat server (no packet is sent) reports the address it would use. Windows
+// reads the established TCP connection to the server from the SNMP MIB-II
+// table instead. localIP is in network byte order, as there.
+Bool GetLocalChatConnectionAddress(AsciiString serverName, UnsignedShort serverPort, UnsignedInt& localIP)
+{
+	DEBUG_LOG(("Finding local address used to talk to the chat server %s:%d", serverName.str(), serverPort));
+	struct hostent *host_info = gethostbyname(serverName.str());
+	if (!host_info || host_info->h_length != 4) {
+		DEBUG_LOG( ("gethostbyname failed! Error code %d", WSAGetLastError()));
+		return(false);
+	}
+	sockaddr_in server;
+	memset(&server, 0, sizeof(server));
+	server.sin_family = AF_INET;
+	server.sin_port = htons(serverPort != 0 ? serverPort : 6667);
+	memcpy(&server.sin_addr, host_info->h_addr_list[0], 4);
+
+	const int sock = socket(AF_INET, SOCK_DGRAM, 0);
+	if (sock < 0)
+		return(false);
+	Bool found = false;
+	sockaddr_in local;
+	socklen_t localLength = sizeof(local);
+	if (connect(sock, (sockaddr *)&server, sizeof(server)) == 0 &&
+		getsockname(sock, (sockaddr *)&local, &localLength) == 0 &&
+		local.sin_addr.s_addr != htonl(INADDR_ANY)) {
+		localIP = local.sin_addr.s_addr;
+		found = true;
+		DEBUG_LOG(("Using address 0x%8.8X to talk to chat server", localIP));
+	}
+	close(sock);
+	return(found);
+}
+
+#else // _WIN32
+
 /*
 ** Function definitions for the MIB-II entry points.
 */
@@ -432,6 +471,8 @@ Bool GetLocalChatConnectionAddress(AsciiString serverName, UnsignedShort serverP
 	FreeLibrary(mib_ii_dll);
 	return(found);
 }
+
+#endif // _WIN32
 
 // GameSpyGameSlot ----------------------------------------
 

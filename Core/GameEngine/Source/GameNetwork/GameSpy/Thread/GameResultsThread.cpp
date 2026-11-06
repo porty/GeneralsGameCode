@@ -28,7 +28,11 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#ifdef _WIN32
 #include <winsock.h>	// This one has to be here. Prevents collisions with winsock2.h
+#else
+#include <Utility/socket_compat.h> // WinSock names over BSD sockets
+#endif
 
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 #include "WWLib/mutex.h"

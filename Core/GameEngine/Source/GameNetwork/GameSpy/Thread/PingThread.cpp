@@ -28,7 +28,11 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#ifdef _WIN32
 #include <winsock.h>	// This one has to be here. Prevents collisions with windsock2.h
+#else
+#include <Utility/socket_compat.h> // WinSock names over BSD sockets
+#endif
 
 #include "GameNetwork/GameSpy/PingThread.h"
 #include "WWLib/mutex.h"
@@ -336,6 +340,96 @@ void PingThreadClass::Thread_Function()
 //-------------------------------------------------------------------------
 //-------------------------------------------------------------------------
 
+#ifndef _WIN32
+
+// Natively one ICMP echo over an unprivileged datagram ICMP socket (Linux
+// within net.ipv4.ping_group_range, macOS): the round trip in milliseconds, at
+// most timeout, or -1 when no reply came (as IcmpSendEcho failing on Windows).
+// IP is in network order, as Thread_Function passes it.
+#include <netinet/ip_icmp.h>
+#include <chrono>
+
+static UnsignedShort icmpChecksum(const UnsignedByte *data, size_t length)
+{
+	UnsignedInt sum = 0;
+	for (size_t i = 0; i + 1 < length; i += 2)
+		sum += (UnsignedInt)((data[i] << 8) | data[i + 1]);
+	if (length & 1)
+		sum += (UnsignedInt)(data[length - 1] << 8);
+	while (sum >> 16)
+		sum = (sum & 0xffff) + (sum >> 16);
+	return (UnsignedShort)~sum;
+}
+
+Int PingThreadClass::doPing(UnsignedInt IP, Int timeout)
+{
+	const int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
+	if (sock < 0)
+	{
+		DEBUG_LOG(("doPing: no ICMP datagram socket (errno %d)", errno));
+		return -1;
+	}
+
+	enum { HEADER = 8, PAYLOAD = 32 };
+	UnsignedByte request[HEADER + PAYLOAD];
+	memset(request, 0, sizeof(request));
+	request[0] = ICMP_ECHO;
+	static UnsignedShort s_sequence = 0;
+	const UnsignedShort sequence = ++s_sequence;
+	request[6] = (UnsignedByte)(sequence >> 8);
+	request[7] = (UnsignedByte)sequence;
+	for (int i = 0; i < PAYLOAD; ++i)
+		request[HEADER + i] = (UnsignedByte)('a' + i % 23);
+	const UnsignedShort checksum = icmpChecksum(request, sizeof(request));
+	request[2] = (UnsignedByte)(checksum >> 8);
+	request[3] = (UnsignedByte)checksum;
+
+	sockaddr_in to;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_addr.s_addr = IP;
+
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	Int pingTime = -1;
+	if (sendto(sock, (const char *)request, sizeof(request), 0, (sockaddr *)&to, sizeof(to)) == (ssize_t)sizeof(request))
+	{
+		while (true)
+		{
+			const Int elapsed = (Int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+			if (elapsed >= timeout)
+				break;
+			fd_set set;
+			FD_ZERO(&set);
+			FD_SET(sock, &set);
+			timeval wait;
+			wait.tv_sec = (timeout - elapsed) / 1000;
+			wait.tv_usec = ((timeout - elapsed) % 1000) * 1000;
+			if (select(sock + 1, &set, nullptr, nullptr, &wait) <= 0)
+				break;
+			UnsignedByte reply[512];
+			const ssize_t n = recv(sock, (char *)reply, sizeof(reply), 0);
+			if (n <= 0)
+				break;
+			// macOS includes the IP header; Linux delivers the ICMP message alone.
+			size_t offset = 0;
+			if ((reply[0] >> 4) == 4 && (size_t)n >= (size_t)((reply[0] & 0xf) * 4) + HEADER)
+				offset = (size_t)(reply[0] & 0xf) * 4;
+			if ((size_t)n >= offset + HEADER && reply[offset] == ICMP_ECHOREPLY &&
+				reply[offset + 6] == request[6] && reply[offset + 7] == request[7])
+			{
+				pingTime = (Int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+				if (pingTime > timeout)
+					pingTime = timeout;
+				break;
+			}
+		}
+	}
+	close(sock);
+	return pingTime;
+}
+
+#else // _WIN32
+
 HANDLE WINAPI IcmpCreateFile(); /* INVALID_HANDLE_VALUE on error */
 BOOL WINAPI IcmpCloseHandle(HANDLE IcmpHandle); /* FALSE on error */
 
@@ -571,6 +665,8 @@ cleanup:
 
    return pingTime;
 }
+
+#endif // _WIN32
 
 
 //-------------------------------------------------------------------------

@@ -71,7 +71,20 @@ GameWindow *onlineCancelWindow = nullptr;
 static Bool s_asyncDNSThreadDone = TRUE;
 static Bool s_asyncDNSThreadSucceeded = FALSE;
 static Bool s_asyncDNSLookupInProgress = FALSE;
+#ifdef _WIN32
 static HANDLE s_asyncDNSThreadHandle = nullptr;
+#else
+// Natively the lookup is synchronous: there is never a thread to stop.
+static void *s_asyncDNSThreadHandle = nullptr;
+#include <fcntl.h>
+#include <unistd.h>
+#define _open open
+#define _close close
+#define _O_CREAT O_CREAT
+#define _O_RDWR O_RDWR
+#define _S_IREAD S_IRUSR
+#define _S_IWRITE S_IWUSR
+#endif
 enum {
 	LOOKUP_INPROGRESS,
 	LOOKUP_FAILED,
@@ -711,6 +724,18 @@ void CheckNumPlayersOnline()
 
 ///////////////////////////////////////////////////////////////////////////////////////
 
+#ifndef _WIN32
+
+int asyncGethostbyname(char * szName)
+{
+	s_asyncDNSLookupInProgress = FALSE;
+	s_asyncDNSThreadSucceeded = gethostbyname( (const char *)szName ) != nullptr;
+	s_asyncDNSThreadDone = TRUE;
+	return( (s_asyncDNSThreadSucceeded)?LOOKUP_SUCCEEDED:LOOKUP_FAILED );
+}
+
+#else
+
 DWORD WINAPI asyncGethostbynameThreadFunc( void * szName )
 {
 	HOSTENT *he = gethostbyname( (const char *)szName );
@@ -763,6 +788,8 @@ int asyncGethostbyname(char * szName)
 	return( LOOKUP_INPROGRESS );
 }
 
+#endif // _WIN32
+
 ///////////////////////////////////////////////////////////////////////////////////////
 
 // GameSpy's HTTP SDK has had at least 1 crash bug, so we're going to just bail and
@@ -807,6 +834,7 @@ void HTTPThinkWrapper()
 
 void StopAsyncDNSCheck()
 {
+#ifdef _WIN32
 	if (s_asyncDNSThreadHandle)
 	{
 		MAYBE_UNUSED Int res = TerminateThread(s_asyncDNSThreadHandle, 0);
@@ -814,6 +842,7 @@ void StopAsyncDNSCheck()
 		DEBUG_ASSERTCRASH(res, ("Could not terminate the Async DNS Lookup thread!"));	// Thread still not killed!
 		CloseHandle(s_asyncDNSThreadHandle);
 	}
+#endif
 	s_asyncDNSThreadHandle = nullptr;
 	s_asyncDNSLookupInProgress = FALSE;
 }

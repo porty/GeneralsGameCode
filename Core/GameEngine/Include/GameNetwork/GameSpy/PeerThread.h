@@ -29,6 +29,12 @@
 #pragma once
 
 #include "gamespy/peer/peer.h"
+#ifndef _WIN32
+// The SDK defines function-like min and max where windows.h has not; natively
+// they break the standard headers included after it (<chrono>, <algorithm>).
+#undef min
+#undef max
+#endif
 #include "GameNetwork/NetworkDefs.h"
 
 enum SerialAuthResult CPP_11(: Int)

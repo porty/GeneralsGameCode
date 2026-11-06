@@ -19,6 +19,8 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/WorkerProcess.h"
 
+#ifdef _WIN32
+
 // We need Job-related functions, but these aren't defined in the Windows-headers that VC6 uses.
 // So we define them here and load them dynamically.
 #if defined(_MSC_VER) && _MSC_VER < 1300
@@ -229,3 +231,233 @@ void WorkerProcess::kill()
 	m_isDone = false;
 }
 
+#else // !_WIN32
+
+// Native workers: posix_spawn with stdout and stderr on a non-blocking pipe.
+// The command is a Windows-style command line (ReplaySimulation quotes the
+// executable and the replay path); it is split into arguments here. Unlike a
+// Windows job object, nothing kills a worker if this process dies abruptly;
+// kill() and a normal exit through update() reap it.
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <string>
+#include <vector>
+
+extern char **environ;
+
+namespace
+{
+// CommandLineToArgvW's main rules: whitespace separates arguments outside
+// double quotes; 2n backslashes before a quote are n backslashes and the quote
+// toggles quoting, 2n+1 are n backslashes and a literal quote; other
+// backslashes are literal.
+std::vector<std::string> splitCommandLine(const char *line)
+{
+	std::vector<std::string> args;
+	const char *p = line;
+	while (true)
+	{
+		while (*p == ' ' || *p == '\t')
+			++p;
+		if (*p == '\0')
+			break;
+		std::string arg;
+		bool quoted = false;
+		while (*p != '\0' && (quoted || (*p != ' ' && *p != '\t')))
+		{
+			if (*p == '\\')
+			{
+				size_t slashes = 0;
+				while (*p == '\\')
+				{
+					++slashes;
+					++p;
+				}
+				if (*p == '"')
+				{
+					arg.append(slashes / 2, '\\');
+					if (slashes % 2)
+					{
+						arg += '"';
+						++p;
+					}
+				}
+				else
+				{
+					arg.append(slashes, '\\');
+				}
+			}
+			else if (*p == '"')
+			{
+				quoted = !quoted;
+				++p;
+			}
+			else
+			{
+				arg += *p++;
+			}
+		}
+		args.push_back(arg);
+	}
+	return args;
+}
+}
+
+WorkerProcess::WorkerProcess()
+{
+	m_pid = 0;
+	m_readFd = -1;
+	m_exitcode = 0;
+	m_isDone = false;
+}
+
+bool WorkerProcess::startProcess(UnicodeString command)
+{
+	m_stdOutput.clear();
+	m_isDone = false;
+
+	AsciiString commandUtf8;
+	commandUtf8.translate(command);
+	std::vector<std::string> args = splitCommandLine(commandUtf8.str());
+	if (args.empty())
+		return false;
+	std::vector<char *> argv;
+	for (size_t i = 0; i < args.size(); ++i)
+		argv.push_back(&args[i][0]);
+	argv.push_back(nullptr);
+
+	int fds[2];
+	if (pipe(fds) != 0)
+		return false;
+	// The read end stays in this process only; the write end becomes the
+	// worker's stdout and stderr.
+	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+	fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+
+	posix_spawn_file_actions_t actions;
+	posix_spawn_file_actions_init(&actions);
+	posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+	posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+	posix_spawn_file_actions_addclose(&actions, fds[1]);
+
+	pid_t pid = 0;
+	const int result = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+	posix_spawn_file_actions_destroy(&actions);
+	close(fds[1]);
+	if (result != 0)
+	{
+		close(fds[0]);
+		return false;
+	}
+
+	m_pid = (int)pid;
+	m_readFd = fds[0];
+	return true;
+}
+
+bool WorkerProcess::isRunning() const
+{
+	return m_pid != 0;
+}
+
+bool WorkerProcess::isDone() const
+{
+	return m_isDone;
+}
+
+UnsignedInt WorkerProcess::getExitCode() const
+{
+	return m_exitcode;
+}
+
+AsciiString WorkerProcess::getStdOutput() const
+{
+	return m_stdOutput;
+}
+
+bool WorkerProcess::fetchStdOutput()
+{
+	DEBUG_ASSERTCRASH(m_readFd != -1, ("Is not expected closed"));
+	while (true)
+	{
+		char buffer[1024];
+		const ssize_t readBytes = read(m_readFd, buffer, ARRAY_SIZE(buffer) - 1);
+		if (readBytes > 0)
+		{
+			// Remove \r as the Windows build does.
+			for (ssize_t i = 0; i < readBytes; i++)
+				if (buffer[i] == '\r')
+					buffer[i] = ' ';
+			buffer[readBytes] = 0;
+			m_stdOutput.concat(buffer);
+			continue;
+		}
+		if (readBytes < 0 && errno == EINTR)
+			continue;
+		if (readBytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return false; // still running, all output so far received
+		return true; // end of file: every writer (the worker) closed the pipe
+	}
+}
+
+void WorkerProcess::update()
+{
+	if (!isRunning())
+		return;
+
+	if (!fetchStdOutput())
+	{
+		// There is still potential output pending
+		return;
+	}
+
+	// The pipe closed, so the worker exited (or closed its output); wait for it.
+	int status = 0;
+	pid_t waited;
+	do
+		waited = waitpid((pid_t)m_pid, &status, 0);
+	while (waited < 0 && errno == EINTR);
+	if (waited == (pid_t)m_pid && WIFEXITED(status))
+		m_exitcode = (UnsignedInt)WEXITSTATUS(status);
+	else if (waited == (pid_t)m_pid && WIFSIGNALED(status))
+		m_exitcode = 128 + (UnsignedInt)WTERMSIG(status);
+	else
+		m_exitcode = 1;
+	m_pid = 0;
+
+	close(m_readFd);
+	m_readFd = -1;
+
+	m_isDone = true;
+}
+
+void WorkerProcess::kill()
+{
+	if (!isRunning())
+		return;
+
+	if (m_pid != 0)
+	{
+		::kill((pid_t)m_pid, SIGKILL);
+		while (waitpid((pid_t)m_pid, nullptr, 0) < 0 && errno == EINTR)
+		{
+		}
+		m_pid = 0;
+	}
+
+	if (m_readFd != -1)
+	{
+		close(m_readFd);
+		m_readFd = -1;
+	}
+
+	m_stdOutput.clear();
+	m_isDone = false;
+}
+
+#endif // _WIN32

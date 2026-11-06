@@ -35,7 +35,11 @@ public:
 	// returns true iff the process exited.
 	bool isDone() const;
 
+#ifdef _WIN32
 	DWORD getExitCode() const;
+#else
+	UnsignedInt getExitCode() const; // the 32-bit DWORD of the Windows build
+#endif
 	AsciiString getStdOutput() const;
 
 	// Terminate Process if it's running
@@ -47,10 +51,17 @@ private:
 	bool fetchStdOutput();
 
 private:
+#ifdef _WIN32
 	HANDLE m_processHandle;
 	HANDLE m_readHandle;
 	HANDLE m_jobHandle;
 	AsciiString m_stdOutput;
 	DWORD m_exitcode;
+#else
+	int m_pid; // 0 when no worker runs
+	int m_readFd; // read end of the worker's stdout/stderr pipe, -1 when closed
+	AsciiString m_stdOutput;
+	UnsignedInt m_exitcode;
+#endif
 	bool m_isDone;
 };

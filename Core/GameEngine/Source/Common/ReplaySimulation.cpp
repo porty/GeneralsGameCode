@@ -24,6 +24,9 @@
 #include "Common/LocalFileSystem.h"
 #include "Common/Recorder.h"
 #include "Common/WorkerProcess.h"
+#ifndef _WIN32
+#include "Utility/executable_path.h"
+#endif
 #include "GameLogic/GameLogic.h"
 #include "GameClient/GameClient.h"
 
@@ -131,8 +134,17 @@ int ReplaySimulation::simulateReplaysInWorkerProcesses(const std::vector<AsciiSt
 {
 	DWORD totalStartTimeMillis = GetTickCount();
 
+#ifdef _WIN32
 	WideChar exePath[1024];
 	GetModuleFileNameW(nullptr, exePath, ARRAY_SIZE(exePath));
+#else
+	char exePathUtf8[4096];
+	if (!getExecutablePath(exePathUtf8, sizeof(exePathUtf8)))
+		exePathUtf8[0] = '\0';
+	UnicodeString exePathWide;
+	exePathWide.translate(AsciiString(exePathUtf8));
+	const WideChar *exePath = exePathWide.str();
+#endif
 
 	std::vector<WorkerProcess> processes;
 	int filenamePositionStarted = 0;

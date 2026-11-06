@@ -34,7 +34,7 @@
 function(rts_native_startup_slice target)
  target_link_libraries(${target} PUBLIC core_libraries core_config)
  target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
- if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*(undefined|vptr)" AND NOT RTS_NATIVE_SLICE_VPTR_CHECK)
+ if((RTS_BUILD_OPTION_UBSAN OR CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*(undefined|vptr)") AND NOT RTS_NATIVE_SLICE_VPTR_CHECK)
   target_compile_options(${target} PUBLIC -fno-sanitize=vptr)
  endif()
 endfunction()

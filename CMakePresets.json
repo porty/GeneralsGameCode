@@ -207,6 +207,66 @@
             }
         },
         {
+            "name": "linux-amd64-asan",
+            "displayName": "Native Linux amd64 Zero Hour, GCC ASan+UBSan (debug)",
+            "description": "Native engine and tests with RTS_BUILD_OPTION_DEBUG, AddressSanitizer and UndefinedBehaviorSanitizer.",
+            "inherits": "linux-amd64-experimental",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "RTS_BUILD_NATIVE_FOUNDATION_TESTS": "ON",
+                "RTS_BUILD_OPTION_DEBUG": "ON",
+                "RTS_BUILD_OPTION_ASAN": "ON",
+                "RTS_BUILD_OPTION_UBSAN": "ON"
+            }
+        },
+        {
+            "name": "linux-amd64-clang-asan",
+            "displayName": "Native Linux amd64 Zero Hour, Clang ASan+UBSan (debug, no PCH)",
+            "description": "As linux-amd64-asan with Clang, without precompiled headers so missing includes surface.",
+            "inherits": "linux-amd64-asan",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON"
+            }
+        },
+        {
+            "name": "linux-amd64-tsan",
+            "displayName": "Native Linux amd64 Zero Hour, ThreadSanitizer (debug)",
+            "description": "Native engine and tests with ThreadSanitizer; its test preset runs the 'thread' label.",
+            "inherits": "linux-amd64-experimental",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "RTS_BUILD_NATIVE_FOUNDATION_TESTS": "ON",
+                "RTS_BUILD_OPTION_DEBUG": "ON",
+                "RTS_BUILD_OPTION_TSAN": "ON"
+            }
+        },
+        {
+            "name": "linux-amd64-release",
+            "displayName": "Native Linux amd64 Zero Hour, optimized release",
+            "description": "Release engine options (no RTS_DEBUG) compiled with -O2 (RelWithDebInfo), no sanitizers.",
+            "inherits": "linux-amd64-experimental",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "RTS_BUILD_NATIVE_FOUNDATION_TESTS": "ON",
+                "RTS_BUILD_OPTION_DEBUG": "OFF"
+            }
+        },
+        {
             "name": "linux-arm64-experimental",
             "displayName": "Experimental native Linux arm64 foundation",
             "description": "Experimental; builds the portable native foundation tests, not the game.",
@@ -359,6 +419,34 @@
             ]
         },
         {
+            "name": "linux-amd64-asan",
+            "configurePreset": "linux-amd64-asan",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
+            "name": "linux-amd64-clang-asan",
+            "configurePreset": "linux-amd64-clang-asan",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
+            "name": "linux-amd64-tsan",
+            "configurePreset": "linux-amd64-tsan",
+            "targets": [
+                "native_thread_tests"
+            ]
+        },
+        {
+            "name": "linux-amd64-release",
+            "configurePreset": "linux-amd64-release",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
             "name": "linux-arm64-experimental",
             "configurePreset": "linux-arm64-experimental",
             "targets": [
@@ -440,6 +528,57 @@
             "displayName": "Test Windows 32bit VCPKG Debug",
             "description": "Test Windows 32bit VCPKG Debug",
             "configuration": "Debug"
+        },
+        {
+            "name": "linux-amd64-asan",
+            "inherits": "default",
+            "configurePreset": "linux-amd64-asan",
+            "environment": {
+                "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=0:strict_init_order=1",
+                "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+            },
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
+        },
+        {
+            "name": "linux-amd64-clang-asan",
+            "inherits": "default",
+            "configurePreset": "linux-amd64-clang-asan",
+            "environment": {
+                "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=0:strict_init_order=1",
+                "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+            },
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
+        },
+        {
+            "name": "linux-amd64-tsan",
+            "inherits": "default",
+            "configurePreset": "linux-amd64-tsan",
+            "environment": {
+                "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1"
+            },
+            "filter": {
+                "include": {
+                    "label": "^thread$"
+                }
+            }
+        },
+        {
+            "name": "linux-amd64-release",
+            "inherits": "default",
+            "configurePreset": "linux-amd64-release",
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
         },
         {
             "name": "linux-arm64-experimental",

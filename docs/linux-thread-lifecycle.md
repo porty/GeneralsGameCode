@@ -40,8 +40,21 @@ the object may be restarted or destroyed, as on Windows. Completion state lives 
 control block shared with the worker, so the base-class epilogue never touches a
 destroyed object. The completion handshake precedes join; the tiny
 runtime thread-exit cleanup after the signal is joined without a separate deadline.
-Worker exceptions retain std::thread's terminate policy. No native startup event is
-created.
+Worker exceptions retain std::thread's terminate policy (the start routine is
+noexcept). No native startup event is created.
+
+Allocation: natively the worker is a POSIX thread and every piece of the
+bookkeeping (control and lifetime blocks, the held-object table, the start
+arguments) and the ThreadClass object itself (class `operator new`, including
+`NEW`'s debug form) come from `malloc`, never the global operator new. In the
+engine the global operator new is GameMemory's allocator, which
+`shutdownMemoryManager` discards; a detached worker returning after that would
+otherwise free its object, its `std::thread` start state and its control block
+through a null `TheDynamicMemoryAllocator` (a crash), and would have been
+touching memory already returned to the system. `native_thread_after_shutdown`
+runs exactly that with the real GameMemory.cpp (it failed with a
+heap-use-after-free before). The start and completion handshakes are a mutex
+and condition variable (std::promise allocates its shared state).
 
 Memory of a detached worker's object: each ThreadClass has a lifetime block,
 shared with every worker it started, counting the workers that have not returned.
@@ -85,5 +98,12 @@ its object is deleted (ASan), an `Execute(); Stop(0); delete` loop with workers
 that return at once, spin on running, or write the object's memory, and a worker
 that keeps writing and reading the object after `Stop(10); delete` (memory held,
 then freed by the worker: ASan), Switch_Thread sleeping, and subprocess self-stop
-abort. Run under GCC and Clang ASan+UBSan on x86_64 and under qemu on arm64.
+abort. Run under GCC and Clang ASan+UBSan on x86_64 and under qemu on arm64,
+and under ThreadSanitizer (`linux-amd64-tsan` presets: `ctest --preset
+linux-amd64-tsan` runs the `thread` label). TSan found (batch 12) that
+`operator delete` unlocked a lifetime block's mutex after erasing the table
+entry that may have held its last reference (16 of 60 runs failed); it now
+keeps a reference until both locks are released. It also found that GCC 14's
+libtsan does not intercept `pthread_mutex_clocklock`, so TSan builds of
+MutexClass use `pthread_mutex_timedlock`.
 This milestone establishes neither headless execution nor a playable game.

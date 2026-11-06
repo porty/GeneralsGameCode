@@ -27,6 +27,19 @@
 #ifndef _WIN32
 #include <pthread.h>
 #include <cerrno>
+// ThreadSanitizer (GCC 14's libtsan) does not intercept pthread_mutex_clocklock:
+// it would miss the acquisition and report the matching unlock. Its builds use
+// pthread_mutex_timedlock (CLOCK_REALTIME deadline), which it does intercept.
+#if defined(__SANITIZE_THREAD__)
+#define WWLIB_MUTEX_THREAD_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define WWLIB_MUTEX_THREAD_SANITIZER 1
+#endif
+#endif
+#if defined(WWLIB_MUTEX_THREAD_SANITIZER) && defined(WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK)
+#undef WWLIB_HAVE_PTHREAD_MUTEX_CLOCKLOCK
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>

@@ -30,13 +30,47 @@
 #include <windows.h>
 #else
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <system_error>
 #include <unordered_map>
+
+namespace
+{
+// The native bookkeeping (control blocks, the held-object table, a worker's start
+// arguments and the ThreadClass object itself) is allocated from the C library,
+// never through the global operator new: in the engine that is the game's memory
+// manager, which shutdownMemoryManager discards, and a worker detached by a
+// timed-out Stop may return after that. Its last free must then still be valid.
+template <class T>
+struct SystemAllocator
+{
+	typedef T value_type;
+	SystemAllocator() = default;
+	template <class U> SystemAllocator(const SystemAllocator<U>&) {}
+	T* allocate(std::size_t n)
+	{
+		void* memory = std::malloc(n * sizeof(T));
+		if (memory == nullptr) throw std::bad_alloc();
+		return static_cast<T*>(memory);
+	}
+	void deallocate(T* memory, std::size_t) { std::free(memory); }
+	template <class U> bool operator==(const SystemAllocator<U>&) const { return true; }
+	template <class U> bool operator!=(const SystemAllocator<U>&) const { return false; }
+};
+
+void* SystemAllocate(std::size_t size)
+{
+	void* memory = std::malloc(size != 0 ? size : 1);
+	if (memory == nullptr) throw std::bad_alloc();
+	return memory;
+}
+}
 
 // Per object, shared with every worker the object started: how many of them have
 // not returned, and the object's memory if it was deleted before they did. The
@@ -50,17 +84,27 @@ struct ThreadClass::NativeLifetime
 
 // Shared between the owner and the worker (both hold a reference), so that a
 // worker detached by a timed-out Stop never touches its possibly destroyed
-// ThreadClass for the running flag or after Thread_Function returns.
+// ThreadClass for the running flag or after Thread_Function returns. The start
+// and completion handshakes use a condition variable (std::promise would
+// allocate its shared state through the global operator new).
 struct ThreadClass::NativeControl
 {
 	explicit NativeControl(std::shared_ptr<NativeLifetime> object) : lifetime(std::move(object)) {}
 	std::atomic<bool> running{true}; // cleared by Stop; read through ThreadClass::running
 	std::atomic<bool> active{true};  // false once Thread_Function has returned
-	std::promise<void> start;        // set by the worker before it calls Thread_Function
-	std::future<void> started = start.get_future();
-	std::promise<void> completion;
-	std::future<void> completed = completion.get_future();
+	std::mutex mutex;
+	std::condition_variable signal;
+	bool started = false;   // set by the worker before it calls Thread_Function
+	bool completed = false; // set by the worker after its last use of the shared blocks
 	std::shared_ptr<NativeLifetime> lifetime;
+};
+
+// The worker's start arguments, handed through pthread_create.
+struct ThreadClass::NativeLaunch
+{
+	ThreadClass* object;
+	std::shared_ptr<NativeControl> control;
+	NativeEntry entry;
 };
 
 namespace
@@ -72,12 +116,14 @@ namespace
 // outlive static destruction.
 struct HeldObjects
 {
+	typedef std::pair<void* const, std::shared_ptr<void> > Entry;
 	std::mutex mutex;
-	std::unordered_map<void*, std::shared_ptr<void> > objects;
+	std::unordered_map<void*, std::shared_ptr<void>, std::hash<void*>, std::equal_to<void*>,
+		SystemAllocator<Entry> > objects;
 };
 HeldObjects& Held()
 {
-	static HeldObjects* held = new HeldObjects;
+	static HeldObjects* held = new (SystemAllocate(sizeof(HeldObjects))) HeldObjects;
 	return *held;
 }
 }
@@ -96,7 +142,9 @@ ThreadClass::ThreadClass(const char *thread_name, ExceptionHandlerType exception
  running(false),
  handle(0),
 #else
- lifetime(std::make_shared<NativeLifetime>()),
+ worker(),
+ worker_joinable(false),
+ lifetime(std::allocate_shared<NativeLifetime>(SystemAllocator<NativeLifetime>())),
  complete_object(this),
  owner(std::this_thread::get_id()),
 #endif
@@ -136,15 +184,37 @@ ThreadClass::~ThreadClass()
 }
 
 #ifndef _WIN32
+void* ThreadClass::operator new(size_t size)
+{
+	return SystemAllocate(size);
+}
+
+void* ThreadClass::operator new(size_t size, const char*, int)
+{
+	return SystemAllocate(size);
+}
+
+void ThreadClass::operator delete(void* memory, const char*, int)
+{
+	// Only reached when a constructor throws: no worker can exist yet.
+	std::free(memory);
+}
+
 void ThreadClass::operator delete(void* memory)
 {
 	if (memory == nullptr) return;
+	// Holds the entry's lifetime block until both locks are released: erasing the
+	// entry may drop the last other reference (the last worker may already have
+	// released its control block), and the block's mutex must not be freed while
+	// this thread still unlocks it.
+	std::shared_ptr<void> keep;
 	{
 		HeldObjects& held = Held();
 		std::lock_guard<std::mutex> heldLock(held.mutex);
 		auto it = held.objects.find(memory);
 		if (it != held.objects.end()) {
-			NativeLifetime* object = static_cast<NativeLifetime*>(it->second.get());
+			keep = it->second;
+			NativeLifetime* object = static_cast<NativeLifetime*>(keep.get());
 			std::lock_guard<std::mutex> lock(object->mutex);
 			if (object->workers != 0) {
 				// Freed, and the entry erased, by the last worker to return.
@@ -154,7 +224,7 @@ void ThreadClass::operator delete(void* memory)
 			held.objects.erase(it);
 		}
 	}
-	::operator delete(memory);
+	std::free(memory);
 }
 
 unsigned ThreadClass::Native_Held_Objects()
@@ -214,10 +284,21 @@ void __cdecl ThreadClass::Internal_Thread_Function(void* params)
 // member pointer holds the vtable offset (plus one, or with the virtual bit in
 // the adjustment on ARM). Returns null where the encoding is not known (and with
 // pointer authentication); the worker then makes the virtual call itself.
+// __has_feature must be tested on its own: a compiler without it (GCC before 14)
+// cannot preprocess "defined(__has_feature) && __has_feature(x)" in one #if.
+#if defined(__has_feature)
+#if __has_feature(ptrauth_calls)
+#define THREAD_NATIVE_PTRAUTH 1
+#endif
+#endif
+#if defined(__arm64e__)
+#undef THREAD_NATIVE_PTRAUTH
+#define THREAD_NATIVE_PTRAUTH 1
+#endif
 ThreadClass::NativeEntry ThreadClass::Resolve_Thread_Function(ThreadClass* tc)
 {
 #if defined(__GXX_ABI_VERSION) && (defined(__x86_64__) || defined(__i386__) || defined(__aarch64__)) && \
-	!(defined(__has_feature) && __has_feature(ptrauth_calls))
+	!defined(THREAD_NATIVE_PTRAUTH)
 	void (ThreadClass::*member)() = &ThreadClass::Thread_Function;
 	struct { std::uintptr_t ptr; std::ptrdiff_t adj; } rep;
 	static_assert(sizeof(rep) == sizeof(member), "Itanium member function pointer layout");
@@ -243,6 +324,19 @@ ThreadClass::NativeEntry ThreadClass::Resolve_Thread_Function(ThreadClass* tc)
 #endif
 }
 
+void* ThreadClass::Native_Thread_Start(void* argument) noexcept
+{
+	// noexcept: an exception escaping Thread_Function terminates, as with std::thread.
+	NativeLaunch* launch = static_cast<NativeLaunch*>(argument);
+	ThreadClass* tc = launch->object;
+	std::shared_ptr<NativeControl> ctl = std::move(launch->control);
+	const NativeEntry entry = launch->entry;
+	launch->~NativeLaunch();
+	std::free(launch);
+	Native_Thread_Function(tc, std::move(ctl), entry);
+	return nullptr;
+}
+
 void ThreadClass::Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> ctl, NativeEntry entry)
 {
 	// ctl outlives this frame's use of it: this worker holds its own reference.
@@ -251,7 +345,11 @@ void ThreadClass::Native_Thread_Function(ThreadClass* tc, std::shared_ptr<Native
 	// before this worker has written ThreadID. From here on the base class reads
 	// nothing from tc: entry was resolved by the owner.
 	tc->ThreadID = GetCurrentThreadId();
-	ctl->start.set_value();
+	{
+		std::lock_guard<std::mutex> lock(ctl->mutex);
+		ctl->started = true;
+		ctl->signal.notify_all();
+	}
 	// Thread_Function always runs, as on Windows; after a Stop that arrived first
 	// (Stop(0) right after Execute) it starts with running already false.
 	if (entry) entry(tc);
@@ -269,11 +367,18 @@ void ThreadClass::Native_Thread_Function(ThreadClass* tc, std::shared_ptr<Native
 		if (--ctl->lifetime->workers == 0 && ctl->lifetime->deferred_memory != nullptr) {
 			memory = ctl->lifetime->deferred_memory;
 			ctl->lifetime->deferred_memory = nullptr;
+			// ctl still references the lifetime block, so erasing the entry
+			// cannot free the mutex locked here.
 			held.objects.erase(memory);
 		}
 	}
-	ctl->completion.set_value();
-	if (memory) ::operator delete(memory);
+	{
+		std::lock_guard<std::mutex> lock(ctl->mutex);
+		ctl->completed = true;
+		ctl->signal.notify_all();
+	}
+	// The C library's free: valid even after the engine's memory manager is gone.
+	std::free(memory);
 }
 #endif
 
@@ -282,21 +387,32 @@ void ThreadClass::Execute()
 	#ifndef _WIN32
         Check_Owner();
         if (Is_Running()) { std::fprintf(stderr, "ThreadClass: Execute while active\n"); std::abort(); }
-        if (worker.joinable()) worker.join();
+        if (worker_joinable) { pthread_join(worker, nullptr); worker_joinable = false; }
         // The object is fully constructed here, so its dynamic type is final.
         complete_object = dynamic_cast<void*>(this);
         const NativeEntry entry = Resolve_Thread_Function(this);
-        control = std::make_shared<NativeControl>(lifetime);
+        control = std::allocate_shared<NativeControl>(SystemAllocator<NativeControl>(), lifetime);
         { std::lock_guard<std::mutex> lock(lifetime->mutex); ++lifetime->workers; }
-        try { worker = std::thread(&Native_Thread_Function, this, control, entry); }
-        catch (...) {
+        NativeLaunch* launch = nullptr;
+        int error = 0;
+        try {
+            launch = new (SystemAllocate(sizeof(NativeLaunch))) NativeLaunch{this, control, entry};
+            error = pthread_create(&worker, nullptr, &Native_Thread_Start, launch);
+        } catch (...) {
+            error = -1;
+        }
+        if (error != 0) {
+            if (launch != nullptr) { launch->~NativeLaunch(); std::free(launch); }
             { std::lock_guard<std::mutex> lock(lifetime->mutex); --lifetime->workers; }
             control.reset();
-            throw;
+            if (error == -1) throw std::bad_alloc();
+            throw std::system_error(error, std::generic_category(), "ThreadClass::Execute");
         }
+        worker_joinable = true;
         // Started handshake: return only once the worker is done with the object
         // for its own bookkeeping.
-        control->started.wait();
+        std::unique_lock<std::mutex> lock(control->mutex);
+        control->signal.wait(lock, [this] { return control->started; });
 	#else
 		WWASSERT(!handle);
 		handle=_beginthread(&Internal_Thread_Function,0,this);
@@ -325,16 +441,23 @@ void ThreadClass::Stop(unsigned ms)
 	#ifndef _WIN32
         Check_Owner();
         if (control) control->running = false;
-        if (worker.joinable()) {
-            if (control->completed.wait_for(std::chrono::milliseconds(ms)) != std::future_status::ready) {
+        if (worker_joinable) {
+            bool completed;
+            {
+                std::unique_lock<std::mutex> lock(control->mutex);
+                NativeControl* ctl = control.get();
+                completed = ctl->signal.wait_for(lock, std::chrono::milliseconds(ms), [ctl] { return ctl->completed; });
+            }
+            if (!completed) {
                 // Windows force-kills here. A native thread cannot be killed safely,
                 // so detach it: the base class never touches this object again.
                 std::fprintf(stderr, "ThreadClass: '%s' did not stop within %u ms; detaching it\n", ThreadName, ms);
                 WWDEBUG_WARNING(("ThreadClass: '%s' did not stop within %u ms; detaching it", ThreadName, ms));
-                worker.detach();
+                pthread_detach(worker);
             } else {
-                worker.join();
+                pthread_join(worker, nullptr);
             }
+            worker_joinable = false;
         }
         control.reset();
 	#else

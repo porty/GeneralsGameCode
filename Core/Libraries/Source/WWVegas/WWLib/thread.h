@@ -25,6 +25,7 @@
 #include <thread>
 #include <future>
 #include <memory>
+#include <pthread.h>
 #endif
 
 struct _EXCEPTION_POINTERS;
@@ -91,7 +92,14 @@ public:
 	// object can be deferred; an automatic or static object should not be destroyed
 	// while a detached worker still runs. Returns how many objects are held.
 	static unsigned Native_Held_Objects();
+	// Natively the object's memory, like the rest of the thread bookkeeping, comes
+	// from the C library rather than the global operator new: a detached worker can
+	// outlive the engine's memory manager (shutdownMemoryManager), and the deferred
+	// free then happens after it is gone. NEW's debug form is accepted too.
+	static void* operator new(size_t size);
+	static void* operator new(size_t size, const char* file, int line);
 	static void operator delete(void* memory);
+	static void operator delete(void* memory, const char* file, int line);
 #endif
 
 	// Get info about a registered thread by it's index.
@@ -134,11 +142,17 @@ private:
 #else
 	struct NativeControl;
 	struct NativeLifetime;
+	struct NativeLaunch;
 	typedef void (*NativeEntry)(ThreadClass*);
 	static NativeEntry Resolve_Thread_Function(ThreadClass* tc);
+	static void* Native_Thread_Start(void* launch) noexcept;
 	static void Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> control, NativeEntry entry);
 	static thread_local NativeControl* current_control; // the worker's own block
-	std::thread worker;
+	// A POSIX thread rather than std::thread: std::thread allocates its start state
+	// with the global operator new and the worker frees it on exit, which may come
+	// after shutdownMemoryManager.
+	pthread_t worker;
+	bool worker_joinable;
 	std::shared_ptr<NativeControl> control;
 	std::shared_ptr<NativeLifetime> lifetime; // counts this object's unfinished workers
 	void* complete_object; // the most derived object, as operator delete receives it

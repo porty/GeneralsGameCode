@@ -26,7 +26,7 @@ add_executable(native_synchronization_test synchronization.cpp)
 target_link_libraries(native_synchronization_test PRIVATE core_wwlib core_wwcommon corei_always Threads::Threads)
 target_include_directories(native_synchronization_test PRIVATE ../../Core/Libraries/Source/WWVegas/WWLib)
 add_test(NAME native_synchronization COMMAND native_synchronization_test)
-set_tests_properties(native_synchronization PROPERTIES TIMEOUT 15)
+set_tests_properties(native_synchronization PROPERTIES TIMEOUT 15 LABELS "native;thread")
 # Production cpudetect.cpp (static-init CPU probe and the _rdtsc rate) on this architecture.
 add_executable(native_cpu_detect_test cpu_detect.cpp)
 target_link_libraries(native_cpu_detect_test PRIVATE core_wwlib core_wwcommon corei_always)
@@ -122,6 +122,9 @@ foreach(dir ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../Memory ${
     endforeach()
 endforeach()
 add_custom_target(native_tests DEPENDS ${native_test_targets})
+# The executables of the CTest label 'thread' (the linux-amd64-tsan presets).
+add_custom_target(native_thread_tests DEPENDS native_thread_services_test native_thread_after_shutdown_test
+    native_synchronization_test native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD)
 
 # The native port's progress metric: compile every Zero Hour game unit from the
 # engine and WWVegas sources with its target's native flags and classify the

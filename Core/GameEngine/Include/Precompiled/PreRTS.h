@@ -26,12 +26,15 @@
 // Be careful what you stick in here, because putting files that change often in here will
 // tend to cheese people's goats.
 //
-// Windows umbrella: PreRTSWindows.h (system headers) followed by PreRTSPortable.h
-// (engine headers). Native (non-Windows) code includes PreRTSPortable.h directly.
+// Windows: PreRTSWindows.h (system headers) followed by PreRTSPortable.h (engine
+// headers). Native (non-Windows) builds get PreRTSPortable.h alone, so a unit that
+// includes PreRTS.h (and the game libraries' precompiled header) builds natively.
 
 #pragma once
 
+#ifdef _WIN32
 #include "PreRTSWindows.h"
+#endif
 #include "PreRTSPortable.h"
 
 #if defined(__GNUC__) && defined(_WIN32)

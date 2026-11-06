@@ -18,3 +18,11 @@ rts_native_startup_slice(native_udp_loopback_test)
 rts_native_gc_sections(native_udp_loopback_test)
 add_test(NAME native_udp_loopback COMMAND native_udp_loopback_test)
 set_tests_properties(native_udp_loopback PROPERTIES TIMEOUT 30)
+
+# Production WWDownload FTP.cpp (z_wwdownload, the game's own object): the
+# non-blocking connect of Cftp::ConnectToServer against a loopback server.
+add_executable(native_ftp_connect_test ftp_connect.cpp)
+target_include_directories(native_ftp_connect_test PRIVATE ../../Core/Libraries/Source/WWVegas)
+target_link_libraries(native_ftp_connect_test PRIVATE z_wwdownload deps_utility Threads::Threads ${CMAKE_DL_LIBS})
+add_test(NAME native_ftp_connect COMMAND native_ftp_connect_test)
+set_tests_properties(native_ftp_connect PROPERTIES TIMEOUT 30)

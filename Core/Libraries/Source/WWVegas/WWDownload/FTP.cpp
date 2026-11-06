@@ -475,6 +475,14 @@ HRESULT  Cftp::ConnectToServer(LPCSTR szServerName)
 			{
 				return( FTP_TRYING );
 			}
+#ifndef _WIN32
+			// A non-blocking BSD connect reports EINPROGRESS where WinSock
+			// reports WSAEWOULDBLOCK; the connection completes as on Windows.
+			if( error == WSAEINPROGRESS )
+			{
+				return( FTP_TRYING );
+			}
+#endif
 
 			if( error != WSAEISCONN )
 			{

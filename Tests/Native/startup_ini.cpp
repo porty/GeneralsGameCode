@@ -385,8 +385,24 @@ int main()
 			CHECK(intThrew && unsignedThrew);
 		}
 	}
+	// Real: the same results from std::from_chars and from the sscanf fallback
+	// (native_startup_ini_float_fallback builds INI.cpp with the latter, the path
+	// libc++ before LLVM 20 takes).
 	CHECK(near(INI::scanReal("-0.25"), -0.25f));
 	CHECK(near(INI::scanReal("1e3"), 1000.0f));
+	CHECK(near(INI::scanReal("+1.5"), 1.5f));
+	CHECK(near(INI::scanReal("2.5abc"), 2.5f)); // trailing text is ignored
+	CHECK(near(INI::scanReal(".5"), 0.5f));
+	CHECK(std::isinf(INI::scanReal("1e40")) && INI::scanReal("1e40") > 0.0f);
+	{
+		const char *const invalid[] = { "abc", "+-1.0", "-", "." };
+		for (const char *token : invalid)
+		{
+			bool threw = false;
+			try { INI::scanReal(token); } catch (...) { threw = true; }
+			CHECK(threw);
+		}
+	}
 	{
 		bool threw = false;
 		try { INI::scanInt("+-1"); } catch (...) { threw = true; }

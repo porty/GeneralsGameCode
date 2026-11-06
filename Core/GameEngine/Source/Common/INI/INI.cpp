@@ -76,6 +76,20 @@
 #include <type_traits>
 #endif
 
+// TheSuperHackers @build Floating point std::from_chars is missing from libc++
+// before LLVM 20 and, in Apple's libc++, gated on the deployment target. Use it
+// where the library advertises the complete feature (libstdc++ 11+, MSVC STL) and
+// not with libc++; Real then keeps the legacy sscanf path while the integer
+// scanners still use std::from_chars. Defining the macro selects a path (the
+// native tests build both).
+#ifndef USE_STD_FROM_CHARS_FLOAT_PARSING
+#if USE_STD_FROM_CHARS_PARSING && defined(__cpp_lib_to_chars) && !defined(_LIBCPP_VERSION)
+#define USE_STD_FROM_CHARS_FLOAT_PARSING 1
+#else
+#define USE_STD_FROM_CHARS_FLOAT_PARSING 0
+#endif
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1302,14 +1316,14 @@ Type scanType(const char* tokenString)
 //-------------------------------------------------------------------------------------------------
 /*static*/ Real INI::scanReal(const char* token)
 {
-#if USE_STD_FROM_CHARS_PARSING == 1
+#if USE_STD_FROM_CHARS_PARSING == 1 && USE_STD_FROM_CHARS_FLOAT_PARSING
 	return scanType<Real>(token);
 #else
 	Real value;
 	if (sscanf( token, "%f", &value ) != 1)
 		throw INI_INVALID_DATA;
 
-#if USE_STD_FROM_CHARS_PARSING == -1
+#if USE_STD_FROM_CHARS_PARSING == -1 && USE_STD_FROM_CHARS_FLOAT_PARSING
 	if (value != scanType<Real>(token))
 		throw INI_INVALID_DATA;
 #endif

@@ -16,6 +16,20 @@ rts_native_gc_sections(native_startup_ini_test)
 add_test(NAME native_startup_ini COMMAND native_startup_ini_test)
 set_tests_properties(native_startup_ini PROPERTIES TIMEOUT 30)
 
+# The same reader with Real parsed by the legacy sscanf path, which INI.cpp selects
+# where floating point std::from_chars is unavailable (libc++ before LLVM 20,
+# Apple deployment targets), so both paths run on every host.
+add_library(native_startup_ini_float_fallback STATIC
+ ../../Core/GameEngine/Source/Common/INI/INI.cpp Headless/fp_mode.cpp)
+target_link_libraries(native_startup_ini_float_fallback PUBLIC native_startup_filesystem)
+rts_native_startup_slice(native_startup_ini_float_fallback)
+target_compile_definitions(native_startup_ini_float_fallback PRIVATE USE_STD_FROM_CHARS_FLOAT_PARSING=0)
+add_executable(native_startup_ini_float_fallback_test startup_ini.cpp)
+target_link_libraries(native_startup_ini_float_fallback_test PRIVATE native_startup_ini_float_fallback native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_startup_ini_float_fallback_test)
+add_test(NAME native_startup_ini_float_fallback COMMAND native_startup_ini_float_fallback_test)
+set_tests_properties(native_startup_ini_float_fallback PROPERTIES TIMEOUT 30)
+
 # GlobalData (WinMain step 3 / GameEngine::init step 14), the command line and the
 # units GlobalData.cpp needs: OptionPreferences (Options.ini overrides, with
 # UserPreferences, QuotedPrintable and IPEnumeration), Money, WeaponBonusSet,

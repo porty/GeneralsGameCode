@@ -84,6 +84,15 @@ does on Windows builds too:
   (macOS path not compiled yet).
 - Timed mutex locks: `pthread_mutex_clocklock` where available, otherwise
   `pthread_mutex_timedlock`; macOS polls `trylock` against a steady deadline.
+  ThreadSanitizer builds use `pthread_mutex_timedlock` (GCC 14's libtsan does
+  not intercept `clocklock`).
+- INI `Real` parsing (`INI.cpp`): `std::from_chars` where the standard library
+  advertises floating point support (`__cpp_lib_to_chars`: libstdc++ 11+, MSVC
+  STL), otherwise the legacy `sscanf` path, which the original game used on
+  every platform. libc++ (macOS, Clang with libc++) and older libstdc++,
+  including MinGW toolchains with GCC 10 or earlier, therefore keep `sscanf`
+  for Reals (integers still use `std::from_chars`); both paths are built by the
+  native tests. Define `USE_STD_FROM_CHARS_FLOAT_PARSING` to force one.
 - Simulation floating point (`Common/SimulationFloatingPoint.h`): x87 control
   word and MXCSR on x86, FPCR/FPSR on arm64, a compile error elsewhere. This makes
   one architecture repeatable; it does not make results bit-identical across

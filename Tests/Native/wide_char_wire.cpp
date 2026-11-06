@@ -134,6 +134,8 @@ int main(int argc, char **argv)
 		std::ifstream in(argv[1]);
 		for (std::string line; std::getline(in, line);)
 		{
+			if (line.compare(0, 1, "#") == 0) // provenance header
+				continue;
 			if (line.compare(0, 9, "windows: ") == 0)
 			{
 				expect(line.find("DIFFERENT") == std::string::npos, "Windows: " + line);

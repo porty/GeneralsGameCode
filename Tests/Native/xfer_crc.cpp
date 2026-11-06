@@ -224,7 +224,8 @@ int main(int argc, char **argv)
 	std::ifstream in(argv[1]);
 	std::vector<std::string> reference;
 	for (std::string line; std::getline(in, line);)
-		reference.push_back(line);
+		if (line.compare(0, 1, "#") != 0) // provenance header
+			reference.push_back(line);
 	bool ok = !reference.empty() && reference.size() == s_report.size();
 	for (size_t i = 0; i < s_report.size(); ++i)
 	{

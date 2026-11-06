@@ -1,3 +1,7 @@
+# generator: Tests/Native/Reference/reference.sh (quoted_printable_capture.cpp, -O0)
+# source: QuotedPrintable.cpp at c6be01695 (extract_original.py quoted) and the checked-out Windows branch; inputs quoted_printable_inputs.h; captured at 731d3146b
+# toolchain: i686-w64-mingw32-g++ 14-posix (-static), run under wine-10.0 (Debian 10.0~repack-6)
+# lines starting with '#' are provenance; readers and reference.sh skip them
 u2qp 0 -
 u2qp 1 H_00e_00l_00l_00o_001_002_003_00
 u2qp 2 H_00_E9_00l_00l_00o_00_20_00_3D_D8_00_DE

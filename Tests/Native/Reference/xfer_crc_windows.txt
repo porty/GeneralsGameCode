@@ -1,3 +1,7 @@
+# generator: Tests/Native/Reference/reference.sh (xfer_crc_capture.cpp, -O0)
+# source: original EA code at 3d0ee53a0 (extract_original.py xfer); inputs xfer_crc_inputs.h; captured at 5a39ba724
+# toolchain: i686-w64-mingw32-g++ 14-posix (-static), run under wine-10.0 (Debian 10.0~repack-6)
+# lines starting with '#' are provenance; readers and reference.sh skip them
 raw 0 00000000
 raw 1 01000000
 raw 2 01020000

@@ -120,7 +120,7 @@ int main(int argc, char **argv)
 		// The scale factor is file static in production (1.0f / UINT_MAX, the
 		// original's 1 / (2^32 - 1) rounded to float: both 2^-32); every Real
 		// draw below depends on it.
-		if (line.compare(0, 11, "multfactor ") != 0)
+		if (line.compare(0, 11, "multfactor ") != 0 && line.compare(0, 1, "#") != 0) // and the provenance header
 			reference.push_back(line);
 	}
 	bool ok = !reference.empty() && reference.size() == s_report.size();

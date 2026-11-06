@@ -145,7 +145,7 @@ int main(int argc, char **argv)
 		std::ifstream in(argv[1]);
 		std::string line;
 		while (std::getline(in, line))
-			if (line.compare(0, 8, "windows:") != 0)
+			if (line.compare(0, 8, "windows:") != 0 && line.compare(0, 1, "#") != 0) // and the provenance header
 				reference.push_back(line);
 	}
 	CHECK(!reference.empty());

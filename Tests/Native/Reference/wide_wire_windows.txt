@@ -1,3 +1,7 @@
+# generator: Tests/Native/Reference/reference.sh (wide_wire_capture.cpp, -O0)
+# source: the original byte layouts as modelled in wide_wire_capture.cpp (not extracted code) and WideCharWire.h; inputs wide_wire_inputs.h; captured at aefffa123
+# toolchain: i686-w64-mingw32-g++ 14-posix (-static), run under wine-10.0 (Debian 10.0~repack-6)
+# lines starting with '#' are provenance; readers and reference.sh skip them
 sizeof(WideChar) 2
 chat hello 05480065006C006C006F00
 args hello 480065006C006C006F000000

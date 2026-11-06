@@ -29,7 +29,11 @@
 
 #pragma once
 
+#ifdef _WIN32
 #include <d3dx8math.h>
+#else
+#include <Utility/d3dx8math_compat.h> // no DirectX: the math subset used here
+#endif
 #include "Common/STLTypedefs.h"
 #include "Lib/BaseDefines.h"
 

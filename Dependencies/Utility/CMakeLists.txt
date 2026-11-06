@@ -30,6 +30,7 @@ set(UTILITY_SRC
     Utility/tchar_compat.h
     Utility/thread_compat.h
     Utility/time_compat.h
+    Utility/d3dx8math_compat.h
     Utility/utility_adapter.h
     Utility/wchar_compat.h
 )

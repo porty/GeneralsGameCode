@@ -9,6 +9,10 @@
 //       directory, as on Windows) and load GlobalData from its Zero Hour INI data
 //   native_headless_main --selftest [game options]
 //       the same over a synthetic BIG/loose fixture, checking the loaded values
+//   --hold-instance (with either form)
+//       the launcher holds the client instance (the instance lock) while the
+//       game runs, so the game is a second concurrent client: it bails out, or,
+//       as a multi-instance client (-replay), runs as instance 2
 //   --pool-report FILE (with either form)
 //       before shutdown, write the production memory pool usage report
 //       (FILE.csv: per pool peak and unused initial KB at this build's object
@@ -53,6 +57,7 @@
 #include "Common/Science.h"
 #include "Common/TerrainTypes.h"
 #include "Common/Upgrade.h"
+#include "GameClient/ClientInstance.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Snow.h"
@@ -235,6 +240,46 @@ const std::vector<CsfEntry> kStrings =
 
 int s_step = 0;
 
+// Assertions after the startup parse: every DEBUG_CRASH reaches this handler
+// (natively a headless process otherwise auto-ignores them), and the run fails
+// if any was not expected. A check that exercises an assertion on purpose runs
+// inside expectAssert, which requires exactly that assertion in DEBUG_CRASHING
+// builds (none in builds without assertions).
+std::vector<std::string> s_unexpectedAsserts;
+const char *s_expectedAssert = nullptr;
+int s_expectedAssertHits = 0;
+
+void recordAssert(const char *message)
+{
+	if (s_expectedAssert != nullptr && std::strstr(message, s_expectedAssert) != nullptr)
+	{
+		++s_expectedAssertHits;
+		return;
+	}
+	s_unexpectedAsserts.push_back(message);
+	std::fprintf(stderr, "unexpected assertion: %s\n", message);
+}
+
+template <typename Check>
+bool expectAssert(const char *text, Check check)
+{
+	s_expectedAssert = text;
+	s_expectedAssertHits = 0;
+	const bool result = check();
+	s_expectedAssert = nullptr;
+#ifdef DEBUG_CRASHING
+	const int expectedHits = 1;
+#else
+	const int expectedHits = 0;
+#endif
+	if (s_expectedAssertHits != expectedHits)
+	{
+		std::fprintf(stderr, "expected assertion '%s' fired %d time(s), not %d\n", text, s_expectedAssertHits, expectedHits);
+		return false;
+	}
+	return result;
+}
+
 void step(const char *what, const char *status)
 {
 	std::printf("[%2d] %-58s %s\n", ++s_step, what, status);
@@ -401,7 +446,10 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		expect(clickHandle >= AHSV_FirstHandle && trackHandle > clickHandle, "sound and music events get handles");
 		AudioEventRTS playerEvent("NativePlayerOnly");
 		// (ThePlayerList exists: GameEngine::init made it after the audio.)
-		expect(audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal, "a player sound without an owning player is not local");
+		// Deliberate: AudioManager::addAudioEvent asserts on a player sound without
+		// an owning player, then treats it as not local.
+		expect(expectAssert("expects an owning player", [&] { return audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal; }),
+			"a player sound without an owning player is not local");
 		AudioEventRTS noSound("NoSound");
 		expect(audio->addAudioEvent(&noSound) == AHSV_NoSound, "NoSound");
 		audio->removeAudioEvent(clickHandle);
@@ -412,7 +460,9 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		// Even the local (neutral) player's own sound is not local before a game: the
 		// production decision needs the local player's default team.
 		playerEvent.setPlayerIndex(ThePlayerList->getLocalPlayer()->getPlayerIndex());
-		expect(audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal, "no local sound without a default team");
+		// Deliberate: Player::getDefaultTeam asserts before a game creates the teams.
+		expect(expectAssert("default team is null", [&] { return audio->addAudioEvent(&playerEvent) == AHSV_NotForLocal; }),
+			"no local sound without a default team");
 		audio->setOn(FALSE, AudioAffect_Sound);
 		expect(audio->addAudioEvent(&clickEvent) == AHSV_NoSound && audio->getPendingRequestCount() == 0,
 			"sounds switched off");
@@ -479,7 +529,10 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 	expect(TheFunctionLexicon != nullptr && TheFunctionLexicon->validate()
 		&& TheFunctionLexicon->gameWinSystemFunc(NAMEKEY("GameWinDefaultSystem")) == nullptr,
 		"TheFunctionLexicon, no window callbacks");
-	expect(TheModuleFactory != nullptr && TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) == 0,
+	// Deliberate: findModuleInterfaceMask asserts on a module name it does not know
+	// (the headless registry has no module classes).
+	expect(TheModuleFactory != nullptr && expectAssert("Module name 'AutoHealBehavior' not found",
+		[] { return TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) == 0; }),
 		"TheModuleFactory, no module classes");
 
 	// The sides list (empty: no map is loaded) and the player list, whose
@@ -529,7 +582,7 @@ bool runStage(const char *what, Stage stage)
 
 int usage(const char *argv0)
 {
-	std::fprintf(stderr, "usage: %s [--selftest | --root DIR | --run] [--pool-report FILE] [game options]\n", argv0);
+	std::fprintf(stderr, "usage: %s [--selftest | --root DIR | --run] [--hold-instance] [--pool-report FILE] [game options]\n", argv0);
 	return 2;
 }
 
@@ -541,6 +594,7 @@ int main(int argc, char **argv)
 	const char *root = nullptr;
 	const char *poolReport = nullptr;
 	bool run = false;
+	bool holdInstance = false;
 	std::vector<std::string> gameArgs;
 	for (int i = 1; i < argc; ++i)
 	{
@@ -548,6 +602,8 @@ int main(int argc, char **argv)
 			selftest = true;
 		else if (std::strcmp(argv[i], "--run") == 0)
 			run = true;
+		else if (std::strcmp(argv[i], "--hold-instance") == 0)
+			holdInstance = true;
 		else if (std::strcmp(argv[i], "--root") == 0)
 		{
 			if (i + 1 >= argc)
@@ -566,6 +622,8 @@ int main(int argc, char **argv)
 			gameArgs.push_back(argv[i]); // production options, unknown ones ignored as on Windows
 	}
 	if ((selftest || run) && root != nullptr)
+		return usage(argv[0]);
+	if (holdInstance && run)
 		return usage(argv[0]);
 
 	if (!run)
@@ -616,6 +674,8 @@ int main(int argc, char **argv)
 			fixture->writeFile("Data/INI/GameLODPresets.ini", kGameLODPresets);
 			// The user's detail choice, in the user data folder GlobalData names.
 			fixture->writeFile("Command and Conquer Generals Zero Hour Data/Options.ini", kOptions);
+			// A second (multi-instance) client reads its own options file.
+			fixture->writeFile("Command and Conquer Generals Zero Hour Data/Options_Instance02.ini", kOptions);
 			fixture->writeFile("Data/INI/GameData.ini", kGameDataOverride);
 			// RTS_DEBUG builds also load (and require) GameDataDebug, as GameEngine::init does.
 			fixture->writeFile("Data/INI/GameDataDebug.ini", "GameData\r\nEnd\r\n");
@@ -639,6 +699,11 @@ int main(int argc, char **argv)
 			childArgs.push_back("--pool-report");
 			childArgs.push_back(poolReport);
 		}
+		if (holdInstance && !rts::ClientInstance::initialize())
+		{
+			std::fprintf(stderr, "%s: --hold-instance: the client instance is already held\n", argv[0]);
+			return 1;
+		}
 		const int status = headless::runSelf(childArgs, environment);
 		if (status < 0)
 			std::fprintf(stderr, "%s: cannot run the prepared process\n", argv[0]);
@@ -656,13 +721,31 @@ int main(int argc, char **argv)
 	// The process's own command line: the one GameDebugInit may already have parsed.
 	startup.parseCommandLineForStartup(argc, argv);
 	step("WinMain: CommandLine::parseCommandLineForStartup", "ok");
-	step("WinMain: window, minidump, client instance", "skipped (headless)");
+	DebugSetCrashHandler(recordAssert);
+	step("WinMain: window, minidump", "skipped (headless)");
 	// Set up version info: the values GeneralsMD/Code/Main/CMakeLists.txt writes to
 	// BuildVersion.h and GeneratedVersion.h for WinMain.
 	TheVersion = NEW Version;
 	TheVersion->setVersion(1, 4, 601, 0, AsciiString(""), AsciiString(""),
 		AsciiString(__TIME__), AsciiString(__DATE__));
 	step("WinMain: TheVersion", "ok");
+	// WinMain's instance mutex (natively a per-user lock file): a second
+	// single-instance client bails out. Multi-instance clients (the
+	// RTS_DEBUG_MULTI_INSTANCE build, or -replay, which also skips the primary
+	// instance) take the next free instance. DEBUG_LOGGING builds may already
+	// have initialized it from GameDebugInit; this call then returns its result.
+	if (!rts::ClientInstance::initialize())
+	{
+		step("WinMain: client instance", "failed: another instance is running");
+		std::fprintf(stderr, "Generals is already running...Bail!\n");
+		delete TheVersion;
+		TheVersion = nullptr;
+		startup.shutdownMemory();
+		return 3;
+	}
+	step("WinMain: client instance", "ok");
+	std::printf("     instance %u%s\n", unsigned(rts::ClientInstance::getInstanceId()),
+		rts::ClientInstance::isMultiInstance() ? " (multi-instance)" : "");
 
 	// GameMain
 	TheFramePacer = new FramePacer();
@@ -769,6 +852,12 @@ int main(int argc, char **argv)
 	TheVersion = nullptr;
 	startup.shutdownMemory();
 	step("WinMain: shutdownMemoryManager", "ok");
+	DebugSetCrashHandler(nullptr);
+	if (!s_unexpectedAsserts.empty())
+	{
+		std::fprintf(stderr, "%u unexpected assertion(s) after the startup parse\n", unsigned(s_unexpectedAsserts.size()));
+		return 1;
+	}
 	if (exitCode != 0)
 		std::fprintf(stderr, selftest ? "selftest failed\n" : "no Zero Hour GameData INI under the start directory\n");
 	return exitCode;

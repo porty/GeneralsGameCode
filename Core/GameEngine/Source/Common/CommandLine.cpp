@@ -1405,18 +1405,36 @@ static bool s_hasProcessArguments = false;
 static int s_processArgc = 0;
 static char **s_processArgv = nullptr;
 
+// True if argv lists the same arguments as the OS reports for this process.
+static bool sameAsOSArguments(int argc, char **argv)
+{
+	int osArgc = 0;
+	char **osArgv = nullptr;
+	if (s_hasProcessArguments || !getProcessArguments(osArgc, osArgv) || osArgc != argc)
+		return false;
+	for (int i = 0; i < argc; ++i)
+		if (argv[i] == nullptr || osArgv[i] == nullptr || strcmp(argv[i], osArgv[i]) != 0)
+			return false;
+	return true;
+}
+
 void CommandLine::setProcessArguments(int argc, char **argv)
 {
+	// GameDebugInit (DEBUG_LOGGING) parses the startup phase from the first
+	// allocation, which can precede main, so it may already have parsed the OS
+	// arguments. Arguments given by main that differ replace those: the startup
+	// phase is parsed again from them. Its handlers assign settings, so options
+	// present in both keep their values; the working directory is applied again.
+	// The same arguments are not parsed again: some handlers only append
+	// (-replay adds a replay and selects the multi-instance client, which must
+	// precede ClientInstance::initialize).
+	const bool reparse = argv != nullptr && !sameAsOSArguments(argc, argv);
+
 	s_hasProcessArguments = argv != nullptr;
 	s_processArgc = argc;
 	s_processArgv = argv;
 
-	// GameDebugInit (DEBUG_LOGGING) parses the startup phase from the first
-	// allocation, which can precede main, so it may already have parsed the OS
-	// arguments. Arguments given by main replace those: the startup phase is
-	// parsed again from them. Its handlers assign settings, so options present in
-	// both keep their values; the working directory is applied again.
-	if (TheGlobalData != nullptr && TheGlobalData->m_commandLineData.m_hasParsedCommandLineForStartup
+	if (reparse && TheGlobalData != nullptr && TheGlobalData->m_commandLineData.m_hasParsedCommandLineForStartup
 		&& !TheGlobalData->m_commandLineData.m_hasParsedCommandLineForEngineInit)
 	{
 		TheWritableGlobalData->m_commandLineData.m_hasParsedCommandLineForStartup = false;

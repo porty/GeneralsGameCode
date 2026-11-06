@@ -121,3 +121,21 @@ set_tests_properties(native_headless_main_selftest native_headless_main_no_asset
 add_test(NAME native_headless_main_pool_report
  COMMAND native_headless_main --selftest --pool-report ${CMAKE_CURRENT_BINARY_DIR}/headless_pool_usage)
 set_tests_properties(native_headless_main_pool_report PROPERTIES TIMEOUT 30)
+# A second concurrent client: refused as a single-instance client (WinMain's
+# bail-out), allowed as a multi-instance one (-replay selects it and skips the
+# primary instance, so the run is instance 2).
+add_test(NAME native_headless_main_second_instance COMMAND native_headless_main --hold-instance --selftest)
+set_tests_properties(native_headless_main_second_instance PROPERTIES
+ PASS_REGULAR_EXPRESSION "WinMain: client instance +failed: another instance is running")
+add_test(NAME native_headless_main_multi_instance
+ COMMAND native_headless_main --hold-instance --selftest -replay NoSuchReplay.rep)
+set_tests_properties(native_headless_main_multi_instance PROPERTIES PASS_REGULAR_EXPRESSION "instance 2 \\(multi-instance\\)")
+set_tests_properties(native_headless_main_multi_instance PROPERTIES FAIL_REGULAR_EXPRESSION "selftest failed|unexpected assertion")
+# Each run takes the per-user instance lock: give every test its own lock
+# directory so parallel runs (and a game running on the host) do not collide.
+foreach(test native_headless_main_selftest native_headless_main_no_assets native_headless_main_pool_report
+  native_headless_main_second_instance native_headless_main_multi_instance)
+ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/instance_lock/${test})
+ set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/instance_lock/${test}")
+ set_property(TEST ${test} PROPERTY TIMEOUT 30)
+endforeach()

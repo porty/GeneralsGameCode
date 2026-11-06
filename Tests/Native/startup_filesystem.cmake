@@ -41,8 +41,8 @@ rts_native_startup_slice(native_headless_startup)
 # else defined its symbols, so a ported owner overrides it without duplicate
 # definitions. The archive hangs off native_startup_strings, the bottom slice,
 # after every slice in the cycle (startup_ini.cmake links it last), so it is
-# searched after every slice archive that refers to an owner. The engine
-# link diagnostic sets RTS_NATIVE_NO_UNPORTED_OWNERS to measure the real gaps.
+# searched after every slice archive that refers to an owner. Only the slice
+# tests use them: the whole engine (gameengine.cmake) links the real owners.
 add_library(native_unported_owners STATIC
  Headless/unported/ai.cpp
  Headless/unported/control_bar.cpp
@@ -80,11 +80,7 @@ foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE
 endforeach()
 rts_native_startup_slice(native_unported_owners)
 target_include_directories(native_unported_owners PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas) # View.h
-set_property(TARGET native_engine_link_diagnostic PROPERTY RTS_NATIVE_NO_UNPORTED_OWNERS ON)
 
-# The engine diagnostic links the production slice (not the headless owners,
-# which GameEngine.cpp defines itself) to measure the remaining closure.
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_runtime)
 
 add_executable(native_startup_filesystem_test startup_filesystem.cpp Headless/ini_block_table.cpp)
 target_link_libraries(native_startup_filesystem_test PRIVATE native_headless_startup native_startup_runtime)

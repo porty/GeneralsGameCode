@@ -1,0 +1,186 @@
+// The headless device layer (headless_game_engine.h): the game engine and game
+// client factories, and the display, terrain visual, keyboard and in-game UI
+// without a device.
+#include "Utility/compat.h"
+#include "Precompiled/PreRTSPortable.h"
+
+#include "Headless/device/headless_game_engine.h"
+
+#include "Common/AudioManagerDummy.h"
+#include "Common/BIGFileSystem.h"
+#include "Common/FunctionLexicon.h"
+#include "Common/ModuleFactory.h"
+#include "Common/Radar.h"
+#include "Common/ThingFactory.h"
+#include "GameClient/Display.h"
+#include "GameClient/DisplayStringManager.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/GameFont.h"
+#include "GameClient/GameWindowManager.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/Keyboard.h"
+#include "GameClient/Mouse.h"
+#include "GameClient/ParticleSys.h"
+#include "GameClient/Snow.h"
+#include "GameClient/TerrainVisual.h"
+#include "GameClient/VideoPlayer.h"
+#include "GameClient/View.h"
+#include "GameLogic/GameLogic.h"
+#include "StdDevice/Common/StdLocalFileSystem.h"
+
+namespace headless {
+
+namespace {
+
+// Display without a device: the engine's Display keeps the views, size and
+// movie state; every draw and asset call does nothing.
+class NullDisplay : public Display
+{
+public:
+	virtual void doSmartAssetPurgeAndPreload(const char* usageFileName) override {}
+#if defined(RTS_DEBUG)
+	virtual void dumpAssetUsage(const char* mapname) override {}
+#endif
+	virtual VideoBuffer* createVideoBuffer() override { return nullptr; }
+	virtual void setClipRegion( IRegion2D *region ) override {}
+	virtual Bool isClippingEnabled() override { return FALSE; }
+	virtual void enableClipping( Bool onoff ) override {}
+	virtual void setTimeOfDay( TimeOfDay tod ) override {}
+	virtual void createLightPulse( const Coord3D *pos, const RGBColor *color, Real innerRadius, Real attenuationWidth,
+		UnsignedInt increaseFrameTime, UnsignedInt decayFrameTime ) override {}
+	virtual void drawLine( Int startX, Int startY, Int endX, Int endY, Real lineWidth, UnsignedInt lineColor ) override {}
+	virtual void drawLine( Int startX, Int startY, Int endX, Int endY, Real lineWidth, UnsignedInt lineColor1, UnsignedInt lineColor2 ) override {}
+	virtual void drawOpenRect( Int startX, Int startY, Int width, Int height, Real lineWidth, UnsignedInt lineColor ) override {}
+	virtual void drawFillRect( Int startX, Int startY, Int width, Int height, UnsignedInt color ) override {}
+	virtual void drawRectClock(Int startX, Int startY, Int width, Int height, Int percent, UnsignedInt color) override {}
+	virtual void drawRemainingRectClock(Int startX, Int startY, Int width, Int height, Int percent, UnsignedInt color) override {}
+	virtual void drawImage( const Image *image, Int startX, Int startY, Int endX, Int endY, Color color, DrawImageMode mode ) override {}
+	virtual void drawScaledVideoBuffer( VideoBuffer *buffer, VideoStreamInterface *stream ) override {}
+	virtual void drawVideoBuffer( VideoBuffer *buffer, Int startX, Int startY, Int endX, Int endY ) override {}
+	virtual void setShroudLevel(Int x, Int y, CellShroudStatus setting ) override {}
+	virtual void clearShroud() override {}
+	virtual void setBorderShroudLevel(UnsignedByte level) override {}
+#if defined(RTS_DEBUG)
+	virtual void dumpModelAssets(const char *path) override {}
+#endif
+	virtual void preloadModelAssets( AsciiString model ) override {}
+	virtual void preloadTextureAssets( AsciiString texture ) override {}
+	virtual void takeScreenShot(ScreenshotFormat format, Int jpegQuality) override {}
+	virtual void toggleMovieCapture() override {}
+	virtual void toggleLetterBox() override {}
+	virtual void enableLetterBox(Bool enable) override {}
+	virtual Real getAverageFPS() override { return 0.0f; }
+	virtual Real getLow1PercentFPS() override { return 0.0f; }
+	virtual Real getCurrentFPS() override { return 0.0f; }
+	virtual Int getLastFrameDrawCalls() override { return 0; }
+};
+
+// Terrain visual without a height map renderer: the engine's TerrainVisual
+// keeps the map name; water, bibs, props and heights are not visualised.
+class NullTerrainVisual : public TerrainVisual
+{
+public:
+	virtual void getTerrainColorAt( Real x, Real y, RGBColor *pColor ) override { pColor->red = pColor->green = pColor->blue = 0.0f; }
+	virtual TerrainType *getTerrainTile( Real x, Real y ) override { return nullptr; }
+	virtual void enableWaterGrid( Bool enable ) override {}
+	virtual void setWaterGridHeightClamps( const WaterHandle *waterTable, Real minZ, Real maxZ ) override {}
+	virtual void setWaterAttenuationFactors( const WaterHandle *waterTable, Real a, Real b, Real c, Real range ) override {}
+	virtual void setWaterTransform( const WaterHandle *waterTable, Real angle, Real x, Real y, Real z ) override {}
+	virtual void setWaterTransform( const Matrix3D *transform ) override {}
+	virtual void getWaterTransform( const WaterHandle *waterTable, Matrix3D *transform ) override {}
+	virtual void setWaterGridResolution( const WaterHandle *waterTable, Real gridCellsX, Real gridCellsY, Real cellSize ) override {}
+	virtual void getWaterGridResolution( const WaterHandle *waterTable, Real *gridCellsX, Real *gridCellsY, Real *cellSize ) override
+	{ *gridCellsX = *gridCellsY = *cellSize = 0.0f; }
+	virtual void changeWaterHeight( Real x, Real y, Real delta ) override {}
+	virtual void addWaterVelocity( Real worldX, Real worldY, Real velocity, Real preferredHeight ) override {}
+	virtual Bool getWaterGridHeight( Real worldX, Real worldY, Real *height) override { return FALSE; }
+	virtual void setTerrainTracksDetail() override {}
+	virtual void setShoreLineDetail() override {}
+	virtual void addFactionBib(Object *factionBuilding, Bool highlight, Real extra) override {}
+	virtual void removeFactionBib(Object *factionBuilding) override {}
+	virtual void addFactionBibDrawable(Drawable *factionBuilding, Bool highlight, Real extra) override {}
+	virtual void removeFactionBibDrawable(Drawable *factionBuilding) override {}
+	virtual void removeAllBibs() override {}
+	virtual void removeBibHighlighting() override {}
+	virtual void removeTreesAndPropsForConstruction( const Coord3D* pos, const GeometryInfo& geom, Real angle ) override {}
+	virtual void addProp(const ThingTemplate *tt, const Coord3D *pos, Real angle) override {}
+	virtual void setRawMapHeight(const ICoord2D *gridPos, Int height) override {}
+	virtual Int getRawMapHeight(const ICoord2D *gridPos) override { return 0; }
+	virtual void replaceSkyboxTextures(const AsciiString *oldTexName[NumSkyboxTextures], const AsciiString *newTexName[NumSkyboxTextures]) override {}
+#ifdef DO_SEISMIC_SIMULATIONS
+	virtual void updateSeismicSimulations() override {}
+	virtual void addSeismicSimulation( const SeismicSimulationNode& sim ) override {}
+#endif
+};
+
+// The engine's snow settings without drawing.
+class NullSnowManager : public SnowManager
+{
+public:
+	virtual void update() override {}
+};
+
+// Keyboard without a device: no key is ever pressed.
+class NullKeyboard : public Keyboard
+{
+public:
+	virtual Bool getCapsState() override { return FALSE; }
+
+protected:
+	virtual void getKey( KeyboardIO *key ) override
+	{
+		key->key = KEY_NONE;
+		key->status = KeyboardIO::STATUS_UNUSED;
+		key->state = 0;
+	}
+};
+
+// The engine's in-game UI without drawing; its views are the engine's ViewDummy.
+class NullInGameUI : public InGameUI
+{
+public:
+	virtual void draw() override {}
+	virtual View *createView(bool dummy) override { return NEW ViewDummy; }
+};
+
+} // namespace
+
+Drawable *GameClient::friend_createDrawable( const ThingTemplate *thing, DrawableStatusBits statusBits )
+{
+	// As W3DGameClient: the engine's Drawable (its draw modules are whatever the
+	// module factory registered; the headless engine registers no W3D draw module).
+	if( thing == nullptr )
+		return nullptr;
+	return newInstance(Drawable)( thing, statusBits );
+}
+
+Display *GameClient::createGameDisplay() { return NEW NullDisplay; }
+InGameUI *GameClient::createInGameUI() { return NEW NullInGameUI; }
+GameWindowManager *GameClient::createWindowManager() { return NEW GameWindowManagerDummy; }
+FontLibrary *GameClient::createFontLibrary() { return NEW FontLibraryDummy; }
+DisplayStringManager *GameClient::createDisplayStringManager() { return NEW DisplayStringManagerDummy; }
+VideoPlayerInterface *GameClient::createVideoPlayer() { return NEW NullVideoPlayer; }
+TerrainVisual *GameClient::createTerrainVisual() { return NEW NullTerrainVisual; }
+Keyboard *GameClient::createKeyboard() { return NEW NullKeyboard; }
+Mouse *GameClient::createMouse() { return NEW MouseDummy; }
+SnowManager *GameClient::createSnowManager() { return NEW NullSnowManager; }
+
+LocalFileSystem *GameEngine::createLocalFileSystem() { return NEW StdLocalFileSystem; }
+ArchiveFileSystem *GameEngine::createArchiveFileSystem() { return NEW BIGFileSystem; }
+::GameLogic *GameEngine::createGameLogic() { return NEW ::GameLogic; }
+::GameClient *GameEngine::createGameClient() { return NEW GameClient; }
+ModuleFactory *GameEngine::createModuleFactory() { return NEW ModuleFactory; }
+ThingFactory *GameEngine::createThingFactory() { return NEW ThingFactory; }
+FunctionLexicon *GameEngine::createFunctionLexicon() { return NEW FunctionLexicon; }
+Radar *GameEngine::createRadar(Bool dummy) { return NEW RadarDummy; }
+WebBrowser *GameEngine::createWebBrowser() { return nullptr; }
+ParticleSystemManager* GameEngine::createParticleSystemManager(Bool dummy) { return NEW ParticleSystemManagerDummy; }
+AudioManager *GameEngine::createAudioManager(Bool dummy) { return NEW AudioManagerDummy; }
+
+} // namespace headless
+
+// WinMain.cpp's factory, which GameMain calls: the headless engine.
+GameEngine *CreateGameEngine()
+{
+	return NEW headless::GameEngine;
+}

@@ -56,24 +56,6 @@ target_link_libraries(native_simulation_spatial_test PRIVATE native_simulation_s
 add_test(NAME native_simulation_spatial COMMAND native_simulation_spatial_test)
 target_link_libraries(native_simulation_spatial PUBLIC deps_utility)
 
-# Excluded from ALL: diagnostic production-unit probes may expose porting blockers.
-foreach(unit GameEngine GameLogic)
-    if(unit STREQUAL "GameEngine")
-        set(probe_source Common/GameEngine.cpp)
-    else()
-        set(probe_source GameLogic/System/GameLogic.cpp)
-    endif()
-    add_library(native_probe_${unit} OBJECT EXCLUDE_FROM_ALL
-        ../../GeneralsMD/Code/GameEngine/Source/${probe_source})
-    target_include_directories(native_probe_${unit} PRIVATE
-        ../../GeneralsMD/Code/GameEngine/Include
-        ../../Core/GameEngine/Include
-        ../../Core/Libraries/Source/Lib/Include)
-    target_include_directories(native_probe_${unit} PRIVATE ../../Core/Libraries/Source/WWVegas)
-    target_include_directories(native_probe_${unit} PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-    target_link_libraries(native_probe_${unit} PRIVATE deps_utility gsinterface)
-endforeach()
-
 add_executable(native_key_codes_test key_codes.cpp)
 target_include_directories(native_key_codes_test PRIVATE ../../Core/GameEngine/Include ../../GeneralsMD/Code/GameEngine/Include ../../Core/Libraries/Source/Lib/Include)
 target_link_libraries(native_key_codes_test PRIVATE deps_utility)
@@ -92,23 +74,11 @@ add_executable(native_timestamp_test timestamp.cpp)
 target_include_directories(native_timestamp_test PRIVATE ../../Core/GameEngine/Include)
 add_test(NAME native_timestamp COMMAND native_timestamp_test)
 
-# Deliberately unresolved until the production startup closure is portable.
-# Explicit object inclusion and retained method references prevent a false pass.
-add_executable(native_engine_link_diagnostic EXCLUDE_FROM_ALL
-    link_diagnostic.cpp
-    $<TARGET_OBJECTS:native_probe_GameEngine>
-    $<TARGET_OBJECTS:native_probe_GameLogic>)
-target_include_directories(native_engine_link_diagnostic PRIVATE
-    ../../GeneralsMD/Code/GameEngine/Include ../../Core/GameEngine/Include
-    ../../Core/Libraries/Source/Lib/Include)
-target_include_directories(native_engine_link_diagnostic PRIVATE ../../Core/Libraries/Source/WWVegas ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE
-    core_libraries core_profile_legacy core_debug core_config deps_utility
-    gsinterface Threads::Threads)
 include(startup_strings.cmake)
 include(os_services.cmake)
 include(startup_filesystem.cmake)
 include(startup_ini.cmake)
+include(gameengine.cmake)
 
 add_executable(native_memory_size_test memory_size.cpp)
 target_include_directories(native_memory_size_test PRIVATE ../../Core/GameEngine/Include)

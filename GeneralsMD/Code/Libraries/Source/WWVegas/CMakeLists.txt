@@ -22,6 +22,10 @@ target_include_directories(z_wwvegas INTERFACE
 
 target_link_libraries(z_wwvegas INTERFACE
     core_wwvegas
-    z_ww3d2
     z_wwdownload
 )
+# The renderer (Direct3D 8) is not part of native builds' engine link; its
+# headers stay reachable through the include directories above.
+if(WIN32)
+    target_link_libraries(z_wwvegas INTERFACE z_ww3d2)
+endif()

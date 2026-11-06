@@ -70,7 +70,6 @@ add_executable(native_startup_strings_test startup_strings.cpp Headless/ini_bloc
 target_link_libraries(native_startup_strings_test PRIVATE native_startup_strings)
 rts_native_gc_sections(native_startup_strings_test)
 add_test(NAME native_startup_strings COMMAND native_startup_strings_test)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_strings)
 add_custom_target(check_native_startup_strings
  COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -R "^native_startup_strings$"
  DEPENDS native_startup_strings_test)

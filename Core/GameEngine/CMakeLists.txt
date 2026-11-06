@@ -1212,6 +1212,7 @@ target_include_directories(corei_gameengine_public INTERFACE
     Include
 )
 
+if(WIN32)
 target_link_libraries(corei_gameengine_public INTERFACE
     core_compression
     core_browserdispatch
@@ -1222,6 +1223,15 @@ target_link_libraries(corei_gameengine_public INTERFACE
     gamespy::gamespy
     stlport
 )
+else()
+# Native builds: no COM browser dispatch, minidumper, Direct3D 8 or dbghelp; the
+# engine units compile without them (docs/native-compile-coverage.md).
+target_link_libraries(corei_gameengine_public INTERFACE
+    core_compression
+    gamespy::gamespy
+    stlport
+)
+endif()
 
 # ReactOS ATL for MinGW-w64 only (MSVC uses native ATL)
 if(MINGW)

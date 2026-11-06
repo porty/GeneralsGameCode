@@ -61,7 +61,6 @@ target_link_libraries(native_startup_globaldata PRIVATE gsinterface resources)
 
 # The engine diagnostic links the ported INI and GlobalData closure as well (not
 # a block table: the engine's INIBlockTable.cpp is not ported).
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_globaldata)
 
 # The INI CRC (GameEngine::init's XferCRC): the Xfer base, XferCRC/XferDeepCRC and
 # what Xfer's virtual members name: ScienceStore (Science.cpp, with the store
@@ -77,7 +76,6 @@ add_library(native_startup_xfer STATIC
 target_link_libraries(native_startup_xfer PUBLIC native_startup_globaldata)
 rts_native_startup_slice(native_startup_xfer)
 target_include_directories(native_startup_xfer PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_xfer)
 
 # GameMain's TheFramePacer, and TheNetwork (null: no network implementation).
 add_library(native_startup_framepacer STATIC
@@ -87,7 +85,6 @@ add_library(native_startup_framepacer STATIC
 target_link_libraries(native_startup_framepacer PUBLIC native_startup_xfer)
 rts_native_startup_slice(native_startup_framepacer)
 target_include_directories(native_startup_framepacer PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_framepacer)
 
 # Production XferCRC, Xfer and the INI line CRC against the Windows reference
 # captured from the original code (Reference/reference.sh regenerates it).
@@ -143,7 +140,6 @@ target_link_libraries(native_startup_engineinit PUBLIC native_startup_framepacer
 target_link_libraries(native_startup_strings INTERFACE native_startup_engineinit)
 rts_native_startup_slice(native_startup_engineinit)
 target_include_directories(native_startup_engineinit PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_engineinit)
 
 # GameEngine::init's TheAudio: the device-independent AudioManager (GameAudio.cpp:
 # audio INI, event lookup, volumes, handles), its events (AudioEventRTS,
@@ -173,7 +169,6 @@ else()
 endif()
 rts_native_startup_slice(native_startup_audio)
 target_include_directories(native_startup_audio PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_audio)
 
 # The template stores GameEngine::init loads without the simulation closure:
 # TheRankInfoStore (RankInfo.cpp), ThePlayerTemplateStore (PlayerTemplate.cpp) and
@@ -192,7 +187,6 @@ add_library(native_startup_stores STATIC
 target_link_libraries(native_startup_stores PUBLIC native_startup_audio)
 rts_native_startup_slice(native_startup_stores)
 target_include_directories(native_startup_stores PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_stores)
 # Xfer (in the lower xfer slice) names TheUpgradeCenter: the stores join the
 # static-library cycle that the bottom slice closes.
 target_link_libraries(native_startup_strings INTERFACE native_startup_stores)
@@ -234,7 +228,6 @@ target_link_libraries(native_startup_players PUBLIC native_startup_stores)
 target_include_directories(native_startup_players PRIVATE ../../Core/GameEngine/Include/Precompiled) # PreRTS.h
 rts_native_startup_slice(native_startup_players)
 target_include_directories(native_startup_players PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_players)
 # MessageStream (GameMessage) and the audio manager name ThePlayerList: the player
 # block joins the static-library cycle that the bottom slice closes.
 target_link_libraries(native_startup_strings INTERFACE native_startup_players)
@@ -247,7 +240,7 @@ set_property(TARGET native_startup_strings PROPERTY LINK_INTERFACE_MULTIPLICITY 
 # The unported owners come last in the cycle, after every slice that names them
 # (Headless/unported/: a member is pulled only for symbols no slice defined).
 target_link_libraries(native_startup_strings INTERFACE
- $<$<NOT:$<BOOL:$<TARGET_PROPERTY:RTS_NATIVE_NO_UNPORTED_OWNERS>>>:native_unported_owners>)
+ native_unported_owners)
 
 # The player block over synthetic side and team dictionaries and INI player templates.
 add_executable(native_players_test players.cpp Headless/ini_block_table.cpp)
@@ -270,7 +263,6 @@ add_library(native_startup_factories STATIC
 target_link_libraries(native_startup_factories PUBLIC native_startup_players)
 rts_native_startup_slice(native_startup_factories)
 target_include_directories(native_startup_factories PRIVATE ../../GeneralsMD/Code/Libraries/Source/WWVegas)
-target_link_libraries(native_engine_link_diagnostic PRIVATE native_startup_factories)
 # (Objects of the headless startup, so every startup executable links them: the
 # factory archive's vtables name init.)
 target_sources(native_headless_startup PRIVATE

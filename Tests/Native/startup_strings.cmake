@@ -12,25 +12,24 @@
 # the typeinfo of the polymorphic class it guards, which is emitted only with the
 # class's key function, i.e. by the unit that owns the class. Configure with
 # -DRTS_NATIVE_SLICE_VPTR_CHECK=ON to measure (the link errors list the missing
-# typeinfo). Re-measured in batch 8, with Xfer.cpp, GameAudio.cpp and Upgrade.cpp
-# native (`ninja -k 0 native_tests`):
-# - Clang 19 (b5-clang-asan): AudioManager, Xfer and UpgradeCenter typeinfo now
-#   link; still missing, from units the slices name but do not link: Player (76
-#   references), GameLogic (45), PlayerList (34), View (29), Thing (21),
-#   GameClient, Object, GameState, Drawable, ControlBar (14 each),
-#   PartitionManager, TerrainVisual, ImageCollection, Mouse, Keyboard,
-#   ScriptEngine and ObjectModule (and UpgradeTemplate in the executables that
-#   reach Xfer without the stores slice). A key-function stand-in would emit a
-#   vtable naming every virtual, so none of these can be stubbed short of a port.
-# - GCC 14 with ASan additionally keeps every UBSan type descriptor of a linked
-#   unit alive (its ASan global descriptor array spans the unit), so even uncalled
-#   code needs typeinfo: the Clang list plus DisplayString (118), Display,
-#   ThingFactory, ThingTemplate, SpecialPowerStore, GameInfo, RecorderClass, the
-#   weapon/OCL/FX/damage FX/armor stores, ParticleSystemManager, Anim2DCollection
-#   and AcademyStats.
-# The exemption therefore stays for both compilers. Revisit for Clang when
-# PlayerList/Player, GameLogic, GameClient and the Thing/Object block are native,
-# and for GCC when the slice links whole subsystems. PUBLIC: consumers include
+# typeinfo). Re-measured in batch 9, with the player block (Player, PlayerList,
+# Team, SidesList, Dict), FunctionLexicon, ModuleFactory and MessageStream native
+# (`ninja -k 0 native_tests`; every slice executable fails to link):
+# - Clang 19 (b5-clang-asan): Player, PlayerList and Team typeinfo now link, but
+#   the player block names more of the simulation than it removed: 34 classes
+#   are missing, led by Object (448 references), GameLogic (354), Thing (268),
+#   ScriptEngine (169), AIPlayer (132), ThingTemplate (122), Script (108),
+#   ControlBar, Waypoint, Drawable, View, StealthUpdate, AI, GameClient,
+#   PartitionManager and GameInfo. A key-function stand-in would emit a vtable
+#   naming every virtual, so none of these can be stubbed short of a port.
+# - GCC 14 with ASan also keeps every UBSan type descriptor of a linked unit
+#   alive (its ASan global descriptor array spans the unit), so even uncalled
+#   code needs typeinfo: 61 classes, the Clang list plus DisplayString,
+#   DamageInfo, LocomotorSet, the special power, weapon and particle stores,
+#   Eva, Radar, Display, ImageCollection, the partition filters and dock updates.
+# The exemption therefore stays for both compilers: it can go for Clang only
+# once GameLogic, ScriptEngine, AIPlayer and the Thing/Object block are native,
+# and for GCC when the slices link whole subsystems. PUBLIC: consumers include
 # the same headers.
 function(rts_native_startup_slice target)
  target_link_libraries(${target} PUBLIC core_libraries core_config)

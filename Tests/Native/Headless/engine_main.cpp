@@ -18,8 +18,8 @@
 //       as above with a synthetic map (Maps/NativeTest/NativeTest.map, written
 //       in the DataChunk format: a 16x16 height ramp with a border, blend tile
 //       data with one cliff cell, the world dict, two sides and two teams,
-//       objects, two linked waypoints and the global lighting), started with
-//       -file as GameEngine::init allows; after the frames the map's terrain
+//       objects, two linked waypoints and the global lighting), started as
+//       GameEngine::init starts a -file map; after the frames the map's terrain
 //       logic, objects, sides and waypoints are checked against the file.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
@@ -49,6 +49,7 @@
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/Radar.h"
+#include "Common/RandomValue.h"
 #include "Common/Recorder.h"
 #include "Common/Science.h"
 #include "Common/SpecialPower.h"
@@ -727,12 +728,7 @@ int main(int argc, char **argv)
 			root = (std::filesystem::temp_directory_path() / "native_headless_engine").string();
 		writeFixture(root);
 		if (map)
-		{
 			writeFile(root, "Maps/NativeTest/NativeTest.map", syntheticMap());
-			extra.push_back("-file");
-			// CommandLine turns the short form into Maps\\NativeTest\\NativeTest.map.
-			extra.push_back("Maps\\NativeTest.map");
-		}
 		return launch(argv[0], std::filesystem::absolute(root).string(), extra);
 	}
 
@@ -753,6 +749,21 @@ int main(int argc, char **argv)
 	TheGameEngine->init();
 	s_inInit = false;
 	std::printf("engine: GameEngine::init returned (%d assertion(s))\n", s_assertions);
+	if (map)
+	{
+		// What GameEngine::init does for "-file Maps\\NativeTest.map" (a debug-only
+		// option, so release builds start the map here the same way): no shell
+		// map or intro, the pending file, and a single player MSG_NEW_GAME that
+		// the first frame's GameLogic::update turns into startNewGame.
+		TheWritableGlobalData->m_shellMapOn = FALSE;
+		TheWritableGlobalData->m_playIntro = FALSE;
+		TheWritableGlobalData->m_pendingFile = "Maps\\NativeTest\\NativeTest.map";
+		GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_NEW_GAME );
+		msg->appendIntegerArgument(GAME_SINGLE_PLAYER);
+		msg->appendIntegerArgument(DIFFICULTY_NORMAL);
+		msg->appendIntegerArgument(0);
+		InitRandom(0);
+	}
 	reportSubsystems();
 	const int subsystems = int(sizeof(kInitOrder) / sizeof(kInitOrder[0]));
 	const int created = countCreated();

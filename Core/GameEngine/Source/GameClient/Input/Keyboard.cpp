@@ -340,16 +340,18 @@ void Keyboard::initKeyNames()
 
 	_set_keyname_(L' ',		L' ',		L'\0',	KEY_SPACE  );
 
+	LanguageID currentLanguage = OurLanguage;
+#ifdef _WIN32
 	HKL kLayout = GetKeyboardLayout(0);
 
 	Int low = (Int)(uintptr_t)kLayout & 0xFFFF;
-	LanguageID currentLanguage = OurLanguage;
 	if(low == 0x040c ||
 		 low == 0x080c ||
 		 low == 0x0c0c ||
 		 low == 0x100c ||
 		 low == 0x140c)
 		currentLanguage = LANGUAGE_ID_FRENCH;
+#endif // natively the key names follow the game language; no French layout detection
 
 	switch( currentLanguage )
 	{

@@ -67,7 +67,11 @@
 // DEFINES ////////////////////////////////////////////////////////////////////
 // Sets up the user's OS set doubleclick time so if they don't like it... they can
 // change it in their OS.
+#ifdef _WIN32
 static UnsignedInt doubleClickTime = GetDoubleClickTime();
+#else
+static UnsignedInt doubleClickTime = 500; // the Windows default, in milliseconds
+#endif
 
 // PRIVATE TYPES //////////////////////////////////////////////////////////////
 typedef struct _AddMessageStruct

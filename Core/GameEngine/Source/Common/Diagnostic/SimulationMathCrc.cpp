@@ -25,6 +25,9 @@
 #include "GameLogic/FPUControl.h"
 
 #include <math.h>
+#ifndef _WIN32
+#include <fenv.h>
+#endif
 
 static void appendSimulationMathCrc(XferCRC &xfer)
 {
@@ -65,7 +68,11 @@ UnsignedInt SimulationMathCrc::calculate()
 
     appendSimulationMathCrc(xfer);
 
+#ifdef _WIN32
     _fpreset();
+#else
+    fesetenv(FE_DFL_ENV); // the default environment, as _fpreset restores
+#endif
 
     xfer.close();
 

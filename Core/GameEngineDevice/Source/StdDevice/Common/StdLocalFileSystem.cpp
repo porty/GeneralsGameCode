@@ -234,7 +234,13 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 	// The default iterator constructor creates an end iterator
 	for (; iter != std::filesystem::directory_iterator(); ++iter)	{
 		std::string filenameStr = iter->path().filename().string();
-		if (!iter->is_directory() && iter->path().extension() == searchExt &&
+#ifdef _WIN32
+		const bool extensionMatches = iter->path().extension() == searchExt;
+#else
+		// Case-insensitive like FindFirstFile: "*.ini" also finds "FOO.INI".
+		const bool extensionMatches = stricmp(iter->path().extension().string().c_str(), searchExt.string().c_str()) == 0;
+#endif
+		if (!iter->is_directory() && extensionMatches &&
 			(strcmp(filenameStr.c_str(), ".") != 0 && strcmp(filenameStr.c_str(), "..") != 0)) {
 			// if we haven't already, add this filename to the list.
 			// a stl set should only allow one copy of each filename

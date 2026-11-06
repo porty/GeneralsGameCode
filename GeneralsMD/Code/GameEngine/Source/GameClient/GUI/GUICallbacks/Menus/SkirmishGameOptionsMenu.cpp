@@ -465,7 +465,7 @@ Bool sandboxOk = FALSE;
 static void startPressed()
 {
 
-	BOOL isReady = FALSE;
+	Bool isReady = FALSE;
 	Int playerCount = TheSkirmishGameInfo->getNumPlayers();
 	AsciiString lowerMap = TheSkirmishGameInfo->getMap();
 	lowerMap.toLower();

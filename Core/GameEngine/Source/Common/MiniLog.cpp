@@ -29,19 +29,31 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/MiniLog.h"
+#ifndef _WIN32
+#include "Utility/executable_path.h"
+#endif
 
 #ifdef DEBUG_LOGGING
 
 LogClass::LogClass(const char *fname)
 {
 	char buffer[ _MAX_PATH ];
+#ifdef _WIN32
 	GetModuleFileName( nullptr, buffer, sizeof( buffer ) );
+#else
+	if (!getExecutablePath( buffer, sizeof( buffer ) ))
+		buffer[0] = '\0';
+#endif
 	if (char *pEnd = getLastPathSeparator(buffer))
 	{
 		*pEnd = 0;
 	}
 	// TheSuperHackers @fix Caball009 03/06/2025 Don't use AsciiString here anymore because its memory allocator may not have been initialized yet.
+#ifdef _WIN32
 	const std::string fullPath = std::string(buffer) + "\\" + fname;
+#else
+	const std::string fullPath = std::string(buffer) + "/" + fname;
+#endif
 	m_fp = fopen(fullPath.c_str(), "wt");
 }
 

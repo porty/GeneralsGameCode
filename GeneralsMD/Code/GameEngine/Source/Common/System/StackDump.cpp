@@ -24,7 +24,9 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
-#if defined(RTS_DEBUG) || defined(IG_DEBUG_STACKTRACE)
+// Windows-only by design (dbghelp, CONTEXT, x86 registers): natively Debug.cpp
+// writes crash reports without a stack and never includes Common/StackDump.h.
+#if defined(_WIN32) && (defined(RTS_DEBUG) || defined(IG_DEBUG_STACKTRACE))
 
 #pragma pack(push, 8)
 

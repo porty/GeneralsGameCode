@@ -25,6 +25,9 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/crc.h"
+#ifndef _WIN32
+#include "Utility/sysinfo_compat.h" // GetUserNameA, GetComputerNameA
+#endif
 #include "Common/GameState.h"
 #include "Common/Registry.h"
 #include "GameNetwork/LANAPI.h"
@@ -113,7 +116,7 @@ void LANAPI::init()
 
 #if TELL_COMPUTER_IDENTITY_IN_LAN_LOBBY
 	char userName[UNLEN + 1];
-	DWORD bufSize = ARRAY_SIZE(userName);
+	unsigned long bufSize = ARRAY_SIZE(userName); // DWORD
 	if (GetUserNameA(userName, &bufSize))
 	{
 		m_userName.set(userName, bufSize - 1);

@@ -39,6 +39,9 @@
 #include "Common/GlobalData.h"
 #include "GameClient/Image.h"
 #include "Common/NameKeyGenerator.h"
+#ifndef _WIN32
+#include "Common/LocalFileSystem.h"
+#endif
 
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
 const FieldParse Image::m_imageFieldParseTable[] =
@@ -247,6 +250,7 @@ void ImageCollection::load( Int textureSize )
 	char buffer[ _MAX_PATH ];
 	INI ini;
 	// first load in the user created mapped image files if we have them.
+#ifdef _WIN32
 	WIN32_FIND_DATA findData;
 	AsciiString userDataPath;
 	if(TheGlobalData)
@@ -260,6 +264,17 @@ void ImageCollection::load( Int textureSize )
 			ini.loadDirectory(userDataPath, INI_LOAD_OVERWRITE, nullptr );
 		}
 	}
+#else
+	if(TheGlobalData && TheLocalFileSystem)
+	{
+		AsciiString userDataPath;
+		userDataPath.format("%sINI\\MappedImages",TheGlobalData->getPath_UserData().str());
+		FilenameList userFiles;
+		TheLocalFileSystem->getFileListInDirectory(AsciiString::TheEmptyString, userDataPath, "*.ini", userFiles, FALSE);
+		if(!userFiles.empty())
+			ini.loadDirectory(userDataPath, INI_LOAD_OVERWRITE, nullptr );
+	}
+#endif
 
 	// construct path to the mapped images folder of the correct texture size
 	sprintf( buffer, "Data\\INI\\MappedImages\\TextureSize_%d", textureSize );

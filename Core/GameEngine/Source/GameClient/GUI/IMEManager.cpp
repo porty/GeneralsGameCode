@@ -47,7 +47,9 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#ifdef _WIN32
 #include "mbstring.h"
+#endif
 
 #include "Common/Debug.h"
 #include "Common/Language.h"
@@ -61,6 +63,50 @@
 #include "GameClient/Color.h"
 #include "Common/NameKeyGenerator.h"
 
+
+#ifndef _WIN32
+
+// Natively there is no input method editor (Win32 IMM): text entry takes the
+// characters the keyboard delivers. The null manager composes nothing, so
+// GadgetTextEntry and the text entry draw code never show a composition.
+class NullIMEManager : public IMEManagerInterface
+{
+	public:
+		virtual void init() override {}
+		virtual void reset() override {}
+		virtual void update() override {}
+		virtual void attach( GameWindow *window ) override { m_window = window; }
+		virtual void detach() override { m_window = nullptr; }
+		virtual void enable() override { m_enabled = TRUE; }
+		virtual void disable() override { m_enabled = FALSE; }
+		virtual Bool isEnabled() override { return m_enabled; }
+		virtual Bool isAttachedTo( GameWindow *window ) override { return m_window == window; }
+		virtual GameWindow* getWindow() override { return m_window; }
+		virtual Bool isComposing() override { return FALSE; }
+		virtual void getCompositionString( UnicodeString &string ) override { string.clear(); }
+		virtual Int getCompositionCursorPosition() override { return 0; }
+		virtual Int getIndexBase() override { return 1; }
+		virtual Int getCandidateCount() override { return 0; }
+		virtual const UnicodeString* getCandidate( Int index ) override { return nullptr; }
+		virtual Int getSelectedCandidateIndex() override { return 0; }
+		virtual Int getCandidatePageSize() override { return 0; }
+		virtual Int getCandidatePageStart() override { return 0; }
+		virtual Bool serviceIMEMessage( void *windowsHandle, UnsignedInt message, Int wParam, Int lParam ) override { return FALSE; }
+		virtual Int result() override { return 0; }
+
+	private:
+		GameWindow *m_window = nullptr;
+		Bool m_enabled = TRUE;
+};
+
+IMEManagerInterface *TheIMEManager = nullptr;
+
+IMEManagerInterface *CreateIMEManagerInterface()
+{
+	return NEW NullIMEManager;
+}
+
+#else // _WIN32
 
 //----------------------------------------------------------------------------
 //         Externals
@@ -1605,3 +1651,4 @@ void IMEManager::updateStatusWindow()
 
 }
 
+#endif // _WIN32

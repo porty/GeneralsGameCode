@@ -48,6 +48,9 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/LocalFileSystem.h"
+#ifndef _WIN32
+#include "Utility/fileapi_compat.h" // CopyFile, FormatMessageW
+#endif
 #include "Common/MessageStream.h"
 #include "Common/Recorder.h"
 #include "GameClient/GadgetListBox.h"

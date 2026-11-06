@@ -23,6 +23,7 @@
 //#include "../resource.h"       // main symbols
 
 #include <cstddef>
+#include <ctime>
 #ifdef _WIN32
 #include <winsock.h>
 #else
@@ -79,7 +80,7 @@ private:
 	int		m_iStatus;
 
 	int		m_sendNewPortStatus;
-	int		m_findStart;
+	time_t	m_findStart;								// FindFile's start time; time_t, not truncated
 
 	int		SendData( char * pData, int iSize );
 	int		RecvData( char * pData, int iSize );

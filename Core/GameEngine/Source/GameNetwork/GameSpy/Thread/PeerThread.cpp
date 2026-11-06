@@ -1084,7 +1084,7 @@ static void AuthenticateCDKeyCallback
 	void * param
 )
 {
-	DEBUG_LOG(("CD Key Result: %s (%d) %X", message, result, param));
+	DEBUG_LOG(("CD Key Result: %s (%d) %p", message, result, param));
 #ifdef SERVER_DEBUGGING
 	CheckServers(peer);
 #endif // SERVER_DEBUGGING
@@ -1435,7 +1435,7 @@ void PeerThreadClass::Thread_Function()
 				}
 				m_isHosting = false;
 				m_localRoomID = m_groupRoomID;
-				DEBUG_LOG(("Requesting to join room %d in thread %X", m_localRoomID, this));
+				DEBUG_LOG(("Requesting to join room %d in thread %p", m_localRoomID, this));
 				peerJoinGroupRoom( peer, incomingRequest.groupRoom.id, joinRoomCallback, (void *)this, PEERTrue );
 				break;
 
@@ -1995,7 +1995,7 @@ void PeerThreadClass::doQuickMatch( PEER peer )
 						peerLeaveRoom( peer, StagingRoom, nullptr ); m_isHosting = false;
 						m_localRoomID = m_groupRoomID;
 						m_roomJoined = false;
-						DEBUG_LOG(("Requesting to join room %d in thread %X", m_localRoomID, this));
+						DEBUG_LOG(("Requesting to join room %d in thread %p", m_localRoomID, this));
 						peerJoinGroupRoom( peer, m_localRoomID, joinRoomCallback, (void *)this, PEERTrue );
 						if (m_roomJoined)
 						{
@@ -2175,7 +2175,7 @@ static void joinRoomCallback(PEER peer, PEERBool success, PEERJoinResult result,
 	PeerThreadClass *t = (PeerThreadClass *)param;
 	if (!t)
 		return;
-	DEBUG_LOG(("Room id was %d from thread %X", t->getLocalRoomID(), t));
+	DEBUG_LOG(("Room id was %d from thread %p", t->getLocalRoomID(), t));
 	DEBUG_LOG(("Current staging server name is [%ls]", t->getLocalStagingServerName().c_str()));
 	DEBUG_LOG(("Room type is %d (GroupRoom=%d, StagingRoom=%d, TitleRoom=%d)", roomType, GroupRoom, StagingRoom, TitleRoom));
 
@@ -2245,7 +2245,7 @@ static void listGroupRoomsCallback(PEER peer, PEERBool success,
 														int maxWaiting, int numGames,
 														int numPlaying, void * param)
 {
-	DEBUG_LOG(("listGroupRoomsCallback, success=%d, server=%X, groupID=%d", success, server, groupID));
+	DEBUG_LOG(("listGroupRoomsCallback, success=%d, server=%p, groupID=%d", success, server, groupID));
 #ifdef SERVER_DEBUGGING
 	CheckServers(peer);
 #endif // SERVER_DEBUGGING
@@ -2258,7 +2258,7 @@ static void listGroupRoomsCallback(PEER peer, PEERBool success,
 
 	if (success)
 	{
-		DEBUG_LOG(("Saw group room of %d (%s) at address %X %X", groupID, name, server, (server)?server->keyvals:0));
+		DEBUG_LOG(("Saw group room of %d (%s) at address %p %p", groupID, name, server, (server)?server->keyvals:0));
 		PeerResponse resp;
 		resp.peerResponseType = PeerResponse::PEERRESPONSE_GROUPROOM;
 		resp.groupRoom.id = groupID;
@@ -2618,7 +2618,7 @@ static void roomKeyChangedCallback(PEER peer, RoomType roomType, const char *nic
 	DEBUG_ASSERTCRASH(t, ("No Peer thread!"));
 	if (!t || !nick || !key || !val)
 	{
-		DEBUG_ASSERTCRASH(nick && strcmp(nick,"(END)")==0, ("roomKeyChangedCallback bad values = nick:%X:%s, key:%X:%s, val:%X:%s", nick, nick, key, key, val, val));
+		DEBUG_ASSERTCRASH(nick && strcmp(nick,"(END)")==0, ("roomKeyChangedCallback bad values = nick:%p:%s, key:%p:%s, val:%p:%s", nick, nick, key, key, val, val));
 		return;
 	}
 
@@ -2651,7 +2651,7 @@ void getRoomKeysCallback(PEER peer, PEERBool success, RoomType roomType, const c
 	DEBUG_ASSERTCRASH(t, ("No Peer thread!"));
 	if (!t || !nick || !num || !success || !keys || !values)
 	{
-		DEBUG_ASSERTCRASH(!nick || strcmp(nick,"(END)")==0, ("getRoomKeysCallback bad key/value %X/%X, nick=%s", keys, values, nick));
+		DEBUG_ASSERTCRASH(!nick || strcmp(nick,"(END)")==0, ("getRoomKeysCallback bad key/value %p/%p, nick=%s", keys, values, nick));
 		return;
 	}
 
@@ -2851,14 +2851,14 @@ static void listingGamesCallback(PEER peer, PEERBool success, const char * name,
 			cmdStr = "PEER_COMPLETE";
 			break;
 	}
-	DEBUG_LOG(("listingGamesCallback() - doing command %s on server %X", cmdStr.str(), server));
+	DEBUG_LOG(("listingGamesCallback() - doing command %s on server %p", cmdStr.str(), server));
 #endif // DEBUG_LOGGING
 
 //	PeerThreadClass *t = (PeerThreadClass *)param;
 	DEBUG_ASSERTCRASH(name || msg==PEER_CLEAR || msg==PEER_COMPLETE, ("Game has no name!"));
 	if (!t || !success || (!name && (msg == PEER_ADD || msg == PEER_UPDATE)))
 	{
-		DEBUG_LOG(("Bailing from listingGamesCallback() - success=%d, name=%X, server=%X, msg=%X", success, name, server, msg));
+		DEBUG_LOG(("Bailing from listingGamesCallback() - success=%d, name=%p, server=%p, msg=%p", success, name, server, msg));
 		return;
 	}
 	if (!name)

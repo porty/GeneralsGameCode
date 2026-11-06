@@ -22,7 +22,7 @@ endfunction()
 # The headless device layer: what a native process supplies in place of the
 # W3D, Win32 and Miles devices and of WinMain (Headless/device/). Engine
 # owners are linked from the engine objects, never stood in for.
-add_library(native_headless_device STATIC
+add_library(native_headless_device OBJECT
  Headless/device/headless_game_engine.cpp
  Headless/device/headless_draw_modules.cpp
  Headless/device/headless_terrain.cpp
@@ -37,6 +37,15 @@ add_library(native_headless_device STATIC
  ../../Core/Libraries/Source/WWVegas/WW3D2/texturefiltermode.cpp)
 rts_native_like_gameengine(native_headless_device)
 target_link_libraries(native_headless_device PUBLIC ${rts_native_engine_link_libraries})
+
+# The native engine library: every z_gameengine object (the game target's own
+# build) and the headless device layer in one archive, so the linker resolves
+# the engine and the device layer against each other and takes only what an
+# executable needs. Tests and drivers link it; nothing stands in for an engine
+# owner (batch 12 retired the startup slices and Headless/unported/).
+add_library(native_engine STATIC $<TARGET_OBJECTS:z_gameengine> $<TARGET_OBJECTS:native_headless_device>)
+rts_native_like_gameengine(native_engine)
+target_link_libraries(native_engine PUBLIC ${rts_native_engine_link_libraries})
 
 # The link closure of the whole engine library without the device layer: every
 # unresolved symbol is one the device layer (or WinMain) must supply. Counted by
@@ -53,9 +62,10 @@ target_link_libraries(native_engine_link_diagnostic PRIVATE ${rts_native_engine_
 # executable cannot pass) and then runs it.
 add_executable(native_engine_link_check
  link_diagnostic.cpp
- $<TARGET_OBJECTS:z_gameengine>)
+ $<TARGET_OBJECTS:z_gameengine>
+ $<TARGET_OBJECTS:native_headless_device>)
 rts_native_like_gameengine(native_engine_link_check)
-target_link_libraries(native_engine_link_check PRIVATE native_headless_device)
+target_link_libraries(native_engine_link_check PRIVATE ${rts_native_engine_link_libraries})
 add_test(NAME native_engine_link_check
  COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DEXECUTABLE=$<TARGET_FILE:native_engine_link_check> -DNM=${CMAKE_NM}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/engine_link_check.cmake)
@@ -64,9 +74,9 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
-add_executable(native_headless_engine Headless/engine_main.cpp $<TARGET_OBJECTS:z_gameengine>)
+add_executable(native_headless_engine Headless/engine_main.cpp)
 rts_native_like_gameengine(native_headless_engine)
-target_link_libraries(native_headless_engine PRIVATE native_headless_device)
+target_link_libraries(native_headless_engine PRIVATE native_engine)
 add_test(NAME native_headless_engine
  COMMAND native_headless_engine --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_root --frames 3)
 # The driver's exit status is the verdict (all 46 subsystems, the frames, the

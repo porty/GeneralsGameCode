@@ -2,6 +2,7 @@
 // loopback interface, datagrams both ways, the non-blocking empty read, the
 // WinSock-style status codes and the socket options.
 #include "Utility/compat.h"
+#include "Headless/headless_startup.h"
 #include "Precompiled/BasePrecomp.h"
 #include "Precompiled/PreRTSPortable.h"
 #include "Common/GameMemory.h"
@@ -12,24 +13,8 @@
 #include <cstring>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
-SubsystemInterfaceList *TheSubsystemList = nullptr;
-CriticalSection poolLock, dmaLock, asciiLock, unicodeLock;
-CriticalSection *TheMemoryPoolCriticalSection = &poolLock;
-CriticalSection *TheDmaCriticalSection = &dmaLock;
-CriticalSection *TheAsciiStringCriticalSection = &asciiLock;
-CriticalSection *TheUnicodeStringCriticalSection = &unicodeLock;
-#ifdef ALLOW_DEBUG_UTILS
-DEBUG_EXTERN_C void GameDebugInit(int flags)
-{
- if (DebugGetFlags() == 0) DebugInit(flags);
-}
-#endif
-#ifndef DISABLE_GAMEMEMORY
-void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
-void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)
-{ *count = 0; *params = nullptr; }
-void userMemoryManagerInitPools() {}
-#endif
+// The engine's WinMain memory setup: critical sections, then initMemoryManager
+// with the production pool tables and GameDebugInit (headless::Startup).
 
 static const UnsignedInt LOOPBACK = 0x7f000001; // host order, as the engine passes it
 
@@ -47,7 +32,8 @@ static Int readWithin(UDP &socket, unsigned char *buffer, UnsignedInt size, sock
 
 int main()
 {
- initMemoryManager();
+ headless::Startup startup;
+ startup.initMemory();
  {
   UDP a, b;
   CHECK(a.Bind(LOOPBACK, 0) == UDP::OK);
@@ -89,6 +75,7 @@ int main()
   UDP c;
   CHECK(c.Bind(LOOPBACK, aPort) != UDP::OK);
  }
- shutdownMemoryManager();
+ startup.shutdownFileSystems(); // GlobalData, which GameDebugInit created
+ startup.shutdownMemory();
  return 0;
 }

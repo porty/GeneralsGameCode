@@ -1,6 +1,7 @@
 // Production WorkerProcess.cpp natively (posix_spawn): output capture, exit
 // codes, Windows-style command line splitting, kill, and a failed start.
 #include "Utility/compat.h"
+#include "Headless/headless_startup.h"
 #include "Precompiled/BasePrecomp.h"
 #include "Precompiled/PreRTSPortable.h"
 #include "Common/GameMemory.h"
@@ -12,24 +13,8 @@
 #include <cstring>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
-SubsystemInterfaceList *TheSubsystemList = nullptr;
-CriticalSection poolLock, dmaLock, asciiLock, unicodeLock;
-CriticalSection *TheMemoryPoolCriticalSection = &poolLock;
-CriticalSection *TheDmaCriticalSection = &dmaLock;
-CriticalSection *TheAsciiStringCriticalSection = &asciiLock;
-CriticalSection *TheUnicodeStringCriticalSection = &unicodeLock;
-#ifdef ALLOW_DEBUG_UTILS
-DEBUG_EXTERN_C void GameDebugInit(int flags)
-{
- if (DebugGetFlags() == 0) DebugInit(flags);
-}
-#endif
-#ifndef DISABLE_GAMEMEMORY
-void userMemoryAdjustPoolSize(const char *, Int&, Int&) {}
-void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)
-{ *count = 0; *params = nullptr; }
-void userMemoryManagerInitPools() {}
-#endif
+// The engine's WinMain memory setup: critical sections, then initMemoryManager
+// with the production pool tables and GameDebugInit (headless::Startup).
 
 static void runToEnd(WorkerProcess &worker)
 {
@@ -44,7 +29,8 @@ static void runToEnd(WorkerProcess &worker)
 
 int main()
 {
- initMemoryManager();
+ headless::Startup startup;
+ startup.initMemory();
  {
   // Output on stdout and stderr, \r replaced as on Windows, the exit code.
   WorkerProcess worker;
@@ -75,6 +61,7 @@ int main()
   CHECK(!missing.isRunning());
   CHECK(!WorkerProcess().startProcess(UnicodeString(L"   ")));
  }
- shutdownMemoryManager();
+ startup.shutdownFileSystems(); // GlobalData, which GameDebugInit created
+ startup.shutdownMemory();
  return 0;
 }

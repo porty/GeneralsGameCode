@@ -17,11 +17,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// This executable plays the ported dx8wrapper.cpp: it defines that owner's globals
-// itself, so the linker must not pull Headless/unported/dx8wrapper.cpp from
-// native_unported_owners (a duplicate definition would fail the link).
-bool DX8Wrapper_IsWindowed = true;
-Int DX8Wrapper_PreserveFPU = 0;
+// DX8Wrapper_IsWindowed and DX8Wrapper_PreserveFPU (the renderer's globals that
+// CommandLine sets) are the headless device layer's (renderer_globals.cpp).
+extern bool DX8Wrapper_IsWindowed;
+extern Int DX8Wrapper_PreserveFPU;
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
 

@@ -1,0 +1,176 @@
+# Tests of production engine units over the native engine library (native_engine:
+# every z_gameengine object and the headless device layer, gameengine.cmake).
+# Until batch 12 these linked "startup slices", subsets of the engine sources with
+# headless registries and stand-ins for the owners a slice did not include
+# (Headless/unported/); each test now links the engine itself, so a test sees
+# the production INI block table, module and function registries and owners.
+#
+# The INI reader tests (startup_ini, xfer_crc, factories) parse their own block
+# types: each defines findINIBlockParse, the only symbol of the engine's
+# INIBlockTable.cpp, so that archive member is not linked into them.
+
+function(rts_native_engine_test target)
+ rts_native_like_gameengine(${target})
+ target_link_libraries(${target} PRIVATE native_headless_startup native_engine)
+endfunction()
+
+# The step-by-step WinMain/GameEngine::init helper (Headless/headless_startup.cpp)
+# shared by the tests and native_headless_main.
+add_library(native_headless_startup STATIC Headless/headless_startup.cpp)
+rts_native_like_gameengine(native_headless_startup)
+target_include_directories(native_headless_startup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(native_headless_startup PUBLIC native_engine)
+
+# Strings, name keys and the allocator (WinMain's memory setup).
+add_executable(native_startup_strings_test startup_strings.cpp)
+rts_native_engine_test(native_startup_strings_test)
+add_test(NAME native_startup_strings COMMAND native_startup_strings_test)
+
+# WorkerProcess.cpp (replay simulation workers, posix_spawn).
+add_executable(native_worker_process_test worker_process.cpp)
+rts_native_engine_test(native_worker_process_test)
+add_test(NAME native_worker_process COMMAND native_worker_process_test)
+set_tests_properties(native_worker_process PROPERTIES TIMEOUT 30)
+
+# udp.cpp natively over Utility/socket_compat.h, on the loopback interface.
+add_executable(native_udp_loopback_test udp_loopback.cpp)
+rts_native_engine_test(native_udp_loopback_test)
+add_test(NAME native_udp_loopback COMMAND native_udp_loopback_test)
+set_tests_properties(native_udp_loopback PROPERTIES TIMEOUT 30)
+
+# WWDownload FTP.cpp (z_wwdownload, the game's own object): the non-blocking
+# connect of Cftp::ConnectToServer against a loopback server.
+add_executable(native_ftp_connect_test ftp_connect.cpp)
+target_include_directories(native_ftp_connect_test PRIVATE ../../Core/Libraries/Source/WWVegas)
+target_link_libraries(native_ftp_connect_test PRIVATE z_wwdownload deps_utility Threads::Threads ${CMAKE_DL_LIBS})
+add_test(NAME native_ftp_connect COMMAND native_ftp_connect_test)
+set_tests_properties(native_ftp_connect PROPERTIES TIMEOUT 30)
+
+# The file systems: FileSystem, the Std local and BIG archive back ends.
+add_executable(native_startup_filesystem_test startup_filesystem.cpp)
+rts_native_engine_test(native_startup_filesystem_test)
+add_test(NAME native_startup_filesystem COMMAND native_startup_filesystem_test)
+set_tests_properties(native_startup_filesystem PROPERTIES TIMEOUT 30)
+
+# Native paths in the startup units: per-user instance lock, nested user data
+# folder, Windows-style -mod paths.
+add_executable(native_startup_paths_test startup_paths.cpp)
+rts_native_engine_test(native_startup_paths_test)
+add_test(NAME native_startup_paths COMMAND native_startup_paths_test)
+set_tests_properties(native_startup_paths PROPERTIES TIMEOUT 30)
+
+# WinMain and GameEngine::init step by step (native_headless_engine runs the
+# whole GameEngine::init): the instance lock, the INI CRC over the startup INI,
+# the pool report and the no-assets failure.
+add_executable(native_headless_main Headless/headless_main.cpp)
+rts_native_engine_test(native_headless_main)
+add_test(NAME native_headless_main_selftest COMMAND native_headless_main --selftest)
+# Without Zero Hour data the entry must fail rather than report a started engine.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)
+add_test(NAME native_headless_main_no_assets
+ COMMAND native_headless_main --root ${CMAKE_CURRENT_BINARY_DIR}/headless_empty_root)
+set_tests_properties(native_headless_main_no_assets PROPERTIES WILL_FAIL TRUE)
+# GlobalData creates its user data folder (~/.local/share/...); keep it in the build tree.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/headless_user_data)
+set_tests_properties(native_headless_main_no_assets PROPERTIES
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/headless_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/headless_user_data")
+# The production pool usage report (peak/unused KB per pool) at native object sizes.
+add_test(NAME native_headless_main_pool_report
+ COMMAND native_headless_main --selftest --pool-report ${CMAKE_CURRENT_BINARY_DIR}/headless_pool_usage)
+# A second concurrent client: refused as a single-instance client (WinMain's
+# bail-out), allowed as a multi-instance one (-replay selects it and skips the
+# primary instance, so the run is instance 2).
+add_test(NAME native_headless_main_second_instance COMMAND native_headless_main --hold-instance --selftest)
+set_tests_properties(native_headless_main_second_instance PROPERTIES
+ PASS_REGULAR_EXPRESSION "WinMain: client instance +failed: another instance is running"
+ FAIL_REGULAR_EXPRESSION "runtime error|AddressSanitizer|LeakSanitizer|unexpected assertion")
+add_test(NAME native_headless_main_multi_instance
+ COMMAND native_headless_main --hold-instance --selftest -replay NoSuchReplay.rep)
+set_tests_properties(native_headless_main_multi_instance PROPERTIES PASS_REGULAR_EXPRESSION "instance 2 \\(multi-instance\\)")
+set_tests_properties(native_headless_main_multi_instance PROPERTIES FAIL_REGULAR_EXPRESSION "selftest failed|unexpected assertion|runtime error|AddressSanitizer|LeakSanitizer")
+# Each run takes the per-user instance lock: give every test its own lock
+# directory so parallel runs (and a game running on the host) do not collide.
+foreach(test native_headless_main_selftest native_headless_main_no_assets native_headless_main_pool_report
+  native_headless_main_second_instance native_headless_main_multi_instance)
+ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/instance_lock/${test})
+ set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/instance_lock/${test}")
+ set_property(TEST ${test} PROPERTY TIMEOUT 30)
+endforeach()
+
+# The INI reader over test block types (its own findINIBlockParse).
+add_executable(native_startup_ini_test startup_ini.cpp)
+rts_native_engine_test(native_startup_ini_test)
+add_test(NAME native_startup_ini COMMAND native_startup_ini_test)
+set_tests_properties(native_startup_ini PROPERTIES TIMEOUT 30)
+
+# The same reader with Real parsed by the legacy sscanf path, which INI.cpp selects
+# where floating point std::from_chars is unavailable (libc++ before LLVM 20,
+# Apple deployment targets), so both paths run on every host: this executable
+# compiles its own INI.cpp, so the engine archive's is not linked.
+add_executable(native_startup_ini_float_fallback_test startup_ini.cpp ../../Core/GameEngine/Source/Common/INI/INI.cpp)
+rts_native_engine_test(native_startup_ini_float_fallback_test)
+set_source_files_properties(../../Core/GameEngine/Source/Common/INI/INI.cpp TARGET_DIRECTORY native_startup_ini_float_fallback_test
+ PROPERTIES COMPILE_DEFINITIONS USE_STD_FROM_CHARS_FLOAT_PARSING=0)
+add_test(NAME native_startup_ini_float_fallback COMMAND native_startup_ini_float_fallback_test)
+set_tests_properties(native_startup_ini_float_fallback PROPERTIES TIMEOUT 30)
+
+# XferCRC, Xfer and the INI line CRC against the Windows reference captured from
+# the original code (Reference/reference.sh regenerates it).
+add_executable(native_xfer_crc_test xfer_crc.cpp)
+rts_native_engine_test(native_xfer_crc_test)
+add_test(NAME native_xfer_crc
+ COMMAND native_xfer_crc_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/xfer_crc_windows.txt)
+set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)
+
+# RandomValue.cpp (InitRandom, the logic/client/audio streams) against the
+# Windows reference of the original generator (Reference/reference.sh).
+add_executable(native_random_value_test random_value.cpp)
+rts_native_engine_test(native_random_value_test)
+add_test(NAME native_random_value
+ COMMAND native_random_value_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/random_windows.txt)
+# Logic draws with lo > hi keep the original (out of range) values; debug builds
+# assert on them as caller errors, so this test logs assertions instead.
+set_tests_properties(native_random_value PROPERTIES TIMEOUT 30 ENVIRONMENT RTS_ASSERT_POLICY=log)
+
+# WideChar wire formats (WideCharWire.h, NetPacketStructs.h string helpers)
+# against the Windows reference of the original bytes (Reference/reference.sh).
+add_executable(native_wide_char_wire_test wide_char_wire.cpp)
+rts_native_engine_test(native_wide_char_wire_test)
+add_test(NAME native_wide_char_wire
+ COMMAND native_wide_char_wire_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/wide_wire_windows.txt)
+set_tests_properties(native_wide_char_wire PROPERTIES TIMEOUT 30)
+
+# The player block over synthetic side and team dictionaries and INI player templates.
+add_executable(native_players_test players.cpp)
+rts_native_engine_test(native_players_test)
+add_test(NAME native_players COMMAND native_players_test)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/players_user_data)
+set_tests_properties(native_players PROPERTIES TIMEOUT 30
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/players_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/players_user_data")
+
+# The function lexicon and module factory machinery with test tables and a test
+# module, registered the way W3DFunctionLexicon::init and ModuleFactory do.
+add_executable(native_factories_test factories.cpp)
+rts_native_engine_test(native_factories_test)
+add_test(NAME native_factories COMMAND native_factories_test)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/factories_user_data)
+set_tests_properties(native_factories PROPERTIES TIMEOUT 30
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/factories_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/factories_user_data")
+
+# TheMessageStream: messages for the local player through translators to
+# TheCommandList, with WIDECHAR arguments as UTF-16 units (WideCharWire.h).
+add_executable(native_message_stream_test message_stream.cpp)
+rts_native_engine_test(native_message_stream_test)
+add_test(NAME native_message_stream COMMAND native_message_stream_test)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data)
+set_tests_properties(native_message_stream PROPERTIES TIMEOUT 30
+ ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data")
+
+# QuotedPrintable.cpp (Options.ini and the map cache use it) against the Windows
+# reference of the code before the UTF-16 rewrite.
+add_executable(native_quoted_printable_test quoted_printable.cpp)
+rts_native_engine_test(native_quoted_printable_test)
+add_test(NAME native_quoted_printable
+ COMMAND native_quoted_printable_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
+set_tests_properties(native_quoted_printable PROPERTIES TIMEOUT 30)
+

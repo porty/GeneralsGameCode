@@ -2,7 +2,8 @@
 //
 // Runs WinMain's startup and GameEngine::init in production order for the
 // subsystems the native closure supports, then tears down in ~GameEngine and
-// WinMain order. Every step that is not ported yet is reported, not faked.
+// WinMain order. Steps this driver does not run (native_headless_engine runs the
+// whole GameEngine::init) are reported, not faked.
 //
 //   native_headless_main [--root DIR] [game options]
 //       start in DIR (the production -setCwd DIR; default: the executable's
@@ -529,15 +530,17 @@ bool selfTestChecks(UnsignedInt startSeconds, UnsignedInt endSeconds)
 		}
 	}
 
-	// The function lexicon and module factory with the headless registries.
+	// The function lexicon and module factory with the engine's registries
+	// (FunctionLexiconTables.cpp, ModuleFactory::init's module classes).
 	expect(TheFunctionLexicon != nullptr && TheFunctionLexicon->validate()
-		&& TheFunctionLexicon->gameWinSystemFunc(NAMEKEY("GameWinDefaultSystem")) == nullptr,
-		"TheFunctionLexicon, no window callbacks");
-	// Deliberate: findModuleInterfaceMask asserts on a module name it does not know
-	// (the headless registry has no module classes).
-	expect(TheModuleFactory != nullptr && expectAssert("Module name 'AutoHealBehavior' not found",
-		[] { return TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) == 0; }),
-		"TheModuleFactory, no module classes");
+		&& TheFunctionLexicon->gameWinSystemFunc(NAMEKEY("GameWinDefaultSystem")) != nullptr,
+		"TheFunctionLexicon, the engine's window callbacks");
+	// Deliberate: findModuleInterfaceMask asserts on a module name it does not know.
+	expect(TheModuleFactory != nullptr
+		&& TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) != 0
+		&& expectAssert("Module name 'NoSuchBehavior' not found",
+			[] { return TheModuleFactory->findModuleInterfaceMask("NoSuchBehavior", MODULETYPE_BEHAVIOR) == 0; }),
+		"TheModuleFactory, the engine's module classes");
 
 	// The sides list (empty: no map is loaded) and the player list, whose
 	// constructor made the neutral player local; no team exists before a game.
@@ -796,7 +799,7 @@ int main(int argc, char **argv)
 			loaded = runStage("GameEngine::init: TheAudio (AudioManagerDummy)", [&startup] { startup.initAudio(); });
 		if (loaded)
 		{
-			loaded = runStage("GameEngine::init: TheFunctionLexicon, TheModuleFactory (headless registries)",
+			loaded = runStage("GameEngine::init: TheFunctionLexicon, TheModuleFactory",
 				[&startup] { startup.initFunctionLexiconAndModuleFactory(); });
 		}
 		if (loaded)
@@ -806,24 +809,24 @@ int main(int argc, char **argv)
 		}
 		if (loaded)
 		{
-			step("GameEngine::init: TheCaveSystem", "skipped: not ported");
+			step("GameEngine::init: TheCaveSystem", "skipped: see native_headless_engine");
 			loaded = runStage("GameEngine::init: TheRankInfoStore, ThePlayerTemplateStore",
 				[&startup] { startup.initRankAndPlayerTemplates(); });
 		}
 		if (loaded)
 		{
-			step("GameEngine::init: particles, FX..Armor stores, BuildAssistant, ThingFactory", "skipped: not ported");
+			step("GameEngine::init: particles, FX..Armor stores, BuildAssistant, ThingFactory", "skipped: see native_headless_engine");
 			loaded = runStage("GameEngine::init: TheUpgradeCenter", [&startup] { startup.initUpgradeCenter(); });
 		}
 		if (loaded)
 		{
-			step("GameEngine::init: TheGameClient, TheAI, TheGameLogic", "skipped: not ported");
+			step("GameEngine::init: TheGameClient, TheAI, TheGameLogic", "skipped: see native_headless_engine");
 			loaded = runStage("GameEngine::init: TheTeamFactory, ThePlayerList (TheCrateSystem skipped)",
 				[&startup] { startup.initTeamsAndPlayers(); });
 		}
 		if (loaded)
 		{
-			step("GameEngine::init: TheRecorder, TheRadar, TheVictoryConditions, ...", "stop: not ported");
+			step("GameEngine::init: TheRecorder, TheRadar, TheVictoryConditions, ...", "stop: see native_headless_engine");
 			// The end of GameEngine::init closes the INI CRC (over the INI files
 			// loaded so far) and applies the INI frame limit to the pacer.
 			std::printf("     INI CRC: 0x%08X\n", unsigned(startup.finishINICRC()));

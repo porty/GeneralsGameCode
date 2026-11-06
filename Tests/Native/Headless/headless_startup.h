@@ -62,14 +62,13 @@ public:
 	// (not CRC'd). Then, with RETAIL_COMPATIBLE_CRC, syncNameKeyID as production does.
 	void initAudio();
 	// GameEngine::init after TheAudio: TheFunctionLexicon and TheModuleFactory,
-	// the production lookup and factory with the headless registries (no window
-	// callback tables, no module classes: Headless/function_lexicon_tables.cpp and
-	// module_registry.cpp).
+	// the production lookup and factory with the engine's registries
+	// (FunctionLexiconTables.cpp, ModuleFactory::init).
 	void initFunctionLexiconAndModuleFactory();
 	// GameEngine::init after TheModuleFactory: TheMessageStream (createMessageStream:
 	// the engine's stream; translators are attached by the client), then
 	// TheSidesList, the map's side and team lists (empty until a map loads).
-	// TheCaveSystem is not ported.
+	// TheCaveSystem is not created by this helper (native_headless_engine runs it).
 	void initMessageStream();
 	void initSidesList();
 	// GameEngine::init after TheCaveSystem: TheRankInfoStore (Data\INI\Rank) and
@@ -77,11 +76,12 @@ public:
 	void initRankAndPlayerTemplates();
 	// GameEngine::init's TheUpgradeCenter ([Default\]Upgrade, into the INI CRC).
 	// Production loads the particle system, FX, weapon, OCL, locomotor, special
-	// power, damage FX, armor and object stores before it; they are not ported, so
-	// the INI CRC here covers the files this slice loads, in production order.
+	// power, damage FX, armor and object stores before it; this helper does not
+	// (native_headless_engine runs them), so the INI CRC here covers the files it
+	// loads, in production order.
 	void initUpgradeCenter();
-	// GameEngine::init after TheGameClient, TheAI and TheGameLogic (not ported):
-	// TheTeamFactory, then (after the unported TheCrateSystem) ThePlayerList, whose
+	// GameEngine::init after TheGameClient, TheAI and TheGameLogic (not created
+	// here): TheTeamFactory, then (after TheCrateSystem) ThePlayerList, whose
 	// constructor creates every player slot and makes the neutral player local.
 	void initTeamsAndPlayers();
 	// End of GameEngine::init: TheAudio on/off from GlobalData's audio options.

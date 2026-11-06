@@ -1,6 +1,6 @@
 // GameEngine::init's TheFunctionLexicon and TheModuleFactory natively: the
 // production lookup (FunctionLexicon.cpp) and factory (ModuleFactory.cpp) with the
-// headless registries (no window callback tables, no module classes), and the
+// engine's registries (FunctionLexiconTables.cpp, every module class), and the
 // same machinery with test tables and a test module, registered the way
 // W3DFunctionLexicon::init and ModuleFactoryRegistry.cpp register theirs.
 #include "Headless/headless_startup.h"
@@ -55,21 +55,24 @@ public:
 	virtual void init() override
 	{
 		loadTable(s_deviceDrawTable, TABLE_GAME_WIN_DEVICEDRAW);
+		FunctionLexicon::init();
+		// The engine's init loads its own draw and layout-init tables; the test
+		// tables replace them afterwards.
 		loadTable(s_drawTable, TABLE_GAME_WIN_DRAW);
 		loadTable(s_layoutInitTable, TABLE_WIN_LAYOUT_INIT);
-		FunctionLexicon::init();
 	}
 };
 
 void testFunctionLexicon()
 {
-	// The headless engine's lexicon: no tables, every lookup misses.
+	// The engine's lexicon (FunctionLexiconTables.cpp): the GUI callback tables
+	// validate, the engine's callbacks are found and unknown names miss.
 	TheFunctionLexicon = MSGNEW("GameEngineSubsystem") FunctionLexicon;
 	TheSubsystemList->initSubsystem(TheFunctionLexicon, "TheFunctionLexicon");
 	CHECK(TheFunctionLexicon->validate());
 	CHECK(TheFunctionLexicon->gameWinDrawFunc(NAMEKEY("NativeDraw")) == nullptr);
-	CHECK(TheFunctionLexicon->gameWinSystemFunc(NAMEKEY("GameWinDefaultSystem")) == nullptr);
-	CHECK(TheFunctionLexicon->getTable(FunctionLexicon::TABLE_GAME_WIN_SYSTEM) == nullptr);
+	CHECK(TheFunctionLexicon->gameWinSystemFunc(NAMEKEY("GameWinDefaultSystem")) != nullptr);
+	CHECK(TheFunctionLexicon->getTable(FunctionLexicon::TABLE_GAME_WIN_SYSTEM) != nullptr);
 
 	TestLexicon lexicon;
 	lexicon.init();
@@ -145,11 +148,13 @@ void parseNativeModule(INI *ini)
 
 void testModuleFactory()
 {
-	// The headless engine's factory: no module classes.
+	// The engine's factory (ModuleFactory::init, every engine module class): an
+	// engine module is registered with its interfaces; unknown names are not.
 	TheModuleFactory = MSGNEW("GameEngineSubsystem") ModuleFactory;
 	TheSubsystemList->initSubsystem(TheModuleFactory, "TheModuleFactory");
-	CHECK(TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) == 0);
-	CHECK(TheModuleFactory->newModule(nullptr, "AutoHealBehavior", nullptr, MODULETYPE_BEHAVIOR) == nullptr);
+	CHECK(TheModuleFactory->findModuleInterfaceMask("AutoHealBehavior", MODULETYPE_BEHAVIOR) != 0);
+	CHECK(TheModuleFactory->findModuleInterfaceMask("NoSuchBehavior", MODULETYPE_BEHAVIOR) == 0);
+	CHECK(TheModuleFactory->newModule(nullptr, "NoSuchBehavior", nullptr, MODULETYPE_BEHAVIOR) == nullptr);
 
 	// The same factory with a registered module (it owns the data it creates),
 	// standing in for the engine's while the INI is parsed.

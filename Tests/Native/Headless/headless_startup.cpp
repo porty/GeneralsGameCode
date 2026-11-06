@@ -88,7 +88,7 @@ void Startup::initFileSystems()
 
 	TheSubsystemList = MSGNEW("GameEngineSubsystem") SubsystemInterfaceList;
 
-	// (The engine adds itself to the list here: the engine object is not ported.)
+	// (The engine adds itself to the list here; this helper creates no GameEngine.)
 	InitRandom();
 
 	// GameEngine::createFileSystem
@@ -340,6 +340,9 @@ void Startup::shutdownMemory()
 		std::vector<std::string>().swap(m_arguments);
 		std::vector<char *>().swap(m_argv);
 		shutdownMemoryManager();
+		// WinMain clears all four: strings destroyed at exit must not lock these
+		// objects once they are gone.
+		TheAsciiStringCriticalSection = nullptr;
 		TheUnicodeStringCriticalSection = nullptr;
 		TheDmaCriticalSection = nullptr;
 		TheMemoryPoolCriticalSection = nullptr;

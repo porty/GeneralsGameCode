@@ -74,11 +74,8 @@ add_executable(native_timestamp_test timestamp.cpp)
 target_include_directories(native_timestamp_test PRIVATE ../../Core/GameEngine/Include)
 add_test(NAME native_timestamp COMMAND native_timestamp_test)
 
-include(startup_strings.cmake)
-include(os_services.cmake)
-include(startup_filesystem.cmake)
-include(startup_ini.cmake)
 include(gameengine.cmake)
+include(engine_tests.cmake)
 
 add_executable(native_memory_size_test memory_size.cpp)
 target_include_directories(native_memory_size_test PRIVATE ../../Core/GameEngine/Include)
@@ -104,6 +101,18 @@ add_test(NAME native_lan_wire_layout
         -P ${CMAKE_CURRENT_SOURCE_DIR}/lan_wire_layout.cmake
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(native_lan_wire_layout PROPERTIES TIMEOUT 60)
+
+# Every engine test takes the per-user instance lock (GameDebugInit, through
+# ClientInstance): give each its own lock directory so parallel runs (and a game
+# running on the host) do not collide.
+get_property(rts_native_engine_tests DIRECTORY PROPERTY TESTS)
+foreach(test ${rts_native_engine_tests})
+ get_test_property(${test} ENVIRONMENT test_environment)
+ if(NOT test_environment MATCHES "XDG_RUNTIME_DIR=")
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/instance_lock/${test})
+  set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/instance_lock/${test}")
+ endif()
+endforeach()
 
 # Standalone allocator and LZHL suites, renamed into the '^native_' CTest set.
 add_subdirectory(../Memory ${CMAKE_CURRENT_BINARY_DIR}/Memory)

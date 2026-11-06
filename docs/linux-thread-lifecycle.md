@@ -14,16 +14,23 @@ Stop cannot be lost. Natively `running` is a static, stateless accessor: worker
 loops still read `while (running)`, and a read returns the flag of the calling
 worker's own control block (false on any thread that is not a ThreadClass
 worker). A worker detached by a timed-out Stop can therefore keep testing it
-after the object is deleted. Execute returns only after a started handshake: the
-worker has written ThreadID and is entering Thread_Function, so Stop and delete
-cannot run before the base class is done with the object. The remaining window
-is between that handshake and the worker loading the object's vtable for the
-virtual call; it is a few instructions, and only a deadline shorter than a
-scheduling delay (e.g. Stop(0)) right after Execute can reach it. ThreadID is for
+after the object is deleted.
+
+Start: Execute, on the owner thread while the object is fully constructed,
+reads the final overrider of Thread_Function from the object's vtable and passes
+it to the worker as a plain function pointer (Itanium C++ ABI: GCC and Clang on
+Linux and macOS, x86 and arm64; elsewhere, or with pointer authentication, the
+worker makes the virtual call itself). The worker writes ThreadID, signals the
+started handshake, and calls that function; the base class reads nothing else
+from the object. Execute returns only after the handshake. A derived destructor
+that runs after a timed-out Stop rewrites the vptr, so a worker that loaded it
+afterwards would call the pure virtual; with the overrider resolved by the owner
+there is no such window. Thread_Function always runs once, as on Windows: after
+`Execute(); Stop(0);` it starts with running already false. ThreadID is for
 worker use; it is not a synchronized public status interface. The worker clears
 atomic active and signals completion; only the owner joins or replaces control
-objects. Early completion retains the joinable thread; Execute reaps it
-before restart. Execute while active aborts. Never-started Stop is harmless.
+objects. Early completion retains the joinable thread; Execute reaps it before
+restart. Execute while active aborts. Never-started Stop is harmless.
 
 Stop clears the shared running flag, waits using the standard library relative steady-clock
 future wait, then joins. Windows force-kills a worker that misses the deadline; a
@@ -31,12 +38,27 @@ native thread cannot be killed safely, so native Stop logs a diagnostic (stderr 
 WWDEBUG_WARNING), detaches the worker and returns. Is_Running then reports false and
 the object may be restarted or destroyed, as on Windows. Completion state lives in a
 control block shared with the worker, so the base-class epilogue never touches a
-destroyed object; the derived Thread_Function, however, keeps running and must not
-use freed state once running is false (the same hazard Windows has between the
-deadline and TerminateThread). The completion handshake precedes join; the tiny
+destroyed object. The completion handshake precedes join; the tiny
 runtime thread-exit cleanup after the signal is joined without a separate deadline.
 Worker exceptions retain std::thread's terminate policy. No native startup event is
 created.
+
+Memory of a detached worker's object: each ThreadClass has a lifetime block,
+shared with every worker it started, counting the workers that have not returned.
+If the destructor finds any (a timed-out Stop, now or earlier), it logs that the
+object's memory is kept and records the object; ThreadClass's own `operator delete`
+then does not free the memory but hands it to the block, and the last worker to
+return frees it. So a timed-out Stop is never followed by freeing memory a
+detached worker may still touch; `ThreadClass::Native_Held_Objects()` reports how
+many objects are held. Limits: only a plain `delete` of a heap object can be
+deferred (an automatic or static ThreadClass whose detached worker still runs is
+reclaimed with its scope; none exists in the engine: GameSpy workers are heap
+objects, the mouse and texture loader workers are statics stopped at shutdown);
+a derived class that declares its own operator delete opts out; and the derived
+destructors have still run, so a detached Thread_Function must not use derived
+state (members with destructors, resources) once running is false — the same
+hazard Windows has between the deadline and TerminateThread. If such a worker
+never returns, the object is leaked deliberately.
 
 Switch_Thread sleeps for 1 ms, matching the Windows 1 ms event wait, so polling
 worker loops do not spin a core.
@@ -59,6 +81,9 @@ sources are not a supported native engine build. No worker calls Stop itself.
 Tests link production WWLib: immediate stop, nonzero worker ID, natural completion,
 restart, repeated cycles, never-started destruction, timed-out detach with restart
 and destruction under ASan, a detached worker that keeps reading running after
-its object is deleted (ASan), an Execute/Stop(10)/delete stress loop,
-Switch_Thread sleeping, and subprocess self-stop abort.
+its object is deleted (ASan), an `Execute(); Stop(0); delete` loop with workers
+that return at once, spin on running, or write the object's memory, and a worker
+that keeps writing and reading the object after `Stop(10); delete` (memory held,
+then freed by the worker: ASan), Switch_Thread sleeping, and subprocess self-stop
+abort. Run under GCC and Clang ASan+UBSan on x86_64 and under qemu on arm64.
 This milestone establishes neither headless execution nor a playable game.

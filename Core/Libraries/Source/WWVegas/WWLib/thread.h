@@ -62,8 +62,10 @@ public:
 
 	// Stop cooperatively and join. After ms milliseconds Windows force-kills the thread;
 	// native builds detach it, log a diagnostic and return. A detached worker keeps
-	// running user code, so a derived Thread_Function must not touch freed state after
-	// running becomes false. The base class itself never touches the object again.
+	// running user code, so a derived Thread_Function must not touch destroyed derived
+	// state after running becomes false. The base class itself never touches the object
+	// again, and natively the object's memory is not freed while a detached worker of it
+	// is still running (deleting it then defers the free to that worker's return).
 	// Native Execute/Stop/Set_Priority/destruction require the constructing thread.
 	// Derived state must remain alive until Stop returns; stop before derived teardown.
 	void Stop(unsigned ms=3000);
@@ -82,6 +84,15 @@ public:
 
 	// Gets the name of the thread.
 	const char *Get_Name() {return(ThreadName);};
+
+#ifndef _WIN32
+	// Native: a deleted ThreadClass whose detached worker had not returned keeps its
+	// memory until that worker returns (see Stop). Only the plain delete of a heap
+	// object can be deferred; an automatic or static object should not be destroyed
+	// while a detached worker still runs. Returns how many objects are held.
+	static unsigned Native_Held_Objects();
+	static void operator delete(void* memory);
+#endif
 
 	// Get info about a registered thread by it's index.
 	static int Get_Thread_By_Index(int index, char *name_ptr = nullptr);
@@ -122,10 +133,15 @@ private:
 	volatile unsigned long handle;
 #else
 	struct NativeControl;
-	static void Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> control);
+	struct NativeLifetime;
+	typedef void (*NativeEntry)(ThreadClass*);
+	static NativeEntry Resolve_Thread_Function(ThreadClass* tc);
+	static void Native_Thread_Function(ThreadClass* tc, std::shared_ptr<NativeControl> control, NativeEntry entry);
 	static thread_local NativeControl* current_control; // the worker's own block
 	std::thread worker;
 	std::shared_ptr<NativeControl> control;
+	std::shared_ptr<NativeLifetime> lifetime; // counts this object's unfinished workers
+	void* complete_object; // the most derived object, as operator delete receives it
 	const std::thread::id owner;
 	void Check_Owner() const;
 #endif

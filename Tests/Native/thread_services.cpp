@@ -61,8 +61,87 @@ public:
     ~QuickReturn() { Stop(); }
     void Thread_Function() override {}
 };
+// Writes its own members before and while testing running: with Stop(0) right
+// after Execute the owner deletes the object while the worker may still be here,
+// so the object's memory must be held until the worker returns (ASan reports a
+// heap-use-after-free otherwise, and a vptr loaded after the derived destructor
+// ran would call the pure virtual).
+// (Writes go through a pointer taken on entry: member access through a
+// destroyed derived object is the documented user-code hazard, and UBSan's vptr
+// check reports it, whereas this test checks that the memory stays allocated.)
+class TouchesMembers : public ThreadClass {
+public:
+    ~TouchesMembers() { Stop(0); }
+    void Thread_Function() override {
+        volatile unsigned* id = &ThreadID;
+        *id = *id + 1;
+        while (running) { *id = *id + 1; Switch_Thread(); }
+        *id = *id + 1;
+    }
+};
+// Ignores running until released and keeps writing its members and reading the
+// base class's name meanwhile: deleted after a timed-out Stop, it must find its
+// memory still allocated.
+static std::atomic<bool> g_heldRelease{false};
+static std::atomic<bool> g_heldInside{false};
+static std::atomic<int> g_heldWritesAfterDelete{0};
+static std::atomic<bool> g_heldDeleted{false};
+class KeepsWriting : public ThreadClass {
+public:
+    KeepsWriting() : ThreadClass("keeps writing") {}
+    void Thread_Function() override {
+        volatile unsigned* id = &ThreadID;
+        const volatile char* name = ThreadName;
+        g_heldInside = true;
+        while (!g_heldRelease.load()) {
+            *id = *id + 1;
+            if (name[0] != 'k') std::abort();
+            if (g_heldDeleted.load()) ++g_heldWritesAfterDelete;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        *id = *id + 1;
+    }
+};
+static bool WaitForNoHeldObjects() {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (ThreadClass::Native_Held_Objects() != 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return ThreadClass::Native_Held_Objects() == 0;
+}
 int main() {
     { TestThread t; t.Stop(); }
+    // Execute; Stop(0); delete: the deadline is shorter than any scheduling delay,
+    // so the worker is anywhere between the start handshake and the end of its
+    // Thread_Function when the object is destroyed.
+    for (int i = 0; i < 300; ++i) {
+        ThreadClass* q;
+        switch (i % 3) {
+        case 0: q = new QuickReturn; break;
+        case 1: q = new QuickSpin; break;
+        default: q = new TouchesMembers; break;
+        }
+        q->Execute();
+        q->Stop(0);
+        delete q;
+    }
+    if (!WaitForNoHeldObjects()) return 11;
+    // Stop(timeout); delete while the worker is inside Thread_Function and keeps
+    // using the object: the memory is held, then freed by the worker.
+    {
+        KeepsWriting* writer = new KeepsWriting;
+        writer->Execute();
+        while (!g_heldInside.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        writer->Stop(10); // times out
+        delete writer;
+        if (ThreadClass::Native_Held_Objects() != 1) return 12;
+        g_heldDeleted = true;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (g_heldWritesAfterDelete.load() < 10 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (g_heldWritesAfterDelete.load() < 10) return 13;
+        g_heldRelease = true;
+        if (!WaitForNoHeldObjects()) return 14;
+    }
     // Execute; Stop(10); delete, with workers that loop on running or return at once.
     for (int i = 0; i < 300; ++i) {
         ThreadClass* q = i % 2 ? static_cast<ThreadClass*>(new QuickReturn) : new QuickSpin;

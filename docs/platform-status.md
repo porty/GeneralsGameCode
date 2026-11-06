@@ -70,6 +70,10 @@ if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
   force-kills it). See [thread lifecycle](linux-thread-lifecycle.md).
 - `ThreadClass::running` lives in the control block shared with the worker,
   so a detached worker may keep reading it after its object is deleted.
+- A ThreadClass deleted while a detached worker of it still runs keeps its
+  memory until that worker returns (the worker frees it); the destructor logs
+  this. The worker calls Thread_Function through a pointer the owner resolved
+  in Execute, so it never loads the vptr of an object being destroyed.
 - Assertions: `RTS_ASSERT_POLICY=abort|log|ignore`, default `abort`, read once
   at the first assertion. See [Linux amd64](linux-amd64.md).
 - Allocator alignment: the largest of `alignof(std::max_align_t)`,

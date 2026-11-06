@@ -42,12 +42,20 @@
 
 #pragma once
 
+// Natively there is no embedded browser (ATL/COM, Internet Explorer): the class
+// keeps the URL table INIWebpageURL fills and the device interface, without
+// the COM dispatch. No engine code creates TheWebBrowser on any platform.
+
 #include "Common/SubsystemInterface.h"
+#ifdef _WIN32
 #include <atlbase.h>
 #include <windows.h>
+#endif
 #include <Common/GameMemory.h>
+#ifdef _WIN32
 #include "EABrowserDispatch/BrowserDispatch.h"
 #include "FEBDispatch.h"
+#endif
 
 class GameWindow;
 
@@ -74,7 +82,9 @@ public:
 
 
 class WebBrowser :
+#ifdef _WIN32
 		public FEBDispatch<WebBrowser, IBrowserDispatch, &IID_IBrowserDispatch>,
+#endif
 		public SubsystemInterface
 	{
 	public:
@@ -102,8 +112,11 @@ class WebBrowser :
 //		Bool RetrieveHTMLPath(char* path, int size);
 
 	protected:
+#ifdef _WIN32
 		ULONG mRefCount;
+#endif
 		WebBrowserURL *m_urlList;
+#ifdef _WIN32
 
 	//---------------------------------------------------------------------------
 	// IUnknown methods
@@ -118,6 +131,11 @@ class WebBrowser :
 	//---------------------------------------------------------------------------
 	public:
 		STDMETHOD(TestMethod)(Int num1);
+#endif // _WIN32
 	};
 
+#ifdef _WIN32
 extern CComObject<WebBrowser> *TheWebBrowser;
+#else
+extern WebBrowser *TheWebBrowser;
+#endif

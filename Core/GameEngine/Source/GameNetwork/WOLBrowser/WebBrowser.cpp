@@ -47,6 +47,7 @@
 #include "GameClient/Display.h"
 
 
+#ifdef _WIN32
 /**
 	* OLEInitializer class - Init and shutdown OLE & COM as a global
 	* object.  Scary, nasty stuff, COM.  /me shivers.
@@ -68,6 +69,9 @@ OLEInitializer g_OLEInitializer;
 CComModule _Module;
 
 CComObject<WebBrowser> * TheWebBrowser = nullptr;
+#else
+WebBrowser * TheWebBrowser = nullptr;
+#endif
 
 
 /******************************************************************************
@@ -86,8 +90,10 @@ CComObject<WebBrowser> * TheWebBrowser = nullptr;
 *
 ******************************************************************************/
 
-WebBrowser::WebBrowser() :
-		mRefCount(1)
+WebBrowser::WebBrowser()
+#ifdef _WIN32
+		: mRefCount(1)
+#endif
 {
 	DEBUG_LOG(("Instantiating embedded WebBrowser"));
 	m_urlList = nullptr;
@@ -218,6 +224,7 @@ WebBrowserURL * WebBrowser::makeNewURL(AsciiString tag)
 	return newURL;
 }
 
+#ifdef _WIN32
 /******************************************************************************
 *
 * NAME
@@ -308,3 +315,5 @@ STDMETHODIMP WebBrowser::TestMethod(Int num1)
 	DEBUG_LOG(("WebBrowser::TestMethod - num1 = %d", num1));
 	return S_OK;
 }
+
+#endif // _WIN32

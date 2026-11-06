@@ -45,7 +45,6 @@ SOURCE_ROOTS = ['Core/GameEngine/Source/', 'GeneralsMD/Code/GameEngine/Source/',
 EXCLUDE_PATHS = [
     ('Core/GameEngine/Source/GameNetwork/GameSpy/', 'GameSpy SDK (online services)'),
     ('Core/GameEngine/Source/GameNetwork/GameSpyOverlay.cpp', 'GameSpy SDK (online services)'),
-    ('Core/GameEngine/Source/GameNetwork/WOLBrowser/', 'Westwood Online browser (ActiveX)'),
     ('Core/GameEngine/Source/Precompiled/PreRTS.cpp', 'precompiled-header unit (no code)'),
 ]
 EXCLUDE_CONTENT = [

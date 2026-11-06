@@ -983,6 +983,23 @@ static Bool isAgeOkay(AsciiString &month, AsciiString &day, AsciiString year)
 	day.format("%02.2d",dayInt);
 
 	// test the year first
+#ifndef _WIN32
+	// Today's date in the three pictures used below ("yyyy", "MM", "dd").
+	struct NativeDate
+	{
+		static int GetDateFormat(int, int, const void *, const char *picture, char *buffer, int size)
+		{
+			const time_t now = time(nullptr);
+			struct tm parts;
+			if (localtime_r(&now, &parts) == nullptr)
+				return 0;
+			const char *format = strcmp(picture, "yyyy") == 0 ? "%Y" : strcmp(picture, "MM") == 0 ? "%m" : "%d";
+			return (int)strftime(buffer, (size_t)size, format, &parts);
+		}
+	};
+	#define GetDateFormat NativeDate::GetDateFormat
+	#define LOCALE_SYSTEM_DEFAULT 0
+#endif
 	#define DATE_BUFFER_SIZE 256
 	char dateBuffer[ DATE_BUFFER_SIZE ];
 	GetDateFormat( LOCALE_SYSTEM_DEFAULT,

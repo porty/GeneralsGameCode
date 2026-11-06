@@ -7,6 +7,7 @@
 #   wide_wire_windows.txt WideChar wire bytes (wide_wire_capture.cpp): chat text,
 #                         WIDECHAR arguments and replay header strings as the
 #                         original code writes them with the 2-byte wchar_t
+#   quoted_printable_windows.txt QuotedPrintable encode/decode (quoted_printable_capture.cpp)
 #   Tests/Native/Reference/reference.sh [BUILD_DIR]
 # Needs git, python3, i686-w64-mingw32-g++ and wine.
 set -eu
@@ -38,3 +39,16 @@ run "$build/wide_wire_capture.exe" > "$build/wide_wire_windows.txt"
 diff -u "$here/wide_wire_windows.txt" "$build/wide_wire_windows.txt"
 ! grep -q DIFFERENT "$build/wide_wire_windows.txt"
 echo "wide char wire reference matches (WideCharWire.h writes the original bytes on Windows)"
+
+# QuotedPrintable as Windows runs it before the native rewrite (c6be01695: the
+# upstream code with unsigned byte reads, which the rewrite keeps on Windows).
+# The checked-out code's Windows branch must write the same (the "windows:" line).
+python3 "$here/extract_original.py" quoted "$build/original_quoted.inc" c6be01695
+python3 "$here/extract_original.py" quoted "$build/rewritten_quoted.inc" worktree
+i686-w64-mingw32-g++ -std=c++11 -static -O0 -I"$build" -I"$here/../../../Core/GameEngine/Include" \
+	-I"$here/../../../Dependencies/Precompiled" -I"$here" \
+	"$here/quoted_printable_capture.cpp" -o "$build/quoted_printable_capture.exe"
+run "$build/quoted_printable_capture.exe" > "$build/quoted_printable_windows.txt"
+diff -u "$here/quoted_printable_windows.txt" "$build/quoted_printable_windows.txt"
+! grep -q DIFFERENT "$build/quoted_printable_windows.txt"
+echo "quoted-printable reference matches (the rewrite writes the original output on Windows)"

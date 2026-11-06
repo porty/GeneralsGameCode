@@ -33,8 +33,26 @@
 #endif
 
 #include "Common/QuotedPrintable.h"
+#include "Common/WideCharWire.h"
+
+#include <vector>
 
 #define MAGIC_CHAR '_'
+
+// The Unicode forms are defined over UTF-16LE units, the bytes of the 2-byte
+// Windows WideChar: every unit is two bytes, each written as itself if it is
+// alphanumeric and as MAGIC_CHAR plus two hex digits otherwise, and the decoder
+// rebuilds those bytes. On Windows the units are the string's own memory and the
+// output is that of the original code; natively (4-byte WideChar) the string is
+// converted to the same units (a character above U+FFFF is a surrogate pair, as
+// Windows holds it) and decoded back from them (WideCharWire.h).
+//
+// The output buffers are static, as in the original. The encoder could write up
+// to 1027 characters (a unit is six characters, and the bound was checked once
+// per unit), past its 1024-byte buffer: the buffer now holds them, so the output
+// is unchanged. The decoders never counted their output and wrote past their
+// buffers for long input: they now stop where the buffer ends, which changes
+// nothing for input that fit.
 
 // takes an integer and returns an ASCII representation
 static char intToHexDigit(int num)
@@ -59,8 +77,16 @@ static int hexDigitToInt(char c)
 // Convert unicode strings into ascii quoted-printable strings
 AsciiString UnicodeStringToQuotedPrintable(UnicodeString original)
 {
-	static char dest[1024];
+	static char dest[1024 + 3];
+#ifdef _WIN32
 	const unsigned char *src = reinterpret_cast<const unsigned char *>(original.str());
+#else
+	std::vector<unsigned char> units;
+	LegacyUnicode::encodeReplacing(original.str(), original.getLength(), units);
+	units.push_back(0);
+	units.push_back(0);
+	const unsigned char *src = &units[0];
+#endif
 	int i=0;
 	while ( !(src[0]=='\0' && src[1]=='\0') && i<1021 )
 	{
@@ -120,13 +146,14 @@ AsciiString AsciiStringToQuotedPrintable(AsciiString original)
 // Convert ascii quoted-printable strings into unicode strings
 UnicodeString QuotedPrintableToUnicodeString(AsciiString original)
 {
-	static WideChar dest[1024];
-	int i=0;
+	static WideCharWire::Unit dest[1024];
 
 	unsigned char *c = reinterpret_cast<unsigned char *>(dest);
+	// Room for the terminating unit (two bytes) after the last decoded byte.
+	const unsigned char *const end = reinterpret_cast<unsigned char *>(dest) + sizeof(dest) - 2;
 	const unsigned char *src = reinterpret_cast<const unsigned char *>(original.str());
 
-	while (*src && i<1023)
+	while (*src && c < end)
 	{
 		if (*src == MAGIC_CHAR)
 		{
@@ -165,19 +192,31 @@ UnicodeString QuotedPrintableToUnicodeString(AsciiString original)
 
 	*c = 0;
 
-	return dest;
+	// (After an odd number of bytes the last unit has a 0 high byte and the text
+	// runs on to the next 0 unit in the buffer, as in the original.)
+#ifdef _WIN32
+	return reinterpret_cast<const WideChar *>(dest);
+#else
+	Int units = 0;
+	while (units < Int(ARRAY_SIZE(dest)) && dest[units] != 0)
+		++units;
+	std::vector<WideChar> text;
+	WideCharWire::decode(reinterpret_cast<const unsigned char *>(dest), units, text);
+	return UnicodeString(&text[0]);
+#endif
 }
 
 // Convert ascii quoted-printable strings into ascii strings
 AsciiString QuotedPrintableToAsciiString(AsciiString original)
 {
 	static char dest[1024];
-	int i=0;
 
 	unsigned char *c = reinterpret_cast<unsigned char *>(dest);
+	// Room for the terminator after the last decoded byte.
+	const unsigned char *const end = reinterpret_cast<unsigned char *>(dest) + sizeof(dest) - 1;
 	const unsigned char *src = reinterpret_cast<const unsigned char *>(original.str());
 
-	while (*src && i<1023)
+	while (*src && c < end)
 	{
 		if (*src == MAGIC_CHAR)
 		{
@@ -207,4 +246,3 @@ AsciiString QuotedPrintableToAsciiString(AsciiString original)
 
 	return dest;
 }
-

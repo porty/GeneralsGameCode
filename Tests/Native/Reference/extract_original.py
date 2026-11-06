@@ -1,8 +1,8 @@
 """Extract original EA definitions for the Windows reference captures.
 
-Usage: extract_original.py {xfer|random} OUT.inc [COMMIT]
+Usage: extract_original.py {xfer|random|quoted} OUT.inc [COMMIT]
 Writes the named definitions, verbatim, from COMMIT (default: the initial EA
-source drop) so a capture compiles the original code without PreRTS.h. A name
+source drop; 'worktree': the checked-out files) so a capture compiles the original code without PreRTS.h. A name
 ending in '(' or containing one is matched as written (to pick an overload); a
 name starting with 'static ' is a namespace-scope variable, copied through ';';
 one starting with '#define ' is a macro, copied to the end of its line.
@@ -35,6 +35,13 @@ GROUPS = {
                                   'GetGameLogicRandomValueReal', 'GetGameClientRandomValueReal',
                                   'GetGameAudioRandomValueReal']),
     ],
+    # The current Windows code (upstream made its byte reads unsigned after the
+    # initial drop): reference.sh passes the commit before the native rewrite.
+    'quoted': [
+        (ZH + 'System/QuotedPrintable.cpp', ['#define MAGIC_CHAR', 'intToHexDigit', 'hexDigitToInt',
+                                             'UnicodeStringToQuotedPrintable', 'AsciiStringToQuotedPrintable',
+                                             'QuotedPrintableToUnicodeString', 'QuotedPrintableToAsciiString']),
+    ],
 }
 
 
@@ -59,7 +66,10 @@ def extract(source, name):
 
 out = ['// Extracted from %s by extract_original.py; do not edit.' % COMMIT]
 for path, names in GROUPS[GROUP]:
-    source = subprocess.check_output(['git', '-C', str(ROOT), 'show', COMMIT + ':' + path], text=True)
+    if COMMIT == 'worktree':
+        source = (ROOT / path).read_text()
+    else:
+        source = subprocess.check_output(['git', '-C', str(ROOT), 'show', COMMIT + ':' + path], text=True)
     for name in names:
         out.append('// %s: %s' % (path, name))
         out.append(extract(source, name))

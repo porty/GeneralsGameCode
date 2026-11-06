@@ -275,3 +275,12 @@ add_test(NAME native_message_stream COMMAND native_message_stream_test)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data)
 set_tests_properties(native_message_stream PROPERTIES TIMEOUT 30
  ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data;HOME=${CMAKE_CURRENT_BINARY_DIR}/message_stream_user_data")
+
+# QuotedPrintable.cpp (in the GlobalData slice: Options.ini and the map cache use
+# it) against the Windows reference of the code before the UTF-16 rewrite.
+add_executable(native_quoted_printable_test quoted_printable.cpp Headless/ini_block_table.cpp)
+target_link_libraries(native_quoted_printable_test PRIVATE native_headless_startup native_startup_runtime)
+rts_native_gc_sections(native_quoted_printable_test)
+add_test(NAME native_quoted_printable
+ COMMAND native_quoted_printable_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
+set_tests_properties(native_quoted_printable PROPERTIES TIMEOUT 30)

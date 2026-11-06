@@ -8,10 +8,12 @@
 //
 //   native_headless_engine [--root DIR] [--frames N]
 //       write a synthetic data fixture to DIR (no retail assets) and run the
-//       engine there (-headless -setCwd DIR, its own user data folder); the
-//       run fails unless GameEngine::init returns and the engine shuts down
-//       (a release crash ends it early); --frames runs N GameEngine::update
-//       frames after init. Assertions (debug builds) are logged and counted.
+//       engine there (-headless -setCwd DIR, its own user data folder);
+//       --frames runs N GameEngine::update frames after init. Exits 0 only if
+//       GameEngine::init created all its subsystems in order, the frames ran,
+//       the engine shut down, and the assertions (debug builds) were exactly
+//       the expected ones (kExpectedAssertions; none in release builds). A
+//       crash ends the process early with a non-zero status.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -128,7 +130,38 @@ void reportSubsystems()
 	std::fflush(stdout);
 }
 
+int countCreated()
+{
+	int created = 0;
+	for (const Subsystem &s : kInitOrder)
+	{
+		if (*s.pointer == nullptr)
+			break;
+		++created;
+	}
+	return created;
+}
+
+// The assertions a debug build (DEBUG_CRASHING) is expected to report over the
+// synthetic data, by message, with their exact count. Anything else, or another
+// count, fails the run. Release builds compile no assertions: none expected.
+struct ExpectedAssertion { const char *message; int count; int seen; };
+ExpectedAssertion kExpectedAssertions[] = {
+	// ControlBar.cpp setControlCommand, from ControlBar::init: with -headless,
+	// GameClient::init creates the engine's GameWindowManagerDummy on every
+	// platform (not the device's window manager), whose windows are not buttons,
+	// so a Windows -headless run asserts here the same 6 times. Not caused by
+	// the synthetic data or the native port.
+	{ "setControlCommand: Window is not a button", 6, 0 },
+};
+#ifdef DEBUG_CRASHING
+const bool kAssertionsCompiled = true;
+#else
+const bool kAssertionsCompiled = false;
+#endif
+
 int s_assertions = 0;
+int s_unexpectedAssertions = 0;
 bool s_inInit = false;
 
 // Every DEBUG_CRASH and release crash reaches this handler first. An assertion
@@ -138,7 +171,21 @@ void crashHandler(const char *message)
 {
 	const bool assertion = std::strncmp(message, "ASSERTION FAILURE", 17) == 0;
 	if (assertion)
+	{
 		++s_assertions;
+		bool expected = false;
+		for (ExpectedAssertion &e : kExpectedAssertions)
+		{
+			if (std::strstr(message, e.message) != nullptr)
+			{
+				++e.seen;
+				expected = true;
+				break;
+			}
+		}
+		if (!expected)
+			++s_unexpectedAssertions;
+	}
 	std::printf("engine: %s %s GameEngine::init: %s\n", assertion ? "assertion" : "crash",
 		s_inInit ? "during" : "after", message);
 	if (!assertion)
@@ -201,11 +248,15 @@ void writeFixture(const std::filesystem::path &root)
 		"Default/Object", "Default/AIData", "AIData", "Default/Crate", "Crate", "ParticleSystem",
 		"DrawGroupInfo", "Animation2D", "WindowTransitions", "Default/ShellMenuScheme", "ShellMenuScheme",
 		"InGameUI", "Default/CommandButton", "CommandButton", "CommandSet", "Default/ControlBarScheme",
-		"ControlBarScheme", "ChallengeMode", "Default/Video", "Video", "Campaign", "Eva", "CommandMap", "CommandMapDebug" })
+		"ChallengeMode", "Default/Video", "Video", "Campaign", "Eva", "CommandMap", "CommandMapDebug" })
 		writeFile(root, std::string("Data/INI/") + name + ".ini", "; synthetic\r\n");
 	for (const char *name : { "HeaderTemplate", "CommandMap" })
 		writeFile(root, std::string("Data/english/") + name + ".ini", "; synthetic\r\n");
 	writeFile(root, "Data/english/Language.ini", kLanguage);
+	// One control bar scheme, as retail data always has: without it
+	// ControlBarSchemeManager::init asserts that the list it just read is empty.
+	writeFile(root, "Data/INI/ControlBarScheme.ini",
+		"ControlBarScheme NativeTest8x6\r\n  ScreenCreationRes X:800 Y:600\r\n  Side Observer\r\nEnd\r\n");
 	// The thing factory needs one object: ThingFactory::reset (the end of init)
 	// reads the first template's ID, as retail data always has templates.
 	writeFile(root, "Data/INI/Object.ini", "Object NativeTestObject\r\nEnd\r\n");
@@ -283,6 +334,8 @@ int main(int argc, char **argv)
 	s_inInit = false;
 	std::printf("engine: GameEngine::init returned (%d assertion(s))\n", s_assertions);
 	reportSubsystems();
+	const int subsystems = int(sizeof(kInitOrder) / sizeof(kInitOrder[0]));
+	const int created = countCreated();
 	for (int frame = 0; frame < frames; ++frame)
 		TheGameEngine->update();
 	if (frames > 0)
@@ -309,5 +362,31 @@ int main(int argc, char **argv)
 	TheDmaCriticalSection = nullptr;
 	TheMemoryPoolCriticalSection = nullptr;
 	std::printf("engine: shut down\n");
+
+	// The verdict: every subsystem, and exactly the expected assertions.
+	int failures = 0;
+	if (created != subsystems)
+	{
+		std::printf("engine: FAIL: %d of %d subsystems created\n", created, subsystems);
+		++failures;
+	}
+	if (s_unexpectedAssertions != 0)
+	{
+		std::printf("engine: FAIL: %d unexpected assertion(s)\n", s_unexpectedAssertions);
+		++failures;
+	}
+	for (const ExpectedAssertion &e : kExpectedAssertions)
+	{
+		const int want = kAssertionsCompiled ? e.count : 0;
+		if (e.seen != want)
+		{
+			std::printf("engine: FAIL: '%s' asserted %d time(s), expected %d\n", e.message, e.seen, want);
+			++failures;
+		}
+	}
+	if (failures != 0)
+		return 1;
+	std::printf("engine: PASS: %d of %d subsystems, %d expected assertion(s) (%s build)\n",
+		created, subsystems, s_assertions, kAssertionsCompiled ? "assertion" : "release");
 	return 0;
 }

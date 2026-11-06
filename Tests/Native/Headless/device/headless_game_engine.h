@@ -11,10 +11,15 @@
 
 namespace headless {
 
-// The game client without a display, input or video device: TheDisplay,
-// TheKeyboard, TheMouse, TheWindowManager, TheFontLibrary,
-// TheDisplayStringManager, TheTerrainVisual and the video player are the
-// headless classes below or the engine's dummies.
+// The game client without a display, input or video device. With -headless
+// (how native_headless_engine runs) GameClient::init creates the display, the
+// in-game UI, the terrain visual, the snow manager and the video player through
+// the overrides below, and itself picks the engine's dummies for the window
+// manager, font library, display string manager and mouse, and creates no
+// keyboard (TheKeyboard stays null). The keyboard, mouse, window manager, font
+// library and display string manager overrides are therefore not reached by a
+// -headless run; they exist so the client also links (and could run) without
+// -headless.
 class GameClient : public ::GameClient
 {
 public:

@@ -47,11 +47,17 @@ rts_native_like_gameengine(native_engine_link_diagnostic)
 target_link_libraries(native_engine_link_diagnostic PRIVATE ${rts_native_engine_link_libraries})
 
 # The same objects with the device layer: the whole engine links natively.
+# The test re-runs the link through the build system (so a stale or missing
+# executable cannot pass) and then runs it.
 add_executable(native_engine_link_check
  link_diagnostic.cpp
  $<TARGET_OBJECTS:z_gameengine>)
 rts_native_like_gameengine(native_engine_link_check)
 target_link_libraries(native_engine_link_check PRIVATE native_headless_device)
+add_test(NAME native_engine_link_check
+ COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DEXECUTABLE=$<TARGET_FILE:native_engine_link_check>
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/engine_link_check.cmake)
+set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800)
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
@@ -60,6 +66,8 @@ rts_native_like_gameengine(native_headless_engine)
 target_link_libraries(native_headless_engine PRIVATE native_headless_device)
 add_test(NAME native_headless_engine
  COMMAND native_headless_engine --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_root --frames 3)
+# The driver's exit status is the verdict (all 46 subsystems, the frames, the
+# exact expected assertions); the expression only adds sanitizer reports that
+# do not change the status (UBSan without halt_on_error).
 set_tests_properties(native_headless_engine PROPERTIES TIMEOUT 120
- PASS_REGULAR_EXPRESSION "engine: shut down"
- FAIL_REGULAR_EXPRESSION "engine: crash|runtime error|AddressSanitizer|LeakSanitizer")
+ FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")

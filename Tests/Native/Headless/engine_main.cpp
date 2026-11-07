@@ -21,6 +21,23 @@
 //       objects, two linked waypoints and the global lighting), started as
 //       GameEngine::init starts a -file map; after the frames the map's terrain
 //       logic, objects, sides and waypoints are checked against the file.
+//   native_headless_engine --data DIR [--root HOME] [--skirmish MAP] [--frames N]
+//       the engine over a retail install in DIR (no fixture; -setCwd DIR, which
+//       is only read; user data in HOME, a temporary directory by default). The
+//       assertions allowed are those the retail data itself raises in a debug
+//       build (kRetailAssertions); the run prints the INI CRC and data counts.
+//       --skirmish starts MAP (an archive path such as "Maps\\Tournament
+//       Desert\\Tournament Desert.map") as the skirmish menu does: the local
+//       player (America, start position 1) against an easy AI (China, start
+//       position 2), a fixed seed, no shell map. Every logic CRC the game
+//       computes (each REPLAY_CRC_INTERVAL frames; the replay records them too)
+//       is printed, then the final state.
+//   native_headless_engine --data DIR [--root HOME] --replay FILE
+//       plays FILE (a .rep) back headless as -replay does (ReplaySimulation's
+//       in-process loop: TheRecorder->simulateReplay, then GameLogic updates
+//       until the playback ends), printing every logic CRC GameLogic computes;
+//       the recorder compares each with the CRC the replay recorded. Exits 0
+//       only if the playback ran to its end with no CRC mismatch.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -32,6 +49,7 @@
 #include "Common/ArchiveFileSystem.h"
 #include "Common/BuildAssistant.h"
 #include "Common/CommandLine.h"
+#include "Common/CRCDebug.h"
 #include "Common/CriticalSection.h"
 #include "Common/DamageFX.h"
 #include "Common/FramePacer.h"
@@ -87,7 +105,9 @@
 #include "GameLogic/SidesList.h"
 #include "GameLogic/VictoryConditions.h"
 #include "GameLogic/Weapon.h"
+#include "GameNetwork/GameInfo.h"
 #include "GameNetwork/GameSpy/GameResultsThread.h"
+#include "GameClient/MapUtil.h"
 
 #include <cmath>
 #include <cstdint>
@@ -176,6 +196,22 @@ ExpectedAssertion kExpectedAssertions[] = {
 	{ "setControlCommand: Window is not a button", 6, 0 },
 };
 const int kGameStartAssertions = 1;
+// Over retail data (--data), the assertions the data raises in a debug build,
+// any number of times: the control bar's (above) and PartitionData::doSmallFill
+// for objects with GeometryIsSmall and a radius above half a partition cell
+// (retail crates, MOAB, nukes: GeometryMajorRadius 12), which a Windows debug
+// build reports the same way.
+const char *const kRetailAssertions[] = {
+	"setControlCommand: Window is not a button",
+	"object is too large to use a 'small' geometry",
+	// Zero Hour's SkirmishScripts.scb names a "Tech Center" template (241 times) that
+	// no retail object definition has; ThingFactory::findTemplate asserts each time.
+	"Failed to find thing template Tech Center",
+	// RecorderClass::playbackFile on a replay another build recorded (version
+	// strings, executable CRC): always so for a Windows replay played natively.
+	"EXE is different",
+};
+bool s_retail = false;
 #ifdef DEBUG_CRASHING
 const bool kAssertionsCompiled = true;
 #else
@@ -196,6 +232,10 @@ void crashHandler(const char *message)
 	{
 		++s_assertions;
 		bool expected = false;
+		if (s_retail)
+			for (const char *e : kRetailAssertions)
+				expected = expected || std::strstr(message, e) != nullptr;
+		else
 		for (ExpectedAssertion &e : kExpectedAssertions)
 		{
 			if (std::strstr(message, e.message) != nullptr)
@@ -671,9 +711,9 @@ int checkMap()
 	return failures;
 }
 
-int launch(const char *self, const std::string &root, const std::vector<std::string> &extra)
+int launch(const char *self, const std::string &cwd, const std::string &root, const std::vector<std::string> &extra)
 {
-	std::vector<std::string> args = { self, "--run", "-headless", "-setCwd", root };
+	std::vector<std::string> args = { self, "--run", "-headless", "-setCwd", cwd };
 	args.insert(args.end(), extra.begin(), extra.end());
 	std::vector<char *> argv;
 	for (std::string &a : args)
@@ -693,6 +733,128 @@ int launch(const char *self, const std::string &root, const std::vector<std::str
 	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+// What the retail data loaded: the INI CRC GameEngine::init computed and counts.
+void reportRetailData()
+{
+	int things = 0;
+	for (const ThingTemplate *t = TheThingFactory ? TheThingFactory->firstTemplate() : nullptr; t; t = t->friend_getNextTemplate())
+		++things;
+	std::printf("retail: INI CRC 0x%08X, %d object templates, %d player templates, %d maps in the map cache\n",
+		TheGlobalData->m_iniCRC, things, ThePlayerTemplateStore ? ThePlayerTemplateStore->getPlayerTemplateCount() : -1,
+		TheMapCache ? int(TheMapCache->size()) : -1);
+}
+
+const Int kSkirmishSeed = 12345;
+
+// SkirmishGameOptionsMenu's start (skirmish setup, then reallyDoStart) without
+// the menu: two slots, fixed factions, start positions and seed.
+bool startSkirmish(const AsciiString &map)
+{
+	const MapMetaData *md = TheMapCache ? TheMapCache->findMap(map) : nullptr;
+	if (md == nullptr)
+	{
+		std::printf("skirmish: FAIL: map %s is not in the map cache\n", map.str());
+		return false;
+	}
+	TheSkirmishGameInfo = NEW SkirmishGameInfo;
+	TheSkirmishGameInfo->init();
+	TheSkirmishGameInfo->clearSlotList();
+	TheSkirmishGameInfo->reset();
+	TheSkirmishGameInfo->setLocalIP(TheSkirmishGameInfo->getSlot(0)->getIP());
+	TheSkirmishGameInfo->enterGame();
+	const char *const factions[] = { "FactionAmerica", "FactionChina" };
+	for (Int i = 0; i < 2; ++i)
+	{
+		GameSlot slot;
+		slot.setName(i == 0 ? UnicodeString(L"Native") : UnicodeString(L"AI"));
+		slot.setState(i == 0 ? SLOT_PLAYER : SLOT_EASY_AI, i == 0 ? UnicodeString(L"Native") : UnicodeString::TheEmptyString);
+		slot.setColor(i);
+		slot.setPlayerTemplate(ThePlayerTemplateStore->getTemplateNumByName(factions[i]));
+		slot.setStartPos(i);
+		slot.setTeamNumber(-1);
+		TheSkirmishGameInfo->setSlot(i, slot);
+	}
+	TheSkirmishGameInfo->setSeed(kSkirmishSeed);
+	TheSkirmishGameInfo->setStartingCash(TheMultiplayerSettings->getDefaultStartingMoney());
+	TheSkirmishGameInfo->setMap(map);
+	TheSkirmishGameInfo->setMapCRC(md->m_CRC);
+	TheSkirmishGameInfo->setMapSize(md->m_filesize);
+	std::printf("skirmish: %s (%s, %d players), seed %d\n", map.str(), md->m_isMultiplayer ? "multiplayer" : "solo",
+		md->m_numPlayers, kSkirmishSeed);
+
+	// reallyDoStart
+	TheWritableGlobalData->m_mapName = TheSkirmishGameInfo->getMap();
+	TheSkirmishGameInfo->startGame(0);
+	InitRandom(TheSkirmishGameInfo->getSeed());
+	GameMessage *msg = TheMessageStream->appendMessage(GameMessage::MSG_NEW_GAME);
+	msg->appendIntegerArgument(GAME_SKIRMISH);
+	msg->appendIntegerArgument(DIFFICULTY_NORMAL);
+	msg->appendIntegerArgument(0);
+	msg->appendIntegerArgument(TheGlobalData->m_framesPerSecondLimit);
+	return true;
+}
+
+// The skirmish after its frames.
+int checkSkirmish()
+{
+	int failures = 0;
+	auto check = [&failures](bool ok, const char *what) {
+		std::printf("skirmish: %s %s\n", ok ? "ok  " : "FAIL", what);
+		if (!ok)
+			++failures;
+	};
+	check(TheGameLogic->isInGame() && TheGameLogic->getGameMode() == GAME_SKIRMISH, "GameLogic is in a skirmish");
+	int objects = 0;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		++objects;
+	std::printf("skirmish: frame %u, %d objects, logic CRC 0x%08X\n", TheGameLogic->getFrame(), objects,
+		TheGameLogic->getCRC(CRC_RECALC));
+	int players = 0;
+	for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+	{
+		Player *p = ThePlayerList->getNthPlayer(i);
+		if (!p->isPlayableSide())
+			continue;
+		++players;
+		int owned = 0;
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			owned += obj->getControllingPlayer() == p;
+		std::printf("skirmish: player %ls (%s): %d objects, $%u\n", p->getPlayerDisplayName().str(),
+			p->getPlayerTemplate() ? p->getPlayerTemplate()->getName().str() : "?", owned, p->getMoney()->countMoney());
+	}
+	check(players == 2, "two playable players");
+	check(objects > 0, "the map's objects were spawned");
+	return failures;
+}
+
+// ReplaySimulation::simulateReplaysInThisProcess for one file, printing the CRCs.
+int playReplay(const AsciiString &file)
+{
+	std::printf("replay: %s\n", file.str());
+	if (!TheRecorder->simulateReplay(file))
+	{
+		std::printf("replay: FAIL: cannot open the replay\n");
+		return 1;
+	}
+	const UnsignedInt frames = TheRecorder->getPlaybackFrameCount();
+	int crcs = 0;
+	while (TheRecorder->isPlaybackInProgress())
+	{
+		TheGameLogic->UPDATE();
+		if (TheGameLogic->getFrame() > 0 && (TheGameLogic->getFrame() - 1) % REPLAY_CRC_INTERVAL == 0)
+		{
+			++crcs;
+			std::printf("crc: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
+		}
+		if (TheRecorder->sawCRCMismatch())
+			break;
+	}
+	const Bool mismatch = TheRecorder->sawCRCMismatch();
+	std::printf("replay: played %u of %u frames, %d logic CRCs computed, %s\n", TheGameLogic->getFrame(), frames, crcs,
+		mismatch ? "CRC MISMATCH" : "no CRC mismatch");
+	return mismatch || TheGameLogic->getFrame() + 1 < frames ? 1 : 0;
+}
+
 CriticalSection critSec1, critSec2, critSec3, critSec4;
 
 } // namespace
@@ -705,6 +867,9 @@ int main(int argc, char **argv)
 	bool map = false;
 	int frames = 0;
 	std::string root;
+	std::string data;
+	std::string skirmish;
+	std::string replay;
 	std::vector<std::string> extra;
 	for (int i = 1; i < argc; ++i)
 	{
@@ -712,6 +877,14 @@ int main(int argc, char **argv)
 			run = true;
 		else if (std::strcmp(argv[i], "--map") == 0)
 			map = true, extra.push_back(argv[i]);
+		else if (std::strcmp(argv[i], "--retail") == 0)
+			s_retail = true, extra.push_back(argv[i]);
+		else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc)
+			data = argv[++i];
+		else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc)
+			replay = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--skirmish") == 0 && i + 1 < argc)
+			skirmish = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
 			frames = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--root") == 0 && i + 1 < argc)
@@ -724,12 +897,25 @@ int main(int argc, char **argv)
 
 	if (!run)
 	{
+		if (!data.empty())
+		{
+			// Retail data is only read: the user data goes to a separate root.
+			if (root.empty())
+				root = (std::filesystem::temp_directory_path() / "native_headless_retail").string();
+			std::filesystem::remove_all(root);
+			std::filesystem::create_directories(root);
+			extra.push_back("--retail");
+			if (!skirmish.empty() || !replay.empty())
+				extra.push_back("-noshellmap");
+			return launch(argv[0], std::filesystem::absolute(data).string(), std::filesystem::absolute(root).string(), extra);
+		}
 		if (root.empty())
 			root = (std::filesystem::temp_directory_path() / "native_headless_engine").string();
 		writeFixture(root);
 		if (map)
 			writeFile(root, "Maps/NativeTest/NativeTest.map", syntheticMap());
-		return launch(argv[0], std::filesystem::absolute(root).string(), extra);
+		const std::string absolute = std::filesystem::absolute(root).string();
+		return launch(argv[0], absolute, absolute, extra);
 	}
 
 	// WinMain: critical sections, the memory manager, the startup command line.
@@ -767,11 +953,36 @@ int main(int argc, char **argv)
 	reportSubsystems();
 	const int subsystems = int(sizeof(kInitOrder) / sizeof(kInitOrder[0]));
 	const int created = countCreated();
+	if (s_retail)
+		reportRetailData();
+	int skirmishFailures = 0;
+	if (!skirmish.empty() && !startSkirmish(AsciiString(skirmish.c_str())))
+		++skirmishFailures;
 	for (int frame = 0; frame < frames; ++frame)
+	{
 		TheGameEngine->update();
+		// The CRC GameLogic::update computed this frame (solo games: every
+		// REPLAY_CRC_INTERVAL frames), as the replay records it.
+		if (!skirmish.empty() && TheGameLogic->isInGame() && TheGameLogic->getFrame() > 0
+			&& (TheGameLogic->getFrame() - 1) % REPLAY_CRC_INTERVAL == 0)
+			std::printf("crc: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
+	}
 	if (frames > 0)
 		std::printf("engine: %d GameEngine::update frame(s) ran\n", frames);
+	int replayFailures = 0;
+	if (!replay.empty())
+		replayFailures = playReplay(AsciiString(replay.c_str()));
 	const int mapFailures = map ? checkMap() : 0;
+	if (!skirmish.empty() && skirmishFailures == 0)
+	{
+		skirmishFailures = checkSkirmish();
+		// Leave the game as the menus do, so the recorder finishes the replay
+		// (its header gets the end time and frame count).
+		TheMessageStream->appendMessage(GameMessage::MSG_CLEAR_GAME_DATA);
+		TheGameEngine->update();
+		std::printf("skirmish: game cleared (%s), replay in %s\n", TheGameLogic->isInGame() ? "still in game" : "out of the game",
+			TheRecorder->getReplayDir().str());
+	}
 
 	// GameMain and WinMain teardown.
 	delete TheFramePacer;
@@ -802,6 +1013,16 @@ int main(int argc, char **argv)
 		std::printf("engine: FAIL: %d of %d subsystems created\n", created, subsystems);
 		++failures;
 	}
+	if (replayFailures != 0)
+	{
+		std::printf("engine: FAIL: the replay did not play back cleanly\n");
+		++failures;
+	}
+	if (skirmishFailures != 0)
+	{
+		std::printf("engine: FAIL: %d skirmish check(s)\n", skirmishFailures);
+		++failures;
+	}
 	if (mapFailures != 0)
 	{
 		std::printf("engine: FAIL: %d map check(s)\n", mapFailures);
@@ -814,6 +1035,8 @@ int main(int argc, char **argv)
 	}
 	for (const ExpectedAssertion &e : kExpectedAssertions)
 	{
+		if (s_retail)
+			break;
 		const int want = kAssertionsCompiled ? e.count + (map ? kGameStartAssertions : 0) : 0;
 		if (e.seen != want)
 		{

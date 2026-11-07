@@ -210,6 +210,24 @@ const char *const kRetailAssertions[] = {
 	// RecorderClass::playbackFile on a replay another build recorded (version
 	// strings, executable CRC): always so for a Windows replay played natively.
 	"EXE is different",
+#if RTS_GENERALS
+	// Generals' ParticleSys field table compiles out the X and Y rotations
+	// (PARTICLE_USE_XY_ROTATION), which retail ParticleSystem.ini still sets.
+	"Unknown field 'AngleX' in block 'ParticleSystem'",
+	"Unknown field 'AngleY' in block 'ParticleSystem'",
+	"Unknown field 'AngularRateX' in block 'ParticleSystem'",
+	"Unknown field 'AngularRateY' in block 'ParticleSystem'",
+	// INICommandButton's check for Options = NEED_SPECIAL_POWER_SCIENCE, which
+	// retail Generals' CommandButton.ini leaves out on 23 buttons.
+	"but the button also requires Options = NEED_SPECIAL_POWER_SCIENCE",
+	// Generals' startNewGame skips the load screen's init under -headless (Zero
+	// Hour does not) and then updates it: MultiPlayerLoadScreen::processProgress
+	// finds no slot mapping. Windows -headless behaves the same.
+	"was passed in for Player",
+	// A Generals AI team template names the generic script "China Apply Anti Tank
+	// Attack Priority1"; SkirmishScripts.scb defines it without the "1".
+	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority1')",
+#endif
 };
 bool s_retail = false;
 #ifdef DEBUG_CRASHING
@@ -775,7 +793,9 @@ bool startSkirmish(const AsciiString &map)
 		TheSkirmishGameInfo->setSlot(i, slot);
 	}
 	TheSkirmishGameInfo->setSeed(kSkirmishSeed);
-	TheSkirmishGameInfo->setStartingCash(TheMultiplayerSettings->getDefaultStartingMoney());
+	// The starting cash stays GameInfo::reset's TheGlobalData->m_defaultStartingCash
+	// (GameData.ini's DefaultStartingCash): Generals' multiplayer.ini has no
+	// default MultiplayerStartingMoneyChoice, Zero Hour's default is the same 10000.
 	TheSkirmishGameInfo->setMap(map);
 	TheSkirmishGameInfo->setMapCRC(md->m_CRC);
 	TheSkirmishGameInfo->setMapSize(md->m_filesize);

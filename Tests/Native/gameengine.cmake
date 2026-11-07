@@ -89,6 +89,14 @@ add_test(NAME native_headless_terrain_height
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessTerrain.cpp)
 
+# The headless W3DModelDraw (HeadlessModelDraw.cpp) stays in step with
+# W3DModelDraw.cpp: the same INI field tables, and the ported functions'
+# fingerprints (a change there fails until the port follows).
+add_test(NAME native_headless_model_draw_sync
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_model_draw_sync.py
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessModelDraw.cpp)
+
 # The driver refuses a --root that overlaps --data before touching anything,
 # and never deletes a caller's --root (Tests/Native/root_guard.sh).
 add_test(NAME native_headless_root_guard

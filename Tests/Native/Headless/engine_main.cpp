@@ -1093,7 +1093,20 @@ int checkMap()
 	return failures;
 }
 
-int launch(const char *self, const std::string &cwd, const std::string &root, const std::vector<std::string> &extra)
+// The environment variables the engine (or its libraries) take paths from:
+// the user data (GlobalData: HOME, XDG_DATA_HOME), the instance lock
+// (ClientInstance: XDG_RUNTIME_DIR, else TMPDIR), temporary files and the
+// other XDG directories. launch() points every one into the run directory;
+// --run refuses to start unless they all lie there.
+const char *const kPathEnvironment[] = {
+	"HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+	"TMPDIR", "TMP", "TEMP", "TEMPDIR",
+};
+const char kRunDirEnvironment[] = "RTS_HEADLESS_RUN_DIR";	///< set by launch(): the run directory
+const char kCwdEnvironment[] = "RTS_HEADLESS_CWD";			///< set by launch(): the -setCwd it passes
+
+int launch(const char *self, const std::string &runDir, const std::string &cwd, const std::string &home,
+	const std::vector<std::string> &extra)
 {
 	std::vector<std::string> args = { self, "--run", "-headless", "-setCwd", cwd };
 	args.insert(args.end(), extra.begin(), extra.end());
@@ -1101,8 +1114,18 @@ int launch(const char *self, const std::string &cwd, const std::string &root, co
 	for (std::string &a : args)
 		argv.push_back(&a[0]);
 	argv.push_back(nullptr);
-	setenv("XDG_DATA_HOME", root.c_str(), 1);
-	setenv("HOME", root.c_str(), 1);
+	const std::string runtime = runDir + "/runtime", tmp = runDir + "/tmp";
+	std::error_code ec;
+	std::filesystem::create_directories(runtime, ec);
+	std::filesystem::create_directories(tmp, ec);
+	for (const char *name : kPathEnvironment)
+	{
+		const std::string &value = (std::strcmp(name, "HOME") == 0 || std::strcmp(name, "XDG_DATA_HOME") == 0) ? home
+			: std::strcmp(name, "XDG_RUNTIME_DIR") == 0 ? runtime : tmp;
+		setenv(name, value.c_str(), 1);
+	}
+	setenv(kRunDirEnvironment, runDir.c_str(), 1);
+	setenv(kCwdEnvironment, cwd.c_str(), 1);
 	const pid_t pid = fork();
 	if (pid == 0)
 	{
@@ -1503,6 +1526,36 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		}
+		// Nor may it overlap Steam's tree or either game's install (the defaults or
+		// RTS_RETAIL_ZH_DIR / RTS_RETAIL_GENERALS_DIR), whichever --data names.
+		{
+			std::vector<fs::path> protectedPaths;
+			const char *home = std::getenv("HOME");
+			if (home != nullptr && home[0] == '/')
+			{
+				const fs::path steam = fs::path(home) / ".local/share/Steam";
+				protectedPaths.push_back(steam);
+				protectedPaths.push_back(steam / "steamapps/common/Command & Conquer Generals - Zero Hour");
+				protectedPaths.push_back(steam / "steamapps/common/Command and Conquer Generals");
+			}
+			for (const char *name : { "RTS_RETAIL_ZH_DIR", "RTS_RETAIL_GENERALS_DIR" })
+				if (const char *dir = std::getenv(name))
+					if (dir[0] != '\0')
+						protectedPaths.push_back(dir);
+			for (const fs::path &p : protectedPaths)
+			{
+				std::error_code ec;
+				if (!fs::exists(p, ec))
+					continue;
+				const fs::path c = canonicalOf(p);
+				if (pathWithin(parent, c) || pathWithin(c, parent))
+				{
+					std::printf("engine: FAIL: --root %s and %s (protected: an install or Steam's tree) overlap; refusing to run\n",
+						parent.c_str(), c.c_str());
+					return 2;
+				}
+			}
+		}
 		const fs::path runDir = makeRunDirectory(parent);
 		if (runDir.empty())
 		{
@@ -1538,7 +1591,7 @@ int main(int argc, char **argv)
 				extra.push_back("--retail");
 				if (!skirmish.empty() || !replay.empty())
 					extra.push_back("-noshellmap");
-				status = launch(argv[0], overlay.string(), home.string(), extra);
+				status = launch(argv[0], runDir.string(), overlay.string(), home.string(), extra);
 			}
 			// The overlay is the driver's own (remove_all does not follow its links).
 			std::error_code ec;
@@ -1549,7 +1602,7 @@ int main(int argc, char **argv)
 			writeFixture(runDir);
 			if (map)
 				writeFile(runDir, "Maps/NativeTest/NativeTest.map", syntheticMap());
-			status = launch(argv[0], runDir.string(), runDir.string(), extra);
+			status = launch(argv[0], runDir.string(), runDir.string(), runDir.string(), extra);
 		}
 		if (ownRoot)
 		{
@@ -1557,6 +1610,38 @@ int main(int argc, char **argv)
 			fs::remove_all(runDir, ec);
 		}
 		return status;
+	}
+
+	// --run is the driver's own second step: it must have come from launch()
+	// (its run directory and working directory in the environment, as the
+	// -setCwd right after -headless), with every path the engine takes from
+	// the environment inside that run directory and no other -setCwd/-useCwd.
+	{
+		const char *runDirEnv = std::getenv(kRunDirEnvironment);
+		const char *cwdEnv = std::getenv(kCwdEnvironment);
+		const char *problem = nullptr;
+		if (runDirEnv == nullptr || cwdEnv == nullptr)
+			problem = "not started by the driver (no run directory in the environment)";
+		else if (argc < 5 || std::strcmp(argv[2], "-headless") != 0 || std::strcmp(argv[3], "-setCwd") != 0 ||
+				std::strcmp(argv[4], cwdEnv) != 0)
+			problem = "the command line does not start with the driver's -headless -setCwd";
+		const fs::path runPath = runDirEnv ? canonicalOf(runDirEnv) : fs::path();
+		if (problem == nullptr && !pathWithin(canonicalOf(cwdEnv), runPath))
+			problem = "the working directory is not in the run directory";
+		for (int i = 5; problem == nullptr && i < argc; ++i)
+			if (stricmp(argv[i], "-setCwd") == 0 || stricmp(argv[i], "-useCwd") == 0)
+				problem = "-setCwd/-useCwd are not accepted: the driver sets the working directory";
+		for (const char *name : kPathEnvironment)
+		{
+			const char *value = std::getenv(name);
+			if (problem == nullptr && (value == nullptr || value[0] != '/' || !pathWithin(canonicalOf(value), runPath)))
+				problem = "an environment path (HOME, XDG_*, TMPDIR, TMP, TEMP) is not in the run directory";
+		}
+		if (problem != nullptr)
+		{
+			std::printf("engine: FAIL: --run refused: %s\n", problem);
+			return 2;
+		}
 	}
 
 	// WinMain: critical sections, the memory manager, the startup command line.

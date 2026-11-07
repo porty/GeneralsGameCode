@@ -1025,6 +1025,7 @@ WWINLINE long WWMath::Float_To_Long(double f)
 #endif
 }
 
+#ifdef _WIN32
 WWINLINE int WWMath::Float_To_Int_Chop(float f)
 {
     int a	= std::bit_cast<int>(f);				// take bit pattern of float into a register
@@ -1050,6 +1051,39 @@ WWINLINE int WWMath::Float_To_Int_Floor(float f)
 	r = ((r & expsign) ^ (sign)) + ((!((mantissa<<8)&imask)&(expsign^((a-1)>>31)))&sign);	// if (fabs(value)<1.0) value = 0; copy sign; if (value < 0 && value==(int)(value)) value++;
 	return r;
 }
+#else
+// Native builds: as above, with the shift counts masked to 5 bits, which the
+// 32-bit x86 shift instructions do themselves, and the integer mask computed
+// unsigned (for |f| < 2 it is 1<<31 minus 1, a signed overflow that wraps on
+// x86). For |f| < 1 (and 0) the count is 32 or more, undefined in C++; the
+// result is masked to 0 either way, and for |f| >= 2^31 the masked count gives
+// the x86 result. Same bits as the 32-bit x86 code for every input.
+WWINLINE int WWMath::Float_To_Int_Chop(float f)
+{
+    int a	= std::bit_cast<int>(f);				// take bit pattern of float into a register
+    int sign	= (a>>31);												// sign = 0xFFFFFFFF if original value is negative, 0 if positive
+    int mantissa	= (a&((1<<23)-1))|(1<<23);						// extract mantissa and add the hidden bit
+    int exponent	= ((a&0x7fffffff)>>23)-127;					// extract the exponent
+    int r	= ((unsigned int)(mantissa)<<8)>>((31-exponent) & 31);	// ((1<<exponent)*mantissa)>>24 -- (we know that mantissa > (1<<24))
+    return ((r ^ (sign)) - sign ) &~ (exponent>>31);			// add original sign. If exponent was negative, make return value 0.
+}
+
+WWINLINE int WWMath::Float_To_Int_Floor(float f)
+{
+	int a			= std::bit_cast<int>(f);			// take bit pattern of float into a register
+	int sign		= (a>>31);												// sign = 0xFFFFFFFF if original value is negative, 0 if positive
+	a&=0x7fffffff;															// we don't need the sign any more
+
+	int exponent	= (a>>23)-127;										// extract the exponent
+	int expsign	= ~(exponent>>31);									// 0xFFFFFFFF if exponent is positive, 0 otherwise
+	int imask		= (int)((1u<<((31-(exponent)) & 31))-1u);				// mask for true integer values (unsigned: 1<<31 minus 1 wraps)
+	int mantissa	= (a&((1<<23)-1));								// extract mantissa (without the hidden bit)
+	int r			= ((unsigned int)(mantissa|(1<<23))<<8)>>((31-exponent) & 31);	// ((1<<exponent)*(mantissa|hidden bit))>>24 -- (we know that mantissa > (1<<24))
+
+	r = ((r & expsign) ^ (sign)) + ((!((mantissa<<8)&imask)&(expsign^((a-1)>>31)))&sign);	// if (fabs(value)<1.0) value = 0; copy sign; if (value < 0 && value==(int)(value)) value++;
+	return r;
+}
+#endif
 
 WWINLINE float WWMath::Normalize_Angle(float angle)
 {

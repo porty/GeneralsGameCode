@@ -101,3 +101,24 @@ add_test(NAME native_headless_lexicon_names
  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_lexicon_names.py
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/Common/System/W3DFunctionLexicon.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/Headless/device/headless_function_lexicon.cpp)
+
+# The same driver over retail data, when it is installed (Tests/Native/retail.sh:
+# $RTS_RETAIL_ZH_DIR or Steam's default library; exit 77, skipped, without it).
+# GameEngine::init with the shell map's first frames, a skirmish on a retail map
+# that records a replay, and that replay played back with the recorder's CRC
+# check. The install is only read.
+set(rts_retail_fail "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+set(rts_retail_map "Maps\\Tournament Desert\\Tournament Desert.map")
+add_test(NAME native_retail_zh_init
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_init init --frames 30)
+add_test(NAME native_retail_zh_skirmish
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_skirmish skirmish ${rts_retail_map} 1500)
+add_test(NAME native_retail_zh_replay
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_skirmish)
+set_tests_properties(native_retail_zh_skirmish PROPERTIES FIXTURES_SETUP retail_zh_replay)
+set_tests_properties(native_retail_zh_replay PROPERTIES FIXTURES_REQUIRED retail_zh_replay)
+set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_retail_zh_replay PROPERTIES
+ TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")

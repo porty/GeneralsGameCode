@@ -120,12 +120,14 @@ add_test(NAME native_headless_lexicon_names
 # $RTS_RETAIL_ZH_DIR or Steam's default library; exit 77, skipped, without it).
 # GameEngine::init with the shell map's first frames, a skirmish on a retail map
 # that records a replay, and that replay played back with the recorder's CRC
-# check. The install is only read.
+# check. The install is only read: the engine runs in an overlay of it, the
+# init runs pass -logAssets (debug builds write PreloadedAssets.txt to the
+# working directory), and retail.sh fails if a listing of the install changed.
 set(rts_retail_fail "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 set(rts_retail_map "Maps\\Tournament Desert\\Tournament Desert.map")
 add_test(NAME native_retail_zh_init
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
-  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_init init --frames 30)
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_init init --frames 30 -logAssets)
 add_test(NAME native_retail_zh_skirmish
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_skirmish skirmish ${rts_retail_map} 1500)
@@ -155,7 +157,7 @@ if(RTS_BUILD_GENERALS)
  set_tests_properties(native_headless_engine_generals PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
  add_test(NAME native_retail_generals_init
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
-   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_init init --frames 30)
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_init init --frames 30 -logAssets)
  add_test(NAME native_retail_generals_skirmish
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_skirmish skirmish ${rts_retail_map} 1500)

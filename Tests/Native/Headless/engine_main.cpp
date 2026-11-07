@@ -42,7 +42,10 @@
 //   temporary directory) is a parent, and each run works in a new
 //   DIR/run-XXXXXX (removed afterwards only when --root was not given). With
 //   --data, a --root inside the install or containing it is refused before
-//   anything is created.
+//   anything is created, and the engine runs in an overlay of the install
+//   (DIR/run-XXXXXX/install: clones or copies of its files, links only for BIG
+//   and BIK archives), so nothing the engine writes to its working directory
+//   reaches the install; the overlay is removed after the run.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -122,8 +125,16 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#elif defined(__APPLE__)
+#include <sys/clonefile.h>
+#endif
 #include <vector>
 
 extern char **environ;
@@ -900,7 +911,7 @@ int playReplay(const AsciiString &file)
 
 // The driver never deletes a directory it did not create. --root names a parent:
 // each run gets a fresh directory below it (run-XXXXXX), which holds the user
-// data (HOME).
+// data (HOME) and, for retail runs, the install overlay the engine runs in.
 namespace fs = std::filesystem;
 
 // The canonical form of a path that may not exist yet, without a trailing separator.
@@ -933,6 +944,74 @@ fs::path makeRunDirectory(const fs::path &parent)
 	if (mkdtemp(&pattern[0]) == nullptr)
 		return fs::path();
 	return fs::path(pattern);
+}
+
+// A copy-on-write clone of a file (no data copied), where the file system has them.
+bool cloneFile(const fs::path &from, const fs::path &to)
+{
+#if defined(__linux__) && defined(FICLONE)
+	const int in = open(from.c_str(), O_RDONLY);
+	if (in < 0)
+		return false;
+	const int out = open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+	bool ok = out >= 0 && ioctl(out, FICLONE, in) == 0;
+	if (out >= 0)
+		close(out);
+	close(in);
+	if (!ok && out >= 0)
+		unlink(to.c_str());
+	return ok;
+#elif defined(__APPLE__)
+	return clonefile(from.c_str(), to.c_str(), 0) == 0;
+#else
+	(void)from;
+	(void)to;
+	return false;
+#endif
+}
+
+// The install as the engine's working directory without the engine being able to
+// write into it (the engine writes some files to its working directory with plain
+// stdio, -logAssets's PreloadedAssets.txt for one): real directories, and each
+// file a copy-on-write clone, else a copy; only archives and videos (BIG and BIK,
+// which nothing opens for writing) may be symbolic links to the install when the
+// file system cannot clone, to keep the overlay small. New files land in the overlay.
+bool makeInstallOverlay(const fs::path &install, const fs::path &overlay, int &clones, int &copies, int &links)
+{
+	std::error_code ec;
+	clones = copies = links = 0;
+	fs::create_directories(overlay, ec);
+	for (fs::recursive_directory_iterator it(install, ec), end; !ec && it != end; it.increment(ec))
+	{
+		const fs::path rel = it->path().lexically_relative(install);
+		const fs::path dest = overlay / rel;
+		if (it->is_directory())
+		{
+			fs::create_directories(dest, ec);
+			continue;
+		}
+		if (!it->is_regular_file())
+			continue;
+		if (cloneFile(it->path(), dest))
+		{
+			++clones;
+			continue;
+		}
+		const std::string ext = it->path().extension().string();
+		if (stricmp(ext.c_str(), ".big") == 0 || stricmp(ext.c_str(), ".bik") == 0)
+		{
+			fs::create_symlink(it->path(), dest, ec);
+			++links;
+		}
+		else
+		{
+			fs::copy_file(it->path(), dest, ec);
+			++copies;
+		}
+		if (ec)
+			return false;
+	}
+	return !ec;
 }
 
 CriticalSection critSec1, critSec2, critSec3, critSec4;
@@ -1007,12 +1086,26 @@ int main(int argc, char **argv)
 		int status;
 		if (!install.empty())
 		{
-			const fs::path home = runDir / "home";
-			fs::create_directories(home);
-			extra.push_back("--retail");
-			if (!skirmish.empty() || !replay.empty())
-				extra.push_back("-noshellmap");
-			status = launch(argv[0], install.string(), home.string(), extra);
+			const fs::path overlay = runDir / "install";
+			int clones = 0, copies = 0, links = 0;
+			if (!makeInstallOverlay(install, overlay, clones, copies, links))
+			{
+				std::printf("engine: FAIL: cannot mirror %s into %s\n", install.c_str(), overlay.c_str());
+				status = 2;
+			}
+			else
+			{
+				std::printf("engine: install overlay: %d clone(s), %d copies, %d archive link(s)\n", clones, copies, links);
+				const fs::path home = runDir / "home";
+				fs::create_directories(home);
+				extra.push_back("--retail");
+				if (!skirmish.empty() || !replay.empty())
+					extra.push_back("-noshellmap");
+				status = launch(argv[0], overlay.string(), home.string(), extra);
+			}
+			// The overlay is the driver's own (remove_all does not follow its links).
+			std::error_code ec;
+			fs::remove_all(overlay, ec);
 		}
 		else
 		{

@@ -339,6 +339,13 @@ static void LocalSETranslator(unsigned, struct _EXCEPTION_POINTERS *pExPtrs)
 // Returns EXCEPTION_CONTINUE_SEARCH to avoid interfering with normal exception handling.
 static LONG WINAPI LocalVectoredExceptionHandler(struct _EXCEPTION_POINTERS *pExPtrs)
 {
+  // A vectored handler sees every first-chance exception, including the
+  // informational ones the system raises and handles itself (OutputDebugString's
+  // DBG_PRINTEXCEPTION_C 0x40010006, the debugger thread name 0x406D1388), which
+  // _set_se_translator never reports as faults. Only error severity codes
+  // (0xC.......) are faults; the others continue as if not seen.
+  if ((pExPtrs->ExceptionRecord->ExceptionCode & 0xC0000000u) != 0xC0000000u)
+    return EXCEPTION_CONTINUE_SEARCH;
   // Call our regular exception handler
   DebugExceptionhandler::ExceptionFilter(pExPtrs);
   return EXCEPTION_CONTINUE_SEARCH;

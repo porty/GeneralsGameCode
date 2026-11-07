@@ -61,6 +61,14 @@
 #else
 #define RTS_WWMATH_VC6_FLOAT_MATH 0
 #endif
+// The argument of a C math call on a float (sin(f)): VC6's C++ <math.h> has only
+// the double function, libstdc++ picks the float overload (sinf). Native builds
+// pass a double, as VC6 does; Windows keeps the text.
+#if RTS_WWMATH_VC6_FLOAT_MATH
+#define RTS_VC6_DOUBLE_ARG(x) ((double)(x))
+#else
+#define RTS_VC6_DOUBLE_ARG(x) x
+#endif
 
 #if USE_DETERMINISTIC_MATH
 #include "gmath.h"

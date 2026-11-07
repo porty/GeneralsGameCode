@@ -55,8 +55,8 @@ void		WWMath::Init()
 	for (;a<ARC_TABLE_SIZE;++a) {
 		float cv=float(a-ARC_TABLE_SIZE/2)*(1.0f/(ARC_TABLE_SIZE/2));
 #if RETAIL_COMPATIBLE_CRC
-		_FastAcosTable[a]=acos(cv);
-		_FastAsinTable[a]=asin(cv);
+		_FastAcosTable[a]=acos(RTS_VC6_DOUBLE_ARG(cv));
+		_FastAsinTable[a]=asin(RTS_VC6_DOUBLE_ARG(cv));
 #else
 		_FastAcosTable[a]=Acosf(cv);
 		_FastAsinTable[a]=Asinf(cv);
@@ -66,7 +66,7 @@ void		WWMath::Init()
 	for (a=0;a<SIN_TABLE_SIZE;++a) {
 		float cv= (float)a * 2.0f * WWMATH_PI / SIN_TABLE_SIZE; //float(a-SIN_TABLE_SIZE/2)*(1.0f/(SIN_TABLE_SIZE/2));
 #if RETAIL_COMPATIBLE_CRC
-		_FastSinTable[a]=sin(cv);
+		_FastSinTable[a]=sin(RTS_VC6_DOUBLE_ARG(cv));
 #else
 		_FastSinTable[a]=Sinf(cv);
 #endif

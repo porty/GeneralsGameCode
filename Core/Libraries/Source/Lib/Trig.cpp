@@ -36,10 +36,17 @@
 #include "gmath.h"
 #endif
 
+// Native builds compute the float functions through the double ones, as VC6's
+// <math.h> defines sinf, cosf, tanf, acosf and asinf for C++ (inline casts of
+// the double functions); glibc's float functions round differently in the last
+// bit of about 1.3% of the inputs (see WWMath/wwmath.h). Windows keeps them.
+
 Real Sin(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_sinf(x);
+#elif !defined(_WIN32)
+	return (Real)sin((double)x);
 #else
 	return sinf(x);
 #endif
@@ -49,6 +56,8 @@ Real Cos(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_cosf(x);
+#elif !defined(_WIN32)
+	return (Real)cos((double)x);
 #else
 	return cosf(x);
 #endif
@@ -58,6 +67,8 @@ Real Tan(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_tanf(x);
+#elif !defined(_WIN32)
+	return (Real)tan((double)x);
 #else
 	return tanf(x);
 #endif
@@ -67,6 +78,8 @@ Real ACos(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_acosf(x);
+#elif !defined(_WIN32)
+	return (Real)acos((double)x);
 #else
 	return acosf(x);
 #endif
@@ -76,6 +89,8 @@ Real ASin(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_asinf(x);
+#elif !defined(_WIN32)
+	return (Real)asin((double)x);
 #else
 	return asinf(x);
 #endif

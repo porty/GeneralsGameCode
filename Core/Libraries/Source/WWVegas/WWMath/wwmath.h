@@ -43,6 +43,25 @@
 #include <assert.h>
 #include "Lib/BaseDefines.h"
 
+// Native builds: the float math functions as the shipped game computes them.
+// VC6's <math.h> defines sinf, cosf, powf and the others for C++ as inline
+// casts, (float)sin((double)x) and so on, which the x87 runs with one rounding
+// to float. glibc's float functions (sinf, cosf) are correctly rounded and
+// differ from that in the last bit of about 1.3% of the inputs (a cause of
+// desyncs with Windows replays); the double functions rounded to float matched
+// single-rounded x87 fsin, fcos, fptan and fpatan in every one of 2,000,000
+// random inputs (glibc, x86-64). The retail Game.dat (Zero Hour 1.04) has
+// sin, cos, tan, atan2 and sqrt inline (x87 instructions) but imports acos,
+// asin, pow and fmod from the system's MSVCRT.DLL (_CIacos, _CIasin, _CIpow,
+// _CIfmod), whose results depend on that DLL's version; double precision
+// rounded to float is assumed for those (not verified against Windows).
+// Windows keeps the original calls.
+#if !defined(_WIN32) && !USE_DETERMINISTIC_MATH
+#define RTS_WWMATH_VC6_FLOAT_MATH 1
+#else
+#define RTS_WWMATH_VC6_FLOAT_MATH 0
+#endif
+
 #if USE_DETERMINISTIC_MATH
 #include "gmath.h"
 #endif
@@ -228,6 +247,8 @@ WWINLINE float WWMath::Powf(float x, float y)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_powf(x, y);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)pow((double)x, (double)y);
 #else
 	return powf(x, y);
 #endif
@@ -400,6 +421,8 @@ WWINLINE float WWMath::Acosf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_acosf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)acos((double)x);
 #else
 	return acosf(x);
 #endif
@@ -427,6 +450,8 @@ WWINLINE float WWMath::Asinf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_asinf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)asin((double)x);
 #else
 	return asinf(x);
 #endif
@@ -454,6 +479,8 @@ WWINLINE float WWMath::Atanf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_atanf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)atan((double)x);
 #else
 	return atanf(x);
 #endif
@@ -481,6 +508,8 @@ WWINLINE float WWMath::Atan2f(float x, float y)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_atan2f(x, y);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)atan2((double)x, (double)y);
 #else
 	return atan2f(x, y);
 #endif
@@ -585,6 +614,8 @@ WWINLINE float WWMath::Cosf(float val)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_cosf(val);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)cos((double)val);
 #else
 	return cosf(val);
 #endif
@@ -604,6 +635,8 @@ WWINLINE float WWMath::Cosf_Legacy(float val)
 	}
 	return retval;
 
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)cos((double)val);
 #else
 	return cosf(val);
 #endif
@@ -631,6 +664,8 @@ WWINLINE float WWMath::Sinf(float val)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_sinf(val);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)sin((double)val);
 #else
 	return sinf(val);
 #endif
@@ -650,6 +685,8 @@ WWINLINE float WWMath::Sinf_Legacy(float val)
 	}
 	return retval;
 
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)sin((double)val);
 #else
 	return sinf(val);
 #endif
@@ -677,6 +714,8 @@ WWINLINE float WWMath::Tanf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_tanf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)tan((double)x);
 #else
 	return tanf(x);
 #endif
@@ -695,6 +734,8 @@ WWINLINE float WWMath::Coshf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_coshf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)cosh((double)x);
 #else
 	return coshf(x);
 #endif
@@ -713,6 +754,8 @@ WWINLINE float WWMath::Sinhf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_sinhf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)sinh((double)x);
 #else
 	return sinhf(x);
 #endif
@@ -731,6 +774,8 @@ WWINLINE float WWMath::Tanhf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_tanhf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)tanh((double)x);
 #else
 	return tanhf(x);
 #endif
@@ -827,6 +872,8 @@ WWINLINE float WWMath::Expf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_expf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)exp((double)x);
 #else
 	return expf(x);
 #endif
@@ -845,6 +892,8 @@ WWINLINE float WWMath::Log10f(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_log10f(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)log10((double)x);
 #else
 	return log10f(x);
 #endif
@@ -863,6 +912,8 @@ WWINLINE float WWMath::Logf(float x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_logf(x);
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (float)log((double)x);
 #else
 	return logf(x);
 #endif

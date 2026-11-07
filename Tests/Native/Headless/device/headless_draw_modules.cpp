@@ -12,7 +12,12 @@
 // lowercase TransitionState names, and in a state block the Turret, TurretPitch,
 // AltTurret and AltTurretPitch bone names (unless empty or None), TransitionKey
 // and WaitForStateToFinishIfPossible (W3DModelDraw.cpp parseConditionState,
-// parseBoneNameKey, parseLowercaseNameKey).
+// parseBoneNameKey, parseLowercaseNameKey). W3DScienceModelDraw's
+// RequiredScience is parsed as W3DScienceModelDrawModuleData parses it
+// (INI::parseScience, which looks the science's name key up and would create
+// it for an unknown name), at its place among the module's fields.
+// The keys are checked by their count against the retail clients (the next
+// name key ID at the retail INI CRC checkpoint), not by their order.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -22,6 +27,7 @@
 #include "Common/INI.h"
 #include "Common/ModuleFactory.h"
 #include "Common/NameKeyGenerator.h"
+#include "Common/Science.h"
 #include "Common/Xfer.h"
 
 namespace headless {
@@ -116,10 +122,13 @@ const FieldParse kModelDrawField[] = {
 	{ nullptr, parseModelDrawField, nullptr, 0 },
 };
 
+class NullDrawModuleData;
+
 class NullDrawModuleData : public ModuleData
 {
 public:
 	Int m_nameIndex = 0;
+	ScienceType m_requiredScience = SCIENCE_INVALID;	///< W3DScienceModelDraw's RequiredScience
 	static void buildFieldParse(MultiIniFieldParse &p)
 	{
 		ModuleData::buildFieldParse(p);
@@ -130,7 +139,29 @@ public:
 		ModuleData::buildFieldParse(p);
 		p.add(kModelDrawField);
 	}
+	// W3DScienceModelDrawModuleData::buildFieldParse: W3DModelDraw's fields and RequiredScience.
+	static void buildScienceModelDrawFieldParse(MultiIniFieldParse &p);
 };
+
+const FieldParse kScienceModelDrawField[] = {
+	{ "RequiredScience", INI::parseScience, nullptr, offsetof(NullDrawModuleData, m_requiredScience) },
+	{ nullptr, nullptr, nullptr, 0 },
+};
+
+void NullDrawModuleData::buildScienceModelDrawFieldParse(MultiIniFieldParse &p)
+{
+	ModuleData::buildFieldParse(p);
+	p.add(kScienceModelDrawField);
+	p.add(kModelDrawField);
+}
+
+// The field parse of a module's data.
+BuildMultiIniFieldProc fieldParseFor(const char *name)
+{
+	if (strcmp(name, "W3DScienceModelDraw") == 0)
+		return NullDrawModuleData::buildScienceModelDrawFieldParse;
+	return isModelDrawFamily(name) ? NullDrawModuleData::buildModelDrawFieldParse : NullDrawModuleData::buildFieldParse;
+}
 
 // A draw module that draws nothing; its name key is the W3D module's name.
 class NullDraw : public DrawModule
@@ -153,8 +184,7 @@ public:
 		NullDrawModuleData *data = MSGNEW( "AllModuleData" ) NullDrawModuleData;
 		data->m_nameIndex = N;
 		if (ini)
-			ini->initFromINIMultiProc(data, isModelDrawFamily(kW3DDrawModuleNames[N])
-				? NullDrawModuleData::buildModelDrawFieldParse : NullDrawModuleData::buildFieldParse);
+			ini->initFromINIMultiProc(data, fieldParseFor(kW3DDrawModuleNames[N]));
 		return data;
 	}
 

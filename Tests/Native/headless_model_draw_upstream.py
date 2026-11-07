@@ -1,16 +1,19 @@
-"""HeadlessModelDraw.cpp is a port of W3DModelDraw.cpp's logic part. This test
-keeps the two in step:
+"""An alarm for upstream changes to W3DModelDraw.cpp, which HeadlessModelDraw.cpp
+ports (its logic part). It reads the port only for the INI field tables; it
+does not check the port's behaviour (native_headless_map does, on synthetic
+models: bones, turrets, transitions, pausing, animation modes, durations):
 
 1. The INI field tables (W3DModelDrawModuleData's fields and the condition
    state block's fields) must name the same fields in the same order with the
    same parse functions (renamed W3DModelDrawModuleData/ModelConditionInfo
    offsets aside), so both parse the INI alike and create the same name keys.
 2. The W3DModelDraw.cpp functions the port follows are fingerprinted (their
-   tokens without comments and logging): a change to any of them fails here
-   until HeadlessModelDraw.cpp is brought in step and the fingerprint renewed
-   (run with --update to print the new fingerprints).
+   tokens without comments and logging): a change to any of them in
+   W3DModelDraw.cpp fails here until HeadlessModelDraw.cpp is brought in step
+   and the fingerprint renewed (run with --update to print the new ones).
+   Changing the port's copy does not fail here.
 
-    python3 headless_model_draw_sync.py W3DModelDraw.cpp HeadlessModelDraw.cpp [--update]
+    python3 headless_model_draw_upstream.py W3DModelDraw.cpp HeadlessModelDraw.cpp [--update]
 """
 import hashlib
 import re

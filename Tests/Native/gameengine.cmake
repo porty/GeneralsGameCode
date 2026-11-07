@@ -89,11 +89,12 @@ add_test(NAME native_headless_terrain_height
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessTerrain.cpp)
 
-# The headless W3DModelDraw (HeadlessModelDraw.cpp) stays in step with
-# W3DModelDraw.cpp: the same INI field tables, and the ported functions'
-# fingerprints (a change there fails until the port follows).
-add_test(NAME native_headless_model_draw_sync
- COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_model_draw_sync.py
+# An alarm for upstream changes to W3DModelDraw.cpp, which the headless
+# W3DModelDraw (HeadlessModelDraw.cpp) ports: the same INI field tables, and
+# the ported functions' fingerprints in W3DModelDraw.cpp (a change there fails
+# until the port follows). The port's behaviour is native_headless_map's.
+add_test(NAME native_headless_model_draw_upstream
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_model_draw_upstream.py
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessModelDraw.cpp)
 

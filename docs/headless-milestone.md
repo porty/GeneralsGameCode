@@ -1673,7 +1673,7 @@ before. `native_headless_map` checks the progression on a synthetic object
 two-barrel state: 1, 1, 1 after 100 ms, 2 after 1000 ms; 1 at the end
 without the port). It counts the current model's barrel bones:
 `getBarrelCount` reads a per-state cache that only a logic update fills.
-`headless_model_draw_sync.py` (`native_headless_model_draw_sync`) compares
+`headless_model_draw_upstream.py` (`native_headless_model_draw_upstream`, named `_sync` until batch 15's review) compares
 the module data (18) and condition state (24) field tables of the two files
 and fingerprints the 42 W3DModelDraw.cpp functions the port follows; a
 change there fails it until the port is brought in step.

@@ -63,6 +63,7 @@
 
 #include "Reference/xfer_crc_inputs.h"
 #include "HeadlessDevice/HeadlessW3D.h"
+#include "WW3D2/hanim.h"
 
 #include "Common/ActionManager.h"
 #include "Common/ArchiveFileSystem.h"
@@ -1151,6 +1152,96 @@ int checkMap()
 			TheGameLogic->destroyObject(obj);
 	}
 	check(transition, "a transition state's barrels hold until its animation completes, then the queued state's");
+
+	// Animatable3DObjClass::Compute_Current_Frame's modes (w3d::Model::
+	// progressAnimation) on the 10-frame, 30 per second animation: ONCE stops on
+	// the last frame (complete), LOOP wraps, the backward modes run down (ONCE
+	// complete at 0), PINGPONG turns, the frame rate multiplier scales, MANUAL
+	// stays.
+	bool modes = false;
+	{
+		std::unique_ptr<headless::w3d::Model> model = headless::w3d::Model::create("NVTANK", 1.0f);
+		HAnimClass *anim = headless::w3d::getAnimation("NVTANK.NVTURN");
+		if (model && anim)
+		{
+			const Real start = headless::w3d::logicTime();
+			auto frameAfter = [&](Int mode, Real from, Real multiplier, const std::vector<Real> &steps, Bool *complete) {
+				headless::w3d::setLogicTime(start);
+				model->setAnimation(anim, from, mode);
+				model->setAnimationFrameRateMultiplier(multiplier);
+				for (Real ms : steps)
+				{
+					headless::w3d::setLogicTime(start + ms);
+					model->progressAnimation();
+				}
+				Real frame = 0;
+				Int numFrames = 0, m = 0;
+				model->peekAnimation(frame, numFrames, m);
+				if (complete)
+					*complete = model->isAnimationComplete();
+				return frame;
+			};
+			auto near = [](Real a, Real b) { return std::fabs(a - b) < 1e-3f; };
+			Bool onceDone = false, onceEarly = true, loopDone = true, backDone = false;
+			const Real once1 = frameAfter(2, 0, 1, { 100 }, &onceEarly);
+			const Real once2 = frameAfter(2, 0, 1, { 100, 1000 }, &onceDone);
+			const Real loop = frameAfter(1, 0, 1, { 400 }, &loopDone);
+			const Real back1 = frameAfter(5, 9, 1, { 100 }, nullptr);
+			const Real back2 = frameAfter(5, 9, 1, { 1000 }, &backDone);
+			const Real loopBack = frameAfter(4, 9, 1, { 400 }, nullptr);
+			const Real pingpong = frameAfter(3, 0, 1, { 400, 500 }, nullptr);
+			const Real fast = frameAfter(2, 0, 2, { 100 }, nullptr);
+			const Real manual = frameAfter(0, 4, 1, { 1000 }, nullptr);
+			headless::w3d::setLogicTime(start);
+			model->setAnimation(nullptr, 0, 0);
+			anim->Release_Ref();
+			std::printf("map: animation modes: once %g, %g%s; loop %g; once backwards %g, %g%s; loop backwards %g; "
+				"pingpong %g; x2 %g; manual %g\n", once1, once2, onceDone ? " (complete)" : "", loop, back1, back2,
+				backDone ? " (complete)" : "", loopBack, pingpong, fast, manual);
+			modes = near(once1, 3) && !onceEarly && near(once2, 9) && onceDone && near(loop, 3) && !loopDone &&
+				near(back1, 6) && near(back2, 0) && backDone && near(loopBack, 6) && near(pingpong, 3) &&
+				near(fast, 6) && near(manual, 4);
+		}
+		else if (anim)
+			anim->Release_Ref();
+	}
+	check(modes, "the model animation progresses by the logic time in every mode as Compute_Current_Frame does");
+
+	// setAnimationLoopDuration (W3DModelDraw::setCurAnimDurationInMsec): the
+	// transition's 333 ms animation made to last 3 logic frames (100 ms)
+	// completes after 150 ms.
+	bool duration = false;
+	if (const ThingTemplate *tmpl = TheThingFactory->findTemplate("NativeTestTransition"))
+	{
+		Object *vehicleObj = nullptr;
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			if (obj->getTemplate()->getName() == "NativeTestObject")
+				vehicleObj = obj;
+		Object *obj = vehicleObj ? TheThingFactory->newObject(tmpl, vehicleObj->getTeam()) : nullptr;
+		Drawable *draw = obj ? obj->getDrawable() : nullptr;
+		DrawModule **modules = draw ? draw->getDrawModules() : nullptr;
+		DrawModule *module = modules ? modules[0] : nullptr;
+		ObjectDrawInterface *odi = module ? module->getObjectDrawInterface() : nullptr;
+		if (odi)
+		{
+			Coord3D pos[8];
+			const Real start = headless::w3d::logicTime();
+			ModelConditionFlags moving;
+			moving.set(MODELCONDITION_MOVING);
+			odi->replaceModelConditionState(moving);
+			odi->setAnimationLoopDuration(3);
+			headless::w3d::setLogicTime(start + 150.0f);
+			module->doDrawModule(draw->getTransformMatrix());
+			module->doDrawModule(draw->getTransformMatrix());
+			const int after = odi->getCurrentBonePositions("WeaponA", 1, pos, nullptr, 8);
+			headless::w3d::setLogicTime(start);
+			std::printf("map: a 3-frame loop duration: %d barrel bone(s) after 150 ms\n", after);
+			duration = after == 2;
+		}
+		if (obj)
+			TheGameLogic->destroyObject(obj);
+	}
+	check(duration, "setAnimationLoopDuration paces the transition's animation (complete after 150 ms of 100)");
 
 	// W3DBridge::load's left section: the prefix is the last match's name, so
 	// BRIDGE_LEFT01 (pivot B) is taken after BRIDGE_LEFT, and BRIDGE_LEFTX, which

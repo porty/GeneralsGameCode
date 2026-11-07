@@ -202,12 +202,16 @@ AsciiString GetRegistryLanguage()
 {
 	static Bool cached = FALSE;
 	// NOTE: static causes a memory leak, but we have to keep it because the value is cached.
-	// TheSuperHackers @bugfix The cached string is never destroyed. A static object's
+#ifdef _WIN32
+	static AsciiString val = "english";
+#else
+	// Native builds: the cached string is never destroyed. A static object's
 	// destructor runs after shutdownMemoryManager; with the null allocator
 	// (DISABLE_GAMEMEMORY) that freed its buffer through a null
 	// TheDynamicMemoryAllocator. The game allocator inits before main and skips
 	// its shutdown, so it keeps the buffer either way.
 	static AsciiString &val = *new AsciiString("english");
+#endif
 	if (cached) {
 		return val;
 	} else {

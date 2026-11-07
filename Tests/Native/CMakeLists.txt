@@ -72,6 +72,7 @@ add_test(NAME native_simulation_floating_point COMMAND native_simulation_floatin
 
 add_executable(native_real_to_int_test real_to_int.cpp)
 target_include_directories(native_real_to_int_test PRIVATE ../../Core/GameEngine/Include ../../Core/Libraries/Source/Lib/Include ../../Dependencies/Utility ../../Dependencies/Precompiled)
+target_compile_features(native_real_to_int_test PRIVATE cxx_std_20)
 add_test(NAME native_real_to_int COMMAND native_real_to_int_test)
 
 add_executable(native_timestamp_test timestamp.cpp)

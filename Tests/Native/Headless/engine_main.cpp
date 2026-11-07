@@ -259,6 +259,15 @@ const char *const kRetailAssertions[] = {
 	// the retail data. Retail coverage runs also check that no model went
 	// missing (the w3d statistics line).
 	"*** ASSET ERROR: Model",
+	// --ai-vs-ai: the local player observes. Player::initFromDict finds no
+	// skirmish side for the observer's side and makes it a non-skirmish player,
+	// and the load screen meets the observer's template; Windows debug builds
+	// assert the same for an observer in a skirmish.
+	"Could not find skirmish player for side Observer",
+	"Unexpected player template",
+	// Dark Night's map scripts name a GLA skirmish team; with China and America
+	// in the game PlayerList::validateTeam finds none (map data).
+	"no team or player named teamSkirmishGLA could be found",
 	// OpenContain::addToContain calls redeployOccupants before onContaining loads
 	// the garrison points when RETAIL_COMPATIBLE_CRC is set (the retail order), so
 	// a building's first occupant asserts in GarrisonContain::trackTargets. Windows

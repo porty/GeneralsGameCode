@@ -1704,6 +1704,17 @@ change there fails it until the port is brought in step.
 - TSan builds also drop the game allocator (the null allocator is used under
   every sanitizer), so allocator-internal races are not covered there.
 
+### Configurations run (this batch, at aff66b065)
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`build/b14-asan`) | `ctest -R '^native_'` 75 of 75 (retail with the asset baselines, the Battlemaster bone, the transition fixture) |
+| Clang debug ASan+UBSan, no PCH (`build/b14-clang`) | 75 of 75 |
+| GCC -O2 (`build/b14-rel`) | 77 of 77, with both Windows replay tests (16 replays to their ends; first mismatches 112 x14, 113, 166) |
+| TSan (`build/b14-tsan`, thread label) | 5 of 5, each repeated up to 20 times until failure (none failed) |
+| MinGW i686 `-E` of the touched Windows units (Trig.cpp, WWMath users, Generals LaserUpdate.cpp) against their previous text | identical; wwmath.h only moves the `__LINE__` of its debug-only `assert()`s |
+| MinGW i686 + Wine x87 reference (`RTS_REFERENCE_X87`, local) | per-frame CRC logs equal to native for frames 0-111 of one Zero Hour replay |
+
 ### Not verified
 
 No VC6 or Windows build was run; the x87 reference is GCC under Wine with

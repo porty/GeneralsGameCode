@@ -79,11 +79,19 @@ for root in "$fakehome/.local/share/Steam/out" "$fakehome/.local/share/Steam/ste
 	fi
 done
 
-# The run's instance lock and temporary paths are in its run directory.
+# The engine's instance lock (when a build takes one) and temporary files stay
+# in its run directory: the caller's XDG_RUNTIME_DIR and TMPDIR get nothing,
+# and any lock file in the run is in its runtime/ directory.
 lockroot="$scratch/lock"
-"$exe" --root "$lockroot" --frames 1 > "$scratch/out.txt" 2>&1
-if ! ls "$lockroot"/run-*/runtime/*.lock > /dev/null 2>&1; then
-	echo "root_guard: FAIL: the instance lock file is not in the run directory"
+outer="$scratch/outer"
+mkdir -p "$outer"
+XDG_RUNTIME_DIR="$outer" TMPDIR="$outer" "$exe" --root "$lockroot" --frames 1 > "$scratch/out.txt" 2>&1
+if [ -n "$(ls -A "$outer")" ]; then
+	echo "root_guard: FAIL: the run wrote into the caller's XDG_RUNTIME_DIR/TMPDIR: $(ls -A "$outer")"
+	fail=1
+fi
+if find "$lockroot" -name '*.lock' ! -path '*/runtime/*' | grep -q .; then
+	echo "root_guard: FAIL: a lock file outside the run's runtime directory"
 	fail=1
 fi
 

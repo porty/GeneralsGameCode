@@ -22,6 +22,19 @@
 #define RETAIL_COMPATIBLE_CRC (1) // Game is expected to be CRC compatible with retail Generals 1.08, Zero Hour 1.04
 #endif
 
+// Code that reads an uninitialized variable in the original (AIPlayer::onUnitProduced's
+// supplyTruck) takes the value the retail VC6 binary leaves there, as upstream works it
+// out (TheSuperHackers PRs #820 and #3379; not verified against the binary here). On for
+// VC6 and for native retail-compatible builds; other Windows compilers keep the
+// initialized value. Settable (-D) for a reference build that should match native.
+#ifndef RTS_EMULATE_RETAIL_UNINITIALIZED
+#if (defined(_MSC_VER) && _MSC_VER < 1300) || (!defined(_WIN32) && RETAIL_COMPATIBLE_CRC)
+#define RTS_EMULATE_RETAIL_UNINITIALIZED (1)
+#else
+#define RTS_EMULATE_RETAIL_UNINITIALIZED (0)
+#endif
+#endif
+
 #ifndef RETAIL_COMPATIBLE_DATA
 #define RETAIL_COMPATIBLE_DATA (1) // Game and tool data files are expected to be compatible with retail Generals 1.08 and Zero Hour 1.04
 #endif

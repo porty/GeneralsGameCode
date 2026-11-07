@@ -35,9 +35,13 @@ code has to leave Windows behavior and symbol sets identical.
   CRC logs). Two causes fixed natively: the map's bridges were not created
   headless, and glibc's float math functions differ from VC6's
   `(float)f((double)x)` (Lib/Trig, WWMath wrappers and tables). Native and
-  reference now agree on every frame up to the first CRC check of one replay,
-  but all 16 Windows replays still mismatch there (frames 112, 113, 166): the
-  remaining cause is common to both GCC `-headless` builds (candidates in
+  reference agreed on every frame up to the first CRC check of one replay
+  (compared before 00fa6473f: native now takes the VC6 value of
+  onUnitProduced's uninitialized variable, the MinGW reference does not
+  unless built with -DRTS_EMULATE_RETAIL_UNINITIALIZED=1, so they agree only
+  until an AI unit reaches onUnitProduced), but all 16 Windows replays still
+  mismatch there (frames 112, 113, 166): the remaining cause is common to both
+  GCC `-headless` builds (candidates in
   `headless-milestone.md`, "Batch 15"). Also: the batch 14 and 15 review
   findings (retail-install guards, environment paths, `--run`, asset
   baselines, the model-draw progression, the bridge section search).

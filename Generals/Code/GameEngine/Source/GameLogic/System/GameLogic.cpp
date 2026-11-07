@@ -275,7 +275,7 @@ GameLogic::GameLogic()
 	m_loadingSave = FALSE;
 	m_clearingGameData = FALSE;
 
-#if RTS_GENERALS && ((defined(_MSC_VER) && _MSC_VER < 1300) || (!defined(_WIN32) && RETAIL_COMPATIBLE_CRC))
+#if RTS_GENERALS && RTS_EMULATE_RETAIL_UNINITIALIZED
 	m_onUnitProducedZeroInit = false;
 #endif
 }

@@ -43,6 +43,33 @@ long long refChop(float f)
 
 } // namespace
 
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+// WWMath::Inv_Sqrt_Legacy's MSVC x87 sequence at 24-bit precision control.
+float x87InvSqrt(float a)
+{
+	unsigned short cw, pc24;
+	__asm__ volatile("fnstcw %0" : "=m"(cw));
+	pc24 = (unsigned short)(cw & ~0x300);
+	__asm__ volatile("fldcw %0" : : "m"(pc24));
+	const unsigned int ab = std::bit_cast<unsigned int>(a);
+	const float y0 = std::bit_cast<float>(ab - 0x800000u);
+	const float r0 = std::bit_cast<float>((0xbe6eb508u - ab) >> 1);
+	const float one5 = 1.5f;
+	float ret;
+	__asm__ volatile(
+		"flds %[r]\n\tfmul %%st(0),%%st\n\tflds %[r]\n\tfxch %%st(1)\n\tfmuls %[y0]\n\tflds %[c]\n\tfld %%st(0)\n\t"
+		"fsub %%st(2),%%st\n\t"
+		"fld %%st(1)\n\tfxch %%st(1)\n\tfmul %%st,%%st(3)\n\tfmul %%st,%%st(3)\n\tfmulp %%st,%%st(4)\n\t"
+		"fsub %%st(2),%%st\n\tfmul %%st,%%st(2)\n\tfmul %%st,%%st(3)\n\tfmulp %%st,%%st(2)\n\tfxch %%st(1)\n\t"
+		"fsubrp %%st,%%st(1)\n\t"		// MASM's fsubp st(1),st (GAS swaps the r)
+		"fmulp %%st,%%st(1)\n\tfstps %[out]\n\t"
+		: [out] "=m"(ret) : [r] "m"(r0), [y0] "m"(y0), [c] "m"(one5)
+		: "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)");
+	__asm__ volatile("fldcw %0" : : "m"(cw));
+	return ret;
+}
+#endif
+
 int main()
 {
 	const float values[] = {
@@ -80,9 +107,29 @@ int main()
 		const float r = WWMath::Inv_Sqrt_Legacy(2.0f);
 		const long long bits = (long long)std::bit_cast<unsigned int>(r);
 		check(bits == 0x3F3504F2, "Inv_Sqrt_Legacy bits", 2.0f, bits, 0x3F3504F2);
+		// The x87 exponent range: 0x7f000000's intermediates leave float's range.
+		const float big = std::bit_cast<float>(0x7f000000u);
+		const long long bigBits = (long long)std::bit_cast<unsigned int>(WWMath::Inv_Sqrt_Legacy(big));
+		check(bigBits == 0x1FB504F2, "Inv_Sqrt_Legacy(0x7f000000) bits", big, bigBits, 0x1FB504F2);
 		const float r4 = WWMath::Inv_Sqrt_Legacy(4.0f);
 		check(std::fabs(r4 - 0.5f) < 1e-6f, "Inv_Sqrt_Legacy(4) near 0.5", 4.0f, (long long)(r4 * 1e6f), 500000);
 	}
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+	{
+		// The emulation against MSVC's x87 sequence itself (GAS spelling) at
+		// 24-bit precision control, on a sample of positive floats.
+		int differ = 0, compared = 0;
+		for (unsigned int b = 1; b < 0x7f800000u; b += 4099)
+		{
+			const float a = std::bit_cast<float>(b);
+			if (std::bit_cast<unsigned int>(x87InvSqrt(a)) != std::bit_cast<unsigned int>(WWMath::Inv_Sqrt_Legacy(a)))
+				++differ;
+			++compared;
+		}
+		std::printf("Inv_Sqrt_Legacy against the x87 sequence: %d of %d differ\n", differ, compared);
+		check(differ == 0, "Inv_Sqrt_Legacy equals the x87 sequence", 0.0f, differ, 0);
+	}
+#endif
 	std::printf("%s (%d failure(s))\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;
 }

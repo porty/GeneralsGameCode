@@ -348,22 +348,35 @@ WWINLINE float WWMath::Inv_Sqrt_Legacy(float a)
 	return retval;
 
 #elif RTS_WWMATH_VC6_FLOAT_MATH
-	// Native builds: the x87 sequence above, step for step. The game runs it at
-	// 24-bit precision control (setFPMode), where each x87 operation rounds to
-	// float as float arithmetic does: the bit-trick first estimate and three
-	// Newton steps, not 1/sqrt.
+	// Native builds: the x87 sequence above, step for step, as the x87 runs it
+	// at the 24-bit precision control the game sets (setFPMode, GameLogic.cpp):
+	// each result rounded to 24 significant bits (to nearest) but with the
+	// x87's wider exponent range, which doubles cover for these values; the
+	// result is then stored as a float (fstp). Bit-identical to the x87 code at
+	// 24-bit precision for every positive float measured (every 97th normal and
+	// every 13th denormal bit pattern; native_wwmath_float_to_int compares a
+	// sample on x86 hosts). Not emulated: other precision control settings (at
+	// 64-bit precision the x87 results differ in about 45% of inputs), and
+	// zero, negative, infinite or NaN inputs (callers pass a nonzero length).
+	auto round24 = [](double v) {
+		if (v == 0.0 || !(v - v == 0.0))
+			return v;
+		int e;
+		const double m = frexp(v, &e);
+		return ldexp(nearbyint(ldexp(m, 24)), e - 24);
+	};
 	const unsigned int abits = std::bit_cast<unsigned int>(a);
-	const float y0 = std::bit_cast<float>(abits - 0x800000u);			// a/2
-	float x = std::bit_cast<float>((0xbe6eb508u - abits) >> 1);			// first estimate
-	float y = (x * x) * y0;
-	float r = 1.5f - y;
-	y = (y * r) * r;
-	x = x * r;
-	r = 1.5f - y;
-	y = (y * r) * r;
-	x = x * r;
-	r = 1.5f - y;
-	return x * r;
+	const double y0 = std::bit_cast<float>(abits - 0x800000u);			// a/2
+	double x = std::bit_cast<float>((0xbe6eb508u - abits) >> 1);			// first estimate
+	double y = round24(round24(x * x) * y0);
+	double r = round24(1.5 - y);
+	y = round24(round24(y * r) * r);
+	x = round24(x * r);
+	r = round24(1.5 - y);
+	y = round24(round24(y * r) * r);
+	x = round24(x * r);
+	r = round24(1.5 - y);
+	return (float)round24(x * r);
 
 #else
 	return 1.0f / (float)sqrt((double)a);

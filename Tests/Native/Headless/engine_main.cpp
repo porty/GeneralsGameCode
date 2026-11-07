@@ -368,13 +368,6 @@ void crashHandler(const char *message)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
-			if (const char *asset = std::strstr(message, "*** ASSET ERROR"))
-			{
-				std::string error(asset);
-				while (!error.empty() && (error.back() == '\n' || error.back() == '\r'))
-					error.pop_back();
-				recordAssetError(error);
-			}
 			for (int g = 0; g < kNativeGapCount; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
 					++s_nativeGapSeen[g];
@@ -1758,6 +1751,10 @@ int main(int argc, char **argv)
 		std::printf("w3d: %d file(s) loaded, %d model(s) created, %d model name(s) without a prototype, "
 			"%d sub-object bone lookup(s) past LOD 0\n", w3d.filesLoaded, w3d.modelsCreated, w3d.modelsMissing,
 			w3d.subObjectLodIndexBeyondLod0);
+		// The asset errors, collected by the headless W3D registry in every build
+		// and before and after a replay's mismatch alike (not from assertions).
+		for (const std::string &error : w3d.assetErrors)
+			recordAssetError(error);
 		for (const std::string &name : w3d.missingNames)
 			recordAssetError("model name without a prototype: " + name);
 	}
@@ -1840,8 +1837,15 @@ int main(int argc, char **argv)
 				++failures;
 			}
 		}
-		// RTS_ASSET_BASELINE_RECORD=1: print them without judging (re-deriving it).
-		const bool record = std::getenv("RTS_ASSET_BASELINE_RECORD") != nullptr;
+		// RTS_ASSET_BASELINE_RECORD=1 (exactly): print them without judging, to
+		// re-derive the baseline. Otherwise a retail run needs a baseline.
+		const char *recordEnv = std::getenv("RTS_ASSET_BASELINE_RECORD");
+		const bool record = recordEnv != nullptr && std::strcmp(recordEnv, "1") == 0;
+		if (!record && s_assetBaseline.empty())
+		{
+			std::printf("engine: FAIL: a retail run needs --asset-baseline (or RTS_ASSET_BASELINE_RECORD=1)\n");
+			++failures;
+		}
 		int unlisted = 0;
 		for (const std::string &error : s_assetErrors)
 		{

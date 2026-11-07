@@ -1,7 +1,12 @@
-# The distinct asset errors (W3DModelDraw's "*** ASSET ERROR" assertions, and
-# model names without a prototype) the retail generals data raises in the retail
-# tests (init with -logAssets, skirmish, replay, coverage, and the first 300
-# frames of each Windows replay), GCC debug ASan+UBSan. A run that raises one
-# not listed fails (engine_main.cpp --asset-baseline, passed by retail.sh).
-# Re-derive: RTS_ASSET_BASELINE_RECORD=1 ctest -L retail -V, then
-#   grep -h 'engine: asset error: ' | sed 's/^.*engine: asset error: //' | sort -u
+# The distinct asset errors the retail generals data raises: the headless
+# W3DModelDraw's "*** ASSET ERROR" checks (recorded in every build, with or
+# without assertions, before and after a replay's CRC mismatch) and model
+# names without a prototype. A retail run (retail.sh passes this file as
+# --asset-baseline) that raises one not listed fails.
+# Provenance: RTS_ASSET_BASELINE_RECORD=1 runs of ctest -L retail in a GCC
+# debug ASan+UBSan build (init with -logAssets, skirmish, replay, coverage)
+# and a GCC -O2 build (the same plus the Windows replays, played to their
+# ends; those tests are not registered in ASan builds).
+# Re-derive: RTS_ASSET_BASELINE_RECORD=1 ctest -L retail -V in both, then
+#   grep -h 'engine: asset error: ' (ctest output and the scripts' run.*/*.log)
+#   | sed 's/^.*engine: asset error: //' | sort -u

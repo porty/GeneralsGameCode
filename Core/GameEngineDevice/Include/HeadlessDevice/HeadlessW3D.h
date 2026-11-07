@@ -52,9 +52,12 @@ struct Stats
 	Int modelsCreated = 0;
 	Int modelsMissing = 0;
 	std::vector<std::string> missingNames;	///< the distinct names behind modelsMissing, in first-seen order
+	std::vector<std::string> assetErrors;	///< the distinct "*** ASSET ERROR" messages (recordAssetError)
 	Int subObjectLodIndexBeyondLod0 = 0; ///< findSingleSubObj's Get_Sub_Object_Bone_Index(0, i) past LOD 0
 };
 const Stats &stats();
+// HeadlessModelDraw's asset checks: each distinct message, in every build.
+void recordAssetError(const std::string &message);
 
 // WW3D::Get_Logic_Time_Milliseconds, which animations progress by. Nothing
 // advances it in the headless engine (Windows advances it in W3DDisplay::draw,

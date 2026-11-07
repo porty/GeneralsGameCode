@@ -293,6 +293,15 @@ namespace { Real s_logicTime = 0.0f; }
 Real logicTime() { return s_logicTime; }
 void setLogicTime(Real milliseconds) { s_logicTime = milliseconds; }
 
+void recordAssetError(const std::string &message)
+{
+	if (s_registry == nullptr)
+		return;
+	std::vector<std::string> &errors = s_registry->stats.assetErrors;
+	if (std::find(errors.begin(), errors.end(), message) == errors.end())
+		errors.push_back(message);
+}
+
 const Stats &stats()
 {
 	static Stats s_none;

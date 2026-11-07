@@ -47,12 +47,32 @@
 #include "WW3D2/hanim.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <string>
 #include <map>
 #include <vector>
 
 #if defined(RTS_DEBUG) || defined(DEBUG_CRASHING)
 extern AsciiString TheThingTemplateBeingParsedName;
 #endif
+
+// Every "*** ASSET ERROR" check of the port also records its message
+// (w3d::recordAssetError) in every build, assertions compiled or not, for the
+// retail tests' asset baseline; the assertion itself is W3DModelDraw's.
+static std::string formatAssetError(const char *format, ...)
+{
+	char buffer[512];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(buffer, sizeof(buffer), format, args);
+	va_end(args);
+	return buffer;
+}
+#define HEADLESS_ASSET_CHECK(cond, args) \
+	do { if (!(cond)) headless::w3d::recordAssetError(formatAssetError args); DEBUG_ASSERTCRASH(cond, args); } while (0)
+#define HEADLESS_ASSET_ERROR(args) \
+	do { headless::w3d::recordAssetError(formatAssetError args); DEBUG_CRASH(args); } while (0)
 
 namespace headless {
 
@@ -136,7 +156,7 @@ public:
 	HAnimClass *getAnimHandle() const
 	{
 		HAnimClass *handle = w3d::getAnimation(m_name.str());
-		DEBUG_ASSERTCRASH(handle, ("*** ASSET ERROR: animation %s not found", m_name.str()));
+		HEADLESS_ASSET_CHECK(handle, ("*** ASSET ERROR: animation %s not found", m_name.str()));
 		if (handle != nullptr && m_naturalDurationInMsec < 0)
 			m_naturalDurationInMsec = handle->Get_Num_Frames() * 1000.0f / handle->Get_Frame_Rate();
 		return handle;
@@ -432,7 +452,7 @@ void ModelConditionInfo::validateCachedBones(w3d::Model *robj, Real scale) const
 		if (m_modelName.isEmpty())
 			return;
 		tossRobj = w3d::Model::create(m_modelName.str(), scale);
-		DEBUG_ASSERTCRASH(tossRobj, ("*** ASSET ERROR: Model %s not found!", m_modelName.str()));
+		HEADLESS_ASSET_CHECK(tossRobj, ("*** ASSET ERROR: Model %s not found!", m_modelName.str()));
 		if (!tossRobj)
 			return;
 		robj = tossRobj.get();
@@ -477,7 +497,7 @@ void ModelConditionInfo::validateCachedBones(w3d::Model *robj, Real scale) const
 	{
 		if (!doSingleBoneName(robj, bone, m_pristineBones))
 		{
-			DEBUG_CRASH(("*** ASSET ERROR: public bone '%s' (and variations thereof) not found in model %s!", bone.str(), m_modelName.str()));
+			HEADLESS_ASSET_ERROR(("*** ASSET ERROR: public bone '%s' (and variations thereof) not found in model %s!", bone.str(), m_modelName.str()));
 		}
 	}
 
@@ -577,7 +597,7 @@ void ModelConditionInfo::validateWeaponBarrelInfo() const
 				}
 			}
 
-			DEBUG_ASSERTCRASH(!(m_modelName.isNotEmpty() && m_weaponBarrelInfoVec[wslot].empty()), ("*** ASSET ERROR: No fx bone named '%s' found in model %s!",fxBoneName.str(),m_modelName.str()));
+			HEADLESS_ASSET_CHECK(!(m_modelName.isNotEmpty() && m_weaponBarrelInfoVec[wslot].empty()), ("*** ASSET ERROR: No fx bone named '%s' found in model %s!",fxBoneName.str(),m_modelName.str()));
 		}
 	}
 	m_validStuff |= BARRELS_VALID;
@@ -602,7 +622,7 @@ void ModelConditionInfo::validateTurretInfo() const
 		{
 			if (findPristineBone(tur.m_turretAngleNameKey, &tur.m_turretAngleBone) == nullptr)
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: TurretBone %s not found! (%s)",KEYNAME(tur.m_turretAngleNameKey).str(),m_modelName.str()));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: TurretBone %s not found! (%s)",KEYNAME(tur.m_turretAngleNameKey).str(),m_modelName.str()));
 				tur.m_turretAngleBone = 0;
 			}
 		}
@@ -613,7 +633,7 @@ void ModelConditionInfo::validateTurretInfo() const
 		{
 			if (findPristineBone(tur.m_turretPitchNameKey, &tur.m_turretPitchBone) == nullptr)
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: TurretBone %s not found! (%s)",KEYNAME(tur.m_turretPitchNameKey).str(),m_modelName.str()));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: TurretBone %s not found! (%s)",KEYNAME(tur.m_turretPitchNameKey).str(),m_modelName.str()));
 				tur.m_turretPitchBone = 0;
 			}
 		}
@@ -627,7 +647,7 @@ void ModelConditionInfo::validateTurretInfo() const
 
 const Matrix3D *ModelConditionInfo::findPristineBone(NameKeyType boneName, Int *boneIndex) const
 {
-	DEBUG_ASSERTCRASH((m_validStuff & PRISTINE_BONES_VALID), ("*** ASSET ERROR: bones are not valid"));
+	HEADLESS_ASSET_CHECK((m_validStuff & PRISTINE_BONES_VALID), ("*** ASSET ERROR: bones are not valid"));
 	if (!(m_validStuff & PRISTINE_BONES_VALID) || boneName == NAMEKEY_INVALID)
 	{
 		if (boneIndex)
@@ -963,19 +983,19 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 		{
 			if (self->m_defaultState >= 0)
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: you may have only one default state!"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: you may have only one default state!"));
 				throw INI_INVALID_DATA;
 			}
 			else if (ini->getNextTokenOrNull())
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: unknown keyword"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: unknown keyword"));
 				throw INI_INVALID_DATA;
 			}
 			else
 			{
 				if (!self->m_conditionStates.empty())
 				{
-					DEBUG_CRASH(("*** ASSET ERROR: when using DefaultConditionState, it must be the first state listed"));
+					HEADLESS_ASSET_ERROR(("*** ASSET ERROR: when using DefaultConditionState, it must be the first state listed"));
 					throw INI_INVALID_DATA;
 				}
 				self->m_defaultState = (Int)self->m_conditionStates.size();
@@ -1001,7 +1021,7 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 			NameKeyType secondKey = NAMEKEY(secondNm);
 			if (firstKey == secondKey)
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: You may not declare a transition between two identical states"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: You may not declare a transition between two identical states"));
 				throw INI_INVALID_DATA;
 			}
 			if (self->m_defaultState >= 0)
@@ -1027,7 +1047,7 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 		{
 			if (self->m_conditionStates.empty())
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: AliasConditionState must refer to the previous state!"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: AliasConditionState must refer to the previous state!"));
 				throw INI_INVALID_DATA;
 			}
 			ModelConditionInfo &prevState = self->m_conditionStates.at(self->m_conditionStates.size()-1);
@@ -1047,12 +1067,12 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 			}
 			if (doesStateExist(self->m_conditionStates, conditionsYes))
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: duplicate condition states are not currently allowed"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: duplicate condition states are not currently allowed"));
 				throw INI_INVALID_DATA;
 			}
 			if (!conditionsYes.any() && self->m_defaultState >= 0)
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: you may not specify both a Default state and a Conditions=None state"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: you may not specify both a Default state and a Conditions=None state"));
 				throw INI_INVALID_DATA;
 			}
 			prevState.m_conditionsYesVec.push_back(conditionsYes);
@@ -1085,17 +1105,17 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 			}
 			if (self->m_defaultState < 0 && self->m_conditionStates.empty() && conditionsYes.any())
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: when not using DefaultConditionState, the first ConditionState must be for NONE"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: when not using DefaultConditionState, the first ConditionState must be for NONE"));
 				throw INI_INVALID_DATA;
 			}
 			if (!conditionsYes.any() && self->m_defaultState >= 0)
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: you may not specify both a Default state and a Conditions=None state"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: you may not specify both a Default state and a Conditions=None state"));
 				throw INI_INVALID_DATA;
 			}
 			if (doesStateExist(self->m_conditionStates, conditionsYes))
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: duplicate condition states are not currently allowed"));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: duplicate condition states are not currently allowed"));
 				throw INI_INVALID_DATA;
 			}
 			info.m_conditionsYesVec.clear();
@@ -1108,7 +1128,7 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 
 	if (info.m_modelName.isEmpty())
 	{
-		DEBUG_CRASH(("*** ASSET ERROR: you must specify a model name"));
+		HEADLESS_ASSET_ERROR(("*** ASSET ERROR: you must specify a model name"));
 		throw INI_INVALID_DATA;
 	}
 	else if (info.m_modelName.isNone())
@@ -1116,12 +1136,12 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 
 	if ((info.m_iniReadFlags & (1<<GOT_IDLE_ANIMS)) && (info.m_iniReadFlags & (1<<GOT_NONIDLE_ANIMS)))
 	{
-		DEBUG_CRASH(("*** ASSET ERROR: you should not specify both Animations and IdleAnimations for the same state"));
+		HEADLESS_ASSET_ERROR(("*** ASSET ERROR: you should not specify both Animations and IdleAnimations for the same state"));
 		throw INI_INVALID_DATA;
 	}
 	if ((info.m_iniReadFlags & (1<<GOT_IDLE_ANIMS)) && (info.m_mode != ANIM_MODE_ONCE && info.m_mode != ANIM_MODE_ONCE_BACKWARDS))
 	{
-		DEBUG_CRASH(("*** ASSET ERROR: Idle Anims should always use ONCE or ONCE_BACKWARDS"));
+		HEADLESS_ASSET_ERROR(("*** ASSET ERROR: Idle Anims should always use ONCE or ONCE_BACKWARDS"));
 		throw INI_INVALID_DATA;
 	}
 
@@ -1139,17 +1159,17 @@ void ModelDrawModuleData::parseConditionState(INI *ini, void *instance, void *, 
 	{
 		if (info.m_iniReadFlags & (1<<GOT_IDLE_ANIMS))
 		{
-			DEBUG_CRASH(("*** ASSET ERROR: Transition States should not specify Idle anims"));
+			HEADLESS_ASSET_ERROR(("*** ASSET ERROR: Transition States should not specify Idle anims"));
 			throw INI_INVALID_DATA;
 		}
 		if (info.m_mode != ANIM_MODE_ONCE && info.m_mode != ANIM_MODE_ONCE_BACKWARDS)
 		{
-			DEBUG_CRASH(("*** ASSET ERROR: Transition States should always use ONCE or ONCE_BACKWARDS"));
+			HEADLESS_ASSET_ERROR(("*** ASSET ERROR: Transition States should always use ONCE or ONCE_BACKWARDS"));
 			throw INI_INVALID_DATA;
 		}
 		if (info.m_transitionKey != NAMEKEY_INVALID || info.m_allowToFinishKey != NAMEKEY_INVALID)
 		{
-			DEBUG_CRASH(("*** ASSET ERROR: Transition States must not have transition keys or m_allowToFinishKey"));
+			HEADLESS_ASSET_ERROR(("*** ASSET ERROR: Transition States must not have transition keys or m_allowToFinishKey"));
 			throw INI_INVALID_DATA;
 		}
 		self->m_transitionMap[info.m_transitionSig] = info;
@@ -1340,7 +1360,7 @@ ModelDraw::ModelDraw(Thing *thing, const ModuleData *moduleData) : DrawModule(th
 	const ModelConditionInfo *info = findBestInfo(emptyFlags);
 	if (!info)
 	{
-		DEBUG_CRASH(("*** ASSET ERROR: all draw modules must have an IDLE state"));
+		HEADLESS_ASSET_ERROR(("*** ASSET ERROR: all draw modules must have an IDLE state"));
 		throw INI_INVALID_DATA;
 	}
 	setModelState(info);
@@ -1517,7 +1537,7 @@ void ModelDraw::setModelState(const ModelConditionInfo *newState)
 		if (!newState->m_modelName.isEmpty())
 		{
 			m_renderObject = w3d::Model::create(newState->m_modelName.str(), getDrawable()->getScale());
-			DEBUG_ASSERTCRASH(m_renderObject, ("*** ASSET ERROR: Model %s not found!", newState->m_modelName.str()));
+			HEADLESS_ASSET_CHECK(m_renderObject, ("*** ASSET ERROR: Model %s not found!", newState->m_modelName.str()));
 		}
 		newState->validateStuff(m_renderObject.get(), getDrawable()->getScale(), data()->m_extraPublicBones);
 		if (m_renderObject)
@@ -1593,7 +1613,7 @@ Bool ModelDraw::getProjectileLaunchOffset(const ModelConditionFlags &condition, 
 		{
 			if (turInfo.m_turretAngleNameKey != NAMEKEY_INVALID && !stateToUse->findPristineBonePos(turInfo.m_turretAngleNameKey, *turretRotPos))
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: TurretBone %s not found!",KEYNAME(turInfo.m_turretAngleNameKey).str()));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: TurretBone %s not found!",KEYNAME(turInfo.m_turretAngleNameKey).str()));
 			}
 			if (offset)
 			{
@@ -1606,7 +1626,7 @@ Bool ModelDraw::getProjectileLaunchOffset(const ModelConditionFlags &condition, 
 		{
 			if (turInfo.m_turretPitchNameKey != NAMEKEY_INVALID && !stateToUse->findPristineBonePos(turInfo.m_turretPitchNameKey, *turretPitchPos))
 			{
-				DEBUG_CRASH(("*** ASSET ERROR: TurretBone %s not found!",KEYNAME(turInfo.m_turretPitchNameKey).str()));
+				HEADLESS_ASSET_ERROR(("*** ASSET ERROR: TurretBone %s not found!",KEYNAME(turInfo.m_turretPitchNameKey).str()));
 			}
 			if (offset)
 			{

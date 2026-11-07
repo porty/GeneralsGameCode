@@ -23,10 +23,15 @@ chmod +x "$fake"
 snapshot() { (cd "$install" && find . -exec ls -ld {} + | sort); }
 before=$(snapshot)
 
+# A Steam library elsewhere and a link to it (reached behind a missing
+# component and "..").
+mkdir -p "$scratch/lib/steamapps"
+ln -s "$scratch/lib/steamapps" "$scratch/steamlink"
 # Refused ROOTs: none may create or write anything.
 for root in "$install" "$install/Data/new" "$scratch/base/out/missing/../../../install" \
 	"$scratch/base/out/missing/../../../install/sub" "$scratch/base/out/a/b/../../../../install" \
-	"$scratch/home/.local/share/Steam/x" "$scratch/home" "$scratch"; do
+	"$scratch/home/.local/share/Steam/x" "$scratch/home" "$scratch" / "$scratch/lib/steamapps/out" \
+	"$scratch/missing/../steamlink/out" "$scratch/steamlink/out"; do
 	for script in retail.sh retail_coverage.sh; do
 		case $script in
 		retail.sh) sh "$here/retail.sh" zh "$fake" "$root" init > "$scratch/out.txt" 2>&1 ;;
@@ -40,8 +45,25 @@ for root in "$install" "$install/Data/new" "$scratch/base/out/missing/../../../i
 		fi
 	done
 done
-if [ -e "$scratch/base/out/missing" ] || [ -e "$scratch/base/out/a" ] || [ -e "$scratch/home/.local/share/Steam/x" ]; then
+if [ -e "$scratch/base/out/missing" ] || [ -e "$scratch/base/out/a" ] || [ -e "$scratch/home/.local/share/Steam/x" ] \
+	|| [ -e "$scratch/lib/steamapps/out" ] || [ -e "$scratch/missing" ]; then
 	echo "retail_guard_test: FAIL: a refused ROOT was created"
+	fail=1
+fi
+
+# A redirected HOME keeps the installs protected (the overrides here; the
+# account's real Steam tree is protected from the password database, which a
+# test cannot redirect without touching that tree).
+HOME="$scratch/elsewhere" sh "$here/retail.sh" zh "$fake" "$install/x" init > "$scratch/out.txt" 2>&1
+rc=$?
+if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$install/x" ]; then
+	echo "retail_guard_test: FAIL: a ROOT in the install was accepted with HOME redirected (exit $rc)"
+	fail=1
+fi
+# The account home is found without $HOME.
+acct=$(sh -c '. "$1/retail_guard.sh"; HOME=/nonexistent; retail_account_home' sh "$here")
+if [ -z "$acct" ] || [ "$acct" = /nonexistent ]; then
+	echo "retail_guard_test: FAIL: the account home is taken from \$HOME ('$acct')"
 	fail=1
 fi
 

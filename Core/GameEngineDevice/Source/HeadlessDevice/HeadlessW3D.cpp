@@ -289,6 +289,10 @@ HAnimClass *getAnimation(const char *name)
 	return s_registry ? s_registry->assets->Get_HAnim(name) : nullptr;
 }
 
+namespace { Real s_logicTime = 0.0f; }
+Real logicTime() { return s_logicTime; }
+void setLogicTime(Real milliseconds) { s_logicTime = milliseconds; }
+
 const Stats &stats()
 {
 	static Stats s_none;
@@ -409,7 +413,77 @@ void Model::setAnimation(HAnimClass *anim, Real frame, Int mode)
 	m_anim = anim;
 	m_frame = anim ? frame : 0.0f;
 	m_mode = anim ? mode : 0;
+	// Animatable3DObjClass::Set_Animation.
+	m_lastSyncTime = s_logicTime;
+	m_frameRateMultiplier = 1.0f;
+	m_direction = mode < 4 ? 1.0f : -1.0f;	// ANIM_MODE_LOOP_BACKWARDS and after play backwards
 	m_valid = false;
+}
+
+void Model::progressAnimation()
+{
+	if (m_tree == nullptr || m_anim == nullptr || m_mode == 0)
+		return;
+	// Animatable3DObjClass::Compute_Current_Frame.
+	Real frame = m_frame;
+	Real direction = m_direction;
+	const float syncMilliseconds = s_logicTime - m_lastSyncTime;
+	const float animMilliseconds = m_anim->Get_Frame_Rate() * m_frameRateMultiplier * m_direction * syncMilliseconds;
+	const float animSeconds = animMilliseconds * 0.001f;
+	frame += animSeconds;
+	const int numFrames = m_anim->Get_Num_Frames() - 1;
+	switch (m_mode)
+	{
+	case 2:	// ANIM_MODE_ONCE
+		if (frame >= numFrames)
+			frame = numFrames;
+		break;
+	case 1:	// ANIM_MODE_LOOP
+		if (frame >= numFrames)
+		{
+			frame -= numFrames;
+			if (frame >= numFrames)
+				frame = 0;
+		}
+		break;
+	case 5:	// ANIM_MODE_ONCE_BACKWARDS
+		if (frame < 0)
+			frame = 0;
+		break;
+	case 4:	// ANIM_MODE_LOOP_BACKWARDS
+		if (frame < 0)
+		{
+			frame += numFrames;
+			if (frame < 0)
+				frame = numFrames;
+		}
+		break;
+	case 3:	// ANIM_MODE_LOOP_PINGPONG
+		if (m_direction >= 1.0f)
+		{
+			if (frame >= numFrames)
+			{
+				frame = numFrames * 2 - frame;
+				if (frame >= numFrames - 1)
+					frame = numFrames;
+				direction = m_direction * -1.0f;
+			}
+		}
+		else if (frame < 0)
+		{
+			frame = -frame;
+			if (frame >= numFrames)
+				frame = 0;
+			direction = m_direction * -1.0f;
+		}
+		break;
+	}
+	// Single_Anim_Progress.
+	if (frame != m_frame)
+		m_valid = false;
+	m_frame = frame;
+	m_direction = direction;
+	m_lastSyncTime = s_logicTime;
 }
 
 HAnimClass *Model::peekAnimation(Real &frame, Int &numFrames, Int &mode) const

@@ -14,9 +14,10 @@
 // (SparseMatchFinder), the same bone caching (doSingleBoneName,
 // validateCachedBones, validateWeaponBarrelInfo, validateTurretInfo) and the
 // same queries, and the client state W3DModelDraw keeps for getBarrelCount
-// (setModelState with transition states; headless, nothing draws, so as on
-// Windows -headless a transition never completes by itself and animations do
-// not advance). Drawing, shadows, decals, tracks, particle systems, recoil and
+// (setModelState with transition states, and doDrawModule's progression to a
+// queued state once the animation completes, by the logic time; headless
+// nothing draws, so as on Windows -headless nothing calls doDrawModule and a
+// transition never completes by itself). Drawing, shadows, decals, tracks, particle systems, recoil and
 // sub-object visibility are not kept.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
@@ -1251,7 +1252,7 @@ public:
 
 	virtual NameKeyType getModuleNameKey() const override;
 
-	virtual void doDrawModule(const Matrix3D *) override {}
+	virtual void doDrawModule(const Matrix3D *transformMtx) override;
 	virtual void setShadowsEnabled(Bool) override {}
 	virtual void releaseShadows() override {}
 	virtual void allocateShadows() override {}
@@ -1312,6 +1313,7 @@ private:
 	void adjustAnimation(const ModelConditionInfo *prevState, Real prevAnimFraction);
 	Real getCurrentAnimFraction() const;
 	void adjustTransformMtx(Matrix3D &mtx) const;
+	Bool setCurAnimDurationInMsec(Real desiredDurationInMsec);
 
 	const ModelConditionInfo *m_curState;
 	const ModelConditionInfo *m_nextState;
@@ -1464,7 +1466,8 @@ void ModelDraw::adjustAnimation(const ModelConditionInfo *prevState, Real prevAn
 				if (m_renderObject->isHLod())
 				{
 					m_renderObject->setAnimation(animHandle, (Real)startFrame, m_curState->m_mode);
-					GameClientRandomValueReal(m_curState->m_animMinSpeedFactor, m_curState->m_animMaxSpeedFactor);
+					Real factor = GameClientRandomValueReal(m_curState->m_animMinSpeedFactor, m_curState->m_animMaxSpeedFactor);
+					m_renderObject->setAnimationFrameRateMultiplier(factor);
 				}
 				animHandle->Release_Ref();
 			}
@@ -1751,10 +1754,69 @@ Int ModelDraw::getCurrentBonePositions(const char *boneNamePrefix, Int startInde
 	return posCount;
 }
 
-void ModelDraw::setAnimationLoopDuration(UnsignedInt)
+void ModelDraw::setAnimationLoopDuration(UnsignedInt numFrames)
 {
-	// The frame rate multiplier only: animations do not advance headless.
 	m_nextStateAnimLoopDuration = NO_NEXT_DURATION;
+	Real desiredDurationInMsec = ceilf(numFrames * MSEC_PER_LOGICFRAME_REAL);
+	setCurAnimDurationInMsec(desiredDurationInMsec);
+}
+
+Bool ModelDraw::setCurAnimDurationInMsec(Real desiredDurationInMsec)
+{
+	if (m_renderObject && m_renderObject->isHLod())
+	{
+		Real frame = 0.0f;
+		Int numFrames = 0, mode = 0;
+		HAnimClass *anim = m_renderObject->peekAnimation(frame, numFrames, mode);
+		if (anim)
+		{
+			Real naturalDurationInMsec = anim->Get_Num_Frames() * 1000.0f / anim->Get_Frame_Rate();
+			if (naturalDurationInMsec > 0.0f && desiredDurationInMsec > 0.0f)
+			{
+				Real multiplier = naturalDurationInMsec / desiredDurationInMsec;
+				m_renderObject->setAnimationFrameRateMultiplier(multiplier);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// W3DModelDraw::doDrawModule's state progression: once the render object's
+// animation is complete, a queued state (the state after a transition, or one
+// that waited for an allowed-to-finish animation) becomes the current one, and
+// an idle or RESTART_ANIM_WHEN_COMPLETE animation starts over. The animation
+// progresses here as rendering progresses it on Windows (Update_Sub_Object_
+// Transforms), by the logic time (w3d::logicTime). The rest of doDrawModule
+// (pausing for power, instance scale, the transform, client turrets, particle
+// bones, recoil) is client presentation. Nothing calls this in the headless
+// engine, as nothing draws drawables under -headless on Windows either.
+void ModelDraw::doDrawModule(const Matrix3D *)
+{
+	if (m_renderObject)
+		m_renderObject->progressAnimation();
+
+	if (isAnimationComplete(m_renderObject.get()))
+	{
+		if (m_curState != nullptr && m_nextState != nullptr)
+		{
+			const ModelConditionInfo *nextState = m_nextState;
+			UnsignedInt nextDuration = m_nextStateAnimLoopDuration;
+			m_nextState = nullptr;
+			m_nextStateAnimLoopDuration = NO_NEXT_DURATION;
+			setModelState(nextState);
+			if (nextDuration != NO_NEXT_DURATION)
+				setAnimationLoopDuration(nextDuration);
+		}
+
+		if (m_renderObject && m_curState != nullptr && m_whichAnimInCurState != -1)
+		{
+			if (m_curState->m_animations[m_whichAnimInCurState].isIdleAnim())
+				adjustAnimation(m_curState, -1.0);
+			else if (testFlagBit(m_curState->m_flags, RESTART_ANIM_WHEN_COMPLETE))
+				adjustAnimation(m_curState, -1.0);
+		}
+	}
 }
 
 void ModelDraw::setAnimationCompletionTime(UnsignedInt numFrames)

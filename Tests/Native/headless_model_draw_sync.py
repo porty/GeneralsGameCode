@@ -52,6 +52,9 @@ PORTED = [
     "Bool W3DModelDraw::getCurrentWorldspaceClientBonePositions(",
     "Int W3DModelDraw::getBarrelCount(",
     "void W3DModelDraw::setAnimationCompletionTime(",
+    "void W3DModelDraw::setAnimationLoopDuration(",
+    "Bool W3DModelDraw::setCurAnimDurationInMsec(",
+    "void W3DModelDraw::doDrawModule(",
     "void W3DModelDraw::setAnimationFrame(",
     "void W3DModelDraw::setPauseAnimation(",
     "HAnimClass* W3DAnimationInfo::getAnimHandle(",
@@ -61,6 +64,9 @@ PORTED = [
 
 # Fingerprints of the PORTED functions as HeadlessModelDraw.cpp follows them.
 EXPECTED = {
+    "void W3DModelDraw::setAnimationLoopDuration(": "f3e52cc18d49525e",
+    "Bool W3DModelDraw::setCurAnimDurationInMsec(": "f96bb76a832eaa54",
+    "void W3DModelDraw::doDrawModule(": "d0f912af92310f48",
     "static void parseAnimation(": "21f669ed599b23dc",
     "static void parseShowHideSubObject(": "9fcd9d14a985dab8",
     "static void parseWeaponBoneName(": "486288294b2288fc",

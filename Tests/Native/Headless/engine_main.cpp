@@ -71,6 +71,7 @@
 #include "Common/CRCDebug.h"
 #include "Common/CriticalSection.h"
 #include "Common/DamageFX.h"
+#include "Common/DrawModule.h"
 #include "Common/FramePacer.h"
 #include "Common/FunctionLexicon.h"
 #include "Common/GameAudio.h"
@@ -494,6 +495,49 @@ const char kObjects[] =
 	"  GeometryHeight = 8.0\r\n"
 	"  GeometryIsSmall = No\r\n"
 	"End\r\n"
+	// W3DModelDraw's state progression: MOVING (two barrels) is reached from the
+	// default state (one) through a transition state (one), whose ONCE animation
+	// must complete first (checkMap).
+	"Object NativeTestTransition\r\n"
+	"  EditorSorting = VEHICLE\r\n"
+	"  Scale = 1.0\r\n"
+	"  KindOf = VEHICLE\r\n"
+	"  Draw = W3DModelDraw ModuleTag_01\r\n"
+	"    DefaultConditionState\r\n"
+	"      Model = NVTank\r\n"
+	"      WeaponFireFXBone = PRIMARY WeaponA\r\n"
+	"      WeaponLaunchBone = PRIMARY WeaponA\r\n"
+	"      TransitionKey = TRANS_Still\r\n"
+	"    End\r\n"
+	"    ConditionState = MOVING\r\n"
+	"      Model = NVTank2\r\n"
+	"      WeaponFireFXBone = PRIMARY WeaponA\r\n"
+	"      WeaponLaunchBone = PRIMARY WeaponA\r\n"
+	"      TransitionKey = TRANS_Moving\r\n"
+	"    End\r\n"
+	"    TransitionState = TRANS_Still TRANS_Moving\r\n"
+	"      Model = NVTank\r\n"
+	"      Animation = NVTank.NVTurn\r\n"
+	"      AnimationMode = ONCE\r\n"
+	"      WeaponFireFXBone = PRIMARY WeaponA\r\n"
+	"      WeaponLaunchBone = PRIMARY WeaponA\r\n"
+	"    End\r\n"
+	"  End\r\n"
+	"  Body = ImmortalBody ModuleTag_02\r\n"
+	"    MaxHealth = 1.0\r\n"
+	"  End\r\n"
+	"  WeaponSet\r\n"
+	"    Conditions = None\r\n"
+	"  End\r\n"
+	"  ArmorSet\r\n"
+	"    Conditions = None\r\n"
+	"    Armor = NativeArmor\r\n"
+	"  End\r\n"
+	"  Geometry = CYLINDER\r\n"
+	"  GeometryMajorRadius = 3.0\r\n"
+	"  GeometryHeight = 4.0\r\n"
+	"  GeometryIsSmall = No\r\n"
+	"End\r\n"
 	"Object NativeTestProp\r\n"
 	"  EditorSorting = MISC_MAN_MADE\r\n"
 	"  Scale = 1.0\r\n"
@@ -539,7 +583,8 @@ std::string emptyCsf()
 // TURRET at (1, 0, 2) turned 90 degrees about z, WEAPONA01 at (3, 0, 0.5) on
 // the turret), an HLod NAME on it whose one sub-object, the collision box
 // NAME.TURRETBOX, sits on the turret, and that box. Without hierarchy: a mesh
-// header alone (a render object without bones).
+// header alone (a render object without bones). With two barrels a fourth
+// pivot, WEAPONA02 at (3, 1, 0.5) on the turret.
 struct W3DWriter
 {
 	std::string out;
@@ -554,7 +599,7 @@ struct W3DWriter
 	}
 };
 
-std::string syntheticW3D(const std::string &modelName, bool hierarchy)
+std::string syntheticW3D(const std::string &modelName, bool hierarchy, int barrels = 1)
 {
 	W3DWriter file;
 	if (!hierarchy)
@@ -570,7 +615,7 @@ std::string syntheticW3D(const std::string &modelName, bool hierarchy)
 		return file.out;
 	}
 	W3DWriter header;
-	header.u32(0x00040001); header.name(modelName, 16); header.u32(3);
+	header.u32(0x00040001); header.name(modelName, 16); header.u32(barrels == 2 ? 4 : 3);
 	header.f32(0); header.f32(0); header.f32(0);
 	W3DWriter pivots;
 	auto pivot = [&pivots](const char *n, UnsignedInt parent, float x, float y, float z, float qz, float qw) {
@@ -582,6 +627,8 @@ std::string syntheticW3D(const std::string &modelName, bool hierarchy)
 	pivot("RootTransform", 0xffffffffu, 0, 0, 0, 0, 1);
 	pivot("TURRET", 0, 1, 0, 2, 0.70710678f, 0.70710678f);
 	pivot("WEAPONA01", 1, 3, 0, 0.5f, 0, 1);
+	if (barrels == 2)
+		pivot("WEAPONA02", 1, 3, 1, 0.5f, 0, 1);
 	W3DWriter tree;
 	tree.chunk(0x101, header.out, false);					// W3D_CHUNK_HIERARCHY_HEADER
 	tree.chunk(0x102, pivots.out, false);					// W3D_CHUNK_PIVOTS
@@ -609,12 +656,27 @@ std::string syntheticW3D(const std::string &modelName, bool hierarchy)
 	return file.out;
 }
 
+// A .w3d file with one animation (W3D_CHUNK_ANIMATION: its header only, no
+// channels) of HIERARCHY, named HIERARCHY.NAME once loaded.
+std::string syntheticAnimation(const std::string &name, const std::string &hierarchy, UnsignedInt frames, UnsignedInt rate)
+{
+	W3DWriter header;
+	header.u32(0x00040001); header.name(name, 16); header.name(hierarchy, 16); header.u32(frames); header.u32(rate);
+	W3DWriter anim;
+	anim.chunk(0x201, header.out, false);					// W3D_CHUNK_ANIMATION_HEADER
+	W3DWriter file;
+	file.chunk(0x200, anim.out, true);						// W3D_CHUNK_ANIMATION
+	return file.out;
+}
+
 void writeFixture(const std::filesystem::path &root)
 {
 	// The models the synthetic objects name, as W3DFileSystem finds them.
 	writeFile(root, "Art/W3D/nvtank.w3d", syntheticW3D("NVTANK", true));
 	writeFile(root, "Art/W3D/nvtank_d.w3d", syntheticW3D("NVTANK_D", true));
 	writeFile(root, "Art/W3D/nvprop.w3d", syntheticW3D("NVPROP", false));
+	writeFile(root, "Art/W3D/nvtank2.w3d", syntheticW3D("NVTANK2", true, 2));
+	writeFile(root, "Art/W3D/nvturn.w3d", syntheticAnimation("NVTURN", "NVTANK", 10, 30));
 	for (const xfer_crc_inputs::IniFile &file : xfer_crc_inputs::kIniFiles)
 		writeFile(root, std::string("Data/INI/") + file.name, std::string(file.data, file.size));
 	writeFile(root, "Data/INI/GameLOD.ini", kGameLOD);
@@ -981,6 +1043,53 @@ int checkMap()
 	check(turret, "the turret pivot is the TURRET bone at (1, 0, 2)");
 	check(subObject, "a public bone without a pivot is found as the sub-object on the turret bone");
 	check(mesh, "a bare mesh has no bones");
+
+	// W3DModelDraw::doDrawModule's progression (the headless port): MOVING goes
+	// through the transition state, whose model holds until its animation (10
+	// frames at 30 per second) completes by the logic time; then the queued
+	// state's model, which has a second barrel bone (WEAPONA02), is current. The
+	// barrels are counted from the current model's bones: getBarrelCount reads
+	// the state's barrel cache, which only a logic update fills
+	// (isValidTimeToCalcLogicStuff), and this check runs between updates.
+	bool transition = false;
+	if (const ThingTemplate *tmpl = TheThingFactory->findTemplate("NativeTestTransition"))
+	{
+		Object *vehicleObj = nullptr;
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			if (obj->getTemplate()->getName() == "NativeTestObject")
+				vehicleObj = obj;
+		Object *obj = vehicleObj ? TheThingFactory->newObject(tmpl, vehicleObj->getTeam()) : nullptr;
+		Drawable *draw = obj ? obj->getDrawable() : nullptr;
+		DrawModule **modules = draw ? draw->getDrawModules() : nullptr;
+		DrawModule *module = modules ? modules[0] : nullptr;
+		ObjectDrawInterface *odi = module ? module->getObjectDrawInterface() : nullptr;
+		if (odi)
+		{
+			auto barrels = [odi]() {
+				Coord3D pos[8];
+				return odi->getCurrentBonePositions("WeaponA", 1, pos, nullptr, 8);
+			};
+			const Real start = headless::w3d::logicTime();
+			const int before = barrels();
+			ModelConditionFlags moving;
+			moving.set(MODELCONDITION_MOVING);
+			odi->replaceModelConditionState(moving);
+			const int during = barrels();
+			headless::w3d::setLogicTime(start + 100.0f);	// 3 of the 10 frames
+			module->doDrawModule(draw->getTransformMatrix());
+			const int early = barrels();
+			headless::w3d::setLogicTime(start + 1000.0f);
+			module->doDrawModule(draw->getTransformMatrix());
+			const int after = barrels();
+			headless::w3d::setLogicTime(start);
+			std::printf("map: transition: %d barrel bone(s), %d in the transition state, %d after 100 ms, %d after 1000 ms\n",
+				before, during, early, after);
+			transition = before == 1 && during == 1 && early == 1 && after == 2;
+		}
+		if (obj)
+			TheGameLogic->destroyObject(obj);
+	}
+	check(transition, "a transition state's barrels hold until its animation completes, then the queued state's");
 	return failures;
 }
 

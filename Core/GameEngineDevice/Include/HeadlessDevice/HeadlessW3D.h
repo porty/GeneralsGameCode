@@ -56,6 +56,13 @@ struct Stats
 };
 const Stats &stats();
 
+// WW3D::Get_Logic_Time_Milliseconds, which animations progress by. Nothing
+// advances it in the headless engine (Windows advances it in W3DDisplay::draw,
+// which -headless does not reach for drawables), so it stays 0 unless a caller
+// (a test) sets it.
+Real logicTime();
+void setLogicTime(Real milliseconds);
+
 struct SubObject
 {
 	std::string name;	///< the prototype's name ("CONTAINER.MESH")
@@ -86,6 +93,13 @@ public:
 	void setAnimation(HAnimClass *anim, Real frame, Int mode);
 	HAnimClass *peekAnimation(Real &frame, Int &numFrames, Int &mode) const;
 	Bool isAnimationComplete() const;
+	// Set_Animation_Frame_Rate_Multiplier.
+	void setAnimationFrameRateMultiplier(Real multiplier) { m_frameRateMultiplier = multiplier; }
+	Real getAnimationFrameRateMultiplier() const { return m_frameRateMultiplier; }
+	// Single_Anim_Progress, which Update_Sub_Object_Transforms runs for an animation
+	// not in ANIM_MODE_MANUAL: the frame moves on by the logic time (logicTime())
+	// since the last progress, by Compute_Current_Frame's rules for each mode.
+	void progressAnimation();
 
 	// HLodClass sub-objects: every LOD's models in LOD order, then the aggregates.
 	Int numSubObjects() const;
@@ -113,6 +127,9 @@ private:
 	HAnimClass *m_anim = nullptr;
 	Real m_frame = 0.0f;
 	Int m_mode = 0;
+	Real m_lastSyncTime = 0.0f;	///< ModeAnim.LastSyncTime
+	Real m_frameRateMultiplier = 1.0f;
+	Real m_direction = 1.0f;	///< ModeAnim.animDirection
 	Bool m_valid = false;
 };
 

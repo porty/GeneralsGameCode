@@ -21,20 +21,21 @@ if ! ls "$dir"/Replays/*.rep > /dev/null 2>&1; then
 	echo "retail_windows_replays.sh: no replays in '$dir/Replays' (GeneralsReplays not checked out); skipped"
 	exit 77
 fi
-mkdir -p "$root"
+out_dir=$(retail_output_dir "$root") || exit 2
+echo "retail_windows_replays.sh: output in $out_dir"
 fail=0
 count=0
 for rep in "$dir"/Replays/*.rep; do
 	name=$(basename "$rep" .rep | tr -c 'A-Za-z0-9_.\n-' '_')
-	sh "$here/retail.sh" "$game" "$exe" "$root/$name" replay-file "$rep" --maps "$dir/Maps" --continue-after-mismatch \
-		> "$root/$name.log" 2>&1
+	sh "$here/retail.sh" "$game" "$exe" "$out_dir/$name" replay-file "$rep" --maps "$dir/Maps" --continue-after-mismatch \
+		> "$out_dir/$name.log" 2>&1
 	rc=$?
 	count=$((count + 1))
-	summary=$(grep -E '^replay: (played|first CRC)' "$root/$name.log" | tr '\n' ' ')
-	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$root/$name.log" \
-		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$root/$name.log"; then
+	summary=$(grep -E '^replay: (played|first CRC)' "$out_dir/$name.log" | tr '\n' ' ')
+	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log" \
+		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log"; then
 		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
-		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$root/$name.log" | head -5
+		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$out_dir/$name.log" | head -5
 		fail=1
 	else
 		echo "retail_windows_replays.sh: $name: $summary"

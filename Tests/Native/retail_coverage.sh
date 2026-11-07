@@ -9,8 +9,8 @@
 # its objects name must load) and records a replay, which is then played back
 # with the recorder's per-CRC check. The first case also runs a second time:
 # its logic CRCs must be the same. Every
-# run's CRC lines are left in ROOT/<case>.crc, for comparisons across builds
-# (retail_crc_compare.sh).
+# run's CRC lines are left in ROOT/run.XXXXXX/<case>.crc (a new directory per
+# run, printed), for comparisons across builds (retail_crc_compare.sh).
 set -u
 game=$1 exe=$2 root=$3 frames=$4
 here=$(dirname "$0")
@@ -33,17 +33,19 @@ Winter_Wolf|Maps\\Winter Wolf\\Winter Wolf.map|4242|
 Lone_Eagle_ai|Maps\\Lone Eagle\\Lone Eagle.map|31337|--ai-vs-ai" ;;
 *) echo "retail_coverage.sh: unknown game $game"; exit 2 ;;
 esac
-mkdir -p "$root"
+# The outputs go to a new directory below ROOT (retail_output_dir), printed.
+out_dir=$(retail_output_dir "$root") || exit 2
+echo "retail_coverage.sh: output in $out_dir"
 fail=0
 # A run passes only with exit 0, "engine: PASS" and no sanitizer or runtime report.
 run_ok() {
 	[ "$1" -eq 0 ] && grep -q '^engine: PASS' "$2" && ! grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$2"
 }
 first=1
-printf '%s\n' "$cases" > "$root/cases.txt"
+printf '%s\n' "$cases" > "$out_dir/cases.txt"
 while IFS='|' read -r name map seed mode; do
 	[ -n "$name" ] || continue
-	out="$root/$name"
+	out="$out_dir/$name"
 	# shellcheck disable=SC2086 # $mode is empty or one option
 	sh "$here/retail.sh" "$game" "$exe" "$out" skirmish "$map" "$frames" --seed "$seed" $mode > "$out.log" 2>&1
 	rc=$?
@@ -75,6 +77,6 @@ while IFS='|' read -r name map seed mode; do
 	else
 		echo "retail_coverage.sh: $name: $(grep '^replay: played' "$out.replay.log")"
 	fi
-done < "$root/cases.txt"
+done < "$out_dir/cases.txt"
 [ $fail -eq 0 ] && echo "retail_coverage.sh: PASS"
 exit $fail

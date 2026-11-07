@@ -99,6 +99,12 @@ add_test(NAME native_headless_model_draw_sync
 
 # The driver refuses a --root that overlaps --data before touching anything,
 # and never deletes a caller's --root (Tests/Native/root_guard.sh).
+# The retail scripts' guards on a fake install (Tests/Native/retail_guard_test.sh):
+# ROOTs resolving into the install or Steam's tree through missing components
+# and "..", and links in ROOT named like output files.
+add_test(NAME native_retail_guard
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_guard_test.sh ${CMAKE_CURRENT_BINARY_DIR}/retail_guard_test)
+set_tests_properties(native_retail_guard PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "retail_guard_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)

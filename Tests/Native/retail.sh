@@ -65,9 +65,10 @@ status=$?
 after=$(retail_listing) || exit 2
 if [ "$before" != "$after" ]; then
 	echo "retail.sh: FAIL: the install at '$data' changed during the run:"
-	printf '%s\n' "$before" > "$root/listing-before.txt"
-	printf '%s\n' "$after" > "$root/listing-after.txt"
-	diff "$root/listing-before.txt" "$root/listing-after.txt" | head -n 20
+	listings=$(retail_output_dir "$root") || exit 2
+	printf '%s\n' "$before" > "$listings/listing-before.txt"
+	printf '%s\n' "$after" > "$listings/listing-after.txt"
+	diff "$listings/listing-before.txt" "$listings/listing-after.txt" | head -n 20
 	exit 1
 fi
 echo "retail.sh: the install is unchanged"

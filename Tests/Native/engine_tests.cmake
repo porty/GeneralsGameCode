@@ -174,3 +174,18 @@ add_test(NAME native_quoted_printable
  COMMAND native_quoted_printable_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
 set_tests_properties(native_quoted_printable PROPERTIES TIMEOUT 30)
 
+
+# The phase 1 platform devices (Core/GameEngineDevice/PlatformDevices.cmake:
+# RTS_BUILD_SDL3_DEVICE, RTS_BUILD_OPENAL_AUDIO), without a display or sound
+# hardware: SDL's dummy video driver and OpenAL Soft's null backend.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/PlatformDevices.cmake)
+rts_add_platform_devices(native_platform_devices z_gameengine)
+if(TARGET native_platform_devices)
+ add_executable(native_platform_devices_test platform_devices.cpp $<TARGET_OBJECTS:native_platform_devices>)
+ rts_native_engine_test(native_platform_devices_test)
+ target_link_libraries(native_platform_devices_test PRIVATE native_platform_devices)
+ add_test(NAME native_platform_devices COMMAND native_platform_devices_test)
+ set_tests_properties(native_platform_devices PROPERTIES TIMEOUT 60
+  ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;ALSOFT_DRIVERS=null"
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+endif()

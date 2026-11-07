@@ -21,7 +21,9 @@
 #include "GameClient/Keyboard.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/ParticleSys.h"
+#if RTS_ZEROHOUR
 #include "GameClient/Snow.h"
+#endif
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/VideoPlayer.h"
 #include "GameClient/Water.h"
@@ -143,12 +145,14 @@ private:
 	WorldHeightMap *m_logicHeightMap = nullptr;
 };
 
-// The engine's snow settings without drawing.
+#if RTS_ZEROHOUR
+// The engine's snow settings without drawing (Zero Hour only).
 class NullSnowManager : public SnowManager
 {
 public:
 	virtual void update() override {}
 };
+#endif
 
 // Keyboard without a device: no key is ever pressed.
 class NullKeyboard : public Keyboard
@@ -193,7 +197,9 @@ VideoPlayerInterface *GameClient::createVideoPlayer() { return NEW NullVideoPlay
 TerrainVisual *GameClient::createTerrainVisual() { return NEW NullTerrainVisual; }
 Keyboard *GameClient::createKeyboard() { return NEW NullKeyboard; }
 Mouse *GameClient::createMouse() { return NEW MouseDummy; }
+#if RTS_ZEROHOUR
 SnowManager *GameClient::createSnowManager() { return NEW NullSnowManager; }
+#endif
 
 LocalFileSystem *GameEngine::createLocalFileSystem() { return NEW StdLocalFileSystem; }
 ArchiveFileSystem *GameEngine::createArchiveFileSystem() { return NEW BIGFileSystem; }

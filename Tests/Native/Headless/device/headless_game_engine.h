@@ -34,7 +34,9 @@ public:
 	virtual void createRayEffectByTemplate( const Coord3D *start, const Coord3D *end, const ThingTemplate* tmpl ) override {}
 	virtual void setTeamColor( Int red, Int green, Int blue ) override {}
 	virtual void setTextureLOD( Int level ) override {}
+#if RTS_ZEROHOUR
 	virtual void notifyTerrainObjectMoved(Object *obj) override {}
+#endif
 
 protected:
 	virtual Display *createGameDisplay() override;
@@ -46,7 +48,9 @@ protected:
 	virtual TerrainVisual *createTerrainVisual() override;
 	virtual Keyboard *createKeyboard() override;
 	virtual Mouse *createMouse() override;
+#if RTS_ZEROHOUR
 	virtual SnowManager *createSnowManager() override;
+#endif
 	virtual void setFrameRate(Real msecsPerFrame) override {}
 };
 

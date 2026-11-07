@@ -12,9 +12,14 @@ set(rts_native_engine_link_libraries
 # Compile a native target like z_gameengine: the same include directories,
 # definitions and options (RTS_DEBUG and the memory options change class
 # layouts the engine objects were built with).
+# An optional second argument names the game engine target (default z_gameengine).
 function(rts_native_like_gameengine target)
+ set(engine z_gameengine)
+ if(ARGC GREATER 1)
+  set(engine ${ARGV1})
+ endif()
  foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
-  set_property(TARGET ${target} APPEND PROPERTY ${property} $<TARGET_PROPERTY:z_gameengine,${property}>)
+  set_property(TARGET ${target} APPEND PROPERTY ${property} $<TARGET_PROPERTY:${engine},${property}>)
  endforeach()
  target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../../Core/GameEngineDevice/Include)
 endfunction()
@@ -22,7 +27,7 @@ endfunction()
 # The headless device layer: what a native process supplies in place of the
 # W3D, Win32 and Miles devices and of WinMain (Headless/device/). Engine
 # owners are linked from the engine objects, never stood in for.
-add_library(native_headless_device OBJECT
+set(rts_native_headless_device_sources
  Headless/device/headless_game_engine.cpp
  Headless/device/headless_draw_modules.cpp
  Headless/device/headless_function_lexicon.cpp
@@ -36,6 +41,7 @@ add_library(native_headless_device OBJECT
  ../../Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
  ../../Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
  ../../Core/Libraries/Source/WWVegas/WW3D2/texturefiltermode.cpp)
+add_library(native_headless_device OBJECT ${rts_native_headless_device_sources})
 rts_native_like_gameengine(native_headless_device)
 target_link_libraries(native_headless_device PUBLIC ${rts_native_engine_link_libraries})
 
@@ -122,3 +128,34 @@ set_tests_properties(native_retail_zh_skirmish PROPERTIES FIXTURES_SETUP retail_
 set_tests_properties(native_retail_zh_replay PROPERTIES FIXTURES_REQUIRED retail_zh_replay)
 set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_retail_zh_replay PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+
+# Vanilla Generals (RTS_BUILD_GENERALS): the same device layer and driver over
+# the Generals engine objects (g_gameengine), and its retail tests
+# ($RTS_RETAIL_GENERALS_DIR or Steam's default library; skipped without it).
+if(RTS_BUILD_GENERALS)
+ add_library(native_headless_device_generals OBJECT ${rts_native_headless_device_sources})
+ rts_native_like_gameengine(native_headless_device_generals g_gameengine)
+ target_link_libraries(native_headless_device_generals PUBLIC ${rts_native_engine_link_libraries})
+ add_library(native_engine_generals STATIC $<TARGET_OBJECTS:g_gameengine> $<TARGET_OBJECTS:native_headless_device_generals>)
+ rts_native_like_gameengine(native_engine_generals g_gameengine)
+ target_link_libraries(native_engine_generals PUBLIC ${rts_native_engine_link_libraries})
+ add_executable(native_headless_engine_generals Headless/engine_main.cpp)
+ rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
+ target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)
+ add_test(NAME native_headless_engine_generals
+  COMMAND native_headless_engine_generals --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_generals_root --frames 3)
+ set_tests_properties(native_headless_engine_generals PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ add_test(NAME native_retail_generals_init
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_init init --frames 30)
+ add_test(NAME native_retail_generals_skirmish
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_skirmish skirmish ${rts_retail_map} 1500)
+ add_test(NAME native_retail_generals_replay
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_skirmish)
+ set_tests_properties(native_retail_generals_skirmish PROPERTIES FIXTURES_SETUP retail_generals_replay)
+ set_tests_properties(native_retail_generals_replay PROPERTIES FIXTURES_REQUIRED retail_generals_replay)
+ set_tests_properties(native_retail_generals_init native_retail_generals_skirmish native_retail_generals_replay PROPERTIES
+  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+endif()

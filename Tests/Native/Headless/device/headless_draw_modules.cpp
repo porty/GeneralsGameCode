@@ -189,11 +189,28 @@ NullDraw::~NullDraw()
 {
 }
 
+// W3DModuleFactory::init registers every name, except that a retail compatible
+// Generals build leaves out the Zero Hour additions (the module names are name
+// keys, so registering them would shift every later name key ID).
+Bool isRegisteredByW3D(const char *name)
+{
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+	static const char *const kZeroHourOnly[] = {
+		"W3DOverlordTruckDraw", "W3DOverlordAircraftDraw", "W3DTreeDraw", "W3DPropDraw",
+	};
+	for (const char *zeroHour : kZeroHourOnly)
+		if (strcmp(name, zeroHour) == 0)
+			return FALSE;
+#endif
+	return TRUE;
+}
+
 template <int N>
 void addNullDraws(ModuleFactory *factory, void (ModuleFactory::*add)(NewModuleProc, NewModuleDataProc, ModuleType, const AsciiString&, Int))
 {
-	(factory->*add)(&NullDraw::createInstance<N>, &NullDraw::newData<N>, DrawModule::getModuleType(),
-		AsciiString(kW3DDrawModuleNames[N]), DrawModule::getInterfaceMask());
+	if (isRegisteredByW3D(kW3DDrawModuleNames[N]))
+		(factory->*add)(&NullDraw::createInstance<N>, &NullDraw::newData<N>, DrawModule::getModuleType(),
+			AsciiString(kW3DDrawModuleNames[N]), DrawModule::getInterfaceMask());
 	if constexpr (N + 1 < kW3DDrawModuleCount)
 		addNullDraws<N + 1>(factory, add);
 }

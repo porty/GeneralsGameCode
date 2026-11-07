@@ -20,8 +20,18 @@ target_include_directories(g_wwvegas INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-target_link_libraries(g_wwvegas INTERFACE
-    core_wwvegas
-    g_ww3d2
-    g_wwdownload
-)
+# The renderer (Direct3D 8) is not part of native builds' engine link; its
+# headers stay reachable through the include directories above. Windows keeps
+# the original link order.
+if(WIN32)
+    target_link_libraries(g_wwvegas INTERFACE
+        core_wwvegas
+        g_ww3d2
+        g_wwdownload
+    )
+else()
+    target_link_libraries(g_wwvegas INTERFACE
+        core_wwvegas
+        g_wwdownload
+    )
+endif()

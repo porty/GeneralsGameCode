@@ -103,6 +103,30 @@ int main()
 	check(WWMath::Float_To_Long(-2.5f) == -2, "Float_To_Long", -2.5f, WWMath::Float_To_Long(-2.5f), -2);
 	check(WWMath::Float_To_Long(2.7f) == 3, "Float_To_Long", 2.7f, WWMath::Float_To_Long(2.7f), 3);
 	check(WWMath::Float_To_Long(3.0e9f) == INT_MIN, "Float_To_Long out of range", 3.0e9f, WWMath::Float_To_Long(3.0e9f), INT_MIN);
+	// fistp into 32 bits: the integer indefinite for out of range, infinities
+	// and NaN; the double version's rounding near the bounds.
+	{
+		const float nanF = std::numeric_limits<float>::quiet_NaN(), infF = std::numeric_limits<float>::infinity();
+		const double nanD = std::numeric_limits<double>::quiet_NaN();
+		struct { float f; long long want; } fl[] = {
+			{ nanF, INT_MIN }, { infF, INT_MIN }, { -infF, INT_MIN }, { 2147483520.0f, 2147483520LL },
+			{ -2147483648.0f, INT_MIN }, { 2147483648.0f, INT_MIN }, { -3.0e9f, INT_MIN },
+		};
+		for (const auto &c : fl)
+		{
+			check(WWMath::Float_To_Long(c.f) == c.want, "Float_To_Long(float) bound", c.f, WWMath::Float_To_Long(c.f), c.want);
+			const long long ff = fast_float2long_round(c.f);
+			check(ff == c.want, "fast_float2long_round bound", c.f, ff, c.want);
+		}
+		struct { double d; long long want; } dl[] = {
+			{ nanD, INT_MIN }, { 2147483647.4, 2147483647LL }, { 2147483647.5, INT_MIN }, { -2147483648.5, INT_MIN },
+			{ -2147483648.7, INT_MIN }, { -2147483647.5, -2147483648LL }, { 2.5, 2 }, { -3.5, -4 },
+		};
+		for (const auto &c : dl)
+			check(WWMath::Float_To_Long(c.d) == c.want, "Float_To_Long(double)", (float)c.d, WWMath::Float_To_Long(c.d), c.want);
+		check(fast_float2long_round(2.5f) == 2 && fast_float2long_round(3.5f) == 4 && fast_float2long_round(-2.5f) == -2,
+			"fast_float2long_round ties to even", 2.5f, fast_float2long_round(2.5f), 2);
+	}
 	{
 		const float r = WWMath::Inv_Sqrt_Legacy(2.0f);
 		const long long bits = (long long)std::bit_cast<unsigned int>(r);

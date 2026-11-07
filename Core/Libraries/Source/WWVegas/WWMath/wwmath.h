@@ -1097,7 +1097,9 @@ WWINLINE long WWMath::Float_To_Long(float f)
 
 #elif RTS_WWMATH_VC6_FLOAT_MATH
 	// Native builds: fistp rounds to nearest (even) in the game's rounding mode,
-	// into 32 bits (the integer indefinite 0x80000000 when out of range).
+	// into 32 bits: the integer indefinite 0x80000000 (INT_MIN) when out of
+	// range, infinite or NaN (NaN fails both comparisons). The largest float
+	// below 2^31 is 2147483520, so the in-range values round within int.
 	return (f >= -2147483648.0f && f < 2147483648.0f) ? (long)(int)lrintf(f) : (long)INT_MIN;
 
 #else
@@ -1119,7 +1121,11 @@ WWINLINE long WWMath::Float_To_Long(double f)
 	return retval;
 
 #elif RTS_WWMATH_VC6_FLOAT_MATH
-	return (f >= -2147483648.0 && f < 2147483648.0) ? (long)(int)lrint(f) : (long)INT_MIN;
+	// Rounded first: [2^31 - 0.5, 2^31) rounds out of range, -2^31 - 0.5 to -2^31.
+	if (!(f > -2147483649.0 && f < 2147483648.0))
+		return (long)INT_MIN;
+	const long long r = llrint(f);
+	return (r < INT_MIN || r > INT_MAX) ? (long)INT_MIN : (long)r;
 
 #else
 	return (long)f;

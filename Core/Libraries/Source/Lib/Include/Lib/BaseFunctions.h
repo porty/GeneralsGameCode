@@ -42,9 +42,11 @@ __forceinline long fast_float2long_round(float f)
 		fistp [i]
 	}
 #elif !defined(_WIN32)
-	// Native builds: as fistp in the game's rounding mode (to nearest, ties to
-	// even: 2.5 -> 2), which lroundf (ties away from zero: 2.5 -> 3) is not.
-	i = lrintf(f);
+	// Native builds: as fistp into a 32-bit integer in the game's rounding mode
+	// (to nearest, ties to even: 2.5 -> 2, where lroundf gives 3), with the
+	// integer indefinite 0x80000000 for values out of range, infinities and NaN
+	// (as LP64's long would otherwise hold a value fistp cannot produce).
+	i = (f >= -2147483648.0f && f < 2147483648.0f) ? (long)(int)lrintf(f) : (long)(-2147483647 - 1);
 #else
 	i = lroundf(f);
 #endif

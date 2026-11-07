@@ -39,6 +39,7 @@ class AudioManagerDummy : public AudioManager
 {
 public:
 	AudioManagerDummy();
+	virtual ~AudioManagerDummy() override;
 
 	virtual void update() override;
 

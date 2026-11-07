@@ -38,6 +38,14 @@ AudioManagerDummy::AudioManagerDummy()
 		m_discarded[i] = 0;
 }
 
+// Requests made after the last update (a drawable's ambient sound stopped while
+// GameLogic::reset destroys the objects, a bridge's for one) are released here,
+// as MilesAudioManager::reset does with removeAllAudioRequests.
+AudioManagerDummy::~AudioManagerDummy()
+{
+	removeAllAudioRequests();
+}
+
 void AudioManagerDummy::update()
 {
 	processRequestList();

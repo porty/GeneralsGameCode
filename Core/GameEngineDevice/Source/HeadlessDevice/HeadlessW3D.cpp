@@ -40,6 +40,7 @@ struct Prototype
 struct Registry
 {
 	std::map<std::string, Prototype> prototypes;	///< by lowercase name
+	std::map<std::string, std::vector<Vector3>> meshVertices;	///< W3D_CHUNK_VERTICES, by lowercase mesh name
 	std::vector<HLodDef> hlods;
 	Stats stats;
 	W3DFileSystem *fileSystem = nullptr;
@@ -78,23 +79,27 @@ void addPrototype(const std::string &name, Int hlod)
 }
 
 // HLodDefClass::SubObjectArrayClass::Load_W3D.
+// Every Open_Chunk is matched by a Close_Chunk before any return, so the
+// caller's chunk stays the current one (ChunkLoadClass keeps a stack).
 bool readSubObjectArray(ChunkLoadClass &cload, std::vector<SubObject> &out)
 {
-	if (!cload.Open_Chunk() || cload.Cur_Chunk_ID() != W3D_CHUNK_HLOD_SUB_OBJECT_ARRAY_HEADER)
+	if (!cload.Open_Chunk())
 		return false;
 	W3dHLodArrayHeaderStruct header;
-	if (cload.Read(&header, sizeof(header)) != sizeof(header))
-		return false;
-	if (!cload.Close_Chunk())
+	const bool headerOk = cload.Cur_Chunk_ID() == W3D_CHUNK_HLOD_SUB_OBJECT_ARRAY_HEADER
+		&& cload.Read(&header, sizeof(header)) == sizeof(header);
+	cload.Close_Chunk();
+	if (!headerOk)
 		return false;
 	for (uint32 i = 0; i < header.ModelCount; ++i)
 	{
-		if (!cload.Open_Chunk() || cload.Cur_Chunk_ID() != W3D_CHUNK_HLOD_SUB_OBJECT)
+		if (!cload.Open_Chunk())
 			return false;
 		W3dHLodSubObjectStruct sub;
-		if (cload.Read(&sub, sizeof(sub)) != sizeof(sub))
-			return false;
-		if (!cload.Close_Chunk())
+		const bool subOk = cload.Cur_Chunk_ID() == W3D_CHUNK_HLOD_SUB_OBJECT
+			&& cload.Read(&sub, sizeof(sub)) == sizeof(sub);
+		cload.Close_Chunk();
+		if (!subOk)
 			return false;
 		SubObject s;
 		s.name = fieldName(sub.Name, sizeof(sub.Name));
@@ -107,12 +112,13 @@ bool readSubObjectArray(ChunkLoadClass &cload, std::vector<SubObject> &out)
 // HLodDefClass::Load_W3D (the proxy array is not needed).
 void loadHLod(ChunkLoadClass &cload)
 {
-	if (!cload.Open_Chunk() || cload.Cur_Chunk_ID() != W3D_CHUNK_HLOD_HEADER)
+	if (!cload.Open_Chunk())
 		return;
 	W3dHLodHeaderStruct header;
-	if (cload.Read(&header, sizeof(header)) != sizeof(header))
-		return;
+	const bool headerOk = cload.Cur_Chunk_ID() == W3D_CHUNK_HLOD_HEADER && cload.Read(&header, sizeof(header)) == sizeof(header);
 	cload.Close_Chunk();
+	if (!headerOk)
+		return;
 	HLodDef def;
 	def.treeName = fieldName(header.HierarchyName, sizeof(header.HierarchyName));
 	def.lods.resize(header.LodCount);
@@ -120,10 +126,12 @@ void loadHLod(ChunkLoadClass &cload)
 	{
 		if (!cload.Open_Chunk())
 			return;
-		if (cload.Cur_Chunk_ID() != W3D_CHUNK_HLOD_LOD_ARRAY)
-			return;
-		readSubObjectArray(cload, def.lods[lod]);
+		const bool isLod = cload.Cur_Chunk_ID() == W3D_CHUNK_HLOD_LOD_ARRAY;
+		if (isLod)
+			readSubObjectArray(cload, def.lods[lod]);
 		cload.Close_Chunk();
+		if (!isLod)
+			return;
 	}
 	while (cload.Open_Chunk())
 	{
@@ -142,22 +150,45 @@ std::string prototypeName(ChunkLoadClass &cload)
 	switch (cload.Cur_Chunk_ID())
 	{
 		case W3D_CHUNK_MESH:
-			// MeshModelClass::read_chunks: "CONTAINER.MESH", or the mesh name alone.
+		{
+			// MeshModelClass::read_chunks: "CONTAINER.MESH", or the mesh name alone;
+			// the vertex positions are kept (logic reads bridge sections' extents).
+			std::string name;
+			std::vector<Vector3> vertices;
 			while (cload.Open_Chunk())
 			{
 				if (cload.Cur_Chunk_ID() == W3D_CHUNK_MESH_HEADER3)
 				{
 					W3dMeshHeader3Struct header;
-					if (cload.Read(&header, sizeof(header)) != sizeof(header))
-						return std::string();
-					cload.Close_Chunk();
-					const std::string container = fieldName(header.ContainerName, sizeof(header.ContainerName));
-					const std::string mesh = fieldName(header.MeshName, sizeof(header.MeshName));
-					return container.empty() ? mesh : container + "." + mesh;
+					if (cload.Read(&header, sizeof(header)) == sizeof(header))
+					{
+						const std::string container = fieldName(header.ContainerName, sizeof(header.ContainerName));
+						const std::string mesh = fieldName(header.MeshName, sizeof(header.MeshName));
+						name = container.empty() ? mesh : container + "." + mesh;
+					}
+				}
+				else if (cload.Cur_Chunk_ID() == W3D_CHUNK_VERTICES)
+				{
+					const uint32 count = cload.Cur_Chunk_Length() / sizeof(W3dVectorStruct);
+					vertices.resize(count);
+					for (uint32 i = 0; i < count; ++i)
+					{
+						W3dVectorStruct v;
+						if (cload.Read(&v, sizeof(v)) != sizeof(v))
+						{
+							vertices.resize(i);
+							break;
+						}
+						vertices[i].Set(v.X, v.Y, v.Z);
+					}
 				}
 				cload.Close_Chunk();
 			}
-			return std::string();
+			const std::string key = lower(name.c_str());
+			if (!name.empty() && s_registry->meshVertices.find(key) == s_registry->meshVertices.end())
+				s_registry->meshVertices[key] = vertices;
+			return name;
+		}
 		case W3D_CHUNK_BOX:
 		{
 			W3dBoxStruct box;
@@ -166,15 +197,17 @@ std::string prototypeName(ChunkLoadClass &cload)
 			return fieldName(box.Name, sizeof(box.Name));
 		}
 		case W3D_CHUNK_EMITTER:
-			if (cload.Open_Chunk() && cload.Cur_Chunk_ID() == W3D_CHUNK_EMITTER_HEADER)
+		{
+			std::string name;
+			if (cload.Open_Chunk())
 			{
 				W3dEmitterHeaderStruct header;
-				if (cload.Read(&header, sizeof(header)) != sizeof(header))
-					return std::string();
+				if (cload.Cur_Chunk_ID() == W3D_CHUNK_EMITTER_HEADER && cload.Read(&header, sizeof(header)) == sizeof(header))
+					name = fieldName(header.Name, sizeof(header.Name));
 				cload.Close_Chunk();
-				return fieldName(header.Name, sizeof(header.Name));
 			}
-			return std::string();
+			return name;
+		}
 		case W3D_CHUNK_NULL_OBJECT:
 		{
 			W3dNullObjectStruct null;
@@ -240,6 +273,14 @@ void shutdown()
 Bool isInitialized()
 {
 	return s_registry != nullptr;
+}
+
+const std::vector<Vector3> *meshVertices(const char *name)
+{
+	if (s_registry == nullptr || findPrototypeOnDemand(name) == nullptr)
+		return nullptr;
+	auto it = s_registry->meshVertices.find(lower(name));
+	return it == s_registry->meshVertices.end() ? nullptr : &it->second;
 }
 
 HAnimClass *getAnimation(const char *name)

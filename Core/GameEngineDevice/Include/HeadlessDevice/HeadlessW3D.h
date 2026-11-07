@@ -19,6 +19,7 @@
 
 #include "Lib/BaseType.h"
 #include "WWMath/matrix3d.h"
+#include "WWMath/vector3.h"
 
 #include <memory>
 #include <string>
@@ -36,6 +37,10 @@ namespace w3d {
 void init();
 void shutdown();
 Bool isInitialized();
+
+// A mesh prototype's vertex positions (MeshModelClass::Get_Vertex_Array), loaded
+// on demand; null if no mesh of that name exists.
+const std::vector<Vector3> *meshVertices(const char *name);
 
 // WW3DAssetManager::Get_HAnim (an added reference, or null).
 HAnimClass *getAnimation(const char *name);

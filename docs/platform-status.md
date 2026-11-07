@@ -38,13 +38,20 @@ native tests and build `native_tests`, the TSan one only the thread tests):
 
 | Preset | Compiler, build type | Engine options | Sanitizers (CMake options) | Test environment |
 | --- | --- | --- | --- | --- |
-| `linux-amd64-asan` | GCC, Debug | `RTS_BUILD_OPTION_DEBUG` | `RTS_BUILD_OPTION_ASAN`, `RTS_BUILD_OPTION_UBSAN` | `ASAN_OPTIONS=halt_on_error=1:detect_leaks=0:strict_init_order=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` |
+| `linux-amd64-asan` | GCC, Debug | `RTS_BUILD_OPTION_DEBUG` | `RTS_BUILD_OPTION_ASAN`, `RTS_BUILD_OPTION_UBSAN` | `ASAN_OPTIONS=halt_on_error=1:detect_leaks=0`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` |
 | `linux-amd64-clang-asan` | Clang, Debug, `CMAKE_DISABLE_PRECOMPILE_HEADERS` | as above | as above | as above |
 | `linux-amd64-tsan` | GCC, Debug | `RTS_BUILD_OPTION_DEBUG` | `RTS_BUILD_OPTION_TSAN` (GameMemory off, as with ASan) | `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`; label `thread` |
 | `linux-amd64-release` | GCC, RelWithDebInfo (-O2 -g -DNDEBUG) | release (no RTS_DEBUG) | none | - |
 
 Leak detection is off: the engine keeps process-lifetime singletons and
 statics until exit by design (as on Windows), which LeakSanitizer reports.
+Initialization-order checking is off too (no `check_initialization_order` or
+`strict_init_order`): the debug library's `Debug::Instance` is used by other
+units' static initializers (`Debug::AddCommands` from profile.cpp) before its
+empty constructor runs, on purpose (`Debug::PreStaticInit`), which ASan reports
+as an initialization-order fiasco in every test that links core_debug. The
+one real dependency it found, AudioEventRTS's default constructor copying
+`AsciiString::TheEmptyString`, was removed.
 `RTS_BUILD_OPTION_UBSAN` and `RTS_BUILD_OPTION_TSAN` are GCC/Clang only;
 TSan cannot be combined with ASan.
 

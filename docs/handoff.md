@@ -36,8 +36,13 @@ code has to leave Windows behavior and symbol sets identical.
 - Compile coverage (Zero Hour): 692 of 801 units compile natively. The 109
   failures are all `z_ww3d2` stopping at `<d3d8.h>`. The device layers and
   WinMain (122 units) are counted separately and do not compile natively yet.
-- `ctest -R '^native_'`: 58 of 58 pass under GCC ASan+UBSan, Clang ASan+UBSan
-  (no PCH) and a real -O2 build. TSan (thread label) was clean in 1,240 runs.
+- `ctest -R '^native_'`: batch 12 reported 58 of 58 under GCC ASan+UBSan, Clang
+  ASan+UBSan (no PCH) and a real -O2 build, but those runs used hand-set
+  sanitizer options: through the presets (`ctest --preset linux-amd64-asan`,
+  which then set `strict_init_order=1`) 23 tests failed on an init-order
+  report in AudioEventRTS. Fixed on 2026-11-07 (see `headless-milestone.md`,
+  "Retail data"); the presets now run 59 of 59 under GCC 16 and Clang ASan+UBSan.
+  TSan (thread label) was clean in 1,240 runs in batch 12.
 - Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
   confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
   and Unicode output against the original EA code.

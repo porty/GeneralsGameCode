@@ -534,7 +534,7 @@
             "inherits": "default",
             "configurePreset": "linux-amd64-asan",
             "environment": {
-                "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=0:strict_init_order=1",
+                "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=0",
                 "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
             },
             "filter": {
@@ -548,7 +548,7 @@
             "inherits": "default",
             "configurePreset": "linux-amd64-clang-asan",
             "environment": {
-                "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=0:strict_init_order=1",
+                "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=0",
                 "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
             },
             "filter": {

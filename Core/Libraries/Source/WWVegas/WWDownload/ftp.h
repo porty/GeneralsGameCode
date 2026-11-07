@@ -23,10 +23,10 @@
 //#include "../resource.h"       // main symbols
 
 #include <cstddef>
-#include <ctime>
 #ifdef _WIN32
 #include <winsock.h>
 #else
+#include <ctime>
 #include <Utility/socket_compat.h> // WinSock names over BSD sockets
 #include <Utility/hresult_compat.h>
 #endif
@@ -80,7 +80,11 @@ private:
 	int		m_iStatus;
 
 	int		m_sendNewPortStatus;
-	time_t	m_findStart;								// FindFile's start time; time_t, not truncated
+#ifdef _WIN32
+	int		m_findStart;
+#else
+	time_t	m_findStart;								// FindFile's start time, not truncated to 32 bits
+#endif
 
 	int		SendData( char * pData, int iSize );
 	int		RecvData( char * pData, int iSize );

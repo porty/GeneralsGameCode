@@ -80,6 +80,15 @@ set_tests_properties(native_headless_map PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# The headless terrain logic's copy of the renderer's height arithmetic stays
+# in step with BaseHeightMapRenderObjClass::getHeightMapHeight.
+add_test(NAME native_headless_terrain_height
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_terrain_height.py
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessTerrain.cpp)
+
 # The driver refuses a --root that overlaps --data before touching anything,
 # and never deletes a caller's --root (Tests/Native/root_guard.sh).
 add_test(NAME native_headless_root_guard
@@ -88,7 +97,6 @@ add_test(NAME native_headless_root_guard
 set_tests_properties(native_headless_root_guard PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "root_guard: FAIL|AddressSanitizer|LeakSanitizer")
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # The headless function lexicon registers W3DFunctionLexicon's table names in
 # its order (they decide name key IDs, which must match the Windows client).
 add_test(NAME native_headless_lexicon_names

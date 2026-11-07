@@ -70,6 +70,10 @@ target_include_directories(native_simulation_floating_point_test PRIVATE ../../C
 target_link_libraries(native_simulation_floating_point_test PRIVATE Threads::Threads)
 add_test(NAME native_simulation_floating_point COMMAND native_simulation_floating_point_test)
 
+add_executable(native_real_to_int_test real_to_int.cpp)
+target_include_directories(native_real_to_int_test PRIVATE ../../Core/GameEngine/Include)
+add_test(NAME native_real_to_int COMMAND native_real_to_int_test)
+
 add_executable(native_timestamp_test timestamp.cpp)
 target_include_directories(native_timestamp_test PRIVATE ../../Core/GameEngine/Include)
 add_test(NAME native_timestamp COMMAND native_timestamp_test)

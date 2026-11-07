@@ -79,6 +79,48 @@ for root in "$fakehome/.local/share/Steam/out" "$fakehome/.local/share/Steam/ste
 	fi
 done
 
+# A forged run directory inside a (fake) Steam library, every environment
+# path pointing at it, is refused as protected before anything is written.
+fakesteam="$scratch/fakesteam/steamapps/common/run-forged"
+mkdir -p "$fakesteam"
+env RTS_HEADLESS_RUN_DIR="$fakesteam" RTS_HEADLESS_CWD="$fakesteam" HOME="$fakesteam" XDG_DATA_HOME="$fakesteam" \
+	XDG_RUNTIME_DIR="$fakesteam" XDG_CONFIG_HOME="$fakesteam" XDG_CACHE_HOME="$fakesteam" XDG_STATE_HOME="$fakesteam" \
+	TMPDIR="$fakesteam" TMP="$fakesteam" TEMP="$fakesteam" TEMPDIR="$fakesteam" \
+	"$exe" --run -headless -setCwd "$fakesteam" -logAssets > "$scratch/out.txt" 2>&1
+rc=$?
+if [ $rc -ne 2 ] || ! grep -q "is protected" "$scratch/out.txt" || [ -n "$(ls -A "$fakesteam")" ]; then
+	echo "root_guard: FAIL: a forged run directory in a Steam library was not refused (exit $rc)"
+	cat "$scratch/out.txt"
+	fail=1
+fi
+# The same forged as a driver run directory elsewhere: refused (not started by
+# the driver: the parent process is this shell).
+forged2="$scratch/forged2/run-abcdef"
+mkdir -p "$forged2"
+env RTS_HEADLESS_RUN_DIR="$forged2" RTS_HEADLESS_CWD="$forged2" HOME="$forged2" XDG_DATA_HOME="$forged2" \
+	XDG_RUNTIME_DIR="$forged2" XDG_CONFIG_HOME="$forged2" XDG_CACHE_HOME="$forged2" XDG_STATE_HOME="$forged2" \
+	TMPDIR="$forged2" TMP="$forged2" TEMP="$forged2" TEMPDIR="$forged2" \
+	"$exe" --run -headless -setCwd "$forged2" -logAssets > "$scratch/out.txt" 2>&1
+rc=$?
+if [ "$(uname)" = Linux ] && { [ $rc -ne 2 ] || ! grep -q "run refused" "$scratch/out.txt" || [ -e "$forged2/PreloadedAssets.txt" ]; }; then
+	echo "root_guard: FAIL: a forged driver run directory was not refused (exit $rc)"
+	cat "$scratch/out.txt"
+	fail=1
+fi
+
+# --root: "/", in a Steam library, and a link to one behind a missing
+# component and ".." (scratch/missing/../link/out) are refused, nothing created.
+ln -s "$scratch/fakesteam/steamapps" "$scratch/steamlink"
+for root in / "$scratch/fakesteam/steamapps/out" "$scratch/missing/../steamlink/out" "$scratch/steamlink/out"; do
+	"$exe" --data "$data" --root "$root" --frames 1 > "$scratch/out.txt" 2>&1
+	rc=$?
+	if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$scratch/fakesteam/steamapps/out" ] || [ -e "$scratch/missing" ]; then
+		echo "root_guard: FAIL: --root '$root' was not refused (exit $rc)"
+		cat "$scratch/out.txt"
+		fail=1
+	fi
+done
+
 # The engine's instance lock (when a build takes one) and temporary files stay
 # in its run directory: the caller's XDG_RUNTIME_DIR and TMPDIR get nothing,
 # and any lock file in the run is in its runtime/ directory.

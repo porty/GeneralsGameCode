@@ -147,6 +147,8 @@
 #define RTS_HAVE_BACKTRACE 1
 #endif
 #include <unistd.h>
+#include <pwd.h>
+#include <strings.h>
 #if defined(__linux__)
 #include <linux/fs.h>
 #include <sys/ioctl.h>
@@ -1501,18 +1503,6 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 // data (HOME) and, for retail runs, the install overlay the engine runs in.
 namespace fs = std::filesystem;
 
-// The canonical form of a path that may not exist yet, without a trailing separator.
-fs::path canonicalOf(const fs::path &p)
-{
-	std::error_code ec;
-	fs::path c = fs::weakly_canonical(fs::absolute(p), ec);
-	if (ec)
-		c = fs::absolute(p).lexically_normal();
-	if (!c.has_filename() && c.has_parent_path() && c != c.root_path())
-		c = c.parent_path();
-	return c;
-}
-
 // Whether a is b or lies below it (whole path components).
 bool pathWithin(const fs::path &a, const fs::path &b)
 {
@@ -1523,14 +1513,114 @@ bool pathWithin(const fs::path &a, const fs::path &b)
 	return true;
 }
 
-fs::path makeRunDirectory(const fs::path &parent)
+// The canonical form of a path for the guards below: false (refused) when it
+// cannot be resolved, or when ".." follows a component that does not exist
+// (A/missing/../link would name A/link without resolving the link).
+bool guardedCanonical(const fs::path &p, fs::path &out)
+{
+	std::error_code ec;
+	const fs::path abs = fs::absolute(p, ec);
+	if (ec)
+		return false;
+	fs::path prefix;
+	bool missing = false;
+	for (const fs::path &part : abs)
+	{
+		if (missing && part == "..")
+			return false;
+		prefix /= part;
+		if (!missing && !fs::exists(prefix, ec))
+			missing = true;
+	}
+	out = fs::weakly_canonical(abs, ec);
+	if (ec)
+		return false;
+	if (!out.has_filename() && out.has_parent_path() && out != out.root_path())
+		out = out.parent_path();
+	return true;
+}
+
+// The paths nothing the driver writes may lie in or contain: Steam's tree and
+// both games' installs, under the account's home (getpwuid, whatever $HOME
+// says) and under $HOME, the RTS_RETAIL_* overrides, and EXTRA (--data).
+std::vector<fs::path> protectedPaths(const fs::path &extra)
+{
+	std::vector<fs::path> homes;
+	if (const passwd *pw = getpwuid(getuid()))
+		if (pw->pw_dir && pw->pw_dir[0] == '/')
+			homes.push_back(pw->pw_dir);
+	if (const char *home = std::getenv("HOME"))
+		if (home[0] == '/')
+			homes.push_back(home);
+	std::vector<fs::path> candidates;
+	for (const fs::path &home : homes)
+	{
+		const fs::path steam = home / ".local/share/Steam";
+		candidates.push_back(steam);
+		candidates.push_back(home / ".steam");
+		candidates.push_back(steam / "steamapps/common/Command & Conquer Generals - Zero Hour");
+		candidates.push_back(steam / "steamapps/common/Command and Conquer Generals");
+	}
+	for (const char *name : { "RTS_RETAIL_ZH_DIR", "RTS_RETAIL_GENERALS_DIR" })
+		if (const char *dir = std::getenv(name))
+			if (dir[0] != '\0')
+				candidates.push_back(dir);
+	if (!extra.empty())
+		candidates.push_back(extra);
+	std::vector<fs::path> result;
+	for (const fs::path &c : candidates)
+	{
+		std::error_code ec;
+		fs::path canonical;
+		if (fs::exists(c, ec) && guardedCanonical(c, canonical))
+			result.push_back(canonical);
+	}
+	return result;
+}
+
+// Why CANONICAL may not hold the driver's files, or null: it is "/", lies in or
+// contains a protected path, or has a "steamapps" component (any Steam library).
+const char *protectedReason(const fs::path &canonical, const std::vector<fs::path> &protectedList, fs::path &which)
+{
+	if (canonical == canonical.root_path())
+		return "the file system root";
+	for (const fs::path &part : canonical)
+		if (strcasecmp(part.c_str(), "steamapps") == 0)
+			return "a Steam library (a steamapps component)";
+	for (const fs::path &p : protectedList)
+	{
+		if (pathWithin(canonical, p) || pathWithin(p, canonical))
+		{
+			which = p;
+			return "an install or Steam's tree";
+		}
+	}
+	return nullptr;
+}
+
+// A new run directory below PARENT (mkdtemp); checked again once created, as a
+// link swapped in meanwhile could have moved it: empty unless its canonical
+// path is directly below PARENT's and not protected.
+fs::path makeRunDirectory(const fs::path &parent, const std::vector<fs::path> &protectedList)
 {
 	std::error_code ec;
 	fs::create_directories(parent, ec);
-	std::string pattern = (parent / "run-XXXXXX").string();
+	fs::path canonicalParent;
+	if (!guardedCanonical(parent, canonicalParent))
+		return fs::path();
+	std::string pattern = (canonicalParent / "run-XXXXXX").string();
 	if (mkdtemp(&pattern[0]) == nullptr)
 		return fs::path();
-	return fs::path(pattern);
+	fs::path created;
+	fs::path which;
+	struct stat st;
+	if (lstat(pattern.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !guardedCanonical(pattern, created) ||
+			created.parent_path() != canonicalParent || protectedReason(created, protectedList, which) != nullptr)
+	{
+		rmdir(pattern.c_str());
+		return fs::path();
+	}
+	return created;
 }
 
 // A copy-on-write clone of a file (no data copied), where the file system has them.
@@ -1675,7 +1765,13 @@ int main(int argc, char **argv)
 		// Checked before anything is created: retail data is only read, so the
 		// run's directory may neither lie inside the install nor contain it.
 		const bool ownRoot = root.empty();
-		const fs::path parent = ownRoot ? fs::temp_directory_path() : canonicalOf(root);
+		fs::path parent;
+		if (!guardedCanonical(ownRoot ? fs::temp_directory_path() : fs::path(root), parent))
+		{
+			std::printf("engine: FAIL: --root %s cannot be resolved safely (\"..\" after a missing component?); refusing to run\n",
+				root.c_str());
+			return 2;
+		}
 		fs::path install;
 		if (!data.empty())
 		{
@@ -1692,37 +1788,20 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		}
-		// Nor may it overlap Steam's tree or either game's install (the defaults or
-		// RTS_RETAIL_ZH_DIR / RTS_RETAIL_GENERALS_DIR), whichever --data names.
+		// Nor may it overlap Steam's tree or either game's install (the account's,
+		// $HOME's, RTS_RETAIL_ZH_DIR / RTS_RETAIL_GENERALS_DIR), whichever --data
+		// names, or lie in any Steam library.
+		const std::vector<fs::path> protectedList = protectedPaths(install);
 		{
-			std::vector<fs::path> protectedPaths;
-			const char *home = std::getenv("HOME");
-			if (home != nullptr && home[0] == '/')
+			fs::path which;
+			if (const char *why = protectedReason(parent, protectedList, which))
 			{
-				const fs::path steam = fs::path(home) / ".local/share/Steam";
-				protectedPaths.push_back(steam);
-				protectedPaths.push_back(steam / "steamapps/common/Command & Conquer Generals - Zero Hour");
-				protectedPaths.push_back(steam / "steamapps/common/Command and Conquer Generals");
-			}
-			for (const char *name : { "RTS_RETAIL_ZH_DIR", "RTS_RETAIL_GENERALS_DIR" })
-				if (const char *dir = std::getenv(name))
-					if (dir[0] != '\0')
-						protectedPaths.push_back(dir);
-			for (const fs::path &p : protectedPaths)
-			{
-				std::error_code ec;
-				if (!fs::exists(p, ec))
-					continue;
-				const fs::path c = canonicalOf(p);
-				if (pathWithin(parent, c) || pathWithin(c, parent))
-				{
-					std::printf("engine: FAIL: --root %s and %s (protected: an install or Steam's tree) overlap; refusing to run\n",
-						parent.c_str(), c.c_str());
-					return 2;
-				}
+				std::printf("engine: FAIL: --root %s overlaps %s %s (protected); refusing to run\n", parent.c_str(), why,
+					which.c_str());
+				return 2;
 			}
 		}
-		const fs::path runDir = makeRunDirectory(parent);
+		const fs::path runDir = makeRunDirectory(parent, protectedList);
 		if (runDir.empty())
 		{
 			std::printf("engine: FAIL: cannot create a run directory in %s\n", parent.c_str());
@@ -1782,25 +1861,52 @@ int main(int argc, char **argv)
 	// (its run directory and working directory in the environment, as the
 	// -setCwd right after -headless), with every path the engine takes from
 	// the environment inside that run directory and no other -setCwd/-useCwd.
+	// The environment can be forged, so the run directory is also checked here
+	// on its own: a driver run directory (run-XXXXXX) that is not protected
+	// (protectedPaths, from the account's home, not $HOME), and on Linux the
+	// parent process is this same executable.
 	{
 		const char *runDirEnv = std::getenv(kRunDirEnvironment);
 		const char *cwdEnv = std::getenv(kCwdEnvironment);
 		const char *problem = nullptr;
+		fs::path runPath, cwdPath, which;
+		const std::vector<fs::path> protectedList = protectedPaths(fs::path());
 		if (runDirEnv == nullptr || cwdEnv == nullptr)
 			problem = "not started by the driver (no run directory in the environment)";
+		else if (!guardedCanonical(runDirEnv, runPath) || !guardedCanonical(cwdEnv, cwdPath))
+			problem = "the run or working directory cannot be resolved safely";
+		else if (const char *why = protectedReason(runPath, protectedList, which))
+		{
+			std::printf("engine: FAIL: --run refused: the run directory %s is protected (%s %s)\n", runPath.c_str(), why,
+				which.c_str());
+			return 2;
+		}
+		else if (runPath.filename().string().rfind("run-", 0) != 0 || !fs::is_directory(runPath))
+			problem = "the run directory is not a driver run directory (run-XXXXXX)";
 		else if (argc < 5 || std::strcmp(argv[2], "-headless") != 0 || std::strcmp(argv[3], "-setCwd") != 0 ||
 				std::strcmp(argv[4], cwdEnv) != 0)
 			problem = "the command line does not start with the driver's -headless -setCwd";
-		const fs::path runPath = runDirEnv ? canonicalOf(runDirEnv) : fs::path();
-		if (problem == nullptr && !pathWithin(canonicalOf(cwdEnv), runPath))
+		else if (!pathWithin(cwdPath, runPath))
 			problem = "the working directory is not in the run directory";
+#if defined(__linux__)
+		if (problem == nullptr)
+		{
+			std::error_code ec1, ec2;
+			const fs::path self = fs::read_symlink("/proc/self/exe", ec1);
+			const fs::path parentExe = fs::read_symlink("/proc/" + std::to_string(getppid()) + "/exe", ec2);
+			if (ec1 || ec2 || self != parentExe)
+				problem = "the parent process is not the driver (this executable)";
+		}
+#endif
 		for (int i = 5; problem == nullptr && i < argc; ++i)
 			if (stricmp(argv[i], "-setCwd") == 0 || stricmp(argv[i], "-useCwd") == 0)
 				problem = "-setCwd/-useCwd are not accepted: the driver sets the working directory";
 		for (const char *name : kPathEnvironment)
 		{
 			const char *value = std::getenv(name);
-			if (problem == nullptr && (value == nullptr || value[0] != '/' || !pathWithin(canonicalOf(value), runPath)))
+			fs::path valuePath;
+			if (problem == nullptr && (value == nullptr || value[0] != '/' || !guardedCanonical(value, valuePath) ||
+					!pathWithin(valuePath, runPath)))
 				problem = "an environment path (HOME, XDG_*, TMPDIR, TMP, TEMP) is not in the run directory";
 		}
 		if (problem != nullptr)

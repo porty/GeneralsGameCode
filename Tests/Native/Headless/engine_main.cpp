@@ -46,6 +46,12 @@
 //   (DIR/run-XXXXXX/install: clones or copies of its files, links only for BIG
 //   and BIK archives), so nothing the engine writes to its working directory
 //   reaches the install; the overlay is removed after the run.
+//   Options with --data: --seed N (the skirmish's seed, default 12345);
+//   --ai-vs-ai (the local player observes, two brutal AIs, China and GLA,
+//   play); --maps DIR (copies DIR's contents into the user data's Maps folder
+//   first, for replays recorded on custom maps); --continue-after-mismatch (a
+//   replay plays to its end after a CRC mismatch, which is reported, not
+//   failed: Windows replays from a VC6 build, which native builds do not match).
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -249,6 +255,10 @@ const char *const kRetailAssertions[] = {
 	"*** ASSET ERROR: No fx bone named",
 	"*** ASSET ERROR: TurretBone",
 	"*** ASSET ERROR: animation",
+	// ZBRprBay_NS (a snowy night state of a GLA repair bay) has no .w3d file in
+	// the retail data. Retail coverage runs also check that no model went
+	// missing (the w3d statistics line).
+	"*** ASSET ERROR: Model",
 	// OpenContain::addToContain calls redeployOccupants before onContaining loads
 	// the garrison points when RETAIL_COMPATIBLE_CRC is set (the retail order), so
 	// a building's first occupant asserts in GarrisonContain::trackTargets. Windows
@@ -286,6 +296,8 @@ const char *const kNativeGapAssertions[] = {
 };
 const int kNativeGapCount = int(sizeof(kNativeGapAssertions) / sizeof(kNativeGapAssertions[0]));
 int s_nativeGapAssertions = 0;
+bool s_afterMismatch = false;			///< a replay's simulation has left the recorded game
+int s_assertionsAfterMismatch = 0;
 int s_nativeGapSeen[kNativeGapCount] = {};
 bool s_retail = false;
 #ifdef DEBUG_CRASHING
@@ -320,7 +332,14 @@ void crashHandler(const char *message)
 	{
 		++s_assertions;
 		bool expected = false;
-		if (s_retail)
+		if (s_afterMismatch)
+		{
+			// The simulation no longer follows the recorded game, so the recorded
+			// commands meet other states; these are counted, not judged.
+			expected = true;
+			++s_assertionsAfterMismatch;
+		}
+		else if (s_retail)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
@@ -968,6 +987,9 @@ void reportRetailData()
 }
 
 const Int kSkirmishSeed = 12345;
+Int s_skirmishSeed = kSkirmishSeed;	///< --seed
+bool s_aiVsAi = false;					///< --ai-vs-ai
+bool s_continueAfterMismatch = false;	///< --continue-after-mismatch
 
 // SkirmishGameOptionsMenu's start (skirmish setup, then reallyDoStart) without
 // the menu: two slots (the idle local player and a brutal AI, which attacks it,
@@ -986,19 +1008,47 @@ bool startSkirmish(const AsciiString &map)
 	TheSkirmishGameInfo->reset();
 	TheSkirmishGameInfo->setLocalIP(TheSkirmishGameInfo->getSlot(0)->getIP());
 	TheSkirmishGameInfo->enterGame();
-	const char *const factions[] = { "FactionAmerica", "FactionChina" };
-	for (Int i = 0; i < 2; ++i)
+	if (!s_aiVsAi)
 	{
-		GameSlot slot;
-		slot.setName(i == 0 ? UnicodeString(L"Native") : UnicodeString(L"AI"));
-		slot.setState(i == 0 ? SLOT_PLAYER : SLOT_BRUTAL_AI, i == 0 ? UnicodeString(L"Native") : UnicodeString::TheEmptyString);
-		slot.setColor(i);
-		slot.setPlayerTemplate(ThePlayerTemplateStore->getTemplateNumByName(factions[i]));
-		slot.setStartPos(i);
-		slot.setTeamNumber(-1);
-		TheSkirmishGameInfo->setSlot(i, slot);
+		const char *const factions[] = { "FactionAmerica", "FactionChina" };
+		for (Int i = 0; i < 2; ++i)
+		{
+			GameSlot slot;
+			slot.setName(i == 0 ? UnicodeString(L"Native") : UnicodeString(L"AI"));
+			slot.setState(i == 0 ? SLOT_PLAYER : SLOT_BRUTAL_AI, i == 0 ? UnicodeString(L"Native") : UnicodeString::TheEmptyString);
+			slot.setColor(i);
+			slot.setPlayerTemplate(ThePlayerTemplateStore->getTemplateNumByName(factions[i]));
+			slot.setStartPos(i);
+			slot.setTeamNumber(-1);
+			TheSkirmishGameInfo->setSlot(i, slot);
+		}
 	}
-	TheSkirmishGameInfo->setSeed(kSkirmishSeed);
+	else
+	{
+		// --ai-vs-ai: the local player observes (SkirmishGameOptionsMenu's
+		// observer choice) and two brutal AIs (China, GLA) play each other.
+		GameSlot observer;
+		observer.setName(UnicodeString(L"Native"));
+		observer.setState(SLOT_PLAYER, UnicodeString(L"Native"));
+		observer.setColor(-1);
+		observer.setPlayerTemplate(PLAYERTEMPLATE_OBSERVER);
+		observer.setStartPos(-1);
+		observer.setTeamNumber(-1);
+		TheSkirmishGameInfo->setSlot(0, observer);
+		const char *const factions[] = { "FactionChina", "FactionGLA" };
+		for (Int i = 0; i < 2; ++i)
+		{
+			GameSlot slot;
+			slot.setName(UnicodeString(L"AI"));
+			slot.setState(SLOT_BRUTAL_AI, UnicodeString::TheEmptyString);
+			slot.setColor(i);
+			slot.setPlayerTemplate(ThePlayerTemplateStore->getTemplateNumByName(factions[i]));
+			slot.setStartPos(i);
+			slot.setTeamNumber(-1);
+			TheSkirmishGameInfo->setSlot(i + 1, slot);
+		}
+	}
+	TheSkirmishGameInfo->setSeed(s_skirmishSeed);
 	// The starting cash stays GameInfo::reset's TheGlobalData->m_defaultStartingCash
 	// (GameData.ini's DefaultStartingCash): Generals' multiplayer.ini has no
 	// default MultiplayerStartingMoneyChoice, Zero Hour's default is the same 10000.
@@ -1006,7 +1056,7 @@ bool startSkirmish(const AsciiString &map)
 	TheSkirmishGameInfo->setMapCRC(md->m_CRC);
 	TheSkirmishGameInfo->setMapSize(md->m_filesize);
 	std::printf("skirmish: %s (%s, %d players), seed %d\n", map.str(), md->m_isMultiplayer ? "multiplayer" : "solo",
-		md->m_numPlayers, kSkirmishSeed);
+		md->m_numPlayers, s_skirmishSeed);
 
 	// reallyDoStart
 	TheWritableGlobalData->m_mapName = TheSkirmishGameInfo->getMap();
@@ -1053,8 +1103,15 @@ int checkSkirmish()
 	return failures;
 }
 
+// GameData.ini's UserDataLeafName in the retail data.
+#if RTS_GENERALS
+const char *const kUserDataLeaf = "Command and Conquer Generals Data";
+#else
+const char *const kUserDataLeaf = "Command and Conquer Generals Zero Hour Data";
+#endif
+
 // ReplaySimulation::simulateReplaysInThisProcess for one file, printing the CRCs.
-int playReplay(const AsciiString &file)
+int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 {
 	std::printf("replay: %s\n", file.str());
 	if (!TheRecorder->simulateReplay(file))
@@ -1064,21 +1121,37 @@ int playReplay(const AsciiString &file)
 	}
 	const UnsignedInt frames = TheRecorder->getPlaybackFrameCount();
 	int crcs = 0;
+	UnsignedInt firstMismatch = 0;
 	while (TheRecorder->isPlaybackInProgress())
 	{
+		if (frameLimit != 0 && TheGameLogic->getFrame() >= frameLimit)
+			break;
 		TheGameLogic->UPDATE();
+		if (firstMismatch == 0 && TheRecorder->sawCRCMismatch())
+		{
+			firstMismatch = TheGameLogic->getFrame();
+			s_afterMismatch = s_continueAfterMismatch;
+		}
 		if (TheGameLogic->getFrame() > 0 && (TheGameLogic->getFrame() - 1) % REPLAY_CRC_INTERVAL == 0)
 		{
 			++crcs;
 			std::printf("crc: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
 		}
-		if (TheRecorder->sawCRCMismatch())
+		if (TheRecorder->sawCRCMismatch() && !s_continueAfterMismatch)
 			break;
 	}
 	const Bool mismatch = TheRecorder->sawCRCMismatch();
 	std::printf("replay: played %u of %u frames, %d logic CRCs computed, %s\n", TheGameLogic->getFrame(), frames, crcs,
 		mismatch ? "CRC MISMATCH" : "no CRC mismatch");
-	return mismatch || TheGameLogic->getFrame() + 1 < frames ? 1 : 0;
+	if (mismatch)
+		std::printf("replay: first CRC mismatch seen at logic frame %u%s\n", firstMismatch,
+			s_continueAfterMismatch ? " (played on; assertions after it are counted, not judged)" : "");
+	if (s_assertionsAfterMismatch != 0)
+		std::printf("replay: %d assertion(s) after the mismatch\n", s_assertionsAfterMismatch);
+	const UnsignedInt last = frameLimit != 0 && frameLimit < frames ? frameLimit : frames;
+	if (s_continueAfterMismatch)
+		return TheGameLogic->getFrame() + 1 < last ? 1 : 0;	// played to the end; CRCs only reported
+	return mismatch || TheGameLogic->getFrame() + 1 < last ? 1 : 0;
 }
 
 // The driver never deletes a directory it did not create. --root names a parent:
@@ -1201,6 +1274,7 @@ int main(int argc, char **argv)
 	std::string data;
 	std::string skirmish;
 	std::string replay;
+	std::string maps;
 	std::vector<std::string> extra;
 	for (int i = 1; i < argc; ++i)
 	{
@@ -1220,6 +1294,14 @@ int main(int argc, char **argv)
 			frames = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--root") == 0 && i + 1 < argc)
 			root = argv[++i];
+		else if (std::strcmp(argv[i], "--maps") == 0 && i + 1 < argc)
+			maps = argv[++i];
+		else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc)
+			s_skirmishSeed = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--ai-vs-ai") == 0)
+			s_aiVsAi = true, extra.push_back(argv[i]);
+		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
+			s_continueAfterMismatch = true, extra.push_back(argv[i]);
 		else if (run)
 			continue; // game options, parsed by CommandLine
 		else
@@ -1270,6 +1352,16 @@ int main(int argc, char **argv)
 				std::printf("engine: install overlay: %d clone(s), %d copies, %d archive link(s)\n", clones, copies, links);
 				const fs::path home = runDir / "home";
 				fs::create_directories(home);
+				if (!maps.empty())
+				{
+					// User maps (a replay's custom maps) in the user data's Maps folder.
+					const fs::path userMaps = home / kUserDataLeaf / "Maps";
+					std::error_code ec;
+					fs::create_directories(userMaps, ec);
+					fs::copy(maps, userMaps, fs::copy_options::recursive, ec);
+					if (ec)
+						std::printf("engine: FAIL: cannot copy the maps in %s: %s\n", maps.c_str(), ec.message().c_str());
+				}
 				extra.push_back("--retail");
 				if (!skirmish.empty() || !replay.empty())
 					extra.push_back("-noshellmap");
@@ -1336,7 +1428,9 @@ int main(int argc, char **argv)
 		++skirmishFailures;
 	bool skirmishStarted = false;
 	UnsignedInt skirmishEnded = 0; // the last logic frame, once the game has ended
-	for (int frame = 0; frame < frames; ++frame)
+	// With --replay, --frames limits the playback instead.
+	const int engineFrames = replay.empty() ? frames : 0;
+	for (int frame = 0; frame < engineFrames; ++frame)
 	{
 		const UnsignedInt logicFrame = TheGameLogic->getFrame();
 		TheGameEngine->update();
@@ -1359,11 +1453,11 @@ int main(int argc, char **argv)
 			&& (TheGameLogic->getFrame() - 1) % REPLAY_CRC_INTERVAL == 0)
 			std::printf("crc: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
 	}
-	if (frames > 0)
-		std::printf("engine: %d GameEngine::update frame(s) ran\n", frames);
+	if (engineFrames > 0)
+		std::printf("engine: %d GameEngine::update frame(s) ran\n", engineFrames);
 	int replayFailures = 0;
 	if (!replay.empty())
-		replayFailures = playReplay(AsciiString(replay.c_str()));
+		replayFailures = playReplay(AsciiString(replay.c_str()), UnsignedInt(frames));
 	const int mapFailures = map ? checkMap() : 0;
 	if (!skirmish.empty() && skirmishFailures == 0)
 	{

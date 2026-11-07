@@ -126,6 +126,30 @@ set_tests_properties(native_retail_zh_skirmish PROPERTIES FIXTURES_SETUP retail_
 set_tests_properties(native_retail_zh_replay PROPERTIES FIXTURES_REQUIRED retail_zh_replay)
 set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_retail_zh_replay PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+# Several maps (snow and night among them) and seeds, an AI against AI game,
+# run-to-run determinism and each recording played back
+# (Tests/Native/retail_coverage.sh; its .crc files serve retail_crc_compare.sh
+# across builds). 2000 frames per game.
+add_test(NAME native_retail_zh_coverage
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_coverage.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_coverage 2000)
+set_tests_properties(native_retail_zh_coverage PROPERTIES
+ TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_coverage.sh: FAIL")
+# Replays recorded by Windows (retail VC6 clients, the GeneralsReplays
+# submodule): each played to its end with --continue-after-mismatch, natively
+# not CRC-equal to VC6; checks that real multiplayer games run without crashes
+# or unexpected assertions before the first mismatch, and reports that frame.
+# Not in AddressSanitizer builds: with RETAIL_COMPATIBLE_PATHFINDING,
+# Pathfinder::moveAllies reads a path node that a nested move order freed
+# (upstream fixes it only without retail compatibility); the game allocator's
+# pools keep that memory, ASan's null allocator reports it (one ZH replay).
+if(NOT RTS_BUILD_OPTION_ASAN)
+add_test(NAME native_retail_zh_windows_replays
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_windows_replays.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_windows_replays ${CMAKE_CURRENT_SOURCE_DIR}/../../GeneralsReplays/GeneralsZH/1.04)
+set_tests_properties(native_retail_zh_windows_replays PROPERTIES
+ TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
+endif()
 
 # Vanilla Generals (RTS_BUILD_GENERALS): the same device layer and driver over
 # the Generals engine objects (g_gameengine), and its retail tests
@@ -156,4 +180,16 @@ if(RTS_BUILD_GENERALS)
  set_tests_properties(native_retail_generals_replay PROPERTIES FIXTURES_REQUIRED retail_generals_replay)
  set_tests_properties(native_retail_generals_init native_retail_generals_skirmish native_retail_generals_replay PROPERTIES
   TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ add_test(NAME native_retail_generals_coverage
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_coverage.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_coverage 2000)
+ set_tests_properties(native_retail_generals_coverage PROPERTIES
+  TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_coverage.sh: FAIL")
+ if(NOT RTS_BUILD_OPTION_ASAN)
+ add_test(NAME native_retail_generals_windows_replays
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_windows_replays.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_windows_replays ${CMAKE_CURRENT_SOURCE_DIR}/../../GeneralsReplays/Generals/1.08)
+ set_tests_properties(native_retail_generals_windows_replays PROPERTIES
+  TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
+ endif()
 endif()

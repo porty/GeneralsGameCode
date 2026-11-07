@@ -1,0 +1,38 @@
+#!/bin/sh
+# Plays the Windows-recorded replays of the GeneralsReplays submodule
+# (Replays/*.rep, custom maps in Maps/) natively to their ends with
+# --continue-after-mismatch: the recordings come from VC6 retail clients, which
+# native builds are not CRC-equal to, so a mismatch is reported (its first
+# frame), not failed; a crash, a sanitizer report, an unexpected assertion or a
+# playback that stops early fails. Skipped (exit 77) without the retail data or
+# without the submodule's files (git submodule update --init GeneralsReplays).
+#
+#   retail_windows_replays.sh zh|generals EXE ROOT REPLAY_DIR
+set -u
+game=$1 exe=$2 root=$3 dir=$4
+here=$(dirname "$0")
+if ! ls "$dir"/Replays/*.rep > /dev/null 2>&1; then
+	echo "retail_windows_replays.sh: no replays in '$dir/Replays' (GeneralsReplays not checked out); skipped"
+	exit 77
+fi
+mkdir -p "$root"
+fail=0
+count=0
+for rep in "$dir"/Replays/*.rep; do
+	name=$(basename "$rep" .rep | tr -c 'A-Za-z0-9_.\n-' '_')
+	sh "$here/retail.sh" "$game" "$exe" "$root/$name" replay-file "$rep" --maps "$dir/Maps" --continue-after-mismatch \
+		> "$root/$name.log" 2>&1
+	rc=$?
+	[ $rc -eq 77 ] && { echo "retail_windows_replays.sh: no retail data; skipped"; exit 77; }
+	count=$((count + 1))
+	summary=$(grep -E '^replay: (played|first CRC)' "$root/$name.log" | tr '\n' ' ')
+	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$root/$name.log"; then
+		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
+		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$root/$name.log" | head -5
+		fail=1
+	else
+		echo "retail_windows_replays.sh: $name: $summary"
+	fi
+done
+[ $fail -eq 0 ] && echo "retail_windows_replays.sh: PASS: $count replay(s) played to their ends"
+exit $fail

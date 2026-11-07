@@ -8,6 +8,7 @@
 #   retail.sh zh|generals EXE ROOT init [driver options]
 #   retail.sh zh|generals EXE ROOT skirmish MAP FRAMES [driver options]
 #   retail.sh zh|generals EXE ROOT replay RECORDING_ROOT [driver options]
+#   retail.sh zh|generals EXE ROOT replay-file FILE [driver options]
 #
 # The install: $RTS_RETAIL_ZH_DIR or $RTS_RETAIL_GENERALS_DIR, else Steam's
 # default library ($HOME/.local/share/Steam/steamapps/common/...). "replay"
@@ -58,6 +59,10 @@ replay)
 		echo "retail.sh: FAIL: no replay under '$recordings' although the retail data exists (did the recording test fail?)"
 		exit 1
 	fi
+	"$exe" --data "$data" --root "$root" --replay "$replay" "$@" ;;
+replay-file)
+	replay=$1
+	shift
 	"$exe" --data "$data" --root "$root" --replay "$replay" "$@" ;;
 *) echo "retail.sh: unknown mode $mode"; exit 2 ;;
 esac

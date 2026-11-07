@@ -186,9 +186,8 @@ Int SlowDeathBehavior::getProbabilityModifier( const DamageInfo *damageInfo ) co
 #ifdef _WIN32
 	Int overkillModifier = overkillPercent * getSlowDeathBehaviorModuleData()->m_modifierBonusPerOverkillPercent;
 #else
-	// An InactiveBody object has no max health: 0 / 0 makes overkillPercent NaN,
-	// whose conversion C++ leaves undefined; natively it gives the CRT _ftol's
-	// result, 0 (SimulationRealToInt.h; the retail result is not verified).
+	// An InactiveBody object has no max health: 0 / 0 makes overkillPercent NaN; natively
+	// the conversion gives the CRT _ftol's result, 0 (SimulationRealToInt.h; retail unverified).
 	Int overkillModifier = simulationRealToInt(overkillPercent * getSlowDeathBehaviorModuleData()->m_modifierBonusPerOverkillPercent);
 #endif
 

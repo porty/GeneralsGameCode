@@ -23,6 +23,12 @@ retail_check_root "$root"
 
 before=$(retail_listing) || exit 2
 
+# The asset errors the retail data is known to raise (engine_main.cpp,
+# --asset-baseline): a run that raises another one fails. Each run prints its
+# own ("engine: asset error: ..."), from which the list can be re-derived.
+baseline="$(cd "$(dirname "$0")" && pwd)/retail_asset_errors_$game.txt"
+set -- "$@" --asset-baseline "$baseline"
+
 case $mode in
 init) "$exe" --data "$data" --root "$root" "$@" ;;
 skirmish)

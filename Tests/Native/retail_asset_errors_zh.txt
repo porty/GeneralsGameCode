@@ -1,0 +1,69 @@
+# The distinct asset errors (W3DModelDraw's "*** ASSET ERROR" assertions, and
+# model names without a prototype) the retail zh data raises in the retail
+# tests (init with -logAssets, skirmish, replay, coverage, and the first 300
+# frames of each Windows replay), GCC debug ASan+UBSan. A run that raises one
+# not listed fails (engine_main.cpp --asset-baseline, passed by retail.sh).
+# Re-derive: RTS_ASSET_BASELINE_RECORD=1 ctest -L retail -V, then
+#   grep -h 'engine: asset error: ' | sed 's/^.*engine: asset error: //' | sort -u
+*** ASSET ERROR: animation cbnretal04_dg.cbnretal04_dg not found
+*** ASSET ERROR: animation cbnretal04_g.cbnretal04_g not found
+*** ASSET ERROR: animation ubarmdleg_ds.ubarmdleg_ds not found
+*** ASSET ERROR: animation ubarmdleg_es.ubarmdleg_es not found
+*** ASSET ERROR: animation zboderrick_en.zboderrick_ens not found
+*** ASSET ERROR: Model zbrprbay_ns not found!
+*** ASSET ERROR: No fx bone named '' found in model uihjck_skn!
+*** ASSET ERROR: No fx bone named '' found in model uisabotr_skn!
+*** ASSET ERROR: No fx bone named '' found in model uiter_local_skn!
+*** ASSET ERROR: No fx bone named '' found in model uiwrkr_skn!
+*** ASSET ERROR: No fx bone named 'muzzle_b' found in model uvcombike_a1!
+*** ASSET ERROR: No fx bone named 'muzzle_b' found in model uvcombike_a1d!
+*** ASSET ERROR: No fx bone named 'muzzle_b' found in model uvcombike_a2!
+*** ASSET ERROR: No fx bone named 'muzzle_b' found in model uvcombike_a2d!
+*** ASSET ERROR: No fx bone named 'muzzle_b' found in model uvcombike_df!
+*** ASSET ERROR: No fx bone named 'muzzle_b' found in model uvcombike_f!
+*** ASSET ERROR: No fx bone named 'turretms' found in model avlasertnk_d1!
+*** ASSET ERROR: public bone 'barrel' (and variations thereof) not found in model avlasertnk_d1!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombike_a1!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombike_a1d!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombike_a2!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombike_a2d!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombike_df!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombike_f!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombiketn_a1!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombiketn_a1d!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombiketn_a2!
+*** ASSET ERROR: public bone 'muzzle_b' (and variations thereof) not found in model uvcombiketn_a2d!
+*** ASSET ERROR: public bone 'muzzlefx' (and variations thereof) not found in model uihjck_skn!
+*** ASSET ERROR: public bone 'muzzlefx' (and variations thereof) not found in model uisabotr_skn!
+*** ASSET ERROR: public bone 'muzzlefx' (and variations thereof) not found in model uiter_local_skn!
+*** ASSET ERROR: public bone 'muzzlefx' (and variations thereof) not found in model uiwrkr_skn!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_a1!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_a1d!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_a2!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_a2d!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_d!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_df!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombike_f!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombiketn!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombiketn_a1!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombiketn_a1d!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombiketn_a2!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombiketn_a2d!
+*** ASSET ERROR: public bone 'muzzlefx_b' (and variations thereof) not found in model uvcombiketn_d!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_a1!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_a1d!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_a2!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_a2d!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_d!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_df!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombike_f!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombikeg!
+*** ASSET ERROR: public bone 'rocketfx03' (and variations thereof) not found in model uvcombikeg_d!
+*** ASSET ERROR: public bone 'turret01' (and variations thereof) not found in model nvbanshee_d1!
+*** ASSET ERROR: public bone 'turret' (and variations thereof) not found in model avlasertnk_d1!
+*** ASSET ERROR: public bone 'turretms' (and variations thereof) not found in model avlasertnk_d1!
+*** ASSET ERROR: public bone 'weapona01' (and variations thereof) not found in model nvbanshee_d1!
+*** ASSET ERROR: TurretBone turret not found! (avlasertnk_d1)
+model name without a prototype: zbrprbay_ns

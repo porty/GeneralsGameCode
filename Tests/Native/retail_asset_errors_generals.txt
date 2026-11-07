@@ -1,0 +1,7 @@
+# The distinct asset errors (W3DModelDraw's "*** ASSET ERROR" assertions, and
+# model names without a prototype) the retail generals data raises in the retail
+# tests (init with -logAssets, skirmish, replay, coverage, and the first 300
+# frames of each Windows replay), GCC debug ASan+UBSan. A run that raises one
+# not listed fails (engine_main.cpp --asset-baseline, passed by retail.sh).
+# Re-derive: RTS_ASSET_BASELINE_RECORD=1 ctest -L retail -V, then
+#   grep -h 'engine: asset error: ' | sed 's/^.*engine: asset error: //' | sort -u

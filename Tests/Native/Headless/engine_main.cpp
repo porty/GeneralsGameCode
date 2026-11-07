@@ -51,7 +51,11 @@
 //   play); --maps DIR (copies DIR's contents into the user data's Maps folder
 //   first, for replays recorded on custom maps); --continue-after-mismatch (a
 //   replay plays to its end after a CRC mismatch, which is reported, not
-//   failed: Windows replays from a VC6 build, which native builds do not match).
+//   failed: Windows replays from a VC6 build, which native builds do not match;
+//   a playback that stops early after the mismatch is reported, not failed).
+//   --asset-baseline FILE: with --data, the asset errors the retail data is
+//   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
+//   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -1645,7 +1649,7 @@ int main(int argc, char **argv)
 		if (unlisted != 0)
 			++failures;
 		std::printf("engine: %d distinct asset error(s)%s\n", int(s_assetErrors.size()),
-			baselineRead ? (unlisted ? ", some not in the baseline" : ", all in the baseline") : " (no baseline)");
+			record ? " (recorded, not judged)" : baselineRead ? (unlisted ? ", some not in the baseline" : ", all in the baseline") : " (no baseline)");
 	}
 	for (const ExpectedAssertion &e : kExpectedAssertions)
 	{

@@ -3447,10 +3447,23 @@ void MemoryPoolFactory::debugMemoryReport(Int flags, Int startCheckpoint, Int en
 //-----------------------------------------------------------------------------
 
 #ifdef DEBUG_CRASHING
+#ifdef _WIN32
 static int theLinkTester = 0;
+#else
+// Volatile natively, as is the probe pointer below: GCC and Clang may remove a
+// new-expression whose only use is its delete, and GCC 16 assumes the replaced
+// operators leave other state alone (-fassume-sane-operators-new-delete), so an
+// optimized build folded the count below to 0 and always reported the wrong
+// operators (an RTS_DEBUG build at -O2, Tests/Memory's debug_w3d).
+static volatile int theLinkTester = 0;
+#endif
 void verifyLinkTester()
 {
+#ifdef _WIN32
 	char* linktest;
+#else
+	char* volatile linktest;
+#endif
 
 	theLinkTester = 0;
 

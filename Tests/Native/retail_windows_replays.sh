@@ -11,6 +11,11 @@
 set -u
 game=$1 exe=$2 root=$3 dir=$4
 here=$(dirname "$0")
+# Before anything is created: the install must exist (else skip) and ROOT must
+# not overlap it.
+. "$here/retail_guard.sh"
+retail_find_data "$game"
+retail_check_root "$root"
 if ! ls "$dir"/Replays/*.rep > /dev/null 2>&1; then
 	echo "retail_windows_replays.sh: no replays in '$dir/Replays' (GeneralsReplays not checked out); skipped"
 	exit 77
@@ -23,10 +28,10 @@ for rep in "$dir"/Replays/*.rep; do
 	sh "$here/retail.sh" "$game" "$exe" "$root/$name" replay-file "$rep" --maps "$dir/Maps" --continue-after-mismatch \
 		> "$root/$name.log" 2>&1
 	rc=$?
-	[ $rc -eq 77 ] && { echo "retail_windows_replays.sh: no retail data; skipped"; exit 77; }
 	count=$((count + 1))
 	summary=$(grep -E '^replay: (played|first CRC)' "$root/$name.log" | tr '\n' ' ')
-	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$root/$name.log"; then
+	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$root/$name.log" \
+		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$root/$name.log"; then
 		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
 		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$root/$name.log" | head -5
 		fail=1

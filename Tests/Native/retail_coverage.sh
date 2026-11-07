@@ -14,6 +14,11 @@
 set -u
 game=$1 exe=$2 root=$3 frames=$4
 here=$(dirname "$0")
+# Before anything is created: the install must exist (else skip) and ROOT must
+# not overlap it.
+. "$here/retail_guard.sh"
+retail_find_data "$game"
+retail_check_root "$root"
 case $game in
 zh)
 	cases="Tournament_Desert|Maps\\Tournament Desert\\Tournament Desert.map|777|
@@ -38,7 +43,6 @@ while IFS='|' read -r name map seed mode; do
 	# shellcheck disable=SC2086 # $mode is empty or one option
 	sh "$here/retail.sh" "$game" "$exe" "$out" skirmish "$map" "$frames" --seed "$seed" $mode > "$out.log" 2>&1
 	rc=$?
-	[ $rc -eq 77 ] && { echo "retail_coverage.sh: no retail data; skipped"; exit 77; }
 	grep '^crc:' "$out.log" > "$out.crc"
 	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out.log"; then
 		echo "retail_coverage.sh: FAIL: $name (exit $rc)"; grep -E 'FAIL|KNOWN GAP|runtime error|Sanitizer' "$out.log" | head -5; fail=1; continue

@@ -17,23 +17,11 @@
 set -u
 game=$1 exe=$2 root=$3 mode=$4
 shift 4
-steam="${HOME:-}/.local/share/Steam/steamapps/common"
-case $game in
-zh) data=${RTS_RETAIL_ZH_DIR:-"$steam/Command & Conquer Generals - Zero Hour"} ;;
-generals) data=${RTS_RETAIL_GENERALS_DIR:-"$steam/Command and Conquer Generals"} ;;
-*) echo "retail.sh: unknown game $game"; exit 2 ;;
-esac
-if [ ! -d "$data" ]; then
-	echo "retail.sh: no retail $game data at '$data' (set RTS_RETAIL_ZH_DIR or RTS_RETAIL_GENERALS_DIR); skipped"
-	exit 77
-fi
+. "$(dirname "$0")/retail_guard.sh"
+retail_find_data "$game"
+retail_check_root "$root"
 
-listing() {
-	# GNU stat, else BSD stat.
-	find "$data" -exec stat -c '%n %s %Y' {} + 2>/dev/null | sort ||
-		find "$data" -exec stat -f '%N %z %m' {} + | sort
-}
-before=$(listing)
+before=$(retail_listing) || exit 2
 
 case $mode in
 init) "$exe" --data "$data" --root "$root" "$@" ;;
@@ -68,7 +56,7 @@ replay-file)
 esac
 status=$?
 
-after=$(listing)
+after=$(retail_listing) || exit 2
 if [ "$before" != "$after" ]; then
 	echo "retail.sh: FAIL: the install at '$data' changed during the run:"
 	printf '%s\n' "$before" > "$root/listing-before.txt"

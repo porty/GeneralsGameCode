@@ -111,12 +111,25 @@ void MemoryPoolFactory::debugSetInitFillerIndex(Int index)
 /**
 	Initialize the memory manager, and create TheMemoryPoolFactory and TheDynamicMemoryAllocator.
 */
+#ifndef _WIN32
+// The allocator shutdownMemoryManager left in place natively (see there).
+static DynamicMemoryAllocator *theRetainedDynamicMemoryAllocator = nullptr;
+#endif
+
 void initMemoryManager()
 {
+#ifndef _WIN32
+	if (TheMemoryPoolFactory == nullptr && TheDynamicMemoryAllocator == theRetainedDynamicMemoryAllocator)
+	{
+		TheMemoryPoolFactory = new (malloc(sizeof(MemoryPoolFactory))) MemoryPoolFactory;
+		if (TheDynamicMemoryAllocator == nullptr)
+			TheDynamicMemoryAllocator = new (malloc(sizeof(DynamicMemoryAllocator))) DynamicMemoryAllocator;
+#else
 	if (TheMemoryPoolFactory == nullptr && TheDynamicMemoryAllocator == nullptr)
 	{
 		TheMemoryPoolFactory = new (malloc(sizeof(MemoryPoolFactory))) MemoryPoolFactory;
 		TheDynamicMemoryAllocator = new (malloc(sizeof(DynamicMemoryAllocator))) DynamicMemoryAllocator;
+#endif
 
 		GAME_DEBUG_INIT(DEBUG_FLAGS_DEFAULT);
 		DEBUG_LOG(("*** Initialized the Null Memory Manager"));
@@ -142,12 +155,22 @@ Bool isMemoryManagerOfficiallyInited()
 */
 void shutdownMemoryManager()
 {
+#ifndef _WIN32
+	// Natively the allocator stays: function-local statics (the many "static
+	// AudioEventRTS sound(...)" in the game) are destroyed at exit, after this,
+	// and free their strings through TheDynamicMemoryAllocator. The game allocator
+	// keeps working then (it is initialized before main and skips its shutdown);
+	// this one is only malloc and free. Windows DISABLE_GAMEMEMORY builds still
+	// delete it here and would crash in those destructors the same way.
+	theRetainedDynamicMemoryAllocator = TheDynamicMemoryAllocator;
+#else
 	if (TheDynamicMemoryAllocator != nullptr)
 	{
 		TheDynamicMemoryAllocator->~DynamicMemoryAllocator();
 		free((void *)TheDynamicMemoryAllocator);
 		TheDynamicMemoryAllocator = nullptr;
 	}
+#endif
 
 	if (TheMemoryPoolFactory != nullptr)
 	{

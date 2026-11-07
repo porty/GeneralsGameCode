@@ -29,6 +29,19 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
+- Batch 14 (2026-11-07): the review findings on batch 13 are fixed (driver
+  safety around the retail install, Windows symbol/text restored for the
+  veterancy functions and the registry string, NaN conversion now `_ftol`'s
+  documented result). Logic reads W3D model bones natively (WW3D2's hierarchy
+  code plus a headless W3DModelDraw): KNOWN GAP 124 -> 0 (Zero Hour) and 683 ->
+  0 (Generals) over a skirmish to the end. The device layer is a library
+  (`Core/GameEngineDevice/HeadlessDevice`). Retail coverage: five maps/seeds,
+  AI against AI, determinism and replay checks, and the 16 Windows replays of
+  the `GeneralsReplays` submodule played to their ends (all mismatch natively
+  at the first CRC check, as GCC vs VC6 is expected to). SDL3 window/input and
+  OpenAL Soft audio skeletons behind `RTS_BUILD_SDL3_DEVICE` /
+  `RTS_BUILD_OPENAL_AUDIO`. See `headless-milestone.md`, "Batch 14".
+
 - Batch 13 (2026-11-07, 32-core machine, retail data available): the
   headless engine runs over the **retail Steam installs** of Zero Hour and
   vanilla Generals: BIG archives mounted, `GameEngine::init`, shell map, a
@@ -48,8 +61,9 @@ code has to leave Windows behavior and symbol sets identical.
   `GameLogic::startNewGame` loads a generated map (heights, objects,
   waypoints, sides, players), spawns a vehicle and runs 30 frames.
 - The whole engine library links natively with 19 unresolved symbols
-  (renderer / device / WinMain only; none engine-internal), supplied by a
-  null device layer that currently lives under `Tests/Native/Headless/device/`.
+  (renderer / device / WinMain only; none engine-internal), supplied by the
+  headless device layer (`Core/GameEngineDevice/Source/HeadlessDevice`, since
+  batch 14; `HeadlessDevice.cmake`).
 - Compile coverage (Zero Hour): 692 of 801 units compile natively. The 109
   failures are all `z_ww3d2` stopping at `<d3d8.h>`. The device layers and
   WinMain (122 units) are counted separately and do not compile natively yet.
@@ -105,6 +119,14 @@ code has to leave Windows behavior and symbol sets identical.
   (provenance headers say so).
 - Native `-headless` skips the real W3D classes that Windows `-headless`
   still constructs (W3DDisplay, W3DTerrainVisual, ...); nulls replace them.
+- Batch 14 has had no independent review (`git log d2274fa2c..HEAD`). The
+  headless W3DModelDraw is a port of W3DModelDraw's logic part, not shared
+  code: a change to W3DModelDraw.cpp's parse or bone code must be mirrored in
+  `HeadlessModelDraw.cpp` (no test enforces it yet).
+- Retail-compatible pathfinding reads freed memory in Pathfinder::moveAllies
+  (upstream fixes it only without RETAIL_COMPATIBLE_PATHFINDING); ASan reports
+  it in one Windows replay, so the Windows replay tests are not run in ASan
+  builds.
 
 ## Build and test
 
@@ -150,6 +172,13 @@ estimates) are still the best starting scope. Reasonable ordering:
    a no-cost, upstreamable change on Windows), then the first backend.
 
 ## Suggested next steps
+
+Batch 14 update: bones load natively and the device layer is a library;
+new first items: find why Windows replays mismatch in their first 100
+frames (a MinGW or MSVC Windows build of this tree under Wine, recording a
+replay, is the cleanest reference), a review of batch 14, save/load over
+retail data, then phase 1 proper (wire SDL3/OpenAL into a native client,
+FFmpeg video).
 
 Batch 13 update: 1 is done on this machine (all presets run), 2 is done except
 the Windows replay (none available; record one with a non-VC6 Windows build of

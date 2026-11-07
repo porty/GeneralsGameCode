@@ -158,7 +158,7 @@ does on Windows builds too:
   `~/.local/share`, `~/Library/Application Support` on macOS) plus
   GameData.ini's `UserDataLeafName`, as Zero Hour uses its registry leaf.
 
-- Headless device layer (`Tests/Native/Headless/device/`): what a native process
+- Headless device layer (`Core/GameEngineDevice/Source/HeadlessDevice/`, batch 14; it moved from `Tests/Native/Headless/device/`): what a native process
   supplies instead of the W3D, Win32 and Miles devices and WinMain. It
   implements engine interfaces (GameEngine, GameClient, GameLogic,
   TerrainLogic, ModuleFactory, Display, TerrainVisual, InGameUI,

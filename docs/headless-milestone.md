@@ -1448,3 +1448,139 @@ sizes were not re-measured on retail data (pools grow by overflow blocks, so
 3. The headless device layer out of `Tests/` into a supported library (it now
    carries name key compatibility, so a dedicated server or replay checker
    needs it).
+
+## Batch 14: model bones, device library, retail coverage, platform devices (2026-11-07)
+
+Same machine as batch 13 (32 cores, GCC 16.2, Clang); retail Steam installs of
+Zero Hour and Generals (read only; runs use an overlay, see below). The
+`GeneralsReplays` submodule (upstream's Windows-recorded replays, 10 Zero Hour
+1.04 and 6 Generals 1.08, with their custom maps) was not checked out in batch
+13; `git submodule update --init GeneralsReplays` makes it available.
+
+### Review fixes (batch 13), one commit each
+
+| Finding | Fix |
+| --- | --- |
+| P1: the driver `remove_all`ed `--root` before relating it to `--data` | nothing the driver did not create is deleted: `--root` is a parent, each run gets `run-XXXXXX`; an overlapping `--root`/`--data` is refused before any mutation (`native_headless_root_guard`) |
+| P1: the engine ran with the install as its working directory (debug `-logAssets` truncates `PreloadedAssets.txt` there; reproduced) | runs use an overlay of the install (clones, else copies; only BIG/BIK may be links); `retail.sh` fails if a listing of the install (path, size, mtime) changed; init tests pass `-logAssets` |
+| P2: `veterancyLevelBit` was a new Windows symbol | Windows keeps the original functions; the masked versions are native only (MinGW -E identical to 6aa86d1e1) |
+| P2: `GetRegistryLanguage`'s heap string on Windows too (both games) | `#ifdef _WIN32` keeps the original static |
+| P2: missing replay skipped the replay test | only missing data skips |
+| NaN to Int: "x86 gives INT_MIN" unproven for VC6 | VC6 casts through the CRT's `_ftol` (64-bit fistp, low 32 bits); Wine's msvcrt `_ftol` gives 0 for NaN/inf, verified here with a MinGW probe; natively `_ftol`'s result, documented as inferred (the retail executable's code was not readable) |
+| Low: SimulationRealToInt.h header, RequiredScience name keys, PerfTimer wording, `main` not untouched, gap section | fixed; the name keys are checked by count, not order (documented) |
+
+### Model bones without the renderer (the batch 13 KNOWN GAP)
+
+WW3D2's hierarchy code builds natively unchanged (HTreeClass, the animation
+classes and motion channels, the tree and animation managers, W3DFileSystem);
+`HeadlessW3D` defines WW3DAssetManager's loading natively and answers the
+render object questions W3DModelDraw asks (`w3d::Model`); `HeadlessModelDraw`
+is W3DModelDraw's logic part taken over (parse, state choice, bone caching,
+the queries, the client state `getBarrelCount` reads). W3DLaserDraw's width
+(LaserUpdate) is answered too.
+
+| Skirmish to the game's end, GCC debug ASan+UBSan | before | after |
+| --- | --- | --- |
+| Zero Hour: KNOWN GAP assertions | 124 (+3 unexpected) | 0 |
+| Generals: KNOWN GAP assertions | 683 | 0 |
+| Game end (logic frame), ZH / Generals | 9152 / 9857 | 9158 / 9846 |
+| .w3d files / models loaded, ZH / Generals | none | 275 / 897, 276 / 1787, none missing |
+
+Cross-check: ChinaTankBattleMaster's pristine launch offset (NVBtMstr,
+MUZZLE01) from the engine is (24.685175, -0.000000, 9.035413), the same to six
+decimals as an independent Python evaluation of `nvbtmstr.w3d`'s hierarchy.
+`native_headless_map` writes synthetic .w3d files and checks the launch bone
+through a turned turret, the turret pivot, a public bone found as a
+sub-object and a bare mesh without bones. A native gap assertion now fails a
+retail run.
+
+Found on the way: WWMath's Float_To_Int_Chop/Floor shift by 32 or more (0.0
+included) and overflow a mask, undefined in C++ (UBSan stopped the first
+animation runs); native builds mask the counts as x86 does (same bits,
+Windows text unchanged). ThingTemplate leaves `m_assetScale` to zeroed memory
+(0 without `Scale =`), which scales bones to the origin on Windows too.
+Retail data assertions W3DModelDraw raises (missing bones and animations in
+the .w3d files, ambiguous state matches) and GarrisonContain's retail-order
+"garrisonPoints are not inited" are listed with their causes.
+
+### The device layer as a library
+
+`Core/GameEngineDevice/{Source,Include}/HeadlessDevice` with
+`Core/GameEngineDevice/HeadlessDevice.cmake` (`rts_add_headless_device(TARGET
+ENGINE GAME)`); Tests/Native builds from it. The terrain height arithmetic
+stays duplicated: sharing it would move float code the VC6 build compiles to
+x87, which cannot be checked here; `native_headless_terrain_height` keeps the
+copy token-equal to the renderer's.
+
+### Retail coverage
+
+`native_retail_{zh,generals}_coverage`: Tournament Desert, Alpine Assault,
+Bitter Winter (snow), Dark Night (night) and Lone Eagle AI against AI for Zero
+Hour; Winter Wolf instead of the last two for Generals; per-case seeds, 2000
+frames, every recording played back with the CRC check, the first case run
+twice (same CRCs). `retail_crc_compare.sh` compares the CRC files across
+build trees (results below). Windows replays: every one mismatches natively
+at the first CRC check (logic frame 112-164), as a GCC build against VC6 x87
+clients is expected to; played on to their ends (`--continue-after-mismatch`,
+`native_retail_*_windows_replays`, label `long`, not in ASan builds), they run
+up to 178,496 frames. Under ASan one Zero Hour replay hits a use after free in
+Pathfinder::moveAllies (a nested move order frees the path being walked);
+upstream's fix is compiled only without RETAIL_COMPATIBLE_PATHFINDING, so
+retail-compatible builds read freed pool memory on Windows as well.
+
+### Platform devices (phase 1 skeletons)
+
+Options `RTS_BUILD_SDL3_DEVICE`, `RTS_BUILD_OPENAL_AUDIO`
+(`Core/GameEngineDevice/PlatformDevices.cmake`, off by default): SDL3Window,
+SDL3Keyboard (DirectInput codes), SDL3Mouse (Win32Mouse's events),
+OpenALAudioManager (device, providers, listener; no sound playback of the
+game's events yet). `native_platform_devices` runs them with SDL's dummy
+video driver and OpenAL Soft's null backend.
+
+### Configurations run (this batch)
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`build/b14-asan`, Generals and both platform devices on) | `ctest -R '^native_'` 72 of 72 (retail, coverage, platform devices included; Windows replay tests not built, see above) |
+| Clang debug ASan+UBSan, no PCH (`build/b14-clang`, same options) | 72 of 72 |
+| GCC -O2 (`build/b14-rel`) | 72 of 72 (without the two Windows replay tests), and those 2 of 2 (16 Windows replays played to their ends, 16 minutes) |
+| TSan (`build/b14-tsan`, thread label) | 5 of 5, each repeated 20 times |
+| Logic CRCs of the 9 coverage cases, GCC debug ASan vs Clang debug ASan vs GCC -O2 | identical (`retail_crc_compare.sh`) |
+| MinGW i686 debug, every unit of both games (2026), against d2274fa2c | `-fsyntax-only`: the same 24 units fail in both trees (generated files not built in the comparison tree, `strtok_r.cpp`); `-E`: see "MinGW comparison" below |
+| Wine references | not rerun this batch (no touched code in their scope) |
+
+### MinGW comparison
+
+`-E` of all 2026 MinGW i686 debug units against d2274fa2c (this batch's
+start), grouped by their changed lines: 1363 units differ only in the
+veterancy functions (their original text again on Windows, c72cd6102), the
+two registry.cpp units in that and the original static string (bf7d0898d);
+nothing else in game or library code. WWMath's float-to-int change and the
+W3DFileSystem include guard produce no -E difference (the guard keeps the
+line count). The remaining groups are build-directory sources (`_deps`,
+lzhl) whose `__FILE__` paths the comparison script normalizes on one side
+only, not source changes. SlowDeathBehavior's native comment had shifted
+Windows debug `__LINE__` values by one; eeb34e854 restores them (its message
+names cbbe864c0 for the NaN commit; the commit is cbb6b664c).
+
+### Not verified
+
+No Windows build linked or run. The headless W3DModelDraw was checked
+against synthetic models, one retail model's hierarchy computed
+independently, and the absence of gap assertions; animated pristine poses
+(infantry, aircraft) and the client state behind `getBarrelCount` were not
+compared with a Windows run. Windows replays mismatch from their first CRC
+check; why within 100 frames is not known. The platform devices ran only
+with SDL's dummy driver and OpenAL's null backend. macOS and arm64 not run.
+
+### Next
+
+1. The first-100-frames mismatch against Windows replays: record a replay
+   with a non-VC6 Windows build of this tree (MinGW under Wine is available
+   here), then compare per-frame CRC logs.
+2. A test that keeps HeadlessModelDraw.cpp in step with W3DModelDraw.cpp's
+   logic part (like the terrain height test).
+3. Save/load over retail data; campaign maps.
+4. Phase 1 proper: a native client entry point using SDL3Window,
+   SDL3Keyboard/Mouse and OpenALAudioManager (sound playback), then FFmpeg
+   video; then the Renderer interface work.

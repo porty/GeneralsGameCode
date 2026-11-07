@@ -9,8 +9,6 @@
 #include <cstdlib>
 #include <limits>
 
-typedef int Int;   // as Lib/BaseType.h
-typedef float Real;
 #include "Common/SimulationRealToInt.h"
 
 static void check(bool ok, const char *what)

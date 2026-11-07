@@ -58,7 +58,7 @@ LaserUpdateModuleData::LaserUpdateModuleData()
 		{ "MuzzleParticleSystem",		INI::parseAsciiString,	nullptr, offsetof( LaserUpdateModuleData, m_particleSystemName ) },
 		{ "TargetParticleSystem",		INI::parseAsciiString,  nullptr, offsetof( LaserUpdateModuleData, m_targetParticleSystemName ) },
 		{ "ParentFireBoneName",			INI::parseAsciiString,  nullptr, offsetof( LaserUpdateModuleData, m_parentFireBoneName ) },
-		{ "ParentFireBoneOnTurret",	INI::parseAsciiString,  nullptr, offsetof( LaserUpdateModuleData, m_parentFireBoneOnTurret ) },
+		{ "ParentFireBoneOnTurret",	LASER_UPDATE_PARSE_BONE_ON_TURRET,  nullptr, offsetof( LaserUpdateModuleData, m_parentFireBoneOnTurret ) },
 		{ nullptr, nullptr, nullptr, 0 }
 	};
 	p.add(dataFieldParse);
@@ -393,3 +393,15 @@ void LaserUpdate::loadPostProcess()
 	ClientUpdateModule::loadPostProcess();
 
 }
+
+#if !defined(_WIN32)
+//-------------------------------------------------------------------------------------------------
+void parseLaserUpdateBoneOnTurret(INI *ini, void * /*instance*/, void *store, const void * /*userData*/)
+{
+	// What INI::parseAsciiString leaves in the Bool: the low byte of the string's
+	// data pointer, null for an empty value; true is taken for the others (on
+	// Windows a pointer whose low byte is 0 would give false).
+	const AsciiString value = ini->getNextAsciiString();
+	*(Bool *)store = value.isNotEmpty() ? TRUE : FALSE;
+}
+#endif

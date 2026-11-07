@@ -122,3 +122,16 @@ protected:
 
 	LaserRadiusUpdate m_laserRadius;
 };
+
+// ParentFireBoneOnTurret (retail FactionUnit.ini: Yes) is parsed with
+// INI::parseAsciiString into the Bool m_parentFireBoneOnTurret: the string's
+// data pointer lands on the Bool and the padding after it, so the Bool is that
+// pointer's low byte and the string is never released. Native builds keep the
+// effect (true for any value, false for none) without writing a pointer there
+// (an 8-byte one on 64-bit) or leaking the string; Windows keeps the original.
+#if defined(_WIN32)
+#define LASER_UPDATE_PARSE_BONE_ON_TURRET INI::parseAsciiString
+#else
+void parseLaserUpdateBoneOnTurret(INI *ini, void *instance, void *store, const void *userData);
+#define LASER_UPDATE_PARSE_BONE_ON_TURRET parseLaserUpdateBoneOnTurret
+#endif

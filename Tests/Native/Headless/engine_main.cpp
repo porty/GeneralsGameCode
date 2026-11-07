@@ -38,6 +38,11 @@
 //       until the playback ends), printing every logic CRC GameLogic computes;
 //       the recorder compares each with the CRC the replay recorded. Exits 0
 //       only if the playback ran to its end with no CRC mismatch.
+//   The driver deletes nothing it did not create: --root DIR (default: the
+//   temporary directory) is a parent, and each run works in a new
+//   DIR/run-XXXXXX (removed afterwards only when --root was not given). With
+//   --data, a --root inside the install or containing it is refused before
+//   anything is created.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -418,7 +423,6 @@ std::string emptyCsf()
 
 void writeFixture(const std::filesystem::path &root)
 {
-	std::filesystem::remove_all(root);
 	for (const xfer_crc_inputs::IniFile &file : xfer_crc_inputs::kIniFiles)
 		writeFile(root, std::string("Data/INI/") + file.name, std::string(file.data, file.size));
 	writeFile(root, "Data/INI/GameLOD.ini", kGameLOD);
@@ -894,6 +898,43 @@ int playReplay(const AsciiString &file)
 	return mismatch || TheGameLogic->getFrame() + 1 < frames ? 1 : 0;
 }
 
+// The driver never deletes a directory it did not create. --root names a parent:
+// each run gets a fresh directory below it (run-XXXXXX), which holds the user
+// data (HOME).
+namespace fs = std::filesystem;
+
+// The canonical form of a path that may not exist yet, without a trailing separator.
+fs::path canonicalOf(const fs::path &p)
+{
+	std::error_code ec;
+	fs::path c = fs::weakly_canonical(fs::absolute(p), ec);
+	if (ec)
+		c = fs::absolute(p).lexically_normal();
+	if (!c.has_filename() && c.has_parent_path() && c != c.root_path())
+		c = c.parent_path();
+	return c;
+}
+
+// Whether a is b or lies below it (whole path components).
+bool pathWithin(const fs::path &a, const fs::path &b)
+{
+	auto ai = a.begin();
+	for (auto bi = b.begin(); bi != b.end(); ++bi, ++ai)
+		if (ai == a.end() || *ai != *bi)
+			return false;
+	return true;
+}
+
+fs::path makeRunDirectory(const fs::path &parent)
+{
+	std::error_code ec;
+	fs::create_directories(parent, ec);
+	std::string pattern = (parent / "run-XXXXXX").string();
+	if (mkdtemp(&pattern[0]) == nullptr)
+		return fs::path();
+	return fs::path(pattern);
+}
+
 CriticalSection critSec1, critSec2, critSec3, critSec4;
 
 } // namespace
@@ -936,25 +977,56 @@ int main(int argc, char **argv)
 
 	if (!run)
 	{
+		// Checked before anything is created: retail data is only read, so the
+		// run's directory may neither lie inside the install nor contain it.
+		const bool ownRoot = root.empty();
+		const fs::path parent = ownRoot ? fs::temp_directory_path() : canonicalOf(root);
+		fs::path install;
 		if (!data.empty())
 		{
-			// Retail data is only read: the user data goes to a separate root.
-			if (root.empty())
-				root = (std::filesystem::temp_directory_path() / "native_headless_retail").string();
-			std::filesystem::remove_all(root);
-			std::filesystem::create_directories(root);
+			std::error_code ec;
+			install = fs::canonical(data, ec);
+			if (ec || !fs::is_directory(install))
+			{
+				std::printf("engine: FAIL: --data %s is not a directory\n", data.c_str());
+				return 2;
+			}
+			if (pathWithin(parent, install) || pathWithin(install, parent))
+			{
+				std::printf("engine: FAIL: --root %s and --data %s overlap; refusing to run\n", parent.c_str(), install.c_str());
+				return 2;
+			}
+		}
+		const fs::path runDir = makeRunDirectory(parent);
+		if (runDir.empty())
+		{
+			std::printf("engine: FAIL: cannot create a run directory in %s\n", parent.c_str());
+			return 2;
+		}
+		std::printf("engine: run directory %s\n", runDir.c_str());
+		int status;
+		if (!install.empty())
+		{
+			const fs::path home = runDir / "home";
+			fs::create_directories(home);
 			extra.push_back("--retail");
 			if (!skirmish.empty() || !replay.empty())
 				extra.push_back("-noshellmap");
-			return launch(argv[0], std::filesystem::absolute(data).string(), std::filesystem::absolute(root).string(), extra);
+			status = launch(argv[0], install.string(), home.string(), extra);
 		}
-		if (root.empty())
-			root = (std::filesystem::temp_directory_path() / "native_headless_engine").string();
-		writeFixture(root);
-		if (map)
-			writeFile(root, "Maps/NativeTest/NativeTest.map", syntheticMap());
-		const std::string absolute = std::filesystem::absolute(root).string();
-		return launch(argv[0], absolute, absolute, extra);
+		else
+		{
+			writeFixture(runDir);
+			if (map)
+				writeFile(runDir, "Maps/NativeTest/NativeTest.map", syntheticMap());
+			status = launch(argv[0], runDir.string(), runDir.string(), extra);
+		}
+		if (ownRoot)
+		{
+			std::error_code ec;
+			fs::remove_all(runDir, ec);
+		}
+		return status;
 	}
 
 	// WinMain: critical sections, the memory manager, the startup command line.

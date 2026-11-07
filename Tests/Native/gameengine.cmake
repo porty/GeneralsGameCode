@@ -100,6 +100,14 @@ set_tests_properties(native_headless_map PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 
 
+# The driver refuses a --root that overlaps --data before touching anything,
+# and never deletes a caller's --root (Tests/Native/root_guard.sh).
+add_test(NAME native_headless_root_guard
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)
+set_tests_properties(native_headless_root_guard PROPERTIES TIMEOUT 120
+ FAIL_REGULAR_EXPRESSION "root_guard: FAIL|AddressSanitizer|LeakSanitizer")
+
 # The headless function lexicon registers W3DFunctionLexicon's table names in
 # its order (they decide name key IDs, which must match the Windows client).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

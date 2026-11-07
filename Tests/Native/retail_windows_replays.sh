@@ -25,13 +25,15 @@ out_dir=$(retail_output_dir "$root") || exit 2
 echo "retail_windows_replays.sh: output in $out_dir"
 fail=0
 count=0
+early=0
 for rep in "$dir"/Replays/*.rep; do
 	name=$(basename "$rep" .rep | tr -c 'A-Za-z0-9_.\n-' '_')
 	sh "$here/retail.sh" "$game" "$exe" "$out_dir/$name" replay-file "$rep" --maps "$dir/Maps" --continue-after-mismatch \
 		> "$out_dir/$name.log" 2>&1
 	rc=$?
 	count=$((count + 1))
-	summary=$(grep -E '^replay: (played|first CRC)' "$out_dir/$name.log" | tr '\n' ' ')
+	summary=$(grep -E '^replay: (played|first CRC|the playback stopped)' "$out_dir/$name.log" | tr '\n' ' ')
+	grep -q '^replay: the playback stopped' "$out_dir/$name.log" && early=$((early + 1))
 	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log" \
 		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log"; then
 		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
@@ -41,5 +43,5 @@ for rep in "$dir"/Replays/*.rep; do
 		echo "retail_windows_replays.sh: $name: $summary"
 	fi
 done
-[ $fail -eq 0 ] && echo "retail_windows_replays.sh: PASS: $count replay(s) played to their ends"
+[ $fail -eq 0 ] && echo "retail_windows_replays.sh: PASS: $count replay(s) played, $((count - early)) to their ends, $early stopped early after their mismatch"
 exit $fail

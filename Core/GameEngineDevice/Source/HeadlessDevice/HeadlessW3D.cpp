@@ -1,8 +1,8 @@
-// The W3D model data game logic reads, without a renderer (headless_w3d.h).
+// The W3D model data game logic reads, without a renderer (HeadlessW3D.h).
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Headless/device/headless_w3d.h"
+#include "HeadlessDevice/HeadlessW3D.h"
 
 #include "W3DDevice/GameClient/W3DFileSystem.h"
 #include "WW3D2/assetmgr.h"

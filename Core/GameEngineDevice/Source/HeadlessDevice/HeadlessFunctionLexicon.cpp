@@ -14,7 +14,7 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Headless/device/headless_game_engine.h"
+#include "HeadlessDevice/HeadlessGameEngine.h"
 
 namespace headless {
 

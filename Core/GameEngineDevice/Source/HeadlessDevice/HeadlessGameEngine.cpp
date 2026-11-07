@@ -1,11 +1,11 @@
-// The headless device layer (headless_game_engine.h): the game engine and game
+// The headless device layer (HeadlessGameEngine.h): the game engine and game
 // client factories, and the display, terrain visual, keyboard and in-game UI
 // without a device.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Headless/device/headless_game_engine.h"
-#include "Headless/device/headless_w3d.h"
+#include "HeadlessDevice/HeadlessGameEngine.h"
+#include "HeadlessDevice/HeadlessW3D.h"
 
 #include "Common/AudioManagerDummy.h"
 #include "Common/BIGFileSystem.h"
@@ -44,7 +44,7 @@ class NullDisplay : public Display
 {
 public:
 	// W3DDisplay::init creates the W3D file factory and asset manager, -headless
-	// too; here they serve the headless W3DModelDraw's model bones (headless_w3d.h).
+	// too; here they serve the headless W3DModelDraw's model bones (HeadlessW3D.h).
 	virtual void init() override { Display::init(); w3d::init(); }
 	virtual ~NullDisplay() override { w3d::shutdown(); }
 	virtual void doSmartAssetPurgeAndPreload(const char* usageFileName) override {}

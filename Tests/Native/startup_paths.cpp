@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 // DX8Wrapper_IsWindowed and DX8Wrapper_PreserveFPU (the renderer's globals that
-// CommandLine sets) are the headless device layer's (renderer_globals.cpp).
+// CommandLine sets) are the headless device layer's (HeadlessRendererGlobals.cpp).
 extern bool DX8Wrapper_IsWindowed;
 extern Int DX8Wrapper_PreserveFPU;
 

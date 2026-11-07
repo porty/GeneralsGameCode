@@ -91,7 +91,7 @@ protected:
 
 // The module factory of a headless process (W3DModuleFactory's role): the
 // engine's modules and a null draw module under each W3D draw module name
-// (headless_draw_modules.cpp).
+// (HeadlessDrawModules.cpp).
 class ModuleFactory : public ::ModuleFactory
 {
 public:
@@ -100,7 +100,7 @@ public:
 
 // The function lexicon of a headless process (W3DFunctionLexicon's role): the
 // engine's tables and W3DFunctionLexicon's device table names without functions,
-// so the name key IDs match the Windows client (headless_function_lexicon.cpp).
+// so the name key IDs match the Windows client (HeadlessFunctionLexicon.cpp).
 class FunctionLexicon : public ::FunctionLexicon
 {
 public:

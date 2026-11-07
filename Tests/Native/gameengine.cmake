@@ -9,71 +9,20 @@ set(rts_native_engine_link_libraries
  core_libraries core_debug core_profile_legacy core_config deps_utility
  Threads::Threads ${CMAKE_DL_LIBS})
 
-# Compile a native target like z_gameengine: the same include directories,
-# definitions and options (RTS_DEBUG and the memory options change class
-# layouts the engine objects were built with).
-# An optional second argument names the game engine target (default z_gameengine).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/HeadlessDevice.cmake)
+
+# Compile a native target like z_gameengine (HeadlessDevice.cmake), with the
+# test directory's headers. An optional second argument names the game engine
+# target (default z_gameengine).
 function(rts_native_like_gameengine target)
- set(engine z_gameengine)
- if(ARGC GREATER 1)
-  set(engine ${ARGV1})
- endif()
- foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
-  set_property(TARGET ${target} APPEND PROPERTY ${property} $<TARGET_PROPERTY:${engine},${property}>)
- endforeach()
- target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../../Core/GameEngineDevice/Include)
+ rts_headless_like_engine(${ARGV})
+ target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endfunction()
 
-# The headless device layer: what a native process supplies in place of the
-# W3D, Win32 and Miles devices and of WinMain (Headless/device/). Engine
-# owners are linked from the engine objects, never stood in for.
-set(rts_native_headless_device_sources
- Headless/device/headless_game_engine.cpp
- Headless/device/headless_draw_modules.cpp
- Headless/device/headless_model_draw.cpp
- Headless/device/headless_w3d.cpp
- Headless/device/headless_function_lexicon.cpp
- Headless/device/headless_terrain.cpp
- Headless/device/renderer_globals.cpp
- Headless/main_globals.cpp
- Headless/minimum_requirements.cpp
- # The device-free audio manager (batch 8; not in the Windows engine library,
- # which uses MilesAudioManagerDummy).
- ../../Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
- ../../Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
- ../../Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
- ../../Core/Libraries/Source/WWVegas/WW3D2/texturefiltermode.cpp)
-# The renderer-free part of WW3D2 the headless W3DModelDraw uses for model bones
-# (Headless/device/headless_w3d.h): hierarchies, animations and their managers,
-# and W3DFileSystem, which finds .w3d files as on Windows. Unchanged sources;
-# GAME is the game's code directory (GeneralsMD or Generals), whose WW3D2 and
-# W3DDevice copies are used.
-function(rts_native_w3d_hierarchy_sources out game)
- set(${out}
-  ../../Core/Libraries/Source/WWVegas/WW3D2/htree.cpp
-  ../../Core/Libraries/Source/WWVegas/WW3D2/hanim.cpp
-  ../../Core/Libraries/Source/WWVegas/WW3D2/hcanim.cpp
-  ../../Core/Libraries/Source/WWVegas/WW3D2/pivot.cpp
-  ../../Core/Libraries/Source/WWVegas/WW3D2/w3dexclusionlist.cpp
-  ../../${game}/Code/Libraries/Source/WWVegas/WW3D2/htreemgr.cpp
-  ../../${game}/Code/Libraries/Source/WWVegas/WW3D2/hanimmgr.cpp
-  ../../${game}/Code/Libraries/Source/WWVegas/WW3D2/hrawanim.cpp
-  ../../${game}/Code/Libraries/Source/WWVegas/WW3D2/hmorphanim.cpp
-  ../../${game}/Code/Libraries/Source/WWVegas/WW3D2/motchan.cpp
-  ../../${game}/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DFileSystem.cpp
-  PARENT_SCOPE)
-endfunction()
-function(rts_native_w3d_hierarchy_includes target game)
- target_include_directories(${target} PRIVATE
-  ../../${game}/Code/Libraries/Source/WWVegas/WW3D2
-  ../../Core/Libraries/Source/WWVegas/WW3D2
-  ../../${game}/Code/GameEngineDevice/Include)
-endfunction()
-
-rts_native_w3d_hierarchy_sources(rts_native_w3d_zh GeneralsMD)
-add_library(native_headless_device OBJECT ${rts_native_headless_device_sources} ${rts_native_w3d_zh})
-rts_native_like_gameengine(native_headless_device)
-rts_native_w3d_hierarchy_includes(native_headless_device GeneralsMD)
+# The headless device layer (Core/GameEngineDevice/Source/HeadlessDevice), and
+# the globals WinMain defines for the engine (an entry point's own).
+rts_add_headless_device(native_headless_device z_gameengine GeneralsMD)
+target_sources(native_headless_device PRIVATE Headless/main_globals.cpp)
 target_link_libraries(native_headless_device PUBLIC ${rts_native_engine_link_libraries})
 
 # The native engine library: every z_gameengine object (the game target's own
@@ -139,13 +88,13 @@ add_test(NAME native_headless_root_guard
 set_tests_properties(native_headless_root_guard PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "root_guard: FAIL|AddressSanitizer|LeakSanitizer")
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # The headless function lexicon registers W3DFunctionLexicon's table names in
 # its order (they decide name key IDs, which must match the Windows client).
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME native_headless_lexicon_names
  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_lexicon_names.py
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/Common/System/W3DFunctionLexicon.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/Headless/device/headless_function_lexicon.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessFunctionLexicon.cpp)
 
 # The same driver over retail data, when it is installed (Tests/Native/retail.sh:
 # $RTS_RETAIL_ZH_DIR or Steam's default library; exit 77, skipped, without it).
@@ -174,10 +123,8 @@ set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_reta
 # the Generals engine objects (g_gameengine), and its retail tests
 # ($RTS_RETAIL_GENERALS_DIR or Steam's default library; skipped without it).
 if(RTS_BUILD_GENERALS)
- rts_native_w3d_hierarchy_sources(rts_native_w3d_generals Generals)
- add_library(native_headless_device_generals OBJECT ${rts_native_headless_device_sources} ${rts_native_w3d_generals})
- rts_native_like_gameengine(native_headless_device_generals g_gameengine)
- rts_native_w3d_hierarchy_includes(native_headless_device_generals Generals)
+ rts_add_headless_device(native_headless_device_generals g_gameengine Generals)
+ target_sources(native_headless_device_generals PRIVATE Headless/main_globals.cpp)
  target_link_libraries(native_headless_device_generals PUBLIC ${rts_native_engine_link_libraries})
  add_library(native_engine_generals STATIC $<TARGET_OBJECTS:g_gameengine> $<TARGET_OBJECTS:native_headless_device_generals>)
  rts_native_like_gameengine(native_engine_generals g_gameengine)

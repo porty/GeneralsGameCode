@@ -1,7 +1,7 @@
 // The headless device layer's module factory (W3DModuleFactory's role): the
 // engine's modules plus a module under every W3D draw module name, so object
 // definitions written for the W3D device (retail INI) load. The W3DModelDraw
-// family gets the headless W3DModelDraw (headless_model_draw.cpp), which
+// family gets the headless W3DModelDraw (HeadlessModelDraw.cpp), which
 // parses its INI as W3DModelDraw does (and so creates the same name keys in
 // the same order) and answers logic's bone queries from the .w3d models; the
 // other W3D draw modules draw nothing and read their fields without keeping
@@ -14,8 +14,8 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
-#include "Headless/device/headless_game_engine.h"
-#include "Headless/device/headless_model_draw.h"
+#include "HeadlessDevice/HeadlessGameEngine.h"
+#include "HeadlessDevice/HeadlessModelDraw.h"
 
 #include "Common/DrawModule.h"
 #include "Common/INI.h"

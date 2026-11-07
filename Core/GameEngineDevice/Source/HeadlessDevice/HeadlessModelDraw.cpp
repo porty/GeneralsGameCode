@@ -1,5 +1,5 @@
 // The headless W3DModelDraw (and the modules derived from it): the part of
-// W3DModelDraw that game logic reads, over the W3D model data headless_w3d.h
+// W3DModelDraw that game logic reads, over the W3D model data HeadlessW3D.h
 // loads without a renderer.
 //
 // Logic asks a drawable's draw modules (ObjectDrawInterface) where its bones
@@ -23,8 +23,8 @@
 
 #define DEFINE_WEAPONSLOTTYPE_NAMES
 
-#include "Headless/device/headless_model_draw.h"
-#include "Headless/device/headless_w3d.h"
+#include "HeadlessDevice/HeadlessModelDraw.h"
+#include "HeadlessDevice/HeadlessW3D.h"
 
 #include "Common/BitFlagsIO.h"
 #include "Common/DrawModule.h"

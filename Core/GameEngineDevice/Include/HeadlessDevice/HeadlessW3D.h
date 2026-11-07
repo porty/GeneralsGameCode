@@ -9,7 +9,7 @@
 // their motion channels) and the tree and animation managers are compiled
 // unchanged and do the same arithmetic. What stands in for the renderer is
 // small: WW3DAssetManager's loading of hierarchies and animations (defined
-// natively in headless_w3d.cpp, as assetmgr.cpp is renderer code), a table of
+// natively in HeadlessW3D.cpp, as assetmgr.cpp is renderer code), a table of
 // the render object prototypes a .w3d file declares (names, and for an HLod its
 // tree and sub-objects), and Model, which answers the RenderObjClass / HLodClass
 // questions W3DModelDraw asks (Get_Bone_Index, Get_Bone_Transform,

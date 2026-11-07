@@ -1,7 +1,7 @@
 """The headless function lexicon registers W3DFunctionLexicon's table names in
 its order (name key IDs depend on it): compare the two files' string tables.
 
-    python3 headless_lexicon_names.py W3DFunctionLexicon.cpp headless_function_lexicon.cpp
+    python3 headless_lexicon_names.py W3DFunctionLexicon.cpp HeadlessFunctionLexicon.cpp
 """
 import re
 import sys

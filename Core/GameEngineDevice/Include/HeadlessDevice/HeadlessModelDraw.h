@@ -1,5 +1,5 @@
-// The headless W3DModelDraw family (headless_model_draw.cpp) and the module
-// names the headless module factory registers (headless_draw_modules.cpp).
+// The headless W3DModelDraw family (HeadlessModelDraw.cpp) and the module
+// names the headless module factory registers (HeadlessDrawModules.cpp).
 #pragma once
 
 #include "Lib/BaseType.h"

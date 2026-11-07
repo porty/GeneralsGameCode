@@ -2,7 +2,7 @@
 //
 // Runs WinMain's startup and the production GameEngine::init (GameMain's
 // CreateGameEngine and init) over the whole native engine library with the
-// headless device layer (Headless/device/), then the production teardown. It
+// headless device layer (Core/GameEngineDevice, HeadlessDevice/), then the production teardown. It
 // reports how far init gets: the subsystems GameEngine::init created, in its
 // order, and the assertion or crash that stopped it.
 //
@@ -52,7 +52,7 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "Reference/xfer_crc_inputs.h"
-#include "Headless/device/headless_w3d.h"
+#include "HeadlessDevice/HeadlessW3D.h"
 
 #include "Common/ActionManager.h"
 #include "Common/ArchiveFileSystem.h"
@@ -277,8 +277,8 @@ const char *const kRetailAssertions[] = {
 // data but counted and reported, as they make the simulation differ from the
 // Windows client's: logic reading W3D model bones that did not load (Weapon's
 // projectile launch position, ParkingPlaceBehavior's parking bones). Since batch
-// 14 the headless W3DModelDraw loads the models' bones (Headless/device/
-// headless_w3d.h), so a run over retail data should report none; one that does
+// 14 the headless W3DModelDraw loads the models' bones (HeadlessDevice/
+// HeadlessW3D.h), so a run over retail data should report none; one that does
 // names a model or bone the headless loader missed.
 const char *const kNativeGapAssertions[] = {
 	"ProjectileLaunchPos",

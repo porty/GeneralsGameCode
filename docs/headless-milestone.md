@@ -1385,17 +1385,23 @@ ParticleSystem.ini's X/Y rotation fields (compiled out by
 `NEED_SPECIAL_POWER_SCIENCE`, a generic script named with a stray "1", and the
 load screen Generals' `-headless` never initializes.
 
-### Known gap: projectile launch bones
+### Known gap: model bones (corrected in batch 14)
 
-`Weapon::calcProjectileLaunchPosition` (game logic) takes the launch bone
-from the drawable's W3D model. The null draw modules have no models, so
-natively projectiles start at the launcher's origin, where Windows `-headless`
-(which loads the models) uses the barrel. Every native run counts these
-assertions and prints `engine: KNOWN GAP`. Closing it needs the W3D hierarchy
-and bone data (`.w3d` files in W3D.big) loaded without the renderer: either
-the HTree/HLod loading of `z_ww3d2` made renderer-free, or a logic-side bone
-table. This, not the renderer, is the next blocker for comparing CRCs with
-Windows.
+As first written this section named only projectile launch bones; the gap
+was wider. Logic reads W3D model bones through the drawable's draw modules in
+about 16 units (Weapon, Object, TransportContain, ParachuteContain,
+GarrisonContain, DockUpdate, ChinookAIUpdate, ParkingPlaceBehavior, ...), and
+the null draw modules answered none of it: launch positions were the
+launcher's origin, dock, exit and parking points the object's position.
+Only two of these assert, so the counted `engine: KNOWN GAP` (projectile
+launch positions) understated it, and the runs to the game's end were not
+clean: a Zero Hour skirmish to the end under GCC ASan+UBSan had 124 gap
+assertions and 3 unexpected ones (`garrisonPoints are not inited` twice,
+`Could not get bone!` once), Generals 683 gap assertions. The garrison one is
+not a bone gap but the retail call order in OpenContain::addToContain, which
+Windows debug builds assert too. Batch 14 loads the bones (W3DModelDraw's
+logic part over WW3D2's hierarchy code): 0 gap assertions in both games, and
+a native gap now fails a retail run. See "Batch 14".
 
 ### Tests added
 
@@ -1418,7 +1424,7 @@ driver: `native_headless_engine --data DIR [--skirmish MAP] [--replay FILE]
 | `linux-amd64-release` (-O2) | 63 of 63 |
 | `linux-amd64-experimental` | 63 of 63 |
 | Generals + Zero Hour, GCC debug with the game allocator (`build/gen-native`) | 66 of 67: `native_headless_main_multi_instance` fails (it assumes the launcher takes no instance before main, which the game allocator's pre-main GameDebugInit does; no preset runs this configuration) |
-| Generals ASan+UBSan (`build/gen-asan`) | retail skirmish (to the game's end) and replay clean |
+| Generals ASan+UBSan (`build/gen-asan`) | retail skirmish (to the game's end) and replay without sanitizer reports (the native gap assertions were counted, not failed; see below) |
 | Wine references (`Tests/Native/Reference/reference.sh`) | all four match |
 | MinGW i686 debug, every unit of both games (1767 compilations) | `-fsyntax-only` passes except `WWLib/strtok_r.cpp`, which also fails on the pre-port tree (MinGW 16 declares `strtok_r`); `-E` against this batch's start: only the veterancy helpers (every unit) and ftp.h's restored `int m_findStart` differ, plus the per-commit changes listed in the commit messages |
 

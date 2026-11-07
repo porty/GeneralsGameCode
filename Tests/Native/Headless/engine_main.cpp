@@ -1181,7 +1181,20 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 		std::printf("replay: %d assertion(s) after the mismatch\n", s_assertionsAfterMismatch);
 	const UnsignedInt last = frameLimit != 0 && frameLimit < frames ? frameLimit : frames;
 	if (s_continueAfterMismatch)
-		return TheGameLogic->getFrame() + 1 < last ? 1 : 0;	// played to the end; CRCs only reported
+	{
+		// CRCs are only reported. A playback that stops early fails, unless it
+		// stopped after a mismatch: the simulation then follows another game,
+		// which may end (or leave the recorded players' commands) sooner.
+		if (TheGameLogic->getFrame() + 1 >= last)
+			return 0;
+		if (mismatch)
+		{
+			std::printf("replay: the playback stopped at frame %u, %u frame(s) before the recording's end, after the mismatch (not failed)\n",
+				TheGameLogic->getFrame(), last - TheGameLogic->getFrame());
+			return 0;
+		}
+		return 1;
+	}
 	return mismatch || TheGameLogic->getFrame() + 1 < last ? 1 : 0;
 }
 

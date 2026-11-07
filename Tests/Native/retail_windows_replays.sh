@@ -3,8 +3,9 @@
 # (Replays/*.rep, custom maps in Maps/) natively to their ends with
 # --continue-after-mismatch: the recordings come from VC6 retail clients, which
 # native builds are not CRC-equal to, so a mismatch is reported (its first
-# frame), not failed; a crash, a sanitizer report, an unexpected assertion or a
-# playback that stops early fails. Skipped (exit 77) without the retail data or
+# frame), not failed; a crash, a sanitizer report, an unexpected assertion (before
+# the mismatch) or a playback that stops early without a mismatch fails (after
+# one the simulation follows another game, which may end sooner). Skipped (exit 77) without the retail data or
 # without the submodule's files (git submodule update --init GeneralsReplays).
 #
 #   retail_windows_replays.sh zh|generals EXE ROOT REPLAY_DIR

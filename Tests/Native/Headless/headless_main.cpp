@@ -711,6 +711,11 @@ int main(int argc, char **argv)
 			std::fprintf(stderr, "%s: --hold-instance: the client instance is already held\n", argv[0]);
 			return 1;
 		}
+		// With the game allocator and DEBUG_LOGGING, GameDebugInit took the
+		// instance before main (the allocator initializes from the first static
+		// allocation); the launcher passes it on to the prepared process.
+		if (!holdInstance)
+			rts::ClientInstance::release();
 		const int status = headless::runSelf(childArgs, environment);
 		if (status < 0)
 			std::fprintf(stderr, "%s: cannot run the prepared process\n", argv[0]);

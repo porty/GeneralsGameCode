@@ -54,6 +54,11 @@ public:
 #ifndef _WIN32
 	// Path of the per-user lock file that stands in for the named instance mutex.
 	static std::string getLockFilePath(const char *instanceName);
+
+	// Gives the instance up (unlocks its lock file), so a process that took it
+	// early (GameDebugInit, from the allocator's initialization before main) can
+	// hand it to a process it starts.
+	static void release();
 #endif
 
 private:

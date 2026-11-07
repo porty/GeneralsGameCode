@@ -168,6 +168,17 @@ bool ClientInstance::initialize()
 	return true;
 }
 
+#ifndef _WIN32
+void ClientInstance::release()
+{
+	if (s_mutexHandle == nullptr)
+		return;
+	::close(s_lockFile);
+	s_lockFile = -1;
+	s_mutexHandle = nullptr;
+}
+#endif
+
 bool ClientInstance::isInitialized()
 {
 	return s_mutexHandle != nullptr;

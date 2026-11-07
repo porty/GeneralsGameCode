@@ -26,10 +26,16 @@
 // Simple interface for storing/retrieving registry values
 // Author: Matthew D. Campbell, December 2001
 
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif
 
 #include "Common/Registry.h"
 
+
+#ifdef _WIN32
 
 Bool  getStringFromRegistry(HKEY root, AsciiString path, AsciiString key, AsciiString& val)
 {
@@ -165,11 +171,43 @@ Bool GetUnsignedIntFromRegistry(AsciiString path, AsciiString key, UnsignedInt& 
 	return getUnsignedIntFromRegistry(HKEY_LOCAL_MACHINE, fullPath.str(), key.str(), val);
 }
 
+#else // !_WIN32
+
+// Native builds have no registry. Every lookup reports "not found" so callers keep
+// their built-in defaults (language "english", SKU "GeneralsMPTest", version 65536)
+// and BIGFileSystem skips the original Generals install path. A native install-root
+// policy is still to be designed; see docs/headless-milestone.md.
+
+Bool GetStringFromGeneralsRegistry(AsciiString path, AsciiString key, AsciiString& val)
+{
+	DEBUG_LOG(("GetStringFromGeneralsRegistry - no registry on this platform (%s, %s)", path.str(), key.str()));
+	return FALSE;
+}
+
+Bool GetStringFromRegistry(AsciiString path, AsciiString key, AsciiString& val)
+{
+	DEBUG_LOG(("GetStringFromRegistry - no registry on this platform (%s, %s)", path.str(), key.str()));
+	return FALSE;
+}
+
+Bool GetUnsignedIntFromRegistry(AsciiString path, AsciiString key, UnsignedInt& val)
+{
+	DEBUG_LOG(("GetUnsignedIntFromRegistry - no registry on this platform (%s, %s)", path.str(), key.str()));
+	return FALSE;
+}
+
+#endif // _WIN32
+
 AsciiString GetRegistryLanguage()
 {
 	static Bool cached = FALSE;
 	// NOTE: static causes a memory leak, but we have to keep it because the value is cached.
-	static AsciiString val = "english";
+	// TheSuperHackers @bugfix The cached string is never destroyed. A static object's
+	// destructor runs after shutdownMemoryManager; with the null allocator
+	// (DISABLE_GAMEMEMORY) that freed its buffer through a null
+	// TheDynamicMemoryAllocator. The game allocator inits before main and skips
+	// its shutdown, so it keeps the buffer either way.
+	static AsciiString &val = *new AsciiString("english");
 	if (cached) {
 		return val;
 	} else {

@@ -34,6 +34,9 @@
 #include "Common/FileSystem.h"
 #include "Common/GameState.h"
 #include "Common/GameStateMap.h"
+#ifndef _WIN32
+#include "Common/LocalFileSystem.h"
+#endif
 #include "Common/GlobalData.h"
 #include "Common/Xfer.h"
 #include "GameClient/CampaignManager.h"
@@ -458,6 +461,13 @@ void GameStateMap::xfer( Xfer *xfer )
 void GameStateMap::clearScratchPadMaps()
 {
 
+#ifndef _WIN32
+	// Natively through the local file system; the working directory is left alone.
+	FilenameList mapFiles;
+	TheLocalFileSystem->getFileListInDirectory( AsciiString::TheEmptyString, TheGameState->getSaveDirectory(), "*.map", mapFiles, FALSE );
+	for( FilenameList::const_iterator it = mapFiles.begin(); it != mapFiles.end(); ++it )
+		DeleteFile( it->str() );
+#else
 	// remember the current directory
 	char currentDirectory[ _MAX_PATH ];
 	GetCurrentDirectory( _MAX_PATH, currentDirectory );
@@ -521,5 +531,6 @@ void GameStateMap::clearScratchPadMaps()
 
 	// restore our directory to the current directory
 	SetCurrentDirectory( currentDirectory );
+#endif
 
 }

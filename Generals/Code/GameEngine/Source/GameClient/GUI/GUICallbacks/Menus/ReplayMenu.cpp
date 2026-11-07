@@ -32,6 +32,9 @@
 
 
 #include "Common/FileSystem.h"
+#ifndef _WIN32
+#include "Utility/fileapi_compat.h" // CopyFile, FormatMessage
+#endif
 #include "Common/GameEngine.h"
 #include "Common/GameState.h"
 #include "Common/Recorder.h"
@@ -848,6 +851,7 @@ void copyReplay()
 	translate.translate(GetReplayFilenameFromListbox(listboxReplayFiles, selected));
 	filename.concat(translate);
 
+#ifdef _WIN32
 	char path[1024];
 	LPITEMIDLIST pidl;
 	SHGetSpecialFolderLocation(nullptr, CSIDL_DESKTOPDIRECTORY, &pidl);
@@ -855,6 +859,13 @@ void copyReplay()
 	AsciiString newFilename;
 	newFilename.set(path);
 	newFilename.concat("\\");
+#else
+	// The desktop natively: $HOME/Desktop.
+	const char *home = getenv("HOME");
+	AsciiString newFilename;
+	newFilename.set(home ? home : ".");
+	newFilename.concat("/Desktop/");
+#endif
 	newFilename.concat(translate);
 	if(CopyFile(filename.str(),newFilename.str(), FALSE) == 0)
 	{

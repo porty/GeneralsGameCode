@@ -26,7 +26,12 @@
 // Implementation of the Game Engine singleton
 // Author: Michael S. Booth, April 2001
 
-#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#ifdef _WIN32
+#include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#endif // _WIN32
+
 
 #include "Common/ActionManager.h"
 #include "Common/AudioAffect.h"
@@ -83,7 +88,9 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
 
+#ifdef _WIN32
 #include "GameClient/ClientInstance.h"
+#endif
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/Keyboard.h"
@@ -100,7 +107,9 @@
 #include "GameClient/GUICallbacks.h"
 
 #include "GameNetwork/NetworkInterface.h"
+#ifdef _WIN32
 #include "GameNetwork/WOLBrowser/WebBrowser.h"
+#endif
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 #include "GameNetwork/GameSpy/PeerDefs.h"
@@ -170,13 +179,16 @@ void initSubsystem(
 }
 
 //-------------------------------------------------------------------------------------------------
+#ifdef _WIN32
 extern HINSTANCE ApplicationHInstance;  ///< our application instance
 extern CComModule _Module;
+#endif
 
 //-------------------------------------------------------------------------------------------------
 static void updateTGAtoDDS();
 
 //-------------------------------------------------------------------------------------------------
+#ifdef _WIN32
 static void updateWindowTitle()
 {
 	// TheSuperHackers @tweak Now prints product and version information in the Window title.
@@ -244,6 +256,8 @@ static void updateWindowTitle()
 	}
 }
 
+#endif // _WIN32: native headless has no window or desktop instance identity.
+
 //-------------------------------------------------------------------------------------------------
 GameEngine::GameEngine()
 {
@@ -252,7 +266,9 @@ GameEngine::GameEngine()
 	m_quitting = FALSE;
 	m_isActive = FALSE;
 
+#ifdef _WIN32
 	_Module.Init(nullptr, ApplicationHInstance, nullptr);
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -294,7 +310,9 @@ GameEngine::~GameEngine()
 
 	Drawable::killStaticImages();
 
+#ifdef _WIN32
 	_Module.Term();
+#endif
 
 #ifdef PERF_TIMERS
 	PerfGather::termPerfDump();
@@ -429,7 +447,11 @@ void GameEngine::init()
 		initSubsystem(TheDeepCRCSanityCheck, "TheDeepCRCSanityCheck", MSGNEW("GameEngineSubystem") DeepCRCSanityCheck, nullptr);
 #endif // DEBUG_CRC
 		initSubsystem(TheGameText, "TheGameText", CreateGameTextInterface(), nullptr);
+#ifdef _WIN32
 		updateWindowTitle();
+#else
+		DEBUG_LOG(("Native headless: window title and desktop client instance management disabled.\n"));
+#endif
 
 #if RETAIL_COMPATIBLE_CRC
 		if (xferCRC.getCRC() == 0x2E876341)
@@ -766,7 +788,6 @@ void GameEngine::update()
 
 // Horrible reference, but we really, really need to know if we are windowed.
 extern bool DX8Wrapper_IsWindowed;
-extern HWND ApplicationHWnd;
 
 /** -----------------------------------------------------------------------------------------------
  * The "main loop" of the game engine. It will not return until the game exits.

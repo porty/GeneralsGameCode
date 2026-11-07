@@ -30,7 +30,14 @@
 //#pragma once
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#ifdef _WIN32
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#else
+#include "Precompiled/PreRTSPortable.h"
+#include "Utility/executable_path.h"
+#include <filesystem>
+#include <system_error>
+#endif
 
 #include "WW3D2/ww3d.h"
 #include "WW3D2/texturefilter.h"
@@ -1029,7 +1036,11 @@ GlobalData::GlobalData()
 	m_shouldUpdateTGAToDDS = FALSE;
 
 	// Default DoubleClickTime to System double click time.
+#ifdef _WIN32
 	m_doubleClickTimeMS = GetDoubleClickTime(); // Note: This is actual MS, not frames.
+#else
+	m_doubleClickTimeMS = 500; // Native: the Windows default; there is no system setting to query headless.
+#endif
 
 #ifdef DUMP_PERF_STATS
 	m_dumpPerformanceStatistics = FALSE;
@@ -1193,7 +1204,18 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 
 	TheWritableGlobalData->m_userDataDir.clear();
 	TheWritableGlobalData->m_userDataDir = BuildUserDataPathFromIni();
+#ifdef _WIN32
 	CreateDirectory(TheWritableGlobalData->m_userDataDir.str(), nullptr);
+#else
+	// The native path (e.g. ~/.local/share/<game>/) may lack parents that Windows'
+	// Documents folder always has, so create them too. Failures are ignored, like
+	// CreateDirectory's.
+	if (!TheWritableGlobalData->m_userDataDir.isEmpty())
+	{
+		std::error_code ignored;
+		std::filesystem::create_directories(std::filesystem::path(TheWritableGlobalData->m_userDataDir.str()), ignored);
+	}
+#endif
 
 	// override INI values with user preferences
 	OptionPreferences optionPref;
@@ -1278,7 +1300,12 @@ UnsignedInt GlobalData::generateExeCRC()
 #else
 	{
 		Char buffer[ _MAX_PATH ];
+#ifdef _WIN32
 		GetModuleFileName( nullptr, buffer, sizeof( buffer ) );
+#else
+		if (!getExecutablePath( buffer, sizeof( buffer ) ))
+			buffer[0] = '\0';
+#endif
 		fp = TheFileSystem->openFile(buffer, File::READ | File::BINARY);
 		if (fp != nullptr) {
 			unsigned char crcBlock[blockSize];
@@ -1332,6 +1359,37 @@ UnsignedInt GlobalData::generateExeCRC()
 	return exeCRC.get();
 }
 
+#ifndef _WIN32
+// Native policy for the user data folder ("My Documents" on Windows): the per-user
+// data directory of the platform, $XDG_DATA_HOME or ~/.local/share on Linux and
+// ~/Library/Application Support on macOS, with GameData.ini's leaf name.
+AsciiString GlobalData::BuildUserDataPathFromIni()
+{
+	AsciiString base;
+#if defined(__APPLE__)
+	if (const char *home = getenv("HOME"))
+		if (home[0] != '\0')
+			base.format("%s/Library/Application Support", home);
+#else
+	if (const char *xdg = getenv("XDG_DATA_HOME"))
+		if (xdg[0] == '/')
+			base = xdg;
+	if (base.isEmpty())
+		if (const char *home = getenv("HOME"))
+			if (home[0] != '\0')
+				base.format("%s/.local/share", home);
+#endif
+	if (base.isEmpty())
+		return base;
+
+	if (!base.endsWith("/"))
+		base.concat('/');
+	base.concat(TheWritableGlobalData->m_userDataLeafName.str());
+	if (!base.endsWith("/"))
+		base.concat('/');
+	return base;
+}
+#else
 AsciiString GlobalData::BuildUserDataPathFromIni()
 {
 #if defined(_MSC_VER) && (_MSC_VER < 1300)
@@ -1382,3 +1440,4 @@ AsciiString GlobalData::BuildUserDataPathFromIni()
 
 	return myDocumentsDirectory;
 }
+#endif // _WIN32

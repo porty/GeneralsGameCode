@@ -27,6 +27,10 @@
 #include "Common/Recorder.h"
 #include "Common/WideCharWire.h"
 #include "Common/CalendarTimestamp.h"
+#ifndef _WIN32
+#include "Utility/fileapi_compat.h" // CopyFile
+#include "Utility/sysinfo_compat.h" // GetComputerName
+#endif
 #include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/PlayerList.h"

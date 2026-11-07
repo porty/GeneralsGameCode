@@ -36,6 +36,9 @@
 #include "Common/GameState.h"
 #include "Common/GameStateMap.h"
 #include "Common/LatchRestore.h"
+#ifndef _WIN32
+#include "Common/LocalFileSystem.h"
+#endif
 #include "Common/MapObject.h"
 #include "Common/PlayerList.h"
 #include "Common/RandomValue.h"
@@ -205,10 +208,37 @@ GameState::SnapshotBlock *GameState::findBlockInfoByToken( AsciiString token, Sn
 
 // TheSuperHackers @tweak Use the user's default locale instead of the system default to match Windows regional settings.
 // This allows regional formats such as Europe (English) to use 24-hour and DD/MM/YYYY formats in-game.
+#ifndef _WIN32
+static struct tm calendarTimestampToTm(const CalendarTimestamp &timeVal)
+{
+	struct tm parts;
+	memset(&parts, 0, sizeof(parts));
+	parts.tm_year = timeVal.wYear - 1900;
+	parts.tm_mon = timeVal.wMonth - 1;
+	parts.tm_mday = timeVal.wDay;
+	parts.tm_wday = timeVal.wDayOfWeek;
+	parts.tm_hour = timeVal.wHour;
+	parts.tm_min = timeVal.wMinute;
+	parts.tm_sec = timeVal.wSecond;
+	parts.tm_isdst = -1;
+	return parts;
+}
+#endif
+
 UnicodeString getUnicodeDateBuffer(CalendarTimestamp timeVal)
 {
 	// setup date buffer for local region date format
 	#define DATE_BUFFER_SIZE 256
+#ifndef _WIN32
+	// The locale's short date (strftime's %x); no Win32 user locale natively.
+	struct tm parts = calendarTimestampToTm(timeVal);
+	char nativeDateBuffer[ DATE_BUFFER_SIZE ];
+	if (strftime(nativeDateBuffer, sizeof(nativeDateBuffer), "%x", &parts) == 0)
+		nativeDateBuffer[0] = '\0';
+	UnicodeString nativeDisplayDateBuffer;
+	nativeDisplayDateBuffer.translate(nativeDateBuffer);
+	return nativeDisplayDateBuffer;
+#else
 	OSVERSIONINFO	osvi;
 	osvi.dwOSVersionInfoSize=sizeof(OSVERSIONINFO);
 	UnicodeString displayDateBuffer;
@@ -236,11 +266,22 @@ UnicodeString getUnicodeDateBuffer(CalendarTimestamp timeVal)
 	displayDateBuffer.set(dateBuffer);
 	return displayDateBuffer;
 	//displayDateBuffer.format( L"%ls", dateBuffer );
+#endif
 }
 
 UnicodeString getUnicodeTimeBuffer(CalendarTimestamp timeVal)
 {
 	// setup time buffer for local region time format
+#ifndef _WIN32
+	// Hours and minutes (TIME_NOSECONDS) in 24-hour form natively.
+	struct tm parts = calendarTimestampToTm(timeVal);
+	char nativeTimeBuffer[ 64 ];
+	if (strftime(nativeTimeBuffer, sizeof(nativeTimeBuffer), "%H:%M", &parts) == 0)
+		nativeTimeBuffer[0] = '\0';
+	UnicodeString nativeDisplayTimeBuffer;
+	nativeDisplayTimeBuffer.translate(nativeTimeBuffer);
+	return nativeDisplayTimeBuffer;
+#else
 	UnicodeString displayTimeBuffer;
 	OSVERSIONINFO	osvi;
 	osvi.dwOSVersionInfoSize=sizeof(OSVERSIONINFO);
@@ -270,6 +311,7 @@ UnicodeString getUnicodeTimeBuffer(CalendarTimestamp timeVal)
 								 ARRAY_SIZE(timeBuffer) );
 	displayTimeBuffer.set(timeBuffer);
 	return displayTimeBuffer;
+#endif
 }
 
 
@@ -511,8 +553,13 @@ AsciiString GameState::findNextSaveFilename( UnicodeString desc )
 			fullPath = getFilePathInSaveDirectory(filename);
 
 			// if file does not exist we're all good
+#ifdef _WIN32
 			if( _access( fullPath.str(), 0 ) == -1 )
 				return filename;
+#else
+			if( !TheLocalFileSystem->doesFileExist( fullPath.str() ) )
+				return filename;
+#endif
 
 			// test the text filename
 			i++;
@@ -558,7 +605,11 @@ SaveResult GameState::saveGame( AsciiString filename, UnicodeString desc,
 	}
 
 	// make absolutely sure the save directory exists
+#ifdef _WIN32
 	CreateDirectory( getSaveDirectory().str(), nullptr );
+#else
+	TheLocalFileSystem->createDirectory( getSaveDirectory() );
+#endif
 
 	// construct path to file
 	AsciiString filepath = getFilePathInSaveDirectory(filename);
@@ -1315,6 +1366,19 @@ void GameState::iterateSaveFiles( IterateSaveFileCallback callback, void *userDa
 	if( callback == nullptr )
 		return;
 
+#ifndef _WIN32
+	// Natively through the local file system (extensions match without case,
+	// sorted as NTFS lists them); the working directory is left alone.
+	FilenameList saveFiles;
+	TheLocalFileSystem->getFileListInDirectory( AsciiString::TheEmptyString, getSaveDirectory(), "*.sav", saveFiles, FALSE );
+	for( FilenameList::const_iterator it = saveFiles.begin(); it != saveFiles.end(); ++it )
+	{
+		const char *leaf = it->reverseFind( '/' );
+		AsciiString filename;
+		filename.set( leaf ? leaf + 1 : it->str() );
+		callback( filename, userData );
+	}
+#else
 	// save the current directory
 	char currentDirectory[ _MAX_PATH ];
 	GetCurrentDirectory( _MAX_PATH, currentDirectory );
@@ -1375,6 +1439,7 @@ void GameState::iterateSaveFiles( IterateSaveFileCallback callback, void *userDa
 
 	// restore the current directory
 	SetCurrentDirectory( currentDirectory );
+#endif
 
 }
 

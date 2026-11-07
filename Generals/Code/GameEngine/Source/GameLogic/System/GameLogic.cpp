@@ -27,7 +27,14 @@
 // Author: Michael S. Booth, October 2000
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#ifdef _WIN32
+#include "PreRTS.h"
+#else
+#include "Precompiled/PreRTSPortable.h"
+#include "Common/SimulationFloatingPoint.h"
+#include <cstdlib>
+#endif // _WIN32
+
 
 #include "Common/AudioAffect.h"
 #include "Common/AudioHandleSpecialValues.h"
@@ -187,6 +194,7 @@ static Waypoint * findNamedWaypoint(AsciiString name)
 // ------------------------------------------------------------------------------------------------
 void setFPMode()
 {
+#ifdef _WIN32
   // Set floating point round mode to CHOP, which only comes
   // into play when precision is exceeded.  This is necessary
   // for the fast float to int routines used elsewhere in the
@@ -205,6 +213,9 @@ void setFPMode()
 	newVal = (newVal & ~_MCW_PC) | (_PC_24   & _MCW_PC);
 
 	_controlfp(newVal, _MCW_PC | _MCW_RC);
+#else
+	if (!resetSimulationFloatingPoint()) std::abort();
+#endif
 }
 
 // ------------------------------------------------------------------------------------------------

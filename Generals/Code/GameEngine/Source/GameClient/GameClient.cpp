@@ -30,6 +30,9 @@
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "GameClient/GameClient.h"
+#ifndef _WIN32
+#include "Utility/sysinfo_compat.h" // GlobalMemoryStatus
+#endif
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "Common/ActionManager.h"

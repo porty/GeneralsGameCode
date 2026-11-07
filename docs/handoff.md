@@ -15,7 +15,10 @@ code has to leave Windows behavior and symbol sets identical.
 ## Getting the work onto the new machine
 
 - The branch `port/64bit-review-fixes` has about 130 commits on top of `main`
-  and has **never been pushed**. `main` is untouched. Nothing here has run on
+  and has **never been pushed**. The local `main` is not upstream's: it points
+  at an early commit of this port (an ancestor of the branch, 50 commits past
+  `origin/main` on 2026-11-07), so compare with `origin/main`, not `main`, to
+  see the port's whole change. Nothing here has run on
   hosted CI (no runners were set up).
 - Move it with a push to your fork, or `git bundle create port.bundle main..port/64bit-review-fixes`
   and `git fetch port.bundle port/64bit-review-fixes:port/64bit-review-fixes`.

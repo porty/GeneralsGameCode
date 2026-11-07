@@ -1365,8 +1365,11 @@ library's `Debug::Instance` is used before its constructor by design, so the
 presets no longer check init order), PeerThread's `%p` for an `int`, and
 `Cftp::m_findStart` back to `int` on Windows (identical layout). Also found
 by this batch's MinGW comparison: PerfTimer.h's include of GameCommon.h had
-been guarded by an always-true `NO_PERF_TIMERS`, which broke the Windows debug
-build of both W3DAssetManager.cpp units; it is unconditional again.
+been guarded by an always-true `NO_PERF_TIMERS`; it is unconditional again.
+(Correction, batch 14: with the forced precompiled header both
+W3DAssetManager.cpp units still compiled, as the header brings GameCommon.h
+in; they only failed without the precompiled header, which is how the
+comparison compiled them. Commit eb9de6bc6's message overstates this.)
 
 ### Data assertions (debug builds)
 

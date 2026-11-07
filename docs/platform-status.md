@@ -137,9 +137,15 @@ does on Windows builds too:
 
 - Simulation Real to Int conversions that can see NaN or out-of-range values
   (`Common/SimulationRealToInt.h`, so far SlowDeathBehavior's overkill
-  modifier): the x86 result, INT_MIN, on every CPU. Other such conversions are
-  still the compiler's; Clang's UBSan (float-cast-overflow) finds them.
-- Veterancy flags: `LEVEL_REGULAR` is bit 31 as on x86 (`veterancyLevelBit`).
+  modifier): the CRT `_ftol`'s result on every CPU (0 for NaN, infinities and
+  values outside the 64-bit range, else the low 32 bits of the truncated value).
+  VC6 normally compiles such a cast as a call to `_ftol`; the values were taken
+  from Wine's msvcrt `_ftol`. What the retail executable does at this call site
+  is not verified (its code could not be inspected on disk). Other such
+  conversions are still the compiler's; Clang's UBSan (float-cast-overflow)
+  finds them.
+- Veterancy flags: natively `LEVEL_REGULAR` is bit 31, as the x86 shift gives
+  (`veterancyLevelBit`); Windows keeps the original functions.
 - Name keys: the headless device layer creates the name keys the W3D device
   creates during init (W3DFunctionLexicon's tables, W3DModelDraw's INI
   parsers), so science and upgrade name key IDs match the Windows client;

@@ -70,6 +70,9 @@ public:
 	virtual void reset() override;
 
 	virtual Bool loadMap( AsciiString filename, Bool query ) override;
+	// W3DTerrainLogic::newMap: the bridges first (W3DBridgeBuffer::loadBridges adds
+	// each to the logic, as GenericBridge objects), then the engine's newMap.
+	virtual void newMap( Bool saveGame ) override;
 
 	virtual Real getGroundHeight( Real x, Real y, Coord3D* normal = nullptr ) const override;
 	virtual Real getLayerHeight( Real x, Real y, PathfindLayerEnum layer, Coord3D* normal = nullptr, Bool clip = true ) const override;

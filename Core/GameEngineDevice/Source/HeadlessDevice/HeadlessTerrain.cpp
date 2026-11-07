@@ -6,6 +6,7 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "HeadlessDevice/HeadlessGameEngine.h"
+#include "HeadlessDevice/HeadlessW3D.h"
 
 #include "Common/DataChunk.h"
 #include "Common/GlobalData.h"
@@ -16,6 +17,7 @@
 #include "Common/Xfer.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/TerrainRoads.h"
 #include "GameClient/TerrainVisual.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
@@ -221,6 +223,143 @@ Real maxHeight(WorldHeightMap *map)
 }
 
 } // namespace
+
+namespace {
+
+// W3DBridgeBuffer.cpp's constants.
+const Real BRIDGE_FLOAT_AMT = 0.25f;
+const Int MAX_BRIDGES = 200;
+
+// W3DBridge's logic part: load() finds the bridge template and its model and
+// measures the left section's extent across the bridge (its mesh vertices in the
+// model's base pose); getBridgeInfo() turns that into the logic's BridgeInfo.
+// The drawing data (textures, the other sections' extents) is not kept.
+struct HeadlessBridge
+{
+	Vector3 m_start;
+	Vector3 m_end;
+	AsciiString m_templateName;
+	Real m_scale = 0;
+	Real m_minY = 0;
+	Real m_maxY = 0;
+
+	Bool load()
+	{
+		TerrainRoadType *bridge = TheTerrainRoads->findBridge(m_templateName);
+		if (!bridge)
+			return false;
+		m_scale = bridge->getBridgeScale();
+		char modelName[_MAX_PATH];
+		strlcpy(modelName, bridge->getBridgeModel().str(), ARRAY_SIZE(modelName));
+		char left[_MAX_PATH];
+		strcpy(left, modelName);
+		strlcat(left, ".BRIDGE_LEFT", ARRAY_SIZE(left));
+		Matrix3D leftMtx(true);
+
+		std::unique_ptr<w3d::Model> pObj = w3d::Model::create(modelName, 1.0f);
+		if (!pObj)
+			return false;
+		const size_t leftLength = strlen(left);
+		for (Int i = 0; i < pObj->numSubObjects(); i++)
+		{
+			const char *name = pObj->subObject(i).name.c_str();
+			const Matrix3D &mtx = pObj->subObjectTransform(i);
+			if (0 == strnicmp(left, name, leftLength))
+			{
+				leftMtx = mtx;
+				strlcpy(left, name, ARRAY_SIZE(left));
+			}
+		}
+		const std::vector<Vector3> *pVert = w3d::meshVertices(left);
+		if (pVert == nullptr)
+			return false;
+		m_minY = FLT_MAX;
+		m_maxY = -FLT_MAX;
+		for (const Vector3 &v : *pVert)
+		{
+			Vector3 vert;
+			Matrix3D::Transform_Vector(leftMtx, v, &vert);
+			if (m_minY > vert.Y) m_minY = vert.Y;
+			if (vert.Y > m_maxY) m_maxY = vert.Y;
+		}
+		return true;
+	}
+
+	void getBridgeInfo(BridgeInfo *pInfo) const
+	{
+		pInfo->from.x = m_start.X;
+		pInfo->from.y = m_start.Y;
+		pInfo->from.z = m_start.Z;
+		pInfo->to.x = m_end.X;
+		pInfo->to.y = m_end.Y;
+		pInfo->to.z = m_end.Z;
+		pInfo->bridgeWidth = (m_maxY - m_minY) *m_scale;
+
+		Vector3 vec = m_end-m_start;
+		Vector3 vecNormal(-vec.Y, vec.X, 0);
+		vecNormal.Normalize();
+
+		pInfo->fromLeft.x = m_start.X + vecNormal.X * m_maxY * m_scale;
+		pInfo->fromLeft.y = m_start.Y + vecNormal.Y * m_maxY * m_scale;
+		pInfo->fromLeft.z = m_start.Z + vecNormal.Z * m_maxY * m_scale;
+
+		pInfo->fromRight.x = m_start.X + vecNormal.X * m_minY * m_scale;
+		pInfo->fromRight.y = m_start.Y + vecNormal.Y * m_minY * m_scale;
+		pInfo->fromRight.z = m_start.Z + vecNormal.Z * m_minY * m_scale;
+
+		pInfo->toLeft.x = m_end.X + vecNormal.X * m_maxY * m_scale;
+		pInfo->toLeft.y = m_end.Y + vecNormal.Y * m_maxY * m_scale;
+		pInfo->toLeft.z = m_end.Z + vecNormal.Z * m_maxY * m_scale;
+
+		pInfo->toRight.x = m_end.X + vecNormal.X * m_minY * m_scale;
+		pInfo->toRight.y = m_end.Y + vecNormal.Y * m_minY * m_scale;
+		pInfo->toRight.z = m_end.Z + vecNormal.Z * m_minY * m_scale;
+	}
+};
+
+} // namespace
+
+void TerrainLogic::newMap( Bool saveGame )
+{
+	// W3DBridgeBuffer::loadBridges (through BaseHeightMapRenderObjClass::
+	// loadRoadsAndBridges, which goes on without a device as under -headless).
+	Int numBridges = 0;
+	for (MapObject *pMapObj = MapObject::getFirstMapObject(); pMapObj; pMapObj = pMapObj->getNext())
+	{
+		if (pMapObj->getFlag(FLAG_BRIDGE_POINT1))
+		{
+			MapObject *pMapObj2 = pMapObj->getNext();
+			if (pMapObj2 == nullptr)
+				break;
+			if (!pMapObj2->getFlag(FLAG_BRIDGE_POINT2))
+				continue;
+			Vector3 from, to;
+			from.Set(pMapObj->getLocation()->x, pMapObj->getLocation()->y, 0);
+			from.Z = heightMapHeight(logicHeightMap(), from.X, from.Y, nullptr) + BRIDGE_FLOAT_AMT;
+			to.Set(pMapObj2->getLocation()->x, pMapObj2->getLocation()->y, 0);
+			to.Z = heightMapHeight(logicHeightMap(), to.X, to.Y, nullptr) + BRIDGE_FLOAT_AMT;
+			// W3DBridgeBuffer::addBridge.
+			if (numBridges < MAX_BRIDGES)
+			{
+				HeadlessBridge bridge;
+				bridge.m_start = from;
+				bridge.m_end = to;
+				bridge.m_templateName = pMapObj->getName();
+				if (bridge.load())
+				{
+					BridgeInfo info;
+					bridge.getBridgeInfo(&info);
+					info.bridgeIndex = numBridges;
+					addBridgeToLogic(&info, pMapObj->getProperties(), pMapObj->getName());
+					numBridges++;
+				}
+			}
+			pMapObj = pMapObj2;
+		}
+	}
+	updateBridgeDamageStates();
+	::TerrainLogic::newMap( saveGame );
+}
 
 TerrainLogic::TerrainLogic() : m_mapMinZ(0), m_mapMaxZ(1), m_borderSize(0)
 {

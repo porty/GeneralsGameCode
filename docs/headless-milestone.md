@@ -1584,3 +1584,145 @@ with SDL's dummy driver and OpenAL's null backend. macOS and arm64 not run.
 4. Phase 1 proper: a native client entry point using SDL3Window,
    SDL3Keyboard/Mouse and OpenALAudioManager (sound playback), then FFmpeg
    video; then the Renderer interface work.
+
+## Batch 15: the Windows replay desync, review fixes (2026-11-08)
+
+Same machine and installs as batch 14 (installs only read).
+
+### The first-CRC desync against Windows replays
+
+Method: a Windows build of this tree's logic as a reference. MinGW-w64 i686
+(GCC 16) builds both games (`-msse2` for the C sources only, the link inside
+`--start-group`/`--end-group`, three link stubs, a stub `d3dx8d.dll`) and
+plays the replays under Wine with `-headless`; a local option
+(`RTS_REFERENCE_X87`, never committed) gives it VC6's math: the C math
+functions on x87 instructions at the game's 24-bit precision control
+(`fsin`, `fcos`, `fptan`, `fpatan`, `fsqrt`, one rounding to float) and
+`-fexcess-precision=fast`. Both builds then write per-frame CRC logs
+(`-DebugCRCFromFrame 0 -LogObjectCRCs -SaveDebugCRCPerFrame`, debug builds),
+compared frame by frame (matrices dumped per object when a transform
+differed).
+
+Root causes found, fixed natively (Windows text unchanged):
+
+| Cause | Effect | Fix |
+| --- | --- | --- |
+| Bridges were not created headless (W3DBridgeBuffer creates the map's bridge objects in the renderer) | frame 0: missing GenericBridge objects and towers, every later CRC | c5aaa1b8c: HeadlessTerrain::newMap ports the bridge loading (the bridge port's corner coordinates equal the reference's, checked per bridge) |
+| glibc's `sinf`/`cosf`/... differ from VC6's `(float)sin((double)x)` (VC6's <math.h> defines the float functions as inline casts; x87 rounds once) in about 1.3% of inputs | frame 0: trees' and other objects' orientation matrices (Lib/Trig `Cos`/`Sin` in Thing::setOrientation) 1 ulp apart | c81d5b6a8: native builds call the double functions and round (matched x87 in 2,000,000 of 2,000,000 random inputs) |
+
+With both, the native build (GCC x86-64, SSE) and the x87 reference produce
+the same per-frame CRC logs for every frame up to the first CRC check (frames
+0-111 of `00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep`: objects, partition
+manager, players, AI, the random seed). Nothing 64-bit-, headless- or
+port-specific is left in that span.
+
+The replays still mismatch at the first CRC check: 14 of 16 at logic frame
+112, `_Golden_Replay__1` at 113, the Generals 1v1v1v1v1v1 replay at 166
+(GCC -O2, played to their ends). So 0 of 16 pass. As both GCC builds agree,
+the remaining difference is in what VC6's build computes differently from
+GCC on any platform, which this machine cannot run. Candidates, none
+verified:
+
+- `acos`, `asin`, `pow`, `fmod`: the retail Game.dat imports them from the
+  system's MSVCRT.DLL (`_CIacos`, `_CIasin`, `_CIpow`, `_CIfmod`; `sin`,
+  `cos`, `tan`, `atan2`, `sqrt` are inline x87 instructions), so their last
+  bit depends on the Windows the replay was recorded on. The reference
+  models them in double precision (SSE2 msvcrt); in 24-bit x87 precision it
+  differed from native at frame 0 (one bridge's angle, `acos` of
+  0x3F4A2AB5). Native builds use the double functions rounded to float.
+- VC6's register allocation: values kept on the x87 stack keep the 80-bit
+  exponent range between statements (24-bit mantissa under setFPMode).
+- The C++ library: VC6's STL against libstdc++ (`std::sort` with equal keys
+  in PartitionSolver; hash_map iteration orders), the CRT's `atof`/`sscanf`
+  for INI floats.
+
+A reference-side artifact found on the way: GCC on x87 evaluates float
+constants in long double precision under its default
+`-fexcess-precision=standard` (`angle > PI` against 3.14159265359, not the
+float), which VC6 does not; the reference uses `=fast`.
+
+Not done: a VC6 build, or a Windows run writing per-frame CRC logs for a
+recorded replay, would give the first differing frame and object directly.
+
+### Review fixes (batch 14), one commit each
+
+| Finding | Fix |
+| --- | --- |
+| S1: a caller's `-setCwd`/`-useCwd` could move the engine into the install | refused before anything runs (214d2f1d3, `native_headless_root_guard`) |
+| S2: the wrappers wrote before relating ROOT to the install | `retail_guard.sh` (shared) checks first, in all three scripts (bb0f9bbe7) |
+| S3: retail_coverage's second run was not judged | every run needs exit 0, `engine: PASS` and no sanitizer or crash report (36a112be8) |
+| S4: `retail.sh`'s stat fallback was dead | the stat flavour is detected; an empty or failed listing fails (bb0f9bbe7) |
+| C1: WWMath Float_To_Int_Chop/Floor overflowed `int` | the sign is folded in unsigned arithmetic (99a47fa0c, `native_wwmath_float_to_int`, which fails on the old code under UBSan) |
+| C2: HeadlessModelDraw queued `m_nextState` and never used it | doDrawModule's progression ported (b553b0194; see below) |
+| C3: ASSET ERROR patterns were accepted in any number; the missing-model check ran only in coverage runs; a contradictory comment; the Battlemaster offset was not re-derivable | `--asset-baseline` (046360edb, aeb04d772): every distinct asset error and every model name without a prototype must be in `Tests/Native/retail_asset_errors_<game>.txt` (62 Zero Hour entries, none for Generals), in every retail run; the comment corrected; `retail_battlemaster_bone.py` (`native_retail_zh_battlemaster_bone`) re-derives MUZZLE01 = (24.685175, -0.000000, 9.035413) from NVBtMstr.w3d |
+| D1, D2 | done in batch 14's last commits (ce8b2fef5, 21ff25c05) |
+| D3: playReplay failed a playback that ended early after a mismatch | reported, not failed (7bea4e495); without a mismatch it still fails |
+
+The asset-baseline part of the engine (driver option, HeadlessW3D's missing
+names) went into 046360edb together with the Battlemaster test by a staging
+mistake; aeb04d772 completes it.
+
+The model-draw progression: `w3d::Model::progressAnimation` is
+Animatable3DObjClass::Compute_Current_Frame by WW3D's logic time, and
+`ModelDraw::doDrawModule` makes the queued state current once the animation
+is complete, as W3DModelDraw::doDrawModule does. Windows advances that time
+in W3DDisplay::draw, which under `-headless` draws no drawables, so there as
+here nothing calls doDrawModule in a headless run: the replays behave as
+before. `native_headless_map` checks the progression on a synthetic object
+(one barrel bone, a transition state with a 10-frame ONCE animation, then a
+two-barrel state: 1, 1, 1 after 100 ms, 2 after 1000 ms; 1 at the end
+without the port). It counts the current model's barrel bones:
+`getBarrelCount` reads a per-state cache that only a logic update fills.
+`headless_model_draw_sync.py` (`native_headless_model_draw_sync`) compares
+the module data (18) and condition state (24) field tables of the two files
+and fingerprints the 42 W3DModelDraw.cpp functions the port follows; a
+change there fails it until the port is brought in step.
+
+### Found by the sanitizer runs
+
+| Problem | Fix |
+| --- | --- |
+| LeakSanitizer: audio requests left when drawables (the bridges, new this batch) stop their ambient sounds during GameLogic::reset, after the last audio update | AudioManagerDummy (native only) releases them in its destructor, as MilesAudioManager::reset does (979c0bc34) |
+| LeakSanitizer (Generals): LaserUpdateModuleData parses ParentFireBoneOnTurret (retail FactionUnit.ini: Yes) with INI::parseAsciiString into a Bool: the string's pointer lands on the Bool and its padding (8 bytes on 64-bit), the Bool is the pointer's low byte, the string leaks | native builds parse it into the Bool (true for any value); on Windows the table entry expands to INI::parseAsciiString as before (e7611dbc4, MinGW -E identical) |
+
+### Corrections to batch 14
+
+- The first mismatches were observed at logic frames 112, 113 and 166, not
+  "112-164" (the same after this batch's fixes).
+- `m_assetScale`: ThingTemplate's constructor does not set it; retail
+  templates get `Scale = 1.0` from DefaultThingTemplate (copied into each
+  new template by ThingFactory::newTemplate) or their own `Scale`. The
+  synthetic fixture has no DefaultThingTemplate, so its objects set `Scale`;
+  without either the value is what the allocator left (zero from the null
+  allocator of sanitizer builds, the debug fill pattern from GameMemory.cpp),
+  not a value Windows is known to share.
+- ModelDrawModuleData (headless) has no `crc`/`xfer`; W3DModelDrawModuleData's
+  writes the cached bone data. It reaches the logic CRC only in debug builds
+  with `-crcModuleDataFromLogic`/`-crcModuleDataFromClient` (DEBUG_CRC,
+  GameLogic::getCRC), where native CRCs therefore differ; never in release
+  CRCs or saves (ModuleFactory is not a save block).
+- TSan builds also drop the game allocator (the null allocator is used under
+  every sanitizer), so allocator-internal races are not covered there.
+
+### Not verified
+
+No VC6 or Windows build was run; the x87 reference is GCC under Wine with
+the game's precision control emulated, not the shipped compiler or CRT
+(its `acos`/`asin` model is an assumption, see above). The model-draw
+progression was checked on a synthetic object only, not against a Windows
+client's animation timing. The per-frame comparison covered one replay's
+first 112 frames; the other replays were compared only at their recorded
+CRCs. Debug (assertion) builds of the Windows replay runs meet assertions
+before the first CRC check on custom maps (`Failed to find thing template
+Supply Lines - Buildings`, duplicate script names, a science purchase, a
+missing script team, a string token); the replay tests run in release
+builds, where they do not arise, and these were not classified.
+
+### Next
+
+1. A per-frame CRC log of one Windows replay from a VC6 build (or a VC6
+   build of this tree under Wine), to find the frame and object the 112/113/
+   166 mismatches start at; then test the candidates above (MSVCRT's
+   `_CIacos`/`_CIpow`, STL ordering, INI float parsing).
+2. Save/load over retail data; campaign maps.
+3. Phase 1 proper (native client entry point, sound playback, video).

@@ -107,7 +107,7 @@ void check(const char *name, const std::wstring &text, const std::wstring &expec
 	// Reading back: the chat units through the production readStringWithoutNull.
 	UnicodeString read;
 	const size_t consumed = network::readStringWithoutNull(read, chatBytes[0],
-		NetPacketBuf(&chatBytes[1], chatBytes.size() - 1));
+		NetPacketBuf(chatBytes.data() + 1, chatBytes.size() - 1)); // data(): an empty text is one byte
 	expect(consumed == chatBytes.size() - 1, "chat " + n + ": read size");
 	expect(std::wstring(read.str()) == expectedChat, "chat " + n + ": read text");
 

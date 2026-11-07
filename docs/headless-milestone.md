@@ -1596,9 +1596,10 @@ Method: a Windows build of this tree's logic as a reference. MinGW-w64 i686
 `--start-group`/`--end-group`, three link stubs, a stub `d3dx8d.dll`) and
 plays the replays under Wine with `-headless`; a local option
 (`RTS_REFERENCE_X87`, never committed) gives it VC6's math: the C math
-functions on x87 instructions at the game's 24-bit precision control
-(`fsin`, `fcos`, `fptan`, `fpatan`, `fsqrt`, one rounding to float) and
-`-fexcess-precision=fast`. Both builds then write per-frame CRC logs
+functions as x87 instructions (`fsin`, `fcos`, `fptan`, `fpatan`, `fsqrt`)
+with one rounding to float, and `-fexcess-precision=fast`. (Precision
+control does not affect those instructions: Fable measured 24- and 64-bit
+control bit-identical for them; it affects `fsqrt` and the arithmetic.) Both builds then write per-frame CRC logs
 (`-DebugCRCFromFrame 0 -LogObjectCRCs -SaveDebugCRCPerFrame`, debug builds),
 compared frame by frame (matrices dumped per object when a transform
 differed).
@@ -1613,15 +1614,34 @@ Root causes found, fixed natively (Windows text unchanged):
 With both, the native build (GCC x86-64, SSE) and the x87 reference produce
 the same per-frame CRC logs for every frame up to the first CRC check (frames
 0-111 of `00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep`: objects, partition
-manager, players, AI, the random seed). Nothing 64-bit-, headless- or
-port-specific is left in that span.
+manager, players, AI, the random seed). That shows nothing 64-bit-specific
+(pointer size, integer width, SSE against x87 arithmetic) acts in that span;
+it does not clear what both builds share. In particular both are `-headless`
+runs, and neither ever calls doDrawModule, WW3D::Sync or the model state
+progression, which the client that recorded the replay ran every frame (see
+the first candidate below).
+
+"The double function rounded to float" matches x87 only where the double
+function is accurate to the x87 result: `fsin` of large arguments (1e20f,
+say) reduces with a 66-bit pi and gives a different value from glibc's
+exact reduction, so this is not a general x87 emulation; the measured
+agreement is for the game's range of arguments.
 
 The replays still mismatch at the first CRC check: 14 of 16 at logic frame
 112, `_Golden_Replay__1` at 113, the Generals 1v1v1v1v1v1 replay at 166
 (GCC -O2, played to their ends). So 0 of 16 pass. As both GCC builds agree,
 the remaining difference is in what VC6's build computes differently from
-GCC on any platform, which this machine cannot run. Candidates, none
-verified:
+GCC on any platform, or in what a rendering client does that `-headless`
+does not, neither of which this machine can run. Candidates, none verified:
+
+- The rendering client's model state: the recording client draws every
+  frame, so W3DModelDraw::doDrawModule completes transitions (allowed-to-
+  finish animations, transition states) by animation time and
+  `getBarrelCount` and the bones logic reads follow the drawn state;
+  `-headless` (Windows and native) never does. Emulating that in the
+  reference (driving doDrawModule from the logic time) is the next test.
+- WWMath's `_FastSinTable` and arc tables (F1, fc3f3fae6, now built as VC6
+  does): the first mismatches did not move.
 
 - `acos`, `asin`, `pow`, `fmod`: the retail Game.dat imports them from the
   system's MSVCRT.DLL (`_CIacos`, `_CIasin`, `_CIpow`, `_CIfmod`; `sin`,
@@ -1632,9 +1652,10 @@ verified:
   0x3F4A2AB5). Native builds use the double functions rounded to float.
 - VC6's register allocation: values kept on the x87 stack keep the 80-bit
   exponent range between statements (24-bit mantissa under setFPMode).
-- The C++ library: VC6's STL against libstdc++ (`std::sort` with equal keys
-  in PartitionSolver; hash_map iteration orders), the CRT's `atof`/`sscanf`
-  for INI floats.
+- The C++ library: VC6's STL against libstdc++: `std::sort` with equal keys
+  (PartitionSolver) and hash_map/unordered_map iteration orders.
+- INI float parsing: the INI reader's `atof`/`sscanf` in VC6's CRT against
+  glibc's (the CRT's conversion is not known to be correctly rounded).
 
 A reference-side artifact found on the way: GCC on x87 evaluates float
 constants in long double precision under its default
@@ -1655,7 +1676,7 @@ recorded replay, would give the first differing frame and object directly.
 | C1: WWMath Float_To_Int_Chop/Floor overflowed `int` | the sign is folded in unsigned arithmetic (99a47fa0c, `native_wwmath_float_to_int`, which fails on the old code under UBSan) |
 | C2: HeadlessModelDraw queued `m_nextState` and never used it | doDrawModule's progression ported (b553b0194; see below) |
 | C3: ASSET ERROR patterns were accepted in any number; the missing-model check ran only in coverage runs; a contradictory comment; the Battlemaster offset was not re-derivable | `--asset-baseline` (046360edb, aeb04d772): every distinct asset error and every model name without a prototype must be in `Tests/Native/retail_asset_errors_<game>.txt` (62 Zero Hour entries, none for Generals), in every retail run; the comment corrected; `retail_battlemaster_bone.py` (`native_retail_zh_battlemaster_bone`) re-derives MUZZLE01 = (24.685175, -0.000000, 9.035413) from NVBtMstr.w3d |
-| D1, D2 | done in batch 14's last commits (ce8b2fef5, 21ff25c05) |
+| D1, D2 | fixed after the batch 14 report, before this batch's other work (ce8b2fef5, 21ff25c05) |
 | D3: playReplay failed a playback that ended early after a mismatch | reported, not failed (7bea4e495); without a mismatch it still fails |
 
 The asset-baseline part of the engine (driver option, HeadlessW3D's missing

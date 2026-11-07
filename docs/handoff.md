@@ -1,6 +1,7 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
-Written 2026-11-07 so work can continue on a larger machine. Read this first,
+Written 2026-11-07 so work can continue on a larger machine; updated
+2026-11-08 (batch 15). Read this first,
 then `headless-milestone.md` (long; the batch records), `platform-status.md`
 (what is verified vs. only compiled), `native-compile-coverage.md` and
 `renderer-strategy.md`.
@@ -14,7 +15,7 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Getting the work onto the new machine
 
-- The branch `port/64bit-review-fixes` has about 130 commits on top of `main`
+- The branch `port/64bit-review-fixes` has well over 200 commits on top of `main`
   and has **never been pushed**. The local `main` is not upstream's: it points
   at an early commit of this port (an ancestor of the branch, 50 commits past
   `origin/main` on 2026-11-07), so compare with `origin/main`, not `main`, to
@@ -29,6 +30,18 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
+- Batch 15 (2026-11-08): the Windows replays' first-CRC desync was run down
+  against a MinGW i686 x87 reference build of this tree under Wine (per-frame
+  CRC logs). Two causes fixed natively: the map's bridges were not created
+  headless, and glibc's float math functions differ from VC6's
+  `(float)f((double)x)` (Lib/Trig, WWMath wrappers and tables). Native and
+  reference now agree on every frame up to the first CRC check of one replay,
+  but all 16 Windows replays still mismatch there (frames 112, 113, 166): the
+  remaining cause is common to both GCC `-headless` builds (candidates in
+  `headless-milestone.md`, "Batch 15"). Also: the batch 14 and 15 review
+  findings (retail-install guards, environment paths, `--run`, asset
+  baselines, the model-draw progression, the bridge section search).
+
 - Batch 14 (2026-11-07): the review findings on batch 13 are fixed (driver
   safety around the retail install, Windows symbol/text restored for the
   veterancy functions and the registry string, NaN conversion now `_ftol`'s
@@ -38,7 +51,7 @@ code has to leave Windows behavior and symbol sets identical.
   (`Core/GameEngineDevice/HeadlessDevice`). Retail coverage: five maps/seeds,
   AI against AI, determinism and replay checks, and the 16 Windows replays of
   the `GeneralsReplays` submodule played to their ends (all mismatch natively
-  at the first CRC check, as GCC vs VC6 is expected to). SDL3 window/input and
+  at the first CRC check; batch 15 found two of the causes). SDL3 window/input and
   OpenAL Soft audio skeletons behind `RTS_BUILD_SDL3_DEVICE` /
   `RTS_BUILD_OPENAL_AUDIO`. See `headless-milestone.md`, "Batch 14".
 
@@ -52,9 +65,8 @@ code has to leave Windows behavior and symbol sets identical.
   compiles natively and `native_headless_engine_generals` exists. See
   `headless-milestone.md`, "Batch 13", for the fixes (veterancy bit 31 on
   64-bit, name keys, NaN conversion, null allocator at exit, ...).
-  No Windows-recorded replay exists on the machine, so the Windows CRC
-  comparison is still open; the next blocker for it is projectile launch
-  bones (logic reads W3D model bones, which the null draw modules lack).
+  (Superseded: Windows replays came with the `GeneralsReplays` submodule in
+  batch 14, and the bones load natively since then.)
 
 - Production `GameEngine::init` runs natively on Linux x86_64 over synthetic
   data: 46 subsystems come up, three `GameEngine::update` frames run, and
@@ -88,25 +100,18 @@ code has to leave Windows behavior and symbol sets identical.
 - VC6 and MSVC builds, a full MinGW link, any Windows run. Windows safety was
   checked by MinGW i686 `-fsyntax-only` and `-E` comparisons against the
   pre-change tree, plus reasoning about VC6.
-- Retail data (batch 13): run over the Steam installs on Linux x86-64 only.
-  No Windows-recorded replay was available; no CRC was compared with a
-  Windows build. GCC/Clang native builds are not expected to be
-  CRC-compatible with the VC6 retail executable (configure says so), and
-  projectile launch positions differ from Windows until W3D bones load
-  natively.
+- Retail data: run over the Steam installs on Linux x86-64 only. The 16
+  Windows-recorded replays (VC6 retail clients) all mismatch at their first
+  CRC check; frames 0-111 of one replay agree with a MinGW x87 reference
+  build, which is GCC under Wine, not VC6. No VC6 build was run.
 - Anything that needs a renderer, audio device, input, window or network peer.
 
 ## Open items from reviews
 
-- Batch 12 was reviewed (findings fixed in batch 13: strict_init_order,
-  PeerThread `%p`, Cftp layout). **Batch 13 has had no independent review**
-  (`git log 6aa86d1e1..HEAD`), including the Generals engine port commit
-  (657c23788) and the shared-code fixes (GameCommon.h, SlowDeathBehavior,
-  GameMemory/GameMemoryNull, PerfTimer.h, ClientInstance).
+- Batches 12 and 13 were reviewed (findings fixed in batches 13 and 14).
 - `native_headless_main_multi_instance` fails in a debug build with the game
   allocator (no preset): the launcher takes an instance before main there.
-- Known and deliberately deferred: the headless device layer should move out
-  of `Tests/` into a supported library; terrain height arithmetic exists twice
+- Known and deliberately deferred: terrain height arithmetic exists twice
   (renderer and headless terrain logic); `WideChar` is 4 bytes natively and
   crosses replay / network / Xfer via `WideCharWire.h` as UTF-16, but
   `DataChunk`, `LanguageFilter`, wide `File` methods and GameSpy text were not
@@ -119,10 +124,12 @@ code has to leave Windows behavior and symbol sets identical.
   (provenance headers say so).
 - Native `-headless` skips the real W3D classes that Windows `-headless`
   still constructs (W3DDisplay, W3DTerrainVisual, ...); nulls replace them.
-- Batch 14 has had no independent review (`git log d2274fa2c..HEAD`). The
-  headless W3DModelDraw is a port of W3DModelDraw's logic part, not shared
-  code: a change to W3DModelDraw.cpp's parse or bone code must be mirrored in
-  `HeadlessModelDraw.cpp` (no test enforces it yet).
+- Batches 14 and 15 were reviewed (Astra, Fable) and their findings fixed in
+  batch 15; the commits after that review (`git log 4d42e1d7c..HEAD`, docs
+  and anything later) have not been. The headless W3DModelDraw is a port of
+  W3DModelDraw's logic part, not shared code: `native_headless_model_draw_
+  upstream` fails when a ported W3DModelDraw.cpp function changes upstream,
+  and `native_headless_map` tests the port's behaviour on synthetic models.
 - Retail-compatible pathfinding reads freed memory in Pathfinder::moveAllies
   (upstream fixes it only without RETAIL_COMPATIBLE_PATHFINDING); ASan reports
   it in one Windows replay, so the Windows replay tests are not run in ASan
@@ -173,6 +180,15 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
+Batch 15 update: the first-CRC desync is narrowed to what both GCC
+`-headless` builds share. Next: (1) a per-frame CRC log from a VC6 build (or
+VC6 under Wine) for one replay, to name the first differing frame and
+object; (2) without one, test the candidates one at a time in the x87
+reference: drive W3DModelDraw::doDrawModule from the logic time as the
+recording client's rendering did, VC6-ordered `std::sort` ties and hash_map
+order, INI float parsing, MSVCRT's `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod`;
+(3) save/load over retail data; (4) phase 1 proper.
+
 Batch 14 update: bones load natively and the device layer is a library;
 new first items: find why Windows replays mismatch in their first 100
 frames (a MinGW or MSVC Windows build of this tree under Wine, recording a
@@ -196,8 +212,8 @@ seeds, AI vs AI, campaign, save/load); review batch 13.
    simulation is unproven natively).
 3. Review batch 12 (fresh read-only review, ideally with TSan and a Windows
    symbol-set diff), then fix what it finds.
-4. Move the headless device layer out of `Tests/`; delete the duplicated
-   terrain height code.
+4. Delete the duplicated terrain height code (the device layer moved out of
+   `Tests/` in batch 14).
 5. Actually run the macOS and arm64 jobs (or a Mac / arm64 box) and fix what
    breaks; expect compile errors first, then runtime ones.
 6. Start the phase 1 platform layer, then the `Renderer` interface work.

@@ -649,6 +649,58 @@ std::string syntheticW3D(const std::string &modelName, bool hierarchy, int barre
 	return file.out;
 }
 
+// A bridge model for W3DBridge::load's section search: pivots A, B, C at x =
+// 1, 2, 3, and an HLod NVBRIDGE whose sub-objects, in order, are the boxes
+// NVBRIDGE.BRIDGE_LEFT (on A), NVBRIDGE.BRIDGE_LEFT01 (on B) and
+// NVBRIDGE.BRIDGE_LEFTX (on C).
+std::string syntheticBridgeW3D()
+{
+	W3DWriter file;
+	W3DWriter header;
+	header.u32(0x00040001); header.name("NVBRIDGE", 16); header.u32(4);
+	header.f32(0); header.f32(0); header.f32(0);
+	W3DWriter pivots;
+	auto pivot = [&pivots](const char *n, UnsignedInt parent, float x) {
+		pivots.name(n, 16); pivots.u32(parent);
+		pivots.f32(x); pivots.f32(0); pivots.f32(0);
+		pivots.f32(0); pivots.f32(0); pivots.f32(0);
+		pivots.f32(0); pivots.f32(0); pivots.f32(0); pivots.f32(1);
+	};
+	pivot("RootTransform", 0xffffffffu, 0);
+	pivot("A", 0, 1);
+	pivot("B", 0, 2);
+	pivot("C", 0, 3);
+	W3DWriter tree;
+	tree.chunk(0x101, header.out, false);
+	tree.chunk(0x102, pivots.out, false);
+	file.chunk(0x100, tree.out, true);
+	const char *const names[] = { "NVBRIDGE.BRIDGE_LEFT", "NVBRIDGE.BRIDGE_LEFT01", "NVBRIDGE.BRIDGE_LEFTX" };
+	W3DWriter hlodHeader;
+	hlodHeader.u32(0x00010000); hlodHeader.u32(1); hlodHeader.name("NVBRIDGE", 16); hlodHeader.name("NVBRIDGE", 16);
+	W3DWriter arrayHeader;
+	arrayHeader.u32(3); arrayHeader.f32(0.0f);
+	W3DWriter lod;
+	lod.chunk(0x703, arrayHeader.out, false);
+	for (int i = 0; i < 3; ++i)
+	{
+		W3DWriter sub;
+		sub.u32(UnsignedInt(i + 1)); sub.name(names[i], 32);
+		lod.chunk(0x704, sub.out, false);
+	}
+	W3DWriter hlod;
+	hlod.chunk(0x701, hlodHeader.out, false);
+	hlod.chunk(0x702, lod.out, true);
+	file.chunk(0x700, hlod.out, true);
+	for (const char *n : names)
+	{
+		W3DWriter box;
+		box.u32(0x00010000); box.u32(0); box.name(n, 32); box.u32(0);
+		for (int i = 0; i < 6; ++i) box.f32(1.0f);
+		file.chunk(0x740, box.out, false);
+	}
+	return file.out;
+}
+
 // A .w3d file with one animation (W3D_CHUNK_ANIMATION: its header only, no
 // channels) of HIERARCHY, named HIERARCHY.NAME once loaded.
 std::string syntheticAnimation(const std::string &name, const std::string &hierarchy, UnsignedInt frames, UnsignedInt rate)
@@ -670,6 +722,7 @@ void writeFixture(const std::filesystem::path &root)
 	writeFile(root, "Art/W3D/nvprop.w3d", syntheticW3D("NVPROP", false));
 	writeFile(root, "Art/W3D/nvtank2.w3d", syntheticW3D("NVTANK2", true, 2));
 	writeFile(root, "Art/W3D/nvturn.w3d", syntheticAnimation("NVTURN", "NVTANK", 10, 30));
+	writeFile(root, "Art/W3D/nvbridge.w3d", syntheticBridgeW3D());
 	for (const xfer_crc_inputs::IniFile &file : xfer_crc_inputs::kIniFiles)
 		writeFile(root, std::string("Data/INI/") + file.name, std::string(file.data, file.size));
 	writeFile(root, "Data/INI/GameLOD.ini", kGameLOD);
@@ -1098,6 +1151,20 @@ int checkMap()
 			TheGameLogic->destroyObject(obj);
 	}
 	check(transition, "a transition state's barrels hold until its animation completes, then the queued state's");
+
+	// W3DBridge::load's left section: the prefix is the last match's name, so
+	// BRIDGE_LEFT01 (pivot B) is taken after BRIDGE_LEFT, and BRIDGE_LEFTX, which
+	// starts with BRIDGE_LEFT but not with BRIDGE_LEFT01, is not.
+	bool bridgeSection = false;
+	if (std::unique_ptr<headless::w3d::Model> bridge = headless::w3d::Model::create("NVBRIDGE", 1.0f))
+	{
+		std::string left = "NVBRIDGE.BRIDGE_LEFT";
+		Matrix3D mtx(true);
+		const Bool matched = headless::w3d::matchSubObjectPrefix(*bridge, left, mtx);
+		std::printf("map: bridge left section %s at x = %g\n", left.c_str(), mtx.Get_X_Translation());
+		bridgeSection = matched && left == "NVBRIDGE.BRIDGE_LEFT01" && std::fabs(mtx.Get_X_Translation() - 2.0f) < 1e-5f;
+	}
+	check(bridgeSection, "the bridge's left section is found with the prefix growing per match, as W3DBridgeBuffer does");
 	return failures;
 }
 

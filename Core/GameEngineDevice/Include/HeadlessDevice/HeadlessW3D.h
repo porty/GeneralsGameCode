@@ -136,6 +136,12 @@ private:
 	Bool m_valid = false;
 };
 
+// W3DBridge::load's section search: every sub-object, in order, whose name
+// starts with NAME (without case; the length of NAME as it is at that point,
+// as W3DBridgeBuffer.cpp evaluates strlen per sub-object) makes NAME its name
+// and MTX its transform. Returns whether one matched.
+Bool matchSubObjectPrefix(Model &model, std::string &name, Matrix3D &mtx);
+
 } // namespace w3d
 
 } // namespace headless

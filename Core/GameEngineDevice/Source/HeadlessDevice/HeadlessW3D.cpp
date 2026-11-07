@@ -517,6 +517,23 @@ Bool Model::isAnimationComplete() const
 	return false;
 }
 
+Bool matchSubObjectPrefix(Model &model, std::string &name, Matrix3D &mtx)
+{
+	Bool matched = false;
+	for (Int i = 0; i < model.numSubObjects(); i++)
+	{
+		const std::string sub = model.subObject(i).name;
+		const Matrix3D &subMtx = model.subObjectTransform(i);
+		if (0 == strnicmp(name.c_str(), sub.c_str(), name.size()))
+		{
+			mtx = subMtx;
+			name = sub.substr(0, _MAX_PATH - 1);	// strlcpy into a _MAX_PATH buffer
+			matched = true;
+		}
+	}
+	return matched;
+}
+
 Int Model::numSubObjects() const
 {
 	Int count = 0;

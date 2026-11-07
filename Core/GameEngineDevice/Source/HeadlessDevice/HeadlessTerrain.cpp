@@ -251,26 +251,18 @@ struct HeadlessBridge
 		m_scale = bridge->getBridgeScale();
 		char modelName[_MAX_PATH];
 		strlcpy(modelName, bridge->getBridgeModel().str(), ARRAY_SIZE(modelName));
-		char left[_MAX_PATH];
-		strcpy(left, modelName);
-		strlcat(left, ".BRIDGE_LEFT", ARRAY_SIZE(left));
+		char leftName[_MAX_PATH];
+		strcpy(leftName, modelName);
+		strlcat(leftName, ".BRIDGE_LEFT", ARRAY_SIZE(leftName));
+		std::string left = leftName;
 		Matrix3D leftMtx(true);
 
 		std::unique_ptr<w3d::Model> pObj = w3d::Model::create(modelName, 1.0f);
 		if (!pObj)
 			return false;
-		const size_t leftLength = strlen(left);
-		for (Int i = 0; i < pObj->numSubObjects(); i++)
-		{
-			const char *name = pObj->subObject(i).name.c_str();
-			const Matrix3D &mtx = pObj->subObjectTransform(i);
-			if (0 == strnicmp(left, name, leftLength))
-			{
-				leftMtx = mtx;
-				strlcpy(left, name, ARRAY_SIZE(left));
-			}
-		}
-		const std::vector<Vector3> *pVert = w3d::meshVertices(left);
+		// The prefix grows with each match, as strlen(left) is taken per sub-object.
+		w3d::matchSubObjectPrefix(*pObj, left, leftMtx);
+		const std::vector<Vector3> *pVert = w3d::meshVertices(left.c_str());
 		if (pVert == nullptr)
 			return false;
 		m_minY = FLT_MAX;

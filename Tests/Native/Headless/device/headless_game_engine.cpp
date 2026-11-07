@@ -5,6 +5,7 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "Headless/device/headless_game_engine.h"
+#include "Headless/device/headless_w3d.h"
 
 #include "Common/AudioManagerDummy.h"
 #include "Common/BIGFileSystem.h"
@@ -42,6 +43,10 @@ namespace {
 class NullDisplay : public Display
 {
 public:
+	// W3DDisplay::init creates the W3D file factory and asset manager, -headless
+	// too; here they serve the headless W3DModelDraw's model bones (headless_w3d.h).
+	virtual void init() override { Display::init(); w3d::init(); }
+	virtual ~NullDisplay() override { w3d::shutdown(); }
 	virtual void doSmartAssetPurgeAndPreload(const char* usageFileName) override {}
 #if defined(RTS_DEBUG)
 	virtual void dumpAssetUsage(const char* mapname) override {}

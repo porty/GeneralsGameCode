@@ -48,9 +48,9 @@
 #include "Common/MapObject.h"
 #include "Common/Registry.h"
 #include "W3DDevice/GameClient/W3DFileSystem.h"
-
+#ifdef _WIN32
 #include <io.h>
-
+#endif
 // DEFINES ////////////////////////////////////////////////////////////////////////////////////////
 
 //-------------------------------------------------------------------------------------------------

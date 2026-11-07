@@ -52,6 +52,7 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "Reference/xfer_crc_inputs.h"
+#include "Headless/device/headless_w3d.h"
 
 #include "Common/ActionManager.h"
 #include "Common/ArchiveFileSystem.h"
@@ -117,6 +118,7 @@
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 #include "GameClient/MapUtil.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -128,6 +130,10 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#if defined(__GLIBC__) || defined(__APPLE__)
+#include <execinfo.h>
+#define RTS_HAVE_BACKTRACE 1
+#endif
 #include <unistd.h>
 #if defined(__linux__)
 #include <linux/fs.h>
@@ -229,6 +235,25 @@ const char *const kRetailAssertions[] = {
 	// Object::doCommandButton (AI scripts, the brutal AI here) for an upgrade the
 	// object already has or that does not apply: the switch breaks out to this.
 	"WARNING: Script doCommandButton for button",
+	// W3DModelDraw's state choice (SparseMatchFinder::findBestInfoSlow, the headless
+	// W3DModelDraw's too) for a structure's rubble while it is still awaiting
+	// construction: the retail ConditionStates of ChinaBunker, AmericaCommandCenter,
+	// ... match it equally well twice. The first match is used, as on Windows.
+	"ambiguous model match in findBestInfoSlow",
+	// W3DModelDraw's asset checks (the headless W3DModelDraw makes the same): bones
+	// and animations the INI names that the retail .w3d files lack (infantry
+	// skeletons without the MUZZLEFX bones their weapon states name, AVLaserTnk_D1
+	// without TURRET, CBNRetal04_G.W3D without an animation chunk). A model that
+	// does not load at all ("Model ... not found") is not allowed.
+	"*** ASSET ERROR: public bone",
+	"*** ASSET ERROR: No fx bone named",
+	"*** ASSET ERROR: TurretBone",
+	"*** ASSET ERROR: animation",
+	// OpenContain::addToContain calls redeployOccupants before onContaining loads
+	// the garrison points when RETAIL_COMPATIBLE_CRC is set (the retail order), so
+	// a building's first occupant asserts in GarrisonContain::trackTargets. Windows
+	// debug builds of the retail compatible game assert the same.
+	"garrisonPoints are not inited",
 #if RTS_GENERALS
 	// Generals' ParticleSys field table compiles out the X and Y rotations
 	// (PARTICLE_USE_XY_ROTATION), which retail ParticleSystem.ini still sets.
@@ -250,14 +275,18 @@ const char *const kRetailAssertions[] = {
 };
 // Known gaps of the native headless engine (not the data), allowed over retail
 // data but counted and reported, as they make the simulation differ from the
-// Windows client's:
-// Weapon::calcProjectileLaunchPosition (and NeutronMissileUpdate) take the launch
-// bone from the drawable's W3D model; the null draw modules have no models, so
-// projectiles start at the launcher's origin. Windows -headless loads the models.
+// Windows client's: logic reading W3D model bones that did not load (Weapon's
+// projectile launch position, ParkingPlaceBehavior's parking bones). Since batch
+// 14 the headless W3DModelDraw loads the models' bones (Headless/device/
+// headless_w3d.h), so a run over retail data should report none; one that does
+// names a model or bone the headless loader missed.
 const char *const kNativeGapAssertions[] = {
 	"ProjectileLaunchPos",
+	"Could not get bone!",
 };
+const int kNativeGapCount = int(sizeof(kNativeGapAssertions) / sizeof(kNativeGapAssertions[0]));
 int s_nativeGapAssertions = 0;
+int s_nativeGapSeen[kNativeGapCount] = {};
 bool s_retail = false;
 #ifdef DEBUG_CRASHING
 const bool kAssertionsCompiled = true;
@@ -275,6 +304,18 @@ bool s_inInit = false;
 void crashHandler(const char *message)
 {
 	const bool assertion = std::strncmp(message, "ASSERTION FAILURE", 17) == 0;
+#ifdef RTS_HAVE_BACKTRACE
+	// RTS_ASSERT_BACKTRACE=substring: the call stack of matching assertions.
+	if (const char *wanted = std::getenv("RTS_ASSERT_BACKTRACE"))
+	{
+		if (std::strstr(message, wanted) != nullptr)
+		{
+			void *frames[64];
+			const int count = backtrace(frames, 64);
+			backtrace_symbols_fd(frames, count, 1);
+		}
+	}
+#endif
 	if (assertion)
 	{
 		++s_assertions;
@@ -283,6 +324,9 @@ void crashHandler(const char *message)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
+			for (int g = 0; g < kNativeGapCount; ++g)
+				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
+					++s_nativeGapSeen[g];
 			for (const char *e : kNativeGapAssertions)
 				if (!expected && std::strstr(message, e) != nullptr)
 					expected = true, ++s_nativeGapAssertions;
@@ -354,18 +398,26 @@ const char kLocomotor[] =
 	"  Appearance = FOUR_WHEELS\r\n"
 	"End\r\n";
 const char kObjects[] =
+	// Scale: ThingTemplate's constructor leaves m_assetScale to the allocator's
+	// zeroed memory, so an object without it has scale 0, and W3DModelDraw (and the
+	// headless one) scales its bones to the origin. Retail objects set it.
 	"Object NativeTestObject\r\n"
 	"  Side = Native\r\n"
+	"  Scale = 1.0\r\n"
 	"  EditorSorting = VEHICLE\r\n"
 	"  KindOf = SELECTABLE CAN_ATTACK VEHICLE\r\n"
 	"  Draw = W3DTankDraw ModuleTag_01\r\n"
 	"    OkToChangeModelColor = Yes\r\n"
 	"    DefaultConditionState\r\n"
 	"      Model = NVTank\r\n"
+	"      Turret = Turret\r\n"
+	"      WeaponFireFXBone = PRIMARY WeaponA\r\n"
+	"      WeaponLaunchBone = PRIMARY WeaponA\r\n"
 	"    End\r\n"
 	"    ConditionState = REALLYDAMAGED\r\n"
 	"      Model = NVTank_D\r\n"
 	"    End\r\n"
+	"    ExtraPublicBone = TurretBox\r\n"
 	"    TreadAnimationRate = 2.0\r\n"
 	"  End\r\n"
 	"  Body = ActiveBody ModuleTag_02\r\n"
@@ -394,6 +446,7 @@ const char kObjects[] =
 	"End\r\n"
 	"Object NativeTestProp\r\n"
 	"  EditorSorting = MISC_MAN_MADE\r\n"
+	"  Scale = 1.0\r\n"
 	"  Draw = W3DModelDraw ModuleTag_01\r\n"
 	"    DefaultConditionState\r\n"
 	"      Model = NVProp\r\n"
@@ -432,8 +485,86 @@ std::string emptyCsf()
 	return out;
 }
 
+// A .w3d file (little-endian chunks): a hierarchy of three pivots (the root,
+// TURRET at (1, 0, 2) turned 90 degrees about z, WEAPONA01 at (3, 0, 0.5) on
+// the turret), an HLod NAME on it whose one sub-object, the collision box
+// NAME.TURRETBOX, sits on the turret, and that box. Without hierarchy: a mesh
+// header alone (a render object without bones).
+struct W3DWriter
+{
+	std::string out;
+	void u32(UnsignedInt v) { for (int i = 0; i < 4; ++i) out.push_back(char(v >> (8 * i))); }
+	void f32(float f) { UnsignedInt v; std::memcpy(&v, &f, 4); u32(v); }
+	void name(const std::string &n, size_t size) { std::string f = n; f.resize(size, '\0'); out += f; }
+	void chunk(UnsignedInt id, const std::string &body, bool container)
+	{
+		u32(id);
+		u32(UnsignedInt(body.size()) | (container ? 0x80000000u : 0u));
+		out += body;
+	}
+};
+
+std::string syntheticW3D(const std::string &modelName, bool hierarchy)
+{
+	W3DWriter file;
+	if (!hierarchy)
+	{
+		W3DWriter header;
+		header.u32(0x00040002); header.u32(0);
+		header.name(modelName, 16); header.name("", 16);
+		for (int i = 0; i < 9; ++i) header.u32(0);
+		for (int i = 0; i < 10; ++i) header.f32(0.0f);
+		W3DWriter mesh;
+		mesh.chunk(0x1F, header.out, false);			// W3D_CHUNK_MESH_HEADER3
+		file.chunk(0x0, mesh.out, true);					// W3D_CHUNK_MESH
+		return file.out;
+	}
+	W3DWriter header;
+	header.u32(0x00040001); header.name(modelName, 16); header.u32(3);
+	header.f32(0); header.f32(0); header.f32(0);
+	W3DWriter pivots;
+	auto pivot = [&pivots](const char *n, UnsignedInt parent, float x, float y, float z, float qz, float qw) {
+		pivots.name(n, 16); pivots.u32(parent);
+		pivots.f32(x); pivots.f32(y); pivots.f32(z);
+		pivots.f32(0); pivots.f32(0); pivots.f32(0);
+		pivots.f32(0); pivots.f32(0); pivots.f32(qz); pivots.f32(qw);
+	};
+	pivot("RootTransform", 0xffffffffu, 0, 0, 0, 0, 1);
+	pivot("TURRET", 0, 1, 0, 2, 0.70710678f, 0.70710678f);
+	pivot("WEAPONA01", 1, 3, 0, 0.5f, 0, 1);
+	W3DWriter tree;
+	tree.chunk(0x101, header.out, false);					// W3D_CHUNK_HIERARCHY_HEADER
+	tree.chunk(0x102, pivots.out, false);					// W3D_CHUNK_PIVOTS
+	file.chunk(0x100, tree.out, true);						// W3D_CHUNK_HIERARCHY
+
+	const std::string boxName = modelName + ".TURRETBOX";
+	W3DWriter hlodHeader;
+	hlodHeader.u32(0x00010000); hlodHeader.u32(1); hlodHeader.name(modelName, 16); hlodHeader.name(modelName, 16);
+	W3DWriter arrayHeader;
+	arrayHeader.u32(1); arrayHeader.f32(0.0f);
+	W3DWriter sub;
+	sub.u32(1); sub.name(boxName, 32);
+	W3DWriter lod;
+	lod.chunk(0x703, arrayHeader.out, false);			// W3D_CHUNK_HLOD_SUB_OBJECT_ARRAY_HEADER
+	lod.chunk(0x704, sub.out, false);							// W3D_CHUNK_HLOD_SUB_OBJECT
+	W3DWriter hlod;
+	hlod.chunk(0x701, hlodHeader.out, false);			// W3D_CHUNK_HLOD_HEADER
+	hlod.chunk(0x702, lod.out, true);							// W3D_CHUNK_HLOD_LOD_ARRAY
+	file.chunk(0x700, hlod.out, true);						// W3D_CHUNK_HLOD
+
+	W3DWriter box;
+	box.u32(0x00010000); box.u32(0); box.name(boxName, 32); box.u32(0);
+	for (int i = 0; i < 6; ++i) box.f32(1.0f);
+	file.chunk(0x740, box.out, false);						// W3D_CHUNK_BOX
+	return file.out;
+}
+
 void writeFixture(const std::filesystem::path &root)
 {
+	// The models the synthetic objects name, as W3DFileSystem finds them.
+	writeFile(root, "Art/W3D/nvtank.w3d", syntheticW3D("NVTANK", true));
+	writeFile(root, "Art/W3D/nvtank_d.w3d", syntheticW3D("NVTANK_D", true));
+	writeFile(root, "Art/W3D/nvprop.w3d", syntheticW3D("NVPROP", false));
 	for (const xfer_crc_inputs::IniFile &file : xfer_crc_inputs::kIniFiles)
 		writeFile(root, std::string("Data/INI/") + file.name, std::string(file.data, file.size));
 	writeFile(root, "Data/INI/GameLOD.ini", kGameLOD);
@@ -758,7 +889,48 @@ int checkMap()
 	check(vehicles == 1 && props == 1, "one vehicle and one prop were spawned from the map");
 	check(placed, "spawned objects stand on the ground");
 	check(owned, "the vehicle belongs to the human player (its team)");
-	check(drawn, "spawned objects have drawables (null W3D draw modules)");
+	check(drawn, "spawned objects have drawables");
+
+	// The headless W3DModelDraw reads the bones of the fixture's models: the
+	// launch bone through the turret, the turret pivot, a public bone found as
+	// a sub-object (on the turret bone), and no bones for a bare mesh.
+	auto near3 = [](const Coord3D &c, Real x, Real y, Real z) {
+		return std::fabs(c.x - x) < 1e-4f && std::fabs(c.y - y) < 1e-4f && std::fabs(c.z - z) < 1e-4f;
+	};
+	bool launch = false, turret = false, subObject = false, mesh = false;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		const Drawable *draw = obj->getDrawable();
+		if (draw == nullptr)
+			continue;
+		if (obj->getTemplate()->getName() == "NativeTestObject")
+		{
+			Matrix3D m(true);
+			Coord3D rot = { -1, -1, -1 }, pitch = { -1, -1, -1 };
+			if (draw->getProjectileLaunchOffset(PRIMARY_WEAPON, 0, &m, TURRET_MAIN, &rot, &pitch))
+			{
+				const Vector3 t = m.Get_Translation();
+				const Coord3D c = { t.X, t.Y, t.Z };
+				std::printf("map: launch bone (%g, %g, %g), turret pivot (%g, %g, %g), %d barrel(s)\n",
+					c.x, c.y, c.z, rot.x, rot.y, rot.z, draw->getBarrelCount(PRIMARY_WEAPON));
+				launch = near3(c, 1.0f, 3.0f, 2.5f) && draw->getBarrelCount(PRIMARY_WEAPON) == 1;
+				turret = near3(rot, 1.0f, 0.0f, 2.0f) && near3(pitch, 0.0f, 0.0f, 0.0f);
+			}
+			Coord3D box;
+			subObject = draw->getPristineBonePositions("TurretBox", 0, &box, nullptr, 1) == 1 && near3(box, 1.0f, 0.0f, 2.0f);
+		}
+		else if (obj->getTemplate()->getName() == "NativeTestProp")
+		{
+			Matrix3D m(true);
+			Coord3D pos;
+			mesh = !draw->getProjectileLaunchOffset(PRIMARY_WEAPON, 0, &m, TURRET_INVALID, nullptr, nullptr)
+				&& draw->getPristineBonePositions("TurretBox", 0, &pos, nullptr, 1) == 0;
+		}
+	}
+	check(launch, "the tank's launch bone is WEAPONA01 through the turret at (1, 3, 2.5), one barrel");
+	check(turret, "the turret pivot is the TURRET bone at (1, 0, 2)");
+	check(subObject, "a public bone without a pivot is found as the sub-object on the turret bone");
+	check(mesh, "a bare mesh has no bones");
 	return failures;
 }
 
@@ -1197,6 +1369,26 @@ int main(int argc, char **argv)
 	{
 		if (skirmishEnded == 0)
 		{
+		if (s_retail && std::getenv("RTS_PRINT_LAUNCH_BONES") && TheGameLogic)
+		{
+			// The pristine primary launch offset (the cached bones the game used) of
+			// one object per template, for a cross-check against the .w3d files.
+			std::vector<std::string> seen;
+			for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			{
+				const Drawable *draw = obj->getDrawable();
+				const std::string name = obj->getTemplate()->getName().str();
+				if (!draw || std::find(seen.begin(), seen.end(), name) != seen.end())
+					continue;
+				Matrix3D m(true);
+				if (draw->getProjectileLaunchOffset(PRIMARY_WEAPON, 0, &m, TURRET_INVALID, nullptr, nullptr))
+				{
+					seen.push_back(name);
+					const Vector3 t = m.Get_Translation();
+					std::printf("bones: %s primary launch offset (%.6f, %.6f, %.6f), scale %g\n", name.c_str(), t.X, t.Y, t.Z, draw->getScale());
+				}
+			}
+		}
 			skirmishFailures = checkSkirmish();
 			// Leave the game as the menus do, so the recorder finishes the replay
 			// (its header gets the end time and frame count).
@@ -1205,6 +1397,15 @@ int main(int argc, char **argv)
 		}
 		std::printf("skirmish: game cleared (%s), replay in %s\n", TheGameLogic->isInGame() ? "still in game" : "out of the game",
 			TheRecorder->getReplayDir().str());
+	}
+
+	if (s_retail && headless::w3d::isInitialized())
+	{
+		// The model data the headless W3DModelDraw loaded for logic's bone queries.
+		const headless::w3d::Stats &w3d = headless::w3d::stats();
+		std::printf("w3d: %d file(s) loaded, %d model(s) created, %d model name(s) without a prototype, "
+			"%d sub-object bone lookup(s) past LOD 0\n", w3d.filesLoaded, w3d.modelsCreated, w3d.modelsMissing,
+			w3d.subObjectLodIndexBeyondLod0);
 	}
 
 	// GameMain and WinMain teardown.
@@ -1256,6 +1457,12 @@ int main(int argc, char **argv)
 		std::printf("engine: FAIL: %d unexpected assertion(s)\n", s_unexpectedAssertions);
 		++failures;
 	}
+	if (s_nativeGapAssertions != 0)
+	{
+		// The model bones load natively since batch 14: a gap is a regression.
+		std::printf("engine: FAIL: %d native gap assertion(s) (KNOWN GAP above)\n", s_nativeGapAssertions);
+		++failures;
+	}
 	for (const ExpectedAssertion &e : kExpectedAssertions)
 	{
 		if (s_retail)
@@ -1268,8 +1475,13 @@ int main(int argc, char **argv)
 		}
 	}
 	if (s_nativeGapAssertions != 0)
-		std::printf("engine: KNOWN GAP: %d assertion(s) from native gaps (projectile launch bones without W3D models); "
+	{
+		std::printf("engine: KNOWN GAP: %d assertion(s) from native gaps (logic reading W3D model bones that did not load); "
 			"the simulation differs from the Windows client's there\n", s_nativeGapAssertions);
+		for (int g = 0; g < kNativeGapCount; ++g)
+			if (s_nativeGapSeen[g] != 0)
+				std::printf("engine: KNOWN GAP:   %d x '%s'\n", s_nativeGapSeen[g], kNativeGapAssertions[g]);
+	}
 	if (failures != 0)
 		return 1;
 	std::printf("engine: PASS: %d of %d subsystems, %d expected assertion(s) (%s build)\n",

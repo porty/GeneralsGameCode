@@ -69,6 +69,9 @@
 #else
 #define RTS_VC6_DOUBLE_ARG(x) x
 #endif
+#if RTS_WWMATH_VC6_FLOAT_MATH
+#include <limits.h>
+#endif
 
 #if USE_DETERMINISTIC_MATH
 #include "gmath.h"
@@ -343,6 +346,24 @@ WWINLINE float WWMath::Inv_Sqrt_Legacy(float a)
 	}
 
 	return retval;
+
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	// Native builds: the x87 sequence above, step for step. The game runs it at
+	// 24-bit precision control (setFPMode), where each x87 operation rounds to
+	// float as float arithmetic does: the bit-trick first estimate and three
+	// Newton steps, not 1/sqrt.
+	const unsigned int abits = std::bit_cast<unsigned int>(a);
+	const float y0 = std::bit_cast<float>(abits - 0x800000u);			// a/2
+	float x = std::bit_cast<float>((0xbe6eb508u - abits) >> 1);			// first estimate
+	float y = (x * x) * y0;
+	float r = 1.5f - y;
+	y = (y * r) * r;
+	x = x * r;
+	r = 1.5f - y;
+	y = (y * r) * r;
+	x = x * r;
+	r = 1.5f - y;
+	return x * r;
 
 #else
 	return 1.0f / (float)sqrt((double)a);
@@ -1061,6 +1082,11 @@ WWINLINE long WWMath::Float_To_Long(float f)
 	}
 	return i;
 
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	// Native builds: fistp rounds to nearest (even) in the game's rounding mode,
+	// into 32 bits (the integer indefinite 0x80000000 when out of range).
+	return (f >= -2147483648.0f && f < 2147483648.0f) ? (long)(int)lrintf(f) : (long)INT_MIN;
+
 #else
 	return (long)f;
 #endif
@@ -1078,6 +1104,9 @@ WWINLINE long WWMath::Float_To_Long(double f)
 		fistp dword ptr [retval]
 	}
 	return retval;
+
+#elif RTS_WWMATH_VC6_FLOAT_MATH
+	return (f >= -2147483648.0 && f < 2147483648.0) ? (long)(int)lrint(f) : (long)INT_MIN;
 
 #else
 	return (long)f;

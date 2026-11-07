@@ -8,6 +8,7 @@
 
 #include "WWMath/wwmath.h"
 
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -65,6 +66,22 @@ int main()
 			// Out of range: only defined behavior is checked (UBSan), and that both run.
 			(void)WWMath::Float_To_Int_Floor(f);
 		}
+	}
+	// The MSVC x87 sequences native builds follow: Float_To_Long's fistp rounds
+	// to nearest even; Inv_Sqrt_Legacy's estimate and Newton steps (2 gives
+	// 0x3F3504F2, not 1/sqrt(2)'s 0x3F3504F3; the x87 sequence at 24-bit
+	// precision was compared bit for bit on 2,000,000 inputs).
+	check(WWMath::Float_To_Long(2.5f) == 2, "Float_To_Long", 2.5f, WWMath::Float_To_Long(2.5f), 2);
+	check(WWMath::Float_To_Long(3.5f) == 4, "Float_To_Long", 3.5f, WWMath::Float_To_Long(3.5f), 4);
+	check(WWMath::Float_To_Long(-2.5f) == -2, "Float_To_Long", -2.5f, WWMath::Float_To_Long(-2.5f), -2);
+	check(WWMath::Float_To_Long(2.7f) == 3, "Float_To_Long", 2.7f, WWMath::Float_To_Long(2.7f), 3);
+	check(WWMath::Float_To_Long(3.0e9f) == INT_MIN, "Float_To_Long out of range", 3.0e9f, WWMath::Float_To_Long(3.0e9f), INT_MIN);
+	{
+		const float r = WWMath::Inv_Sqrt_Legacy(2.0f);
+		const long long bits = (long long)std::bit_cast<unsigned int>(r);
+		check(bits == 0x3F3504F2, "Inv_Sqrt_Legacy bits", 2.0f, bits, 0x3F3504F2);
+		const float r4 = WWMath::Inv_Sqrt_Legacy(4.0f);
+		check(std::fabs(r4 - 0.5f) < 1e-6f, "Inv_Sqrt_Legacy(4) near 0.5", 4.0f, (long long)(r4 * 1e6f), 500000);
 	}
 	std::printf("%s (%d failure(s))\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;

@@ -249,15 +249,16 @@ const char *const kRetailAssertions[] = {
 	// W3DModelDraw's asset checks (the headless W3DModelDraw makes the same): bones
 	// and animations the INI names that the retail .w3d files lack (infantry
 	// skeletons without the MUZZLEFX bones their weapon states name, AVLaserTnk_D1
-	// without TURRET, CBNRetal04_G.W3D without an animation chunk). A model that
-	// does not load at all ("Model ... not found") is not allowed.
+	// without TURRET, CBNRetal04_G.W3D without an animation chunk), and models
+	// missing from it ("Model ... not found": ZBRprBay_NS, a snowy night state of
+	// a GLA repair bay, has no .w3d file). These patterns only admit the kind:
+	// each distinct message is also checked against the committed list of those
+	// the retail data raises (--asset-baseline; retail.sh passes
+	// Tests/Native/retail_asset_errors_<game>.txt), so a new one fails the run.
 	"*** ASSET ERROR: public bone",
 	"*** ASSET ERROR: No fx bone named",
 	"*** ASSET ERROR: TurretBone",
 	"*** ASSET ERROR: animation",
-	// ZBRprBay_NS (a snowy night state of a GLA repair bay) has no .w3d file in
-	// the retail data. Retail coverage runs also check that no model went
-	// missing (the w3d statistics line).
 	"*** ASSET ERROR: Model",
 	// --ai-vs-ai: the local player observes. Player::initFromDict finds no
 	// skirmish side for the observer's side and makes it a non-skirmish player,
@@ -309,6 +310,16 @@ bool s_afterMismatch = false;			///< a replay's simulation has left the recorded
 int s_assertionsAfterMismatch = 0;
 int s_nativeGapSeen[kNativeGapCount] = {};
 bool s_retail = false;
+// --asset-baseline FILE: the asset errors (above) and model names without a
+// prototype the retail data is known to raise, one per line; any other fails.
+std::string s_assetBaseline;
+std::vector<std::string> s_assetErrors;	///< distinct, in first-seen order
+
+void recordAssetError(const std::string &error)
+{
+	if (std::find(s_assetErrors.begin(), s_assetErrors.end(), error) == s_assetErrors.end())
+		s_assetErrors.push_back(error);
+}
 #ifdef DEBUG_CRASHING
 const bool kAssertionsCompiled = true;
 #else
@@ -352,6 +363,13 @@ void crashHandler(const char *message)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
+			if (const char *asset = std::strstr(message, "*** ASSET ERROR"))
+			{
+				std::string error(asset);
+				while (!error.empty() && (error.back() == '\n' || error.back() == '\r'))
+					error.pop_back();
+				recordAssetError(error);
+			}
 			for (int g = 0; g < kNativeGapCount; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
 					++s_nativeGapSeen[g];
@@ -1311,6 +1329,13 @@ int main(int argc, char **argv)
 			s_aiVsAi = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
 			s_continueAfterMismatch = true, extra.push_back(argv[i]);
+		else if (std::strcmp(argv[i], "--asset-baseline") == 0 && i + 1 < argc)
+		{
+			// Absolute: the engine process runs in another directory.
+			std::error_code ec;
+			s_assetBaseline = run ? std::string(argv[i + 1]) : fs::absolute(argv[i + 1], ec).string();
+			extra.push_back(argv[i]), extra.push_back(s_assetBaseline), ++i;
+		}
 		else if (run)
 			continue; // game options, parsed by CommandLine
 		else
@@ -1522,6 +1547,8 @@ int main(int argc, char **argv)
 		std::printf("w3d: %d file(s) loaded, %d model(s) created, %d model name(s) without a prototype, "
 			"%d sub-object bone lookup(s) past LOD 0\n", w3d.filesLoaded, w3d.modelsCreated, w3d.modelsMissing,
 			w3d.subObjectLodIndexBeyondLod0);
+		for (const std::string &name : w3d.missingNames)
+			recordAssetError("model name without a prototype: " + name);
 	}
 
 	// GameMain and WinMain teardown.
@@ -1578,6 +1605,47 @@ int main(int argc, char **argv)
 		// The model bones load natively since batch 14: a gap is a regression.
 		std::printf("engine: FAIL: %d native gap assertion(s) (KNOWN GAP above)\n", s_nativeGapAssertions);
 		++failures;
+	}
+	if (s_retail)
+	{
+		// Each asset error, for comparing with (or re-deriving) the baseline:
+		//   grep -h '^engine: asset error: ' LOGS | sed 's/^engine: asset error: //' | sort -u
+		std::vector<std::string> baseline;
+		bool baselineRead = false;
+		if (!s_assetBaseline.empty())
+		{
+			std::ifstream in(s_assetBaseline);
+			baselineRead = bool(in);
+			for (std::string line; std::getline(in, line);)
+			{
+				while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+					line.pop_back();
+				if (!line.empty() && line[0] != '#')
+					baseline.push_back(line);
+			}
+			if (!baselineRead)
+			{
+				std::printf("engine: FAIL: cannot read the asset baseline %s\n", s_assetBaseline.c_str());
+				++failures;
+			}
+		}
+		// RTS_ASSET_BASELINE_RECORD=1: print them without judging (re-deriving it).
+		const bool record = std::getenv("RTS_ASSET_BASELINE_RECORD") != nullptr;
+		int unlisted = 0;
+		for (const std::string &error : s_assetErrors)
+		{
+			const bool listed = std::find(baseline.begin(), baseline.end(), error) != baseline.end();
+			std::printf("engine: asset error: %s\n", error.c_str());
+			if (baselineRead && !listed && !record)
+			{
+				std::printf("engine: FAIL: asset error not in the baseline: %s\n", error.c_str());
+				++unlisted;
+			}
+		}
+		if (unlisted != 0)
+			++failures;
+		std::printf("engine: %d distinct asset error(s)%s\n", int(s_assetErrors.size()),
+			baselineRead ? (unlisted ? ", some not in the baseline" : ", all in the baseline") : " (no baseline)");
 	}
 	for (const ExpectedAssertion &e : kExpectedAssertions)
 	{

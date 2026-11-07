@@ -51,6 +51,7 @@ struct Stats
 	Int filesLoaded = 0;
 	Int modelsCreated = 0;
 	Int modelsMissing = 0;
+	std::vector<std::string> missingNames;	///< the distinct names behind modelsMissing, in first-seen order
 	Int subObjectLodIndexBeyondLod0 = 0; ///< findSingleSubObj's Get_Sub_Object_Bone_Index(0, i) past LOD 0
 };
 const Stats &stats();

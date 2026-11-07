@@ -143,6 +143,12 @@ add_test(NAME native_retail_zh_coverage
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_coverage 2000)
 set_tests_properties(native_retail_zh_coverage PROPERTIES
  TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_coverage.sh: FAIL")
+# The Battlemaster launch bone the batch 14 notes give, re-derived from the
+# retail NVBtMstr.w3d's hierarchy by an independent evaluation (Python).
+add_test(NAME native_retail_zh_battlemaster_bone
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/retail_battlemaster_bone.py)
+set_tests_properties(native_retail_zh_battlemaster_bone PROPERTIES
+ SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "FAIL")
 # Replays recorded by Windows (retail VC6 clients, the GeneralsReplays
 # submodule): each played to its end with --continue-after-mismatch, natively
 # not CRC-equal to VC6; checks that real multiplayer games run without crashes

@@ -14,6 +14,7 @@
 #include "WWLib/wwstring.h"
 #include "WWMath/wwmath.h"
 
+#include <algorithm>
 #include <cctype>
 #include <map>
 
@@ -303,6 +304,9 @@ std::unique_ptr<Model> Model::create(const char *name, Real scale)
 	if (proto == nullptr)
 	{
 		++s_registry->stats.modelsMissing;
+		std::vector<std::string> &names = s_registry->stats.missingNames;
+		if (std::find(names.begin(), names.end(), std::string(name)) == names.end())
+			names.push_back(name);
 		return nullptr;
 	}
 	++s_registry->stats.modelsCreated;

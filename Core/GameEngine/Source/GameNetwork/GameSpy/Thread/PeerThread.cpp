@@ -2858,7 +2858,7 @@ static void listingGamesCallback(PEER peer, PEERBool success, const char * name,
 	DEBUG_ASSERTCRASH(name || msg==PEER_CLEAR || msg==PEER_COMPLETE, ("Game has no name!"));
 	if (!t || !success || (!name && (msg == PEER_ADD || msg == PEER_UPDATE)))
 	{
-		DEBUG_LOG(("Bailing from listingGamesCallback() - success=%d, name=%p, server=%p, msg=%p", success, name, server, msg));
+		DEBUG_LOG(("Bailing from listingGamesCallback() - success=%d, name=%p, server=%p, msg=%X", success, name, server, msg));
 		return;
 	}
 	if (!name)

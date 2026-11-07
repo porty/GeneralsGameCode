@@ -1319,6 +1319,19 @@ int main(int argc, char **argv)
 
 	if (!run)
 	{
+		// The engine runs in its run directory (or the install overlay), set by the
+		// -setCwd the driver passes first; a caller's -setCwd or -useCwd (parsed
+		// later, CommandLine.cpp parseSetCwd/parseUseCwd) would move it, into the
+		// install for one, where the engine writes some files. Refused, matched as
+		// CommandLine matches options (without case).
+		for (const std::string &option : extra)
+		{
+			if (stricmp(option.c_str(), "-setCwd") == 0 || stricmp(option.c_str(), "-useCwd") == 0)
+			{
+				std::printf("engine: FAIL: %s is not accepted: the driver sets the working directory\n", option.c_str());
+				return 2;
+			}
+		}
 		// Checked before anything is created: retail data is only read, so the
 		// run's directory may neither lie inside the install nor contain it.
 		const bool ownRoot = root.empty();

@@ -23,6 +23,21 @@ for root in "$data" "$data/Data" "$data/sub/dir" "$scratch"; do
 		fail=1
 	fi
 done
+# Options that would move the engine's working directory (into the install,
+# say) are refused before anything is created.
+for opt in -setCwd -SETCWD -useCwd; do
+	"$exe" --data "$data" --root "$scratch/cwd" --frames 1 $opt "$data" -logAssets > "$scratch/out.txt" 2>&1
+	rc=$?
+	if [ $rc -ne 2 ] || ! grep -q "is not accepted" "$scratch/out.txt" || [ -e "$scratch/cwd" ]; then
+		echo "root_guard: FAIL: '$opt' was not refused before the run (exit $rc)"
+		cat "$scratch/out.txt"
+		fail=1
+	fi
+done
+if [ -e "$data/PreloadedAssets.txt" ]; then
+	echo "root_guard: FAIL: something was written into the install"
+	fail=1
+fi
 # A caller's --root that already holds files keeps them (synthetic run).
 keep="$scratch/keep"
 mkdir -p "$keep"

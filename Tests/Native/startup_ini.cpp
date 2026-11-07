@@ -8,6 +8,7 @@
 #include "Headless/headless_startup.h"
 
 #include "Common/FileSystem.h"
+#include "Common/GameCommon.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Lib/BaseType.h"
@@ -45,6 +46,7 @@ struct TestBlock
 	Short shortValue = 0;
 	UnsignedShort unsignedShortValue = 0;
 	Real positive = 0;
+	VeterancyLevelFlags veterancy = 0;
 };
 
 const char *const kIndexNames[] = { "Zero", "One", "Two", nullptr };
@@ -76,6 +78,7 @@ const FieldParse kTestFields[] =
 	{ "Short",         INI::parseShort,              nullptr,     offsetof(TestBlock, shortValue) },
 	{ "UnsignedShort", INI::parseUnsignedShort,      nullptr,     offsetof(TestBlock, unsignedShortValue) },
 	{ "Positive",      INI::parsePositiveNonZeroReal, nullptr,    offsetof(TestBlock, positive) },
+	{ "Veterancy",     INI::parseVeterancyLevelFlags, nullptr,    offsetof(TestBlock, veterancy) },
 	{ nullptr,         nullptr,                      nullptr,     0 }
 };
 
@@ -179,11 +182,13 @@ int main()
 		"  Short = -32768\r\n"
 		"  UnsignedShort = 65535\r\n"
 		"  Positive = 0.125\r\n"
+		"  Veterancy = -REGULAR\r\n"
 		"end\r\n"
 		"Test Second\n"
 		"  Int=7\n"
 		"  Bits = +B\n"
 		"  Bits = -A\n"
+		"  Veterancy = NONE +REGULAR +ELITE\n"
 		"End"); // no trailing newline
 
 	startup.initFileSystems();
@@ -210,9 +215,14 @@ int main()
 		CHECK(b.list.size() == 3 && b.list[2].compare("z") == 0);
 		CHECK(b.byteValue == 255 && b.shortValue == -32768 && b.unsignedShortValue == 65535);
 		CHECK(near(b.positive, 0.125f));
+		// The shipped x86 layout: LEVEL_REGULAR is bit 31 ("1 << (0 - 1)" on x86), the others bits 0-2.
+		CHECK(b.veterancy == 0x7fffffffu);
+		CHECK(!getVeterancyLevelFlag(b.veterancy, LEVEL_REGULAR) && getVeterancyLevelFlag(b.veterancy, LEVEL_VETERAN));
+		CHECK(getVeterancyLevelFlag(VETERANCY_LEVEL_FLAGS_ALL, LEVEL_REGULAR)); // DieModule's default
 		const TestBlock &c = s_blocks[1];
 		CHECK(c.intValue == 7);
 		CHECK(c.bits == (1u << 1)); // +B on 0, then -A
+		CHECK(c.veterancy == 0x80000002u);
 	}
 	CHECK(s_crashes == 0);
 

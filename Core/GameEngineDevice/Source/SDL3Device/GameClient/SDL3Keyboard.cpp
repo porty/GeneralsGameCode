@@ -73,7 +73,7 @@ const ScancodeMap kScancodes[] =
 
 } // namespace
 
-SDL3Keyboard::SDL3Keyboard() : m_head(0), m_count(0)
+SDL3Keyboard::SDL3Keyboard() : m_head(0), m_count(0), m_overflowed(FALSE)
 {
 }
 
@@ -97,8 +97,13 @@ Bool SDL3Keyboard::addEvent(const SDL_Event &event)
 	if (event.key.repeat)
 		return FALSE;
 	const UnsignedByte key = translateScancode(event.key.scancode);
-	if (key == KEY_NONE || m_count == QUEUE_SIZE)
+	if (key == KEY_NONE)
 		return FALSE;
+	if (m_count == QUEUE_SIZE)
+	{
+		m_overflowed = TRUE;
+		return FALSE;
+	}
 	QueuedKey &q = m_queue[(m_head + m_count) % QUEUE_SIZE];
 	q.key = key;
 	q.down = event.type == SDL_EVENT_KEY_DOWN;
@@ -110,6 +115,15 @@ void SDL3Keyboard::getKey(KeyboardIO *key)
 {
 	// As DirectInputKeyboard::getKey: one key, KEY_NONE when none is left.
 	key->key = KEY_NONE;
+	if (m_overflowed)
+	{
+		// Some events were dropped: the queued ones are stale too.
+		m_overflowed = FALSE;
+		m_head = 0;
+		m_count = 0;
+		key->key = KEY_LOST;
+		return;
+	}
 	if (m_count == 0)
 		return;
 	const QueuedKey &q = m_queue[m_head];

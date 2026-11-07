@@ -38,6 +38,13 @@ SDL3Mouse::~SDL3Mouse()
 void SDL3Mouse::init()
 {
 	Mouse::init();
+	initDevice();
+}
+
+void SDL3Mouse::initDevice()
+{
+	// As Win32Mouse::init: the events carry the cursor position, not deltas.
+	m_inputMovesAbsolute = TRUE;
 }
 
 void SDL3Mouse::initCursorResources()
@@ -103,10 +110,11 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 		case SDL_EVENT_MOUSE_BUTTON_UP:
 		{
-			// As Win32Mouse::translateEvent: down, up, or a double click (the
-			// second click of a pair; Windows sends WM_*BUTTONDBLCLK instead of a down).
+			// As Win32Mouse::translateEvent: down, up, or a double click. Windows
+			// sends WM_*BUTTONDBLCLK for the second click of a pair and a plain down
+			// for the third, so even click counts are double clicks.
 			const Bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-			const MouseButtonState state = down ? (event.button.clicks >= 2 ? MBS_DoubleClick : MBS_Down) : MBS_Up;
+			const MouseButtonState state = down ? ((event.button.clicks % 2) == 0 ? MBS_DoubleClick : MBS_Down) : MBS_Up;
 			if (event.button.button == SDL_BUTTON_LEFT)
 				io.leftState = state;
 			else if (event.button.button == SDL_BUTTON_RIGHT)

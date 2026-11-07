@@ -36,7 +36,10 @@ public:
 	virtual Bool getCapsState() override;
 
 	// An SDL key event (SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP); others are ignored.
-	// Returns whether it was queued.
+	// Returns whether it was queued. When the queue is full the event is dropped
+	// and the next getKey reports KEY_LOST, so Keyboard resets its key states
+	// (as after a lost DirectInput device) instead of keeping a key down whose
+	// key-up was lost.
 	Bool addEvent(const SDL_Event &event);
 	// The KeyDefs.h code of an SDL scan code (SDL_Scancode), KEY_NONE if none.
 	static UnsignedByte translateScancode(Int sdlScancode);
@@ -54,4 +57,5 @@ private:
 	QueuedKey m_queue[QUEUE_SIZE];
 	Int m_head;		///< next to read
 	Int m_count;	///< queued
+	Bool m_overflowed;	///< a key event was dropped: report KEY_LOST, as a lost DirectInput device
 };

@@ -8,6 +8,8 @@
 
 #include "Headless/headless_startup.h"
 
+#include "Common/GlobalData.h"
+
 #if RTS_HAVE_SDL3_DEVICE
 #include "SDL3Device/GameClient/SDL3Keyboard.h"
 #include "SDL3Device/GameClient/SDL3Mouse.h"
@@ -144,6 +146,59 @@ void testSDL3()
 	check(n == 5 && io[4].wheelPos == -120, "a wheel notch toward the user is -120 (WHEEL_DELTA)");
 	check(mouse.readEvent(&io[0]) == MOUSE_NONE, "the buffer is empty after");
 
+	// Mouse::update collects the device's buffered events (Mouse::updateMouseData);
+	// SDL3Mouse's device init makes their positions absolute (as Win32Mouse).
+	struct ProbeMouse : SDL3Mouse
+	{
+		Bool absolute() const { return m_inputMovesAbsolute; }
+		Int eventsThisFrame() const { return m_eventsThisFrame; }
+	} probe;
+	probe.initDevice();
+	window.setInput(&keyboard, &probe);
+	for (int i = 0; i < 3; ++i)
+	{
+		SDL_Event move;
+		SDL_zero(move);
+		move.type = SDL_EVENT_MOUSE_MOTION;
+		move.motion.x = 321.0f + i;
+		move.motion.y = 123.0f;
+		SDL_PushEvent(&move);
+	}
+	window.pumpEvents();
+	probe.update();
+	MouseIO left;
+	check(probe.absolute() && probe.eventsThisFrame() == 3 && probe.readEvent(&left) == MOUSE_NONE,
+		"Mouse::update takes the device's three events, as absolute positions");
+	window.setInput(&keyboard, &mouse);
+
+	// The third click of a series is a down again, the fourth a double click (Windows).
+	pushButton(SDL_BUTTON_LEFT, true, 5.0f, 5.0f, 3);
+	pushButton(SDL_BUTTON_LEFT, true, 5.0f, 5.0f, 4);
+	window.pumpEvents();
+	MouseIO c3, c4;
+	check(mouse.readEvent(&c3) == MOUSE_OK && c3.leftState == MBS_Down
+		&& mouse.readEvent(&c4) == MOUSE_OK && c4.leftState == MBS_DoubleClick, "click 3 is a down, click 4 a double click");
+
+	// A second create would leak the first window: refused.
+	check(!window.create("second", 320, 200, TRUE) && window.getWindow() != nullptr, "a second create is refused");
+
+	// Overflowing the key queue drops events: the next read is KEY_LOST (Keyboard
+	// then resets its key states), and the stale queued keys are gone.
+	struct RawKeyboard : SDL3Keyboard
+	{
+		UnsignedByte read() { KeyboardIO k; getKey(&k); return k.key; }
+	} raw;
+	SDL_Event e;
+	SDL_zero(e);
+	e.type = SDL_EVENT_KEY_DOWN;
+	e.key.scancode = SDL_SCANCODE_B;
+	e.key.down = true;
+	bool dropped = false;
+	for (int i = 0; i < 300; ++i)
+		dropped = !raw.addEvent(e) || dropped;
+	const UnsignedByte afterOverflow = raw.read();
+	check(dropped && afterOverflow == KEY_LOST && raw.read() == KEY_NONE, "an overflow is reported as KEY_LOST, stale keys dropped");
+
 	SDL_Event quit;
 	SDL_zero(quit);
 	quit.type = SDL_EVENT_QUIT;
@@ -157,6 +212,20 @@ void testSDL3()
 #if RTS_HAVE_OPENAL_AUDIO
 void testOpenAL()
 {
+	{
+		// -noaudio (GlobalData::m_audioOn false): no device is opened.
+		GlobalData *saved = TheWritableGlobalData;
+		GlobalData *noAudio = NEW GlobalData;	// as the startup creates it
+		noAudio->m_audioOn = FALSE;
+		TheWritableGlobalData = noAudio;
+		{
+			OpenALAudioManager silent;
+			silent.openDevice();
+			check(silent.getDevice() == nullptr, "-noaudio opens no OpenAL device");
+		}
+		TheWritableGlobalData = saved;
+		delete noAudio;
+	}
 	OpenALAudioManager audio;
 	audio.openDevice();
 	check(audio.getDevice() != nullptr, "OpenALAudioManager opens a device");

@@ -36,6 +36,8 @@ public:
 	virtual ~SDL3Mouse() override;
 
 	virtual void init() override;
+	// The device part of init (after Mouse::init): positions are absolute.
+	void initDevice();
 	virtual void initCursorResources() override;
 	virtual void setCursor(MouseCursor cursor) override;
 	virtual void setVisibility(Bool visible) override;

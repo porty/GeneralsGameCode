@@ -37,6 +37,9 @@ SDL3Window::~SDL3Window()
 
 Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed)
 {
+	// One window per object: a second create would leak the first.
+	if (m_window)
+		return FALSE;
 	if (!m_initialized)
 	{
 		if (!SDL_Init(SDL_INIT_VIDEO))

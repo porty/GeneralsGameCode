@@ -36,7 +36,8 @@ public:
 	SDL3Window();
 	~SDL3Window();
 
-	// SDL_Init(VIDEO) and the window; false (and the SDL error) on failure.
+	// SDL_Init(VIDEO) and the window; false (and the SDL error) on failure, and
+	// false if this object already has a window (destroy() it first).
 	Bool create(const char *title, Int width, Int height, Bool windowed);
 	void destroy();
 	SDL_Window *getWindow() const { return m_window; }

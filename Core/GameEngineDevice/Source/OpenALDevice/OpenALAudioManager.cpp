@@ -21,6 +21,8 @@
 
 #include "OpenALDevice/OpenALAudioManager.h"
 
+#include "Common/GlobalData.h"
+
 #include <AL/al.h>
 #include <AL/alc.h>
 
@@ -98,6 +100,9 @@ void OpenALAudioManager::unselectProvider()
 void OpenALAudioManager::openDevice()
 {
 	if (m_device)
+		return;
+	// -noaudio: no device, as MilesAudioManager::openDevice.
+	if (TheGlobalData && !TheGlobalData->m_audioOn)
 		return;
 	enumerateDevices();
 	// The selected provider, else OpenAL's default device.

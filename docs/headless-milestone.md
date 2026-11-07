@@ -1296,3 +1296,146 @@ DXVK-native's D3D8 headers).
   (`RTS_BUILD_OPTION_ASAN` plus `CMAKE_CXX_FLAGS=-fsanitize=undefined`), not to
   presets; batch 12 adds the options and presets.
 - `native_engine_link_check` was a build target, not a test; it is a test now.
+
+## Batch 13: retail data (2026-11-07)
+
+First runs over real game data: the Steam installs of Zero Hour (`Command &
+Conquer Generals - Zero Hour`, with its `ZH_Generals` base archives, registry
+version 1.04) and vanilla Generals (`Command and Conquer Generals`). Machine:
+32 cores, GCC 16.2, Clang (ASan/UBSan, TSan). The installs were only read: runs
+point `-setCwd` at the install (or a reflink copy under `build/retail/`) and
+put the user data elsewhere; a file listing (names, sizes, mtimes) of the copy
+was unchanged afterwards.
+
+### What runs
+
+| Run | Zero Hour | Generals |
+| --- | --- | --- |
+| BIG archives mounted, `GameEngine::init` (46 of 46 subsystems), shell map frames | yes, ~2 s (non-debug) | yes |
+| INI CRC at the end of init (`m_iniCRC`) | 0xFEAAE3F3 | 0x98FA8CC7 |
+| Retail INI CRC checkpoint (`RETAIL_COMPATIBLE_CRC`, before TheUpgradeCenter) | 0x6209AF6E matched: the name key check ran | 0xD9A74E13 matched: the name key check ran |
+| Next name key ID there (retail expects) | 2265 (2265) | 1586 (1586) |
+| Object templates, player templates, maps in the map cache | 2115, 15, 150 | 1312, 5, 55 |
+| Skirmish on Tournament Desert (idle local player vs brutal AI, seed 12345) | runs until the AI wins after logic frame 9152 | runs until logic frame 9857 |
+| Logic CRCs of that game, identical across builds | GCC debug+ASan, GCC non-debug, Clang debug+ASan (92 CRCs) | GCC debug, GCC debug+ASan (99 CRCs) |
+| Replay recorded natively, played back (`--replay`), recorder's per-CRC check | no mismatch; also across builds (recorded in one, played in another) | no mismatch |
+
+The BIG file system needed no change: `BIGFileSystem` (portable since
+upstream) reads the archives through `StdLocalFileSystem`, whose
+case-insensitive path walk resolves the engine's `Data\INI\...` names, and
+`getFileListInDirectory` recurses into `ZH_Generals`, so the Steam Zero Hour
+layout mounts the base Generals archives without the registry's install path
+(as the Steam build does on Windows). Archive offsets are 32-bit in the
+format; the largest retail archive is 333 MB.
+
+The negative check works: flipping one recorded CRC in a copy of a replay
+makes the playback stop with "CRC Mismatch in Frame 900" and the driver fail.
+
+### Windows-recorded replays: none
+
+No `.rep` exists on the machine: not in the Steam install directories, not in
+the Proton prefixes under `~/.local/share/Steam/steamapps/compatdata` (the
+Zero Hour prefix has only `Options.ini`, an empty `Maps` and `Save`), not
+anywhere else on the filesystem. The comparison against Windows CRCs has not
+been made. Two reasons it would mismatch today even with a replay:
+1. projectile launch positions (below, known gap);
+2. the configure step says it: GCC is "not CRC-compatible with retail. Retail
+   builds need the VC6 SP6 compiler"; native x86-64 uses SSE arithmetic, the
+   retail game x87 with its own code generation. Matching retail CRCs needs the
+   floating point work done upstream for non-VC6 Windows builds first, or a
+   replay recorded by a non-VC6 Windows build of this tree.
+
+### Fixed
+
+| Problem | Where | Fix |
+| --- | --- | --- |
+| `1UL << (level - 1)` for `LEVEL_REGULAR` is a shift by -1: bit 31 on x86, lost natively (64-bit `unsigned long`), so no DieModule ever applied to a regular unit | `GameCommon.h` veterancy flags (found by UBSan on the first retail INI load) | `veterancyLevelBit`: `1 << ((level - 1) & 31)`, the x86 result everywhere; `native_startup_ini` checks the bits |
+| Name key IDs 159 short of the Windows client before TheUpgradeCenter (science types and upgrade keys are name key IDs and travel in replays) | headless device layer | the headless function lexicon loads W3DFunctionLexicon's table names (no functions); the null draw modules of the W3DModelDraw family create the keys its parsers create; `native_headless_lexicon_names` keeps the names in sync |
+| 4 name keys too many in retail compatible Generals | null draw modules | the 4 modules W3DModuleFactory leaves out there are not registered |
+| NaN converted to `Int` (0 / 0 for an InactiveBody's overkill), undefined; x86 gives INT_MIN, arm64 0 | `SlowDeathBehavior::getProbabilityModifier` (both games; Clang UBSan float-cast-overflow in a long game) | `simulationRealToInt` (`SimulationRealToInt.h`), natively; `native_real_to_int` |
+| Exit-time destructors of function-local statics (`static AudioEventRTS ...`) freed into a deleted null allocator after a real game | `GameMemoryNull.cpp` (sanitizer builds) | natively the null allocator stays published after shutdown (the game allocator effectively does the same) |
+| GCC 16 -O2 folded GameMemory's operator link probe to 0 (`-fassume-sane-operators-new-delete`) | `verifyLinkTester` (RTS_DEBUG at -O2, Tests/Memory `debug_w3d`) | volatile counter and probe natively |
+| Every vanilla Generals engine unit compiling natively (16 did not) | `Generals/Code/GameEngine` | the Zero Hour port's changes carried over; Generals' user data path uses GameData.ini's leaf natively |
+| The headless engine and its tests for Generals | `Tests/Native/gameengine.cmake`, device layer | `native_headless_engine_generals` and its retail tests with `RTS_BUILD_GENERALS` |
+
+Review findings on batch 12, fixed as separate commits: `strict_init_order`
+in the ASan presets (AudioEventRTS's default constructor copied
+`AsciiString::TheEmptyString` during static initialization; the debug
+library's `Debug::Instance` is used before its constructor by design, so the
+presets no longer check init order), PeerThread's `%p` for an `int`, and
+`Cftp::m_findStart` back to `int` on Windows (identical layout). Also found
+by this batch's MinGW comparison: PerfTimer.h's include of GameCommon.h had
+been guarded by an always-true `NO_PERF_TIMERS`, which broke the Windows debug
+build of both W3DAssetManager.cpp units; it is unconditional again.
+
+### Data assertions (debug builds)
+
+The driver allows, over retail data only, the assertions the data or
+upstream's `-headless` path raise identically on Windows (`kRetailAssertions`
+in `engine_main.cpp`): the control bar's window type check; `GeometryIsSmall`
+objects with a radius of 12 (crates, MOAB, nukes); Zero Hour's
+SkirmishScripts.scb naming a "Tech Center" template no object defines (every
+frame); "EXE is different" when playing a replay another build recorded;
+AI scripts' doCommandButton for an owned upgrade; and for Generals,
+ParticleSystem.ini's X/Y rotation fields (compiled out by
+`PARTICLE_USE_XY_ROTATION`), 23 command buttons without
+`NEED_SPECIAL_POWER_SCIENCE`, a generic script named with a stray "1", and the
+load screen Generals' `-headless` never initializes.
+
+### Known gap: projectile launch bones
+
+`Weapon::calcProjectileLaunchPosition` (game logic) takes the launch bone
+from the drawable's W3D model. The null draw modules have no models, so
+natively projectiles start at the launcher's origin, where Windows `-headless`
+(which loads the models) uses the barrel. Every native run counts these
+assertions and prints `engine: KNOWN GAP`. Closing it needs the W3D hierarchy
+and bone data (`.w3d` files in W3D.big) loaded without the renderer: either
+the HTree/HLod loading of `z_ww3d2` made renderer-free, or a logic-side bone
+table. This, not the renderer, is the next blocker for comparing CRCs with
+Windows.
+
+### Tests added
+
+`native_retail_zh_init`, `native_retail_zh_skirmish` (1500 frames, records a
+replay) and `native_retail_zh_replay` (plays it back); the same three for
+Generals when `RTS_BUILD_GENERALS` is on. They use `$RTS_RETAIL_ZH_DIR` /
+`$RTS_RETAIL_GENERALS_DIR` or Steam's default library and are skipped (exit
+77) when neither exists. Label `retail`. Also `native_real_to_int`,
+`native_headless_lexicon_names`, `native_headless_engine_generals`. The
+driver: `native_headless_engine --data DIR [--skirmish MAP] [--replay FILE]
+[--frames N] [--root HOME]`.
+
+### Configurations run (this batch)
+
+| Configuration | Result |
+| --- | --- |
+| `ctest --preset linux-amd64-asan` (GCC 16 ASan+UBSan) | 63 of 63 (retail tests included) |
+| `ctest --preset linux-amd64-clang-asan` | 63 of 63 |
+| `ctest --preset linux-amd64-tsan` (thread label) | 5 of 5 (one run, not the 1,240-run soak) |
+| `linux-amd64-release` (-O2) | 63 of 63 |
+| `linux-amd64-experimental` | 63 of 63 |
+| Generals + Zero Hour, GCC debug with the game allocator (`build/gen-native`) | 66 of 67: `native_headless_main_multi_instance` fails (it assumes the launcher takes no instance before main, which the game allocator's pre-main GameDebugInit does; no preset runs this configuration) |
+| Generals ASan+UBSan (`build/gen-asan`) | retail skirmish (to the game's end) and replay clean |
+| Wine references (`Tests/Native/Reference/reference.sh`) | all four match |
+| MinGW i686 debug, every unit of both games (1767 compilations) | `-fsyntax-only` passes except `WWLib/strtok_r.cpp`, which also fails on the pre-port tree (MinGW 16 declares `strtok_r`); `-E` against this batch's start: only the veterancy helpers (every unit) and ftp.h's restored `int m_findStart` differ, plus the per-commit changes listed in the commit messages |
+
+### Not verified
+
+No Windows build was linked or run; Windows safety rests on the MinGW
+`-fsyntax-only`/`-E` comparisons and reasoning about VC6 and MSVC (the
+veterancy mask adds an `and` with 31 that x86 compilers fold into the shift).
+No Windows-recorded replay was available. Retail data only on Linux x86-64;
+not on arm64 or macOS (the NaN fix matters most there and was not run there).
+The skirmishes used one map, one seed and an idle local player. Memory pool
+sizes were not re-measured on retail data (pools grow by overflow blocks, so
+64-bit object sizes cost memory, not correctness).
+
+### Next
+
+1. Projectile launch bones without the renderer (W3D hierarchy loading), then
+   a replay recorded by a non-VC6 Windows build of this tree, played natively.
+2. More retail coverage: several maps and seeds, AI against AI, campaign
+   maps, save/load over retail data (Xfer of the full game state).
+3. The headless device layer out of `Tests/` into a supported library (it now
+   carries name key compatibility, so a dedicated server or replay checker
+   needs it).

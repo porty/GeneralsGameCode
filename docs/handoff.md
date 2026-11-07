@@ -26,6 +26,20 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
+- Batch 13 (2026-11-07, 32-core machine, retail data available): the
+  headless engine runs over the **retail Steam installs** of Zero Hour and
+  vanilla Generals: BIG archives mounted, `GameEngine::init`, shell map, a
+  Tournament Desert skirmish against a brutal AI to its end, replay recorded
+  and played back with per-CRC checks, logic CRCs identical across GCC/Clang,
+  debug/optimized and ASan builds. Name key IDs and the retail INI CRC
+  checkpoint match the retail clients. Every vanilla Generals engine unit now
+  compiles natively and `native_headless_engine_generals` exists. See
+  `headless-milestone.md`, "Batch 13", for the fixes (veterancy bit 31 on
+  64-bit, name keys, NaN conversion, null allocator at exit, ...).
+  No Windows-recorded replay exists on the machine, so the Windows CRC
+  comparison is still open; the next blocker for it is projectile launch
+  bones (logic reads W3D model bones, which the null draw modules lack).
+
 - Production `GameEngine::init` runs natively on Linux x86_64 over synthetic
   data: 46 subsystems come up, three `GameEngine::update` frames run, and
   `GameLogic::startNewGame` loads a generated map (heights, objects,
@@ -57,15 +71,23 @@ code has to leave Windows behavior and symbol sets identical.
 - VC6 and MSVC builds, a full MinGW link, any Windows run. Windows safety was
   checked by MinGW i686 `-fsyntax-only` and `-E` comparisons against the
   pre-change tree, plus reasoning about VC6.
-- Retail data: no retail `.big` archives or Windows-recorded replays were
-  available, so nothing has been run over real game data. The vanilla
-  Generals tree was not exercised.
+- Retail data (batch 13): run over the Steam installs on Linux x86-64 only.
+  No Windows-recorded replay was available; no CRC was compared with a
+  Windows build. GCC/Clang native builds are not expected to be
+  CRC-compatible with the VC6 retail executable (configure says so), and
+  projectile launch positions differ from Windows until W3D bones load
+  natively.
 - Anything that needs a renderer, audio device, input, window or network peer.
 
 ## Open items from reviews
 
-- **Batch 12 has had no independent review.** Batches 1-11 were each reviewed
-  by a read-only review agent. Do a fresh review of `git log 002aa0ede^..HEAD`.
+- Batch 12 was reviewed (findings fixed in batch 13: strict_init_order,
+  PeerThread `%p`, Cftp layout). **Batch 13 has had no independent review**
+  (`git log 6aa86d1e1..HEAD`), including the Generals engine port commit
+  (657c23788) and the shared-code fixes (GameCommon.h, SlowDeathBehavior,
+  GameMemory/GameMemoryNull, PerfTimer.h, ClientInstance).
+- `native_headless_main_multi_instance` fails in a debug build with the game
+  allocator (no preset): the launcher takes an instance before main there.
 - Known and deliberately deferred: the headless device layer should move out
   of `Tests/` into a supported library; terrain height arithmetic exists twice
   (renderer and headless terrain logic); `WideChar` is 4 bytes natively and
@@ -125,6 +147,13 @@ estimates) are still the best starting scope. Reasonable ordering:
    a no-cost, upstreamable change on Windows), then the first backend.
 
 ## Suggested next steps
+
+Batch 13 update: 1 is done on this machine (all presets run), 2 is done except
+the Windows replay (none available; record one with a non-VC6 Windows build of
+this tree once projectile bones load natively), 3 is done. New first items:
+projectile launch bones without the renderer; more retail coverage (maps,
+seeds, AI vs AI, campaign, save/load); review batch 13.
+
 
 1. Push or bundle the branch; build and run the full suite on the new machine
    across the presets, including TSan and -O2.

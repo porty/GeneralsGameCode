@@ -10,8 +10,14 @@ the W3D, Win32 and Miles devices. `native_headless_engine` runs the production
 over null display, input and audio devices) and, with `--map`
 (`native_headless_map`), loads a synthetic map through
 `GameLogic::startNewGame`, spawns its objects (with null draw modules under
-the W3D names) and runs 30 frames. It draws nothing and plays no sound; it is
-not a playable game ([headless milestone](headless-milestone.md)). The
+the W3D names) and runs 30 frames. Over **retail data** (batch 13) it mounts the
+BIG archives of Zero Hour and vanilla Generals, runs `GameEngine::init` and the
+shell map, plays a skirmish on a retail map against a brutal AI to its end, and
+records and plays back a replay with the recorder's CRC check; the CRCs agree
+across GCC, Clang, debug and optimized builds. No Windows-recorded replay was
+available, and projectile launch positions still differ from Windows (no W3D
+models natively). It draws nothing and plays no sound; it is not a playable
+game ([headless milestone](headless-milestone.md)). The
 renderer (`z_ww3d2`, Direct3D 8) does not build natively; the options are
 studied in [renderer strategy](renderer-strategy.md). Windows 32-bit (VC6,
 MSVC, MinGW) remains the reference build. Progress is measured by
@@ -26,7 +32,8 @@ runner has executed any of these jobs, so the CI matrix is not evidence.
 
 | Host | Preset | What was checked | Status |
 | --- | --- | --- | --- |
-| Linux x86_64 | `linux-amd64-asan`, `linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` (or `linux-amd64-experimental` with the same options) | `ctest -R '^native_'` (58 tests, including `GameEngine::init` and the synthetic map) under GCC 14 ASan+UBSan, Clang 19 ASan+UBSan without precompiled headers and GCC -O2 (RelWithDebInfo, no RTS_DEBUG); the `thread` label under TSan; Tests/Memory and Tests/LZHL are in the set; Tests/Unicode standalone under ASan+UBSan (batch 11) | Run locally |
+| Linux x86_64 | `linux-amd64-asan`, `linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` (or `linux-amd64-experimental` with the same options) | batch 13: `ctest --preset` (63 tests, including `GameEngine::init`, the synthetic map and the 3 retail Zero Hour tests) under GCC 16 ASan+UBSan and Clang ASan+UBSan without precompiled headers, the same set at GCC -O2 (RelWithDebInfo, no RTS_DEBUG) and in `linux-amd64-experimental`; the `thread` label under TSan (one run). Batch 12 ran the then 58 tests with GCC 14 / Clang 19 and hand-set sanitizer options. Tests/Memory and Tests/LZHL are in the set; Tests/Unicode standalone under ASan+UBSan (batch 11) | Run locally |
+| Linux x86_64, retail data | `native_retail_*` (label `retail`; `RTS_RETAIL_ZH_DIR`, `RTS_RETAIL_GENERALS_DIR` or Steam's default library, skipped without) | Zero Hour and vanilla Generals (`RTS_BUILD_GENERALS`): init over the BIG archives, a skirmish recording a replay, its playback with CRC checks; long games (to the AI's win) compared across builds | Run locally (batch 13); no Windows replay compared |
 | Linux arm64 | `linux-arm64-experimental` | Clang cross build (Debian arm64 sysroot) of `native_cpu_detect_test` and its libraries, run under qemu-aarch64 user mode (batch 6) | One test run under emulation; the rest not built |
 | macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
 | macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
@@ -127,6 +134,23 @@ does on Windows builds too:
   `rts_export_debug_symbols()` (CMake `ENABLE_EXPORTS`).
 
 ## Native runtime policies
+
+- Simulation Real to Int conversions that can see NaN or out-of-range values
+  (`Common/SimulationRealToInt.h`, so far SlowDeathBehavior's overkill
+  modifier): the x86 result, INT_MIN, on every CPU. Other such conversions are
+  still the compiler's; Clang's UBSan (float-cast-overflow) finds them.
+- Veterancy flags: `LEVEL_REGULAR` is bit 31 as on x86 (`veterancyLevelBit`).
+- Name keys: the headless device layer creates the name keys the W3D device
+  creates during init (W3DFunctionLexicon's tables, W3DModelDraw's INI
+  parsers), so science and upgrade name key IDs match the Windows client;
+  `native_retail_*_init` checks it in debug builds (RETAIL_COMPATIBLE_CRC).
+- Null allocator (`DISABLE_GAMEMEMORY`, the sanitizer builds): stays usable
+  after `shutdownMemoryManager`, for exit-time destructors.
+- `ClientInstance::release()` (native only) lets a launcher process hand the
+  instance to the process it starts.
+- Vanilla Generals' user data folder: `$XDG_DATA_HOME` (or
+  `~/.local/share`, `~/Library/Application Support` on macOS) plus
+  GameData.ini's `UserDataLeafName`, as Zero Hour uses its registry leaf.
 
 - Headless device layer (`Tests/Native/Headless/device/`): what a native process
   supplies instead of the W3D, Win32 and Miles devices and WinMain. It

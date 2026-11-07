@@ -36,6 +36,10 @@
 
 #pragma once
 
-#ifndef _UNIX
+#if defined(__MINGW32__)
+// MinGW-w64's <string.h> declares the POSIX strtok_r (C linkage), which this
+// replacement implements with the same results; use the library's.
+#include <string.h>
+#elif !defined(_UNIX)
 char *strtok_r(char *strptr, const char *delimiters, char **lasts);
 #endif

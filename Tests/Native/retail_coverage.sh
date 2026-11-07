@@ -35,6 +35,10 @@ Lone_Eagle_ai|Maps\\Lone Eagle\\Lone Eagle.map|31337|--ai-vs-ai" ;;
 esac
 mkdir -p "$root"
 fail=0
+# A run passes only with exit 0, "engine: PASS" and no sanitizer or runtime report.
+run_ok() {
+	[ "$1" -eq 0 ] && grep -q '^engine: PASS' "$2" && ! grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$2"
+}
 first=1
 printf '%s\n' "$cases" > "$root/cases.txt"
 while IFS='|' read -r name map seed mode; do
@@ -44,7 +48,7 @@ while IFS='|' read -r name map seed mode; do
 	sh "$here/retail.sh" "$game" "$exe" "$out" skirmish "$map" "$frames" --seed "$seed" $mode > "$out.log" 2>&1
 	rc=$?
 	grep '^crc:' "$out.log" > "$out.crc"
-	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out.log"; then
+	if ! run_ok $rc "$out.log"; then
 		echo "retail_coverage.sh: FAIL: $name (exit $rc)"; grep -E 'FAIL|KNOWN GAP|runtime error|Sanitizer' "$out.log" | head -5; fail=1; continue
 	fi
 	if ! grep -q ' 0 model name(s) without a prototype' "$out.log"; then
@@ -54,15 +58,19 @@ while IFS='|' read -r name map seed mode; do
 	if [ $first -eq 1 ]; then
 		first=0
 		sh "$here/retail.sh" "$game" "$exe" "$out.again" skirmish "$map" "$frames" --seed "$seed" $mode > "$out.again.log" 2>&1
+		rc=$?
 		grep '^crc:' "$out.again.log" > "$out.again.crc"
-		if ! cmp -s "$out.crc" "$out.again.crc" || [ ! -s "$out.crc" ]; then
+		if ! run_ok $rc "$out.again.log"; then
+			echo "retail_coverage.sh: FAIL: $name: the second run failed (exit $rc)"; fail=1
+		elif ! cmp -s "$out.crc" "$out.again.crc" || [ ! -s "$out.crc" ]; then
 			echo "retail_coverage.sh: FAIL: $name: a second run's CRCs differ"; fail=1
 		else
 			echo "retail_coverage.sh: $name: a second run gave the same CRCs"
 		fi
 	fi
 	sh "$here/retail.sh" "$game" "$exe" "$out.replay" replay "$out" > "$out.replay.log" 2>&1
-	if [ $? -ne 0 ] || ! grep -q 'no CRC mismatch' "$out.replay.log"; then
+	rc=$?
+	if ! run_ok $rc "$out.replay.log" || ! grep -q 'no CRC mismatch' "$out.replay.log"; then
 		echo "retail_coverage.sh: FAIL: $name: the replay did not play back cleanly"; grep -E 'replay:|FAIL' "$out.replay.log" | head -5; fail=1
 	else
 		echo "retail_coverage.sh: $name: $(grep '^replay: played' "$out.replay.log")"

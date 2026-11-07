@@ -64,14 +64,14 @@
 
 //-------------------------------------------------------------------------------------------------
 AudioEventRTS::AudioEventRTS()
-									: m_eventName(AsciiString::TheEmptyString),
+									: m_eventName(),
 										m_priority(AP_NORMAL),
 										m_volume(-1.0),
 										m_timeOfDay(TIME_OF_DAY_AFTERNOON),
 										m_ownerType(OT_INVALID),
 										m_shouldFade(false),
 										m_isLogicalAudio(false),
-										m_filenameToLoad(AsciiString::TheEmptyString),
+										m_filenameToLoad(),
 										m_eventInfo(nullptr),
 										m_playingHandle(0),
 										m_killThisHandle(0),

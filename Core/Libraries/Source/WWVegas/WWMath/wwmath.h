@@ -1055,7 +1055,8 @@ WWINLINE int WWMath::Float_To_Int_Floor(float f)
 // Native builds: as above, with the shift counts masked to 5 bits, which the
 // 32-bit x86 shift instructions do themselves, and the integer mask computed
 // unsigned (for |f| < 2 it is 1<<31 minus 1, a signed overflow that wraps on
-// x86). For |f| < 1 (and 0) the count is 32 or more, undefined in C++; the
+// x86), and the sign folded in unsigned (|f| = 2^31 and its neighbours overflow
+// a signed add). For |f| < 1 (and 0) the count is 32 or more, undefined in C++; the
 // result is masked to 0 either way, and for |f| >= 2^31 the masked count gives
 // the x86 result. Same bits as the 32-bit x86 code for every input.
 WWINLINE int WWMath::Float_To_Int_Chop(float f)
@@ -1065,7 +1066,7 @@ WWINLINE int WWMath::Float_To_Int_Chop(float f)
     int mantissa	= (a&((1<<23)-1))|(1<<23);						// extract mantissa and add the hidden bit
     int exponent	= ((a&0x7fffffff)>>23)-127;					// extract the exponent
     int r	= ((unsigned int)(mantissa)<<8)>>((31-exponent) & 31);	// ((1<<exponent)*mantissa)>>24 -- (we know that mantissa > (1<<24))
-    return ((r ^ (sign)) - sign ) &~ (exponent>>31);			// add original sign. If exponent was negative, make return value 0.
+    return (int)((((unsigned int)r ^ (unsigned int)sign) - (unsigned int)sign) & ~(unsigned int)(exponent>>31));	// as above, in unsigned arithmetic (wraps as x86 does)
 }
 
 WWINLINE int WWMath::Float_To_Int_Floor(float f)
@@ -1080,7 +1081,7 @@ WWINLINE int WWMath::Float_To_Int_Floor(float f)
 	int mantissa	= (a&((1<<23)-1));								// extract mantissa (without the hidden bit)
 	int r			= ((unsigned int)(mantissa|(1<<23))<<8)>>((31-exponent) & 31);	// ((1<<exponent)*(mantissa|hidden bit))>>24 -- (we know that mantissa > (1<<24))
 
-	r = ((r & expsign) ^ (sign)) + ((!((mantissa<<8)&imask)&(expsign^((a-1)>>31)))&sign);	// if (fabs(value)<1.0) value = 0; copy sign; if (value < 0 && value==(int)(value)) value++;
+	r = (int)((((unsigned int)r & (unsigned int)expsign) ^ (unsigned int)sign) + (unsigned int)((!((mantissa<<8)&imask)&(expsign^((a-1)>>31)))&sign));	// as above, in unsigned arithmetic (wraps as x86 does)
 	return r;
 }
 #endif

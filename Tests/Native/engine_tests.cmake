@@ -189,3 +189,10 @@ if(TARGET native_platform_devices)
   ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;ALSOFT_DRIVERS=null"
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 endif()
+
+# WWMath's float to int helpers natively: x86 results, no undefined behavior.
+add_executable(native_wwmath_float_to_int_test wwmath_float_to_int.cpp)
+rts_native_engine_test(native_wwmath_float_to_int_test)
+add_test(NAME native_wwmath_float_to_int COMMAND native_wwmath_float_to_int_test)
+set_tests_properties(native_wwmath_float_to_int PROPERTIES TIMEOUT 30
+ FAIL_REGULAR_EXPRESSION "FAIL|runtime error")

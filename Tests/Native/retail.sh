@@ -11,8 +11,8 @@
 #
 # The install: $RTS_RETAIL_ZH_DIR or $RTS_RETAIL_GENERALS_DIR, else Steam's
 # default library ($HOME/.local/share/Steam/steamapps/common/...). "replay"
-# plays the newest .rep the skirmish runs left under RECORDING_ROOT (skips if
-# there is none, i.e. the recording test was skipped).
+# plays the newest .rep the skirmish runs left under RECORDING_ROOT; only a
+# missing install skips: with the install present, a missing replay fails.
 set -u
 game=$1 exe=$2 root=$3 mode=$4
 shift 4
@@ -55,8 +55,8 @@ replay)
 		printf '%s' "$newest"
 	})
 	if [ -z "$replay" ]; then
-		echo "retail.sh: no replay under '$recordings' (the recording test did not run); skipped"
-		exit 77
+		echo "retail.sh: FAIL: no replay under '$recordings' although the retail data exists (did the recording test fail?)"
+		exit 1
 	fi
 	"$exe" --data "$data" --root "$root" --replay "$replay" "$@" ;;
 *) echo "retail.sh: unknown mode $mode"; exit 2 ;;

@@ -6,6 +6,7 @@
 // engine's own dummies (AudioManagerDummy, RadarDummy, GameWindowManagerDummy,
 // ...) have: nothing is drawn, heard or read from a device. It holds no
 // engine-internal stand-ins: those owners are linked from the engine library.
+#include "Common/FunctionLexicon.h"
 #include "Common/GameEngine.h"
 #include "Common/ModuleFactory.h"
 #include "GameClient/GameClient.h"
@@ -93,6 +94,15 @@ public:
 	virtual void init() override;
 };
 
+// The function lexicon of a headless process (W3DFunctionLexicon's role): the
+// engine's tables and W3DFunctionLexicon's device table names without functions,
+// so the name key IDs match the Windows client (headless_function_lexicon.cpp).
+class FunctionLexicon : public ::FunctionLexicon
+{
+public:
+	virtual void init() override;
+};
+
 // The game logic of a headless process (W3DGameLogic's role): the headless
 // terrain logic; everything else is the engine's.
 class GameLogic : public ::GameLogic
@@ -106,8 +116,9 @@ WorldHeightMap *logicHeightMap();
 
 // The game engine of a headless process (Win32GameEngine's role): the Std
 // local file system, BIG archives, the device-independent logic, the headless
-// client, the engine's module factory, thing factory and function lexicon
-// (without W3D draw modules or device GUI callbacks), no web browser, and the
+// client, the engine's module factory and thing factory (with null W3D draw
+// modules), the function lexicon with the W3D table names (no device GUI
+// callbacks), no web browser, and the
 // engine's dummy radar, particle system manager and audio manager.
 class GameEngine : public ::GameEngine
 {
@@ -121,7 +132,7 @@ protected:
 	virtual ::GameClient *createGameClient() override;
 	virtual ::ModuleFactory *createModuleFactory() override;
 	virtual ThingFactory *createThingFactory() override;
-	virtual FunctionLexicon *createFunctionLexicon() override;
+	virtual ::FunctionLexicon *createFunctionLexicon() override;
 	virtual Radar *createRadar(Bool dummy) override;
 	virtual WebBrowser *createWebBrowser() override;
 	virtual ParticleSystemManager* createParticleSystemManager(Bool dummy) override;

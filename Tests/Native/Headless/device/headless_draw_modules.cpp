@@ -4,7 +4,15 @@
 // drawables get a draw module that draws nothing. The module data accepts any
 // field: the W3D draw modules' fields (and the ConditionState,
 // DefaultConditionState and TransitionState blocks, up to their End) are read
-// and ignored.
+// and ignored, except for the name keys W3DModelDrawModuleData's parsers create.
+// Name key IDs are handed out in creation order, and TheScienceStore and
+// TheUpgradeCenter (initialized after the objects) use them as ScienceType values
+// and upgrade keys, which replays and network messages carry; so the null modules
+// of the W3DModelDraw family create the same keys in the same order: the
+// lowercase TransitionState names, and in a state block the Turret, TurretPitch,
+// AltTurret and AltTurretPitch bone names (unless empty or None), TransitionKey
+// and WaitForStateToFinishIfPossible (W3DModelDraw.cpp parseConditionState,
+// parseBoneNameKey, parseLowercaseNameKey).
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -29,6 +37,20 @@ const char *const kW3DDrawModuleNames[] = {
 };
 const int kW3DDrawModuleCount = int(sizeof(kW3DDrawModuleNames) / sizeof(kW3DDrawModuleNames[0]));
 
+// The modules whose data is a W3DModelDrawModuleData (or derives from it).
+Bool isModelDrawFamily(const char *name)
+{
+	static const char *const kFamily[] = {
+		"W3DModelDraw", "W3DOverlordTankDraw", "W3DOverlordTruckDraw", "W3DOverlordAircraftDraw",
+		"W3DPoliceCarDraw", "W3DScienceModelDraw", "W3DSupplyDraw", "W3DDependencyModelDraw", "W3DTankDraw",
+		"W3DTruckDraw", "W3DTankTruckDraw",
+	};
+	for (const char *family : kFamily)
+		if (strcmp(name, family) == 0)
+			return TRUE;
+	return FALSE;
+}
+
 // W3DModelDraw's fields that open a block closed by End.
 Bool opensBlock(const char *field)
 {
@@ -51,6 +73,49 @@ void parseAnyField(INI *ini, void *instance, void *store, const void *userData)
 	// Any other field's tokens are left on its line, which the reader drops.
 }
 
+// A W3DModelDraw state block's fields: the name keys its parsers create.
+void parseStateField(INI *ini, void *instance, void *store, const void *userData)
+{
+	const char *field = static_cast<const char *>(userData);
+	if (field == nullptr)
+		return;
+	const Bool bone = stricmp(field, "Turret") == 0 || stricmp(field, "TurretPitch") == 0
+		|| stricmp(field, "AltTurret") == 0 || stricmp(field, "AltTurretPitch") == 0;
+	const Bool key = stricmp(field, "TransitionKey") == 0 || stricmp(field, "WaitForStateToFinishIfPossible") == 0;
+	if (!bone && !key)
+		return;
+	AsciiString name = ini->getNextToken();
+	name.toLower();
+	if (key || !(name.isEmpty() || name.isNone()))
+		NAMEKEY(name.str());
+}
+
+const FieldParse kStateField[] = {
+	{ nullptr, parseStateField, nullptr, 0 },
+};
+
+// A W3DModelDraw family module's fields.
+void parseModelDrawField(INI *ini, void *instance, void *store, const void *userData)
+{
+	const char *field = static_cast<const char *>(userData);
+	if (field == nullptr || !opensBlock(field))
+		return;
+	if (stricmp(field, "TransitionState") == 0)
+	{
+		AsciiString first = ini->getNextToken();
+		AsciiString second = ini->getNextToken();
+		first.toLower();
+		second.toLower();
+		NAMEKEY(first);
+		NAMEKEY(second);
+	}
+	ini->initFromINI(instance, kStateField); // up to the block's End
+}
+
+const FieldParse kModelDrawField[] = {
+	{ nullptr, parseModelDrawField, nullptr, 0 },
+};
+
 class NullDrawModuleData : public ModuleData
 {
 public:
@@ -59,6 +124,11 @@ public:
 	{
 		ModuleData::buildFieldParse(p);
 		p.add(kAnyField);
+	}
+	static void buildModelDrawFieldParse(MultiIniFieldParse &p)
+	{
+		ModuleData::buildFieldParse(p);
+		p.add(kModelDrawField);
 	}
 };
 
@@ -83,7 +153,8 @@ public:
 		NullDrawModuleData *data = MSGNEW( "AllModuleData" ) NullDrawModuleData;
 		data->m_nameIndex = N;
 		if (ini)
-			ini->initFromINIMultiProc(data, NullDrawModuleData::buildFieldParse);
+			ini->initFromINIMultiProc(data, isModelDrawFamily(kW3DDrawModuleNames[N])
+				? NullDrawModuleData::buildModelDrawFieldParse : NullDrawModuleData::buildFieldParse);
 		return data;
 	}
 

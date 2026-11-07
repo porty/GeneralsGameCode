@@ -201,7 +201,7 @@ ArchiveFileSystem *GameEngine::createArchiveFileSystem() { return NEW BIGFileSys
 ::GameClient *GameEngine::createGameClient() { return NEW GameClient; }
 ::ModuleFactory *GameEngine::createModuleFactory() { return NEW ModuleFactory; }
 ThingFactory *GameEngine::createThingFactory() { return NEW ThingFactory; }
-FunctionLexicon *GameEngine::createFunctionLexicon() { return NEW FunctionLexicon; }
+::FunctionLexicon *GameEngine::createFunctionLexicon() { return NEW headless::FunctionLexicon; }
 Radar *GameEngine::createRadar(Bool dummy) { return NEW RadarDummy; }
 WebBrowser *GameEngine::createWebBrowser() { return nullptr; }
 ParticleSystemManager* GameEngine::createParticleSystemManager(Bool dummy) { return NEW ParticleSystemManagerDummy; }

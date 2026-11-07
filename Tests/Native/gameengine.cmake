@@ -25,6 +25,7 @@ endfunction()
 add_library(native_headless_device OBJECT
  Headless/device/headless_game_engine.cpp
  Headless/device/headless_draw_modules.cpp
+ Headless/device/headless_function_lexicon.cpp
  Headless/device/headless_terrain.cpp
  Headless/device/renderer_globals.cpp
  Headless/main_globals.cpp
@@ -92,3 +93,11 @@ add_test(NAME native_headless_map
 set_tests_properties(native_headless_map PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 
+
+# The headless function lexicon registers W3DFunctionLexicon's table names in
+# its order (they decide name key IDs, which must match the Windows client).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME native_headless_lexicon_names
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_lexicon_names.py
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/Common/System/W3DFunctionLexicon.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/Headless/device/headless_function_lexicon.cpp)

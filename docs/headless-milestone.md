@@ -1725,6 +1725,51 @@ change there fails it until the port is brought in step.
 - TSan builds also drop the game allocator (the null allocator is used under
   every sanitizer), so allocator-internal races are not covered there.
 
+### Review fixes (batch 15: Astra, Fable), one commit each
+
+| Finding | Fix |
+| --- | --- |
+| S5: `retail_guard.sh` appended missing path components without resolving `..` (`BASE/out/missing/../../install` passed) | missing components applied lexically, unresolvable paths fail closed; ROOT checked against both installs and Steam's tree (b7ea51d09) |
+| S6: retail_coverage / retail_windows_replays wrote predictable names in the caller's ROOT (a link there was written through) | outputs in a new `mktemp -d` directory below ROOT, printed; retail.sh's listings too (b7ea51d09). `native_retail_guard` (fake install and Steam tree) covers S5 and S6 and fails with the old guard |
+| S7: launch() kept XDG_RUNTIME_DIR/TMPDIR (the instance lock file); `--run` skipped the `-setCwd` refusal; only `--data` was protected | every path variable (HOME, XDG_*, TMPDIR, TMP, TEMP, TEMPDIR) points into the run directory; `--run` refuses unless started by launch() with its `-headless -setCwd` and all paths inside the run directory; the driver protects Steam's tree and both installs whatever `--data` is (1617e9406, `native_headless_root_guard`) |
+| F1: WWMath's `_FastSinTable`/arc tables used the float overloads | built from the double functions natively (fc3f3fae6); first mismatches unchanged |
+| F2: asset errors after a mismatch, and in release builds, were never recorded; a baseline was optional; `RTS_ASSET_BASELINE_RECORD=0` recorded | the port's checks record their messages in every build (HeadlessW3D), the driver judges those; a judged retail run needs a baseline; record mode is `=1` only; baselines re-derived from ASan and -O2 runs including the Windows replays to their ends (90 Zero Hour entries) (38ffdf55b) |
+| F3: doDrawModule progressed unconditionally | pausing by `getShouldAnimate(AnimationsRequirePower)` and the movement-speed rate ported; tested unpowered (6db5bc81f) |
+| F4: the bridge section prefix length was cached | re-evaluated per sub-object as W3DBridgeBuffer does; synthetic three-section fixture (6c58c5c51) |
+| F5: the sync test only sees upstream drift | renamed `native_headless_model_draw_upstream`; the port's behaviour tested in `native_headless_map` (animation modes, loop duration, pausing, transitions) (ae554a705) |
+| MinGW handler dropped all warning-severity exceptions | only 0x40010006 and 0x406D1388 skipped (6c7cbb5c4) |
+| Windows replay summary claimed "played to their ends" | counts the replays that stopped early after their mismatch (4d42e1d7c) |
+| Docs | the desync notes corrected (what frames 0-111 show; x87 emulation limits; precision control); handoff refreshed (9817481ea) |
+
+### The desync, continued
+
+Further native differences from the VC6 build found and changed to the
+VC6 behaviour (Windows code unchanged), none of which moves the first
+mismatch (the 2v2 Derky replay's CRCs at frames 0, 100, 200, 300 are the
+same before and after each):
+
+| VC6-only code path | Other compilers did | Commit |
+| --- | --- | --- |
+| WWMath::Inv_Sqrt_Legacy: Intel's x87 fast inverse square root (estimate and three Newton steps; in the retail Game.dat) | 1/sqrt (2 -> 0x3F3504F3, VC6 0x3F3504F2) | 3842fab69 (the float emulation equals the x87 sequence at 24-bit precision on 2,000,000 inputs) |
+| WWMath::Float_To_Long: fistp, ties to even | truncation | 3842fab69 |
+| AIPlayer::onUnitProduced's uninitialized `supplyTruck` emulated as VC6 leaves it (true) | false: the dozer branch resets the AI's build timers | 00fa6473f |
+| fast_float2long_round (REAL_TO_INT_CEIL/FLOOR, the terrain cell index): fistp, ties to even | lroundf, ties away from zero | 9908ffb3e |
+
+Driving every drawable's doDrawModule each frame by the logic time (a
+local experiment emulating the recording client's drawing) leaves the CRCs
+of frames 0-300 unchanged, so the drawn model state is not what differs
+there. The replay's own CRC for frame 100 of the 2v2 Derky replay is
+0xD8A198C0; native (and the x87 reference) compute 0xD9C721A5.
+
+### Configurations run (after the batch 15 review fixes, at 9908ffb3e)
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`build/b14-asan`) | `ctest -R '^native_'` 76 of 76 |
+| Clang debug ASan+UBSan, no PCH (`build/b14-clang`) | 76 of 76 |
+| GCC -O2 (`build/b14-rel`) | 77 of 78: `native_headless_root_guard`'s new lock-file check assumed a lock every build takes; rewritten (fdfb6dd92), then passed in -O2 and ASan; the Windows replay tests passed (first mismatches 112 x14, 113, 166) |
+| TSan (`build/b14-tsan`, thread label) | 5 of 5, repeated up to 20 times |
+
 ### Configurations run (this batch, at aff66b065)
 
 | Configuration | Result |

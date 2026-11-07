@@ -41,6 +41,10 @@ __forceinline long fast_float2long_round(float f)
 		fld [f]
 		fistp [i]
 	}
+#elif !defined(_WIN32)
+	// Native builds: as fistp in the game's rounding mode (to nearest, ties to
+	// even: 2.5 -> 2), which lroundf (ties away from zero: 2.5 -> 3) is not.
+	i = lrintf(f);
 #else
 	i = lroundf(f);
 #endif

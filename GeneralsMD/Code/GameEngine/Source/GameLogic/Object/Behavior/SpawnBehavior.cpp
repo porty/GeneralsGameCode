@@ -629,7 +629,7 @@ Bool SpawnBehavior::createSpawn()
 		newSpawn = TheThingFactory->newObject( m_spawnTemplate, parent->getTeam() ); // just a little worried about this...
 
 		// Count this unit towards our score.
-#if RTS_GENERALS && defined(_MSC_VER) && _MSC_VER < 1300
+#if RTS_GENERALS && ((defined(_MSC_VER) && _MSC_VER < 1300) || (!defined(_WIN32) && RETAIL_COMPATIBLE_CRC))
 		// TheSuperHackers @info Set m_onUnitProducedZeroInit to true so it can be used in AIPlayer::onUnitProduced.
 		TheGameLogic->m_onUnitProducedZeroInit = true;
 		newSpawn->getControllingPlayer()->onUnitCreated(parent, newSpawn);

@@ -28,7 +28,7 @@
 //       build (kRetailAssertions); the run prints the INI CRC and data counts.
 //       --skirmish starts MAP (an archive path such as "Maps\\Tournament
 //       Desert\\Tournament Desert.map") as the skirmish menu does: the local
-//       player (America, start position 1) against an easy AI (China, start
+//       player (America, start position 1) against a brutal AI (China, start
 //       position 2), a fixed seed, no shell map. Every logic CRC the game
 //       computes (each REPLAY_CRC_INTERVAL frames; the replay records them too)
 //       is printed, then the final state.
@@ -210,6 +210,9 @@ const char *const kRetailAssertions[] = {
 	// RecorderClass::playbackFile on a replay another build recorded (version
 	// strings, executable CRC): always so for a Windows replay played natively.
 	"EXE is different",
+	// Object::doCommandButton (AI scripts, the brutal AI here) for an upgrade the
+	// object already has or that does not apply: the switch breaks out to this.
+	"WARNING: Script doCommandButton for button",
 #if RTS_GENERALS
 	// Generals' ParticleSys field table compiles out the X and Y rotations
 	// (PARTICLE_USE_XY_ROTATION), which retail ParticleSystem.ini still sets.
@@ -229,6 +232,16 @@ const char *const kRetailAssertions[] = {
 	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority1')",
 #endif
 };
+// Known gaps of the native headless engine (not the data), allowed over retail
+// data but counted and reported, as they make the simulation differ from the
+// Windows client's:
+// Weapon::calcProjectileLaunchPosition (and NeutronMissileUpdate) take the launch
+// bone from the drawable's W3D model; the null draw modules have no models, so
+// projectiles start at the launcher's origin. Windows -headless loads the models.
+const char *const kNativeGapAssertions[] = {
+	"ProjectileLaunchPos",
+};
+int s_nativeGapAssertions = 0;
 bool s_retail = false;
 #ifdef DEBUG_CRASHING
 const bool kAssertionsCompiled = true;
@@ -251,8 +264,13 @@ void crashHandler(const char *message)
 		++s_assertions;
 		bool expected = false;
 		if (s_retail)
+		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
+			for (const char *e : kNativeGapAssertions)
+				if (!expected && std::strstr(message, e) != nullptr)
+					expected = true, ++s_nativeGapAssertions;
+		}
 		else
 		for (ExpectedAssertion &e : kExpectedAssertions)
 		{
@@ -765,7 +783,8 @@ void reportRetailData()
 const Int kSkirmishSeed = 12345;
 
 // SkirmishGameOptionsMenu's start (skirmish setup, then reallyDoStart) without
-// the menu: two slots, fixed factions, start positions and seed.
+// the menu: two slots (the idle local player and a brutal AI, which attacks it,
+// so combat and deaths run), fixed factions, start positions and seed.
 bool startSkirmish(const AsciiString &map)
 {
 	const MapMetaData *md = TheMapCache ? TheMapCache->findMap(map) : nullptr;
@@ -785,7 +804,7 @@ bool startSkirmish(const AsciiString &map)
 	{
 		GameSlot slot;
 		slot.setName(i == 0 ? UnicodeString(L"Native") : UnicodeString(L"AI"));
-		slot.setState(i == 0 ? SLOT_PLAYER : SLOT_EASY_AI, i == 0 ? UnicodeString(L"Native") : UnicodeString::TheEmptyString);
+		slot.setState(i == 0 ? SLOT_PLAYER : SLOT_BRUTAL_AI, i == 0 ? UnicodeString(L"Native") : UnicodeString::TheEmptyString);
 		slot.setColor(i);
 		slot.setPlayerTemplate(ThePlayerTemplateStore->getTemplateNumByName(factions[i]));
 		slot.setStartPos(i);
@@ -978,9 +997,25 @@ int main(int argc, char **argv)
 	int skirmishFailures = 0;
 	if (!skirmish.empty() && !startSkirmish(AsciiString(skirmish.c_str())))
 		++skirmishFailures;
+	bool skirmishStarted = false;
+	UnsignedInt skirmishEnded = 0; // the last logic frame, once the game has ended
 	for (int frame = 0; frame < frames; ++frame)
 	{
+		const UnsignedInt logicFrame = TheGameLogic->getFrame();
 		TheGameEngine->update();
+		// The brutal AI may win: the game then ends (VictoryConditions) and the
+		// client leaves it; the frames stop there.
+		if (!skirmish.empty())
+		{
+			if (TheGameLogic->isInGame() && TheGameLogic->getGameMode() == GAME_SKIRMISH)
+				skirmishStarted = true;
+			else if (skirmishStarted)
+			{
+				skirmishEnded = logicFrame;
+				std::printf("skirmish: the game ended after logic frame %u (GameEngine::update %d)\n", logicFrame, frame + 1);
+				break;
+			}
+		}
 		// The CRC GameLogic::update computed this frame (solo games: every
 		// REPLAY_CRC_INTERVAL frames), as the replay records it.
 		if (!skirmish.empty() && TheGameLogic->isInGame() && TheGameLogic->getFrame() > 0
@@ -995,11 +1030,14 @@ int main(int argc, char **argv)
 	const int mapFailures = map ? checkMap() : 0;
 	if (!skirmish.empty() && skirmishFailures == 0)
 	{
-		skirmishFailures = checkSkirmish();
-		// Leave the game as the menus do, so the recorder finishes the replay
-		// (its header gets the end time and frame count).
-		TheMessageStream->appendMessage(GameMessage::MSG_CLEAR_GAME_DATA);
-		TheGameEngine->update();
+		if (skirmishEnded == 0)
+		{
+			skirmishFailures = checkSkirmish();
+			// Leave the game as the menus do, so the recorder finishes the replay
+			// (its header gets the end time and frame count).
+			TheMessageStream->appendMessage(GameMessage::MSG_CLEAR_GAME_DATA);
+			TheGameEngine->update();
+		}
 		std::printf("skirmish: game cleared (%s), replay in %s\n", TheGameLogic->isInGame() ? "still in game" : "out of the game",
 			TheRecorder->getReplayDir().str());
 	}
@@ -1064,6 +1102,9 @@ int main(int argc, char **argv)
 			++failures;
 		}
 	}
+	if (s_nativeGapAssertions != 0)
+		std::printf("engine: KNOWN GAP: %d assertion(s) from native gaps (projectile launch bones without W3D models); "
+			"the simulation differs from the Windows client's there\n", s_nativeGapAssertions);
 	if (failures != 0)
 		return 1;
 	std::printf("engine: PASS: %d of %d subsystems, %d expected assertion(s) (%s build)\n",

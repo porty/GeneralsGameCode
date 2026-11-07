@@ -43,6 +43,7 @@
 #include "GameClient/ParticleSys.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/WeaponSet.h"
 #include "WW3D2/hanim.h"
 
@@ -162,6 +163,7 @@ public:
 		return handle;
 	}
 	Bool isIdleAnim() const { return m_isIdleAnim; }
+	Real getDistanceCovered() const { return m_distanceCovered; }
 	Real getNaturalDurationInMsec() const { return m_naturalDurationInMsec; }
 
 private:
@@ -1334,6 +1336,8 @@ private:
 	Real getCurrentAnimFraction() const;
 	void adjustTransformMtx(Matrix3D &mtx) const;
 	Bool setCurAnimDurationInMsec(Real desiredDurationInMsec);
+	Real getCurAnimDistanceCovered() const;
+	void adjustAnimSpeedToMovementSpeed();
 
 	const ModelConditionInfo *m_curState;
 	const ModelConditionInfo *m_nextState;
@@ -1802,19 +1806,49 @@ Bool ModelDraw::setCurAnimDurationInMsec(Real desiredDurationInMsec)
 	return false;
 }
 
-// W3DModelDraw::doDrawModule's state progression: once the render object's
-// animation is complete, a queued state (the state after a transition, or one
-// that waited for an allowed-to-finish animation) becomes the current one, and
-// an idle or RESTART_ANIM_WHEN_COMPLETE animation starts over. The animation
-// progresses here as rendering progresses it on Windows (Update_Sub_Object_
-// Transforms), by the logic time (w3d::logicTime). The rest of doDrawModule
-// (pausing for power, instance scale, the transform, client turrets, particle
-// bones, recoil) is client presentation. Nothing calls this in the headless
-// engine, as nothing draws drawables under -headless on Windows either.
+Real ModelDraw::getCurAnimDistanceCovered() const
+{
+	if (m_curState != nullptr && m_whichAnimInCurState >= 0)
+		return m_curState->m_animations[m_whichAnimInCurState].getDistanceCovered();
+	return 0.0f;
+}
+
+void ModelDraw::adjustAnimSpeedToMovementSpeed()
+{
+	Real dist = getCurAnimDistanceCovered();
+	if (dist > 0.0f)
+	{
+		const Object *obj = getDrawable()->getObject();
+		if (obj)
+		{
+			const PhysicsBehavior *physics = obj->getPhysics();
+			if (physics)
+			{
+				Real speed = physics->getVelocityMagnitude();
+				if (speed > 0.0f)
+				{
+					Real desiredDurationInMsec = dist / speed * MSEC_PER_LOGICFRAME_REAL;
+					setCurAnimDurationInMsec(desiredDurationInMsec);
+				}
+			}
+		}
+	}
+}
+
+// W3DModelDraw::doDrawModule's animation state: pausing while the drawable
+// should not animate (AnimationsRequirePower, Drawable::getShouldAnimate);
+// once the render object's animation is complete, a queued state (the state
+// after a transition, or one that waited for an allowed-to-finish animation)
+// becomes the current one and an idle or RESTART_ANIM_WHEN_COMPLETE animation
+// starts over; the animation rate follows the movement speed. Then the
+// animation progresses by the logic time (w3d::logicTime), as rendering the
+// frame (Update_Sub_Object_Transforms) does on Windows after doDrawModule. The
+// rest of doDrawModule (instance scale, the transform, client turrets,
+// particle bones, recoil) is client presentation. Nothing calls this in the
+// headless engine, as nothing draws drawables under -headless on Windows.
 void ModelDraw::doDrawModule(const Matrix3D *)
 {
-	if (m_renderObject)
-		m_renderObject->progressAnimation();
+	setPauseAnimation(!getDrawable()->getShouldAnimate(data()->m_animationsRequirePower));
 
 	if (isAnimationComplete(m_renderObject.get()))
 	{
@@ -1837,6 +1871,11 @@ void ModelDraw::doDrawModule(const Matrix3D *)
 				adjustAnimation(m_curState, -1.0);
 		}
 	}
+
+	adjustAnimSpeedToMovementSpeed();
+
+	if (m_renderObject)
+		m_renderObject->progressAnimation();
 }
 
 void ModelDraw::setAnimationCompletionTime(UnsignedInt numFrames)

@@ -1039,7 +1039,8 @@ int checkMap()
 
 	// W3DModelDraw::doDrawModule's progression (the headless port): MOVING goes
 	// through the transition state, whose model holds until its animation (10
-	// frames at 30 per second) completes by the logic time; then the queued
+	// frames at 30 per second) completes by the logic time, not while the object
+	// is unpowered (the animation pauses); then the queued
 	// state's model, which has a second barrel bone (WEAPONA02), is current. The
 	// barrels are counted from the current model's bones: getBarrelCount reads
 	// the state's barrel cache, which only a logic update fills
@@ -1062,22 +1063,36 @@ int checkMap()
 				Coord3D pos[8];
 				return odi->getCurrentBonePositions("WeaponA", 1, pos, nullptr, 8);
 			};
+			// doDrawModule checks for completion before the frame's animation
+			// progress (Windows renders after it), so a completion shows one call later.
+			auto draw2 = [module, draw]() {
+				module->doDrawModule(draw->getTransformMatrix());
+				module->doDrawModule(draw->getTransformMatrix());
+			};
 			const Real start = headless::w3d::logicTime();
 			const int before = barrels();
 			ModelConditionFlags moving;
 			moving.set(MODELCONDITION_MOVING);
 			odi->replaceModelConditionState(moving);
 			const int during = barrels();
-			headless::w3d::setLogicTime(start + 100.0f);	// 3 of the 10 frames
-			module->doDrawModule(draw->getTransformMatrix());
-			const int early = barrels();
+			// Unpowered (AnimationsRequirePower, the default): the animation pauses.
+			obj->setScriptStatus(OBJECT_STATUS_SCRIPT_UNPOWERED, TRUE);
 			headless::w3d::setLogicTime(start + 1000.0f);
-			module->doDrawModule(draw->getTransformMatrix());
+			draw2();
+			const int unpowered = barrels();
+			obj->setScriptStatus(OBJECT_STATUS_SCRIPT_UNPOWERED, FALSE);
+			draw2();	// resumes at this time; nothing has elapsed since
+			const int resumed = barrels();
+			headless::w3d::setLogicTime(start + 1100.0f);	// 3 of the 10 frames
+			draw2();
+			const int early = barrels();
+			headless::w3d::setLogicTime(start + 2000.0f);
+			draw2();
 			const int after = barrels();
 			headless::w3d::setLogicTime(start);
-			std::printf("map: transition: %d barrel bone(s), %d in the transition state, %d after 100 ms, %d after 1000 ms\n",
-				before, during, early, after);
-			transition = before == 1 && during == 1 && early == 1 && after == 2;
+			std::printf("map: transition: %d barrel bone(s), %d in the transition state, %d unpowered after 1000 ms, "
+				"%d when powered again, %d 100 ms later, %d 1000 ms later\n", before, during, unpowered, resumed, early, after);
+			transition = before == 1 && during == 1 && unpowered == 1 && resumed == 1 && early == 1 && after == 2;
 		}
 		if (obj)
 			TheGameLogic->destroyObject(obj);

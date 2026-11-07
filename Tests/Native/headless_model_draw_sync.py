@@ -55,6 +55,8 @@ PORTED = [
     "void W3DModelDraw::setAnimationLoopDuration(",
     "Bool W3DModelDraw::setCurAnimDurationInMsec(",
     "void W3DModelDraw::doDrawModule(",
+    "void W3DModelDraw::adjustAnimSpeedToMovementSpeed(",
+    "Real W3DModelDraw::getCurAnimDistanceCovered(",
     "void W3DModelDraw::setAnimationFrame(",
     "void W3DModelDraw::setPauseAnimation(",
     "HAnimClass* W3DAnimationInfo::getAnimHandle(",
@@ -64,6 +66,8 @@ PORTED = [
 
 # Fingerprints of the PORTED functions as HeadlessModelDraw.cpp follows them.
 EXPECTED = {
+    "void W3DModelDraw::adjustAnimSpeedToMovementSpeed(": "285f65475860183e",
+    "Real W3DModelDraw::getCurAnimDistanceCovered(": "e6cd5277d4cba714",
     "void W3DModelDraw::setAnimationLoopDuration(": "f3e52cc18d49525e",
     "Bool W3DModelDraw::setCurAnimDurationInMsec(": "f96bb76a832eaa54",
     "void W3DModelDraw::doDrawModule(": "d0f912af92310f48",

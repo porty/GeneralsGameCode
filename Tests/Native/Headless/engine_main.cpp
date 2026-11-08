@@ -54,7 +54,8 @@
 //   failed: Windows replays from a VC6 build, which native builds do not match;
 //   a playback that stops early after the mismatch is reported, not failed).
 //   --dump-objects-at FRAME: with --replay, every object (ID, template, owner,
-//   position) after that logic frame (Tests/Native/tools/replay_object_check.py).
+//   position) after that logic frame (Tests/Native/tools/replay_object_check.py),
+//   and its terrain alignment's inputs and transform ("align:" lines, bit patterns).
 //   --asset-baseline FILE: with --data, the asset errors the retail data is
 //   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
 //   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
@@ -1563,6 +1564,23 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 				const Player *owner = obj->getControllingPlayer();
 				std::printf("object: %u %s owner %d pos %.2f %.2f\n", (unsigned)obj->getID(), obj->getTemplate()->getName().str(),
 					owner ? owner->getPlayerIndex() : -1, obj->getPosition()->x, obj->getPosition()->y);
+				// The terrain alignment's inputs and result (batch 22): the ground height
+				// and normal at the position, the normal's length, the angle, and the
+				// transform, as float bit patterns.
+				Coord3D normal = { 0, 0, 0 };
+				const Coord3D *p = obj->getPosition();
+				const Real ground = TheTerrainLogic->getLayerHeight(p->x, p->y, obj->getLayer(), &normal);
+				const Real length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+				const Real angle = obj->getOrientation();
+				auto bits = [](Real v) { UnsignedInt u; std::memcpy(&u, &v, 4); return u; };
+				std::printf("align: %u %s slope %d ground %08X normal %08X %08X %08X length %08X angle %08X mtx",
+					(unsigned)obj->getID(), obj->getTemplate()->getName().str(), obj->isKindOf(KINDOF_STICK_TO_TERRAIN_SLOPE) ? 1 : 0,
+					bits(ground), bits(normal.x), bits(normal.y), bits(normal.z), bits(length), bits(angle));
+				const Matrix3D *m = obj->getTransformMatrix();
+				for (int r = 0; r < 3; ++r)
+					for (int c = 0; c < 4; ++c)
+						std::printf(" %08X", bits((*m)[r][c]));
+				std::printf("\n");
 			}
 		}
 		if (firstMismatch == 0 && TheRecorder->sawCRCMismatch())

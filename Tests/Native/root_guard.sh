@@ -124,6 +124,37 @@ for root in / "$scratch/fakesteam/steamapps/out" "$scratch/missing/../steamlink/
 	fi
 done
 
+# A dangling link in ROOT is refused (creating through it would create its
+# target); an output-directory option outside --root is refused.
+ln -s "$scratch/nowhere" "$scratch/dangle"
+"$exe" --data "$data" --root "$scratch/dangle/out" --frames 1 > "$scratch/out.txt" 2>&1
+rc=$?
+if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$scratch/nowhere" ]; then
+	echo "root_guard: FAIL: a ROOT through a dangling link was not refused (exit $rc)"
+	cat "$scratch/out.txt"
+	fail=1
+fi
+"$exe" --root "$scratch/statsroot" --frames 1 -SaveDebugCRCPerFrame "$data" > "$scratch/out.txt" 2>&1
+rc=$?
+if [ $rc -ne 2 ] || ! grep -q "needs an absolute directory inside --root" "$scratch/out.txt"; then
+	echo "root_guard: FAIL: -SaveDebugCRCPerFrame outside --root was not refused (exit $rc)"
+	cat "$scratch/out.txt"
+	fail=1
+fi
+# An alias of the install by identity (a bind mount, made with bwrap where
+# available): --root inside the alias is refused though its path differs.
+if command -v bwrap > /dev/null 2>&1; then
+	mkdir -p "$scratch/alias"
+	bwrap --bind / / --dev /dev --proc /proc --bind "$data" "$scratch/alias" -- \
+		"$exe" --data "$data" --root "$scratch/alias/out" --frames 1 > "$scratch/out.txt" 2>&1
+	rc=$?
+	if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$data/out" ]; then
+		echo "root_guard: FAIL: a ROOT in a bind-mounted alias of the install was not refused (exit $rc)"
+		cat "$scratch/out.txt"
+		fail=1
+	fi
+fi
+
 # The engine's instance lock (when a build takes one) and temporary files stay
 # in its run directory: the caller's XDG_RUNTIME_DIR and TMPDIR get nothing,
 # and any lock file in the run is in its runtime/ directory.

@@ -148,6 +148,8 @@
 #endif
 #include <unistd.h>
 #include <pwd.h>
+#include <dirent.h>
+#include <cerrno>
 #include <strings.h>
 #if defined(__linux__)
 #include <linux/fs.h>
@@ -1273,15 +1275,84 @@ const char *const kPathEnvironment[] = {
 const char kRunDirEnvironment[] = "RTS_HEADLESS_RUN_DIR";	///< set by launch(): the run directory
 const char kCwdEnvironment[] = "RTS_HEADLESS_CWD";			///< set by launch(): the -setCwd it passes
 
-int launch(const char *self, const std::string &runDir, const std::string &cwd, const std::string &home,
-	const std::vector<std::string> &extra)
+// Runs ARGS (argv[0] a path) and returns its exit status (2 if it cannot run).
+int runProcess(std::vector<std::string> args)
 {
-	std::vector<std::string> args = { self, "--run", "-headless", "-setCwd", cwd };
-	args.insert(args.end(), extra.begin(), extra.end());
 	std::vector<char *> argv;
 	for (std::string &a : args)
 		argv.push_back(&a[0]);
 	argv.push_back(nullptr);
+	const pid_t pid = fork();
+	if (pid == 0)
+	{
+		execv(argv[0], argv.data());
+		_exit(127);
+	}
+	int status = 0;
+	if (pid < 0 || waitpid(pid, &status, 0) != pid)
+		return 2;
+	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+// OS isolation (Linux, bubblewrap): the engine process sees the whole file
+// system read-only except WRITABLE (the checked --root), so the installs and
+// Steam's tree cannot be written whatever the engine or a bug in the path
+// guards does. The path guards are advisory; this is the guarantee where it is
+// available. Verified before each run by asking, inside the same isolation,
+// whether PROBE (the install, else /usr) is writable (access(), which writes
+// nothing). Off with RTS_HEADLESS_ISOLATION=off; required (no run without it)
+// with RTS_HEADLESS_ISOLATION=require. Empty when not used.
+std::vector<std::string> isolationPrefix(const std::string &writable, const std::string &probe)
+{
+	const char *mode = std::getenv("RTS_HEADLESS_ISOLATION");
+	const bool off = mode && std::strcmp(mode, "off") == 0;
+	const bool require = mode && std::strcmp(mode, "require") == 0;
+	std::vector<std::string> prefix;
+#if defined(__linux__)
+	std::string bwrap;
+	for (const char *candidate : { "/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap" })
+		if (access(candidate, X_OK) == 0)
+		{
+			bwrap = candidate;
+			break;
+		}
+	if (!off && !bwrap.empty())
+	{
+		prefix = { bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", writable, writable,
+			"--die-with-parent", "--" };
+		std::vector<std::string> check = prefix;
+		for (const char *a : { "/bin/sh", "-c", "test -w \"$1\" && exit 3; test -w \"$2\" || exit 4; exit 0", "sh" })
+			check.push_back(a);
+		check.push_back(probe.empty() ? std::string("/usr") : probe);
+		check.push_back(writable);
+		const int rc = runProcess(check);
+		if (rc == 0)
+		{
+			std::printf("engine: isolation: bwrap: the file system is read-only except %s (checked: %s not writable)\n",
+				writable.c_str(), probe.empty() ? "/usr" : probe.c_str());
+			return prefix;
+		}
+		std::printf("engine: WARNING: bwrap isolation did not verify (status %d); running without it\n", rc);
+		prefix.clear();
+	}
+	else if (!off)
+		std::printf("engine: WARNING: no bwrap found; the installs are protected by path checks only\n");
+#endif
+	if (off)
+		std::printf("engine: WARNING: isolation off (RTS_HEADLESS_ISOLATION=off); path checks only\n");
+	else if (require)
+	{
+		std::printf("engine: FAIL: RTS_HEADLESS_ISOLATION=require and no verified isolation\n");
+		prefix = { std::string() };	// a marker: refuse to run
+	}
+	return prefix;
+}
+
+int launch(const char *self, const std::string &runDir, const std::string &cwd, const std::string &home,
+	const std::vector<std::string> &extra, const std::filesystem::path &writableRoot, const std::filesystem::path &install)
+{
+	std::vector<std::string> args = { self, "--run", "-headless", "-setCwd", cwd };
+	args.insert(args.end(), extra.begin(), extra.end());
 	const std::string runtime = runDir + "/runtime", tmp = runDir + "/tmp";
 	std::error_code ec;
 	std::filesystem::create_directories(runtime, ec);
@@ -1294,16 +1365,11 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	}
 	setenv(kRunDirEnvironment, runDir.c_str(), 1);
 	setenv(kCwdEnvironment, cwd.c_str(), 1);
-	const pid_t pid = fork();
-	if (pid == 0)
-	{
-		execv(self, argv.data());
-		_exit(127);
-	}
-	int status = 0;
-	if (pid < 0 || waitpid(pid, &status, 0) != pid)
+	std::vector<std::string> prefix = isolationPrefix(writableRoot.string(), install.string());
+	if (prefix.size() == 1 && prefix[0].empty())
 		return 2;
-	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+	prefix.insert(prefix.end(), args.begin(), args.end());
+	return runProcess(prefix);
 }
 
 // What the retail data loaded: the INI CRC GameEngine::init computed and counts.
@@ -1530,7 +1596,13 @@ bool guardedCanonical(const fs::path &p, fs::path &out)
 			return false;
 		prefix /= part;
 		if (!missing && !fs::exists(prefix, ec))
+		{
+			// A dangling link is not a missing component: creating "through" it
+			// would create its target.
+			if (fs::is_symlink(fs::symlink_status(prefix, ec)))
+				return false;
 			missing = true;
+		}
 	}
 	out = fs::weakly_canonical(abs, ec);
 	if (ec)
@@ -1580,16 +1652,38 @@ std::vector<fs::path> protectedPaths(const fs::path &extra)
 
 // Why CANONICAL may not hold the driver's files, or null: it is "/", lies in or
 // contains a protected path, or has a "steamapps" component (any Steam library).
+// Whether the existing directory B is A or one of A's existing ancestors, by
+// identity (device and inode), so that a bind mount or other alias of B is
+// seen as B whatever its path.
+bool identityWithin(const fs::path &a, const fs::path &b)
+{
+	struct stat sb;
+	if (stat(b.c_str(), &sb) != 0)
+		return false;
+	for (fs::path p = a;; p = p.parent_path())
+	{
+		struct stat sp;
+		if (stat(p.c_str(), &sp) == 0 && sp.st_dev == sb.st_dev && sp.st_ino == sb.st_ino)
+			return true;
+		if (p == p.root_path() || p.empty())
+			return false;
+	}
+}
+
 const char *protectedReason(const fs::path &canonical, const std::vector<fs::path> &protectedList, fs::path &which)
 {
-	if (canonical == canonical.root_path())
+	if (canonical == canonical.root_path() || identityWithin(fs::path("/"), canonical))
 		return "the file system root";
 	for (const fs::path &part : canonical)
 		if (strcasecmp(part.c_str(), "steamapps") == 0)
 			return "a Steam library (a steamapps component)";
 	for (const fs::path &p : protectedList)
 	{
-		if (pathWithin(canonical, p) || pathWithin(p, canonical))
+		// By path, and by identity: the candidate (or an ancestor) is the
+		// protected directory, or the protected directory (or an ancestor of
+		// it) is the candidate.
+		if (pathWithin(canonical, p) || pathWithin(p, canonical) || identityWithin(canonical, p) ||
+				identityWithin(p, canonical))
 		{
 			which = p;
 			return "an install or Steam's tree";
@@ -1598,29 +1692,133 @@ const char *protectedReason(const fs::path &canonical, const std::vector<fs::pat
 	return nullptr;
 }
 
-// A new run directory below PARENT (mkdtemp); checked again once created, as a
-// link swapped in meanwhile could have moved it: empty unless its canonical
-// path is directly below PARENT's and not protected.
-fs::path makeRunDirectory(const fs::path &parent, const std::vector<fs::path> &protectedList)
+// A directory opened component by component from "/" without following links
+// (O_NOFOLLOW at every step), the missing ones created (0700) when CREATE is
+// set: the descriptor stays the directory that was checked, whatever is
+// swapped in at its path afterwards. -1 on failure.
+int openPinnedDirectory(const fs::path &canonical, bool create)
 {
-	std::error_code ec;
-	fs::create_directories(parent, ec);
-	fs::path canonicalParent;
-	if (!guardedCanonical(parent, canonicalParent))
-		return fs::path();
-	std::string pattern = (canonicalParent / "run-XXXXXX").string();
-	if (mkdtemp(&pattern[0]) == nullptr)
-		return fs::path();
-	fs::path created;
-	fs::path which;
+	int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	for (const fs::path &part : canonical.relative_path())
+	{
+		if (fd < 0)
+			return -1;
+		int next = openat(fd, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (next < 0 && errno == ENOENT && create && mkdirat(fd, part.c_str(), 0700) == 0)
+			next = openat(fd, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		close(fd);
+		fd = next;
+	}
+	return fd;
+}
+
+// Removes the directory NAME below the directory DIRFD and everything in it,
+// through descriptors only: links are removed, never followed; nothing on
+// another file system or owned by another user is entered or removed.
+bool removeTreeAt(int atFd, const char *name)
+{
 	struct stat st;
-	if (lstat(pattern.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !guardedCanonical(pattern, created) ||
+	if (fstatat(atFd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+		return errno == ENOENT;
+	if (st.st_uid != getuid())
+		return false;
+	if (!S_ISDIR(st.st_mode))
+		return unlinkat(atFd, name, 0) == 0;
+	struct stat parentSt;
+	if (fstat(atFd, &parentSt) != 0 || parentSt.st_dev != st.st_dev)
+		return false;
+	const int fd = openat(atFd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	DIR *dir = fdopendir(fd);
+	if (dir == nullptr)
+	{
+		close(fd);
+		return false;
+	}
+	bool ok = true;
+	std::vector<std::string> entries;
+	while (dirent *e = readdir(dir))
+		if (std::strcmp(e->d_name, ".") != 0 && std::strcmp(e->d_name, "..") != 0)
+			entries.push_back(e->d_name);
+	for (const std::string &e : entries)
+		ok = removeTreeAt(dirfd(dir), e.c_str()) && ok;
+	closedir(dir);
+	return unlinkat(atFd, name, AT_REMOVEDIR) == 0 && ok;
+}
+
+// The run directory: made below the (checked, canonical) PARENT through a
+// descriptor of PARENT opened without following links (missing components
+// created that way too), so a link swapped into PARENT's path does not move
+// it; created exclusively (mkdirat, 0700, a random run-XXXXXX name), and
+// checked again by path and identity before use. Removed (remove) through the
+// same descriptor.
+struct RunDirectory
+{
+	fs::path path;
+	int parentFd = -1;
+	std::string name;
+
+	bool remove(const char *sub = nullptr) const
+	{
+		if (parentFd < 0)
+			return false;
+		if (sub == nullptr)
+			return removeTreeAt(parentFd, name.c_str());
+		const int fd = openat(parentFd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (fd < 0)
+			return false;
+		const bool ok = removeTreeAt(fd, sub);
+		close(fd);
+		return ok;
+	}
+};
+
+bool makeRunDirectory(const fs::path &canonicalParent, const std::vector<fs::path> &protectedList, RunDirectory &out)
+{
+	const int parentFd = openPinnedDirectory(canonicalParent, true);
+	if (parentFd < 0)
+		return false;
+	struct stat pinned, byPath;
+	if (fstat(parentFd, &pinned) != 0 || stat(canonicalParent.c_str(), &byPath) != 0 || pinned.st_dev != byPath.st_dev ||
+			pinned.st_ino != byPath.st_ino)
+	{
+		close(parentFd);
+		return false;
+	}
+	static const char kChars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+	std::string name;
+	for (int attempt = 0; attempt < 100; ++attempt)
+	{
+		name = "run-";
+		unsigned char random[6];
+		std::ifstream("/dev/urandom", std::ios::binary).read(reinterpret_cast<char *>(random), sizeof(random));
+		for (unsigned char r : random)
+			name.push_back(kChars[r % (sizeof(kChars) - 1)]);
+		if (mkdirat(parentFd, name.c_str(), 0700) == 0)
+			break;
+		if (errno != EEXIST)
+		{
+			close(parentFd);
+			return false;
+		}
+		name.clear();
+	}
+	fs::path created, which;
+	struct stat st;
+	if (name.empty() || fstatat(parentFd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode) ||
+			st.st_uid != getuid() || !guardedCanonical(canonicalParent / name, created) ||
 			created.parent_path() != canonicalParent || protectedReason(created, protectedList, which) != nullptr)
 	{
-		rmdir(pattern.c_str());
-		return fs::path();
+		if (!name.empty())
+			unlinkat(parentFd, name.c_str(), AT_REMOVEDIR);
+		close(parentFd);
+		return false;
 	}
-	return created;
+	out.path = created;
+	out.parentFd = parentFd;
+	out.name = name;
+	return true;
 }
 
 // A copy-on-write clone of a file (no data copied), where the file system has them.
@@ -1801,12 +1999,31 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		}
-		const fs::path runDir = makeRunDirectory(parent, protectedList);
-		if (runDir.empty())
+		// Options that write files under a directory they name (debug builds'
+		// -saveStats DIR, -saveAllStats DIR, -SaveDebugCRCPerFrame DIR) must name
+		// one inside --root; the engine writes nowhere else (and under the
+		// isolation cannot).
+		for (size_t i = 0; i < extra.size(); ++i)
+		{
+			const char *opt = extra[i].c_str();
+			if (stricmp(opt, "-saveStats") != 0 && stricmp(opt, "-saveAllStats") != 0 && stricmp(opt, "-SaveDebugCRCPerFrame") != 0)
+				continue;
+			fs::path target, which;
+			if (i + 1 >= extra.size() || !fs::path(extra[i + 1]).is_absolute() || !guardedCanonical(extra[i + 1], target) ||
+					!pathWithin(target, parent) ||
+					protectedReason(target, protectedList, which) != nullptr)
+			{
+				std::printf("engine: FAIL: %s needs an absolute directory inside --root %s; refusing\n", opt, parent.c_str());
+				return 2;
+			}
+		}
+		RunDirectory run;
+		if (!makeRunDirectory(parent, protectedList, run))
 		{
 			std::printf("engine: FAIL: cannot create a run directory in %s\n", parent.c_str());
 			return 2;
 		}
+		const fs::path runDir = run.path;
 		std::printf("engine: run directory %s\n", runDir.c_str());
 		int status;
 		if (!install.empty())
@@ -1836,24 +2053,22 @@ int main(int argc, char **argv)
 				extra.push_back("--retail");
 				if (!skirmish.empty() || !replay.empty())
 					extra.push_back("-noshellmap");
-				status = launch(argv[0], runDir.string(), overlay.string(), home.string(), extra);
+				status = launch(argv[0], runDir.string(), overlay.string(), home.string(), extra, parent, install);
 			}
-			// The overlay is the driver's own (remove_all does not follow its links).
-			std::error_code ec;
-			fs::remove_all(overlay, ec);
+			// The overlay is the driver's own; removed through the run directory's
+			// descriptor (links removed, not followed).
+			run.remove("install");
 		}
 		else
 		{
 			writeFixture(runDir);
 			if (map)
 				writeFile(runDir, "Maps/NativeTest/NativeTest.map", syntheticMap());
-			status = launch(argv[0], runDir.string(), runDir.string(), runDir.string(), extra);
+			status = launch(argv[0], runDir.string(), runDir.string(), runDir.string(), extra, parent, fs::path());
 		}
 		if (ownRoot)
-		{
-			std::error_code ec;
-			fs::remove_all(runDir, ec);
-		}
+			run.remove();
+		close(run.parentFd);
 		return status;
 	}
 
@@ -1891,10 +2106,33 @@ int main(int argc, char **argv)
 #if defined(__linux__)
 		if (problem == nullptr)
 		{
-			std::error_code ec1, ec2;
+			// The driver, or (under bwrap) its child whose parent is the driver.
+			std::error_code ec1;
 			const fs::path self = fs::read_symlink("/proc/self/exe", ec1);
-			const fs::path parentExe = fs::read_symlink("/proc/" + std::to_string(getppid()) + "/exe", ec2);
-			if (ec1 || ec2 || self != parentExe)
+			bool driverFound = false;
+			pid_t pid = getppid();
+			for (int depth = 0; depth < 3 && pid > 1 && !ec1 && !driverFound; ++depth)
+			{
+				std::error_code ec2;
+				driverFound = fs::read_symlink("/proc/" + std::to_string(pid) + "/exe", ec2) == self && !ec2;
+				std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+				std::string statLine;
+				std::getline(stat, statLine);
+				const size_t close = statLine.rfind(')');
+				pid_t parent = 0;
+				if (close != std::string::npos)
+					std::sscanf(statLine.c_str() + close + 1, " %*c %d", &parent);
+				pid = parent;
+			}
+			// Under the driver's bwrap isolation the driver is in the parent user
+			// namespace, whose /proc/<pid>/exe is not readable from here; there the
+			// isolation itself is the evidence: the account's home directory, which
+			// the user can write outside it, is on a read-only file system (EROFS).
+			bool isolated = false;
+			if (const passwd *pw = getpwuid(getuid()))
+				if (pw->pw_dir && pw->pw_dir[0] == '/')
+					isolated = access(pw->pw_dir, W_OK) != 0 && errno == EROFS;
+			if (!driverFound && !isolated)
 				problem = "the parent process is not the driver (this executable)";
 		}
 #endif
@@ -1913,6 +2151,23 @@ int main(int argc, char **argv)
 		{
 			std::printf("engine: FAIL: --run refused: %s\n", problem);
 			return 2;
+		}
+	}
+	// Test hook for the isolation (native_headless_isolation): try to create the
+	// file RTS_ISOLATION_TEST_WRITE names, only in a directory that holds a
+	// .rts_isolation_test marker (a test's fake install), and report.
+	if (const char *target = std::getenv("RTS_ISOLATION_TEST_WRITE"))
+	{
+		const fs::path t(target);
+		std::error_code ec;
+		if (fs::exists(t.parent_path() / ".rts_isolation_test", ec))
+		{
+			const int fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+			const int error = errno;
+			if (fd >= 0)
+				close(fd);
+			std::printf("engine: isolation test: creating %s: %s\n", target, fd >= 0 ? "created" : std::strerror(error));
+			return 0;
 		}
 	}
 

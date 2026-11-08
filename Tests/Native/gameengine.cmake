@@ -106,6 +106,13 @@ add_test(NAME native_headless_model_draw_upstream
 add_test(NAME native_retail_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_guard_test.sh ${CMAKE_CURRENT_BINARY_DIR}/retail_guard_test)
 set_tests_properties(native_retail_guard PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "retail_guard_test: FAIL")
+# The OS isolation the driver runs the engine under (bwrap; Linux): the engine
+# process cannot create a file outside --root (Tests/Native/isolation_test.sh).
+add_test(NAME native_headless_isolation
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/isolation_test.sh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/headless_isolation)
+set_tests_properties(native_headless_isolation PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+ FAIL_REGULAR_EXPRESSION "isolation_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)

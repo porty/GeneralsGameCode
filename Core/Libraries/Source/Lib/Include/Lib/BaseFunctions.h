@@ -41,7 +41,7 @@ __forceinline long fast_float2long_round(float f)
 		fld [f]
 		fistp [i]
 	}
-#elif !defined(_WIN32)
+#elif RTS_VC6_EMULATION
 	// Native builds: as fistp into a 32-bit integer in the game's rounding mode
 	// (to nearest, ties to even: 2.5 -> 2, where lroundf gives 3), with the
 	// integer indefinite 0x80000000 for values out of range, infinities and NaN

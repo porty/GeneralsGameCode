@@ -56,7 +56,7 @@
 // _CIfmod), whose results depend on that DLL's version; double precision
 // rounded to float is assumed for those (not verified against Windows).
 // Windows keeps the original calls.
-#if !defined(_WIN32) && !USE_DETERMINISTIC_MATH
+#if RTS_VC6_EMULATION && !USE_DETERMINISTIC_MATH
 #define RTS_WWMATH_VC6_FLOAT_MATH 1
 #else
 #define RTS_WWMATH_VC6_FLOAT_MATH 0

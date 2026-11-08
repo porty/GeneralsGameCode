@@ -45,7 +45,7 @@ Real Sin(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_sinf(x);
-#elif !defined(_WIN32)
+#elif RTS_VC6_EMULATION
 	return (Real)sin((double)x);
 #else
 	return sinf(x);
@@ -56,7 +56,7 @@ Real Cos(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_cosf(x);
-#elif !defined(_WIN32)
+#elif RTS_VC6_EMULATION
 	return (Real)cos((double)x);
 #else
 	return cosf(x);
@@ -67,7 +67,7 @@ Real Tan(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_tanf(x);
-#elif !defined(_WIN32)
+#elif RTS_VC6_EMULATION
 	return (Real)tan((double)x);
 #else
 	return tanf(x);
@@ -78,7 +78,7 @@ Real ACos(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_acosf(x);
-#elif !defined(_WIN32)
+#elif RTS_VC6_EMULATION
 	return (Real)acos((double)x);
 #else
 	return acosf(x);
@@ -89,7 +89,7 @@ Real ASin(Real x)
 {
 #if USE_DETERMINISTIC_MATH
 	return gm_asinf(x);
-#elif !defined(_WIN32)
+#elif RTS_VC6_EMULATION
 	return (Real)asin((double)x);
 #else
 	return asinf(x);

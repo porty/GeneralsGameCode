@@ -8,6 +8,11 @@ else()
     set_target_properties(g_generals PROPERTIES OUTPUT_NAME "generalsv${RTS_BUILD_OUTPUT_SUFFIX}")
 endif()
 
+if(RTS_REFERENCE_X87)
+    target_sources(g_generals PRIVATE ${RTS_REFERENCE_X87_SOURCES})
+    target_link_libraries(g_generals PRIVATE ws2_32)
+endif()
+
 target_link_libraries(g_generals PRIVATE
     comctl32
     g_gameenginedevice

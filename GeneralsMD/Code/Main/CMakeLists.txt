@@ -8,6 +8,11 @@ else()
     set_target_properties(z_generals PROPERTIES OUTPUT_NAME "generalszh${RTS_BUILD_OUTPUT_SUFFIX}")
 endif()
 
+if(RTS_REFERENCE_X87)
+    target_sources(z_generals PRIVATE ${RTS_REFERENCE_X87_SOURCES})
+    target_link_libraries(z_generals PRIVATE ws2_32)
+endif()
+
 target_link_libraries(z_generals PRIVATE
     comctl32
     imm32

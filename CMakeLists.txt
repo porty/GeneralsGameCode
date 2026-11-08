@@ -48,6 +48,7 @@ include(FetchContent)
 # MinGW-w64 specific configuration
 if(MINGW)
     include(cmake/mingw.cmake)
+    include(cmake/reference-x87.cmake)
     include(cmake/reactos-atl.cmake)
     include(cmake/widl.cmake)
 endif()

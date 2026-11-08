@@ -27,8 +27,19 @@
 // out (TheSuperHackers PRs #820 and #3379; not verified against the binary here). On for
 // VC6 and for native retail-compatible builds; other Windows compilers keep the
 // initialized value. Settable (-D) for a reference build that should match native.
+// The native emulations of what the shipped VC6 build computes (float math as
+// casts of the double functions, its x87 inverse square root and fistp, the
+// retail value of uninitialized variables): native builds, and the MinGW x87
+// reference build (cmake/reference-x87.cmake, RTS_REFERENCE_X87) that is
+// compared with them. Windows builds otherwise keep their own code.
+#if !defined(_WIN32) || defined(RTS_REFERENCE_X87)
+#define RTS_VC6_EMULATION (1)
+#else
+#define RTS_VC6_EMULATION (0)
+#endif
+
 #ifndef RTS_EMULATE_RETAIL_UNINITIALIZED
-#if (defined(_MSC_VER) && _MSC_VER < 1300) || (!defined(_WIN32) && RETAIL_COMPATIBLE_CRC)
+#if (defined(_MSC_VER) && _MSC_VER < 1300) || (RTS_VC6_EMULATION && RETAIL_COMPATIBLE_CRC)
 #define RTS_EMULATE_RETAIL_UNINITIALIZED (1)
 #else
 #define RTS_EMULATE_RETAIL_UNINITIALIZED (0)

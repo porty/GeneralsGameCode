@@ -12,6 +12,7 @@ fail=0
 # touched), removed at the end.
 mkdir -p "$1" || exit 2
 scratch=$(mktemp -d "$1/retail_guard_test.XXXXXX") || exit 2
+scratch=$(cd "$scratch" && pwd -P) || { echo "retail_guard_test: FAIL: cannot resolve '$scratch'"; exit 2; }
 mkdir -p "$scratch/home/.local/share/Steam/steamapps/common" "$scratch/base/out"
 install="$scratch/install"
 mkdir -p "$install/Data"
@@ -70,6 +71,20 @@ acct=$(sh -c '. "$1/retail_guard.sh"; HOME=/nonexistent; retail_account_home' sh
 if [ -z "$acct" ] || [ "$acct" = /nonexistent ]; then
 	echo "retail_guard_test: FAIL: the account home is taken from \$HOME ('$acct')"
 	fail=1
+fi
+
+# A bind of a subdirectory of the install (made with bwrap where available):
+# ROOT inside it is refused, nothing created in the install.
+if command -v bwrap > /dev/null 2>&1; then
+	mkdir -p "$scratch/subalias"
+	bwrap --bind / / --dev /dev --proc /proc --bind "$install/Data" "$scratch/subalias" -- \
+		sh "$here/retail.sh" zh "$fake" "$scratch/subalias/out" init > "$scratch/out.txt" 2>&1
+	rc=$?
+	if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$install/Data/out" ]; then
+		echo "retail_guard_test: FAIL: a ROOT in a bind-mounted subdirectory of the install was accepted (exit $rc)"
+		cat "$scratch/out.txt"
+		fail=1
+	fi
 fi
 
 # A caller's ROOT with links named like the output files, pointing into the install.

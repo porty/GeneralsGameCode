@@ -57,6 +57,34 @@ retail_canonical() {
 	printf '%s\n' "$base"
 }
 
+# Where a canonical path physically is, "MAJ:MIN PATH": the device of the
+# mount covering its nearest existing ancestor and the path inside that file
+# system (findmnt's FSROOT joined with the rest), so a bind mount of a
+# directory inside a protected tree is seen as inside it. Empty without
+# findmnt (Linux util-linux) or when it fails.
+retail_physical() {
+	command -v findmnt > /dev/null 2>&1 || return 0
+	e=$1
+	while [ ! -e "$e" ] && [ "$e" != / ]; do e=$(dirname "$e"); done
+	dev=$(findmnt -no MAJ:MIN -T "$e" 2>/dev/null | head -n 1) || return 0
+	fsroot=$(findmnt -no FSROOT -T "$e" 2>/dev/null | head -n 1) || return 0
+	target=$(findmnt -no TARGET -T "$e" 2>/dev/null | head -n 1) || return 0
+	[ -n "$dev" ] && [ -n "$target" ] || return 0
+	rest=${1#"$target"}
+	printf '%s %s\n' "$dev" "${fsroot%/}/${rest#/}"
+}
+
+# Whether $1 and $2 (canonical) are on one file system and one lies inside the other physically.
+retail_physically_overlap() {
+	pa=$(retail_physical "$1"); pb=$(retail_physical "$2")
+	[ -n "$pa" ] && [ -n "$pb" ] || return 1
+	[ "${pa%% *}" = "${pb%% *}" ] || return 1
+	a=${pa#* }; b=${pb#* }
+	case "${a%/}/" in "${b%/}"/*) return 0 ;; esac
+	case "${b%/}/" in "${a%/}"/*) return 0 ;; esac
+	return 1
+}
+
 # Whether the existing directory $2 is $1 or one of $1's existing ancestors,
 # by identity (-ef: device and inode), so a bind mount or other alias of $2 is
 # seen as $2.
@@ -115,6 +143,7 @@ retail_check_root() {
 		case "${d%/}/" in "${r%/}"/*) echo "retail: FAIL: '$1' contains '$d' (protected); refusing"; exit 2 ;; esac
 		retail_identity_within "$r" "$d" && { echo "retail: FAIL: '$1' lies inside '$d' (protected, by identity); refusing"; exit 2; }
 		retail_identity_within "$d" "$r" && { echo "retail: FAIL: '$1' contains '$d' (protected, by identity); refusing"; exit 2; }
+		retail_physically_overlap "$r" "$d" && { echo "retail: FAIL: '$1' overlaps '$d' physically (a bind mount?); refusing"; exit 2; }
 	done <<EOF_PROTECTED
 $protected
 EOF_PROTECTED

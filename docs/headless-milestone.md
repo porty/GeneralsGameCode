@@ -1837,3 +1837,49 @@ Not verified: the account-home Steam protection against the real Steam tree
 and the code path is shared), macOS (`/proc` parent check is Linux only),
 any Windows or VC6 build.
 
+
+## Batch 17: the replay's CRCs as an oracle (2026-11-08)
+
+Method: the recording client's CRC at the first checked frame is in the
+replay (2v2 Derky replay: frame 100 recorded 0xD8A198C0, native 0xD9C721A5;
+printed by a local instrumentation of RecorderClass::handleCRCMessage). The
+first CRC the replays carry is frame 100's; frame 0 is not checked, so no
+replay tells about the state before the first 100 frames. A hypothesis wins
+if, made native, the frame-100 CRC becomes the recorded one. Each was a local,
+environment-switched experiment (not committed, reverted), on GCC -O2.
+
+What the replay headers say (the debug "EXE is different" assertion):
+
+| | Zero Hour (10 replays) | Generals (6 replays) |
+| --- | --- | --- |
+| INI CRC, ours (native and the MinGW reference under Wine, same install) | 0xFEAAE3F3 | 0x98FA8CC7 |
+| INI CRC, recorded | 0xFEAAE3F3 in 9; 0xB859D2F9 in `!Golden Replay #1` (the one at 113) | 0x772766FB in all 6 |
+| EXE CRC, recorded, against VC6's fake CRC (CD constant + version + our SkirmishScripts.scb / MultiplayerScripts.scb, recomputed here) | 0xDA2B4B18: equal (CD constant, 1.04) | 0xFCD27C0E: equal (CD constant, 1.07) |
+
+So for Zero Hour the INI data and the AI and multiplayer scripts are the
+recording clients' (9 replays), and the difference is in what the code
+computes. For Generals, this Steam install's INI files differ from the
+recorders' (the INI CRC is a CRC of the INI text the engine loads; the
+MinGW Windows build computes the same 0x98FA8CC7 from it, and excluding the
+install's Patch*.big archives does not change it): the Generals replays
+cannot be expected to pass with this install, whatever the code.
+
+Hypotheses tested against the oracle (Zero Hour, 2v2 Derky), all negative:
+
+| Hypothesis | Experiment | Frame-100 CRC |
+| --- | --- | --- |
+| Uninitialized stack reads | builds with `-ftrivial-auto-var-init=pattern` and `=zero` (GCC -O2) | identical to each other and to the normal build for frames 0-1100: no uninitialized local reaches the CRC. Heap: the game allocator zeroes `operator new` and pool blocks on Windows as natively |
+| MSVCRT's `acos`/`asin` (imported by the retail Game.dat) as x87 code at 24-bit precision | `fpatan(sqrt(1 - x*x), x)` and `fpatan(sqrt((1-x)(1+x)), x)` in float steps | changes (frame 0 too, a bridge's angle) but not to the recorded value |
+| MSVCRT's `pow` as x87 code at 24-bit precision (WWMath::Pow, used for threat values and build placement) | `fyl2x`, then the fraction and `f2xm1 + 1` rounded to 24 bits; and x*x rounded to 24 bits | unchanged (no pow reaches the CRC by frame 100) |
+| `sqrt` rounding | `sqrtf` for float, double sqrt rounded to float | unchanged (as expected: sqrt rounded through double equals sqrtf) |
+| Zero Hour loading the Generals install's archives (Windows reads its InstallPath) | the Generals install mounted after Zero Hour's | unchanged (this Steam install has them in `ZH_Generals/`, loaded already) |
+| The recording client's drawing (batch 15) | doDrawModule every frame | unchanged |
+
+Not tested: STL behaviour (VC6's library against libstdc++: logic iterates
+lists, not hash maps, and sorts only in PartitionSolver and its own
+SimpleObjectIterator; no instance found to emulate), INI float parsing
+(the INI CRC covers text, not values; a conversion difference would need
+VC6's `_atoflt` to round a short decimal differently, which needs a
+value within 2^-40 of a float tie), and x87 exponent-range effects of VC6's
+register allocation. 64-bit layout differences in CRC'd data are excluded by
+the 32-bit reference agreeing with native on every object CRC.

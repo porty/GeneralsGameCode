@@ -1814,7 +1814,7 @@ Same machine; installs only read. New commits only, one per finding.
 | S9: a link hidden behind a missing component and `..` (`scratch/missing/../link/out`) passed both guards | `..` after a missing component is refused in the driver and the scripts; the run/output directory is re-resolved after creation and must lie directly below ROOT, unprotected, not a link (957634ab3, 5eb40c75c) |
 | S10: the Steam tree came from $HOME | the account's home (getpwuid; getent/~user in the scripts) as well as $HOME, both installs, the overrides (957634ab3, 5eb40c75c) |
 | S11: `ROOT=/` passed retail_check_root | refused; trailing slashes stripped in the patterns (5eb40c75c) |
-| N1: the native inverse square root lacked the x87 exponent range (0x7f000000: 0x1FB504F4 against 0x1FB504F2) | steps in double, each rounded to 24 significant bits: 0 of 21,966,046 sampled normal and 0 of 645,278 denormal inputs differ from the x87 sequence; native_wwmath_float_to_int compares 521,858 on x86 hosts (9b63a9c3d). It assumes the 24-bit precision control setFPMode sets (GameLogic.cpp; at 64 bits the x87 differs in about 45% of inputs) and positive finite inputs |
+| N1: the native inverse square root lacked the x87 exponent range (0x7f000000: 0x1FB504F4 against 0x1FB504F2) | steps in double, each rounded to 24 significant bits: 0 of 21,966,046 sampled normal and 0 of 645,278 denormal inputs differ from the x87 sequence; native_wwmath_float_to_int compares 521,858 on x86 hosts (9b63a9c3d). It assumes the 24-bit precision control setFPMode sets (GameLogic.cpp; at 53 or 64 bits the x87 differs in about 50.5% of inputs, as Fable measured; the review also found 0 differences over all 2.1e9 positive floats at 24 bits) and positive finite inputs |
 | N2: the fistp emulations returned LP64 values fistp cannot | the 32-bit integer indefinite (INT_MIN) out of range, for infinities and NaN, in fast_float2long_round and both Float_To_Long; boundary tests (1e6127c4a) |
 | M1: the supplyTruck condition made native and the MinGW reference diverge | `RTS_EMULATE_RETAIL_UNINITIALIZED` (BaseDefines.h): on for VC6 and native, settable for the reference; the evidence for VC6's value is upstream's PRs #820 and #3379, not checked here; handoff corrected (1354745ae) |
 | D | the MinGW handler change is a deliberate MinGW behaviour change (noted above); the inverse square root's caveats (above) |
@@ -1883,3 +1883,32 @@ VC6's `_atoflt` to round a short decimal differently, which needs a
 value within 2^-40 of a float tie), and x87 exponent-range effects of VC6's
 register allocation. 64-bit layout differences in CRC'd data are excluded by
 the 32-bit reference agreeing with native on every object CRC.
+
+## Batch 18: safety by isolation (2026-11-08)
+
+The batch 16 numerics were verified clean by review (N1: 0 differences over
+all 2.1e9 positive floats; N2, M1, Windows -E). The remaining findings were
+safety ones; the fixes:
+
+| Finding | Fix |
+| --- | --- |
+| A: root_guard.sh and retail_guard_test.sh began with `rm -rf` of the caller's path | each works in its own `mktemp -d` directory below it and removes only that (273862e47) |
+| B: bind mounts and other aliases passed the path-string checks | identity checks (device and inode) of the candidate and its ancestors against each protected path and the reverse, in the driver and (`-ef`) in the scripts (0dd6eb0b2, 15d4aa914) |
+| C: check-after-mutate, a swapped parent, cleanup following links | the run directory is made through a descriptor of its parent opened with O_NOFOLLOW at every component (mkdirat for missing ones), exclusively and 0700, re-checked by identity; removal is descriptor-relative, never follows links, stays on one file system and leaves others' files (0dd6eb0b2) |
+| D: `//`, dangling links, output-directory options | `//` is the root (refused); a dangling link in ROOT is refused; -saveStats, -saveAllStats, -SaveDebugCRCPerFrame must name an absolute directory inside --root (0dd6eb0b2, 15d4aa914) |
+| E: the guards are only string checks | on Linux the engine runs under bubblewrap with the whole file system read-only except --root, verified before each run; `native_headless_isolation` shows the engine cannot create a file in a fake install under it and can without it (0dd6eb0b2) |
+
+What protects the installs now: on Linux with bwrap, the kernel (a
+read-only bind of everything but --root); the path and identity guards are
+advisory, best effort. Without bwrap the driver warns and relies on the
+guards (`RTS_HEADLESS_ISOLATION=require` refuses instead). macOS has
+neither the isolation nor the /proc parent check: there the guards are all
+there is. The retail scripts write only inside ROOT, but nothing stops a
+ROOT inside the git work tree (the CTest roots are in build/, inside it);
+Fable, running a guard script with the repository as working directory and
+a relative ROOT, created and removed an untracked `out/` there.
+
+Process note: the shared scratchpad under /tmp/claude-... was wiped midway
+through the batch 16 review (old build trees there filled the tmpfs quota
+and were removed to let the matrix build); a reviewer's working files there
+may have gone with them.

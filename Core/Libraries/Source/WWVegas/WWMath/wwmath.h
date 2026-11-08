@@ -356,7 +356,7 @@ WWINLINE float WWMath::Inv_Sqrt_Legacy(float a)
 	// 24-bit precision for every positive float measured (every 97th normal and
 	// every 13th denormal bit pattern; native_wwmath_float_to_int compares a
 	// sample on x86 hosts). Not emulated: other precision control settings (at
-	// 64-bit precision the x87 results differ in about 45% of inputs), and
+	// 53- or 64-bit precision the x87 results differ in about 50.5% of inputs), and
 	// zero, negative, infinite or NaN inputs (callers pass a nonzero length).
 	auto round24 = [](double v) {
 		if (v == 0.0 || !(v - v == 0.0))

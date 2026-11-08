@@ -30,6 +30,12 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
+- Batch 18 (2026-11-08): on Linux the driver runs the engine under bwrap
+  with the file system read-only except --root (verified before each run;
+  `native_headless_isolation`); the path guards (now also by identity, with a
+  pinned run directory and descriptor-based cleanup) are advisory. Without
+  bwrap, and on macOS, the guards are all there is.
+
 - Batch 17 (2026-11-08): the replays' recorded CRCs used as an oracle. Zero
   Hour: this install's INI data and AI/multiplayer scripts equal the
   recording clients' (INI CRC and the VC6 EXE CRC recomputed from the scripts

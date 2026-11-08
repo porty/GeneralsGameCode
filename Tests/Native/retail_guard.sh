@@ -34,6 +34,7 @@ retail_canonical() {
 	rest=
 	while [ ! -d "$p" ]; do
 		[ -e "$p" ] && return 1		# an existing non-directory component
+		[ -L "$p" ] && return 1		# a dangling link: creating through it would create its target
 		rest="$(basename "$p")/$rest"
 		p=$(dirname "$p")
 	done
@@ -51,7 +52,22 @@ retail_canonical() {
 	done
 	IFS=$old_ifs
 	set +f
+	# "//" (which cd -P may keep) and other spellings of the root are "/".
+	[ "$base" -ef / ] && base=/
 	printf '%s\n' "$base"
+}
+
+# Whether the existing directory $2 is $1 or one of $1's existing ancestors,
+# by identity (-ef: device and inode), so a bind mount or other alias of $2 is
+# seen as $2.
+retail_identity_within() {
+	[ -d "$2" ] || return 1
+	q=$1
+	while :; do
+		[ -e "$q" ] && [ "$q" -ef "$2" ] && return 0
+		[ "$q" = / ] || [ -z "$q" ] && return 1
+		q=$(dirname "$q")
+	done
 }
 
 # The account's home directory (the password database, whatever $HOME says).
@@ -97,9 +113,12 @@ retail_check_root() {
 		[ -n "$d" ] || continue
 		case "${r%/}/" in "${d%/}"/*) echo "retail: FAIL: '$1' lies inside '$d' (protected); refusing"; exit 2 ;; esac
 		case "${d%/}/" in "${r%/}"/*) echo "retail: FAIL: '$1' contains '$d' (protected); refusing"; exit 2 ;; esac
+		retail_identity_within "$r" "$d" && { echo "retail: FAIL: '$1' lies inside '$d' (protected, by identity); refusing"; exit 2; }
+		retail_identity_within "$d" "$r" && { echo "retail: FAIL: '$1' contains '$d' (protected, by identity); refusing"; exit 2; }
 	done <<EOF_PROTECTED
 $protected
 EOF_PROTECTED
+	return 0
 }
 
 # A new directory below ROOT (created exclusively, mktemp -d) for a script's

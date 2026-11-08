@@ -29,11 +29,14 @@ before=$(snapshot)
 # component and "..").
 mkdir -p "$scratch/lib/steamapps"
 ln -s "$scratch/lib/steamapps" "$scratch/steamlink"
+# A dangling link, and a link to the install (same directory by identity).
+ln -s "$scratch/nowhere" "$scratch/dangle"
+ln -s "$install" "$scratch/installalias"
 # Refused ROOTs: none may create or write anything.
 for root in "$install" "$install/Data/new" "$scratch/base/out/missing/../../../install" \
 	"$scratch/base/out/missing/../../../install/sub" "$scratch/base/out/a/b/../../../../install" \
 	"$scratch/home/.local/share/Steam/x" "$scratch/home" "$scratch" / "$scratch/lib/steamapps/out" \
-	"$scratch/missing/../steamlink/out" "$scratch/steamlink/out"; do
+	"$scratch/missing/../steamlink/out" "$scratch/steamlink/out" // "$scratch/dangle/out" "$scratch/installalias/out"; do
 	for script in retail.sh retail_coverage.sh; do
 		case $script in
 		retail.sh) sh "$here/retail.sh" zh "$fake" "$root" init > "$scratch/out.txt" 2>&1 ;;
@@ -48,7 +51,7 @@ for root in "$install" "$install/Data/new" "$scratch/base/out/missing/../../../i
 	done
 done
 if [ -e "$scratch/base/out/missing" ] || [ -e "$scratch/base/out/a" ] || [ -e "$scratch/home/.local/share/Steam/x" ] \
-	|| [ -e "$scratch/lib/steamapps/out" ] || [ -e "$scratch/missing" ]; then
+	|| [ -e "$scratch/lib/steamapps/out" ] || [ -e "$scratch/missing" ] || [ -e "$scratch/nowhere" ] || [ -e "$install/out" ]; then
 	echo "retail_guard_test: FAIL: a refused ROOT was created"
 	fail=1
 fi

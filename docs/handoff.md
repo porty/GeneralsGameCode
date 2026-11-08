@@ -41,10 +41,10 @@ code has to leave Windows behavior and symbol sets identical.
   recording clients' (INI CRC and the VC6 EXE CRC recomputed from the scripts
   match the headers of 9 of 10 replays), so the remaining difference is code;
   uninitialized stack reads, MSVCRT-style acos/asin/pow and sqrt rounding were
-  tested and ruled out for the first 100 frames. Generals: this Steam
-  install's INI files differ from the recorders' (INI CRC 0x98FA8CC7 against
-  0x772766FB, the MinGW Windows build agreeing with native), so its replays
-  cannot pass with it. See `headless-milestone.md`, "Batch 17".
+  tried and did not change the checked CRC (which does not exclude them).
+  Generals' replays are 1.07 clients (the INI CRC difference says nothing
+  about logic) and fail at the same first check (corrected in batch 20). See
+  `headless-milestone.md`, "Batch 17" and "Batch 20".
 
 - Batch 16 (2026-11-08): the batch 15 review findings fixed: the driver's
   `--run` and ROOT guards (forged environments, links behind `..`, the

@@ -1858,18 +1858,24 @@ What the replay headers say (the debug "EXE is different" assertion):
 
 So for Zero Hour the INI data and the AI and multiplayer scripts are the
 recording clients' (9 replays), and the difference is in what the code
-computes. For Generals, this Steam install's INI files differ from the
-recorders' (the INI CRC is a CRC of the INI text the engine loads; the
-MinGW Windows build computes the same 0x98FA8CC7 from it, and excluding the
-install's Patch*.big archives does not change it): the Generals replays
-cannot be expected to pass with this install, whatever the code.
+computes. For Generals the INI CRC differs (0x98FA8CC7 against 0x772766FB),
+but that says nothing about the logic: the six Generals replays are from
+1.07 clients (header version number 0x10007), the install and upstream's CI
+data are 1.08, and upstream's CI plays exactly these replays with VC6
+builds on trimmed 1.08 data, -headless, and expects them to pass (corrected
+in batch 20; an earlier version of this paragraph said they could not pass
+with this install). Generals fails at the same first check as Zero Hour,
+for the same unknown reason.
 
-Hypotheses tested against the oracle (Zero Hour, 2v2 Derky), all negative:
+Hypotheses tried against the oracle (Zero Hour, 2v2 Derky). None changed
+this tested checkpoint to the recorded value, which does not exclude any
+of them (a real cause can fail to reach the recorded CRC alone, when there
+is more than one):
 
 | Hypothesis | Experiment | Frame-100 CRC |
 | --- | --- | --- |
-| Uninitialized stack reads | builds with `-ftrivial-auto-var-init=pattern` and `=zero` (GCC -O2) | identical to each other and to the normal build for frames 0-1100: no uninitialized local reaches the CRC. Heap: the game allocator zeroes `operator new` and pool blocks on Windows as natively |
-| MSVCRT's `acos`/`asin` (imported by the retail Game.dat) as x87 code at 24-bit precision | `fpatan(sqrt(1 - x*x), x)` and `fpatan(sqrt((1-x)(1+x)), x)` in float steps | changes (frame 0 too, a bridge's angle) but not to the recorded value |
+| Uninitialized stack reads | builds with `-ftrivial-auto-var-init=pattern` and `=zero` (GCC -O2) | identical to each other and to the normal build for frames 0-1100: native's own uninitialized locals do not reach the CRC. That does not show VC6 reads no garbage that native does not emulate (onUnitProduced's supplyTruck was of that kind). Heap: the game allocator zeroes `operator new` and pool blocks on Windows as natively |
+| MSVCRT's `acos`/`asin` (imported by the retail Game.dat) as x87 code at 24-bit precision | `fpatan(sqrt(1 - x*x), x)` and `fpatan(sqrt((1-x)(1+x)), x)` in float steps: guesses at the formula, not demonstrated reproductions of the real MSVCRT | changes (frame 0 too, a bridge's angle) but not to the recorded value |
 | MSVCRT's `pow` as x87 code at 24-bit precision (WWMath::Pow, used for threat values and build placement) | `fyl2x`, then the fraction and `f2xm1 + 1` rounded to 24 bits; and x*x rounded to 24 bits | unchanged (no pow reaches the CRC by frame 100) |
 | `sqrt` rounding | `sqrtf` for float, double sqrt rounded to float | unchanged (as expected: sqrt rounded through double equals sqrtf) |
 | Zero Hour loading the Generals install's archives (Windows reads its InstallPath) | the Generals install mounted after Zero Hour's | unchanged (this Steam install has them in `ZH_Generals/`, loaded already) |
@@ -1881,8 +1887,9 @@ SimpleObjectIterator; no instance found to emulate), INI float parsing
 (the INI CRC covers text, not values; a conversion difference would need
 VC6's `_atoflt` to round a short decimal differently, which needs a
 value within 2^-40 of a float tie), and x87 exponent-range effects of VC6's
-register allocation. 64-bit layout differences in CRC'd data are excluded by
-the 32-bit reference agreeing with native on every object CRC.
+register allocation. The 32-bit MinGW reference agreeing with native on
+every object CRC excludes only differences between those two GCC builds
+(64-bit layout among them), not anything both do differently from VC6.
 
 ## Batch 18: safety by isolation (2026-11-08)
 
@@ -1951,3 +1958,46 @@ moves (MSG_DO_MOVETO) at 61, 82, a dozer construction (MSG_DOZER_CONSTRUCT)
 at 62, retaliation mode at 61 and 71. AI is therefore not needed for the
 divergence; production, building placement (BuildAssistant) and pathfinding
 in the first 100 frames are what this replay exercises.
+
+## Batch 20: corrections, the first checked CRC, safety follow-ups (2026-11-08)
+
+Corrections to batch 17 (made in place above): its experiments "did not
+change this tested checkpoint", they do not rule the candidates out; the
+x87 formulas tried for MSVCRT's acos/asin/pow are guesses, not
+reproductions; the auto-var-init result covers native's own uninitialized
+reads only; the native/MinGW agreement excludes only differences between
+those two builds; and the Generals statement is retracted (1.07 clients,
+1.08 data, which upstream's CI plays with VC6 and expects to pass).
+
+Which CRC is checked first: the first MSG_LOGIC_CRC the recording carries is
+executed at frame 111 (the Golden replay 112, the Generals 1v1v1v1v1v1 one
+165), the CRC of frame 100 (99, 164); the CRC of frame 0 is not compared
+(RecorderClass::CRCInfo::addCRC skips the first multiplayer CRC). So the
+divergence can lie anywhere in frames 0-100, map load included.
+
+Safety follow-ups (the threat model is accidents, not a same-user adversary;
+on Linux the bwrap isolation is the guarantee):
+
+| Finding | Fix |
+| --- | --- |
+| 1: a bind of a protected subdirectory (install/Data on an alias) passed the identity checks; with isolation=require bwrap then bound it writable | the driver resolves physical locations from /proc/self/mountinfo (the covering mount's device and root, joined with the rest), the scripts with findmnt (MAJ:MIN, FSROOT); an overlap on one device is refused; both guard tests add the case (1aafca089, d2aafc68b) |
+| 2: "account home is read-only" was --run evidence anyone could produce | an ancestor counts by /proc exe, else by /proc comm equal to this process's and only with every existing protected path read-only (1aafca089) |
+| 3: cleanup could follow a swapped run directory | its identity at creation is kept and checked before cleanup; each directory opened while removing is checked (1aafca089) |
+| 4: a silent fallback could hide in the retail tests | where bwrap works at configure time they run with RTS_HEADLESS_ISOLATION=require (34a0e98c5); bwrap gets --unshare-net |
+| 5: relative SCRATCH | the test scripts resolve their scratch directories |
+
+Found by the isolation: the engine process opened its debug log in the
+caller's working directory (before -setCwd applies; DebugLogFileD.txt in
+build/.../Tests/Native); it now starts in its run directory.
+
+What bwrap leaves exposed: /dev is a private minimal devtmpfs; the pid
+namespace is shared; the network is unshared (loopback only); the whole
+--root is writable (without --root, the whole temporary directory the driver
+uses for its own run directory); everything else is read-only.
+
+The flaky native_retail_guard of batch 18: not reproduced here in 25
+parallel repeats of the -O2 suite, 8 more, 23 rounds of the guard tests run
+alongside the long retail tests, nor by the reviewers (~800 runs); the
+matrix now keeps output on failure (--output-on-failure, --output-log) and
+repeats the guard tests.
+

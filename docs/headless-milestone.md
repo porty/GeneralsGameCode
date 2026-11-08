@@ -2001,3 +2001,18 @@ alongside the long retail tests, nor by the reviewers (~800 runs); the
 matrix now keeps output on failure (--output-on-failure, --output-log) and
 repeats the guard tests.
 
+
+Frame-0 oracle (Fable's idea): the commands recorded before the first CRC
+name object IDs. A local instrumentation of RecorderClass::appendNextCommand
+(reverted) printed, during native playback, each referenced object's
+template, owner and position, for every Zero Hour replay's first 130
+frames: 52 references, every one to an existing object owned by the player
+who gave the command, of a plausible kind (the 2v2 Derky replay: player 2
+selects 859, Nuke_ChinaCommandCenter, at frame 61; player 3 selects 862, an
+Infa_ChinaVehicleDozer, at 76; 860 and 861 likewise; 366648: 218 a
+ChinaCommandCenter of player 3, 221 a Slth_GLAInfantryWorker of player 4),
+apart from INVALID_ID (0) arguments of a special-power command. The object
+IDs the players' starting units got natively are those the recording
+clients gave them, so map load created the same number of objects before
+them, in an order that ends the same way: no divergence in the object count
+or ID allocation at map load is visible this way.

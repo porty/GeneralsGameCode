@@ -2016,3 +2016,11 @@ IDs the players' starting units got natively are those the recording
 clients gave them, so map load created the same number of objects before
 them, in an order that ends the same way: no divergence in the object count
 or ID allocation at map load is visible this way.
+
+INI real parsing: INI::scanReal's sscanf("%f") replaced (local experiment,
+reverted) by strtold rounded to float, strtold through double, and strtod
+through float (the paths VC6's CRT conversion could correspond to): frame 0
+and frame 100 CRCs unchanged, i.e. the retail INI values convert to the same
+floats every way. std::sort/qsort tie order: the logic sorts only in
+PartitionSolver (transport loading) and its own SimpleObjectIterator; not
+tried.

@@ -1921,3 +1921,33 @@ Configurations run (at 9f0fd6e30):
 | Clang debug ASan+UBSan, no PCH (`build/b14-clang`) | 77 of 77 |
 | GCC -O2 (`build/b14-rel`) | 78 of 79: `native_retail_guard` failed once inside the parallel matrix run (its output was not kept), then passed 5 serial reruns, 6 repeats in parallel with the other guard and coverage tests, and 40 runs 8 at a time; not explained. Both Windows replay tests passed (first mismatches 112 x14, 113, 166: unchanged) |
 | TSan (thread label) | 5 of 5, repeated up to 20 times |
+
+## Batch 19: what the replays expect, and a minimal replay (2026-11-08)
+
+Upstream's replay CI (`.github/workflows/reusable-check-replays.yml`) runs a
+VC6 build as `generalszh.exe -jobs 4 -headless -replay *.rep`, with trimmed
+retail data: INIZH.big, MapsZH.big, W3DZH.big and Data/Scripts (MultiplayerScripts.scb,
+Scripts.ini, SkirmishScripts.scb), the Generals install (English.big, INI.big,
+Maps.big, W3D.big) found through the registry's InstallPath, the replays and
+custom maps in the user data folder. Its configuration is the headers'
+defaults (`RTS_BUILD_OPTION_RETAIL_COMPATIBLE_GAME` DEFAULT: every
+RETAIL_COMPATIBLE_* at 1, the PRESERVE_* switches as in GameDefines.h), the
+same as the native builds here (and the MinGW reference, which agreed with
+native).
+
+| Check | Result |
+| --- | --- |
+| Native run with exactly that archive set (links to this install's INIZH, MapsZH, W3DZH, scripts, and ZH_Generals' English, INI, maps, W3D) | CRCs at frames 0-300 identical to the full install's: the extra archives (PatchZH.big's Avenger models, textures, audio) do not matter |
+| Each replay's map (file CRC and size in the header's game options, the CRC as MapUtil's calcCRC computes it) against this install's MapsZH.big or the custom map | equal for all 10 Zero Hour replays |
+| INI CRC, scripts (batch 17) | equal for 9 of 10 |
+
+So the Zero Hour replays and this install agree on every input that the
+headers record. The replay with the least going on is `366648.rep`: two human
+players and an observer on a custom map, no AI, and it too mismatches at its
+first CRC (frame 112; the CRC of frame 100). Its commands before frame 100
+(local instrumentation of RecorderClass::appendNextCommand, reverted): a unit
+queued (MSG_QUEUE_UNIT_CREATE) at frame 39, 44, 49 and 58, selections from 48,
+moves (MSG_DO_MOVETO) at 61, 82, a dozer construction (MSG_DOZER_CONSTRUCT)
+at 62, retaliation mode at 61 and 71. AI is therefore not needed for the
+divergence; production, building placement (BuildAssistant) and pathfinding
+in the first 100 frames are what this replay exercises.

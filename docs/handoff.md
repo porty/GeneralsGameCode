@@ -30,6 +30,13 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
+- Batch 16 (2026-11-08): the batch 15 review findings fixed: the driver's
+  `--run` and ROOT guards (forged environments, links behind `..`, the
+  account's home rather than $HOME, `/`, any Steam library), the native x87
+  emulations' exponent range and out-of-range results, and a named switch
+  (`RTS_EMULATE_RETAIL_UNINITIALIZED`) for the retail uninitialized-variable
+  emulation. The Windows replays' first mismatch is unchanged.
+
 - Batch 15 (2026-11-08): the Windows replays' first-CRC desync was run down
   against a MinGW i686 x87 reference build of this tree under Wine (per-frame
   CRC logs). Two causes fixed natively: the map's bridges were not created
@@ -128,9 +135,9 @@ code has to leave Windows behavior and symbol sets identical.
   (provenance headers say so).
 - Native `-headless` skips the real W3D classes that Windows `-headless`
   still constructs (W3DDisplay, W3DTerrainVisual, ...); nulls replace them.
-- Batches 14 and 15 were reviewed (Astra, Fable) and their findings fixed in
-  batch 15; the commits after that review (`git log 4d42e1d7c..HEAD`, docs
-  and anything later) have not been. The headless W3DModelDraw is a port of
+- Batches 14, 15 and the batch 15 follow-ups were reviewed (Astra, Fable)
+  and their findings fixed in batches 15 and 16; batch 16 itself
+  (`git log 50a0ef7f6..HEAD`) has not been reviewed. The headless W3DModelDraw is a port of
   W3DModelDraw's logic part, not shared code: `native_headless_model_draw_
   upstream` fails when a ported W3DModelDraw.cpp function changes upstream,
   and `native_headless_map` tests the port's behaviour on synthetic models.

@@ -1737,20 +1737,20 @@ change there fails it until the port is brought in step.
 | F3: doDrawModule progressed unconditionally | pausing by `getShouldAnimate(AnimationsRequirePower)` and the movement-speed rate ported; tested unpowered (6db5bc81f) |
 | F4: the bridge section prefix length was cached | re-evaluated per sub-object as W3DBridgeBuffer does; synthetic three-section fixture (6c58c5c51) |
 | F5: the sync test only sees upstream drift | renamed `native_headless_model_draw_upstream`; the port's behaviour tested in `native_headless_map` (animation modes, loop duration, pausing, transitions) (ae554a705) |
-| MinGW handler dropped all warning-severity exceptions | only 0x40010006 and 0x406D1388 skipped (6c7cbb5c4) |
+| MinGW handler dropped all warning-severity exceptions | only 0x40010006 and 0x406D1388 skipped (6c7cbb5c4). This (like e19fe556e before it) changes the Windows MinGW build's behaviour on purpose: MinGW only, the MSVC/VC6 branch is untouched |
 | Windows replay summary claimed "played to their ends" | counts the replays that stopped early after their mismatch (4d42e1d7c) |
 | Docs | the desync notes corrected (what frames 0-111 show; x87 emulation limits; precision control); handoff refreshed (9817481ea) |
 
 ### The desync, continued
 
 Further native differences from the VC6 build found and changed to the
-VC6 behaviour (Windows code unchanged), none of which moves the first
+VC6 behaviour (the Windows builds' code paths unchanged), none of which moves the first
 mismatch (the 2v2 Derky replay's CRCs at frames 0, 100, 200, 300 are the
 same before and after each):
 
 | VC6-only code path | Other compilers did | Commit |
 | --- | --- | --- |
-| WWMath::Inv_Sqrt_Legacy: Intel's x87 fast inverse square root (estimate and three Newton steps; in the retail Game.dat) | 1/sqrt (2 -> 0x3F3504F3, VC6 0x3F3504F2) | 3842fab69 (the float emulation equals the x87 sequence at 24-bit precision on 2,000,000 inputs) |
+| WWMath::Inv_Sqrt_Legacy: Intel's x87 fast inverse square root (estimate and three Newton steps; in the retail Game.dat) | 1/sqrt (2 -> 0x3F3504F3, VC6 0x3F3504F2) | 3842fab69; its float emulation matched the x87 sequence on 2,000,000 inputs of ordinary size but not where intermediates leave float's exponent range (corrected in batch 16, 9b63a9c3d) |
 | WWMath::Float_To_Long: fistp, ties to even | truncation | 3842fab69 |
 | AIPlayer::onUnitProduced's uninitialized `supplyTruck` emulated as VC6 leaves it (true) | false: the dozer branch resets the AI's build timers | 00fa6473f |
 | fast_float2long_round (REAL_TO_INT_CEIL/FLOOR, the terrain cell index): fistp, ties to even | lroundf, ties away from zero | 9908ffb3e |
@@ -1803,3 +1803,37 @@ builds, where they do not arise, and these were not classified.
    `_CIacos`/`_CIpow`, STL ordering, INI float parsing).
 2. Save/load over retail data; campaign maps.
 3. Phase 1 proper (native client entry point, sound playback, video).
+
+## Batch 16: review fixes (2026-11-08)
+
+Same machine; installs only read. New commits only, one per finding.
+
+| Finding | Fix |
+| --- | --- |
+| S8: `--run` trusted a forged environment (run directory = working directory = HOME = ... = the install ran the engine there) | `--run` also checks the run directory itself: refused when protected (Steam's tree and both installs under the account's home from getpwuid and under $HOME, the RTS_RETAIL_* overrides, any path with a `steamapps` component, `/`), when not named run-XXXXXX, and on Linux when the parent process is not this executable (957634ab3; root_guard: a forged run directory in a fake Steam library, a forged run-XXXXXX from a shell) |
+| S9: a link hidden behind a missing component and `..` (`scratch/missing/../link/out`) passed both guards | `..` after a missing component is refused in the driver and the scripts; the run/output directory is re-resolved after creation and must lie directly below ROOT, unprotected, not a link (957634ab3, 5eb40c75c) |
+| S10: the Steam tree came from $HOME | the account's home (getpwuid; getent/~user in the scripts) as well as $HOME, both installs, the overrides (957634ab3, 5eb40c75c) |
+| S11: `ROOT=/` passed retail_check_root | refused; trailing slashes stripped in the patterns (5eb40c75c) |
+| N1: the native inverse square root lacked the x87 exponent range (0x7f000000: 0x1FB504F4 against 0x1FB504F2) | steps in double, each rounded to 24 significant bits: 0 of 21,966,046 sampled normal and 0 of 645,278 denormal inputs differ from the x87 sequence; native_wwmath_float_to_int compares 521,858 on x86 hosts (9b63a9c3d). It assumes the 24-bit precision control setFPMode sets (GameLogic.cpp; at 64 bits the x87 differs in about 45% of inputs) and positive finite inputs |
+| N2: the fistp emulations returned LP64 values fistp cannot | the 32-bit integer indefinite (INT_MIN) out of range, for infinities and NaN, in fast_float2long_round and both Float_To_Long; boundary tests (1e6127c4a) |
+| M1: the supplyTruck condition made native and the MinGW reference diverge | `RTS_EMULATE_RETAIL_UNINITIALIZED` (BaseDefines.h): on for VC6 and native, settable for the reference; the evidence for VC6's value is upstream's PRs #820 and #3379, not checked here; handoff corrected (1354745ae) |
+| D | the MinGW handler change is a deliberate MinGW behaviour change (noted above); the inverse square root's caveats (above) |
+
+Asset baselines: a run fails on an asset error not in the baseline; a
+baselined error raised any number of times, or by other objects than when
+it was recorded, is accepted (the baseline lists messages, not counts).
+
+Configurations run (at 1354745ae, all of batch 16's code):
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`build/b14-asan`) | `ctest -R '^native_'` 76 of 76 |
+| Clang debug ASan+UBSan, no PCH (`build/b14-clang`) | 76 of 76 |
+| GCC -O2 (`build/b14-rel`) | 78 of 78, with both Windows replay tests (16 replays to their ends; first mismatches 112 x14, 113, 166: unchanged) |
+| TSan (`build/b14-tsan`, thread label) | 5 of 5, repeated up to 20 times |
+
+Not verified: the account-home Steam protection against the real Steam tree
+(testing it would mean pointing a run at that tree; the tests use fake trees
+and the code path is shared), macOS (`/proc` parent check is Linux only),
+any Windows or VC6 build.
+

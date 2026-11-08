@@ -1912,3 +1912,12 @@ Process note: the shared scratchpad under /tmp/claude-... was wiped midway
 through the batch 16 review (old build trees there filled the tmpfs quota
 and were removed to let the matrix build); a reviewer's working files there
 may have gone with them.
+
+Configurations run (at 9f0fd6e30):
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`build/b14-asan`) | 77 of 77 (bwrap isolation in every engine run) |
+| Clang debug ASan+UBSan, no PCH (`build/b14-clang`) | 77 of 77 |
+| GCC -O2 (`build/b14-rel`) | 78 of 79: `native_retail_guard` failed once inside the parallel matrix run (its output was not kept), then passed 5 serial reruns, 6 repeats in parallel with the other guard and coverage tests, and 40 runs 8 at a time; not explained. Both Windows replay tests passed (first mismatches 112 x14, 113, 166: unchanged) |
+| TSan (thread label) | 5 of 5, repeated up to 20 times |

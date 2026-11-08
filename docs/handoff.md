@@ -39,7 +39,8 @@ code has to leave Windows behavior and symbol sets identical.
 - Batch 17 (2026-11-08): the replays' recorded CRCs used as an oracle. Zero
   Hour: this install's INI data and AI/multiplayer scripts equal the
   recording clients' (INI CRC and the VC6 EXE CRC recomputed from the scripts
-  match the headers of 9 of 10 replays), so the remaining difference is code;
+  match the headers of 9 of 10 replays), so the working hypothesis is that the
+  remaining difference is code (the headers do not cover the W3D archives);
   uninitialized stack reads, MSVCRT-style acos/asin/pow and sqrt rounding were
   tried and did not change the checked CRC (which does not exclude them).
   Generals' replays are 1.07 clients (the INI CRC difference says nothing

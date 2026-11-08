@@ -1857,8 +1857,9 @@ What the replay headers say (the debug "EXE is different" assertion):
 | EXE CRC, recorded, against VC6's fake CRC (CD constant + version + our SkirmishScripts.scb / MultiplayerScripts.scb, recomputed here) | 0xDA2B4B18: equal (CD constant, 1.04) | 0xFCD27C0E: equal (CD constant, 1.07) |
 
 So for Zero Hour the INI data and the AI and multiplayer scripts are the
-recording clients' (9 replays), and the difference is in what the code
-computes. For Generals the INI CRC differs (0x98FA8CC7 against 0x772766FB),
+recording clients' (9 replays); that the remaining difference is in what
+the code computes is a working hypothesis (the headers do not cover the W3D
+archives). For Generals the INI CRC differs (0x98FA8CC7 against 0x772766FB),
 but that says nothing about the logic: the six Generals replays are from
 1.07 clients (header version number 0x10007), the install and upstream's CI
 data are 1.08, and upstream's CI plays exactly these replays with VC6
@@ -1948,8 +1949,9 @@ native).
 | Each replay's map (file CRC and size in the header's game options, the CRC as MapUtil's calcCRC computes it) against this install's MapsZH.big or the custom map | equal for all 10 Zero Hour replays |
 | INI CRC, scripts (batch 17) | equal for 9 of 10 |
 
-So the Zero Hour replays and this install agree on every input that the
-headers record. The replay with the least going on is `366648.rep`: two human
+So 9 of the Zero Hour replays (not the Golden one, whose INI CRC differs) and
+this install agree on every input the headers record; the headers do not
+attest the W3D or other archives. The replay with the least going on is `366648.rep`: two human
 players and an observer on a custom map, no AI, and it too mismatches at its
 first CRC (frame 112; the CRC of frame 100). Its commands before frame 100
 (local instrumentation of RecorderClass::appendNextCommand, reverted): a unit
@@ -2015,13 +2017,28 @@ apart from INVALID_ID (0) arguments of a special-power command. The object
 IDs the players' starting units got natively are those the recording
 clients gave them, so map load created the same number of objects before
 them, in an order that ends the same way: no divergence in the object count
-or ID allocation at map load is visible this way.
+or ID allocation at map load is visible this way. Limits (Astra): the check
+uses native playback state; it shows the count and the order's end state,
+not two objects of one template swapping IDs, nor positions or health; and
+the batch 20 sampling ran to frame 130, past the first checked CRC (the
+committed tool, Tests/Native/tools/replay_object_check.py, stops at 110).
 
-INI real parsing: INI::scanReal's sscanf("%f") replaced (local experiment,
-reverted) by strtold rounded to float, strtold through double, and strtod
-through float (the paths VC6's CRT conversion could correspond to): frame 0
-and frame 100 CRCs unchanged, i.e. the retail INI values convert to the same
-floats every way. std::sort/qsort tie order: the logic sorts only in
+Framing (Fable): upstream's cmake/config-retail.cmake says any compiler but
+VC6 SP6 is not CRC-compatible with retail, and upstream's replay CI runs only
+the vc6 presets.
+
+INI real parsing: the batch 20 experiment replaced INI::scanReal's sscanf
+branch, which native builds do not compile (they parse with std::from_chars,
+USE_STD_FROM_CHARS_FLOAT_PARSING), so it tested nothing; and its variants
+were all glibc's correctly rounded conversions, which say nothing about
+MSVCRT's _atoflt/__strgtold12 anyway (corrected in batch 21). Batch 21's
+test instead: every real token the INI parser sees in a Zero Hour run (init
+and a replay's map load: 116,603 tokens, 6,378 distinct, logged locally and
+reverted) against the float rounding ties. The closest is "3.926", 2^-31.9
+relative from a tie; none lies within 2^-40. A conversion accurate to better
+than about 2^-33 relative (VC6's goes through a 64-bit-mantissa long double)
+therefore yields the correctly rounded float for every one of them: INI real
+parsing is excluded as a cause, for the tokens of this data. std::sort/qsort tie order: the logic sorts only in
 PartitionSolver (transport loading) and its own SimpleObjectIterator; not
 tried.
 

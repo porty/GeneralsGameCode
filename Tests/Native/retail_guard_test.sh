@@ -7,9 +7,11 @@
 #   retail_guard_test.sh SCRATCH
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-scratch=$1
 fail=0
-rm -rf "$scratch"
+# A new directory of its own below SCRATCH (nothing the caller had there is
+# touched), removed at the end.
+mkdir -p "$1" || exit 2
+scratch=$(mktemp -d "$1/retail_guard_test.XXXXXX") || exit 2
 mkdir -p "$scratch/home/.local/share/Steam/steamapps/common" "$scratch/base/out"
 install="$scratch/install"
 mkdir -p "$install/Data"
@@ -95,4 +97,5 @@ if [ "$(cat "$install/sentinel.txt")" != keep ] || [ "$before" != "$(snapshot)" 
 	fail=1
 fi
 [ $fail -eq 0 ] && echo "retail_guard_test: ok"
+[ $fail -eq 0 ] && rm -rf "$scratch"
 exit $fail

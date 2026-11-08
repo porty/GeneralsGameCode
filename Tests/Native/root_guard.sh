@@ -3,9 +3,12 @@
 # deletes anything, and must never delete a caller's --root.
 #   root_guard.sh EXE SCRATCH
 set -u
-exe=$1 scratch=$2
+exe=$1
 fail=0
-rm -rf "$scratch"
+# A new directory of its own below SCRATCH (nothing the caller had there is
+# touched), removed at the end.
+mkdir -p "$2" || exit 2
+scratch=$(mktemp -d "$2/root_guard.XXXXXX") || exit 2
 data="$scratch/install"
 mkdir -p "$data/Data"
 echo keep > "$data/sentinel.txt"
@@ -151,4 +154,5 @@ if [ ! -f "$keep/mine.txt" ]; then
 	fail=1
 fi
 [ $fail -eq 0 ] && echo "root_guard: ok"
+[ $fail -eq 0 ] && rm -rf "$scratch"
 exit $fail

@@ -20,6 +20,8 @@ echo keep > "$install/sentinel.txt"
 export HOME="$scratch/home"
 export RTS_RETAIL_ZH_DIR="$install"
 export RTS_RETAIL_GENERALS_DIR="$install"
+# The guards are tested here, not the isolation (native_headless_isolation).
+export RTS_HEADLESS_ISOLATION=off
 fake="$scratch/fake-engine.sh"
 printf '#!/bin/sh\nexit 1\n' > "$fake"
 chmod +x "$fake"
@@ -75,7 +77,7 @@ fi
 
 # A bind of a subdirectory of the install (made with bwrap where available):
 # ROOT inside it is refused, nothing created in the install.
-if command -v bwrap > /dev/null 2>&1; then
+if command -v bwrap > /dev/null 2>&1 && bwrap --bind / / --dev /dev --proc /proc -- /bin/true > /dev/null 2>&1; then
 	mkdir -p "$scratch/subalias"
 	bwrap --bind / / --dev /dev --proc /proc --bind "$install/Data" "$scratch/subalias" -- \
 		sh "$here/retail.sh" zh "$fake" "$scratch/subalias/out" init > "$scratch/out.txt" 2>&1

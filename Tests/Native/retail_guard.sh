@@ -10,6 +10,22 @@
 #   retail_listing                 prints a listing of $data (path, size, mtime);
 #                                  exits 2 if it cannot be collected
 
+# The driver's OS isolation, decided at run time: with a working bwrap the
+# engine must run under it (RTS_HEADLESS_ISOLATION=require); without one the
+# test is skipped (77), unless RTS_HEADLESS_ISOLATION=off asks for a run with
+# the path guards only. Not Linux: the guards are all there is.
+retail_require_isolation() {
+	[ "$(uname)" = Linux ] || return 0
+	[ "${RTS_HEADLESS_ISOLATION:-}" = off ] && { echo "retail: isolation off by request (RTS_HEADLESS_ISOLATION=off)"; return 0; }
+	if command -v bwrap > /dev/null 2>&1 && bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net -- /bin/true > /dev/null 2>&1; then
+		RTS_HEADLESS_ISOLATION=require
+		export RTS_HEADLESS_ISOLATION
+		return 0
+	fi
+	echo "retail: no working bwrap (OS isolation); skipped (RTS_HEADLESS_ISOLATION=off runs with the path guards only)"
+	exit 77
+}
+
 retail_find_data() {
 	steam="${HOME:-}/.local/share/Steam/steamapps/common"
 	case $1 in

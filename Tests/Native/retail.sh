@@ -19,6 +19,7 @@ game=$1 exe=$2 root=$3 mode=$4
 shift 4
 . "$(dirname "$0")/retail_guard.sh"
 retail_find_data "$game"
+retail_require_isolation
 retail_check_root "$root"
 
 before=$(retail_listing) || exit 2

@@ -16,6 +16,7 @@ here=$(dirname "$0")
 # not overlap it.
 . "$here/retail_guard.sh"
 retail_find_data "$game"
+retail_require_isolation
 retail_check_root "$root"
 if ! ls "$dir"/Replays/*.rep > /dev/null 2>&1; then
 	echo "retail_windows_replays.sh: no replays in '$dir/Replays' (GeneralsReplays not checked out); skipped"

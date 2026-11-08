@@ -1981,7 +1981,7 @@ on Linux the bwrap isolation is the guarantee):
 | Finding | Fix |
 | --- | --- |
 | 1: a bind of a protected subdirectory (install/Data on an alias) passed the identity checks; with isolation=require bwrap then bound it writable | the driver resolves physical locations from /proc/self/mountinfo (the covering mount's device and root, joined with the rest), the scripts with findmnt (MAJ:MIN, FSROOT); an overlap on one device is refused; both guard tests add the case (1aafca089, d2aafc68b) |
-| 2: "account home is read-only" was --run evidence anyone could produce | an ancestor counts by /proc exe, else by /proc comm equal to this process's and only with every existing protected path read-only (1aafca089) |
+| 2: "account home is read-only" was --run evidence anyone could produce | an ancestor counts by /proc exe, else by /proc comm equal to this process's and only with every existing protected path read-only (1aafca089). This is an accident guard, not authentication: comm can be set by anyone (PR_SET_NAME with PR_SET_DUMPABLE 0, writing /proc/<pid>/comm) and is cut to 15 characters, so the two games' engines match each other (corrected in batch 21) |
 | 3: cleanup could follow a swapped run directory | its identity at creation is kept and checked before cleanup; each directory opened while removing is checked (1aafca089) |
 | 4: a silent fallback could hide in the retail tests | where bwrap works at configure time they run with RTS_HEADLESS_ISOLATION=require (34a0e98c5); bwrap gets --unshare-net |
 | 5: relative SCRATCH | the test scripts resolve their scratch directories |

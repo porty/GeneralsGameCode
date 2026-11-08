@@ -18,6 +18,7 @@ here=$(dirname "$0")
 # not overlap it.
 . "$here/retail_guard.sh"
 retail_find_data "$game"
+retail_require_isolation
 retail_check_root "$root"
 case $game in
 zh)

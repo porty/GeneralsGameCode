@@ -2084,3 +2084,12 @@ and dozer's few actions before frame 100 are not; checking the emulations of
 these (fsin/fcos of the map's angles, the inverse square root of the normals'
 lengths, the normal arithmetic itself under VC6's register allocation) is the
 next step.
+
+Configurations run (at 11c49ca18): GCC ASan+UBSan 77 of 77, Clang ASan+UBSan
+77 of 77, GCC -O2 79 of 79 (retail tests requiring the isolation; Windows
+replays: first mismatches 112 x14, 113, 166), TSan 5 of 5 repeated up to 20
+times; the guard tests 5 of 5 repeats in each of the three trees. Not done
+from the batch 21 list: tracing Pathfinder::moveAllies' path lifetime before
+frame 100, and dumping the production, locomotor and BuildAssistant
+intermediates of 366648's frames 39-100 (the sensitivity probes above came
+first and point at map load instead).

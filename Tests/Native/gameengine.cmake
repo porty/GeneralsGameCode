@@ -221,3 +221,25 @@ if(RTS_BUILD_GENERALS)
   TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
  endif()
 endif()
+
+# Linux with a working bwrap: the retail runs must have the driver's OS
+# isolation (RTS_HEADLESS_ISOLATION=require), so that a silent fallback to the
+# path guards cannot hide.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_program(RTS_BWRAP_EXECUTABLE bwrap)
+  if(RTS_BWRAP_EXECUTABLE)
+    execute_process(COMMAND ${RTS_BWRAP_EXECUTABLE} --ro-bind / / --dev /dev --proc /proc --unshare-net -- /bin/true
+      RESULT_VARIABLE rts_bwrap_result OUTPUT_QUIET ERROR_QUIET)
+    if(rts_bwrap_result EQUAL 0)
+      foreach(rts_retail_test
+          native_retail_zh_init native_retail_zh_skirmish native_retail_zh_replay native_retail_zh_coverage
+          native_retail_zh_windows_replays native_retail_generals_init native_retail_generals_skirmish
+          native_retail_generals_replay native_retail_generals_coverage native_retail_generals_windows_replays)
+        if(TEST ${rts_retail_test})
+          set_property(TEST ${rts_retail_test} APPEND PROPERTY ENVIRONMENT "RTS_HEADLESS_ISOLATION=require")
+        endif()
+      endforeach()
+    endif()
+  endif()
+endif()
+

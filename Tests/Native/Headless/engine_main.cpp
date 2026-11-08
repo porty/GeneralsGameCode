@@ -53,6 +53,8 @@
 //   replay plays to its end after a CRC mismatch, which is reported, not
 //   failed: Windows replays from a VC6 build, which native builds do not match;
 //   a playback that stops early after the mismatch is reported, not failed).
+//   --dump-objects-at FRAME: with --replay, every object (ID, template, owner,
+//   position) after that logic frame (Tests/Native/tools/replay_object_check.py).
 //   --asset-baseline FILE: with --data, the asset errors the retail data is
 //   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
 //   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
@@ -1415,6 +1417,7 @@ const Int kSkirmishSeed = 12345;
 Int s_skirmishSeed = kSkirmishSeed;	///< --seed
 bool s_aiVsAi = false;					///< --ai-vs-ai
 bool s_continueAfterMismatch = false;	///< --continue-after-mismatch
+Int s_dumpObjectsAt = -1;				///< --dump-objects-at FRAME (replays)
 
 // SkirmishGameOptionsMenu's start (skirmish setup, then reallyDoStart) without
 // the menu: two slots (the idle local player and a brutal AI, which attacks it,
@@ -1552,6 +1555,16 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 		if (frameLimit != 0 && TheGameLogic->getFrame() >= frameLimit)
 			break;
 		TheGameLogic->UPDATE();
+		if (s_dumpObjectsAt >= 0 && TheGameLogic->getFrame() == UnsignedInt(s_dumpObjectsAt))
+		{
+			// The objects as they are after this frame, for replay_object_check.py.
+			for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			{
+				const Player *owner = obj->getControllingPlayer();
+				std::printf("object: %u %s owner %d pos %.2f %.2f\n", (unsigned)obj->getID(), obj->getTemplate()->getName().str(),
+					owner ? owner->getPlayerIndex() : -1, obj->getPosition()->x, obj->getPosition()->y);
+			}
+		}
 		if (firstMismatch == 0 && TheRecorder->sawCRCMismatch())
 		{
 			firstMismatch = TheGameLogic->getFrame();
@@ -2063,6 +2076,8 @@ int main(int argc, char **argv)
 			s_aiVsAi = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
 			s_continueAfterMismatch = true, extra.push_back(argv[i]);
+		else if (std::strcmp(argv[i], "--dump-objects-at") == 0 && i + 1 < argc)
+			s_dumpObjectsAt = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--asset-baseline") == 0 && i + 1 < argc)
 		{
 			// Absolute: the engine process runs in another directory.

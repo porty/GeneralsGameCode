@@ -2051,3 +2051,36 @@ repeated until failure up to 5 times in each tree):
 | Clang debug ASan+UBSan, no PCH | 77 of 77, guard tests 5 of 5 repeats |
 | GCC -O2 | 79 of 79 (retail tests with RTS_HEADLESS_ISOLATION=require), guard tests 5 of 5 repeats; Windows replays: first mismatches 112 x14, 113, 166 |
 | TSan (thread label) | 5 of 5, repeated up to 20 times |
+
+## Batch 21: the reference committed, sensitivity probes (2026-11-08)
+
+The x87 reference build is now an option (`RTS_REFERENCE_X87`,
+cmake/reference-x87.cmake; da129cc37) with a comparison script
+(Tests/Native/Reference/x87/compare_replay.sh). For 366648.rep (no AI; a GLA
+worker's moves, a human dozer construction: other code than the 2v2 Derky
+replay) the reference, which also mismatches the recording at its first
+check, and native agree on every logged frame through 111 (57 frames). So
+for this replay too the divergence is in what both GCC builds do alike: the
+CRT/STL/VC6-codegen class, or an emulation both share. No Microsoft
+msvcrt.dll exists on this machine (Proton prefixes and ~/.wine have Wine's
+builtin), so the real _CIacos/_CIpow/sscanf/qsort could not be run.
+
+Experiments (local, reverted), the 2v2 Derky replay and 366648.rep:
+
+| Experiment | Result |
+| --- | --- |
+| 24-bit rounding (as x87 at PC=24 does) of the double-typed intermediates at the logic's double-promotion sites on the early paths (-Wdouble-promotion over Locomotor, PhysicsUpdate, AIPathfind, AIStates, PartitionManager and others: AIPathfind.cpp:5205/5206 `(cellX+0.05)*CELL`, :5778/5792 `radius*0.98`, AIStates.cpp:2830, Locomotor.cpp:1847 `pos.z-0.1`, PhysicsUpdate.cpp:1742 `2.25*d*d`) | CRCs at frames 0-300 unchanged in both |
+| acos, four more forms (2·atan(sqrt((1-x)/(1+x))) in 24-bit and double steps, pi/2 - asin in 24-bit steps, 64-bit precision) | Derky's CRCs change (not to the recorded value); 366648's never change: acos is not reached (or has no effect) in that replay before frame 100, so it cannot be 366648's cause |
+| Sensitivity of 366648's frame-100 CRC (one function's result nudged by one ulp, or the build time by one frame) | Lib/Trig Sqrt, ACos and ThingTemplate::calcTimeToBuild: no effect; Sin, Cos and WWMath::Inv_Sqrt_Legacy: the frame-0 CRC already changes, through the map objects' transforms (every terrain-aligned prop: fences, barrels, supply piles, rocks, oil derricks; makeAlignToNormalMatrix normalizes the terrain normal and builds the matrix from Cos/Sin of the angle) |
+| UBSan-only build (-fsanitize=undefined,float-cast-overflow, no ASan) playing 366648 and the Derky replay to frame 121 | no runtime error; CRCs as in the other builds |
+
+What this narrows, for 366648: its first checked CRC does not depend on
+production timing, distances (Lib/Trig Sqrt) or acos by frame 100, but does
+depend on the map load's object transforms, which use the terrain normals
+(the headless terrain logic's port of the height and normal code, kept
+token-equal to the renderer's), Cos/Sin and the inverse square root. Those
+are the computations a VC6 difference would have to be in, if the worker's
+and dozer's few actions before frame 100 are not; checking the emulations of
+these (fsin/fcos of the map's angles, the inverse square root of the normals'
+lengths, the normal arithmetic itself under VC6's register allocation) is the
+next step.

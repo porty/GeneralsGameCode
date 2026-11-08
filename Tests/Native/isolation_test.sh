@@ -9,6 +9,7 @@ exe=$1
 command -v bwrap > /dev/null 2>&1 || [ -x /usr/bin/bwrap ] || { echo "isolation_test: no bwrap; skipped"; exit 77; }
 mkdir -p "$2" || exit 2
 scratch=$(mktemp -d "$2/isolation_test.XXXXXX") || exit 2
+scratch=$(cd "$scratch" && pwd -P) || { echo "isolation_test: FAIL: cannot resolve '$scratch'"; exit 2; }
 fake="$scratch/fakeinstall"
 mkdir -p "$fake" "$scratch/root"
 : > "$fake/.rts_isolation_test"

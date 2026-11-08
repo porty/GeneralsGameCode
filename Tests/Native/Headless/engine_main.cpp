@@ -138,6 +138,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1275,8 +1276,9 @@ const char *const kPathEnvironment[] = {
 const char kRunDirEnvironment[] = "RTS_HEADLESS_RUN_DIR";	///< set by launch(): the run directory
 const char kCwdEnvironment[] = "RTS_HEADLESS_CWD";			///< set by launch(): the -setCwd it passes
 
-// Runs ARGS (argv[0] a path) and returns its exit status (2 if it cannot run).
-int runProcess(std::vector<std::string> args)
+// Runs ARGS (argv[0] a path), in the directory CWD when given, and returns its
+// exit status (2 if it cannot run).
+int runProcess(std::vector<std::string> args, const std::string &cwd = std::string())
 {
 	std::vector<char *> argv;
 	for (std::string &a : args)
@@ -1285,6 +1287,8 @@ int runProcess(std::vector<std::string> args)
 	const pid_t pid = fork();
 	if (pid == 0)
 	{
+		if (!cwd.empty() && chdir(cwd.c_str()) != 0)
+			_exit(126);
 		execv(argv[0], argv.data());
 		_exit(127);
 	}
@@ -1319,7 +1323,7 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 	if (!off && !bwrap.empty())
 	{
 		prefix = { bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", writable, writable,
-			"--die-with-parent", "--" };
+			"--die-with-parent", "--unshare-net", "--" };
 		std::vector<std::string> check = prefix;
 		for (const char *a : { "/bin/sh", "-c", "test -w \"$1\" && exit 3; test -w \"$2\" || exit 4; exit 0", "sh" })
 			check.push_back(a);
@@ -1351,7 +1355,18 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 int launch(const char *self, const std::string &runDir, const std::string &cwd, const std::string &home,
 	const std::vector<std::string> &extra, const std::filesystem::path &writableRoot, const std::filesystem::path &install)
 {
-	std::vector<std::string> args = { self, "--run", "-headless", "-setCwd", cwd };
+	// The executable by an absolute path: the engine starts in another directory.
+	std::error_code ec0;
+	std::string selfPath = std::filesystem::absolute(self, ec0).string();
+#if defined(__linux__)
+	{
+		std::error_code ec1;
+		const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec1);
+		if (!ec1)
+			selfPath = exe.string();
+	}
+#endif
+	std::vector<std::string> args = { selfPath, "--run", "-headless", "-setCwd", cwd };
 	args.insert(args.end(), extra.begin(), extra.end());
 	const std::string runtime = runDir + "/runtime", tmp = runDir + "/tmp";
 	std::error_code ec;
@@ -1369,7 +1384,9 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	if (prefix.size() == 1 && prefix[0].empty())
 		return 2;
 	prefix.insert(prefix.end(), args.begin(), args.end());
-	return runProcess(prefix);
+	// Started in its working directory: the debug log, opened before the command
+	// line's -setCwd applies, lands there and not in the caller's directory.
+	return runProcess(prefix, cwd);
 }
 
 // What the retail data loaded: the INI CRC GameEngine::init computed and counts.
@@ -1670,6 +1687,71 @@ bool identityWithin(const fs::path &a, const fs::path &b)
 	}
 }
 
+// Where a canonical path physically is: the device of the mount that covers it
+// and the path inside that file system (the mount's root, field 4 of
+// /proc/self/mountinfo, joined with the rest), so that a bind mount of a
+// directory anywhere inside a protected tree is seen as inside it. Linux only;
+// elsewhere (and when mountinfo cannot be read) the path itself.
+struct PhysicalPath
+{
+	std::string device;
+	fs::path path;
+};
+
+std::string unescapeMountinfo(const std::string &field)
+{
+	std::string out;
+	for (size_t i = 0; i < field.size(); ++i)
+	{
+		if (field[i] == '\\' && i + 3 < field.size())
+		{
+			out.push_back(char(std::stoi(field.substr(i + 1, 3), nullptr, 8)));
+			i += 3;
+		}
+		else
+			out.push_back(field[i]);
+	}
+	return out;
+}
+
+PhysicalPath physicalPath(const fs::path &canonical)
+{
+	PhysicalPath result = { std::string(), canonical };
+#if defined(__linux__)
+	std::ifstream in("/proc/self/mountinfo");
+	size_t bestLength = 0;
+	bool found = false;
+	for (std::string line; std::getline(in, line);)
+	{
+		std::istringstream fields(line);
+		std::string id, parent, device, root, mountPoint;
+		if (!(fields >> id >> parent >> device >> root >> mountPoint))
+			continue;
+		const fs::path point(unescapeMountinfo(mountPoint));
+		if (!pathWithin(canonical, point))
+			continue;
+		const size_t length = std::distance(point.begin(), point.end());
+		if (found && length < bestLength)
+			continue;
+		bestLength = length;
+		found = true;
+		fs::path physical(unescapeMountinfo(root));
+		for (auto it = std::next(canonical.begin(), length); it != canonical.end(); ++it)
+			physical /= *it;
+		result.device = device;
+		result.path = physical.lexically_normal();
+	}
+#endif
+	return result;
+}
+
+// Whether A and B are on the same file system and one lies inside the other physically.
+bool physicallyOverlap(const fs::path &a, const fs::path &b)
+{
+	const PhysicalPath pa = physicalPath(a), pb = physicalPath(b);
+	return pa.device == pb.device && (pathWithin(pa.path, pb.path) || pathWithin(pb.path, pa.path));
+}
+
 const char *protectedReason(const fs::path &canonical, const std::vector<fs::path> &protectedList, fs::path &which)
 {
 	if (canonical == canonical.root_path() || identityWithin(fs::path("/"), canonical))
@@ -1683,7 +1765,7 @@ const char *protectedReason(const fs::path &canonical, const std::vector<fs::pat
 		// protected directory, or the protected directory (or an ancestor of
 		// it) is the candidate.
 		if (pathWithin(canonical, p) || pathWithin(p, canonical) || identityWithin(canonical, p) ||
-				identityWithin(p, canonical))
+				identityWithin(p, canonical) || physicallyOverlap(canonical, p))
 		{
 			which = p;
 			return "an install or Steam's tree";
@@ -1730,6 +1812,13 @@ bool removeTreeAt(int atFd, const char *name)
 	const int fd = openat(atFd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	if (fd < 0)
 		return false;
+	// The directory opened must be the one examined (not swapped meanwhile).
+	struct stat opened;
+	if (fstat(fd, &opened) != 0 || opened.st_dev != st.st_dev || opened.st_ino != st.st_ino)
+	{
+		close(fd);
+		return false;
+	}
 	DIR *dir = fdopendir(fd);
 	if (dir == nullptr)
 	{
@@ -1758,11 +1847,24 @@ struct RunDirectory
 	fs::path path;
 	int parentFd = -1;
 	std::string name;
+	dev_t device = 0;	///< the run directory's identity at creation
+	ino_t inode = 0;
+
+	// Whether NAME below the parent descriptor is still the directory created.
+	bool unchanged() const
+	{
+		struct stat st;
+		return parentFd >= 0 && fstatat(parentFd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode) &&
+			st.st_dev == device && st.st_ino == inode;
+	}
 
 	bool remove(const char *sub = nullptr) const
 	{
-		if (parentFd < 0)
+		if (!unchanged())
+		{
+			std::printf("engine: WARNING: the run directory %s is no longer the one created; left as it is\n", path.c_str());
 			return false;
+		}
 		if (sub == nullptr)
 			return removeTreeAt(parentFd, name.c_str());
 		const int fd = openat(parentFd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -1818,6 +1920,8 @@ bool makeRunDirectory(const fs::path &canonicalParent, const std::vector<fs::pat
 	out.path = created;
 	out.parentFd = parentFd;
 	out.name = name;
+	out.device = st.st_dev;
+	out.inode = st.st_ino;
 	return true;
 }
 
@@ -2106,33 +2210,43 @@ int main(int argc, char **argv)
 #if defined(__linux__)
 		if (problem == nullptr)
 		{
-			// The driver, or (under bwrap) its child whose parent is the driver.
+			// The driver as the parent, or (under the driver's bwrap) as an ancestor
+			// within three steps. /proc/<pid>/exe of a process in the parent user
+			// namespace is not readable from inside bwrap's, /proc/<pid>/comm is: an
+			// ancestor counts by its exe where readable, else by its comm equal to
+			// this process's, and then only if every existing protected path is
+			// read-only here (EROFS), as under the driver's isolation.
+			auto readLine = [](const std::string &path) {
+				std::ifstream in(path);
+				std::string line;
+				std::getline(in, line);
+				return line;
+			};
 			std::error_code ec1;
 			const fs::path self = fs::read_symlink("/proc/self/exe", ec1);
-			bool driverFound = false;
+			const std::string selfComm = readLine("/proc/self/comm");
+			bool byExe = false, byComm = false;
 			pid_t pid = getppid();
-			for (int depth = 0; depth < 3 && pid > 1 && !ec1 && !driverFound; ++depth)
+			for (int depth = 0; depth < 3 && pid > 1 && !ec1 && !byExe; ++depth)
 			{
 				std::error_code ec2;
-				driverFound = fs::read_symlink("/proc/" + std::to_string(pid) + "/exe", ec2) == self && !ec2;
-				std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
-				std::string statLine;
-				std::getline(stat, statLine);
+				const fs::path exe = fs::read_symlink("/proc/" + std::to_string(pid) + "/exe", ec2);
+				if (!ec2)
+					byExe = exe == self;
+				else if (!selfComm.empty() && readLine("/proc/" + std::to_string(pid) + "/comm") == selfComm)
+					byComm = true;
+				const std::string statLine = readLine("/proc/" + std::to_string(pid) + "/stat");
 				const size_t close = statLine.rfind(')');
 				pid_t parent = 0;
 				if (close != std::string::npos)
 					std::sscanf(statLine.c_str() + close + 1, " %*c %d", &parent);
 				pid = parent;
 			}
-			// Under the driver's bwrap isolation the driver is in the parent user
-			// namespace, whose /proc/<pid>/exe is not readable from here; there the
-			// isolation itself is the evidence: the account's home directory, which
-			// the user can write outside it, is on a read-only file system (EROFS).
-			bool isolated = false;
-			if (const passwd *pw = getpwuid(getuid()))
-				if (pw->pw_dir && pw->pw_dir[0] == '/')
-					isolated = access(pw->pw_dir, W_OK) != 0 && errno == EROFS;
-			if (!driverFound && !isolated)
+			bool protectedReadOnly = byComm;
+			for (const fs::path &p : protectedList)
+				if (protectedReadOnly && !(access(p.c_str(), W_OK) != 0 && errno == EROFS))
+					protectedReadOnly = false;
+			if (!byExe && !(byComm && protectedReadOnly))
 				problem = "the parent process is not the driver (this executable)";
 		}
 #endif

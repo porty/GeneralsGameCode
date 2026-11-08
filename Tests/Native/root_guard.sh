@@ -9,6 +9,7 @@ fail=0
 # touched), removed at the end.
 mkdir -p "$2" || exit 2
 scratch=$(mktemp -d "$2/root_guard.XXXXXX") || exit 2
+scratch=$(cd "$scratch" && pwd -P) || { echo "root_guard: FAIL: cannot resolve '$scratch'"; exit 2; }
 data="$scratch/install"
 mkdir -p "$data/Data"
 echo keep > "$data/sentinel.txt"
@@ -150,6 +151,17 @@ if command -v bwrap > /dev/null 2>&1; then
 	rc=$?
 	if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$data/out" ]; then
 		echo "root_guard: FAIL: a ROOT in a bind-mounted alias of the install was not refused (exit $rc)"
+		cat "$scratch/out.txt"
+		fail=1
+	fi
+	# A bind of a subdirectory of the install (its device and inode are not the
+	# install's): the mount's physical root shows it inside the install.
+	mkdir -p "$scratch/subalias"
+	bwrap --bind / / --dev /dev --proc /proc --bind "$data/Data" "$scratch/subalias" -- \
+		"$exe" --data "$data" --root "$scratch/subalias/out" --frames 1 > "$scratch/out.txt" 2>&1
+	rc=$?
+	if [ $rc -ne 2 ] || ! grep -q "refusing" "$scratch/out.txt" || [ -e "$data/Data/out" ]; then
+		echo "root_guard: FAIL: a ROOT in a bind-mounted subdirectory of the install was not refused (exit $rc)"
 		cat "$scratch/out.txt"
 		fail=1
 	fi

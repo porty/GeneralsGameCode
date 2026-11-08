@@ -2024,3 +2024,13 @@ and frame 100 CRCs unchanged, i.e. the retail INI values convert to the same
 floats every way. std::sort/qsort tie order: the logic sorts only in
 PartitionSolver (transport loading) and its own SimpleObjectIterator; not
 tried.
+
+Configurations run (at a2f120eda; output kept on failure, the guard tests then
+repeated until failure up to 5 times in each tree):
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan | 77 of 77, guard tests 5 of 5 repeats |
+| Clang debug ASan+UBSan, no PCH | 77 of 77, guard tests 5 of 5 repeats |
+| GCC -O2 | 79 of 79 (retail tests with RTS_HEADLESS_ISOLATION=require), guard tests 5 of 5 repeats; Windows replays: first mismatches 112 x14, 113, 166 |
+| TSan (thread label) | 5 of 5, repeated up to 20 times |

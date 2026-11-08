@@ -2093,3 +2093,39 @@ from the batch 21 list: tracing Pathfinder::moveAllies' path lifetime before
 frame 100, and dumping the production, locomotor and BuildAssistant
 intermediates of 366648's frames 39-100 (the sensitivity probes above came
 first and point at map load instead).
+
+## Batch 22: the map-load path audited (2026-11-08)
+
+Correction to batch 21: that nudging Sin, Cos or the inverse square root
+changes 366648's frame-0 CRC shows that the map objects' transforms (which
+use them) are in the CRC, not that they differ from the recording; it does
+not by itself point at map load.
+
+The terrain-alignment path (Thing::setOrientation -> TerrainLogic::
+alignOnTerrain -> getLayerHeight with the normal -> makeAlignToNormalMatrix),
+read against what VC6 at the game's 24-bit precision control computes:
+
+| Step | What could differ | Finding |
+| --- | --- | --- |
+| The map object's angle (WorldHeightMap::ParseObjectData) | a binary float read, normalizeAngle with the float PI (BaseMacros.h 3.14159265359f) | the same operations both ways |
+| The terrain normal (HeadlessTerrain heightMapHeight, the renderer's code) | `deltaZ_X_Left*(1.0-fy)` and `deltaZ_Y_Left*(1.0-fy)`: a double literal, so natively a double product added in double, at PC=24 two 24-bit roundings | emulated in float (local, reverted): CRCs of both replays at frames 0 and 100 unchanged (the heights are bytes and the products exact) |
+| Normalized_Cross_Product, x.normalize, y.normalize | Vector3::Normalize uses Inv_Sqrt_Legacy (the x87 sequence, emulated bit for bit); makeAlignToNormalMatrix's Coord3D::normalize uses Sqrt | as VC6 (batch 16 emulation, verified against the x87 code) |
+| Cos/Sin of the angle (Lib/Trig) | VC6's inline (float)cos((double)x), i.e. fcos with one rounding | emulated (batch 15) |
+| GeometryInfo's bounding sphere (Geometry.cpp:510), on the same path for every box object | `WWMath::Sqrt(sqr(maj)+sqr(min)+sqr(h*0.5))` in double natively, 24-bit steps at PC=24 | emulated in float (local, reverted): unchanged |
+
+Other double-promotion sites the -Wdouble-promotion scan of the map-load
+files found (TerrainLogic, Thing, Object, GameLogic, WorldHeightMapData,
+MapObject, PartitionManager, AIPathfind, TerrainRoads, ThingFactory,
+ScriptEngine, Team, Player, PlayerList, SidesList, Drawable, the headless
+model draw and W3D loader, Geometry, ActiveBody) are logging, colours or
+comparisons with exact constants, apart from the ones batch 21 tried.
+
+Ablation: dropping every recorded player command (local instrumentation of
+RecorderClass::appendNextCommand, reverted) leaves the 2v2 Derky replay's
+frame-100 CRC unchanged (0xD9C721A5: its commands before frame 100 are
+selections), so in that replay the divergence lies in what runs without the
+players: map load, the two Hard AIs and the objects' own updates. In
+366648 (no AI) the commands do change the frame-100 CRC (0x0499BFC7
+against 0x496ACB6C without them), so there the players' moves and
+construction are in it. A cause common to both would be in map load or the
+objects' autonomous updates.

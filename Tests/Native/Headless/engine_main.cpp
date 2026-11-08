@@ -1313,13 +1313,24 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 	const bool require = mode && std::strcmp(mode, "require") == 0;
 	std::vector<std::string> prefix;
 #if defined(__linux__)
+	// bwrap from PATH, as CMake's find_program and the retail scripts find it.
 	std::string bwrap;
-	for (const char *candidate : { "/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap" })
-		if (access(candidate, X_OK) == 0)
+	if (const char *path = std::getenv("PATH"))
+	{
+		std::string dirs(path);
+		size_t start = 0;
+		while (bwrap.empty() && start <= dirs.size())
 		{
-			bwrap = candidate;
-			break;
+			const size_t end = dirs.find(':', start);
+			const std::string dir = dirs.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			const std::string candidate = (dir.empty() ? std::string(".") : dir) + "/bwrap";
+			if (!dir.empty() && dir[0] == '/' && access(candidate.c_str(), X_OK) == 0)
+				bwrap = candidate;
+			if (end == std::string::npos)
+				break;
+			start = end + 1;
 		}
+	}
 	if (!off && !bwrap.empty())
 	{
 		prefix = { bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", writable, writable,
@@ -1797,12 +1808,15 @@ int openPinnedDirectory(const fs::path &canonical, bool create)
 // Removes the directory NAME below the directory DIRFD and everything in it,
 // through descriptors only: links are removed, never followed; nothing on
 // another file system or owned by another user is entered or removed.
-bool removeTreeAt(int atFd, const char *name)
+bool removeTreeAt(int atFd, const char *name, const struct stat *expected = nullptr)
 {
 	struct stat st;
 	if (fstatat(atFd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
 		return errno == ENOENT;
 	if (st.st_uid != getuid())
+		return false;
+	// The caller's identity for the top entry (the run directory as created).
+	if (expected != nullptr && (st.st_dev != expected->st_dev || st.st_ino != expected->st_ino))
 		return false;
 	if (!S_ISDIR(st.st_mode))
 		return unlinkat(atFd, name, 0) == 0;
@@ -1865,11 +1879,24 @@ struct RunDirectory
 			std::printf("engine: WARNING: the run directory %s is no longer the one created; left as it is\n", path.c_str());
 			return false;
 		}
+		struct stat identity = {};
+		identity.st_dev = device;
+		identity.st_ino = inode;
 		if (sub == nullptr)
-			return removeTreeAt(parentFd, name.c_str());
+			return removeTreeAt(parentFd, name.c_str(), &identity);
+		// The run directory through a descriptor checked to be the one created;
+		// SUB is then removed relative to that descriptor, whatever is renamed
+		// into the parent meanwhile.
 		const int fd = openat(parentFd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 		if (fd < 0)
 			return false;
+		struct stat opened;
+		if (fstat(fd, &opened) != 0 || opened.st_dev != device || opened.st_ino != inode)
+		{
+			close(fd);
+			std::printf("engine: WARNING: the run directory %s is no longer the one created; left as it is\n", path.c_str());
+			return false;
+		}
 		const bool ok = removeTreeAt(fd, sub);
 		close(fd);
 		return ok;
@@ -2215,7 +2242,10 @@ int main(int argc, char **argv)
 			// namespace is not readable from inside bwrap's, /proc/<pid>/comm is: an
 			// ancestor counts by its exe where readable, else by its comm equal to
 			// this process's, and then only if every existing protected path is
-			// read-only here (EROFS), as under the driver's isolation.
+			// read-only here (EROFS), as under the driver's isolation. This guards
+			// against accidents (running --run by hand), not against a same-user
+			// adversary: comm can be set by anyone (PR_SET_NAME, /proc/self/comm) and
+			// is cut to 15 characters (native_headless_engine_generals matches too).
 			auto readLine = [](const std::string &path) {
 				std::ifstream in(path);
 				std::string line;

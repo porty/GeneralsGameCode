@@ -165,10 +165,15 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
-Tests (`ctest -R '^native_'`, batch 24, counted by `Tests/Native/ctest_matrix.sh`):
-GCC ASan+UBSan and Clang ASan+UBSan 82 of 82 passed, 0 skipped; GCC -O2 84 of
-84 passed, 0 skipped (the two Windows replay tests are not registered in ASan
-builds); TSan the `thread` label, 5 of 5. Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
+Tests (`ctest -R '^native_'`, after the merges at bfbe86389, counted by
+`Tests/Native/ctest_matrix.sh`; Generals, SDL3 and OpenAL on): GCC ASan+UBSan
+and Clang ASan+UBSan 88 of 88 passed, 0 skipped; GCC -O2 91 of 91 passed, 0
+skipped (the two Windows replay tests and native_retail_zh_crc_words are not
+registered in ASan/debug builds); TSan the `thread` label, 6 of 6; a
+default-options tree (devices and Generals off) 79 of 79, 0 skipped. Windows:
+MinGW i686 `-E -P` of all units of a debug and a release tree identical to
+2f002959d (only `__TIME__` in WinMain) after the merges' line-number fix
+(`headless-milestone.md`, "The merges of batches 25 and 26"). Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
 confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
 and Unicode output against the original EA code.
 
@@ -195,6 +200,11 @@ and Unicode output against the original EA code.
 
 ## Open items from reviews
 
+- Shared-code hooks for native diagnostics must not add lines to Windows
+  units: `__LINE__` reaches Windows debug builds through the memory pools'
+  `NEW` and the assertions. Batch 25's `#ifndef _WIN32` blocks did, and its
+  release-tree `-E` comparison missed it; the merges replaced them with
+  macros on existing lines (empty on Windows). Compare a debug MinGW tree.
 - Reviews: batches 12-16 (Astra, Fable), 16, 18 and 20 (findings fixed in
   18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23), 23 (Fable 5.2,
   Astra; fixed in batch 24), 26 (Fable 5.2, Astra, on its branch; fixed
@@ -263,9 +273,10 @@ Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-amd64-tsan`, `linux-amd64-release` (a genuine -O2 build),
 `linux-arm64-experimental`, `macos-arm64-experimental` and
 `macos-x86_64-experimental` (never run), `mingw-w64-i686*`, `vc6*`. The batch
-matrix uses those presets with `-DRTS_BUILD_GENERALS=ON` (the vanilla
-Generals engine and its retail tests) in `build/b14-asan`, `b14-clang`,
-`b14-rel` and `b14-tsan`.
+matrix uses those presets with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON` in `build/b14-asan`,
+`b14-clang`, `b14-rel` and `b14-tsan` (`-L thread`), plus a default-options
+tree, `build/b26-default`, to show the options off change nothing.
 
 **Skipped tests.** The retail tests skip (exit 77, reported by ctest as
 "Skipped", not failed) without the retail installs, without the
@@ -292,8 +303,8 @@ health: `native_engine_link_check` (a ctest) and `native_engine_link_diagnostic`
 Practical notes: /tmp is a shared 32 GB tmpfs here; full `-E` outputs of both
 MinGW trees (about 20 GB) belong on disk (`build/`), not in /tmp. A script
 that runs Wine must set HOME (wineboot links the prefix's Documents to
-$HOME/Documents). Batch 24 ran the whole matrix with HOME and XDG_* in a
-scratch directory; the retail tests then need the installs named
+$HOME/Documents). Batches 24-26 ran the whole matrix with HOME and XDG_* in a
+scratch directory (`build/b26-runs/env.sh` sets them and the installs); the retail tests then need the installs named
 (`RTS_RETAIL_ZH_DIR`, `RTS_RETAIL_GENERALS_DIR`), else they look under the
 scratch HOME and skip. A Clang -O2 tree (`linux-amd64-release` configured
 with clang/clang++, `-DRTS_BUILD_GENERALS=ON`) is in build/b24-clang-rel

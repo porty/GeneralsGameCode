@@ -2335,7 +2335,13 @@ narrower list of what is left.
   dumped. `RTS_REPLAY_CRC_LOG=1` prints every replay check as
   `crc check: frame N computed X recorded Y` (both games). Windows text: MinGW
   i686 `-E -P` of XferCRC.cpp, both GameLogic.cpp and Recorder.cpp and
-  GameState.cpp identical to the previous text.
+  GameState.cpp identical to the previous text. [Corrected at the merge: in
+  a release tree only. The `#ifndef _WIN32` blocks added lines to both
+  GameLogic.cpp and Recorder.cpp, which moved the `__LINE__` the memory
+  pools' `NEW` takes in Windows debug builds (Recorder.cpp's
+  `new(__FILE__, 1814)` became 1821). The hooks are now the `CRC_DUMP_*`
+  macros, written on existing statement lines and empty on Windows
+  (CRCDebug.h); see batch 26's merge notes.]
 - `Tests/Native/tools/crc_oracle.c`. XferCRC's update is
   `crc = rotl(crc, 1) + word`, starting at 0, and each step can be undone; run
   forwards from 0 and backwards from the recorded CRC, the stream gives, for
@@ -2795,3 +2801,55 @@ during development and once from a fresh one: the same table. Not run: -O2,
 MinGW, the Wine reference fixtures (no Windows-visible file changed), and
 the 60000-mutation fuzz beyond its 2 s default run in each sanitizer build.
 
+
+## The merges of batches 25 and 26 (2026-11-18)
+
+Both side branches started at e11be4cdb, in parallel with batches 23-24, and
+both called their work "batch 23" (25) or "Phase 1 devices" (26). Merged
+into `port/64bit-review-fixes` with `git merge --no-ff`, history kept
+(1203b9325, bfa179f20); their sections above were renumbered, and so were
+the code comments that point at them. Conflicts were only in the docs and
+Tests/Native/gameengine.cmake (both sides added a test after the ZH Windows
+replay test: both kept). No test or target names collide.
+
+What the merges needed (one commit each, after them):
+
+| Item | Fix | Verified by |
+| --- | --- | --- |
+| Batch 25's hooks shifted Windows debug line numbers: its `#ifndef _WIN32` blocks in both GameLogic.cpp and Recorder.cpp added lines, moving every later `__LINE__` (the memory pools' `NEW`: Recorder.cpp's `new(__FILE__, 1814)` became 1821). Batch 25 had compared a release tree | the hooks are `CRC_DUMP_*` macros on the existing statement lines, no semicolon of their own; natively CRCDebug.h includes CRCWordDump.h (braced statements), on Windows CRCDebug.h defines them empty; the replay check's print is `CRCWordDump::replayCheck` (ddf25013a). Including CRCWordDump.h on Windows (a first version) added a blank line to the -E output of every XferCRC.h user, hence CRCDebug.h | MinGW i686 `-E -P` of all 2035 units of a debug tree (b23-mingw; 2012 preprocess, the same 23 fail on both sides for generated headers) and all 2035 of a release tree (b14-mingw-rel), against 2f002959d: identical, apart from `__TIME__` in the release tree's two WinMain units. Before the fix: 4 debug units differed. Natively the dump is unchanged: 366648's frame-100 words reproduce 0499BFC7, recorded 659E2F68, 48 random calls, as in batch 25 |
+| `RTS_CRC_DUMP_PREFIX` reached the engine unchecked (the driver refuses `-SaveDebugCRCPerFrame` outside --root, but the dump writes where the environment says; with `RTS_HEADLESS_ISOLATION=off` or on macOS nothing stopped it) | the driver refuses, before creating anything, a prefix that is not absolute, has no file name, or whose directory is not inside --root or is protected (3d979d51f) | native_headless_driver_args: five refused prefixes, one accepted |
+| Batch 26's retail_audio.sh probed bwrap with a check answering 0, so a bwrap that ran nothing passed: the finding batch 23 fixed in the driver | the check answers 73 and also needs a directory of the script's own outside the run directory to be read-only inside (bfbe86389) | a fake bwrap exiting 0 (passed the old check) and one running the command unisolated: both refused |
+
+Checked and fine: the replay CRC log prints `crc check: frame ...`, which
+the Windows replay scripts' `^crc: frame` parsing does not match; the
+pinned frame-100 CRCs of 366648 and the Derky replay (batch 24) equal batch
+25's computed values; retail_guard.sh did not change on main, so the audio
+tests use the same guards as the others; the batch 26 device tests set HOME
+and XDG_DATA_HOME into the build tree themselves.
+
+### Configurations run (after the merges, at bfbe86389)
+
+`ctest -R '^native_'` through `Tests/Native/ctest_matrix.sh`, HOME and
+XDG_* in build/b26-runs/home, the installs named by `RTS_RETAIL_*_DIR` (only
+read), bwrap isolation on. The four matrix trees with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON`
+(build/b14-*), and a default-options tree (`linux-amd64-experimental` with
+only `-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON`: devices and Generals off,
+build/b26-default):
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC 16 debug ASan+UBSan (`linux-amd64-asan`) | 88 of 88 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 88 of 88 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`), both Windows replay tests (pins and baselines held) and native_retail_zh_crc_words | 91 of 91 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (GCC, no sanitizer, `RTS_BUILD_OPTION_DEBUG` off), the ZH Windows replay test included | 79 of 79 | 0 | 0 |
+
+88 = batch 24's 82 + native_crc_oracle + the five device tests; 91 = 84 +
+the oracle, native_retail_zh_crc_words (not registered in debug builds) and
+the five; 6 = 5 + native_openal_audio_threads. The default tree builds no
+device code and registers no device test. Not run: the Wine reference
+fixtures and the x87 comparison (no simulation change), Clang's
+strict_init_order run (still blocked, see batch 26), anything on a real
+display or sound card.

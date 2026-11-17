@@ -22,11 +22,6 @@
 #define RETAIL_COMPATIBLE_CRC (1) // Game is expected to be CRC compatible with retail Generals 1.08, Zero Hour 1.04
 #endif
 
-// Code that reads an uninitialized variable in the original (AIPlayer::onUnitProduced's
-// supplyTruck) takes the value the retail VC6 binary leaves there, as upstream works it
-// out (TheSuperHackers PRs #820 and #3379; not verified against the binary here). On for
-// VC6 and for native retail-compatible builds; other Windows compilers keep the
-// initialized value. Settable (-D) for a reference build that should match native.
 // The native emulations of what the shipped VC6 build computes (float math as
 // casts of the double functions, its x87 inverse square root and fistp, the
 // retail value of uninitialized variables): native builds, and the MinGW x87
@@ -38,6 +33,11 @@
 #define RTS_VC6_EMULATION (0)
 #endif
 
+// Code that reads an uninitialized variable in the original (AIPlayer::onUnitProduced's
+// supplyTruck) takes the value the retail VC6 binary leaves there, as upstream works it
+// out (TheSuperHackers PRs #820 and #3379; not verified against the binary here). On for
+// VC6 and, with retail-compatible CRCs, wherever RTS_VC6_EMULATION is (native builds and
+// the x87 reference); other Windows compilers keep the initialized value. Settable (-D).
 #ifndef RTS_EMULATE_RETAIL_UNINITIALIZED
 #if (defined(_MSC_VER) && _MSC_VER < 1300) || (RTS_VC6_EMULATION && RETAIL_COMPATIBLE_CRC)
 #define RTS_EMULATE_RETAIL_UNINITIALIZED (1)

@@ -371,9 +371,11 @@ int main(int argc, char **argv)
 			++archives;
 	}
 	// Zero Hour also reads the original game's archives, which Windows finds
-	// through the registry's InstallPath (BIGFileSystem::init); natively there is
-	// no registry. Steam's Zero Hour carries them in ZH_Generals: linked into
-	// "base" and loaded after the install's, as on Windows.
+	// through the registry's InstallPath (BIGFileSystem::init). Natively there is
+	// no registry; Steam's Zero Hour carries them in ZH_Generals, which the
+	// archive search (recursive) finds in a full mirror of the install, as the
+	// headless driver's. This test links only archives, so ZH_Generals' go into
+	// "base" and are loaded after the install's, as on Windows.
 	const fs::path baseSource = install / "ZH_Generals";
 	const fs::path base = runDir / "base";
 	int baseArchives = 0;

@@ -1,8 +1,10 @@
 #!/bin/sh
 # Checks the render backend's enumerators and layouts against the Direct3D 8
-# SDK headers (render_backend_d3d8_values.cpp's static_asserts), with a
-# Windows cross compiler that has <d3d8.h>; skipped (77) without one. The same
-# unit with one wrong pair added (RB_D3D8_VALUES_SELF_TEST) must fail.
+# SDK headers (render_backend_d3d8_values.cpp's static_asserts: values, struct
+# sizes and field offsets), with a Windows cross compiler that has <d3d8.h>;
+# skipped (77) without one. The same unit with one wrong pair added
+# (RB_D3D8_VALUES_SELF_TEST) and with one wrong offset added
+# (RB_D3D8_LAYOUT_SELF_TEST) must each fail.
 #
 #   render_backend_d3d8_values.sh CXX SOURCE_ROOT
 set -u
@@ -24,6 +26,10 @@ if ! compile; then
 fi
 if compile -DRB_D3D8_VALUES_SELF_TEST > /dev/null 2>&1; then
 	echo "render_backend_d3d8_values: FAIL: a deliberately wrong pair compiled: the checks are not enforced"
+	exit 1
+fi
+if compile -DRB_D3D8_LAYOUT_SELF_TEST > /dev/null 2>&1; then
+	echo "render_backend_d3d8_values: FAIL: a deliberately wrong field offset compiled: the layout checks are not enforced"
 	exit 1
 fi
 echo "render_backend_d3d8_values: every enumerator and layout equals D3D8's and WW3D2's ($cxx)"

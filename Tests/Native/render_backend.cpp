@@ -1242,6 +1242,37 @@ void testDetMath()
 	check(same, "the bit patterns at six arguments are the pinned ones");
 }
 
+// The caps fields the engine reads beyond the first set, and the one-DWORD
+// SetVertexShader encoding (FVF codes and shader handles never collide).
+void testCapsAndShaderCodes()
+{
+	std::printf("-- caps the engine reads, SetVertexShader codes\n");
+	const Caps c = softwareDefaultCaps();
+	const uint32_t filters = FILTERCAPS_MINFPOINT | FILTERCAPS_MINFLINEAR | FILTERCAPS_MIPFPOINT | FILTERCAPS_MIPFLINEAR
+		| FILTERCAPS_MAGFPOINT | FILTERCAPS_MAGFLINEAR;
+	check(c.textureFilterCaps == filters, "texture filter caps: point and linear min/mag/mip, no anisotropy (sampled as linear)");
+	check(c.colorWriteEnable && !c.fullscreenGamma && !c.nPatches && c.maxTextureAspectRatio == 0 && c.wFog,
+		"COLORWRITEENABLE yes, fullscreen gamma no (ignored), N-patches no, any aspect ratio, w fog");
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
+	ShaderHandle h[4];
+	for (ShaderHandle &x : h)
+		x = rec.createVertexShader(nullptr, vs);
+	bool distinct = true;
+	for (const ShaderHandle &x : h)
+		distinct = distinct && isVertexShaderCode(vertexShaderCode(x)) && vertexShaderFromCode(vertexShaderCode(x)) == x
+			&& vertexShaderCode(x) != FVF_XYZ && vertexShaderCode(x) != FVF_XYZRHW && !isVertexShaderCode(x.id & ~1u);
+	check(h[1].id == 2 && h[3].id == 4 && distinct,
+		"handles 2 and 4 (= FVF_XYZ, FVF_XYZRHW as integers) encode as odd codes that no FVF equals, and decode back");
+	setVertexShaderCode(rec, vertexShaderCode(h[1]));
+	rec.drawPrimitiveUP(PT_TRIANGLELIST, 1, nullptr, 0);
+	setVertexShaderCode(rec, FVF_XYZ | FVF_DIFFUSE);
+	rec.drawPrimitiveUP(PT_TRIANGLELIST, 1, nullptr, 0);
+	check(rec.draws().size() == 2 && rec.draws()[0].vertexShader == h[1] && rec.draws()[1].fvf == (FVF_XYZ | FVF_DIFFUSE)
+		&& !rec.draws()[1].vertexShader.valid(), "setVertexShaderCode routes a shader code to setVertexShader, an FVF to setFvf");
+}
+
 std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
 {
 	std::map<std::string, std::pair<std::string, std::string>> out;
@@ -1384,6 +1415,7 @@ int main(int argc, char **argv)
 	testMipmapsAndTransforms();
 	testHostileArguments(nullptr);
 	testRecorderTargets();
+	testCapsAndShaderCodes();
 	testRecorderAndGolden(golden, out, update);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

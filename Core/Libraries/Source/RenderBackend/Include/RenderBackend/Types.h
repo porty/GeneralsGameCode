@@ -268,6 +268,7 @@ enum TransformState : uint32_t
 // D3DFVF_* flexible vertex format bits
 enum : uint32_t
 {
+	FVF_RESERVED0 = 0x001,	// never set in an FVF code: SetVertexShader's shader handles have it (vertexShaderCode)
 	FVF_POSITION_MASK = 0x00e,
 	FVF_XYZ = 0x002, FVF_XYZRHW = 0x004,
 	FVF_XYZB1 = 0x006, FVF_XYZB2 = 0x008, FVF_XYZB3 = 0x00a, FVF_XYZB4 = 0x00c, FVF_XYZB5 = 0x00e,
@@ -302,6 +303,14 @@ enum : uint32_t
 enum Pool : uint32_t { POOL_DEFAULT = 0, POOL_MANAGED, POOL_SYSTEMMEM };
 
 enum LightType : uint32_t { LIGHT_POINT = 1, LIGHT_SPOT, LIGHT_DIRECTIONAL };
+
+// D3DPTFILTERCAPS_* (Caps::textureFilterCaps)
+enum : uint32_t
+{
+	FILTERCAPS_MINFPOINT = 0x100, FILTERCAPS_MINFLINEAR = 0x200, FILTERCAPS_MINFANISOTROPIC = 0x400,
+	FILTERCAPS_MIPFPOINT = 0x10000, FILTERCAPS_MIPFLINEAR = 0x20000,
+	FILTERCAPS_MAGFPOINT = 0x1000000, FILTERCAPS_MAGFLINEAR = 0x2000000, FILTERCAPS_MAGFANISOTROPIC = 0x4000000
+};
 
 // ---------------------------------------------------------------------------
 // Plain data
@@ -348,6 +357,14 @@ struct Caps
 	bool hardwareTransformAndLight, fogRange, fogTable, fogVertex;
 	bool zBias, wBuffer, separateAlphaBlendOps;
 	uint32_t textureOpCaps;	// bit (1 << (op - 1)) per supported TextureOp (D3DTEXOPCAPS_* order)
+	// Further fields the engine reads (dx8caps.cpp, texturefilter.cpp,
+	// textureloader.cpp, W3DScene.cpp, W3DVolumetricShadow.cpp):
+	uint32_t textureFilterCaps;		// TextureFilterCaps: FILTERCAPS_* (the texture filter settings choose by them)
+	unsigned maxTextureAspectRatio;	// MaxTextureAspectRatio, 0 for no limit (the texture loader widens to it)
+	bool colorWriteEnable;			// PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE (shadow volumes, W3DScene)
+	bool fullscreenGamma;			// Caps2 & D3DCAPS2_FULLSCREENGAMMA (the gamma ramp is used)
+	bool nPatches;					// DevCaps & D3DDEVCAPS_NPATCHES
+	bool wFog;						// RasterCaps & D3DPRASTERCAPS_WFOG: table fog on w for perspective projections
 };
 
 /// D3DADAPTER_IDENTIFIER8's fields the engine reads (getChipset matches the
@@ -385,6 +402,17 @@ enum class TextureType : uint32_t { Texture2D, Cube, Volume };
 struct TextureHandle { uint32_t id; bool valid() const { return id != 0; } };
 struct BufferHandle { uint32_t id; bool valid() const { return id != 0; } };
 struct ShaderHandle { uint32_t id; bool valid() const { return id != 0; } };
+
+// D3D8's SetVertexShader(DWORD), and DX8Wrapper::Set_Vertex_Shader and its
+// Vertex_Shader member above it, carry an FVF code or a vertex shader handle
+// in one DWORD. FVF codes never have bit 0 (FVF_RESERVED0) set; D3D8 runtimes
+// hand out handles that cannot be FVF codes (DXVK's d3d8: (index << 1) | 1;
+// Wine's: a range above 0xF0000000). A D3D8 adapter must give the engine
+// these codes, never a ShaderHandle's id, which is a small integer in creation
+// order and equals FVF codes (id 2 is FVF_XYZ, 4 is FVF_XYZRHW).
+constexpr uint32_t vertexShaderCode(ShaderHandle h) { return (h.id << 1) | FVF_RESERVED0; }
+constexpr bool isVertexShaderCode(uint32_t code) { return (code & FVF_RESERVED0) != 0; }
+constexpr ShaderHandle vertexShaderFromCode(uint32_t code) { return ShaderHandle{ code >> 1 }; }
 inline bool operator==(TextureHandle a, TextureHandle b) { return a.id == b.id; }
 inline bool operator==(BufferHandle a, BufferHandle b) { return a.id == b.id; }
 inline bool operator==(ShaderHandle a, ShaderHandle b) { return a.id == b.id; }

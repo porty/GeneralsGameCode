@@ -7,6 +7,8 @@
 
 #include <d3d8.h>
 
+#include <cstddef>
+
 #include "RenderBackend/Types.h"
 #include "WW3D2/ww3dformat.h"
 
@@ -90,7 +92,17 @@ SAME(FVF_POSITION_MASK, D3DFVF_POSITION_MASK); SAME(FVF_XYZ, D3DFVF_XYZ); SAME(F
 SAME(FVF_XYZB1, D3DFVF_XYZB1); SAME(FVF_XYZB2, D3DFVF_XYZB2); SAME(FVF_XYZB3, D3DFVF_XYZB3); SAME(FVF_XYZB4, D3DFVF_XYZB4);
 SAME(FVF_XYZB5, D3DFVF_XYZB5); SAME(FVF_NORMAL, D3DFVF_NORMAL); SAME(FVF_PSIZE, D3DFVF_PSIZE); SAME(FVF_DIFFUSE, D3DFVF_DIFFUSE);
 SAME(FVF_SPECULAR, D3DFVF_SPECULAR); SAME(FVF_TEXCOUNT_MASK, D3DFVF_TEXCOUNT_MASK); SAME(FVF_TEXCOUNT_SHIFT, D3DFVF_TEXCOUNT_SHIFT);
-SAME(FVF_LASTBETA_UBYTE4, D3DFVF_LASTBETA_UBYTE4);
+SAME(FVF_LASTBETA_UBYTE4, D3DFVF_LASTBETA_UBYTE4); SAME(FVF_RESERVED0, D3DFVF_RESERVED0);
+SAME(FILTERCAPS_MINFPOINT, D3DPTFILTERCAPS_MINFPOINT); SAME(FILTERCAPS_MINFLINEAR, D3DPTFILTERCAPS_MINFLINEAR);
+SAME(FILTERCAPS_MINFANISOTROPIC, D3DPTFILTERCAPS_MINFANISOTROPIC); SAME(FILTERCAPS_MIPFPOINT, D3DPTFILTERCAPS_MIPFPOINT);
+SAME(FILTERCAPS_MIPFLINEAR, D3DPTFILTERCAPS_MIPFLINEAR); SAME(FILTERCAPS_MAGFPOINT, D3DPTFILTERCAPS_MAGFPOINT);
+SAME(FILTERCAPS_MAGFLINEAR, D3DPTFILTERCAPS_MAGFLINEAR); SAME(FILTERCAPS_MAGFANISOTROPIC, D3DPTFILTERCAPS_MAGFANISOTROPIC);
+// Shader handle codes can never be FVF codes: every D3DFVF_ bit but RESERVED0 is above bit 0.
+static_assert(((D3DFVF_POSITION_MASK | D3DFVF_NORMAL | D3DFVF_PSIZE | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEXCOUNT_MASK
+	| D3DFVF_LASTBETA_UBYTE4 | D3DFVF_TEXCOORDSIZE1(7)) & 1u) == 0, "FVF codes have bit 0 clear");
+static_assert(rb::isVertexShaderCode(rb::vertexShaderCode(rb::ShaderHandle{ 2 })) && !rb::isVertexShaderCode(D3DFVF_XYZ)
+	&& rb::vertexShaderCode(rb::ShaderHandle{ 2 }) != D3DFVF_XYZ && rb::vertexShaderFromCode(rb::vertexShaderCode(rb::ShaderHandle{ 7 })).id == 7,
+	"shader handle codes");
 static_assert(rb::fvfTexCoordSize3(2) == uint32_t(D3DFVF_TEXCOORDSIZE3(2)), "TEXCOORDSIZE3");
 static_assert(rb::fvfTexCoordSize4(1) == uint32_t(D3DFVF_TEXCOORDSIZE4(1)), "TEXCOORDSIZE4");
 static_assert(rb::fvfTexCoordSize1(3) == uint32_t(D3DFVF_TEXCOORDSIZE1(3)), "TEXCOORDSIZE1");
@@ -104,13 +116,29 @@ SAME(USAGE_DONOTCLIP, D3DUSAGE_DONOTCLIP); SAME(USAGE_POINTS, D3DUSAGE_POINTS); 
 SAME(USAGE_DYNAMIC, D3DUSAGE_DYNAMIC);
 SAME(POOL_DEFAULT, D3DPOOL_DEFAULT); SAME(POOL_MANAGED, D3DPOOL_MANAGED); SAME(POOL_SYSTEMMEM, D3DPOOL_SYSTEMMEM);
 
-// Layouts the DX8 backend would pass by pointer.
-static_assert(sizeof(rb::Matrix4) == sizeof(D3DMATRIX), "Matrix4 layout");
-static_assert(sizeof(rb::Viewport) == sizeof(D3DVIEWPORT8), "Viewport layout");
-static_assert(sizeof(rb::Material) == sizeof(D3DMATERIAL8), "Material layout");
-static_assert(sizeof(rb::Light) == sizeof(D3DLIGHT8), "Light layout");
-static_assert(sizeof(rb::Rect) == sizeof(RECT), "Rect layout");
-static_assert(sizeof(rb::Box) == sizeof(D3DBOX), "Box layout");
+// Layouts the DX8 backend would pass by pointer: sizes and every field's offset.
+#define SAME_SIZE(rb_type, d3d_type) static_assert(sizeof(rb::rb_type) == sizeof(d3d_type), #rb_type " size")
+#define SAME_AT(rb_type, rb_field, d3d_type, d3d_field) \
+	static_assert(offsetof(rb::rb_type, rb_field) == offsetof(d3d_type, d3d_field), #rb_type "::" #rb_field " offset")
+SAME_SIZE(Matrix4, D3DMATRIX); SAME_SIZE(Viewport, D3DVIEWPORT8); SAME_SIZE(Material, D3DMATERIAL8); SAME_SIZE(Light, D3DLIGHT8);
+SAME_SIZE(Rect, RECT); SAME_SIZE(Box, D3DBOX); SAME_SIZE(Color4, D3DCOLORVALUE); SAME_SIZE(Vec3, D3DVECTOR);
+SAME_AT(Matrix4, m[0][0], D3DMATRIX, _11); SAME_AT(Matrix4, m[0][3], D3DMATRIX, _14); SAME_AT(Matrix4, m[1][0], D3DMATRIX, _21);
+SAME_AT(Matrix4, m[2][3], D3DMATRIX, _34); SAME_AT(Matrix4, m[3][0], D3DMATRIX, _41); SAME_AT(Matrix4, m[3][3], D3DMATRIX, _44);
+SAME_AT(Color4, r, D3DCOLORVALUE, r); SAME_AT(Color4, g, D3DCOLORVALUE, g); SAME_AT(Color4, b, D3DCOLORVALUE, b); SAME_AT(Color4, a, D3DCOLORVALUE, a);
+SAME_AT(Vec3, x, D3DVECTOR, x); SAME_AT(Vec3, y, D3DVECTOR, y); SAME_AT(Vec3, z, D3DVECTOR, z);
+SAME_AT(Viewport, x, D3DVIEWPORT8, X); SAME_AT(Viewport, y, D3DVIEWPORT8, Y); SAME_AT(Viewport, width, D3DVIEWPORT8, Width);
+SAME_AT(Viewport, height, D3DVIEWPORT8, Height); SAME_AT(Viewport, minZ, D3DVIEWPORT8, MinZ); SAME_AT(Viewport, maxZ, D3DVIEWPORT8, MaxZ);
+SAME_AT(Material, diffuse, D3DMATERIAL8, Diffuse); SAME_AT(Material, ambient, D3DMATERIAL8, Ambient);
+SAME_AT(Material, specular, D3DMATERIAL8, Specular); SAME_AT(Material, emissive, D3DMATERIAL8, Emissive);
+SAME_AT(Material, power, D3DMATERIAL8, Power);
+SAME_AT(Light, type, D3DLIGHT8, Type); SAME_AT(Light, diffuse, D3DLIGHT8, Diffuse); SAME_AT(Light, specular, D3DLIGHT8, Specular);
+SAME_AT(Light, ambient, D3DLIGHT8, Ambient); SAME_AT(Light, position, D3DLIGHT8, Position); SAME_AT(Light, direction, D3DLIGHT8, Direction);
+SAME_AT(Light, range, D3DLIGHT8, Range); SAME_AT(Light, falloff, D3DLIGHT8, Falloff); SAME_AT(Light, attenuation0, D3DLIGHT8, Attenuation0);
+SAME_AT(Light, attenuation1, D3DLIGHT8, Attenuation1); SAME_AT(Light, attenuation2, D3DLIGHT8, Attenuation2);
+SAME_AT(Light, theta, D3DLIGHT8, Theta); SAME_AT(Light, phi, D3DLIGHT8, Phi);
+SAME_AT(Rect, left, RECT, left); SAME_AT(Rect, top, RECT, top); SAME_AT(Rect, right, RECT, right); SAME_AT(Rect, bottom, RECT, bottom);
+SAME_AT(Box, left, D3DBOX, Left); SAME_AT(Box, top, D3DBOX, Top); SAME_AT(Box, right, D3DBOX, Right); SAME_AT(Box, bottom, D3DBOX, Bottom);
+SAME_AT(Box, front, D3DBOX, Front); SAME_AT(Box, back, D3DBOX, Back);
 
 // Formats: WW3D2's own neutral enumerations, value for value.
 #define SAME_FMT(x) static_assert(uint32_t(rb::FMT_##x) == uint32_t(WW3D_FORMAT_##x), "FMT_" #x)
@@ -126,4 +154,8 @@ SAME_ZFMT(D24X8); SAME_ZFMT(D24X4S4); SAME_ZFMT(COUNT);
 // render_backend_d3d8_values.sh compiles this too: it must fail, or the
 // checks above check nothing.
 SAME(RS_ZENABLE, D3DRS_FILLMODE);
+#endif
+#ifdef RB_D3D8_LAYOUT_SELF_TEST
+// Likewise for the offsets: two fields of the same size swapped.
+SAME_AT(Light, diffuse, D3DLIGHT8, Specular);
 #endif

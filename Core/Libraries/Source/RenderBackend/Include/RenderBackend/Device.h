@@ -133,6 +133,8 @@ public:
 	/// SetVertexShader with an FVF code (the fixed-function pipeline).
 	virtual void setFvf(uint32_t fvf) = 0;
 	/// SetVertexShader with a shader handle; a null handle returns to setFvf's.
+	/// D3D8 passes both through one DWORD: see setVertexShaderCode below and
+	/// vertexShaderCode in Types.h for the encoding that keeps them apart.
 	virtual void setVertexShader(ShaderHandle shader) = 0;
 	virtual void setPixelShader(ShaderHandle shader) = 0;					// SetPixelShader (null: fixed function)
 	virtual void setVertexShaderConstants(uint32_t reg, const float *data, uint32_t count) = 0;
@@ -150,6 +152,17 @@ public:
 	/// DrawPrimitiveUP: vertices from memory, laid out by the current FVF.
 	virtual void drawPrimitiveUP(PrimitiveType type, uint32_t primitiveCount, const void *vertices, uint32_t stride) = 0;
 };
+
+/// SetVertexShader(DWORD CODE) as D3D8 takes it: an FVF code, or a shader
+/// handle encoded by vertexShaderCode (Types.h). The adapter's one entry point
+/// for the engine's DWORD; setFvf and setVertexShader are the split halves.
+inline void setVertexShaderCode(Device &device, uint32_t code)
+{
+	if (isVertexShaderCode(code))
+		device.setVertexShader(vertexShaderFromCode(code));
+	else
+		device.setFvf(code);
+}
 
 /// Vertices a draw of COUNT primitives of TYPE consumes (64 bits: three
 /// times a 32-bit count does not fit in 32).

@@ -2033,6 +2033,16 @@ Caps softwareDefaultCaps()
 	c.textureOpCaps = 0;
 	for (uint32_t op = TOP_DISABLE; op <= TOP_LERP; ++op)
 		c.textureOpCaps |= 1u << (op - 1);
+	// Point and linear minification, magnification and mip filtering; no
+	// anisotropy (it would sample as linear and count as unsupported, and
+	// texturefilter.cpp would choose it when reported).
+	c.textureFilterCaps = FILTERCAPS_MINFPOINT | FILTERCAPS_MINFLINEAR | FILTERCAPS_MIPFPOINT | FILTERCAPS_MIPFLINEAR
+		| FILTERCAPS_MAGFPOINT | FILTERCAPS_MAGFLINEAR;
+	c.maxTextureAspectRatio = 0;	// any aspect ratio
+	c.colorWriteEnable = true;		// COLORWRITEENABLE is emulated
+	c.fullscreenGamma = false;		// the gamma ramp is accepted and ignored
+	c.nPatches = false;
+	c.wFog = true;					// table fog uses w for perspective projections
 	return c;
 }
 

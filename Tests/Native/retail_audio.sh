@@ -18,12 +18,18 @@ before=$(retail_listing) || exit 2
 run=$(retail_output_dir "$root") || exit 2
 mkdir -p "$run/home" "$run/tmp" || exit 2
 
-# With bwrap: verified first (the install not writable inside, the run directory writable).
+# With bwrap: verified first, as the driver verifies its own (batch 23): the
+# install and a directory of this script's own outside the run directory
+# (writable outside, so the check is not vacuous) not writable inside, the run
+# directory writable, answered by a status only the check gives (73), so that
+# a bwrap that runs nothing, or runs the command unisolated, is refused.
 if [ "${RTS_HEADLESS_ISOLATION:-}" = require ]; then
 	isolate() { bwrap --ro-bind / / --dev /dev --proc /proc --bind "$run" "$run" --die-with-parent --unshare-net -- "$@"; }
-	isolate /bin/sh -c 'test -w "$1" && exit 3; test -w "$2" || exit 4; exit 0' sh "$data" "$run"
+	probe=$(mktemp -d "$root/isolation-probe.XXXXXX") || { rm -rf "$run"; exit 2; }
+	isolate /bin/sh -c 'test -w "$1" && exit 3; test -w "$2" && exit 5; test -w "$3" || exit 4; exit 73' sh "$data" "$probe" "$run"
 	rc=$?
-	if [ $rc -ne 0 ]; then
+	rmdir "$probe"
+	if [ $rc -ne 73 ]; then
 		echo "retail_audio: FAIL: the isolation did not verify (status $rc)"
 		rm -rf "$run"
 		exit 1

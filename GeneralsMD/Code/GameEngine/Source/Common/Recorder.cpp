@@ -1007,6 +1007,13 @@ void RecorderClass::handleCRCMessage(UnsignedInt newCRC, Int playerIndex, Bool f
 	if (isLocalPlayer)
 	{
 		UnsignedInt playbackCRC = m_crcInfo.readCRC();
+#ifndef _WIN32
+		// Native diagnostic: the computed and the recorded CRC of every check, the
+		// recorded value being what Tests/Native/tools/crc_oracle.c tests against.
+		if (getenv("RTS_REPLAY_CRC_LOG") != nullptr)
+			printf("crc check: frame %u computed %08X recorded %08X\n",
+				TheGameLogic->getFrame() - m_crcInfo.GetQueueSize() - 1, playbackCRC, newCRC);
+#endif
 		//DEBUG_LOG(("RecorderClass::handleCRCMessage() - Comparing CRCs of InGame:%8.8X Replay:%8.8X Frame:%d from Player %d",
 		//	playbackCRC, newCRC, TheGameLogic->getFrame()-m_crcInfo.GetQueueSize()-1, playerIndex));
 		if (TheGameLogic->getFrame() > 0 && newCRC != playbackCRC && !m_crcInfo.sawCRCMismatch())

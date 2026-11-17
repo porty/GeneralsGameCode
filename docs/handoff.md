@@ -1,7 +1,7 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
 Written 2026-11-07 so work could continue on a larger machine; refreshed
-2026-11-18 (batch 24). Read this first, then `headless-milestone.md` (long;
+2026-11-18 (batch 24, then the batch 25 merge). Read this first, then `headless-milestone.md` (long;
 the batch records, newest last), `platform-status.md` (what is verified vs.
 only compiled; its tables were last brought up to date in batch 13),
 `native-compile-coverage.md` and `renderer-strategy.md`.
@@ -65,8 +65,19 @@ orders, `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod`, modelled only), and the
 headless device layer. Excluded as causes so far (for this data): INI float
 parsing (batch 21: no token within 2^-40 of a float tie), production timing,
 Lib/Trig Sqrt and acos in 366648 (batch 21 sensitivity probes); the
-map-load terrain-alignment path was audited without a finding (batch 22). See
-`headless-milestone.md`, batches 15-23.
+map-load terrain-alignment path was audited without a finding (batch 22).
+Batch 25 added a native dump of the words of a logic CRC
+(`RTS_CRC_DUMP_PREFIX`/`RTS_CRC_DUMP_FRAME`, `Common/CRCWordDump.h`), the
+recorded CRC of each replay check (`RTS_REPLAY_CRC_LOG=1`) and
+`Tests/Native/tools/crc_oracle.c`, which runs a dump backwards from the
+recorded CRC to test hypotheses: for all 16 replays the recorded frame-100
+CRC is not explained by one slightly-off word, by the logic random seed alone
+or by one object's position within 30 ulps. Also excluded there: uninitialized
+reads on the logic paths of two replays to frame 112 (a Clang
+MemorySanitizer run, local), heap misuse there (ASan), VC6 for-scope, hash_map
+order, sort ties, the port's own diff against upstream (by `-E -P`, not a
+token-level review), and audio lengths and music completion before the first
+check. See `headless-milestone.md`, batches 15-25.
 
 Safety around the retail installs (read-only, never written): on Linux the
 driver runs the engine under bwrap with the file system read-only except
@@ -84,6 +95,9 @@ Generals [Zero Hour] Data/, which were left in place.
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 25 (2026-11-17, a side branch merged after 24, where it was called batch
+  23): the CRC word dump, the replay CRC log and the CRC oracle; MSan; the
+  exclusions above; the remaining desync candidates (below).
 - 24 (2026-11-18): the batch 23 review findings (Fable 5.2, Astra): the
   comparison script's isolation probed, its setup and cleanup inside a
   pinned sandbox, its verdicts on positive evidence; the test matrix on
@@ -146,8 +160,8 @@ and Unicode output against the original EA code.
 
 - Reviews: batches 12-16 (Astra, Fable), 16, 18 and 20 (findings fixed in
   18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23), 23 (Fable 5.2,
-  Astra; fixed in batch 24). Batch 24 itself (`git log 04e89f4d8..HEAD`) has
-  not been reviewed.
+  Astra; fixed in batch 24). Batch 24 (`git log 04e89f4d8..2f002959d`) and
+  batch 25 (`git log e11be4cdb..a986b4661`) have not been reviewed.
 - TSan reports a data race whenever the engine runs over retail data (seen
   in batch 24's runs of the Windows replays in the TSan tree, outside the
   matrix, which runs only the `thread` label there): `TheGameResultsQueue` is
@@ -250,8 +264,9 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-1. Review batch 24 (a fresh read-only review; the comparison script's
-   sandbox and verdicts and the CRC pins are the new surfaces).
+1. Review batches 24 and 25 (a fresh read-only review; the comparison
+   script's sandbox and verdicts, the CRC pins, the CRC word dump and the
+   oracle are the new surfaces).
 2. The Windows replay desync. With native and the x87 reference agreeing
    through frame 111 on two replays, the cause lies in what both GCC builds
    share: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one
@@ -261,7 +276,18 @@ estimates) are still the best starting scope. Reasonable ordering:
    allocation, spills to 32-bit memory at PC=24), VC6-ordered `std::sort` ties
    (PartitionSolver, SimpleObjectIterator) and hash_map order, the real
    MSVCRT's `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod` (needs a Microsoft
-   msvcrt.dll), and `Pathfinder::moveAllies`' path lifetime before frame 100.
+   msvcrt.dll). Batch 25's list of what is not excluded: (a) a multi-word
+   numeric difference in the moving units (locomotor, pathfinding, the
+   dozers' initial placement and drift) and the shroud, which the oracle
+   cannot enumerate; (b) VC6 codegen effects the reference does not model
+   (exponent range and denormals of register-held intermediates); (c)
+   STLport behaviour not covered (allocation-order dependence, invalidated
+   iterators; `Pathfinder::moveAllies`' use-after-free is not hit before the
+   first check of 366648 or Derky); (d) map-load items beyond what MSan, the
+   object-ID oracle and the frame-0 diff cover (waypoints, bridges and roads,
+   partition setup, team and build lists, script engine start). A VC6 build
+   writing the same word dump (`CRCWordDump`'s hooks in XferCRC::addCRC and
+   getCRC's markers) would name the first differing word directly.
 3. Save/load over retail data.
 4. Delete the duplicated terrain height code.
 5. Run the macOS and arm64 jobs (or a Mac / arm64 box) and fix what breaks.

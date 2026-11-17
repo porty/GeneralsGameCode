@@ -40,6 +40,11 @@
 #include "Common/crc.h"
 #include "Common/Snapshot.h"
 #include "Utility/endian_compat.h"
+#ifndef _WIN32
+#include <cstdarg>
+#include <cstdlib>
+#include <typeinfo>
+#endif
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
@@ -100,6 +105,9 @@ void XferCRC::endBlock()
 void XferCRC::addCRC( UnsignedInt val )
 {
 
+#ifndef _WIN32
+	CRCWordDump::word(this, htobe(val));
+#endif
 	m_crc = (m_crc << 1) + htobe(val) + ((m_crc >> 31) & 0x01);
 
 }
@@ -117,6 +125,10 @@ void XferCRC::xferSnapshot( Snapshot *snapshot )
 
 	}
 
+#ifndef _WIN32
+	if (CRCWordDump::active() && CRCWordDump::TheOwner == this)
+		CRCWordDump::mark("snapshot %s", typeid(*snapshot).name());
+#endif
 	// run the crc function of the snapshot
 	snapshot->crc( this );
 
@@ -132,6 +144,11 @@ void XferCRC::xferImplementation( void *data, Int dataSize )
 	// misaligned UnsignedInt pointer. Same value, without the undefined behavior.
 	const unsigned char *c = (const unsigned char *) (data);
 	dataSize *= (data != nullptr);
+#ifndef _WIN32
+	// The section markers GameLogic::getCRC adds ("MARKER:Objects", ...).
+	if (CRCWordDump::active() && CRCWordDump::TheOwner == this && dataSize > 7 && memcmp(c, "MARKER:", 7) == 0)
+		CRCWordDump::mark("%.*s", (int)dataSize, (const char *)c);
+#endif
 
 	int dataBytes = (dataSize / 4);
 
@@ -155,6 +172,9 @@ void XferCRC::xferImplementation( void *data, Int dataSize )
 		FALLTHROUGH;
 	case 1:
 		val += c[0];
+#ifndef _WIN32
+		CRCWordDump::word(this, val);
+#endif
 		m_crc = (m_crc << 1) + val + ((m_crc >> 31) & 0x01);
 		FALLTHROUGH;
 	default:
@@ -178,6 +198,65 @@ UnsignedInt XferCRC::getCRC()
 	return htobe(m_crc);
 
 }
+
+#ifndef _WIN32
+//-------------------------------------------------------------------------------------------------
+// CRCWordDump (Common/CRCWordDump.h): native-only diagnostic of one logic CRC's words.
+//-------------------------------------------------------------------------------------------------
+namespace CRCWordDump
+{
+	FILE *TheWords = nullptr;
+	const void *TheOwner = nullptr;
+	unsigned long TheCount = 0;
+	static FILE *TheMarks = nullptr;
+
+	void begin(UnsignedInt frame, const void *xfer)
+	{
+		const char *prefix = std::getenv("RTS_CRC_DUMP_PREFIX");
+		const char *last = std::getenv("RTS_CRC_DUMP_FRAME");
+		if (prefix == nullptr || last == nullptr || TheWords != nullptr)
+			return;
+		if (frame > static_cast<UnsignedInt>(std::strtoul(last, nullptr, 10)))
+			return;
+		char name[1024];
+		std::snprintf(name, sizeof(name), "%s.f%u.words", prefix, frame);
+		TheWords = std::fopen(name, "wb");
+		std::snprintf(name, sizeof(name), "%s.f%u.ctx", prefix, frame);
+		TheMarks = TheWords ? std::fopen(name, "w") : nullptr;
+		if (TheMarks == nullptr && TheWords != nullptr)
+		{
+			std::fclose(TheWords);
+			TheWords = nullptr;
+		}
+		TheOwner = xfer;
+		TheCount = 0;
+	}
+
+	void mark(const char *format, ...)
+	{
+		if (TheMarks == nullptr)
+			return;
+		std::fprintf(TheMarks, "%lu ", TheCount);
+		va_list args;
+		va_start(args, format);
+		std::vfprintf(TheMarks, format, args);
+		va_end(args);
+		std::fputc('\n', TheMarks);
+	}
+
+	void end(UnsignedInt crc)
+	{
+		if (TheWords == nullptr)
+			return;
+		mark("end crc %08X", crc);
+		std::fclose(TheWords);
+		std::fclose(TheMarks);
+		TheWords = nullptr;
+		TheMarks = nullptr;
+		TheOwner = nullptr;
+	}
+}
+#endif
 
 
 //-------------------------------------------------------------------------------------------------

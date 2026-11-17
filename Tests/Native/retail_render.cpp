@@ -409,6 +409,7 @@ struct Frame
 	std::vector<rb::DrawRecord> draws;
 	rb::SoftwareStats stats = {};
 	std::vector<rb::TextureDesc> textures;
+	bool readOk = false, streamWritten = false;
 };
 
 Frame render(const std::vector<Mesh> &meshes, const std::vector<TexImage> &images, uint32_t cull, const std::string &streamOut)
@@ -499,13 +500,12 @@ Frame render(const std::vector<Mesh> &meshes, const std::vector<TexImage> &image
 	d.endScene();
 	d.present();
 	frame.rgba.resize(size_t(kSize) * kSize * 4);
-	d.readPixels(d.renderTarget(), frame.rgba.data(), kSize, kSize);
+	frame.readOk = d.readPixels(d.renderTarget(), frame.rgba.data(), kSize, kSize);
 	frame.imageHash = rb::imageHash(frame.rgba.data(), kSize, kSize);
 	frame.streamHash = d.hash();
 	frame.draws = d.draws();
 	frame.stats = sw->stats();
-	if (!streamOut.empty())
-		d.write(streamOut.c_str());
+	frame.streamWritten = streamOut.empty() || d.write(streamOut.c_str());
 	return frame;
 }
 
@@ -658,7 +658,9 @@ int main(int argc, char **argv)
 	check(differ * 200 <= covered, "culling as the game does changes at most 0.5% of the model's pixels (front faces are clockwise-culled correctly)");
 
 	const std::string ppm = out + "/" + key + ".ppm";
-	rb::writePpm(ppm.c_str(), frame.rgba.data(), kSize, kSize);
+	check(frame.readOk && unculled.readOk, "the frames are read back from the render target");
+	check(frame.streamWritten, "the command stream is written");
+	check(rb::writePpm(ppm.c_str(), frame.rgba.data(), kSize, kSize), "the image is written");
 	const std::string image = hex(frame.imageHash), stream = hex(frame.streamHash);
 	std::printf("     %s: image %s stream %s (%s)\n", key.c_str(), image.c_str(), stream.c_str(), ppm.c_str());
 	if (update)

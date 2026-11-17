@@ -75,6 +75,7 @@ public:
 	const std::vector<DrawRecord> &draws() const { return m_draws; }
 	/// FNV-1a 64 of the lines, each followed by '\n'.
 	uint64_t hash() const;
+	/// Writes the lines to PATH, a new file (createNew).
 	bool write(const char *path) const;
 	void clearRecord();
 
@@ -164,7 +165,13 @@ private:
 
 /// FNV-1a 64 of an 8-bit RGBA image (its width and height first, little endian).
 uint64_t imageHash(const uint8_t *rgba, uint32_t width, uint32_t height);
-/// Writes the RGB of an 8-bit RGBA image as a binary PPM (P6).
+/// Writes the RGB of an 8-bit RGBA image as a binary PPM (P6), as a new file
+/// (createNew).
 bool writePpm(const char *path, const uint8_t *rgba, uint32_t width, uint32_t height);
+/// Opens PATH as a new file for writing: whatever is at PATH (a file, or a
+/// link, which is removed itself, not its target) is removed first and the
+/// file created exclusively, so a link planted at an output name is never
+/// written through. Null on failure.
+FILE *createNew(const char *path, bool binary);
 
 } // namespace rb

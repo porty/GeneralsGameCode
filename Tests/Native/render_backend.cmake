@@ -44,6 +44,15 @@ if(TARGET rts_render_backend)
   set_tests_properties(native_retail_${game}_render PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS retail
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  endforeach()
+ # retail_render.sh's outputs: links planted at their names in OUT are not
+ # written through (isolation off and under bwrap), and paths with spaces work.
+ foreach(game zh generals)
+  add_test(NAME native_retail_${game}_render_links
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render_links_test.sh ${game} $<TARGET_FILE:native_retail_render_test>
+    ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt ${CMAKE_CURRENT_BINARY_DIR}/retail_render_links)
+  set_tests_properties(native_retail_${game}_render_links PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+   FAIL_REGULAR_EXPRESSION "retail_render_links_test: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ endforeach()
  # The test's .dds reader and upload over a file that claims more mip levels
  # than its size has (no install needed).
  add_test(NAME native_retail_render_dds_levels COMMAND native_retail_render_test --self-test-dds)

@@ -168,7 +168,7 @@ uint64_t Recorder::hash() const
 
 bool Recorder::write(const char *path) const
 {
-	FILE *f = std::fopen(path, "w");
+	FILE *f = createNew(path, false);
 	if (!f)
 		return false;
 	bool ok = true;

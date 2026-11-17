@@ -18,6 +18,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -1318,7 +1320,25 @@ void testRecorderAndGolden(const std::string &goldenPath, const std::string &out
 		{
 			draws = rec.draws();
 			stats = sw->stats();
-			rec.write((outDir + "/composite.stream.txt").c_str());
+			// Links planted at the output names (a symbolic link and a hard
+			// link to files elsewhere) are replaced, never written through.
+			const std::string victimS = outDir + "/composite.victim-symlink", victimH = outDir + "/composite.victim-hardlink";
+			const std::string stream = outDir + "/composite.stream.txt", ppm = outDir + "/composite.ppm";
+			for (const std::string &f : { victimS, victimH, stream, ppm })
+				std::remove(f.c_str());
+			std::ofstream(victimS) << "must not change\n";
+			std::ofstream(victimH) << "must not change\n";
+			const bool planted = symlink(victimS.c_str(), stream.c_str()) == 0 && link(victimH.c_str(), ppm.c_str()) == 0;
+			check(planted, "links planted at composite.stream.txt (symbolic) and composite.ppm (hard)");
+			check(rec.write(stream.c_str()), "the stream is written");
+			check(writePpm(ppm.c_str(), img.rgba.data(), img.w, img.h), "the image is written");
+			auto content = [](const std::string &f) { std::ifstream in(f); std::stringstream ss; ss << in.rdbuf(); return ss.str(); };
+			struct stat sv = {}, pv = {};
+			check(content(victimS) == "must not change\n" && content(victimH) == "must not change\n"
+				&& lstat(stream.c_str(), &sv) == 0 && S_ISREG(sv.st_mode) && lstat(ppm.c_str(), &pv) == 0 && S_ISREG(pv.st_mode)
+				&& pv.st_nlink == 1, "nothing is written through them: the outputs are new plain files");
+			std::remove(victimS.c_str());
+			std::remove(victimH.c_str());
 		}
 	}
 	check(imageHashes[0] == imageHashes[1] && streamHashes[0] == streamHashes[1] && lineCounts[0] == lineCounts[1],
@@ -1348,7 +1368,6 @@ void testRecorderAndGolden(const std::string &goldenPath, const std::string &out
 	check(ringPixels > 200 && img.at(76, 20) != 0xffffd040, "the cutout ring is drawn and its center is cut out");
 
 	const std::string ppm = outDir + "/composite.ppm";
-	writePpm(ppm.c_str(), img.rgba.data(), img.w, img.h);
 	const std::string image = hex(imageHashes[0]), stream = hex(streamHashes[0]);
 	std::printf("     composite: image %s stream %s (%s)\n", image.c_str(), stream.c_str(), ppm.c_str());
 	auto golden = loadGolden(goldenPath);

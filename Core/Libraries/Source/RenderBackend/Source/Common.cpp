@@ -221,9 +221,19 @@ uint64_t imageHash(const uint8_t *rgba, uint32_t width, uint32_t height)
 	return fnv1a64(rgba, size_t(width) * height * 4, fnv1a64(dims, sizeof(dims)));
 }
 
+FILE *createNew(const char *path, bool binary)
+{
+	// Whatever is at PATH goes first (remove() takes a link itself, never its
+	// target), then the file is created exclusively ("x": O_EXCL, which fails
+	// on anything at PATH, a link included): a link planted at an output name
+	// is never written through.
+	std::remove(path);
+	return std::fopen(path, binary ? "wbx" : "wx");
+}
+
 bool writePpm(const char *path, const uint8_t *rgba, uint32_t width, uint32_t height)
 {
-	FILE *f = std::fopen(path, "wb");
+	FILE *f = createNew(path, true);
 	if (!f)
 		return false;
 	std::fprintf(f, "P6\n%u %u\n255\n", width, height);

@@ -707,6 +707,79 @@ void testCacheAcrossReset(OpenALAudioManager &audio)
 	check(audio.getPlayingCount2D() == 0, "all quiet again");
 }
 
+// Mixes FRAMES game frames of output without updating the manager (a frame
+// whose update is late): returns the level.
+Levels renderOnly(OpenALAudioManager &audio, int frames)
+{
+	Levels l;
+	std::vector<Short> out(size_t(kFrameSamples) * 2);
+	for (int f = 0; f < frames; ++f)
+	{
+		audio.renderLoopback(out.data(), kFrameSamples);
+		for (int i = 0; i < kFrameSamples; ++i)
+		{
+			l.left += double(out[2 * i]) * out[2 * i];
+			l.right += double(out[2 * i + 1]) * out[2 * i + 1];
+		}
+	}
+	const double n = double(kFrameSamples) * (frames > 0 ? frames : 1);
+	l.left = std::sqrt(l.left / n);
+	l.right = std::sqrt(l.right / n);
+	return l;
+}
+
+// The OpenAL buffers that exist (OpenAL Soft names them from 1 up).
+int liveBuffers()
+{
+	int n = 0;
+	for (ALuint id = 1; id < 8192; ++id)
+		n += alIsBuffer(id) ? 1 : 0;
+	return n;
+}
+
+// A sound whose source ended but was not polled yet (no update since) is not
+// restarted by a pause and resume (Miles' AIL_resume_sample does not restart
+// an ended sample): it completes at the next update.
+void testPauseEndedSound(OpenALAudioManager &audio)
+{
+	frame(audio, 2);
+	AudioHandle shortSound = play("NativeLowest");	// nshort, 0.1 s
+	audio.update();
+	check(audio.getSourceState(shortSound) == AL_PLAYING, "a 0.1 s sound plays");
+	renderOnly(audio, 6);	// 0.2 s of output, no update
+	check(audio.getSourceState(shortSound) == AL_STOPPED && audio.isCurrentlyPlaying(shortSound), "its source ended, not yet polled");
+	audio.pauseAudio(AudioAffect_All);
+	audio.resumeAudio(AudioAffect_All);
+	check(audio.getSourceState(shortSound) != AL_PLAYING, "pause and resume do not restart it");
+	const Levels l = renderOnly(audio, 2);
+	audio.update();
+	check(l.total() < kSilence && !audio.isCurrentlyPlaying(shortSound), "silent, and it completes at the next update");
+	frame(audio, 2);
+}
+
+// A sample's next portion or loop opens its file while the previous one may
+// still be attached to the source: evicting that one must not leak its buffer.
+void testEvictionOfAttachedBuffer(OpenALAudioManager &audio)
+{
+	frame(audio, 2);
+	AudioSettings *settings = audio.friend_getAudioSettings();
+	const UnsignedInt savedFootprint = settings->m_maxCacheSize;
+	// Room for one 0.1 s file: each portion evicts the one before.
+	settings->m_maxCacheSize = 2205 * 2;
+	const UnsignedInt errors = audio.getStatistics().alErrors;
+	const UnsignedInt evictions = audio.getStatistics().cacheEvictions;
+	AudioHandle portions = play("NativeEvictPortions");
+	frame(audio, 15);
+	const OpenALAudioManager::Statistics s = audio.getStatistics();
+	std::printf("eviction: %u evicted, %d buffers for %u cached files, %u AL errors\n", s.cacheEvictions - evictions, liveBuffers(),
+		audio.getCacheEntryCount(), s.alErrors - errors);
+	check(!audio.isCurrentlyPlaying(portions) && s.cacheEvictions - evictions >= 3 && audio.getCacheEntryCount() == 1,
+		"three portions in a one-file cache: each evicts the previous");
+	check(liveBuffers() == int(audio.getCacheEntryCount()), "no OpenAL buffer outlives its cache entry");
+	check(s.alErrors == errors, "and no OpenAL error");
+	settings->m_maxCacheSize = savedFootprint;
+}
+
 // The null backend: a real device, real time.
 void testNullDevice(OpenALAudioManager &audio)
 {
@@ -796,6 +869,7 @@ const char kSoundEffects[] =
 	"AudioEvent NativeHuge\r\n  Sounds = nhuge\r\nEnd\r\n"
 	"AudioEvent NativeMissing\r\n  Sounds = nmissing\r\nEnd\r\n"
 	"AudioEvent NativeLevelBase\r\n  Sounds = nlevel\r\n  Control = LOOP\r\n  LoopCount = 0\r\n  Priority = LOW\r\nEnd\r\n"
+	"AudioEvent NativeEvictPortions\r\n  Attack = nevict1\r\n  Sounds = nevict2\r\n  Decay = nevict3\r\nEnd\r\n"
 	"AudioEvent NativeBigHigh\r\n  Sounds = nbig\r\n  Priority = HIGH\r\nEnd\r\n";
 
 int run(const char *mp3Path)
@@ -822,6 +896,8 @@ int run(const char *mp3Path)
 	archive.push_back({ wavePath("Sounds", "ndec.wav"), pcm16Wave(sine(2205, 1, 900.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Sounds", "nbig.wav"), pcm16Wave(sine(55125, 1, 250.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Sounds", "nlevel.wav"), pcm16Wave(sine(22050, 1, 450.0, kRate), 1, kRate) });
+	for (const char *name : { "nevict1.wav", "nevict2.wav", "nevict3.wav" })
+		archive.push_back({ wavePath("Sounds", name), pcm16Wave(sine(2205, 1, 640.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Sounds", "nhuge.wav"), pcm16Wave(sine(88200, 1, 250.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Tracks", "tone.mp3"), mp3 });
 	archive.push_back({ wavePath("Tracks", "tone2.wav"), pcm16Wave(sine(11025, 1, 523.0, kRate), 1, kRate) });
@@ -859,6 +935,8 @@ int run(const char *mp3Path)
 	TheSubsystemList->initSubsystem(TheAudio, "TheAudio");
 	testManager(*audio);
 	testCacheAcrossReset(*audio);
+	testPauseEndedSound(*audio);
+	testEvictionOfAttachedBuffer(*audio);
 	testNullDevice(*audio);
 
 	startup.shutdownFileSystems();	// deletes TheAudio with the subsystems

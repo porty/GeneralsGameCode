@@ -867,11 +867,12 @@ Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
 	stream->m_loop = playing->soundType() == AT_Music;
 	playing->m_stream = stream;
 
-	alGetError();
+	checkError("startStream");
 	ALuint source = 0;
 	alGenSources(1, &source);
 	if (alGetError() != AL_NO_ERROR)
 	{
+		++m_stats.alErrors;
 		DEBUG_LOG(("OpenALAudioManager: no source for the stream '%s'", event->getFilename().str()));
 		return FALSE;	// the caller releases the stream
 	}
@@ -944,11 +945,24 @@ void OpenALAudioManager::serviceStream(OpenALPlayingAudio *playing)
 	checkError("serviceStream");
 }
 
+// The ended portion's buffer off its (stopped) source, then its file closed: a
+// closed file may be evicted at once, by the next portion's openSample, and
+// OpenAL refuses to delete a buffer still attached to a source.
+void OpenALAudioManager::closePortion(OpenALPlayingAudio *playing)
+{
+	if (playing->m_source && m_context)
+	{
+		alSourceStop(playing->m_source);
+		alSourcei(playing->m_source, AL_BUFFER, 0);
+	}
+	closeSample(playing->m_file);
+	playing->m_file = nullptr;
+}
+
 // MilesAudioManager::startNextLoop.
 Bool OpenALAudioManager::startNextLoop(OpenALPlayingAudio *playing)
 {
-	closeSample(playing->m_file);
-	playing->m_file = nullptr;
+	closePortion(playing);
 	if (!playing->isPlaying() || playing->m_requestStop)
 		return FALSE;
 	if (playing->m_audioEventRTS->hasMoreLoops())
@@ -991,8 +1005,7 @@ void OpenALAudioManager::completed(OpenALPlayingAudio *playing)
 		event->advanceNextPlayPortion();
 		if (event->getNextPlayPortion() != PP_Done)
 		{
-			closeSample(playing->m_file);
-			playing->m_file = nullptr;
+			closePortion(playing);
 			if (startSample(playing))
 				return;
 		}
@@ -1149,7 +1162,7 @@ void OpenALAudioManager::createSources()
 		std::vector<UnsignedInt> &available = kind == 0 ? m_available2D : m_available3D;
 		for (Int i = 0; i < counts[kind]; ++i)
 		{
-			alGetError();
+			checkError("createSources");
 			ALuint source = 0;
 			alGenSources(1, &source);
 			if (alGetError() != AL_NO_ERROR)
@@ -1696,13 +1709,14 @@ void OpenALAudioManager::friend_forcePlayAudioEventRTS(const AudioEventRTS *even
 		delete decoder;
 		return;
 	}
-	alGetError();
+	checkError("friend_forcePlayAudioEventRTS");
 	ALuint buffer = 0, source = 0;
 	alGenBuffers(1, &buffer);
 	alBufferData(buffer, formatFor(decoder->getChannels()), samples.data(), ALsizei(samples.size() * sizeof(Short)), decoder->getRate());
 	alGenSources(1, &source);
 	if (alGetError() != AL_NO_ERROR)
 	{
+		++m_stats.alErrors;
 		if (source)
 			alDeleteSources(1, &source);
 		alDeleteBuffers(1, &buffer);
@@ -1855,7 +1869,8 @@ OpenALCachedSample *OpenALAudioManager::openSample(AudioEventRTS *event)
 			return nullptr;
 		}
 	}
-	alGetError();
+	// Errors left from before are counted, not discarded.
+	checkError("openSample");
 	alGenBuffers(1, &sample->m_buffer);
 	alBufferData(sample->m_buffer, formatFor(channels), samples.data(), ALsizei(sample->m_bytes), rate);
 	if (alGetError() != AL_NO_ERROR)
@@ -1935,7 +1950,10 @@ void OpenALAudioManager::releaseCachedSample(OpenALCachedSample *sample)
 	if (sample->m_openCount > 0)
 		closeAnySamplesUsingFile(sample);
 	if (sample->m_buffer && m_context)
+	{
 		alDeleteBuffers(1, &sample->m_buffer);
+		checkError("releaseCachedSample");
+	}
 	delete sample;
 }
 

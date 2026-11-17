@@ -184,6 +184,7 @@ public:
 	};
 	const Statistics &getStatistics() const { return m_stats; }
 	UnsignedInt getCacheBytes() const { return m_cacheBytes; }
+	UnsignedInt getCacheEntryCount() const { return (UnsignedInt)m_cache.size(); }
 
 protected:
 	// Without a player list (before GameEngine::init creates it, and in tests),
@@ -214,6 +215,7 @@ private:
 	Bool startSample(OpenALPlayingAudio *playing);	///< the event's next portion on its source
 	Bool startStream(OpenALPlayingAudio *playing);
 	Bool startNextLoop(OpenALPlayingAudio *playing);
+	void closePortion(OpenALPlayingAudio *playing);
 	void completed(OpenALPlayingAudio *playing);
 
 	OpenALPlayingAudio *allocatePlayingAudio();

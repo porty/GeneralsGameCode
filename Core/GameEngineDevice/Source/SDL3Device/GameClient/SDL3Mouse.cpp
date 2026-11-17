@@ -28,7 +28,8 @@
 static_assert(SDL_SYSTEM_CURSOR_COUNT <= 32, "SDL3Mouse::MAX_SYSTEM_CURSORS is too small");
 
 SDL3Mouse::SDL3Mouse() :
-	m_head(0), m_count(0), m_window(nullptr), m_lostFocus(FALSE), m_osCursorShown(FALSE), m_osCursor(NONE)
+	m_head(0), m_count(0), m_window(nullptr), m_wheelRemainder(0.0), m_lostFocus(FALSE), m_osCursorShown(FALSE),
+	m_osCursor(NONE)
 {
 	for (SDL_Cursor *&c : m_systemCursors)
 		c = nullptr;
@@ -201,11 +202,19 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 			break;
 		case SDL_EVENT_MOUSE_WHEEL:
 		{
-			// Windows reports WHEEL_DELTA (120) per notch, positive away from the user.
-			const Real notches = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
-			io.wheelPos = Int(std::lround(notches * 120.0f));
+			// Windows reports WHEEL_DELTA (120) per notch, positive away from the
+			// user, already in the direction the user set (natural scrolling):
+			// SDL's value is too (SDL_MOUSEWHEEL_FLIPPED only says it was
+			// flipped), so it is taken as it is. High resolution wheels report
+			// fractions of a notch: they add up, and whole WHEEL_DELTA units go
+			// to the engine (as Windows' drivers send them), the rest is kept.
+			m_wheelRemainder += double(event.wheel.y) * 120.0;
+			// (A float's 0.005 * 120 is 0.59999999: ten of them are 6 units.)
+			const double units = m_wheelRemainder + (m_wheelRemainder < 0.0 ? -1e-4 : 1e-4);
+			io.wheelPos = Int(units > 0.0 ? std::floor(units) : std::ceil(units));
 			if (io.wheelPos == 0)
 				return FALSE;
+			m_wheelRemainder -= io.wheelPos;
 			x = event.wheel.mouse_x;
 			y = event.wheel.mouse_y;
 			timestamp = event.wheel.timestamp;

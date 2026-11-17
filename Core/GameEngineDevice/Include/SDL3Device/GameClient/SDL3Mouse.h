@@ -23,7 +23,9 @@
 // engine's buffered MouseIO events in window pixels; positions are absolute.
 // Double clicks come from SDL's click count (Windows' WM_*BUTTONDBLCLK is the
 // second click of a pair, so even counts are double clicks); a wheel notch is
-// Windows' WHEEL_DELTA (120), positive away from the user.
+// Windows' WHEEL_DELTA (120), positive away from the user in the direction the
+// OS's setting gives (SDL's value as it is, flipped or not); fractions of a
+// notch add up to whole WHEEL_DELTA units.
 //
 // Cursor semantics follow Win32Mouse: the cursor is left alone while the window
 // has no focus, hidden for NONE or when invisible, and otherwise shows the
@@ -84,6 +86,7 @@ private:
 	Int m_head;
 	Int m_count;
 	SDL_Window *m_window;
+	double m_wheelRemainder;	///< wheel movement not sent yet, in WHEEL_DELTA units
 	enum { MAX_SYSTEM_CURSORS = 32 };	///< at least SDL_SYSTEM_CURSOR_COUNT
 	SDL_Cursor *m_systemCursors[MAX_SYSTEM_CURSORS];
 	Bool m_lostFocus;

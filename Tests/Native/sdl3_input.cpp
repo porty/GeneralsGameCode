@@ -439,9 +439,28 @@ void testMouseEvents(SDL3Window &window, TestMouse &mouse)
 	check(io[2].rightState == MBS_DoubleClick && io[2].pos.x == 30, "a second right click is a double click");
 	check(io[3].pos.x == 100 && io[3].pos.y == 200 && io[3].leftState == MBS_None, "motion to (100, 200)");
 	check(io[4].wheelPos == -120, "a wheel notch toward the user is -120 (WHEEL_DELTA)");
-	check(io[5].wheelPos == 120, "a flipped wheel notch is the other way");
+	// SDL_MOUSEWHEEL_FLIPPED: the OS's natural scrolling is on and SDL's value
+	// already follows it, as Windows' WM_MOUSEWHEEL delta does: taken as it is.
+	check(io[5].wheelPos == -120, "a flipped wheel (natural scrolling) keeps the direction the OS gave it");
 	check(io[6].wheelPos == 60, "half a notch (a precise wheel) is 60");
 	check(io[7].middleState == MBS_Down, "middle button down");
+
+	// Sub-notch deltas (high resolution wheels, touchpads) add up: ten of 1/200
+	// notch are 6 WHEEL_DELTA units, not ten events of 1 (or none).
+	for (int i = 0; i < 10; ++i)
+		pushWheel(0.005f, SDL_MOUSEWHEEL_NORMAL);
+	for (int i = 0; i < 3; ++i)
+		pushWheel(-0.004f, SDL_MOUSEWHEEL_NORMAL);
+	window.pumpEvents();
+	int wheelSum = 0, wheelEvents = 0;
+	MouseIO w;
+	while (mouse.readEvent(&w) == MOUSE_OK)
+	{
+		wheelSum += w.wheelPos;
+		++wheelEvents;
+	}
+	std::printf("wheel: 10 x 0.005 and 3 x -0.004 notches: %d events, %d units in all\n", wheelEvents, wheelSum);
+	check(wheelSum == 6 - 1, "sub-notch wheel deltas accumulate: 6 units up, then 1 down (1.44 of them, the rest kept)");
 
 	// The third click of a series is a down again, the fourth a double click (Windows).
 	pushButton(SDL_BUTTON_LEFT, true, 5.0f, 5.0f, 3);

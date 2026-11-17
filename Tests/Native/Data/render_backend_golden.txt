@@ -1,0 +1,6 @@
+# The render backend tests' pins (Tests/Native/render_backend.cmake): NAME IMAGE-HASH STREAM-HASH,
+# FNV-1a 64 of the 8-bit RGBA image and of the recorded command stream.
+# Regenerate a line with the test's --update (see docs/renderer-backend-design.md).
+composite 69054d2d8f30298b 22e0c063eb956135
+retail_zh_PMFireHydrt cd1e6cda3e28a4fc 0d8bc54eda6b9d18
+retail_generals_PMFireHydrt2 98ef7a5beeb71538 d822a1f0b2eb5208

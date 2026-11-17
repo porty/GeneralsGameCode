@@ -1,0 +1,834 @@
+// The render backend interface and its software reference backend over
+// synthetic geometry (docs/renderer-backend-design.md):
+//
+//   native_render_backend_test --golden FILE --out DIR [--update]
+//
+// Each case checks D3D8 fixed-function semantics with values worked out by
+// hand (coverage and the top-left rule, interpolation, sampling, DXT decoding,
+// the stage combiner, blending, alpha test, depth, stencil, culling, clipping,
+// lighting, fog, mipmap selection, texture transforms), then a composite scene
+// is rendered through the Recorder and its image and command stream digests
+// are compared with the pins in FILE ("name image-hash stream-hash" lines).
+// Images go to DIR as PPM files. --update rewrites FILE's composite line.
+
+#include "RenderBackend/Recorder.h"
+#include "RenderBackend/Software.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace rb;
+
+namespace
+{
+
+int s_failures = 0;
+
+void check(bool ok, const char *what)
+{
+	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	if (!ok)
+		++s_failures;
+}
+
+uint32_t bitsOf(float f) { uint32_t v; std::memcpy(&v, &f, 4); return v; }
+
+struct TLVertex { float x, y, z, rhw; uint32_t diffuse; };
+const uint32_t kTL = FVF_XYZRHW | FVF_DIFFUSE;
+struct TLTVertex { float x, y, z, rhw; uint32_t diffuse; float u, v; };
+const uint32_t kTLT = FVF_XYZRHW | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT);
+struct LVertex { float x, y, z, nx, ny, nz; float u, v; };
+const uint32_t kL = FVF_XYZ | FVF_NORMAL | (1u << FVF_TEXCOUNT_SHIFT);
+struct CVertex { float x, y, z; uint32_t diffuse; };
+const uint32_t kC = FVF_XYZ | FVF_DIFFUSE;
+
+struct Image
+{
+	uint32_t w = 0, h = 0;
+	std::vector<uint8_t> rgba;
+	uint32_t at(uint32_t x, uint32_t y) const	// 0xAARRGGBB
+	{
+		const uint8_t *p = &rgba[(size_t(y) * w + x) * 4];
+		return (uint32_t(p[3]) << 24) | (uint32_t(p[0]) << 16) | (uint32_t(p[1]) << 8) | p[2];
+	}
+};
+
+Image read(Device &d)
+{
+	Image img;
+	const TextureDesc desc = d.textureDesc(d.renderTarget());
+	img.w = desc.width;
+	img.h = desc.height;
+	img.rgba.resize(size_t(img.w) * img.h * 4);
+	d.readPixels(d.renderTarget(), img.rgba.data(), img.w, img.h);
+	return img;
+}
+
+void quadTL(Device &d, float x0, float y0, float x1, float y1, float z, uint32_t color)
+{
+	const TLVertex v[4] = { { x0, y0, z, 1, color }, { x1, y0, z, 1, color }, { x0, y1, z, 1, color }, { x1, y1, z, 1, color } };
+	d.setFvf(kTL);
+	d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, v, sizeof(TLVertex));
+}
+
+void quadTLT(Device &d, float x0, float y0, float x1, float y1, uint32_t color, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1)
+{
+	const TLTVertex v[4] = { { x0, y0, 0.5f, 1, color, u0, v0 }, { x1, y0, 0.5f, 1, color, u1, v0 },
+		{ x0, y1, 0.5f, 1, color, u0, v1 }, { x1, y1, 0.5f, 1, color, u1, v1 } };
+	d.setFvf(kTLT);
+	d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, v, sizeof(TLTVertex));
+}
+
+TextureHandle makeTexture(Device &d, uint32_t w, uint32_t h, const std::vector<uint32_t> &argb, uint32_t levels = 1)
+{
+	TextureDesc desc = {};
+	desc.type = TextureType::Texture2D;
+	desc.width = w;
+	desc.height = h;
+	desc.depth = 1;
+	desc.levels = levels;
+	desc.format = FMT_A8R8G8B8;
+	desc.pool = POOL_MANAGED;
+	const TextureHandle t = d.createTexture(desc);
+	const LockedBox box = d.lockTexture(t, 0, 0, nullptr, 0);
+	for (uint32_t y = 0; y < h; ++y)
+		std::memcpy(static_cast<uint8_t *>(box.data) + y * box.pitch, &argb[size_t(y) * w], w * 4);
+	d.unlockTexture(t, 0, 0);
+	return t;
+}
+
+void fillLevel(Device &d, TextureHandle t, uint32_t level, uint32_t argb)
+{
+	const Box e = d.levelExtent(t, level);
+	const LockedBox box = d.lockTexture(t, level, 0, nullptr, 0);
+	for (uint32_t y = 0; y < e.bottom; ++y)
+		for (uint32_t x = 0; x < e.right; ++x)
+			std::memcpy(static_cast<uint8_t *>(box.data) + y * box.pitch + x * 4, &argb, 4);
+	d.unlockTexture(t, level, 0);
+}
+
+Matrix4 perspective(float fovY, float aspect, float zn, float zf)
+{
+	// D3DXMatrixPerspectiveFovLH
+	const float ys = 1.0f / std::tan(fovY * 0.5f), xs = ys / aspect;
+	Matrix4 m = {};
+	m.m[0][0] = xs;
+	m.m[1][1] = ys;
+	m.m[2][2] = zf / (zf - zn);
+	m.m[2][3] = 1.0f;
+	m.m[3][2] = -zn * zf / (zf - zn);
+	return m;
+}
+
+std::unique_ptr<SoftwareDevice> device(uint32_t w, uint32_t h)
+{
+	std::unique_ptr<SoftwareDevice> d = createSoftwareDevice(w, h);
+	d->setRenderState(RS_LIGHTING, 0);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER | CLEAR_STENCIL, 0xff000000, 1.0f, 0, nullptr, 0);
+	return d;
+}
+
+/// Stage 0 passes the diffuse color and alpha through, as W3D's untextured
+/// shaders set it (what D3D8 samples from an unbound stage is not relied on).
+void diffuseOnly(Device &d)
+{
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG2);
+	d.setTextureStageState(0, TSS_COLORARG2, TA_DIFFUSE);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG2);
+	d.setTextureStageState(0, TSS_ALPHAARG2, TA_DIFFUSE);
+}
+
+uint32_t countPixels(const Image &img, uint32_t argb)
+{
+	uint32_t n = 0;
+	for (uint32_t y = 0; y < img.h; ++y)
+		for (uint32_t x = 0; x < img.w; ++x)
+			n += img.at(x, y) == argb;
+	return n;
+}
+
+// --- Cases -------------------------------------------------------------------
+
+void testFillRule()
+{
+	std::printf("-- coverage and the top-left rule\n");
+	auto d = device(8, 8);
+	// (0,0) (4,0) (0,4): pixel centers are integer points; the top edge and the
+	// left edge own theirs, the hypotenuse (x + y = 4) does not: 4+3+2+1.
+	const TLVertex t[3] = { { 0, 0, 0.5f, 1, 0xffffffff }, { 4, 0, 0.5f, 1, 0xffffffff }, { 0, 4, 0.5f, 1, 0xffffffff } };
+	d->setFvf(kTL);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
+	Image img = read(*d);
+	check(countPixels(img, 0xffffffff) == 10, "right triangle covers exactly the 10 pixels x+y<4");
+	check(img.at(0, 0) == 0xffffffff && img.at(3, 0) == 0xffffffff && img.at(0, 3) == 0xffffffff && img.at(1, 2) == 0xffffffff,
+		"top and left edges are inclusive");
+	check(img.at(4, 0) == 0xff000000 && img.at(2, 2) == 0xff000000 && img.at(0, 4) == 0xff000000, "the hypotenuse is exclusive");
+
+	// A quad split along either diagonal, drawn additively: no pixel twice,
+	// none missed, the same pixels both ways (shared edges through pixel
+	// centers: the diagonal from (2,2) to (13,13) passes through 12 of them).
+	const float qx[4] = { 2.0f, 14.3f, 13.0f, 1.2f }, qy[4] = { 2.0f, 2.6f, 13.0f, 12.7f };
+	Image ways[2];
+	for (int way = 0; way < 2; ++way)
+	{
+		auto q = device(16, 16);
+		q->setRenderState(RS_ALPHABLENDENABLE, 1);
+		q->setRenderState(RS_SRCBLEND, BLEND_ONE);
+		q->setRenderState(RS_DESTBLEND, BLEND_ONE);
+		q->setFvf(kTL);
+		const int order[2][6] = { { 0, 1, 2, 0, 2, 3 }, { 1, 2, 3, 1, 3, 0 } };
+		TLVertex v[6];
+		for (int i = 0; i < 6; ++i)
+			v[i] = TLVertex{ qx[order[way][i]], qy[order[way][i]], 0.5f, 1, 0xff404040 };
+		q->drawPrimitiveUP(PT_TRIANGLELIST, 2, v, sizeof(TLVertex));
+		ways[way] = read(*q);
+	}
+	bool single = true, same = true;
+	uint32_t covered = 0;
+	for (uint32_t y = 0; y < 16; ++y)
+		for (uint32_t x = 0; x < 16; ++x)
+		{
+			const uint32_t a = ways[0].at(x, y), b = ways[1].at(x, y);
+			single = single && (a == 0xff000000 || a == 0xff404040) && (b == 0xff000000 || b == 0xff404040);
+			same = same && a == b;
+			covered += a == 0xff404040;
+		}
+	check(single, "quad halves: no pixel drawn twice along the shared diagonal");
+	check(same, "quad: the same pixels whichever diagonal splits it");
+	check(ways[0].at(7, 7) == 0xff404040 && ways[0].at(12, 12) == 0xff404040, "diagonal pixel centers are drawn once");
+	std::printf("     quad covers %u pixels\n", covered);
+
+	// A fan of 12 triangles around (8,8) closing on itself: every pixel once.
+	auto f = device(16, 16);
+	f->setRenderState(RS_ALPHABLENDENABLE, 1);
+	f->setRenderState(RS_SRCBLEND, BLEND_ONE);
+	f->setRenderState(RS_DESTBLEND, BLEND_ONE);
+	std::vector<TLVertex> fan;
+	fan.push_back(TLVertex{ 8, 8, 0.5f, 1, 0xff404040 });
+	for (int i = 0; i <= 12; ++i)
+	{
+		const float a = float(i % 12) * 6.2831853f / 12.0f;
+		fan.push_back(TLVertex{ 8.0f + 7.0f * std::cos(a), 8.0f + 7.0f * std::sin(a), 0.5f, 1, 0xff404040 });
+	}
+	f->setFvf(kTL);
+	f->drawPrimitiveUP(PT_TRIANGLEFAN, 12, fan.data(), sizeof(TLVertex));
+	Image fi = read(*f);
+	bool fanSingle = true;
+	for (uint32_t i = 0; i < 16 * 16; ++i)
+		fanSingle = fanSingle && (fi.at(i % 16, i / 16) == 0xff000000 || fi.at(i % 16, i / 16) == 0xff404040);
+	check(fanSingle && fi.at(8, 8) == 0xff404040, "fan of 12: the center and every spoke drawn exactly once");
+}
+
+void testInterpolation()
+{
+	std::printf("-- Gouraud and flat shading\n");
+	auto d = device(16, 16);
+	const TLVertex t[3] = { { 0, 0, 0.5f, 1, 0xffff0000 }, { 15, 0, 0.5f, 1, 0xff00ff00 }, { 0, 15, 0.5f, 1, 0xff0000ff } };
+	d->setFvf(kTL);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
+	Image img = read(*d);
+	check(img.at(0, 0) == 0xffff0000, "a pixel center on a vertex has the vertex color");
+	// (5,5): barycentrics 1/3 each -> 255/3 = 85 per channel.
+	check(img.at(5, 5) == 0xff555555, "the centroid is the average of the three colors");
+	d->setRenderState(RS_SHADEMODE, SHADE_FLAT);
+	d->clear(CLEAR_TARGET, 0xff000000, 1, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
+	img = read(*d);
+	check(img.at(5, 5) == 0xffff0000 && img.at(10, 2) == 0xffff0000, "flat shading takes the first vertex");
+}
+
+void testTexturing()
+{
+	std::printf("-- point sampling and MODULATE\n");
+	auto d = device(4, 4);
+	const TextureHandle t = makeTexture(*d, 2, 2, { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff });
+	d->setTexture(0, t);
+	// D3D9 texel mapping: pixel x samples u = (x + 0.5) / 4 when the quad spans
+	// -0.5 .. 3.5.
+	quadTLT(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);
+	Image img = read(*d);
+	check(img.at(0, 0) == 0xffff0000 && img.at(1, 1) == 0xffff0000 && img.at(2, 0) == 0xff00ff00 && img.at(0, 3) == 0xff0000ff
+		&& img.at(3, 3) == 0xffffffff, "2x2 texture magnified to 2x2 blocks");
+	quadTLT(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0xff808080);
+	img = read(*d);
+	check(img.at(0, 0) == 0xff800000 && img.at(3, 3) == 0xff808080, "MODULATE by 0x80 diffuse halves the texel");
+
+	std::printf("-- bilinear filtering\n");
+	auto b = device(4, 1);
+	const TextureHandle bw = makeTexture(*b, 2, 1, { 0xff000000, 0xffffffff });
+	b->setTexture(0, bw);
+	b->setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+	b->setTextureStageState(0, TSS_ADDRESSU, TADDRESS_CLAMP);
+	quadTLT(*b, -0.5f, -0.5f, 3.5f, 0.5f, 0xffffffff);
+	img = read(*b);
+	// u = 0.125, 0.375, 0.625, 0.875 -> texel space 0.25 .. 1.75 - 0.5:
+	// clamp, 0.25, 0.75, clamp -> 0, 64, 191, 255.
+	check(img.at(0, 0) == 0xff000000 && img.at(1, 0) == 0xff404040 && img.at(2, 0) == 0xffbfbfbf && img.at(3, 0) == 0xffffffff,
+		"linear filter weights at texel centers, clamped edges");
+
+	std::printf("-- DXT1 blocks\n");
+	auto x = device(4, 4);
+	TextureDesc desc = {};
+	desc.type = TextureType::Texture2D;
+	desc.width = desc.height = 4;
+	desc.depth = 1;
+	desc.levels = 1;
+	desc.format = FMT_DXT1;
+	const TextureHandle dxt = x->createTexture(desc);
+	LockedBox box = x->lockTexture(dxt, 0, 0, nullptr, 0);
+	// color0 0xf800 (red) > color1 0x001f (blue): four colors; row 0 indices
+	// 0 1 2 3, rows 1-3 index 0.
+	const uint8_t block[8] = { 0x00, 0xf8, 0x1f, 0x00, 0xe4, 0x00, 0x00, 0x00 };
+	std::memcpy(box.data, block, 8);
+	x->unlockTexture(dxt, 0, 0);
+	x->setTexture(0, dxt);
+	x->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	quadTLT(*x, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);
+	img = read(*x);
+	check(img.at(0, 0) == 0xffff0000 && img.at(1, 0) == 0xff0000ff && img.at(2, 0) == 0xffaa0055 && img.at(3, 0) == 0xff5500aa
+		&& img.at(0, 3) == 0xffff0000, "four-color block: endpoints and the 1/3, 2/3 colors");
+	// color0 <= color1: three colors and transparent black.
+	box = x->lockTexture(dxt, 0, 0, nullptr, 0);
+	const uint8_t block3[8] = { 0x1f, 0x00, 0x00, 0xf8, 0xe4, 0x00, 0x00, 0x00 };
+	std::memcpy(box.data, block3, 8);
+	x->unlockTexture(dxt, 0, 0);
+	quadTLT(*x, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);
+	img = read(*x);
+	check(img.at(2, 0) == 0xff7f007f && img.at(3, 0) == 0x00000000, "three-color block: the midpoint and transparent black");
+}
+
+void testCombiner()
+{
+	std::printf("-- texture stages\n");
+	auto d = device(2, 2);
+	const TextureHandle t = makeTexture(*d, 1, 1, { 0x80402010 });
+	d->setTexture(0, t);
+	d->setRenderState(RS_TEXTUREFACTOR, 0x20101010);
+	// Stage 0: texture + tfactor (ADD); stage 1: current * 2 (MODULATE2X with diffuse 0x80).
+	d->setTextureStageState(0, TSS_COLOROP, TOP_ADD);
+	d->setTextureStageState(0, TSS_COLORARG1, TA_TEXTURE);
+	d->setTextureStageState(0, TSS_COLORARG2, TA_TFACTOR);
+	d->setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	d->setTextureStageState(0, TSS_ALPHAARG1, TA_TEXTURE);
+	d->setTextureStageState(1, TSS_COLOROP, TOP_MODULATE2X);
+	d->setTextureStageState(1, TSS_COLORARG1, TA_CURRENT);
+	d->setTextureStageState(1, TSS_COLORARG2, TA_DIFFUSE);
+	d->setTextureStageState(1, TSS_ALPHAOP, TOP_SELECTARG1);
+	d->setTextureStageState(1, TSS_ALPHAARG1, TA_CURRENT | TA_COMPLEMENT);
+	quadTLT(*d, -0.5f, -0.5f, 1.5f, 1.5f, 0xff808080);
+	Image img = read(*d);
+	// R: (0x40+0x10)/255 * 2 * 128/255 = 0x50 * 1.00392 -> 80.3 -> 80 = 0x50
+	// alpha: 1 - 0x80/255 = 127/255 -> 0x7f
+	check(img.at(0, 0) == 0x7f503020, "ADD then MODULATE2X, complemented alpha");
+
+	auto e = device(2, 2);
+	const TextureHandle n = makeTexture(*e, 1, 1, { 0xff80ff80 });	// a normal (0, 1, 0) in [0,1] encoding
+	e->setTexture(0, n);
+	e->setRenderState(RS_TEXTUREFACTOR, 0xff80ff80);
+	e->setTextureStageState(0, TSS_COLOROP, TOP_DOTPRODUCT3);
+	e->setTextureStageState(0, TSS_COLORARG1, TA_TEXTURE);
+	e->setTextureStageState(0, TSS_COLORARG2, TA_TFACTOR);
+	quadTLT(*e, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff);
+	img = read(*e);
+	check(img.at(1, 1) == 0xffffffff, "DOTPRODUCT3 of equal unit normals saturates to white, alpha included");
+
+	auto l = device(2, 2);
+	const TextureHandle lt = makeTexture(*l, 1, 1, { 0x40ffffff });
+	l->setTexture(0, lt);
+	l->setRenderState(RS_TEXTUREFACTOR, 0xff000000);
+	l->setTextureStageState(0, TSS_COLOROP, TOP_BLENDTEXTUREALPHA);
+	l->setTextureStageState(0, TSS_COLORARG1, TA_TEXTURE);
+	l->setTextureStageState(0, TSS_COLORARG2, TA_TFACTOR);
+	quadTLT(*l, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff);
+	img = read(*l);
+	check(img.at(0, 1) == 0x40404040, "BLENDTEXTUREALPHA: texel * 0x40 + black * (1 - 0x40)");
+}
+
+void testBlendAlphaDepthStencil()
+{
+	std::printf("-- blending, alpha test, depth, stencil\n");
+	auto d = device(4, 4);
+	d->clear(CLEAR_TARGET, 0xff0000ff, 1, 0, nullptr, 0);
+	diffuseOnly(*d);
+	d->setRenderState(RS_ALPHABLENDENABLE, 1);
+	d->setRenderState(RS_SRCBLEND, BLEND_SRCALPHA);
+	d->setRenderState(RS_DESTBLEND, BLEND_INVSRCALPHA);
+	quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0x80ff0000);
+	Image img = read(*d);
+	// a = 128/255: r = a -> 128, b = 1 - a -> 127, alpha = a*a + (1 - a) -> 191
+	check(img.at(2, 2) == 0xbf80007f, "SRCALPHA / INVSRCALPHA over blue");
+
+	auto a = device(4, 4);
+	diffuseOnly(*a);
+	a->setRenderState(RS_ALPHATESTENABLE, 1);
+	a->setRenderState(RS_ALPHAREF, 0x80);
+	a->setRenderState(RS_ALPHAFUNC, CMP_GREATEREQUAL);
+	quadTL(*a, -0.5f, -0.5f, 1.5f, 3.5f, 0.5f, 0x7fffffff);
+	quadTL(*a, 1.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0x80ffffff);
+	img = read(*a);
+	check(img.at(0, 0) == 0xff000000 && img.at(3, 0) == 0x80ffffff, "alpha test GREATEREQUAL 0x80: 0x7f rejected, 0x80 kept");
+
+	for (int order = 0; order < 2; ++order)
+	{
+		auto z = device(4, 4);
+		if (order == 0)
+		{
+			quadTL(*z, -0.5f, -0.5f, 3.5f, 3.5f, 0.2f, 0xffff0000);
+			quadTL(*z, -0.5f, -0.5f, 3.5f, 3.5f, 0.8f, 0xff00ff00);
+		}
+		else
+		{
+			quadTL(*z, -0.5f, -0.5f, 3.5f, 3.5f, 0.8f, 0xff00ff00);
+			quadTL(*z, -0.5f, -0.5f, 3.5f, 3.5f, 0.2f, 0xffff0000);
+		}
+		img = read(*z);
+		check(img.at(1, 1) == 0xffff0000, order == 0 ? "depth: near then far keeps near" : "depth: far then near keeps near");
+	}
+	auto zw = device(4, 4);
+	zw->setRenderState(RS_ZWRITEENABLE, 0);
+	quadTL(*zw, -0.5f, -0.5f, 3.5f, 3.5f, 0.2f, 0xffff0000);
+	quadTL(*zw, -0.5f, -0.5f, 3.5f, 3.5f, 0.8f, 0xff00ff00);
+	img = read(*zw);
+	check(img.at(1, 1) == 0xff00ff00, "depth writes off: the far quad passes");
+
+	auto s = device(8, 8);
+	s->setRenderState(RS_STENCILENABLE, 1);
+	s->setRenderState(RS_STENCILPASS, STENCILOP_INCR);
+	s->setRenderState(RS_COLORWRITEENABLE, 0);
+	quadTL(*s, 1.5f, 1.5f, 5.5f, 5.5f, 0.5f, 0xffffffff);	// marks pixels 2..5
+	quadTL(*s, 3.5f, 3.5f, 7.5f, 7.5f, 0.5f, 0xffffffff);	// pixels 4..7: 4..5 reach 2
+	s->setRenderState(RS_COLORWRITEENABLE, 0xf);
+	s->setRenderState(RS_STENCILPASS, STENCILOP_KEEP);
+	s->setRenderState(RS_STENCILFUNC, CMP_EQUAL);
+	s->setRenderState(RS_STENCILREF, 2);
+	s->setRenderState(RS_ZENABLE, 0);
+	quadTL(*s, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffffff00);
+	img = read(*s);
+	check(countPixels(img, 0xffffff00) == 4 && img.at(4, 4) == 0xffffff00 && img.at(5, 5) == 0xffffff00,
+		"stencil INCR twice, then EQUAL 2: only the 2x2 overlap");
+	check(img.at(2, 2) == 0xff000000, "color writes masked while marking");
+}
+
+void testCullAndClip()
+{
+	std::printf("-- culling and clipping\n");
+	auto d = createSoftwareDevice(8, 8);
+	d->setRenderState(RS_LIGHTING, 0);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	const TLVertex cw[3] = { { 0, 0, 0.5f, 1, 0xffffffff }, { 6, 0, 0.5f, 1, 0xffffffff }, { 0, 6, 0.5f, 1, 0xffffffff } };
+	const TLVertex ccw[3] = { cw[0], cw[2], cw[1] };
+	d->setFvf(kTL);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, ccw, sizeof(TLVertex));
+	check(d->stats().trianglesCulled == 1 && d->stats().pixelsWritten == 0, "default CULL_CCW culls a counterclockwise triangle");
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, cw, sizeof(TLVertex));
+	check(d->stats().pixelsWritten > 0, "and draws the clockwise one");
+	d->setRenderState(RS_CULLMODE, CULL_CW);
+	d->resetStats();
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, cw, sizeof(TLVertex));
+	check(d->stats().trianglesCulled == 1, "CULL_CW culls the clockwise one");
+
+	// Perspective: a triangle crossing the near plane, one behind the camera.
+	auto p = device(32, 32);
+	p->setTransform(TS_PROJECTION, perspective(1.5707963f, 1.0f, 1.0f, 100.0f));
+	const CVertex crossing[3] = { { -2, -1, 0.5f, 0xffffffff }, { 2, -1, 0.5f, 0xffffffff }, { 0, -1, 8.0f, 0xffffffff } };
+	p->setFvf(kC);
+	p->drawPrimitiveUP(PT_TRIANGLELIST, 1, crossing, sizeof(CVertex));
+	check(p->stats().trianglesRasterized >= 1 && p->stats().pixelsWritten > 0, "near-plane crossing triangle is clipped and drawn");
+	const uint32_t before = p->stats().pixelsWritten;
+	const CVertex behind[3] = { { -1, 0, -3, 0xffffffff }, { 1, 0, -3, 0xffffffff }, { 0, 1, -3, 0xffffffff } };
+	p->drawPrimitiveUP(PT_TRIANGLELIST, 1, behind, sizeof(CVertex));
+	check(p->stats().trianglesClipped == 1 && p->stats().pixelsWritten == before, "a triangle behind the camera is clipped away");
+
+	// A user clip plane (world space): keep x >= 0.
+	auto c = device(16, 16);
+	c->setTransform(TS_PROJECTION, perspective(1.5707963f, 1.0f, 1.0f, 100.0f));
+	const float plane[4] = { 1, 0, 0, 0 };
+	c->setClipPlane(0, plane);
+	c->setRenderState(RS_CLIPPLANEENABLE, 1);
+	const CVertex quad[4] = { { -4, -4, 4, 0xffffffff }, { 4, -4, 4, 0xffffffff }, { -4, 4, 4, 0xffffffff }, { 4, 4, 4, 0xffffffff } };
+	c->setFvf(kC);
+	c->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, quad, sizeof(CVertex));
+	Image img = read(*c);
+	check(img.at(3, 8) == 0xff000000 && img.at(12, 8) == 0xffffffff, "clip plane x >= 0 keeps the right half");
+}
+
+void testLightingAndFog()
+{
+	std::printf("-- lighting and fog\n");
+	auto d = createSoftwareDevice(16, 16);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	d->setTransform(TS_PROJECTION, perspective(1.5707963f, 1.0f, 1.0f, 100.0f));
+	Material m = {};
+	m.diffuse = Color4{ 0.5f, 0.25f, 1.0f, 1.0f };
+	d->setMaterial(m);
+	Light l = {};
+	l.type = LIGHT_DIRECTIONAL;
+	l.diffuse = Color4{ 1, 1, 1, 1 };
+	l.direction = Vec3{ 0, 0, 1 };	// into the screen
+	d->setLight(0, l);
+	d->enableLight(0, true);
+	// A quad facing the camera (normal toward -z), no vertex colors: the
+	// material is the diffuse source.
+	const LVertex q[4] = { { -5, -5, 5, 0, 0, -1, 0, 0 }, { 5, -5, 5, 0, 0, -1, 1, 0 }, { -5, 5, 5, 0, 0, -1, 0, 1 }, { 5, 5, 5, 0, 0, -1, 1, 1 } };
+	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG2);
+	d->setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG2);
+	d->setFvf(kL);
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(LVertex));
+	Image img = read(*d);
+	check(img.at(8, 8) == 0xff8040ff, "directional light head-on: the material diffuse");
+	l.direction = Vec3{ 0.70710678f, 0, 0.70710678f };
+	d->setLight(0, l);
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(LVertex));
+	img = read(*d);
+	// N.L = cos 45: 0.5 * 0.7071 * 255 = 90.2, 0.25 -> 45.1, 1.0 -> 180.3
+	check(img.at(8, 8) == 0xff5a2db4, "directional light at 45 degrees: diffuse * cos");
+
+	// Vertex fog: eye z = 5 with start 0 and end 10 is half fog.
+	auto f = device(16, 16);
+	f->setTransform(TS_PROJECTION, perspective(1.5707963f, 1.0f, 1.0f, 100.0f));
+	f->setRenderState(RS_FOGENABLE, 1);
+	f->setRenderState(RS_FOGVERTEXMODE, FOG_LINEAR);
+	f->setRenderState(RS_FOGCOLOR, 0xffffffff);
+	f->setRenderState(RS_FOGSTART, bitsOf(0.0f));
+	f->setRenderState(RS_FOGEND, bitsOf(10.0f));
+	const CVertex fq[4] = { { -5, -5, 5, 0xff000000 }, { 5, -5, 5, 0xff000000 }, { -5, 5, 5, 0xff000000 }, { 5, 5, 5, 0xff000000 } };
+	f->setFvf(kC);
+	f->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, fq, sizeof(CVertex));
+	img = read(*f);
+	check(img.at(8, 8) == 0xff808080, "linear vertex fog halfway: black vertices turn mid gray");
+	// Pretransformed vertices without vertex fog: the specular alpha is the fog factor.
+	auto s = device(4, 4);
+	s->setRenderState(RS_FOGENABLE, 1);
+	s->setRenderState(RS_FOGCOLOR, 0xff00ff00);
+	struct V { float x, y, z, rhw; uint32_t diffuse, specular; };
+	const V sv[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffff0000, 0x40000000 }, { 3.5f, -0.5f, 0.5f, 1, 0xffff0000, 0x40000000 },
+		{ -0.5f, 3.5f, 0.5f, 1, 0xffff0000, 0x40000000 }, { 3.5f, 3.5f, 0.5f, 1, 0xffff0000, 0x40000000 } };
+	s->setFvf(FVF_XYZRHW | FVF_DIFFUSE | FVF_SPECULAR);
+	s->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, sv, sizeof(V));
+	img = read(*s);
+	// f = 0x40/255: red * f + green * (1 - f) -> 64, 191
+	check(img.at(1, 1) == 0xff40bf00, "pretransformed fog from the specular alpha");
+}
+
+void testMipmapsAndTransforms()
+{
+	std::printf("-- mipmap selection, texture transforms\n");
+	const uint32_t colors[4] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffff00 };
+	for (uint32_t size : { 8u, 4u, 2u })
+	{
+		auto d = device(16, 16);
+		std::vector<uint32_t> base(64, colors[0]);
+		const TextureHandle t = makeTexture(*d, 8, 8, base, 0);
+		check(d->textureLevels(t) == 4, "8x8 texture with a full chain has 4 levels");
+		for (uint32_t l = 1; l < 4; ++l)
+			fillLevel(*d, t, l, colors[l]);
+		d->setTexture(0, t);
+		d->setTextureStageState(0, TSS_MIPFILTER, TEXF_POINT);
+		d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		quadTLT(*d, -0.5f, -0.5f, float(size) - 0.5f, float(size) - 0.5f, 0xffffffff);
+		Image img = read(*d);
+		const uint32_t expected = colors[size == 8 ? 0 : (size == 4 ? 1 : 2)];
+		char what[96];
+		std::snprintf(what, sizeof(what), "8x8 texture on %ux%u pixels samples level %u", size, size, size == 8 ? 0 : (size == 4 ? 1 : 2));
+		check(img.at(0, 0) == expected, what);
+	}
+	// D3D's 2D texture transform takes its translation from the third row.
+	auto d = device(2, 2);
+	const TextureHandle t = makeTexture(*d, 2, 1, { 0xffff0000, 0xff00ff00 });
+	d->setTexture(0, t);
+	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	quadTLT(*d, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff, 0.25f, 0.5f, 0.25f, 0.5f);
+	Image img = read(*d);
+	check(img.at(0, 0) == 0xffff0000, "u = 0.25 samples the left texel");
+	Matrix4 m = Matrix4::identity();
+	m.m[2][0] = 0.5f;
+	d->setTransform(TransformState(TS_TEXTURE0), m);
+	d->setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, TTFF_COUNT2);
+	quadTLT(*d, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff, 0.25f, 0.5f, 0.25f, 0.5f);
+	img = read(*d);
+	check(img.at(0, 0) == 0xff00ff00, "COUNT2 transform translating u by 0.5 (row 3) samples the right texel");
+}
+
+// The composite scene: perspective, lighting, a mipmapped bilinear checker, an
+// indexed vertex and index buffer, fog, a blended overlay, an alpha-tested
+// cutout and a stencil mask, through the recorder.
+void composite(Device &d)
+{
+	d.reset(PresentParams{ 96, 96, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr });
+	d.beginScene();
+	d.clear(CLEAR_TARGET | CLEAR_ZBUFFER | CLEAR_STENCIL, 0xff203040, 1.0f, 0, nullptr, 0);
+	d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+	Matrix4 view = Matrix4::identity();
+	view.m[3][2] = 6.0f;
+	d.setTransform(TS_VIEW, view);
+	// A checker with a full mip chain.
+	TextureDesc td = {};
+	td.type = TextureType::Texture2D;
+	td.width = td.height = 16;
+	td.depth = 1;
+	td.levels = 0;
+	td.format = FMT_R5G6B5;
+	td.pool = POOL_MANAGED;
+	const TextureHandle checker = d.createTexture(td);
+	for (uint32_t l = 0; l < d.textureLevels(checker); ++l)
+	{
+		const Box e = d.levelExtent(checker, l);
+		const LockedBox b = d.lockTexture(checker, l, 0, nullptr, 0);
+		for (uint32_t y = 0; y < e.bottom; ++y)
+			for (uint32_t x = 0; x < e.right; ++x)
+			{
+				const bool on = ((x >> (l < 2 ? 2 - l : 0)) ^ (y >> (l < 2 ? 2 - l : 0))) & 1;
+				const uint16_t c = l >= 2 ? 0x7bef : (on ? 0xffe0 : 0x001f);
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 2, &c, 2);
+			}
+		d.unlockTexture(checker, l, 0);
+	}
+	// A lit, textured floor from a vertex and an index buffer.
+	BufferDesc vbd = { BufferKind::Vertex, 4 * sizeof(LVertex), USAGE_WRITEONLY, kL, POOL_MANAGED };
+	const BufferHandle vb = d.createBuffer(vbd);
+	const LVertex floorV[4] = { { -4, -1, -2, 0, 1, 0, 0, 0 }, { 4, -1, -2, 0, 1, 0, 4, 0 }, { -4, -1, 12, 0, 1, 0, 0, 8 }, { 4, -1, 12, 0, 1, 0, 4, 8 } };
+	std::memcpy(d.lockBuffer(vb, 0, 0, 0), floorV, sizeof(floorV));
+	d.unlockBuffer(vb);
+	BufferDesc ibd = { BufferKind::Index16, 12, USAGE_WRITEONLY, 0, POOL_MANAGED };
+	const BufferHandle ib = d.createBuffer(ibd);
+	const uint16_t idx[6] = { 0, 2, 1, 1, 2, 3 };
+	std::memcpy(d.lockBuffer(ib, 0, 0, 0), idx, sizeof(idx));
+	d.unlockBuffer(ib);
+	Material m = {};
+	m.diffuse = Color4{ 1, 1, 1, 1 };
+	m.ambient = Color4{ 1, 1, 1, 1 };
+	d.setMaterial(m);
+	d.setRenderState(RS_AMBIENT, 0xff303030);
+	Light sun = {};
+	sun.type = LIGHT_DIRECTIONAL;
+	sun.diffuse = Color4{ 0.9f, 0.85f, 0.7f, 1 };
+	sun.direction = Vec3{ 0.3f, -0.8f, 0.5f };
+	d.setLight(0, sun);
+	d.enableLight(0, true);
+	Light lamp = {};
+	lamp.type = LIGHT_POINT;
+	lamp.diffuse = Color4{ 0.6f, 0.2f, 0.1f, 1 };
+	lamp.position = Vec3{ -1.5f, -0.5f, 3.0f };
+	lamp.range = 6.0f;
+	lamp.attenuation0 = 0.2f;
+	lamp.attenuation1 = 0.3f;
+	d.setLight(1, lamp);
+	d.enableLight(1, true);
+	d.setRenderState(RS_FOGENABLE, 1);
+	d.setRenderState(RS_FOGVERTEXMODE, FOG_LINEAR);
+	d.setRenderState(RS_FOGCOLOR, 0xff203040);
+	d.setRenderState(RS_FOGSTART, bitsOf(6.0f));
+	d.setRenderState(RS_FOGEND, bitsOf(18.0f));
+	d.setTexture(0, checker);
+	d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+	d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+	d.setTextureStageState(0, TSS_MIPFILTER, TEXF_LINEAR);
+	d.setStreamSource(0, vb, sizeof(LVertex));
+	d.setIndices(ib, 0);
+	d.setFvf(kL);
+	d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 4, 0, 2);
+	// A stencil mask from an untextured, unlit quad (color writes off).
+	d.setRenderState(RS_FOGENABLE, 0);
+	d.setRenderState(RS_LIGHTING, 0);
+	d.setTexture(0, TextureHandle{ 0 });
+	d.setRenderState(RS_STENCILENABLE, 1);
+	d.setRenderState(RS_STENCILPASS, STENCILOP_REPLACE);
+	d.setRenderState(RS_STENCILREF, 1);
+	d.setRenderState(RS_COLORWRITEENABLE, 0);
+	d.setRenderState(RS_ZWRITEENABLE, 0);
+	const CVertex mask[4] = { { -1, -1, 2, 0xffffffff }, { 1, -1, 2, 0xffffffff }, { -1, 1, 2, 0xffffffff }, { 1, 1, 2, 0xffffffff } };
+	d.setRenderState(RS_CULLMODE, CULL_NONE);
+	d.setFvf(kC);
+	d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, mask, sizeof(CVertex));
+	// Through the mask: a blended Gouraud triangle.
+	d.setRenderState(RS_COLORWRITEENABLE, 0xf);
+	d.setRenderState(RS_STENCILPASS, STENCILOP_KEEP);
+	d.setRenderState(RS_STENCILFUNC, CMP_EQUAL);
+	d.setRenderState(RS_ALPHABLENDENABLE, 1);
+	d.setRenderState(RS_SRCBLEND, BLEND_SRCALPHA);
+	d.setRenderState(RS_DESTBLEND, BLEND_INVSRCALPHA);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG2);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG2);
+	const CVertex tri[3] = { { -2, 1.5f, 3, 0xc0ff4000 }, { 2, 1.0f, 3, 0x6000ff80 }, { 0, -2, 3, 0xa08040ff } };
+	d.drawPrimitiveUP(PT_TRIANGLELIST, 1, tri, sizeof(CVertex));
+	d.setRenderState(RS_STENCILENABLE, 0);
+	d.setRenderState(RS_ALPHABLENDENABLE, 0);
+	// An alpha-tested cutout, pretransformed, sampling an A8R8G8B8 texture.
+	std::vector<uint32_t> ring(64);
+	for (int y = 0; y < 8; ++y)
+		for (int x = 0; x < 8; ++x)
+		{
+			const int dx = 2 * x - 7, dy = 2 * y - 7, r2 = dx * dx + dy * dy;
+			ring[size_t(y) * 8 + x] = (r2 >= 20 && r2 <= 52 ? 0xff000000u : 0x00000000u) | 0x00ffd040u;
+		}
+	const TextureHandle cut = makeTexture(d, 8, 8, ring);
+	d.setTexture(0, cut);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_MODULATE);
+	d.setTextureStageState(0, TSS_COLORARG1, TA_TEXTURE);
+	d.setTextureStageState(0, TSS_COLORARG2, TA_DIFFUSE);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_ALPHAARG1, TA_TEXTURE);
+	d.setTextureStageState(0, TSS_MINFILTER, TEXF_POINT);
+	d.setTextureStageState(0, TSS_MAGFILTER, TEXF_POINT);
+	d.setTextureStageState(0, TSS_MIPFILTER, TEXF_NONE);
+	d.setRenderState(RS_ALPHATESTENABLE, 1);
+	d.setRenderState(RS_ALPHAREF, 0x80);
+	d.setRenderState(RS_ALPHAFUNC, CMP_GREATEREQUAL);
+	d.setRenderState(RS_ZENABLE, 0);
+	quadTLT(d, 60.0f, 4.0f, 92.0f, 36.0f, 0xffffffff);
+	d.setRenderState(RS_ALPHATESTENABLE, 0);
+	d.setRenderState(RS_ZENABLE, 1);
+	d.setRenderState(RS_ZWRITEENABLE, 1);
+	d.endScene();
+	d.present();
+	d.setTexture(0, TextureHandle{ 0 });
+	d.destroyTexture(cut);
+	d.destroyTexture(checker);
+	d.destroyBuffer(vb);
+	d.destroyBuffer(ib);
+}
+
+std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
+{
+	std::map<std::string, std::pair<std::string, std::string>> out;
+	std::ifstream in(path);
+	std::string line;
+	while (std::getline(in, line))
+	{
+		if (line.empty() || line[0] == '#')
+			continue;
+		std::istringstream ss(line);
+		std::string name, image, stream;
+		if (ss >> name >> image >> stream)
+			out[name] = { image, stream };
+	}
+	return out;
+}
+
+std::string hex(uint64_t v)
+{
+	char b[20];
+	std::snprintf(b, sizeof(b), "%016llx", (unsigned long long)v);
+	return b;
+}
+
+void testRecorderAndGolden(const std::string &goldenPath, const std::string &outDir, bool update)
+{
+	std::printf("-- recorder determinism and the composite scene\n");
+	uint64_t imageHashes[2], streamHashes[2];
+	size_t lineCounts[2];
+	Image img;
+	std::vector<DrawRecord> draws;
+	SoftwareStats stats = {};
+	for (int run = 0; run < 2; ++run)
+	{
+		std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(16, 16);
+		Recorder rec(*sw);
+		composite(rec);
+		img = read(rec);
+		imageHashes[run] = imageHash(img.rgba.data(), img.w, img.h);
+		streamHashes[run] = rec.hash();
+		lineCounts[run] = rec.lines().size();
+		if (run == 0)
+		{
+			draws = rec.draws();
+			stats = sw->stats();
+			rec.write((outDir + "/composite.stream.txt").c_str());
+		}
+	}
+	check(imageHashes[0] == imageHashes[1] && streamHashes[0] == streamHashes[1] && lineCounts[0] == lineCounts[1],
+		"two runs give the same image and the same command stream");
+	check(draws.size() == 4, "four draws recorded");
+	if (draws.size() == 4)
+	{
+		check(draws[0].indexed && draws[0].type == PT_TRIANGLELIST && draws[0].primitiveCount == 2 && draws[0].fvf == kL
+			&& draws[0].textures[0].valid() && draws[0].renderStates[RS_FOGENABLE] == 1 && draws[0].renderStates[RS_LIGHTING] == 1,
+			"draw 0: indexed lit textured fogged floor");
+		check(draws[1].userPointer && draws[1].renderStates[RS_COLORWRITEENABLE] == 0 && draws[1].renderStates[RS_STENCILPASS] == STENCILOP_REPLACE,
+			"draw 1: the stencil mask, color writes off");
+		check(draws[2].renderStates[RS_STENCILFUNC] == CMP_EQUAL && draws[2].stageStates[0][TSS_COLOROP] == TOP_SELECTARG2,
+			"draw 2: blended through the mask");
+		check(draws[3].renderStates[RS_ALPHATESTENABLE] == 1 && draws[3].fvf == kTLT, "draw 3: the alpha-tested cutout");
+		check(draws[0].stateDigest != draws[1].stateDigest && draws[1].stateDigest != draws[2].stateDigest, "state digests tell the draws apart");
+	}
+	check(stats.unsupportedDraws == 0 && stats.unsupportedStates == 0, "nothing in the scene is outside the emulated set");
+	std::printf("     stats: %u draws, %u triangles rasterized, %u pixels shaded, %u written\n", stats.draws,
+		stats.trianglesRasterized, stats.pixelsShaded, stats.pixelsWritten);
+	// Spot checks of the composite itself.
+	check(img.at(2, 2) == 0xff203040, "the background keeps the clear color");
+	uint32_t ringPixels = 0;
+	for (uint32_t y = 4; y < 36; ++y)
+		for (uint32_t x = 60; x < 92; ++x)
+			ringPixels += (img.at(x, y) & 0x00ffffff) == 0x00ffd040;
+	check(ringPixels > 200 && img.at(76, 20) != 0xffffd040, "the cutout ring is drawn and its center is cut out");
+
+	const std::string ppm = outDir + "/composite.ppm";
+	writePpm(ppm.c_str(), img.rgba.data(), img.w, img.h);
+	const std::string image = hex(imageHashes[0]), stream = hex(streamHashes[0]);
+	std::printf("     composite: image %s stream %s (%s)\n", image.c_str(), stream.c_str(), ppm.c_str());
+	auto golden = loadGolden(goldenPath);
+	if (update)
+	{
+		std::vector<std::string> keep;
+		std::ifstream in(goldenPath);
+		std::string line;
+		while (std::getline(in, line))
+			if (line.rfind("composite ", 0) != 0)
+				keep.push_back(line);
+		std::ofstream out(goldenPath);
+		for (const std::string &l : keep)
+			out << l << "\n";
+		out << "composite " << image << " " << stream << "\n";
+		std::printf("     updated %s\n", goldenPath.c_str());
+		return;
+	}
+	auto it = golden.find("composite");
+	check(it != golden.end(), "the golden file pins the composite");
+	if (it != golden.end())
+	{
+		check(it->second.first == image, "composite image hash equals the pin");
+		check(it->second.second == stream, "composite command stream hash equals the pin");
+	}
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	std::string golden, out = ".";
+	bool update = false;
+	for (int i = 1; i < argc; ++i)
+	{
+		if (std::strcmp(argv[i], "--golden") == 0 && i + 1 < argc)
+			golden = argv[++i];
+		else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc)
+			out = argv[++i];
+		else if (std::strcmp(argv[i], "--update") == 0)
+			update = true;
+	}
+	if (golden.empty())
+	{
+		std::printf("usage: native_render_backend_test --golden FILE --out DIR [--update]\n");
+		return 2;
+	}
+	testFillRule();
+	testInterpolation();
+	testTexturing();
+	testCombiner();
+	testBlendAlphaDepthStencil();
+	testCullAndClip();
+	testLightingAndFog();
+	testMipmapsAndTransforms();
+	testRecorderAndGolden(golden, out, update);
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}

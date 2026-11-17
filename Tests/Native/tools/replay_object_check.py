@@ -5,7 +5,7 @@ before its first CRC check, against the objects a native playback has.
 
 ENGINE_LOG: the output of native_headless_engine --replay FILE.rep
 --dump-objects-at F (F before the first command that names an object, e.g.
-1: the objects after logic frame F). For each nonzero object-ID argument up
+0: the objects after logic frame F). For each nonzero object-ID argument up
 to UNTIL_FRAME (default 110, before the first checked CRC) it prints the
 native object of that ID and flags one that does not exist, or, for an
 argument that names an object the commanding player controls (a selection, a

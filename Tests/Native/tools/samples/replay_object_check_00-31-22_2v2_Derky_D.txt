@@ -1,6 +1,6 @@
 # python3 -I Tests/Native/tools/replay_object_check.py Core/GameEngine/Include/Common/MessageStream.h GeneralsReplays/GeneralsZH/1.04/Replays/00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep LOG
-# LOG: native_headless_engine (GCC -O2) --data <ZH 1.04 Steam> --replay ... --frames 3 --dump-objects-at 1 --continue-after-mismatch
-ok   frame 61 player 2 MSG_CREATE_SELECTED_GROUP object 859: Nuke_ChinaCommandCenter owner 2 at (573.98, 622.91)
-ok   frame 76 player 3 MSG_CREATE_SELECTED_GROUP object 862: Infa_ChinaVehicleDozer owner 3 at (602.51, 2412.65)
-ok   frame 107 player 2 MSG_CREATE_SELECTED_GROUP object 860: Nuke_ChinaVehicleDozer owner 2 at (515.32, 557.84)
+# LOG: native_headless_engine (GCC -O2) --data <ZH 1.04 Steam> --replay ... --frames 3 --dump-objects-at 0 --continue-after-mismatch (the objects after logic frame 0)
+ok   frame 61 player 2 MSG_CREATE_SELECTED_GROUP object 859: argument 1 (controlled): Nuke_ChinaCommandCenter owner 2 at (573.98, 622.91)
+ok   frame 76 player 3 MSG_CREATE_SELECTED_GROUP object 862: argument 1 (controlled): Infa_ChinaVehicleDozer owner 3 at (602.51, 2412.65)
+ok   frame 107 player 2 MSG_CREATE_SELECTED_GROUP object 860: argument 1 (controlled): Nuke_ChinaVehicleDozer owner 2 at (515.32, 557.84)
 3 reference(s), 0 not matching

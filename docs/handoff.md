@@ -30,6 +30,24 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
+- Batch 23 (2026-11-17): the Windows replay desync is still unexplained
+  (first mismatches 112 x14, 113, 166, unchanged). New: a native dump of the
+  words of a logic CRC (`RTS_CRC_DUMP_PREFIX`/`RTS_CRC_DUMP_FRAME`), the
+  recorded CRC of each replay check (`RTS_REPLAY_CRC_LOG=1`) and
+  `Tests/Native/tools/crc_oracle.c`, which runs a dump backwards from the
+  recorded CRC to test hypotheses. For all 16 replays the recorded frame-100
+  CRC is not explained by one slightly-off word, by the random seed alone or by
+  one object's position within 30 ulps. A Clang MemorySanitizer run shows no
+  uninitialized read on the logic paths of two replays to frame 112, ASan no
+  heap misuse there; VC6 for-scope, hash order, sort ties and the port's own
+  diff against upstream were checked, and so were audio lengths and music
+  completion (the length conditions are never evaluated before frame 3000,
+  music completion is FALSE on every build that early, and no audio draws
+  logic randomness before the check). Remaining: multi-word numeric
+  differences in the moving units and shroud, VC6 x87 exponent-range effects,
+  STLport behaviour; a VC6 build writing the same word dump would localize the
+  first differing word directly. See `headless-milestone.md`, "Batch 23".
+
 - Batch 18 (2026-11-08): on Linux the driver runs the engine under bwrap
   with the file system read-only except --root (verified before each run;
   `native_headless_isolation`); the path guards (now also by identity, with a

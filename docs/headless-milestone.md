@@ -2129,3 +2129,202 @@ players: map load, the two Hard AIs and the objects' own updates. In
 against 0x496ACB6C without them), so there the players' moves and
 construction are in it. A cause common to both would be in map load or the
 objects' autonomous updates.
+
+## Batch 23: a CRC oracle, uninitialized memory, the port's own diff (2026-11-17)
+
+Same machine and installs (only read). Outcome: no cause found; the first
+mismatch of all 16 Windows replays is unchanged (table below). What this
+batch adds is a way to test a hypothesis against a replay's recorded CRC
+without a VC6 build, the exclusions it and the other experiments gave, and a
+narrower list of what is left.
+
+### Tools (committed)
+
+- `RTS_CRC_DUMP_PREFIX=<path inside --root>` and `RTS_CRC_DUMP_FRAME=<N>`
+  (native only, `Common/CRCWordDump.h`): every 32-bit word that
+  GameLogic::getCRC adds in the logic update of frames 0..N is written in order
+  to `<prefix>.f<frame>.words`, with `<prefix>.f<frame>.ctx` naming the word
+  index of each section marker, object (ID, template), snapshot type and the
+  random seed (base seed and seed CRC). Only the XferCRC that getCRC opened is
+  dumped. `RTS_REPLAY_CRC_LOG=1` prints every replay check as
+  `crc check: frame N computed X recorded Y` (both games). Windows text: MinGW
+  i686 `-E -P` of XferCRC.cpp, both GameLogic.cpp and Recorder.cpp and
+  GameState.cpp identical to the previous text.
+- `Tests/Native/tools/crc_oracle.c`. XferCRC's update is
+  `crc = rotl(crc, 1) + word`, starting at 0, and each step can be undone; run
+  forwards from 0 and backwards from the recorded CRC, the stream gives, for
+  every position, the one word that would make the CRCs equal with every other
+  word as native has it. Modes: `single` (any word within an integer/ulp delta
+  or 1-2 bit flips), `seed` (the seed word the recorded CRC needs, searched
+  among the logic RNG's states from the replay's base seed), `object` (every
+  combination of up to ±RANGE ulps on chosen words of each object block), each
+  printing its expected number of false hits; `selftest` on a synthetic
+  stream. `crc_sections.py` diffs two dumps by section and object.
+- Tests: `native_crc_oracle` (self-test) and `native_retail_zh_crc_words`
+  (retail label): 366648.rep's frame-100 dump must reproduce the CRC the engine
+  computed (nothing reaches the CRC past the dump); the oracle's verdicts are
+  printed, not judged.
+
+Object block layout in the stream (both games): word 0 the status byte, 1-12
+the transform rows (translation at 4, 8, 12), 13 the ID, 14-15 the upgrade
+mask, then the experience tracker, health, weapon bonus, damage scalar and
+weapons.
+
+### The oracle on all 16 replays
+
+Each replay's first checked CRC is native's frame-100 CRC, the Golden and
+Generals 1v1v1v1v1v1 replays' too: their recorded CRC messages arrive later
+(frames 112 and 165, the CRC interval being 100 in both, so with more
+latency), the checks print as 111 and 164, but the dump that reproduces the
+computed value is frame 100's in both. This corrects batch 20, which read
+99 and 164 as the CRCs' frames.
+
+| Replay | computed / recorded | single word (±4096, 1-2 bits) | seed only (≤ 20M calls) | one object's translation (±30 ulps) |
+| --- | --- | --- | --- | --- |
+| ZH 2v6 PC03 | EEE4775F / 4980E3E5 | 0 hits | excluded (native at 664 calls) | 0 hits |
+| ZH 2v2 Derky | D9C721A5 / D8A198C0 | 0 | excluded (202) | 0 |
+| ZH 2v2 Nic | 1139CD34 / 6CA04683 | 0 | excluded (247) | 0 |
+| ZH 2v2 amoor123 | 70F7A91A / 3C95AE7A | 0 | excluded (243) | 0 |
+| ZH 2v2 Kana | 072A3BB4 / 52616B65 | 0 | excluded (238) | 0 |
+| ZH 2v2 babai | 7B70054D / 2565A42E | 0 | excluded (232) | 0 |
+| ZH 2v2v2 Emkill | DFF456EB / 389C2514 | 0 | excluded (490) | 0 |
+| ZH 3v3 Supremacy | 77637EAB / 6B22F37E | 0 | excluded (432) | 0 |
+| ZH 366648 | 0499BFC7 / 659E2F68 | 0 | excluded (48) | 0 |
+| ZH Golden | 871365BE / D95AD196 | 0 | excluded (132) | 0 |
+| Gen 2v4 | 4DA6C9A3 / 2EC035F0 | 0 | excluded (322) | 0 |
+| Gen 2v6 AKAKIY | F3925C0B / 10739A1E | 0 | excluded (435) | 0 |
+| Gen 1v1v1v1v1v1 | 1258BFC1 / 762314C3 | 0 | excluded (107) | 0 |
+| Gen 1v1v1v1v1v1v1 | DC18AFFB / 49536FA6 | 0 | excluded (151) | 0 |
+| Gen 2v2v2 | E9F77166 / CD9C7DC2 | 0 | excluded (97) | 0 |
+| Gen CW OoE | 1BFED852 / AE9B0FCB | 0 | excluded (60) | 0 |
+
+Expected false hits per replay: about 0.1-0.5 (single word), 0.005-0.05
+(object). So in none of the 16 does the recorded CRC differ from native's by
+one slightly-off value, by the number of logic random calls alone (with
+everything else equal), or by one object's position within 30 ulps. The
+difference at frame 100 is spread over several words (most likely moving
+units and the shroud cells their looking changes), which the oracle cannot
+enumerate; it needs the recording build's words (below).
+
+What changes between frames 0 and 100 natively (`crc_sections.py`, frame-0
+against frame-100 dump): in every replay the starting dozers/workers'
+transforms (human dozers move a few units from where they were placed
+without any command, e.g. 602.51,2412.65 to 600.5,2410.5; AI dozers move
+about 40 units), the seed, a few hundred shroud
+words of the partition manager, two pathfinder queue words of the AI section
+and, with AI, the player list; objects created and destroyed (each Hard AI's
+starting Command Center replaced by its build list's at frame 0, its barracks
+at frame 1, script-made SpySatellitePing objects at frame 1, a tree cleared by
+an AI barracks); in 366648 also six AvalancheChunk objects (random orientation
+at creation); in the Kana replay civilian cars. Object IDs after frame 100
+still match the recordings: in the Derky replay the human players later
+select 877, 878, 883, 885 (native: their new dozers, created at 463-1004) and
+set rally points on 879/880 (native: their barracks), so object creation
+order and timing follow the recorded game through frame 1500. The difference
+is numeric, not behavioural.
+
+### Uninitialized memory: excluded on the logic paths of two replays
+
+Batch 17's zero/pattern initialization does not exclude a VC6 leftover that
+acts unlike both 0 and the 0xFE pattern (a large positive float, say). A
+Clang MemorySanitizer build (local, not committed: `-fsanitize=memory
+-fsanitize-recover=memory -fsanitize-memory-track-origins=2`, the game's own
+zero-filling allocator linked in with `-fno-sanitize-link-c++-runtime`, the
+sscanf INI float path because libstdc++'s compiled `from_chars` is not
+instrumented, and an ignorelist for the file system code whose
+std::filesystem calls are) played 366648 and the Derky replay to frame 112.
+Every stack-origin report is in fonts, file listing, INI string buffers,
+replay-header parsing or the stealth detector's client-side bone lookup;
+none is on a value that reaches logic state, and the CRC (which MSan would
+have reported when printed, poison propagating through arithmetic) was never
+uninitialized. So no uninitialized stack or heap read takes part in these
+two replays' first 112 frames. The MSan build's CRCs equal GCC's
+(0xC779E86B/0x0499BFC7 and 0xA1DC627A/0xD9C721A5): Clang and GCC agree on
+these replays. Statically, `clang -Wsometimes-uninitialized
+-Wconditional-uninitialized` over the logic units gives ten candidates, none
+on the early paths (one to note: with RETAIL_COMPATIBLE_CRC
+`ScriptActions.cpp` getHumanPlayerMask ANDs into an uninitialized mask, as
+retail did, for reveal/shroud-at-waypoint actions without a player).
+
+### Other exclusions
+
+| Candidate | Finding |
+| --- | --- |
+| VC6's for-loop scope (a for-init variable lives on in the enclosing block, shadowing an outer one) | `clang -Wshadow` on the logic units: 16 for-init declarations shadow a local; in none is the name used after the loop in that block |
+| hash_map iteration order (STLport against libstdc++) | logic only looks hash maps up; nothing iterates one into state |
+| sort ties, heaps, shuffles | std::sort only in PartitionSolver (transport loading); no random_shuffle, partition, heap or merge algorithms in logic; list::sort is stable in both libraries |
+| two logic-random calls in one expression (unspecified order) | none on one line; GCC and Clang (different argument orders) agree on these CRCs |
+| native NullTerrainVisual::getTerrainTile returns null (Windows -headless returns the tile, for RestrictConstruction) | the retail INI has one RestrictConstruction, `= No` |
+| random factions | each human's resolved faction (random ones included) matches what that player builds |
+| INI integer parsing (from_chars against VC6's sscanf) | `+` and 32-bit wrapping are handled as sscanf does; INI loading calls setFPMode first, so load-time arithmetic is at PC=24 in VC6 too |
+| `(Real)u * theMultFactor` in GetGameLogicRandomValueReal (VC6 keeps fild's exact integer) | theMultFactor is exactly 2^-32: the same result |
+| CRC::computeCRC's VC6 asm, fast_float_trunc's asm | equal to their C branches (shl/adc; same masked shift); Matrix3D::Multiply's and Fast_Slerp's asm are `#if 0` |
+| wall-clock time in logic | profiling only |
+| the port's own changes to shared code | MinGW i686 `-E -P` of all 826 engine/WWMath/Lib translation units, origin/main (the merge base) against HEAD: 807 differ, almost all through added system and compat headers; the logic units' own differences are `__LINE__` arguments, equivalence-preserving rewrites (RandomValue's range arithmetic without overflow, XferCRC's memcpy loads, DiscreteCircle's `<< 1` as `* 2`), moved code (WeaponBonus, the module registrations) and `#ifndef _WIN32` blocks. A full token-level review of the 51 units with unit-specific differences was not done |
+
+### Audio lengths and music completion (a lead from the SDL3/OpenAL work)
+
+The lead: scripts turn audio lengths into logic frames
+(ScriptEngine::isSpeechComplete/isAudioComplete through
+AudioManager::getAudioLengthMS) and ask AudioManager::hasMusicTrackCompleted;
+native's AudioManagerDummy answers 0 and FALSE, while the recording clients
+ran Miles. Windows `-headless` (upstream's replay CI) uses
+MilesAudioManagerDummy, which keeps MilesAudioManager::getFileLengthMS (its
+override is commented out) and answers FALSE for music completion. Measured
+natively with local logging (reverted) on all 16 replays:
+
+| Question | Finding |
+| --- | --- |
+| Are speech/audio-length conditions evaluated? | never, in any replay, through frame 3000: getAudioLengthMS is not called |
+| Music completion | evaluated from frame 0 (29 calls a frame in Zero Hour, 23 in Generals, the multiplayer music scripts), FALSE every time natively; real Miles answers TRUE only after a playing track has looped the asked number of times, which no track does in 3.3 s, and Windows -headless answers FALSE |
+| Does audio draw logic randomness before the check? | no logical audio event is added and no audio filename choice draws from the logic RNG (GameLogicRandomValueUnchanged advances it under RETAIL_COMPATIBLE_CRC) before frame 112 in any replay, so whether audio is switched on (Miles turns it off when mss32.dll fails to load) does not matter there either |
+
+Experiments (env-switched, reverted), all 16 replays to frame 400: the
+headless manager reporting 5000 ms for every file, and
+hasMusicTrackCompleted forced TRUE (an upper bound no build produces that
+early: the music scripts only start the next track). Every frame-100 CRC and
+first mismatch is identical to the baseline (112 x14, 113, 166). A length
+table read from the archives (and the IMA ADPCM question, the fact chunk's
+sample count against the last block's padding) was not built: no length is
+asked for before frame 3000, so any value gives the same result. The lead is
+excluded for the first check of all 16 replays; it can matter later in games
+or on maps whose scripts wait on speech.
+
+### What remains, and what a VC6 log would add
+
+Not excluded: (1) a multi-word numeric difference in the moving units
+(locomotor, pathfinding, the dozers' initial placement and drift) and the shroud,
+which the oracle cannot enumerate; (2) VC6 codegen effects the x87
+reference does not model: exponent range and denormals of register-held
+intermediates, which depend on where VC6 spills; (3) STLport behaviour that
+the above does not cover (allocation-order dependence, undefined behaviour on
+invalidated iterators). The retail pathfinder's moveAllies use-after-free is
+not hit before the first check in 366648 or the Derky replay: the debug ASan
+build (malloc-based null allocator) plays both to frame 112 without a report
+and with the same CRCs, so neither heap misuse nor the allocator takes part
+there; (4) the map-load items of the
+list from batch 21 beyond what MSan, the object-ID oracle and the frame-0
+diff cover (waypoints, bridges and roads, partition setup, team and build
+list setup, script engine start).
+
+A VC6 build that writes the same word dump for one replay's frame 100 (the
+hook needs no more than XferCRC::addCRC and getCRC's markers; it is native
+only here because Windows text must not change) would turn the oracle into a
+direct comparison: the first differing word names the section, object and
+field, and two dumps of frames 0 and 100 would say whether map load already
+differs. A VC6 per-frame CRC log (`-DebugCRCFromFrame 0 -LogObjectCRCs
+-SaveDebugCRCPerFrame`, debug builds) would give the first differing frame
+and object, as batch 15 did against the MinGW reference.
+
+### Configurations run (at d75f5152f plus these docs)
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`linux-amd64-asan`, Generals on) | `ctest -R '^native_'` 77 of 77 (the new retail test is not registered in debug builds; its first run there failed on the custom map's debug assertions, which is why) |
+| GCC -O2 (`linux-amd64-release`, Generals on) | 80 of 80, with both Windows replay tests (first mismatches 112 x14, 113, 166) and native_retail_zh_crc_words |
+| Clang MSan (local, not a preset) | 366648 and the Derky replay to frame 112: no report on logic state; CRCs as GCC's |
+| MinGW i686 `-E -P`, touched Windows-visible files against HEAD | identical |
+
+Not run: Clang ASan, TSan, the x87 reference under Wine (no change to the
+simulation; the dump hooks are native only).
+

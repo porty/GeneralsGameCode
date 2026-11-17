@@ -265,14 +265,24 @@ void OpenALAudioManager::stopAudio(AudioAffect which)
 }
 
 // MilesAudioManager::pauseAudio: playing sources pause (AIL_stop_sample keeps
-// the position), and pending play requests are dropped.
+// the position), and pending play requests are dropped. A sample whose source
+// has already ended (not polled yet) is not paused: it completes at the next
+// update, as Miles' sample had called back. A stream is paused even when its
+// source ran dry, so that it is not refilled and restarted meanwhile.
 void OpenALAudioManager::pauseAudio(AudioAffect which)
 {
 	auto pause = [this](OpenALPlayingAudio *playing) {
-		if (!playing->isPlaying() || playing->m_source == 0)
+		if (!playing->isPlaying() || playing->m_source == 0 || playing->m_paused)
 			return;
-		alSourcePause(playing->m_source);
-		playing->m_paused = TRUE;
+		ALint state = 0;
+		alGetSourcei(playing->m_source, AL_SOURCE_STATE, &state);
+		if (state == AL_PLAYING)
+		{
+			alSourcePause(playing->m_source);
+			playing->m_paused = TRUE;
+		}
+		else if (playing->m_type == OAT_Stream && state == AL_STOPPED)
+			playing->m_paused = TRUE;
 	};
 	if (BitIsSet(which, AudioAffect_Sound))
 		for (OpenALPlayingAudio *playing : m_playingSounds)
@@ -304,14 +314,20 @@ void OpenALAudioManager::pauseAudio(AudioAffect which)
 	}
 }
 
-// MilesAudioManager::resumeAudio.
+// MilesAudioManager::resumeAudio: only a source that was paused plays on (as
+// AIL_resume_sample, which does not restart an ended sample); a stopped stream
+// is refilled and restarted, or completes, at the next update.
 void OpenALAudioManager::resumeAudio(AudioAffect which)
 {
 	auto resume = [](OpenALPlayingAudio *playing) {
 		if (!playing->isPlaying() || !playing->m_paused)
 			return;
 		playing->m_paused = FALSE;
-		if (playing->m_source)
+		if (playing->m_source == 0)
+			return;
+		ALint state = 0;
+		alGetSourcei(playing->m_source, AL_SOURCE_STATE, &state);
+		if (state == AL_PAUSED)
 			alSourcePlay(playing->m_source);
 	};
 	if (BitIsSet(which, AudioAffect_Sound))

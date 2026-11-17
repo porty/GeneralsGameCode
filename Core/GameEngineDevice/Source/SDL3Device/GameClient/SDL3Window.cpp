@@ -33,7 +33,8 @@
 
 SDL3Window::SDL3Window() :
 	m_window(nullptr), m_windowID(0), m_keyboard(nullptr), m_mouse(nullptr), m_initialized(FALSE), m_quit(FALSE),
-	m_focus(TRUE), m_minimized(FALSE), m_textInput(FALSE), m_charactersSent(0), m_width(0), m_height(0), m_resizes(0)
+	m_closedThisPump(FALSE), m_focus(FALSE), m_minimized(FALSE), m_textInput(FALSE), m_charactersSent(0), m_width(0),
+	m_height(0), m_resizes(0)
 {
 }
 
@@ -42,7 +43,7 @@ SDL3Window::~SDL3Window()
 	destroy();
 }
 
-Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed)
+Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed, Bool shown)
 {
 	// One window per object: a second create would leak the first.
 	if (m_window)
@@ -54,10 +55,20 @@ Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed)
 		m_initialized = TRUE;
 	}
 	SDL_WindowFlags flags = windowed ? 0 : SDL_WINDOW_FULLSCREEN;
+	if (!shown)
+		flags |= SDL_WINDOW_HIDDEN;
 	m_window = SDL_CreateWindow(title, width, height, flags);
 	if (m_window == nullptr)
 		return FALSE;
 	m_windowID = SDL_GetWindowID(m_window);
+	// WinMain starts inactive and becomes active with the first activation
+	// message. The window's focus as SDL has it now is taken as that message
+	// (SDL may or may not send a focus event for it): with the focus, the
+	// engine becomes active; without it, as on losing it (inactive, audio
+	// muted, the mouse without focus) until the focus comes.
+	const Bool focused = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+	m_focus = !focused;
+	onFocus(focused);
 	// Text input only while a text gadget has the focus (updateTextInput).
 	SDL_StopTextInput(m_window);
 	m_textInput = FALSE;
@@ -100,7 +111,12 @@ void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
 	m_keyboard = keyboard;
 	m_mouse = mouse;
 	if (m_mouse)
+	{
 		m_mouse->setWindow(m_window);
+		// A window without the focus: so is the mouse.
+		if (m_window && !m_focus && !m_mouse->hasLostFocus())
+			m_mouse->loseFocus();
+	}
 }
 
 // Text input on while a text gadget holds the IME manager's attachment
@@ -126,6 +142,7 @@ void SDL3Window::sendCharacter(UnsignedInt character)
 
 Int SDL3Window::pumpEvents()
 {
+	m_closedThisPump = FALSE;
 	updateTextInput();
 	Int count = 0;
 	SDL_Event event;
@@ -205,11 +222,18 @@ void SDL3Window::handleEvent(const SDL_Event &event)
 	switch (event.type)
 	{
 		case SDL_EVENT_QUIT:
-			onClose();
+			// SDL follows the last window's close request with a quit: one
+			// close (WM_CLOSE) for both. A quit on its own (a signal, the
+			// desktop's quit) closes too.
+			if (!m_closedThisPump)
+				onClose();
 			break;
 		case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
 			if (isOurs(event.window.windowID))
+			{
 				onClose();
+				m_closedThisPump = TRUE;
+			}
 			break;
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 		case SDL_EVENT_WINDOW_FOCUS_LOST:

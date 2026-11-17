@@ -32,7 +32,9 @@
 //   the mouse's capture rules are re-evaluated;
 // - a close request or SDL_EVENT_QUIT: quitRequested(), and as WM_CLOSE the
 //   engine's quit (MSG_META_DEMO_INSTANT_QUIT when the message stream takes
-//   messages, else GameEngine::setQuitting).
+//   messages, else GameEngine::setQuitting); SDL follows the last window's
+//   close request with SDL_EVENT_QUIT, which then does nothing more (one click,
+//   one quit message: a second one in a match would self-destruct).
 //
 // - text: what WM_CHAR does through the IME manager on Windows. While a text
 //   gadget holds the (native, null) IME manager's attachment, SDL's text input
@@ -60,9 +62,12 @@ public:
 	SDL3Window();
 	~SDL3Window();
 
-	// SDL_Init(VIDEO) and the window; false (and the SDL error) on failure, and
-	// false if this object already has a window (destroy() it first).
-	Bool create(const char *title, Int width, Int height, Bool windowed);
+	// SDL_Init(VIDEO) and the window (hidden unless SHOWN); false (and the SDL
+	// error) on failure, and false if this object already has a window
+	// (destroy() it first). The window's focus at creation is applied as a focus
+	// event: without it the engine is inactive and the audio muted until the
+	// focus comes (WinMain starts inactive).
+	Bool create(const char *title, Int width, Int height, Bool windowed, Bool shown = TRUE);
 	void destroy();
 	SDL_Window *getWindow() const { return m_window; }
 	UnsignedInt getWindowID() const { return m_windowID; }
@@ -73,7 +78,9 @@ public:
 	// or be replaced with null first.
 	void setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse);
 	// Drains SDL's event queue through handleEvent (text input on or off first,
-	// as the IME manager's attachment says); returns the events taken.
+	// as the IME manager's attachment says); returns the events taken. A pump
+	// is one batch of events: SDL_EVENT_QUIT after our close request in the
+	// same pump is that close's.
 	Int pumpEvents();
 	Bool isTextInputOn() const { return m_textInput; }
 	// Characters sent as GWM_IME_CHAR.
@@ -104,6 +111,7 @@ private:
 	SDL3Mouse *m_mouse;
 	Bool m_initialized;
 	Bool m_quit;
+	Bool m_closedThisPump;	///< a close request was handled in this pump
 	Bool m_focus;
 	Bool m_minimized;
 	Bool m_textInput;

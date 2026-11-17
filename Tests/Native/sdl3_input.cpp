@@ -12,9 +12,11 @@
 
 #include "Common/AudioAffect.h"
 #include "Common/AudioManagerDummy.h"
+#include "Common/GameEngine.h"
 #include "Common/GlobalData.h"
 #include "Common/MessageStream.h"
 #include "Common/PlayerList.h"
+#include "Common/SubsystemInterface.h"
 #include "Common/Team.h"
 #include "GameLogic/SidesList.h"
 #include "GameClient/Display.h"
@@ -27,6 +29,8 @@
 #include "SDL3Device/GameClient/SDL3Window.h"
 
 #include <SDL3/SDL.h>
+
+#include <new>
 
 #include <chrono>
 #include <cmath>
@@ -88,6 +92,46 @@ public:
 	virtual Real getCurrentFPS() override { return 0.0f; }
 	virtual Int getLastFrameDrawCalls() override { return 0; }
 };
+
+// A GameEngine for SDL3Window's engine side (setIsActive, getQuitting,
+// setQuitting): nothing is created. It lives in static storage and is never
+// destroyed (GameEngine's destructor tears down subsystems this test has not
+// made), so neither the leak checker nor that destructor sees it.
+class TestGameEngine : public GameEngine
+{
+protected:
+	virtual LocalFileSystem *createLocalFileSystem() override { return nullptr; }
+	virtual ArchiveFileSystem *createArchiveFileSystem() override { return nullptr; }
+	virtual GameLogic *createGameLogic() override { return nullptr; }
+	virtual GameClient *createGameClient() override { return nullptr; }
+	virtual ModuleFactory *createModuleFactory() override { return nullptr; }
+	virtual ThingFactory *createThingFactory() override { return nullptr; }
+	virtual FunctionLexicon *createFunctionLexicon() override { return nullptr; }
+	virtual Radar *createRadar(Bool) override { return nullptr; }
+	virtual WebBrowser *createWebBrowser() override { return nullptr; }
+	virtual ParticleSystemManager *createParticleSystemManager(Bool) override { return nullptr; }
+	virtual AudioManager *createAudioManager(Bool) override { return nullptr; }
+};
+
+alignas(TestGameEngine) unsigned char s_engineStorage[sizeof(TestGameEngine)];
+
+GameEngine *makeTestEngine()
+{
+	// (SubsystemInterface's constructor would register it with TheSubsystemList.)
+	SubsystemInterfaceList *saved = TheSubsystemList;
+	TheSubsystemList = nullptr;
+	GameEngine *engine = new (s_engineStorage) TestGameEngine;
+	TheSubsystemList = saved;
+	return engine;
+}
+
+int countMessages(GameMessage::Type type)
+{
+	int n = 0;
+	for (GameMessage *m = TheMessageStream->getFirstMessage(); m; m = m->next())
+		n += m->getType() == type ? 1 : 0;
+	return n;
+}
 
 // The keyboard and mouse with their protected parts reachable.
 struct TestKeyboard : SDL3Keyboard
@@ -549,6 +593,43 @@ void testFocusInOnePump(SDL3Window &window, TestKeyboard &keyboard)
 	clearStream();
 }
 
+// WndProc's WM_CLOSE once per close: SDL sends SDL_EVENT_WINDOW_CLOSE_REQUESTED
+// and, for the last window, SDL_EVENT_QUIT too; one click must append one
+// MSG_META_DEMO_INSTANT_QUIT (a second one in a match self-destructs).
+void testClose(SDL3Window &window)
+{
+	check(TheGameEngine && !TheGameEngine->getQuitting() && TheMessageStream->isReadyForMessages(),
+		"an engine that is not quitting, a message stream taking messages");
+	clearStream();
+	pushWindowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window.getWindowID());
+	pushWindowEvent(SDL_EVENT_QUIT, 0);
+	window.pumpEvents();
+	const int oneClick = countMessages(GameMessage::MSG_META_DEMO_INSTANT_QUIT);
+	std::printf("close: one click (close request and quit in one pump): %d quit message(s)\n", oneClick);
+	check(oneClick == 1 && window.quitRequested() && !TheGameEngine->getQuitting(), "the last window's close: one MSG_META_DEMO_INSTANT_QUIT");
+	clearStream();
+	pushWindowEvent(SDL_EVENT_QUIT, 0);
+	window.pumpEvents();
+	check(countMessages(GameMessage::MSG_META_DEMO_INSTANT_QUIT) == 1, "a quit on its own (no close request): one message");
+	clearStream();
+	pushWindowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window.getWindowID());
+	window.pumpEvents();
+	pushWindowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window.getWindowID());
+	window.pumpEvents();
+	check(countMessages(GameMessage::MSG_META_DEMO_INSTANT_QUIT) == 2, "two clicks (two pumps): two messages, as two WM_CLOSE");
+	clearStream();
+	// Without a message stream taking messages (outside a match) the engine quits.
+	MessageStream *stream = TheMessageStream;
+	TheMessageStream = nullptr;
+	pushWindowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window.getWindowID());
+	pushWindowEvent(SDL_EVENT_QUIT, 0);
+	window.pumpEvents();
+	TheMessageStream = stream;
+	check(TheGameEngine->getQuitting() && countMessages(GameMessage::MSG_META_DEMO_INSTANT_QUIT) == 0,
+		"outside a match: GameEngine::setQuitting");
+	TheGameEngine->setQuitting(FALSE);
+}
+
 void testWindow(SDL3Window &window)
 {
 	SDL_Window *w = window.getWindow();
@@ -573,6 +654,7 @@ void testWindow(SDL3Window &window)
 	pushWindowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window.getWindowID());
 	window.pumpEvents();
 	check(window.quitRequested(), "a close request quits");
+	clearStream();
 }
 
 void testText(SDL3Window &window)
@@ -657,6 +739,9 @@ int run()
 	TheWindowManager = NEW GameWindowManagerDummy;
 	TheIMEManager = CreateIMEManagerInterface();
 
+	// WinMain's engine (inactive until the window is activated).
+	TheGameEngine = makeTestEngine();
+	check(!TheGameEngine->isActive(), "the engine starts inactive");
 	{
 		// The input devices outlive the window that feeds them.
 		TestKeyboard keyboard;
@@ -677,18 +762,42 @@ int run()
 			TheKeyboard = &keyboard;
 			window.setInput(&keyboard, &mouse);
 			window.pumpEvents();	// the driver's events of the new window
+			check(window.hasFocus() && TheGameEngine->isActive(),
+				"the new window has the focus (SDL's dummy driver gives it): the engine is active");
 			testTables();
 			testKeyboard(window, keyboard);
 			testMouseEvents(window, mouse);
 			testFocusCaptureCursor(window, keyboard, mouse);
 			testFocusInOnePump(window, keyboard);
 			testWindow(window);
+			testClose(window);
 			testText(window);
 			window.setInput(nullptr, nullptr);
 			TheKeyboard = nullptr;
 			window.destroy();
 		}
 	}
+	{
+		// A window created without the focus (hidden here): the engine inactive
+		// and the audio muted until it gets the focus.
+		TestMouse mouse;
+		SDL3Window hidden;
+		hidden.setInput(nullptr, &mouse);
+		TheGameEngine->setIsActive(TRUE);
+		const Real soundVolume = TheAudio->getVolume(AudioAffect_Sound);
+		check(hidden.create("native SDL3 input test (hidden)", 320, 200, TRUE, FALSE), "a hidden window");
+		s_windowID = hidden.getWindowID();
+		hidden.pumpEvents();
+		check(!hidden.hasFocus() && !TheGameEngine->isActive() && TheAudio->getVolume(AudioAffect_Sound) == 0.0f && mouse.hasLostFocus(),
+			"created without the focus: engine inactive, audio muted, the mouse without focus");
+		SDL_ShowWindow(hidden.getWindow());
+		hidden.pumpEvents();
+		check(hidden.hasFocus() && TheGameEngine->isActive() && TheAudio->getVolume(AudioAffect_Sound) == soundVolume && !mouse.hasLostFocus(),
+			"shown, it gets the focus (the driver's event): active, unmuted");
+		hidden.setInput(nullptr, nullptr);
+		hidden.destroy();
+	}
+	TheGameEngine = nullptr;
 
 	delete TheIMEManager;
 	TheIMEManager = nullptr;

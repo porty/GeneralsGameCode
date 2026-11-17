@@ -2,6 +2,7 @@
 // synthetic geometry (docs/renderer-backend-design.md):
 //
 //   native_render_backend_test --golden FILE --out DIR [--update]
+//   native_render_backend_test --hostile CASE   (one hostile-argument case)
 //
 // Each case checks D3D8 fixed-function semantics with values worked out by
 // hand (coverage and the top-left rule, interpolation, sampling, DXT decoding,
@@ -843,6 +844,188 @@ void composite(Device &d)
 	d.destroyBuffer(ib);
 }
 
+// Arguments a caller can get wrong. Each case must be refused or clamped
+// without touching memory outside the device's own storage (ASan and UBSan
+// watch, through the test's FAIL_REGULAR_EXPRESSION) and leave the device
+// usable. Runnable one at a time: --hostile NAME.
+struct HostileCase { const char *name; void (*run)(); };
+
+void hostileStride()
+{
+	// Stride 4 under a 16-byte FVF: the buffer holds 3 * 4 bytes, the fetch
+	// would read 16 at offset 8.
+	auto d = device(4, 4);
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, 12, 0, kC, POOL_MANAGED });
+	d->setFvf(kC);
+	d->setStreamSource(0, vb, 4);
+	d->drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const BufferHandle ib = d->createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_MANAGED });
+	uint16_t *idx = static_cast<uint16_t *>(d->lockBuffer(ib, 0, 0, 0));
+	idx[0] = 0, idx[1] = 1, idx[2] = 2;
+	d->unlockBuffer(ib);
+	d->setIndices(ib, 0);
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 0, 3, 0, 1);
+	std::vector<uint8_t> up(12);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, up.data(), 4);
+	check(d->stats().pixelsShaded == 0 && d->stats().invalidDraws == 3, "a stride below the FVF's size is refused (3 draws)");
+}
+
+void hostilePrimitiveCount()
+{
+	// 0x55555556 triangles: 3 * count wraps to 2 in 32 bits.
+	auto d = device(4, 4);
+	std::vector<CVertex> v(3, CVertex{ 0, 0, 0.5f, 0xffffffff });
+	d->setFvf(kC);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 0x55555556u, v.data(), sizeof(CVertex));
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, 3 * sizeof(CVertex), 0, kC, POOL_MANAGED });
+	d->setStreamSource(0, vb, sizeof(CVertex));
+	d->drawPrimitive(PT_TRIANGLELIST, 0, 0x55555556u);
+	d->drawPrimitive(PT_TRIANGLESTRIP, 0xffffffffu, 1);
+	check(primitiveVertexCount(PT_TRIANGLELIST, 0x55555556u) == 0x100000002ull, "primitiveVertexCount does not wrap");
+	check(d->stats().pixelsShaded == 0 && d->stats().invalidDraws == 3, "primitive counts beyond the caps and the buffer are refused");
+}
+
+void hostileViewport()
+{
+	// x >= 2^31 went negative through int(); x + width wrapped in 32 bits.
+	auto d = device(4, 4);
+	d->setViewport(Viewport{ 0x80000000u, 0, 4, 4, 0, 1 });
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER | CLEAR_STENCIL, 0xffff0000, 1, 0, nullptr, 0);
+	quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xffff0000);
+	d->setViewport(Viewport{ 2, 0xfffffffeu, 0xffffffffu, 0xffffffffu, 0, 1 });
+	d->clear(CLEAR_TARGET, 0xffff0000, 1, 0, nullptr, 0);
+	quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xffff0000);
+	const Rect r = { -2147483647 - 1, -2147483647 - 1, 2147483647, 2147483647 };
+	d->setViewport(Viewport{ 0, 0, 4, 4, 0, 1 });
+	d->clear(CLEAR_TARGET, 0xff00ff00, 1, 0, &r, 1);
+	const Image img = read(*d);
+	check(countPixels(img, 0xff00ff00) == 16, "viewports outside the target clip to it; a huge clear rectangle clears the viewport");
+}
+
+void hostileRhwRange()
+{
+	// Pretransformed coordinates near 3e9: the signed area overflowed 64 bits.
+	auto d = device(4, 4);
+	const TLVertex t[3] = { { -3.0e9f, -3.0e9f, 0.5f, 1, 0xffffffff }, { 3.0e9f, -3.0e9f, 0.5f, 1, 0xffffffff },
+		{ -3.0e9f, 3.0e9f, 0.5f, 1, 0xffffffff } };
+	d->setFvf(kTL);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
+	const float nan = std::nanf("");
+	const TLVertex n[3] = { { nan, 0, nan, nan, 0xffffffff }, { 3, 0, 0.5f, 1, 0xffffffff }, { 0, 3, 0.5f, 1, 0xffffffff } };
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, n, sizeof(TLVertex));
+	check(d->stats().pixelsWritten < 16, "pretransformed coordinates beyond the rasterizer's range are refused, NaN does not crash");
+}
+
+void hostileVolumeLock()
+{
+	auto d = device(4, 4);
+	TextureDesc vd = {};
+	vd.type = TextureType::Volume;
+	vd.width = vd.height = 4;
+	vd.depth = 2;
+	vd.levels = 1;
+	vd.format = FMT_A8R8G8B8;
+	const TextureHandle v = d->createTexture(vd);
+	const Box beyond = { 0, 0, 4, 4, 5, 6 }, inverted = { 0, 0, 4, 4, 1, 1 }, ok = { 0, 0, 4, 4, 1, 2 };
+	const LockedBox a = d->lockTexture(v, 0, 0, &beyond, 0), b = d->lockTexture(v, 0, 0, &inverted, 0);
+	const LockedBox c = d->lockTexture(v, 0, 0, &ok, 0);
+	if (c.data)
+		std::memset(c.data, 0xff, size_t(c.pitch) * 4);
+	d->unlockTexture(v, 0, 0);
+	vd.depth = 0x40000000u;
+	const TextureHandle huge = d->createTexture(vd);
+	check(!a.data && !b.data && c.data && !huge.valid(), "volume locks check front and back; volume extents beyond the caps are refused");
+	// A 2D lock's front and back are not a volume's: the recorder digests one slice.
+	Recorder rec(*d);
+	const TextureHandle t = makeTexture(rec, 4, 4, std::vector<uint32_t>(16, 0xff00ff00));
+	const Box flat = { 0, 0, 4, 4, 0, 1000000 };
+	const LockedBox l = rec.lockTexture(t, 0, 0, &flat, 0);
+	rec.unlockTexture(t, 0, 0);
+	check(l.data != nullptr, "a 2D region lock ignores front and back");
+}
+
+void hostileDeviceSize()
+{
+	check(createSoftwareDevice(0, 0) == nullptr, "a 0x0 software device is not created");
+	check(createSoftwareDevice(8192, 8192) == nullptr, "a back buffer beyond the caps (8192x8192) fails creation");
+	auto d = device(4, 4);
+	const TextureHandle bb = d->backBuffer();
+	check(!d->reset(PresentParams{ 8192, 8192, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr }) && d->backBuffer() == bb && bb.valid(),
+		"reset to 8192x8192 fails and keeps the old back buffer");
+	check(!d->reset(PresentParams{ 4, 4, FMT_DXT1, ZFMT_D24S8, true, 0, nullptr }) && !d->reset(PresentParams{ 4, 4, FMT_A8R8G8B8, ZFMT_D24X4S4, true, 0, nullptr }),
+		"reset refuses a back buffer or depth format it cannot render to");
+	quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xff00ff00);
+	check(countPixels(read(*d), 0xff00ff00) == 16, "the device still draws after the failed resets");
+}
+
+void hostileIndexed()
+{
+	// vertexCount allocates per-vertex storage: 2^32 - 1 would ask for ~800 GB.
+	auto d = device(4, 4);
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, 3 * sizeof(CVertex), 0, kC, POOL_MANAGED });
+	const BufferHandle ib = d->createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_MANAGED });
+	d->setFvf(kC);
+	d->setStreamSource(0, vb, sizeof(CVertex));
+	d->setIndices(ib, 0x7fffffffu);
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 0, 0xffffffffu, 0, 1);
+	d->setIndices(ib, 0);
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 0xfffffff0u, 0x20, 0, 1);
+	// No position in the FVF: nothing to fetch 12 bytes of.
+	d->setFvf(FVF_DIFFUSE);
+	d->setStreamSource(0, vb, 4);
+	d->drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, nullptr, 16);
+	check(d->stats().invalidDraws == 4, "vertex ranges beyond the buffer, an FVF without a position and null vertices are refused");
+}
+
+void hostileCopy()
+{
+	auto d = device(4, 4);
+	const TextureHandle a = makeTexture(*d, 4, 4, std::vector<uint32_t>(16, 0xff0000ff));
+	const TextureHandle b = makeTexture(*d, 4, 4, std::vector<uint32_t>(16, 0xff00ff00));
+	const Rect r = { 0, 0, 4, 4 };
+	check(!d->copyTexture(a, 0, &r, b, 0, 2147483647, 0) && !d->copyTexture(a, 0, &r, b, 0, 0, 2147483646),
+		"a copy to a destination offset near INT_MAX is refused");
+}
+
+void hostileRecorderDraws()
+{
+	// The recorder digests what a draw consumes: it must not read past what
+	// the caller wrote either.
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, 3 * sizeof(CVertex), 0, kC, POOL_MANAGED });
+	rec.setFvf(kC);
+	rec.setStreamSource(0, vb, sizeof(CVertex));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0x55555555u, 0x55555556u);
+	rec.drawPrimitive(PT_TRIANGLELIST, 1, 1);
+	rec.setIndices(vb, 0);
+	rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0xfffffff0u, 0x40, 0, 1);
+	std::vector<CVertex> v(3, CVertex{ 0, 0, 0.5f, 0xffffffff });
+	rec.drawPrimitiveUP(PT_TRIANGLELIST, 0x55555556u, v.data(), sizeof(CVertex));
+	check(rec.draws().size() == 4 && sw->stats().invalidDraws == 4, "the recorder records refused draws without reading past the data");
+}
+
+const HostileCase kHostile[] = {
+	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
+	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
+	{ "indexed", hostileIndexed }, { "copy", hostileCopy }, { "recorder-draws", hostileRecorderDraws },
+};
+
+void testHostileArguments(const char *only)
+{
+	std::printf("-- hostile arguments\n");
+	bool ran = false;
+	for (const HostileCase &c : kHostile)
+		if (!only || std::strcmp(only, c.name) == 0)
+		{
+			std::printf("   %s\n", c.name);
+			c.run();
+			ran = true;
+		}
+	check(ran, "the hostile case named exists");
+}
+
 std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
 {
 	std::map<std::string, std::pair<std::string, std::string>> out;
@@ -962,6 +1145,13 @@ int main(int argc, char **argv)
 		else if (std::strcmp(argv[i], "--update") == 0)
 			update = true;
 	}
+	for (int i = 1; i + 1 < argc; ++i)
+		if (std::strcmp(argv[i], "--hostile") == 0)
+		{
+			testHostileArguments(argv[i + 1]);
+			std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+			return s_failures == 0 ? 0 : 1;
+		}
 	if (golden.empty())
 	{
 		std::printf("usage: native_render_backend_test --golden FILE --out DIR [--update]\n");
@@ -975,6 +1165,7 @@ int main(int argc, char **argv)
 	testCullAndClip();
 	testLightingAndFog();
 	testMipmapsAndTransforms();
+	testHostileArguments(nullptr);
 	testRecorderAndGolden(golden, out, update);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

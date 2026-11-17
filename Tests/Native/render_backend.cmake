@@ -39,4 +39,9 @@ if(TARGET rts_render_backend)
   set_tests_properties(native_retail_${game}_render PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS retail
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  endforeach()
+ # The test's .dds reader and upload over a file that claims more mip levels
+ # than its size has (no install needed).
+ add_test(NAME native_retail_render_dds_levels COMMAND native_retail_render_test --self-test-dds)
+ set_tests_properties(native_retail_render_dds_levels PROPERTIES TIMEOUT 60
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 endif()

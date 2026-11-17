@@ -198,8 +198,9 @@ void Recorder::unlockTexture(TextureHandle t, uint32_t level, uint32_t face)
 		const TextureDesc d = m_target.textureDesc(t);
 		const Box e = m_target.levelExtent(t, level);
 		Box r = s.whole ? Box{ 0, 0, e.right, e.bottom, 0, e.back } : s.region;
-		if (r.back <= r.front)
-			r.back = r.front + 1;
+		// A 2D lock (LockRect) has no front and back: one slice.
+		if (d.type != TextureType::Volume || r.back <= r.front)
+			r.front = 0, r.back = 1;
 		const bool compressed = formatIsCompressed(d.format);
 		const uint32_t unit = compressed ? 4 : 1;
 		const uint32_t rowBytes = (r.right - r.left + unit - 1) / unit * formatBytes(d.format);
@@ -408,7 +409,8 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 	r.sequence = uint32_t(m_lines.size() - 1);
 	r.type = type;
 	r.primitiveCount = count;
-	r.vertexCount = primitiveVertexCount(type, count);
+	const uint64_t vertices = primitiveVertexCount(type, count);
+	r.vertexCount = vertices > 0xffffffffu ? 0xffffffffu : uint32_t(vertices);
 	r.indexed = indexed;
 	r.userPointer = userPointer;
 	r.fvf = m_impl->vertexShader.valid() ? 0 : m_impl->fvf;
@@ -447,11 +449,12 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t count)
 {
 	uint64_t g = 0;
-	const uint32_t n = primitiveVertexCount(type, count);
-	if (m_impl->stream.valid() && m_impl->stride)
-		if (const void *p = m_target.lockBuffer(m_impl->stream, startVertex * m_impl->stride, n * m_impl->stride, LOCK_READONLY))
+	const uint64_t n = primitiveVertexCount(type, count);
+	const uint64_t offset = uint64_t(startVertex) * m_impl->stride, bytes = n * m_impl->stride;
+	if (m_impl->stream.valid() && m_impl->stride && n && offset <= 0xffffffffu && bytes <= 0xffffffffu)
+		if (const void *p = m_target.lockBuffer(m_impl->stream, uint32_t(offset), uint32_t(bytes), LOCK_READONLY))
 		{
-			g = fnv1a64(p, size_t(n) * m_impl->stride);
+			g = fnv1a64(p, size_t(bytes));
 			m_target.unlockBuffer(m_impl->stream);
 		}
 	line("drawPrimitive %s start=%u count=%u fvf=%x vb=#%u stride=%u geometry=%016llx", primitiveTypeName(type), startVertex, count,
@@ -464,20 +467,22 @@ void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t 
 void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount, uint32_t startIndex, uint32_t count)
 {
 	uint64_t g = 0xcbf29ce484222325ull;
-	const uint32_t n = primitiveVertexCount(type, count);
+	const uint64_t n = primitiveVertexCount(type, count);
 	const BufferDesc ibd = m_target.bufferDesc(m_impl->indices);
 	const unsigned isz = ibd.kind == BufferKind::Index32 ? 4 : 2;
-	if (m_impl->indices.valid())
-		if (const void *p = m_target.lockBuffer(m_impl->indices, startIndex * isz, n * isz, LOCK_READONLY))
+	const uint64_t indexOffset = uint64_t(startIndex) * isz, indexBytes = n * isz;
+	if (m_impl->indices.valid() && n && indexOffset <= 0xffffffffu && indexBytes <= 0xffffffffu)
+		if (const void *p = m_target.lockBuffer(m_impl->indices, uint32_t(indexOffset), uint32_t(indexBytes), LOCK_READONLY))
 		{
-			g = fnv1a64(p, size_t(n) * isz, g);
+			g = fnv1a64(p, size_t(indexBytes), g);
 			m_target.unlockBuffer(m_impl->indices);
 		}
-	if (m_impl->stream.valid() && m_impl->stride)
-		if (const void *p = m_target.lockBuffer(m_impl->stream, (m_impl->baseVertex + minIndex) * m_impl->stride,
-				vertexCount * m_impl->stride, LOCK_READONLY))
+	const uint64_t vertexOffset = (uint64_t(m_impl->baseVertex) + minIndex) * m_impl->stride;
+	const uint64_t vertexBytes = uint64_t(vertexCount) * m_impl->stride;
+	if (m_impl->stream.valid() && m_impl->stride && vertexCount && vertexOffset <= 0xffffffffu && vertexBytes <= 0xffffffffu)
+		if (const void *p = m_target.lockBuffer(m_impl->stream, uint32_t(vertexOffset), uint32_t(vertexBytes), LOCK_READONLY))
 		{
-			g = fnv1a64(p, size_t(vertexCount) * m_impl->stride, g);
+			g = fnv1a64(p, size_t(vertexBytes), g);
 			m_target.unlockBuffer(m_impl->stream);
 		}
 	line("drawIndexedPrimitive %s min=%u vertices=%u start=%u count=%u fvf=%x vb=#%u stride=%u ib=#%u base=%u geometry=%016llx",
@@ -490,7 +495,10 @@ void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint3
 
 void Recorder::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *vertices, uint32_t stride)
 {
-	const uint64_t g = vertices ? fnv1a64(vertices, size_t(primitiveVertexCount(type, count)) * stride) : 0;
+	// The caller's memory, as much as the draw may consume: nothing for a
+	// count the device refuses.
+	const uint64_t g = vertices && count <= m_target.caps().maxPrimitiveCount
+		? fnv1a64(vertices, size_t(primitiveVertexCount(type, count)) * stride) : 0;
 	line("drawPrimitiveUP %s count=%u fvf=%x stride=%u geometry=%016llx", primitiveTypeName(type), count, m_impl->fvf, stride,
 		(unsigned long long)g);
 	recordDraw(type, count, false, true, g);

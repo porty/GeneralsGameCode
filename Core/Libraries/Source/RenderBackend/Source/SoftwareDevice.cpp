@@ -173,14 +173,16 @@ public:
 		m_textures.emplace_back();	// handle 0 is null
 		m_buffers.emplace_back();
 		m_shaders.emplace_back();
+		setDefaultState();	// defined even when the first reset fails
 		PresentParams p = {};
 		p.backBufferWidth = width;
 		p.backBufferHeight = height;
 		p.backBufferFormat = FMT_A8R8G8B8;
 		p.depthFormat = ZFMT_D24S8;
 		p.windowed = true;
-		reset(p);
+		m_created = reset(p);
 	}
+	bool created() const { return m_created; }
 
 	// --- SoftwareDevice ---
 	const SoftwareStats &stats() const override { return m_stats; }
@@ -215,15 +217,11 @@ public:
 	// --- Lifetime ---
 	bool reset(const PresentParams &params) override
 	{
-		if (params.backBufferWidth == 0 || params.backBufferHeight == 0 || !canEncode(params.backBufferFormat))
+		// A reset that cannot create its buffers fails and leaves the device
+		// as it was (back buffers are limited to the texture size caps).
+		if (params.backBufferWidth == 0 || params.backBufferHeight == 0 || !canEncode(params.backBufferFormat)
+			|| (params.depthFormat != ZFMT_UNKNOWN && !supportsDepthFormat(params.depthFormat)))
 			return false;
-		if (m_backBuffer.valid())
-			destroyTexture(m_backBuffer);
-		if (m_depthBuffer.valid())
-			destroyTexture(m_depthBuffer);
-		// D3D8 drops POOL_DEFAULT resources on a reset; the caller re-creates
-		// them. The software device keeps them (nothing is lost in memory).
-		m_params = params;
 		TextureDesc color = {};
 		color.type = TextureType::Texture2D;
 		color.width = params.backBufferWidth;
@@ -232,16 +230,32 @@ public:
 		color.levels = 1;
 		color.format = params.backBufferFormat;
 		color.usage = USAGE_RENDERTARGET;
-		m_backBuffer = createTexture(color);
-		m_depthBuffer = TextureHandle{ 0 };
+		const TextureHandle newColor = createTexture(color);
+		if (!newColor.valid())
+			return false;
+		TextureHandle newDepth = { 0 };
 		if (params.depthFormat != ZFMT_UNKNOWN)
 		{
 			TextureDesc depth = color;
 			depth.format = FMT_UNKNOWN;
 			depth.depthFormat = params.depthFormat;
 			depth.usage = USAGE_DEPTHSTENCIL;
-			m_depthBuffer = createTexture(depth);
+			newDepth = createTexture(depth);
+			if (!newDepth.valid())
+			{
+				destroyTexture(newColor);
+				return false;
+			}
 		}
+		if (m_backBuffer.valid())
+			destroyTexture(m_backBuffer);
+		if (m_depthBuffer.valid())
+			destroyTexture(m_depthBuffer);
+		// D3D8 drops POOL_DEFAULT resources on a reset; the caller re-creates
+		// them. The software device keeps them (nothing is lost in memory).
+		m_params = params;
+		m_backBuffer = newColor;
+		m_depthBuffer = newDepth;
 		m_renderTarget = m_backBuffer;
 		m_depthStencil = m_depthBuffer;
 		setDefaultState();
@@ -267,6 +281,11 @@ public:
 		if (desc.type != TextureType::Volume)
 			desc.depth = 1;
 		if (desc.depth == 0)
+			return TextureHandle{ 0 };
+		if (desc.type == TextureType::Volume
+			&& (desc.width > m_caps.maxVolumeExtent || desc.height > m_caps.maxVolumeExtent || desc.depth > m_caps.maxVolumeExtent))
+			return TextureHandle{ 0 };
+		if (desc.type == TextureType::Cube && desc.width != desc.height)
 			return TextureHandle{ 0 };
 		uint32_t full = 1;
 		for (uint32_t w = desc.width, h = desc.height, d = desc.depth; w > 1 || h > 1 || d > 1; ++full)
@@ -364,6 +383,16 @@ public:
 		{
 			if (region->right > lv.width || region->bottom > lv.height || region->left >= region->right || region->top >= region->bottom)
 				return out;
+			// A volume's box must lie within its slices; a 2D lock (LockRect)
+			// has no front and back, so they are ignored there.
+			if (t->desc.type == TextureType::Volume && (region->front >= region->back || region->back > lv.depth))
+				return out;
+			// Compressed formats lock whole 4x4 blocks: the region must start
+			// on a block and end on one or at the level's edge (D3D8).
+			if (formatIsCompressed(t->desc.format)
+				&& (region->left % 4 || region->top % 4 || (region->right % 4 && region->right != lv.width)
+					|| (region->bottom % 4 && region->bottom != lv.height)))
+				return out;
 			if (formatIsCompressed(t->desc.format))
 				offset = size_t(region->top / 4) * lv.pitch + size_t(region->left / 4) * formatBytes(t->desc.format);
 			else
@@ -393,8 +422,11 @@ public:
 			r = *srcRect;
 		const bool compressed = formatIsCompressed(s->desc.format);
 		const uint32_t unit = compressed ? 4 : 1;
-		if (r.left < 0 || r.top < 0 || r.right > int32_t(sl.width) || r.bottom > int32_t(sl.height) || r.left >= r.right || r.top >= r.bottom
-			|| dstX < 0 || dstY < 0 || dstX + (r.right - r.left) > int32_t(dl.width) || dstY + (r.bottom - r.top) > int32_t(dl.height))
+		if (r.left < 0 || r.top < 0 || int64_t(r.right) > int64_t(sl.width) || int64_t(r.bottom) > int64_t(sl.height)
+			|| r.left >= r.right || r.top >= r.bottom || dstX < 0 || dstY < 0
+			|| int64_t(dstX) + (r.right - r.left) > int64_t(dl.width) || int64_t(dstY) + (r.bottom - r.top) > int64_t(dl.height))
+			return false;
+		if (compressed && (r.left % 4 || r.top % 4 || dstX % 4 || dstY % 4))
 			return false;
 		const uint32_t bpu = formatBytes(s->desc.format);
 		const uint32_t rows = (uint32_t(r.bottom - r.top) + unit - 1) / unit;
@@ -613,6 +645,25 @@ private:
 	bool m_affineProjection = true;	// table fog: z-based (affine) or w-based
 	Texture *m_rt = nullptr, *m_ds = nullptr;
 	int m_scissor[4];	// x0, y0, x1, y1 (exclusive)
+	bool m_created = false;
+
+	/// The viewport clipped to RT: x0, y0, x1, y1 (exclusive), all within
+	/// [0, size]. Computed in 64 bits: a viewport may claim any 32-bit extent.
+	void viewportRect(const Texture *rt, int out[4]) const
+	{
+		const uint64_t w = rt->desc.width, h = rt->desc.height;
+		out[0] = int(std::min<uint64_t>(m_viewport.x, w));
+		out[1] = int(std::min<uint64_t>(m_viewport.y, h));
+		out[2] = int(std::min<uint64_t>(uint64_t(m_viewport.x) + m_viewport.width, w));
+		out[3] = int(std::min<uint64_t>(uint64_t(m_viewport.y) + m_viewport.height, h));
+	}
+	/// Whether a draw of VERTICES vertices of the current FVF from BYTES
+	/// bytes at STRIDE, starting at vertex FIRST, stays inside them.
+	bool vertexRangeFits(uint64_t first, uint64_t vertices, uint32_t stride, uint64_t bytes) const
+	{
+		return vertices == 0 || (first + vertices - 1) * stride + fvfStride(m_fvf) <= bytes;
+	}
+	bool invalidDraw() { ++m_stats.invalidDraws; return false; }
 };
 
 void SoftwareDeviceImpl::setDefaultState()
@@ -693,9 +744,9 @@ void SoftwareDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t
 	Texture *ds = tex(m_depthStencil);
 	if (!rt)
 		return;
-	const int vx0 = int(m_viewport.x), vy0 = int(m_viewport.y);
-	const int vx1 = std::min<int>(int(rt->desc.width), int(m_viewport.x + m_viewport.width));
-	const int vy1 = std::min<int>(int(rt->desc.height), int(m_viewport.y + m_viewport.height));
+	int vr[4];
+	viewportRect(rt, vr);
+	const int vx0 = vr[0], vy0 = vr[1], vx1 = vr[2], vy1 = vr[3];
 	float c[4];
 	colorFromArgb(color, c);
 	uint8_t encoded[4];
@@ -736,6 +787,10 @@ bool SoftwareDeviceImpl::beginDraw(PrimitiveType type, uint32_t count)
 	++m_stats.draws;
 	if (count == 0)
 		return false;
+	// D3D8 refuses more primitives than the caps allow, and a vertex format
+	// without a position.
+	if (count > m_caps.maxPrimitiveCount || (m_fvf & FVF_POSITION_MASK) == 0)
+		return invalidDraw();
 	if (type != PT_TRIANGLELIST && type != PT_TRIANGLESTRIP && type != PT_TRIANGLEFAN)
 	{
 		++m_stats.unsupportedDraws;
@@ -820,10 +875,7 @@ void SoftwareDeviceImpl::prepareDraw()
 	}
 
 	// Scissor: the viewport within the target.
-	m_scissor[0] = int(m_viewport.x);
-	m_scissor[1] = int(m_viewport.y);
-	m_scissor[2] = std::min<int>(int(m_rt->desc.width), int(m_viewport.x + m_viewport.width));
-	m_scissor[3] = std::min<int>(int(m_rt->desc.height), int(m_viewport.y + m_viewport.height));
+	viewportRect(m_rt, m_scissor);
 
 	bool unsupported = m_rs[RS_VERTEXBLEND] != 0 || m_rs[RS_POINTSPRITEENABLE] != 0;
 	for (uint32_t i = 0; i < 8; ++i)
@@ -837,12 +889,15 @@ void SoftwareDeviceImpl::drawPrimitive(PrimitiveType type, uint32_t startVertex,
 	if (!beginDraw(type, count))
 		return;
 	Buffer *vb = buf(m_stream);
-	const uint32_t n = primitiveVertexCount(type, count);
-	if (!vb || m_stride == 0 || (uint64_t(startVertex) + n) * m_stride > vb->bytes.size())
+	const uint64_t n = primitiveVertexCount(type, count);
+	if (!vb || m_stride < fvfStride(m_fvf) || !vertexRangeFits(startVertex, n, m_stride, vb->bytes.size()))
+	{
+		invalidDraw();
 		return;
+	}
 	std::vector<Vtx> storage(n);
 	std::vector<const Vtx *> verts(n);
-	for (uint32_t i = 0; i < n; ++i)
+	for (uint64_t i = 0; i < n; ++i)
 	{
 		transformVertex(vb->bytes.data() + size_t(startVertex + i) * m_stride, storage[i]);
 		verts[i] = &storage[i];
@@ -856,27 +911,35 @@ void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIn
 		return;
 	Buffer *vb = buf(m_stream);
 	Buffer *ib = buf(m_indices);
-	const uint32_t n = primitiveVertexCount(type, count);
-	if (!vb || !ib || m_stride == 0)
-		return;
-	const bool wide = ib->desc.kind == BufferKind::Index32;
+	const uint64_t n = primitiveVertexCount(type, count);
+	const bool wide = ib && ib->desc.kind == BufferKind::Index32;
 	const unsigned isz = wide ? 4 : 2;
-	if ((uint64_t(startIndex) + n) * isz > ib->bytes.size())
+	// The vertex range [base + minIndex, + vertexCount) must lie in the
+	// vertex buffer (it sizes the per-draw storage), the indices in theirs.
+	if (!vb || !ib || m_stride < fvfStride(m_fvf) || vertexCount == 0
+		|| !vertexRangeFits(uint64_t(m_baseVertex) + minIndex, vertexCount, m_stride, vb->bytes.size())
+		|| (uint64_t(startIndex) + n) * isz > ib->bytes.size())
+	{
+		invalidDraw();
 		return;
+	}
 	// Transform each referenced vertex once.
 	std::vector<Vtx> storage(vertexCount);
 	std::vector<char> done(vertexCount, 0);
 	std::vector<const Vtx *> verts(n);
 	std::vector<Vtx> extra;
 	extra.reserve(n);
-	for (uint32_t i = 0; i < n; ++i)
+	for (uint64_t i = 0; i < n; ++i)
 	{
 		const uint8_t *p = ib->bytes.data() + size_t(startIndex + i) * isz;
 		const uint32_t idx = wide ? (uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24))
 			: uint32_t(p[0] | (p[1] << 8));
 		const uint64_t vi = uint64_t(m_baseVertex) + idx;
-		if ((vi + 1) * m_stride > vb->bytes.size())
+		if (!vertexRangeFits(vi, 1, m_stride, vb->bytes.size()))
+		{
+			invalidDraw();
 			return;
+		}
 		if (idx >= minIndex && idx - minIndex < vertexCount)
 		{
 			const uint32_t slot = idx - minIndex;
@@ -903,10 +966,15 @@ void SoftwareDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, con
 {
 	if (!beginDraw(type, count))
 		return;
-	const uint32_t n = primitiveVertexCount(type, count);
+	if (!vertices || stride < fvfStride(m_fvf))
+	{
+		invalidDraw();
+		return;
+	}
+	const uint64_t n = primitiveVertexCount(type, count);
 	std::vector<Vtx> storage(n);
 	std::vector<const Vtx *> verts(n);
-	for (uint32_t i = 0; i < n; ++i)
+	for (uint64_t i = 0; i < n; ++i)
 	{
 		transformVertex(static_cast<const uint8_t *>(vertices) + size_t(i) * stride, storage[i]);
 		verts[i] = &storage[i];
@@ -922,7 +990,7 @@ void SoftwareDeviceImpl::drawTriangles(PrimitiveType type, uint32_t count, const
 	// Flat shading takes the first vertex of a list or strip triangle and the
 	// second vertex of a fan triangle (D3D8). Odd strip triangles swap their
 	// first two vertices to keep the strip's winding.
-	for (uint32_t i = 0; i < count; ++i)
+	for (size_t i = 0; i < count; ++i)
 	{
 		if (type == PT_TRIANGLELIST)
 			clipAndRasterize(v[i * 3], v[i * 3 + 1], v[i * 3 + 2], v[i * 3]);
@@ -1351,6 +1419,17 @@ void SoftwareDeviceImpl::clipAndRasterize(const Vtx *a, const Vtx *b, const Vtx 
 
 void SoftwareDeviceImpl::rasterize(const ScreenVtx *in, const float *flatDiffuse, const float *flatSpecular)
 {
+	// The fixed-point setup's range: |x|, |y| below 2^28 sixteenths (2^24
+	// pixels) keeps the area and the edge functions within 64 bits. Clipped
+	// vertices are within the guard band; pretransformed ones beyond this are
+	// refused (D3D8 leaves them undefined).
+	const int64_t kRange = int64_t(1) << 28;
+	for (int i = 0; i < 3; ++i)
+		if (in[i].fx <= -kRange || in[i].fx >= kRange || in[i].fy <= -kRange || in[i].fy >= kRange)
+		{
+			++m_stats.trianglesClipped;
+			return;
+		}
 	// Signed area in 1/256 pixel^2, screen y down: positive is clockwise.
 	const int64_t area = (in[1].fx - in[0].fx) * (in[2].fy - in[0].fy) - (in[2].fx - in[0].fx) * (in[1].fy - in[0].fy);
 	if (area == 0)
@@ -1859,7 +1938,7 @@ void SoftwareDeviceImpl::shadePixel(int px, int py, const double l[3], const Scr
 	if (hasDs && m_rs[RS_ZENABLE])
 	{
 		double z = depth;
-		z = z < 0.0 ? 0.0 : (z > 1.0 ? 1.0 : z);
+		z = z > 0.0 ? (z < 1.0 ? z : 1.0) : 0.0;	// NaN gives 0
 		int64_t q = int64_t(std::floor(z * 16777215.0 + 0.5)) - int64_t(m_rs[RS_ZBIAS]) * 256;
 		zq = uint32_t(q < 0 ? 0 : q);
 		depthPass = compare(m_rs[RS_ZFUNC], zq, ds->depth[di]);
@@ -1959,7 +2038,10 @@ Caps softwareDefaultCaps()
 std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps)
 {
 	const Caps c = caps ? *caps : softwareDefaultCaps();
-	return std::unique_ptr<SoftwareDevice>(new SoftwareDeviceImpl(width, height, c));
+	std::unique_ptr<SoftwareDeviceImpl> d(new SoftwareDeviceImpl(width, height, c));
+	if (!d->created())
+		return nullptr;
+	return std::unique_ptr<SoftwareDevice>(d.release());
 }
 
 } // namespace rb

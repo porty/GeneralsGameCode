@@ -3,6 +3,7 @@
 // checks the install is unchanged; docs/renderer-backend-design.md):
 //
 //   native_retail_render_test --data INSTALL --run RUNDIR --model NAME --golden FILE --key KEY --out DIR [--update]
+//   native_retail_render_test --self-test-dds   (no install: a .dds that claims too many levels)
 //
 // RUNDIR (new, writable) gets "install" and "base" directories of symbolic
 // links to the install's BIG archives (as native_retail_audio_test), which the
@@ -194,7 +195,13 @@ bool parseDds(const std::vector<uint8_t> &f, TexImage &img)
 	auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, f.data() + o, 4); return v; };
 	img.height = u32(12);
 	img.width = u32(16);
-	const uint32_t mips = std::max(1u, u32(28));
+	if (img.width == 0 || img.height == 0 || img.width > 4096 || img.height > 4096)
+		return false;
+	// The header's count may exceed the chain its size has: take at most the chain.
+	uint32_t chain = 1;
+	for (uint32_t w = img.width, h = img.height; w > 1 || h > 1; ++chain)
+		w = std::max(1u, w / 2), h = std::max(1u, h / 2);
+	const uint32_t mips = std::min(chain, std::max(1u, u32(28)));
 	const uint32_t fourcc = u32(84);
 	if (fourcc == 0x31545844) img.format = rb::FMT_DXT1;
 	else if (fourcc == 0x33545844) img.format = rb::FMT_DXT3;
@@ -328,6 +335,63 @@ rb::Matrix4 perspectiveRH(float fovY, float aspect, float zn, float zf)
 	return m;
 }
 
+/// Creates IMG's texture with its levels and fills them through locks.
+rb::TextureHandle upload(rb::Device &d, const TexImage &img)
+{
+	rb::TextureDesc desc = {};
+	desc.type = rb::TextureType::Texture2D;
+	desc.width = img.width;
+	desc.height = img.height;
+	desc.depth = 1;
+	desc.levels = uint32_t(img.levels.size());
+	desc.format = img.format;
+	desc.pool = rb::POOL_MANAGED;
+	const rb::TextureHandle t = d.createTexture(desc);
+	for (uint32_t l = 0; l < img.levels.size() && t.valid(); ++l)
+	{
+		const rb::Box e = d.levelExtent(t, l);
+		const rb::LockedBox box = d.lockTexture(t, l, 0, nullptr, 0);
+		const uint32_t rows = rb::formatIsCompressed(img.format) ? std::max(1u, (e.bottom + 3) / 4) : e.bottom;
+		const size_t rowBytes = rows ? img.levels[l].size() / rows : 0;
+		// The level must exist (the device may have fewer than asked) and the
+		// file's rows fit the lock's pitch.
+		if (!box.data || rows == 0 || rowBytes > box.pitch || rowBytes * rows != img.levels[l].size())
+		{
+			check(false, "a texture level locks and its rows fit");
+			if (box.data)
+				d.unlockTexture(t, l, 0);
+			break;
+		}
+		for (uint32_t y = 0; y < rows; ++y)
+			std::memcpy(static_cast<uint8_t *>(box.data) + size_t(y) * box.pitch, img.levels[l].data() + y * rowBytes, rowBytes);
+		d.unlockTexture(t, l, 0);
+	}
+	return t;
+}
+
+/// A .dds that claims more mip levels than its size has (10 for 4x4, whose
+/// chain is 3), with bytes for all 10: the levels beyond the chain must not
+/// be uploaded (the device has no such level to lock).
+int selfTestDdsLevels()
+{
+	std::vector<uint8_t> f(128 + 10 * 8, 0x55);
+	auto put = [&](size_t o, uint32_t v) { std::memcpy(f.data() + o, &v, 4); };
+	std::memcpy(f.data(), "DDS ", 4);
+	put(12, 4);				// height
+	put(16, 4);				// width
+	put(28, 10);			// mip map count
+	put(84, 0x31545844);	// DXT1
+	TexImage img;
+	check(parseDds(f, img), "the over-claiming .dds parses");
+	std::printf("     parsed %zu level(s)\n", img.levels.size());
+	check(img.levels.size() == 3, "only the 3 levels of a 4x4 chain are taken");
+	std::unique_ptr<rb::SoftwareDevice> sw = rb::createSoftwareDevice(8, 8);
+	const rb::TextureHandle t = upload(*sw, img);
+	check(t.valid() && sw->textureLevels(t) == 3, "the texture uploads with 3 levels");
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}
+
 struct Vertex { float x, y, z, nx, ny, nz, u, v; };
 const uint32_t kFvf = rb::FVF_XYZ | rb::FVF_NORMAL | (1u << rb::FVF_TEXCOUNT_SHIFT);
 const uint32_t kSize = 128;
@@ -351,25 +415,7 @@ Frame render(const std::vector<Mesh> &meshes, const std::vector<TexImage> &image
 	std::vector<rb::TextureHandle> handles;
 	for (const TexImage &img : images)
 	{
-		rb::TextureDesc desc = {};
-		desc.type = rb::TextureType::Texture2D;
-		desc.width = img.width;
-		desc.height = img.height;
-		desc.depth = 1;
-		desc.levels = uint32_t(img.levels.size());
-		desc.format = img.format;
-		desc.pool = rb::POOL_MANAGED;
-		const rb::TextureHandle t = d.createTexture(desc);
-		for (uint32_t l = 0; l < img.levels.size() && t.valid(); ++l)
-		{
-			const rb::Box e = d.levelExtent(t, l);
-			const rb::LockedBox box = d.lockTexture(t, l, 0, nullptr, 0);
-			const uint32_t rows = rb::formatIsCompressed(img.format) ? std::max(1u, (e.bottom + 3) / 4) : e.bottom;
-			const size_t rowBytes = img.levels[l].size() / rows;
-			for (uint32_t y = 0; y < rows; ++y)
-				std::memcpy(static_cast<uint8_t *>(box.data) + size_t(y) * box.pitch, img.levels[l].data() + y * rowBytes, rowBytes);
-			d.unlockTexture(t, l, 0);
-		}
+		const rb::TextureHandle t = upload(d, img);
 		handles.push_back(t);
 		frame.textures.push_back(d.textureDesc(t));
 	}
@@ -469,6 +515,8 @@ std::string hex(uint64_t v)
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	if (argc == 2 && std::strcmp(argv[1], "--self-test-dds") == 0)
+		return selfTestDdsLevels();
 	std::string data, run, model, golden, key, out;
 	bool update = false;
 	for (int i = 1; i < argc; ++i)

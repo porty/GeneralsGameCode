@@ -46,6 +46,7 @@ struct SoftwareStats
 	uint32_t pixelsWritten;			// pixels that passed every test
 	uint32_t unsupportedDraws;		// draws not rasterized: points, lines, shaders, non-solid fill
 	uint32_t unsupportedStates;		// pixels or vertices that met a state the backend does not emulate
+	uint32_t invalidDraws;			// draws refused for invalid arguments (D3DERR_INVALIDCALL in D3D8)
 };
 
 class SoftwareDevice : public Device
@@ -58,8 +59,18 @@ public:
 };
 
 /// A software device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a
-/// D24S8 depth buffer; reset() replaces both. CAPS null for the defaults (no
-/// shaders, 4 texture stages, 8 lights, cube and volume maps, bump mapping).
+/// D24S8 depth buffer; reset() replaces both, or fails and keeps them. CAPS
+/// null for the defaults (no shaders, 4 texture stages, 8 lights, cube and
+/// volume maps, bump mapping). Null when the back buffer cannot be created
+/// (an empty size, or one beyond the caps' maximum texture size).
+///
+/// Arguments are validated as the D3D8 runtime does before a driver sees
+/// them: draws with a stride below the FVF's size, ranges outside their
+/// buffers, more primitives than the caps allow or no position are refused
+/// (stats().invalidDraws); viewports and rectangles clip to the target;
+/// locks outside a level fail. No argument makes it touch memory outside its
+/// own storage, except a user-pointer draw's vertices, which only the caller
+/// can size.
 std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr);
 
 /// The software device's default capabilities.

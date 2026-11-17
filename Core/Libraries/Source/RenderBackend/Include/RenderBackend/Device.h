@@ -151,7 +151,8 @@ public:
 	virtual void drawPrimitiveUP(PrimitiveType type, uint32_t primitiveCount, const void *vertices, uint32_t stride) = 0;
 };
 
-/// Vertices a draw of COUNT primitives of TYPE consumes.
-uint32_t primitiveVertexCount(PrimitiveType type, uint32_t count);
+/// Vertices a draw of COUNT primitives of TYPE consumes (64 bits: three
+/// times a 32-bit count does not fit in 32).
+uint64_t primitiveVertexCount(PrimitiveType type, uint32_t count);
 
 } // namespace rb

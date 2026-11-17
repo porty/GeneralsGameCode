@@ -101,17 +101,18 @@ unsigned fvfStride(uint32_t fvf)
 	return size;
 }
 
-uint32_t primitiveVertexCount(PrimitiveType type, uint32_t count)
+uint64_t primitiveVertexCount(PrimitiveType type, uint32_t count)
 {
 	if (count == 0)
 		return 0;
+	const uint64_t n = count;
 	switch (type)
 	{
-	case PT_POINTLIST: return count;
-	case PT_LINELIST: return count * 2;
-	case PT_LINESTRIP: return count + 1;
-	case PT_TRIANGLELIST: return count * 3;
-	case PT_TRIANGLESTRIP: case PT_TRIANGLEFAN: return count + 2;
+	case PT_POINTLIST: return n;
+	case PT_LINELIST: return n * 2;
+	case PT_LINESTRIP: return n + 1;
+	case PT_TRIANGLELIST: return n * 3;
+	case PT_TRIANGLESTRIP: case PT_TRIANGLEFAN: return n + 2;
 	default: return 0;
 	}
 }

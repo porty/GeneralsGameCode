@@ -1305,9 +1305,17 @@ int runProcess(std::vector<std::string> args, const std::string &cwd = std::stri
 
 // OS isolation (Linux, bubblewrap): the engine process sees the whole file
 // system read-only except WRITABLE (the checked --root), so the installs and
-// Steam's tree cannot be written whatever the engine or a bug in the path
-// guards does. The path guards are advisory; this is the guarantee where it is
-// available. Verified before each run: the driver makes a directory of its own
+// Steam's tree cannot be written through any path outside WRITABLE, whatever
+// the engine or a bug in the path guards does. What it does not cover: a file
+// inside WRITABLE that is a hard link to a file outside it (the same inode,
+// writable through the writable mount). Inside the isolation such a link
+// cannot be made (link() across the mounts fails with EXDEV), and the run
+// directory is new, with an install overlay of clones and copies, not hard
+// links; but a hard link planted in --root before the run would be writable.
+// The driver writes only in its run directory, and the one engine output
+// named from outside it, the CRC word dump, is created new and never through
+// a link (CRCWordDump.cpp; removeOldCrcDumps). The path guards are advisory;
+// this is the guarantee where it is available. Verified before each run: the driver makes a directory of its own
 // outside WRITABLE (mkdtemp in the temporary directory, /var/tmp, /tmp or the
 // account's home, whichever is outside WRITABLE), which it can write, and asks,
 // inside the same isolation, whether that directory and PROBE (the install,
@@ -1946,6 +1954,70 @@ bool removeTreeAt(int atFd, const char *name, const struct stat *expected = null
 	return unlinkat(atFd, name, AT_REMOVEDIR) == 0 && ok;
 }
 
+// Whether NAME is one of the CRC word dump's files for the prefix BASE
+// (Common/CRCWordDump.h): BASE.f<frame>.words or .ctx, or BASE.f<frame>.<k>.*.
+bool isCrcDumpName(const std::string &name, const std::string &base)
+{
+	if (name.compare(0, base.size() + 2, base + ".f") != 0)
+		return false;
+	size_t i = base.size() + 2;
+	for (int part = 0; part < 2; ++part)
+	{
+		const size_t digits = i;
+		while (i < name.size() && name[i] >= '0' && name[i] <= '9')
+			++i;
+		if (i == digits)
+			return false;
+		const std::string rest = name.substr(i);
+		if (rest == ".words" || rest == ".ctx")
+			return true;
+		if (part == 1 || rest.empty() || rest[0] != '.')
+			return false;
+		++i;
+	}
+	return false;
+}
+
+// Removes the old dumps of the prefix BASE from DIRECTORY (canonical, checked
+// to lie inside --root): opened without following a link and required to be
+// the account's own; each name unlinked through its descriptor, so a link
+// planted at a dump name is removed, not followed. False (the run refused)
+// when the directory cannot be opened so, or a name cannot be removed (a
+// directory with a dump's name).
+bool removeOldCrcDumps(const fs::path &directory, const std::string &base, int &removed)
+{
+	const int fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	struct stat st, byPath;
+	if (fstat(fd, &st) != 0 || st.st_uid != getuid() || stat(directory.c_str(), &byPath) != 0 || byPath.st_dev != st.st_dev ||
+			byPath.st_ino != st.st_ino)
+	{
+		close(fd);
+		return false;
+	}
+	DIR *dir = fdopendir(fd);
+	if (dir == nullptr)
+	{
+		close(fd);
+		return false;
+	}
+	std::vector<std::string> names;
+	while (dirent *e = readdir(dir))
+		if (isCrcDumpName(e->d_name, base))
+			names.push_back(e->d_name);
+	bool ok = true;
+	for (const std::string &name : names)
+	{
+		if (unlinkat(dirfd(dir), name.c_str(), 0) == 0)
+			++removed;
+		else if (errno != ENOENT)
+			ok = false;
+	}
+	closedir(dir);
+	return ok;
+}
+
 // The run directory: made below the (checked, canonical) PARENT through a
 // descriptor of PARENT opened without following links (missing components
 // created that way too), so a link swapped into PARENT's path does not move
@@ -2253,7 +2325,8 @@ int main(int argc, char **argv)
 		// Options that write files under a directory they name (debug builds'
 		// -saveStats DIR, -saveAllStats DIR, -SaveDebugCRCPerFrame DIR) must name
 		// one inside --root; the engine writes nowhere else (and under the
-		// isolation cannot).
+		// isolation cannot, except through a hard link planted inside --root:
+		// see isolationPrefix).
 		for (size_t i = 0; i < extra.size(); ++i)
 		{
 			const char *opt = extra[i].c_str();
@@ -2268,22 +2341,66 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		}
-		// The same for the CRC word dump (Common/CRCWordDump.h, batch 25), which
-		// the engine writes to RTS_CRC_DUMP_PREFIX.f<frame>.{words,ctx}: the
-		// prefix's directory must be an absolute one inside --root. The engine
-		// inherits the variable through launch() and bwrap.
-		if (const char *dumpPrefix = std::getenv("RTS_CRC_DUMP_PREFIX"))
+		// The same for the CRC word dump (Common/CRCWordDump.h, batches 25 and
+		// 27), which the engine writes to RTS_CRC_DUMP_PREFIX.f<frame>[.<k>].
+		// {words,ctx}: the two variables go together, RTS_CRC_DUMP_FRAME is a
+		// frame number, and the prefix's directory is an absolute one that
+		// exists inside --root (links resolved: one linked out of --root is
+		// refused) and is the account's own. Its old dumps of this prefix are
+		// removed before the run (removeOldCrcDumps), and the engine creates
+		// each file new, never through a link (CRCWordDump.cpp), so a link
+		// planted at a dump name inside --root (a symbolic one, or a hard link
+		// to a file elsewhere on the same file system, which bwrap's read-only
+		// mounts do not cover) is not written through. The engine inherits the
+		// variables through launch() and bwrap.
+		const char *dumpPrefix = std::getenv("RTS_CRC_DUMP_PREFIX");
+		const char *dumpFrame = std::getenv("RTS_CRC_DUMP_FRAME");
+		fs::path dumpDirectory;
+		if (dumpPrefix != nullptr || dumpFrame != nullptr)
 		{
+			if (dumpPrefix == nullptr || dumpFrame == nullptr)
+			{
+				std::printf("engine: FAIL: RTS_CRC_DUMP_PREFIX and RTS_CRC_DUMP_FRAME go together (only %s is set); refusing\n",
+					dumpPrefix != nullptr ? "RTS_CRC_DUMP_PREFIX" : "RTS_CRC_DUMP_FRAME");
+				return 2;
+			}
+			char *end = nullptr;
+			errno = 0;
+			const unsigned long long last = std::strtoull(dumpFrame, &end, 10);
+			if (dumpFrame[0] < '0' || dumpFrame[0] > '9' || *end != '\0' || errno != 0 || last > 0xFFFFFFFFull)
+			{
+				std::printf("engine: FAIL: RTS_CRC_DUMP_FRAME needs a logic frame number (0 to 4294967295), not '%s'; refusing\n",
+					dumpFrame);
+				return 2;
+			}
 			const fs::path prefixPath(dumpPrefix);
-			fs::path target, which;
+			fs::path which;
 			if (!prefixPath.is_absolute() || prefixPath.filename().empty() ||
-					!guardedCanonical(prefixPath.parent_path(), target) || !pathWithin(target, parent) ||
-					protectedReason(target, protectedList, which) != nullptr)
+					!guardedCanonical(prefixPath.parent_path(), dumpDirectory) || !pathWithin(dumpDirectory, parent) ||
+					protectedReason(dumpDirectory, protectedList, which) != nullptr)
 			{
 				std::printf("engine: FAIL: RTS_CRC_DUMP_PREFIX needs an absolute path in a directory inside --root %s (it is '%s'); refusing\n",
 					parent.c_str(), dumpPrefix);
 				return 2;
 			}
+			std::error_code ec;
+			struct stat st;
+			if (!fs::is_directory(dumpDirectory, ec) || stat(dumpDirectory.c_str(), &st) != 0 || st.st_uid != getuid())
+			{
+				std::printf("engine: FAIL: RTS_CRC_DUMP_PREFIX's directory %s does not exist or is not the account's own "
+					"(the driver does not create it); refusing\n", dumpDirectory.c_str());
+				return 2;
+			}
+		}
+		if (!dumpDirectory.empty())
+		{
+			int removed = 0;
+			if (!removeOldCrcDumps(dumpDirectory, fs::path(dumpPrefix).filename().string(), removed))
+			{
+				std::printf("engine: FAIL: cannot remove the old CRC dumps of %s; refusing\n", dumpPrefix);
+				return 2;
+			}
+			std::printf("engine: CRC dump: %s.f<frame>, frames 0 to %s (%d old file(s) removed)\n", dumpPrefix, dumpFrame, removed);
 		}
 		RunDirectory run;
 		if (!makeRunDirectory(parent, protectedList, run))

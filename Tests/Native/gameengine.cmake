@@ -114,11 +114,22 @@ add_test(NAME native_headless_isolation
 set_tests_properties(native_headless_isolation PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
  FAIL_REGULAR_EXPRESSION "isolation_test: FAIL")
 # The driver's argument checks (Tests/Native/driver_args_test.sh): a bad
-# --dump-objects-at is refused before anything runs.
+# --dump-objects-at, or a CRC dump prefix outside --root (by "..", a linked
+# directory or a sibling sharing the root's name as a prefix), a missing dump
+# directory or a bad RTS_CRC_DUMP_FRAME, is refused before anything runs.
 add_test(NAME native_headless_driver_args
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/driver_args_test.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_driver_args)
 set_tests_properties(native_headless_driver_args PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "driver_args_test: FAIL")
+# The CRC word dump through the driver on the synthetic map
+# (Tests/Native/crc_dump_links_test.sh, batch 27): symbolic and hard links
+# planted at the dump's names inside --root are not written through, with
+# RTS_HEADLESS_ISOLATION=off and under bwrap (those cases skipped without it).
+add_test(NAME native_headless_crc_dump_links
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/crc_dump_links_test.sh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/headless_crc_dump_links)
+set_tests_properties(native_headless_crc_dump_links PROPERTIES TIMEOUT 600
+ FAIL_REGULAR_EXPRESSION "crc_dump_links_test: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 # The replay object oracle's argument roles on a synthetic replay
 # (Tests/Native/tools/replay_object_check_test.py): targets may be any
 # player's objects, selections and sources only the commanding player's.

@@ -26,7 +26,8 @@
 //   sounds with a position) on a pool of SampleCount3D sources placed at the
 //   event's position, with the event's (or the global) minimum and maximum
 //   range as OpenAL's reference and maximum distance (inverse distance,
-//   clamped). Attack, sound and decay portions, loops, limits, priorities and
+//   clamped; not compared with Miles' output). A PitchShift applies to 3D
+//   samples only, as under Miles (a 2D sample's rate was reset by its file). Attack, sound and decay portions, loops, limits, priorities and
 //   the killing of the lowest priority sound for a new one follow
 //   MilesAudioManager.
 // - Music (MP3) and speech (WAVE) are streamed through a source's buffer queue
@@ -35,8 +36,11 @@
 //   has been heard (at the sample: several passes of a short track may fall in
 //   one buffer).
 // - Sample files are decoded once into OpenAL buffers and kept in a cache of
-//   at most AudioSettings' MaxCacheSize bytes of PCM, freed as Miles'
-//   AudioFileCache frees (unused files first, then those of lower priority).
+//   at most AudioSettings' MaxCacheSize bytes of PCM, freed by Miles'
+//   AudioFileCache's rules (unused files first, then files in use of lower
+//   priority than the new one), oldest first; Miles' cache walks a hash map,
+//   whose order is not the load order, so which file of a kind goes first
+//   can differ.
 // - Volumes: the event's volume and volume shift times its category's volume
 //   (music, speech, 2D sound, 3D sound), as MilesAudioManager's
 //   getEffectiveVolume, including the 3D range fade; muting, pausing, fading

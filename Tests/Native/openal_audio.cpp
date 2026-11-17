@@ -666,7 +666,10 @@ void testManager(OpenALAudioManager &audio)
 	const Levels farL = frame(audio, 3);
 	frame(audio, 30);
 	std::printf("3D distance 50: %.0f, 400: %.0f (ratio %.3f)\n", nearL.total(), farL.total(), farL.total() / nearL.total());
-	check(near(farL.total() / nearL.total(), 50.0 / 400.0, 0.03), "at 8 times MinRange, an eighth of the level (Miles' rolloff)");
+	// (OpenAL's inverse distance clamped model as the device sets it up; Miles'
+	// own output was not measured, so this checks the device, not Miles.)
+	check(near(farL.total() / nearL.total(), 50.0 / 400.0, 0.03),
+		"at 8 times MinRange, an eighth of the level (OpenAL's inverse distance model, MinRange as reference)");
 	// A stereo file asked for as a 3D sound is refused, as Miles refused it.
 	const UnsignedInt refused = audio.getStatistics().stereoPositionalRefused;
 	playAt("NativeStereoWorld", 10, 10);
@@ -1066,6 +1069,35 @@ void testPitchShift(OpenALAudioManager &audio)
 	check(near(pitch3D, 1.5, 1e-6) && frames3D >= 19 && frames3D <= 21, "a 3D sound's PitchShift applies: 1 s plays 0.67 s");
 }
 
+// A loop with a Delay (MilesAudioManager::startNextLoop): each pass is
+// requested again after its delay, and the sound counts as playing meanwhile.
+void testDelayedLoop(OpenALAudioManager &audio)
+{
+	frame(audio, 2);
+	const UnsignedInt started = audio.getStatistics().samplesStarted;
+	AudioHandle h = play("NativeDelayedLoop");	// 0.1 s, LoopCount 2, Delay 200 ms
+	int starts[3] = { -1, -1, -1 };
+	int n = 0, endedAt = -1;
+	bool playingThroughout = true;
+	for (int f = 1; f <= 60 && endedAt < 0; ++f)
+	{
+		frame(audio);
+		const int now = int(audio.getStatistics().samplesStarted - started);
+		while (n < now && n < 3)
+			starts[n++] = f;
+		if (!audio.isCurrentlyPlaying(h))
+		{
+			// Not playing before the second pass started: the gap was not covered.
+			if (n < 2)
+				playingThroughout = false;
+			endedAt = f;
+		}
+	}
+	std::printf("delayed loop: started at frames %d and %d (%d starts), ended at %d\n", starts[0], starts[1], n, endedAt);
+	check(n == 2 && starts[0] >= 6 && starts[1] - starts[0] >= 3 + 6 && endedAt > starts[1] && playingThroughout,
+		"Delay 200 ms: the first pass after 6 frames, the second 0.1 s + 200 ms later (re-requested), then it ends");
+}
+
 // The null backend: a real device, real time.
 void testNullDevice(OpenALAudioManager &audio)
 {
@@ -1156,6 +1188,7 @@ const char kSoundEffects[] =
 	"AudioEvent NativeMissing\r\n  Sounds = nmissing\r\nEnd\r\n"
 	"AudioEvent NativeLevelBase\r\n  Sounds = nlevel\r\n  Control = LOOP\r\n  LoopCount = 0\r\n  Priority = LOW\r\nEnd\r\n"
 	"AudioEvent NativeEvictPortions\r\n  Attack = nevict1\r\n  Sounds = nevict2\r\n  Decay = nevict3\r\nEnd\r\n"
+	"AudioEvent NativeDelayedLoop\r\n  Sounds = nshort\r\n  Control = LOOP\r\n  LoopCount = 2\r\n  Delay = 200 200\r\nEnd\r\n"
 	"AudioEvent NativePitched2D\r\n  Sounds = nworld\r\n  PitchShift = 50 50\r\nEnd\r\n"
 	"AudioEvent NativePitched3D\r\n  Sounds = nworld\r\n  Type = WORLD EVERYONE\r\n  Priority = CRITICAL\r\n  MinRange = 50\r\n"
 	"  MaxRange = 2000\r\n  PitchShift = 50 50\r\nEnd\r\n"
@@ -1234,6 +1267,7 @@ int run(const char *mp3Path, bool loopbackOnly)
 	testEvictionOfAttachedBuffer(*audio);
 	testMusicPasses(*audio);
 	testPitchShift(*audio);
+	testDelayedLoop(*audio);
 	testStalledUpdate(*audio);
 	if (!loopbackOnly)
 		testNullDevice(*audio);

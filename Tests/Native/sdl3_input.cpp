@@ -285,7 +285,13 @@ void testTables()
 			++missing;
 		}
 	std::printf("SDL: %d scan codes mapped to %d key codes\n", mapped, int(uses.size()));
-	check(missing == 0, "every KeyDefs.h key has an SDL scan code");
+	// KEY_KANJI (DIK_KANJI, 0x94) has no SDL scan code (NEC PC-98's key; on a
+	// Japanese 106/109 keyboard the half/full width key is the grave key's
+	// position, DIK_GRAVE / KEY_TICK, under both). KEY_CIRCUMFLEX is 0x90, also
+	// DIK_PREVTRACK: reached only through the media previous track key (a
+	// Japanese keyboard's ^ is the key at '=': KEY_EQUAL, as under DirectInput).
+	check(missing == 0 && uses.count(KEY_KANJI) == 0 && SDL3Keyboard::translateScancode(SDL_SCANCODE_MEDIA_PREVIOUS_TRACK) == KEY_CIRCUMFLEX,
+		"every KeyDefs.h key but KEY_KANJI has an SDL scan code (KEY_CIRCUMFLEX through the previous track key only)");
 	bool unique = true;
 	for (const std::pair<const int, int> &u : uses)
 		if (u.second != 1 && u.first != KEY_BACKSLASH)

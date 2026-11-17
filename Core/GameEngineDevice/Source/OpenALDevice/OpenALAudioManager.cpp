@@ -1445,8 +1445,9 @@ void OpenALAudioManager::openDevice()
 			m_selectedProvider = opened;
 	}
 
-	// Miles' 3D rolloff: full volume up to the minimum distance, then halved
-	// with each doubling, no further attenuation beyond the maximum.
+	// The 3D rolloff: full volume up to the minimum distance, then halved with
+	// each doubling, no further attenuation beyond the maximum (the inverse
+	// distance law Miles' 3D providers document; their output was not compared).
 	alDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
 
 	m_efx = FALSE;
@@ -2094,9 +2095,10 @@ void OpenALAudioManager::closeSample(OpenALCachedSample *sample)
 	}
 }
 
-// AudioFileCache::freeEnoughSpaceForSample: unused files first, then those of
-// lower priority than FORSAMPLE's, until NEEDED bytes are free; nothing is
-// freed if that is not enough.
+// AudioFileCache::freeEnoughSpaceForSample's rules: unused files first, then
+// those in use of lower priority than FORSAMPLE's, until NEEDED bytes are
+// free; nothing is freed if that is not enough. Within each kind the oldest
+// go first (Miles walks its hash map: another order).
 Bool OpenALAudioManager::freeCacheSpace(UnsignedInt needed, const OpenALCachedSample &forSample)
 {
 	std::vector<OpenALCachedSample *> toFree;

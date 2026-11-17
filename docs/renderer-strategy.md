@@ -2,9 +2,9 @@
 
 Status: study only (batch 12). The chosen option, (d), is designed in
 [renderer-backend-design.md](renderer-backend-design.md) (batch 28): the
-backend seam is the set of Direct3D 8 device calls the engine makes (54
+backend seam is the set of Direct3D 8 device calls the engine makes (52
 device methods, 11 `IDirect3D8` methods, the resources' lock and describe
-methods), not the `DX8Wrapper` API; the interface (`rb::Device`) and an
+methods; counted by receiver in batch 29), not the `DX8Wrapper` API; the interface (`rb::Device`) and an
 offscreen software reference backend exist behind `RTS_BUILD_RENDER_BACKEND`,
 and the first real backend recommended there is OpenGL 3.3 core. That
 document's section 1 re-measures the numbers below with comments removed

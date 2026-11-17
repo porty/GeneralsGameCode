@@ -1,9 +1,10 @@
 # Renderer backend design (phase 3a)
 
-Status: batch 28, 2026-11-18. The interface (`rb::Device`) and an offscreen
-software reference backend exist as a library behind the default-off CMake
-option `RTS_BUILD_RENDER_BACKEND`; nothing in the game or the Windows builds
-uses them yet. This document records how the engine reaches the renderer
+Status: batch 28, 2026-11-18, with batch 29's review fixes (the same day;
+`headless-milestone.md`, batch 29, lists what changed and why). The
+interface (`rb::Device`) and an offscreen software reference backend exist
+as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
+nothing in the game or the Windows builds uses them yet. This document records how the engine reaches the renderer
 today (measured on this tree), where the backend seam is and why, the
 interface, what of Direct3D 8's fixed-function pipeline a backend has to
 emulate, the recommended first real backend, the software backend and its
@@ -14,26 +15,38 @@ The decision recorded in [renderer-strategy.md](renderer-strategy.md) and the
 handoff is option (d), a new backend interface. This study keeps that
 decision but moves the seam: the evidence below shows that the
 `DX8Wrapper` API is neither narrow nor complete, and that the layer below
-which only GPU calls remain is the set of Direct3D 8 device calls the engine
-makes, about 80 of them.
+which only GPU calls remain is the set of Direct3D 8 calls the engine makes:
+52 device methods, 11 `IDirect3D8` methods and about a dozen resource
+methods.
 
 ## 1. How the engine reaches the renderer
 
-Measured with grep over the renderer library (`Core/Libraries/Source/WWVegas/WW3D2`
-and Zero Hour's `GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2`, 34 more
-units: meshes, shaders, materials, scene, camera, particles, 2D) and the W3D
-device (`Core/GameEngineDevice`, `GeneralsMD/Code/GameEngineDevice`), with
-`//` and `/* */` comments removed first (a small stripper, string literals
-kept). Counts are source occurrences, not runtime calls. The state lists also
-exclude `dx8wrapper.cpp`'s debug name tables (its lines 3800-4445, which name
-every D3D8 enumerator). `renderer-strategy.md`'s 76 render states, 31 stage
-states and 26 combiner operations counted those tables and comments, and its
-220 raw device uses did not include Zero Hour's WW3D2 directory; counted with
-comments, this tree has 2,522 `DX8Wrapper::` sites and 230 device accesses.
-The measurement is `python3 -I Tests/Native/tools/d3d8_usage.py . D3D8_H`
-(the SDK's or MinGW's `d3d8.h` for the interfaces' method names; methods are
-matched by name, so a name two interfaces share, such as `GetDeviceCaps`,
-counts for both).
+Measured by `python3 -I Tests/Native/tools/d3d8_usage.py . D3D8_H` (D3D8_H
+is a `d3d8.h` for the interfaces' method names: MinGW's
+`/usr/i686-w64-mingw32/include/d3d8.h`) over the renderer library
+(`Core/Libraries/Source/WWVegas/WW3D2` plus the game's own WW3D2 directory:
+meshes, shaders, materials, scene, camera, particles, 2D) and the W3D device
+(`Core/GameEngineDevice` plus the game's), for Zero Hour and for vanilla
+Generals; the numbers below are Zero Hour's, Generals' differ only in
+`DX8Wrapper::` sites (2,319 and 192 methods) and call the same D3D8 methods.
+What is counted is live source text: comments removed (string literals
+kept), and the preprocessor blocks no build compiles (`#if 0`, `#ifdef
+PRE_TRANSFORM_VERTEX`); other conditionals count in all their branches. The
+state lists also exclude `dx8wrapper.cpp`'s debug name tables (its lines
+3800-4445, which name every D3D8 enumerator). A method's count is the number
+of call sites whose *receiver* is that interface (the device as
+`_Get_D3D_Device8()->`, `DX8CALL(...)`, `m_pDev`, `pDev`, `device`,
+`D3DDevice`; `IDirect3D8` as `D3DInterface`, `Direct3D`, `d3d8Interface`,
+`DX8CALL_D3D(...)`; `--receivers` lists every receiver of a D3D8 method
+name, to check the list). Batch 28's version matched method names alone and
+so counted `m_2DRender->Reset`, DirectInput's `CreateDevice`,
+`pRoad->GetIndices` and `data->Clear` as device calls (54 methods, `Reset`
+22, `Clear` 11); it also missed `GetAdapterCount` (MinGW's header pads the
+names) and counted `ProcessVertices`, whose only calls are under `#ifdef
+PRE_TRANSFORM_VERTEX` (`BaseHeightMap.h` defines `no_PRE_TRANSFORM_VERTEX`).
+`renderer-strategy.md`'s 76 render states, 31 stage states and 26 combiner
+operations counted the debug tables and comments, and its 220 raw device
+uses did not include Zero Hour's WW3D2 directory.
 
 ### The layers
 
@@ -47,9 +60,9 @@ GameClient (Display, Drawable, InGameUI, TerrainVisual)        engine, platform-
       StreakLineClass, Render2DClass, DazzleRenderObjClass, ...
         DX8MeshRenderer / DX8PolygonRenderer / DX8FVFCategoryContainer, SortingRendererClass
           ShaderClass::Apply, VertexMaterialClass::Apply, TextureClass::Apply, LightEnvironmentClass
-            DX8Wrapper (state cache, transforms, lights, buffers, draws)   2,471 call sites, 193 methods
+            DX8Wrapper (state cache, transforms, lights, buffers, draws)   2,333 call sites, 193 methods
               DX8CALL(...) -> IDirect3DDevice8                            the device calls
-    ...and directly, around DX8Wrapper:                            220 _Get_D3D_Device8 sites in 24 files
+    ...and directly, around DX8Wrapper:                            212 _Get_D3D_Device8 sites in 23 files
       terrain (HeightMap, BaseHeightMap, TerrainTex, W3DTerrainBackground), water (W3DWater, wave
       shaders), shadows (W3DProjectedShadow: render-to-texture projection; W3DVolumetricShadow:
       stencil volumes), W3DShroud, W3DSmudge, W3DSnow (point sprites), W3DTreeBuffer (vertex shader),
@@ -67,14 +80,14 @@ device.
 
 | Measure | Value |
 | --- | ---: |
-| `DX8Wrapper::` call sites / distinct methods | 2,471 / 193 |
-| Most used (with comments) | `Set_DX8_Texture_Stage_State` 701, `Set_DX8_Render_State` 223, `_Get_D3D_Device8` 230, `Set_Texture` 117, `Set_Shader` 76, `Set_Material` 61, `Apply_Render_State_Changes` 61, `Draw_Triangles` 53, `Set_Transform` 52 |
-| Where the stage states are set | W3DShaderManager 433, TerrainTex 197, W3DWater 38, dx8wrapper 33, W3DSmudge 12, ... |
-| Files using the device directly (`_Get_D3D_Device8`, `IDirect3DDevice8`) | 24 (14 W3D device files, 10 in WW3D2: the wrapper, caps, buffers, the web browser, `ww3d.cpp`) |
-| `IDirect3DDevice8` methods called (of 94 besides `QueryInterface`/`AddRef`/`Release`) | **54**: `SetRenderState` 89, `SetTextureStageState` 85, `SetTexture` 72, `SetVertexShader` 24, `SetPixelShader` 22, `Reset` 22, `SetStreamSource` 15, `DeletePixelShader` 15, `DrawPrimitiveUP` 13, `SetVertexShaderConstant` 12, `SetIndices` 12, `SetTransform` 11, `DrawIndexedPrimitive` 11, `Clear` 11, `SetPixelShaderConstant` 10, `TestCooperativeLevel` 8, `SetRenderTarget` 7, `UpdateTexture` 5, `CreatePixelShader` 5, `ShowCursor` 4, `GetRenderTarget` 4, `GetRenderState` 4, `GetDepthStencilSurface` 4, `CreateImageSurface` 4, `GetDeviceCaps` 3, `CopyRects` 3, `SetCursorProperties` 2, `ResourceManagerDiscardBytes` 2, `ProcessVertices` 2, `Present` 2, `LightEnable` 2, `GetTransform` 2, `GetDisplayMode` 2, `GetBackBuffer` 2, `DeleteVertexShader` 2, `CreateVertexBuffer` 2, `CreateTexture` 2, `CreateIndexBuffer` 2, and once each `ValidateDevice`, `SetViewport`, `SetMaterial`, `SetLight`, `SetGammaRamp`, `SetCursorPosition`, `SetClipPlane`, `GetViewport`, `GetIndices`, `GetFrontBuffer`, `GetAvailableTextureMem`, `EndScene`, `DrawPrimitive`, `CreateVertexShader`, `CreateAdditionalSwapChain`, `BeginScene` |
-| `IDirect3D8` methods called (of 13) | 11: adapter count, identifier, mode count/enumeration, display mode, device type/format/depth-stencil/multisample checks, caps, `CreateDevice` |
-| Resource methods called | textures/surfaces: `LockRect`/`UnlockRect` (20/22), `GetSurfaceLevel` 19, `GetLevelCount` 15, `GetLevelDesc` 7, `GetDesc`, `SetLOD` 4, `Get/SetPriority`, `UnlockBox`; buffers: `Lock`/`Unlock` (58/49), `GetDesc`; swap chain: `Present`, `GetBackBuffer` |
-| D3DX (not a GPU API) | `D3DXFilterTexture` 6, `D3DXCreateTexture` 4, `D3DXAssembleShader` 4, `D3DXLoadSurfaceFromSurface` 3, `D3DXGetFVFVertexSize` 3, `D3DXGetErrorStringA` 2, `D3DXCreateTextureFromFileExA` 1; the math is `Utility/d3dx8math_compat.h` natively already |
+| `DX8Wrapper::` call sites / distinct methods | 2,333 / 193 |
+| Most used | `Set_DX8_Texture_Stage_State` 690, `Set_DX8_Render_State` 231, `_Get_D3D_Device8` 202 (212 with the unqualified uses inside the wrapper), `Set_Texture` 119, `Set_Transform` 81, `Set_Shader` 76, `Set_Material` 63, `Draw_Triangles` 58 |
+| Where the stage states are set (`Set_DX8_Texture_Stage_State` and `SetTextureStageState` sites) | W3DShaderManager 436, TerrainTex 119, W3DWater 93, shader.cpp 32, mapper.cpp 29, dx8wrapper 17, ... |
+| Files using the device directly (`_Get_D3D_Device8`, `IDirect3DDevice8`) | 23 by file name (14 W3D device files, 9 in WW3D2: the wrapper, caps, buffers, the web browser, `ww3d.cpp`) |
+| `IDirect3DDevice8` methods called (of 94 besides `QueryInterface`/`AddRef`/`Release`) | **52**, 483 call sites: `SetRenderState` 89, `SetTextureStageState` 85, `SetTexture` 72, `SetPixelShader` 22, `SetVertexShader` 22, `DeletePixelShader` 15, `DrawPrimitiveUP` 13, `SetStreamSource` 13, `SetIndices` 12, `SetVertexShaderConstant` 12, `DrawIndexedPrimitive` 11, `SetTransform` 11, `SetPixelShaderConstant` 9, `TestCooperativeLevel` 8, `SetRenderTarget` 7, `CreateVertexBuffer` 6, `CreateIndexBuffer` 5, `CreatePixelShader` 5, `UpdateTexture` 5, `CreateImageSurface` 4, `CreateTexture` 4, `GetDepthStencilSurface` 4, `GetRenderState` 4, `GetRenderTarget` 4, `ShowCursor` 4, `CopyRects` 3, 2 each `DeleteVertexShader`, `GetDeviceCaps`, `GetDisplayMode`, `GetTransform`, `LightEnable`, `Present`, `ResourceManagerDiscardBytes`, `SetCursorProperties`, and once each `BeginScene`, `Clear`, `CreateAdditionalSwapChain`, `CreateVertexShader`, `DrawPrimitive`, `EndScene`, `GetAvailableTextureMem`, `GetBackBuffer`, `GetFrontBuffer`, `GetViewport`, `Reset`, `SetClipPlane`, `SetCursorPosition`, `SetGammaRamp`, `SetLight`, `SetMaterial`, `SetViewport`, `ValidateDevice`. Each count is call sites in the source, not calls at run time: the wrapper's one `SetRenderState` site runs for every render state change |
+| `IDirect3D8` methods called (of 13) | 11: `CheckDeviceFormat` 4, `GetAdapterIdentifier` 4, `EnumAdapterModes` 3, 2 each `CheckDeviceMultiSampleType`, `CheckDeviceType`, `CreateDevice`, `GetAdapterModeCount`, `GetDeviceCaps`, once each `CheckDepthStencilMatch`, `GetAdapterCount`, `GetAdapterDisplayMode` (not `GetAdapterMonitor`, `RegisterSoftwareDevice`) |
+| Resource methods called | textures/surfaces: `LockRect`/`UnlockRect`, `GetSurfaceLevel`, `GetLevelCount`, `GetLevelDesc`, `GetDesc`, `SetLOD`, `Get/SetPriority`, `LockBox`/`UnlockBox`; buffers: `Lock`/`Unlock`, `GetDesc`; swap chain: `Present`, `GetBackBuffer` (not counted by receiver: the receivers are many local variables) |
+| D3DX (not a GPU API) | **9** functions: `D3DXFilterTexture` 5, `D3DXAssembleShader` 4, `D3DXCreateCubeTexture` 4, `D3DXCreateTexture` 4, `D3DXLoadSurfaceFromSurface` 3, `D3DXCreateVolumeTexture` 2, `D3DXGetErrorStringA` 2, `D3DXCreateTextureFromFileExA` 1, `D3DXGetFVFVertexSize` 1. `D3DXCreateCubeTexture` (dx8wrapper.cpp:2663-2746) and `D3DXCreateVolumeTexture` (:2800-2823) are live, so cube and volume textures are created through D3DX. The math is `Utility/d3dx8math_compat.h` natively already |
 | Render states set | 53: alpha blend/test (`ALPHABLENDENABLE`, `ALPHAFUNC`, `ALPHAREF`, `ALPHATESTENABLE`, `SRCBLEND`, `DESTBLEND`, `BLENDOP`), depth (`ZENABLE`, `ZFUNC`, `ZWRITEENABLE`, `ZBIAS`: 8 in `dx8renderer.cpp`), stencil (all 8), fog (`FOGENABLE`, `FOGCOLOR`, `FOGSTART`, `FOGEND`, `FOGTABLEMODE`, `FOGVERTEXMODE`, `RANGEFOGENABLE`), lighting (`LIGHTING`, `AMBIENT`, 4 material sources, `COLORVERTEX`, `NORMALIZENORMALS`, `SPECULARENABLE`), `CULLMODE`, `FILLMODE`, `SHADEMODE`, `DITHERENABLE`, `CLIPPING`, `COLORWRITEENABLE`, `TEXTUREFACTOR`, `WRAP0` (W3DWater), `SOFTWAREVERTEXPROCESSING`, `PATCHSEGMENTS`, point sprites (`POINTSIZE*`, `POINTSCALE*`, `POINTSPRITEENABLE`; W3DSnow). Only in commented-out code: `LOCALVIEWER`, `VERTEXBLEND`, `WRAP1-7`, `CLIPPLANEENABLE` (W3DWater's clip plane) |
 | Texture stage states set | 27 (all but `MIPMAPLODBIAS`, `MAXMIPLEVEL`, `ALPHAARG0`, `RESULTARG`), with `TCI_PASSTHRU`, `TCI_CAMERASPACEPOSITION`, `TCI_CAMERASPACENORMAL`, `TCI_CAMERASPACEREFLECTIONVECTOR` and `TTFF_COUNT2/COUNT3/PROJECTED` |
 | Combiner operations | 17 of 26: `DISABLE`, `SELECTARG1/2`, `MODULATE`, `MODULATE2X`, `ADD`, `ADDSIGNED`, `ADDSIGNED2X`, `SUBTRACT`, `ADDSMOOTH`, `BLENDTEXTUREALPHA`, `BLENDCURRENTALPHA`, `MODULATEALPHA_ADDCOLOR`, `BUMPENVMAP`, `BUMPENVMAPLUMINANCE`, `DOTPRODUCT3`, `MULTIPLYADD`; arguments `DIFFUSE`, `CURRENT`, `TEXTURE`, `TFACTOR` with `COMPLEMENT` and `ALPHAREPLICATE` |
@@ -83,7 +96,7 @@ device.
 | Vertex formats | FVF bits `XYZ`, `XYZRHW`, `XYZB4` with `LASTBETA_UBYTE4`, `NORMAL`, `DIFFUSE`, `SPECULAR`, `TEX1-8`, `TEXCOORDSIZE1-4`; primitive types: triangle lists, strips, fans; point lists (W3DSnow only) |
 | Programmable | 16 shader sources (`.nvp`/`.nvv`: terrain, road and noise variants, trees, water waves, motion blur, monochrome) loaded at run time as compiled `.pso`/`.vso` from the shader archives; 4 pixel shaders assembled at run time (`D3DXAssembleShader`: three in W3DWater, one in the frame capture) |
 | Render to texture | `Create_Render_Target`/`Set_Render_Target`: W3DProjectedShadow (shadow decals), W3DWater (reflection), texproject (projectors), the frame capture; depth textures for shadow maps (`Set_Shadow_Map`) |
-| Other | `WRAP0` only in W3DWater; user clip planes only in the wrapper (W3DWater's use is commented out); `ProcessVertices` in HeightMap; the 3 `D3DUSAGE_DYNAMIC` buffer users (shadows, snow, water) plus the dynamic VB/IB pools |
+| Other | `WRAP0` only in W3DWater; user clip planes only in the wrapper (W3DWater's use is commented out); `ProcessVertices` only under `#ifdef PRE_TRANSFORM_VERTEX`, which no build defines (so nothing to plan for); the `D3DUSAGE_DYNAMIC` buffer users (W3DProjectedShadow, W3DVolumetricShadow, W3DSnow, W3DWater) plus the dynamic VB/IB pools (dx8vertexbuffer, dx8indexbuffer) |
 
 Each of these is the source of a row in section 4's emulation list.
 
@@ -107,7 +120,7 @@ concepts to D3D8 state, and duplicates them.
   (`TextureBaseClass::D3DTexture`, `DX8VertexBufferClass::VertexBuffer`,
   `SurfaceClass::D3DSurface`), so a backend at this level still speaks D3D8
   types;
-- 220 call sites (230 with comments) in 24 files bypass it: the terrain, water, shadow, shroud,
+- 212 call sites in 23 files bypass it: the terrain, water, shadow, shroud,
   smudge, snow, tree and shader manager code holds the device and calls it
   directly (`DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(...)`).
   Routing them through the wrapper is a rewrite of the W3D device, touching
@@ -116,7 +129,7 @@ concepts to D3D8 state, and duplicates them.
   enumeration of name strings, the state cache.
 
 **(C) The device calls (chosen).** Every path, through the wrapper or around
-it, ends in the same 54 `IDirect3DDevice8` methods, 11 `IDirect3D8` methods
+it, ends in the same 52 `IDirect3DDevice8` methods, 11 `IDirect3D8` methods
 and about a dozen resource methods. Their semantics are fixed by the D3D8
 specification; their arguments are numbers, enumerators, plain structs and
 resource handles; state changes are (enumerator, value) pairs through two
@@ -130,7 +143,7 @@ So `rb::Device` is defined at level (C), in backend-neutral types. Upstream's
 `DX8Wrapper`'s state cache, `ShaderClass`, `VertexMaterialClass`, the
 texture loader and the mesh renderers stay above it unchanged.
 
-The 80-odd methods are not a D3D8 emulation in the sense of option (c) of
+The 75-odd methods are not a D3D8 emulation in the sense of option (c) of
 the strategy study: there is no COM, no `HRESULT`, no `D3DX`, no device
 enumeration beyond what the engine reads, and only the subset the engine
 uses. It is an interface whose semantics are D3D8's because the engine's
@@ -147,10 +160,23 @@ state machine is D3D8's.
   operations, address modes, filters, FVF bits, lock and usage flags,
   primitive and transform types have their D3D8 numeric values. Plain data
   (`Matrix4`, `Viewport`, `Material`, `Light`, `Rect`, `Box`) has D3D8's
-  layout. `Caps` holds the `D3DCAPS8` fields DX8Caps and `getChipset` read;
+  layout (sizes and every field's offset checked against D3D8's). `Caps`
+  holds the `D3DCAPS8` fields the engine reads (DX8Caps, `getChipset`,
+  texturefilter.cpp's filter caps, textureloader.cpp's aspect ratio, the
+  shadow code's `COLORWRITEENABLE`, gamma, N-patches, w fog);
   `AdapterIdentity` the identifier fields. Resources are handles
   (`TextureHandle`, `BufferHandle`, `ShaderHandle`): small integers in
-  creation order.
+  creation order. Because D3D8's `SetVertexShader(DWORD)` (and
+  `DX8Wrapper::Set_Vertex_Shader`, dx8wrapper.h:716-724, with its
+  `Vertex_Shader` member) carries an FVF code *or* a shader handle in one
+  DWORD, and handle ids collide with FVF codes (id 2 is `D3DFVF_XYZ`, 4 is
+  `D3DFVF_XYZRHW`), `Types.h` also defines the encoding the adapter hands
+  the engine: `vertexShaderCode(handle)` = `(id << 1) | 1`, disjoint from
+  every FVF code by bit 0 (`D3DFVF_RESERVED0`, which no FVF sets), as D3D8
+  runtimes do (DXVK's d3d8 the same way, Wine with a range above
+  0xF0000000); `setVertexShaderCode(device, dword)` splits it back into
+  `setFvf` / `setVertexShader`. Pixel shader handles travel alone
+  (`SetPixelShader`), so they need no tag beyond 0 meaning none.
 - `Device.h`: `rb::Device`, an abstract class. Groups: adapter and caps;
   lifetime and presentation (`reset` = `CreateDevice`/`Reset`, `status` =
   `TestCooperativeLevel`, begin/end scene, present, gamma ramp); resources
@@ -172,13 +198,29 @@ state machine is D3D8's.
 
 Decisions and reasons:
 
-1. **D3D8 numeric values.** `DX8Wrapper` indexes `RenderStates[256]` and
-   `TextureStageStates[stage][32]` by D3D8 value and the 24 bypassing files
-   pass D3D8 enumerators; equal values mean wiring is a type change, not a
-   translation table, and a DX8 backend (Windows) is a cast. Checked against
-   the SDK headers by `native_render_backend_d3d8_values` (section 7).
-2. **WW3DFormat values for formats.** The engine's texture code already
-   chooses formats in `WW3DFormat` (`formconv.cpp` maps them to D3D8).
+1. **D3D8 numeric values for states.** `DX8Wrapper` indexes
+   `RenderStates[256]` and `TextureStageStates[stage][32]` by D3D8 value and
+   the 23 bypassing files pass D3D8 enumerators; equal values mean that for
+   render states, stage states, blend/compare/stencil/address/filter
+   values, FVF bits, lock and usage flags, primitive and transform types,
+   wiring is a type change, not a translation table, and a DX8 backend
+   (Windows) is a cast. Checked against the SDK headers by
+   `native_render_backend_d3d8_values` (section 7). **Not for formats** (2).
+2. **WW3DFormat values for formats; the shim translates.** The engine's
+   texture code chooses formats in `WW3DFormat` (`formconv.cpp` maps them to
+   D3D8), and `rb::Format` has its values. But `D3DFORMAT` itself cannot be
+   given the `rb` values: `ddsfile.cpp:90` casts a file's FourCC to
+   `D3DFORMAT` (`D3DFMT_DXT1` is `MAKEFOURCC('D','X','T','1')`), and the
+   engine names formats `rb::Format` does not have (`Q8W8V8U8`, `V16U16`,
+   `W11V11U10`, `UYVY`, `YUY2`: only in the debug name functions,
+   dx8wrapper.cpp:854-858 and assetmgr.cpp; `INDEX16`, the index buffers'
+   format, which is `BufferKind::Index16` here). So the D3D8 shim keeps the
+   real `D3DFMT_*` values and translates at the seam with `formconv.cpp`'s
+   tables (`D3DFormat_To_WW3DFormat`, `WW3DFormat_To_D3DFormat`). The policy
+   for a `D3DFORMAT` with no `rb::Format`: `CheckDeviceFormat` answers
+   unsupported and `CreateTexture` fails with `D3DERR_INVALIDCALL`, which the
+   engine already handles (DX8Caps asks before it uses the bump formats);
+   no new `rb::Format` is added for formats the engine never creates.
 3. **Handles, not interface pointers.** No reference counting in the
    interface (the engine's own classes own their resources and the adapter
    keeps COM-style counts where the engine relies on them), and a recorded
@@ -191,14 +233,27 @@ Decisions and reasons:
    wiring step (section 8), so Windows pays nothing.
 5. **Not in the interface:** the hardware cursor (`SetCursorProperties`,
    `ShowCursor`, `SetCursorPosition`: the platform layer's, SDL3Mouse),
-   `D3DX` (a CPU library: mip filtering, surface conversion, shader
-   assembly; it goes into the adapter, natively), the registry and device
-   name strings, `ValidateDevice` (answered from caps), `ProcessVertices`
-   (one use in HeightMap; the adapter runs it on the CPU through the
-   backend's vertex transform or HeightMap's fallback).
-6. **Single-threaded**, as the engine creates the D3D8 device (no
-   `D3DCREATE_MULTITHREADED`); the texture loader's thread only prepares
-   system-memory surfaces.
+   `D3DX` (a CPU library: mip filtering, surface conversion, cube and volume
+   texture creation, shader assembly; it goes into the adapter, natively),
+   the registry and device name strings, `ValidateDevice` (answered from
+   caps). `ProcessVertices` needs nothing: no build compiles its calls.
+6. **One device thread, but locks live across threads and frames.** The
+   engine creates the D3D8 device without `D3DCREATE_MULTITHREADED` and
+   calls it from the main thread. The texture loader, though, writes into
+   *locked device memory* from its own thread (verified in
+   textureloader.cpp): `TextureLoadTaskClass::Begin_Load` (main thread,
+   from `TextureClass::Apply` via `Request_Background_Loading`) creates a
+   `D3DPOOL_MANAGED` texture (`USE_MANAGED_TEXTURES` is defined) and
+   `LockRect`s every level (`Lock_Surfaces`, :1632); the loader thread's
+   `Load` (`LoaderThreadClass::Thread_Function`, :974) decodes the mip
+   levels through those pointers; `End_Load` unlocks on the main thread in
+   a later `TextureLoader::Update`, frames having been drawn and presented
+   meanwhile. So a backend's `lockTexture` pointer must stay valid until
+   `unlockTexture` whatever happens in between (other draws, `present`, a
+   new frame) and be writable from another thread while the device is used
+   on the main one: CPU staging memory owned by the lock, not a slot of a
+   per-frame ring, uploaded at unlock. The software device's level storage
+   satisfies this; a GL backend's must be designed for it.
 
 ## 4. What a backend must emulate of D3D8's fixed-function pipeline
 
@@ -210,12 +265,12 @@ software backend does with it.
 | Vertex formats | FVF decoding: position (`XYZ`, pretransformed `XYZRHW`, `XYZB1-5` blend weights with `LASTBETA_UBYTE4` indices), normal, point size, diffuse and specular `D3DCOLOR` (BGRA bytes), up to 8 texture coordinate sets of 1-4 floats; strides; `DrawPrimitiveUP` resets stream 0 | yes, except blend weights (counted) |
 | Transform | row vectors, `v * World * View * Projection`; normals by the inverse transpose of world-view; `NORMALIZENORMALS` | yes |
 | Clipping | homogeneous near (`z >= 0`) and far (`z <= w`) planes, guard band; user clip planes in world space (`CLIPPLANEENABLE`: the wrapper supports them, no live caller); pretransformed vertices are only scissored | yes |
-| Lighting | per vertex in camera space: `emissive + ambient * RS_AMBIENT + sum(atten * spot * (ambient * La + diffuse * Ld * max(N.L, 0)))`, alpha from the diffuse source; directional, point (range, `1/(a0 + a1 d + a2 d^2)`), spot (theta/phi/falloff); material sources (`COLOR1`/`COLOR2`/`MATERIAL`) gated by `COLORVERTEX` and the vertex having the color; specular (the game never sets `LOCALVIEWER`, so D3D8's default, a local viewer, applies); without lighting the vertex colors pass (white / black when absent) | yes; the non-local view vector, (0,0,-1), is unverified and unused |
-| Texture coordinates | `TEXCOORDINDEX` set selection and generation (`TCI_*` camera-space position, normal, reflection); coordinates padded with 1 then 0; texture matrices per stage (`TTFF_COUNTn`, `PROJECTED`): a 2D coordinate is `(u, v, 1, 0)`, so a 2D transform's translation lives in the third row | yes (the third-row rule is a test) |
+| Lighting | per vertex in camera space: `emissive + ambient * RS_AMBIENT + sum(atten * spot * (ambient * La + diffuse * Ld * max(N.L, 0)))`, alpha from the diffuse source; directional, point (range, `1/(a0 + a1 d + a2 d^2)`), spot (theta/phi/falloff); material sources (`COLOR1`/`COLOR2`/`MATERIAL`) gated by `COLORVERTEX` and the vertex having the color; specular (the game never sets `LOCALVIEWER`, so D3D8's default, a local viewer, applies); lighting on with no normal in the FVF still lights, with N = 0 (emissive and ambient terms only; the vertex color is a material source, not passed through); without lighting the vertex colors pass (white / black when absent) | yes; the non-local view vector, (0,0,-1), is unverified and unused |
+| Texture coordinates | `TEXCOORDINDEX` set selection and generation (`TCI_*` camera-space position, normal, reflection); coordinates padded with 1 then 0; texture matrices per stage (`TTFF_COUNTn`): a 2D coordinate is `(u, v, 1, 0)`, so a 2D transform's translation lives in the third row. Generation and the matrices are vertex processing: pretransformed (`XYZRHW`) vertices bypass both and take their set as given (Wine's `compute_texture_matrix` returns identity for them); the `PROJECTED` divide is the rasterizer's and applies to both | yes (tests: the third-row rule on `XYZ` vertices, its absence on `XYZRHW`, `TCI` ignored there, the divide kept) |
 | Stage combiner | 8 stages, all 26 operations (17 used), arguments `DIFFUSE`/`CURRENT`/`TEXTURE`/`TFACTOR`/`SPECULAR`/`TEMP` with `COMPLEMENT`/`ALPHAREPLICATE`, `ARG0` for the triadic ops, `RESULTARG`; color and alpha separately; `DOTPRODUCT3` replicates into alpha; each stage saturates; stage 0's `CURRENT` is the diffuse color; a disabled color op ends the cascade; `BUMPENVMAP(LUMINANCE)` perturbs the next stage's coordinates by the 2x2 matrix (and scales its color) | yes; what an unbound stage's `TEXTURE` argument returns is not specified by D3D8 and W3D never relies on it (untextured shaders select `DIFFUSE`); the reference answers opaque white |
 | Sampling | point/linear magnification and minification, mipmaps (`MIPFILTER` none/point/linear, `MIPMAPLODBIAS`, `MAXMIPLEVEL`, `SetLOD`), anisotropic (used by the texture filter settings), wrap/clamp/border(`BORDERCOLOR`) per axis (mirror modes exist in D3D8, unused), cube maps (face selection as D3D), volume maps; texel centers at half-texel offsets; `WRAP0` cylindrical coordinate wrapping (W3DWater) | yes; anisotropic and cubic sample as linear, `WRAPn` not emulated (both counted) |
-| Formats | the 25 `WW3DFormat`s as textures: 8/16/24/32-bit RGB(A), L8/A8L8/A4L4, A8, DXT1-5 (DXT1's 1-bit alpha mode), signed bump formats; `P8` has no palette support anywhere in the game's paths | yes (P8 reads as luminance) |
-| Per pixel | specular add (`SPECULARENABLE`), fog (vertex or table mode; linear/exp/exp2; range fog; for pretransformed vertices or without vertex fog the specular alpha is the fog factor), alpha test on the 8-bit alpha, stencil (func, ref, mask, write mask, 8 ops incl. wrapping/saturating), depth (`ZFUNC`, `ZWRITEENABLE`, `ZBIAS` 0-16), blending (13 factors incl. `BOTHSRCALPHA`/`BOTHINVSRCALPHA`/`SRCALPHASAT`, 5 ops), `COLORWRITEENABLE`; dithering may be ignored | yes; `ZBIAS` is implementation-defined in D3D8: one unit is 256/2^24 of the depth range |
+| Formats | the 25 `WW3DFormat`s as textures: 8/16/24/32-bit RGB(A), L8/A8L8/A4L4, A8, DXT1-5 (DXT1's 1-bit alpha mode; the palettes as the DX8 SDK's pseudo-code computes them, with its rounding: `(2 c0 + c1 + 1) / 3`, `(6 a0 + a1 + 3) / 7`, `(4 a0 + a1 + 2) / 5`, the three-color mode's `(c0 + c1) / 2` unrounded; hardware differs in the low bits), signed bump formats; `P8` has no palette support anywhere in the game's paths | yes (P8 reads as luminance) |
+| Per pixel | specular add (`SPECULARENABLE`), fog: vertex fog on the eye distance \|z\| (W3D's right-handed camera has z < 0 in front; Wine: `abs(ec_pos.z)`) or the range with `RANGEFOGENABLE`; table fog on w (1/rhw) when the projection is a perspective one, else on the depth value z (D3D8's w-based fog needs `D3DPRASTERCAPS_WFOG` and a perspective projection; the projection set decides for pretransformed vertices too; Wine fogs pretransformed vertices on z always); linear/exp/exp2; for pretransformed vertices or without vertex fog the specular alpha is the fog factor; alpha test on the 8-bit alpha, stencil (func, ref, mask, write mask, 8 ops incl. wrapping/saturating), depth (`ZFUNC`, `ZWRITEENABLE`, `ZBIAS` 0-16), blending (13 factors, 5 ops; `SRCBLEND` `BOTHSRCALPHA`/`BOTHINVSRCALPHA` set the destination factor too, whatever `DESTBLEND` says; the engine uses neither), `COLORWRITEENABLE`; dithering may be ignored | yes; `ZBIAS` is implementation-defined in D3D8: one unit is 256/2^24 of the depth range |
 | Rasterization | D3D8/9 pixel centers on integer coordinates (GL and Vulkan sample at +0.5: a GPU backend shifts by half a pixel), top-left fill rule, culling by screen-space winding with y down (`CULL_CCW` default, W3D culls `CW`), flat shading from the first vertex (second for fans), `FILLMODE` wireframe/point | yes, except non-solid fill (counted) |
 | Primitives | triangle lists/strips/fans; point lists with point sprites and scale (W3DSnow); lines are not used | points not rasterized (counted) |
 | Render targets | render-to-texture (shadows, water reflection, projectors), separate depth-stencil surfaces and depth textures (shadow maps), `CopyRects`/`UpdateTexture`, front buffer read-back | yes |
@@ -281,18 +336,42 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   e.g. arm64); arithmetic is IEEE single (double for barycentrics) in a
   fixed order; positions snap to 1/16 pixel and coverage is decided with
   64-bit integer edge functions; colors quantize by round-to-nearest.
-  `std::sqrt` is exact; `std::pow`, `std::exp`, `std::cos`, `std::log2`
-  (specular, exp fog, spot cones, mip LOD) come from the C library, so
-  images that use them are pinned per platform (the pinned scenes avoid
-  specular and spot lights).
+  No C library transcendental is called: `std::sqrt` is exact, and log2
+  (mip LOD and the trilinear weight), exp (exp fog), pow (specular, spot
+  falloff) and cos (spot cones) come from `RenderBackend/DetMath.h`: exact
+  range reduction (`frexp`, `ldexp`, `floor`) and double-precision series
+  in a fixed order, the same bits on every IEEE-754 platform, within one
+  float ulp of glibc's (two for pow). Batch 28 called libm's, and log2f
+  reached the pinned images through the trilinear weights.
+  `native_render_backend_no_libm` fails if the library references any
+  libm transcendental symbol. The tests' own matrices take tan and sin of
+  their angles as hex-float constants. What remains platform-dependent is
+  IEEE single and double arithmetic itself (and the compiler not
+  contracting it: `-ffp-contract=off`), so the pins should hold on arm64;
+  that was not run.
+- **Validated** as the D3D8 runtime validates before a driver sees a call
+  (batch 29, after the review reproduced out-of-bounds accesses and
+  overflow): draws with a stride below the FVF's size, ranges outside their
+  buffers, more primitives than `maxPrimitiveCount`, no position or null
+  user-pointer vertices are refused and counted in `stats().invalidDraws`;
+  `primitiveVertexCount` is 64-bit; viewports clip to the target in 64-bit
+  arithmetic; pretransformed coordinates beyond 2^24 pixels are refused
+  (the setup's range); locks outside a level, a volume's front/back or a
+  compressed block grid fail; creation and `reset` fail, keeping the
+  previous buffers, when the back buffer cannot be created (0x0, beyond the
+  caps). Only a user-pointer draw's vertex memory is the caller's to size.
 - **What it does not do is counted**, never guessed: `stats()` has
   `unsupportedDraws` (points, lines, vertex or pixel shaders bound,
   non-solid fill) and `unsupportedStates` (vertex blending, `WRAPn`, point
   sprites, anisotropic/cubic filters). The tests assert both are zero for
   their scenes.
 - **Caps** report no shaders, 4 simultaneous textures, 8 blend stages, cube
-  and volume maps, bump mapping and `DOTPRODUCT3`, all 26 operations; the
-  adapter identity has vendor id 0, so `getChipset` classifies by caps.
+  and volume maps, bump mapping and `DOTPRODUCT3`, all 26 operations, point
+  and linear min/mag/mip filtering without anisotropy (anisotropic would
+  sample as linear and count as unsupported, and texturefilter.cpp chooses
+  it when reported), any aspect ratio, `COLORWRITEENABLE`, no fullscreen
+  gamma (the ramp is ignored), no N-patches, w fog; the adapter identity has
+  vendor id 0, so `getChipset` classifies by caps.
 
 `rb::Recorder` wraps any `rb::Device` and records every call as a line of
 text: handles as creation-ordered integers, floats as bit patterns, the
@@ -300,7 +379,20 @@ bytes written into a locked resource as an FNV-1a 64 digest at unlock, the
 bytes each draw consumes as a digest, and for each draw a `DrawRecord` (type,
 counts, FVF, bound textures, the 256 render states and 8x32 stage states,
 and a digest of the whole fixed-function state: transforms, material, enabled
-lights, viewport, target). `hash()` digests the stream; `write()` saves it.
+lights, viewport, target, enabled clip planes). `hash()` digests the stream;
+`write()` saves it (a new file: a link planted at the name is replaced, not
+written through). It reads nothing back from the device it wraps, so it can
+wrap a GPU backend: it keeps its own copy of every buffer (a buffer lock
+hands the caller the copy, the unlock copies the locked range to the
+device's lock; draws digest from the copies, never read-locking a
+write-only dynamic buffer) and of the state set through it, taken from the
+device once at construction and after each successful `reset` (D3D8's
+defaults: nothing bound, the default lights). A `DISCARD` lock zero-fills
+the copy (a texture's `DISCARD` lock its locked region) so whatever the
+device's memory held never reaches a digest; bytes outside a `DISCARD`
+lock's range then read as zero in later draw digests, and are undefined in
+the device, as in D3D8. A texture lock is the device's memory; its digest
+reads what the caller left there.
 
 ## 7. Tests
 
@@ -308,32 +400,55 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
 (`Tests/Native/render_backend.cmake`); pins in
 `Tests/Native/Data/render_backend_golden.txt` (`NAME IMAGE-HASH STREAM-HASH`).
 
-- `native_render_backend` (`Tests/Native/render_backend.cpp`): 56 checks
-  with values worked out by hand: the top-left rule (a right triangle covers
-  exactly the 10 pixels with x + y < 4; a quad split along either diagonal,
-  drawn additively, covers the same pixels once each, with 12 pixel centers
-  on the shared edge; a closed 12-triangle fan), Gouraud and flat shading,
-  point and bilinear sampling (D3D9 texel mapping), DXT1 four- and
-  three-color blocks, the combiner (`ADD`, `MODULATE2X`, `COMPLEMENT`,
-  `DOTPRODUCT3` alpha replication, `BLENDTEXTUREALPHA`), blending, alpha
-  test, depth order and write mask, stencil `INCR`/`EQUAL`, color write mask,
-  culling, near-plane and behind-camera clipping, a user clip plane,
-  directional lighting head-on and at 45 degrees, linear vertex fog,
-  specular-alpha fog for pretransformed vertices, mip level selection on
-  8x8/4x4/2x2 pixels, the 2D texture transform's third-row translation; then
-  a composite scene (perspective, two lights, a mipmapped bilinear R5G6B5
+- `native_render_backend` (`Tests/Native/render_backend.cpp`): 104 checks
+  with values worked out by hand: the deterministic math (against the C
+  library, exact cases and edges, bit patterns at six arguments pinned);
+  the top-left rule (a right triangle covers exactly the 10 pixels with x +
+  y < 4; a quad split along either diagonal, drawn additively, covers the
+  same pixels once each, with 12 pixel centers on the shared edge; a closed
+  12-triangle fan), Gouraud and flat shading, point and bilinear sampling
+  (D3D9 texel mapping), DXT1 four- and three-color blocks and blocks whose
+  palettes tell the SDK's rounding from truncation (DXT1, DXT5's eight- and
+  six-alpha modes), the combiner (`ADD`, `MODULATE2X`, `COMPLEMENT`,
+  `DOTPRODUCT3` alpha replication, `BLENDTEXTUREALPHA`), blending
+  (including `BOTHSRCALPHA`/`BOTHINVSRCALPHA` overriding `DESTBLEND`), alpha
+  test, depth order and write mask, stencil `INCR`/`EQUAL`, color write
+  mask, culling, near-plane and behind-camera clipping, a user clip plane,
+  directional lighting head-on and at 45 degrees, lighting without a normal
+  (a red vertex color, no lights, ambient 0 gives black; a light's ambient
+  term remains), linear vertex fog with a left- and a right-handed camera
+  (eye z = 5 and -5 both give half fog), table fog on w (perspective) and on
+  z (affine), specular-alpha fog for pretransformed vertices, mip level
+  selection on 8x8/4x4/2x2 pixels, the 2D texture transform's third-row
+  translation on `XYZ` vertices and its absence, with `TCI` generation's,
+  on `XYZRHW` ones (the `PROJECTED` divide kept); nine hostile-argument
+  cases (each runnable alone: `--hostile NAME`; stride, primitive count,
+  viewport, RHW range, volume lock, device size, indexed ranges, copy
+  offsets, the recorder's digests), which must neither trip ASan/UBSan nor
+  draw; the recorder over a GPU-like target (`DISCARD` locks return a
+  per-run pattern, write-only buffers refuse read locks: no read lock, the
+  same stream from two patterns, the records after `reset` and
+  `destroyShader`); the caps fields and the `SetVertexShader` codes; then a
+  composite scene (perspective, two lights, a mipmapped bilinear R5G6B5
   checker from vertex and index buffers, fog, a stencil mask, a blended
   triangle through it, an alpha-tested cutout) rendered twice through the
   recorder (same image, same stream), its 4 draw records checked field by
   field, and its image and stream digests compared with the pins. Writes
-  `composite.ppm` and `composite.stream.txt` to the build tree.
+  `composite.ppm` and `composite.stream.txt` to the build tree, after
+  planting a symbolic and a hard link at those names: the victims must
+  keep their contents.
+- `native_render_backend_no_libm` (`render_backend_no_libm.sh`): `nm -u`
+  over the library; any log/exp/pow/trigonometric symbol fails it.
 - `native_render_backend_d3d8_values` (`render_backend_d3d8_values.sh`):
   compiles `render_backend_d3d8_values.cpp` with `i686-w64-mingw32-g++
   -fsyntax-only`: `static_assert`s that every enumerator in `Types.h` equals
-  its `<d3d8.h>` counterpart, that `Matrix4`, `Viewport`, `Material`,
-  `Light`, `Rect`, `Box` have the sizes of their D3D8 structs, and that the
+  its `<d3d8.h>` counterpart (and the filter caps bits, `FVF_RESERVED0`),
+  that `Matrix4`, `Color4`, `Vec3`, `Viewport`, `Material`, `Light`, `Rect`,
+  `Box` have the sizes *and field offsets* of their D3D8 structs, that no
+  FVF bit is bit 0 and shader codes never equal FVF codes, and that the
   formats equal `WW3DFormat`/`WW3DZFormat`; then compiles it again with one
-  wrong pair added, which must fail. Skipped (77) without the cross compiler.
+  wrong value and once more with one wrong offset added, each of which must
+  fail. Skipped (77) without the cross compiler.
 - `native_retail_zh_render`, `native_retail_generals_render` (label
   `retail`; `retail_render.sh`, isolated by bwrap like the other retail
   tests, the install's listing compared after the run, 77 without the
@@ -342,39 +457,107 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   file system (`headless::Startup`), their mesh chunks parsed (52 vertices,
   26 triangles), their textures found as the game's loader finds them
   (`pmfirehydrt.dds` before the `.tga` the model names: DXT5, 32x32, 6
-  levels) and uploaded block for block; drawn with W3D's conventions
+  levels; a `.dds` claiming more levels than its size has is capped at the
+  chain) and uploaded block for block; drawn with W3D's conventions
   (right-handed camera, `D3DXMatrixPerspectiveFovRH`, V flipped as
   `meshmdlio.cpp` does, `CULL_CW` as `ShaderClass` sets). Checked: one
   indexed lit textured draw with 26 triangles, the texture's format, size
   and levels, 10 of 26 triangles culled and the culled image equal to the
   unculled one (front faces survive `CULL_CW`: with `CULL_CCW` instead, 4599
-  pixels differ and the test fails, tried by hand), the model covering more
-  than 5% of the frame, and the pinned image and stream digests. Writes the
-  PPM and the stream to the build tree.
+  pixels differ and the test fails, tried by hand in batch 28), the model
+  covering more than 5% of the frame, and the pinned image and stream
+  digests. Writes the PPM and the stream to a new directory below
+  `retail_<game>_render_out` (`retail_output_dir`; older ones removed).
+- `native_retail_{zh,generals}_render_links` (`retail_render_links_test.sh`,
+  label `retail`): a symbolic and a hard link to files outside OUT planted
+  at the model's output names in OUT, ROOT and OUT with spaces in their
+  names, `RTS_HEADLESS_ISOLATION=off` and under bwrap: the victims keep
+  their contents, the outputs are new plain files in a new directory.
+- `native_retail_render_dds_levels`: the retail test's `.dds` reader and
+  upload over a synthetic file claiming 10 levels for 4x4 (no install).
 
 Updating a pin after a deliberate change: run the test executable with
 `--update` (`native_render_backend_test --golden FILE --out DIR --update`;
 `sh Tests/Native/retail_render.sh zh EXE ROOT FILE OUT --update`, which binds
-the golden file writable), look at the new PPM, commit the line.
+the golden file writable and refuses one that is a link), look at the new
+PPM, commit the line, and say in the commit why each pin moved (batch 29:
+the DXT rounding moved both retail pins, see `headless-milestone.md`).
 
 ## 8. The first wiring step and its risk
 
-**Step 1: compile `z_ww3d2` natively against a D3D8 compatibility header
-backed by `rb` types.** Today 109 of `z_ww3d2`'s 110 units stop at
-`<d3d8.h>` ([native-compile-coverage.md](native-compile-coverage.md)). Add,
-for native builds only (a new include directory selected by
-`RTS_BUILD_RENDER_BACKEND`, nothing in the Windows include path), a
-`d3d8.h`/`d3d8types.h`/`d3d8caps.h` that define the D3D8 enumerators as
-the `rb` values, the structs as the `rb` structs, and `IDirect3D8`,
-`IDirect3DDevice8`, `IDirect3DTexture8`/`CubeTexture8`/`VolumeTexture8`/
-`Surface8`/`VertexBuffer8`/`IndexBuffer8`/`SwapChain8` as C++ classes with
-exactly the methods of section 1, plus a `d3dx8.h` with the 7 D3DX functions.
-Progress measure: the compile coverage count (109 failures to 0), as it was
-for the engine; nothing links or runs yet.
+**Step 1: compile `z_ww3d2` natively against D3D8 compatibility headers.**
+Batch 28 promised "109 failures to 0" from a native `d3d8.h`; that was not
+measured, and each unit stops at its *first* missing header, so it said
+nothing about what follows. Batch 29 measured it with
+`Tests/Native/tools/d3d8_stub_probe.py BUILD_DIR WORK [--stage N]
+[--no-pch]`: every one of `z_ww3d2`'s 110 units (`compile_coverage.py`'s
+109 plus the one it excludes for Miles), `-fsyntax-only` with the native
+flags of a configured tree and a generated stub include directory, first
+errors classified. The stubs are measurement devices, not a port.
 
-**Step 2: implement those classes over `rb::Device`** (the adapter: COM-style
-reference counts, `HRESULT`s, `D3DX` mip filtering and surface conversion
-on the CPU, `SetVertexShader(DWORD)` split into `setFvf`/`setVertexShader`),
+| Stage: stub include directory | With the target's PCH | Without it |
+| --- | ---: | ---: |
+| 0: none (today) | 0 of 110 | 43 of 110 |
+| 1: empty `d3d8.h`, `d3dx8.h`, `d3dx8core.h`, `d3dx8math.h`, `ddraw.h` | 0 | 43 |
+| 2: real D3D8 declarations (MinGW's `d3d8types.h`/`d3d8caps.h`/`d3d8.h` behind a prelude of Win32 base types and COM macros), the port's `d3dx8math_compat.h`, the 9 D3DX functions | 0 | 45 |
+| 3: 2 plus empty `windows.h`, `mmsystem.h`, `vfw.h`, `comutil.h` | 0 | 45 |
+| 4: 3 plus `To_D3DMATRIX`/`To_Matrix4x4` declared and an empty `osdep.h` | **86** | **86** |
+
+What the stages show:
+
+- `z_ww3d2`'s precompiled header (GeneralsMD's WW3D2/CMakeLists.txt:248)
+  lists `dx8wrapper.h` and `<windows.h>`, so with the PCH every unit stops
+  at `d3d8.h` first and at `windows.h` once that exists. Without it, 43
+  units compile today: they never include D3D8 at all. The 109 were never
+  109 D3D8 problems.
+- Real D3D8 declarations alone gain 2 units: the units that use them stop
+  next at the port's own text, `WWMath/matrix4.h` and `matrix3d.h`, which
+  declare their `To_D3DMATRIX` / `To_Matrix4x4` conversions only under
+  `#ifdef _WIN32` (and `matrix4.cpp` defines them there). A native D3D8
+  header needs those guards widened (`defined(_WIN32) ||` the shim's macro:
+  the Windows preprocessed text stays the same), and 12 units include a
+  nonexistent `osdep.h` under EA's own `#ifdef _UNIX`, which native builds
+  define.
+- With both answered, **86 of 110** compile, PCH or not. The other 24 stop
+  at, first error each: GDI (`HFONT` in `render2dsentence.cpp` and
+  `assetmgr.cpp`; the 2D text renderer draws glyphs with 17 GDI calls of 14
+  functions: `CreateFont`, `CreateCompatibleDC`, `CreateDIBSection`,
+  `SelectObject`, `ExtTextOutW`, `GetTextExtentPoint32W`, `GetTextMetrics`,
+  ...), DirectDraw's DDS caps (`DDSCAPS2_CUBEMAP` in `ddsfile.cpp`, which
+  includes `<ddraw.h>`), the embedded browser (`dx8webbrowser.cpp`:
+  `comip.h`, `comutil.h`, COM), video capture (`FramGrab.cpp`: `vfw.h`,
+  `windowsx.h`), `d3dx8tex.h` (`textureloader.cpp`), `d3d8types.h` included
+  directly (`dx8wrapper.cpp`, `ww3d.cpp`), the Miles SDK
+  (`animatedsoundmgr.cpp`, `soundrobj.cpp`), `HIWORD` (`dx8caps.cpp`),
+  `ZeroMemory` (3), MSVC CRT names (`_strdup` 3, `strupr` 2, `lstrcpy`,
+  `lstrcpyn`), `D3DX_PI` and `D3DXMATRIX` multiplication (`pointgr.cpp`,
+  `sortingrenderer.cpp`: the math compat lacks them), `osdep/osdep.h`
+  (`meshmdlio.cpp`). These are first errors: what lies behind each is not
+  measured.
+- Not visible to `-fsyntax-only` with an empty `windows.h` (the bodies that
+  call Win32 functions are among the 24 or would fail at link): the window
+  management in `dx8wrapper.cpp` above the seam (`SetWindowPos` twice,
+  `GetWindowLong`, `AdjustWindowRect`, `GetClientRect`,
+  `MonitorFromWindow`/`GetMonitorInfo`, `GetDesktopWindow`: resizing and
+  positioning the game window on mode changes) needs a platform answer
+  (SDL3Window) behind a seam of its own, not the render backend's; and
+  `LoadLibrary("D3D8.DLL")` / `GetProcAddress("Direct3DCreate8")` /
+  `FreeLibrary` (dx8wrapper.cpp:296-316) become the shim's
+  `Direct3DCreate8` returning the adapter.
+
+So the progress measure for step 1 is the probe's stage 4 number with the
+real headers instead of stubs: 86 of 110 is what a correct `d3d8.h`,
+`d3dx8*.h`, the two `_WIN32` guards and an `osdep.h` buy; the last 24 need
+GDI text rendering, DDS parsing without DirectDraw, the browser and frame
+capture left out natively (as the device layer's browser is), and CRT
+compat names.
+
+**Step 2: implement the D3D8 classes over `rb::Device`** (the adapter:
+COM-style reference counts, `HRESULT`s, `D3DX` mip filtering, surface
+conversion, cube and volume texture creation and shader assembly on the
+CPU, `SetVertexShader(DWORD)` split by `setVertexShaderCode` with handles
+encoded by `vertexShaderCode`, `D3DFORMAT` translated through
+`formconv.cpp`'s tables, locks that stay valid across frames and threads),
 link `z_ww3d2` into a native test, and render a W3D model through WW3D's
 real path (`WW3DAssetManager`, `MeshClass`, `DX8MeshRenderer`) on the
 software backend. Oracle: the same model, camera and light as
@@ -388,44 +571,55 @@ backend under llvmpipe.
 
 **Risk.**
 
-- *Windows:* none from steps 1-2. The headers are a separate include
-  directory used only by native builds with the option on; WW3D2's and the
-  W3D device's source text does not change. The `-E -P` comparison of all
-  Windows units stays the check.
+- *Windows:* none from the headers and the adapter themselves: a separate
+  include directory used only by native builds with the option on. The two
+  `matrix4.h`/`matrix3d.h` guards and the `osdep.h` include are shared text:
+  widening a `#ifdef _WIN32` to `#if defined(_WIN32) || ...` leaves the
+  Windows preprocessed text and line numbers the same, which the `-E -P`
+  comparison of all Windows units checks.
 - *Semantic:* the adapter must reproduce D3D8 where the engine relies on
   undocumented or driver behavior: default states after `Reset`, lost
   default-pool resources (the engine's `DX8_CleanupHook` re-creates them;
   the software device never loses anything, so that path goes untested
   until a GPU backend can lose its context), dynamic buffer lock patterns
-  (`DynamicVBAccessClass` relies on `NOOVERWRITE` appends), and the shader
-  version the caps report deciding which terrain and water paths run.
-  `W3DTreeBuffer`'s vertex shader and W3DWater's pixel shaders must be
-  checked for fixed-function fallbacks before the device code is wired; if a
-  path has none, the backend needs a vs.1.1/ps.1.x translator (16 small
-  shaders plus 4 assembled ones), which is real but bounded work.
-- *64-bit:* `DX8Wrapper` stores the FVF or a shader handle in one `DWORD`
-  (`Vertex_Shader`); the adapter's shader handles are small integers, so
-  that holds; any place that stores a pointer in a `DWORD` shows up as a
-  compile error in step 1.
-- *Scale:* 24 files call the device directly; the adapter makes them compile
-  unchanged, so their migration to `rb::Device` calls (option (d)'s
+  (`DynamicVBAccessClass` relies on `NOOVERWRITE` appends), lock pointers
+  the texture loader's thread writes through across frames (section 3,
+  decision 6), and the shader version the caps report deciding which
+  terrain and water paths run. `W3DTreeBuffer`'s vertex shader and
+  W3DWater's pixel shaders must be checked for fixed-function fallbacks
+  before the device code is wired; if a path has none, the backend needs a
+  vs.1.1/ps.1.x translator (16 small shaders plus 4 assembled ones), which
+  is real but bounded work.
+- *64-bit and handles:* `DX8Wrapper` stores the FVF or a shader handle in
+  one `DWORD` (`Vertex_Shader`, dx8wrapper.h:716-724), which is why shader
+  handles must be encoded disjointly from FVF codes (section 3); the
+  encoded codes fit 32 bits. Any place that stores a pointer in a `DWORD`
+  shows up as a compile error in step 1.
+- *Scale:* 23 files call the device directly; the adapter makes them
+  compile unchanged, so their migration to `rb::Device` calls (option (d)'s
   "finish the seam" in source form, upstreamable, no-cost on Windows when
   the DX8 backend is a cast) can follow at any pace, or never.
 
 ## 9. Verified and not verified
 
-Verified (batch 28): everything in section 7 passes in the matrix trees
+Verified (batches 28-29): everything in section 7 passes in the matrix trees
 (GCC ASan+UBSan, Clang ASan+UBSan, GCC -O2; the image and stream pins are
-the same in all three); the D3D8 values against MinGW's `<d3d8.h>`; the
-retail tests over the Steam installs, isolated, the installs unchanged.
-The measurements of section 1 are greps (commands in `headless-milestone.md`,
-batch 28).
+the same in all three; the counts are in `headless-milestone.md`); the D3D8
+values, sizes and offsets against MinGW's `<d3d8.h>`; the retail tests over
+the Steam installs, isolated, the installs unchanged; the libm independence
+of the library by its symbols; each batch 29 fix by a check that fails on
+the batch 28 code (listed in `headless-milestone.md`, batch 29). Section 1
+is `d3d8_usage.py`'s output, section 8's table `d3d8_stub_probe.py`'s; the
+texture loader's cross-thread locks were read in the source, not run.
 
 Not verified: anything on a GPU; any comparison of the software backend's
 images with real Direct3D 8 output (no Windows run, no D3D8 reference
 rasterizer here): the rules in section 4 come from the D3D8 documentation as
-remembered and from what the tests pin, and a GPU backend compared with a
-Windows capture is the real check; the specular non-local view vector, the
-unbound-stage answer and `ZBIAS`'s unit; arm64 and macOS images (the pins
-are x86-64's; `-ffp-contract=off` is there for arm64 but the libm functions
-may differ); performance; shaders; the adapter and everything of section 8.
+remembered, Wine's and DXVK's d3d8 as remembered, and from what the tests
+pin, and a GPU backend compared with a Windows capture is the real check
+(in particular: w- versus z-based table fog for pretransformed vertices,
+where the documentation and Wine differ, the DXT palette rounding hardware
+uses, the specular non-local view vector, the unbound-stage answer and
+`ZBIAS`'s unit); arm64 and macOS images (no libm is involved any more, but
+nothing was run there); performance; shaders; the adapter and everything of
+section 8 beyond the probe.

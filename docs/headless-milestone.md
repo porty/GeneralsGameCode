@@ -3011,4 +3011,105 @@ the option on (GCC debug and -O2, Clang). None of the new tests is in the
   batch's pin) are in the design's section 8, with their risks.
 - No GPU backend, no comparison with real Direct3D 8 output; the
   unspecified D3D8 behaviors chosen above are unverified.
+- Not reviewed. (Reviewed after: batch 29 fixes the findings and corrects
+  this section's inventory: 52 device methods, not 54; 212 device accesses
+  in 23 files; "109 failures to 0" was not measured.)
+
+## Batch 29: the review fixes for batch 28, the renderer backend (2026-11-18)
+
+Fable 5.2 reviewed batch 28 (e519f49b7..467a4f9eb) and reproduced most of
+its findings (the memory errors under ASan/UBSan). All twelve are fixed or
+answered here, each with a check that fails on the batch 28 code (the
+failing output of each is kept in build/b29-runs/prefix-*.log; where a check
+uses a name that did not exist before, it could not compile there, said
+below). New files, Tests/Native and docs only; HOME and XDG_* in
+build/b29-runs/home for every run; the installs were only read.
+
+| # | Finding | Fix | Check failing before |
+| --- | --- | --- | --- |
+| 1 | Texture matrices and `TCI` generation applied to `XYZRHW` vertices (and a test asserting it) | pretransformed vertices take their set as given; the `PROJECTED` divide stays; the third-row test moved to `XYZ` vertices (fd284d518) | three `XYZRHW` checks: matrix not applied, `TCI_CAMERASPACEPOSITION` ignored, `COUNT3 \| PROJECTED` divides |
+| 2 | Lighting without a normal passed vertex colors through | lights with N = 0 (emissive + ambient) (fd284d518) | lit, no normal, no lights, ambient 0, red vertex: black (was ffff0000); a light's ambient term remains |
+| 3 | Vertex fog on signed eye z (no fog for W3D's right-handed camera); table fog always on 1/rhw | \|z\|; table fog on w for a perspective projection, on z for an affine one (D3D8's w-/z-based fog; Wine fogs pretransformed vertices on z always, the documentation by the projection: the documentation's rule is implemented) (fd284d518) | right-handed camera at z = -5, fog 0..10: ff808080; affine projection, table fog on z = 0.5: ff808080 (was white) |
+| 4 | FVF codes and shader handles share `SetVertexShader`'s DWORD; handle ids equal FVF codes | `vertexShaderCode` = `(id << 1) \| 1`, `isVertexShaderCode`, `vertexShaderFromCode`, `setVertexShaderCode`; the design corrected (1bb37637a) | new names (did not compile before); handles 2 and 4 encode to odd codes no FVF equals; static_asserts against `<d3d8.h>` |
+| 5 | `D3DFORMAT` cannot carry the `rb` values (FourCCs cast from files; formats without an `rb::Format`) | the design says "type change" for states only; the shim keeps `D3DFMT_*` and translates with formconv.cpp's tables; unsupported formats: `CheckDeviceFormat` false, `CreateTexture` `D3DERR_INVALIDCALL`; no `rb::Format` added (docs) | none (a documentation correction) |
+| 6 | "109 failing units to 0" unsupported; what lies behind `<d3d8.h>` | `d3d8_stub_probe.py` measures it in stages; the design's section 8 rewritten from its numbers; the D3DX count (9, cube and volume textures live), the window code above the seam, the texture loader's cross-thread locks (verified in the source) (ca2d33551, docs) | the measurement replaces the claim: 0 of 110 with the PCH today (43 without it, none of which uses D3D8); 86 of 110 with real D3D8/D3DX declarations plus the two `_WIN32`-only `To_D3DMATRIX` guards and `osdep.h` answered; the 24 left listed by first error |
+| 7 | Unvalidated arguments: stride < FVF, `primitiveVertexCount` wrap, viewport x >= 2^31, RHW near 3e9, volume front/back, `createSoftwareDevice(0,0)`, 8192x8192 back buffer; the retail test's over-claiming `.dds` | refused or clamped as the D3D8 runtime would (`stats().invalidDraws`), 64-bit counts and viewport math, a 2^24-pixel setup range, lock and creation checks, failed reset keeps the buffers; the `.dds` level count capped and every lock checked (602aacf3c) | `--hostile` cases stride, primitive-count, viewport, rhw-range, volume-lock, device-size, indexed, copy, recorder-draws: ASan heap-buffer-overflow / SEGV / allocation-size, UBSan signed overflow, libstdc++ `__n < size()` assertions, failed checks; `native_retail_render_dds_levels`: UBSan null `memcpy`, SEGV |
+| 8 | d3d8_usage.py and the design disagreed (54 vs 52 device methods, "10 of 12" vs "11 of 13", per-method counts) | calls counted by receiver, live code only (`#if 0`, `#ifdef PRE_TRANSFORM_VERTEX` dropped), MinGW's padded names matched, D3DX listed, vanilla Generals measured (same method sets); the design's section 1 regenerated from it (bcf033342) | the old script printed 54 device methods (`Reset` 22, `Clear` 11 from other classes' methods) and 10 of 12 |
+| 9 | DXT interpolation truncated | the SDK's rounding (90cbba33f) | a DXT1 block and DXT5 eight- and six-alpha blocks whose palettes differ between rounding and truncation |
+| 10 | Recorder: shadow state kept through `reset` and `destroyShader`; 512 state queries and read locks per draw; `DISCARD` digests | its own buffer copies (locks hand them out, unlocks copy to the target) and state (from the target once, at construction and after `reset`); `DISCARD` zero-fills; clip planes in the state digest (057ce0530) | over a GPU-like target: a read lock taken; two targets' stale bytes giving different streams; the draw after `reset` recorded with the old FVF, texture and geometry; a destroyed shader recorded as bound |
+| 11 | retail_render.sh: unquoted bind list (spaces), outputs written straight into OUT (write-through with isolation off; a hard link even under bwrap) | quoted binds; outputs in a new `retail_output_dir` below OUT; `--update` refuses a linked golden file; `writePpm`/`Recorder::write` create new files (393758906) | `native_retail_*_render_links`: all four cases fail (victims written with isolation off; "the isolation did not verify" on the space); native_render_backend's planted links at its own outputs |
+| 12 | `BOTHSRCALPHA` did not override `DESTBLEND`; `Caps` lacked fields the engine reads; pins depended on libm; layout checks were sizes only | override (fd284d518); `textureFilterCaps`, `maxTextureAspectRatio`, `colorWriteEnable`, `fullscreenGamma`, `nPatches`, `wFog` (1bb37637a); `DetMath.h` (log2, exp, pow, cos without libm), the tests' tan/sin as constants (efefb615d); every field offset (1bb37637a) | the two `BOTH*` blend checks; `native_render_backend_no_libm` (the library referenced cosf expf log2f powf); the caps checks and offsets are new names / new asserts (a wrong offset must fail: the second self-test) |
+
+### Pins
+
+| Pin | Before | After | Why |
+| --- | --- | --- | --- |
+| composite | 69054d2d8f30298b 22e0c063eb956135 | unchanged | R5G6B5, no DXT; the libm-free log2 moved no quantized pixel; the recorder rewrite left the stream byte-identical |
+| retail_zh_PMFireHydrt | cd1e6cda3e28a4fc 0d8bc54eda6b9d18 | e3380c8614ff579f d832cf2cfb1bce49 | DXT rounding (item 9): 1235 of 16384 pixels differ, by one step in one channel at most; the stream differs only in its readPixels line, which carries the image hash |
+| retail_generals_PMFireHydrt2 | 98ef7a5beeb71538 d822a1f0b2eb5208 | 9f5d99f8a7f91daa 408c8b50aa4b5aab | the same: 689 pixels, at most one step |
+
+No other change moved a pin; the bit patterns of the deterministic math
+at six arguments are pinned in native_render_backend (new).
+
+### Not changed, or changed differently from the review's words
+
+- Table fog (3): implemented D3D8's documented rule (w-based for a
+  perspective projection, z-based otherwise, decided by the projection
+  matrix also for pretransformed vertices); Wine differs for pretransformed
+  vertices (z always). Which one real drivers follow is not verified.
+- `TCI` bits on `XYZRHW` vertices (1): the coordinates of the set the low
+  word names are used; Wine treats such an index as no coordinates at all.
+  The engine sets no `TCI` mode with pretransformed vertices that this was
+  seen to matter for.
+- libm (12): the device was made libm-free instead of adding a test that
+  detects a different libm; `native_render_backend_no_libm` and the pinned
+  bit patterns of `DetMath` are the detection. The fan in
+  native_render_backend's fill-rule case still uses `std::cos`/`std::sin`
+  for its vertices (no pin depends on it).
+- GDI in render2dsentence.cpp (6): 17 call sites of 14 GDI functions by
+  this count (the review said 13 call lines); the difference is which
+  functions count as GDI.
+- Texture locks in the recorder (10): a texture lock is still the target's
+  memory and its unlock digest reads what the caller left there (not a
+  read lock of the target; a `DISCARD` texture lock is zero-filled first).
+  Only buffers have recorder-side copies.
+- Formats (5): no `rb::Format` was added; the shim translates.
+
+### Windows text
+
+Only new files, Tests/Native and docs changed. MinGW i686 `-E -P` of all
+2035 units of the debug and release trees (build/b28-mingw,
+build/b28-mingw-rel, generated files from batch 28, compile_commands.json
+unchanged after reconfiguring at 949cd0cc4) at 949cd0cc4 against the
+47d33b783 hashes of batch 28: all preprocess, all identical apart from the
+two WinMain units of each tree (same sizes, `__TIME__`).
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh` at ca2d33551 (the last code commit but
+949cd0cc4, which changes header comments only; the render tests were re-run
+at 949cd0cc4 in the ASan tree, 8 of 8), the batch 28 trees rebuilt
+(build/b28-{asan,clang,rel,tsan} with the render backend, Generals, SDL3
+and OpenAL on; build/b28-default with every option off), HOME and XDG_* in
+build/b29-runs/home, installs named by `RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 101 of 101 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 101 of 101 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 104 of 104 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+101 = batch 28's 97 + `native_render_backend_no_libm`,
+`native_retail_{zh,generals}_render_links`, `native_retail_render_dds_levels`;
+104 = 100 + the same four. The pins and the `DetMath` bit patterns are the
+same in the three trees with the option on (GCC debug and -O2, Clang).
+
+### Not done, and what is next
+
 - Not reviewed.
+- Nothing is wired to the renderer yet; the next step is in the design's
+  section 8 (real D3D8 headers, the two `_WIN32` guards, `osdep.h`; then the
+  24 units the probe lists; then the adapter).
+- No GPU, no Direct3D 8 reference images; arm64 not run.

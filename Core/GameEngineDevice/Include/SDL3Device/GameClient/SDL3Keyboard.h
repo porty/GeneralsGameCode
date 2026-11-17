@@ -63,6 +63,12 @@ public:
 
 	// Events queued and not read yet.
 	Int getQueuedCount() const { return m_count; }
+	// On a focus change (SDL3Window, before Keyboard::resetKeys): the queued
+	// key events are dropped, as DirectInput's buffer is with its device on
+	// Windows (unacquired on focus loss, KEY_LOST once acquired again), and the
+	// lock keys' state is SDL's again until the next key event (it may have
+	// changed while another window had the focus).
+	void clearPending();
 
 protected:
 	virtual void getKey(KeyboardIO *key) override;

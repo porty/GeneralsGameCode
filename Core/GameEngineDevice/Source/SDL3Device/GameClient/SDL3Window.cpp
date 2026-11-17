@@ -150,9 +150,14 @@ void SDL3Window::onFocus(Bool gained)
 	if (gained == m_focus)
 		return;
 	m_focus = gained;
-	// The keys changed while nobody listened.
+	// The keys changed while nobody listened: what is still queued is dropped
+	// (it would be replayed after the reset), the lock keys read again, the
+	// engine's key states reset.
 	if (m_keyboard)
+	{
+		m_keyboard->clearPending();
 		m_keyboard->resetKeys();
+	}
 	if (m_mouse)
 	{
 		if (gained)

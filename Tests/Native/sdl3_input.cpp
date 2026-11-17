@@ -518,6 +518,37 @@ void testFocusCaptureCursor(SDL3Window &window, TestKeyboard &keyboard, TestMous
 	check(!mouse.isCursorCaptured() && !SDL_GetWindowMouseGrab(w), "capture mode off releases it");
 }
 
+// A key pressed just before the focus goes, in the same pump: the focus
+// change resets the keys, and the key still queued in the device must not be
+// replayed after the reset (DirectInput's buffer is lost with the device on
+// Windows). The lock keys' state is read again from SDL.
+void testFocusInOnePump(SDL3Window &window, TestKeyboard &keyboard)
+{
+	keyboard.update();
+	clearStream();
+	// Caps lock on, as the last key event said.
+	pushKey(SDL_SCANCODE_CAPSLOCK, true, SDL_KMOD_CAPS);
+	pushKey(SDL_SCANCODE_CAPSLOCK, false, SDL_KMOD_CAPS);
+	window.pumpEvents();
+	keyboard.update();
+	check(keyboard.getCapsState(), "caps lock on (the key events' lock state)");
+	pushKey(SDL_SCANCODE_LCTRL, true, SDL_Keymod(SDL_KMOD_LCTRL | SDL_KMOD_CAPS));
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST, window.getWindowID());
+	window.pumpEvents();
+	check(!window.hasFocus() && keyboard.getQueuedCount() == 0, "control down, then the focus lost in one pump: nothing left queued");
+	keyboard.update();
+	check(!keyboard.isCtrl() && keyboard.statusOf(KEY_LCTRL) == 0 && findKey(frameKeys(keyboard), KEY_LCTRL, KEY_STATE_DOWN) == nullptr,
+		"the control key is not replayed after the reset");
+	const bool sdlCaps = (SDL_GetModState() & SDL_KMOD_CAPS) != 0;
+	check(bool(keyboard.getCapsState()) == sdlCaps && BitIsSet(keyboard.getModifierFlags(), KEY_STATE_CAPSLOCK) == sdlCaps,
+		"caps lock read again from SDL after the focus change");
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED, window.getWindowID());
+	window.pumpEvents();
+	keyboard.update();
+	check(window.hasFocus() && !keyboard.isCtrl(), "focus back, no control key");
+	clearStream();
+}
+
 void testWindow(SDL3Window &window)
 {
 	SDL_Window *w = window.getWindow();
@@ -650,6 +681,7 @@ int run()
 			testKeyboard(window, keyboard);
 			testMouseEvents(window, mouse);
 			testFocusCaptureCursor(window, keyboard, mouse);
+			testFocusInOnePump(window, keyboard);
 			testWindow(window);
 			testText(window);
 			window.setInput(nullptr, nullptr);

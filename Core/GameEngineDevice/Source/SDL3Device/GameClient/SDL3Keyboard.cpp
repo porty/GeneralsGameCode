@@ -176,6 +176,14 @@ Bool SDL3Keyboard::addEvent(const SDL_Event &event)
 	return TRUE;
 }
 
+void SDL3Keyboard::clearPending()
+{
+	m_head = 0;
+	m_count = 0;
+	m_overflowed = FALSE;
+	m_haveModState = FALSE;
+}
+
 void SDL3Keyboard::getKey(KeyboardIO *key)
 {
 	// As DirectInputKeyboard::getKey: one key, KEY_NONE when none is left.

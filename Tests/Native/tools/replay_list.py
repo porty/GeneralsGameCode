@@ -5,8 +5,9 @@ recorded command up to a frame, with their arguments.
 
 The format follows GeneralsMD's Recorder.cpp (readReplayHeader,
 appendNextCommand, readArgument); MessageStream.h gives the message names.
---objects prints only "frame player message objectID" for each object-ID
-argument (input for replay_object_check.py). Written by a reviewer (Fable)
+--objects prints only "frame player message objectID argIndex objOrdinal" for
+each nonzero object-ID argument: its index among all the command's arguments
+and among its object-ID arguments (input for replay_object_check.py). Written by a reviewer (Fable)
 for batch 20, kept here so the batch 17-20 findings can be reproduced.
 """
 import re
@@ -89,10 +90,13 @@ def main():
             i += 2
             spec.append((t, cnt))
         args = []
+        obj_args = []  # (objectID, argument index, object-argument ordinal)
         for t, cnt in spec:
             for _ in range(cnt):
                 raw = b[i:i + ARG_SIZE[t]]
                 i += ARG_SIZE[t]
+                if t == 3:
+                    obj_args.append((struct.unpack("<i", raw)[0], len(args), len(obj_args)))
                 if t == 0 or t in (3, 4, 5, 9):
                     args.append("%s:%d" % (ARG_NAME[t], struct.unpack("<i", raw)[0]))
                 elif t == 1:
@@ -114,9 +118,9 @@ def main():
         if tname == "MSG_LOGIC_CRC" and first_crc is None:
             first_crc = (frame, args)
         if frame <= until and objects_only:
-            for a in args:
-                if a.startswith("obj:") and a != "obj:0":
-                    print("%d %d %s %s" % (frame, player, tname, a[4:]))
+            for oid, index, ordinal in obj_args:
+                if oid != 0:
+                    print("%d %d %s %d %d %d" % (frame, player, tname, oid, index, ordinal))
         elif frame <= until:
             print("f%-5d p%-2d %-32s %s" % (frame, player, tname, " ".join(args)))
         n += 1
@@ -124,4 +128,5 @@ def main():
         print("total entries: %d; first MSG_LOGIC_CRC: %s" % (n, first_crc))
         print("types:", sorted(types_seen.items(), key=lambda kv: -kv[1])[:25])
 
-main()
+if __name__ == "__main__":
+    main()

@@ -119,6 +119,14 @@ add_test(NAME native_headless_driver_args
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/driver_args_test.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_driver_args)
 set_tests_properties(native_headless_driver_args PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "driver_args_test: FAIL")
+# The replay object oracle's argument roles on a synthetic replay
+# (Tests/Native/tools/replay_object_check_test.py): targets may be any
+# player's objects, selections and sources only the commanding player's.
+add_test(NAME native_replay_object_check
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/replay_object_check_test.py
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngine/Include/Common/MessageStream.h
+  ${CMAKE_CURRENT_BINARY_DIR}/replay_object_check_test)
+set_tests_properties(native_replay_object_check PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "replay_object_check_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)

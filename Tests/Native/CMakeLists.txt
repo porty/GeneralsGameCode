@@ -19,6 +19,14 @@ add_test(NAME native_crc_oracle
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/crc_oracle_test.sh $<TARGET_FILE:native_crc_oracle> ${CMAKE_CURRENT_BINARY_DIR}/crc_oracle)
 set_tests_properties(native_crc_oracle PROPERTIES TIMEOUT 60 ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1"
  FAIL_REGULAR_EXPRESSION "crc_oracle_test: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+# miles_lengths.sh's isolation (Tests/Native/Reference/miles_lengths/
+# miles_lengths_test.sh): fake bwraps refused before anything runs, HOME kept
+# in the scratch directory, the private /tmp mounted before the scratch; Wine,
+# MinGW and the installs replaced by stand-ins (the bwrap run skipped without
+# bwrap).
+add_test(NAME native_miles_lengths_isolation
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Reference/miles_lengths/miles_lengths_test.sh ${CMAKE_CURRENT_BINARY_DIR}/miles_lengths_test)
+set_tests_properties(native_miles_lengths_isolation PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "miles_lengths_test: FAIL")
 add_test(NAME native_foundation COMMAND native_foundation_test)
 add_test(NAME native_startup_file COMMAND native_foundation_test --dbgcmd)
 set_tests_properties(native_startup_file PROPERTIES TIMEOUT 15)

@@ -131,8 +131,21 @@ returns null. Known in Windows code, not changed: MilesAudioManager's sample
 cache reads AudioEventInfo pointers that reset() can have deleted (fixed in
 the OpenAL device).
 
+Renderer, phase 3a (batch 28): the backend seam is the set of Direct3D 8
+device calls the engine makes, not the `DX8Wrapper` API
+([renderer-backend-design.md](renderer-backend-design.md): measurements,
+seam, interface, fixed-function emulation list, OpenGL 3.3 core recommended
+as the first real backend, the first wiring step and its risks).
+`rb::Device`, a command-stream `Recorder` and an offscreen deterministic
+software reference backend live in `Core/Libraries/Source/RenderBackend`
+behind `RTS_BUILD_RENDER_BACKEND` (off by default; new files only), tested
+over synthetic scenes, against MinGW's `<d3d8.h>` and over a retail W3D
+model with its DXT5 texture. Nothing renders through it yet.
+
 Batches, newest first (details in `headless-milestone.md`):
 
+- 28 (2026-11-18): the renderer backend interface and its software reference
+  backend, with tests (phase 3a).
 - 27 (2026-11-18): the review findings on the merges of 25-26 (Fable 5.2,
   Astra): the CRC dump's files created new and never through a link (and
   the driver's own checks: the dump directory, old dumps removed, the frame
@@ -182,6 +195,11 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 28 (cd7162e30, `RTS_BUILD_RENDER_BACKEND=ON` added to the
+matrix trees, build/b28-*): GCC and Clang ASan+UBSan 97 of 97, GCC -O2 100
+of 100, TSan `thread` 6 of 6, default options 83 of 83, 0 skipped anywhere;
+Windows `-E -P` of all 2035 units of a debug and a release MinGW tree
+identical to 47d33b783 but `__TIME__` in WinMain. Previously:
 Tests (`ctest -R '^native_'`, batch 27 at 7fe3c4b90, counted by
 `Tests/Native/ctest_matrix.sh`; Generals, SDL3 and OpenAL on): GCC ASan+UBSan
 and Clang ASan+UBSan 93 of 93 passed, 0 skipped; GCC -O2 96 of 96 passed, 0
@@ -369,11 +387,18 @@ estimates) are still the best starting scope. Reasonable ordering:
    OpenAL audio follow the Windows devices since batch 26, behind
    `RTS_BUILD_SDL3_DEVICE` / `RTS_BUILD_OPENAL_AUDIO`; no client drives them;
    FFmpeg video waits on the Bink handle blocker).
-3. Phase 2: extend the `Renderer` interface incrementally (each step must be
-   a no-cost, upstreamable change on Windows), then the first backend.
+3. Phase 2: the backend interface (batch 28: `rb::Device` at the D3D8
+   device-call level, see renderer-backend-design.md), then the native D3D8
+   compatibility header and adapter over it (no Windows text), then the
+   first backend (OpenGL 3.3 core).
 
 ## Suggested next steps
 
+0. Renderer (batch 28's next step): a native `d3d8.h`/`d3dx8.h` over the
+   `rb` types so `z_ww3d2` compiles natively (109 failures to 0), then the
+   adapter over `rb::Device` and the retail fire hydrant rendered through
+   WW3D's real mesh path against `native_retail_zh_render`'s pin
+   (renderer-backend-design.md, section 8). Review batch 28 first.
 1. Review batch 27 (a fresh read-only review: the dump's file creation and
    the driver's dump directory handling, the debug options' link check,
    miles_lengths.sh's box, the new tests), and batch 24 if the merge review

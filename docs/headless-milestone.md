@@ -2941,3 +2941,74 @@ miles_lengths.sh measurement (its isolation test uses stand-ins for Wine).
 - The driver_args ".." and link cases Fable asked for already passed on
   the previous driver (they were refused, for the right reason); they are
   added as coverage.
+
+## Batch 28: the renderer backend interface, phase 3a (2026-11-18)
+
+The renderer's way to the GPU inventoried, the backend seam chosen, the
+interface and an offscreen software reference backend implemented and tested
+behind the default-off `RTS_BUILD_RENDER_BACKEND`. Design, measurements,
+emulation list, backend recommendation and the first wiring step:
+[renderer-backend-design.md](renderer-backend-design.md). HOME and XDG_* in
+build/b28-runs/home for every run; the installs were only read.
+
+| Item | What | Evidence |
+| --- | --- | --- |
+| Inventory | `Tests/Native/tools/d3d8_usage.py ROOT D3D8_H` (comments stripped, both WW3D2 directories, the W3D device): 2,471 `DX8Wrapper::` sites, 193 methods; 220 device accesses in 24 files; 54 of 94 `IDirect3DDevice8` methods and 11 of 13 `IDirect3D8` methods called; 53 render states, 27 stage states, 17 of 26 combiner operations; `LOCALVIEWER`, `VERTEXBLEND`, `WRAP1-7` and the clip plane only in commented-out code | the script's output, section 1 of the design |
+| Seam | the D3D8 device calls, not the `DX8Wrapper` API (D3D types in its signatures and in the resources, 220 bypassing sites, half its methods not GPU work) nor upstream's `Renderer` facade (21 lifecycle methods) | section 2 |
+| Interface | `Core/Libraries/Source/RenderBackend`: `rb::Device` (one method per D3D8 call used, D3D8 numeric values, WW3DFormat formats, handles), `rb::Recorder` (deterministic command stream, resource and state digests, draw records), `rb::createSoftwareDevice` (D3D8 fixed-function on the CPU, deterministic, unemulated work counted) (e519f49b7) | the tests below |
+| Tests | `native_render_backend` (56 checks and a pinned composite), `native_render_backend_d3d8_values` (MinGW static_asserts against `<d3d8.h>` and `WW3DFormat`, with a negative self-test), `native_retail_{zh,generals}_render` (PMFireHydrt(2).W3D and its DXT5 texture from the archives through the engine's file system, pinned) (cd7162e30) | a `CULL_CCW` mutation of the retail test fails 4 checks (4599 pixels differ from the unculled image); the composite's digests are the same from a standalone `-O1` ASan build and every matrix tree |
+| Backend | OpenGL 3.3 core first (D3D8-like dynamic state, run-time GLSL for generated fixed-function programs, llvmpipe for GPU-less CI, Linux and macOS 4.1), SDL3 GPU second | section 5 |
+
+Decisions worth keeping: the unbound stage's `TEXTURE` argument answers
+opaque white (D3D8 leaves it unspecified; W3D's untextured shaders select
+`DIFFUSE` or disable stage 0, `shader.cpp`); `ZBIAS` is 256/2^24 per unit;
+the software backend never loses resources on `reset`; vertex and pixel
+shaders are stored, never run, and caps report version 0 so
+`W3DShaderManager::getChipset` picks the fixed-function paths.
+
+### Windows text
+
+Only new files and `Tests/Native/CMakeLists.txt` (one `include`, native test
+tree only) changed. MinGW i686 `-E -P` of all 2035 units of a debug tree
+(build/b28-mingw, `mingw-w64-i686-debug`) and a release tree
+(build/b28-mingw-rel, `mingw-w64-i686`), both with Generals, generated files
+made once (`check_git core_browserdispatchwin core_browserenginewin`), at
+47d33b783 and at cd7162e30 in the same directory: all preprocess, all
+identical apart from the two WinMain units of each tree (same sizes,
+`__TIME__`); compile_commands.json unchanged.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh` at cd7162e30 (code; the docs commit after it
+changes no unit), HOME and XDG_* in build/b28-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on. Matrix trees build/b28-{asan,clang,rel,tsan}
+with `-DRTS_BUILD_RENDER_BACKEND=ON -DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON`; build/b28-default with every option
+off. Before the change (47d33b783) the same trees gave 93, 93, 96, 6 and 83
+of the same, 0 skipped.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC 16 debug ASan+UBSan (`linux-amd64-asan`) | 97 of 97 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 97 of 97 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 100 of 100 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+97 = 93 + native_render_backend, native_render_backend_d3d8_values,
+native_retail_zh_render and native_retail_generals_render; 100 = 96 + the
+same four. The image and stream pins are the same in all three trees with
+the option on (GCC debug and -O2, Clang). None of the new tests is in the
+`thread` label (the backend is single-threaded).
+
+### Not done, and what is next
+
+- Nothing is wired to the renderer. The first step (a native D3D8
+  compatibility header over the `rb` types, driving `z_ww3d2`'s 109
+  `<d3d8.h>` failures to 0) and the second (the adapter over `rb::Device`,
+  rendering the same fire hydrant through WW3D's real mesh path against this
+  batch's pin) are in the design's section 8, with their risks.
+- No GPU backend, no comparison with real Direct3D 8 output; the
+  unspecified D3D8 behaviors chosen above are unverified.
+- Not reviewed.

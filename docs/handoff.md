@@ -1,10 +1,10 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
-Written 2026-11-07 so work can continue on a larger machine; updated
-2026-11-08 (batch 15). Read this first,
-then `headless-milestone.md` (long; the batch records), `platform-status.md`
-(what is verified vs. only compiled), `native-compile-coverage.md` and
-`renderer-strategy.md`.
+Written 2026-11-07 so work could continue on a larger machine; refreshed
+2026-11-17 (batch 23). Read this first, then `headless-milestone.md` (long;
+the batch records, newest last), `platform-status.md` (what is verified vs.
+only compiled; its tables were last brought up to date in batch 13),
+`native-compile-coverage.md` and `renderer-strategy.md`.
 
 ## Goal
 
@@ -13,110 +13,101 @@ arm64), without breaking the existing Windows 32-bit builds (VC6, MSVC,
 MinGW). The Windows build stays the reference: every change to shared engine
 code has to leave Windows behavior and symbol sets identical.
 
-## Getting the work onto the new machine
+## Getting the work onto another machine
 
-- The branch `port/64bit-review-fixes` has well over 200 commits on top of `main`
-  and has **never been pushed**. The local `main` is not upstream's: it points
-  at an early commit of this port (an ancestor of the branch, 50 commits past
-  `origin/main` on 2026-11-07), so compare with `origin/main`, not `main`, to
-  see the port's whole change. Nothing here has run on
-  hosted CI (no runners were set up).
-- Move it with a push to your fork, or `git bundle create port.bundle main..port/64bit-review-fixes`
+- The branch `port/64bit-review-fixes` is about 280 commits ahead of `origin/main`
+  (2026-11-17) and has **never been pushed**. The local `main` is not
+  upstream's: it points at an early commit of this port (an ancestor of the
+  branch), so compare with `origin/main`, not `main`, to see the port's whole
+  change. Nothing here has run on hosted CI (no runners were set up).
+- Move it with a push to your fork, or `git bundle create port.bundle origin/main..port/64bit-review-fixes`
   and `git fetch port.bundle port/64bit-review-fixes:port/64bit-review-fixes`.
-- `origin` is TheSuperHackers/GeneralsGameCode. The branch has already merged
-  `origin/main` (as of the start of batch 1); expect new upstream commits,
-  especially around `GameMemory.cpp`, which was reconciled with upstream
-  e2a1216b1.
+- `origin` is TheSuperHackers/GeneralsGameCode. The branch merged `origin/main`
+  at the start of batch 1; expect new upstream commits, especially around
+  `GameMemory.cpp`, which was reconciled with upstream e2a1216b1.
+- Other agents may work in separate git worktrees of the same repository
+  (`git worktree list`); only one checkout should move this branch.
 
-## Where it stands
+## Where it stands (2026-11-17)
 
-- Batch 18 (2026-11-08): on Linux the driver runs the engine under bwrap
-  with the file system read-only except --root (verified before each run;
-  `native_headless_isolation`); the path guards (now also by identity, with a
-  pinned run directory and descriptor-based cleanup) are advisory. Without
-  bwrap, and on macOS, the guards are all there is.
+The headless engine (Zero Hour and vanilla Generals) runs natively on Linux
+x86_64 over synthetic data and over the **retail Steam installs**: init, the
+shell map, skirmishes against the AI to their end, replays recorded and played
+back with per-CRC checks, logic CRCs identical across GCC/Clang,
+debug/optimized and sanitizer builds. Model bones load natively (WW3D2's
+hierarchy code and a headless W3DModelDraw); the device layer is a library
+(`Core/GameEngineDevice/HeadlessDevice`).
 
-- Batch 17 (2026-11-08): the replays' recorded CRCs used as an oracle. Zero
-  Hour: this install's INI data and AI/multiplayer scripts equal the
-  recording clients' (INI CRC and the VC6 EXE CRC recomputed from the scripts
-  match the headers of 9 of 10 replays), so the working hypothesis is that the
-  remaining difference is code (the headers do not cover the W3D archives);
-  uninitialized stack reads, MSVCRT-style acos/asin/pow and sqrt rounding were
-  tried and did not change the checked CRC (which does not exclude them).
-  Generals' replays are 1.07 clients (the INI CRC difference says nothing
-  about logic) and fail at the same first check (corrected in batch 20). See
-  `headless-milestone.md`, "Batch 17" and "Batch 20".
+The open problem is CRC compatibility with Windows: all 16 Windows-recorded
+replays of the `GeneralsReplays` submodule (VC6 retail clients) mismatch
+natively at their first CRC check (the CRC of frame 100: first mismatch
+reported at frame 112 for 14 of them, 113 for the Zero Hour Golden replay, 166
+for the Generals 1v1v1v1v1v1 one). The tests now fail if a replay's first
+mismatch comes earlier than that (committed baselines,
+`Tests/Native/retail_windows_replays_<game>.txt`). A MinGW i686 x87 reference
+build of this tree under Wine (`RTS_REFERENCE_X87`, cmake/reference-x87.cmake)
+mismatches the recordings at the same checks, and native and reference agree
+on every per-frame log of two replays (366648 and the 2v2 Derky one) through
+frame 111, object CRCs compared at the checkpoints 0 and 100. Since batch 23
+the reference runs the x87 instructions themselves where native emulates them
+(the inverse square root, fistp, fsin/fcos/fptan/fpatan/fsqrt with unrounded
+results), so that agreement covers those emulations too; what both GCC builds
+still share is the C++ code, GCC's code generation (not VC6's register
+allocation and spills), libstdc++/MinGW's CRT instead of VC6's (sort and hash
+orders, `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod`, modelled only), and the
+headless device layer. Excluded as causes so far (for this data): INI float
+parsing (batch 21: no token within 2^-40 of a float tie), production timing,
+Lib/Trig Sqrt and acos in 366648 (batch 21 sensitivity probes); the
+map-load terrain-alignment path was audited without a finding (batch 22). See
+`headless-milestone.md`, batches 15-23.
 
-- Batch 16 (2026-11-08): the batch 15 review findings fixed: the driver's
-  `--run` and ROOT guards (forged environments, links behind `..`, the
-  account's home rather than $HOME, `/`, any Steam library), the native x87
-  emulations' exponent range and out-of-range results, and a named switch
-  (`RTS_EMULATE_RETAIL_UNINITIALIZED`) for the retail uninitialized-variable
-  emulation. The Windows replays' first mismatch is unchanged.
+Safety around the retail installs (read-only, never written): on Linux the
+driver runs the engine under bwrap with the file system read-only except
+--root, verified before each run against a directory of the driver's own
+(batch 23); the path and identity guards are advisory. Without bwrap the
+retail tests skip (77) unless `RTS_HEADLESS_ISOLATION=off`; on macOS the
+guards are all there is. The x87 comparison script runs Wine under bwrap with
+HOME inside its run directory (batch 23; before that, Wine runs on Nov 7-8
+wrote replays, maps and CRCAfter*Maps.dat into ~/Documents/Command and
+Conquer Generals [Zero Hour] Data/, which were left in place).
 
-- Batch 15 (2026-11-08): the Windows replays' first-CRC desync was run down
-  against a MinGW i686 x87 reference build of this tree under Wine (per-frame
-  CRC logs). Two causes fixed natively: the map's bridges were not created
-  headless, and glibc's float math functions differ from VC6's
-  `(float)f((double)x)` (Lib/Trig, WWMath wrappers and tables). Native and
-  reference agreed on every frame up to the first CRC check of one replay
-  (compared before 00fa6473f: native now takes the VC6 value of
-  onUnitProduced's uninitialized variable, the MinGW reference does not
-  unless built with -DRTS_EMULATE_RETAIL_UNINITIALIZED=1, so they agree only
-  until an AI unit reaches onUnitProduced), but all 16 Windows replays still
-  mismatch there (frames 112, 113, 166): the remaining cause is common to both
-  GCC `-headless` builds (candidates in
-  `headless-milestone.md`, "Batch 15"). Also: the batch 14 and 15 review
-  findings (retail-install guards, environment paths, `--run`, asset
-  baselines, the model-draw progression, the bridge section search).
+Batches, newest first (details in `headless-milestone.md`):
 
-- Batch 14 (2026-11-07): the review findings on batch 13 are fixed (driver
-  safety around the retail install, Windows symbol/text restored for the
-  veterancy functions and the registry string, NaN conversion now `_ftol`'s
-  documented result). Logic reads W3D model bones natively (WW3D2's hierarchy
-  code plus a headless W3DModelDraw): KNOWN GAP 124 -> 0 (Zero Hour) and 683 ->
-  0 (Generals) over a skirmish to the end. The device layer is a library
-  (`Core/GameEngineDevice/HeadlessDevice`). Retail coverage: five maps/seeds,
-  AI against AI, determinism and replay checks, and the 16 Windows replays of
-  the `GeneralsReplays` submodule played to their ends (all mismatch natively
-  at the first CRC check; batch 15 found two of the causes). SDL3 window/input and
-  OpenAL Soft audio skeletons behind `RTS_BUILD_SDL3_DEVICE` /
-  `RTS_BUILD_OPENAL_AUDIO`. See `headless-milestone.md`, "Batch 14".
+- 23 (2026-11-17): the batch 21-22 review findings (Fable 5.2, Astra): the
+  x87 comparison script guarded, isolated and strict about incomplete runs;
+  the native CRC log's upgrade mask; role-aware replay object checks; the
+  isolation check's probe; the reference's own x87 code; first-mismatch
+  baselines; `--dump-objects-at` labelling; skipped-test counts.
+- 22: the map-load terrain-alignment path audited; the command ablation
+  (Derky's frame-100 CRC does not depend on the players' commands).
+- 21: the x87 reference committed as a build option with a comparison
+  script; sensitivity probes; INI float parsing excluded.
+- 20: corrections to 17; which CRC is checked first; the frame-0 object
+  oracle; safety follow-ups (mount-aware guards).
+- 19: what upstream's replay CI expects; 366648 as the minimal replay.
+- 18: bwrap isolation; identity checks; descriptor-based run directories.
+- 17: the replays' recorded CRCs as an oracle; INI/script CRCs match 9 of 10
+  Zero Hour headers.
+- 16: review fixes (guards, x87 inverse square root range, fistp results,
+  `RTS_EMULATE_RETAIL_UNINITIALIZED`).
+- 15: the first-CRC desync run down against the x87 reference: bridges
+  headless, VC6-style float math functions.
+- 14: model bones natively; device library; retail coverage; SDL3/OpenAL
+  skeletons.
+- 13: retail data (Steam installs); name keys, veterancy bit 31, ...
+- 12 and before: `GameEngine::init` natively, the engine library linking, a
+  synthetic map (see the milestone document).
 
-- Batch 13 (2026-11-07, 32-core machine, retail data available): the
-  headless engine runs over the **retail Steam installs** of Zero Hour and
-  vanilla Generals: BIG archives mounted, `GameEngine::init`, shell map, a
-  Tournament Desert skirmish against a brutal AI to its end, replay recorded
-  and played back with per-CRC checks, logic CRCs identical across GCC/Clang,
-  debug/optimized and ASan builds. Name key IDs and the retail INI CRC
-  checkpoint match the retail clients. Every vanilla Generals engine unit now
-  compiles natively and `native_headless_engine_generals` exists. See
-  `headless-milestone.md`, "Batch 13", for the fixes (veterancy bit 31 on
-  64-bit, name keys, NaN conversion, null allocator at exit, ...).
-  (Superseded: Windows replays came with the `GeneralsReplays` submodule in
-  batch 14, and the bones load natively since then.)
+Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
+failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
+and WinMain counted separately).
 
-- Production `GameEngine::init` runs natively on Linux x86_64 over synthetic
-  data: 46 subsystems come up, three `GameEngine::update` frames run, and
-  `GameLogic::startNewGame` loads a generated map (heights, objects,
-  waypoints, sides, players), spawns a vehicle and runs 30 frames.
-- The whole engine library links natively with 19 unresolved symbols
-  (renderer / device / WinMain only; none engine-internal), supplied by the
-  headless device layer (`Core/GameEngineDevice/Source/HeadlessDevice`, since
-  batch 14; `HeadlessDevice.cmake`).
-- Compile coverage (Zero Hour): 692 of 801 units compile natively. The 109
-  failures are all `z_ww3d2` stopping at `<d3d8.h>`. The device layers and
-  WinMain (122 units) are counted separately and do not compile natively yet.
-- `ctest -R '^native_'`: batch 12 reported 58 of 58 under GCC ASan+UBSan, Clang
-  ASan+UBSan (no PCH) and a real -O2 build, but those runs used hand-set
-  sanitizer options: through the presets (`ctest --preset linux-amd64-asan`,
-  which then set `strict_init_order=1`) 23 tests failed on an init-order
-  report in AudioEventRTS. Fixed on 2026-11-07 (see `headless-milestone.md`,
-  "Retail data"); the presets now run 59 of 59 under GCC 16 and Clang ASan+UBSan.
-  TSan (thread label) was clean in 1,240 runs in batch 12.
-- Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
-  confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
-  and Unicode output against the original EA code.
+Tests (`ctest -R '^native_'`, batch 23, counted by `Tests/Native/ctest_matrix.sh`):
+GCC ASan+UBSan and Clang ASan+UBSan 81 of 81 passed, 0 skipped; GCC -O2 83 of
+83 passed, 0 skipped (the two Windows replay tests are not registered in ASan
+builds); TSan the `thread` label, 5 of 5. Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
+confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
+and Unicode output against the original EA code.
 
 ## What has NOT been verified (be honest about this)
 
@@ -125,18 +116,21 @@ code has to leave Windows behavior and symbol sets identical.
   fallback, no-`LINK_GROUP` path, libc++ float `from_chars` fallback have never
   been compiled on a Mac). The CI jobs in `.github/workflows/linux-foundation.yml`
   have never run.
-- VC6 and MSVC builds, a full MinGW link, any Windows run. Windows safety was
-  checked by MinGW i686 `-fsyntax-only` and `-E` comparisons against the
-  pre-change tree, plus reasoning about VC6.
-- Retail data: run over the Steam installs on Linux x86-64 only. The 16
-  Windows-recorded replays (VC6 retail clients) all mismatch at their first
-  CRC check; frames 0-111 of one replay agree with a MinGW x87 reference
-  build, which is GCC under Wine, not VC6. No VC6 build was run.
+- VC6 and MSVC builds, a full MinGW link of the plain Windows configuration,
+  any Windows run. Windows safety is checked by MinGW i686 `-fsyntax-only` and
+  `-E -P` comparisons of every unit against the pre-change tree, plus reasoning
+  about VC6.
+- CRC compatibility with Windows: no VC6 build was run, and no Microsoft
+  msvcrt.dll exists on this machine (Wine's builtin only). The x87 reference
+  is GCC under Wine, not VC6.
 - Anything that needs a renderer, audio device, input, window or network peer.
 
 ## Open items from reviews
 
-- Batches 12 and 13 were reviewed (findings fixed in batches 13 and 14).
+- Reviews: batches 12-16 (Astra, Fable), 16, 18 and 20 (findings fixed in
+  18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23). Batch 23 itself
+  (`git log e11be4cdb..HEAD`)
+  has not been reviewed.
 - `native_headless_main_multi_instance` fails in a debug build with the game
   allocator (no preset): the launcher takes an instance before main there.
 - Known and deliberately deferred: terrain height arithmetic exists twice
@@ -152,16 +146,16 @@ code has to leave Windows behavior and symbol sets identical.
   (provenance headers say so).
 - Native `-headless` skips the real W3D classes that Windows `-headless`
   still constructs (W3DDisplay, W3DTerrainVisual, ...); nulls replace them.
-- Batches 14, 15 and the batch 15 follow-ups were reviewed (Astra, Fable)
-  and their findings fixed in batches 15 and 16; batch 16 itself
-  (`git log 50a0ef7f6..HEAD`) has not been reviewed. The headless W3DModelDraw is a port of
-  W3DModelDraw's logic part, not shared code: `native_headless_model_draw_
-  upstream` fails when a ported W3DModelDraw.cpp function changes upstream,
-  and `native_headless_map` tests the port's behaviour on synthetic models.
+  The headless W3DModelDraw is a port of W3DModelDraw's logic part, not
+  shared code: `native_headless_model_draw_upstream` fails when a ported
+  W3DModelDraw.cpp function changes upstream.
 - Retail-compatible pathfinding reads freed memory in Pathfinder::moveAllies
   (upstream fixes it only without RETAIL_COMPATIBLE_PATHFINDING); ASan reports
   it in one Windows replay, so the Windows replay tests are not run in ASan
   builds.
+- `BitFlags::toHexString` (non-retail-compatible CRC logging only, not built
+  natively in this configuration) still formats with `%I64X`, which glibc does
+  not know.
 
 ## Build and test
 
@@ -174,16 +168,34 @@ ctest --test-dir build/linux-amd64-experimental -R '^native_'
 Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-amd64-tsan`, `linux-amd64-release` (a genuine -O2 build),
 `linux-arm64-experimental`, `macos-arm64-experimental` and
-`macos-x86_64-experimental` (never run), `mingw-w64-i686*`, `vc6*`.
-Standalone suites: `Tests/Memory`, `Tests/Unicode`, `Tests/LZHL`.
-Wine references: `sh Tests/Native/Reference/reference.sh <scratch-dir>`
-(needs MinGW i686 and Wine). Progress metric for engine porting:
-`native_engine_compile_coverage` -> `docs/native-compile-coverage.md`.
-Link health: `native_engine_link_check` (a ctest) and
-`native_engine_link_diagnostic`.
+`macos-x86_64-experimental` (never run), `mingw-w64-i686*`, `vc6*`. The batch
+matrix uses those presets with `-DRTS_BUILD_GENERALS=ON` (the vanilla
+Generals engine and its retail tests) in `build/b14-asan`, `b14-clang`,
+`b14-rel` and `b14-tsan`.
 
-The old machine had 2 cores and 15 GB, so builds were slow; with more cores
-the sanitizer matrix is much cheaper to run in full.
+**Skipped tests.** The retail tests skip (exit 77, reported by ctest as
+"Skipped", not failed) without the retail installs, without the
+`GeneralsReplays` submodule, or without a working bwrap
+(`RTS_HEADLESS_ISOLATION=off` runs them with the path guards only), and the
+isolation and script tests skip without bwrap. ctest's "100% tests passed, 0
+tests failed out of N" does not count skips separately; run the matrix with
+`sh Tests/Native/ctest_matrix.sh [-j N] BUILD_DIR...`, which prints passed,
+skipped (named) and failed per tree, and report all three.
+
+Standalone suites: `Tests/Memory`, `Tests/Unicode`, `Tests/LZHL`. Wine
+references: `sh Tests/Native/Reference/reference.sh <scratch-dir>` (needs
+MinGW i686 and Wine). The x87 reference: configure a MinGW i686 tree with
+`-DRTS_REFERENCE_X87=ON`, build `z_generals`, then
+`sh Tests/Native/Reference/x87/compare_replay.sh NATIVE_DEBUG_ENGINE generalszh.exe INSTALL GeneralsReplays/GeneralsZH/1.04 REPLAY LAST_FRAME WORK`
+(Linux with bwrap; it writes only in a new WORK/run.XXXXXX; exit 0 complete
+agreement, 1 a difference, 3 incomplete). Progress metric for engine porting:
+`native_engine_compile_coverage` -> `docs/native-compile-coverage.md`. Link
+health: `native_engine_link_check` (a ctest) and `native_engine_link_diagnostic`.
+
+Practical notes: /tmp is a shared 32 GB tmpfs here; full `-E` outputs of both
+MinGW trees (about 20 GB) belong on disk (`build/`), not in /tmp. A script
+that runs Wine must set HOME (wineboot links the prefix's Documents to
+$HOME/Documents).
 
 ## Decision already made: renderer
 
@@ -197,63 +209,46 @@ recommendation leaned on DXVK-native first for quicker pixels; that is
 assembly shaders, device code sizes, audio / video / window / input effort
 estimates) are still the best starting scope. Reasonable ordering:
 
-1. Phase 0: finish the headless target (move the device layer into
-   `GameEngineDevice/HeadlessDevice` or similar; retail data; replay CRC
-   comparison against Windows; see below).
+1. Phase 0: finish the headless target (retail data and the device library
+   are done; the replay CRC comparison against Windows is open).
 2. Phase 1: platform layer, renderer independent: SDL3 window and input,
    an OpenAL Soft or miniaudio audio manager, the FFmpeg video device;
-   each tested next to the existing Windows devices first.
+   each tested next to the existing Windows devices first (skeletons exist
+   behind `RTS_BUILD_SDL3_DEVICE` / `RTS_BUILD_OPENAL_AUDIO`).
 3. Phase 2: extend the `Renderer` interface incrementally (each step must be
    a no-cost, upstreamable change on Windows), then the first backend.
 
 ## Suggested next steps
 
-Batch 15 update: the first-CRC desync is narrowed to what both GCC
-`-headless` builds share. Next: (1) a per-frame CRC log from a VC6 build (or
-VC6 under Wine) for one replay, to name the first differing frame and
-object; (2) without one, test the candidates one at a time in the x87
-reference: drive W3DModelDraw::doDrawModule from the logic time as the
-recording client's rendering did, VC6-ordered `std::sort` ties and hash_map
-order, INI float parsing, MSVCRT's `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod`;
-(3) save/load over retail data; (4) phase 1 proper.
-
-Batch 14 update: bones load natively and the device layer is a library;
-new first items: find why Windows replays mismatch in their first 100
-frames (a MinGW or MSVC Windows build of this tree under Wine, recording a
-replay, is the cleanest reference), a review of batch 14, save/load over
-retail data, then phase 1 proper (wire SDL3/OpenAL into a native client,
-FFmpeg video).
-
-Batch 13 update: 1 is done on this machine (all presets run), 2 is done except
-the Windows replay (none available; record one with a non-VC6 Windows build of
-this tree once projectile bones load natively), 3 is done. New first items:
-projectile launch bones without the renderer; more retail coverage (maps,
-seeds, AI vs AI, campaign, save/load); review batch 13.
-
-
-1. Push or bundle the branch; build and run the full suite on the new machine
-   across the presets, including TSan and -O2.
-2. Get retail Zero Hour data and a Windows-recorded `.rep` onto the machine;
-   run the replay natively and compare per-frame CRCs with the Windows build.
-   This is the strongest correctness check available for lockstep determinism
-   (RandomValue and XferCRC already match the originals; the rest of the
-   simulation is unproven natively).
-3. Review batch 12 (fresh read-only review, ideally with TSan and a Windows
-   symbol-set diff), then fix what it finds.
-4. Delete the duplicated terrain height code (the device layer moved out of
-   `Tests/` in batch 14).
-5. Actually run the macOS and arm64 jobs (or a Mac / arm64 box) and fix what
-   breaks; expect compile errors first, then runtime ones.
-6. Start the phase 1 platform layer, then the `Renderer` interface work.
+1. Review batch 23 (a fresh read-only review; the comparison script and the
+   reference's x87 code are the new surfaces).
+2. The Windows replay desync. With native and the x87 reference agreeing
+   through frame 111 on two replays, the cause lies in what both GCC builds
+   share: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one
+   replay, which would name the first differing frame and object; without
+   one, test the remaining shared candidates one at a time in the reference:
+   VC6's code generation for the logic's float expressions (register
+   allocation, spills to 32-bit memory at PC=24), VC6-ordered `std::sort` ties
+   (PartitionSolver, SimpleObjectIterator) and hash_map order, the real
+   MSVCRT's `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod` (needs a Microsoft
+   msvcrt.dll), and `Pathfinder::moveAllies`' path lifetime before frame 100.
+3. Save/load over retail data.
+4. Delete the duplicated terrain height code.
+5. Run the macOS and arm64 jobs (or a Mac / arm64 box) and fix what breaks.
+6. Phase 1 proper (wire SDL3/OpenAL into a native client, FFmpeg video), then
+   the `Renderer` interface work.
 
 ## How the work was run (so it can be continued the same way)
 
 Work proceeded in numbered batches, each one an agent with a written brief
 and each ending with updated docs. Every batch: commit after each finished
-item, run `ctest -R '^native_'` under GCC and Clang with sanitizers,
-`-fsyntax-only` and `-E` comparisons with MinGW i686 on touched
-Windows-visible files, and say plainly what was not verified. Every second
-batch or so a separate read-only review caught real problems the builder
-missed (arm64 timer faults, thread use-after-free, missing macOS headers,
-tests that enforced nothing). Keep that separation. The `-E` comparison
-against the pre-change tree is the main protection for Windows behavior.
+item, run `ctest -R '^native_'` under GCC and Clang with sanitizers, -O2 and
+TSan (reporting skips), `-fsyntax-only` and `-E -P` comparisons with MinGW
+i686 on touched Windows-visible files (a line added to a shared header shifts
+`__LINE__` in that header's own Windows debug asserts: keep each branch's line
+count), and say plainly what was not verified. Every second batch or so a
+separate read-only review caught real problems the builder missed (arm64
+timer faults, thread use-after-free, missing macOS headers, tests that
+enforced nothing, scripts that wrote outside their directories). Keep that
+separation. The `-E` comparison against the pre-change tree is the main
+protection for Windows behavior.

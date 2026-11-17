@@ -2059,9 +2059,17 @@ cmake/reference-x87.cmake; da129cc37) with a comparison script
 (Tests/Native/Reference/x87/compare_replay.sh). For 366648.rep (no AI; a GLA
 worker's moves, a human dozer construction: other code than the 2v2 Derky
 replay) the reference, which also mismatches the recording at its first
-check, and native agree on every logged frame through 111 (57 frames). So
-for this replay too the divergence is in what both GCC builds do alike: the
-CRT/STL/VC6-codegen class, or an emulation both share. No Microsoft
+check, and native wrote identical per-frame logs for frames 0-111: 57 files
+(only frames with debug output get one), of which only two, frames 0 and 100
+(the logic CRC checkpoints; frame 100's CRC is the one the replay checks
+first), hold the object CRC lines; the other 55 hold incidental debug lines
+(pathfinding, AI group creation). So every object's CRC was compared at
+frames 0 and 100, and the frames between only through those incidental lines;
+the upgrade mask was masked out (corrected in batch 23, which also compares
+the mask). So for this replay too the divergence is in what both GCC builds
+do alike: the CRT/STL/VC6-codegen class, or an emulation both share (in
+batch 21 the reference still shared the native emulations of the inverse
+square root and fistp; batch 23 removed that). No Microsoft
 msvcrt.dll exists on this machine (Proton prefixes and ~/.wine have Wine's
 builtin), so the real _CIacos/_CIpow/sscanf/qsort could not be run.
 
@@ -2129,3 +2137,92 @@ players: map load, the two Hard AIs and the objects' own updates. In
 against 0x496ACB6C without them), so there the players' moves and
 construction are in it. A cause common to both would be in map load or the
 objects' autonomous updates.
+
+## Batch 23: review fixes for batches 21-22 (2026-11-17)
+
+Two reviews (Fable 5.2, Astra) of batches 21 and 22. One commit per finding
+(`git log e11be4cdb..HEAD`); each fix has a test that failed before it
+(shown by running the test against the previous code) and passes after.
+
+| Finding | Fix | Verified by |
+| --- | --- | --- |
+| A1 (high): compare_replay.sh never checked WORK and followed links in it (WORK/zh-wine -> INSTALL overwrote the installed exe, WORK/native-root -> INSTALL made cleanup delete INSTALL/crc, swapped INSTALL/WORK created directories in the install) | sources retail_guard.sh; INSTALL must be a Zero Hour install (INIZH.big), WORK and every directory the run makes pass retail_check_root; everything goes into a new WORK/run.XXXXXX (retail_output_dir) whose subdirectories are created exclusively; an install copy holding links is refused; only the run's own copy and prefix are removed (5b5136dec) | native_x87_compare_replay_script (mock runners, fake Wine tools, a fake install): links in WORK, WORK linking the install, swapped arguments; the install's listing unchanged in every case. The previous script overwrote the fake install in every case |
+| A2 (high): Wine was not isolated: wineboot linked the prefix's Documents to the real ~/Documents, where the reference wrote replays and CRCAfter*Maps.dat on Nov 7-8 | wineboot, winepath and the game run under bwrap (read-only except the run directory, private /tmp with PATH directories under /tmp bound back read-only, no network, own pid namespace), HOME and XDG_* inside the run directory; a prefix user folder linking outside the run directory is refused (bound: the run directory, stricter than WORK) | the same test (a wineboot that links Documents outside is refused; nothing written there); real runs below wrote nothing outside their run directories |
+| A3 (high): failed or partial comparisons reported success | both runners' exit statuses and markers checked (native: "replay: played N" past LAST, no crash or sanitizer, no FAIL but the debug-data assertions; reference: "Simulating Replay", "Elapsed Time", exit 0 or 1); a frame file on one side only is a difference unless the other runner failed; every checkpoint frame (0, 100, ... <= LAST) must exist on both sides; frames after the reference's stop at its own mismatch with the recording (the replay's next MSG_LOGIC_CRC) are not compared and make the comparison incomplete; the summary names the range and the checkpoints compared; exit 0 complete agreement, 1 difference, 3 incomplete | the test: two runners exiting 9 with frame 0 only give exit 3 "INCOMPLETE" (the previous script: exit 0); frame 50 on one side, a differing line at 100, a stopped reference |
+| A4: the comparison masked m_objectUpgradesCompleted, which native logs printed as garbage (%I64X with the 512-bit BitFlags through varargs: glibc reads a width of 64 and an int) | native builds print the mask's low 64 bits (the bytes the CRC takes, which VC6 and the MinGW reference print) with %llX (#ifdef _WIN32 keeps the Windows line; c8f6cd95b); the sed mask is gone | the real comparisons below compare the field (0 for every object at frames 0 and 100 on both sides); MinGW -E -P unchanged |
+| A5: batch 21 said native and the reference "agree on every logged frame through 111 (57 frames)" | corrected in place: 57 frame files, object CRCs only at frames 0 and 100, the others incidental debug lines | build/b21-work/crc{M,N} |
+| B: replay_object_check.py required every object argument to belong to the commanding player | replay_list.py --objects prints each object argument's index and ordinal; roles from GameLogicDispatch.cpp (selections, special power sources, rally point buildings and exiting units controlled; attack, enter, guard, dock, repair, heal, combat drop, surrender, special power targets and objects in the way are targets: must exist, any owner); an unknown command or argument fails (14bb38c47); samples regenerated (57095daf7) | native_replay_object_check: a frame-10 attack on player 2's object passes (failed before); a selection of a nonexistent or another player's object and another player's special power source fail |
+| C: the driver's bwrap verification was vacuous without --data (probe /usr, unwritable anyway): a no-op bwrap first on PATH passed RTS_HEADLESS_ISOLATION=require; one that ran nothing passed even with --data (its status 0 taken as success) | the driver makes a directory of its own outside --root (mkdtemp in the temporary directory, /var/tmp, /tmp or the account's home; before launch() points TMPDIR into the run directory), writable outside, and requires it (and the install with --data) read-only and --root writable inside, answered by a status only the check script gives (73) (e51cb4153) | native_headless_isolation: a fake bwrap that execs the command unisolated and one that exits 0, with require and no --data, are rejected (both passed before) |
+| D: the x87 reference compiled the native C++ emulations (round24 Inv_Sqrt_Legacy, lrintf fistp), so its agreement there was self-agreement; its sin/cos/tan/sqrt/atan2 returned (double)(float)r; acos/asin ran long double C arithmetic between control word changes | reference only: Tests/Native/Reference/x87/x87ref.h (force-included by cmake/reference-x87.cmake) gives GNU x87 assembly (volatile, memory clobbers) for the MSVC Inv_Sqrt_Legacy sequence and fld/fistp, which wwmath.h and BaseFunctions.h use when RTS_X87_* is defined; x87math.c's functions are naked x87 functions leaving the unrounded result in st(0), acos/asin inside one assembly body with the control word changed and restored (e3ea69bdd). Each shared-header branch keeps its line count (a first version shifted `__LINE__` in wwmath.h's Windows debug asserts; caught by the -E comparison) | under Wine at PC=24: the assembly Inv_Sqrt_Legacy equals the native emulation for 2,000,000 random positive floats, fistp the native conversions, the functions inline fsin/fcos/fptan/fsqrt/fpatan bit for bit (unrounded), acos/asin the previous code; MinGW -E -P byte-identical |
+| E1: the Windows replay tests passed whatever the first mismatch frame | committed baselines (retail_windows_replays_zh.txt, _generals.txt: 14 replays at 112, the Golden one at 113, Generals' 1v1v1v1v1v1 at 166, as measured); an earlier first mismatch or a replay without a line fails, a later one or none passes and asks for the baseline to be raised (5137bf1d8) | native_retail_windows_replays_baseline (a fake engine and install): earlier mismatches and a missing line fail (the previous script passed them); the -O2 run below: all 16 at their baselines |
+| E2: retail tests skip (77) without bwrap, and "79 of 79" can hide that | Tests/Native/ctest_matrix.sh prints passed, skipped (named) and failed per tree (3e75e67cc); handoff.md says to report all three | the counts below |
+| E3: handoff.md stale | rewritten (state, batches 13-23, reviews, test counts, skips, next steps) | |
+| E4: --dump-objects-at N dumped after logic frame N-1 by the driver's own "crc: frame" labelling; bad values dumped nothing silently | dumps after logic frame N (getFrame() == N + 1), prints "objects: after logic frame N", fails if the playback ends first; the value must be a whole number >= 0 and needs --replay, else exit 2 before anything is created (05024c2da). Old --dump-objects-at 1 = new 0 (the regenerated samples list the same objects at the same positions) | native_headless_driver_args (each refusal was accepted before) |
+| E5: BaseDefines.h's RTS_EMULATE_RETAIL_UNINITIALIZED comment ran into RTS_VC6_EMULATION's | moved above its own #ifndef (662381b27) | MinGW -E -P byte-identical |
+
+Windows: MinGW i686 `-E -P` of all 2035 units of a debug tree (2012 that
+preprocess; 23 need generated headers absent there, the same before and
+after) and of all 2035 units of a release tree, against e11be4cdb: identical,
+apart from `__TIME__` in the two WinMain units of the release tree.
+
+The reference with its own x87 code (D), native GCC ASan debug build,
+compare_replay.sh, LAST 111:
+
+| Replay | native vs new reference | new vs batch-21 reference | the reference's mismatch with the recording |
+| --- | --- | --- | --- |
+| 366648 | no difference, complete: 57 frame files, object CRC checkpoints 0 and 100 (the upgrade mask compared) | identical frame files | unchanged: reported as frame 110, stops at the check in frame 111 |
+| 2v2 Derky | no difference, complete: 110 frame files, checkpoints 0 and 100 | identical | unchanged (the same) |
+
+So running the x87 instructions themselves changed no CRC and no frame of
+either replay, and the first mismatch is unchanged. What the reference now
+verifies independently of native: the inverse square root, fistp and the
+inline transcendental and square root functions (their x87 results at the
+game's precision control, as VC6's code computes them). What it still shares
+with native and so cannot check: the C++ code itself, GCC's code generation
+(VC6 keeps intermediates in 80-bit registers and spills them by its own
+register allocation; GCC at -O0 with -fexcess-precision=fast does not do the
+same), libstdc++ and MinGW's CRT (sort and hash orders; acos/asin/pow/fmod are
+modelled, not Microsoft's msvcrt.dll), and the -headless device layer. Both
+replays agree through frame 111 with the reference, so the
+divergence from VC6 is in that shared remainder.
+
+~/Documents: Wine runs of the batch 15-21 reference (before A2) left these in
+place, untouched now: in "Command and Conquer Generals Zero Hour Data/",
+CRCAfter0Maps.dat and CRCAfter1Maps.dat (Nov 8 17:30), CrashDumps/ (empty,
+Nov 7), Maps/ (MapCache.ini, tansooo, [RANK] Arctic Arena ZH v1) and
+Replays/ (the 10 GeneralsReplays Zero Hour replays, Nov 7 and 366648.rep Nov
+8, and native_Alpine_Assault/Bitter_Winter/Tournament_Desert.rep, Nov 7); in
+"Command and Conquer Generals Data/", CRCAfter0Maps.dat and CRCAfter1Maps.dat
+(Nov 8 10:20-21), Maps/ (MapCache.ini, Defcon6, Tournament Desert [2024]) and
+Replays/ (10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep). Process note:
+demonstrating that the previous compare_replay.sh fails the new test ran it
+with the account's HOME, and it wrote r.rep (the test's synthetic replay)
+into the Zero Hour Data Replays folder and two links into ~/Documents (the
+very bug of A2); these three, made in this batch, were removed, and the test
+now sets HOME inside its scratch directory. Also: full `-E` outputs of both
+MinGW trees (about 20 GB) filled the shared /tmp tmpfs once; they live in
+build/b23-epp now.
+
+Disagreements and deviations: A2's bwrap binds the run directory rather than
+all of WORK (stricter); E4 follows the CRC labelling, so 0 is a valid frame
+(the state after logic frame 0) and only negative or non-numeric values are
+refused, not values below 1; the native comparison runner's own verdict
+fails a debug run over a Windows replay on data assertions it does not
+expect ("Couldn't find the token in its own string", 5 times in 366648), which
+the script lists but does not count against the comparison.
+
+Configurations run (code at 5137bf1d8; `Tests/Native/ctest_matrix.sh`, which
+counts skips; the presets with `-DRTS_BUILD_GENERALS=ON` in build/b14-*):
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`linux-amd64-asan`) | 81 tests: 81 passed, 0 skipped, 0 failed (the Windows replay tests are not registered in ASan builds) |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 81: 81 passed, 0 skipped, 0 failed |
+| GCC -O2 (`linux-amd64-release`) | 83: 83 passed, 0 skipped, 0 failed; retail tests with RTS_HEADLESS_ISOLATION=require; Windows replays: first mismatches 112 x14, 113 (Golden), 166 (Generals 1v1v1v1v1v1), each at its baseline |
+| TSan (`linux-amd64-tsan`, thread label) | 5: 5 passed, 0 skipped; repeated until failure up to 20 times: none |
+| Guard, isolation and script tests (7) in the three trees | 5 of 5 repeats each |
+
+Not verified: the comparison script and isolation on a machine without bwrap
+(the script refuses to run there; the tests skip), macOS, any VC6 or MSVC
+build; the reference's x87 code against a VC6 binary (only against the
+instruction sequences VC6's source names).

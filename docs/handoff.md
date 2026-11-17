@@ -1,7 +1,8 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
 Written 2026-11-07 so work can continue on a larger machine; updated
-2026-11-08 (batch 15) and 2026-11-17 (phase 1 devices). Read this first,
+2026-11-08 (batch 15), 2026-11-17 (phase 1 devices) and 2026-11-18 (their
+review fixes, branch `t3/sdl3-openal-device-behavior`). Read this first,
 then `headless-milestone.md` (long; the batch records), `platform-status.md`
 (what is verified vs. only compiled), `native-compile-coverage.md` and
 `renderer-strategy.md`.
@@ -30,22 +31,30 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Where it stands
 
-- Phase 1 devices (2026-11-17): the SDL3 window, keyboard and mouse and the
-  OpenAL Soft audio manager (still behind `RTS_BUILD_SDL3_DEVICE` /
-  `RTS_BUILD_OPENAL_AUDIO`, off by default; the audio now also needs
-  libmpg123) behave as the Win32 and Miles devices: full key mapping,
-  WndProc's focus/close/resize handling, Win32Mouse's cursor and capture
-  rules, committed text as GWM_IME_CHAR (nothing typed text natively before);
-  2D/3D samples, music and speech streams, the sample cache, volume
-  categories, pause, fade, after MilesAudioManager. Verified only with SDL's
+- Phase 1 devices (2026-11-17, review fixes 2026-11-18): the SDL3 window,
+  keyboard and mouse and the OpenAL Soft audio manager (still behind
+  `RTS_BUILD_SDL3_DEVICE` / `RTS_BUILD_OPENAL_AUDIO`, off by default; the
+  audio also needs libmpg123) follow the Win32 and Miles devices' code case
+  by case: key mapping (all KeyDefs.h keys but KEY_KANJI), WndProc's
+  focus/close/resize handling, Win32Mouse's cursor and capture rules,
+  committed text as GWM_IME_CHAR; 2D/3D samples, music and speech streams
+  (with a refill thread), the sample cache, volume categories, pause, fade,
+  after MilesAudioManager. What is verified is the engine side under SDL's
   dummy video driver and OpenAL Soft's loopback and null backends
-  (`native_sdl3_input`, `native_openal_audio`), and over the retail audio:
-  every file the Zero Hour and Generals audio INI name decodes
-  (`native_retail_{zh,generals}_audio`), IMA ADPCM identical to ffmpeg's.
-  No client uses these devices yet. Finding: scripts turn audio lengths into
-  logic frames, and the native headless AudioManagerDummy answers 0 where
-  Windows' `-headless` Miles dummy decodes real lengths. See
-  `headless-milestone.md`, "Phase 1 devices".
+  (`native_sdl3_input`, `native_openal_audio`, `native_openal_audio_threads`
+  under TSan), and over the retail audio: every file the Zero Hour and
+  Generals audio INI name decodes, and getFileLengthMS answers exactly what
+  the retail mss32.dll answers for every one of them (measured under Wine:
+  `headless-milestone.md`, "Miles' file lengths, measured"). The mixed output
+  was never compared with Miles', and no real display, input device, sound
+  card or input method was used. No client uses these devices yet.
+  **Blocker for the video phase:** FFmpegVideoPlayer (under `RTS_USE_OPENAL`,
+  defined by no build yet) dereferences `TheAudio->getHandleForBink()` as an
+  `OpenALAudioStream`; OpenALAudioManager returns null. Known in Windows code,
+  not changed: MilesAudioManager's sample cache reads AudioEventInfo pointers
+  that reset() can have deleted (fixed in the OpenAL device). See
+  `headless-milestone.md`, "Phase 1 devices" and "Phase 1 devices: review
+  fixes".
 
 - Batch 18 (2026-11-08): on Linux the driver runs the engine under bwrap
   with the file system read-only except --root (verified before each run;
@@ -236,13 +245,20 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-Phase 1 devices update (2026-11-17): (1) answer real audio lengths in the
-native headless layer (the OpenAL decoders work without a device) and see
-whether scripted maps' or replays' CRCs move; (2) a native client entry point
-(WinMain's role) creating SDL3Window, SDL3Keyboard/Mouse and
-OpenALAudioManager, then a run with a real display and sound card; (3) the
-game's .ANI cursors as SDL cursors; (4) an audio thread (or queued portions)
-so loops and portions start without the up-to-a-frame gap; (5) FFmpeg video.
+Phase 1 devices update (2026-11-18, after the review fixes): (1) if scripted
+maps that wait on speech matter, answer Miles' lengths in the native
+headless layer (OpenALAudioDecoder::getMilesLengthMS works without a device;
+batch 23 showed the Windows replays' first check does not depend on it);
+(2) a native client entry point (WinMain's role) creating SDL3Window,
+SDL3Keyboard/Mouse and OpenALAudioManager, then a run with a real display,
+sound card and an input method; (3) the game's .ANI cursors as SDL cursors;
+(4) samples' portions and loops still start up to a frame late (completion is
+polled in update; streams have a refill thread); (5) FFmpeg video, after
+agreeing a movie audio stream with the OpenAL device (the Bink handle blocker
+above); (6) the same AudioEventInfo-pointer fix for MilesAudioManager's cache,
+upstream; (7) a constexpr FastCriticalSectionClass constructor (mutex.h,
+non-VC6 branch) so Clang's strict init-order checking can be used on
+engine-linked tests.
 
 Batch 15 update: the first-CRC desync is narrowed to what both GCC
 `-headless` builds share. Next: (1) a per-frame CRC log from a VC6 build (or

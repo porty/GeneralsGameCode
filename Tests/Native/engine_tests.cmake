@@ -212,6 +212,15 @@ if(TARGET native_platform_devices)
   set_tests_properties(native_openal_audio PROPERTIES TIMEOUT 120
    ENVIRONMENT "ALSOFT_DRIVERS=null;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The loopback part alone, for ThreadSanitizer (label 'thread'): the streams'
+  # refill thread against update(). The null backend part is left out: OpenAL
+  # Soft's own mixer thread is not instrumented and TSan reports its ring
+  # buffers (4 reports, with or without the refill thread).
+  add_test(NAME native_openal_audio_threads
+   COMMAND native_openal_audio_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/tone_440hz_22050_mono.mp3 --loopback-only)
+  set_tests_properties(native_openal_audio_threads PROPERTIES TIMEOUT 120 LABELS thread
+   ENVIRONMENT "ALSOFT_DRIVERS=null;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
   # The same over a retail install's audio, when it is installed
   # (Tests/Native/retail_audio.sh: retail_guard.sh finds it, exit 77 without it
   # or without a working bwrap): every audio file the audio INI names decoded,

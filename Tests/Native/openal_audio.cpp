@@ -931,7 +931,7 @@ const char kSoundEffects[] =
 	"AudioEvent NativeEvictPortions\r\n  Attack = nevict1\r\n  Sounds = nevict2\r\n  Decay = nevict3\r\nEnd\r\n"
 	"AudioEvent NativeBigHigh\r\n  Sounds = nbig\r\n  Priority = HIGH\r\nEnd\r\n";
 
-int run(const char *mp3Path)
+int run(const char *mp3Path, bool loopbackOnly)
 {
 	std::ifstream in(mp3Path, std::ios::binary);
 	std::stringstream mp3Data;
@@ -1002,7 +1002,8 @@ int run(const char *mp3Path)
 	testEvictionOfAttachedBuffer(*audio);
 	testMusicPasses(*audio);
 	testStalledUpdate(*audio);
-	testNullDevice(*audio);
+	if (!loopbackOnly)
+		testNullDevice(*audio);
 
 	startup.shutdownFileSystems();	// deletes TheAudio with the subsystems
 	startup.shutdownMemory();
@@ -1015,10 +1016,10 @@ int main(int argc, char **argv)
 {
 	if (argc < 2)
 	{
-		std::printf("usage: native_openal_audio_test MP3_FIXTURE\n");
+		std::printf("usage: native_openal_audio_test MP3_FIXTURE [--loopback-only]\n");
 		return 2;
 	}
-	const int failures = run(argv[1]);
+	const int failures = run(argv[1], argc > 2 && std::strcmp(argv[2], "--loopback-only") == 0);
 	std::printf("%s (%d failure(s))\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;
 }

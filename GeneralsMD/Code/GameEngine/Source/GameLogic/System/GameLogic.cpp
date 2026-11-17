@@ -4165,7 +4165,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	if (deepCRCFileName.isNotEmpty())
 	{
 		xferCRC = NEW XferDeepCRC;
-		xferCRC->open(deepCRCFileName.str());
+		xferCRC->open(deepCRCFileName.str()); CRC_DUMP_BEGIN(isInGameLogicUpdate(), m_frame, xferCRC)
 	}
 	else
 	{
@@ -4188,14 +4188,8 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 			xferCRC = NEW XferCRC;
 			crcName = "lightCRC";
 		}
-		xferCRC->open(crcName);
+		xferCRC->open(crcName); CRC_DUMP_BEGIN(isInGameLogicUpdate(), m_frame, xferCRC)
 	}
-
-#ifndef _WIN32
-	// Native diagnostic: this CRC's words (Common/CRCWordDump.h).
-	if (isInGameLogicUpdate())
-		CRCWordDump::begin(m_frame, xferCRC);
-#endif
 
 	// calculate CRCs
 	Object *obj;
@@ -4209,17 +4203,9 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	xferCRC->xferAsciiString(&marker);
 	for( obj = m_objList; obj; obj=obj->getNextObject() )
 	{
-#ifndef _WIN32
-		if (CRCWordDump::active())
-			CRCWordDump::mark("object %u %s", (UnsignedInt)obj->getID(), obj->getTemplate()->getName().str());
-#endif
-		xferCRC->xferSnapshot( obj );
+		CRC_DUMP_OBJECT(obj) xferCRC->xferSnapshot( obj );
 	}
-	UnsignedInt seed = GetGameLogicRandomSeedCRC();
-#ifndef _WIN32
-	if (CRCWordDump::active())
-		CRCWordDump::mark("seed base %08X crc %08X", GetGameLogicRandomSeed(), seed);
-#endif
+	UnsignedInt seed = GetGameLogicRandomSeedCRC(); CRC_DUMP_SEED(seed)
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after objects for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4280,10 +4266,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 
 	xferCRC->close();
 
-	UnsignedInt theCRC = xferCRC->getCRC();
-#ifndef _WIN32
-	CRCWordDump::end(theCRC);
-#endif
+	UnsignedInt theCRC = xferCRC->getCRC(); CRC_DUMP_END(theCRC)
 
 	delete xferCRC;
 	xferCRC = nullptr;

@@ -255,6 +255,12 @@ namespace CRCWordDump
 		TheMarks = nullptr;
 		TheOwner = nullptr;
 	}
+
+	void replayCheck(UnsignedInt frame, UnsignedInt computed, UnsignedInt recorded)
+	{
+		if (std::getenv("RTS_REPLAY_CRC_LOG") != nullptr)
+			std::printf("crc check: frame %u computed %08X recorded %08X\n", frame, computed, recorded);
+	}
 }
 #endif
 

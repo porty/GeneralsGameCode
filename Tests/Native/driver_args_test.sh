@@ -1,7 +1,8 @@
 #!/bin/sh
 # The driver's argument checks that run before anything is created:
 # --dump-objects-at takes a logic frame number (0 or more) and needs --replay;
-# anything else is refused with a message (exit 2), not read as 0 or ignored.
+# anything else, or a missing value, is refused with a message (exit 2), not
+# read as 0 or ignored.
 #   driver_args_test.sh EXE SCRATCH
 set -u
 exe=$1
@@ -27,6 +28,9 @@ expect "$number" --dump-objects-at 5x --replay "$scratch/none.rep"
 expect "$number" --dump-objects-at "" --replay "$scratch/none.rep"
 expect "$number" --dump-objects-at 99999999999 --replay "$scratch/none.rep"
 expect "--dump-objects-at needs --replay" --dump-objects-at 3 --frames 1
+# The option last, without a value (was ignored: the run went ahead and passed).
+expect "$number" --frames 1 --dump-objects-at
+expect "$number" --replay "$scratch/none.rep" --dump-objects-at
 [ -e "$scratch/root" ] && { echo "driver_args_test: FAIL: a refused run created its root"; fail=1; }
 [ $fail -eq 0 ] && echo "driver_args_test: ok" && rm -rf "$scratch"
 exit $fail

@@ -2159,9 +2159,15 @@ int main(int argc, char **argv)
 			s_aiVsAi = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
 			s_continueAfterMismatch = true, extra.push_back(argv[i]);
-		else if (std::strcmp(argv[i], "--dump-objects-at") == 0 && i + 1 < argc)
+		else if (std::strcmp(argv[i], "--dump-objects-at") == 0)
 		{
-			// A logic frame number (>= 0); anything else is refused, not read as 0.
+			// A logic frame number (>= 0); anything else, or nothing (the option
+			// last), is refused, not read as 0 or ignored.
+			if (i + 1 >= argc)
+			{
+				std::printf("engine: FAIL: --dump-objects-at needs a logic frame number (0 or more), none given\n");
+				return 2;
+			}
 			char *end = nullptr;
 			errno = 0;
 			const long value = std::strtol(argv[i + 1], &end, 10);

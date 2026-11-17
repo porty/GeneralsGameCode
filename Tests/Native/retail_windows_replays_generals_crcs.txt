@@ -1,0 +1,31 @@
+# The native logic CRCs ("crc: frame F 0x...", native_headless_engine) of the
+# Windows replays of GeneralsReplays/Generals/1.08 at frames 0, 100 and 200, pinned:
+# retail_windows_replays.sh fails a replay whose CRC at one of these frames
+# differs, in either direction, or that has no lines here (retail_crc_pins.sh).
+# The first-mismatch baseline (retail_windows_replays_generals.txt) is each replay's
+# first recorded check itself, so it cannot see a change before that check;
+# frame 200 is the first native CRC after every replay's first check (frames
+# 111, 112 and 165; CRCs are computed every 100 frames). Measured 2026-11-18
+# (batch 24); identical in GCC ASan+UBSan debug, Clang ASan+UBSan debug, GCC
+# TSan debug, GCC -O2 and Clang -O2 builds. A change meant to alter the
+# simulation changes these: check the new values agree in those builds, then
+# copy crc_pins_observed.txt from the test's output directory over this file.
+# Format: FRAME CRC FILE NAME.
+0 0x068737D6 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
+100 0x4DA6C9A3 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
+200 0xB8C8FC53 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
+0 0x51B59B49 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+100 0xF3925C0B 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+200 0x07679D7B 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+0 0x2E270EF9 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
+100 0x1258BFC1 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
+200 0xB9391996 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
+0 0x6A2B54B4 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
+100 0xDC18AFFB 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
+200 0xB522F361 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
+0 0xC098E088 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
+100 0xE9F77166 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
+200 0xAE1308C6 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
+0 0xD97ECB8F CW_050307_OoE_Silver_CvC_awesome.rep
+100 0x1BFED852 CW_050307_OoE_Silver_CvC_awesome.rep
+200 0x1E3AB6F1 CW_050307_OoE_Silver_CvC_awesome.rep

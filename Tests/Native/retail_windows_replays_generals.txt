@@ -3,7 +3,15 @@
 # the earliest: retail_windows_replays.sh fails a replay whose first mismatch
 # comes earlier (a regression), or that has no line here. A later mismatch, or
 # none, passes and is reported (raise the number then). Measured 2026-11-17
-# (batch 23, GCC -O2). Format: FRAME FILE NAME.
+# (batch 23, GCC -O2).
+# What this can catch (batch 24): every number is the replay's first recorded
+# MSG_LOGIC_CRC frame plus one (111 -> 112, the 1v1v1v1v1v1 replay 165 -> 166), i.e. a mismatch at the very first
+# check: a mismatch can only be seen when a recorded check is processed, so
+# no first mismatch can come earlier and this gate cannot fire on these
+# replays as they are (it would on a replay whose first check passed). A
+# change of the native simulation before the first check is caught by the
+# pinned CRCs instead (retail_windows_replays_generals_crcs.txt).
+# Format: FRAME FILE NAME.
 112 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
 112 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
 166 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep

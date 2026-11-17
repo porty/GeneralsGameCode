@@ -6,7 +6,13 @@
 # frame), not failed, as long as it comes no earlier than the replay's committed
 # baseline (retail_windows_replays_<game>.txt, retail_mismatch_baseline.sh;
 # RTS_WINDOWS_REPLAY_BASELINE overrides the file): an earlier first mismatch, or
-# a replay without a baseline, fails. A crash, a sanitizer report, an unexpected
+# a replay without a baseline, fails. That baseline is each replay's first
+# recorded check itself (the earliest frame a mismatch can be seen), so it
+# cannot catch a change before that check; the native CRCs of frames 0, 100
+# and 200 are pinned too (retail_windows_replays_<game>_crcs.txt,
+# retail_crc_pins.sh; RTS_WINDOWS_REPLAY_CRC_PINS overrides the file), and any
+# difference fails; the values observed are written to crc_pins_observed.txt
+# in the output directory, in that file's format. A crash, a sanitizer report, an unexpected
 # assertion (before the mismatch) or a playback that stops early without a
 # mismatch fails (after one the simulation follows another game, which may end
 # sooner). Skipped (exit 77) without the retail data or without the submodule's
@@ -28,8 +34,12 @@ if ! ls "$dir"/Replays/*.rep > /dev/null 2>&1; then
 fi
 baseline=${RTS_WINDOWS_REPLAY_BASELINE:-$here/retail_windows_replays_$game.txt}
 [ -f "$baseline" ] || { echo "retail_windows_replays.sh: FAIL: no first-mismatch baseline '$baseline'"; exit 1; }
+pins=${RTS_WINDOWS_REPLAY_CRC_PINS:-$here/retail_windows_replays_${game}_crcs.txt}
+[ -f "$pins" ] || { echo "retail_windows_replays.sh: FAIL: no pinned CRCs '$pins'"; exit 1; }
 out_dir=$(retail_output_dir "$root") || exit 2
 echo "retail_windows_replays.sh: output in $out_dir"
+observed="$out_dir/crc_pins_observed.txt"
+grep '^#' "$pins" > "$observed"
 fail=0
 count=0
 early=0
@@ -43,17 +53,25 @@ for rep in "$dir"/Replays/*.rep; do
 	grep -q '^replay: the playback stopped' "$out_dir/$name.log" && early=$((early + 1))
 	judged=$(sh "$here/retail_mismatch_baseline.sh" "$baseline" "$(basename "$rep")" "$out_dir/$name.log")
 	judged_rc=$?
+	pinned=$(sh "$here/retail_crc_pins.sh" "$pins" "$(basename "$rep")" "$out_dir/$name.log")
+	pinned_rc=$?
+	for f in 0 100 200; do
+		c=$(sed -n "s/^crc: frame $f \\(0x[0-9A-Fa-f]*\\)\$/\\1/p" "$out_dir/$name.log" | head -n 1)
+		printf '%s %s %s\n' "$f" "${c:-missing}" "$(basename "$rep")" >> "$observed"
+	done
 	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log" \
 		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log"; then
 		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
 		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$out_dir/$name.log" | head -5
 		fail=1
-	elif [ $judged_rc -ne 0 ]; then
+	elif [ $judged_rc -ne 0 ] || [ $pinned_rc -ne 0 ]; then
 		echo "retail_windows_replays.sh: FAIL: $name: $judged"
+		printf '%s\n' "$pinned" | sed 's/^/retail_windows_replays.sh: FAIL:   /'
 		fail=1
 	else
-		echo "retail_windows_replays.sh: $name: $summary; $judged"
+		echo "retail_windows_replays.sh: $name: $summary; $judged; $pinned"
 	fi
 done
+echo "retail_windows_replays.sh: the native CRCs observed (pins format): $observed"
 [ $fail -eq 0 ] && echo "retail_windows_replays.sh: PASS: $count replay(s) played, $((count - early)) to their ends, $early stopped early after their mismatch"
 exit $fail

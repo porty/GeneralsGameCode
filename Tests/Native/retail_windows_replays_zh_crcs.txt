@@ -1,0 +1,43 @@
+# The native logic CRCs ("crc: frame F 0x...", native_headless_engine) of the
+# Windows replays of GeneralsReplays/GeneralsZH/1.04 at frames 0, 100 and 200, pinned:
+# retail_windows_replays.sh fails a replay whose CRC at one of these frames
+# differs, in either direction, or that has no lines here (retail_crc_pins.sh).
+# The first-mismatch baseline (retail_windows_replays_zh.txt) is each replay's
+# first recorded check itself, so it cannot see a change before that check;
+# frame 200 is the first native CRC after every replay's first check (frames
+# 111, 112 and 165; CRCs are computed every 100 frames). Measured 2026-11-18
+# (batch 24); identical in GCC ASan+UBSan debug, Clang ASan+UBSan debug, GCC
+# TSan debug, GCC -O2 and Clang -O2 builds. A change meant to alter the
+# simulation changes these: check the new values agree in those builds, then
+# copy crc_pins_observed.txt from the test's output directory over this file.
+# Format: FRAME CRC FILE NAME.
+0 0xB9805CBB 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+100 0xEEE4775F 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+200 0xF8B3EC45 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+0 0xA1DC627A 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+100 0xD9C721A5 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+200 0x3E195090 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+0 0xEB51F4CA 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+100 0x1139CD34 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+200 0xCE266E7F 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+0 0x0F2F2E9B 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+100 0x70F7A91A 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+200 0x8B426CF9 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+0 0xE8385A97 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+100 0x072A3BB4 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+200 0xCAE7220C 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+0 0x041B0F6D 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+100 0x7B70054D 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+200 0x0AB559D1 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+0 0x76B93B12 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+100 0xDFF456EB 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+200 0xD852DB37 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+0 0xA649C902 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+100 0x77637EAB 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+200 0x1363E24B 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+0 0xC779E86B 366648.rep
+100 0x0499BFC7 366648.rep
+200 0x529C6D8F 366648.rep
+0 0x8E83E5F7 !Golden Replay #1.rep
+100 0x871365BE !Golden Replay #1.rep
+200 0x0AF6182C !Golden Replay #1.rep

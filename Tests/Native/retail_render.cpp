@@ -322,10 +322,16 @@ rb::Matrix4 lookAtRH(const float eye[3], const float at[3], const float up[3])
 	return m;
 }
 
+/// tan and sin of FOVY / 2 for the one angle used, as constants (glibc's
+/// tanf(0.4f) and sinf(0.4f)): the pin must not depend on the C library.
+const float kFov = 0.8f;
+float tanHalf(float fovY) { return fovY == kFov ? 0x1.b0f0b6p-2f : (std::printf("FAIL: no tan constant\n"), 1.0f); }
+float sinHalf(float fovY) { return fovY == kFov ? 0x1.8ec3aep-2f : (std::printf("FAIL: no sin constant\n"), 1.0f); }
+
 rb::Matrix4 perspectiveRH(float fovY, float aspect, float zn, float zf)
 {
 	// D3DXMatrixPerspectiveFovRH
-	const float ys = 1.0f / std::tan(fovY * 0.5f);
+	const float ys = 1.0f / tanHalf(fovY);
 	rb::Matrix4 m = {};
 	m.m[0][0] = ys / aspect;
 	m.m[1][1] = ys;
@@ -429,7 +435,7 @@ Frame render(const std::vector<Mesh> &meshes, const std::vector<TexImage> &image
 	}
 	const float center[3] = { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
 	const float radius = 0.5f * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2]));
-	const float fov = 0.8f, dist = radius / std::sin(fov * 0.5f) * 1.05f;
+	const float fov = kFov, dist = radius / sinHalf(fov) * 1.05f;
 	const float dir[3] = { 0.62f, -0.62f, 0.48f };	// W3D is z-up
 	const float eye[3] = { center[0] + dir[0] * dist, center[1] + dir[1] * dist, center[2] + dir[2] * dist };
 	const float up[3] = { 0, 0, 1 };

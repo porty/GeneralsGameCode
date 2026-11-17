@@ -12,6 +12,7 @@
 // are compared with the pins in FILE ("name image-hash stream-hash" lines).
 // Images go to DIR as PPM files. --update rewrites FILE's composite line.
 
+#include "RenderBackend/DetMath.h"
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
 
@@ -114,10 +115,22 @@ void fillLevel(Device &d, TextureHandle t, uint32_t level, uint32_t argb)
 	d.unlockTexture(t, level, 0);
 }
 
+/// tan(FOVY / 2) for the angles the tests use, as constants (glibc's tanf
+/// results): the pinned images must not depend on the C library's tanf.
+float tanHalf(float fovY)
+{
+	if (fovY == 1.0f)
+		return 0x1.17b4f6p-1f;	// tanf(0.5f)
+	if (fovY == 1.5707963f)
+		return 0x1.fffffep-1f;	// tanf(0.78539815f)
+	std::printf("FAIL: no tan constant for %a\n", fovY);
+	return 1.0f;
+}
+
 Matrix4 perspective(float fovY, float aspect, float zn, float zf)
 {
 	// D3DXMatrixPerspectiveFovLH
-	const float ys = 1.0f / std::tan(fovY * 0.5f), xs = ys / aspect;
+	const float ys = 1.0f / tanHalf(fovY), xs = ys / aspect;
 	Matrix4 m = {};
 	m.m[0][0] = xs;
 	m.m[1][1] = ys;
@@ -1186,6 +1199,49 @@ void testRecorderTargets()
 	}
 }
 
+// The software device's transcendental functions (RenderBackend/DetMath.h):
+// close to the C library's, and the same bits everywhere. The bit patterns
+// below are this implementation's; a compiler that contracted or reordered
+// its arithmetic, or a change to it, shows here before it shows in a pin.
+void testDetMath()
+{
+	std::printf("-- deterministic log2, exp, pow, cos\n");
+	auto ulps = [](float a, float b) {
+		if (a == b)
+			return 0.0;
+		const float m = std::fabs(a) > std::fabs(b) ? std::fabs(a) : std::fabs(b);
+		return double(std::fabs(a - b)) / double(std::nextafter(m, 2.0f * m + 1.0f) - m);
+	};
+	double worst[4] = { 0, 0, 0, 0 };
+	for (int i = 1; i <= 4000; ++i)
+	{
+		const float x = float(i) * 0.0173f;
+		worst[0] = std::max(worst[0], ulps(detmath::log2(x), std::log2(x)));
+		worst[1] = std::max(worst[1], ulps(detmath::exp(-x * 0.02f), std::exp(-x * 0.02f)));
+		const float b = float(i % 97) / 97.0f + 0.001f, e = float(i % 61) + 0.5f;
+		worst[2] = std::max(worst[2], ulps(detmath::pow(b, e), std::pow(b, e)));
+		worst[3] = std::max(worst[3], std::fabs(double(detmath::cos(x * 0.05f)) - double(std::cos(x * 0.05f))) / 0x1p-24);
+	}
+	std::printf("     worst against the C library: log2 %.2f ulp, exp %.2f ulp, pow %.2f ulp, cos %.2f * 2^-24\n", worst[0], worst[1],
+		worst[2], worst[3]);
+	check(worst[0] <= 1.0 && worst[1] <= 1.0 && worst[2] <= 2.0 && worst[3] <= 1.0, "within one float ulp of the C library (pow two)");
+	check(detmath::log2(8.0f) == 3.0f && detmath::log2(1.0f) == 0.0f && detmath::exp2(-2.0f) == 0.25f && detmath::pow(0.0f, 3.0f) == 0.0f
+		&& detmath::pow(0.5f, 0.0f) == 1.0f && detmath::cos(0.0f) == 1.0f, "exact cases");
+	check(detmath::log2(0.0f) == -INFINITY && !(detmath::log2(-1.0f) == detmath::log2(-1.0f)) && detmath::exp(-200.0f) == 0.0f
+		&& detmath::exp2(200.0f) == INFINITY, "edges: log2(0), log2(-1), underflow, overflow");
+	const uint32_t got[6] = { bitsOf(detmath::log2(3.0f)), bitsOf(detmath::log2(0.3f)), bitsOf(detmath::exp(-0.7f)),
+		bitsOf(detmath::pow(0.8f, 12.5f)), bitsOf(detmath::cos(0.3f)), bitsOf(detmath::cos(2.5f)) };
+	const uint32_t pinned[6] = { 0x3fcae00d, 0xbfde54e3, 0x3efe406e, 0x3d7bc249, 0x3f7490ef, 0xbf4d17bf };
+	bool same = true;
+	for (int i = 0; i < 6; ++i)
+	{
+		std::printf("     %08x", got[i]);
+		same = same && got[i] == pinned[i];
+	}
+	std::printf("\n");
+	check(same, "the bit patterns at six arguments are the pinned ones");
+}
+
 std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
 {
 	std::map<std::string, std::pair<std::string, std::string>> out;
@@ -1317,6 +1373,7 @@ int main(int argc, char **argv)
 		std::printf("usage: native_render_backend_test --golden FILE --out DIR [--update]\n");
 		return 2;
 	}
+	testDetMath();
 	testFillRule();
 	testInterpolation();
 	testTexturing();

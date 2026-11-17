@@ -13,6 +13,7 @@ if(RTS_BUILD_RENDER_BACKEND AND NOT TARGET rts_render_backend)
  set(rts_render_backend_root "${CMAKE_CURRENT_LIST_DIR}")
  add_library(rts_render_backend STATIC
   ${rts_render_backend_root}/Source/Common.cpp
+  ${rts_render_backend_root}/Source/DetMath.cpp
   ${rts_render_backend_root}/Source/Recorder.cpp
   ${rts_render_backend_root}/Source/SoftwareDevice.cpp
   ${rts_render_backend_root}/Source/Texels.cpp)

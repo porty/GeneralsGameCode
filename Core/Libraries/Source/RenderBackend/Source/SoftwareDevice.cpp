@@ -40,6 +40,7 @@
 
 #include "RenderBackend/Software.h"
 
+#include "RenderBackend/DetMath.h"
 #include "Texels.h"
 
 #include <algorithm>
@@ -1163,7 +1164,7 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 				if (e.type == LIGHT_SPOT)
 				{
 					const float rho = -(L[0] * e.dir[0] + L[1] * e.dir[1] + L[2] * e.dir[2]);
-					const float cosTheta = std::cos(l.theta * 0.5f), cosPhi = std::cos(l.phi * 0.5f);
+					const float cosTheta = detmath::cos(l.theta * 0.5f), cosPhi = detmath::cos(l.phi * 0.5f);
 					float spot;
 					if (rho > cosTheta)
 						spot = 1.0f;
@@ -1173,7 +1174,7 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 					{
 						spot = (rho - cosPhi) / (cosTheta - cosPhi);
 						if (l.falloff != 1.0f)
-							spot = std::pow(spot, l.falloff);
+							spot = detmath::pow(spot, l.falloff);
 					}
 					atten *= spot;
 				}
@@ -1192,7 +1193,7 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 					const float ndoth = (n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / hl;
 					if (ndoth > 0.0f)
 					{
-						const float p = std::pow(ndoth, m_material.power);
+						const float p = detmath::pow(ndoth, m_material.power);
 						const float ls[3] = { l.specular.r, l.specular.g, l.specular.b };
 						for (int k = 0; k < 3; ++k)
 							s[k] += atten * ms[k] * ls[k] * p;
@@ -1229,9 +1230,9 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 			if (vmode == FOG_LINEAR)
 				o.fog = end != start ? (end - dist) / (end - start) : 1.0f;
 			else if (vmode == FOG_EXP)
-				o.fog = std::exp(-density * dist);
+				o.fog = detmath::exp(-density * dist);
 			else
-				o.fog = std::exp(-(density * dist) * (density * dist));
+				o.fog = detmath::exp(-(density * dist) * (density * dist));
 			o.fog = clamp01(o.fog);
 		}
 		else if (m_rs[RS_FOGTABLEMODE] == FOG_NONE)
@@ -1644,7 +1645,7 @@ void SoftwareDeviceImpl::sampleStage(uint32_t stage, const float coordIn[4], con
 	const float rx = std::sqrt(du[0] * W * du[0] * W + du[1] * H * du[1] * H + (volume ? du[2] * D * du[2] * D : 0.0f));
 	const float ry = std::sqrt(dv[0] * W * dv[0] * W + dv[1] * H * dv[1] * H + (volume ? dv[2] * D * dv[2] * D : 0.0f));
 	const float rho = std::max(rx, ry);
-	float lod = rho > 0.0f ? std::log2(rho) : -1000.0f;
+	float lod = rho > 0.0f ? detmath::log2(rho) : -1000.0f;
 	lod += asFloat(ts[TSS_MIPMAPLODBIAS]);
 	const bool magnify = lod <= 0.0f;
 	uint32_t filter = magnify ? ts[TSS_MAGFILTER] : ts[TSS_MINFILTER];
@@ -1910,9 +1911,9 @@ void SoftwareDeviceImpl::shadePixel(int px, int py, const double l[3], const Scr
 			if (tmode == FOG_LINEAR)
 				f = end != start ? (end - dist) / (end - start) : 1.0f;
 			else if (tmode == FOG_EXP)
-				f = std::exp(-density * dist);
+				f = detmath::exp(-density * dist);
 			else
-				f = std::exp(-(density * dist) * (density * dist));
+				f = detmath::exp(-(density * dist) * (density * dist));
 			f = clamp01(f);
 		}
 		else

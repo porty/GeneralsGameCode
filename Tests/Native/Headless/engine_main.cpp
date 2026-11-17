@@ -1305,10 +1305,16 @@ int runProcess(std::vector<std::string> args, const std::string &cwd = std::stri
 // system read-only except WRITABLE (the checked --root), so the installs and
 // Steam's tree cannot be written whatever the engine or a bug in the path
 // guards does. The path guards are advisory; this is the guarantee where it is
-// available. Verified before each run by asking, inside the same isolation,
-// whether PROBE (the install, else /usr) is writable (access(), which writes
-// nothing). Off with RTS_HEADLESS_ISOLATION=off; required (no run without it)
-// with RTS_HEADLESS_ISOLATION=require. Empty when not used.
+// available. Verified before each run: the driver makes a directory of its own
+// outside WRITABLE (mkdtemp in the temporary directory, /var/tmp, /tmp or the
+// account's home, whichever is outside WRITABLE), which it can write, and asks,
+// inside the same isolation, whether that directory and PROBE (the install,
+// when given) are writable and WRITABLE is (access(), which writes nothing):
+// "writable outside, read-only inside", answered with an exit status only the
+// check script gives, so a bwrap that runs nothing, or runs the command without
+// isolating it, does not pass. Off with RTS_HEADLESS_ISOLATION=off; required
+// (no run without it) with RTS_HEADLESS_ISOLATION=require. Empty when not used.
+// Called before launch() points TMPDIR and the others into the run directory.
 std::vector<std::string> isolationPrefix(const std::string &writable, const std::string &probe)
 {
 	const char *mode = std::getenv("RTS_HEADLESS_ISOLATION");
@@ -1334,26 +1340,71 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 			start = end + 1;
 		}
 	}
+	// A directory of the driver's own outside WRITABLE, writable from here.
+	std::string own;
 	if (!off && !bwrap.empty())
+	{
+		std::vector<std::string> bases;
+		std::error_code ec;
+		const std::filesystem::path tmp = std::filesystem::temp_directory_path(ec);
+		if (!ec)
+			bases.push_back(tmp.string());
+		bases.push_back("/var/tmp");
+		bases.push_back("/tmp");
+		if (const passwd *pw = getpwuid(getuid()))
+			if (pw->pw_dir && pw->pw_dir[0] == '/')
+				bases.push_back(pw->pw_dir);
+		const std::filesystem::path w(writable);
+		for (const std::string &base : bases)
+		{
+			std::string templ = base + "/rts-isolation-probe.XXXXXX";
+			if (!mkdtemp(&templ[0]))
+				continue;
+			std::error_code ec2;
+			const std::filesystem::path made = std::filesystem::canonical(templ, ec2);
+			bool inside = true;	// within WRITABLE (whole components)?
+			if (!ec2)
+			{
+				auto mi = made.begin();
+				for (auto wi = w.begin(); wi != w.end() && inside; ++wi, ++mi)
+					inside = mi != made.end() && *mi == *wi;
+			}
+			if (!ec2 && !inside && access(made.c_str(), W_OK) == 0)
+			{
+				own = made.string();
+				break;
+			}
+			rmdir(templ.c_str());
+		}
+		if (own.empty())
+			std::printf("engine: WARNING: no directory of the driver's own outside %s to verify the isolation with\n",
+				writable.c_str());
+	}
+	if (!off && !bwrap.empty() && !own.empty())
 	{
 		prefix = { bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", writable, writable,
 			"--die-with-parent", "--unshare-net", "--" };
+		// Exit 73 only when every probe is read-only and WRITABLE is writable.
 		std::vector<std::string> check = prefix;
-		for (const char *a : { "/bin/sh", "-c", "test -w \"$1\" && exit 3; test -w \"$2\" || exit 4; exit 0", "sh" })
+		for (const char *a : { "/bin/sh", "-c",
+				"w=$1; shift; test -w \"$w\" || exit 4; for p in \"$@\"; do test -w \"$p\" && exit 3; done; exit 73", "sh" })
 			check.push_back(a);
-		check.push_back(probe.empty() ? std::string("/usr") : probe);
 		check.push_back(writable);
+		check.push_back(own);
+		if (!probe.empty())
+			check.push_back(probe);
 		const int rc = runProcess(check);
-		if (rc == 0)
+		rmdir(own.c_str());
+		if (rc == 73)
 		{
-			std::printf("engine: isolation: bwrap: the file system is read-only except %s (checked: %s not writable)\n",
-				writable.c_str(), probe.empty() ? "/usr" : probe.c_str());
+			std::printf("engine: isolation: bwrap: the file system is read-only except %s (checked: %s%s%s not writable)\n",
+				writable.c_str(), own.c_str(), probe.empty() ? "" : " and ", probe.c_str());
 			return prefix;
 		}
 		std::printf("engine: WARNING: bwrap isolation did not verify (status %d); running without it\n", rc);
 		prefix.clear();
 	}
-	else if (!off)
+	else if (!off && bwrap.empty())
 		std::printf("engine: WARNING: no bwrap found; the installs are protected by path checks only\n");
 #endif
 	if (off)
@@ -1386,6 +1437,8 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	std::error_code ec;
 	std::filesystem::create_directories(runtime, ec);
 	std::filesystem::create_directories(tmp, ec);
+	// Decided (and verified) before the environment points into the run directory.
+	std::vector<std::string> prefix = isolationPrefix(writableRoot.string(), install.string());
 	for (const char *name : kPathEnvironment)
 	{
 		const std::string &value = (std::strcmp(name, "HOME") == 0 || std::strcmp(name, "XDG_DATA_HOME") == 0) ? home
@@ -1394,7 +1447,6 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	}
 	setenv(kRunDirEnvironment, runDir.c_str(), 1);
 	setenv(kCwdEnvironment, cwd.c_str(), 1);
-	std::vector<std::string> prefix = isolationPrefix(writableRoot.string(), install.string());
 	if (prefix.size() == 1 && prefix[0].empty())
 		return 2;
 	prefix.insert(prefix.end(), args.begin(), args.end());

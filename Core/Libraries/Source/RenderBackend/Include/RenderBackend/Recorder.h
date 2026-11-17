@@ -1,0 +1,165 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 TheSuperHackers
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// rb::Recorder: a Device that records every call as a line of text and passes
+// it on to another Device (or to none). The record is deterministic: handles
+// are creation-ordered integers, floats are written as their bit patterns,
+// buffer and texture contents are written as FNV-1a 64 digests of the bytes
+// unlocked (or, for user-pointer draws, consumed). Each draw also carries a
+// digest of the whole fixed-function state it was issued with and is kept as
+// a DrawRecord for tests to query. The stream's digest (hash()) is what
+// tests pin.
+
+#pragma once
+
+#include "RenderBackend/Device.h"
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace rb
+{
+
+/// FNV-1a 64 over BYTES, continuing from SEED.
+uint64_t fnv1a64(const void *bytes, size_t size, uint64_t seed = 0xcbf29ce484222325ull);
+
+struct DrawRecord
+{
+	uint32_t sequence;			// index in the stream's lines
+	PrimitiveType type;
+	uint32_t primitiveCount;
+	uint32_t vertexCount;		// vertices referenced (primitiveVertexCount)
+	bool indexed, userPointer;
+	uint32_t fvf;				// 0 when a vertex shader is bound
+	ShaderHandle vertexShader, pixelShader;
+	TextureHandle textures[MAX_TEXTURE_STAGES];
+	TextureHandle renderTarget;
+	uint32_t renderStates[RS_COUNT];
+	uint32_t stageStates[MAX_TEXTURE_STAGES][TSS_COUNT];
+	uint64_t stateDigest;		// the fixed-function state above plus transforms, material, lights, viewport
+	uint64_t geometryDigest;	// the vertex (and index) bytes the draw consumes
+};
+
+class Recorder : public Device
+{
+public:
+	/// Records and forwards to TARGET (not owned; it must outlive the
+	/// recorder). Draws read their vertices back from TARGET (read-only locks)
+	/// for the geometry digest.
+	explicit Recorder(Device &target);
+	~Recorder() override;
+
+	const std::vector<std::string> &lines() const { return m_lines; }
+	const std::vector<DrawRecord> &draws() const { return m_draws; }
+	/// FNV-1a 64 of the lines, each followed by '\n'.
+	uint64_t hash() const;
+	bool write(const char *path) const;
+	void clearRecord();
+
+	// Device
+	const AdapterIdentity &adapterIdentity() const override;
+	const Caps &caps() const override;
+	unsigned displayModeCount() const override;
+	DisplayMode displayMode(unsigned index) const override;
+	DisplayMode currentDisplayMode() const override;
+	bool supportsFormat(Format format, uint32_t usage, TextureType type) const override;
+	bool supportsDepthFormat(DepthFormat format) const override;
+	bool reset(const PresentParams &params) override;
+	DeviceStatus status() override;
+	void beginScene() override;
+	void endScene() override;
+	void present() override;
+	void setGammaRamp(const GammaRamp &ramp) override;
+	uint32_t availableTextureMemory() const override;
+	void evictManagedResources() override;
+	TextureHandle createTexture(const TextureDesc &desc) override;
+	void destroyTexture(TextureHandle texture) override;
+	TextureDesc textureDesc(TextureHandle texture) const override;
+	uint32_t textureLevels(TextureHandle texture) const override;
+	Box levelExtent(TextureHandle texture, uint32_t level) const override;
+	LockedBox lockTexture(TextureHandle texture, uint32_t level, uint32_t face, const Box *region, uint32_t flags) override;
+	void unlockTexture(TextureHandle texture, uint32_t level, uint32_t face) override;
+	bool copyTexture(TextureHandle src, uint32_t srcLevel, const Rect *srcRect,
+		TextureHandle dst, uint32_t dstLevel, int32_t dstX, int32_t dstY) override;
+	void setTextureLod(TextureHandle texture, uint32_t lod) override;
+	BufferHandle createBuffer(const BufferDesc &desc) override;
+	void destroyBuffer(BufferHandle buffer) override;
+	BufferDesc bufferDesc(BufferHandle buffer) const override;
+	void *lockBuffer(BufferHandle buffer, uint32_t offset, uint32_t size, uint32_t flags) override;
+	void unlockBuffer(BufferHandle buffer) override;
+	ShaderHandle createVertexShader(const uint32_t *declaration, const uint32_t *function) override;
+	ShaderHandle createPixelShader(const uint32_t *function) override;
+	void destroyShader(ShaderHandle shader) override;
+	TextureHandle backBuffer() const override;
+	TextureHandle depthBuffer() const override;
+	void setRenderTarget(TextureHandle color, TextureHandle depth) override;
+	TextureHandle renderTarget() const override;
+	TextureHandle depthStencil() const override;
+	bool readPixels(TextureHandle texture, uint8_t *rgba, uint32_t width, uint32_t height) override;
+	void setRenderState(RenderState state, uint32_t value) override;
+	uint32_t renderState(RenderState state) const override;
+	void setTextureStageState(uint32_t stage, TextureStageState state, uint32_t value) override;
+	uint32_t textureStageState(uint32_t stage, TextureStageState state) const override;
+	void setTexture(uint32_t stage, TextureHandle texture) override;
+	void setTransform(TransformState state, const Matrix4 &matrix) override;
+	Matrix4 transform(TransformState state) const override;
+	void setMaterial(const Material &material) override;
+	void setLight(uint32_t index, const Light &light) override;
+	void enableLight(uint32_t index, bool enable) override;
+	void setClipPlane(uint32_t index, const float plane[4]) override;
+	void setViewport(const Viewport &viewport) override;
+	Viewport viewport() const override;
+	void setFvf(uint32_t fvf) override;
+	void setVertexShader(ShaderHandle shader) override;
+	void setPixelShader(ShaderHandle shader) override;
+	void setVertexShaderConstants(uint32_t reg, const float *data, uint32_t count) override;
+	void setPixelShaderConstants(uint32_t reg, const float *data, uint32_t count) override;
+	void setStreamSource(uint32_t stream, BufferHandle buffer, uint32_t stride) override;
+	void setIndices(BufferHandle buffer, uint32_t baseVertexIndex) override;
+	void clear(uint32_t flags, uint32_t color, float z, uint32_t stencil, const Rect *rects, uint32_t rectCount) override;
+	void drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t primitiveCount) override;
+	void drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount,
+		uint32_t startIndex, uint32_t primitiveCount) override;
+	void drawPrimitiveUP(PrimitiveType type, uint32_t primitiveCount, const void *vertices, uint32_t stride) override;
+
+private:
+	struct Impl;
+	void line(const char *fmt, ...)
+#if defined(__GNUC__)
+		__attribute__((format(printf, 2, 3)))
+#endif
+		;
+	void recordDraw(PrimitiveType type, uint32_t primitiveCount, bool indexed, bool userPointer, uint64_t geometryDigest);
+
+	Device &m_target;
+	std::unique_ptr<Impl> m_impl;
+	std::vector<std::string> m_lines;
+	std::vector<DrawRecord> m_draws;
+};
+
+// ---------------------------------------------------------------------------
+// Images
+
+/// FNV-1a 64 of an 8-bit RGBA image (its width and height first, little endian).
+uint64_t imageHash(const uint8_t *rgba, uint32_t width, uint32_t height);
+/// Writes the RGB of an 8-bit RGBA image as a binary PPM (P6).
+bool writePpm(const char *path, const uint8_t *rgba, uint32_t width, uint32_t height);
+
+} // namespace rb

@@ -1,0 +1,68 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 TheSuperHackers
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// The offscreen software reference backend: rb::Device on the CPU, no GPU, no
+// window. It rasterizes triangles through a fixed-function D3D8 pipeline
+// (transform, lighting, texture stages, fog, alpha test, stencil, depth,
+// blending) into memory, deterministically: the same calls give the same
+// pixels on every build of the same architecture (no FMA contraction; the
+// arithmetic is IEEE single precision in a fixed order; positions snap to
+// 1/16 pixel). It is a reference and a test oracle, not a renderer for play.
+// What it does not do is counted in stats() rather than guessed at (see
+// docs/renderer-backend-design.md, "The software reference backend").
+
+#pragma once
+
+#include "RenderBackend/Device.h"
+
+#include <memory>
+
+namespace rb
+{
+
+struct SoftwareStats
+{
+	uint32_t draws;					// draw calls
+	uint32_t trianglesSubmitted;	// triangles in triangle draws
+	uint32_t trianglesCulled;		// back-face culled or degenerate
+	uint32_t trianglesClipped;		// clipped away entirely
+	uint32_t trianglesRasterized;
+	uint32_t pixelsShaded;			// pixels that reached the texture stages
+	uint32_t pixelsWritten;			// pixels that passed every test
+	uint32_t unsupportedDraws;		// draws not rasterized: points, lines, shaders, non-solid fill
+	uint32_t unsupportedStates;		// pixels or vertices that met a state the backend does not emulate
+};
+
+class SoftwareDevice : public Device
+{
+public:
+	virtual const SoftwareStats &stats() const = 0;
+	virtual void resetStats() = 0;
+	/// The frame count present() advanced.
+	virtual uint32_t presentedFrames() const = 0;
+};
+
+/// A software device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a
+/// D24S8 depth buffer; reset() replaces both. CAPS null for the defaults (no
+/// shaders, 4 texture stages, 8 lights, cube and volume maps, bump mapping).
+std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr);
+
+/// The software device's default capabilities.
+Caps softwareDefaultCaps();
+
+} // namespace rb

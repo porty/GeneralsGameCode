@@ -2332,8 +2332,12 @@ narrower list of what is left.
   to `<prefix>.f<frame>.words`, with `<prefix>.f<frame>.ctx` naming the word
   index of each section marker, object (ID, template), snapshot type and the
   random seed (base seed and seed CRC). Only the XferCRC that getCRC opened is
-  dumped. `RTS_REPLAY_CRC_LOG=1` prints every replay check as
-  `crc check: frame N computed X recorded Y` (both games). Windows text: MinGW
+  dumped. [Batch 27: the files are created new, never through a link; a
+  frame's k-th dump is `<prefix>.f<frame>.<k>`; the frame must be a plain
+  number and the directory must exist; see that batch.]
+  `RTS_REPLAY_CRC_LOG=1` prints every replay check as
+  `crc check: frame N computed X recorded Y` (both games; N is the check's
+  frame, 110 for 366648.rep, not the compared CRC's frame, 100). Windows text: MinGW
   i686 `-E -P` of XferCRC.cpp, both GameLogic.cpp and Recorder.cpp and
   GameState.cpp identical to the previous text. [Corrected at the merge: in
   a release tree only. The `#ifndef _WIN32` blocks added lines to both
@@ -2853,3 +2857,87 @@ device code and registers no device test. Not run: the Wine reference
 fixtures and the x87 comparison (no simulation change), Clang's
 strict_init_order run (still blocked, see batch 26), anything on a real
 display or sound card.
+
+
+## Batch 27: review fixes for batches 25-26 and the merges (2026-11-18)
+
+Fable 5.2 and Astra reviewed the merges of batches 25 and 26 (07e0d8ee4).
+Every finding fixed, one commit (or two) each, each with a test that failed
+on the code before the fix (built and run that way, not inferred) and passes
+after. HOME and XDG_* pointed into build/b27-runs/home for every run; the
+installs were only read.
+
+| Item | Fix | Test, and what it showed before |
+| --- | --- | --- |
+| 1 (Fable #1, Astra; both reproduced) the CRC dump opened `<prefix>.f<frame>.{words,ctx}` with fopen("wb"): a symbolic link planted at the name was followed (isolation off: a file outside --root overwritten, through the real replay driver too), and under bwrap a hard link inside --root to a file elsewhere on the same file system was written through; the driver checked only the prefix's directory | the files are made by the new native-only `CRCWordDump.cpp`: the name unlinked (which removes a link, not its target), then `open(O_WRONLY \| O_CREAT \| O_EXCL \| O_NOFOLLOW, 0600)` and fdopen (f6768e74b). The driver requires the prefix's directory to exist and be the account's own, and removes the prefix's old dumps before the run by name through the directory's descriptor (f0414fe87). XferCRC.cpp's native block keeps its line count | `native_crc_word_dump` (the hooks through the production XferCRC, no driver): before, 18 of its 20 checks failed (symbolic, hard and dangling links written through or created). `native_headless_crc_dump_links` (the driver on the synthetic map for 120 frames, dumping the logic CRC of frame 100, which every build computes: frame 0's only non-debug builds do; symbolic, hard and dangling links at the dump's names; isolation off and bwrap): against a default-options build of 07e0d8ee4, all four cases wrote through (with bwrap only the hard link's target) |
+| 1, the wording | "the installs and Steam's tree cannot be written whatever the engine or a bug in the path guards does" (engine_main.cpp, isolationPrefix) is now what is enforced: nothing outside --root through a path outside it; a hard link inside --root to a file outside is writable through bwrap's writable mount (inside the box link() across the mounts fails with EXDEV, so only links planted before the run matter); the run directory is new and the install overlay clones or copies | none (a comment) |
+| 1, the same class (found here) | -saveStats, -saveAllStats and -SaveDebugCRCPerFrame name a directory the engine writes with plain fopen (shared code): the driver now refuses one holding a symbolic link or a file with more than one name (bae2055a4) | `native_headless_driver_args`: a symbolic link under a -saveStats directory, a hard link under a -SaveDebugCRCPerFrame one; before, both runs went ahead |
+| 2 (Fable #2) a dump that could not be opened failed silently; files were keyed by frame only, so a later CRC of the same frame overwrote the earlier; RTS_CRC_DUMP_FRAME took -1 (strtoul: all frames), 5x, '' | the k-th dump of a frame (k >= 2) is `<prefix>.f<frame>.<k>`; RTS_CRC_DUMP_FRAME is digits only, at most 4294967295, in the engine (one stderr line per refused value) and in the driver (refused before anything runs, as is one of the two variables without the other); a file that cannot be created is one stderr line; a missing dump directory is a driver error (the driver does not create it). CRCWordDump.h says which CRC a dump holds (its .ctx's last line, "end crc") and that the replay log's `crc check: frame N` is the check's frame as the mismatch message gives it (110 for 366648.rep), not the CRC's (100) | `native_crc_word_dump`: before, no `.f0.2`, the first dump overwritten, every bad value accepted or silent, a missing directory silent. `native_headless_driver_args`: before, the bad values and the missing directory ran the engine |
+| 2, measured | which CRC: a retail Tournament Desert skirmish (30 frames, dump frame 0), GCC ASan debug: `sk.f0` 67492 words, 147 objects, end crc 68BCB52F (what the driver reports as frame 0), `sk.f0.2` 753 words, no objects, BAF41A0C: debug builds' DeepCRCSanityCheck::reset (GameEngine.cpp, CRCAfter<N>Maps.dat) computes it after the game's objects are gone, which is what overwrote the first. The -O2 build computes only the first (same CRC, the skirmish to 1500 frames and its replay too) | as above |
+| 3 (Fable #3) crc_oracle.c leaked the stream in single, seed and object (LeakSanitizer exits 1 under Clang ASan, so native_retail_zh_crc_words would fail in any non-debug sanitizer tree); the self-test wrote to a hard-coded /tmp path; no sanitizer tree ran the dump hooks or the retail word test | the stream freed in every mode (and on a short read; objectSearch opens its ctx before allocating; a seed marker past the stream refused); `crc_oracle selftest DIR` writes its synthetic stream into DIR (72d59b076). The sanitizer trees now run the hooks in `native_crc_word_dump` and `native_headless_crc_dump_links`, and `native_retail_zh_crc_words_2v2` runs the retail word test on the 2v2 Derky replay in every build (an official map: no data assertions in debug builds; 366648.rep's custom map asserts there, so it stays a non-debug test); retail_crc_words.sh fails on a sanitizer report from the engine run or the oracle (2e9c7f5d7) | `native_crc_oracle` now runs the self-test and each mode on the stream it leaves, LeakSanitizer on (`ASAN_OPTIONS=detect_leaks=1`; the matrix runs ctest without the presets' `detect_leaks=0`): the previous oracle leaked in all three modes under Clang ASan, in seed under GCC ASan (GCC's run kept the pointer reachable in single and object). `native_retail_zh_crc_words_2v2` with the previous oracle (Clang ASan): FAIL on the leak. GCC ASan debug: Derky's frame-100 dump reproduces D9C721A5 (the pinned CRC), recorded D8A198C0 |
+| 4 (Fable #4) miles_lengths.sh mounted `--tmpfs /tmp` after `--bind SCRATCH`, hiding a SCRATCH under /tmp; HOME, XDG_* and WINEPREFIX were set only by bwrap --setenv and bwrap was not probed, so a pass-through bwrap ran wineboot against the account's HOME | the private tmpfs before the bind; HOME, XDG_*, WINEPREFIX and TMPDIR exported into SCRATCH by the script itself; the box verified before anything runs (a directory of the script's own next to SCRATCH not writable inside, SCRATCH writable with a file made outside visible, HOME SCRATCH's, status 73 only from the check; exit 3 otherwise) (0e3162d58) | `native_miles_lengths_isolation` (stand-ins for wine, wineboot, wineserver and MinGW, fake installs, HOME a stand-in home): the two fake bwraps of isolation_test.sh are refused and the home stays empty; a real bwrap run with the tmpfs over SCRATCH's parent (`MILES_LENGTHS_TMPFS`, the same order problem without a scratch under /tmp) completes. Before: the pass-through bwrap ran the stand-in wineboot in the stand-in home; with the old mount order restored, the box check fails |
+| 5 (Fable #5) the Miles check was `milesDifferent == 0 && milesSame > 1000`: a table that lost rows passed | every audio file must be in the table, and `--miles-files` pins the count (retail_audio.sh: Zero Hour 6423, Generals 4810), all equal; retail_audio.sh takes an optional table (bcb5f4ad5) | `native_retail_zh_audio_lost_rows`: the Zero Hour audio test with a copy of the table missing every 50th row must fail on the table alone; before, it passed (6294 the same, 0 different, 129 not in the table) |
+| 6 (Fable #6) handoff's commit count stale; the Windows check's generated headers not documented; driver_args_test.sh's ".." case refused only because --root was missing | the handoff says how to compute the count; the generated headers and how to make them are in the handoff and in `Tests/Native/tools/windows_epp_hash.py` (11d6721aa), the hashing used here; driver_args_test.sh adds cases that exist on disk: root/../elsewhere, root/sub/../../elsewhere, root/words/../../elsewhere, a directory in root linked out of it, a sibling root2 sharing root's name as a prefix, for the dump prefix and for -SaveDebugCRCPerFrame | these refusals passed on the previous driver as well (guardedCanonical resolves ".." and links, pathWithin compares whole components): they are coverage the old test lacked, not a fix |
+
+### Windows text
+
+MinGW i686 `-E -P` of every unit of a debug tree (build/b23-mingw) and a
+release tree (build/b14-mingw-rel), 2035 each, at 07e0d8ee4 and at the last
+code commit, the trees' compile_commands.json unchanged by the reconfigure
+(CRCWordDump.cpp is added only when not WIN32): all 2035 preprocess in both
+trees (the debug tree's 23 that need generated files were generated first:
+`cmake --build build/b23-mingw --target check_git core_browserdispatchwin
+core_browserenginewin`), and all are identical apart from the two WinMain
+units of each tree, whose only difference is `__TIME__` (two runs a second
+apart differ the same way; nothing under */Code/Main changed). The new
+driver and tests are native only.
+
+### Configurations run
+
+`ctest -R '^native_'` through `Tests/Native/ctest_matrix.sh`, HOME and XDG_*
+in build/b27-runs/home, the installs named by `RTS_RETAIL_*_DIR` (only
+read), bwrap isolation on, at 7fe3c4b90 (the TSan run at bae2055a4: since
+then only crc_dump_links_test.sh changed, which is not in the `thread`
+label; the default-options tree's run began before that script's last
+change, and `native_headless_crc_dump_links` was rerun there alone after it:
+passed). The four matrix trees with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` (build/b14-*), and the
+default-options tree (build/b26-default):
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC 16 debug ASan+UBSan (`linux-amd64-asan`) | 93 of 93 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 93 of 93 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`), both Windows replay tests (pins and baselines held) and both retail word tests | 96 of 96 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (GCC, no sanitizer, devices and Generals off), the ZH Windows replay test included | 83 of 83 | 0 | 0 |
+
+93 = 88 + native_crc_word_dump, native_headless_crc_dump_links,
+native_miles_lengths_isolation, native_retail_zh_crc_words_2v2 and
+native_retail_zh_audio_lost_rows; 96 = 91 + the same five; 83 = 79 + the
+first four (the lost-rows test needs the OpenAL device). The first run of
+the debug trees failed native_headless_crc_dump_links: the synthetic map
+computes its frame-0 logic CRC in the logic update only in non-debug
+builds, so nothing was dumped there (7fe3c4b90 dumps frame 100 instead).
+Not run: the Wine reference fixtures and the x87 comparison (no simulation
+change: the pinned CRCs held), Clang's strict_init_order run, the real
+miles_lengths.sh measurement (its isolation test uses stand-ins for Wine).
+
+### Disagreements and what is left
+
+- Item 2's description (Fable): the object-less 753-word stream came from
+  debug builds' DeepCRCSanityCheck::reset, computed after the game's own
+  frame-0 CRC; the game's CRC was the first, not the second. Numbering
+  keeps both; the -O2 build computes only the game's.
+- The driver does not create a missing dump directory (one of the two
+  options the brief gave): creating it would be a second path-based write
+  next to the run directory; the tests create it.
+- Hard links are refused or replaced only where the driver or the dump
+  knows the names (the dump, the debug options' directories). A hard link
+  planted anywhere else in --root is still writable under bwrap, and the
+  engine's other output (user data, replays) goes to the new run directory,
+  where nothing can be planted before the run.
+- The driver_args ".." and link cases Fable asked for already passed on
+  the previous driver (they were refused, for the right reason); they are
+  added as coverage.

@@ -1,9 +1,9 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
 Written 2026-11-07 so work could continue on a larger machine; refreshed
-2026-11-18 after batch 24 and the merges of batches 25 (the CRC oracle) and
-26 (the SDL3/OpenAL phase 1 devices), which were written on side branches in
-parallel with batches 23-24. Read this first, then `headless-milestone.md`
+2026-11-18 after batch 24, the merges of batches 25 (the CRC oracle) and 26
+(the SDL3/OpenAL phase 1 devices), which were written on side branches in
+parallel with batches 23-24, and batch 27 (the review fixes for those). Read this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
 13, apart from batch 26's device rows), `native-compile-coverage.md` and
@@ -18,8 +18,11 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Getting the work onto another machine
 
-- The branch `port/64bit-review-fixes` is about 285 commits ahead of `origin/main`
-  (2026-11-18) and has **never been pushed**. The local `main` is not
+- The branch `port/64bit-review-fixes` is several hundred commits ahead of
+  `origin/main` and has **never been pushed**: `git rev-list --count
+  origin/main..port/64bit-review-fixes` gives the count (add `--first-parent`
+  for the branch's own line without the merged side branches; 319 and 293 at
+  07e0d8ee4, before batch 27). The local `main` is not
   upstream's: it points at an early commit of this port (an ancestor of the
   branch), so compare with `origin/main`, not `main`, to see the port's whole
   change. Nothing here has run on hosted CI (no runners were set up).
@@ -70,7 +73,8 @@ parsing (batch 21: no token within 2^-40 of a float tie), production timing,
 Lib/Trig Sqrt and acos in 366648 (batch 21 sensitivity probes); the
 map-load terrain-alignment path was audited without a finding (batch 22).
 Batch 25 added a native dump of the words of a logic CRC
-(`RTS_CRC_DUMP_PREFIX`/`RTS_CRC_DUMP_FRAME`, `Common/CRCWordDump.h`), the
+(`RTS_CRC_DUMP_PREFIX`/`RTS_CRC_DUMP_FRAME`, `Common/CRCWordDump.h`; its
+files are created new, never through a link, since batch 27), the
 recorded CRC of each replay check (`RTS_REPLAY_CRC_LOG=1`) and
 `Tests/Native/tools/crc_oracle.c`, which runs a dump backwards from the
 recorded CRC to test hypotheses: for all 16 replays the recorded frame-100
@@ -85,7 +89,13 @@ check. See `headless-milestone.md`, batches 15-25.
 Safety around the retail installs (read-only, never written): on Linux the
 driver runs the engine under bwrap with the file system read-only except
 --root, verified before each run against a directory of the driver's own
-(batch 23); the path and identity guards are advisory. Without bwrap the
+(batch 23); the path and identity guards are advisory. What bwrap does not
+cover: a file inside --root that is a hard link to one outside it (same
+file system) is writable through the writable mount; the engine cannot make
+one inside the box (EXDEV), so only links planted in --root before a run
+matter, and since batch 27 the engine outputs named from outside the run
+directory (the CRC dump, the debug options' directories) are created new or
+refused when they hold a link. Without bwrap the
 retail tests skip (77) unless `RTS_HEADLESS_ISOLATION=off`; on macOS the
 guards are all there is. The x87 comparison script (batch 24) probes its
 bwrap wrapper before any Wine tool runs, pins its run directory by
@@ -123,6 +133,13 @@ the OpenAL device).
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 27 (2026-11-18): the review findings on the merges of 25-26 (Fable 5.2,
+  Astra): the CRC dump's files created new and never through a link (and
+  the driver's own checks: the dump directory, old dumps removed, the frame
+  parsed strictly, links refused in the debug options' directories), a
+  frame's repeated dumps numbered, the oracle's leaks, the dump hooks and
+  the retail word test in the sanitizer trees, miles_lengths.sh's box, the
+  Miles table's row count pinned.
 - 26 (2026-11-17/18, a side branch merged after 25, where it was called
   "Phase 1 devices"): the SDL3 input and OpenAL audio devices following the
   Windows devices, their tests, two reviews' fixes, Miles' file lengths
@@ -165,15 +182,17 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
-Tests (`ctest -R '^native_'`, after the merges at bfbe86389, counted by
+Tests (`ctest -R '^native_'`, batch 27 at 7fe3c4b90, counted by
 `Tests/Native/ctest_matrix.sh`; Generals, SDL3 and OpenAL on): GCC ASan+UBSan
-and Clang ASan+UBSan 88 of 88 passed, 0 skipped; GCC -O2 91 of 91 passed, 0
-skipped (the two Windows replay tests and native_retail_zh_crc_words are not
-registered in ASan/debug builds); TSan the `thread` label, 6 of 6; a
-default-options tree (devices and Generals off) 79 of 79, 0 skipped. Windows:
-MinGW i686 `-E -P` of all units of a debug and a release tree identical to
-2f002959d (only `__TIME__` in WinMain) after the merges' line-number fix
-(`headless-milestone.md`, "The merges of batches 25 and 26"). Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
+and Clang ASan+UBSan 93 of 93 passed, 0 skipped; GCC -O2 96 of 96 passed, 0
+skipped (the two Windows replay tests and native_retail_zh_crc_words, on
+366648.rep, are not registered in ASan/debug builds;
+native_retail_zh_crc_words_2v2 runs the dump and the oracle over the Derky
+replay in every tree); TSan the `thread` label, 6 of 6; a default-options
+tree (devices and Generals off) 83 of 83, 0 skipped. Windows: MinGW i686
+`-E -P` of all 2035 units of a debug and a release tree (generated headers
+made first; see "Windows text check" below) identical to 07e0d8ee4, only
+`__TIME__` in the WinMain units (`headless-milestone.md`, batch 27). Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
 confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
 and Unicode output against the original EA code.
 
@@ -208,9 +227,12 @@ and Unicode output against the original EA code.
 - Reviews: batches 12-16 (Astra, Fable), 16, 18 and 20 (findings fixed in
   18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23), 23 (Fable 5.2,
   Astra; fixed in batch 24), 26 (Fable 5.2, Astra, on its branch; fixed
-  there, d25c9540a..c0996b977). Not reviewed: batch 24 (`git log
-  04e89f4d8..2f002959d`), batch 25 (`git log e11be4cdb..a986b4661`), batch
-  26's fixes, and the merges with what followed them.
+  there, d25c9540a..c0996b977), the merges of 25 and 26 with what followed
+  them to 07e0d8ee4 (Fable 5.2, Astra; their findings were in batch 25's
+  dump and oracle, batch 26's Miles script and table check, and the docs;
+  fixed in batch 27). Not reviewed: batch 27 (`git log
+  07e0d8ee4..` up to its docs commit); how much of batches 24-26 beyond
+  the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
   `StringClass::m_Mutex`, whose `std::atomic_flag` constructor is not
@@ -287,6 +309,23 @@ tests failed out of N" does not count skips separately; run the matrix with
 `sh Tests/Native/ctest_matrix.sh [-j N] BUILD_DIR...`, which prints passed,
 skipped (named) and failed per tree, and report all three.
 
+**Windows text check.** The "all units identical" check: in a MinGW i686
+debug tree and a release tree (here build/b23-mingw and
+build/b14-mingw-rel), `python3 -I Tests/Native/tools/windows_epp_hash.py
+TREE/compile_commands.json OUT.tsv` at the base commit and at the new one,
+then diff the two files: -E -P of every unit (2035), one sha256 each; only
+the two WinMain units may differ, by `__TIME__`. 23 units of a debug tree
+do not preprocess until generated files exist (the browser IDL headers
+BrowserDispatch.h / BrowserEngine.h and their _i.c, made by widl, and
+resources/gitinfo.cpp): `cmake --build TREE --target check_git
+core_browserdispatchwin core_browserenginewin`; gitinfo.cpp holds the
+commit, so generate it once and hash both commits against that one file.
+Batches up to 26 compared the 2012 debug units that preprocess without
+them; Fable 5.2 verified all 2035 units of both trees after generating
+them, and batch 27 compares all 2035. Check that the trees'
+compile_commands.json did not change (a reconfigure after a CMake change):
+a unit added or dropped on Windows is a difference too.
+
 Standalone suites: `Tests/Memory`, `Tests/Unicode`, `Tests/LZHL`. Wine
 references: `sh Tests/Native/Reference/reference.sh <scratch-dir>` (needs
 MinGW i686 and Wine). The x87 reference: configure a MinGW i686 tree with
@@ -303,8 +342,8 @@ health: `native_engine_link_check` (a ctest) and `native_engine_link_diagnostic`
 Practical notes: /tmp is a shared 32 GB tmpfs here; full `-E` outputs of both
 MinGW trees (about 20 GB) belong on disk (`build/`), not in /tmp. A script
 that runs Wine must set HOME (wineboot links the prefix's Documents to
-$HOME/Documents). Batches 24-26 ran the whole matrix with HOME and XDG_* in a
-scratch directory (`build/b26-runs/env.sh` sets them and the installs); the retail tests then need the installs named
+$HOME/Documents). Batches 24-27 ran the whole matrix with HOME and XDG_* in a
+scratch directory (`build/b26-runs/env.sh`, batch 27's `build/b27-runs/env.sh`, set them and the installs); the retail tests then need the installs named
 (`RTS_RETAIL_ZH_DIR`, `RTS_RETAIL_GENERALS_DIR`), else they look under the
 scratch HOME and skip. A Clang -O2 tree (`linux-amd64-release` configured
 with clang/clang++, `-DRTS_BUILD_GENERALS=ON`) is in build/b24-clang-rel
@@ -335,10 +374,11 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-1. Review batches 24 and 25 and the merges (a fresh read-only review; the
-   comparison script's sandbox and verdicts, the CRC pins, the CRC word dump
-   and the oracle are the new surfaces; batch 26 was reviewed on its branch
-   and its fixes are not reviewed yet).
+1. Review batch 27 (a fresh read-only review: the dump's file creation and
+   the driver's dump directory handling, the debug options' link check,
+   miles_lengths.sh's box, the new tests), and batch 24 if the merge review
+   did not cover it (the comparison script's sandbox and verdicts, the CRC
+   pins).
 2. The Windows replay desync. With native and the x87 reference agreeing
    through frame 111 on two replays, the cause lies in what both GCC builds
    share: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one

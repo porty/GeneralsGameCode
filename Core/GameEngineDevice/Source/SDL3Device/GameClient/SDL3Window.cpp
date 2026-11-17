@@ -31,11 +31,15 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstring>
+
 SDL3Window::SDL3Window() :
 	m_window(nullptr), m_windowID(0), m_keyboard(nullptr), m_mouse(nullptr), m_initialized(FALSE), m_quit(FALSE),
-	m_closedThisPump(FALSE), m_focus(FALSE), m_minimized(FALSE), m_textInput(FALSE), m_charactersSent(0), m_width(0),
-	m_height(0), m_resizes(0)
+	m_closedThisPump(FALSE), m_focus(FALSE), m_minimized(FALSE), m_textInput(FALSE), m_composing(FALSE), m_charactersSent(0),
+	m_width(0), m_height(0), m_resizes(0)
 {
+	for (Int &v : m_textArea)
+		v = -1;
 }
 
 SDL3Window::~SDL3Window()
@@ -120,14 +124,34 @@ void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
 }
 
 // Text input on while a text gadget holds the IME manager's attachment
-// (GadgetTextEntry attaches it when it takes the focus), off otherwise.
+// (GadgetTextEntry attaches it when it takes the focus), off otherwise; while
+// on, SDL's text input area is that gadget's rectangle, so an input method
+// puts its candidate window by it (the caret's offset in it is not known: 0).
 void SDL3Window::updateTextInput()
 {
-	const Bool want = m_window && TheIMEManager && TheIMEManager->getWindow() != nullptr;
-	if (want == m_textInput)
-		return;
-	if (want ? SDL_StartTextInput(m_window) : SDL_StopTextInput(m_window))
+	GameWindow *gadget = (m_window && TheIMEManager) ? TheIMEManager->getWindow() : nullptr;
+	const Bool want = gadget != nullptr;
+	if (want != m_textInput && (want ? SDL_StartTextInput(m_window) : SDL_StopTextInput(m_window)))
+	{
 		m_textInput = want;
+		m_composing = FALSE;
+		for (Int &v : m_textArea)
+			v = -1;
+	}
+	if (!m_textInput || gadget == nullptr)
+		return;
+	Int x = 0, y = 0, w = 0, h = 0;
+	gadget->winGetScreenPosition(&x, &y);
+	gadget->winGetSize(&w, &h);
+	// The engine's pixels to SDL's window coordinates.
+	const Real density = SDL_GetWindowPixelDensity(m_window);
+	const Real scale = density > 0.0f ? 1.0f / density : 1.0f;
+	const Int area[4] = { Int(x * scale), Int(y * scale), Int(w * scale), Int(h * scale) };
+	if (memcmp(area, m_textArea, sizeof(area)) == 0)
+		return;
+	const SDL_Rect rect = { area[0], area[1], area[2], area[3] };
+	if (SDL_SetTextInputArea(m_window, &rect, 0))
+		memcpy(m_textArea, area, sizeof(area));
 }
 
 // IMEManager::serviceIMEMessage's WM_CHAR: to the attached window as GWM_IME_CHAR.
@@ -277,15 +301,23 @@ void SDL3Window::handleEvent(const SDL_Event &event)
 				break;
 			if (m_keyboard)
 				m_keyboard->addEvent(event);
-			// Enter is a character too (WM_CHAR's VK_RETURN ends a text entry); repeats included, as WM_CHAR's.
-			if (event.type == SDL_EVENT_KEY_DOWN && m_textInput
+			// Enter is a character too (WM_CHAR's VK_RETURN ends a text entry);
+			// repeats included, as WM_CHAR's. Not while a composition is in
+			// progress: there it commits the composition (the input method's).
+			if (event.type == SDL_EVENT_KEY_DOWN && m_textInput && !m_composing
 				&& (event.key.scancode == SDL_SCANCODE_RETURN || event.key.scancode == SDL_SCANCODE_KP_ENTER))
 				sendCharacter(0x0D);
+			break;
+		case SDL_EVENT_TEXT_EDITING:
+			// A composition in progress (shown by the input method), or none.
+			if (isOurs(event.edit.windowID))
+				m_composing = event.edit.text != nullptr && event.edit.text[0] != 0;
 			break;
 		case SDL_EVENT_TEXT_INPUT:
 		{
 			if (!isOurs(event.text.windowID) || event.text.text == nullptr)
 				break;
+			m_composing = FALSE;	// committed
 			// UTF-8 to code points; as WM_CHAR, control characters are not text.
 			const unsigned char *p = reinterpret_cast<const unsigned char *>(event.text.text);
 			while (*p)

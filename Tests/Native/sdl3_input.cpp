@@ -701,11 +701,60 @@ void testText(SDL3Window &window)
 	editing.edit.windowID = window.getWindowID();
 	editing.edit.text = "x";
 	SDL_PushEvent(&editing);
+	editing.edit.text = "";	// the composition cancelled
+	SDL_PushEvent(&editing);
 	pushKey(SDL_SCANCODE_RETURN, true);
 	pushKey(SDL_SCANCODE_RETURN, false);
 	window.pumpEvents();
 	const std::vector<WideChar> expected = { L'H', WideChar(0xE9), WideChar(0x20AC), WideChar(0x1F600), WideChar(0x0D) };
 	check(s_received == expected, "committed text and Enter arrive as GWM_IME_CHAR (not the tab, not a composition)");
+
+	// The input method's candidate window goes by the text gadget: SDL's text
+	// input area is the attached window's rectangle (window coordinates), and
+	// follows it when it moves.
+	entry->winSetPosition(120, 340);
+	entry->winSetSize(200, 24);
+	window.pumpEvents();
+	SDL_Rect area;
+	SDL_zero(area);
+	int cursor = -1;
+	SDL_GetTextInputArea(window.getWindow(), &area, &cursor);
+	std::printf("text input area: (%d, %d) %d x %d, cursor %d\n", area.x, area.y, area.w, area.h, cursor);
+	check(area.x == 120 && area.y == 340 && area.w == 200 && area.h == 24, "SDL's text input area is the text gadget's rectangle");
+	entry->winSetPosition(10, 20);
+	window.pumpEvents();
+	SDL_GetTextInputArea(window.getWindow(), &area, &cursor);
+	check(area.x == 10 && area.y == 20, "and follows it");
+
+	// Enter while a composition is in progress commits it (the input method's
+	// business): it is not also the gadget's Enter. Afterwards it is.
+	s_received.clear();
+	SDL_Event compose;
+	SDL_zero(compose);
+	compose.type = SDL_EVENT_TEXT_EDITING;
+	compose.edit.windowID = window.getWindowID();
+	compose.edit.text = "ka";
+	compose.edit.length = 2;
+	SDL_PushEvent(&compose);
+	pushKey(SDL_SCANCODE_RETURN, true);
+	pushKey(SDL_SCANCODE_RETURN, false);
+	SDL_Event committed;
+	SDL_zero(committed);
+	committed.type = SDL_EVENT_TEXT_INPUT;
+	committed.text.windowID = window.getWindowID();
+	committed.text.text = "\xE3\x81\x8B";	// HIRAGANA KA
+	SDL_PushEvent(&committed);
+	SDL_Event ended;
+	SDL_zero(ended);
+	ended.type = SDL_EVENT_TEXT_EDITING;
+	ended.edit.windowID = window.getWindowID();
+	ended.edit.text = "";
+	SDL_PushEvent(&ended);
+	pushKey(SDL_SCANCODE_RETURN, true);
+	pushKey(SDL_SCANCODE_RETURN, false);
+	window.pumpEvents();
+	const std::vector<WideChar> composed = { WideChar(0x304B), WideChar(0x0D) };
+	check(s_received == composed, "Enter during a composition commits it only; after it, Enter is the gadget's");
 
 	TheIMEManager->detach();
 	window.pumpEvents();

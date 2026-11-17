@@ -38,10 +38,12 @@
 //
 // - text: what WM_CHAR does through the IME manager on Windows. While a text
 //   gadget holds the (native, null) IME manager's attachment, SDL's text input
-//   is on and each committed character of 32 or more, and Enter (WM_CHAR's
-//   VK_RETURN), goes to that window as GWM_IME_CHAR; otherwise text input is
-//   off. Compositions in progress (SDL_EVENT_TEXT_EDITING) are ignored: no input
-//   method UI is drawn, only its committed text arrives.
+//   is on, its area is that gadget's rectangle (the input method's candidate
+//   window goes by it), and each committed character of 32 or more, and Enter
+//   (WM_CHAR's VK_RETURN), goes to that window as GWM_IME_CHAR; otherwise text
+//   input is off. Compositions in progress (SDL_EVENT_TEXT_EDITING) are not
+//   drawn by the game (the input method's own window shows them); Enter during
+//   one commits it and is not the gadget's Enter.
 //
 // The engine singletons (TheGameEngine, TheMessageStream, TheAudio,
 // TheIMEManager, TheWindowManager) are used when they exist. Renderer
@@ -115,6 +117,8 @@ private:
 	Bool m_focus;
 	Bool m_minimized;
 	Bool m_textInput;
+	Bool m_composing;	///< an input method's composition is in progress
+	Int m_textArea[4];	///< the text input area set (x, y, w, h), -1 if none
 	Int m_charactersSent;
 	Int m_width;
 	Int m_height;

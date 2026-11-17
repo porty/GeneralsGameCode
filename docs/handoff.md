@@ -1,7 +1,7 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
 Written 2026-11-07 so work could continue on a larger machine; refreshed
-2026-11-17 (batch 23). Read this first, then `headless-milestone.md` (long;
+2026-11-18 (batch 24). Read this first, then `headless-milestone.md` (long;
 the batch records, newest last), `platform-status.md` (what is verified vs.
 only compiled; its tables were last brought up to date in batch 13),
 `native-compile-coverage.md` and `renderer-strategy.md`.
@@ -15,8 +15,8 @@ code has to leave Windows behavior and symbol sets identical.
 
 ## Getting the work onto another machine
 
-- The branch `port/64bit-review-fixes` is about 280 commits ahead of `origin/main`
-  (2026-11-17) and has **never been pushed**. The local `main` is not
+- The branch `port/64bit-review-fixes` is about 285 commits ahead of `origin/main`
+  (2026-11-18) and has **never been pushed**. The local `main` is not
   upstream's: it points at an early commit of this port (an ancestor of the
   branch), so compare with `origin/main`, not `main`, to see the port's whole
   change. Nothing here has run on hosted CI (no runners were set up).
@@ -28,7 +28,7 @@ code has to leave Windows behavior and symbol sets identical.
 - Other agents may work in separate git worktrees of the same repository
   (`git worktree list`); only one checkout should move this branch.
 
-## Where it stands (2026-11-17)
+## Where it stands (2026-11-18)
 
 The headless engine (Zero Hour and vanilla Generals) runs natively on Linux
 x86_64 over synthetic data and over the **retail Steam installs**: init, the
@@ -42,9 +42,16 @@ The open problem is CRC compatibility with Windows: all 16 Windows-recorded
 replays of the `GeneralsReplays` submodule (VC6 retail clients) mismatch
 natively at their first CRC check (the CRC of frame 100: first mismatch
 reported at frame 112 for 14 of them, 113 for the Zero Hour Golden replay, 166
-for the Generals 1v1v1v1v1v1 one). The tests now fail if a replay's first
-mismatch comes earlier than that (committed baselines,
-`Tests/Native/retail_windows_replays_<game>.txt`). A MinGW i686 x87 reference
+for the Generals 1v1v1v1v1v1 one). Those frames are each replay's first
+recorded check itself (MSG_LOGIC_CRC at 111, 112, 165, plus one): a mismatch
+can only be seen when a check runs, so the committed first-mismatch
+baselines (`Tests/Native/retail_windows_replays_<game>.txt`) cannot fire on
+these replays. What does guard the simulation before the first check: the
+native CRCs of frames 0, 100 and 200 of every replay are pinned
+(`retail_windows_replays_<game>_crcs.txt`, batch 24; identical in GCC and
+Clang, debug and -O2 builds); any change fails the Windows replay tests, and
+a deliberate one means copying the observed file the test writes over the
+pins (see `Tests/Native/retail_crc_pins.sh`). A MinGW i686 x87 reference
 build of this tree under Wine (`RTS_REFERENCE_X87`, cmake/reference-x87.cmake)
 mismatches the recordings at the same checks, and native and reference agree
 on every per-frame log of two replays (366648 and the 2v2 Derky one) through
@@ -66,13 +73,23 @@ driver runs the engine under bwrap with the file system read-only except
 --root, verified before each run against a directory of the driver's own
 (batch 23); the path and identity guards are advisory. Without bwrap the
 retail tests skip (77) unless `RTS_HEADLESS_ISOLATION=off`; on macOS the
-guards are all there is. The x87 comparison script runs Wine under bwrap with
-HOME inside its run directory (batch 23; before that, Wine runs on Nov 7-8
-wrote replays, maps and CRCAfter*Maps.dat into ~/Documents/Command and
-Conquer Generals [Zero Hour] Data/, which were left in place).
+guards are all there is. The x87 comparison script (batch 24) probes its
+bwrap wrapper before any Wine tool runs, pins its run directory by
+descriptor and does everything that writes (setup, Wine, the native engine,
+cleanup) under bwrap with only that directory writable (`--bind-fd`), HOME
+and XDG inside it; its remaining path-based writes are creating the run and
+probe directories in WORK. Before batch 23, Wine runs on Nov 7-8 wrote
+replays, maps and CRCAfter*Maps.dat into ~/Documents/Command and Conquer
+Generals [Zero Hour] Data/, which were left in place.
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 24 (2026-11-18): the batch 23 review findings (Fable 5.2, Astra): the
+  comparison script's isolation probed, its setup and cleanup inside a
+  pinned sandbox, its verdicts on positive evidence; the test matrix on
+  ctest's own status; single-object selections; the first-mismatch
+  baselines' limit stated and the native CRCs pinned; a trailing
+  `--dump-objects-at`.
 - 23 (2026-11-17): the batch 21-22 review findings (Fable 5.2, Astra): the
   x87 comparison script guarded, isolated and strict about incomplete runs;
   the native CRC log's upgrade mask; role-aware replay object checks; the
@@ -102,9 +119,9 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
-Tests (`ctest -R '^native_'`, batch 23, counted by `Tests/Native/ctest_matrix.sh`):
-GCC ASan+UBSan and Clang ASan+UBSan 81 of 81 passed, 0 skipped; GCC -O2 83 of
-83 passed, 0 skipped (the two Windows replay tests are not registered in ASan
+Tests (`ctest -R '^native_'`, batch 24, counted by `Tests/Native/ctest_matrix.sh`):
+GCC ASan+UBSan and Clang ASan+UBSan 82 of 82 passed, 0 skipped; GCC -O2 84 of
+84 passed, 0 skipped (the two Windows replay tests are not registered in ASan
 builds); TSan the `thread` label, 5 of 5. Wine/MinGW-i686 reference fixtures (`Tests/Native/Reference/reference.sh`)
 confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
 and Unicode output against the original EA code.
@@ -128,9 +145,14 @@ and Unicode output against the original EA code.
 ## Open items from reviews
 
 - Reviews: batches 12-16 (Astra, Fable), 16, 18 and 20 (findings fixed in
-  18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23). Batch 23 itself
-  (`git log e11be4cdb..HEAD`)
-  has not been reviewed.
+  18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23), 23 (Fable 5.2,
+  Astra; fixed in batch 24). Batch 24 itself (`git log 04e89f4d8..HEAD`) has
+  not been reviewed.
+- TSan reports a data race whenever the engine runs over retail data (seen
+  in batch 24's runs of the Windows replays in the TSan tree, outside the
+  matrix, which runs only the `thread` label there): `TheGameResultsQueue` is
+  assigned after its constructor already started the worker thread that
+  polls it (GameResultsThread.cpp:227). Upstream code; not fixed.
 - `native_headless_main_multi_instance` fails in a debug build with the game
   allocator (no preset): the launcher takes an instance before main there.
 - Known and deliberately deferred: terrain height arithmetic exists twice
@@ -187,15 +209,23 @@ references: `sh Tests/Native/Reference/reference.sh <scratch-dir>` (needs
 MinGW i686 and Wine). The x87 reference: configure a MinGW i686 tree with
 `-DRTS_REFERENCE_X87=ON`, build `z_generals`, then
 `sh Tests/Native/Reference/x87/compare_replay.sh NATIVE_DEBUG_ENGINE generalszh.exe INSTALL GeneralsReplays/GeneralsZH/1.04 REPLAY LAST_FRAME WORK`
-(Linux with bwrap; it writes only in a new WORK/run.XXXXXX; exit 0 complete
-agreement, 1 a difference, 3 incomplete). Progress metric for engine porting:
+(Linux with a bwrap that has `--bind-fd` and allows nesting; everything it
+runs writes only in a new WORK/run.XXXXXX, pinned by descriptor, and it
+creates that and a probe directory in WORK; its header lists exactly what is
+enforced; exit 0 complete agreement, 1 a difference, 3 incomplete, 2 setup
+errors or a failed isolation probe). Progress metric for engine porting:
 `native_engine_compile_coverage` -> `docs/native-compile-coverage.md`. Link
 health: `native_engine_link_check` (a ctest) and `native_engine_link_diagnostic`.
 
 Practical notes: /tmp is a shared 32 GB tmpfs here; full `-E` outputs of both
 MinGW trees (about 20 GB) belong on disk (`build/`), not in /tmp. A script
 that runs Wine must set HOME (wineboot links the prefix's Documents to
-$HOME/Documents).
+$HOME/Documents). Batch 24 ran the whole matrix with HOME and XDG_* in a
+scratch directory; the retail tests then need the installs named
+(`RTS_RETAIL_ZH_DIR`, `RTS_RETAIL_GENERALS_DIR`), else they look under the
+scratch HOME and skip. A Clang -O2 tree (`linux-amd64-release` configured
+with clang/clang++, `-DRTS_BUILD_GENERALS=ON`) is in build/b24-clang-rel
+(engine targets only), used to check the pinned CRCs.
 
 ## Decision already made: renderer
 
@@ -220,8 +250,8 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-1. Review batch 23 (a fresh read-only review; the comparison script and the
-   reference's x87 code are the new surfaces).
+1. Review batch 24 (a fresh read-only review; the comparison script's
+   sandbox and verdicts and the CRC pins are the new surfaces).
 2. The Windows replay desync. With native and the x87 reference agreeing
    through frame 111 on two replays, the cause lies in what both GCC builds
    share: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one

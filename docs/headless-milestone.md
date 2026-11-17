@@ -2154,7 +2154,7 @@ Two reviews (Fable 5.2, Astra) of batches 21 and 22. One commit per finding
 | B: replay_object_check.py required every object argument to belong to the commanding player | replay_list.py --objects prints each object argument's index and ordinal; roles from GameLogicDispatch.cpp (selections, special power sources, rally point buildings and exiting units controlled [corrected in batch 24: a selection of one object may be anyone's, SelectionXlat.cpp selects a single enemy, neutral or allied object and the dispatch checks no owner; only selections of several objects must be the player's]; attack, enter, guard, dock, repair, heal, combat drop, surrender, special power targets and objects in the way are targets: must exist, any owner); an unknown command or argument fails (14bb38c47); samples regenerated (57095daf7) | native_replay_object_check: a frame-10 attack on player 2's object passes (failed before); a selection of a nonexistent or another player's object and another player's special power source fail [batch 24: a single-object selection of another player's object passes; one of several objects that is another player's fails] |
 | C: the driver's bwrap verification was vacuous without --data (probe /usr, unwritable anyway): a no-op bwrap first on PATH passed RTS_HEADLESS_ISOLATION=require; one that ran nothing passed even with --data (its status 0 taken as success) | the driver makes a directory of its own outside --root (mkdtemp in the temporary directory, /var/tmp, /tmp or the account's home; before launch() points TMPDIR into the run directory), writable outside, and requires it (and the install with --data) read-only and --root writable inside, answered by a status only the check script gives (73) (e51cb4153) | native_headless_isolation: a fake bwrap that execs the command unisolated and one that exits 0, with require and no --data, are rejected (both passed before) |
 | D: the x87 reference compiled the native C++ emulations (round24 Inv_Sqrt_Legacy, lrintf fistp), so its agreement there was self-agreement; its sin/cos/tan/sqrt/atan2 returned (double)(float)r; acos/asin ran long double C arithmetic between control word changes | reference only: Tests/Native/Reference/x87/x87ref.h (force-included by cmake/reference-x87.cmake) gives GNU x87 assembly (volatile, memory clobbers) for the MSVC Inv_Sqrt_Legacy sequence and fld/fistp, which wwmath.h and BaseFunctions.h use when RTS_X87_* is defined; x87math.c's functions are naked x87 functions leaving the unrounded result in st(0), acos/asin inside one assembly body with the control word changed and restored (e3ea69bdd). Each shared-header branch keeps its line count (a first version shifted `__LINE__` in wwmath.h's Windows debug asserts; caught by the -E comparison) | under Wine at PC=24: the assembly Inv_Sqrt_Legacy equals the native emulation for 2,000,000 random positive floats, fistp the native conversions, the functions inline fsin/fcos/fptan/fsqrt/fpatan bit for bit (unrounded), acos/asin the previous code; MinGW -E -P byte-identical |
-| E1: the Windows replay tests passed whatever the first mismatch frame | committed baselines (retail_windows_replays_zh.txt, _generals.txt: 14 replays at 112, the Golden one at 113, Generals' 1v1v1v1v1v1 at 166, as measured); an earlier first mismatch or a replay without a line fails, a later one or none passes and asks for the baseline to be raised (5137bf1d8) | native_retail_windows_replays_baseline (a fake engine and install): earlier mismatches and a missing line fail (the previous script passed them); the -O2 run below: all 16 at their baselines |
+| E1: the Windows replay tests passed whatever the first mismatch frame | committed baselines (retail_windows_replays_zh.txt, _generals.txt: 14 replays at 112, the Golden one at 113, Generals' 1v1v1v1v1v1 at 166, as measured); an earlier first mismatch or a replay without a line fails, a later one or none passes and asks for the baseline to be raised (5137bf1d8) [corrected in batch 24: every baseline is the replay's first recorded MSG_LOGIC_CRC frame plus one, and a mismatch can only be seen when a recorded check runs, so this gate cannot fire on any committed replay; the native CRCs of frames 0, 100 and 200 are pinned since] | native_retail_windows_replays_baseline (a fake engine and install): earlier mismatches and a missing line fail (the previous script passed them); the -O2 run below: all 16 at their baselines |
 | E2: retail tests skip (77) without bwrap, and "79 of 79" can hide that | Tests/Native/ctest_matrix.sh prints passed, skipped (named) and failed per tree (3e75e67cc); handoff.md says to report all three | the counts below |
 | E3: handoff.md stale | rewritten (state, batches 13-23, reviews, test counts, skips, next steps) | |
 | E4: --dump-objects-at N dumped after logic frame N-1 by the driver's own "crc: frame" labelling; bad values dumped nothing silently | dumps after logic frame N (getFrame() == N + 1), prints "objects: after logic frame N", fails if the playback ends first; the value must be a whole number >= 0 and needs --replay, else exit 2 before anything is created (05024c2da). Old --dump-objects-at 1 = new 0 (the regenerated samples list the same objects at the same positions) | native_headless_driver_args (each refusal was accepted before) |
@@ -2226,3 +2226,88 @@ Not verified: the comparison script and isolation on a machine without bwrap
 (the script refuses to run there; the tests skip), macOS, any VC6 or MSVC
 build; the reference's x87 code against a VC6 binary (only against the
 instruction sequences VC6's source names).
+
+## Batch 24: review fixes for batch 23 (2026-11-18)
+
+Two reviews (Fable 5.2, Astra) of batch 23 (`git log e11be4cdb..04e89f4d8`).
+Each fix has a test that fails against the previous code (shown by running
+the new test against it) and passes after (`git log 04e89f4d8..HEAD`).
+
+| Finding | Fix | Verified by |
+| --- | --- | --- |
+| 1 (Astra P1, Fable #3): compare_replay.sh verified bwrap by running /bin/true under it, which a pass-through fake (exec what follows `--`) or an exit-0 fake satisfies; wineboot and wine then ran unisolated | before any Wine tool, copy or setup, a probe through the same wrapper must write a token into the run directory, must fail to create a file in a new directory made next to it in WORK, and must answer 73; else exit 2 (2eda08487) | native_x87_compare_replay_script: both fakes from isolation_test.sh are refused, and the fake Wine tools, which each try to create a file in an outside directory, wrote nothing. The previous script accepted the exec fake (exit 0, wineboot and wine wrote outside) and refused the exit-0 fake only by accident ("no Wine user folder") |
+| 2 (Astra P1): the install copy ran outside isolation; a zh-wine swapped for a link between its check and the copy sent the install elsewhere, and the later link check rejected only after the write | the run directory is opened (fd 9) as soon as it is made and checked to be it; every write after that runs under bwrap with only that directory writable, bound from the descriptor (`--bind-fd`): subdirectories, the install copy, the reference exe, the d3dx8 stub, wineboot, the prefix checks, the native engine (nested: it isolates itself again), the reference, the cleanup. The host's own writes go through /proc/PID/fd/9. A bwrap without `--bind-fd` fails the probe, so nothing runs (2eda08487) | the test's hook (RTS_COMPARE_TEST_HOOK, run between the subdirectories and the copy): zh-wine swapped for a link outside: the copy fails read-only inside the sandbox, nothing outside; the run directory swapped for a link: bwrap refuses to mount on it (exit 2). The previous script with the same hook copied the install into the outside directory in both cases |
+| 3 (Astra P2): "complete" needed only the substring "CRC at start of frame"; the reference's end marker was any "Elapsed Time:" line, which ReplaySimulation also prints every 10 game minutes | a checkpoint record must be complete: "CRC at start of frame K", an object CRC, then "CRC after objects", "after partition manager", "after PlayerList", "after AI for frame K", in that order (GameLogic::getCRC's lines). The reference's end: exit 1 with "CRC Mismatch in Frame N" and a later final "Elapsed Time" line (the loop breaks after the mismatch, so nothing but the final line follows it), or exit 0 with the last "Elapsed Time" line showing game time = the replay's length (ReplaySimulation prints no other termination marker for a single replay) | identical files holding only the opening lines for frames 0 and 100: exit 3 (before: 0); a reference whose only "Elapsed Time" line is a progress line (10:00/20:00), exit 0: exit 3 (before: 0) |
+| 4 (Astra P2, Fable #4): exit 1 accepted unexplained; the frame loop stopped at the first one-sided frame when a runner failed; LAST=08 read as octal; exit-2 paths left the install copy and the prefix | native exit 1 only with "engine: FAIL: K unexpected assertion(s)" as its only failure, the reference's exit 1 only with its mismatch line; a one-sided frame of a failed runner is skipped and listed, later frames still compared; leading zeros dropped (at most 9 digits); an EXIT trap removes the copy and the prefix (inside the sandbox) on every exit once setup has begun | native exit 1 without the line, reference exit 1 without the mismatch: exit 3 (before: 0); a difference at frame 100 after a skipped frame 50: exit 1 (before: 3, nothing reported); LAST 08: compared 0-8 (before: an arithmetic error, exit 1); after the Documents-link refusal the copy and the prefix are gone (before: left) |
+| 5 (Astra P2, Fable #6): ctest_matrix.sh trusted its parsed lines only | ctest's nonzero exit fails the tree; a parsed count other than the announced K/N total fails it; names are the word after "#N: " (a4c0e698e) | native_ctest_matrix_script (mock ctest): one pass then exit 8, 3 announced and 2 printed, "***Exception: SegFault" named native_c, not SegFault; the previous script failed all three |
+| 6 (Fable #1): replay_object_check.py required a selected object to be the commanding player's | SelectionXlat.cpp selects one enemy, neutral or allied object on its own (selectEnemies/Civilians/Friends append one object) and GameLogic::onCreateSelectedGroup / onRemoveFromSelectedGroup check no owner: a selection or deselection of one object must exist but may be anyone's; one of several objects must be the player's. replay_list.py --objects prints the object count (ffb23b178); batch 23's row B corrected in place; samples regenerated (same objects, now "selected alone") | native_replay_object_check: a single selection and deselection of player 2's object pass (failed before); several objects with one foreign, and a single nonexistent one, fail |
+| 7 (Fable #2): the first-mismatch baselines are exactly the first recorded MSG_LOGIC_CRC frame plus one (111 -> 112, Golden 112 -> 113, Generals 165 -> 166): a mismatch is only seen when a recorded check runs, so the gate cannot fire on any committed replay | said so in both baseline headers, in E1 above and in handoff.md; the native CRCs of frames 0, 100 and 200 are pinned per replay (retail_windows_replays_<game>_crcs.txt, judged by retail_crc_pins.sh): any difference, either direction, fails, with a message on what to do when a fix changes them; the test writes the observed values in the same format (crc_pins_observed.txt in its output directory), the regeneration path (99bc70a47) | native_retail_windows_replays_baseline: a changed pinned CRC with the first mismatch still at its baseline, a log without a pinned frame's CRC, a replay without pins: each fails (the previous script passed all three). The values are identical in five builds (below) |
+| 8 (Fable #5): a trailing `--dump-objects-at` with no value was ignored (`--frames 1 --dump-objects-at` ran and passed) | the option is matched alone and a missing value refused, exit 2 before anything is created (25c9de5c8) | native_headless_driver_args: two new cases; before, the run went ahead and created its root |
+
+Pinned frames (7): the reviewer asked for frame 100 and, for the Generals
+replay, the frame before its first check (164). A replay computes its CRC
+only every 100 frames (GameLogic: `m_frame % getCRCInterval() == 0`), so
+there is no native CRC of frame 164 to pin without adding a CRC computation
+to the playback; frame 200 is the first native CRC after every replay's first
+check, and frame 0 localizes a change to map load. The values of all 16
+replays at frames 0, 100 and 200 (played to frame 201) are identical in GCC
+ASan+UBSan debug, Clang ASan+UBSan debug, GCC TSan debug, GCC -O2 and Clang
+-O2 (a `linux-amd64-release` tree configured with Clang, build/b24-clang-rel)
+builds, and the -O2 test run wrote observed files equal to the committed
+ones.
+
+What compare_replay.sh enforces now (its header says the same): writes after
+the run directory is pinned happen only in that directory, whatever its path
+or the paths below it are swapped for; the remaining path-based writes are
+the run and probe directories' creation in WORK (after WORK passed
+retail_check_root) and the probe directory's removal. Wine's and the native
+engine's /tmp is a private tmpfs. The native engine now runs inside the
+script's sandbox, which needs nested bwrap (unprivileged user namespaces
+inside the sandbox); verified on this machine only. The exit-0 rule for the
+reference (game time = replay length) has not met a real run: every
+committed Windows replay mismatches, so the reference always ends with exit 1;
+if a whole playback ever ended a second short of the header's length, it
+would be reported incomplete (the safe direction).
+
+A real comparison with the new script (366648, LAST 111, the b21-ref
+reference, GCC ASan debug native): no difference, complete, 57 frame files,
+checkpoints 0 and 100; both frame-file sets byte-identical to batch 23's; the
+install copy and prefix removed; ~/Documents unchanged (a listing taken
+before this batch's runs compared after them).
+
+Found, not fixed: running the retail replays under TSan (outside the matrix,
+which runs only the `thread` label there) reports one data race per run:
+GameEngine::init's initSubsystem assigns `TheGameResultsQueue` on the main
+thread while the GameResultsQueue's worker thread, started in its
+constructor, already polls the global (GameResultsThread.cpp:227). Upstream
+engine code; the worker only dereferences it once set.
+
+Windows: no file a Windows build compiles changed (all changes are under
+Tests/Native, built only with RTS_BUILD_NATIVE_FOUNDATION_TESTS, OFF in every
+MinGW tree here), so there was no `-E -P` comparison to make.
+
+Configurations run (code at 2eda08487; `Tests/Native/ctest_matrix.sh` with
+its new checks, HOME and XDG in a scratch directory, the retail installs
+given by RTS_RETAIL_ZH_DIR / RTS_RETAIL_GENERALS_DIR; presets with
+`-DRTS_BUILD_GENERALS=ON` in build/b14-*):
+
+| Configuration | Result |
+| --- | --- |
+| GCC 16 debug ASan+UBSan (`linux-amd64-asan`) | 82 tests: 82 passed, 0 skipped, 0 failed |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 82: 82 passed, 0 skipped, 0 failed |
+| GCC -O2 (`linux-amd64-release`) | 84: 84 passed, 0 skipped, 0 failed; Windows replays at their baselines and pins (observed = committed) |
+| TSan (`linux-amd64-tsan`, thread label) | 5: 5 passed, 0 skipped; repeated until failure up to 20 times: none |
+| The changed script tests, guard and isolation tests (8) in the three trees | 5 of 5 repeats each |
+
+Deviations: items 1-4 are one commit (they rewrote the same script's flow);
+the run directory swapped for a link is refused by bwrap (exit 2) rather than
+followed into the pinned directory, and the cleanup cannot run then (bwrap
+refuses that mount too), so the moved directory keeps its empty
+subdirectories; demonstrating the old script's failures ran it with HOME and
+XDG inside the test's scratch directory, and in six of the twenty cases the
+old script failed only because its mock native runner (which it did not
+sandbox; the real driver isolates itself) wrote outside.
+
+Not verified: the comparison script on a bwrap without `--bind-fd` or without
+nested user namespaces (it refuses, or reports the native runner incomplete),
+macOS, any VC6 or MSVC build.

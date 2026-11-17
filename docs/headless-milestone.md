@@ -2472,7 +2472,10 @@ early: the music scripts only start the next track). Every frame-100 CRC and
 first mismatch is identical to the baseline (112 x14, 113, 166). A length
 table read from the archives (and the IMA ADPCM question, the fact chunk's
 sample count against the last block's padding) was not built: no length is
-asked for before frame 3000, so any value gives the same result. The lead is
+asked for before frame 3000, so any value gives the same result. [Built
+since, on the parallel device branch: batch 26, "Miles' file lengths,
+measured", every retail file's length as the retail mss32.dll answers it;
+the native headless layer still answers 0.] The lead is
 excluded for the first check of all 16 replays; it can matter later in games
 or on maps whose scripts wait on speech.
 
@@ -2513,4 +2516,282 @@ and object, as batch 15 did against the MinGW reference.
 
 Not run: Clang ASan, TSan, the x87 reference under Wine (no change to the
 simulation; the dump hooks are native only).
+
+## Batch 26: phase 1 devices, SDL3 input and OpenAL audio behaviour (2026-11-17)
+
+Written on a side branch (t3/sdl3-openal-device-behavior, from e11be4cdb, in
+parallel with batches 23-25, where it was called "Phase 1 devices") and
+merged after batch 25; its test counts are that branch's, before the
+merges (the merged tree's are in handoff.md).
+
+The batch 14 skeletons (`RTS_BUILD_SDL3_DEVICE`, `RTS_BUILD_OPENAL_AUDIO`,
+still off by default) now follow the Windows devices' logic (WinMain's
+WndProc, Win32Mouse, DirectInputKeyboard, MilesAudioManager) case by case.
+That is what was compared: the code paths, and the engine-side results under
+SDL's dummy video driver and OpenAL Soft's loopback and null backends. The
+mixed output was not compared with Miles', and nothing ran on a real display,
+input device or sound card. The review fixes of 2026-11-18 (next section)
+corrected several places where they did not follow Windows.
+Only native-only files changed (`Core/GameEngineDevice/{Include,Source}/
+{SDL3Device,OpenALDevice}`, `PlatformDevices.cmake`, `Tests/Native`); no file
+a Windows target compiles was touched, so there was nothing for a MinGW `-E`
+comparison to compare.
+
+### SDL3 window, keyboard and mouse
+
+- Keyboard: every KeyDefs.h key but KEY_KANJI has an SDL scan code (keypad,
+  the Japanese keys, F13-F15, the Windows and media keys under their DIK
+  values; KEY_KANJI is NEC PC-98's DIK_KANJI and has no SDL scan code;
+  KEY_CIRCUMFLEX is 0x90, also DIK_PREVTRACK, and is reached only through the
+  media previous-track key, while a Japanese keyboard's ^ key is the '=' key's
+  position, KEY_EQUAL, as under DirectInput; not tried with a real Japanese
+  keyboard); the ISO
+  key left of Enter shares DIK_BACKSLASH with the US backslash key, as under
+  DirectInput. An event without a scan code falls back to its key code
+  (printable ones by their US layout key); against SDL's own key map the
+  fallback agrees for all 118 keys both name (the ISO `#` key excepted).
+  Modifiers and repeats stay the engine's (Keyboard::updateKeys,
+  checkKeyRepeat); caps lock's state comes from the events.
+- Mouse: Win32Mouse's rules (cursor untouched without focus, hidden for NONE or
+  invisible, restored on focus), the engine's capture rules carried out with
+  SDL's mouse grab, window pixels, X1/X2 ignored, precise wheels scaled to
+  WHEEL_DELTA. The game's .ANI cursors are not loaded: engine cursors map to
+  SDL system cursors.
+- Window: WinMain's WndProc case by case (focus: keys reset, mouse focus and
+  capture, GameEngine::setIsActive, audio mute; enter/leave; move/resize;
+  close: MSG_META_DEMO_INSTANT_QUIT or setQuitting; motion dropped while
+  inactive or outside, wheel outside).
+- Text: natively nothing delivered characters to text gadgets before (they
+  take characters only as GWM_IME_CHAR, which on Windows comes from WM_CHAR
+  through the IME manager; the native IME manager is a null one). SDL3Window
+  now sends each committed character (32 and up) and Enter to the window the
+  IME manager is attached to, with SDL text input on only while one is
+  attached; compositions (SDL_EVENT_TEXT_EDITING) are ignored, so an input
+  method's UI is never drawn, only its committed text arrives.
+
+`native_sdl3_input` (SDL_VIDEO_DRIVER=dummy): the dummy driver makes real
+focus, enter/leave, resize and warp-motion events (hiding and showing the
+window, SDL_SetWindowSize, SDL_WarpMouseInWindow); keys, buttons, wheels and
+text are pushed into SDL's queue. It checks the engine side: Keyboard::update's
+key states and modifiers, the engine's 333 ms repeat, caps lock and printable
+characters, MSG_RAW_KEY_DOWN / MSG_RAW_MOUSE_* on the message stream,
+Mouse::update's absolute positions, the capture state machine against SDL's
+grab, the cursor rules, the audio mute, and GWM_IME_CHAR through a window of
+the dummy window manager.
+
+### OpenAL audio
+
+- Decoders (`OpenALAudioFile`): RIFF WAVE PCM (8, 16 bit) and IMA ADPCM, MP3
+  through libmpg123 (now required with `RTS_BUILD_OPENAL_AUDIO`), over the
+  engine's File (BIG archives) or memory. Against ffmpeg, on files taken from
+  the retail archives: IMA ADPCM mono (bairatta.wav), stereo (cbusroll.wav)
+  and speech (dxxoc001.wav) identical sample for sample; an MP3 track
+  (CHI_10.mp3) of the same length, differing by at most 1 (different MP3
+  decoders). ffmpeg also decodes the padding of an ADPCM file's last block
+  (up to a block, a few ms) where this decoder stops at the `fact` chunk's
+  count. Miles reported neither (measured since, next section).
+- `OpenALAudioManager` is an AudioManager of its own (no longer
+  AudioManagerDummy's): MilesAudioManager's request, playing and fading list
+  logic over OpenAL sources (2D and 3D pools of SampleCount2D/3D, portions,
+  loops, limits, priority kills, the sample cache within AudioFootprintInBytes
+  with Miles' eviction rules (unused files first, then lower priority files
+  in use; oldest first within each, where Miles walks a hash map in its own
+  order), music and speech streams through a buffer
+  queue, getEffectiveVolume per category, pause/resume, the fade over
+  TimeToFadeAudio, forced sounds, OpenAL's inverse distance clamped rolloff
+  (the law Miles' providers document; their output was not compared), an EFX
+  low pass for off-screen 3D sounds with LowPassCutoff, file lengths by
+  Miles' rules since the review fixes). Sample completion is polled in
+  update(), so the next portion or loop of a sound starts at the next update
+  (a gap of up to a frame), except permanent single-file loops, which loop on
+  the source; since the review fixes a refill thread keeps the streams fed.
+  Stereo files asked for as 3D sounds are refused, as Miles refused them.
+  `setLoopback()` renders through ALC_SOFT_loopback instead of a device.
+
+`native_openal_audio`: the decoders against an IMA ADPCM encoder written in
+the test (the decoder must reproduce the encoder's reconstruction exactly)
+and a 2.5 KB MP3 fixture (`Tests/Native/Data`, the ffmpeg command in the
+test); then the manager as TheAudio over audio INI files and a BIG archive on
+a loopback device, mixing the output itself between updates: levels, centred
+2D sounds, 3D panning both ways, the distance rolloff (an eighth of the level
+at 8 times MinRange), gains per category, pause (AL_PAUSED, silence), mute,
+music loops counted (hasMusicTrackCompleted), nextMusicTrack, the fade
+falling frame by frame, uninterruptible speech, loops and portions, limits,
+priority kills, the cache's eviction and refusal, lengths, forced sounds,
+reset; then the same manager on OpenAL Soft's null backend in real time (a
+0.25 s sound ends after 0.26 s).
+
+`native_retail_{zh,generals}_audio` (label `retail`, `retail_audio.sh`): the
+retail guard (skip 77 without the install or a working bwrap, root checks,
+the install's listing compared after the run) and a verified read-only bwrap;
+the test links the install's archives (Zero Hour: and ZH_Generals', loaded
+after, as Windows loads the InstallPath archives) into its run directory and
+decodes every file the audio INI names. Zero Hour: 6508 names, 3274 PCM,
+3094 IMA ADPCM, 55 MP3, 85 not in the data, none failing (7.2 hours of audio
+in about 12 s); vanilla Generals: 4860 names, 50 not in the data, none
+failing. Then the GUI click, AirRaidSiren placed to the right, a speech line
+to its end and an MP3 track (5 s, then its 2 s fade) on a loopback device.
+
+### Findings for the logic
+
+- Script conditions turn audio lengths into logic frames (ScriptEngine.cpp,
+  the "has the speech / audio completed" checks via getAudioLengthMS) and one
+  asks whether a music track has looped (hasMusicTrackCompleted). Windows'
+  `-headless` uses MilesAudioManagerDummy, which opens Miles to answer real
+  file lengths (Caball009's bugfix note) and answers FALSE for music
+  completion, as the native headless AudioManagerDummy does: only the lengths
+  differ (native answers 0). Scripted maps that wait on speech can therefore
+  run differently in native headless runs. This is NOT the cause of the
+  Windows replays' desync: batch 25 (a986b4661, branch
+  `port/replay-desync-batch23`, "Audio lengths and music completion") logged
+  all 16 replays natively: getAudioLengthMS is never called through frame
+  3000, and with every length reported as 5000 ms or music completion forced
+  TRUE every frame-100 CRC and first mismatch stayed the same. The OpenAL
+  decoders now answer Miles' lengths without a device (next section); that is
+  not wired into the headless layer (deliberately, not on this branch).
+
+### Configurations run
+
+All three presets configured with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` (GCC 16, Clang 23, SDL 3.4.18, OpenAL
+Soft 1.25.2, libmpg123 1.33.7), retail data present, bwrap isolation on:
+
+| Configuration | Result |
+| --- | --- |
+| `linux-amd64-experimental` (GCC debug), `ctest -R '^native_'` | 83 of 83 (the 79 before plus `native_sdl3_input`, `native_openal_audio`, `native_retail_{zh,generals}_audio`), Windows replay tests included |
+| `ctest --preset linux-amd64-asan` (GCC ASan+UBSan) | 81 of 81 (77 before plus the 4): the full run passed 80, failing `native_openal_audio` on a use after free in the test itself; after the fix the device tests were run again (5 of 5) |
+| `ctest --preset linux-amd64-clang-asan` (Clang ASan+UBSan, no PCH) | 81 of 81, the same way (80 in the full run, the fixed test passing after) |
+| The device tests and `native_startup_strings` with `ASAN_OPTIONS=...:check_initialization_order=1:strict_init_order=1` | GCC: 6 of 6. Clang: every one fails before main, in WWLib's static CPUDetectInitClass reaching StringClass's mutex (cpudetect.cpp:1166 -> wwstring.cpp:88), `native_startup_strings` too: a pre-existing initialization-order report outside the devices (explained in the next section: real but benign, and it makes Clang's strict init-order run say nothing about engine-linked tests) |
+| TSan, -O2, MinGW, Wine references | not run (no thread, release or Windows-visible code changed) |
+
+### Not verified
+
+- Anything with a real display, keyboard, mouse or sound card: only SDL's
+  dummy video driver and OpenAL Soft's loopback and null backends ran. No
+  input method was used (compositions are ignored by design). macOS and arm64
+  not built.
+- How the mixed output compares with Miles' (levels, panning law, rolloff
+  beyond the minimum range, the speaker types, Miles' "Mono Delay" filter).
+- The game's own cursors (.ANI), a native client entry point using these
+  devices (the engine still runs with `-headless` devices everywhere).
+
+## Batch 26, continued: the phase 1 devices' review fixes (2026-11-18)
+
+Two reviews of the branch (Fable 5.2, Astra) found real defects and
+overclaims. Fixed on `t3/sdl3-openal-device-behavior`, one commit (or two)
+each, every fix with a test; "before" is what the new test reported against
+the code before the fix (built and run that way, not inferred). Still only
+native-only files changed (the device folders, `Tests/Native`, docs).
+
+| Item | Fix | Test, and what it showed before |
+| --- | --- | --- |
+| A (Astra P1) cache entries kept the loading event's AudioEventInfo pointer; reset() deletes a map's own infos (removeLevelSpecificAudioEventInfos) while the file stays cached; a later hit kept the dangling pointer and an eviction read it | the priority is kept by value | a map's sound, reset, the file reused by an INI sound, then a higher priority file evicting it in use: before, ASan heap-use-after-free in freeCacheSpace |
+| B (Astra P2, Fable L6) WAVE/MP3 size arithmetic | RIFF walk and frame counts in 64 bits; at most 2^31 - 1 frames; a chunk past the end of the file refuses the file (it was clamped); negative read counts read nothing; openSample refuses a file over AudioFootprintInBytes from its header (MP3: a frame scan) before decoding and decodes at most that much; forced sounds at most 64 MiB | a virtual 1.5 GiB IMA ADPCM file and an odd chunk ending at 2^31 - 1 (before: UBSan signed overflows), chunks past the end (before: clamped), read(-1) on an MP3 (before: ASan heap-buffer-overflow in mpg123_decode), a file over the footprint not decoded first; and 60000 mutated WAVE/MP3 files through every decoder entry point (about 2 s under ASan+UBSan, clean in GCC and Clang) |
+| C (Astra P2) a key queued just before a focus change was replayed after Keyboard::resetKeys | SDL3Keyboard::clearPending on every focus change (before resetKeys): the queue dropped, caps lock read from SDL until the next key event (DirectInput's buffer goes with its device) | control down and focus lost in one pump: before, control replayed and caps lock stale |
+| D (Astra P2) music passes were counted per buffer holding a loop end, after that buffer played | every end of a pass recorded at its frame, counted once the source's offset passes it | a 1000-frame track: exactly samples/1000 passes after each frame (before: 0 after 2 frames); the 0.5 s MP3 has 3 passes at 1.83 s (before: 0) |
+| E (Fable #2) SDL_EVENT_WINDOW_CLOSE_REQUESTED and the SDL_EVENT_QUIT that follows it for the last window both appended MSG_META_DEMO_INSTANT_QUIT | a quit after our close request in the same pump is that close's | the test now has an engine (a GameEngine in static storage): one click, one message (before: 2); a lone quit, one; two pumps, two; outside a match, setQuitting |
+| F (Fable #3) streams refilled only in update(): 0.74 s of queue at 44.1 kHz | a refill thread (every 10 ms, as Miles' timer thread streamed): it touches only the streams, their files read into memory at start (at most 64 MiB), OpenAL, under one lock; update() pumps under the same lock and handles completion | a 4 s speech line mixed 3 s in real time without update(): heard throughout (before: silent from 1.5 s, 44 of 90 frames); `native_openal_audio_threads` (label `thread`) runs it under TSan: clean (the null backend part is left out: OpenAL Soft's own mixer thread is uninstrumented and TSan reports its ring buffers, 4 reports with and without the refill thread) |
+| G (Fable #4) pause marked an ended-but-unpolled sample paused and resume restarted it | only AL_PLAYING sources pause, only AL_PAUSED ones resume; a dry stream is held | pause/resume of an ended sample: before, it played again |
+| H (Fable #5) completed()/startNextLoop() closed the ended portion with its buffer still on the source; evicting it failed alDeleteBuffers, and the alGetError() before alGenBuffers discarded the error | the buffer detached first; errors pending before an operation are counted (checkError), not discarded | three portions in a one-file cache: before, 3 live buffers for 1 cached file |
+| I (Fable #1) getFileLengthMS was the decoded length | Miles' rules, measured (below) | `native_retail_{zh,generals}_audio` against the measured table: before, 8 the same, 6415 different (Zero Hour) |
+| J.a (Fable #6) 2D PitchShift | 2D samples play unshifted, 3D shifted, as Miles: measured, MilesAudioManager::playSample's AIL_set_sample_file resets the rate set before it (16537 set, 22050 after the file) | PitchShift 50%: 2D pitch 1, 30 frames for 1 s (before: 1.5, 20 frames); 3D 1.5, 20 frames |
+| J.b (Fable #6) m_focus started TRUE: the first focus-gained event was dropped and the engine never became active; an unfocused window never deactivated or muted | create() applies SDL's focus flag as a focus event (optional SHOWN to create hidden); setInput gives a mouse the window's lost focus | first pump: engine active (before: inactive); a hidden window: inactive, muted, mouse unfocused, then shown: active, unmuted |
+| J.c (Fable #6) the wheel undid SDL_MOUSEWHEEL_FLIPPED and rounded each event | SDL's value as it is (natural scrolling kept, as Windows' WM_MOUSEWHEEL); fractions summed, whole WHEEL_DELTA units sent | a flipped notch stays -120 (before +120); ten 0.005 steps and three -0.004 give 6 up, 1 down (before 10) |
+| J.d (Fable #6) getHandleForBink() returns null | not changed (shared FFmpeg code): a blocker for the video phase, see below | none |
+| J.e (Fable #6) SDL_SetTextInputArea never called; Enter during a composition | the area is the attached gadget's rectangle and follows it (caret offset unknown: 0); Enter while composing is the input method's | area (120, 340, 200 x 24) and following (before: unset); Enter during a composition: only the committed character (before: 0x0D too). No real input method was used |
+| K (both) overclaims | wording here and in the comments; a delayed loop tested; the rolloff check relabelled (OpenAL's model, not Miles') | delayed loop: first pass after 6 frames, second 0.1 s + 200 ms later, playing in between |
+
+### Miles' file lengths, measured
+
+`Tests/Native/Reference/miles_lengths/miles_lengths.sh` runs an i686 MinGW
+probe (`milesprobe.c`) that loads a copy of the retail Zero Hour mss32.dll
+(sha256 441b290e...) and its MSS folder under Wine 11.20. Isolation: bwrap
+with the file system read-only except the scratch directory, a private /tmp,
+no network, HOME, XDG_* and WINEPREFIX in scratch, no display; Miles needs a
+waveOut device, which Wine's ALSA driver gives over an ALSA "null" PCM
+(ALSA_CONFIG_PATH), so no sound server is used and nothing is heard. The
+probe asks, as MilesAudioManager::getFileLengthMS does, AIL_open_stream then
+AIL_stream_ms_position's total, for every .wav and .mp3 in every BIG of both
+installs (8620 distinct path/size pairs, 6196 files in the first run; a sample
+handle's AIL_sample_ms_position agreed for all 6140 WAVE files). Rerunning
+the script from a fresh prefix gives the same table
+(`Tests/Native/Data/miles_lengths.tsv`).
+
+The rules that reproduce every measured value:
+
+- WAVE, PCM and IMA ADPCM: the data chunk's bytes * 1000 / the fmt chunk's
+  nAvgBytesPerSec (as written in the header). For PCM this equals the frames'
+  milliseconds rounded; for IMA ADPCM it is neither the fact chunk's count
+  nor the padded blocks: of the first run's 845 IMA ADPCM files, the fact
+  count's milliseconds (rounded) match Miles for 9, the padded blocks' for
+  704 (the others are 1 ms off).
+- MP3: the file's bytes, ID3 tags included, * 8 / the first frame's bit rate
+  in kbit/s: an estimate, not the decoded length (Miles is about 48 ms longer
+  than libmpg123's gapless length for most tracks, 144 ms for Silence60.mp3).
+- Rounded to nearest, ties to even: one MP3 (CHI_05.mp3, 195992.5) is an
+  exact tie and Miles answered 195992; no WAVE file is within 0.001 ms of a
+  tie.
+
+Not known: VBR or free-format MP3s (none in retail; the rule takes the first
+frame's bit rate), WAVE ties, files with a data chunk past the end (none in
+retail; the decoder refuses them), and whether Miles computed in float
+(every retail value matches exact arithmetic). The lengths are NOT wired into
+the native headless layer (AudioManagerDummy still answers 0); the batch 25
+audit shows that does not affect the Windows replays' first check.
+
+`native_retail_{zh,generals}_audio` compare getFileLengthMS with the table for
+every file the audio INI names: Zero Hour 6423 the same, Generals 4810, none
+different, none missing.
+
+### Known, not changed here
+
+- MilesAudioManager has item A's flaw: its AudioFileCache entries keep
+  `m_eventInfo` pointers (MilesAudioManager.cpp, freeEnoughSpaceForSample
+  near line 3247 reads `m_eventInfo->m_priority`), and reset() deletes a map's
+  level-specific infos while their files stay cached. Windows code is not
+  changed on this branch; it needs its own fix upstream.
+- Video: FFmpegVideoPlayer.cpp (around line 316, under `RTS_USE_OPENAL`)
+  casts `TheAudio->getHandleForBink()` to an `OpenALAudioStream*` and
+  dereferences it. This OpenALAudioManager returns null and has no such
+  stream class; no build defines `RTS_USE_OPENAL` today, so it is dormant,
+  but it is a BLOCKER for the video phase: the video player and this device
+  must agree on a movie audio stream before FFmpeg video is enabled with
+  OpenAL. Shared code was not changed here.
+- Clang's `strict_init_order`: the report (cpudetect.cpp:1166's static
+  `_CPU_Detect_Init` constructor reaching wwstring.cpp:88's `StringClass::
+  m_Mutex`, a FastCriticalSectionClass whose `std::atomic_flag Flag{}` has a
+  non-constexpr constructor, so Clang initializes it dynamically) is real and
+  pre-existing, and benign: before its dynamic initialization the zeroed
+  storage is a cleared flag, what the constructor would make. But it fires
+  before main in every engine-linked test, so a Clang strict init-order run
+  proves nothing for them. A `constexpr` constructor on the non-VC6 branch of
+  mutex.h would make it constant-initialized and silence it; that is shared
+  code and separate work.
+- Untested: the EFX low pass of off-screen 3D sounds (the tests have no
+  tactical view, so every position is on screen), the stop of a 3D sound
+  whose object died (needs game objects), anything heard on a sound card.
+
+### Configurations run (after the review fixes)
+
+At the last code commit (c0996b977), all presets configured with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON` (GCC 16, Clang 23, SDL 3.4.18, OpenAL
+Soft 1.25.2, libmpg123 1.33.7), retail data present (`RTS_RETAIL_*_DIR`),
+bwrap isolation on. ctest counts a skipped test as passed: skips are counted
+separately here (there were none). HOME and XDG_* pointed into the build's
+scratch directory for every run.
+
+| Configuration | Passed | Failed | Skipped |
+| --- | --- | --- | --- |
+| `linux-amd64-experimental` (GCC debug), `ctest -R '^native_'`, Windows replay tests included | 84 of 84 | 0 | 0 |
+| `ctest --preset linux-amd64-asan` (GCC ASan+UBSan) | 82 of 82 | 0 | 0 |
+| `ctest --preset linux-amd64-clang-asan` (Clang ASan+UBSan, no PCH) | 82 of 82 | 0 | 0 |
+| `ctest --preset linux-amd64-tsan` (label `thread`, now with `native_openal_audio_threads`) | 6 of 6 | 0 | 0 |
+
+New since the phase 1 run: `native_openal_audio_threads` (84 = 83 + 1;
+82 = 81 + 1). The Miles measurement ran once from the scratch prefix used
+during development and once from a fresh one: the same table. Not run: -O2,
+MinGW, the Wine reference fixtures (no Windows-visible file changed), and
+the 60000-mutation fuzz beyond its 2 s default run in each sanitizer build.
 

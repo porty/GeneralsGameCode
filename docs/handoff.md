@@ -1,10 +1,13 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
 Written 2026-11-07 so work could continue on a larger machine; refreshed
-2026-11-18 (batch 24, then the batch 25 merge). Read this first, then `headless-milestone.md` (long;
-the batch records, newest last), `platform-status.md` (what is verified vs.
-only compiled; its tables were last brought up to date in batch 13),
-`native-compile-coverage.md` and `renderer-strategy.md`.
+2026-11-18 after batch 24 and the merges of batches 25 (the CRC oracle) and
+26 (the SDL3/OpenAL phase 1 devices), which were written on side branches in
+parallel with batches 23-24. Read this first, then `headless-milestone.md`
+(long; the batch records, newest last), `platform-status.md` (what is
+verified vs. only compiled; its tables were last brought up to date in batch
+13, apart from batch 26's device rows), `native-compile-coverage.md` and
+`renderer-strategy.md`.
 
 ## Goal
 
@@ -93,8 +96,37 @@ probe directories in WORK. Before batch 23, Wine runs on Nov 7-8 wrote
 replays, maps and CRCAfter*Maps.dat into ~/Documents/Command and Conquer
 Generals [Zero Hour] Data/, which were left in place.
 
+Phase 1 devices (batch 26): the SDL3 window, keyboard and mouse and the
+OpenAL Soft audio manager (still behind `RTS_BUILD_SDL3_DEVICE` /
+`RTS_BUILD_OPENAL_AUDIO`, off by default; the audio also needs libmpg123)
+follow the Win32 and Miles devices' code case by case: key mapping (all
+KeyDefs.h keys but KEY_KANJI), WndProc's focus/close/resize handling,
+Win32Mouse's cursor and capture rules, committed text as GWM_IME_CHAR;
+2D/3D samples, music and speech streams (with a refill thread), the sample
+cache, volume categories, pause, fade, after MilesAudioManager. What is
+verified is the engine side under SDL's dummy video driver and OpenAL Soft's
+loopback and null backends (`native_sdl3_input`, `native_openal_audio`,
+`native_openal_audio_threads` under TSan), and over the retail audio
+(`native_retail_{zh,generals}_audio`): every file the Zero Hour and Generals
+audio INI name decodes, and getFileLengthMS answers exactly what the retail
+mss32.dll answers for every one of them (measured under Wine; the table is
+`Tests/Native/Data/miles_lengths.tsv`, the rules in `headless-milestone.md`,
+"Miles' file lengths, measured": Zero Hour 6423 files and Generals 4810, all
+equal, none missing). The native headless layer still answers 0 for lengths
+(batch 25: no replay asks before its first check). No client uses these
+devices yet. **Blocker for the video phase:** FFmpegVideoPlayer (under
+`RTS_USE_OPENAL`, defined by no build yet) dereferences
+`TheAudio->getHandleForBink()` as an `OpenALAudioStream`; OpenALAudioManager
+returns null. Known in Windows code, not changed: MilesAudioManager's sample
+cache reads AudioEventInfo pointers that reset() can have deleted (fixed in
+the OpenAL device).
+
 Batches, newest first (details in `headless-milestone.md`):
 
+- 26 (2026-11-17/18, a side branch merged after 25, where it was called
+  "Phase 1 devices"): the SDL3 input and OpenAL audio devices following the
+  Windows devices, their tests, two reviews' fixes, Miles' file lengths
+  measured.
 - 25 (2026-11-17, a side branch merged after 24, where it was called batch
   23): the CRC word dump, the replay CRC log and the CRC oracle; MSan; the
   exclusions above; the remaining desync candidates (below).
@@ -154,14 +186,33 @@ and Unicode output against the original EA code.
 - CRC compatibility with Windows: no VC6 build was run, and no Microsoft
   msvcrt.dll exists on this machine (Wine's builtin only). The x87 reference
   is GCC under Wine, not VC6.
-- Anything that needs a renderer, audio device, input, window or network peer.
+- Anything that needs a renderer, a real audio device, real input, a real
+  window or a network peer. The SDL3 and OpenAL devices (batch 26) ran only
+  under SDL's dummy video driver and OpenAL Soft's loopback and null
+  backends; no real display, keyboard, mouse, sound card or input method was
+  used, the mixed output was never compared with Miles', and no client entry
+  point drives them.
 
 ## Open items from reviews
 
 - Reviews: batches 12-16 (Astra, Fable), 16, 18 and 20 (findings fixed in
   18, 20 and 21), 21-22 (Fable 5.2, Astra; fixed in batch 23), 23 (Fable 5.2,
-  Astra; fixed in batch 24). Batch 24 (`git log 04e89f4d8..2f002959d`) and
-  batch 25 (`git log e11be4cdb..a986b4661`) have not been reviewed.
+  Astra; fixed in batch 24), 26 (Fable 5.2, Astra, on its branch; fixed
+  there, d25c9540a..c0996b977). Not reviewed: batch 24 (`git log
+  04e89f4d8..2f002959d`), batch 25 (`git log e11be4cdb..a986b4661`), batch
+  26's fixes, and the merges with what followed them.
+- Clang's ASan `strict_init_order` fires before main in every engine-linked
+  test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
+  `StringClass::m_Mutex`, whose `std::atomic_flag` constructor is not
+  constexpr, so Clang initializes it dynamically). Real, pre-existing and
+  benign (zeroed storage is a cleared flag), but it makes a Clang strict
+  init-order run say nothing about those tests; GCC's passes. A constexpr
+  constructor on mutex.h's non-VC6 branch would fix it (shared code; not
+  done).
+- MilesAudioManager's AudioFileCache keeps `m_eventInfo` pointers that
+  reset() can delete (freeEnoughSpaceForSample reads `m_priority` through
+  one); fixed in the OpenAL device (batch 26), not in Windows code: an
+  upstream fix.
 - TSan reports a data race whenever the engine runs over retail data (seen
   in batch 24's runs of the Windows replays in the TSan tree, outside the
   matrix, which runs only the `thread` label there): `TheGameResultsQueue` is
@@ -200,6 +251,13 @@ cmake --preset linux-amd64-experimental
 cmake --build --preset linux-amd64-experimental --parallel N --target native_tests
 ctest --test-dir build/linux-amd64-experimental -R '^native_'
 ```
+
+The matrix of record also enables Generals and the phase 1 devices (the
+presets leave them off; the devices need the SDL3, OpenAL Soft and libmpg123
+development packages): `cmake --preset P -DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON`. Note that `cmake --preset` alone
+resets `RTS_BUILD_GENERALS` to the preset's OFF.
 
 Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-amd64-tsan`, `linux-amd64-release` (a genuine -O2 build),
@@ -257,26 +315,31 @@ estimates) are still the best starting scope. Reasonable ordering:
    are done; the replay CRC comparison against Windows is open).
 2. Phase 1: platform layer, renderer independent: SDL3 window and input,
    an OpenAL Soft or miniaudio audio manager, the FFmpeg video device;
-   each tested next to the existing Windows devices first (skeletons exist
-   behind `RTS_BUILD_SDL3_DEVICE` / `RTS_BUILD_OPENAL_AUDIO`).
+   each tested next to the existing Windows devices first (SDL3 input and
+   OpenAL audio follow the Windows devices since batch 26, behind
+   `RTS_BUILD_SDL3_DEVICE` / `RTS_BUILD_OPENAL_AUDIO`; no client drives them;
+   FFmpeg video waits on the Bink handle blocker).
 3. Phase 2: extend the `Renderer` interface incrementally (each step must be
    a no-cost, upstreamable change on Windows), then the first backend.
 
 ## Suggested next steps
 
-1. Review batches 24 and 25 (a fresh read-only review; the comparison
-   script's sandbox and verdicts, the CRC pins, the CRC word dump and the
-   oracle are the new surfaces).
+1. Review batches 24 and 25 and the merges (a fresh read-only review; the
+   comparison script's sandbox and verdicts, the CRC pins, the CRC word dump
+   and the oracle are the new surfaces; batch 26 was reviewed on its branch
+   and its fixes are not reviewed yet).
 2. The Windows replay desync. With native and the x87 reference agreeing
    through frame 111 on two replays, the cause lies in what both GCC builds
    share: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one
    replay, which would name the first differing frame and object; without
    one, test the remaining shared candidates one at a time in the reference:
    VC6's code generation for the logic's float expressions (register
-   allocation, spills to 32-bit memory at PC=24), VC6-ordered `std::sort` ties
-   (PartitionSolver, SimpleObjectIterator) and hash_map order, the real
-   MSVCRT's `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod` (needs a Microsoft
-   msvcrt.dll). Batch 25's list of what is not excluded: (a) a multi-word
+   allocation, spills to 32-bit memory at PC=24) and the real MSVCRT's
+   `_CIacos`/`_CIasin`/`_CIpow`/`_CIfmod` (needs a Microsoft msvcrt.dll).
+   (Batch 25 found that logic only looks hash maps up and uses std::sort only
+   in PartitionSolver, transport loading, so hash order and sort ties are
+   unlikely before the first check.) Batch 25's list of what is not
+   excluded: (a) a multi-word
    numeric difference in the moving units (locomotor, pathfinding, the
    dozers' initial placement and drift) and the shroud, which the oracle
    cannot enumerate; (b) VC6 codegen effects the reference does not model
@@ -291,8 +354,20 @@ estimates) are still the best starting scope. Reasonable ordering:
 3. Save/load over retail data.
 4. Delete the duplicated terrain height code.
 5. Run the macOS and arm64 jobs (or a Mac / arm64 box) and fix what breaks.
-6. Phase 1 proper (wire SDL3/OpenAL into a native client, FFmpeg video), then
-   the `Renderer` interface work.
+6. Phase 1 proper, from batch 26: (a) a native client entry point (WinMain's
+   role) creating SDL3Window, SDL3Keyboard/Mouse and OpenALAudioManager, then
+   a run with a real display, sound card and an input method; (b) the game's
+   .ANI cursors as SDL cursors; (c) samples' portions and loops still start
+   up to a frame late (completion is polled in update; streams have a refill
+   thread); (d) FFmpeg video, after agreeing a movie audio stream with the
+   OpenAL device (the Bink handle blocker above); (e) if scripted maps that
+   wait on speech matter, answer Miles' lengths in the native headless layer
+   (OpenALAudioDecoder::getMilesLengthMS works without a device; batch 25
+   showed the Windows replays' first check does not depend on it); (f) the
+   AudioEventInfo-pointer fix for MilesAudioManager's cache, upstream; (g) a
+   constexpr FastCriticalSectionClass constructor (mutex.h, non-VC6 branch)
+   so Clang's strict init-order checking can be used on engine-linked tests.
+   Then the `Renderer` interface work.
 
 ## How the work was run (so it can be continued the same way)
 

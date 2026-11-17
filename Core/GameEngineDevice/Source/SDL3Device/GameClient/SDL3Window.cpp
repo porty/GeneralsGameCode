@@ -23,11 +23,23 @@
 #include "SDL3Device/GameClient/SDL3Keyboard.h"
 #include "SDL3Device/GameClient/SDL3Mouse.h"
 
+#include "Common/GameAudio.h"
+#include "Common/GameEngine.h"
+#include "Common/MessageStream.h"
+#include "GameClient/GameWindowManager.h"
+#include "GameClient/IMEManager.h"
+
 #include <SDL3/SDL.h>
 
+#include <cstring>
+
 SDL3Window::SDL3Window() :
-	m_window(nullptr), m_keyboard(nullptr), m_mouse(nullptr), m_initialized(FALSE), m_quit(FALSE), m_focus(TRUE)
+	m_window(nullptr), m_windowID(0), m_keyboard(nullptr), m_mouse(nullptr), m_initialized(FALSE), m_quit(FALSE),
+	m_closedThisPump(FALSE), m_focus(FALSE), m_minimized(FALSE), m_textInput(FALSE), m_composing(FALSE), m_charactersSent(0),
+	m_width(0), m_height(0), m_resizes(0)
 {
+	for (Int &v : m_textArea)
+		v = -1;
 }
 
 SDL3Window::~SDL3Window()
@@ -35,7 +47,7 @@ SDL3Window::~SDL3Window()
 	destroy();
 }
 
-Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed)
+Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed, Bool shown)
 {
 	// One window per object: a second create would leak the first.
 	if (m_window)
@@ -47,10 +59,27 @@ Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed)
 		m_initialized = TRUE;
 	}
 	SDL_WindowFlags flags = windowed ? 0 : SDL_WINDOW_FULLSCREEN;
+	if (!shown)
+		flags |= SDL_WINDOW_HIDDEN;
 	m_window = SDL_CreateWindow(title, width, height, flags);
-	if (m_window && m_mouse)
+	if (m_window == nullptr)
+		return FALSE;
+	m_windowID = SDL_GetWindowID(m_window);
+	// WinMain starts inactive and becomes active with the first activation
+	// message. The window's focus as SDL has it now is taken as that message
+	// (SDL may or may not send a focus event for it): with the focus, the
+	// engine becomes active; without it, as on losing it (inactive, audio
+	// muted, the mouse without focus) until the focus comes.
+	const Bool focused = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+	m_focus = !focused;
+	onFocus(focused);
+	// Text input only while a text gadget has the focus (updateTextInput).
+	SDL_StopTextInput(m_window);
+	m_textInput = FALSE;
+	SDL_GetWindowSizeInPixels(m_window, &m_width, &m_height);
+	if (m_mouse)
 		m_mouse->setWindow(m_window);
-	return m_window != nullptr;
+	return TRUE;
 }
 
 void SDL3Window::destroy()
@@ -61,6 +90,7 @@ void SDL3Window::destroy()
 	{
 		SDL_DestroyWindow(m_window);
 		m_window = nullptr;
+		m_windowID = 0;
 	}
 	if (m_initialized)
 	{
@@ -85,47 +115,265 @@ void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
 	m_keyboard = keyboard;
 	m_mouse = mouse;
 	if (m_mouse)
+	{
 		m_mouse->setWindow(m_window);
+		// A window without the focus: so is the mouse.
+		if (m_window && !m_focus && !m_mouse->hasLostFocus())
+			m_mouse->loseFocus();
+	}
+}
+
+// Text input on while a text gadget holds the IME manager's attachment
+// (GadgetTextEntry attaches it when it takes the focus), off otherwise; while
+// on, SDL's text input area is that gadget's rectangle, so an input method
+// puts its candidate window by it (the caret's offset in it is not known: 0).
+void SDL3Window::updateTextInput()
+{
+	GameWindow *gadget = (m_window && TheIMEManager) ? TheIMEManager->getWindow() : nullptr;
+	const Bool want = gadget != nullptr;
+	if (want != m_textInput && (want ? SDL_StartTextInput(m_window) : SDL_StopTextInput(m_window)))
+	{
+		m_textInput = want;
+		m_composing = FALSE;
+		for (Int &v : m_textArea)
+			v = -1;
+	}
+	if (!m_textInput || gadget == nullptr)
+		return;
+	Int x = 0, y = 0, w = 0, h = 0;
+	gadget->winGetScreenPosition(&x, &y);
+	gadget->winGetSize(&w, &h);
+	// The engine's pixels to SDL's window coordinates.
+	const Real density = SDL_GetWindowPixelDensity(m_window);
+	const Real scale = density > 0.0f ? 1.0f / density : 1.0f;
+	const Int area[4] = { Int(x * scale), Int(y * scale), Int(w * scale), Int(h * scale) };
+	if (memcmp(area, m_textArea, sizeof(area)) == 0)
+		return;
+	const SDL_Rect rect = { area[0], area[1], area[2], area[3] };
+	if (SDL_SetTextInputArea(m_window, &rect, 0))
+		memcpy(m_textArea, area, sizeof(area));
+}
+
+// IMEManager::serviceIMEMessage's WM_CHAR: to the attached window as GWM_IME_CHAR.
+void SDL3Window::sendCharacter(UnsignedInt character)
+{
+	GameWindow *window = TheIMEManager ? TheIMEManager->getWindow() : nullptr;
+	if (window == nullptr || TheWindowManager == nullptr)
+		return;
+	TheWindowManager->winSendInputMsg(window, GWM_IME_CHAR, WindowMsgData(character), 0);
+	++m_charactersSent;
 }
 
 Int SDL3Window::pumpEvents()
 {
+	m_closedThisPump = FALSE;
+	updateTextInput();
 	Int count = 0;
 	SDL_Event event;
 	while (SDL_PollEvent(&event))
 	{
 		++count;
-		switch (event.type)
-		{
-			case SDL_EVENT_QUIT:
-			case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-				m_quit = TRUE;
-				break;
-			case SDL_EVENT_WINDOW_FOCUS_GAINED:
-				m_focus = TRUE;
-				if (m_mouse)
-					m_mouse->regainFocus();
-				break;
-			case SDL_EVENT_WINDOW_FOCUS_LOST:
-				m_focus = FALSE;
-				if (m_mouse)
-					m_mouse->loseFocus();
-				break;
-			case SDL_EVENT_KEY_DOWN:
-			case SDL_EVENT_KEY_UP:
-				if (m_keyboard)
-					m_keyboard->addEvent(event);
-				break;
-			case SDL_EVENT_MOUSE_BUTTON_DOWN:
-			case SDL_EVENT_MOUSE_BUTTON_UP:
-			case SDL_EVENT_MOUSE_MOTION:
-			case SDL_EVENT_MOUSE_WHEEL:
-				if (m_mouse)
-					m_mouse->addEvent(event);
-				break;
-			default:
-				break;
-		}
+		handleEvent(event);
 	}
 	return count;
+}
+
+void SDL3Window::refreshCapture()
+{
+	if (m_mouse)
+		m_mouse->refreshCursorCapture();
+}
+
+// WndProc's WM_SETFOCUS / WM_KILLFOCUS, WM_ACTIVATEAPP and WM_ACTIVATE (SDL has
+// one focus event for the three).
+void SDL3Window::onFocus(Bool gained)
+{
+	if (gained == m_focus)
+		return;
+	m_focus = gained;
+	// The keys changed while nobody listened: what is still queued is dropped
+	// (it would be replayed after the reset), the lock keys read again, the
+	// engine's key states reset.
+	if (m_keyboard)
+	{
+		m_keyboard->clearPending();
+		m_keyboard->resetKeys();
+	}
+	if (m_mouse)
+	{
+		if (gained)
+			m_mouse->regainFocus();
+		else
+		{
+			m_mouse->loseFocus();
+			if (m_mouse->isCursorInside())
+				m_mouse->onCursorMovedOutside();
+		}
+	}
+	if (TheGameEngine)
+		TheGameEngine->setIsActive(gained);
+	if (TheAudio)
+	{
+		if (gained)
+			TheAudio->unmuteAudio(AudioManager::MuteAudioReason_WindowFocus);
+		else
+			TheAudio->muteAudio(AudioManager::MuteAudioReason_WindowFocus);
+	}
+	if (gained && m_mouse)
+	{
+		// The game's cursor again, and its capture (only possible once active).
+		m_mouse->setCursor(m_mouse->getMouseCursor());
+		m_mouse->refreshCursorCapture();
+	}
+}
+
+// WndProc's WM_CLOSE: in a match the quit menu (MSG_META_DEMO_INSTANT_QUIT),
+// otherwise the engine quits.
+void SDL3Window::onClose()
+{
+	m_quit = TRUE;
+	if (TheGameEngine && !TheGameEngine->getQuitting())
+	{
+		if (TheMessageStream && TheMessageStream->isReadyForMessages())
+			TheMessageStream->appendMessage(GameMessage::MSG_META_DEMO_INSTANT_QUIT);
+		else
+			TheGameEngine->setQuitting(TRUE);
+	}
+}
+
+void SDL3Window::handleEvent(const SDL_Event &event)
+{
+	switch (event.type)
+	{
+		case SDL_EVENT_QUIT:
+			// SDL follows the last window's close request with a quit: one
+			// close (WM_CLOSE) for both. A quit on its own (a signal, the
+			// desktop's quit) closes too.
+			if (!m_closedThisPump)
+				onClose();
+			break;
+		case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+			if (isOurs(event.window.windowID))
+			{
+				onClose();
+				m_closedThisPump = TRUE;
+			}
+			break;
+		case SDL_EVENT_WINDOW_FOCUS_GAINED:
+		case SDL_EVENT_WINDOW_FOCUS_LOST:
+			if (isOurs(event.window.windowID))
+				onFocus(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+			break;
+		case SDL_EVENT_WINDOW_MOVED:
+			if (isOurs(event.window.windowID))
+				refreshCapture();
+			break;
+		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+			if (isOurs(event.window.windowID))
+			{
+				if (m_window)
+					SDL_GetWindowSizeInPixels(m_window, &m_width, &m_height);
+				else
+					m_width = event.window.data1, m_height = event.window.data2;
+				if (event.type == SDL_EVENT_WINDOW_RESIZED)
+					++m_resizes;
+				refreshCapture();
+			}
+			break;
+		case SDL_EVENT_WINDOW_MINIMIZED:
+		case SDL_EVENT_WINDOW_RESTORED:
+		case SDL_EVENT_WINDOW_MAXIMIZED:
+			if (isOurs(event.window.windowID))
+				m_minimized = event.type == SDL_EVENT_WINDOW_MINIMIZED;
+			break;
+		case SDL_EVENT_WINDOW_MOUSE_ENTER:
+			if (isOurs(event.window.windowID) && m_mouse && !m_mouse->isCursorInside())
+				m_mouse->onCursorMovedInside();
+			break;
+		case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+			if (isOurs(event.window.windowID) && m_mouse && m_mouse->isCursorInside())
+				m_mouse->onCursorMovedOutside();
+			break;
+		case SDL_EVENT_KEY_DOWN:
+		case SDL_EVENT_KEY_UP:
+			if (!isOurs(event.key.windowID))
+				break;
+			if (m_keyboard)
+				m_keyboard->addEvent(event);
+			// Enter is a character too (WM_CHAR's VK_RETURN ends a text entry);
+			// repeats included, as WM_CHAR's. Not while a composition is in
+			// progress: there it commits the composition (the input method's).
+			if (event.type == SDL_EVENT_KEY_DOWN && m_textInput && !m_composing
+				&& (event.key.scancode == SDL_SCANCODE_RETURN || event.key.scancode == SDL_SCANCODE_KP_ENTER))
+				sendCharacter(0x0D);
+			break;
+		case SDL_EVENT_TEXT_EDITING:
+			// A composition in progress (shown by the input method), or none.
+			if (isOurs(event.edit.windowID))
+				m_composing = event.edit.text != nullptr && event.edit.text[0] != 0;
+			break;
+		case SDL_EVENT_TEXT_INPUT:
+		{
+			if (!isOurs(event.text.windowID) || event.text.text == nullptr)
+				break;
+			m_composing = FALSE;	// committed
+			// UTF-8 to code points; as WM_CHAR, control characters are not text.
+			const unsigned char *p = reinterpret_cast<const unsigned char *>(event.text.text);
+			while (*p)
+			{
+				UnsignedInt c = *p++;
+				Int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+				if (more)
+					c &= 0x3F >> more;
+				for (; more > 0 && (*p & 0xC0) == 0x80; --more)
+					c = (c << 6) | (*p++ & 0x3F);
+				if (more == 0 && c >= 32 && c <= 0x10FFFF)
+					sendCharacter(c);
+			}
+			break;
+		}
+		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+		case SDL_EVENT_MOUSE_BUTTON_UP:
+			if (m_mouse && isOurs(event.button.windowID))
+				m_mouse->addEvent(event);
+			break;
+		case SDL_EVENT_MOUSE_MOTION:
+		{
+			// WM_MOUSEMOVE: nothing while inactive; outside the window only the news that the cursor left.
+			if (m_mouse == nullptr || !isOurs(event.motion.windowID) || !m_focus)
+				break;
+			Int w = m_width, h = m_height;
+			if (m_window)
+				SDL_GetWindowSize(m_window, &w, &h);
+			const Bool inside = event.motion.x >= 0.0f && event.motion.y >= 0.0f && event.motion.x <= Real(w)
+				&& event.motion.y <= Real(h);
+			if (!inside)
+			{
+				if (m_mouse->isCursorInside())
+					m_mouse->onCursorMovedOutside();
+				break;
+			}
+			if (!m_mouse->isCursorInside())
+				m_mouse->onCursorMovedInside();
+			m_mouse->addEvent(event);
+			break;
+		}
+		case SDL_EVENT_MOUSE_WHEEL:
+		{
+			// WM_MOUSEWHEEL: ignored outside the window.
+			if (m_mouse == nullptr || !isOurs(event.wheel.windowID))
+				break;
+			Int w = m_width, h = m_height;
+			if (m_window)
+				SDL_GetWindowSize(m_window, &w, &h);
+			if (event.wheel.mouse_x < 0.0f || event.wheel.mouse_y < 0.0f || event.wheel.mouse_x > Real(w)
+				|| event.wheel.mouse_y > Real(h))
+				break;
+			m_mouse->addEvent(event);
+			break;
+		}
+		default:
+			break;
+	}
 }

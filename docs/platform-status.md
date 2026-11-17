@@ -34,6 +34,7 @@ runner has executed any of these jobs, so the CI matrix is not evidence.
 | --- | --- | --- | --- |
 | Linux x86_64 | `linux-amd64-asan`, `linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` (or `linux-amd64-experimental` with the same options) | batch 13: `ctest --preset` (63 tests, including `GameEngine::init`, the synthetic map and the 3 retail Zero Hour tests) under GCC 16 ASan+UBSan and Clang ASan+UBSan without precompiled headers, the same set at GCC -O2 (RelWithDebInfo, no RTS_DEBUG) and in `linux-amd64-experimental`; the `thread` label under TSan (one run). Batch 12 ran the then 58 tests with GCC 14 / Clang 19 and hand-set sanitizer options. Tests/Memory and Tests/LZHL are in the set; Tests/Unicode standalone under ASan+UBSan (batch 11) | Run locally |
 | Linux x86_64, retail data | `native_retail_*` (label `retail`; `RTS_RETAIL_ZH_DIR`, `RTS_RETAIL_GENERALS_DIR` or Steam's default library, skipped without) | Zero Hour and vanilla Generals (`RTS_BUILD_GENERALS`): init over the BIG archives, a skirmish recording a replay, its playback with CRC checks; long games (to the AI's win) compared across builds | Run locally (batch 13); no Windows replay compared |
+| Linux x86_64, platform devices | the presets with `-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON` (SDL3, OpenAL Soft, libmpg123) | `native_platform_devices`, `native_sdl3_input` (SDL's dummy video driver: real focus, enter/leave, resize and warp events, pushed input, an engine for the focus and close handling), `native_openal_audio` (an OpenAL Soft loopback device whose output the test mixes and measures, crafted and 60000 mutated files through the decoders, then the null backend in real time), `native_openal_audio_threads` (label `thread`, the streams' refill thread under TSan), `native_retail_{zh,generals}_audio` (every retail audio file decoded, its getFileLengthMS compared with the retail Miles' measured answer; a 2D, a 3D, a speech and a music event played) | Run locally (2026-11-17, review fixes 2026-11-18); no real display, input device, sound card or input method; mixed output not compared with Miles' |
 | Linux arm64 | `linux-arm64-experimental` | Clang cross build (Debian arm64 sysroot) of `native_cpu_detect_test` and its libraries, run under qemu-aarch64 user mode (batch 6) | One test run under emulation; the rest not built |
 | macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
 | macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
@@ -158,6 +159,33 @@ does on Windows builds too:
   `~/.local/share`, `~/Library/Application Support` on macOS) plus
   GameData.ini's `UserDataLeafName`, as Zero Hour uses its registry leaf.
 
+- Platform devices (phase 1, `Core/GameEngineDevice/PlatformDevices.cmake`,
+  off by default; no client uses them yet). SDL3: keys as DirectInput scan
+  codes from SDL scan codes (key codes as a fallback), the engine's own
+  modifiers and repeats (queued keys dropped on a focus change); WndProc's
+  focus (the window's focus at creation included), activation, mute,
+  enter/leave, resize and close handling (one quit per close); Win32Mouse's cursor and capture rules (capture
+  through SDL's mouse grab; SDL system cursors, the .ANI cursors not loaded);
+  committed text to the IME manager's attached window as GWM_IME_CHAR, SDL
+  text input on only while a text gadget is attached, its area the gadget's,
+  Enter during a composition left to the input method (no real input method
+  tried). KEY_KANJI has no SDL scan code.
+  OpenAL Soft: MilesAudioManager's logic over OpenAL sources, WAVE (PCM, IMA
+  ADPCM) decoded natively and MP3 through libmpg123, sample completion polled
+  each update (the next portion or loop of a sound starts up to a frame late;
+  permanent single-file loops loop on the source), streams refilled by a
+  thread of their own, OpenAL's inverse distance clamped rolloff (not
+  compared with Miles'), PitchShift on 3D samples only (as Miles), file
+  lengths by Miles' measured rules, speaker type kept but not applied, no
+  "Mono Delay" filter. **No Bink handle: getHandleForBink() returns null,
+  and FFmpegVideoPlayer under `RTS_USE_OPENAL` dereferences it as an
+  OpenALAudioStream: a blocker for the video phase** (no build defines
+  `RTS_USE_OPENAL` yet).
+- Headless audio lengths: the native headless AudioManagerDummy answers 0 for
+  file lengths, which scripts turn into logic frames; Windows' `-headless`
+  (MilesAudioManagerDummy) answers Miles' lengths. Both answer FALSE for
+  music loops. Not changed (batch 25: no replay asks for a length before its
+  first check); the OpenAL decoders now give Miles' exact lengths if needed.
 - Headless device layer (`Core/GameEngineDevice/Source/HeadlessDevice/`, batch 14; it moved from `Tests/Native/Headless/device/`): what a native process
   supplies instead of the W3D, Win32 and Miles devices and WinMain. It
   implements engine interfaces (GameEngine, GameClient, GameLogic,

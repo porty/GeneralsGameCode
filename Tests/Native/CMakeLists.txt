@@ -144,6 +144,10 @@ add_custom_target(native_tests DEPENDS ${native_test_targets})
 # The executables of the CTest label 'thread' (the linux-amd64-tsan presets).
 add_custom_target(native_thread_tests DEPENDS native_thread_services_test native_thread_after_shutdown_test
     native_synchronization_test native_engine_synchronization_Generals native_engine_synchronization_GeneralsMD)
+if(TARGET native_openal_audio_test)
+    # native_openal_audio_threads: the OpenAL streams' refill thread.
+    add_dependencies(native_thread_tests native_openal_audio_test)
+endif()
 
 # The native port's progress metric: compile every Zero Hour game unit from the
 # engine and WWVegas sources with its target's native flags and classify the

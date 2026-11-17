@@ -17,10 +17,22 @@
 */
 
 // The mouse of the SDL3 platform layer (native builds, RTS_BUILD_SDL3_DEVICE):
-// SDL mouse button, motion and wheel events, fed by SDL3Window's event pump,
-// become the engine's buffered MouseIO events (as Win32Mouse does with window
-// messages). Double clicks come from SDL's click count. Cursors are SDL's
-// system cursors until the renderer draws the game's own.
+// what Win32Mouse is on Windows. SDL mouse button, motion and wheel events,
+// fed by SDL3Window's event pump (which, as WinMain's window procedure, drops
+// motion while the window is inactive or the cursor outside it), become the
+// engine's buffered MouseIO events in window pixels; positions are absolute.
+// Double clicks come from SDL's click count (Windows' WM_*BUTTONDBLCLK is the
+// second click of a pair, so even counts are double clicks); a wheel notch is
+// Windows' WHEEL_DELTA (120), positive away from the user in the direction the
+// OS's setting gives (SDL's value as it is, flipped or not); fractions of a
+// notch add up to whole WHEEL_DELTA units.
+//
+// Cursor semantics follow Win32Mouse: the cursor is left alone while the window
+// has no focus, hidden for NONE or when invisible, and otherwise shows the
+// engine's current cursor. The game's own cursor images (.ANI files) are not
+// loaded yet: each engine cursor maps to an SDL system cursor. Capturing (the
+// engine's Mouse::capture rules) confines the cursor to the window through
+// SDL's mouse grab, as Win32Mouse's ClipCursor to the client area.
 #pragma once
 
 #include "GameClient/Mouse.h"
@@ -41,6 +53,8 @@ public:
 	virtual void initCursorResources() override;
 	virtual void setCursor(MouseCursor cursor) override;
 	virtual void setVisibility(Bool visible) override;
+	virtual void loseFocus() override;
+	virtual void regainFocus() override;
 
 	// The window whose capture (grab) capture() sets; may be null.
 	void setWindow(SDL_Window *window) { m_window = window; }
@@ -48,6 +62,16 @@ public:
 	Bool addEvent(const SDL_Event &event);
 	// The next buffered event, as Mouse::updateMouseData asks for it (public for tests).
 	UnsignedByte readEvent(MouseIO *result) { return getMouseEvent(result, TRUE); }
+	// The SDL system cursor (SDL_SystemCursor) an engine cursor is shown with.
+	static Int systemCursorFor(MouseCursor cursor);
+	// What the device last did with the OS cursor: shown (and with which engine
+	// cursor) or hidden; tests read it, as SDL's dummy driver has no cursors.
+	Bool isOSCursorShown() const { return m_osCursorShown; }
+	MouseCursor getOSCursor() const { return m_osCursor; }
+	Bool hasLostFocus() const { return m_lostFocus; }
+
+	// Whether the engine's rules allow capturing now (for the tests).
+	using Mouse::canCapture;
 
 protected:
 	virtual void capture() override;
@@ -55,13 +79,17 @@ protected:
 	virtual UnsignedByte getMouseEvent(MouseIO *result, Bool flush) override;
 
 private:
+	SDL_Cursor *cursorFor(MouseCursor cursor);
+
 	enum { QUEUE_SIZE = Mouse::NUM_MOUSE_EVENTS };
 	MouseIO m_queue[QUEUE_SIZE];
 	Int m_head;
 	Int m_count;
 	SDL_Window *m_window;
-	SDL_Cursor *m_arrow;
-	SDL_Cursor *m_hand;
-	SDL_Cursor *m_crosshair;
-	SDL_Cursor *m_wait;
+	double m_wheelRemainder;	///< wheel movement not sent yet, in WHEEL_DELTA units
+	enum { MAX_SYSTEM_CURSORS = 32 };	///< at least SDL_SYSTEM_CURSOR_COUNT
+	SDL_Cursor *m_systemCursors[MAX_SYSTEM_CURSORS];
+	Bool m_lostFocus;
+	Bool m_osCursorShown;
+	MouseCursor m_osCursor;
 };

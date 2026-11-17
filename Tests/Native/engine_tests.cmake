@@ -188,6 +188,58 @@ if(TARGET native_platform_devices)
  set_tests_properties(native_platform_devices PROPERTIES TIMEOUT 60
   ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;ALSOFT_DRIVERS=null"
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/platform_devices_user_data)
+ set(platform_devices_home "${CMAKE_CURRENT_BINARY_DIR}/platform_devices_user_data")
+ if(RTS_BUILD_SDL3_DEVICE)
+  # The SDL3 window, keyboard and mouse against the engine's Keyboard, Mouse,
+  # message stream, IME manager and audio mute (SDL's dummy video driver).
+  add_executable(native_sdl3_input_test sdl3_input.cpp $<TARGET_OBJECTS:native_platform_devices>)
+  rts_native_engine_test(native_sdl3_input_test)
+  target_link_libraries(native_sdl3_input_test PRIVATE native_platform_devices)
+  add_test(NAME native_sdl3_input COMMAND native_sdl3_input_test)
+  set_tests_properties(native_sdl3_input PROPERTIES TIMEOUT 60
+   ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ endif()
+ if(RTS_BUILD_OPENAL_AUDIO)
+  # The OpenAL audio manager and decoders over synthetic data: a loopback device
+  # (the test mixes and measures the output), then OpenAL Soft's null backend.
+  add_executable(native_openal_audio_test openal_audio.cpp $<TARGET_OBJECTS:native_platform_devices>)
+  rts_native_engine_test(native_openal_audio_test)
+  target_link_libraries(native_openal_audio_test PRIVATE native_platform_devices)
+  add_test(NAME native_openal_audio
+   COMMAND native_openal_audio_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/tone_440hz_22050_mono.mp3)
+  set_tests_properties(native_openal_audio PROPERTIES TIMEOUT 120
+   ENVIRONMENT "ALSOFT_DRIVERS=null;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The loopback part alone, for ThreadSanitizer (label 'thread'): the streams'
+  # refill thread against update(). The null backend part is left out: OpenAL
+  # Soft's own mixer thread is not instrumented and TSan reports its ring
+  # buffers (4 reports, with or without the refill thread).
+  add_test(NAME native_openal_audio_threads
+   COMMAND native_openal_audio_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/tone_440hz_22050_mono.mp3 --loopback-only)
+  set_tests_properties(native_openal_audio_threads PROPERTIES TIMEOUT 120 LABELS thread
+   ENVIRONMENT "ALSOFT_DRIVERS=null;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The same over a retail install's audio, when it is installed
+  # (Tests/Native/retail_audio.sh: retail_guard.sh finds it, exit 77 without it
+  # or without a working bwrap): every audio file the audio INI names decoded,
+  # then a GUI click, a world sound, a speech line and a music track played on
+  # a loopback device. The install is only read (links to its archives, bwrap,
+  # a listing compared after the run). The Zero Hour build reads vanilla
+  # Generals' data too: the audio code and INI are Core's.
+  add_executable(native_retail_audio_test retail_audio.cpp $<TARGET_OBJECTS:native_platform_devices>)
+  rts_native_engine_test(native_retail_audio_test)
+  target_link_libraries(native_retail_audio_test PRIVATE native_platform_devices)
+  foreach(game zh generals)
+   add_test(NAME native_retail_${game}_audio
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_audio.sh ${game} $<TARGET_FILE:native_retail_audio_test>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_audio)
+   set_tests_properties(native_retail_${game}_audio PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "ALSOFT_DRIVERS=null"
+    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  endforeach()
+ endif()
 endif()
 
 # WWMath's float to int helpers natively: x86 results, no undefined behavior.

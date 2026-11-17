@@ -23,6 +23,7 @@
 #include "Common/AudioEventRTS.h"
 #include "Common/AudioHandleSpecialValues.h"
 #include "Common/AudioSettings.h"
+#include "Common/DynamicAudioEventInfo.h"
 #include "Common/GlobalData.h"
 #include "Common/SubsystemInterface.h"
 
@@ -664,6 +665,48 @@ void testManager(OpenALAudioManager &audio)
 	check(audio.getStatistics().alErrors == 0, "no OpenAL errors");
 }
 
+// A map's own sounds (level-specific AudioEventInfos) are deleted by reset();
+// a cached file they loaded must not keep pointing to them. The file is used
+// again by an INI sound, then a higher priority file needs its space while it
+// plays (the cache frees in-use files of lower priority: the priority read).
+void testCacheAcrossReset(OpenALAudioManager &audio)
+{
+	frame(audio, 2);
+	AudioEventInfo *base = audio.findAudioEventInfo("NativeLevelBase");
+	check(base != nullptr, "the INI sound a map's sound is based on");
+	if (base == nullptr)
+		return;
+	DynamicAudioEventInfo *levelInfo = newInstance(DynamicAudioEventInfo)(*base);
+	levelInfo->overrideAudioName("NativeLevelSound");
+	audio.addAudioEventInfo(levelInfo);
+	check(levelInfo->isLevelSpecific(), "a level-specific sound");
+	const OpenALAudioManager::Statistics s0 = audio.getStatistics();
+	AudioHandle level = play("NativeLevelSound");
+	frame(audio, 3);
+	check(audio.getSourceState(level) == AL_PLAYING && audio.getStatistics().filesDecoded == s0.filesDecoded + 1,
+		"the map's sound plays, its file decoded into the cache");
+	audio.killAudioEventImmediately(level);
+	frame(audio);
+	audio.reset();
+	check(audio.findAudioEventInfo("NativeLevelSound") == nullptr, "reset deletes the map's sound");
+
+	// The same file for an INI sound: a cache hit.
+	AudioHandle reuse = play("NativeLevelBase");
+	frame(audio, 2);
+	const OpenALAudioManager::Statistics s1 = audio.getStatistics();
+	check(audio.getSourceState(reuse) == AL_PLAYING && s1.filesDecoded == s0.filesDecoded + 1, "an INI sound plays the cached file");
+	// A HIGH sound needs more than the unused files: the LOW file in use goes.
+	AudioHandle big = play("NativeBigHigh");
+	frame(audio);
+	const OpenALAudioManager::Statistics s2 = audio.getStatistics();
+	check(audio.getSourceState(big) == AL_PLAYING && !audio.isCurrentlyPlaying(reuse) && s2.cacheEvictions > s1.cacheEvictions
+		&& audio.getCacheBytes() <= audio.getAudioSettings()->m_maxCacheSize,
+		"a higher priority file evicts a lower priority one in use, which stops");
+	audio.killAudioEventImmediately(big);
+	frame(audio, 2);
+	check(audio.getPlayingCount2D() == 0, "all quiet again");
+}
+
 // The null backend: a real device, real time.
 void testNullDevice(OpenALAudioManager &audio)
 {
@@ -751,7 +794,9 @@ const char kSoundEffects[] =
 	"AudioEvent NativeHigh\r\n  Sounds = nlong\r\n  Priority = HIGH\r\nEnd\r\n"
 	"AudioEvent NativeBig\r\n  Sounds = nbig\r\nEnd\r\n"
 	"AudioEvent NativeHuge\r\n  Sounds = nhuge\r\nEnd\r\n"
-	"AudioEvent NativeMissing\r\n  Sounds = nmissing\r\nEnd\r\n";
+	"AudioEvent NativeMissing\r\n  Sounds = nmissing\r\nEnd\r\n"
+	"AudioEvent NativeLevelBase\r\n  Sounds = nlevel\r\n  Control = LOOP\r\n  LoopCount = 0\r\n  Priority = LOW\r\nEnd\r\n"
+	"AudioEvent NativeBigHigh\r\n  Sounds = nbig\r\n  Priority = HIGH\r\nEnd\r\n";
 
 int run(const char *mp3Path)
 {
@@ -776,6 +821,7 @@ int run(const char *mp3Path)
 	archive.push_back({ wavePath("Sounds", "natt.wav"), pcm16Wave(sine(2205, 1, 800.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Sounds", "ndec.wav"), pcm16Wave(sine(2205, 1, 900.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Sounds", "nbig.wav"), pcm16Wave(sine(55125, 1, 250.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "nlevel.wav"), pcm16Wave(sine(22050, 1, 450.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Sounds", "nhuge.wav"), pcm16Wave(sine(88200, 1, 250.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Tracks", "tone.mp3"), mp3 });
 	archive.push_back({ wavePath("Tracks", "tone2.wav"), pcm16Wave(sine(11025, 1, 523.0, kRate), 1, kRate) });
@@ -812,6 +858,7 @@ int run(const char *mp3Path)
 	TheAudio = audio;
 	TheSubsystemList->initSubsystem(TheAudio, "TheAudio");
 	testManager(*audio);
+	testCacheAcrossReset(*audio);
 	testNullDevice(*audio);
 
 	startup.shutdownFileSystems();	// deletes TheAudio with the subsystems

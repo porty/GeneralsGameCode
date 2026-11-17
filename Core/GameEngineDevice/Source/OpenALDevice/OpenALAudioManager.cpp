@@ -71,7 +71,11 @@ struct OpenALCachedSample
 	UnsignedInt m_bytes;
 	UnsignedInt m_openCount;
 	Int m_channels;
-	const AudioEventInfo *m_eventInfo;	///< of the event that loaded it (its priority decides eviction)
+	// The priority of the event that loaded it (decides eviction), by value: a
+	// map's own AudioEventInfos are deleted by reset() while the file stays
+	// cached. (MilesAudioManager's cache keeps the AudioEventInfo pointer and
+	// reads it after such a reset; see headless-milestone.md.)
+	AudioPriority m_priority;
 };
 
 namespace {
@@ -1823,7 +1827,7 @@ OpenALCachedSample *OpenALAudioManager::openSample(AudioEventRTS *event)
 	sample->m_bytes = UnsignedInt(samples.size() * sizeof(Short));
 	sample->m_openCount = 1;
 	sample->m_channels = channels;
-	sample->m_eventInfo = event->getAudioEventInfo();
+	sample->m_priority = event->getAudioEventInfo()->m_priority;
 
 	if (m_cacheBytes + sample->m_bytes > m_audioSettings->m_maxCacheSize)
 	{
@@ -1888,8 +1892,7 @@ Bool OpenALAudioManager::freeCacheSpace(UnsignedInt needed, const OpenALCachedSa
 	{
 		for (OpenALCachedSample *cached : m_cache)
 		{
-			if (cached->m_openCount > 0 && cached->m_eventInfo && forSample.m_eventInfo
-				&& cached->m_eventInfo->m_priority < forSample.m_eventInfo->m_priority)
+			if (cached->m_openCount > 0 && cached->m_priority < forSample.m_priority)
 			{
 				toFree.push_back(cached);
 				total += cached->m_bytes;

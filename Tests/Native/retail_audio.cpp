@@ -1,7 +1,7 @@
 // The OpenAL Soft platform layer over a retail install's audio (Tests/Native/
 // retail_audio.sh runs it, isolated, and checks the install is unchanged):
 //
-//   native_retail_audio_test --data INSTALL --run RUNDIR [--miles-lengths TABLE] [--dump FILE OUT]
+//   native_retail_audio_test --data INSTALL --run RUNDIR [--miles-lengths TABLE [--miles-files N]] [--dump FILE OUT]
 //
 // RUNDIR (new, writable) gets an "install" directory of symbolic links to the
 // install's BIG archives, which the engine mounts as its working directory; the
@@ -11,8 +11,11 @@
 // 1. every sound, speech and music file the audio events name is decoded by
 //    the native decoders (WAVE PCM, IMA ADPCM, MP3): none may fail; with
 //    --miles-lengths, getFileLengthMS must answer what the retail Miles
-//    answered for each file the table has (Tests/Native/Data/miles_lengths.tsv,
-//    measured by Tests/Native/Reference/miles_lengths/miles_lengths.sh);
+//    answered for each file (Tests/Native/Data/miles_lengths.tsv, measured by
+//    Tests/Native/Reference/miles_lengths/miles_lengths.sh): every file must
+//    be in the table, and with --miles-files N there must be exactly N of
+//    them (retail_audio.sh pins Zero Hour's 6423 and Generals' 4810), so a
+//    table that lost rows fails;
 // 2. OpenALAudioManager, as TheAudio on an OpenAL Soft loopback device, plays
 //    the GUI click (2D), a world sound (3D, placed to the right), a speech line
 //    (stream, to its end) and a music track (MP3 stream, then faded out); the
@@ -59,6 +62,7 @@ namespace fs = std::filesystem;
 namespace {
 
 int s_failures = 0;
+int s_milesFiles = -1;	///< --miles-files: how many files the Miles table must cover, or -1
 
 void check(bool ok, const char *what)
 {
@@ -215,6 +219,13 @@ void decodeEverything(OpenALAudioManager &audio)
 		std::printf("retail audio: Miles' lengths: %d the same, %d different, %d files not in the table\n", milesSame,
 			milesDifferent, milesUnknown);
 		check(milesDifferent == 0 && milesSame > 1000, "getFileLengthMS answers what the retail Miles answered, for every file measured");
+		check(milesUnknown == 0, "every audio file is in the Miles table");
+		if (s_milesFiles >= 0)
+		{
+			char what[128];
+			std::snprintf(what, sizeof(what), "the Miles table covers exactly %d files (pinned), all the same", s_milesFiles);
+			check(milesSame == s_milesFiles && milesDifferent == 0 && milesUnknown == 0, what);
+		}
 	}
 }
 
@@ -407,12 +418,23 @@ int main(int argc, char **argv)
 				return 1;
 			}
 		}
+		else if (std::strcmp(argv[i], "--miles-files") == 0)
+		{
+			char *end = nullptr;
+			const long n = std::strtol(argv[++i], &end, 10);
+			if (end == argv[i] || *end != '\0' || n < 0 || n > 1000000)
+			{
+				std::printf("FAIL: --miles-files needs a number of files, not '%s'\n", argv[i]);
+				return 2;
+			}
+			s_milesFiles = int(n);
+		}
 		else if (std::strcmp(argv[i], "--dump") == 0 && i + 2 < argc)
 			dumpFile = argv[i + 1], dumpOut = argv[i + 2], i += 2;
 	}
 	if (data.empty() || run.empty())
 	{
-		std::printf("usage: native_retail_audio_test --data INSTALL --run RUNDIR [--miles-lengths TABLE] [--dump FILE OUT]\n");
+		std::printf("usage: native_retail_audio_test --data INSTALL --run RUNDIR [--miles-lengths TABLE [--miles-files N]] [--dump FILE OUT]\n");
 		return 2;
 	}
 	std::error_code ec;

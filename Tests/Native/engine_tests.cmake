@@ -250,6 +250,14 @@ if(TARGET native_platform_devices)
     ENVIRONMENT "ALSOFT_DRIVERS=null"
     FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
   endforeach()
+  # The same with a Miles table missing rows (retail_audio_lost_rows.sh): it
+  # must fail on the table (files not in it, fewer than the pinned count).
+  add_test(NAME native_retail_zh_audio_lost_rows
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_audio_lost_rows.sh zh $<TARGET_FILE:native_retail_audio_test>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_audio_lost_rows)
+  set_tests_properties(native_retail_zh_audio_lost_rows PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "ALSOFT_DRIVERS=null"
+   FAIL_REGULAR_EXPRESSION "retail_audio_lost_rows: FAILED|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  endif()
 endif()
 

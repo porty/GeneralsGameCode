@@ -133,6 +133,10 @@ add_test(NAME native_x87_compare_replay_script
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Reference/x87/compare_replay_test.sh ${CMAKE_CURRENT_BINARY_DIR}/x87_compare_replay_test)
 set_tests_properties(native_x87_compare_replay_script PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
  FAIL_REGULAR_EXPRESSION "compare_replay_test: FAIL")
+# The test matrix script's verdicts with a mock ctest (Tests/Native/ctest_matrix_test.sh).
+add_test(NAME native_ctest_matrix_script
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/ctest_matrix_test.sh ${CMAKE_CURRENT_BINARY_DIR}/ctest_matrix_test)
+set_tests_properties(native_ctest_matrix_script PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "ctest_matrix_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)

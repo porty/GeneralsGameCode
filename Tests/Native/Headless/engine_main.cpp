@@ -54,8 +54,10 @@
 //   failed: Windows replays from a VC6 build, which native builds do not match;
 //   a playback that stops early after the mismatch is reported, not failed).
 //   --dump-objects-at FRAME: with --replay, every object (ID, template, owner,
-//   position) after that logic frame (Tests/Native/tools/replay_object_check.py),
-//   and its terrain alignment's inputs and transform ("align:" lines, bit patterns).
+//   position) after logic frame FRAME, the state whose CRC the driver labels
+//   "crc: frame FRAME" (Tests/Native/tools/replay_object_check.py), and its
+//   terrain alignment's inputs and transform ("align:" lines, bit patterns).
+//   FRAME is a number >= 0; a playback that ends before it fails the run.
 //   --asset-baseline FILE: with --data, the asset errors the retail data is
 //   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
 //   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
@@ -1603,13 +1605,18 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 	const UnsignedInt frames = TheRecorder->getPlaybackFrameCount();
 	int crcs = 0;
 	UnsignedInt firstMismatch = 0;
+	bool dumpedObjects = false;
 	while (TheRecorder->isPlaybackInProgress())
 	{
 		if (frameLimit != 0 && TheGameLogic->getFrame() >= frameLimit)
 			break;
 		TheGameLogic->UPDATE();
-		if (s_dumpObjectsAt >= 0 && TheGameLogic->getFrame() == UnsignedInt(s_dumpObjectsAt))
+		// After the update getFrame() is one more than the logic frame that ran
+		// (the CRC printed below as "crc: frame N" is that of getFrame() - 1).
+		if (s_dumpObjectsAt >= 0 && TheGameLogic->getFrame() == UnsignedInt(s_dumpObjectsAt) + 1)
 		{
+			dumpedObjects = true;
+			std::printf("objects: after logic frame %d\n", s_dumpObjectsAt);
 			// The objects as they are after this frame, for replay_object_check.py.
 			for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 			{
@@ -1656,6 +1663,12 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 			s_continueAfterMismatch ? " (played on; assertions after it are counted, not judged)" : "");
 	if (s_assertionsAfterMismatch != 0)
 		std::printf("replay: %d assertion(s) after the mismatch\n", s_assertionsAfterMismatch);
+	if (s_dumpObjectsAt >= 0 && !dumpedObjects)
+	{
+		std::printf("replay: FAIL: --dump-objects-at %d: the playback ended after logic frame %d; nothing dumped\n",
+			s_dumpObjectsAt, int(TheGameLogic->getFrame()) - 1);
+		return 1;
+	}
 	const UnsignedInt last = frameLimit != 0 && frameLimit < frames ? frameLimit : frames;
 	if (s_continueAfterMismatch)
 	{
@@ -2147,7 +2160,18 @@ int main(int argc, char **argv)
 		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
 			s_continueAfterMismatch = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--dump-objects-at") == 0 && i + 1 < argc)
-			s_dumpObjectsAt = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		{
+			// A logic frame number (>= 0); anything else is refused, not read as 0.
+			char *end = nullptr;
+			errno = 0;
+			const long value = std::strtol(argv[i + 1], &end, 10);
+			if (end == argv[i + 1] || *end != '\0' || errno != 0 || value < 0 || value > 0x7fffffff)
+			{
+				std::printf("engine: FAIL: --dump-objects-at needs a logic frame number (0 or more), not '%s'\n", argv[i + 1]);
+				return 2;
+			}
+			s_dumpObjectsAt = Int(value), extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		}
 		else if (std::strcmp(argv[i], "--asset-baseline") == 0 && i + 1 < argc)
 		{
 			// Absolute: the engine process runs in another directory.
@@ -2163,6 +2187,11 @@ int main(int argc, char **argv)
 
 	if (!run)
 	{
+		if (s_dumpObjectsAt >= 0 && replay.empty())
+		{
+			std::printf("engine: FAIL: --dump-objects-at needs --replay\n");
+			return 2;
+		}
 		// The engine runs in its run directory (or the install overlay), set by the
 		// -setCwd the driver passes first; a caller's -setCwd or -useCwd (parsed
 		// later, CommandLine.cpp parseSetCwd/parseUseCwd) would move it, into the

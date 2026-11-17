@@ -113,6 +113,12 @@ add_test(NAME native_headless_isolation
   ${CMAKE_CURRENT_BINARY_DIR}/headless_isolation)
 set_tests_properties(native_headless_isolation PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
  FAIL_REGULAR_EXPRESSION "isolation_test: FAIL")
+# The driver's argument checks (Tests/Native/driver_args_test.sh): a bad
+# --dump-objects-at is refused before anything runs.
+add_test(NAME native_headless_driver_args
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/driver_args_test.sh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/headless_driver_args)
+set_tests_properties(native_headless_driver_args PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "driver_args_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)

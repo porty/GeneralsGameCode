@@ -23,6 +23,7 @@
 #include "RenderBackend/DetMath.h"
 
 #include <cmath>	// frexp, ldexp, floor: exact on every IEEE-754 C library
+#include <cstdint>
 #include <limits>
 
 namespace rb
@@ -36,6 +37,14 @@ const double kInvLn2 = 0x1.71547652b82fep+0;	// 1 / ln 2
 const double kLn2 = 0x1.62e42fefa39efp-1;		// ln 2
 const double kSqrt2 = 0x1.6a09e667f3bcdp+0;
 const double kTwoPi = 0x1.921fb54442d18p+2;
+const double kPi = 0x1.921fb54442d18p+1;
+const double kTwoOverPi = 0x1.45f306dc9c883p-1;
+// pi/2 in three parts of 33 significant bits (fdlibm's pio2_1, pio2_2,
+// pio2_3) and the rest: k * part is exact for |k| < 2^20.
+const double kPio2_1 = 0x1.921fb544p+0;
+const double kPio2_2 = 0x1.0b4611a6p-34;
+const double kPio2_3 = 0x1.3198a2ep-69;
+const double kPio2_3t = 0x1.b839a252049c1p-104;
 
 /// ln(M) for M in [sqrt(2)/2, sqrt(2)]: 2 atanh(s), s = (M - 1) / (M + 1),
 /// |s| <= 0.1716; terms to s^21 (the next is below 1e-17 relative).
@@ -136,18 +145,53 @@ float cos(float x)
 {
 	if (!(x == x) || x == std::numeric_limits<float>::infinity() || x == -std::numeric_limits<float>::infinity())
 		return std::numeric_limits<float>::quiet_NaN();
-	// Reduce to [-pi, pi] (good to ~1e-16 * |x| absolute), then the series to
-	// r^30/30! (below 1e-17 for |r| <= pi).
 	double r = double(x);
-	r = r - std::floor(r / kTwoPi + 0.5) * kTwoPi;
-	const double r2 = r * r;
-	double term = 1.0, sum = 1.0;
-	for (int k = 2; k <= 30; k += 2)
+	if (r >= -kPi && r <= kPi)
 	{
-		term = -term * r2 / double((k - 1) * k);
-		sum = sum + term;
+		// [-pi, pi] (the spot cone half-angles are in [0, pi/2]): the series
+		// to r^30/30! (below 1e-17 for |r| <= pi) directly. These are the bits
+		// the pins were made with; the reduction below would change some.
+		r = r - std::floor(r / kTwoPi + 0.5) * kTwoPi;	// 0 here, but for r = pi itself
+		const double r2 = r * r;
+		double term = 1.0, sum = 1.0;
+		for (int k = 2; k <= 30; k += 2)
+		{
+			term = -term * r2 / double((k - 1) * k);
+			sum = sum + term;
+		}
+		return float(sum);
 	}
-	return float(sum);
+	// Beyond: r = x - k pi/2 (Cody-Waite, the three 33-bit parts of pi/2
+	// exact for |k| < 2^20, i.e. |x| below about 1.6e6), then cos or sin of r
+	// in [-pi/4, pi/4] by the quadrant, so that near cos's zeros the result is
+	// sin of a small r with a small relative error rather than a difference
+	// of terms near 1.
+	const double k = std::floor(r * kTwoOverPi + 0.5);
+	r = (((r - k * kPio2_1) - k * kPio2_2) - k * kPio2_3) - k * kPio2_3t;
+	const double r2 = r * r;
+	const int quadrant = int(int64_t(k) & 3);
+	double term, sum;
+	if (quadrant == 0 || quadrant == 2)
+	{
+		// cos r: terms to r^20/20! (below 1e-19 for |r| <= pi/4).
+		term = 1.0, sum = 1.0;
+		for (int i = 2; i <= 20; i += 2)
+		{
+			term = -term * r2 / double((i - 1) * i);
+			sum = sum + term;
+		}
+	}
+	else
+	{
+		// sin r: terms to r^21/21!.
+		term = r, sum = r;
+		for (int i = 3; i <= 21; i += 2)
+		{
+			term = -term * r2 / double((i - 1) * i);
+			sum = sum + term;
+		}
+	}
+	return float(quadrant == 1 || quadrant == 2 ? -sum : sum);
 }
 
 } // namespace detmath

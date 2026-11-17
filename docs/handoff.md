@@ -1,7 +1,7 @@
 # Handoff: 64-bit / Linux / macOS port (branch `port/64bit-review-fixes`)
 
 Written 2026-11-07 so work can continue on a larger machine; updated
-2026-11-08 (batch 15). Read this first,
+2026-11-08 (batch 15) and 2026-11-17 (phase 1 devices). Read this first,
 then `headless-milestone.md` (long; the batch records), `platform-status.md`
 (what is verified vs. only compiled), `native-compile-coverage.md` and
 `renderer-strategy.md`.
@@ -29,6 +29,23 @@ code has to leave Windows behavior and symbol sets identical.
   e2a1216b1.
 
 ## Where it stands
+
+- Phase 1 devices (2026-11-17): the SDL3 window, keyboard and mouse and the
+  OpenAL Soft audio manager (still behind `RTS_BUILD_SDL3_DEVICE` /
+  `RTS_BUILD_OPENAL_AUDIO`, off by default; the audio now also needs
+  libmpg123) behave as the Win32 and Miles devices: full key mapping,
+  WndProc's focus/close/resize handling, Win32Mouse's cursor and capture
+  rules, committed text as GWM_IME_CHAR (nothing typed text natively before);
+  2D/3D samples, music and speech streams, the sample cache, volume
+  categories, pause, fade, after MilesAudioManager. Verified only with SDL's
+  dummy video driver and OpenAL Soft's loopback and null backends
+  (`native_sdl3_input`, `native_openal_audio`), and over the retail audio:
+  every file the Zero Hour and Generals audio INI name decodes
+  (`native_retail_{zh,generals}_audio`), IMA ADPCM identical to ffmpeg's.
+  No client uses these devices yet. Finding: scripts turn audio lengths into
+  logic frames, and the native headless AudioManagerDummy answers 0 where
+  Windows' `-headless` Miles dummy decodes real lengths. See
+  `headless-milestone.md`, "Phase 1 devices".
 
 - Batch 18 (2026-11-08): on Linux the driver runs the engine under bwrap
   with the file system read-only except --root (verified before each run;
@@ -132,7 +149,11 @@ code has to leave Windows behavior and symbol sets identical.
   Windows-recorded replays (VC6 retail clients) all mismatch at their first
   CRC check; frames 0-111 of one replay agree with a MinGW x87 reference
   build, which is GCC under Wine, not VC6. No VC6 build was run.
-- Anything that needs a renderer, audio device, input, window or network peer.
+- Anything that needs a renderer, a real audio device, real input, a real
+  window or a network peer. The SDL3 and OpenAL devices ran only under SDL's
+  dummy video driver and OpenAL Soft's loopback and null backends; no real
+  display, keyboard, mouse, sound card or input method was used, and no
+  client entry point drives them.
 
 ## Open items from reviews
 
@@ -171,6 +192,13 @@ cmake --build --preset linux-amd64-experimental --parallel N --target native_tes
 ctest --test-dir build/linux-amd64-experimental -R '^native_'
 ```
 
+The matrix of record also enables Generals and the phase 1 devices (the
+presets leave them off; the devices need the SDL3, OpenAL Soft and libmpg123
+development packages): `cmake --preset P -DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON`. Note that `cmake --preset` alone
+resets `RTS_BUILD_GENERALS` to the preset's OFF.
+
 Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-amd64-tsan`, `linux-amd64-release` (a genuine -O2 build),
 `linux-arm64-experimental`, `macos-arm64-experimental` and
@@ -207,6 +235,14 @@ estimates) are still the best starting scope. Reasonable ordering:
    a no-cost, upstreamable change on Windows), then the first backend.
 
 ## Suggested next steps
+
+Phase 1 devices update (2026-11-17): (1) answer real audio lengths in the
+native headless layer (the OpenAL decoders work without a device) and see
+whether scripted maps' or replays' CRCs move; (2) a native client entry point
+(WinMain's role) creating SDL3Window, SDL3Keyboard/Mouse and
+OpenALAudioManager, then a run with a real display and sound card; (3) the
+game's .ANI cursors as SDL cursors; (4) an audio thread (or queued portions)
+so loops and portions start without the up-to-a-frame gap; (5) FFmpeg video.
 
 Batch 15 update: the first-CRC desync is narrowed to what both GCC
 `-headless` builds share. Next: (1) a per-frame CRC log from a VC6 build (or

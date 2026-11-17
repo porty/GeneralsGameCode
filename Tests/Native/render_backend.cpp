@@ -302,6 +302,42 @@ void testTexturing()
 	quadTLT(*x, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);
 	img = read(*x);
 	check(img.at(2, 0) == 0xff7f007f && img.at(3, 0) == 0x00000000, "three-color block: the midpoint and transparent black");
+
+	// The DX8 SDK's palette rounds: (2 c0 + c1 + 1) / 3 and (c0 + 2 c1 + 1) / 3,
+	// on the endpoints widened to 8 bits. White (0xffff) and (0, 4, 8)
+	// (0x0021): color 2 is (170, 171, 173), color 3 (85, 88, 90); truncation
+	// would give blue 172 and green 87.
+	box = x->lockTexture(dxt, 0, 0, nullptr, 0);
+	const uint8_t round4[8] = { 0xff, 0xff, 0x21, 0x00, 0xe4, 0x00, 0x00, 0x00 };
+	std::memcpy(box.data, round4, 8);
+	x->unlockTexture(dxt, 0, 0);
+	quadTLT(*x, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);
+	img = read(*x);
+	check(img.at(2, 0) == 0xffaaabad && img.at(3, 0) == 0xff55585a, "four-color block: 1/3 and 2/3 colors rounded as the SDK, not truncated");
+
+	std::printf("-- DXT5 alpha\n");
+	desc.format = FMT_DXT5;
+	const TextureHandle dxt5 = x->createTexture(desc);
+	x->setTexture(0, dxt5);
+	x->setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	x->setTextureStageState(0, TSS_ALPHAARG1, TA_TEXTURE);
+	// Alpha indices 0-7 on texels 0-7 (rows 0 and 1), white color.
+	auto dxt5Block = [&](uint8_t a0, uint8_t a1) {
+		const uint8_t b[16] = { a0, a1, 0x88, 0xc6, 0xfa, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0 };
+		LockedBox lb = x->lockTexture(dxt5, 0, 0, nullptr, 0);
+		std::memcpy(lb.data, b, 16);
+		x->unlockTexture(dxt5, 0, 0);
+		quadTLT(*x, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);
+		const Image a = read(*x);
+		std::vector<uint32_t> alpha(8);
+		for (uint32_t i = 0; i < 8; ++i)
+			alpha[i] = a.at(i & 3, i >> 2) >> 24;
+		return alpha;
+	};
+	// a0 > a1: (6 a0 + a1 + 3) / 7 ... (a0 + 6 a1 + 3) / 7; truncation gives 214, 108, 73.
+	check(dxt5Block(250, 3) == std::vector<uint32_t>{ 250, 3, 215, 179, 144, 109, 74, 38 }, "DXT5 eight-alpha block rounded as the SDK");
+	// a0 <= a1: (4 a0 + a1 + 2) / 5 ... (a0 + 4 a1 + 2) / 5, then 0 and 255; truncation gives 51, 102.
+	check(dxt5Block(1, 255) == std::vector<uint32_t>{ 1, 255, 52, 103, 153, 204, 0, 255 }, "DXT5 six-alpha block rounded as the SDK, then 0 and 255");
 }
 
 void testCombiner()

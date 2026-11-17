@@ -19,11 +19,13 @@
 // Texel decoding (every Format) and encoding (the render target formats).
 // Channels widen by bit replication, as hardware does (5 bits abcde become
 // abcdeabc); signed bump components divide by 127 and clamp to [-1, 1]. DXT
-// blocks decode to the standard palette: two interpolated colors at 1/3 and
-// 2/3 (integer, truncated, on the widened 8-bit endpoints), DXT1's
-// three-color mode when color0 <= color1 (the fourth entry transparent
-// black), DXT5's six or eight alpha entries. DXT2 and DXT4 (premultiplied)
-// decode as DXT3 and DXT5; the game ships neither.
+// blocks decode to the DX8 SDK's palette, with its rounding, on the endpoints
+// widened to 8 bits: colors (2 c0 + c1 + 1) / 3 and (c0 + 2 c1 + 1) / 3;
+// DXT1's three-color mode when color0 <= color1, (c0 + c1) / 2 (the SDK does
+// not round this one) and transparent black; DXT5's eight alpha entries
+// ((7 - i) a0 + i a1 + 3) / 7 when a0 > a1, else six ((5 - i) a0 + i a1 + 2) / 5
+// then 0 and 255. Hardware decoders differ from this in the low bits. DXT2
+// and DXT4 (premultiplied) decode as DXT3 and DXT5; the game ships neither.
 
 #include "Texels.h"
 
@@ -78,8 +80,8 @@ void dxtColors(const uint8_t *block, bool dxt1, uint8_t out[16][4])
 	{
 		for (int ch = 0; ch < 3; ++ch)
 		{
-			pal[2][ch] = (2 * pal[0][ch] + pal[1][ch]) / 3;
-			pal[3][ch] = (pal[0][ch] + 2 * pal[1][ch]) / 3;
+			pal[2][ch] = (2 * pal[0][ch] + pal[1][ch] + 1) / 3;
+			pal[3][ch] = (pal[0][ch] + 2 * pal[1][ch] + 1) / 3;
 		}
 		pal[2][3] = pal[3][3] = 255;
 	}
@@ -110,11 +112,11 @@ void dxt5Alpha(const uint8_t *block, uint8_t out[16][4])
 	pal[1] = a1;
 	if (a0 > a1)
 		for (int i = 1; i < 7; ++i)
-			pal[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+			pal[i + 1] = ((7 - i) * a0 + i * a1 + 3) / 7;
 	else
 	{
 		for (int i = 1; i < 5; ++i)
-			pal[i + 1] = ((5 - i) * a0 + i * a1) / 5;
+			pal[i + 1] = ((5 - i) * a0 + i * a1 + 2) / 5;
 		pal[6] = 0;
 		pal[7] = 255;
 	}

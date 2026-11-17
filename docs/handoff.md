@@ -3,7 +3,9 @@
 Written 2026-11-07 so work could continue on a larger machine; refreshed
 2026-11-18 after batch 24, the merges of batches 25 (the CRC oracle) and 26
 (the SDL3/OpenAL phase 1 devices), which were written on side branches in
-parallel with batches 23-24, and batch 27 (the review fixes for those). Read this first, then `headless-milestone.md`
+parallel with batches 23-24, batch 27 (the review fixes for those), batch 28
+(the renderer backend interface, on the side branch
+`t3/renderer-backend-design`) and batch 29 (its review fixes, same branch). Read this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
 13, apart from batch 26's device rows), `native-compile-coverage.md` and
@@ -131,8 +133,38 @@ returns null. Known in Windows code, not changed: MilesAudioManager's sample
 cache reads AudioEventInfo pointers that reset() can have deleted (fixed in
 the OpenAL device).
 
+Renderer, phase 3a (batch 28): the backend seam is the set of Direct3D 8
+device calls the engine makes, not the `DX8Wrapper` API
+([renderer-backend-design.md](renderer-backend-design.md): measurements,
+seam, interface, fixed-function emulation list, OpenGL 3.3 core recommended
+as the first real backend, the first wiring step and its risks).
+`rb::Device`, a command-stream `Recorder` and an offscreen deterministic
+software reference backend live in `Core/Libraries/Source/RenderBackend`
+behind `RTS_BUILD_RENDER_BACKEND` (off by default; new files only), tested
+over synthetic scenes, against MinGW's `<d3d8.h>` and over a retail W3D
+model with its DXT5 texture. Nothing renders through it yet. Batch 29 fixed
+the review's twelve findings (D3D8 rules for pretransformed vertices,
+lighting without normals and fog; argument validation; the recorder's
+copies of buffers and state; no libm behind the pins; the SDK's DXT
+rounding, which moved the two retail pins by one step in some pixels) and
+measured what a native `d3d8.h` buys: 86 of `z_ww3d2`'s 110 units compile
+with real D3D8/D3DX declarations once two `_WIN32`-only `To_D3DMATRIX`
+guards and an `osdep.h` are answered (0 today with the PCH); the other 24
+need GDI text, DDS caps without DirectDraw, the browser, frame capture and
+CRT names (`renderer-backend-design.md`, section 8).
+
 Batches, newest first (details in `headless-milestone.md`):
 
+- 29 (2026-11-18): the batch 28 review findings (Fable 5.2): pretransformed
+  vertices skip texture transforms and generation, lighting without normals,
+  fog on |z| and table fog on w or z, `BOTHSRCALPHA`; argument validation
+  (hostile-argument tests under ASan/UBSan); the recorder reading nothing
+  back from its target; libm-free math; the SDK's DXT rounding (retail pins
+  moved); caps fields, field offsets, `SetVertexShader` codes;
+  retail_render.sh's quoting and output directory; d3d8_usage.py by
+  receiver; the stub-header probe (on `t3/renderer-backend-design`).
+- 28 (2026-11-18): the renderer backend interface and its software reference
+  backend, with tests (phase 3a).
 - 27 (2026-11-18): the review findings on the merges of 25-26 (Fable 5.2,
   Astra): the CRC dump's files created new and never through a link (and
   the driver's own checks: the dump directory, old dumps removed, the frame
@@ -182,6 +214,17 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 29 (ca2d33551, the batch 28 trees rebuilt): see
+`headless-milestone.md`, batch 29, for the counts (four more tests with the
+render backend on: `native_render_backend_no_libm`,
+`native_retail_{zh,generals}_render_links`,
+`native_retail_render_dds_levels`); Windows `-E -P` of all 2035 units of
+both MinGW trees identical to 47d33b783 but `__TIME__` in WinMain.
+Tests at batch 28 (cd7162e30, `RTS_BUILD_RENDER_BACKEND=ON` added to the
+matrix trees, build/b28-*): GCC and Clang ASan+UBSan 97 of 97, GCC -O2 100
+of 100, TSan `thread` 6 of 6, default options 83 of 83, 0 skipped anywhere;
+Windows `-E -P` of all 2035 units of a debug and a release MinGW tree
+identical to 47d33b783 but `__TIME__` in WinMain. Previously:
 Tests (`ctest -R '^native_'`, batch 27 at 7fe3c4b90, counted by
 `Tests/Native/ctest_matrix.sh`; Generals, SDL3 and OpenAL on): GCC ASan+UBSan
 and Clang ASan+UBSan 93 of 93 passed, 0 skipped; GCC -O2 96 of 96 passed, 0
@@ -230,8 +273,9 @@ and Unicode output against the original EA code.
   there, d25c9540a..c0996b977), the merges of 25 and 26 with what followed
   them to 07e0d8ee4 (Fable 5.2, Astra; their findings were in batch 25's
   dump and oracle, batch 26's Miles script and table check, and the docs;
-  fixed in batch 27). Not reviewed: batch 27 (`git log
-  07e0d8ee4..` up to its docs commit); how much of batches 24-26 beyond
+  fixed in batch 27), 28 (Fable 5.2; fixed in batch 29). Not reviewed:
+  batch 27 (`git log 07e0d8ee4..` up to its docs commit), batch 29
+  (`git log 467a4f9eb..` on `t3/renderer-backend-design`); how much of batches 24-26 beyond
   the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
@@ -369,11 +413,24 @@ estimates) are still the best starting scope. Reasonable ordering:
    OpenAL audio follow the Windows devices since batch 26, behind
    `RTS_BUILD_SDL3_DEVICE` / `RTS_BUILD_OPENAL_AUDIO`; no client drives them;
    FFmpeg video waits on the Bink handle blocker).
-3. Phase 2: extend the `Renderer` interface incrementally (each step must be
-   a no-cost, upstreamable change on Windows), then the first backend.
+3. Phase 2: the backend interface (batch 28: `rb::Device` at the D3D8
+   device-call level, see renderer-backend-design.md), then the native D3D8
+   compatibility header and adapter over it (no Windows text), then the
+   first backend (OpenGL 3.3 core).
 
 ## Suggested next steps
 
+0. Renderer: review batch 29 first. Then the native D3D8 headers (real
+   declarations, `D3DFORMAT` keeping its D3D values and translated through
+   formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in
+   matrix4.h/matrix3d.h widened and the `_UNIX` `osdep.h` include answered
+   (shared text: check with the Windows `-E -P` comparison), measured with
+   `Tests/Native/tools/d3d8_stub_probe.py` (86 of 110 expected, then the 24
+   listed in renderer-backend-design.md section 8); then the adapter over
+   `rb::Device` (shader handles encoded by `vertexShaderCode`, texture locks
+   valid across frames and threads) and the retail fire hydrant rendered
+   through WW3D's real mesh path against `native_retail_zh_render`'s pin.
+   The window code in dx8wrapper.cpp needs a platform answer of its own.
 1. Review batch 27 (a fresh read-only review: the dump's file creation and
    the driver's dump directory handling, the debug options' link check,
    miles_lengths.sh's box, the new tests), and batch 24 if the merge review

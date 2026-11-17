@@ -98,6 +98,7 @@ add_test(NAME native_timestamp COMMAND native_timestamp_test)
 
 include(gameengine.cmake)
 include(engine_tests.cmake)
+include(render_backend.cmake)
 
 add_executable(native_memory_size_test memory_size.cpp)
 target_include_directories(native_memory_size_test PRIVATE ../../Core/GameEngine/Include)

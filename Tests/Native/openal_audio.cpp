@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <list>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -232,10 +233,15 @@ std::string adpcmWave(const std::vector<short> &samples, int channels, int rate,
 	return makeWave(0x11, channels, rate, 4, blockAlign, extra, data, withFact ? frames : -1);
 }
 
+// A decoder reads its memory source until deleted: the files decoded here stay alive.
+std::list<std::string> s_decodedFiles;
+
 std::vector<short> decodeAll(const std::string &file, OpenALAudioDecoder **out = nullptr, const char **why = nullptr)
 {
 	std::vector<short> samples;
-	OpenALAudioDecoder *d = OpenALAudioDecoder::create(NEW OpenALMemorySource(file.data(), Int(file.size())), why);
+	s_decodedFiles.push_back(file);
+	const std::string &kept = s_decodedFiles.back();
+	OpenALAudioDecoder *d = OpenALAudioDecoder::create(NEW OpenALMemorySource(kept.data(), Int(kept.size())), why);
 	if (d)
 		d->readAll(samples);
 	if (out)

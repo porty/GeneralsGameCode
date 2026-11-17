@@ -347,17 +347,17 @@ WWINLINE float WWMath::Inv_Sqrt_Legacy(float a)
 
 	return retval;
 
+#elif RTS_WWMATH_VC6_FLOAT_MATH && defined(RTS_X87_INV_SQRT_LEGACY)
+	return RTS_X87_INV_SQRT_LEGACY(a);	// the x87 reference build: the sequence above (Tests/Native/Reference/x87/x87ref.h)
 #elif RTS_WWMATH_VC6_FLOAT_MATH
-	// Native builds: the x87 sequence above, step for step, as the x87 runs it
-	// at the 24-bit precision control the game sets (setFPMode, GameLogic.cpp):
-	// each result rounded to 24 significant bits (to nearest) but with the
-	// x87's wider exponent range, which doubles cover for these values; the
-	// result is then stored as a float (fstp). Bit-identical to the x87 code at
-	// 24-bit precision for every positive float measured (every 97th normal and
-	// every 13th denormal bit pattern; native_wwmath_float_to_int compares a
-	// sample on x86 hosts). Not emulated: other precision control settings (at
-	// 53- or 64-bit precision the x87 results differ in about 50.5% of inputs), and
-	// zero, negative, infinite or NaN inputs (callers pass a nonzero length).
+	// Native builds: the x87 sequence above, step for step, as the x87 runs it at the 24-bit
+	// precision control the game sets (setFPMode, GameLogic.cpp): each result rounded to 24
+	// significant bits (to nearest) but with the x87's wider exponent range, which doubles cover
+	// for these values; the result is then stored as a float (fstp). Bit-identical to the x87 code
+	// at 24-bit precision for every positive float measured (every 97th normal and every 13th
+	// denormal bit pattern; native_wwmath_float_to_int compares a sample on x86 hosts). Not
+	// emulated: other precision control settings (at 53- or 64-bit precision the x87 results differ
+	// in about 50.5% of inputs), and zero, negative, infinite or NaN inputs (callers pass a nonzero length).
 	auto round24 = [](double v) {
 		if (v == 0.0 || !(v - v == 0.0))
 			return v;
@@ -1095,11 +1095,11 @@ WWINLINE long WWMath::Float_To_Long(float f)
 	}
 	return i;
 
+#elif RTS_WWMATH_VC6_FLOAT_MATH && defined(RTS_X87_FISTP_FLOAT)
+	return RTS_X87_FISTP_FLOAT(f);	// the x87 reference build: fld and fistp (Tests/Native/Reference/x87/x87ref.h)
 #elif RTS_WWMATH_VC6_FLOAT_MATH
-	// Native builds: fistp rounds to nearest (even) in the game's rounding mode,
-	// into 32 bits: the integer indefinite 0x80000000 (INT_MIN) when out of
-	// range, infinite or NaN (NaN fails both comparisons). The largest float
-	// below 2^31 is 2147483520, so the in-range values round within int.
+	// Native builds: fistp rounds to nearest (even) in the game's rounding mode, into 32 bits: the integer indefinite 0x80000000
+	// (INT_MIN) when out of range, infinite or NaN (NaN fails both comparisons); the in-range values round within int.
 	return (f >= -2147483648.0f && f < 2147483648.0f) ? (long)(int)lrintf(f) : (long)INT_MIN;
 
 #else
@@ -1120,10 +1120,10 @@ WWINLINE long WWMath::Float_To_Long(double f)
 	}
 	return retval;
 
-#elif RTS_WWMATH_VC6_FLOAT_MATH
-	// Rounded first: [2^31 - 0.5, 2^31) rounds out of range, -2^31 - 0.5 to -2^31.
-	if (!(f > -2147483649.0 && f < 2147483648.0))
-		return (long)INT_MIN;
+#elif RTS_WWMATH_VC6_FLOAT_MATH && defined(RTS_X87_FISTP_DOUBLE)
+	return RTS_X87_FISTP_DOUBLE(f);	// the x87 reference build: fld and fistp (Tests/Native/Reference/x87/x87ref.h)
+#elif RTS_WWMATH_VC6_FLOAT_MATH	// rounded first: [2^31 - 0.5, 2^31) rounds out of range, -2^31 - 0.5 to -2^31
+	if (!(f > -2147483649.0 && f < 2147483648.0)) return (long)INT_MIN;
 	const long long r = llrint(f);
 	return (r < INT_MIN || r > INT_MAX) ? (long)INT_MIN : (long)r;
 

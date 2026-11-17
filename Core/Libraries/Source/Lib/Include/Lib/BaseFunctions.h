@@ -41,11 +41,11 @@ __forceinline long fast_float2long_round(float f)
 		fld [f]
 		fistp [i]
 	}
+#elif RTS_VC6_EMULATION && defined(RTS_X87_FISTP_FLOAT)
+	i = RTS_X87_FISTP_FLOAT(f);	// the x87 reference build: fld and fistp (Tests/Native/Reference/x87/x87ref.h)
 #elif RTS_VC6_EMULATION
-	// Native builds: as fistp into a 32-bit integer in the game's rounding mode
-	// (to nearest, ties to even: 2.5 -> 2, where lroundf gives 3), with the
-	// integer indefinite 0x80000000 for values out of range, infinities and NaN
-	// (as LP64's long would otherwise hold a value fistp cannot produce).
+	// Native builds: as fistp into a 32-bit integer in the game's rounding mode (to nearest, ties to even: 2.5 -> 2,
+	// where lroundf gives 3), with the integer indefinite 0x80000000 for values out of range, infinities and NaN.
 	i = (f >= -2147483648.0f && f < 2147483648.0f) ? (long)(int)lrintf(f) : (long)(-2147483647 - 1);
 #else
 	i = lroundf(f);

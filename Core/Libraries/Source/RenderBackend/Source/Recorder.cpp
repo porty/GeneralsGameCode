@@ -20,22 +20,37 @@
 // patterns; resource contents as digests taken at unlock (the bytes the
 // caller wrote) and, for draws, of the bytes the draw consumes.
 //
-// The recorder keeps its own copy of every buffer (the bytes written through
-// its locks) and of the state set through it, so recording never reads
-// anything back from the target: a GPU backend's write-only dynamic buffers
-// cannot be locked for reading, and its state getters need not be called per
-// draw. A buffer lock hands the caller the recorder's copy; the unlock copies
-// the locked range to the target's lock. A DISCARD lock zero-fills the copy
-// first (D3D8 leaves the contents undefined: whatever the target's memory
-// held must not reach a digest), so bytes outside a DISCARD lock's range read
-// as zero in later draw digests, and are undefined in the target as in D3D8.
-// Reset restores the D3D8 default state in the copy, as the device does.
+// The recorder keeps its own copy of every buffer created through it (the
+// bytes written through its locks) and of the state set through it, so it
+// never locks the target's memory for reading and never asks the target for
+// state per draw: a GPU backend's write-only dynamic buffers cannot be locked
+// for reading. A buffer lock hands the caller the recorder's copy; the unlock
+// copies the locked range to the target's lock. A DISCARD lock zero-fills the
+// locked range of the copy first (D3D8 leaves it undefined: whatever the
+// target's memory held must not reach a digest) and the unlock copies the
+// zeros on, so the copy keeps matching the target's bytes.
+//
+// What it does ask the target, as answers to the call being recorded: the
+// result of every forwarded call; textureDesc and levelExtent of a texture
+// it locks or unlocks (the region to zero-fill or digest); renderTarget,
+// depthStencil and viewport after setRenderTarget, destroyTexture and reset
+// (whether the target took the call; D3D8's defaults after a reset: the
+// render, stage and transform states, read once); caps, read with the
+// defaults (the draw checks); textureLevels for createTexture's line,
+// backBuffer and depthBuffer for reset's.
+// Draw digests and records use only the recorder's copies, through the same
+// checks as the software device (Validation.h), so a draw the device
+// refuses records geometry 0 and the digest covers exactly the bytes the
+// device reads.
 
 #include "RenderBackend/Recorder.h"
+
+#include "Validation.h"
 
 #include <cstdarg>
 #include <cstring>
 #include <map>
+#include <tuple>
 
 namespace rb
 {
@@ -72,15 +87,39 @@ struct Shadow
 	Material material;
 	Light lights[MAX_LIGHTS];
 	bool lightEnabled[MAX_LIGHTS];
+	TextureHandle depthStencil;
 };
+
+/// A buffer created through the recorder: its description, the bytes written
+/// through its locks, and its outstanding locks (they nest, innermost last).
+struct BufferCopy
+{
+	BufferDesc desc;
+	std::vector<uint8_t> bytes;
+	std::vector<LockState> locks;
+};
+
+/// A texture lock's key: texture, face, level (each the full 32 bits).
+typedef std::tuple<uint32_t, uint32_t, uint32_t> TextureLockKey;
 } // namespace
 
 struct Recorder::Impl
 {
 	Shadow st;
-	std::map<uint32_t, std::vector<uint8_t>> buffers;	// the bytes written through locks, per buffer
-	std::map<uint32_t, LockState> bufferLocks;
-	std::map<uint64_t, LockState> textureLocks;	// (id << 16) | (face << 8) | level
+	Caps caps;	// the target's, read with the defaults (the draw checks use it)
+	std::map<uint32_t, BufferCopy> buffers;
+	std::map<TextureLockKey, LockState> textureLocks;	// one per locked level (a second lock is refused)
+
+	const BufferCopy *buffer(BufferHandle h) const
+	{
+		auto it = buffers.find(h.id);
+		return h.valid() && it != buffers.end() ? &it->second : nullptr;
+	}
+	void forgetTextureLocks(uint32_t id)
+	{
+		for (auto it = textureLocks.begin(); it != textureLocks.end();)
+			it = std::get<0>(it->first) == id ? textureLocks.erase(it) : std::next(it);
+	}
 
 	Matrix4 *transform(TransformState t)
 	{
@@ -115,6 +154,8 @@ struct Recorder::Impl
 		st.stream = st.indices = BufferHandle{ 0 };
 		st.stride = st.baseVertex = 0;
 		st.renderTarget = target.renderTarget();
+		st.depthStencil = target.depthStencil();
+		caps = target.caps();
 		std::memset(&st.material, 0, sizeof(st.material));
 		std::memset(st.lights, 0, sizeof(st.lights));
 		for (uint32_t i = 0; i < MAX_LIGHTS; ++i)
@@ -124,16 +165,6 @@ struct Recorder::Impl
 			st.lights[i].direction = Vec3{ 0, 0, 1 };
 			st.lightEnabled[i] = false;
 		}
-	}
-	/// The digest of BYTES bytes at OFFSET of BUFFER's copy, 0 when the range
-	/// is not inside it (the draw the device refuses).
-	bool digestBuffer(BufferHandle buffer, uint64_t offset, uint64_t bytes, uint64_t &h) const
-	{
-		auto it = buffers.find(buffer.id);
-		if (!buffer.valid() || it == buffers.end() || bytes == 0 || offset > it->second.size() || bytes > it->second.size() - offset)
-			return false;
-		h = fnv1a64(it->second.data() + offset, size_t(bytes), h);
-		return true;
 	}
 };
 
@@ -217,7 +248,14 @@ bool Recorder::readPixels(TextureHandle t, uint8_t *rgba, uint32_t width, uint32
 // --- Lifetime -----------------------------------------------------------------
 bool Recorder::reset(const PresentParams &p)
 {
+	const TextureHandle oldBack = m_target.backBuffer(), oldDepth = m_target.depthBuffer();
 	const bool ok = m_target.reset(p);
+	// A successful reset replaces the back and depth buffers: locks of the old
+	// ones point at freed memory.
+	if (ok && oldBack.valid() && !(m_target.backBuffer() == oldBack))
+		m_impl->forgetTextureLocks(oldBack.id);
+	if (ok && oldDepth.valid() && !(m_target.depthBuffer() == oldDepth))
+		m_impl->forgetTextureLocks(oldDepth.id);
 	line("reset %ux%u %s z=%u windowed=%d interval=%u -> %d backBuffer=#%u depth=#%u", p.backBufferWidth, p.backBufferHeight,
 		formatName(p.backBufferFormat), unsigned(p.depthFormat), int(p.windowed), p.swapInterval, int(ok),
 		m_target.backBuffer().id, m_target.depthBuffer().id);
@@ -249,11 +287,15 @@ TextureHandle Recorder::createTexture(const TextureDesc &d)
 void Recorder::destroyTexture(TextureHandle t)
 {
 	line("destroyTexture #%u", t.id);
-	for (TextureHandle &s : m_impl->st.textures)
-		if (s == t)
-			s = TextureHandle{ 0 };
+	// The device unbinds any nonzero handle, existing or not (Device.h).
+	if (t.valid())
+		for (TextureHandle &s : m_impl->st.textures)
+			if (s == t)
+				s = TextureHandle{ 0 };
+	m_impl->forgetTextureLocks(t.id);
 	m_target.destroyTexture(t);
 	m_impl->st.renderTarget = m_target.renderTarget();
+	m_impl->st.depthStencil = m_target.depthStencil();
 }
 LockedBox Recorder::lockTexture(TextureHandle t, uint32_t level, uint32_t face, const Box *region, uint32_t flags)
 {
@@ -276,20 +318,25 @@ LockedBox Recorder::lockTexture(TextureHandle t, uint32_t level, uint32_t face, 
 			region->top, region->right, region->bottom, region->front, region->back, flags, b.data ? "ok" : "null", b.pitch);
 	else
 		line("lockTexture #%u level=%u face=%u all flags=%x -> %s pitch=%u", t.id, level, face, flags, b.data ? "ok" : "null", b.pitch);
-	LockState s = {};
-	s.data = b.data;
-	s.box = b;
-	s.whole = region == nullptr;
-	if (region)
-		s.region = *region;
-	m_impl->textureLocks[(uint64_t(t.id) << 16) | (face << 8) | level] = s;
+	// A refused lock leaves any lock of the level alone (the device refuses a
+	// second lock of a locked level).
+	if (b.data)
+	{
+		LockState s = {};
+		s.data = b.data;
+		s.box = b;
+		s.whole = region == nullptr;
+		if (region)
+			s.region = *region;
+		m_impl->textureLocks[TextureLockKey(t.id, face, level)] = s;
+	}
 	return b;
 }
 void Recorder::unlockTexture(TextureHandle t, uint32_t level, uint32_t face)
 {
 	// The digest of what the caller left in the locked region.
 	uint64_t digest = 0;
-	auto it = m_impl->textureLocks.find((uint64_t(t.id) << 16) | (face << 8) | level);
+	auto it = m_impl->textureLocks.find(TextureLockKey(t.id, face, level));
 	if (it != m_impl->textureLocks.end() && it->second.data)
 	{
 		const LockState &s = it->second;
@@ -330,55 +377,65 @@ BufferHandle Recorder::createBuffer(const BufferDesc &d)
 	static const char *const kinds[] = { "VERTEX", "INDEX16", "INDEX32" };
 	line("createBuffer %s size=%u usage=%x fvf=%x pool=%u -> #%u", kinds[unsigned(d.kind) % 3], d.size, d.usage, d.fvf, unsigned(d.pool), h.id);
 	if (h.valid())
-		m_impl->buffers[h.id].assign(d.size, 0);
+	{
+		BufferCopy &c = m_impl->buffers[h.id];
+		c.desc = d;
+		c.bytes.assign(d.size, 0);
+		c.locks.clear();
+	}
 	return h;
 }
 void Recorder::destroyBuffer(BufferHandle b)
 {
 	line("destroyBuffer #%u", b.id);
-	if (m_impl->st.stream == b)
+	// The device unbinds any nonzero handle, existing or not (Device.h).
+	if (b.valid() && m_impl->st.stream == b)
 		m_impl->st.stream = BufferHandle{ 0 };
-	if (m_impl->st.indices == b)
+	if (b.valid() && m_impl->st.indices == b)
 		m_impl->st.indices = BufferHandle{ 0 };
 	m_impl->buffers.erase(b.id);
-	m_impl->bufferLocks.erase(b.id);
 	m_target.destroyBuffer(b);
 }
 void *Recorder::lockBuffer(BufferHandle b, uint32_t offset, uint32_t size, uint32_t flags)
 {
 	void *p = m_target.lockBuffer(b, offset, size, flags);
 	line("lockBuffer #%u offset=%u size=%u flags=%x -> %s", b.id, offset, size, flags, p ? "ok" : "null");
+	// A refused lock leaves the buffer's outstanding locks alone.
+	if (!p)
+		return nullptr;
 	auto copy = m_impl->buffers.find(b.id);
-	if (!p || copy == m_impl->buffers.end() || offset > copy->second.size() || (size && size > copy->second.size() - offset))
+	if (copy == m_impl->buffers.end() || offset > copy->second.bytes.size() || (size && size > copy->second.bytes.size() - offset))
 	{
-		if (p)
-			m_target.unlockBuffer(b);	// a range the recorder's copy does not have: refuse as the device would
-		m_impl->bufferLocks.erase(b.id);
+		m_target.unlockBuffer(b);	// a buffer (or range) the recorder's copy does not have: refused
 		return nullptr;
 	}
 	LockState s = {};
 	s.data = p;
 	s.offset = offset;
-	s.size = size ? size : uint32_t(copy->second.size()) - offset;
+	s.size = size ? size : uint32_t(copy->second.bytes.size()) - offset;
 	s.flags = flags;
-	m_impl->bufferLocks[b.id] = s;
+	copy->second.locks.push_back(s);	// locks nest, as the device's do
+	// DISCARD: the locked range's contents are undefined; zeroed, so that
+	// only what the caller writes is digested, and the unlock copies the
+	// zeros to the target too (the copy keeps matching the target's bytes).
 	if (flags & LOCK_DISCARD)
-		std::fill(copy->second.begin(), copy->second.end(), uint8_t(0));
-	return copy->second.data() + offset;
+		std::fill(copy->second.bytes.begin() + s.offset, copy->second.bytes.begin() + s.offset + s.size, uint8_t(0));
+	return copy->second.bytes.data() + offset;
 }
 void Recorder::unlockBuffer(BufferHandle b)
 {
+	// Ends the innermost outstanding lock: its range is digested and copied
+	// to the target's lock.
 	uint64_t digest = 0;
-	auto it = m_impl->bufferLocks.find(b.id);
 	auto copy = m_impl->buffers.find(b.id);
-	if (it != m_impl->bufferLocks.end() && copy != m_impl->buffers.end())
+	if (copy != m_impl->buffers.end() && !copy->second.locks.empty())
 	{
-		const LockState &s = it->second;
-		const uint8_t *bytes = copy->second.data() + s.offset;
+		const LockState s = copy->second.locks.back();
+		copy->second.locks.pop_back();
+		const uint8_t *bytes = copy->second.bytes.data() + s.offset;
 		digest = fnv1a64(bytes, s.size);
 		if (!(s.flags & LOCK_READONLY))
 			std::memcpy(s.data, bytes, s.size);
-		m_impl->bufferLocks.erase(it);
 	}
 	line("unlockBuffer #%u data=%016llx", b.id, (unsigned long long)digest);
 	m_target.unlockBuffer(b);
@@ -423,6 +480,7 @@ void Recorder::setRenderTarget(TextureHandle color, TextureHandle depth)
 	m_target.setRenderTarget(color, depth);
 	// D3D8 resets the viewport to the new target; the target says whether it took it.
 	m_impl->st.renderTarget = m_target.renderTarget();
+	m_impl->st.depthStencil = m_target.depthStencil();
 	m_impl->st.viewport = m_target.viewport();
 }
 void Recorder::setRenderState(RenderState s, uint32_t v)
@@ -572,6 +630,11 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 	r.pixelShader = st.pixelShader;
 	std::memcpy(r.textures, st.textures, sizeof(r.textures));
 	r.renderTarget = st.renderTarget;
+	r.depthStencil = st.depthStencil;
+	r.stream = st.stream;
+	r.stride = st.stride;
+	r.indices = st.indices;
+	r.baseVertex = st.baseVertex;
 	std::memcpy(r.renderStates, st.rs, sizeof(r.renderStates));
 	std::memcpy(r.stageStates, st.tss, sizeof(r.stageStates));
 	uint64_t h = fnv1a64(r.renderStates, sizeof(r.renderStates));
@@ -592,18 +655,28 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 	for (uint32_t i = 0; i < MAX_CLIP_PLANES; ++i)
 		if (st.rs[RS_CLIPPLANEENABLE] & (1u << i))
 			h = fnv1a64(st.clipPlanes[i], sizeof(st.clipPlanes[i]), h);
+	h = fnv1a64(&r.depthStencil, sizeof(r.depthStencil), h);
+	h = fnv1a64(&r.vertexShader, sizeof(r.vertexShader), h);
+	h = fnv1a64(&r.pixelShader, sizeof(r.pixelShader), h);
 	r.stateDigest = h;
 	r.geometryDigest = geometryDigest;
 	m_draws.push_back(r);
 }
 
+// The draws' geometry: a digest of the bytes the device reads, 0 for a draw
+// the device refuses or that has no primitives (validate::*, the device's own
+// checks, over the recorder's copies of the buffers).
+
 void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t count)
 {
 	const Shadow &st = m_impl->st;
-	uint64_t g = 0xcbf29ce484222325ull;
+	uint64_t g = 0;
 	const uint64_t n = primitiveVertexCount(type, count);
-	if (!m_impl->digestBuffer(st.stream, uint64_t(startVertex) * st.stride, n * st.stride, g))
-		g = 0;
+	const BufferCopy *vb = m_impl->buffer(st.stream);
+	uint64_t offset = 0, size = 0;
+	if (validate::drawCommon(type, count, st.fvf, m_impl->caps) == validate::DRAW_OK && vb && vb->desc.kind == BufferKind::Vertex
+		&& validate::vertexRange(st.fvf, st.stride, m_impl->caps, startVertex, n, vb->bytes.size(), offset, size))
+		g = fnv1a64(vb->bytes.data() + offset, size_t(size));
 	line("drawPrimitive %s start=%u count=%u fvf=%x vb=#%u stride=%u geometry=%016llx", primitiveTypeName(type), startVertex, count,
 		st.fvf, st.stream.id, st.stride, (unsigned long long)g);
 	recordDraw(type, count, false, false, g);
@@ -614,12 +687,18 @@ void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t 
 void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount, uint32_t startIndex, uint32_t count)
 {
 	const Shadow &st = m_impl->st;
-	uint64_t g = 0xcbf29ce484222325ull;
+	uint64_t g = 0;
 	const uint64_t n = primitiveVertexCount(type, count);
-	const BufferDesc ibd = m_target.bufferDesc(st.indices);
-	const unsigned isz = ibd.kind == BufferKind::Index32 ? 4 : 2;
-	m_impl->digestBuffer(st.indices, uint64_t(startIndex) * isz, n * isz, g);
-	m_impl->digestBuffer(st.stream, (uint64_t(st.baseVertex) + minIndex) * st.stride, uint64_t(vertexCount) * st.stride, g);
+	const BufferCopy *vb = m_impl->buffer(st.stream), *ib = m_impl->buffer(st.indices);
+	uint64_t offset = 0, size = 0;
+	if (validate::drawCommon(type, count, st.fvf, m_impl->caps) == validate::DRAW_OK && vb && ib
+		&& validate::indexedDraw(st.fvf, st.stride, m_impl->caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, ib->bytes.data(),
+			ib->bytes.size(), st.baseVertex, minIndex, vertexCount, startIndex, n, offset, size))
+	{
+		const unsigned isz = validate::indexSize(ib->desc.kind);
+		g = fnv1a64(ib->bytes.data() + uint64_t(startIndex) * isz, size_t(n * isz));
+		g = fnv1a64(vb->bytes.data() + offset, size_t(size), g);
+	}
 	line("drawIndexedPrimitive %s min=%u vertices=%u start=%u count=%u fvf=%x vb=#%u stride=%u ib=#%u base=%u geometry=%016llx",
 		primitiveTypeName(type), minIndex, vertexCount, startIndex, count, st.fvf, st.stream.id, st.stride,
 		st.indices.id, st.baseVertex, (unsigned long long)g);
@@ -630,10 +709,12 @@ void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint3
 
 void Recorder::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *vertices, uint32_t stride)
 {
-	// The caller's memory, as much as the draw may consume: nothing for a
-	// count the device refuses.
-	const uint64_t g = vertices && count <= m_target.caps().maxPrimitiveCount
-		? fnv1a64(vertices, size_t(primitiveVertexCount(type, count)) * stride) : 0;
+	// The caller's memory, exactly what the device reads ((n - 1) * stride +
+	// fvfStride): nothing for a draw the device refuses.
+	uint64_t g = 0, size = 0;
+	if (validate::drawCommon(type, count, m_impl->st.fvf, m_impl->caps) == validate::DRAW_OK && vertices
+		&& validate::userPointerBytes(m_impl->st.fvf, stride, m_impl->caps, primitiveVertexCount(type, count), size))
+		g = fnv1a64(vertices, size_t(size));
 	line("drawPrimitiveUP %s count=%u fvf=%x stride=%u geometry=%016llx", primitiveTypeName(type), count, m_impl->st.fvf, stride,
 		(unsigned long long)g);
 	recordDraw(type, count, false, true, g);

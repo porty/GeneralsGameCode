@@ -65,12 +65,17 @@ public:
 /// (an empty size, or one beyond the caps' maximum texture size).
 ///
 /// Arguments are validated as the D3D8 runtime does before a driver sees
-/// them: draws with a stride below the FVF's size, ranges outside their
-/// buffers, more primitives than the caps allow or no position are refused
-/// (stats().invalidDraws); viewports and rectangles clip to the target;
-/// locks outside a level fail. No argument makes it touch memory outside its
-/// own storage, except a user-pointer draw's vertices, which only the caller
-/// can size.
+/// them (Device.h states the rules): draws with a stride outside [the FVF's
+/// size, caps().maxStreamStride], ranges or indices outside their buffers,
+/// more primitives than the caps allow, an unknown primitive type or no
+/// position are refused (stats().invalidDraws); viewports and rectangles clip
+/// to the target; locks outside a level, second locks of a texture level and
+/// DISCARD | READONLY locks fail; render targets the pixel stage cannot write
+/// are not created or bound. No argument makes it touch memory outside its
+/// own storage, except the memory the caller passes a pointer to: a
+/// user-pointer draw's vertices ((n - 1) * stride + the FVF's size bytes), a
+/// clear's rectangles, readPixels' destination (width * height * 4 bytes),
+/// a clip plane, shader tokens.
 std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr);
 
 /// The software device's default capabilities.

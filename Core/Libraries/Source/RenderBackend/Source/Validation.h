@@ -1,0 +1,141 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 TheSuperHackers
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// The draw argument checks the software device and the recorder share
+// (internal), so that both refuse the same draws: a recorded draw has
+// geometry 0 exactly when the device refuses it as invalid (D3D8's
+// D3DERR_INVALIDCALL), and its digest covers exactly the bytes the device
+// reads. The rules are Device.h's ("Geometry and drawing").
+//
+// Every product below is bounded before it is formed: ranges are compared by
+// division, so no 32-bit argument (a stride, a base vertex index, a start
+// vertex) can wrap a 64-bit size.
+
+#pragma once
+
+#include "RenderBackend/Device.h"
+
+#include <limits>
+
+namespace rb
+{
+namespace validate
+{
+
+enum DrawVerdict { DRAW_EMPTY, DRAW_INVALID, DRAW_OK };
+
+inline bool primitiveTypeValid(uint32_t type) { return type >= PT_POINTLIST && type <= PT_TRIANGLEFAN; }
+
+/// The checks every draw has: no primitives is nothing to do (Wine's d3d8
+/// returns D3D_OK and draws nothing); an unknown primitive type, more
+/// primitives than the caps allow, or an FVF without a position is invalid.
+inline DrawVerdict drawCommon(uint32_t type, uint32_t count, uint32_t fvf, const Caps &caps)
+{
+	if (count == 0)
+		return DRAW_EMPTY;
+	if (!primitiveTypeValid(type) || count > caps.maxPrimitiveCount || (fvf & FVF_POSITION_MASK) == 0)
+		return DRAW_INVALID;
+	return DRAW_OK;
+}
+
+/// A stride a draw may use: at least the FVF's vertex size, at most the caps'
+/// maxStreamStride.
+inline bool strideValid(uint32_t fvf, uint32_t stride, const Caps &caps)
+{
+	const uint32_t vertexSize = fvfStride(fvf);
+	return stride != 0 && stride >= vertexSize && stride <= caps.maxStreamStride;
+}
+
+/// The bytes VERTICES vertices from vertex FIRST consume, STRIDE apart: the
+/// last vertex needs only the FVF's size, so [first * stride, (first +
+/// vertices - 1) * stride + fvfStride). False when the stride is not valid or
+/// the range does not lie within BYTES. FIRST is below 2^34 and VERTICES below
+/// 2^35 at every caller, so FIRST + VERTICES cannot wrap.
+inline bool vertexRange(uint32_t fvf, uint32_t stride, const Caps &caps, uint64_t first, uint64_t vertices, uint64_t bytes,
+	uint64_t &offset, uint64_t &size)
+{
+	if (vertices == 0 || !strideValid(fvf, stride, caps))
+		return false;
+	const uint64_t vertexSize = fvfStride(fvf);
+	if (bytes < vertexSize)
+		return false;
+	const uint64_t last = first + vertices - 1;
+	if (last > (bytes - vertexSize) / stride)	// last * stride + vertexSize > bytes, without the product
+		return false;
+	offset = first * stride;
+	size = (vertices - 1) * stride + vertexSize;
+	return true;
+}
+
+/// The bytes a user-pointer draw of VERTICES vertices reads from the caller's
+/// memory ((vertices - 1) * stride + fvfStride); false for an invalid stride
+/// or a size beyond 64 bits (custom caps only).
+inline bool userPointerBytes(uint32_t fvf, uint32_t stride, const Caps &caps, uint64_t vertices, uint64_t &size)
+{
+	if (vertices == 0 || !strideValid(fvf, stride, caps))
+		return false;
+	const uint64_t vertexSize = fvfStride(fvf);
+	if (vertices - 1 > (std::numeric_limits<uint64_t>::max() - vertexSize) / stride)
+		return false;
+	size = (vertices - 1) * stride + vertexSize;
+	return size <= std::numeric_limits<size_t>::max();
+}
+
+inline unsigned indexSize(BufferKind kind) { return kind == BufferKind::Index32 ? 4 : 2; }
+
+/// COUNT indices from START in an index buffer of BYTES bytes (START below
+/// 2^32, COUNT below 2^35: the product stays below 2^38).
+inline bool indexRange(uint64_t start, uint64_t count, unsigned indexBytes, uint64_t bytes)
+{
+	return (start + count) * indexBytes <= bytes;
+}
+
+inline uint32_t readIndex(const uint8_t *p, unsigned indexBytes)
+{
+	return indexBytes == 4 ? (uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24))
+		: uint32_t(p[0] | (p[1] << 8));
+}
+
+/// An indexed draw's arguments against its buffers' sizes and the indices
+/// themselves: the stream is a vertex buffer and the indices an index buffer;
+/// [base + minIndex, + vertexCount) lies in the vertex buffer (D3D8's
+/// runtime checks the range), the indices in theirs, and every index's
+/// vertex in the vertex buffer (the device fetches each one; D3D8 leaves an
+/// index outside the range undefined). VERTEXOFFSET / VERTEXSIZE: the range's
+/// bytes, for the recorder's digest.
+inline bool indexedDraw(uint32_t fvf, uint32_t stride, const Caps &caps, BufferKind vbKind, uint64_t vbBytes,
+	BufferKind ibKind, const uint8_t *indices, uint64_t ibBytes, uint32_t baseVertex, uint32_t minIndex, uint32_t vertexCount,
+	uint32_t startIndex, uint64_t indexCount, uint64_t &vertexOffset, uint64_t &vertexSize)
+{
+	if (vbKind != BufferKind::Vertex || (ibKind != BufferKind::Index16 && ibKind != BufferKind::Index32) || vertexCount == 0)
+		return false;
+	if (!vertexRange(fvf, stride, caps, uint64_t(baseVertex) + minIndex, vertexCount, vbBytes, vertexOffset, vertexSize))
+		return false;
+	const unsigned isz = indexSize(ibKind);
+	if (!indexRange(startIndex, indexCount, isz, ibBytes))
+		return false;
+	// The last vertex any index may name (vertexRange holds for one vertex).
+	const uint64_t lastFetchable = (vbBytes - fvfStride(fvf)) / stride;
+	for (uint64_t i = 0; i < indexCount; ++i)
+		if (uint64_t(baseVertex) + readIndex(indices + (startIndex + i) * isz, isz) > lastFetchable)
+			return false;
+	return true;
+}
+
+} // namespace validate
+} // namespace rb

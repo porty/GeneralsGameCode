@@ -51,23 +51,30 @@ struct DrawRecord
 	ShaderHandle vertexShader, pixelShader;
 	TextureHandle textures[MAX_TEXTURE_STAGES];
 	TextureHandle renderTarget;
+	TextureHandle depthStencil;
+	BufferHandle stream, indices;	// stream 0 and the index buffer bound
+	uint32_t stride, baseVertex;
 	uint32_t renderStates[RS_COUNT];
 	uint32_t stageStates[MAX_TEXTURE_STAGES][TSS_COUNT];
-	uint64_t stateDigest;		// the fixed-function state above plus transforms, material, lights, viewport
-	uint64_t geometryDigest;	// the vertex (and index) bytes the draw consumes
+	uint64_t stateDigest;		// the fixed-function state above (targets, shaders, textures, render and stage
+								// states) plus transforms, material, enabled lights, viewport, enabled clip planes
+	uint64_t geometryDigest;	// the vertex (and index) bytes the draw reads; 0 for a draw the device refuses
+								// (D3DERR_INVALIDCALL) or one without primitives
 };
 
 class Recorder : public Device
 {
 public:
 	/// Records and forwards to TARGET (not owned; it must outlive the
-	/// recorder). Nothing is read back from TARGET per call: the recorder
-	/// keeps its own copy of each buffer (buffer locks hand out that copy and
-	/// unlocks copy the locked range to TARGET; DISCARD zero-fills it) and of
-	/// the state set through it, re-read from TARGET once at construction and
-	/// after each successful reset (D3D8's defaults). Texture locks are
-	/// TARGET's own memory: their digest at unlock reads what the caller left
-	/// there (a DISCARD lock is zero-filled first).
+	/// recorder). The recorder keeps its own copy of each buffer created
+	/// through it (buffer locks hand out that copy and unlocks copy the locked
+	/// range to TARGET; DISCARD zero-fills the locked range) and of the state
+	/// set through it, re-read from TARGET once at construction and after each
+	/// successful reset (D3D8's defaults); draws are digested from the copies.
+	/// It never read-locks TARGET and never asks it for state per draw; it
+	/// does ask about the call it records (Recorder.cpp lists the queries).
+	/// Texture locks are TARGET's own memory: their digest at unlock reads
+	/// what the caller left there (a DISCARD lock is zero-filled first).
 	explicit Recorder(Device &target);
 	~Recorder() override;
 

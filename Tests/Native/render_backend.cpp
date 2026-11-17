@@ -1078,6 +1078,44 @@ void hostileTtffCount()
 		"untransformed: a TTFF count above 4 applies no matrix (COUNT2 does)");
 }
 
+void hostileStrideWrap()
+{
+	// A 32-bit stride the range check multiplied into a wrapping 64-bit
+	// product: a SEGV, a heap overflow before the buffer, an 875 GB scratch
+	// allocation. Strides above caps().maxStreamStride are refused.
+	auto d = device(4, 4);
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, 3 * sizeof(CVertex), 0, kC, POOL_MANAGED });
+	const BufferHandle ib = d->createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_MANAGED });
+	uint16_t *idx = static_cast<uint16_t *>(d->lockBuffer(ib, 0, 0, 0));
+	idx[0] = idx[1] = idx[2] = 2;
+	d->unlockBuffer(ib);
+	d->setFvf(kC);
+	d->setStreamSource(0, vb, 0xffffffffu);
+	d->drawPrimitive(PT_TRIANGLELIST, 0xffffffffu, 1);
+	d->setIndices(ib, 0xffffffffu);
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 2, 1, 0, 1);
+	d->setStreamSource(0, vb, 0x80000000u);
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 3, 0xffffffffu, 0, 1);
+	check(d->stats().invalidDraws == 3 && d->stats().pixelsShaded == 0, "strides that wrapped the range check are refused (3 draws)");
+	// The largest stride the caps allow draws; one more is refused.
+	const uint32_t maxStride = d->caps().maxStreamStride;
+	const BufferHandle wide = d->createBuffer(BufferDesc{ BufferKind::Vertex, 3 * (maxStride + 1), 0, kTL, POOL_MANAGED });
+	uint8_t *p = static_cast<uint8_t *>(d->lockBuffer(wide, 0, 0, 0));
+	const TLVertex t[3] = { { -1, -1, 0.5f, 1, 0xff00ff00 }, { 9, -1, 0.5f, 1, 0xff00ff00 }, { -1, 9, 0.5f, 1, 0xff00ff00 } };
+	for (int i = 0; i < 3; ++i)
+		std::memcpy(p + size_t(i) * maxStride, &t[i], sizeof(TLVertex));
+	d->unlockBuffer(wide);
+	d->setFvf(kTL);
+	d->setStreamSource(0, wide, maxStride + 1);
+	d->drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint32_t refused = d->stats().invalidDraws;
+	d->setStreamSource(0, wide, maxStride);
+	d->drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint32_t largest = FVF_XYZB5 | FVF_NORMAL | FVF_PSIZE | FVF_DIFFUSE | FVF_SPECULAR | (8u << FVF_TEXCOUNT_SHIFT) | 0xaaaa0000u;
+	check(fvfStride(largest) == 184 && maxStride >= 184 && refused == 4 && d->stats().invalidDraws == 4 && countPixels(read(*d), 0xff00ff00) == 16,
+		"caps().maxStreamStride draws (it holds the largest FVF vertex, 184 bytes), one more is refused");
+}
+
 void hostileRenderTargetFormat()
 {
 	// Render targets the device cannot encode (compressed, 24-bit, 8-bit,
@@ -1143,6 +1181,222 @@ void hostileCopyOverlap()
 	check(!same && otherLevel, "a copy onto the same level is refused; onto another level of the same texture it works");
 }
 
+void hostileUpUnbinds()
+{
+	// drawPrimitiveUP unbinds stream 0 whatever happens to the draw (D3D8);
+	// the device returned early for lines and invalid arguments and kept it,
+	// while the recorder unbound it.
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	rec.setRenderState(RS_LIGHTING, 0);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	diffuseOnly(rec);
+	const TLVertex t[3] = { { -1, -1, 0.5f, 1, 0xff00ff00 }, { 9, -1, 0.5f, 1, 0xff00ff00 }, { -1, 9, 0.5f, 1, 0xff00ff00 } };
+	const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(t), 0, kTL, POOL_MANAGED });
+	void *p = rec.lockBuffer(vb, 0, 0, 0);
+	std::memcpy(p, t, sizeof(t));
+	rec.unlockBuffer(vb);
+	rec.setFvf(kTL);
+	uint32_t drawnAfter[3] = {};
+	for (int i = 0; i < 3; ++i)
+	{
+		rec.setStreamSource(0, vb, sizeof(TLVertex));
+		if (i == 0)
+			rec.drawPrimitiveUP(PT_LINELIST, 1, t, sizeof(TLVertex));	// not rasterized
+		else if (i == 1)
+			rec.drawPrimitiveUP(PT_TRIANGLELIST, 1, nullptr, sizeof(TLVertex));	// invalid
+		else
+			rec.drawPrimitiveUP(PT_TRIANGLELIST, 0, t, sizeof(TLVertex));	// nothing
+		const uint32_t before = sw->stats().pixelsWritten;
+		rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+		drawnAfter[i] = sw->stats().pixelsWritten - before;
+		check(rec.draws().back().geometryDigest == 0 && rec.lines()[rec.lines().size() - 2].find("vb=#0 stride=0") != std::string::npos,
+			"the recorder: the draw after drawPrimitiveUP has no vertex buffer");
+	}
+	check(drawnAfter[0] == 0 && drawnAfter[1] == 0 && drawnAfter[2] == 0,
+		"the device: after a line, an invalid and an empty drawPrimitiveUP, stream 0 is unbound (nothing drawn)");
+}
+
+void hostileRecorderNestedLocks()
+{
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	rec.setRenderState(RS_LIGHTING, 0);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	diffuseOnly(rec);
+	rec.setFvf(kTL);
+	const TLVertex t[3] = { { -1, -1, 0.5f, 1, 0xff00ff00 }, { 9, -1, 0.5f, 1, 0xff00ff00 }, { -1, 9, 0.5f, 1, 0xff00ff00 } };
+	// A refused second lock left the first lock's state alone? Its unlock
+	// must still copy to the device and digest the bytes.
+	const BufferHandle a = rec.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(t), 0, kTL, POOL_MANAGED });
+	void *pa = rec.lockBuffer(a, 0, 0, 0);
+	const void *refused = rec.lockBuffer(a, sizeof(t) + 4, 4, 0);
+	if (pa)
+		std::memcpy(pa, t, sizeof(t));
+	rec.unlockBuffer(a);
+	const bool digested = rec.lines().back().find("data=0000000000000000") == std::string::npos;
+	rec.setStreamSource(0, a, sizeof(TLVertex));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	check(pa && !refused && digested && countPixels(read(rec), 0xff00ff00) == 16,
+		"a refused second buffer lock keeps the first: its unlock digests and copies the bytes");
+	// Nested locks (D3D8 buffers allow them): the outer lock's bytes written
+	// after the inner unlock reach the device at the outer unlock.
+	rec.clear(CLEAR_TARGET, 0xff000000, 1, 0, nullptr, 0);
+	const BufferHandle b = rec.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(t), 0, kTL, POOL_MANAGED });
+	uint8_t *outer = static_cast<uint8_t *>(rec.lockBuffer(b, 0, 0, 0));
+	uint8_t *inner = static_cast<uint8_t *>(rec.lockBuffer(b, 0, sizeof(TLVertex), 0));
+	if (inner)
+		std::memcpy(inner, &t[0], sizeof(TLVertex));
+	rec.unlockBuffer(b);
+	if (outer)
+		std::memcpy(outer + sizeof(TLVertex), &t[1], 2 * sizeof(TLVertex));
+	rec.unlockBuffer(b);
+	const bool outerDigested = rec.lines().back().find("data=0000000000000000") == std::string::npos;
+	rec.setStreamSource(0, b, sizeof(TLVertex));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	check(outer && inner && outerDigested && countPixels(read(rec), 0xff00ff00) == 16,
+		"nested buffer locks: each unlock copies its own range (the outer one's last)");
+}
+
+void hostileRecorderDestroyUnbound()
+{
+	// Destroying a handle that does not exist yet unbinds it in the device as
+	// in the recorder, so the texture or buffer later created under that
+	// number is not bound in one and unbound in the other.
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	rec.setRenderState(RS_LIGHTING, 0);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	const TextureHandle first = makeTexture(rec, 1, 1, { 0xffffffff });
+	const TextureHandle next = { first.id + 1 };
+	rec.setTexture(0, next);
+	rec.destroyTexture(next);
+	const TextureHandle red = makeTexture(rec, 1, 1, { 0xffff0000 });
+	quadTLT(rec, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff);	// stage 0: TEXTURE * DIFFUSE
+	const bool same = red == next;
+	check(same && !rec.draws().back().textures[0].valid() && countPixels(read(rec), 0xffffffff) == 16,
+		"a texture destroyed before it existed: unbound in the recorder and the device (the unbound stage reads white)");
+	const BufferHandle vb0 = rec.createBuffer(BufferDesc{ BufferKind::Vertex, 3 * sizeof(TLVertex), 0, kTL, POOL_MANAGED });
+	const BufferHandle nextVb = { vb0.id + 1 };
+	rec.setStreamSource(0, nextVb, sizeof(TLVertex));
+	rec.destroyBuffer(nextVb);
+	const TLVertex t[3] = { { -1, -1, 0.5f, 1, 0xff00ff00 }, { 9, -1, 0.5f, 1, 0xff00ff00 }, { -1, 9, 0.5f, 1, 0xff00ff00 } };
+	const BufferHandle vb1 = rec.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(t), 0, kTL, POOL_MANAGED });
+	void *p = rec.lockBuffer(vb1, 0, 0, 0);
+	std::memcpy(p, t, sizeof(t));
+	rec.unlockBuffer(vb1);
+	diffuseOnly(rec);
+	rec.setFvf(kTL);
+	const uint32_t before = sw->stats().pixelsWritten;
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	check(vb1 == nextVb && rec.draws().back().geometryDigest == 0 && sw->stats().pixelsWritten == before,
+		"a buffer destroyed before it existed: unbound in the recorder and the device");
+}
+
+void hostilePaddedStride()
+{
+	// A stride above the FVF's size: the last vertex needs only its FVF's
+	// bytes. Device and recorder agree on the bytes a draw consumes,
+	// (n - 1) * stride + FVF size, from a buffer or from the caller's memory.
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	rec.setRenderState(RS_LIGHTING, 0);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	diffuseOnly(rec);
+	rec.setFvf(kTL);
+	const uint32_t stride = 32, tight = 2 * stride + sizeof(TLVertex);
+	std::vector<uint8_t> bytes(tight);
+	const TLVertex t[3] = { { -1, -1, 0.5f, 1, 0xff00ff00 }, { 9, -1, 0.5f, 1, 0xff00ff00 }, { -1, 9, 0.5f, 1, 0xff00ff00 } };
+	for (int i = 0; i < 3; ++i)
+		std::memcpy(&bytes[size_t(i) * stride], &t[i], sizeof(TLVertex));
+	const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, tight, 0, kTL, POOL_MANAGED });
+	const BufferHandle short1 = rec.createBuffer(BufferDesc{ BufferKind::Vertex, tight - 1, 0, kTL, POOL_MANAGED });
+	void *p = rec.lockBuffer(vb, 0, 0, 0);
+	std::memcpy(p, bytes.data(), tight);
+	rec.unlockBuffer(vb);
+	rec.setStreamSource(0, vb, stride);
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const bool bufferAgrees = rec.draws().back().geometryDigest != 0 && sw->stats().invalidDraws == 0 && sw->stats().pixelsWritten == 16;
+	rec.setStreamSource(0, short1, stride);
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const bool shortAgrees = rec.draws().back().geometryDigest == 0 && sw->stats().invalidDraws == 1;
+	// The caller's array of exactly the bytes consumed (heap: ASan sees a read past it).
+	std::unique_ptr<uint8_t[]> up(new uint8_t[tight]);
+	std::memcpy(up.get(), bytes.data(), tight);
+	rec.drawPrimitiveUP(PT_TRIANGLELIST, 1, up.get(), stride);
+	const bool upAgrees = rec.draws().back().geometryDigest != 0 && sw->stats().invalidDraws == 1 && sw->stats().pixelsWritten == 32;
+	check(bufferAgrees, "a buffer ending at the last vertex's FVF bytes: drawn and its geometry digested");
+	check(shortAgrees, "a byte less: refused by the device, no geometry in the record");
+	check(upAgrees, "a user-pointer array of exactly those bytes: drawn, digested, nothing read past it");
+}
+
+void hostileRecorderLockKeys()
+{
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(4, 4);
+	Recorder rec(*sw);
+	// A refused lock of level 256 shared face 1 level 0's key and erased its
+	// lock: face 1's unlock then digested nothing.
+	const TextureHandle cube = rec.createTexture(TextureDesc{ TextureType::Cube, 4, 4, 1, 1, FMT_A8R8G8B8, ZFMT_UNKNOWN, 0, POOL_MANAGED });
+	const LockedBox face1 = rec.lockTexture(cube, 0, 1, nullptr, 0);
+	if (face1.data)
+		std::memset(face1.data, 0x5a, size_t(face1.pitch) * 4);
+	const LockedBox level256 = rec.lockTexture(cube, 256, 0, nullptr, 0);
+	rec.unlockTexture(cube, 0, 1);
+	check(face1.data && !level256.data && rec.lines().back().find("data=0000000000000000") == std::string::npos,
+		"a refused lock of level 256 does not erase face 1 level 0's lock");
+	// A second lock of a locked level is refused (D3D8, Wine: already mapped)
+	// and leaves the first lock alone.
+	const TextureHandle t = makeTexture(rec, 4, 4, std::vector<uint32_t>(16, 0xff102030));
+	const LockedBox l1 = rec.lockTexture(t, 0, 0, nullptr, 0);
+	const LockedBox l2 = rec.lockTexture(t, 0, 0, nullptr, 0);
+	rec.unlockTexture(t, 0, 0);
+	const bool firstDigested = rec.lines().back().find("data=0000000000000000") == std::string::npos;
+	if (l2.data)
+		rec.unlockTexture(t, 0, 0);
+	check(l1.data && !l2.data && firstDigested, "a second lock of a locked texture level is refused; the first one's unlock digests");
+	// DISCARD | READONLY zero-filled the recorder's copy and never copied it
+	// back: the recorder then digested zeros the device never had. Refused.
+	rec.setRenderState(RS_LIGHTING, 0);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	diffuseOnly(rec);
+	rec.setFvf(kTL);
+	const TLVertex v[3] = { { -1, -1, 0.5f, 1, 0xff00ff00 }, { 9, -1, 0.5f, 1, 0xff00ff00 }, { -1, 9, 0.5f, 1, 0xff00ff00 } };
+	const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(v), USAGE_DYNAMIC, kTL, POOL_DEFAULT });
+	void *p = rec.lockBuffer(vb, 0, 0, 0);
+	std::memcpy(p, v, sizeof(v));
+	rec.unlockBuffer(vb);
+	rec.setStreamSource(0, vb, sizeof(TLVertex));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint64_t g1 = rec.draws().back().geometryDigest;
+	const void *dr = rec.lockBuffer(vb, 0, 0, LOCK_DISCARD | LOCK_READONLY);
+	if (dr)
+		rec.unlockBuffer(vb);
+	const LockedBox tr = rec.lockTexture(t, 0, 0, nullptr, LOCK_DISCARD | LOCK_READONLY);
+	if (tr.data)
+		rec.unlockTexture(t, 0, 0);
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	check(!dr && !tr.data && rec.draws().back().geometryDigest == g1 && g1 != 0,
+		"DISCARD | READONLY locks are refused; the recorder's copy keeps what the device has");
+	// The state digest covers the depth-stencil target and the shaders.
+	rec.setRenderTarget(rec.backBuffer(), rec.depthBuffer());
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint64_t withDepth = rec.draws().back().stateDigest;
+	rec.setRenderTarget(rec.backBuffer(), TextureHandle{ 0 });
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint64_t withoutDepth = rec.draws().back().stateDigest;
+	const uint32_t ps[] = { 0xffff0101, 0x0000ffff };
+	rec.setPixelShader(rec.createPixelShader(ps));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint64_t withPs = rec.draws().back().stateDigest;
+	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
+	rec.setPixelShader(ShaderHandle{ 0 });
+	rec.setVertexShader(rec.createVertexShader(nullptr, vs));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const uint64_t withVs = rec.draws().back().stateDigest;
+	check(withDepth != withoutDepth && withPs != withoutDepth && withVs != withoutDepth && withVs != withPs,
+		"the state digest tells the depth-stencil target and the bound shaders apart");
+}
+
 void hostileNullPointers()
 {
 	// D3D8 answers INVALIDCALL; the device and the recorder dereferenced them.
@@ -1167,8 +1421,10 @@ const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
 	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
 	{ "indexed", hostileIndexed }, { "copy", hostileCopy }, { "recorder-draws", hostileRecorderDraws },
-	{ "ttff-count", hostileTtffCount }, { "render-target-format", hostileRenderTargetFormat },
-	{ "copy-overlap", hostileCopyOverlap }, { "null-pointers", hostileNullPointers },
+	{ "ttff-count", hostileTtffCount }, { "stride-wrap", hostileStrideWrap }, { "render-target-format", hostileRenderTargetFormat },
+	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
+	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
+	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
 };
 
 void testHostileArguments(const char *only)

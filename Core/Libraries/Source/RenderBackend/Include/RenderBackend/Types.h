@@ -352,6 +352,7 @@ struct Caps
 	unsigned maxSimultaneousTextures, maxTextureBlendStages;
 	unsigned maxActiveLights, maxUserClipPlanes, maxVertexBlendMatrices;
 	unsigned maxPrimitiveCount, maxVertexIndex, maxStreams;
+	unsigned maxStreamStride;	// MaxStreamStride: the largest vertex stride a draw may use
 	unsigned vertexShaderVersion, pixelShaderVersion;	// D3DVS_VERSION / D3DPS_VERSION encoding, 0 = none
 	unsigned maxAnisotropy;
 	float maxPointSize;

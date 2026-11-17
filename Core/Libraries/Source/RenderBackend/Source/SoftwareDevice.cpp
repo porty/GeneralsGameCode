@@ -45,6 +45,7 @@
 
 #include "RenderBackend/DetMath.h"
 #include "Texels.h"
+#include "Validation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -93,6 +94,7 @@ struct Level
 	std::vector<uint8_t> bytes;
 	std::vector<Texel> decoded;	// built on first sample after an unlock
 	bool decodedValid;
+	bool locked;	// a level is locked once at a time (D3D8; Wine: "already mapped")
 };
 
 struct Texture
@@ -356,6 +358,7 @@ public:
 					}
 					lv.bytes.assign(size_t(lv.slicePitch) * lv.depth, 0);
 					lv.decodedValid = false;
+					lv.locked = false;
 				}
 		}
 		m_textures.push_back(std::move(t));
@@ -365,9 +368,12 @@ public:
 	{
 		return h.id < m_textures.size() ? m_textures[h.id].get() : nullptr;
 	}
+	/// Unbinds H wherever it is bound, whether or not it names a texture (a
+	/// handle bound before it was created, or after it was destroyed, is
+	/// unbound as well: the recorder makes the same decision without asking).
 	void destroyTexture(TextureHandle h) override
 	{
-		if (h.id == 0 || h.id >= m_textures.size())
+		if (h.id == 0)
 			return;
 		for (uint32_t s = 0; s < MAX_TEXTURE_STAGES; ++s)
 			if (m_stageTexture[s] == h)
@@ -376,7 +382,8 @@ public:
 			m_renderTarget = m_backBuffer == h ? TextureHandle{ 0 } : m_backBuffer;
 		if (m_depthStencil == h)
 			m_depthStencil = TextureHandle{ 0 };
-		m_textures[h.id].reset();
+		if (h.id < m_textures.size())
+			m_textures[h.id].reset();
 	}
 	TextureDesc textureDesc(TextureHandle h) const override
 	{
@@ -400,13 +407,17 @@ public:
 		}
 		return b;
 	}
-	LockedBox lockTexture(TextureHandle h, uint32_t level, uint32_t face, const Box *region, uint32_t) override
+	LockedBox lockTexture(TextureHandle h, uint32_t level, uint32_t face, const Box *region, uint32_t flags) override
 	{
 		LockedBox out = { nullptr, 0, 0 };
 		Texture *t = tex(h);
-		if (!t || t->isDepth || level >= t->levelCount || face >= t->faces)
+		// DISCARD | READONLY asks for undefined contents to read: refused.
+		if (!t || t->isDepth || level >= t->levelCount || face >= t->faces
+			|| (flags & (LOCK_DISCARD | LOCK_READONLY)) == (LOCK_DISCARD | LOCK_READONLY))
 			return out;
 		Level &lv = t->level(face, level);
+		if (lv.locked)
+			return out;
 		size_t offset = 0;
 		if (region)
 		{
@@ -432,13 +443,17 @@ public:
 		out.data = lv.bytes.data() + offset;
 		out.pitch = lv.pitch;
 		out.slicePitch = lv.slicePitch;
+		lv.locked = true;
 		return out;
 	}
 	void unlockTexture(TextureHandle h, uint32_t level, uint32_t face) override
 	{
 		Texture *t = tex(h);
 		if (t && !t->isDepth && level < t->levelCount && face < t->faces)
+		{
 			t->level(face, level).decodedValid = false;
+			t->level(face, level).locked = false;
+		}
 	}
 	bool copyTexture(TextureHandle src, uint32_t srcLevel, const Rect *srcRect, TextureHandle dst, uint32_t dstLevel, int32_t dstX, int32_t dstY) override
 	{
@@ -489,25 +504,31 @@ public:
 		return BufferHandle{ uint32_t(m_buffers.size() - 1) };
 	}
 	Buffer *buf(BufferHandle h) const { return h.id < m_buffers.size() ? m_buffers[h.id].get() : nullptr; }
+	/// Unbinds H wherever it is bound, whether or not it names a buffer (as
+	/// destroyTexture).
 	void destroyBuffer(BufferHandle h) override
 	{
-		if (h.id == 0 || h.id >= m_buffers.size())
+		if (h.id == 0)
 			return;
 		if (m_stream == h)
 			m_stream = BufferHandle{ 0 };
 		if (m_indices == h)
 			m_indices = BufferHandle{ 0 };
-		m_buffers[h.id].reset();
+		if (h.id < m_buffers.size())
+			m_buffers[h.id].reset();
 	}
 	BufferDesc bufferDesc(BufferHandle h) const override
 	{
 		Buffer *b = buf(h);
 		return b ? b->desc : BufferDesc();
 	}
-	void *lockBuffer(BufferHandle h, uint32_t offset, uint32_t size, uint32_t) override
+	/// Buffer locks nest (D3D8; Wine counts them): a second lock of a locked
+	/// buffer succeeds, each unlock ends one. DISCARD | READONLY is refused.
+	void *lockBuffer(BufferHandle h, uint32_t offset, uint32_t size, uint32_t flags) override
 	{
 		Buffer *b = buf(h);
-		if (!b || offset > b->desc.size || (size && size > b->desc.size - offset))
+		if (!b || offset > b->desc.size || (size && size > b->desc.size - offset)
+			|| (flags & (LOCK_DISCARD | LOCK_READONLY)) == (LOCK_DISCARD | LOCK_READONLY))
 			return nullptr;
 		return b->bytes.data() + offset;
 	}
@@ -636,7 +657,7 @@ public:
 
 private:
 	void setDefaultState();
-	bool beginDraw(PrimitiveType type, uint32_t count);
+	bool beginRaster(PrimitiveType type, uint32_t count);
 	void prepareDraw();
 	void transformVertex(const uint8_t *src, Vtx &out);
 	void drawTriangles(PrimitiveType type, uint32_t count, const std::vector<const Vtx *> &verts);
@@ -695,12 +716,6 @@ private:
 		out[1] = int(std::min<uint64_t>(m_viewport.y, h));
 		out[2] = int(std::min<uint64_t>(uint64_t(m_viewport.x) + m_viewport.width, w));
 		out[3] = int(std::min<uint64_t>(uint64_t(m_viewport.y) + m_viewport.height, h));
-	}
-	/// Whether a draw of VERTICES vertices of the current FVF from BYTES
-	/// bytes at STRIDE, starting at vertex FIRST, stays inside them.
-	bool vertexRangeFits(uint64_t first, uint64_t vertices, uint32_t stride, uint64_t bytes) const
-	{
-		return vertices == 0 || (first + vertices - 1) * stride + fvfStride(m_fvf) <= bytes;
 	}
 	bool invalidDraw() { ++m_stats.invalidDraws; return false; }
 };
@@ -823,15 +838,10 @@ void SoftwareDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t
 
 // --- Draw entry points ---------------------------------------------------
 
-bool SoftwareDeviceImpl::beginDraw(PrimitiveType type, uint32_t count)
+bool SoftwareDeviceImpl::beginRaster(PrimitiveType type, uint32_t count)
 {
-	++m_stats.draws;
-	if (count == 0)
-		return false;
-	// D3D8 refuses more primitives than the caps allow, and a vertex format
-	// without a position.
-	if (count > m_caps.maxPrimitiveCount || (m_fvf & FVF_POSITION_MASK) == 0)
-		return invalidDraw();
+	// The arguments were valid (validate::*). What the backend does not
+	// rasterize is counted, not guessed at.
 	if (type != PT_TRIANGLELIST && type != PT_TRIANGLESTRIP && type != PT_TRIANGLEFAN)
 	{
 		++m_stats.unsupportedDraws;
@@ -930,20 +940,28 @@ void SoftwareDeviceImpl::prepareDraw()
 
 void SoftwareDeviceImpl::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t count)
 {
-	if (!beginDraw(type, count))
+	++m_stats.draws;
+	const validate::DrawVerdict verdict = validate::drawCommon(type, count, m_fvf, m_caps);
+	if (verdict == validate::DRAW_EMPTY)
 		return;
 	Buffer *vb = buf(m_stream);
 	const uint64_t n = primitiveVertexCount(type, count);
-	if (!vb || m_stride < fvfStride(m_fvf) || !vertexRangeFits(startVertex, n, m_stride, vb->bytes.size()))
+	uint64_t offset = 0, size = 0;
+	if (verdict == validate::DRAW_INVALID || !vb || vb->desc.kind != BufferKind::Vertex
+		|| !validate::vertexRange(m_fvf, m_stride, m_caps, startVertex, n, vb->bytes.size(), offset, size))
 	{
 		invalidDraw();
 		return;
 	}
+	if (!beginRaster(type, count))
+		return;
+	// n is at most 3 * caps.maxPrimitiveCount and the range lies in the buffer.
 	std::vector<Vtx> storage(n);
 	std::vector<const Vtx *> verts(n);
+	const uint8_t *base = vb->bytes.data() + offset;
 	for (uint64_t i = 0; i < n; ++i)
 	{
-		transformVertex(vb->bytes.data() + size_t(startVertex + i) * m_stride, storage[i]);
+		transformVertex(base + i * m_stride, storage[i]);
 		verts[i] = &storage[i];
 	}
 	drawTriangles(type, count, verts);
@@ -951,81 +969,70 @@ void SoftwareDeviceImpl::drawPrimitive(PrimitiveType type, uint32_t startVertex,
 
 void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount, uint32_t startIndex, uint32_t count)
 {
-	if (!beginDraw(type, count))
+	++m_stats.draws;
+	const validate::DrawVerdict verdict = validate::drawCommon(type, count, m_fvf, m_caps);
+	if (verdict == validate::DRAW_EMPTY)
 		return;
 	Buffer *vb = buf(m_stream);
 	Buffer *ib = buf(m_indices);
 	const uint64_t n = primitiveVertexCount(type, count);
-	const bool wide = ib && ib->desc.kind == BufferKind::Index32;
-	const unsigned isz = wide ? 4 : 2;
-	// The vertex range [base + minIndex, + vertexCount) must lie in the
-	// vertex buffer (it sizes the per-draw storage), the indices in theirs.
-	if (!vb || !ib || m_stride < fvfStride(m_fvf) || vertexCount == 0
-		|| !vertexRangeFits(uint64_t(m_baseVertex) + minIndex, vertexCount, m_stride, vb->bytes.size())
-		|| (uint64_t(startIndex) + n) * isz > ib->bytes.size())
+	uint64_t rangeOffset = 0, rangeSize = 0;
+	if (verdict == validate::DRAW_INVALID || !vb || !ib
+		|| !validate::indexedDraw(m_fvf, m_stride, m_caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, ib->bytes.data(),
+			ib->bytes.size(), m_baseVertex, minIndex, vertexCount, startIndex, n, rangeOffset, rangeSize))
 	{
 		invalidDraw();
 		return;
 	}
-	// Transform each referenced vertex once.
-	std::vector<Vtx> storage(vertexCount);
-	std::vector<char> done(vertexCount, 0);
-	std::vector<const Vtx *> verts(n);
-	std::vector<Vtx> extra;
-	extra.reserve(n);
+	if (!beginRaster(type, count))
+		return;
+	// Transform each vertex the indices name once. The scratch is sized by
+	// the index count (bounded by the caps), never by vertexCount, which only
+	// the vertex buffer's size bounds. Indices outside [minIndex, minIndex +
+	// vertexCount) are undefined in D3D8; they are transformed like the rest.
+	const unsigned isz = validate::indexSize(ib->desc.kind);
+	std::vector<uint32_t> indices(n);
 	for (uint64_t i = 0; i < n; ++i)
-	{
-		const uint8_t *p = ib->bytes.data() + size_t(startIndex + i) * isz;
-		const uint32_t idx = wide ? (uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24))
-			: uint32_t(p[0] | (p[1] << 8));
-		const uint64_t vi = uint64_t(m_baseVertex) + idx;
-		if (!vertexRangeFits(vi, 1, m_stride, vb->bytes.size()))
-		{
-			invalidDraw();
-			return;
-		}
-		if (idx >= minIndex && idx - minIndex < vertexCount)
-		{
-			const uint32_t slot = idx - minIndex;
-			if (!done[slot])
-			{
-				transformVertex(vb->bytes.data() + size_t(vi) * m_stride, storage[slot]);
-				done[slot] = 1;
-			}
-			verts[i] = &storage[slot];
-		}
-		else
-		{
-			// Outside [minIndex, minIndex + vertexCount): D3D8 leaves this
-			// undefined; transform it anyway.
-			extra.emplace_back();
-			transformVertex(vb->bytes.data() + size_t(vi) * m_stride, extra.back());
-			verts[i] = &extra.back();
-		}
-	}
+		indices[i] = validate::readIndex(ib->bytes.data() + (startIndex + i) * isz, isz);
+	std::vector<uint32_t> unique(indices);
+	std::sort(unique.begin(), unique.end());
+	unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
+	std::vector<Vtx> storage(unique.size());
+	for (size_t k = 0; k < unique.size(); ++k)
+		transformVertex(vb->bytes.data() + (uint64_t(m_baseVertex) + unique[k]) * m_stride, storage[k]);
+	std::vector<const Vtx *> verts(n);
+	for (uint64_t i = 0; i < n; ++i)
+		verts[i] = &storage[size_t(std::lower_bound(unique.begin(), unique.end(), indices[i]) - unique.begin())];
 	drawTriangles(type, count, verts);
 }
 
 void SoftwareDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *vertices, uint32_t stride)
 {
-	if (!beginDraw(type, count))
+	++m_stats.draws;
+	// D3D8 unbinds stream 0 after a DrawPrimitiveUP; here whatever becomes of
+	// the draw (empty, invalid, not rasterized), as the recorder does.
+	m_stream = BufferHandle{ 0 };
+	m_stride = 0;
+	const validate::DrawVerdict verdict = validate::drawCommon(type, count, m_fvf, m_caps);
+	if (verdict == validate::DRAW_EMPTY)
 		return;
-	if (!vertices || stride < fvfStride(m_fvf))
+	const uint64_t n = primitiveVertexCount(type, count);
+	uint64_t size = 0;
+	if (verdict == validate::DRAW_INVALID || !vertices || !validate::userPointerBytes(m_fvf, stride, m_caps, n, size))
 	{
 		invalidDraw();
 		return;
 	}
-	const uint64_t n = primitiveVertexCount(type, count);
+	if (!beginRaster(type, count))
+		return;
+	// The caller's memory: (n - 1) * stride + fvfStride bytes are read.
 	std::vector<Vtx> storage(n);
 	std::vector<const Vtx *> verts(n);
 	for (uint64_t i = 0; i < n; ++i)
 	{
-		transformVertex(static_cast<const uint8_t *>(vertices) + size_t(i) * stride, storage[i]);
+		transformVertex(static_cast<const uint8_t *>(vertices) + i * stride, storage[i]);
 		verts[i] = &storage[i];
 	}
-	// D3D8 resets the stream source after a UP draw.
-	m_stream = BufferHandle{ 0 };
-	m_stride = 0;
 	drawTriangles(type, count, verts);
 }
 
@@ -2062,6 +2069,10 @@ Caps softwareDefaultCaps()
 	c.maxPrimitiveCount = 0xfffff;
 	c.maxVertexIndex = 0xffffff;
 	c.maxStreams = 1;
+	// The largest FVF vertex is 184 bytes (XYZB5, normal, point size, two
+	// colors, 8 sets of 4 floats); 256, the next power of two, is what D3D8
+	// drivers commonly reported. Larger strides are refused.
+	c.maxStreamStride = 256;
 	c.vertexShaderVersion = 0;
 	c.pixelShaderVersion = 0;
 	c.maxAnisotropy = 1;

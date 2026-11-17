@@ -31,7 +31,17 @@
 // except that a lock's memory may be written from another thread until the
 // unlock, across frames (the texture loader's thread fills locked textures):
 // lockTexture's pointer stays valid until unlockTexture, whatever else the
-// device does meanwhile.
+// device does meanwhile (destroying the texture or resetting away the buffer
+// excepted).
+//
+// Invalid arguments: what D3D8 answers with D3DERR_INVALIDCALL is refused
+// (a null handle, false, nothing drawn) and changes no state, as stated per
+// method; a null pointer where D3D8 takes one is refused too. Handles are
+// names: a destroy unbinds its handle wherever it is bound, whether or not it
+// names a live resource, so a handle bound before its creation or after its
+// destruction is unbound and the next resource created under that number is
+// not bound by accident. Every implementation (the software device, the
+// recorder's view of a draw) makes the same decisions.
 
 #pragma once
 
@@ -84,7 +94,9 @@ public:
 	/// Width, height, depth of LEVEL (GetLevelDesc / GetDesc).
 	virtual Box levelExtent(TextureHandle texture, uint32_t level) const = 0;
 	/// LockRect / LockBox of LEVEL of FACE (cube face 0-5, else 0); REGION null
-	/// for the whole level. Compressed formats lock whole 4x4 blocks.
+	/// for the whole level. Compressed formats lock whole 4x4 blocks. A level
+	/// is locked once at a time: a second lock before the unlock fails (D3D8;
+	/// Wine: "already mapped"), as does LOCK_DISCARD | LOCK_READONLY.
 	virtual LockedBox lockTexture(TextureHandle texture, uint32_t level, uint32_t face, const Box *region, uint32_t flags) = 0;
 	virtual void unlockTexture(TextureHandle texture, uint32_t level, uint32_t face) = 0;	// UnlockRect / UnlockBox
 	/// CopyRects / UpdateTexture: copies level SRCLEVEL's SRCRECT (null: all)
@@ -98,7 +110,10 @@ public:
 	virtual BufferHandle createBuffer(const BufferDesc &desc) = 0;	// CreateVertexBuffer / CreateIndexBuffer
 	virtual void destroyBuffer(BufferHandle buffer) = 0;
 	virtual BufferDesc bufferDesc(BufferHandle buffer) const = 0;
-	/// Lock: SIZE 0 locks to the end. LOCK_DISCARD / LOCK_NOOVERWRITE as D3D8.
+	/// Lock: SIZE 0 locks to the end. LOCK_DISCARD / LOCK_NOOVERWRITE as D3D8;
+	/// LOCK_DISCARD | LOCK_READONLY fails. Buffer locks nest (D3D8; Wine
+	/// counts them): each unlockBuffer ends the innermost outstanding lock.
+	/// A draw from a locked buffer is the caller's error, as in D3D8.
 	virtual void *lockBuffer(BufferHandle buffer, uint32_t offset, uint32_t size, uint32_t flags) = 0;
 	virtual void unlockBuffer(BufferHandle buffer) = 0;
 
@@ -157,6 +172,27 @@ public:
 	virtual void setPixelShaderConstants(uint32_t reg, const float *data, uint32_t count) = 0;
 
 	// --- Geometry and drawing ---------------------------------------------
+	//
+	// A draw is refused as invalid (D3DERR_INVALIDCALL; the software device
+	// counts it in stats().invalidDraws, the recorder records geometry 0) when
+	// its primitive type is unknown, its count exceeds caps().maxPrimitiveCount,
+	// the FVF has no position, the stride is below the FVF's vertex size or
+	// above caps().maxStreamStride, the stream is not a vertex buffer or the
+	// indices not an index buffer, or the bytes it reads leave their buffer. A
+	// count of 0 draws nothing and is not an error (Wine's d3d8: D3D_OK).
+	//
+	// The bytes a draw of N vertices reads are (N - 1) * stride + the FVF's
+	// vertex size: the last vertex's padding is not read. That is the size a
+	// vertex buffer range must have, and what a user-pointer draw reads of the
+	// caller's memory. D3D8 documents no size for DrawPrimitiveUP; Wine's
+	// d3d8 copies N * stride bytes from the pointer, so a caller that also
+	// targets other implementations provides that much.
+	//
+	// An indexed draw reads its COUNT indices from STARTINDEX, and the vertex
+	// BASEVERTEXINDEX + index for each: [base + minIndex, + vertexCount) must
+	// lie in the vertex buffer (D3D8 checks the range) and so must every
+	// indexed vertex (D3D8 leaves one outside the range undefined; here it is
+	// read if it lies in the buffer, else the draw is refused).
 	virtual void setStreamSource(uint32_t stream, BufferHandle buffer, uint32_t stride) = 0;	// SetStreamSource
 	virtual void setIndices(BufferHandle buffer, uint32_t baseVertexIndex) = 0;			// SetIndices
 	/// Clear: RECTS null clears the viewport (D3D8 clears the viewport, not the
@@ -166,6 +202,7 @@ public:
 	virtual void drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount,
 		uint32_t startIndex, uint32_t primitiveCount) = 0;
 	/// DrawPrimitiveUP: vertices from memory, laid out by the current FVF.
+	/// Afterwards stream 0 is unbound (D3D8), whatever became of the draw.
 	virtual void drawPrimitiveUP(PrimitiveType type, uint32_t primitiveCount, const void *vertices, uint32_t stride) = 0;
 };
 

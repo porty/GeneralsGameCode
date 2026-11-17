@@ -1954,6 +1954,28 @@ bool removeTreeAt(int atFd, const char *name, const struct stat *expected = null
 	return unlinkat(atFd, name, AT_REMOVEDIR) == 0 && ok;
 }
 
+// The first symbolic link, or file with more than one name (a hard link),
+// below DIRECTORY (not followed into links), or false when there is none or
+// DIRECTORY does not exist. The engine writes the debug options' files
+// (-saveStats, -SaveDebugCRCPerFrame) with plain fopen, which would write
+// through either.
+bool findLinkBelow(const fs::path &directory, fs::path &found)
+{
+	std::error_code ec;
+	if (!fs::is_directory(fs::symlink_status(directory, ec)))
+		return false;
+	for (fs::recursive_directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec))
+	{
+		const fs::file_status st = it->symlink_status(ec);
+		if (fs::is_symlink(st) || (fs::is_regular_file(st) && fs::hard_link_count(it->path(), ec) > 1))
+		{
+			found = it->path();
+			return true;
+		}
+	}
+	return false;
+}
+
 // Whether NAME is one of the CRC word dump's files for the prefix BASE
 // (Common/CRCWordDump.h): BASE.f<frame>.words or .ctx, or BASE.f<frame>.<k>.*.
 bool isCrcDumpName(const std::string &name, const std::string &base)
@@ -2324,9 +2346,10 @@ int main(int argc, char **argv)
 		}
 		// Options that write files under a directory they name (debug builds'
 		// -saveStats DIR, -saveAllStats DIR, -SaveDebugCRCPerFrame DIR) must name
-		// one inside --root; the engine writes nowhere else (and under the
-		// isolation cannot, except through a hard link planted inside --root:
-		// see isolationPrefix).
+		// one inside --root that holds no symbolic or hard link (the engine's
+		// plain fopen would write through one, and under the isolation a hard
+		// link inside --root is writable: see isolationPrefix); the engine
+		// writes nowhere else.
 		for (size_t i = 0; i < extra.size(); ++i)
 		{
 			const char *opt = extra[i].c_str();
@@ -2338,6 +2361,13 @@ int main(int argc, char **argv)
 					protectedReason(target, protectedList, which) != nullptr)
 			{
 				std::printf("engine: FAIL: %s needs an absolute directory inside --root %s; refusing\n", opt, parent.c_str());
+				return 2;
+			}
+			fs::path link;
+			if (findLinkBelow(target, link))
+			{
+				std::printf("engine: FAIL: %s's directory holds a link the engine would write through (%s); refusing\n", opt,
+					link.c_str());
 				return 2;
 			}
 		}

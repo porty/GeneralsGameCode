@@ -59,12 +59,21 @@ for prefix in "$real/root/../elsewhere/crc" "$real/root/sub/../../elsewhere/crc"
 	export RTS_CRC_DUMP_PREFIX
 	expect "$dump" --frames 1
 done
-unset RTS_CRC_DUMP_PREFIX
+unset RTS_CRC_DUMP_PREFIX RTS_CRC_DUMP_FRAME
 saveCRC="-SaveDebugCRCPerFrame needs an absolute directory inside --root"
 for dir in "$real/root/../elsewhere" "$real/root/sub/../../elsewhere" "$real/root/linked" "$real/root2"; do
 	expect "$saveCRC" --frames 1 -SaveDebugCRCPerFrame "$dir"
 done
+# A link in such a directory (the engine's fopen would write through it).
+mkdir -p "$real/root/stats" "$real/root/crcs/sub"
+: > "$real/elsewhere-file"
+ln -s "$real/elsewhere-file" "$real/root/stats/link"
+ln "$real/elsewhere-file" "$real/root/crcs/sub/hard"
+expect "-saveStats's directory holds a link" --frames 1 -saveStats "$real/root/stats"
+expect "-SaveDebugCRCPerFrame's directory holds a link" --frames 1 -SaveDebugCRCPerFrame "$real/root/crcs"
+rm "$real/root/stats/link" "$real/root/crcs/sub/hard"
 # The dump's directory must exist (the driver does not create it).
+export RTS_CRC_DUMP_FRAME=0
 export RTS_CRC_DUMP_PREFIX="$real/root/missing/crc"
 expect "directory $real/root/missing does not exist" --frames 1
 [ -e "$real/root/missing" ] && { echo "driver_args_test: FAIL: a refused run created the missing dump directory"; fail=1; }

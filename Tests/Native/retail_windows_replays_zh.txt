@@ -1,0 +1,16 @@
+# The first CRC mismatch (logic frame, as native_headless_engine reports it)
+# each Windows replay of GeneralsReplays/GeneralsZH/1.04 may have natively, at
+# the earliest: retail_windows_replays.sh fails a replay whose first mismatch
+# comes earlier (a regression), or that has no line here. A later mismatch, or
+# none, passes and is reported (raise the number then). Measured 2026-11-17
+# (batch 23, GCC -O2). Format: FRAME FILE NAME.
+112 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+112 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+112 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+112 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+112 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+112 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+112 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+112 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+112 366648.rep
+113 !Golden Replay #1.rep

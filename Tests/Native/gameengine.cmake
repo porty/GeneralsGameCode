@@ -199,6 +199,14 @@ set_tests_properties(native_retail_zh_windows_replays PROPERTIES
  TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
 endif()
 
+# The Windows replay tests' first-mismatch baselines (retail_windows_replays_<game>.txt):
+# with a fake engine and install, a first mismatch earlier than its baseline, or
+# a replay without one, fails (Tests/Native/retail_windows_replays_test.sh).
+add_test(NAME native_retail_windows_replays_baseline
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_windows_replays_test.sh ${CMAKE_CURRENT_BINARY_DIR}/retail_windows_replays_test)
+set_tests_properties(native_retail_windows_replays_baseline PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+ FAIL_REGULAR_EXPRESSION "retail_windows_replays_test: FAIL")
+
 # Vanilla Generals (RTS_BUILD_GENERALS): the same device layer and driver over
 # the Generals engine objects (g_gameengine), and its retail tests
 # ($RTS_RETAIL_GENERALS_DIR or Steam's default library; skipped without it).

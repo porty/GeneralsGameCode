@@ -61,8 +61,13 @@ class Recorder : public Device
 {
 public:
 	/// Records and forwards to TARGET (not owned; it must outlive the
-	/// recorder). Draws read their vertices back from TARGET (read-only locks)
-	/// for the geometry digest.
+	/// recorder). Nothing is read back from TARGET per call: the recorder
+	/// keeps its own copy of each buffer (buffer locks hand out that copy and
+	/// unlocks copy the locked range to TARGET; DISCARD zero-fills it) and of
+	/// the state set through it, re-read from TARGET once at construction and
+	/// after each successful reset (D3D8's defaults). Texture locks are
+	/// TARGET's own memory: their digest at unlock reads what the caller left
+	/// there (a DISCARD lock is zero-filled first).
 	explicit Recorder(Device &target);
 	~Recorder() override;
 

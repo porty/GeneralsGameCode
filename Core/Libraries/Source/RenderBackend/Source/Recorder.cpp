@@ -19,6 +19,17 @@
 // The command stream recorder. One line per call; floats as %08x bit
 // patterns; resource contents as digests taken at unlock (the bytes the
 // caller wrote) and, for draws, of the bytes the draw consumes.
+//
+// The recorder keeps its own copy of every buffer (the bytes written through
+// its locks) and of the state set through it, so recording never reads
+// anything back from the target: a GPU backend's write-only dynamic buffers
+// cannot be locked for reading, and its state getters need not be called per
+// draw. A buffer lock hands the caller the recorder's copy; the unlock copies
+// the locked range to the target's lock. A DISCARD lock zero-fills the copy
+// first (D3D8 leaves the contents undefined: whatever the target's memory
+// held must not reach a digest), so bytes outside a DISCARD lock's range read
+// as zero in later draw digests, and are undefined in the target as in D3D8.
+// Reset restores the D3D8 default state in the copy, as the device does.
 
 #include "RenderBackend/Recorder.h"
 
@@ -35,31 +46,101 @@ inline uint32_t bits(float f) { uint32_t v; std::memcpy(&v, &f, 4); return v; }
 
 struct LockState
 {
-	void *data;
-	uint32_t size;		// buffers: bytes locked
+	void *data;			// the target's lock
+	uint32_t offset;	// buffers: the locked range
+	uint32_t size;
+	uint32_t flags;
 	LockedBox box;		// textures
 	Box region;
 	bool whole;
+};
+
+/// The fixed-function state a draw record holds, as set through the recorder.
+struct Shadow
+{
+	uint32_t rs[RS_COUNT];
+	uint32_t tss[MAX_TEXTURE_STAGES][TSS_COUNT];
+	TextureHandle textures[MAX_TEXTURE_STAGES];
+	Matrix4 world, view, projection, texture[MAX_TEXTURE_STAGES];
+	Viewport viewport;
+	float clipPlanes[MAX_CLIP_PLANES][4];
+	uint32_t fvf;
+	ShaderHandle vertexShader, pixelShader;
+	BufferHandle stream, indices;
+	uint32_t stride, baseVertex;
+	TextureHandle renderTarget;
+	Material material;
+	Light lights[MAX_LIGHTS];
+	bool lightEnabled[MAX_LIGHTS];
 };
 } // namespace
 
 struct Recorder::Impl
 {
-	TextureHandle textures[MAX_TEXTURE_STAGES] = {};
-	uint32_t fvf = 0;
-	ShaderHandle vertexShader = { 0 }, pixelShader = { 0 };
-	BufferHandle stream = { 0 }, indices = { 0 };
-	uint32_t stride = 0, baseVertex = 0;
-	Material material = {};
-	Light lights[MAX_LIGHTS] = {};
-	bool lightEnabled[MAX_LIGHTS] = {};
+	Shadow st;
+	std::map<uint32_t, std::vector<uint8_t>> buffers;	// the bytes written through locks, per buffer
 	std::map<uint32_t, LockState> bufferLocks;
 	std::map<uint64_t, LockState> textureLocks;	// (id << 16) | (face << 8) | level
+
+	Matrix4 *transform(TransformState t)
+	{
+		if (t == TS_WORLD) return &st.world;
+		if (t == TS_VIEW) return &st.view;
+		if (t == TS_PROJECTION) return &st.projection;
+		if (t >= TS_TEXTURE0 && t <= TS_TEXTURE7) return &st.texture[t - TS_TEXTURE0];
+		return nullptr;
+	}
+	/// D3D8's state after CreateDevice / Reset: the render, stage and
+	/// transform states and the viewport as the target reports them (read
+	/// once here, never per draw), nothing bound, a zero material, the
+	/// default lights disabled.
+	void defaults(const Device &target)
+	{
+		for (uint32_t i = 0; i < RS_COUNT; ++i)
+			st.rs[i] = target.renderState(RenderState(i));
+		for (uint32_t s = 0; s < MAX_TEXTURE_STAGES; ++s)
+		{
+			for (uint32_t i = 0; i < TSS_COUNT; ++i)
+				st.tss[s][i] = target.textureStageState(s, TextureStageState(i));
+			st.textures[s] = TextureHandle{ 0 };
+			st.texture[s] = target.transform(TransformState(TS_TEXTURE0 + s));
+		}
+		st.world = target.transform(TS_WORLD);
+		st.view = target.transform(TS_VIEW);
+		st.projection = target.transform(TS_PROJECTION);
+		st.viewport = target.viewport();
+		std::memset(st.clipPlanes, 0, sizeof(st.clipPlanes));
+		st.fvf = 0;
+		st.vertexShader = st.pixelShader = ShaderHandle{ 0 };
+		st.stream = st.indices = BufferHandle{ 0 };
+		st.stride = st.baseVertex = 0;
+		st.renderTarget = target.renderTarget();
+		std::memset(&st.material, 0, sizeof(st.material));
+		std::memset(st.lights, 0, sizeof(st.lights));
+		for (uint32_t i = 0; i < MAX_LIGHTS; ++i)
+		{
+			st.lights[i].type = LIGHT_DIRECTIONAL;
+			st.lights[i].diffuse = Color4{ 1, 1, 1, 0 };
+			st.lights[i].direction = Vec3{ 0, 0, 1 };
+			st.lightEnabled[i] = false;
+		}
+	}
+	/// The digest of BYTES bytes at OFFSET of BUFFER's copy, 0 when the range
+	/// is not inside it (the draw the device refuses).
+	bool digestBuffer(BufferHandle buffer, uint64_t offset, uint64_t bytes, uint64_t &h) const
+	{
+		auto it = buffers.find(buffer.id);
+		if (!buffer.valid() || it == buffers.end() || bytes == 0 || offset > it->second.size() || bytes > it->second.size() - offset)
+			return false;
+		h = fnv1a64(it->second.data() + offset, size_t(bytes), h);
+		return true;
+	}
 };
 
 Recorder::Recorder(Device &target)
 	: m_target(target), m_impl(new Impl)
 {
+	m_impl->defaults(m_target);
 }
 
 Recorder::~Recorder() = default;
@@ -140,6 +221,9 @@ bool Recorder::reset(const PresentParams &p)
 	line("reset %ux%u %s z=%u windowed=%d interval=%u -> %d backBuffer=#%u depth=#%u", p.backBufferWidth, p.backBufferHeight,
 		formatName(p.backBufferFormat), unsigned(p.depthFormat), int(p.windowed), p.swapInterval, int(ok),
 		m_target.backBuffer().id, m_target.depthBuffer().id);
+	// A reset restores the default state (a failed one leaves the device as it was).
+	if (ok)
+		m_impl->defaults(m_target);
 	return ok;
 }
 void Recorder::beginScene() { line("beginScene"); m_target.beginScene(); }
@@ -165,14 +249,28 @@ TextureHandle Recorder::createTexture(const TextureDesc &d)
 void Recorder::destroyTexture(TextureHandle t)
 {
 	line("destroyTexture #%u", t.id);
-	for (TextureHandle &s : m_impl->textures)
+	for (TextureHandle &s : m_impl->st.textures)
 		if (s == t)
 			s = TextureHandle{ 0 };
 	m_target.destroyTexture(t);
+	m_impl->st.renderTarget = m_target.renderTarget();
 }
 LockedBox Recorder::lockTexture(TextureHandle t, uint32_t level, uint32_t face, const Box *region, uint32_t flags)
 {
 	const LockedBox b = m_target.lockTexture(t, level, face, region, flags);
+	if (b.data && (flags & LOCK_DISCARD))
+	{
+		// Undefined contents: zero them, so only what the caller writes is digested.
+		const TextureDesc d = m_target.textureDesc(t);
+		const Box e = m_target.levelExtent(t, level);
+		const Box r = region ? *region : Box{ 0, 0, e.right, e.bottom, 0, e.back };
+		const uint32_t unit = formatIsCompressed(d.format) ? 4 : 1;
+		const uint32_t slices = d.type == TextureType::Volume ? r.back - r.front : 1;
+		for (uint32_t z = 0; z < slices; ++z)
+			for (uint32_t y = 0; y < (r.bottom - r.top + unit - 1) / unit; ++y)
+				std::memset(static_cast<uint8_t *>(b.data) + size_t(z) * b.slicePitch + size_t(y) * b.pitch, 0,
+					(r.right - r.left + unit - 1) / unit * formatBytes(d.format));
+	}
 	if (region)
 		line("lockTexture #%u level=%u face=%u [%u,%u,%u,%u,%u,%u] flags=%x -> %s pitch=%u", t.id, level, face, region->left,
 			region->top, region->right, region->bottom, region->front, region->back, flags, b.data ? "ok" : "null", b.pitch);
@@ -231,34 +329,55 @@ BufferHandle Recorder::createBuffer(const BufferDesc &d)
 	const BufferHandle h = m_target.createBuffer(d);
 	static const char *const kinds[] = { "VERTEX", "INDEX16", "INDEX32" };
 	line("createBuffer %s size=%u usage=%x fvf=%x pool=%u -> #%u", kinds[unsigned(d.kind) % 3], d.size, d.usage, d.fvf, unsigned(d.pool), h.id);
+	if (h.valid())
+		m_impl->buffers[h.id].assign(d.size, 0);
 	return h;
 }
 void Recorder::destroyBuffer(BufferHandle b)
 {
 	line("destroyBuffer #%u", b.id);
-	if (m_impl->stream == b)
-		m_impl->stream = BufferHandle{ 0 };
-	if (m_impl->indices == b)
-		m_impl->indices = BufferHandle{ 0 };
+	if (m_impl->st.stream == b)
+		m_impl->st.stream = BufferHandle{ 0 };
+	if (m_impl->st.indices == b)
+		m_impl->st.indices = BufferHandle{ 0 };
+	m_impl->buffers.erase(b.id);
+	m_impl->bufferLocks.erase(b.id);
 	m_target.destroyBuffer(b);
 }
 void *Recorder::lockBuffer(BufferHandle b, uint32_t offset, uint32_t size, uint32_t flags)
 {
 	void *p = m_target.lockBuffer(b, offset, size, flags);
 	line("lockBuffer #%u offset=%u size=%u flags=%x -> %s", b.id, offset, size, flags, p ? "ok" : "null");
+	auto copy = m_impl->buffers.find(b.id);
+	if (!p || copy == m_impl->buffers.end() || offset > copy->second.size() || (size && size > copy->second.size() - offset))
+	{
+		if (p)
+			m_target.unlockBuffer(b);	// a range the recorder's copy does not have: refuse as the device would
+		m_impl->bufferLocks.erase(b.id);
+		return nullptr;
+	}
 	LockState s = {};
 	s.data = p;
-	s.size = size ? size : m_target.bufferDesc(b).size - offset;
+	s.offset = offset;
+	s.size = size ? size : uint32_t(copy->second.size()) - offset;
+	s.flags = flags;
 	m_impl->bufferLocks[b.id] = s;
-	return p;
+	if (flags & LOCK_DISCARD)
+		std::fill(copy->second.begin(), copy->second.end(), uint8_t(0));
+	return copy->second.data() + offset;
 }
 void Recorder::unlockBuffer(BufferHandle b)
 {
 	uint64_t digest = 0;
 	auto it = m_impl->bufferLocks.find(b.id);
-	if (it != m_impl->bufferLocks.end() && it->second.data)
+	auto copy = m_impl->buffers.find(b.id);
+	if (it != m_impl->bufferLocks.end() && copy != m_impl->buffers.end())
 	{
-		digest = fnv1a64(it->second.data, it->second.size);
+		const LockState &s = it->second;
+		const uint8_t *bytes = copy->second.data() + s.offset;
+		digest = fnv1a64(bytes, s.size);
+		if (!(s.flags & LOCK_READONLY))
+			std::memcpy(s.data, bytes, s.size);
 		m_impl->bufferLocks.erase(it);
 	}
 	line("unlockBuffer #%u data=%016llx", b.id, (unsigned long long)digest);
@@ -287,13 +406,24 @@ ShaderHandle Recorder::createPixelShader(const uint32_t *function)
 	line("createPixelShader code=%016llx -> #%u", (unsigned long long)tokenDigest(function, 0x0000ffffu), h.id);
 	return h;
 }
-void Recorder::destroyShader(ShaderHandle s) { line("destroyShader #%u", s.id); m_target.destroyShader(s); }
+void Recorder::destroyShader(ShaderHandle s)
+{
+	line("destroyShader #%u", s.id);
+	if (m_impl->st.vertexShader == s)
+		m_impl->st.vertexShader = ShaderHandle{ 0 };
+	if (m_impl->st.pixelShader == s)
+		m_impl->st.pixelShader = ShaderHandle{ 0 };
+	m_target.destroyShader(s);
+}
 
 // --- Targets and state ----------------------------------------------------------
 void Recorder::setRenderTarget(TextureHandle color, TextureHandle depth)
 {
 	line("setRenderTarget #%u depth=#%u", color.id, depth.id);
 	m_target.setRenderTarget(color, depth);
+	// D3D8 resets the viewport to the new target; the target says whether it took it.
+	m_impl->st.renderTarget = m_target.renderTarget();
+	m_impl->st.viewport = m_target.viewport();
 }
 void Recorder::setRenderState(RenderState s, uint32_t v)
 {
@@ -302,6 +432,8 @@ void Recorder::setRenderState(RenderState s, uint32_t v)
 		line("RS %s %u (%08x)", name, v, v);
 	else
 		line("RS %u %u (%08x)", unsigned(s), v, v);
+	if (s < RS_COUNT)
+		m_impl->st.rs[s] = v;
 	m_target.setRenderState(s, v);
 }
 void Recorder::setTextureStageState(uint32_t stage, TextureStageState s, uint32_t v)
@@ -313,13 +445,15 @@ void Recorder::setTextureStageState(uint32_t stage, TextureStageState s, uint32_
 		line("TSS %u %s %u (%08x)", stage, name, v, v);
 	else
 		line("TSS %u %u %u (%08x)", stage, unsigned(s), v, v);
+	if (stage < MAX_TEXTURE_STAGES && s < TSS_COUNT)
+		m_impl->st.tss[stage][s] = v;
 	m_target.setTextureStageState(stage, s, v);
 }
 void Recorder::setTexture(uint32_t stage, TextureHandle t)
 {
 	line("setTexture %u #%u", stage, t.id);
 	if (stage < MAX_TEXTURE_STAGES)
-		m_impl->textures[stage] = t;
+		m_impl->st.textures[stage] = t;
 	m_target.setTexture(stage, t);
 }
 void Recorder::setTransform(TransformState s, const Matrix4 &m)
@@ -330,47 +464,52 @@ void Recorder::setTransform(TransformState s, const Matrix4 &m)
 		for (int j = 0; j < 4; ++j)
 			n += std::snprintf(buf + n, sizeof(buf) - n, "%s%08x", (i | j) ? " " : "", bits(m.m[i][j]));
 	line("setTransform %u %s", unsigned(s), buf);
+	if (Matrix4 *slot = m_impl->transform(s))
+		*slot = m;
 	m_target.setTransform(s, m);
 }
 void Recorder::setMaterial(const Material &m)
 {
-	m_impl->material = m;
+	m_impl->st.material = m;
 	line("setMaterial %016llx", (unsigned long long)fnv1a64(&m, sizeof(m)));
 	m_target.setMaterial(m);
 }
 void Recorder::setLight(uint32_t index, const Light &l)
 {
 	if (index < MAX_LIGHTS)
-		m_impl->lights[index] = l;
+		m_impl->st.lights[index] = l;
 	line("setLight %u type=%u %016llx", index, unsigned(l.type), (unsigned long long)fnv1a64(&l, sizeof(l)));
 	m_target.setLight(index, l);
 }
 void Recorder::enableLight(uint32_t index, bool enable)
 {
 	if (index < MAX_LIGHTS)
-		m_impl->lightEnabled[index] = enable;
+		m_impl->st.lightEnabled[index] = enable;
 	line("enableLight %u %d", index, int(enable));
 	m_target.enableLight(index, enable);
 }
 void Recorder::setClipPlane(uint32_t index, const float p[4])
 {
 	line("setClipPlane %u %08x %08x %08x %08x", index, bits(p[0]), bits(p[1]), bits(p[2]), bits(p[3]));
+	if (index < MAX_CLIP_PLANES)
+		std::memcpy(m_impl->st.clipPlanes[index], p, sizeof(m_impl->st.clipPlanes[index]));
 	m_target.setClipPlane(index, p);
 }
 void Recorder::setViewport(const Viewport &v)
 {
 	line("setViewport %u %u %u %u %08x %08x", v.x, v.y, v.width, v.height, bits(v.minZ), bits(v.maxZ));
+	m_impl->st.viewport = v;
 	m_target.setViewport(v);
 }
 void Recorder::setFvf(uint32_t fvf)
 {
-	m_impl->fvf = fvf;
-	m_impl->vertexShader = ShaderHandle{ 0 };
+	m_impl->st.fvf = fvf;
+	m_impl->st.vertexShader = ShaderHandle{ 0 };
 	line("setFvf %x", fvf);
 	m_target.setFvf(fvf);
 }
-void Recorder::setVertexShader(ShaderHandle s) { m_impl->vertexShader = s; line("setVertexShader #%u", s.id); m_target.setVertexShader(s); }
-void Recorder::setPixelShader(ShaderHandle s) { m_impl->pixelShader = s; line("setPixelShader #%u", s.id); m_target.setPixelShader(s); }
+void Recorder::setVertexShader(ShaderHandle s) { m_impl->st.vertexShader = s; line("setVertexShader #%u", s.id); m_target.setVertexShader(s); }
+void Recorder::setPixelShader(ShaderHandle s) { m_impl->st.pixelShader = s; line("setPixelShader #%u", s.id); m_target.setPixelShader(s); }
 void Recorder::setVertexShaderConstants(uint32_t reg, const float *d, uint32_t count)
 {
 	line("setVertexShaderConstants %u %u %016llx", reg, count, (unsigned long long)fnv1a64(d, size_t(count) * 16));
@@ -384,14 +523,14 @@ void Recorder::setPixelShaderConstants(uint32_t reg, const float *d, uint32_t co
 void Recorder::setStreamSource(uint32_t stream, BufferHandle b, uint32_t stride)
 {
 	if (stream == 0)
-		m_impl->stream = b, m_impl->stride = stride;
+		m_impl->st.stream = b, m_impl->st.stride = stride;
 	line("setStreamSource %u #%u stride=%u", stream, b.id, stride);
 	m_target.setStreamSource(stream, b, stride);
 }
 void Recorder::setIndices(BufferHandle b, uint32_t base)
 {
-	m_impl->indices = b;
-	m_impl->baseVertex = base;
+	m_impl->st.indices = b;
+	m_impl->st.baseVertex = base;
 	line("setIndices #%u base=%u", b.id, base);
 	m_target.setIndices(b, base);
 }
@@ -405,6 +544,7 @@ void Recorder::clear(uint32_t flags, uint32_t color, float z, uint32_t stencil, 
 
 void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool userPointer, uint64_t geometryDigest)
 {
+	const Shadow &st = m_impl->st;
 	DrawRecord r = {};
 	r.sequence = uint32_t(m_lines.size() - 1);
 	r.type = type;
@@ -413,34 +553,31 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 	r.vertexCount = vertices > 0xffffffffu ? 0xffffffffu : uint32_t(vertices);
 	r.indexed = indexed;
 	r.userPointer = userPointer;
-	r.fvf = m_impl->vertexShader.valid() ? 0 : m_impl->fvf;
-	r.vertexShader = m_impl->vertexShader;
-	r.pixelShader = m_impl->pixelShader;
-	std::memcpy(r.textures, m_impl->textures, sizeof(r.textures));
-	r.renderTarget = m_target.renderTarget();
-	for (uint32_t s = 0; s < RS_COUNT; ++s)
-		r.renderStates[s] = m_target.renderState(RenderState(s));
-	for (uint32_t st = 0; st < MAX_TEXTURE_STAGES; ++st)
-		for (uint32_t s = 0; s < TSS_COUNT; ++s)
-			r.stageStates[st][s] = m_target.textureStageState(st, TextureStageState(s));
+	r.fvf = st.vertexShader.valid() ? 0 : st.fvf;
+	r.vertexShader = st.vertexShader;
+	r.pixelShader = st.pixelShader;
+	std::memcpy(r.textures, st.textures, sizeof(r.textures));
+	r.renderTarget = st.renderTarget;
+	std::memcpy(r.renderStates, st.rs, sizeof(r.renderStates));
+	std::memcpy(r.stageStates, st.tss, sizeof(r.stageStates));
 	uint64_t h = fnv1a64(r.renderStates, sizeof(r.renderStates));
 	h = fnv1a64(r.stageStates, sizeof(r.stageStates), h);
 	h = fnv1a64(r.textures, sizeof(r.textures), h);
-	static const TransformState transforms[] = { TS_WORLD, TS_VIEW, TS_PROJECTION, TransformState(16), TransformState(17),
-		TransformState(18), TransformState(19), TransformState(20), TransformState(21), TransformState(22), TransformState(23) };
-	for (TransformState t : transforms)
-	{
-		const Matrix4 m = m_target.transform(t);
-		h = fnv1a64(&m, sizeof(m), h);
-	}
-	h = fnv1a64(&m_impl->material, sizeof(m_impl->material), h);
+	h = fnv1a64(&st.world, sizeof(Matrix4), h);
+	h = fnv1a64(&st.view, sizeof(Matrix4), h);
+	h = fnv1a64(&st.projection, sizeof(Matrix4), h);
+	for (uint32_t i = 0; i < MAX_TEXTURE_STAGES; ++i)
+		h = fnv1a64(&st.texture[i], sizeof(Matrix4), h);
+	h = fnv1a64(&st.material, sizeof(st.material), h);
 	for (uint32_t i = 0; i < MAX_LIGHTS; ++i)
-		if (m_impl->lightEnabled[i])
-			h = fnv1a64(&m_impl->lights[i], sizeof(Light), h);
-	const Viewport vp = m_target.viewport();
-	h = fnv1a64(&vp, sizeof(vp), h);
+		if (st.lightEnabled[i])
+			h = fnv1a64(&st.lights[i], sizeof(Light), h);
+	h = fnv1a64(&st.viewport, sizeof(st.viewport), h);
 	h = fnv1a64(&r.fvf, sizeof(r.fvf), h);
 	h = fnv1a64(&r.renderTarget, sizeof(r.renderTarget), h);
+	for (uint32_t i = 0; i < MAX_CLIP_PLANES; ++i)
+		if (st.rs[RS_CLIPPLANEENABLE] & (1u << i))
+			h = fnv1a64(st.clipPlanes[i], sizeof(st.clipPlanes[i]), h);
 	r.stateDigest = h;
 	r.geometryDigest = geometryDigest;
 	m_draws.push_back(r);
@@ -448,17 +585,13 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 
 void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t count)
 {
-	uint64_t g = 0;
+	const Shadow &st = m_impl->st;
+	uint64_t g = 0xcbf29ce484222325ull;
 	const uint64_t n = primitiveVertexCount(type, count);
-	const uint64_t offset = uint64_t(startVertex) * m_impl->stride, bytes = n * m_impl->stride;
-	if (m_impl->stream.valid() && m_impl->stride && n && offset <= 0xffffffffu && bytes <= 0xffffffffu)
-		if (const void *p = m_target.lockBuffer(m_impl->stream, uint32_t(offset), uint32_t(bytes), LOCK_READONLY))
-		{
-			g = fnv1a64(p, size_t(bytes));
-			m_target.unlockBuffer(m_impl->stream);
-		}
+	if (!m_impl->digestBuffer(st.stream, uint64_t(startVertex) * st.stride, n * st.stride, g))
+		g = 0;
 	line("drawPrimitive %s start=%u count=%u fvf=%x vb=#%u stride=%u geometry=%016llx", primitiveTypeName(type), startVertex, count,
-		m_impl->fvf, m_impl->stream.id, m_impl->stride, (unsigned long long)g);
+		st.fvf, st.stream.id, st.stride, (unsigned long long)g);
 	recordDraw(type, count, false, false, g);
 	line("  state=%016llx", (unsigned long long)m_draws.back().stateDigest);
 	m_target.drawPrimitive(type, startVertex, count);
@@ -466,28 +599,16 @@ void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t 
 
 void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount, uint32_t startIndex, uint32_t count)
 {
+	const Shadow &st = m_impl->st;
 	uint64_t g = 0xcbf29ce484222325ull;
 	const uint64_t n = primitiveVertexCount(type, count);
-	const BufferDesc ibd = m_target.bufferDesc(m_impl->indices);
+	const BufferDesc ibd = m_target.bufferDesc(st.indices);
 	const unsigned isz = ibd.kind == BufferKind::Index32 ? 4 : 2;
-	const uint64_t indexOffset = uint64_t(startIndex) * isz, indexBytes = n * isz;
-	if (m_impl->indices.valid() && n && indexOffset <= 0xffffffffu && indexBytes <= 0xffffffffu)
-		if (const void *p = m_target.lockBuffer(m_impl->indices, uint32_t(indexOffset), uint32_t(indexBytes), LOCK_READONLY))
-		{
-			g = fnv1a64(p, size_t(indexBytes), g);
-			m_target.unlockBuffer(m_impl->indices);
-		}
-	const uint64_t vertexOffset = (uint64_t(m_impl->baseVertex) + minIndex) * m_impl->stride;
-	const uint64_t vertexBytes = uint64_t(vertexCount) * m_impl->stride;
-	if (m_impl->stream.valid() && m_impl->stride && vertexCount && vertexOffset <= 0xffffffffu && vertexBytes <= 0xffffffffu)
-		if (const void *p = m_target.lockBuffer(m_impl->stream, uint32_t(vertexOffset), uint32_t(vertexBytes), LOCK_READONLY))
-		{
-			g = fnv1a64(p, size_t(vertexBytes), g);
-			m_target.unlockBuffer(m_impl->stream);
-		}
+	m_impl->digestBuffer(st.indices, uint64_t(startIndex) * isz, n * isz, g);
+	m_impl->digestBuffer(st.stream, (uint64_t(st.baseVertex) + minIndex) * st.stride, uint64_t(vertexCount) * st.stride, g);
 	line("drawIndexedPrimitive %s min=%u vertices=%u start=%u count=%u fvf=%x vb=#%u stride=%u ib=#%u base=%u geometry=%016llx",
-		primitiveTypeName(type), minIndex, vertexCount, startIndex, count, m_impl->fvf, m_impl->stream.id, m_impl->stride,
-		m_impl->indices.id, m_impl->baseVertex, (unsigned long long)g);
+		primitiveTypeName(type), minIndex, vertexCount, startIndex, count, st.fvf, st.stream.id, st.stride,
+		st.indices.id, st.baseVertex, (unsigned long long)g);
 	recordDraw(type, count, true, false, g);
 	line("  state=%016llx", (unsigned long long)m_draws.back().stateDigest);
 	m_target.drawIndexedPrimitive(type, minIndex, vertexCount, startIndex, count);
@@ -499,13 +620,13 @@ void Recorder::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *v
 	// count the device refuses.
 	const uint64_t g = vertices && count <= m_target.caps().maxPrimitiveCount
 		? fnv1a64(vertices, size_t(primitiveVertexCount(type, count)) * stride) : 0;
-	line("drawPrimitiveUP %s count=%u fvf=%x stride=%u geometry=%016llx", primitiveTypeName(type), count, m_impl->fvf, stride,
+	line("drawPrimitiveUP %s count=%u fvf=%x stride=%u geometry=%016llx", primitiveTypeName(type), count, m_impl->st.fvf, stride,
 		(unsigned long long)g);
 	recordDraw(type, count, false, true, g);
 	line("  state=%016llx", (unsigned long long)m_draws.back().stateDigest);
 	// D3D8 unbinds stream 0 after a UP draw.
-	m_impl->stream = BufferHandle{ 0 };
-	m_impl->stride = 0;
+	m_impl->st.stream = BufferHandle{ 0 };
+	m_impl->st.stride = 0;
 	m_target.drawPrimitiveUP(type, count, vertices, stride);
 }
 

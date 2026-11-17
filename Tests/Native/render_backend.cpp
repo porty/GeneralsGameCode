@@ -1026,6 +1026,166 @@ void testHostileArguments(const char *only)
 	check(ran, "the hostile case named exists");
 }
 
+// A target like a GPU backend's: DISCARD locks hand out memory with stale or
+// uninitialized contents (here a pattern seeded per run), and buffers created
+// write-only cannot be locked for reading.
+class GpuLikeTarget final : public Device
+{
+public:
+	GpuLikeTarget(Device &d, uint8_t seed) : m_d(d), m_seed(seed) {}
+	uint32_t readLocksRefused = 0;
+	const AdapterIdentity &adapterIdentity() const override { return m_d.adapterIdentity(); }
+	const Caps &caps() const override { return m_d.caps(); }
+	unsigned displayModeCount() const override { return m_d.displayModeCount(); }
+	DisplayMode displayMode(unsigned i) const override { return m_d.displayMode(i); }
+	DisplayMode currentDisplayMode() const override { return m_d.currentDisplayMode(); }
+	bool supportsFormat(Format f, uint32_t u, TextureType t) const override { return m_d.supportsFormat(f, u, t); }
+	bool supportsDepthFormat(DepthFormat f) const override { return m_d.supportsDepthFormat(f); }
+	bool reset(const PresentParams &p) override { return m_d.reset(p); }
+	DeviceStatus status() override { return m_d.status(); }
+	void beginScene() override { m_d.beginScene(); }
+	void endScene() override { m_d.endScene(); }
+	void present() override { m_d.present(); }
+	void setGammaRamp(const GammaRamp &r) override { m_d.setGammaRamp(r); }
+	uint32_t availableTextureMemory() const override { return m_d.availableTextureMemory(); }
+	void evictManagedResources() override { m_d.evictManagedResources(); }
+	TextureHandle createTexture(const TextureDesc &d) override { return m_d.createTexture(d); }
+	void destroyTexture(TextureHandle t) override { m_d.destroyTexture(t); }
+	TextureDesc textureDesc(TextureHandle t) const override { return m_d.textureDesc(t); }
+	uint32_t textureLevels(TextureHandle t) const override { return m_d.textureLevels(t); }
+	Box levelExtent(TextureHandle t, uint32_t l) const override { return m_d.levelExtent(t, l); }
+	LockedBox lockTexture(TextureHandle t, uint32_t l, uint32_t f, const Box *r, uint32_t fl) override { return m_d.lockTexture(t, l, f, r, fl); }
+	void unlockTexture(TextureHandle t, uint32_t l, uint32_t f) override { m_d.unlockTexture(t, l, f); }
+	bool copyTexture(TextureHandle s, uint32_t sl, const Rect *r, TextureHandle d, uint32_t dl, int32_t x, int32_t y) override { return m_d.copyTexture(s, sl, r, d, dl, x, y); }
+	void setTextureLod(TextureHandle t, uint32_t l) override { m_d.setTextureLod(t, l); }
+	BufferHandle createBuffer(const BufferDesc &d) override { return m_d.createBuffer(d); }
+	void destroyBuffer(BufferHandle b) override { m_d.destroyBuffer(b); }
+	BufferDesc bufferDesc(BufferHandle b) const override { return m_d.bufferDesc(b); }
+	void *lockBuffer(BufferHandle b, uint32_t offset, uint32_t size, uint32_t flags) override
+	{
+		if ((flags & LOCK_READONLY) && (m_d.bufferDesc(b).usage & USAGE_WRITEONLY))
+		{
+			++readLocksRefused;
+			return nullptr;
+		}
+		uint8_t *p = static_cast<uint8_t *>(m_d.lockBuffer(b, offset, size, flags));
+		if (p && (flags & LOCK_DISCARD))
+		{
+			const uint32_t n = size ? size : m_d.bufferDesc(b).size - offset;
+			for (uint32_t i = 0; i < n; ++i)
+				p[i] = uint8_t(m_seed * 31 + i * 7);
+		}
+		return p;
+	}
+	void unlockBuffer(BufferHandle b) override { m_d.unlockBuffer(b); }
+	ShaderHandle createVertexShader(const uint32_t *d, const uint32_t *f) override { return m_d.createVertexShader(d, f); }
+	ShaderHandle createPixelShader(const uint32_t *f) override { return m_d.createPixelShader(f); }
+	void destroyShader(ShaderHandle s) override { m_d.destroyShader(s); }
+	TextureHandle backBuffer() const override { return m_d.backBuffer(); }
+	TextureHandle depthBuffer() const override { return m_d.depthBuffer(); }
+	void setRenderTarget(TextureHandle c, TextureHandle d) override { m_d.setRenderTarget(c, d); }
+	TextureHandle renderTarget() const override { return m_d.renderTarget(); }
+	TextureHandle depthStencil() const override { return m_d.depthStencil(); }
+	bool readPixels(TextureHandle t, uint8_t *p, uint32_t w, uint32_t h) override { return m_d.readPixels(t, p, w, h); }
+	void setRenderState(RenderState s, uint32_t v) override { m_d.setRenderState(s, v); }
+	uint32_t renderState(RenderState s) const override { return m_d.renderState(s); }
+	void setTextureStageState(uint32_t st, TextureStageState s, uint32_t v) override { m_d.setTextureStageState(st, s, v); }
+	uint32_t textureStageState(uint32_t st, TextureStageState s) const override { return m_d.textureStageState(st, s); }
+	void setTexture(uint32_t st, TextureHandle t) override { m_d.setTexture(st, t); }
+	void setTransform(TransformState s, const Matrix4 &m) override { m_d.setTransform(s, m); }
+	Matrix4 transform(TransformState s) const override { return m_d.transform(s); }
+	void setMaterial(const Material &m) override { m_d.setMaterial(m); }
+	void setLight(uint32_t i, const Light &l) override { m_d.setLight(i, l); }
+	void enableLight(uint32_t i, bool e) override { m_d.enableLight(i, e); }
+	void setClipPlane(uint32_t i, const float p[4]) override { m_d.setClipPlane(i, p); }
+	void setViewport(const Viewport &v) override { m_d.setViewport(v); }
+	Viewport viewport() const override { return m_d.viewport(); }
+	void setFvf(uint32_t f) override { m_d.setFvf(f); }
+	void setVertexShader(ShaderHandle s) override { m_d.setVertexShader(s); }
+	void setPixelShader(ShaderHandle s) override { m_d.setPixelShader(s); }
+	void setVertexShaderConstants(uint32_t r, const float *d, uint32_t c) override { m_d.setVertexShaderConstants(r, d, c); }
+	void setPixelShaderConstants(uint32_t r, const float *d, uint32_t c) override { m_d.setPixelShaderConstants(r, d, c); }
+	void setStreamSource(uint32_t s, BufferHandle b, uint32_t st) override { m_d.setStreamSource(s, b, st); }
+	void setIndices(BufferHandle b, uint32_t base) override { m_d.setIndices(b, base); }
+	void clear(uint32_t f, uint32_t c, float z, uint32_t s, const Rect *r, uint32_t n) override { m_d.clear(f, c, z, s, r, n); }
+	void drawPrimitive(PrimitiveType t, uint32_t s, uint32_t c) override { m_d.drawPrimitive(t, s, c); }
+	void drawIndexedPrimitive(PrimitiveType t, uint32_t mi, uint32_t vc, uint32_t si, uint32_t c) override { m_d.drawIndexedPrimitive(t, mi, vc, si, c); }
+	void drawPrimitiveUP(PrimitiveType t, uint32_t c, const void *v, uint32_t s) override { m_d.drawPrimitiveUP(t, c, v, s); }
+
+private:
+	Device &m_d;
+	uint8_t m_seed;
+};
+
+struct RecordedRun { uint64_t stream; std::vector<DrawRecord> draws; std::vector<std::string> lines; uint32_t readLocksRefused; uint64_t image; };
+
+/// A dynamic write-only vertex buffer filled through a DISCARD lock that
+/// writes only the first triangle of the range it locks, drawn; then a reset,
+/// a draw with nothing bound, a vertex shader destroyed while bound.
+RecordedRun recordDynamic(uint8_t seed)
+{
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(8, 8);
+	GpuLikeTarget gpu(*sw, seed);
+	Recorder rec(gpu);
+	RecordedRun out = {};
+	rec.setRenderState(RS_LIGHTING, 0);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	diffuseOnly(rec);
+	const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, 6 * sizeof(TLVertex), USAGE_WRITEONLY | USAGE_DYNAMIC, kTL, POOL_DEFAULT });
+	TLVertex *v = static_cast<TLVertex *>(rec.lockBuffer(vb, 0, 6 * sizeof(TLVertex), LOCK_DISCARD));
+	if (v)
+	{
+		v[0] = TLVertex{ 0, 0, 0.5f, 1, 0xffff0000 };
+		v[1] = TLVertex{ 8, 0, 0.5f, 1, 0xffff0000 };
+		v[2] = TLVertex{ 0, 8, 0.5f, 1, 0xffff0000 };
+	}
+	rec.unlockBuffer(vb);
+	rec.setFvf(kTL);
+	rec.setStreamSource(0, vb, sizeof(TLVertex));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	Image img = read(rec);
+	out.image = imageHash(img.rgba.data(), img.w, img.h);
+	// D3D8's Reset restores the default state: no FVF, no stream, no textures.
+	const TextureHandle t = makeTexture(rec, 1, 1, { 0xffffffff });
+	rec.setTexture(0, t);
+	rec.reset(PresentParams{ 8, 8, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr });
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	// A shader destroyed while bound is unbound.
+	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
+	const ShaderHandle sh = rec.createVertexShader(nullptr, vs);
+	rec.setFvf(kTL);
+	rec.setVertexShader(sh);
+	rec.destroyShader(sh);
+	rec.setStreamSource(0, vb, sizeof(TLVertex));
+	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	out.stream = rec.hash();
+	out.draws = rec.draws();
+	out.lines = rec.lines();
+	out.readLocksRefused = gpu.readLocksRefused;
+	return out;
+}
+
+void testRecorderTargets()
+{
+	std::printf("-- the recorder over a GPU-like target\n");
+	const RecordedRun a = recordDynamic(1), b = recordDynamic(2);
+	check(a.readLocksRefused == 0, "draw digests never read-lock the target (its write-only buffer refuses)");
+	check(a.stream == b.stream, "a DISCARD lock's unwritten bytes do not reach the stream (two targets' stale bytes differ)");
+	check(a.draws.size() == 3 && a.draws[0].geometryDigest != 0 && a.draws[0].geometryDigest == b.draws[0].geometryDigest,
+		"the first draw's geometry digest is of the bytes written through the lock");
+	check(a.image == b.image, "the device drew the written triangle the same way under both targets");
+	if (a.draws.size() == 3)
+	{
+		const DrawRecord &r = a.draws[1];
+		check(r.fvf == 0 && !r.textures[0].valid() && r.geometryDigest == 0, "after reset: the draw records no FVF, no texture, no geometry");
+		bool streamCleared = false;
+		for (const std::string &l : a.lines)
+			streamCleared = streamCleared || (l.rfind("drawPrimitive", 0) == 0 && l.find("vb=#0 stride=0") != std::string::npos);
+		check(streamCleared, "after reset: the draw line names no vertex buffer");
+		check(!a.draws[2].vertexShader.valid() && a.draws[2].fvf == kTL, "a destroyed vertex shader is no longer recorded as bound");
+	}
+}
+
 std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
 {
 	std::map<std::string, std::pair<std::string, std::string>> out;
@@ -1166,6 +1326,7 @@ int main(int argc, char **argv)
 	testLightingAndFog();
 	testMipmapsAndTransforms();
 	testHostileArguments(nullptr);
+	testRecorderTargets();
 	testRecorderAndGolden(golden, out, update);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

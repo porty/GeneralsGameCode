@@ -1,6 +1,7 @@
 #!/bin/sh
 # The CRC word dump (Common/CRCWordDump.h) through the driver, on the
-# synthetic map (--map: its frame-0 logic CRC is dumped): links planted at
+# synthetic map (--map --frames 120: the logic CRC of frame 100 is dumped in
+# every build; frame 0's only in non-debug builds): links planted at
 # the dump's names inside --root before the run must not be written through,
 # with RTS_HEADLESS_ISOLATION=off (the path guards alone) and under bwrap
 # (whose read-only mounts do not cover a hard link inside --root to a file
@@ -18,19 +19,19 @@ scratch=$(cd "$scratch" && pwd -P) || exit 2
 fail=0 ran=0
 kept="must not change"
 printf '%s\n' "$kept" > "$scratch/kept"
-links() {	# links ROOT OUTSIDE WORDS_KIND: plants the links, WORDS_KIND names the one at .f0.words
+links() {	# links ROOT OUTSIDE WORDS_KIND: plants the links, WORDS_KIND names the one at .f100.words
 	rm -rf "$1" "$2"
 	mkdir -p "$1/words" "$2"
 	printf '%s\n' "$kept" > "$2/symlinked"
 	printf '%s\n' "$kept" > "$2/hardlinked"
 	if [ "$3" = symlink ]; then
-		ln -s "$2/symlinked" "$1/words/crc.f0.words"
-		ln "$2/hardlinked" "$1/words/crc.f0.ctx"
+		ln -s "$2/symlinked" "$1/words/crc.f100.words"
+		ln "$2/hardlinked" "$1/words/crc.f100.ctx"
 	else
-		ln "$2/hardlinked" "$1/words/crc.f0.words"
-		ln -s "$2/symlinked" "$1/words/crc.f0.ctx"
+		ln "$2/hardlinked" "$1/words/crc.f100.words"
+		ln -s "$2/symlinked" "$1/words/crc.f100.ctx"
 	fi
-	ln -s "$2/created-through-a-link" "$1/words/crc.f0.2.words"
+	ln -s "$2/created-through-a-link" "$1/words/crc.f100.2.words"
 }
 plain() {	# a regular file, not a link, with one name
 	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1")" = 1 ]
@@ -38,8 +39,8 @@ plain() {	# a regular file, not a link, with one name
 run_case() {	# run_case ISOLATION WORDS_KIND
 	root="$scratch/root-$1-$2" outside="$scratch/outside-$1-$2" log="$scratch/out-$1-$2.txt"
 	links "$root" "$outside" "$2"
-	RTS_HEADLESS_ISOLATION=$1 RTS_CRC_DUMP_FRAME=0 RTS_CRC_DUMP_PREFIX="$root/words/crc" \
-		"$exe" --map --root "$root" --frames 3 > "$log" 2>&1
+	RTS_HEADLESS_ISOLATION=$1 RTS_CRC_DUMP_FRAME=100 RTS_CRC_DUMP_PREFIX="$root/words/crc" \
+		"$exe" --map --root "$root" --frames 120 > "$log" 2>&1
 	rc=$?
 	bad=
 	cmp -s "$scratch/kept" "$outside/symlinked" || bad="$bad the symbolic link's target was written;"
@@ -47,18 +48,18 @@ run_case() {	# run_case ISOLATION WORDS_KIND
 	[ "$(stat -c %h "$outside/hardlinked")" = 1 ] || bad="$bad the hard link is still there;"
 	[ -e "$outside/created-through-a-link" ] && bad="$bad the dangling link's target was created;"
 	[ $rc -eq 0 ] || bad="$bad the run failed (exit $rc);"
-	{ plain "$root/words/crc.f0.words" && [ -s "$root/words/crc.f0.words" ]; } || bad="$bad no new crc.f0.words;"
-	{ plain "$root/words/crc.f0.ctx" && grep -q ' end crc [0-9A-F]*$' "$root/words/crc.f0.ctx"; } || bad="$bad no new crc.f0.ctx;"
-	[ -L "$root/words/crc.f0.2.words" ] && bad="$bad the stale crc.f0.2.words link was left;"
+	{ plain "$root/words/crc.f100.words" && [ -s "$root/words/crc.f100.words" ]; } || bad="$bad no new crc.f100.words;"
+	{ plain "$root/words/crc.f100.ctx" && grep -q ' end crc [0-9A-F]*$' "$root/words/crc.f100.ctx"; } || bad="$bad no new crc.f100.ctx;"
+	[ -L "$root/words/crc.f100.2.words" ] && bad="$bad the stale crc.f100.2.words link was left;"
 	if [ "$1" = require ] && ! grep -q '^engine: isolation: bwrap' "$log"; then
 		bad="$bad the run was not isolated;"
 	fi
 	if [ -n "$bad" ]; then
-		echo "crc_dump_links_test: FAIL: isolation $1, $2 at crc.f0.words:$bad"
+		echo "crc_dump_links_test: FAIL: isolation $1, $2 at crc.f100.words:$bad"
 		tail -5 "$log"
 		fail=1
 	else
-		echo "crc_dump_links_test: isolation $1, $2 at crc.f0.words: nothing written through: ok"
+		echo "crc_dump_links_test: isolation $1, $2 at crc.f100.words: nothing written through: ok"
 	fi
 	ran=$((ran + 1))
 }

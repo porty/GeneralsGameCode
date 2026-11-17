@@ -127,6 +127,12 @@ add_test(NAME native_replay_object_check
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngine/Include/Common/MessageStream.h
   ${CMAKE_CURRENT_BINARY_DIR}/replay_object_check_test)
 set_tests_properties(native_replay_object_check PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "replay_object_check_test: FAIL")
+# The x87 comparison script's guards and verdicts with mock runners
+# (Tests/Native/Reference/x87/compare_replay_test.sh; no Wine needed, bwrap is).
+add_test(NAME native_x87_compare_replay_script
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Reference/x87/compare_replay_test.sh ${CMAKE_CURRENT_BINARY_DIR}/x87_compare_replay_test)
+set_tests_properties(native_x87_compare_replay_script PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+ FAIL_REGULAR_EXPRESSION "compare_replay_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)

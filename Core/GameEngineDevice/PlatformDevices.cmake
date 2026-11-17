@@ -1,9 +1,10 @@
 # The platform layer's devices for native builds (phase 1, renderer
 # independent): an SDL3 window with keyboard and mouse
 # (Source/SDL3Device, RTS_BUILD_SDL3_DEVICE) and an OpenAL Soft audio manager
-# (Source/OpenALDevice, RTS_BUILD_OPENAL_AUDIO). Both are off by default and
-# need the libraries (SDL3 and OpenAL Soft CMake packages). The Windows targets
-# do not use them; the Windows devices are unchanged.
+# (Source/OpenALDevice, RTS_BUILD_OPENAL_AUDIO; MP3 music through libmpg123).
+# Both are off by default and need the libraries (the SDL3 and OpenAL Soft CMake
+# packages, libmpg123 through pkg-config). The Windows targets do not use them;
+# the Windows devices are unchanged.
 #
 #   include(Core/GameEngineDevice/PlatformDevices.cmake)
 #   rts_add_platform_devices(TARGET ENGINE)
@@ -19,6 +20,8 @@ if(RTS_BUILD_SDL3_DEVICE)
 endif()
 if(RTS_BUILD_OPENAL_AUDIO)
  find_package(OpenAL REQUIRED CONFIG)
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(RTS_MPG123 REQUIRED IMPORTED_TARGET libmpg123)
 endif()
 
 set(RTS_PLATFORM_DEVICES_ROOT "${CMAKE_CURRENT_LIST_DIR}")
@@ -33,7 +36,9 @@ function(rts_add_platform_devices target engine)
    ${device}/SDL3Device/GameClient/SDL3Window.cpp)
  endif()
  if(RTS_BUILD_OPENAL_AUDIO)
-  list(APPEND sources ${device}/OpenALDevice/OpenALAudioManager.cpp)
+  list(APPEND sources
+   ${device}/OpenALDevice/OpenALAudioFile.cpp
+   ${device}/OpenALDevice/OpenALAudioManager.cpp)
  endif()
  if(NOT sources)
   return()
@@ -45,7 +50,7 @@ function(rts_add_platform_devices target engine)
   target_compile_definitions(${target} PUBLIC RTS_HAVE_SDL3_DEVICE=1)
  endif()
  if(RTS_BUILD_OPENAL_AUDIO)
-  target_link_libraries(${target} PUBLIC OpenAL::OpenAL)
+  target_link_libraries(${target} PUBLIC OpenAL::OpenAL PkgConfig::RTS_MPG123)
   target_compile_definitions(${target} PUBLIC RTS_HAVE_OPENAL_AUDIO=1)
  endif()
 endfunction()

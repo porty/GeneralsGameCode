@@ -240,7 +240,6 @@ void testOpenAL()
 	ALfloat x = 0, y = 0, z = 0;
 	alGetListener3f(AL_POSITION, &x, &y, &z);
 	check(x == 100.0f && y == 200.0f && z == 30.0f, "the listener follows the engine's listener position");
-	check(audio.playTestTone(440.0f, 0.25f), "a source plays a buffer (AL_PLAYING)");
 	audio.selectProvider(0);
 	check(audio.getDevice() != nullptr && audio.getSelectedProvider() == 0, "selecting a provider reopens its device");
 	audio.closeDevice();

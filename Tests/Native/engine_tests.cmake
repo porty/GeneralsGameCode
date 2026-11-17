@@ -212,6 +212,24 @@ if(TARGET native_platform_devices)
   set_tests_properties(native_openal_audio PROPERTIES TIMEOUT 120
    ENVIRONMENT "ALSOFT_DRIVERS=null;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The same over a retail install's audio, when it is installed
+  # (Tests/Native/retail_audio.sh: retail_guard.sh finds it, exit 77 without it
+  # or without a working bwrap): every audio file the audio INI names decoded,
+  # then a GUI click, a world sound, a speech line and a music track played on
+  # a loopback device. The install is only read (links to its archives, bwrap,
+  # a listing compared after the run). The Zero Hour build reads vanilla
+  # Generals' data too: the audio code and INI are Core's.
+  add_executable(native_retail_audio_test retail_audio.cpp $<TARGET_OBJECTS:native_platform_devices>)
+  rts_native_engine_test(native_retail_audio_test)
+  target_link_libraries(native_retail_audio_test PRIVATE native_platform_devices)
+  foreach(game zh generals)
+   add_test(NAME native_retail_${game}_audio
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_audio.sh ${game} $<TARGET_FILE:native_retail_audio_test>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_audio)
+   set_tests_properties(native_retail_${game}_audio PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "ALSOFT_DRIVERS=null"
+    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  endforeach()
  endif()
 endif()
 

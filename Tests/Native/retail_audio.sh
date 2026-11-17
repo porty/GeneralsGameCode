@@ -1,0 +1,48 @@
+#!/bin/sh
+# Runs native_retail_audio_test over a retail install's audio, or skips (exit
+# 77) when the install is absent or (on Linux) no working bwrap exists. The
+# install is only read: the test links its archives into a new run directory
+# below ROOT, runs (under bwrap) with the whole file system read-only except
+# that run directory, and this script checks that a listing of the install
+# (paths, sizes, modification times) is the same after the run.
+#
+#   retail_audio.sh zh|generals EXE ROOT
+set -u
+game=$1 exe=$2 root=$3
+. "$(dirname "$0")/retail_guard.sh"
+retail_find_data "$game"
+retail_require_isolation
+retail_check_root "$root"
+
+before=$(retail_listing) || exit 2
+run=$(retail_output_dir "$root") || exit 2
+mkdir -p "$run/home" "$run/tmp" || exit 2
+
+# With bwrap: verified first (the install not writable inside, the run directory writable).
+if [ "${RTS_HEADLESS_ISOLATION:-}" = require ]; then
+	isolate() { bwrap --ro-bind / / --dev /dev --proc /proc --bind "$run" "$run" --die-with-parent --unshare-net -- "$@"; }
+	isolate /bin/sh -c 'test -w "$1" && exit 3; test -w "$2" || exit 4; exit 0' sh "$data" "$run"
+	rc=$?
+	if [ $rc -ne 0 ]; then
+		echo "retail_audio: FAIL: the isolation did not verify (status $rc)"
+		rm -rf "$run"
+		exit 1
+	fi
+	echo "retail_audio: isolation: bwrap, the file system read-only except $run"
+else
+	isolate() { "$@"; }
+fi
+
+HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run"
+status=$?
+
+after=$(retail_listing) || exit 2
+# The run directory holds only links into the install and the user data: removed
+# without following links.
+rm -rf "$run"
+if [ "$before" != "$after" ]; then
+	echo "retail_audio: FAIL: the install at '$data' changed during the run"
+	exit 1
+fi
+echo "retail_audio: the install is unchanged"
+exit $status

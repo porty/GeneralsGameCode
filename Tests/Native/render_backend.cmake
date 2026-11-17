@@ -13,11 +13,19 @@ if(TARGET rts_render_backend)
    --out ${CMAKE_CURRENT_BINARY_DIR}/render_backend)
  set_tests_properties(native_render_backend PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
- # No C library transcendental in the backend (the pins must not depend on libm).
+ # Only the exact C library math functions in the backend (an allowlist: the
+ # pins must not depend on libm), and the check's own negative case: a library
+ # calling transcendentals it must fail on.
  add_test(NAME native_render_backend_no_libm
-  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/render_backend_no_libm.sh $<TARGET_FILE:rts_render_backend>)
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/render_backend_no_libm.sh $<TARGET_FILE:rts_render_backend> ${CMAKE_CXX_COMPILER})
  set_tests_properties(native_render_backend_no_libm PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
   FAIL_REGULAR_EXPRESSION "render_backend_no_libm: FAIL")
+ add_library(rts_render_backend_libm_probe STATIC render_backend_libm_probe.cpp)
+ add_dependencies(native_render_backend_test rts_render_backend_libm_probe)	# built with native_tests
+ add_test(NAME native_render_backend_no_libm_self_test
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/render_backend_no_libm.sh $<TARGET_FILE:rts_render_backend_libm_probe> ${CMAKE_CXX_COMPILER})
+ set_tests_properties(native_render_backend_no_libm_self_test PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
+  PASS_REGULAR_EXPRESSION "render_backend_no_libm: FAIL: .*acosh asinh atanh .*erf lgamma tgamma")
  # The enumerators and layouts against the D3D8 SDK headers and WW3D2's
  # formats, by a Windows cross compiler (skipped without one).
  find_program(RTS_RENDER_BACKEND_MINGW_CXX i686-w64-mingw32-g++)

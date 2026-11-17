@@ -10,6 +10,11 @@ add_test(NAME native_abi COMMAND native_abi_test)
 add_executable(native_endian_test endian.cpp)
 target_link_libraries(native_endian_test PRIVATE deps_utility)
 add_test(NAME native_endian COMMAND native_endian_test)
+# The CRC oracle (tools/crc_oracle.c; docs/headless-milestone.md, batch 23) on a
+# synthetic stream; native_retail_zh_crc_words runs it on a retail replay.
+add_executable(native_crc_oracle tools/crc_oracle.c)
+add_test(NAME native_crc_oracle COMMAND native_crc_oracle selftest)
+set_tests_properties(native_crc_oracle PROPERTIES TIMEOUT 30)
 add_test(NAME native_foundation COMMAND native_foundation_test)
 add_test(NAME native_startup_file COMMAND native_foundation_test --dbgcmd)
 set_tests_properties(native_startup_file PROPERTIES TIMEOUT 15)

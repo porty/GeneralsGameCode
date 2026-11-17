@@ -179,6 +179,15 @@ set_tests_properties(native_retail_zh_windows_replays PROPERTIES
  TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
 endif()
 
+# The CRC word dump and the CRC oracle on 366648.rep's first CRC check
+# (docs/headless-milestone.md, batch 23): the dumped words must reproduce the
+# CRC the engine computed; the oracle's verdicts are printed.
+add_test(NAME native_retail_zh_crc_words
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_crc_words.sh $<TARGET_FILE:native_headless_engine> $<TARGET_FILE:native_crc_oracle>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_crc_words ${CMAKE_CURRENT_SOURCE_DIR}/../../GeneralsReplays/GeneralsZH/1.04)
+set_tests_properties(native_retail_zh_crc_words PROPERTIES
+ TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "retail" FAIL_REGULAR_EXPRESSION "retail_crc_words.sh: FAIL")
+
 # Vanilla Generals (RTS_BUILD_GENERALS): the same device layer and driver over
 # the Generals engine objects (g_gameengine), and its retail tests
 # ($RTS_RETAIL_GENERALS_DIR or Steam's default library; skipped without it).

@@ -610,6 +610,7 @@ private:
 	StageCoords m_stageCoords[MAX_TEXTURE_STAGES];
 	unsigned m_activeStages = 0;
 	bool m_pretransformed = false;
+	bool m_affineProjection = true;	// table fog: z-based (affine) or w-based
 	Texture *m_rt = nullptr, *m_ds = nullptr;
 	int m_scissor[4];	// x0, y0, x1, y1 (exclusive)
 };
@@ -758,6 +759,8 @@ void SoftwareDeviceImpl::prepareDraw()
 {
 	const uint32_t fvf = m_fvf;
 	m_pretransformed = (fvf & FVF_POSITION_MASK) == FVF_XYZRHW;
+	m_affineProjection = m_projection.m[0][3] == 0.0f && m_projection.m[1][3] == 0.0f && m_projection.m[2][3] == 0.0f
+		&& m_projection.m[3][3] == 1.0f;
 	m_worldView = m_world * m_view;
 	m_wvp = m_worldView * m_projection;
 	// Normals: the inverse transpose of the world-view 3x3 (row vectors: n * M).
@@ -992,7 +995,7 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 	colorFromArgb(specularArgb, vspec);
 
 	float eye[3] = { 0, 0, 0 };
-	float n[3] = { 0, 0, 1 };
+	float n[3] = { 0, 0, 0 };	// no normal in the FVF: zero (lighting then has N.L = 0)
 	if (m_pretransformed)
 	{
 		o.x = pos[0];
@@ -1038,8 +1041,10 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 		for (uint32_t p = 0; p < MAX_CLIP_PLANES; ++p)
 			o.clip[p] = 1.0f;
 
-	// Lighting
-	if (m_rs[RS_LIGHTING] && !m_pretransformed && hasNormal)
+	// Lighting. Without a normal in the FVF D3D8 still lights, with N = 0:
+	// emissive and ambient terms only (the vertex color is a material source,
+	// not passed through).
+	if (m_rs[RS_LIGHTING] && !m_pretransformed)
 	{
 		const bool colorVertex = m_rs[RS_COLORVERTEX] != 0;
 		auto source = [&](uint32_t mcs, const Color4 &mat, float out[4]) {
@@ -1148,7 +1153,10 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 		const uint32_t vmode = m_rs[RS_FOGVERTEXMODE];
 		if (m_rs[RS_FOGTABLEMODE] == FOG_NONE && vmode != FOG_NONE && !m_pretransformed)
 		{
-			const float dist = m_rs[RS_RANGEFOGENABLE] ? std::sqrt(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]) : eye[2];
+			// The distance from the eye: |z| (Wine: abs(ec_pos.z)); camera space
+			// looks down +z for a left-handed camera and -z for W3D's
+			// right-handed one, and both fog alike.
+			const float dist = m_rs[RS_RANGEFOGENABLE] ? std::sqrt(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]) : std::fabs(eye[2]);
 			const float start = asFloat(m_rs[RS_FOGSTART]), end = asFloat(m_rs[RS_FOGEND]), density = asFloat(m_rs[RS_FOGDENSITY]);
 			if (vmode == FOG_LINEAR)
 				o.fog = end != start ? (end - dist) / (end - start) : 1.0f;
@@ -1162,11 +1170,20 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 			o.fog = o.specular[3];	// D3D8: without vertex fog the specular alpha is the fog factor
 	}
 
-	// Texture coordinates per stage
+	// Texture coordinates per stage. Generation (TCI_*) and the texture
+	// matrices (TTFF_COUNTn) are vertex processing, which pretransformed
+	// vertices bypass: theirs pass through from the set the low word names
+	// (Wine: compute_texture_matrix returns identity for transformed
+	// vertices). The PROJECTED divide happens at rasterization, for both.
 	for (unsigned s = 0; s < m_activeStages; ++s)
 	{
 		const uint32_t tci = m_tss[s][TSS_TEXCOORDINDEX];
 		float in[4];
+		if (m_pretransformed)
+		{
+			std::memcpy(o.tex[s], vin[(tci & 0xffff) & 7], 16);
+			continue;
+		}
 		switch (tci & 0xffff0000u)
 		{
 		case TCI_CAMERASPACEPOSITION:
@@ -1804,8 +1821,12 @@ void SoftwareDeviceImpl::shadePixel(int px, int py, const double l[3], const Scr
 		const uint32_t tmode = m_rs[RS_FOGTABLEMODE];
 		if (tmode != FOG_NONE)
 		{
-			// Pixel fog on the eye distance (1/rhw for a perspective projection).
-			const float dist = ws > 0.0 ? float(1.0 / (l[0] * v[0].rhw + l[1] * v[1].rhw + l[2] * v[2].rhw)) : 0.0f;
+			// Pixel fog on the eye distance w (1/rhw) when the projection is a
+			// perspective one, else on the depth value z (D3D8's w-based and
+			// z-based fog; the projection set decides for pretransformed
+			// vertices too).
+			const float dist = m_affineProjection ? float(depth)
+				: (ws > 0.0 ? float(1.0 / (l[0] * v[0].rhw + l[1] * v[1].rhw + l[2] * v[2].rhw)) : 0.0f);
 			const float start = asFloat(m_rs[RS_FOGSTART]), end = asFloat(m_rs[RS_FOGEND]), density = asFloat(m_rs[RS_FOGDENSITY]);
 			if (tmode == FOG_LINEAR)
 				f = end != start ? (end - dist) / (end - start) : 1.0f;
@@ -1870,8 +1891,12 @@ void SoftwareDeviceImpl::shadePixel(int px, int py, const double l[3], const Scr
 	if (m_rs[RS_ALPHABLENDENABLE])
 	{
 		float sf[4], df[4];
-		blendFactor(m_rs[RS_SRCBLEND], color, dst, sf, true);
-		blendFactor(m_rs[RS_DESTBLEND], color, dst, df, false);
+		const uint32_t srcBlend = m_rs[RS_SRCBLEND];
+		blendFactor(srcBlend, color, dst, sf, true);
+		// BOTHSRCALPHA / BOTHINVSRCALPHA as the source factor set the
+		// destination factor too, whatever DESTBLEND says (D3D8).
+		const bool both = srcBlend == BLEND_BOTHSRCALPHA || srcBlend == BLEND_BOTHINVSRCALPHA;
+		blendFactor(both ? srcBlend : m_rs[RS_DESTBLEND], color, dst, df, false);
 		for (int k = 0; k < 4; ++k)
 		{
 			const float s = color[k] * sf[k], d = dst[k] * df[k];

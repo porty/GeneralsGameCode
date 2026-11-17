@@ -364,6 +364,23 @@ void testBlendAlphaDepthStencil()
 	Image img = read(*d);
 	// a = 128/255: r = a -> 128, b = 1 - a -> 127, alpha = a*a + (1 - a) -> 191
 	check(img.at(2, 2) == 0xbf80007f, "SRCALPHA / INVSRCALPHA over blue");
+	// BOTHSRCALPHA as the source factor sets both factors: DESTBLEND is ignored.
+	auto both = device(4, 4);
+	both->clear(CLEAR_TARGET, 0xff0000ff, 1, 0, nullptr, 0);
+	diffuseOnly(*both);
+	both->setRenderState(RS_ALPHABLENDENABLE, 1);
+	both->setRenderState(RS_SRCBLEND, BLEND_BOTHSRCALPHA);
+	both->setRenderState(RS_DESTBLEND, BLEND_ZERO);
+	quadTL(*both, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0x80ff0000);
+	img = read(*both);
+	check(img.at(2, 2) == 0xbf80007f, "SRCBLEND BOTHSRCALPHA overrides DESTBLEND ZERO: SRCALPHA / INVSRCALPHA");
+	both->clear(CLEAR_TARGET, 0xff0000ff, 1, 0, nullptr, 0);
+	both->setRenderState(RS_SRCBLEND, BLEND_BOTHINVSRCALPHA);
+	both->setRenderState(RS_DESTBLEND, BLEND_ONE);
+	quadTL(*both, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0x80ff0000);
+	img = read(*both);
+	// a = 128/255: red * (1 - a) = 127, blue * a = 128; alpha a * (1 - a) + 1 * a = 0.752 -> 192
+	check(img.at(2, 2) == 0xc07f0080, "SRCBLEND BOTHINVSRCALPHA overrides DESTBLEND ONE: INVSRCALPHA / SRCALPHA");
 
 	auto a = device(4, 4);
 	diffuseOnly(*a);
@@ -504,6 +521,71 @@ void testLightingAndFog()
 	f->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, fq, sizeof(CVertex));
 	img = read(*f);
 	check(img.at(8, 8) == 0xff808080, "linear vertex fog halfway: black vertices turn mid gray");
+	// W3D's camera is right-handed: camera space looks down -z, so eye z is
+	// negative in front of it. D3D8 fogs on the distance |z| (Wine:
+	// abs(ec_pos.z)), not on the signed z, which would clamp to no fog.
+	auto rh = device(16, 16);
+	Matrix4 prh = {};	// D3DXMatrixPerspectiveFovRH(pi/2, 1, 1, 100)
+	prh.m[0][0] = prh.m[1][1] = 1.0f;
+	prh.m[2][2] = 100.0f / (1.0f - 100.0f);
+	prh.m[2][3] = -1.0f;
+	prh.m[3][2] = 100.0f / (1.0f - 100.0f);
+	rh->setTransform(TS_PROJECTION, prh);
+	rh->setRenderState(RS_FOGENABLE, 1);
+	rh->setRenderState(RS_FOGVERTEXMODE, FOG_LINEAR);
+	rh->setRenderState(RS_FOGCOLOR, 0xffffffff);
+	rh->setRenderState(RS_FOGSTART, bitsOf(0.0f));
+	rh->setRenderState(RS_FOGEND, bitsOf(10.0f));
+	const CVertex rq[4] = { { -5, -5, -5, 0xff000000 }, { 5, -5, -5, 0xff000000 }, { -5, 5, -5, 0xff000000 }, { 5, 5, -5, 0xff000000 } };
+	rh->setFvf(kC);
+	rh->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, rq, sizeof(CVertex));
+	img = read(*rh);
+	check(img.at(8, 8) == 0xff808080, "right-handed camera (eye z = -5): linear vertex fog on |z| is halfway");
+	// Table (pixel) fog: eye distance w for a perspective projection, the
+	// depth value z for an affine one (D3D8's z-based fog; Wine's ortho_fog).
+	rh->setRenderState(RS_FOGVERTEXMODE, FOG_NONE);
+	rh->setRenderState(RS_FOGTABLEMODE, FOG_LINEAR);
+	rh->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	rh->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, rq, sizeof(CVertex));
+	img = read(*rh);
+	check(img.at(8, 8) == 0xff808080, "table fog, perspective projection: on w = 5 of 10, halfway");
+	auto af = device(4, 4);	// identity projection: affine, depth = z
+	af->setRenderState(RS_FOGENABLE, 1);
+	af->setRenderState(RS_FOGTABLEMODE, FOG_LINEAR);
+	af->setRenderState(RS_FOGCOLOR, 0xffffffff);
+	af->setRenderState(RS_FOGSTART, bitsOf(0.0f));
+	af->setRenderState(RS_FOGEND, bitsOf(1.0f));
+	const CVertex aq[4] = { { -1, 1, 0.5f, 0xff000000 }, { 1, 1, 0.5f, 0xff000000 }, { -1, -1, 0.5f, 0xff000000 }, { 1, -1, 0.5f, 0xff000000 } };
+	af->setFvf(kC);
+	af->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, aq, sizeof(CVertex));
+	img = read(*af);
+	check(img.at(1, 1) == 0xff808080, "table fog, affine projection: on the depth z = 0.5 of 0..1, halfway (not 1/rhw = 1)");
+
+	// Lighting on with no normal in the FVF: D3D8 lights with a zero dot
+	// product, so only emissive and ambient remain; the vertex color is a
+	// material source, not passed through.
+	auto nn = device(4, 4);
+	nn->setRenderState(RS_LIGHTING, 1);
+	nn->setRenderState(RS_AMBIENT, 0);
+	nn->setFvf(kC);
+	const CVertex red[4] = { { -1, 1, 0.5f, 0xffff0000 }, { 1, 1, 0.5f, 0xffff0000 }, { -1, -1, 0.5f, 0xffff0000 }, { 1, -1, 0.5f, 0xffff0000 } };
+	nn->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff0000ff, 1, 0, nullptr, 0);
+	nn->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, red, sizeof(CVertex));
+	img = read(*nn);
+	check(img.at(1, 1) == 0xff000000, "lit, no normal, no lights, ambient 0: a red vertex color gives black");
+	Light amb = {};
+	amb.type = LIGHT_DIRECTIONAL;
+	amb.ambient = Color4{ 0.5f, 0.5f, 0.5f, 1 };
+	amb.diffuse = Color4{ 1, 1, 1, 1 };
+	amb.direction = Vec3{ 0, 0, 1 };
+	nn->setLight(0, amb);
+	nn->enableLight(0, true);
+	Material am = {};
+	am.ambient = Color4{ 1, 1, 1, 1 };
+	nn->setMaterial(am);
+	nn->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, red, sizeof(CVertex));
+	img = read(*nn);
+	check(img.at(1, 1) == 0xff808080, "lit, no normal: a light's ambient term remains, its diffuse term is zero");
 	// Pretransformed vertices without vertex fog: the specular alpha is the fog factor.
 	auto s = device(4, 4);
 	s->setRenderState(RS_FOGENABLE, 1);
@@ -540,21 +622,50 @@ void testMipmapsAndTransforms()
 		std::snprintf(what, sizeof(what), "8x8 texture on %ux%u pixels samples level %u", size, size, size == 8 ? 0 : (size == 4 ? 1 : 2));
 		check(img.at(0, 0) == expected, what);
 	}
-	// D3D's 2D texture transform takes its translation from the third row.
+	// D3D's 2D texture transform takes its translation from the third row. It
+	// is vertex processing: untransformed (FVF_XYZ) vertices only.
 	auto d = device(2, 2);
 	const TextureHandle t = makeTexture(*d, 2, 1, { 0xffff0000, 0xff00ff00 });
 	d->setTexture(0, t);
 	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
-	quadTLT(*d, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff, 0.25f, 0.5f, 0.25f, 0.5f);
+	// Identity transforms: clip space is the position; the quad covers the target.
+	struct XT { float x, y, z; uint32_t diffuse; float u, v; };
+	const XT xq[4] = { { -1, 1, 0.5f, 0xffffffff, 0.25f, 0.5f }, { 1, 1, 0.5f, 0xffffffff, 0.25f, 0.5f },
+		{ -1, -1, 0.5f, 0xffffffff, 0.25f, 0.5f }, { 1, -1, 0.5f, 0xffffffff, 0.25f, 0.5f } };
+	const uint32_t kXT = FVF_XYZ | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT);
+	d->setFvf(kXT);
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, xq, sizeof(XT));
 	Image img = read(*d);
 	check(img.at(0, 0) == 0xffff0000, "u = 0.25 samples the left texel");
 	Matrix4 m = Matrix4::identity();
 	m.m[2][0] = 0.5f;
 	d->setTransform(TransformState(TS_TEXTURE0), m);
 	d->setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, TTFF_COUNT2);
+	d->setFvf(kXT);
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, xq, sizeof(XT));
+	img = read(*d);
+	check(img.at(0, 0) == 0xff00ff00, "XYZ vertices: COUNT2 transform translating u by 0.5 (row 3) samples the right texel");
+	// Pretransformed (XYZRHW) vertices bypass vertex processing: D3D8 neither
+	// applies the texture matrix nor generates coordinates for them (Wine's
+	// compute_texture_matrix returns identity for transformed vertices).
 	quadTLT(*d, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff, 0.25f, 0.5f, 0.25f, 0.5f);
 	img = read(*d);
-	check(img.at(0, 0) == 0xff00ff00, "COUNT2 transform translating u by 0.5 (row 3) samples the right texel");
+	check(img.at(0, 0) == 0xffff0000, "XYZRHW vertices: the COUNT2 texture transform is not applied");
+	d->setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, TTFF_DISABLE);
+	d->setTextureStageState(0, TSS_TEXCOORDINDEX, TCI_CAMERASPACEPOSITION | 0);
+	quadTLT(*d, -0.5f, -0.5f, 1.5f, 1.5f, 0xffffffff, 0.75f, 0.5f, 0.75f, 0.5f);
+	img = read(*d);
+	check(img.at(0, 0) == 0xff00ff00, "XYZRHW vertices: TCI_CAMERASPACEPOSITION is ignored, set 0 passes through");
+	d->setTextureStageState(0, TSS_TEXCOORDINDEX, 0);
+	// The PROJECTED divide is the rasterizer's: it still applies.
+	struct TLT3 { float x, y, z, rhw; uint32_t diffuse; float u, v, q; };
+	const TLT3 pq[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffffffff, 0.375f, 0.25f, 0.5f }, { 1.5f, -0.5f, 0.5f, 1, 0xffffffff, 0.375f, 0.25f, 0.5f },
+		{ -0.5f, 1.5f, 0.5f, 1, 0xffffffff, 0.375f, 0.25f, 0.5f }, { 1.5f, 1.5f, 0.5f, 1, 0xffffffff, 0.375f, 0.25f, 0.5f } };
+	d->setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, TTFF_COUNT3 | TTFF_PROJECTED);
+	d->setFvf(FVF_XYZRHW | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, pq, sizeof(TLT3));
+	img = read(*d);
+	check(img.at(0, 0) == 0xff00ff00, "XYZRHW vertices: COUNT3 | PROJECTED divides u by q (0.375 / 0.5 = 0.75)");
 }
 
 // The composite scene: perspective, lighting, a mipmapped bilinear checker, an

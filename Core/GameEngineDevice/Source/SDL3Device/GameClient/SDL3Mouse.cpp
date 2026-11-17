@@ -23,14 +23,20 @@
 
 #include <SDL3/SDL.h>
 
+#include <cmath>
+
+static_assert(SDL_SYSTEM_CURSOR_COUNT <= 32, "SDL3Mouse::MAX_SYSTEM_CURSORS is too small");
+
 SDL3Mouse::SDL3Mouse() :
-	m_head(0), m_count(0), m_window(nullptr), m_arrow(nullptr), m_hand(nullptr), m_crosshair(nullptr), m_wait(nullptr)
+	m_head(0), m_count(0), m_window(nullptr), m_lostFocus(FALSE), m_osCursorShown(FALSE), m_osCursor(NONE)
 {
+	for (SDL_Cursor *&c : m_systemCursors)
+		c = nullptr;
 }
 
 SDL3Mouse::~SDL3Mouse()
 {
-	for (SDL_Cursor *c : { m_arrow, m_hand, m_crosshair, m_wait })
+	for (SDL_Cursor *c : m_systemCursors)
 		if (c)
 			SDL_DestroyCursor(c);
 }
@@ -47,44 +53,97 @@ void SDL3Mouse::initDevice()
 	m_inputMovesAbsolute = TRUE;
 }
 
-void SDL3Mouse::initCursorResources()
+Int SDL3Mouse::systemCursorFor(MouseCursor cursor)
 {
-	if (m_arrow == nullptr)
-	{
-		m_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-		m_hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
-		m_crosshair = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
-		m_wait = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
-	}
-}
-
-void SDL3Mouse::setCursor(MouseCursor cursor)
-{
-	// The game's animated cursors need the renderer; until then, system cursors.
-	Mouse::setCursor(cursor);
-	SDL_Cursor *c = m_arrow;
 	switch (cursor)
 	{
-		case NONE: SDL_HideCursor(); return;
-		case CROSS: case ATTACK_OBJECT: case FORCE_ATTACK_GROUND: case FORCE_ATTACK_OBJECT: c = m_crosshair; break;
-		case SELECTING: case MOVETO: case ATTACKMOVETO: c = m_hand; break;
-		default: break;
+		case NORMAL:
+		case ARROW:
+		case BUILD_PLACEMENT:
+			return SDL_SYSTEM_CURSOR_DEFAULT;
+		case SCROLL:
+			return SDL_SYSTEM_CURSOR_MOVE;
+		case CROSS:
+		case ATTACK_OBJECT:
+		case FORCE_ATTACK_OBJECT:
+		case FORCE_ATTACK_GROUND:
+		case SNIPE_VEHICLE:
+		case LASER_GUIDED_MISSILES:
+		case FIRE_FLAME:
+		case FIRE_BOMB:
+		case PARTICLE_UPLINK_CANNON:
+			return SDL_SYSTEM_CURSOR_CROSSHAIR;
+		case INVALID_BUILD_PLACEMENT:
+		case GENERIC_INVALID:
+		case STAB_ATTACK_INVALID:
+		case PLACE_CHARGE_INVALID:
+		case OUTRANGE:
+			return SDL_SYSTEM_CURSOR_NOT_ALLOWED;
+		default:
+			// Orders on a target (move, enter, repair, capture, ...).
+			return SDL_SYSTEM_CURSOR_POINTER;
 	}
-	if (c)
-		SDL_SetCursor(c);
-	if (m_visible)
-		SDL_ShowCursor();
 }
 
+SDL_Cursor *SDL3Mouse::cursorFor(MouseCursor cursor)
+{
+	const Int id = systemCursorFor(cursor);
+	if (id < 0 || id >= MAX_SYSTEM_CURSORS)
+		return nullptr;
+	// Created on first use (SDL's dummy video driver has none: null).
+	if (m_systemCursors[id] == nullptr)
+		m_systemCursors[id] = SDL_CreateSystemCursor(SDL_SystemCursor(id));
+	return m_systemCursors[id];
+}
+
+void SDL3Mouse::initCursorResources()
+{
+	// Win32Mouse loads every .ANI cursor here; the system cursors are made on first use.
+}
+
+// Win32Mouse::setCursor.
+void SDL3Mouse::setCursor(MouseCursor cursor)
+{
+	Mouse::setCursor(cursor);
+	// The cursor is not the game's while another window has the focus.
+	if (m_lostFocus)
+		return;
+	if (cursor == NONE || !m_visible)
+	{
+		SDL_HideCursor();
+		m_osCursorShown = FALSE;
+	}
+	else
+	{
+		if (SDL_Cursor *c = cursorFor(cursor))
+			SDL_SetCursor(c);
+		SDL_ShowCursor();
+		m_osCursorShown = TRUE;
+		m_osCursor = cursor;
+	}
+	m_currentCursor = cursor;
+}
+
+// Win32Mouse::setVisibility: the current cursor again, shown or hidden.
 void SDL3Mouse::setVisibility(Bool visible)
 {
 	Mouse::setVisibility(visible);
-	if (visible)
-		SDL_ShowCursor();
-	else
-		SDL_HideCursor();
+	SDL3Mouse::setCursor(getMouseCursor());
 }
 
+void SDL3Mouse::loseFocus()
+{
+	Mouse::loseFocus();
+	m_lostFocus = TRUE;
+}
+
+void SDL3Mouse::regainFocus()
+{
+	Mouse::regainFocus();
+	m_lostFocus = FALSE;
+}
+
+// Win32Mouse::capture: confined to the window (ClipCursor to the client area there).
 void SDL3Mouse::capture()
 {
 	if (m_window && SDL_SetWindowMouseGrab(m_window, true))
@@ -93,7 +152,7 @@ void SDL3Mouse::capture()
 
 void SDL3Mouse::releaseCapture()
 {
-	if (m_window && SDL_SetWindowMouseGrab(m_window, false))
+	if (m_window == nullptr || SDL_SetWindowMouseGrab(m_window, false))
 		onCursorCaptured(FALSE);
 }
 
@@ -105,6 +164,12 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 	io.pos.x = io.pos.y = 0;
 	io.deltaPos.x = io.deltaPos.y = 0;
 	io.wheelPos = 0;
+	io.time = 0;
+	// SDL reports window coordinates; the engine works in pixels (they differ on high density displays).
+	const Real density = m_window ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
+	const Real scale = density > 0.0f ? density : 1.0f;
+	Real x = 0.0f, y = 0.0f;
+	Uint64 timestamp = 0;
 	switch (event.type)
 	{
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -112,7 +177,8 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 		{
 			// As Win32Mouse::translateEvent: down, up, or a double click. Windows
 			// sends WM_*BUTTONDBLCLK for the second click of a pair and a plain down
-			// for the third, so even click counts are double clicks.
+			// for the third, so even click counts are double clicks. Other buttons
+			// (X1, X2) are not the game's, as on Windows.
 			const Bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
 			const MouseButtonState state = down ? ((event.button.clicks % 2) == 0 ? MBS_DoubleClick : MBS_Down) : MBS_Up;
 			if (event.button.button == SDL_BUTTON_LEFT)
@@ -123,31 +189,36 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 				io.middleState = state;
 			else
 				return FALSE;
-			io.pos.x = (Int)event.button.x;
-			io.pos.y = (Int)event.button.y;
-			io.time = (UnsignedInt)SDL_NS_TO_MS(event.button.timestamp);
+			x = event.button.x;
+			y = event.button.y;
+			timestamp = event.button.timestamp;
 			break;
 		}
 		case SDL_EVENT_MOUSE_MOTION:
-			io.pos.x = (Int)event.motion.x;
-			io.pos.y = (Int)event.motion.y;
-			io.time = (UnsignedInt)SDL_NS_TO_MS(event.motion.timestamp);
+			x = event.motion.x;
+			y = event.motion.y;
+			timestamp = event.motion.timestamp;
 			break;
 		case SDL_EVENT_MOUSE_WHEEL:
 		{
 			// Windows reports WHEEL_DELTA (120) per notch, positive away from the user.
 			const Real notches = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
-			io.wheelPos = (Int)(notches * 120.0f);
-			io.pos.x = (Int)event.wheel.mouse_x;
-			io.pos.y = (Int)event.wheel.mouse_y;
-			io.time = (UnsignedInt)SDL_NS_TO_MS(event.wheel.timestamp);
+			io.wheelPos = Int(std::lround(notches * 120.0f));
+			if (io.wheelPos == 0)
+				return FALSE;
+			x = event.wheel.mouse_x;
+			y = event.wheel.mouse_y;
+			timestamp = event.wheel.timestamp;
 			break;
 		}
 		default:
 			return FALSE;
 	}
+	io.pos.x = Int(std::floor(x * scale));
+	io.pos.y = Int(std::floor(y * scale));
+	io.time = UnsignedInt(SDL_NS_TO_MS(timestamp));
 	if (m_count == QUEUE_SIZE)
-		return FALSE;
+		return FALSE;	// as Win32Mouse::addWin32Event: a full buffer loses the event
 	m_queue[(m_head + m_count) % QUEUE_SIZE] = io;
 	++m_count;
 	return TRUE;

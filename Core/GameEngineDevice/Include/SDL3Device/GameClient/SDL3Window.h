@@ -18,14 +18,38 @@
 
 // The game window of the SDL3 platform layer (native builds,
 // RTS_BUILD_SDL3_DEVICE): creates the SDL window (WinMain's
-// initializeAppWindows role) and pumps SDL's events into the keyboard and mouse
-// (the window procedure's role). Renderer independent: the window has no
-// graphics API attached yet. Without a display, SDL's "dummy" video driver
-// works (SDL_VIDEO_DRIVER=dummy), which the tests use.
+// initializeAppWindows role) and pumps SDL's events (the window procedure's
+// role, WinMain.cpp's WndProc, case by case):
+//
+// - keys to the keyboard, mouse buttons, motion and wheel to the mouse; motion
+//   is dropped while the window is inactive, and motion or wheel outside the
+//   window is dropped too (motion then tells the mouse the cursor left);
+// - focus gained / lost: the keyboard's keys reset, the mouse regains / loses
+//   focus (releasing or re-taking its capture), the engine becomes active or
+//   inactive, the audio is muted or unmuted (MuteAudioReason_WindowFocus) and
+//   the cursor restored;
+// - the cursor entering / leaving the window, the window moving or resizing:
+//   the mouse's capture rules are re-evaluated;
+// - a close request or SDL_EVENT_QUIT: quitRequested(), and as WM_CLOSE the
+//   engine's quit (MSG_META_DEMO_INSTANT_QUIT when the message stream takes
+//   messages, else GameEngine::setQuitting).
+//
+// - text: what WM_CHAR does through the IME manager on Windows. While a text
+//   gadget holds the (native, null) IME manager's attachment, SDL's text input
+//   is on and each committed character of 32 or more, and Enter (WM_CHAR's
+//   VK_RETURN), goes to that window as GWM_IME_CHAR; otherwise text input is
+//   off. Compositions in progress (SDL_EVENT_TEXT_EDITING) are ignored: no input
+//   method UI is drawn, only its committed text arrives.
+//
+// The engine singletons (TheGameEngine, TheMessageStream, TheAudio,
+// TheIMEManager, TheWindowManager) are used when they exist. Renderer
+// independent: the window has no graphics API attached yet. Without a display,
+// SDL's "dummy" video driver works (SDL_VIDEO_DRIVER=dummy), which the tests use.
 #pragma once
 
 #include "Lib/BaseType.h"
 
+union SDL_Event;
 struct SDL_Window;
 class SDL3Keyboard;
 class SDL3Mouse;
@@ -41,23 +65,50 @@ public:
 	Bool create(const char *title, Int width, Int height, Bool windowed);
 	void destroy();
 	SDL_Window *getWindow() const { return m_window; }
+	UnsignedInt getWindowID() const { return m_windowID; }
 	const char *getVideoDriver() const;
 	const char *getLastError() const;
 
 	// Where pumped input goes (either may be null); they must outlive the window
 	// or be replaced with null first.
 	void setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse);
-	// Drains SDL's event queue; returns the events taken. quitRequested() is set
-	// by SDL_EVENT_QUIT or a close request; focus changes go to the mouse.
+	// Drains SDL's event queue through handleEvent (text input on or off first,
+	// as the IME manager's attachment says); returns the events taken.
 	Int pumpEvents();
+	Bool isTextInputOn() const { return m_textInput; }
+	// Characters sent as GWM_IME_CHAR.
+	Int getCharactersSent() const { return m_charactersSent; }
+	// One event, as the pump handles it (events of other windows are ignored).
+	void handleEvent(const SDL_Event &event);
+
 	Bool quitRequested() const { return m_quit; }
 	Bool hasFocus() const { return m_focus; }
+	Bool isMinimized() const { return m_minimized; }
+	// The window's size in pixels, as the last resize event (or create) gave it.
+	Int getWidth() const { return m_width; }
+	Int getHeight() const { return m_height; }
+	// Resize events seen.
+	Int getResizeCount() const { return m_resizes; }
 
 private:
+	Bool isOurs(UnsignedInt windowID) const { return windowID == 0 || windowID == m_windowID; }
+	void onFocus(Bool gained);
+	void onClose();
+	void refreshCapture();
+	void updateTextInput();
+	void sendCharacter(UnsignedInt character);
+
 	SDL_Window *m_window;
+	UnsignedInt m_windowID;
 	SDL3Keyboard *m_keyboard;
 	SDL3Mouse *m_mouse;
 	Bool m_initialized;
 	Bool m_quit;
 	Bool m_focus;
+	Bool m_minimized;
+	Bool m_textInput;
+	Int m_charactersSent;
+	Int m_width;
+	Int m_height;
+	Int m_resizes;
 };

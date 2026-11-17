@@ -18,9 +18,22 @@
 
 // The keyboard of the SDL3 platform layer (native builds, RTS_BUILD_SDL3_DEVICE):
 // SDL key events, fed by SDL3Window's event pump, become the engine's key
-// stream. Keys are reported as the DirectInput scan codes KeyDefs.h uses
-// (the engine's key names, hot keys and options are written in them), so an
-// SDL scan code is translated through a table.
+// stream, as DirectInputKeyboard's buffered DirectInput data does on Windows.
+//
+// Keys are reported as the DirectInput scan codes KeyDefs.h uses (the engine's
+// key names, hot keys and options are written in them). Like DirectInput's, they
+// are key positions: an SDL scan code (a USB HID usage, also a position) is
+// translated through a table. An event without a known scan code falls back to
+// its key code: a printable key code by the US layout position of that
+// character, a non-printable one (SDLK_ with SDLK_SCANCODE_MASK) by its scan code.
+//
+// Modifiers and repeats are the engine's (Keyboard::updateKeys tracks shift,
+// control, alt and caps lock from the key events, Keyboard::checkKeyRepeat
+// repeats held keys), so SDL's repeat events are dropped. Caps lock's state for
+// getCapsState comes from the key events' modifier state (SDL's own state only
+// before the first event). Text is the engine's too: without an input method
+// (the native IME manager is a null one) text entry gadgets turn key events into
+// characters through Keyboard::getPrintableKey; SDL's text input is not started.
 #pragma once
 
 #include "GameClient/Keyboard.h"
@@ -43,6 +56,13 @@ public:
 	Bool addEvent(const SDL_Event &event);
 	// The KeyDefs.h code of an SDL scan code (SDL_Scancode), KEY_NONE if none.
 	static UnsignedByte translateScancode(Int sdlScancode);
+	// The KeyDefs.h code of an SDL key code (SDL_Keycode), KEY_NONE if none.
+	static UnsignedByte translateKeycode(UnsignedInt sdlKeycode);
+	// What addEvent queues for a key event: the scan code's key, else the key code's.
+	static UnsignedByte translateEvent(const SDL_Event &event);
+
+	// Events queued and not read yet.
+	Int getQueuedCount() const { return m_count; }
 
 protected:
 	virtual void getKey(KeyboardIO *key) override;
@@ -58,4 +78,6 @@ private:
 	Int m_head;		///< next to read
 	Int m_count;	///< queued
 	Bool m_overflowed;	///< a key event was dropped: report KEY_LOST, as a lost DirectInput device
+	Bool m_haveModState;	///< a key event has given the lock keys' state
+	UnsignedShort m_modState;	///< SDL_Keymod of the last key event
 };

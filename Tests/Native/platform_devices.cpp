@@ -93,7 +93,8 @@ void testSDL3()
 		codes.insert(key);
 	}
 	std::printf("SDL: %d scan codes mapped\n", mapped);
-	check(mapped == (int)codes.size() && mapped >= 100, "no two scan codes share a key code");
+	// (The US and ISO backslash keys share DIK_BACKSLASH, as on Windows.)
+	check(mapped == (int)codes.size() + 1 && mapped >= 100, "no two scan codes share a key code but the backslash keys");
 
 	// Keys through SDL's queue and the window's pump into the engine's key stream.
 	pushKey(SDL_SCANCODE_A, true);

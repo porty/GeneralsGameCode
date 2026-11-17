@@ -5,9 +5,10 @@ recorded command up to a frame, with their arguments.
 
 The format follows GeneralsMD's Recorder.cpp (readReplayHeader,
 appendNextCommand, readArgument); MessageStream.h gives the message names.
---objects prints only "frame player message objectID argIndex objOrdinal" for
-each nonzero object-ID argument: its index among all the command's arguments
-and among its object-ID arguments (input for replay_object_check.py). Written by a reviewer (Fable)
+--objects prints only "frame player message objectID argIndex objOrdinal
+objCount" for each nonzero object-ID argument: its index among all the
+command's arguments and among its object-ID arguments, and how many nonzero
+object-ID arguments the command has (input for replay_object_check.py). Written by a reviewer (Fable)
 for batch 20, kept here so the batch 17-20 findings can be reproduced.
 """
 import re
@@ -118,9 +119,10 @@ def main():
         if tname == "MSG_LOGIC_CRC" and first_crc is None:
             first_crc = (frame, args)
         if frame <= until and objects_only:
+            count = sum(1 for oid, _, _ in obj_args if oid != 0)
             for oid, index, ordinal in obj_args:
                 if oid != 0:
-                    print("%d %d %s %d %d %d" % (frame, player, tname, oid, index, ordinal))
+                    print("%d %d %s %d %d %d %d" % (frame, player, tname, oid, index, ordinal, count))
         elif frame <= until:
             print("f%-5d p%-2d %-32s %s" % (frame, player, tname, " ".join(args)))
         n += 1

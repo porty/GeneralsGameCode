@@ -8,11 +8,17 @@ ENGINE_LOG: the output of native_headless_engine --replay FILE.rep
 0: the objects after logic frame F). For each nonzero object-ID argument up
 to UNTIL_FRAME (default 110, before the first checked CRC) it prints the
 native object of that ID and flags one that does not exist, or, for an
-argument that names an object the commanding player controls (a selection, a
-special power's source, a rally point's building, an exiting unit), one that
-player does not own. Targets (attack, enter, guard, dock, repair, heal,
-combat drop, a special power's target or the object in its way, ...) may be
-anyone's: GameLogicDispatch.cpp reads them as targets. A command or argument
+argument that names an object the commanding player controls (a selection of
+more than one object, a special power's source, a rally point's building, an
+exiting unit), one that player does not own. Targets (attack, enter, guard,
+dock, repair, heal, combat drop, a special power's target or the object in its
+way, ...) may be anyone's: GameLogicDispatch.cpp reads them as targets. So
+may the one object of a single-object selection (MSG_CREATE_SELECTED_GROUP,
+_NO_SOUND, MSG_REMOVE_FROM_SELECTED_GROUP): SelectionXlat.cpp selects a
+single enemy, neutral or allied object (selectEnemies, selectCivilians,
+selectFriends: one object appended), and GameLogic::onCreateSelectedGroup /
+onRemoveFromSelectedGroup check no owner. A selection of several objects is
+made of the player's own (SelectionXlat.cpp's selectMine) and must be his. A command or argument
 whose role is not in ROLES is reported as unknown and fails the check (add it
 from GameLogicDispatch.cpp). What it can show: whether the starting objects
 got the same IDs (object count and creation order at map load, as far as
@@ -26,22 +32,30 @@ import sys
 
 CONTROLLED = "controlled"
 TARGET = "target"
+SINGLE = "selected alone"   # the only object of a selection: may be anyone's
+
+
+def selection(index, ordinal, count):
+    """A selection message's object: the player's own when it selects several."""
+    return CONTROLLED if count > 1 else SINGLE
+
 
 # The role of each object-ID argument, by command (GameLogicDispatch.cpp's
 # handlers): a dict from the argument's index among all the command's
 # arguments to its role, or a function (index, ordinal among the object-ID
-# arguments) -> role. Selection messages: every object argument is selected.
+# arguments, number of nonzero object-ID arguments) -> role. Selection
+# messages: every object argument is selected.
 ROLES = {
-    "MSG_CREATE_SELECTED_GROUP": lambda index, ordinal: CONTROLLED,           # arg 0 a bool, then the objects
-    "MSG_CREATE_SELECTED_GROUP_NO_SOUND": lambda index, ordinal: CONTROLLED,
-    "MSG_REMOVE_FROM_SELECTED_GROUP": lambda index, ordinal: CONTROLLED,
+    "MSG_CREATE_SELECTED_GROUP": selection,                                     # arg 0 a bool, then the objects
+    "MSG_CREATE_SELECTED_GROUP_NO_SOUND": selection,
+    "MSG_REMOVE_FROM_SELECTED_GROUP": selection,
     "MSG_SET_RALLY_POINT": {0: CONTROLLED},                                     # the player's building
     "MSG_EXIT": {0: CONTROLLED},                                                # the unit leaving its container
     "MSG_DO_SPECIAL_POWER": {2: CONTROLLED},                                    # the source
     "MSG_DO_SPECIAL_POWER_OVERRIDE_DESTINATION": {2: CONTROLLED},               # the source
     "MSG_DO_SPECIAL_POWER_AT_OBJECT": {1: TARGET, 3: CONTROLLED},               # target, source
     # power, location, [angle], object in the way, options, source: by ordinal
-    "MSG_DO_SPECIAL_POWER_AT_LOCATION": lambda index, ordinal: TARGET if ordinal == 0 else CONTROLLED,
+    "MSG_DO_SPECIAL_POWER_AT_LOCATION": lambda index, ordinal, count: TARGET if ordinal == 0 else CONTROLLED,
     "MSG_DO_WEAPON_AT_OBJECT": {1: TARGET},
     "MSG_COMBATDROP_AT_OBJECT": {0: TARGET},
     "MSG_DO_ATTACK_OBJECT": {0: TARGET},
@@ -60,11 +74,11 @@ ROLES = {
 }
 
 
-def role_of(msg, index, ordinal):
+def role_of(msg, index, ordinal, count):
     r = ROLES.get(msg)
     if r is None:
         return None
-    return r(index, ordinal) if callable(r) else r.get(index)
+    return r(index, ordinal, count) if callable(r) else r.get(index)
 
 
 def main():
@@ -84,8 +98,8 @@ def main():
         if not line.strip():
             continue
         count += 1
-        frame, player, msg, oid, index, ordinal = line.split()
-        role = role_of(msg, int(index), int(ordinal))
+        frame, player, msg, oid, index, ordinal, nobj = line.split()
+        role = role_of(msg, int(index), int(ordinal), int(nobj))
         o = objects.get(int(oid))
         if role is None:
             ok, why = False, "argument %s: role unknown (add %s to ROLES)" % (index, msg)

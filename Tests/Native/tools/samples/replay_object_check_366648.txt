@@ -1,7 +1,7 @@
 # python3 -I Tests/Native/tools/replay_object_check.py Core/GameEngine/Include/Common/MessageStream.h GeneralsReplays/GeneralsZH/1.04/Replays/366648.rep LOG
 # LOG: native_headless_engine (GCC -O2) --data <ZH 1.04 Steam> --replay ... --frames 3 --dump-objects-at 0 --continue-after-mismatch (the objects after logic frame 0)
-ok   frame 48 player 3 MSG_CREATE_SELECTED_GROUP object 218: argument 1 (controlled): ChinaCommandCenter owner 3 at (1450.00, 450.00)
-ok   frame 58 player 4 MSG_CREATE_SELECTED_GROUP object 221: argument 1 (controlled): Slth_GLAInfantryWorker owner 4 at (621.12, 2313.73)
-ok   frame 61 player 3 MSG_CREATE_SELECTED_GROUP object 219: argument 1 (controlled): ChinaVehicleDozer owner 3 at (1516.41, 415.80)
-ok   frame 73 player 4 MSG_CREATE_SELECTED_GROUP object 221: argument 1 (controlled): Slth_GLAInfantryWorker owner 4 at (621.12, 2313.73)
+ok   frame 48 player 3 MSG_CREATE_SELECTED_GROUP object 218: argument 1 (selected alone): ChinaCommandCenter owner 3 at (1450.00, 450.00)
+ok   frame 58 player 4 MSG_CREATE_SELECTED_GROUP object 221: argument 1 (selected alone): Slth_GLAInfantryWorker owner 4 at (621.12, 2313.73)
+ok   frame 61 player 3 MSG_CREATE_SELECTED_GROUP object 219: argument 1 (selected alone): ChinaVehicleDozer owner 3 at (1516.41, 415.80)
+ok   frame 73 player 4 MSG_CREATE_SELECTED_GROUP object 221: argument 1 (selected alone): Slth_GLAInfantryWorker owner 4 at (621.12, 2313.73)
 4 reference(s), 0 not matching

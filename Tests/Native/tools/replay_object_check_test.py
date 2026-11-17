@@ -1,6 +1,9 @@
 """replay_object_check.py on a synthetic replay and engine log: an attack on
-another player's object (a target) passes; a selection naming an object that
-does not exist, or one the commanding player does not own, fails.
+another player's object (a target) passes, and so does a single-object
+selection (or deselection) of another player's object (SelectionXlat.cpp
+selects one enemy, neutral or allied object); a selection naming an object
+that does not exist, or a selection of several objects one of which the
+commanding player does not own, fails.
 
     python3 -I replay_object_check_test.py MessageStream.h SCRATCH
 """
@@ -60,8 +63,19 @@ CASES = [
     ("a selection of an object that does not exist", [
         (10, 3, "MSG_CREATE_SELECTED_GROUP", [(ARG_BOOL, 1), (ARG_OBJ, 999)]),
     ], 1),
-    ("a selection of another player's object", [
+    ("a single-object selection and deselection of another player's object", [
         (10, 3, "MSG_CREATE_SELECTED_GROUP", [(ARG_BOOL, 1), (ARG_OBJ, 300)]),
+        (11, 3, "MSG_CREATE_SELECTED_GROUP_NO_SOUND", [(ARG_BOOL, 1), (ARG_OBJ, 221)]),
+        (12, 3, "MSG_REMOVE_FROM_SELECTED_GROUP", [(ARG_OBJ, 300)]),
+    ], 0),
+    ("a selection of several objects, one another player's", [
+        (10, 3, "MSG_CREATE_SELECTED_GROUP", [(ARG_BOOL, 1), (ARG_OBJ, 218), (ARG_OBJ, 300)]),
+    ], 1),
+    ("a deselection of several objects, one another player's", [
+        (10, 3, "MSG_REMOVE_FROM_SELECTED_GROUP", [(ARG_OBJ, 300), (ARG_OBJ, 218)]),
+    ], 1),
+    ("a single-object selection of an object that does not exist", [
+        (10, 3, "MSG_REMOVE_FROM_SELECTED_GROUP", [(ARG_OBJ, 999)]),
     ], 1),
     ("a special power whose source is another player's object", [
         (12, 3, "MSG_DO_SPECIAL_POWER_AT_OBJECT", [(ARG_INT, 7), (ARG_OBJ, 218), (ARG_INT, 0), (ARG_OBJ, 300)]),

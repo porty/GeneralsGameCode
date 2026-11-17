@@ -1002,10 +1002,13 @@ Bool OpenALAudioManager::startSample(OpenALPlayingAudio *playing)
 	alSourcei(source, AL_BUFFER, ALint(file->m_buffer));
 	alSourcei(source, AL_LOOPING, isSeamlessLoop(event) && !playing->m_requestStop ? AL_TRUE : AL_FALSE);
 	applyVolume(playing, getEffectiveVolume(event));
+	// The pitch shift: MilesAudioManager::initFilters3D set a 3D sample's rate
+	// after its file, so it applied; initFilters set a 2D sample's rate before
+	// AIL_set_sample_file, which resets the rate to the file's (measured on the
+	// retail mss32.dll: Tests/Native/Reference/miles_lengths), so 2D sounds
+	// played unshifted.
 	const Real pitchShift = event->getPitchShift();
-	if (pitchShift == 0.0f)
-		DEBUG_LOG(("OpenALAudioManager: invalid pitch shift in sound '%s'", event->getEventName().str()));
-	alSourcef(source, AL_PITCH, pitchShift > 0.0f ? pitchShift : 1.0f);
+	alSourcef(source, AL_PITCH, is3D && pitchShift > 0.0f ? pitchShift : 1.0f);
 	if (is3D)
 	{
 		const AudioEventInfo *info = event->getAudioEventInfo();

@@ -866,6 +866,40 @@ void testStalledUpdate(OpenALAudioManager &audio)
 	check(!audio.isCurrentlyPlaying(line), "and it ends");
 }
 
+// Frames until HANDLE no longer plays (at most LIMIT).
+int framesUntilEnd(OpenALAudioManager &audio, AudioHandle handle, int limit)
+{
+	int n = 0;
+	while (audio.isCurrentlyPlaying(handle) && n < limit)
+	{
+		frame(audio);
+		++n;
+	}
+	return n;
+}
+
+// PitchShift: MilesAudioManager set a 2D sample's rate before AIL_set_sample_file,
+// which resets it to the file's rate (measured on the retail mss32.dll), so 2D
+// sounds play unshifted; 3D samples get the rate after their file: shifted.
+void testPitchShift(OpenALAudioManager &audio)
+{
+	frame(audio, 2);
+	AudioHandle flat = play("NativePitched2D");
+	audio.update();
+	ALfloat pitch2D = 0.0f;
+	alGetSourcef(audio.getSourceOfHandle(flat), AL_PITCH, &pitch2D);
+	const int frames2D = framesUntilEnd(audio, flat, 60);
+	AudioHandle shifted = playAt("NativePitched3D", 0, 10);
+	audio.update();
+	ALfloat pitch3D = 0.0f;
+	alGetSourcef(audio.getSourceOfHandle(shifted), AL_PITCH, &pitch3D);
+	const int frames3D = framesUntilEnd(audio, shifted, 60);
+	std::printf("pitch shift 1.5: 2D pitch %.2f, ended after %d frames; 3D pitch %.2f, ended after %d frames\n", pitch2D, frames2D,
+		pitch3D, frames3D);
+	check(pitch2D == 1.0f && frames2D >= 29 && frames2D <= 31, "a 2D sound's PitchShift is lost, as Miles lost it: 1 s plays 1 s");
+	check(near(pitch3D, 1.5, 1e-6) && frames3D >= 19 && frames3D <= 21, "a 3D sound's PitchShift applies: 1 s plays 0.67 s");
+}
+
 // The null backend: a real device, real time.
 void testNullDevice(OpenALAudioManager &audio)
 {
@@ -956,6 +990,9 @@ const char kSoundEffects[] =
 	"AudioEvent NativeMissing\r\n  Sounds = nmissing\r\nEnd\r\n"
 	"AudioEvent NativeLevelBase\r\n  Sounds = nlevel\r\n  Control = LOOP\r\n  LoopCount = 0\r\n  Priority = LOW\r\nEnd\r\n"
 	"AudioEvent NativeEvictPortions\r\n  Attack = nevict1\r\n  Sounds = nevict2\r\n  Decay = nevict3\r\nEnd\r\n"
+	"AudioEvent NativePitched2D\r\n  Sounds = nworld\r\n  PitchShift = 50 50\r\nEnd\r\n"
+	"AudioEvent NativePitched3D\r\n  Sounds = nworld\r\n  Type = WORLD EVERYONE\r\n  Priority = CRITICAL\r\n  MinRange = 50\r\n"
+	"  MaxRange = 2000\r\n  PitchShift = 50 50\r\nEnd\r\n"
 	"AudioEvent NativeBigHigh\r\n  Sounds = nbig\r\n  Priority = HIGH\r\nEnd\r\n";
 
 int run(const char *mp3Path, bool loopbackOnly)
@@ -1028,6 +1065,7 @@ int run(const char *mp3Path, bool loopbackOnly)
 	testPauseEndedSound(*audio);
 	testEvictionOfAttachedBuffer(*audio);
 	testMusicPasses(*audio);
+	testPitchShift(*audio);
 	testStalledUpdate(*audio);
 	if (!loopbackOnly)
 		testNullDevice(*audio);

@@ -1642,6 +1642,16 @@ void testDetMath()
 	}
 	std::printf("\n");
 	check(same, "the bit patterns at six arguments are the pinned ones");
+	// cos beyond [-pi, pi] (batch 30): reduced by quadrant, near a zero of cos
+	// at a large argument it is cosl rounded (batch 29's reduction by a
+	// rounded 2 pi was 72.8 ulp off at -39086.125); any finite argument gives
+	// a bounded result without undefined behaviour (5e29 converted k to an
+	// integer type and overflowed; both gave inf or NaN).
+	const float huge[4] = { detmath::cos(5.0e29f), detmath::cos(-5.0e29f), detmath::cos(3.4e38f), detmath::cos(1.0e7f) };
+	bool bounded = true;
+	for (float c : huge)
+		bounded = bounded && c >= -1.0f && c <= 1.0f;
+	check(detmath::cos(-39086.125f) == 0x1.855346p-22f && bounded, "cos at -39086.125 is cosl rounded; huge arguments stay in [-1, 1]");
 }
 
 // The caps fields the engine reads beyond the first set, and the one-DWORD

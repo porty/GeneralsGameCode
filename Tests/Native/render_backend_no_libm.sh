@@ -13,7 +13,7 @@ set -u
 lib=$1
 cxx=${2:-c++}
 # Exact by IEEE-754 (correctly rounded or no rounding at all).
-allowed='floor floorf ceil ceilf trunc truncf frexp frexpf ldexp ldexpf sqrt sqrtf fabs fabsf copysign copysignf'
+allowed='floor floorf ceil ceilf trunc truncf frexp frexpf ldexp ldexpf fmod fmodf sqrt sqrtf fabs fabsf copysign copysignf'
 if ! command -v nm > /dev/null 2>&1; then
 	echo "render_backend_no_libm: no nm; skipped"
 	exit 77

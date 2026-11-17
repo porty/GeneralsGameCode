@@ -20,7 +20,7 @@
 // (docs/renderer-backend-design.md, "Deterministic"). libm's log2f, powf,
 // expf and cosf differ between C libraries and versions in their last bits,
 // and those bits reach pixels (trilinear weights, specular, fog, spot cones).
-// These use only IEEE-exact operations (frexp, ldexp, floor) and +, -, *, /
+// These use only IEEE-exact operations (frexp, ldexp, floor, fmod) and +, -, *, /
 // in double precision in a fixed order, compiled without contraction
 // (-ffp-contract=off), so they give the same bits wherever float and double
 // arithmetic is evaluated in its own precision (FLT_EVAL_METHOD 0: x86-64,
@@ -60,7 +60,7 @@ float exp(float x);
 /// Y > 0 and 1 for Y == 0; NaN for negative X.
 float pow(float x, float y);
 /// cos(X), within half an ulp for |X| <= 1.6e6 (spot cone half-angles are
-/// within [0, pi/2]); beyond, the reduction's error grows with |X|.
+/// within [0, pi/2]); beyond, bounded, with an error that grows with |X|.
 float cos(float x);
 
 } // namespace detmath

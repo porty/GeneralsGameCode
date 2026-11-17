@@ -22,8 +22,7 @@
 
 #include "RenderBackend/DetMath.h"
 
-#include <cmath>	// frexp, ldexp, floor: exact on every IEEE-754 C library
-#include <cstdint>
+#include <cmath>	// frexp, ldexp, floor, fmod: exact on every IEEE-754 C library
 #include <limits>
 
 namespace rb
@@ -89,6 +88,19 @@ double log2d(double x)
 	return double(e) + lnReduced(m) * kInvLn2;
 }
 
+/// cos(R) for R in [-pi, pi]: the series to r^30/30! (below 1e-17).
+double cosSeries(double r)
+{
+	const double r2 = r * r;
+	double term = 1.0, sum = 1.0;
+	for (int k = 2; k <= 30; k += 2)
+	{
+		term = -term * r2 / double((k - 1) * k);
+		sum = sum + term;
+	}
+	return sum;
+}
+
 double exp2d(double x)
 {
 	if (x < -150.0)
@@ -152,14 +164,7 @@ float cos(float x)
 		// to r^30/30! (below 1e-17 for |r| <= pi) directly. These are the bits
 		// the pins were made with; the reduction below would change some.
 		r = r - std::floor(r / kTwoPi + 0.5) * kTwoPi;	// 0 here, but for r = pi itself
-		const double r2 = r * r;
-		double term = 1.0, sum = 1.0;
-		for (int k = 2; k <= 30; k += 2)
-		{
-			term = -term * r2 / double((k - 1) * k);
-			sum = sum + term;
-		}
-		return float(sum);
+		return float(cosSeries(r));
 	}
 	// Beyond: r = x - k pi/2 (Cody-Waite, the three 33-bit parts of pi/2
 	// exact for |k| < 2^20, i.e. |x| below about 1.6e6), then cos or sin of r
@@ -167,9 +172,24 @@ float cos(float x)
 	// sin of a small r with a small relative error rather than a difference
 	// of terms near 1.
 	const double k = std::floor(r * kTwoOverPi + 0.5);
+	if (!(std::fabs(k) < 1048576.0))
+	{
+		// Beyond the exact reduction (|x| above about 1.6e6): the exact
+		// remainder by the double nearest 2 pi (fmod is exact in IEEE-754),
+		// then the series. Bounded, deterministic, but the error grows with
+		// |x| (the remainder is by 2 pi's rounding, 2.4e-16 relative).
+		r = std::fmod(r, kTwoPi);
+		if (r > kPi)
+			r = r - kTwoPi;
+		else if (r < -kPi)
+			r = r + kTwoPi;
+		return float(cosSeries(r));
+	}
 	r = (((r - k * kPio2_1) - k * kPio2_2) - k * kPio2_3) - k * kPio2_3t;
 	const double r2 = r * r;
-	const int quadrant = int(int64_t(k) & 3);
+	// k mod 4 without converting k to an integer type (|x| may be 3e38): exact
+	// in double, k / 4 being a power-of-two scaling.
+	const int quadrant = int(k - 4.0 * std::floor(k * 0.25));
 	double term, sum;
 	if (quadrant == 0 || quadrant == 2)
 	{

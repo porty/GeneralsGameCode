@@ -188,6 +188,31 @@ if(TARGET native_platform_devices)
  set_tests_properties(native_platform_devices PROPERTIES TIMEOUT 60
   ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;ALSOFT_DRIVERS=null"
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/platform_devices_user_data)
+ set(platform_devices_home "${CMAKE_CURRENT_BINARY_DIR}/platform_devices_user_data")
+ if(RTS_BUILD_SDL3_DEVICE)
+  # The SDL3 window, keyboard and mouse against the engine's Keyboard, Mouse,
+  # message stream, IME manager and audio mute (SDL's dummy video driver).
+  add_executable(native_sdl3_input_test sdl3_input.cpp $<TARGET_OBJECTS:native_platform_devices>)
+  rts_native_engine_test(native_sdl3_input_test)
+  target_link_libraries(native_sdl3_input_test PRIVATE native_platform_devices)
+  add_test(NAME native_sdl3_input COMMAND native_sdl3_input_test)
+  set_tests_properties(native_sdl3_input PROPERTIES TIMEOUT 60
+   ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ endif()
+ if(RTS_BUILD_OPENAL_AUDIO)
+  # The OpenAL audio manager and decoders over synthetic data: a loopback device
+  # (the test mixes and measures the output), then OpenAL Soft's null backend.
+  add_executable(native_openal_audio_test openal_audio.cpp $<TARGET_OBJECTS:native_platform_devices>)
+  rts_native_engine_test(native_openal_audio_test)
+  target_link_libraries(native_openal_audio_test PRIVATE native_platform_devices)
+  add_test(NAME native_openal_audio
+   COMMAND native_openal_audio_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/tone_440hz_22050_mono.mp3)
+  set_tests_properties(native_openal_audio PROPERTIES TIMEOUT 120
+   ENVIRONMENT "ALSOFT_DRIVERS=null;XDG_DATA_HOME=${platform_devices_home};HOME=${platform_devices_home}"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ endif()
 endif()
 
 # WWMath's float to int helpers natively: x86 results, no undefined behavior.

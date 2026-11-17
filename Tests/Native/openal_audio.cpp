@@ -1,0 +1,828 @@
+// The OpenAL Soft platform layer's audio manager and decoders
+// (RTS_BUILD_OPENAL_AUDIO) over synthetic game data, without sound hardware:
+//
+// - the decoders: 16- and 8-bit PCM and IMA ADPCM WAVE files written here (the
+//   ADPCM by an encoder in this file, whose own reconstruction the decoder must
+//   reproduce sample for sample), and a small MP3 (Data/tone_440hz_22050_mono.mp3,
+//   made with: ffmpeg -f lavfi -i sine=frequency=440:sample_rate=22050:duration=0.5
+//   -ac 1 -codec:a libmp3lame -b:a 32k -fflags +bitexact -flags:a +bitexact
+//   -map_metadata -1 -id3v2_version 0 -write_xing 1);
+// - OpenALAudioManager as TheAudio, initialized from audio INI files, with its
+//   sounds in a BIG archive, on an OpenAL Soft loopback device: the test mixes
+//   the output itself (renderLoopback) frame by frame, between the manager's
+//   updates, and measures what was played (levels per channel), next to the
+//   sources' states and gains;
+// - the same manager on a real device of OpenAL Soft's null backend
+//   (ALSOFT_DRIVERS=null), where time passes for real.
+#include "Utility/compat.h"
+#include "Precompiled/PreRTSPortable.h"
+
+#include "Headless/headless_startup.h"
+
+#include "Common/AudioAffect.h"
+#include "Common/AudioEventRTS.h"
+#include "Common/AudioHandleSpecialValues.h"
+#include "Common/AudioSettings.h"
+#include "Common/GlobalData.h"
+#include "Common/SubsystemInterface.h"
+
+#include "OpenALDevice/OpenALAudioFile.h"
+#include "OpenALDevice/OpenALAudioManager.h"
+
+#include <AL/al.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+int s_failures = 0;
+
+void check(bool ok, const char *what)
+{
+	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	if (!ok)
+		++s_failures;
+}
+
+//-------------------------------------------------------------------------------------------------
+// WAVE files.
+
+void put16(std::string &s, unsigned v)
+{
+	s += char(v & 0xFF);
+	s += char((v >> 8) & 0xFF);
+}
+
+void put32(std::string &s, unsigned v)
+{
+	put16(s, v & 0xFFFF);
+	put16(s, v >> 16);
+}
+
+// A RIFF WAVE file: FORMAT, the fmt chunk's extra bytes, an optional fact chunk, the data.
+std::string makeWave(unsigned format, unsigned channels, unsigned rate, unsigned bits, unsigned blockAlign,
+	const std::string &fmtExtra, const std::string &data, int factFrames = -1)
+{
+	std::string fmt;
+	put16(fmt, format);
+	put16(fmt, channels);
+	put32(fmt, rate);
+	put32(fmt, rate * blockAlign);
+	put16(fmt, blockAlign);
+	put16(fmt, bits);
+	fmt += fmtExtra;
+	std::string body = "WAVE";
+	body += "fmt ";
+	put32(body, unsigned(fmt.size()));
+	body += fmt;
+	if (fmt.size() & 1)
+		body += '\0';
+	if (factFrames >= 0)
+	{
+		body += "fact";
+		put32(body, 4);
+		put32(body, unsigned(factFrames));
+	}
+	body += "data";
+	put32(body, unsigned(data.size()));
+	body += data;
+	std::string file = "RIFF";
+	put32(file, unsigned(body.size()));
+	return file + body;
+}
+
+std::vector<short> sine(int frames, int channels, double hz, int rate, double amplitude = 12000.0)
+{
+	std::vector<short> s(size_t(frames) * channels);
+	for (int i = 0; i < frames; ++i)
+		for (int c = 0; c < channels; ++c)
+			s[size_t(i) * channels + c] = short(amplitude * std::sin(2.0 * 3.14159265358979 * hz * (c + 1) * i / rate));
+	return s;
+}
+
+std::string pcm16Wave(const std::vector<short> &samples, int channels, int rate)
+{
+	std::string data;
+	for (short v : samples)
+		put16(data, unsigned(static_cast<unsigned short>(v)));
+	return makeWave(1, channels, rate, 16, 2 * channels, "", data);
+}
+
+// An IMA ADPCM encoder (the IMA reference algorithm, Microsoft's block layout),
+// written independently of the decoder under test. RECONSTRUCTED receives what a
+// correct decoder must produce: each block's header sample, then the encoder's
+// own tracking of the predictor.
+const int kStep[89] = { 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73,
+	80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+	876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+	5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
+	32767 };
+const int kIndex[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
+
+struct ImaEncoder
+{
+	int predictor = 0;
+	int index = 0;
+
+	int encode(int sample)
+	{
+		const int step = kStep[index];
+		int diff = sample - predictor;
+		int nibble = 0;
+		if (diff < 0)
+		{
+			nibble = 8;
+			diff = -diff;
+		}
+		int s = step;
+		for (int mask = 4; mask; mask >>= 1)
+		{
+			if (diff >= s)
+			{
+				nibble |= mask;
+				diff -= s;
+			}
+			s >>= 1;
+		}
+		// Track the decoder.
+		int delta = step >> 3;
+		if (nibble & 1) delta += step >> 2;
+		if (nibble & 2) delta += step >> 1;
+		if (nibble & 4) delta += step;
+		predictor += (nibble & 8) ? -delta : delta;
+		predictor = predictor > 32767 ? 32767 : predictor < -32768 ? -32768 : predictor;
+		index += kIndex[nibble];
+		index = index < 0 ? 0 : index > 88 ? 88 : index;
+		return nibble;
+	}
+};
+
+std::string adpcmWave(const std::vector<short> &samples, int channels, int rate, int blockAlign, std::vector<short> &reconstructed,
+	bool withFact)
+{
+	const int framesPerBlock = (blockAlign - 4 * channels) * 2 / channels + 1;
+	const int frames = int(samples.size()) / channels;
+	std::string data;
+	reconstructed.clear();
+	ImaEncoder enc[2];
+	for (int start = 0; start < frames; start += framesPerBlock)
+	{
+		const int n = std::min(framesPerBlock, frames - start);
+		for (int c = 0; c < channels; ++c)
+		{
+			enc[c].predictor = samples[size_t(start) * channels + c];
+			put16(data, unsigned(static_cast<unsigned short>(enc[c].predictor)));
+			data += char(enc[c].index);
+			data += '\0';
+		}
+		for (int c = 0; c < channels; ++c)
+			reconstructed.push_back(short(enc[c].predictor));
+		std::vector<short> recon(size_t(n > 0 ? n - 1 : 0) * channels);
+		if (channels == 1)
+		{
+			for (int i = 1; i < n; i += 2)
+			{
+				int lo = enc[0].encode(samples[size_t(start + i)]);
+				recon[size_t(i - 1)] = short(enc[0].predictor);
+				int hi = 0;
+				if (i + 1 < n)
+				{
+					hi = enc[0].encode(samples[size_t(start + i + 1)]);
+					recon[size_t(i)] = short(enc[0].predictor);
+				}
+				data += char(lo | (hi << 4));
+			}
+		}
+		else
+		{
+			// Groups of 8 frames: 4 bytes of the left channel, then 4 of the right (padded with silence).
+			for (int g = 1; g < n; g += 8)
+			{
+				for (int c = 0; c < 2; ++c)
+				{
+					for (int b = 0; b < 4; ++b)
+					{
+						int nib[2] = { 0, 0 };
+						for (int h = 0; h < 2; ++h)
+						{
+							const int i = g + 2 * b + h;
+							const int value = i < n ? samples[size_t(start + i) * 2 + c] : enc[c].predictor;
+							nib[h] = enc[c].encode(value);
+							if (i < n)
+								recon[size_t(i - 1) * 2 + c] = short(enc[c].predictor);
+						}
+						data += char(nib[0] | (nib[1] << 4));
+					}
+				}
+			}
+		}
+		reconstructed.insert(reconstructed.end(), recon.begin(), recon.end());
+	}
+	std::string extra;
+	put16(extra, 2);	// cbSize
+	put16(extra, unsigned(framesPerBlock));
+	return makeWave(0x11, channels, rate, 4, blockAlign, extra, data, withFact ? frames : -1);
+}
+
+std::vector<short> decodeAll(const std::string &file, OpenALAudioDecoder **out = nullptr, const char **why = nullptr)
+{
+	std::vector<short> samples;
+	OpenALAudioDecoder *d = OpenALAudioDecoder::create(NEW OpenALMemorySource(file.data(), Int(file.size())), why);
+	if (d)
+		d->readAll(samples);
+	if (out)
+		*out = d;
+	else
+		delete d;
+	return samples;
+}
+
+void testDecoders(const std::string &mp3)
+{
+	// 16-bit PCM, mono.
+	const std::vector<short> tone = sine(5513, 1, 440.0, 22050);
+	OpenALAudioDecoder *d = nullptr;
+	std::vector<short> got = decodeAll(pcm16Wave(tone, 1, 22050), &d);
+	check(d && d->getFormat() == OpenALAudioDecoder::FORMAT_PCM && d->getChannels() == 1 && d->getRate() == 22050
+		&& d->getTotalFrames() == 5513 && got == tone, "16-bit PCM mono decodes to its samples");
+	check(d && std::fabs(d->getLengthMS() - 5513 * 1000.0f / 22050) < 0.01f, "its length in ms");
+	if (d)
+	{
+		// Rewind and read in odd-sized pieces: the same samples.
+		d->rewind();
+		std::vector<short> again(tone.size() + 333);
+		Int at = 0, n;
+		while ((n = d->read(&again[size_t(at)], 333)) > 0)
+			at += n;
+		again.resize(size_t(at));
+		check(at == 5513 && again == tone, "rewound and read in pieces: the same");
+	}
+	delete d;
+
+	// 8-bit PCM, stereo.
+	std::string data8;
+	for (int i = 0; i < 100; ++i)
+	{
+		data8 += char(i * 2);
+		data8 += char(255 - i);
+	}
+	got = decodeAll(makeWave(1, 2, 11025, 8, 2, "", data8), &d);
+	bool ok8 = d && d->getChannels() == 2 && got.size() == 200;
+	for (int i = 0; ok8 && i < 100; ++i)
+		ok8 = got[2 * i] == short((i * 2 - 128) << 8) && got[2 * i + 1] == short((255 - i - 128) << 8);
+	check(ok8, "8-bit PCM stereo decodes (unsigned to signed 16)");
+	delete d;
+
+	// IMA ADPCM, mono and stereo, whole and partial last blocks, with and without a fact chunk.
+	const std::vector<short> monoSrc = sine(2000, 1, 300.0, 22050, 20000.0);
+	std::vector<short> expected;
+	got = decodeAll(adpcmWave(monoSrc, 1, 22050, 256, expected, false), &d);
+	check(d && d->getFormat() == OpenALAudioDecoder::FORMAT_IMA_ADPCM && got.size() >= 2000 && expected.size() == 2000
+		&& std::equal(expected.begin(), expected.end(), got.begin()), "IMA ADPCM mono: the reference reconstruction, sample for sample");
+	delete d;
+	const std::vector<short> stereoSrc = sine(1500, 2, 500.0, 44100, 15000.0);
+	got = decodeAll(adpcmWave(stereoSrc, 2, 44100, 512, expected, true), &d);
+	check(d && d->getChannels() == 2 && d->getTotalFrames() == 1500 && got == expected,
+		"IMA ADPCM stereo (partial last block, fact chunk): the reference reconstruction");
+	delete d;
+	double err = 0;
+	for (size_t i = 0; i < expected.size() && i < stereoSrc.size(); ++i)
+		err += std::fabs(double(expected[i]) - stereoSrc[i]);
+	std::printf("ADPCM: mean error against the source %.1f\n", err / stereoSrc.size());
+	check(err / stereoSrc.size() < 400.0, "and close to the source signal");
+
+	// Malformed and unsupported files are refused with a reason.
+	const char *why = nullptr;
+	decodeAll("not audio at all", &d, &why);
+	check(d == nullptr && why != nullptr, "garbage is refused");
+	std::string floatData(16, '\0');
+	decodeAll(makeWave(3, 1, 22050, 32, 4, "", floatData), &d, &why);
+	check(d == nullptr && why && std::strstr(why, "unsupported"), "float WAVE is refused (unsupported encoding)");
+	// A data chunk claiming more than the file has: what is there.
+	std::string truncated = pcm16Wave(tone, 1, 22050);
+	truncated.resize(truncated.size() - 1000);
+	got = decodeAll(truncated, &d);
+	check(d && got.size() == tone.size() - 500, "a truncated data chunk decodes what is there");
+	delete d;
+
+	// MP3 (libmpg123).
+	got = decodeAll(mp3, &d);
+	const bool isMp3 = d && d->getFormat() == OpenALAudioDecoder::FORMAT_MP3 && d->getChannels() == 1 && d->getRate() == 22050;
+	check(isMp3, "MP3: libmpg123 decoder, 22050 Hz mono");
+	if (isMp3)
+	{
+		std::printf("MP3: %d frames decoded, length %.1f ms\n", int(got.size()), d->getLengthMS());
+		check(std::fabs(d->getLengthMS() - 500.0f) < 30.0f && std::abs(int(got.size()) - d->getTotalFrames()) < 1152,
+			"its length (frame scan) and the decoded frames: 0.5 s");
+		double rms = 0;
+		int crossings = 0;
+		for (size_t i = 2205; i + 1 < got.size() && i < 8820; ++i)
+		{
+			rms += double(got[i]) * got[i];
+			if ((got[i] < 0) != (got[i + 1] < 0))
+				++crossings;
+		}
+		rms = std::sqrt(rms / (8820 - 2205));
+		// 440 Hz: 880 sign changes a second, 264 in these 0.3 s.
+		std::printf("MP3: rms %.0f, %d zero crossings in 0.3 s\n", rms, crossings);
+		check(rms > 2000 && crossings > 240 && crossings < 290, "it is the 440 Hz tone");
+		d->rewind();
+		std::vector<short> first(1000);
+		const Int n = d->read(first.data(), 1000);
+		check(n == 1000 && std::equal(first.begin(), first.end(), got.begin()), "rewound: the same samples again");
+	}
+	delete d;
+}
+
+//-------------------------------------------------------------------------------------------------
+// The manager on a loopback device.
+
+const int kRate = 22050;
+const int kFrameSamples = kRate / 30;	// one game frame of output
+const double kSilence = 4.0;	// OpenAL Soft dithers its 16-bit output: silence is a level of about 1
+
+struct Levels
+{
+	double left = 0, right = 0;
+	double total() const { return left + right; }
+};
+
+// One game frame: mix a frame's worth of output, then the manager's update.
+Levels frame(OpenALAudioManager &audio, int frames = 1)
+{
+	Levels l;
+	std::vector<Short> out(size_t(kFrameSamples) * 2);
+	long n = 0;
+	for (int f = 0; f < frames; ++f)
+	{
+		audio.renderLoopback(out.data(), kFrameSamples);
+		for (int i = 0; i < kFrameSamples; ++i)
+		{
+			l.left += double(out[2 * i]) * out[2 * i];
+			l.right += double(out[2 * i + 1]) * out[2 * i + 1];
+		}
+		n += kFrameSamples;
+		audio.update();
+	}
+	l.left = std::sqrt(l.left / n);
+	l.right = std::sqrt(l.right / n);
+	return l;
+}
+
+AudioHandle play(const char *name)
+{
+	AudioEventRTS event(name);
+	return TheAudio->addAudioEvent(&event);
+}
+
+AudioHandle playAt(const char *name, Real x, Real y, Real z = 0.0f)
+{
+	Coord3D pos = { x, y, z };
+	AudioEventRTS event(name, &pos);
+	return TheAudio->addAudioEvent(&event);
+}
+
+void setListener(Real x, Real y, Real dirX, Real dirY)
+{
+	Coord3D pos = { x, y, 0.0f }, dir = { dirX, dirY, 0.0f };
+	TheAudio->setListenerPosition(&pos, &dir);
+}
+
+bool near(double a, double b, double tolerance)
+{
+	return std::fabs(a - b) <= tolerance;
+}
+
+void testManager(OpenALAudioManager &audio)
+{
+	check(audio.getDevice() != nullptr && audio.isLoopback(), "the loopback device is open");
+	check(audio.getNum2DSamples() == 4 && audio.getNum3DSamples() == 4 && audio.getNumStreams() == 3,
+		"SampleCount2D / 3D sources made, StreamCount reported");
+	audio.setVolume(1.0f, AudioAffect_All);
+	audio.setVolume(0.8f, AudioAffect(AudioAffect_All | AudioAffect_SystemSetting));
+	setListener(0, 0, 0, 1);
+	frame(audio);
+	const OpenALAudioManager::Statistics s0 = audio.getStatistics();
+
+	// A 2D sound: requested, playing on a pool source at its volume, centred, then done.
+	AudioHandle click = play("NativeClick");
+	check(click >= AHSV_FirstHandle && audio.isCurrentlyPlaying(click), "a UI sound is accepted (requested counts as playing)");
+	audio.update();
+	check(audio.getSourceState(click) == AL_PLAYING && audio.getNumAvailable2DSamples() == 3, "it plays on a 2D source");
+	check(near(audio.getSourceGain(click), 0.5 * 0.8, 1e-5), "its gain: event volume 50% times the sound volume 80%");
+	Levels l = frame(audio, 3);
+	std::printf("2D: level L %.0f R %.0f\n", l.left, l.right);
+	check(l.total() > 1000 && near(l.left, l.right, l.total() * 0.02), "it is heard, centred");
+	frame(audio, 6);	// 0.25 s in all
+	check(!audio.isCurrentlyPlaying(click) && audio.getPlayingCount2D() == 0 && audio.getNumAvailable2DSamples() == 4,
+		"it ends: no longer playing, its source back in the pool");
+	l = frame(audio, 2);
+	check(l.total() < kSilence, "and silence after");
+	const OpenALAudioManager::Statistics s1 = audio.getStatistics();
+	check(s1.filesDecoded == s0.filesDecoded + 1 && s1.samplesStarted == s0.samplesStarted + 1 && s1.completions == s0.completions + 1,
+		"decoded once, started once, completed once");
+	play("NativeClick");
+	frame(audio, 9);
+	check(audio.getStatistics().filesDecoded == s1.filesDecoded, "played again from the cache");
+
+	// The other WAVE encodings play too.
+	AudioHandle adpcm = play("NativeAdpcm");
+	AudioHandle stereo = play("NativeStereo");
+	audio.update();
+	check(audio.getSourceState(adpcm) == AL_PLAYING && audio.getSourceState(stereo) == AL_PLAYING, "IMA ADPCM and stereo sounds play");
+	l = frame(audio, 3);
+	check(l.total() > 1000, "and are heard");
+	frame(audio, 20);
+
+	// 3D: placed relative to the listener (facing +y, +x is on the right).
+	AudioHandle right = playAt("NativeWorld", 100, 0);
+	audio.update();
+	check(audio.getSourceState(right) == AL_PLAYING && audio.getNumAvailable3DSamples() == 3, "a positional sound plays on a 3D source");
+	l = frame(audio, 3);
+	std::printf("3D at +x: L %.0f R %.0f\n", l.left, l.right);
+	check(l.right > 4 * l.left && l.right > 100, "at +x it is on the right");
+	frame(audio, 30);
+	setListener(0, 0, 0, -1);
+	playAt("NativeWorld", 100, 0);
+	audio.update();
+	l = frame(audio, 3);
+	std::printf("3D at +x, facing -y: L %.0f R %.0f\n", l.left, l.right);
+	check(l.left > 4 * l.right && l.left > 100, "turned around, it is on the left");
+	frame(audio, 30);
+	// Distance: full volume up to MinRange (50), then inverse distance.
+	setListener(0, 0, 0, 1);
+	playAt("NativeWorld", 0, 50);
+	audio.update();
+	const Levels nearL = frame(audio, 3);
+	frame(audio, 30);
+	playAt("NativeWorld", 0, 400);
+	audio.update();
+	const Levels farL = frame(audio, 3);
+	frame(audio, 30);
+	std::printf("3D distance 50: %.0f, 400: %.0f (ratio %.3f)\n", nearL.total(), farL.total(), farL.total() / nearL.total());
+	check(near(farL.total() / nearL.total(), 50.0 / 400.0, 0.03), "at 8 times MinRange, an eighth of the level (Miles' rolloff)");
+	// A stereo file asked for as a 3D sound is refused, as Miles refused it.
+	const UnsignedInt refused = audio.getStatistics().stereoPositionalRefused;
+	playAt("NativeStereoWorld", 10, 10);
+	audio.update();
+	check(audio.getStatistics().stereoPositionalRefused == refused + 1 && audio.getPlayingCount3D() == 0, "a stereo positional sound is refused");
+
+	// Volume categories, live.
+	AudioHandle ui = play("NativeLong");
+	AudioHandle world = playAt("NativeWorldLong", 20, 0);
+	AudioHandle music = play("NativeTrack");
+	audio.update();
+	check(audio.getSourceState(ui) == AL_PLAYING && audio.getSourceState(world) == AL_PLAYING && audio.getSourceState(music) == AL_PLAYING,
+		"a 2D sound, a 3D sound and music play together");
+	check(audio.isMusicPlaying() && audio.getPlayingStreamCount() == 1, "the music is a stream");
+	audio.setVolume(0.25f, AudioAffect(AudioAffect_Sound | AudioAffect_SystemSetting));
+	audio.update();
+	check(near(audio.getSourceGain(ui), 0.25, 1e-5) && near(audio.getSourceGain(world), 0.8, 1e-5) && near(audio.getSourceGain(music), 0.8, 1e-5),
+		"the sound volume changes the 2D sound only");
+	audio.setVolume(0.5f, AudioAffect(AudioAffect_Music | AudioAffect_SystemSetting));
+	audio.setVolume(0.4f, AudioAffect(AudioAffect_Sound3D | AudioAffect_SystemSetting));
+	audio.update();
+	check(near(audio.getSourceGain(music), 0.5, 1e-5) && near(audio.getSourceGain(world), 0.4, 1e-5), "music and 3D volumes");
+	audio.setVolume(0.8f, AudioAffect(AudioAffect_All | AudioAffect_SystemSetting));
+	audio.update();
+
+	// Pause and resume (all categories); a pause drops pending play requests.
+	frame(audio, 2);
+	play("NativeClick");
+	audio.pauseAudio(AudioAffect_All);
+	check(audio.getSourceState(ui) == AL_PAUSED && audio.getSourceState(world) == AL_PAUSED && audio.getSourceState(music) == AL_PAUSED,
+		"paused: the sources are AL_PAUSED");
+	frame(audio);	// OpenAL Soft fades a paused source out over a few samples
+	l = frame(audio, 10);
+	check(l.total() < kSilence && audio.isCurrentlyPlaying(ui) && audio.isMusicPlaying() && audio.getPlayingCount2D() == 1,
+		"silence, still playing, and the click requested before the pause is dropped");
+	audio.resumeAudio(AudioAffect_All);
+	check(audio.getSourceState(ui) == AL_PLAYING && audio.getSourceState(music) == AL_PLAYING, "resumed: AL_PLAYING");
+	l = frame(audio, 2);
+	check(l.total() > 1000, "and heard again");
+	// Muting (a lost window focus) silences without stopping.
+	audio.muteAudio(AudioManager::MuteAudioReason_WindowFocus);
+	audio.update();
+	check(audio.getSourceGain(ui) == 0.0f && audio.getSourceGain(music) == 0.0f && audio.getSourceState(music) == AL_PLAYING,
+		"muted: gains zero, still playing");
+	audio.unmuteAudio(AudioManager::MuteAudioReason_WindowFocus);
+	audio.update();
+	check(near(audio.getSourceGain(music), 0.8, 1e-5), "unmuted");
+
+	// Stop it all for what follows.
+	audio.killAudioEventImmediately(ui);
+	audio.removeAudioEvent(AHSV_StopTheMusic);
+	frame(audio);
+	check(audio.getSourceState(ui) == 0 && !audio.isMusicPlaying() && audio.getPlayingStreamCount() == 0,
+		"killAudioEventImmediately and AHSV_StopTheMusic stop at once");
+	frame(audio, 70);
+	check(audio.getPlayingCount2D() == 0 && audio.getPlayingCount3D() == 0, "all quiet");
+
+	// Music streams and loops: the 0.5 s MP3 has played through 3 times after 2 s
+	// (a pass counts once the buffer holding its end has been played).
+	const UnsignedInt underruns = audio.getStatistics().streamUnderruns;
+	AudioHandle track = play("NativeTrack");
+	audio.update();
+	check(audio.getSourceState(track) == AL_PLAYING, "the music track streams");
+	l = frame(audio, 60);
+	std::printf("music: level %.0f, 3 passes %d, 4 passes %d\n", l.total(), int(audio.hasMusicTrackCompleted("NativeTrack", 3)),
+		int(audio.hasMusicTrackCompleted("NativeTrack", 4)));
+	check(l.total() > 1000 && audio.hasMusicTrackCompleted("NativeTrack", 3) && !audio.hasMusicTrackCompleted("NativeTrack", 4),
+		"after 2 s it is heard and has completed 3 passes, not 4");
+	check(audio.isMusicPlaying() && audio.getStatistics().streamUnderruns == underruns, "it keeps looping, without underruns");
+	// The next track (the track list: NativeTrack, NativeTrack2, a WAVE).
+	const AsciiString next = audio.nextMusicTrack();
+	frame(audio, 2);
+	check(next == "NativeTrack2" && audio.hasMusicTrackCompleted("NativeTrack2", 0) && audio.getPlayingStreamCount() == 1,
+		"nextMusicTrack stops the track and streams the next");
+	// Fading out: TimeToFadeAudio (300 ms, 9 frames) to silence, then released.
+	audio.removeAudioEvent(AHSV_StopTheMusicFade);
+	audio.update();
+	check(audio.getFadingCount() == 1 && audio.getPlayingStreamCount() == 0 && !audio.isMusicPlaying(), "fading: on the fade list");
+	std::vector<double> levels;
+	for (int i = 0; i < 12; ++i)
+		levels.push_back(frame(audio).total());
+	bool falling = true;
+	for (int i = 1; i < 8; ++i)
+		falling = falling && levels[i] < levels[i - 1];
+	std::printf("fade levels:");
+	for (double v : levels)
+		std::printf(" %.0f", v);
+	std::printf("\n");
+	check(falling && levels[11] < kSilence && audio.getFadingCount() == 0, "the level falls frame by frame to silence, then it is released");
+
+	// Speech: an uninterruptible dialog streams, disallows other speech until it ends.
+	{
+		AudioEventRTS speech("NativeSpeech");
+		speech.setUninterruptible(TRUE);
+		AudioHandle line = audio.addAudioEvent(&speech);
+		audio.update();
+		check(audio.getSourceState(line) == AL_PLAYING && audio.getDisallowSpeech(), "uninterruptible speech plays and disallows speech");
+		AudioEventRTS other("NativeSpeech");
+		check(audio.addAudioEvent(&other) == AHSV_NoSound, "other speech is refused meanwhile");
+		l = frame(audio, 15);
+		check(l.total() > 500 && !audio.isCurrentlyPlaying(line) && !audio.getDisallowSpeech() && audio.getPlayingStreamCount() == 0,
+			"it is heard, ends, and speech is allowed again");
+	}
+
+	// Loops and portions (MilesAudioManager::notifyOfAudioCompletion's rules).
+	OpenALAudioManager::Statistics before = audio.getStatistics();
+	AudioHandle loop = play("NativeLoop");
+	frame(audio, 15);
+	OpenALAudioManager::Statistics after = audio.getStatistics();
+	check(!audio.isCurrentlyPlaying(loop) && after.samplesStarted - before.samplesStarted == 3 && after.completions - before.completions == 3,
+		"LoopCount = 3: played three times");
+	before = after;
+	AudioHandle portions = play("NativeAttackDecay");
+	frame(audio, 15);
+	after = audio.getStatistics();
+	check(!audio.isCurrentlyPlaying(portions) && after.samplesStarted - before.samplesStarted == 3, "attack, sound and decay: three portions");
+	before = after;
+	AudioHandle forever = play("NativeLoopForever");
+	frame(audio, 15);
+	check(audio.isCurrentlyPlaying(forever) && audio.getSourceState(forever) == AL_PLAYING
+		&& audio.getStatistics().samplesStarted - before.samplesStarted == 1, "LoopCount = 0 loops on (the source loops: no gaps)");
+	audio.removeAudioEvent(forever);
+	frame(audio, 6);
+	check(!audio.isCurrentlyPlaying(forever), "removeAudioEvent lets the current loop finish, then it stops");
+
+	// Limits and priorities.
+	AudioHandle limited[3] = { play("NativeLimited"), play("NativeLimited"), play("NativeLimited") };
+	check(limited[0] >= AHSV_FirstHandle && limited[1] >= AHSV_FirstHandle && limited[2] == AHSV_NoSound, "Limit = 2: a third is refused");
+	frame(audio, 6);
+	AudioHandle low[4];
+	for (AudioHandle &h : low)
+		h = play("NativeLowForever");
+	audio.update();
+	check(audio.getNumAvailable2DSamples() == 0, "four looping LOWEST sounds take every 2D source");
+	check(play("NativeLowest") == AHSV_NoSound, "another LOWEST sound is refused (nothing lower to kill)");
+	AudioHandle high = play("NativeHigh");
+	audio.update();
+	int lowPlaying = 0;
+	for (AudioHandle h : low)
+		lowPlaying += audio.getSourceState(h) == AL_PLAYING ? 1 : 0;
+	check(audio.getSourceState(high) == AL_PLAYING && lowPlaying == 3, "a HIGH sound takes the source of a LOWEST one");
+	audio.stopAudio(AudioAffect_Sound);
+	frame(audio);
+	check(audio.getPlayingCount2D() == 0 && audio.getNumAvailable2DSamples() == 4, "stopAudio(AudioAffect_Sound) stops them all");
+
+	// The cache: within AudioFootprintInBytes; unused files are evicted for new ones.
+	const UnsignedInt footprint = audio.getAudioSettings()->m_maxCacheSize;
+	before = audio.getStatistics();
+	AudioHandle big = play("NativeBig");
+	audio.update();
+	after = audio.getStatistics();
+	std::printf("cache: %u of %u bytes, %u eviction(s)\n", audio.getCacheBytes(), footprint, after.cacheEvictions - before.cacheEvictions);
+	check(audio.getSourceState(big) == AL_PLAYING && after.cacheEvictions > before.cacheEvictions && audio.getCacheBytes() <= footprint,
+		"a large file evicts unused ones and plays");
+	check(play("NativeHuge") >= AHSV_FirstHandle, "a file larger than the footprint is requested");
+	audio.update();
+	check(audio.getStatistics().cacheRefusals == after.cacheRefusals + 1 && audio.getPlayingCount2D() == 1, "but does not fit, and is not played");
+	audio.killAudioEventImmediately(big);
+	frame(audio);
+
+	// A missing file plays nothing.
+	before = audio.getStatistics();
+	play("NativeMissing");
+	audio.update();
+	check(audio.getStatistics().decodeFailures == before.decodeFailures + 1 && audio.getPlayingCount2D() == 0, "a missing sound file plays nothing");
+
+	// Lengths.
+	check(near(audio.getFileLengthMS("Data\\Audio\\Sounds\\nclick.wav"), 250.0, 0.1)
+		&& near(audio.getFileLengthMS("Data\\Audio\\Tracks\\tone.mp3"), 500.0, 30.0)
+		&& audio.getFileLengthMS("Data\\Audio\\Sounds\\nmissing.wav") == 0.0f, "getFileLengthMS: WAVE, MP3 and a missing file");
+	AudioEventRTS attackDecay("NativeAttackDecay");
+	check(near(audio.getAudioLengthMS(&attackDecay), 300.0, 0.5), "getAudioLengthMS: attack, sound and decay");
+
+	// A forced sound (mission briefings) plays at once on a source of its own.
+	AudioEventRTS forced("NativeClick");
+	audio.friend_forcePlayAudioEventRTS(&forced);
+	l = frame(audio, 2);
+	check(l.total() > 500 && audio.getNumAvailable2DSamples() == 4, "friend_forcePlayAudioEventRTS plays outside the pools");
+	frame(audio, 10);
+
+	// reset() stops everything and drops the requests.
+	AudioHandle playing = play("NativeLong");
+	audio.update();
+	AudioHandle pending = play("NativeClick");
+	audio.reset();
+	check(!audio.isCurrentlyPlaying(playing) && !audio.isCurrentlyPlaying(pending) && audio.getPlayingCount2D() == 0, "reset stops all");
+	check(audio.getStatistics().alErrors == 0, "no OpenAL errors");
+}
+
+// The null backend: a real device, real time.
+void testNullDevice(OpenALAudioManager &audio)
+{
+	audio.closeDevice();
+	check(audio.getDevice() == nullptr, "the loopback device closes");
+	audio.setLoopback(0);
+	audio.openDevice();
+	check(audio.getDevice() != nullptr && !audio.isLoopback(), "a playback device opens (ALSOFT_DRIVERS=null)");
+	std::printf("OpenAL: device '%s', %u provider(s)\n", audio.getOpenedDeviceName().str(), audio.getProviderCount());
+	if (audio.getDevice() == nullptr)
+		return;
+	check(audio.getProviderCount() >= 1 && audio.getProviderIndex(audio.getProviderName(0)) == 0, "devices are the providers");
+	audio.selectProvider(0);
+	check(audio.getDevice() != nullptr && audio.getSelectedProvider() == 0, "selecting a provider opens its device");
+	AudioHandle click = play("NativeClick");
+	audio.update();
+	check(audio.getSourceState(click) == AL_PLAYING, "a sound plays on it");
+	const auto start = std::chrono::steady_clock::now();
+	double seconds = 0;
+	while (audio.isCurrentlyPlaying(click) && seconds < 5.0)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		audio.update();
+		seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	}
+	std::printf("OpenAL: the 0.25 s sound ended after %.2f s\n", seconds);
+	check(seconds >= 0.2 && seconds < 2.0, "and ends in real time");
+	Coord3D pos = { 1.0f, 2.0f, 3.0f };
+	audio.setListenerPosition(&pos, &pos);
+	audio.update();
+	ALfloat x = 0, y = 0, z = 0;
+	alGetListener3f(AL_POSITION, &x, &y, &z);
+	check(x == 1.0f && y == 2.0f && z == 3.0f, "the listener follows the engine's listener position");
+}
+
+void testNoAudio()
+{
+	// -noaudio (GlobalData::m_audioOn false): no device is opened.
+	const Bool saved = TheWritableGlobalData->m_audioOn;
+	TheWritableGlobalData->m_audioOn = FALSE;
+	{
+		OpenALAudioManager silent;
+		silent.openDevice();
+		check(silent.getDevice() == nullptr, "-noaudio opens no OpenAL device");
+	}
+	TheWritableGlobalData->m_audioOn = saved;
+}
+
+std::string wavePath(const char *folder, const char *name)
+{
+	return std::string("Data\\Audio\\") + folder + "\\" + name;
+}
+
+const char kAudioSettings[] =
+	"AudioSettings\r\n"
+	"  AudioRoot = Data\\Audio\r\n"
+	"  SoundsFolder = Sounds\r\n"
+	"  MusicFolder = Tracks\r\n"
+	"  StreamingFolder = Speech\r\n"
+	"  SoundsExtension = wav\r\n"
+	"  SampleCount2D = 4\r\n"
+	"  SampleCount3D = 4\r\n"
+	"  StreamCount = 3\r\n"
+	"  MinSampleVolume = 1%\r\n"
+	"  GlobalMinRange = 50\r\n"
+	"  GlobalMaxRange = 2000\r\n"
+	"  TimeToFadeAudio = 300\r\n"
+	"  AudioFootprintInBytes = 150000\r\n"
+	"End\r\n";
+
+const char kSoundEffects[] =
+	"AudioEvent NativeClick\r\n  Sounds = nclick\r\n  Type = UI EVERYONE\r\n  Priority = HIGH\r\n  Volume = 50%\r\nEnd\r\n"
+	"AudioEvent NativeAdpcm\r\n  Sounds = nadpcm\r\nEnd\r\n"
+	"AudioEvent NativeStereo\r\n  Sounds = nstereo\r\nEnd\r\n"
+	"AudioEvent NativeWorld\r\n  Sounds = nworld\r\n  Type = WORLD EVERYONE\r\n  Priority = CRITICAL\r\n  MinRange = 50\r\n  MaxRange = 2000\r\nEnd\r\n"
+	"AudioEvent NativeStereoWorld\r\n  Sounds = nstereo\r\n  Type = WORLD EVERYONE\r\n  Priority = CRITICAL\r\nEnd\r\n"
+	"AudioEvent NativeLong\r\n  Sounds = nlong\r\nEnd\r\n"
+	"AudioEvent NativeWorldLong\r\n  Sounds = nlong\r\n  Type = WORLD EVERYONE\r\n  Priority = CRITICAL\r\n  MinRange = 50\r\n  MaxRange = 2000\r\nEnd\r\n"
+	"AudioEvent NativeLoop\r\n  Sounds = nshort\r\n  Control = LOOP\r\n  LoopCount = 3\r\nEnd\r\n"
+	"AudioEvent NativeLoopForever\r\n  Sounds = nshort\r\n  Control = LOOP\r\n  LoopCount = 0\r\nEnd\r\n"
+	"AudioEvent NativeAttackDecay\r\n  Attack = natt\r\n  Sounds = nshort\r\n  Decay = ndec\r\nEnd\r\n"
+	"AudioEvent NativeLimited\r\n  Sounds = nshort\r\n  Limit = 2\r\nEnd\r\n"
+	"AudioEvent NativeLowForever\r\n  Sounds = nshort\r\n  Control = LOOP\r\n  LoopCount = 0\r\n  Priority = LOWEST\r\nEnd\r\n"
+	"AudioEvent NativeLowest\r\n  Sounds = nshort\r\n  Priority = LOWEST\r\nEnd\r\n"
+	"AudioEvent NativeHigh\r\n  Sounds = nlong\r\n  Priority = HIGH\r\nEnd\r\n"
+	"AudioEvent NativeBig\r\n  Sounds = nbig\r\nEnd\r\n"
+	"AudioEvent NativeHuge\r\n  Sounds = nhuge\r\nEnd\r\n"
+	"AudioEvent NativeMissing\r\n  Sounds = nmissing\r\nEnd\r\n";
+
+int run(const char *mp3Path)
+{
+	std::ifstream in(mp3Path, std::ios::binary);
+	std::stringstream mp3Data;
+	mp3Data << in.rdbuf();
+	const std::string mp3 = mp3Data.str();
+	check(mp3.size() > 1000, "the MP3 fixture is read");
+
+	testDecoders(mp3);
+
+	headless::Fixture fixture("openal_audio");
+	// The sounds in an archive, as the game's (mono 22050 Hz unless named otherwise).
+	std::vector<short> unused;
+	std::vector<std::pair<std::string, std::string> > archive;
+	archive.push_back({ wavePath("Sounds", "nclick.wav"), pcm16Wave(sine(5513, 1, 440.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "nadpcm.wav"), adpcmWave(sine(11025, 1, 330.0, kRate, 15000.0), 1, kRate, 512, unused, true) });
+	archive.push_back({ wavePath("Sounds", "nstereo.wav"), pcm16Wave(sine(5513, 2, 220.0, kRate), 2, kRate) });
+	archive.push_back({ wavePath("Sounds", "nworld.wav"), pcm16Wave(sine(22050, 1, 500.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "nlong.wav"), pcm16Wave(sine(22050 * 2, 1, 600.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "nshort.wav"), pcm16Wave(sine(2205, 1, 700.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "natt.wav"), pcm16Wave(sine(2205, 1, 800.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "ndec.wav"), pcm16Wave(sine(2205, 1, 900.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "nbig.wav"), pcm16Wave(sine(55125, 1, 250.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Sounds", "nhuge.wav"), pcm16Wave(sine(88200, 1, 250.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Tracks", "tone.mp3"), mp3 });
+	archive.push_back({ wavePath("Tracks", "tone2.wav"), pcm16Wave(sine(11025, 1, 523.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Speech", "nspeech.wav"), pcm16Wave(sine(6615, 1, 350.0, kRate), 1, kRate) });
+	fixture.writeBig("AudioNative.big", archive);
+	fixture.writeFile("Data/INI/AudioSettings.ini", kAudioSettings);
+	fixture.writeFile("Data/INI/Default/SoundEffects.ini",
+		"AudioEvent DefaultSoundEffect\r\n  Volume = 100%\r\n  Priority = NORMAL\r\n  Type = UI EVERYONE\r\nEnd\r\n");
+	fixture.writeFile("Data/INI/SoundEffects.ini", kSoundEffects);
+	fixture.writeFile("Data/INI/Default/Music.ini", "MusicTrack DefaultMusicTrack\r\n  Volume = 100%\r\nEnd\r\n");
+	fixture.writeFile("Data/INI/Music.ini",
+		"MusicTrack NativeTrack\r\n  Filename = tone.mp3\r\nEnd\r\nMusicTrack NativeTrack2\r\n  Filename = tone2.wav\r\nEnd\r\n");
+	fixture.writeFile("Data/INI/Default/Speech.ini", "; none\r\n");
+	fixture.writeFile("Data/INI/Speech.ini",
+		"DialogEvent NativeSpeech\r\n  Filename = nspeech.wav\r\n  Volume = 100%\r\n  Type = UI EVERYONE\r\nEnd\r\n");
+	fixture.writeFile("Data/INI/Default/Voice.ini", "; none\r\n");
+	fixture.writeFile("Data/INI/Voice.ini", "; none\r\n");
+	fixture.writeFile("Data/INI/MiscAudio.ini", "MiscAudio\r\nEnd\r\n");
+
+	headless::Startup startup;
+	startup.initMemory();
+	std::vector<std::string> args = { "native_openal_audio_test", "-setCwd", fixture.root() };
+	std::vector<char *> argv;
+	for (std::string &arg : args)
+		argv.push_back(&arg[0]);
+	startup.parseCommandLineForStartup(int(argv.size()), argv.data());
+	startup.initFileSystems();
+
+	testNoAudio();
+
+	// GameEngine::init's TheAudio, with this device.
+	OpenALAudioManager *audio = NEW OpenALAudioManager;
+	audio->setLoopback(kRate);
+	TheAudio = audio;
+	TheSubsystemList->initSubsystem(TheAudio, "TheAudio");
+	testManager(*audio);
+	testNullDevice(*audio);
+
+	startup.shutdownFileSystems();	// deletes TheAudio with the subsystems
+	startup.shutdownMemory();
+	return s_failures;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	if (argc < 2)
+	{
+		std::printf("usage: native_openal_audio_test MP3_FIXTURE\n");
+		return 2;
+	}
+	const int failures = run(argv[1]);
+	std::printf("%s (%d failure(s))\n", failures == 0 ? "PASS" : "FAIL", failures);
+	return failures == 0 ? 0 : 1;
+}

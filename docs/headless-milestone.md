@@ -2248,8 +2248,8 @@ Soft 1.25.2, libmpg123 1.33.7), retail data present, bwrap isolation on:
 | Configuration | Result |
 | --- | --- |
 | `linux-amd64-experimental` (GCC debug), `ctest -R '^native_'` | 83 of 83 (the 79 before plus `native_sdl3_input`, `native_openal_audio`, `native_retail_{zh,generals}_audio`), Windows replay tests included |
-| `ctest --preset linux-amd64-asan` (GCC ASan+UBSan) | 81 of 81 (77 before plus the 4); the first run failed `native_openal_audio` on a use after free in the test itself (fixed) |
-| `ctest --preset linux-amd64-clang-asan` (Clang ASan+UBSan, no PCH) | 81 of 81 |
+| `ctest --preset linux-amd64-asan` (GCC ASan+UBSan) | 81 of 81 (77 before plus the 4): the full run passed 80, failing `native_openal_audio` on a use after free in the test itself; after the fix the device tests were run again (5 of 5) |
+| `ctest --preset linux-amd64-clang-asan` (Clang ASan+UBSan, no PCH) | 81 of 81, the same way (80 in the full run, the fixed test passing after) |
 | The device tests and `native_startup_strings` with `ASAN_OPTIONS=...:check_initialization_order=1:strict_init_order=1` | GCC: 6 of 6. Clang: every one fails before main, in WWLib's static CPUDetectInitClass reaching StringClass's mutex (cpudetect.cpp:1166 -> wwstring.cpp:88), `native_startup_strings` too: a pre-existing initialization-order report outside the devices, not investigated here |
 | TSan, -O2, MinGW, Wine references | not run (no thread, release or Windows-visible code changed) |
 

@@ -2,7 +2,9 @@
 # The driver's argument checks that run before anything is created:
 # --dump-objects-at takes a logic frame number (0 or more) and needs --replay;
 # anything else, or a missing value, is refused with a message (exit 2), not
-# read as 0 or ignored.
+# read as 0 or ignored. RTS_CRC_DUMP_PREFIX (the CRC word dump, which the
+# engine writes) must be an absolute path in a directory inside --root, as
+# -SaveDebugCRCPerFrame's directory must.
 #   driver_args_test.sh EXE SCRATCH
 set -u
 exe=$1
@@ -31,6 +33,27 @@ expect "--dump-objects-at needs --replay" --dump-objects-at 3 --frames 1
 # The option last, without a value (was ignored: the run went ahead and passed).
 expect "$number" --frames 1 --dump-objects-at
 expect "$number" --replay "$scratch/none.rep" --dump-objects-at
+dump="RTS_CRC_DUMP_PREFIX needs an absolute path in a directory inside --root"
+export RTS_CRC_DUMP_FRAME=0
+for prefix in "$scratch/elsewhere/crc" "$scratch/root/../elsewhere/crc" "relative/crc" "$scratch/root/" "/crc"; do
+	RTS_CRC_DUMP_PREFIX=$prefix
+	export RTS_CRC_DUMP_PREFIX
+	expect "$dump" --frames 1
+done
+unset RTS_CRC_DUMP_PREFIX
+[ -e "$scratch/elsewhere" ] && { echo "driver_args_test: FAIL: a refused run created the dump directory"; fail=1; }
 [ -e "$scratch/root" ] && { echo "driver_args_test: FAIL: a refused run created its root"; fail=1; }
+# A prefix inside --root is accepted (the run goes ahead).
+mkdir -p "$scratch/ok/words"
+RTS_CRC_DUMP_PREFIX="$scratch/ok/words/crc" "$exe" --root "$scratch/ok" --frames 1 > "$scratch/out.txt" 2>&1
+rc=$?
+if grep -q "RTS_CRC_DUMP_PREFIX" "$scratch/out.txt" || ! grep -q '^engine: PASS' "$scratch/out.txt"; then
+	echo "driver_args_test: FAIL: a dump prefix inside --root was not accepted (exit $rc)"
+	tail -5 "$scratch/out.txt"
+	fail=1
+else
+	echo "driver_args_test: a dump prefix inside --root accepted: ok"
+fi
+unset RTS_CRC_DUMP_FRAME
 [ $fail -eq 0 ] && echo "driver_args_test: ok" && rm -rf "$scratch"
 exit $fail

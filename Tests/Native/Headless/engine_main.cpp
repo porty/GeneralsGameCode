@@ -2268,6 +2268,23 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		}
+		// The same for the CRC word dump (Common/CRCWordDump.h, batch 25), which
+		// the engine writes to RTS_CRC_DUMP_PREFIX.f<frame>.{words,ctx}: the
+		// prefix's directory must be an absolute one inside --root. The engine
+		// inherits the variable through launch() and bwrap.
+		if (const char *dumpPrefix = std::getenv("RTS_CRC_DUMP_PREFIX"))
+		{
+			const fs::path prefixPath(dumpPrefix);
+			fs::path target, which;
+			if (!prefixPath.is_absolute() || prefixPath.filename().empty() ||
+					!guardedCanonical(prefixPath.parent_path(), target) || !pathWithin(target, parent) ||
+					protectedReason(target, protectedList, which) != nullptr)
+			{
+				std::printf("engine: FAIL: RTS_CRC_DUMP_PREFIX needs an absolute path in a directory inside --root %s (it is '%s'); refusing\n",
+					parent.c_str(), dumpPrefix);
+				return 2;
+			}
+		}
 		RunDirectory run;
 		if (!makeRunDirectory(parent, protectedList, run))
 		{

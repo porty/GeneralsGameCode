@@ -208,7 +208,12 @@ def main():
                     "(z_ww3d2's lists <windows.h>): the units' own includes only")
     args = ap.parse_args()
     entries = json.load(open(os.path.join(args.build_dir, 'compile_commands.json')))
-    units = [e for e in entries if compile_coverage.target_of(e['command']) == 'z_ww3d2']
+    # z_ww3d2's source units: CMake's precompiled-header unit
+    # (CMakeFiles/z_ww3d2.dir/cmake_pch.hxx.cxx, which only includes the PCH
+    # header) is in compile_commands.json too, but it is no source of the
+    # library; counted, it compiled with every no-PCH stage and stage 4.
+    units = [e for e in entries if compile_coverage.target_of(e['command']) == 'z_ww3d2'
+             and not os.path.basename(e['file']).startswith('cmake_pch.')]
     stub = make_stage(args.stage, os.path.abspath(args.work_dir), args.d3d8_dir) if args.stage else None
     pch_dir = tempfile.mkdtemp(dir=os.path.abspath(args.work_dir), prefix='pch.')
 

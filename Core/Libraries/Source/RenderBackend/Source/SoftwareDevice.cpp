@@ -163,6 +163,23 @@ struct StageCoords
 
 const unsigned kGuardBand = 16;
 
+/// The coordinate count of TEXTURETRANSFORMFLAGS (TTFF_COUNT1-4), 0 for
+/// DISABLE and for the counts D3D8 does not define (5-255), which are treated
+/// as DISABLE: no texture matrix; the PROJECTED bit keeps its meaning.
+inline unsigned ttffCount(uint32_t flags)
+{
+	const uint32_t c = flags & 0xff;
+	return c <= 4 ? c : 0;
+}
+
+/// A render target the pixel stage can write: a 2D colour texture of a format
+/// encodeTexel writes.
+bool renderable(const Texture *t)
+{
+	return t && !t->isDepth && t->desc.type == TextureType::Texture2D && (t->desc.usage & USAGE_RENDERTARGET)
+		&& canEncode(t->desc.format) && !t->levels.empty();
+}
+
 class SoftwareDeviceImpl final : public SoftwareDevice
 {
 public:
@@ -278,9 +295,17 @@ public:
 	{
 		TextureDesc desc = descIn;
 		const bool isDepth = (desc.usage & USAGE_DEPTHSTENCIL) != 0;
+		const bool isTarget = (desc.usage & USAGE_RENDERTARGET) != 0;
 		if (desc.width == 0 || desc.height == 0 || desc.width > m_caps.maxTextureWidth || desc.height > m_caps.maxTextureHeight)
 			return TextureHandle{ 0 };
 		if (!isDepth && formatBytes(desc.format) == 0)
+			return TextureHandle{ 0 };
+		// A render target is a 2D colour texture of a format the pixel stage
+		// encodes (supportsFormat's answer); a depth-stencil surface is 2D, of a
+		// supported depth format, and not also a render target.
+		if (isTarget && (isDepth || desc.type != TextureType::Texture2D || !canEncode(desc.format)))
+			return TextureHandle{ 0 };
+		if (isDepth && (desc.type != TextureType::Texture2D || !supportsDepthFormat(desc.depthFormat)))
 			return TextureHandle{ 0 };
 		if (desc.type != TextureType::Volume)
 			desc.depth = 1;
@@ -420,6 +445,11 @@ public:
 		Texture *s = tex(src), *d = tex(dst);
 		if (!s || !d || s->isDepth || d->isDepth || s->desc.format != d->desc.format || srcLevel >= s->levelCount || dstLevel >= d->levelCount)
 			return false;
+		// One surface as source and destination: D3D8's CopyRects copies
+		// between two surfaces (and memcpy would overlap). Another level of
+		// the same texture is another surface.
+		if (s == d && srcLevel == dstLevel)
+			return false;
 		Level &sl = s->level(0, srcLevel), &dl = d->level(0, dstLevel);
 		Rect r = { 0, 0, int32_t(sl.width), int32_t(sl.height) };
 		if (srcRect)
@@ -514,14 +544,19 @@ public:
 	// --- Render targets ---
 	TextureHandle backBuffer() const override { return m_backBuffer; }
 	TextureHandle depthBuffer() const override { return m_depthBuffer; }
+	/// Refused, the targets unchanged (D3DERR_INVALIDCALL), when COLOR is not
+	/// a render target, or DEPTH (when not null) is not a depth-stencil
+	/// surface at least COLOR's size.
 	void setRenderTarget(TextureHandle color, TextureHandle depth) override
 	{
 		Texture *c = tex(color);
-		if (!c || !(c->desc.usage & USAGE_RENDERTARGET))
+		if (!renderable(c))
 			return;
 		Texture *d = tex(depth);
+		if (depth.valid() && (!d || !d->isDepth || d->desc.width < c->desc.width || d->desc.height < c->desc.height))
+			return;
 		m_renderTarget = color;
-		m_depthStencil = d && d->isDepth ? depth : TextureHandle{ 0 };
+		m_depthStencil = depth;
 		// D3D8 resets the viewport to the new target.
 		Viewport vp = { 0, 0, c->desc.width, c->desc.height, 0.0f, 1.0f };
 		m_viewport = vp;
@@ -531,7 +566,7 @@ public:
 	bool readPixels(TextureHandle h, uint8_t *rgba, uint32_t width, uint32_t height) override
 	{
 		Texture *t = tex(h);
-		if (!t || t->isDepth || width != t->desc.width || height != t->desc.height)
+		if (!t || t->isDepth || !rgba || width != t->desc.width || height != t->desc.height)
 			return false;
 		const Texel *texels = t->decoded(0, 0);
 		for (size_t i = 0; i < size_t(width) * height; ++i)
@@ -576,7 +611,7 @@ public:
 	void enableLight(uint32_t index, bool enable) override { if (index < MAX_LIGHTS) m_lightEnabled[index] = enable; }
 	void setClipPlane(uint32_t index, const float plane[4]) override
 	{
-		if (index < MAX_CLIP_PLANES)
+		if (index < MAX_CLIP_PLANES && plane)
 			std::memcpy(m_clipPlanes[index], plane, sizeof(m_clipPlanes[index]));
 	}
 	void setViewport(const Viewport &vp) override { m_viewport = vp; }
@@ -746,8 +781,10 @@ void SoftwareDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t
 {
 	Texture *rt = tex(m_renderTarget);
 	Texture *ds = tex(m_depthStencil);
-	if (!rt)
+	if (!renderable(rt))
 		return;
+	if (ds && !ds->isDepth)
+		ds = nullptr;
 	int vr[4];
 	viewportRect(rt, vr);
 	const int vx0 = vr[0], vy0 = vr[1], vx1 = vr[2], vy1 = vr[3];
@@ -808,8 +845,10 @@ bool SoftwareDeviceImpl::beginDraw(PrimitiveType type, uint32_t count)
 	}
 	m_rt = tex(m_renderTarget);
 	m_ds = tex(m_depthStencil);
-	if (!m_rt)
+	if (!renderable(m_rt))
 		return false;
+	if (m_ds && !m_ds->isDepth)
+		m_ds = nullptr;
 	prepareDraw();
 	return true;
 }
@@ -874,7 +913,8 @@ void SoftwareDeviceImpl::prepareDraw()
 		StageCoords &sc = m_stageCoords[s];
 		Texture *t = tex(m_stageTexture[s]);
 		const unsigned want = t && t->desc.type != TextureType::Texture2D ? 3 : 2;
-		sc.count = (flags & 0xff) ? (flags & 0xff) : want;
+		// At most 4: the PROJECTED divide reads component count - 1.
+		sc.count = ttffCount(flags) ? ttffCount(flags) : want;
 		sc.projected = (flags & TTFF_PROJECTED) != 0;
 	}
 
@@ -1280,7 +1320,7 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 			std::memcpy(in, vin[(tci & 0xffff) & 7], 16);
 			break;
 		}
-		if (m_tss[s][TSS_TEXTURETRANSFORMFLAGS] & 0xff)
+		if (ttffCount(m_tss[s][TSS_TEXTURETRANSFORMFLAGS]))
 		{
 			const float (*t)[4] = m_textureMatrix[s].m;
 			for (int k = 0; k < 4; ++k)

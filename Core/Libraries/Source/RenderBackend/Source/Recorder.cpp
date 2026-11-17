@@ -490,8 +490,11 @@ void Recorder::enableLight(uint32_t index, bool enable)
 }
 void Recorder::setClipPlane(uint32_t index, const float p[4])
 {
-	line("setClipPlane %u %08x %08x %08x %08x", index, bits(p[0]), bits(p[1]), bits(p[2]), bits(p[3]));
-	if (index < MAX_CLIP_PLANES)
+	if (!p)
+		line("setClipPlane %u null", index);	// refused (D3DERR_INVALIDCALL)
+	else
+		line("setClipPlane %u %08x %08x %08x %08x", index, bits(p[0]), bits(p[1]), bits(p[2]), bits(p[3]));
+	if (index < MAX_CLIP_PLANES && p)
 		std::memcpy(m_impl->st.clipPlanes[index], p, sizeof(m_impl->st.clipPlanes[index]));
 	m_target.setClipPlane(index, p);
 }
@@ -510,14 +513,25 @@ void Recorder::setFvf(uint32_t fvf)
 }
 void Recorder::setVertexShader(ShaderHandle s) { m_impl->st.vertexShader = s; line("setVertexShader #%u", s.id); m_target.setVertexShader(s); }
 void Recorder::setPixelShader(ShaderHandle s) { m_impl->st.pixelShader = s; line("setPixelShader #%u", s.id); m_target.setPixelShader(s); }
+/// The digest of COUNT 4-float constants at D, 0 when D is null or the range
+/// [REG, REG + COUNT) leaves D3D8's register file of LIMIT registers (the
+/// call D3D8 refuses: nothing of D is read).
+static uint64_t constantDigest(uint32_t reg, const float *d, uint32_t count, uint32_t limit)
+{
+	if (!d || reg > limit || count > limit - reg)
+		return 0;
+	return fnv1a64(d, size_t(count) * 16);
+}
 void Recorder::setVertexShaderConstants(uint32_t reg, const float *d, uint32_t count)
 {
-	line("setVertexShaderConstants %u %u %016llx", reg, count, (unsigned long long)fnv1a64(d, size_t(count) * 16));
+	line("setVertexShaderConstants %u %u %016llx", reg, count,
+		(unsigned long long)constantDigest(reg, d, count, MAX_VERTEX_SHADER_CONSTANTS));
 	m_target.setVertexShaderConstants(reg, d, count);
 }
 void Recorder::setPixelShaderConstants(uint32_t reg, const float *d, uint32_t count)
 {
-	line("setPixelShaderConstants %u %u %016llx", reg, count, (unsigned long long)fnv1a64(d, size_t(count) * 16));
+	line("setPixelShaderConstants %u %u %016llx", reg, count,
+		(unsigned long long)constantDigest(reg, d, count, MAX_PIXEL_SHADER_CONSTANTS));
 	m_target.setPixelShaderConstants(reg, d, count);
 }
 void Recorder::setStreamSource(uint32_t stream, BufferHandle b, uint32_t stride)

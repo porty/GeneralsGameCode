@@ -70,7 +70,8 @@ Image read(Device &d)
 	img.w = desc.width;
 	img.h = desc.height;
 	img.rgba.resize(size_t(img.w) * img.h * 4);
-	d.readPixels(d.renderTarget(), img.rgba.data(), img.w, img.h);
+	if (!d.readPixels(d.renderTarget(), img.rgba.data(), img.w, img.h))
+		check(false, "the render target reads back");
 	return img;
 }
 
@@ -1021,10 +1022,153 @@ void hostileRecorderDraws()
 	check(rec.draws().size() == 4 && sw->stats().invalidDraws == 4, "the recorder records refused draws without reading past the data");
 }
 
+// Batch 30: the review of batch 29 (Fable 5.2, Astra) reproduced these.
+
+struct XyzTexVertex { float x, y, z; uint32_t diffuse; float u, v; };
+const uint32_t kXyzTex = FVF_XYZ | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT);
+
+uint64_t hashOf(Device &d)
+{
+	const Image img = read(d);
+	return imageHash(img.rgba.data(), img.w, img.h);
+}
+
+void hostileTtffCount()
+{
+	// TEXTURETRANSFORMFLAGS' count byte above 4 (D3D8 knows COUNT1-4): the
+	// PROJECTED divide indexed the 4-component coordinate at count - 1 (a
+	// stack overflow), and the vertex stage applied the matrix. An invalid
+	// count is the stage's transform disabled, PROJECTED bit and all.
+	const uint32_t tex[4] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff };
+	auto pretransformed = [&](uint32_t flags, uint32_t *written) {
+		auto d = device(4, 4);
+		d->setTexture(0, makeTexture(*d, 2, 2, std::vector<uint32_t>(tex, tex + 4)));
+		d->setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, flags);
+		quadTLT(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0xffffffff, 0.1f, 0.2f, 0.9f, 0.8f);
+		*written = d->stats().pixelsWritten;
+		return hashOf(*d);
+	};
+	auto untransformed = [&](uint32_t flags, uint32_t *written) {
+		auto d = device(4, 4);
+		d->setTexture(0, makeTexture(*d, 2, 2, std::vector<uint32_t>(tex, tex + 4)));
+		Matrix4 m = Matrix4::identity();
+		m.m[0][0] = 0.25f;
+		m.m[2][0] = 0.5f;	// a 2D coordinate's translation row
+		d->setTransform(TS_TEXTURE0, m);
+		d->setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, flags);
+		const XyzTexVertex v[4] = { { -1, 1, 0.5f, 0xffffffff, 0, 0 }, { 1, 1, 0.5f, 0xffffffff, 1, 0 },
+			{ -1, -1, 0.5f, 0xffffffff, 0, 1 }, { 1, -1, 0.5f, 0xffffffff, 1, 1 } };
+		d->setFvf(kXyzTex);
+		d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, v, sizeof(XyzTexVertex));
+		*written = d->stats().pixelsWritten;
+		return hashOf(*d);
+	};
+	uint32_t w[8] = {};
+	const uint64_t refP = pretransformed(TTFF_PROJECTED, &w[0]);
+	const uint64_t badP = pretransformed(TTFF_PROJECTED | 0xff, &w[1]);
+	const uint64_t bad5 = pretransformed(TTFF_PROJECTED | 5, &w[2]);
+	const uint64_t refU = untransformed(TTFF_DISABLE, &w[3]);
+	const uint64_t badU = untransformed(0xff, &w[4]);
+	const uint64_t badUP = untransformed(TTFF_PROJECTED | 0x80, &w[5]);
+	const uint64_t refUP = untransformed(TTFF_PROJECTED, &w[6]);
+	const uint64_t two = untransformed(TTFF_COUNT2, &w[7]);
+	check(badP == refP && bad5 == refP && w[1] == 16 && w[2] == 16,
+		"pretransformed: a TTFF count of 0xff or 5 with PROJECTED draws as DISABLE | PROJECTED");
+	check(badU == refU && badUP == refUP && w[4] == 16 && w[5] == 16 && two != refU,
+		"untransformed: a TTFF count above 4 applies no matrix (COUNT2 does)");
+}
+
+void hostileRenderTargetFormat()
+{
+	// Render targets the device cannot encode (compressed, 24-bit, 8-bit,
+	// bump), a render target that is also a depth-stencil surface, cube and
+	// volume render targets: createTexture refuses them (they over-read and
+	// overran the level, sampled freed memory, indexed an empty level list).
+	auto d = device(4, 4);
+	const TextureHandle bb = d->backBuffer();
+	const Format bad[] = { FMT_DXT1, FMT_DXT3, FMT_DXT5, FMT_R8G8B8, FMT_A8, FMT_L8, FMT_P8, FMT_A8L8, FMT_U8V8, FMT_A8R3G3B2 };
+	int created = 0;
+	for (Format f : bad)
+	{
+		const TextureHandle t = d->createTexture(TextureDesc{ TextureType::Texture2D, 4, 4, 1, 1, f, ZFMT_UNKNOWN, USAGE_RENDERTARGET, POOL_DEFAULT });
+		if (!t.valid())
+			continue;
+		++created;
+		d->setRenderTarget(t, d->depthBuffer());
+		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xffff0000, 1, 0, nullptr, 0);
+		quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xffff0000);
+		quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xff00ff00);
+	}
+	const TextureHandle both = d->createTexture(TextureDesc{ TextureType::Texture2D, 4, 4, 1, 1, FMT_A8R8G8B8, ZFMT_D24S8,
+		USAGE_RENDERTARGET | USAGE_DEPTHSTENCIL, POOL_DEFAULT });
+	if (both.valid())
+	{
+		d->setRenderTarget(both, TextureHandle{ 0 });
+		d->clear(CLEAR_TARGET, 0xffff0000, 1, 0, nullptr, 0);
+		quadTL(*d, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xffff0000);
+	}
+	const TextureHandle cube = d->createTexture(TextureDesc{ TextureType::Cube, 4, 4, 1, 1, FMT_A8R8G8B8, ZFMT_UNKNOWN, USAGE_RENDERTARGET, POOL_DEFAULT });
+	const TextureHandle vol = d->createTexture(TextureDesc{ TextureType::Volume, 4, 4, 2, 1, FMT_A8R8G8B8, ZFMT_UNKNOWN, USAGE_RENDERTARGET, POOL_DEFAULT });
+	const TextureHandle depthBadFormat = d->createTexture(TextureDesc{ TextureType::Texture2D, 4, 4, 1, 1, FMT_UNKNOWN, ZFMT_D24X4S4, USAGE_DEPTHSTENCIL, POOL_DEFAULT });
+	check(created == 0 && !both.valid() && !cube.valid() && !vol.valid() && !depthBadFormat.valid(),
+		"render targets of formats the device cannot encode, RT|DS, cube and volume targets, unsupported depth formats are refused");
+	d->setRenderTarget(bb, d->depthBuffer());
+	// setRenderTarget: a depth-stencil surface smaller than the target, or a
+	// colour texture as the depth-stencil surface, is refused (D3D8).
+	const TextureHandle big = d->createTexture(TextureDesc{ TextureType::Texture2D, 8, 8, 1, 1, FMT_A8R8G8B8, ZFMT_UNKNOWN, USAGE_RENDERTARGET, POOL_DEFAULT });
+	const TextureHandle plain = makeTexture(*d, 8, 8, std::vector<uint32_t>(64, 0xffffffff));
+	d->setRenderTarget(big, d->depthBuffer());
+	const bool smallDepthRefused = d->renderTarget() == bb;
+	d->setRenderTarget(big, plain);
+	const bool colourAsDepthRefused = d->renderTarget() == bb && d->depthStencil() == d->depthBuffer();
+	d->setRenderTarget(plain, TextureHandle{ 0 });
+	const bool plainRefused = d->renderTarget() == bb;
+	d->setRenderTarget(big, TextureHandle{ 0 });
+	check(big.valid() && smallDepthRefused && colourAsDepthRefused && plainRefused && d->renderTarget() == big && !d->depthStencil().valid(),
+		"setRenderTarget refuses a smaller depth surface, a colour texture as depth, a non-target; takes a target without depth");
+}
+
+void hostileCopyOverlap()
+{
+	// A copy within one level overlapped source and destination in memcpy.
+	auto d = device(4, 4);
+	std::vector<uint32_t> px(16);
+	for (uint32_t i = 0; i < 16; ++i)
+		px[i] = 0xff000000u | (i * 0x0f0f0f);
+	const TextureHandle a = makeTexture(*d, 4, 4, px, 0);
+	const Rect r = { 0, 0, 3, 4 };
+	const bool same = d->copyTexture(a, 0, &r, a, 0, 1, 0);
+	const Rect small = { 0, 0, 2, 2 };
+	const bool otherLevel = d->copyTexture(a, 0, &small, a, 1, 0, 0);
+	check(!same && otherLevel, "a copy onto the same level is refused; onto another level of the same texture it works");
+}
+
+void hostileNullPointers()
+{
+	// D3D8 answers INVALIDCALL; the device and the recorder dereferenced them.
+	auto d = device(4, 4);
+	d->setClipPlane(0, nullptr);
+	const bool devRead = d->readPixels(d->backBuffer(), nullptr, 4, 4);
+	Recorder rec(*d);
+	rec.setClipPlane(1, nullptr);
+	const bool recRead = rec.readPixels(rec.backBuffer(), nullptr, 4, 4);
+	rec.setVertexShaderConstants(0, nullptr, 4);
+	rec.setPixelShaderConstants(0, nullptr, 4);
+	// Beyond D3D8's constant registers (96 vertex, 8 pixel): not read.
+	const float four[16] = {};
+	rec.setVertexShaderConstants(95, four, 0x7fffffff);
+	rec.setPixelShaderConstants(4, four, 0x40000000);
+	quadTL(rec, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xff00ff00);
+	check(!devRead && !recRead && countPixels(read(rec), 0xff00ff00) == 16,
+		"null clip planes, pixel buffers and constants, constant ranges beyond the registers: refused, the device still draws");
+}
+
 const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
 	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
 	{ "indexed", hostileIndexed }, { "copy", hostileCopy }, { "recorder-draws", hostileRecorderDraws },
+	{ "ttff-count", hostileTtffCount }, { "render-target-format", hostileRenderTargetFormat },
+	{ "copy-overlap", hostileCopyOverlap }, { "null-pointers", hostileNullPointers },
 };
 
 void testHostileArguments(const char *only)

@@ -72,7 +72,11 @@ public:
 	// --- Resources --------------------------------------------------------
 	/// CreateTexture / CreateCubeTexture / CreateVolumeTexture,
 	/// CreateRenderTarget, CreateDepthStencilSurface, CreateImageSurface (a
-	/// one-level POOL_SYSTEMMEM texture). Returns a null handle on failure.
+	/// one-level POOL_SYSTEMMEM texture). Returns a null handle on failure:
+	/// among others a USAGE_RENDERTARGET texture that is not 2D or of a format
+	/// supportsFormat(format, USAGE_RENDERTARGET, ...) refuses, USAGE_DEPTHSTENCIL
+	/// with USAGE_RENDERTARGET, a depth-stencil surface that is not 2D or of an
+	/// unsupported depth format.
 	virtual TextureHandle createTexture(const TextureDesc &desc) = 0;
 	virtual void destroyTexture(TextureHandle texture) = 0;			// Release
 	virtual TextureDesc textureDesc(TextureHandle texture) const = 0;
@@ -84,7 +88,9 @@ public:
 	virtual LockedBox lockTexture(TextureHandle texture, uint32_t level, uint32_t face, const Box *region, uint32_t flags) = 0;
 	virtual void unlockTexture(TextureHandle texture, uint32_t level, uint32_t face) = 0;	// UnlockRect / UnlockBox
 	/// CopyRects / UpdateTexture: copies level SRCLEVEL's SRCRECT (null: all)
-	/// of SRC to DST's DSTLEVEL at (DSTX, DSTY). Formats must match.
+	/// of SRC to DST's DSTLEVEL at (DSTX, DSTY). Formats must match, and the
+	/// source and destination must be two surfaces: the same level of the same
+	/// texture is refused (another level of it is another surface).
 	virtual bool copyTexture(TextureHandle src, uint32_t srcLevel, const Rect *srcRect,
 		TextureHandle dst, uint32_t dstLevel, int32_t dstX, int32_t dstY) = 0;
 	virtual void setTextureLod(TextureHandle texture, uint32_t lod) = 0;	// SetLOD (managed textures)
@@ -110,12 +116,14 @@ public:
 	virtual TextureHandle backBuffer() const = 0;					// GetBackBuffer
 	virtual TextureHandle depthBuffer() const = 0;					// GetDepthStencilSurface (the default one)
 	/// SetRenderTarget: COLOR's level 0 (a render-target texture, or the back
-	/// buffer); DEPTH null for none.
+	/// buffer); DEPTH null for none, else a depth-stencil surface at least
+	/// COLOR's size. Anything else is refused and the targets stay as they were.
 	virtual void setRenderTarget(TextureHandle color, TextureHandle depth) = 0;
 	virtual TextureHandle renderTarget() const = 0;					// GetRenderTarget
 	virtual TextureHandle depthStencil() const = 0;
 	/// Reads LEVEL 0 of a texture or render target as 8-bit RGBA rows, top row
-	/// first (GetFrontBuffer for screenshots; the tests' image hashes).
+	/// first (GetFrontBuffer for screenshots; the tests' image hashes): WIDTH
+	/// and HEIGHT must be the texture's; RGBA holds WIDTH * HEIGHT * 4 bytes.
 	virtual bool readPixels(TextureHandle texture, uint8_t *rgba, uint32_t width, uint32_t height) = 0;
 
 	// --- Fixed-function state ---------------------------------------------
@@ -129,7 +137,7 @@ public:
 	virtual void setMaterial(const Material &material) = 0;				// SetMaterial
 	virtual void setLight(uint32_t index, const Light &light) = 0;		// SetLight
 	virtual void enableLight(uint32_t index, bool enable) = 0;			// LightEnable
-	virtual void setClipPlane(uint32_t index, const float plane[4]) = 0;	// SetClipPlane (world space)
+	virtual void setClipPlane(uint32_t index, const float plane[4]) = 0;	// SetClipPlane (world space; null refused)
 	virtual void setViewport(const Viewport &viewport) = 0;			// SetViewport
 	virtual Viewport viewport() const = 0;								// GetViewport
 
@@ -141,6 +149,10 @@ public:
 	/// vertexShaderCode in Types.h for the encoding that keeps them apart.
 	virtual void setVertexShader(ShaderHandle shader) = 0;
 	virtual void setPixelShader(ShaderHandle shader) = 0;					// SetPixelShader (null: fixed function)
+	/// SetVertexShaderConstant / SetPixelShaderConstant: COUNT registers of 4
+	/// floats from REG; refused (nothing of DATA read) when DATA is null or
+	/// the range leaves the register file (MAX_VERTEX_SHADER_CONSTANTS,
+	/// MAX_PIXEL_SHADER_CONSTANTS).
 	virtual void setVertexShaderConstants(uint32_t reg, const float *data, uint32_t count) = 0;
 	virtual void setPixelShaderConstants(uint32_t reg, const float *data, uint32_t count) = 0;
 

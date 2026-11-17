@@ -93,7 +93,10 @@ enum
 	// reads no File): larger files are not streamed.
 	STREAM_FILE_MAX_BYTES = 64 * 1024 * 1024,
 	// How often the refill thread services the streams.
-	STREAM_PUMP_MSEC = 10
+	STREAM_PUMP_MSEC = 10,
+	// friend_forcePlayAudioEventRTS decodes its file whole, outside the cache:
+	// at most this much.
+	FORCED_SOUND_MAX_BYTES = 64 * 1024 * 1024
 };
 
 }
@@ -1875,7 +1878,7 @@ void OpenALAudioManager::friend_forcePlayAudioEventRTS(const AudioEventRTS *even
 	}
 	OpenALAudioDecoder *decoder = OpenALAudioDecoder::open(event.getFilename().str());
 	std::vector<Short> samples;
-	if (decoder == nullptr || !decoder->readAll(samples) || samples.empty())
+	if (decoder == nullptr || !decoder->readAll(samples, FORCED_SOUND_MAX_BYTES) || samples.empty())
 	{
 		++m_stats.decodeFailures;
 		delete decoder;
@@ -2012,12 +2015,28 @@ OpenALCachedSample *OpenALAudioManager::openSample(AudioEventRTS *event)
 		delete decoder;
 		return nullptr;
 	}
-	std::vector<Short> samples;
-	const Bool decoded = decoder->readAll(samples);
+	// The decoded size, known before decoding (WAVE: from its chunks; MP3: a
+	// scan of its frame headers): a file larger than the whole footprint is
+	// refused without being decoded (Miles' cache refused it too).
 	const Int channels = decoder->getChannels();
 	const Int rate = decoder->getRate();
+	const Int64 footprint = Int64(m_audioSettings->m_maxCacheSize);
+	const Int totalFrames = decoder->getTotalFrames();
+	const Int64 expectedBytes = Int64(totalFrames) * channels * Int64(sizeof(Short));
+	if (totalFrames < 0 || expectedBytes > footprint)
+	{
+		++m_stats.cacheRefusals;
+		DEBUG_LOG(("OpenALAudioManager: '%s' (%lld bytes decoded) does not fit in the cache", name.str(), (long long)expectedBytes));
+		delete decoder;
+		return nullptr;
+	}
+	std::vector<Short> samples;
+	samples.reserve(size_t(expectedBytes / Int64(sizeof(Short))));
+	// (An MP3 may decode slightly more than its scan said: bounded by the footprint all the same.)
+	const Bool decoded = decoder->readAll(samples, footprint);
 	delete decoder;
-	if (!decoded || samples.empty())
+	m_stats.bytesDecoded += UnsignedInt64(samples.size() * sizeof(Short));
+	if (!decoded || samples.empty() || Int64(samples.size() * sizeof(Short)) > footprint)
 	{
 		++m_stats.decodeFailures;
 		DEBUG_LOG(("OpenALAudioManager: cannot decode the sound '%s'", name.str()));
@@ -2027,7 +2046,7 @@ OpenALCachedSample *OpenALAudioManager::openSample(AudioEventRTS *event)
 	OpenALCachedSample *sample = NEW OpenALCachedSample;
 	sample->m_name = name;
 	sample->m_buffer = 0;
-	sample->m_bytes = UnsignedInt(samples.size() * sizeof(Short));
+	sample->m_bytes = UnsignedInt(samples.size() * sizeof(Short));	// at most the footprint (an UnsignedInt)
 	sample->m_openCount = 1;
 	sample->m_channels = channels;
 	sample->m_priority = event->getAudioEventInfo()->m_priority;

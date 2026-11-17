@@ -187,6 +187,7 @@ public:
 		UnsignedInt cacheRefusals;		///< files that did not fit in the cache
 		UnsignedInt streamUnderruns;	///< a stream's queue ran dry and was restarted
 		UnsignedInt alErrors;
+		UnsignedInt64 bytesDecoded;		///< sample bytes decoded for the cache
 	};
 	const Statistics &getStatistics() const { return m_stats; }
 	UnsignedInt getCacheBytes() const { return m_cacheBytes; }

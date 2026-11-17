@@ -170,30 +170,19 @@ enum
 class WaveDecoder : public OpenALAudioDecoder
 {
 public:
+	// TOTALFRAMES: what createWave computed (and checked) from the chunks.
 	WaveDecoder(OpenALAudioSource *source, Format format, Int channels, Int rate, Int bits, Int blockAlign,
-		Int framesPerBlock, Int dataStart, Int dataBytes, Int factFrames, UnsignedInt avgBytesPerSec) :
+		Int framesPerBlock, Int dataStart, Int dataBytes, Int totalFrames, UnsignedInt avgBytesPerSec) :
 		OpenALAudioDecoder(source, format), m_bits(bits), m_blockAlign(blockAlign), m_framesPerBlock(framesPerBlock),
-		m_dataStart(dataStart), m_dataBytes(dataBytes), m_avgBytesPerSec(avgBytesPerSec), m_frame(0), m_blockFrame(0),
-		m_blockFrames(0)
+		m_dataStart(dataStart), m_dataBytes(dataBytes), m_avgBytesPerSec(avgBytesPerSec), m_totalFrames(totalFrames),
+		m_frame(0), m_blockFrame(0), m_blockFrames(0)
 	{
 		m_channels = channels;
 		m_rate = rate;
-		if (format == FORMAT_PCM)
-			m_totalFrames = dataBytes / blockAlign;
-		else
+		if (format == FORMAT_IMA_ADPCM)
 		{
-			// Whole blocks, then what the last, short block holds.
-			const Int whole = dataBytes / blockAlign;
-			const Int rest = dataBytes % blockAlign;
-			m_totalFrames = whole * framesPerBlock;
-			if (rest >= 4 * channels)
-				m_totalFrames += 1 + ((rest - 4 * channels) * 2) / channels;
-			// The fact chunk's count, when it is shorter: the encoder's padding of the
-			// last block is not sound.
-			if (factFrames > 0 && factFrames < m_totalFrames)
-				m_totalFrames = factFrames;
-			m_block.resize(blockAlign);
-			m_decoded.resize(size_t(framesPerBlock) * channels);
+			m_block.resize(size_t(blockAlign));
+			m_decoded.resize(size_t(framesPerBlock) * size_t(channels));
 		}
 		m_source->seek(m_dataStart);
 	}
@@ -229,6 +218,8 @@ public:
 private:
 	Int readPcm(Short *out, Int frames)
 	{
+		// At most a bounded piece per call (the contract allows fewer frames).
+		frames = MIN(frames, Int(PCM_READ_FRAMES));
 		const Int bytesPerSample = m_bits / 8;
 		const Int samples = frames * m_channels;
 		m_raw.resize(size_t(samples) * bytesPerSample);
@@ -286,6 +277,7 @@ private:
 		return done;
 	}
 
+	enum { PCM_READ_FRAMES = 65536 };
 	Int m_bits;
 	Int m_blockAlign;
 	Int m_framesPerBlock;
@@ -301,6 +293,10 @@ private:
 	Int m_blockFrames;
 };
 
+// The supported sizes: files up to 2 GiB (the engine's File sizes are Int),
+// at most 2^31 - 1 frames. Chunk sizes and positions are computed in 64 bits;
+// a chunk running past the end of the file makes the file malformed (not
+// clamped to what is there).
 OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 {
 	unsigned char header[12];
@@ -311,20 +307,28 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 	}
 	Int format = -1, channels = 0, rate = 0, bits = 0, blockAlign = 0, framesPerBlock = 0;
 	UnsignedInt avgBytesPerSec = 0;
-	Int dataStart = -1, dataBytes = 0, factFrames = 0;
-	Int pos = 12;
-	const Int size = source->size();
+	Int64 dataStart = -1, dataBytes = 0, factFrames = 0;
+	Int64 pos = 12;
+	const Int64 size = source->size();
 	while (pos + 8 <= size)
 	{
 		unsigned char chunk[8];
-		if (!source->seek(pos) || source->read(chunk, 8) != 8)
-			break;
-		const Int chunkBytes = Int(MIN(readLE32(chunk + 4), UnsignedInt(size - pos - 8)));
+		if (!source->seek(Int(pos)) || source->read(chunk, 8) != 8)
+		{
+			*why = "a chunk header cannot be read";
+			return nullptr;
+		}
+		const Int64 chunkBytes = Int64(readLE32(chunk + 4));
+		if (chunkBytes > size - pos - 8)
+		{
+			*why = "a chunk runs past the end of the file";
+			return nullptr;
+		}
 		if (memcmp(chunk, "fmt ", 4) == 0)
 		{
 			unsigned char fmt[40];
 			memset(fmt, 0, sizeof(fmt));
-			const Int n = MIN(chunkBytes, Int(sizeof(fmt)));
+			const Int n = Int(MIN(chunkBytes, Int64(sizeof(fmt))));
 			if (n < 16 || source->read(fmt, n) != n)
 			{
 				*why = "a short fmt chunk";
@@ -332,7 +336,7 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 			}
 			format = readLE16(fmt);
 			channels = readLE16(fmt + 2);
-			rate = Int(readLE32(fmt + 4));
+			rate = Int(MIN(readLE32(fmt + 4), 0x7FFFFFFFu));
 			avgBytesPerSec = readLE32(fmt + 8);
 			blockAlign = readLE16(fmt + 12);
 			bits = readLE16(fmt + 14);
@@ -344,8 +348,12 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 		else if (memcmp(chunk, "fact", 4) == 0 && chunkBytes >= 4)
 		{
 			unsigned char fact[4];
-			if (source->read(fact, 4) == 4)
-				factFrames = Int(MIN(readLE32(fact), 0x7FFFFFFFu));
+			if (source->read(fact, 4) != 4)
+			{
+				*why = "a short fact chunk";
+				return nullptr;
+			}
+			factFrames = Int64(readLE32(fact));
 		}
 		else if (memcmp(chunk, "data", 4) == 0)
 		{
@@ -365,6 +373,8 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 		*why = "unsupported channel count or rate";
 		return nullptr;
 	}
+	OpenALAudioDecoder::Format decoderFormat;
+	Int64 totalFrames;
 	if (format == WAVE_PCM)
 	{
 		if ((bits != 8 && bits != 16) || blockAlign != channels * bits / 8)
@@ -372,22 +382,47 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 			*why = "unsupported PCM sample size";
 			return nullptr;
 		}
-		return NEW WaveDecoder(source, OpenALAudioDecoder::FORMAT_PCM, channels, rate, bits, blockAlign, 1, dataStart, dataBytes, 0,
-			avgBytesPerSec);
+		decoderFormat = OpenALAudioDecoder::FORMAT_PCM;
+		framesPerBlock = 1;
+		totalFrames = dataBytes / blockAlign;
 	}
-	if (format == WAVE_IMA_ADPCM)
+	else if (format == WAVE_IMA_ADPCM)
 	{
-		const Int computed = 1 + ((blockAlign - 4 * channels) * 2) / channels;
-		if (bits != 4 || blockAlign < 4 * channels || (framesPerBlock != 0 && framesPerBlock != computed))
+		if (bits != 4 || blockAlign < 4 * channels)
 		{
 			*why = "inconsistent IMA ADPCM block layout";
 			return nullptr;
 		}
-		return NEW WaveDecoder(source, OpenALAudioDecoder::FORMAT_IMA_ADPCM, channels, rate, bits, blockAlign, computed,
-			dataStart, dataBytes, factFrames, avgBytesPerSec);
+		const Int computed = 1 + ((blockAlign - 4 * channels) * 2) / channels;
+		if (framesPerBlock != 0 && framesPerBlock != computed)
+		{
+			*why = "inconsistent IMA ADPCM block layout";
+			return nullptr;
+		}
+		decoderFormat = OpenALAudioDecoder::FORMAT_IMA_ADPCM;
+		framesPerBlock = computed;
+		// Whole blocks, then what the last, short block holds; the fact chunk's
+		// count when it is shorter (the encoder's padding of the last block is
+		// not sound).
+		const Int64 rest = dataBytes % blockAlign;
+		totalFrames = (dataBytes / blockAlign) * framesPerBlock;
+		if (rest >= 4 * channels)
+			totalFrames += 1 + ((rest - 4 * channels) * 2) / channels;
+		if (factFrames > 0 && factFrames < totalFrames)
+			totalFrames = factFrames;
 	}
-	*why = "unsupported WAVE encoding (neither PCM nor IMA ADPCM)";
-	return nullptr;
+	else
+	{
+		*why = "unsupported WAVE encoding (neither PCM nor IMA ADPCM)";
+		return nullptr;
+	}
+	if (totalFrames > 0x7FFFFFFF)
+	{
+		*why = "more frames than supported (2^31 - 1)";
+		return nullptr;
+	}
+	return NEW WaveDecoder(source, decoderFormat, channels, rate, bits, blockAlign, framesPerBlock, Int(dataStart),
+		Int(dataBytes), Int(totalFrames), avgBytesPerSec);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -516,6 +551,8 @@ public:
 
 	virtual Int read(Short *out, Int frames) override
 	{
+		if (frames <= 0)
+			return 0;
 		const size_t frameBytes = size_t(m_channels) * sizeof(Short);
 		size_t total = 0;
 		const size_t want = size_t(frames) * frameBytes;
@@ -717,12 +754,15 @@ Real OpenALAudioDecoder::getLengthMS()
 	return Real(double(frames) * 1000.0 / m_rate);
 }
 
-Bool OpenALAudioDecoder::readAll(std::vector<Short> &samples)
+Bool OpenALAudioDecoder::readAll(std::vector<Short> &samples, Int64 maxBytes)
 {
 	const Int chunk = 16384;
+	const size_t start = samples.size();
 	for (;;)
 	{
 		const size_t at = samples.size();
+		if (maxBytes >= 0 && Int64((at - start) * sizeof(Short)) > maxBytes)
+			return FALSE;
 		samples.resize(at + size_t(chunk) * m_channels);
 		const Int got = read(&samples[at], chunk);
 		samples.resize(at + size_t(got > 0 ? got : 0) * m_channels);

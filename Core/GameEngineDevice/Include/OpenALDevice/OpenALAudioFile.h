@@ -140,8 +140,9 @@ public:
 	// Back to the first frame.
 	virtual Bool rewind() = 0;
 
-	// The rest of the file, decoded (appended to SAMPLES); false on an error.
-	Bool readAll(std::vector<Short> &samples);
+	// The rest of the file, decoded (appended to SAMPLES); false on an error, or
+	// once more than MAXBYTES bytes of samples were decoded (when not negative).
+	Bool readAll(std::vector<Short> &samples, Int64 maxBytes = -1);
 
 protected:
 	OpenALAudioDecoder(OpenALAudioSource *source, Format format);

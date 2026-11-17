@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <list>
@@ -254,6 +255,176 @@ std::vector<short> decodeAll(const std::string &file, OpenALAudioDecoder **out =
 	return samples;
 }
 
+// A file of SIZE bytes that starts with HEAD and is zeros after it, without
+// storing them (WAVE headers of files larger than memory).
+class VirtualSource : public OpenALAudioSource
+{
+public:
+	VirtualSource(const std::string &head, Int size) : m_head(head), m_size(size), m_position(0) {}
+	virtual Int read(void *buffer, Int bytes) override
+	{
+		if (bytes <= 0 || m_position >= m_size)
+			return 0;
+		const Int count = bytes < m_size - m_position ? bytes : m_size - m_position;
+		unsigned char *out = static_cast<unsigned char *>(buffer);
+		for (Int i = 0; i < count; ++i)
+		{
+			const Int at = m_position + i;
+			out[i] = at < Int(m_head.size()) ? static_cast<unsigned char>(m_head[size_t(at)]) : 0;
+		}
+		m_position += count;
+		return count;
+	}
+	virtual Bool seek(Int position) override
+	{
+		if (position < 0 || position > m_size)
+			return FALSE;
+		m_position = position;
+		return TRUE;
+	}
+	virtual Int position() const override { return m_position; }
+	virtual Int size() const override { return m_size; }
+
+private:
+	std::string m_head;
+	Int m_size;
+	Int m_position;
+};
+
+// A WAVE header (RIFF, fmt, optional fact, then the data chunk's header claiming DATABYTES).
+std::string waveHeader(unsigned format, unsigned channels, unsigned rate, unsigned bits, unsigned blockAlign,
+	const std::string &fmtExtra, unsigned dataBytes, const std::string &before = std::string())
+{
+	std::string w = makeWave(format, channels, rate, bits, blockAlign, fmtExtra, std::string());
+	w.resize(w.size() - 4);	// the data chunk's size
+	put32(w, dataBytes);
+	if (!before.empty())
+		w.insert(w.find("data"), before);
+	return w;
+}
+
+// Crafted files: sizes past what Int arithmetic holds, chunks past the end.
+void testMalformedSizes(const std::string &mp3)
+{
+	const char *why = nullptr;
+	// IMA ADPCM, 1.5 GiB of data: 3.2e9 frames do not fit the decoder's frame
+	// counts (and whole blocks * frames per block overflowed an Int).
+	std::string extra;
+	put16(extra, 2);
+	put16(extra, 1017);
+	const Int huge = 0x60000000;
+	OpenALAudioDecoder *d = OpenALAudioDecoder::create(
+		new VirtualSource(waveHeader(0x11, 1, 22050, 4, 512, extra, unsigned(huge - 60)), huge), &why);
+	std::printf("1.5 GiB IMA ADPCM: %s (%s)\n", d ? "accepted" : "refused", why ? why : "");
+	check(d == nullptr && why != nullptr, "a 1.5 GiB IMA ADPCM file is refused (more frames than supported)");
+	delete d;
+	// A chunk before the data ending at the largest Int: its pad byte must not overflow the walk.
+	std::string junk = "JUNK";
+	put32(junk, unsigned(0x7FFFFFFF - 36 - 8));
+	d = OpenALAudioDecoder::create(new VirtualSource(waveHeader(1, 1, 22050, 16, 2, "", 0, junk), 0x7FFFFFFF), &why);
+	check(d == nullptr && why != nullptr, "an odd chunk ending at the largest file size: no overflow, refused (no data)");
+	delete d;
+	// A data chunk claiming more than the file has: refused, not clamped.
+	std::string truncated = pcm16Wave(sine(1000, 1, 440.0, 22050), 1, 22050);
+	truncated.resize(truncated.size() - 100);
+	decodeAll(truncated, &d, &why);
+	check(d == nullptr && why && std::strstr(why, "past the end"), "a data chunk past the end of the file is refused");
+	delete d;
+	// A chunk before the data claiming more than the file has.
+	std::string pastEnd = "LIST";
+	put32(pastEnd, 0x7FFFFF00u);
+	decodeAll(waveHeader(1, 1, 22050, 16, 2, "", 0, pastEnd), &d, &why);
+	check(d == nullptr && why != nullptr, "a chunk past the end of the file is refused");
+	delete d;
+	// A decoder asked for a negative number of frames reads none.
+	decodeAll(mp3, &d);
+	std::vector<Short> out(64);
+	check(d && d->rewind() && d->read(out.data(), -1) <= 0 && d->read(out.data(), 0) == 0, "MP3: read of -1 or 0 frames reads nothing");
+	delete d;
+	decodeAll(pcm16Wave(sine(100, 1, 440.0, 22050), 1, 22050), &d);
+	check(d && d->rewind() && d->read(out.data(), -1) <= 0, "WAVE: read of -1 frames reads nothing");
+	delete d;
+}
+
+// Mutated files through every decoder entry point (a deterministic fuzz; the
+// sanitizer builds turn any out-of-bounds access, overflow or leak into a
+// failure). ITERATIONS from NATIVE_OPENAL_FUZZ_ITERATIONS, default 60000.
+void testMutations(const std::string &mp3)
+{
+	int iterations = 60000;
+	if (const char *env = std::getenv("NATIVE_OPENAL_FUZZ_ITERATIONS"))
+		iterations = std::atoi(env);
+	std::vector<short> unused;
+	std::string extra;
+	put16(extra, 2);
+	put16(extra, 249);
+	const std::string seeds[] = {
+		pcm16Wave(sine(300, 1, 440.0, 22050), 1, 22050),
+		makeWave(1, 2, 11025, 8, 2, "", std::string(256, '\x80')),
+		adpcmWave(sine(700, 1, 300.0, 22050), 1, 22050, 128, unused, true),
+		adpcmWave(sine(500, 2, 300.0, 22050), 2, 22050, 256, unused, false),
+		mp3,
+	};
+	const unsigned interesting[] = { 0u, 1u, 2u, 3u, 4u, 0x7Fu, 0x80u, 0xFFu, 0x7FFFu, 0xFFFFu, 0x7FFFFFFFu, 0x80000000u,
+		0xFFFFFFFFu, 0xFFFFFFF0u, 0x10000u };
+	unsigned long long state = 0x9E3779B97F4A7C15ull;
+	auto next = [&state]() {
+		state ^= state << 13;
+		state ^= state >> 7;
+		state ^= state << 17;
+		return unsigned(state >> 11);
+	};
+	int accepted = 0, decodedFrames = 0;
+	std::vector<Short> samples, piece(4096);
+	for (int i = 0; i < iterations; ++i)
+	{
+		// The MP3 seed one time in eight (libmpg123 is slower).
+		const size_t which = (i % 8 == 7) ? 4 : size_t(next() % 4);
+		std::string file = seeds[which];
+		const int mutations = 1 + int(next() % 4);
+		for (int m = 0; m < mutations && !file.empty(); ++m)
+		{
+			const size_t at = next() % file.size();
+			switch (next() % 6)
+			{
+				case 0: file[at] = char(file[at] ^ char(1 << (next() % 8))); break;
+				case 1: file[at] = char(next()); break;
+				case 2:	// a little-endian 16- or 32-bit field set to an edge value
+				{
+					const unsigned v = interesting[next() % (sizeof(interesting) / sizeof(interesting[0]))];
+					const size_t width = (next() & 1) ? 4 : 2;
+					for (size_t b = 0; b < width && at + b < file.size(); ++b)
+						file[at + b] = char((v >> (8 * b)) & 0xFF);
+					break;
+				}
+				case 3: file.resize(at); break;
+				case 4: file.insert(at, std::string(1 + next() % 16, char(next()))); break;
+				default: file.erase(at, 1 + next() % 16); break;
+			}
+		}
+		s_decodedFiles.push_back(file);
+		const std::string &kept = s_decodedFiles.back();
+		OpenALAudioDecoder *d = OpenALAudioDecoder::create(NEW OpenALMemorySource(kept.data(), Int(kept.size())));
+		if (d)
+		{
+			++accepted;
+			d->getTotalFrames();
+			d->getMilesLengthMS();
+			d->getLengthMS();
+			samples.clear();
+			d->readAll(samples, 1 << 20);
+			decodedFrames += int(samples.size());
+			if (d->rewind())
+				d->read(piece.data(), Int(piece.size() / 2));
+			d->read(piece.data(), -int(next() % 100));
+			delete d;
+		}
+		s_decodedFiles.pop_back();
+	}
+	std::printf("mutations: %d files, %d accepted by a decoder, %d samples decoded\n", iterations, accepted, decodedFrames);
+	check(true, "mutated files: no crash (the sanitizer builds check the rest)");
+}
+
 void testDecoders(const std::string &mp3)
 {
 	// 16-bit PCM, mono.
@@ -335,12 +506,6 @@ void testDecoders(const std::string &mp3)
 	std::string floatData(16, '\0');
 	decodeAll(makeWave(3, 1, 22050, 32, 4, "", floatData), &d, &why);
 	check(d == nullptr && why && std::strstr(why, "unsupported"), "float WAVE is refused (unsupported encoding)");
-	// A data chunk claiming more than the file has: what is there.
-	std::string truncated = pcm16Wave(tone, 1, 22050);
-	truncated.resize(truncated.size() - 1000);
-	got = decodeAll(truncated, &d);
-	check(d && got.size() == tone.size() - 500, "a truncated data chunk decodes what is there");
-	delete d;
 
 	// MP3 (libmpg123).
 	got = decodeAll(mp3, &d);
@@ -659,6 +824,7 @@ void testManager(OpenALAudioManager &audio)
 	check(play("NativeHuge") >= AHSV_FirstHandle, "a file larger than the footprint is requested");
 	audio.update();
 	check(audio.getStatistics().cacheRefusals == after.cacheRefusals + 1 && audio.getPlayingCount2D() == 1, "but does not fit, and is not played");
+	check(audio.getStatistics().bytesDecoded == after.bytesDecoded, "and is not decoded first (its size is known from its header)");
 	audio.killAudioEventImmediately(big);
 	frame(audio);
 
@@ -1004,6 +1170,8 @@ int run(const char *mp3Path, bool loopbackOnly)
 	check(mp3.size() > 1000, "the MP3 fixture is read");
 
 	testDecoders(mp3);
+	testMalformedSizes(mp3);
+	testMutations(mp3);
 
 	headless::Fixture fixture("openal_audio");
 	// The sounds in an archive, as the game's (mono 22050 Hz unless named otherwise).

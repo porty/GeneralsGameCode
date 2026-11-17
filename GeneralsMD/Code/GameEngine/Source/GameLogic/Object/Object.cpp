@@ -4030,7 +4030,18 @@ void Object::crc( Xfer *xfer )
 	if (doLogging)
 	{
 #if RETAIL_COMPATIBLE_CRC
+#ifdef _WIN32
 		tmp.format("m_objectUpgradesCompleted: %I64X, ", m_objectUpgradesCompleted);
+#else
+		// Native builds: glibc has no %I64X, and a BitFlags passed through varargs is
+		// undefined behaviour. The low 64 bits, the bytes the CRC takes above and those
+		// VC6 prints (the first 8 bytes of the by-value bitset), as hexadecimal.
+		unsigned long long upgradesLow = 0;
+		for (Int bit = 0; bit < 64; ++bit)
+			if (m_objectUpgradesCompleted.test(bit))
+				upgradesLow |= 1ULL << bit;
+		tmp.format("m_objectUpgradesCompleted: %llX, ", upgradesLow);
+#endif
 #else
 		tmp.format("m_objectUpgradesCompleted: %s, ", m_objectUpgradesCompleted.toHexString().str());
 #endif

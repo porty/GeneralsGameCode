@@ -33,8 +33,9 @@
 namespace
 {
 // How many dumps each frame has had in this process: a second logic CRC of
-// the same frame (a skirmish computes two at frame 0, the first before the
-// objects exist) goes to <prefix>.f<frame>.2, not over the first.
+// the same frame goes to <prefix>.f<frame>.2, not over the first (debug
+// builds compute one at frame 0 in DeepCRCSanityCheck::reset, GameEngine.cpp,
+// after a game's objects are gone: it overwrote the game's frame-0 dump).
 std::map<UnsignedInt, unsigned> s_dumpsOfFrame;
 
 // One message per distinct refused RTS_CRC_DUMP_FRAME, not one per CRC.

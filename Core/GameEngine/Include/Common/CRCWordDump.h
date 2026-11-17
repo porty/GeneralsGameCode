@@ -15,10 +15,13 @@
 // little-endian) and <prefix>.f<frame>.ctx (one "<word index> <marker>" line
 // per marker, the last "<count> end crc <CRC>", the CRC getCRC returned for
 // these words). <frame> is the logic frame (GameLogic::getFrame()) when the
-// CRC was computed. A frame can have more than one: a skirmish computes two
-// at frame 0, the first before the map's objects exist; the k-th of a frame
-// (k >= 2) is <prefix>.f<frame>.<k>, so it does not overwrite the first, and
-// the "end crc" line tells which CRC a file holds. Each file is created new
+// CRC was computed. A frame can have more than one: debug builds compute a
+// second at frame 0 (DeepCRCSanityCheck::reset, GameEngine.cpp, after the
+// game's objects are gone: 753 words, no objects, in a Tournament Desert
+// skirmish, where the game's frame-0 CRC, the one the driver reports, has
+// 67492); the k-th of a frame (k >= 2) is <prefix>.f<frame>.<k>, so it does
+// not overwrite the first, and the "end crc" line tells which CRC a file
+// holds. Each file is created new
 // (CRCWordDump.cpp: the name unlinked, then O_EXCL | O_NOFOLLOW), never
 // written through a link or over an existing file; one that cannot be
 // created is reported on stderr and that dump is skipped.

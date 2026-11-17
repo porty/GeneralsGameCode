@@ -211,6 +211,21 @@ public:
 	const SoftwareStats &stats() const override { return m_stats; }
 	void resetStats() override { std::memset(&m_stats, 0, sizeof(m_stats)); }
 	uint32_t presentedFrames() const override { return m_frames; }
+	SoftwareBindings bindings() const override
+	{
+		SoftwareBindings b = {};
+		std::memcpy(b.textures, m_stageTexture, sizeof(b.textures));
+		b.renderTarget = m_renderTarget;
+		b.depthStencil = m_depthStencil;
+		b.stream = m_stream;
+		b.indices = m_indices;
+		b.stride = m_stride;
+		b.baseVertex = m_baseVertex;
+		b.fvf = m_fvf;
+		b.vertexShader = m_vertexShader;
+		b.pixelShader = m_pixelShader;
+		return b;
+	}
 
 	// --- Adapter ---
 	const AdapterIdentity &adapterIdentity() const override { return m_adapter; }

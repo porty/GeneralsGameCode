@@ -13,6 +13,13 @@ if(TARGET rts_render_backend)
    --out ${CMAKE_CURRENT_BINARY_DIR}/render_backend)
  set_tests_properties(native_render_backend PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ # Device and Recorder calls with random and hostile arguments, deterministic
+ # seeds, a bare device and a recorded one in lockstep (render_backend_fuzz.cpp).
+ add_executable(native_render_backend_fuzz_test render_backend_fuzz.cpp)
+ target_link_libraries(native_render_backend_fuzz_test PRIVATE rts_render_backend)
+ add_test(NAME native_render_backend_fuzz COMMAND native_render_backend_fuzz_test --seeds 200 --calls 5000)
+ set_tests_properties(native_render_backend_fuzz PROPERTIES TIMEOUT 300
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  # Only the exact C library math functions in the backend (an allowlist: the
  # pins must not depend on libm), and the check's own negative case: a library
  # calling transcendentals it must fail on.

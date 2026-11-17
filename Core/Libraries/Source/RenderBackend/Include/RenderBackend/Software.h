@@ -49,6 +49,18 @@ struct SoftwareStats
 	uint32_t invalidDraws;			// draws refused for invalid arguments (D3DERR_INVALIDCALL in D3D8)
 };
 
+/// What is bound for the next draw (tests compare it with a Recorder's
+/// DrawRecord: the recorder keeps its own copy and never asks).
+struct SoftwareBindings
+{
+	TextureHandle textures[MAX_TEXTURE_STAGES];
+	TextureHandle renderTarget, depthStencil;
+	BufferHandle stream, indices;
+	uint32_t stride, baseVertex;
+	uint32_t fvf;
+	ShaderHandle vertexShader, pixelShader;
+};
+
 class SoftwareDevice : public Device
 {
 public:
@@ -56,6 +68,7 @@ public:
 	virtual void resetStats() = 0;
 	/// The frame count present() advanced.
 	virtual uint32_t presentedFrames() const = 0;
+	virtual SoftwareBindings bindings() const = 0;
 };
 
 /// A software device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a

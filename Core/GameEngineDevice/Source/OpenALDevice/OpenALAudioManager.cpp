@@ -44,8 +44,13 @@
 #include <AL/alext.h>
 #include <AL/efx.h>
 
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 //-------------------------------------------------------------------------------------------------
 enum OpenALPlayingType
@@ -83,26 +88,223 @@ namespace {
 enum
 {
 	STREAM_BUFFERS = 4,
-	STREAM_BUFFER_FRAMES = 8192
+	STREAM_BUFFER_FRAMES = 8192,
+	// A streamed file is read into memory when it starts (the refill thread
+	// reads no File): larger files are not streamed.
+	STREAM_FILE_MAX_BYTES = 64 * 1024 * 1024,
+	// How often the refill thread services the streams.
+	STREAM_PUMP_MSEC = 10
 };
 
 }
 
-// A streamed file on its source's buffer queue.
+// A streamed file on its source's buffer queue. Once startStream has handed it
+// to the pump, it is used only with the pump's lock held, by the refill thread
+// or the main thread (serviceStream, pause, resume, hasMusicTrackCompleted).
 struct OpenALStream
 {
-	OpenALAudioDecoder *m_decoder;
+	OpenALAudioDecoder *m_decoder;	///< over the file in memory
+	ALuint m_source;
 	ALuint m_buffers[STREAM_BUFFERS];
+	Int m_bufferFrames[STREAM_BUFFERS];	///< the frames last queued in each buffer
 	ALenum m_format;
+	Int m_rate;
+	Int m_channels;
 	Bool m_loop;			///< music: rewind at the end
 	Bool m_ended;			///< the decoder has no more data (and will not loop)
-	Int m_loops;			///< music: complete passes played
-	std::vector<ALuint> m_loopEnds;	///< queued buffers holding the end of a pass
+	Bool m_paused;		///< paused: a source that ran dry is not restarted
+	Bool m_finished;	///< everything queued has played and nothing is left
+	Int m_loops;			///< music: complete passes heard
+	Int64 m_framesQueued;		///< frames ever queued on the source
+	Int64 m_framesUnqueued;	///< frames of the buffers taken off the queue after playing
+	std::deque<Int64> m_loopEnds;	///< where passes end (in m_framesQueued's count), not heard yet
+	UnsignedInt m_underruns;
+	UnsignedInt m_underrunsReported;
 	std::vector<Short> m_scratch;
 
-	OpenALStream() : m_decoder(nullptr), m_format(0), m_loop(FALSE), m_ended(FALSE), m_loops(0)
+	OpenALStream() :
+		m_decoder(nullptr), m_source(0), m_format(0), m_rate(0), m_channels(0), m_loop(FALSE), m_ended(FALSE),
+		m_paused(FALSE), m_finished(FALSE), m_loops(0), m_framesQueued(0), m_framesUnqueued(0), m_underruns(0),
+		m_underrunsReported(0)
 	{
 		memset(m_buffers, 0, sizeof(m_buffers));
+		memset(m_bufferFrames, 0, sizeof(m_bufferFrames));
+	}
+};
+
+namespace {
+
+// Fills the stream's buffer INDEX from its decoder; false when there is nothing
+// more to queue. Each end of a pass of a looping stream is recorded where it
+// falls (several may fall in one buffer).
+Bool fillStreamBuffer(OpenALStream *stream, Int index)
+{
+	if (stream->m_ended)
+		return FALSE;
+	const Int channels = stream->m_channels;
+	Int filled = 0;
+	Bool rewound = FALSE;
+	while (filled < STREAM_BUFFER_FRAMES)
+	{
+		const Int got = stream->m_decoder->read(&stream->m_scratch[size_t(filled) * channels], STREAM_BUFFER_FRAMES - filled);
+		if (got > 0)
+		{
+			filled += got;
+			rewound = FALSE;
+			continue;
+		}
+		// The end (or an error): music starts over, unless the file gives nothing at all.
+		if (got == 0 && stream->m_loop && !rewound && stream->m_decoder->rewind())
+		{
+			rewound = TRUE;
+			stream->m_loopEnds.push_back(stream->m_framesQueued + filled);
+			continue;
+		}
+		stream->m_ended = TRUE;
+		break;
+	}
+	if (filled == 0)
+		return FALSE;
+	alBufferData(stream->m_buffers[index], stream->m_format, stream->m_scratch.data(),
+		ALsizei(size_t(filled) * channels * sizeof(Short)), stream->m_rate);
+	stream->m_bufferFrames[index] = filled;
+	stream->m_framesQueued += filled;
+	return TRUE;
+}
+
+// What Miles' streaming did on its timer thread, with the pump's lock held:
+// the passes heard so far counted, played buffers refilled and queued again; a
+// source that ran dry with data left is restarted (unless paused), one that has
+// played everything has finished. Touches the stream and OpenAL only.
+void pumpStream(OpenALStream *stream)
+{
+	if (stream->m_finished || stream->m_source == 0)
+		return;
+	const ALuint source = stream->m_source;
+	ALint state = 0, offset = 0;
+	alGetSourcei(source, AL_SOURCE_STATE, &state);
+	alGetSourcei(source, AL_SAMPLE_OFFSET, &offset);
+	// What has been heard: a stopped source has played everything queued (a
+	// stopped source never keeps unplayed buffers from one pump to the next);
+	// otherwise the offset counts from the first buffer still on the queue.
+	Int64 heard = stream->m_framesUnqueued;
+	if (state == AL_STOPPED)
+		heard = stream->m_framesQueued;
+	else if (state == AL_PLAYING || state == AL_PAUSED)
+		heard += offset;
+	while (!stream->m_loopEnds.empty() && stream->m_loopEnds.front() <= heard)
+	{
+		stream->m_loopEnds.pop_front();
+		++stream->m_loops;
+	}
+	// A paused source that ran dry is refilled when it resumes.
+	if (state == AL_STOPPED && stream->m_paused)
+		return;
+	ALint processed = 0;
+	alGetSourcei(source, AL_BUFFERS_PROCESSED, &processed);
+	while (processed-- > 0)
+	{
+		ALuint buffer = 0;
+		alSourceUnqueueBuffers(source, 1, &buffer);
+		Int index = 0;
+		while (index < STREAM_BUFFERS && stream->m_buffers[index] != buffer)
+			++index;
+		if (index == STREAM_BUFFERS)
+			continue;
+		stream->m_framesUnqueued += stream->m_bufferFrames[index];
+		stream->m_bufferFrames[index] = 0;
+		if (fillStreamBuffer(stream, index))
+			alSourceQueueBuffers(source, 1, &buffer);
+	}
+	ALint queued = 0;
+	alGetSourcei(source, AL_SOURCE_STATE, &state);
+	alGetSourcei(source, AL_BUFFERS_QUEUED, &queued);
+	if (state == AL_STOPPED)
+	{
+		if (queued > 0)
+		{
+			++stream->m_underruns;
+			alSourcePlay(source);
+		}
+		else
+			stream->m_finished = TRUE;
+	}
+}
+
+} // namespace
+
+// The refill thread: pumps the registered streams every STREAM_PUMP_MSEC while
+// there are any. It reads only the streams (files in memory) and OpenAL, never
+// the engine; update() pumps them too, and decides what a finished one means.
+struct OpenALStreamPump
+{
+	std::mutex m_lock;
+	std::condition_variable m_wake;
+	std::thread m_thread;
+	std::vector<OpenALStream *> m_streams;
+	Bool m_stop;
+	UnsignedInt m_pumps;	///< services by the thread
+
+	OpenALStreamPump() : m_stop(FALSE), m_pumps(0) {}
+
+	void start()
+	{
+		if (m_thread.joinable())
+			return;
+		m_stop = FALSE;
+		m_thread = std::thread([this] { run(); });
+	}
+
+	void stop()
+	{
+		if (!m_thread.joinable())
+			return;
+		{
+			std::lock_guard<std::mutex> lock(m_lock);
+			m_stop = TRUE;
+		}
+		m_wake.notify_all();
+		m_thread.join();
+	}
+
+	void add(OpenALStream *stream)
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_lock);
+			m_streams.push_back(stream);
+		}
+		m_wake.notify_all();
+	}
+
+	// After this the thread no longer uses STREAM.
+	void remove(OpenALStream *stream)
+	{
+		std::lock_guard<std::mutex> lock(m_lock);
+		for (std::vector<OpenALStream *>::iterator it = m_streams.begin(); it != m_streams.end(); ++it)
+		{
+			if (*it == stream)
+			{
+				m_streams.erase(it);
+				break;
+			}
+		}
+	}
+
+	void run()
+	{
+		std::unique_lock<std::mutex> lock(m_lock);
+		while (!m_stop)
+		{
+			if (m_streams.empty())
+				m_wake.wait(lock, [this] { return m_stop || !m_streams.empty(); });
+			else
+				m_wake.wait_for(lock, std::chrono::milliseconds(STREAM_PUMP_MSEC), [this] { return bool(m_stop); });
+			if (m_stop)
+				break;
+			for (OpenALStream *stream : m_streams)
+				pumpStream(stream);
+			++m_pumps;
+		}
 	}
 };
 
@@ -155,7 +357,7 @@ ALenum formatFor(Int channels)
 //-------------------------------------------------------------------------------------------------
 OpenALAudioManager::OpenALAudioManager() :
 	m_device(nullptr), m_context(nullptr), m_loopback(FALSE), m_loopbackRate(0), m_efx(FALSE), m_lowPassFilter(0),
-	m_selectedProvider(PROVIDER_ERROR), m_speakerType(0), m_numStreams(0), m_cacheBytes(0)
+	m_selectedProvider(PROVIDER_ERROR), m_speakerType(0), m_numStreams(0), m_pump(NEW OpenALStreamPump), m_cacheBytes(0)
 {
 	memset(&m_stats, 0, sizeof(m_stats));
 }
@@ -163,6 +365,7 @@ OpenALAudioManager::OpenALAudioManager() :
 OpenALAudioManager::~OpenALAudioManager()
 {
 	closeDevice();
+	delete m_pump;
 	// Requests made after the last update (AudioManagerDummy's reason).
 	removeAllAudioRequests();
 }
@@ -274,6 +477,9 @@ void OpenALAudioManager::pauseAudio(AudioAffect which)
 	auto pause = [this](OpenALPlayingAudio *playing) {
 		if (!playing->isPlaying() || playing->m_source == 0 || playing->m_paused)
 			return;
+		std::unique_lock<std::mutex> lock(m_pump->m_lock, std::defer_lock);
+		if (playing->m_stream)
+			lock.lock();	// the refill thread restarts sources that ran dry
 		ALint state = 0;
 		alGetSourcei(playing->m_source, AL_SOURCE_STATE, &state);
 		if (state == AL_PLAYING)
@@ -281,8 +487,10 @@ void OpenALAudioManager::pauseAudio(AudioAffect which)
 			alSourcePause(playing->m_source);
 			playing->m_paused = TRUE;
 		}
-		else if (playing->m_type == OAT_Stream && state == AL_STOPPED)
+		else if (playing->m_stream && state == AL_STOPPED)
 			playing->m_paused = TRUE;
+		if (playing->m_stream)
+			playing->m_stream->m_paused = playing->m_paused;
 	};
 	if (BitIsSet(which, AudioAffect_Sound))
 		for (OpenALPlayingAudio *playing : m_playingSounds)
@@ -319,12 +527,18 @@ void OpenALAudioManager::pauseAudio(AudioAffect which)
 // is refilled and restarted, or completes, at the next update.
 void OpenALAudioManager::resumeAudio(AudioAffect which)
 {
-	auto resume = [](OpenALPlayingAudio *playing) {
+	auto resume = [this](OpenALPlayingAudio *playing) {
 		if (!playing->isPlaying() || !playing->m_paused)
 			return;
 		playing->m_paused = FALSE;
 		if (playing->m_source == 0)
 			return;
+		std::unique_lock<std::mutex> lock(m_pump->m_lock, std::defer_lock);
+		if (playing->m_stream)
+		{
+			lock.lock();
+			playing->m_stream->m_paused = FALSE;
+		}
 		ALint state = 0;
 		alGetSourcei(playing->m_source, AL_SOURCE_STATE, &state);
 		if (state == AL_PAUSED)
@@ -532,6 +746,9 @@ OpenALPlayingAudio *OpenALAudioManager::allocatePlayingAudio()
 // or deleted with its buffers (streams).
 void OpenALAudioManager::releaseSource(OpenALPlayingAudio *playing)
 {
+	// The refill thread lets go of the stream first.
+	if (playing->m_stream)
+		m_pump->remove(playing->m_stream);
 	if (playing->m_source && m_context)
 	{
 		alSourceStop(playing->m_source);
@@ -806,46 +1023,6 @@ Bool OpenALAudioManager::startSample(OpenALPlayingAudio *playing)
 	return TRUE;
 }
 
-namespace {
-
-// Fills BUFFER from the stream's decoder; false when there is nothing more to queue.
-Bool fillStreamBuffer(OpenALStream *stream, ALuint buffer, Int rate, Int channels)
-{
-	if (stream->m_ended)
-		return FALSE;
-	stream->m_scratch.resize(size_t(STREAM_BUFFER_FRAMES) * channels);
-	Int filled = 0;
-	Bool rewound = FALSE;
-	Bool loopEnd = FALSE;
-	while (filled < STREAM_BUFFER_FRAMES)
-	{
-		const Int got = stream->m_decoder->read(&stream->m_scratch[size_t(filled) * channels], STREAM_BUFFER_FRAMES - filled);
-		if (got > 0)
-		{
-			filled += got;
-			rewound = FALSE;
-			continue;
-		}
-		// The end (or an error): music starts over, unless the file gives nothing at all.
-		if (got == 0 && stream->m_loop && !rewound && stream->m_decoder->rewind())
-		{
-			rewound = TRUE;
-			loopEnd = TRUE;
-			continue;
-		}
-		stream->m_ended = TRUE;
-		break;
-	}
-	if (filled == 0)
-		return FALSE;
-	alBufferData(buffer, stream->m_format, stream->m_scratch.data(), ALsizei(size_t(filled) * channels * sizeof(Short)), rate);
-	if (loopEnd)
-		stream->m_loopEnds.push_back(buffer);
-	return TRUE;
-}
-
-} // namespace
-
 // MilesAudioManager's AIL_open_stream and playStream: the file streamed through
 // a buffer queue; music loops.
 Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
@@ -854,7 +1031,7 @@ Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
 		return FALSE;
 	AudioEventRTS *event = playing->m_audioEventRTS.Peek();
 	const char *why = nullptr;
-	OpenALAudioDecoder *decoder = OpenALAudioDecoder::open(event->getFilename().str(), &why);
+	OpenALAudioDecoder *decoder = OpenALAudioDecoder::openInMemory(event->getFilename().str(), STREAM_FILE_MAX_BYTES, &why);
 	if (decoder == nullptr)
 	{
 		++m_stats.decodeFailures;
@@ -864,7 +1041,10 @@ Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
 	OpenALStream *stream = NEW OpenALStream;
 	stream->m_decoder = decoder;
 	stream->m_format = formatFor(decoder->getChannels());
+	stream->m_rate = decoder->getRate();
+	stream->m_channels = decoder->getChannels();
 	stream->m_loop = playing->soundType() == AT_Music;
+	stream->m_scratch.resize(size_t(STREAM_BUFFER_FRAMES) * stream->m_channels);
 	playing->m_stream = stream;
 
 	checkError("startStream");
@@ -877,6 +1057,7 @@ Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
 		return FALSE;	// the caller releases the stream
 	}
 	playing->m_source = source;
+	stream->m_source = source;
 	alGenBuffers(STREAM_BUFFERS, stream->m_buffers);
 	alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
 	alSource3f(source, AL_POSITION, 0.0f, 0.0f, 0.0f);
@@ -885,7 +1066,7 @@ Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
 	Int queued = 0;
 	for (Int i = 0; i < STREAM_BUFFERS; ++i)
 	{
-		if (!fillStreamBuffer(stream, stream->m_buffers[i], decoder->getRate(), decoder->getChannels()))
+		if (!fillStreamBuffer(stream, i))
 			break;
 		alSourceQueueBuffers(source, 1, &stream->m_buffers[i]);
 		++queued;
@@ -898,50 +1079,30 @@ Bool OpenALAudioManager::startStream(OpenALPlayingAudio *playing)
 	alSourcePlay(source);
 	checkError("startStream");
 	++m_stats.streamsStarted;
+	// From here on the refill thread services it too.
+	m_pump->add(stream);
 	return TRUE;
 }
 
-// What Miles' streaming did on its thread: played buffers refilled and queued
-// again; a source that ran dry with data left is restarted, one that has played
-// everything has completed.
+// The stream pumped (as the refill thread does), and, once it has played
+// everything, MilesAudioManager's completion.
 void OpenALAudioManager::serviceStream(OpenALPlayingAudio *playing)
 {
 	OpenALStream *stream = playing->m_stream;
-	const ALuint source = playing->m_source;
-	if (stream == nullptr || source == 0)
+	if (stream == nullptr || playing->m_source == 0)
 		return;
-	OpenALAudioDecoder *decoder = stream->m_decoder;
-	ALint processed = 0;
-	alGetSourcei(source, AL_BUFFERS_PROCESSED, &processed);
-	while (processed-- > 0)
+	Bool finished;
+	UnsignedInt underruns;
 	{
-		ALuint buffer = 0;
-		alSourceUnqueueBuffers(source, 1, &buffer);
-		for (std::vector<ALuint>::iterator it = stream->m_loopEnds.begin(); it != stream->m_loopEnds.end(); ++it)
-		{
-			if (*it == buffer)
-			{
-				stream->m_loopEnds.erase(it);
-				++stream->m_loops;
-				break;
-			}
-		}
-		if (fillStreamBuffer(stream, buffer, decoder->getRate(), decoder->getChannels()))
-			alSourceQueueBuffers(source, 1, &buffer);
+		std::lock_guard<std::mutex> lock(m_pump->m_lock);
+		pumpStream(stream);
+		finished = stream->m_finished;
+		underruns = stream->m_underruns - stream->m_underrunsReported;
+		stream->m_underrunsReported = stream->m_underruns;
 	}
-	ALint state = 0, queued = 0;
-	alGetSourcei(source, AL_SOURCE_STATE, &state);
-	alGetSourcei(source, AL_BUFFERS_QUEUED, &queued);
-	if (state == AL_STOPPED)
-	{
-		if (queued > 0)
-		{
-			++m_stats.streamUnderruns;
-			alSourcePlay(source);
-		}
-		else
-			completed(playing);
-	}
+	m_stats.streamUnderruns += underruns;
+	if (finished)
+		completed(playing);
 	checkError("serviceStream");
 }
 
@@ -1087,8 +1248,14 @@ Bool OpenALAudioManager::isMusicPlaying() const
 Bool OpenALAudioManager::hasMusicTrackCompleted(const AsciiString &trackName, Int numberOfTimes) const
 {
 	if (const OpenALPlayingAudio *playing = findActiveMusic(&trackName))
-		if (playing->m_stream && playing->m_stream->m_loops >= numberOfTimes)
-			return TRUE;
+	{
+		if (playing->m_stream)
+		{
+			std::lock_guard<std::mutex> lock(m_pump->m_lock);
+			if (playing->m_stream->m_loops >= numberOfTimes)
+				return TRUE;
+		}
+	}
 	return FALSE;
 }
 
@@ -1301,6 +1468,7 @@ void OpenALAudioManager::openDevice()
 	createSources();
 	setDeviceListenerPosition();
 	refreshCachedVariables();
+	m_pump->start();
 	checkError("openDevice");
 }
 
@@ -1311,6 +1479,7 @@ void OpenALAudioManager::closeDevice()
 	if (m_context)
 	{
 		stopAllAudioImmediately();
+		m_pump->stop();
 		clearCache();
 		destroySources();
 		if (m_efx && m_lowPassFilter)

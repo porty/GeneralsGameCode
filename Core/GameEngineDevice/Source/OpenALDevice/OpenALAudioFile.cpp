@@ -47,12 +47,26 @@ Int OpenALMemorySource::read(void *buffer, Int bytes)
 	return count;
 }
 
+void OpenALMemorySource::setData(const void *data, Int size)
+{
+	m_data = static_cast<const unsigned char *>(data);
+	m_size = size < 0 ? 0 : size;
+	m_position = 0;
+}
+
 Bool OpenALMemorySource::seek(Int position)
 {
 	if (position < 0 || position > m_size)
 		return FALSE;
 	m_position = position;
 	return TRUE;
+}
+
+//-------------------------------------------------------------------------------------------------
+OpenALBufferSource::OpenALBufferSource(std::vector<unsigned char> &bytes) : OpenALMemorySource(nullptr, 0)
+{
+	m_bytes.swap(bytes);
+	setData(m_bytes.data(), Int(m_bytes.size()));
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -622,6 +636,42 @@ OpenALAudioDecoder *OpenALAudioDecoder::open(const char *filename, const char **
 		return nullptr;
 	}
 	return create(NEW OpenALFileSource(file), why);
+}
+
+OpenALAudioDecoder *OpenALAudioDecoder::openInMemory(const char *filename, Int maxBytes, const char **why)
+{
+	const char *reason = nullptr;
+	if (why == nullptr)
+		why = &reason;
+	File *file = (TheFileSystem && filename && *filename) ? TheFileSystem->openFile(filename, File::READ | File::BINARY | File::STREAMING) : nullptr;
+	if (file == nullptr)
+	{
+		*why = "no such file";
+		return nullptr;
+	}
+	const Int size = file->size();
+	if (size < 0 || size > maxBytes)
+	{
+		file->close();
+		*why = "the file is larger than a stream may be";
+		return nullptr;
+	}
+	std::vector<unsigned char> bytes(static_cast<size_t>(size));
+	Int got = 0;
+	while (got < size)
+	{
+		const Int n = file->read(&bytes[size_t(got)], size - got);
+		if (n <= 0)
+			break;
+		got += n;
+	}
+	file->close();
+	if (got != size)
+	{
+		*why = "the file cannot be read";
+		return nullptr;
+	}
+	return create(NEW OpenALBufferSource(bytes), why);
 }
 
 Real OpenALAudioDecoder::getLengthMS()

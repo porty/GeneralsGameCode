@@ -29,9 +29,11 @@
 //   clamped). Attack, sound and decay portions, loops, limits, priorities and
 //   the killing of the lowest priority sound for a new one follow
 //   MilesAudioManager.
-// - Music (MP3) and speech (WAVE) are streamed from TheFileSystem through a
-//   source's buffer queue; music loops until stopped, counting its loops for
-//   hasMusicTrackCompleted.
+// - Music (MP3) and speech (WAVE) are streamed through a source's buffer queue
+//   (the file is read into memory when it starts; at most 64 MiB); music loops
+//   until stopped, counting each pass for hasMusicTrackCompleted once its end
+//   has been heard (at the sample: several passes of a short track may fall in
+//   one buffer).
 // - Sample files are decoded once into OpenAL buffers and kept in a cache of
 //   at most AudioSettings' MaxCacheSize bytes of PCM, freed as Miles'
 //   AudioFileCache frees (unused files first, then those of lower priority).
@@ -40,11 +42,13 @@
 //   getEffectiveVolume, including the 3D range fade; muting, pausing, fading
 //   music out over FadeAudioFrames, stopping by category.
 //
-// There is no audio thread: completion is found by polling the sources in
-// update() (Miles called back from its timer thread), so an ended sound is
-// noticed one frame later at most: the next portion or pass of a sound starts
-// up to a frame late (a short gap), except permanent single-file loops, which
-// the source loops itself. Not done: Miles' "Mono Delay" filter (the
+// Threads: a refill thread (as Miles' timer thread streamed) keeps the streams'
+// queues filled while update() is late, e.g. during a map load; it touches
+// only the streams' buffers, their in-memory files and OpenAL, under one lock,
+// never the engine. Everything else happens in update(): sample completion is
+// found by polling the sources (Miles called back from its timer thread), so
+// the next portion or pass of a sound starts up to a frame late (a short gap),
+// except permanent single-file loops, which the source loops itself. Not done: Miles' "Mono Delay" filter (the
 // game sets its mix to zero, so it was inaudible) and the speaker type (kept
 // and reported, not applied to OpenAL's output). Bink's audio handle does not
 // exist natively.
@@ -65,6 +69,7 @@ typedef struct ALCcontext ALCcontext;
 
 class OpenALAudioDecoder;
 struct OpenALPlayingAudio;
+struct OpenALStreamPump;
 struct OpenALCachedSample;
 
 class OpenALAudioManager : public AudioManager
@@ -261,6 +266,7 @@ private:
 	std::vector<UnsignedInt> m_available2D;
 	std::vector<UnsignedInt> m_available3D;
 	UnsignedInt m_numStreams;
+	OpenALStreamPump *m_pump;	///< the streams' refill thread
 
 	PlayingList m_playingSounds;
 	PlayingList m_playing3DSounds;

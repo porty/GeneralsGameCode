@@ -56,10 +56,24 @@ public:
 	virtual Int position() const override { return m_position; }
 	virtual Int size() const override { return m_size; }
 
+protected:
+	void setData(const void *data, Int size);
+
 private:
 	const unsigned char *m_data;
 	Int m_size;
 	Int m_position;
+};
+
+// Over bytes it owns (a file read whole: a stream decoded on the refill thread
+// reads no File).
+class OpenALBufferSource : public OpenALMemorySource
+{
+public:
+	explicit OpenALBufferSource(std::vector<unsigned char> &bytes);	///< takes BYTES' contents
+
+private:
+	std::vector<unsigned char> m_bytes;
 };
 
 // Over an engine File, which it closes.
@@ -95,6 +109,10 @@ public:
 	static OpenALAudioDecoder *create(OpenALAudioSource *source, const char **why = nullptr);
 	// The same over a file of TheFileSystem (opened streaming); null if it cannot be opened.
 	static OpenALAudioDecoder *open(const char *filename, const char **why = nullptr);
+	// The same over the file read whole into memory now (null if it is larger
+	// than MAXBYTES): the decoder then reads no File and may be used from
+	// another thread.
+	static OpenALAudioDecoder *openInMemory(const char *filename, Int maxBytes, const char **why = nullptr);
 
 	virtual ~OpenALAudioDecoder();
 

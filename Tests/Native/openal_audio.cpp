@@ -539,11 +539,11 @@ void testManager(OpenALAudioManager &audio)
 	AudioHandle track = play("NativeTrack");
 	audio.update();
 	check(audio.getSourceState(track) == AL_PLAYING, "the music track streams");
-	l = frame(audio, 60);
+	l = frame(audio, 55);	// 1.83 s
 	std::printf("music: level %.0f, 3 passes %d, 4 passes %d\n", l.total(), int(audio.hasMusicTrackCompleted("NativeTrack", 3)),
 		int(audio.hasMusicTrackCompleted("NativeTrack", 4)));
 	check(l.total() > 1000 && audio.hasMusicTrackCompleted("NativeTrack", 3) && !audio.hasMusicTrackCompleted("NativeTrack", 4),
-		"after 2 s it is heard and has completed 3 passes, not 4");
+		"after 1.83 s it is heard and has completed 3 passes, not 4");
 	check(audio.isMusicPlaying() && audio.getStatistics().streamUnderruns == underruns, "it keeps looping, without underruns");
 	// The next track (the track list: NativeTrack, NativeTrack2, a WAVE).
 	const AsciiString next = audio.nextMusicTrack();
@@ -780,6 +780,65 @@ void testEvictionOfAttachedBuffer(OpenALAudioManager &audio)
 	settings->m_maxCacheSize = savedFootprint;
 }
 
+// Music passes are counted as they are heard, each one: a 1000-frame track
+// loops eight times within one stream buffer.
+void testMusicPasses(OpenALAudioManager &audio)
+{
+	audio.removeAudioEvent(AHSV_StopTheMusic);
+	frame(audio, 2);
+	AudioHandle track = play("NativeShortTrack");
+	audio.update();
+	check(audio.getSourceState(track) == AL_PLAYING, "a 1000-frame music track streams");
+	bool exact = true;
+	for (int f = 1; f <= 40; ++f)
+	{
+		frame(audio);
+		const int passes = f * kFrameSamples / 1000;
+		const bool got = audio.hasMusicTrackCompleted("NativeShortTrack", passes);
+		const bool notMore = !audio.hasMusicTrackCompleted("NativeShortTrack", passes + 1);
+		if (!got || !notMore)
+		{
+			if (exact)
+				std::printf("music passes: after %d frames (%d samples) expected %d passes: %d, not %d: %d\n", f, f * kFrameSamples,
+					passes, int(got), passes + 1, int(notMore));
+			exact = false;
+		}
+	}
+	check(exact, "after each frame: exactly the passes heard (samples played / 1000)");
+	audio.removeAudioEvent(AHSV_StopTheMusic);
+	frame(audio, 2);
+}
+
+// Streams play on while update() is late (a map load): a 4 s speech line,
+// 3 s of output mixed in real time without an update.
+void testStalledUpdate(OpenALAudioManager &audio)
+{
+	frame(audio, 2);
+	const UnsignedInt underruns = audio.getStatistics().streamUnderruns;
+	AudioHandle line = play("NativeLongSpeech");
+	audio.update();
+	check(audio.getSourceState(line) == AL_PLAYING, "a 4 s speech line streams");
+	int silent = 0, firstSilent = -1;
+	for (int f = 0; f < 90; ++f)
+	{
+		const Levels l = renderOnly(audio, 1);
+		if (l.total() < 1000)
+		{
+			if (firstSilent < 0)
+				firstSilent = f;
+			++silent;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	std::printf("stalled update: %d silent frames of 90 (first %d)\n", silent, firstSilent);
+	check(silent == 0, "3 s without an update: heard throughout");
+	audio.update();
+	check(audio.getSourceState(line) == AL_PLAYING && audio.getStatistics().streamUnderruns == underruns,
+		"still playing, without an underrun");
+	frame(audio, 40);
+	check(!audio.isCurrentlyPlaying(line), "and it ends");
+}
+
 // The null backend: a real device, real time.
 void testNullDevice(OpenALAudioManager &audio)
 {
@@ -902,6 +961,8 @@ int run(const char *mp3Path)
 	archive.push_back({ wavePath("Tracks", "tone.mp3"), mp3 });
 	archive.push_back({ wavePath("Tracks", "tone2.wav"), pcm16Wave(sine(11025, 1, 523.0, kRate), 1, kRate) });
 	archive.push_back({ wavePath("Speech", "nspeech.wav"), pcm16Wave(sine(6615, 1, 350.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Speech", "nspeechlong.wav"), pcm16Wave(sine(88200, 1, 370.0, kRate), 1, kRate) });
+	archive.push_back({ wavePath("Tracks", "tshort.wav"), pcm16Wave(sine(1000, 1, 441.0, kRate), 1, kRate) });
 	fixture.writeBig("AudioNative.big", archive);
 	fixture.writeFile("Data/INI/AudioSettings.ini", kAudioSettings);
 	fixture.writeFile("Data/INI/Default/SoundEffects.ini",
@@ -909,10 +970,12 @@ int run(const char *mp3Path)
 	fixture.writeFile("Data/INI/SoundEffects.ini", kSoundEffects);
 	fixture.writeFile("Data/INI/Default/Music.ini", "MusicTrack DefaultMusicTrack\r\n  Volume = 100%\r\nEnd\r\n");
 	fixture.writeFile("Data/INI/Music.ini",
-		"MusicTrack NativeTrack\r\n  Filename = tone.mp3\r\nEnd\r\nMusicTrack NativeTrack2\r\n  Filename = tone2.wav\r\nEnd\r\n");
+		"MusicTrack NativeTrack\r\n  Filename = tone.mp3\r\nEnd\r\nMusicTrack NativeTrack2\r\n  Filename = tone2.wav\r\nEnd\r\n"
+		"MusicTrack NativeShortTrack\r\n  Filename = tshort.wav\r\nEnd\r\n");
 	fixture.writeFile("Data/INI/Default/Speech.ini", "; none\r\n");
 	fixture.writeFile("Data/INI/Speech.ini",
-		"DialogEvent NativeSpeech\r\n  Filename = nspeech.wav\r\n  Volume = 100%\r\n  Type = UI EVERYONE\r\nEnd\r\n");
+		"DialogEvent NativeSpeech\r\n  Filename = nspeech.wav\r\n  Volume = 100%\r\n  Type = UI EVERYONE\r\nEnd\r\n"
+		"DialogEvent NativeLongSpeech\r\n  Filename = nspeechlong.wav\r\n  Volume = 100%\r\n  Type = UI EVERYONE\r\nEnd\r\n");
 	fixture.writeFile("Data/INI/Default/Voice.ini", "; none\r\n");
 	fixture.writeFile("Data/INI/Voice.ini", "; none\r\n");
 	fixture.writeFile("Data/INI/MiscAudio.ini", "MiscAudio\r\nEnd\r\n");
@@ -937,6 +1000,8 @@ int run(const char *mp3Path)
 	testCacheAcrossReset(*audio);
 	testPauseEndedSound(*audio);
 	testEvictionOfAttachedBuffer(*audio);
+	testMusicPasses(*audio);
+	testStalledUpdate(*audio);
 	testNullDevice(*audio);
 
 	startup.shutdownFileSystems();	// deletes TheAudio with the subsystems

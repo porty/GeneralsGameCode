@@ -13,8 +13,12 @@ add_test(NAME native_endian COMMAND native_endian_test)
 # The CRC oracle (tools/crc_oracle.c; docs/headless-milestone.md, batch 25) on a
 # synthetic stream; native_retail_zh_crc_words runs it on a retail replay.
 add_executable(native_crc_oracle tools/crc_oracle.c)
-add_test(NAME native_crc_oracle COMMAND native_crc_oracle selftest)
-set_tests_properties(native_crc_oracle PROPERTIES TIMEOUT 30)
+# Its modes (Tests/Native/crc_oracle_test.sh) on the stream the self-test
+# leaves in the build tree, LeakSanitizer on in the sanitizer trees.
+add_test(NAME native_crc_oracle
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/crc_oracle_test.sh $<TARGET_FILE:native_crc_oracle> ${CMAKE_CURRENT_BINARY_DIR}/crc_oracle)
+set_tests_properties(native_crc_oracle PROPERTIES TIMEOUT 60 ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1"
+ FAIL_REGULAR_EXPRESSION "crc_oracle_test: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 add_test(NAME native_foundation COMMAND native_foundation_test)
 add_test(NAME native_startup_file COMMAND native_foundation_test --dbgcmd)
 set_tests_properties(native_startup_file PROPERTIES TIMEOUT 15)

@@ -22,8 +22,11 @@
  *       for every object block, every combination of -RANGE..RANGE ulps on the
  *       words at the given offsets within the block (0 is the status byte,
  *       1..12 the transform rows, 4/8/12 the translation, 13 the ID)
- *   crc_oracle selftest
- *       checks the three searches on a synthetic stream
+ *   crc_oracle selftest DIR
+ *       checks the three searches on a synthetic stream, and leaves it in DIR
+ *       (selftest.words, selftest.ctx) with the three perturbed CRCs
+ *       (selftest.targets: "single X", "object X", "seed X") for running the
+ *       modes above on (Tests/Native/crc_oracle_test.sh)
  *
  * TARGET is the recorded CRC as printed (getCRC's byte order). A hit is only as
  * good as the chance of a false one, which each mode prints.
@@ -50,9 +53,9 @@ static int loadWords(const char *path, Stream *s)
 	rewind(f);
 	s->n = bytes / 4;
 	s->w = (U *)malloc((size_t)(s->n + 1) * 4);
-	long got = (long)fread(s->w, 4, (size_t)s->n, f);
+	long got = s->w ? (long)fread(s->w, 4, (size_t)s->n, f) : -1;
 	fclose(f);
-	if (got != s->n) { fprintf(stderr, "%s: short read\n", path); return 0; }
+	if (got != s->n) { fprintf(stderr, "%s: short read\n", path); free(s->w); s->w = NULL; return 0; }
 	return 1;
 }
 
@@ -162,7 +165,8 @@ static int seedSearch(const Stream *s, const char *ctx, U target, long maxCalls)
 	long pos;
 	char rest[512];
 	unsigned base, nativeCRC;
-	if (!findMark(ctx, "seed base ", &pos, rest, sizeof rest) || sscanf(rest, "%x crc %x", &base, &nativeCRC) != 2)
+	if (!findMark(ctx, "seed base ", &pos, rest, sizeof rest) || sscanf(rest, "%x crc %x", &base, &nativeCRC) != 2 ||
+		pos < 0 || pos >= s->n)
 	{
 		fprintf(stderr, "%s: no seed marker\n", ctx);
 		return 2;
@@ -193,10 +197,10 @@ static int seedSearch(const Stream *s, const char *ctx, U target, long maxCalls)
 
 static long objectSearch(const Stream *s, const char *ctx, U target, int range, const int *offsets, int count, int quiet)
 {
-	U *f, *b;
-	prefixes(s, target, &f, &b);
 	FILE *cf = fopen(ctx, "r");
 	if (!cf) { perror(ctx); return -1; }
+	U *f, *b;
+	prefixes(s, target, &f, &b);
 	long combos = 1;
 	for (int i = 0; i < count; ++i) combos *= 2 * range + 1;
 	char line[1024];
@@ -252,12 +256,14 @@ static U finalCRC(const Stream *s)
 	return bswap(c);
 }
 
-static int selftest(void)
+static int selftest(const char *dir)
 {
-	char ctx[] = "/tmp/crc_oracle_selftest_XXXXXX";
-	int fd = mkstemp(ctx);
-	if (fd < 0) { perror("mkstemp"); return 2; }
-	FILE *cf = fdopen(fd, "w");
+	char ctx[4096], words[4096], targets[4096];
+	snprintf(ctx, sizeof(ctx), "%s/selftest.ctx", dir);
+	snprintf(words, sizeof(words), "%s/selftest.words", dir);
+	snprintf(targets, sizeof(targets), "%s/selftest.targets", dir);
+	FILE *cf = fopen(ctx, "w");
+	if (!cf) { perror(ctx); return 2; }
 	Stream s;
 	s.n = 4000;
 	s.w = (U *)malloc((size_t)s.n * 4);
@@ -271,6 +277,9 @@ static int selftest(void)
 	fprintf(cf, "3500 seed base 00001234 crc %08X\n", seedCRC(st));
 	s.w[3500] = bswap(seedCRC(st));
 	fclose(cf);
+	FILE *wf = fopen(words, "wb"), *tf = fopen(targets, "w");
+	if (!wf || !tf || fwrite(s.w, 4, (size_t)s.n, wf) != (size_t)s.n) { perror(words); return 2; }
+	fclose(wf);
 	int fail = 0;
 
 	/* single: one word 3 ulps off */
@@ -280,6 +289,7 @@ static int selftest(void)
 	t.w[2222] = bswap(bswap(t.w[2222]) + 3);
 	U target = finalCRC(&t);
 	if (singleSearch(&s, target, 16, 1) < 1) { fprintf(stderr, "selftest: single missed\n"); fail = 1; }
+	fprintf(tf, "single %08X\n", target);
 
 	/* object: object 42's translation x and z off by -2 and +1 */
 	memcpy(t.w, s.w, (size_t)s.n * 4);
@@ -289,6 +299,7 @@ static int selftest(void)
 	target = finalCRC(&t);
 	int offs[3] = { 4, 8, 12 };
 	if (objectSearch(&s, ctx, target, 3, offs, 3, 1) < 1) { fprintf(stderr, "selftest: object missed\n"); fail = 1; }
+	fprintf(tf, "object %08X\n", target);
 
 	/* seed: the state five calls further on */
 	memcpy(t.w, s.w, (size_t)s.n * 4);
@@ -296,8 +307,9 @@ static int selftest(void)
 	t.w[3500] = bswap(seedCRC(st));
 	target = finalCRC(&t);
 	if (seedSearch(&s, ctx, target, 1000) != 0) { fprintf(stderr, "selftest: seed missed\n"); fail = 1; }
+	fprintf(tf, "seed %08X\n", target);
+	fclose(tf);
 
-	remove(ctx);
 	free(t.w);
 	free(s.w);
 	printf("crc_oracle selftest: %s\n", fail ? "FAIL" : "PASS");
@@ -306,19 +318,23 @@ static int selftest(void)
 
 int main(int argc, char **argv)
 {
-	if (argc >= 2 && strcmp(argv[1], "selftest") == 0)
-		return selftest();
+	if (argc >= 3 && strcmp(argv[1], "selftest") == 0)
+		return selftest(argv[2]);
 	Stream s;
+	int status;
 	if (argc >= 4 && strcmp(argv[1], "single") == 0)
 	{
 		if (!loadWords(argv[2], &s)) return 2;
 		singleSearch(&s, (U)strtoul(argv[3], NULL, 16), argc > 4 ? atol(argv[4]) : 4096, 0);
+		free(s.w);
 		return 0;
 	}
 	if (argc >= 5 && strcmp(argv[1], "seed") == 0)
 	{
 		if (!loadWords(argv[2], &s)) return 2;
-		return seedSearch(&s, argv[3], (U)strtoul(argv[4], NULL, 16), argc > 5 ? atol(argv[5]) : 20000000);
+		status = seedSearch(&s, argv[3], (U)strtoul(argv[4], NULL, 16), argc > 5 ? atol(argv[5]) : 20000000);
+		free(s.w);
+		return status;
 	}
 	if (argc >= 7 && strcmp(argv[1], "object") == 0)
 	{
@@ -326,7 +342,9 @@ int main(int argc, char **argv)
 		int offsets[16], count = argc - 6;
 		if (count > 16) count = 16;
 		for (int i = 0; i < count; ++i) offsets[i] = atoi(argv[6 + i]);
-		return objectSearch(&s, argv[3], (U)strtoul(argv[4], NULL, 16), atoi(argv[5]), offsets, count, 0) < 0 ? 2 : 0;
+		status = objectSearch(&s, argv[3], (U)strtoul(argv[4], NULL, 16), atoi(argv[5]), offsets, count, 0) < 0 ? 2 : 0;
+		free(s.w);
+		return status;
 	}
 	fprintf(stderr, "usage: see the comment at the top of crc_oracle.c\n");
 	return 2;

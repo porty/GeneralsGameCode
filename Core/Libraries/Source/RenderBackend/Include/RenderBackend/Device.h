@@ -19,15 +19,19 @@
 // rb::Device: the backend-neutral render device (docs/renderer-backend-design.md).
 //
 // The seam is the layer below which the engine only makes GPU API calls: the
-// IDirect3DDevice8 / IDirect3D8 / resource methods the engine uses (54 device
+// IDirect3DDevice8 / IDirect3D8 / resource methods the engine uses (52 device
 // methods, 11 IDirect3D8 methods, the resources' lock / describe methods),
-// reached through DX8Wrapper and directly from 24 files. Every method below
+// reached through DX8Wrapper and directly from 23 files. Every method below
 // names the D3D8 call(s) it stands for, and has their semantics: a backend
 // implements D3D8's fixed-function pipeline (the design document lists what
 // that means). What does not belong to a GPU backend stays out: the hardware
 // cursor (the platform layer: SDL3Mouse), D3DX (a CPU library), the registry.
 //
-// Threading: one thread, as D3D8 created without D3DCREATE_MULTITHREADED.
+// Threading: one thread, as D3D8 created without D3DCREATE_MULTITHREADED,
+// except that a lock's memory may be written from another thread until the
+// unlock, across frames (the texture loader's thread fills locked textures):
+// lockTexture's pointer stays valid until unlockTexture, whatever else the
+// device does meanwhile.
 
 #pragma once
 

@@ -20,9 +20,9 @@
 // window. It rasterizes triangles through a fixed-function D3D8 pipeline
 // (transform, lighting, texture stages, fog, alpha test, stencil, depth,
 // blending) into memory, deterministically: the same calls give the same
-// pixels on every build of the same architecture (no FMA contraction; the
-// arithmetic is IEEE single precision in a fixed order; positions snap to
-// 1/16 pixel). It is a reference and a test oracle, not a renderer for play.
+// pixels on every build (no FMA contraction; the arithmetic is IEEE single
+// and double precision in a fixed order; no C library transcendental, see
+// DetMath.h; positions snap to 1/16 pixel). It is a reference and a test oracle, not a renderer for play.
 // What it does not do is counted in stats() rather than guessed at (see
 // docs/renderer-backend-design.md, "The software reference backend").
 

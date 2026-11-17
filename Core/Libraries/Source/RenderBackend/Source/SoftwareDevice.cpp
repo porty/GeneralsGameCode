@@ -19,9 +19,12 @@
 // The software reference backend: D3D8's fixed-function pipeline on the CPU.
 //
 // Vertex stage: FVF fetch, world/view/projection, D3D8 lighting in camera
-// space (directional, point, spot; material sources; specular), texture
-// coordinate generation (TCI_*) and texture transforms (TTFF_*), vertex fog
-// (or the specular alpha as the fog factor, as D3D8 does without vertex fog).
+// space (directional, point, spot; material sources; specular; N = 0 without
+// a normal), texture coordinate generation (TCI_*) and texture transforms
+// (TTFF_*) for untransformed vertices only, vertex fog on |eye z| (or the
+// specular alpha as the fog factor, as D3D8 does without vertex fog). The
+// transcendental functions are RenderBackend/DetMath.h's, not libm's.
+// Arguments are validated as the D3D8 runtime does (stats().invalidDraws).
 // Clipping: homogeneous near/far, a guard band in x/y, user clip planes
 // (world space). Rasterization: positions snapped to 1/16 pixel, integer edge
 // functions, D3D's top-left fill rule, pixel centers at integer coordinates

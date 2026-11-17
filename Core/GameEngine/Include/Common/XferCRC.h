@@ -66,3 +66,7 @@ protected:
 	UnsignedInt m_crc;
 
 };
+
+#ifndef _WIN32
+#include "Common/CRCWordDump.h"	// native diagnostic of a CRC's words (batch 23)
+#endif

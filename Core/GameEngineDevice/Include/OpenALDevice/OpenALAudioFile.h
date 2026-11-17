@@ -122,7 +122,17 @@ public:
 	// The length in frames (samples per channel); for MP3 this scans the file
 	// once (frame headers, no decoding) unless its header gives it. -1 if unknown.
 	virtual Int getTotalFrames() = 0;
+	// The decoded length (getTotalFrames) in milliseconds.
 	Real getLengthMS();
+	// The length Miles reported (AIL_stream_ms_position's total, which
+	// MilesAudioManager::getFileLengthMS returns): whole milliseconds, by Miles'
+	// rules, measured against the retail mss32.dll (Tests/Native/Reference/
+	// miles_lengths): WAVE, the data chunk's bytes over the fmt chunk's average
+	// bytes per second (not the decoded frames: for IMA ADPCM neither the fact
+	// count nor the padded blocks); MP3, the file's bytes (tags included) over
+	// the first frame's bit rate. Rounded to the nearest, ties to even (one
+	// retail MP3 is an exact tie). -1 if the header gives no rate.
+	virtual Int getMilesLengthMS() = 0;
 
 	// Decodes up to FRAMES frames into OUT (FRAMES * channels samples); returns
 	// the frames decoded, 0 at the end, -1 on an error.
@@ -141,6 +151,10 @@ protected:
 	Int m_channels;
 	Int m_rate;
 };
+
+// NUMERATOR / DENOMINATOR rounded to the nearest integer, ties to even (x87's
+// default rounding); -1 if DENOMINATOR is not positive. Exposed for the tests.
+Int OpenALRoundedQuotient(Int64 numerator, Int64 denominator);
 
 // IMA ADPCM, one block of a WAVE file: CHANNELS channel headers (predictor,
 // step index) then 4-byte groups per channel, as AIL_decompress_ADPCM (and

@@ -33,7 +33,8 @@ else
 	isolate() { "$@"; }
 fi
 
-HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run"
+HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run" \
+	--miles-lengths "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/Data/miles_lengths.tsv"
 status=$?
 
 after=$(retail_listing) || exit 2

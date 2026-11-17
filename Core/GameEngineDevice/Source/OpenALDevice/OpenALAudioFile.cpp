@@ -171,9 +171,10 @@ class WaveDecoder : public OpenALAudioDecoder
 {
 public:
 	WaveDecoder(OpenALAudioSource *source, Format format, Int channels, Int rate, Int bits, Int blockAlign,
-		Int framesPerBlock, Int dataStart, Int dataBytes, Int factFrames) :
+		Int framesPerBlock, Int dataStart, Int dataBytes, Int factFrames, UnsignedInt avgBytesPerSec) :
 		OpenALAudioDecoder(source, format), m_bits(bits), m_blockAlign(blockAlign), m_framesPerBlock(framesPerBlock),
-		m_dataStart(dataStart), m_dataBytes(dataBytes), m_frame(0), m_blockFrame(0), m_blockFrames(0)
+		m_dataStart(dataStart), m_dataBytes(dataBytes), m_avgBytesPerSec(avgBytesPerSec), m_frame(0), m_blockFrame(0),
+		m_blockFrames(0)
 	{
 		m_channels = channels;
 		m_rate = rate;
@@ -198,6 +199,11 @@ public:
 	}
 
 	virtual Int getTotalFrames() override { return m_totalFrames; }
+
+	virtual Int getMilesLengthMS() override
+	{
+		return OpenALRoundedQuotient(Int64(m_dataBytes) * 1000, Int64(m_avgBytesPerSec));
+	}
 
 	virtual Bool rewind() override
 	{
@@ -285,6 +291,7 @@ private:
 	Int m_framesPerBlock;
 	Int m_dataStart;
 	Int m_dataBytes;
+	UnsignedInt m_avgBytesPerSec;	///< the fmt chunk's, as written (Miles' length uses it)
 	Int m_totalFrames;
 	Int m_frame;
 	std::vector<unsigned char> m_raw;
@@ -303,6 +310,7 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 		return nullptr;
 	}
 	Int format = -1, channels = 0, rate = 0, bits = 0, blockAlign = 0, framesPerBlock = 0;
+	UnsignedInt avgBytesPerSec = 0;
 	Int dataStart = -1, dataBytes = 0, factFrames = 0;
 	Int pos = 12;
 	const Int size = source->size();
@@ -325,6 +333,7 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 			format = readLE16(fmt);
 			channels = readLE16(fmt + 2);
 			rate = Int(readLE32(fmt + 4));
+			avgBytesPerSec = readLE32(fmt + 8);
 			blockAlign = readLE16(fmt + 12);
 			bits = readLE16(fmt + 14);
 			if (format == WAVE_EXTENSIBLE && n >= 40)
@@ -363,7 +372,8 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 			*why = "unsupported PCM sample size";
 			return nullptr;
 		}
-		return NEW WaveDecoder(source, OpenALAudioDecoder::FORMAT_PCM, channels, rate, bits, blockAlign, 1, dataStart, dataBytes, 0);
+		return NEW WaveDecoder(source, OpenALAudioDecoder::FORMAT_PCM, channels, rate, bits, blockAlign, 1, dataStart, dataBytes, 0,
+			avgBytesPerSec);
 	}
 	if (format == WAVE_IMA_ADPCM)
 	{
@@ -374,7 +384,7 @@ OpenALAudioDecoder *createWave(OpenALAudioSource *source, const char **why)
 			return nullptr;
 		}
 		return NEW WaveDecoder(source, OpenALAudioDecoder::FORMAT_IMA_ADPCM, channels, rate, bits, blockAlign, computed,
-			dataStart, dataBytes, factFrames);
+			dataStart, dataBytes, factFrames, avgBytesPerSec);
 	}
 	*why = "unsupported WAVE encoding (neither PCM nor IMA ADPCM)";
 	return nullptr;
@@ -414,7 +424,10 @@ off_t mpgSeek(void *handle, off_t offset, int whence)
 class Mp3Decoder : public OpenALAudioDecoder
 {
 public:
-	Mp3Decoder(OpenALAudioSource *source) : OpenALAudioDecoder(source, FORMAT_MP3), m_handle(nullptr), m_totalFrames(-2) {}
+	Mp3Decoder(OpenALAudioSource *source) :
+		OpenALAudioDecoder(source, FORMAT_MP3), m_handle(nullptr), m_totalFrames(-2), m_bitrateKbps(0)
+	{
+	}
 
 	virtual ~Mp3Decoder() override
 	{
@@ -469,7 +482,16 @@ public:
 		}
 		m_rate = Int(rate);
 		m_channels = channels;
+		// The first frame's bit rate (Miles' length: the file's bytes over it).
+		mpg123_frameinfo2 info;
+		if (mpg123_info2(m_handle, &info) == MPG123_OK)
+			m_bitrateKbps = info.bitrate;
 		return TRUE;
+	}
+
+	virtual Int getMilesLengthMS() override
+	{
+		return OpenALRoundedQuotient(Int64(m_source->size()) * 8, Int64(m_bitrateKbps));
 	}
 
 	virtual Int getTotalFrames() override
@@ -531,6 +553,7 @@ public:
 private:
 	mpg123_handle *m_handle;
 	Int m_totalFrames;	///< -2 not asked yet, -1 unknown
+	Int m_bitrateKbps;	///< the first frame's, 0 if unknown (free format)
 };
 
 Bool looksLikeMpeg(OpenALAudioSource *source)
@@ -545,6 +568,18 @@ Bool looksLikeMpeg(OpenALAudioSource *source)
 }
 
 } // namespace
+
+//-------------------------------------------------------------------------------------------------
+Int OpenALRoundedQuotient(Int64 numerator, Int64 denominator)
+{
+	if (denominator <= 0 || numerator < 0)
+		return -1;
+	Int64 quotient = numerator / denominator;
+	const Int64 twice = (numerator % denominator) * 2;
+	if (twice > denominator || (twice == denominator && (quotient & 1)))
+		++quotient;
+	return quotient > 0x7FFFFFFF ? -1 : Int(quotient);
+}
 
 //-------------------------------------------------------------------------------------------------
 Int OpenALDecodeImaAdpcmBlock(const unsigned char *block, Int blockBytes, Int channels, Short *out, Int frames)

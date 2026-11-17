@@ -1935,9 +1935,10 @@ Real OpenALAudioManager::getFileLengthMS(AsciiString strToLoad) const
 	OpenALAudioDecoder *decoder = OpenALAudioDecoder::open(strToLoad.str());
 	if (decoder == nullptr)
 		return 0.0f;
-	const Real length = decoder->getLengthMS();
+	// Miles' whole milliseconds (AIL_stream_ms_position's total), not the decoded length.
+	const Int length = decoder->getMilesLengthMS();
 	delete decoder;
-	return length;
+	return length > 0 ? INT_TO_REAL(length) : 0.0f;
 }
 
 // The samples playing FILETOCLOSE stop at once (the cache is freeing it).

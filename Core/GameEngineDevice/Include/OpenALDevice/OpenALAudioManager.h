@@ -147,7 +147,8 @@ public:
 	virtual void setPreferredProvider(AsciiString provider) override { m_preferredProvider = provider; }
 	virtual void setPreferredSpeaker(AsciiString speakerType) override { m_preferredSpeaker = speakerType; }
 
-	// The file's length as decoded (WAVE: its data; MP3: a scan of its frames).
+	// The file's length as Miles reported it (whole milliseconds by Miles' rules:
+	// OpenALAudioDecoder::getMilesLengthMS), not its decoded length.
 	virtual Real getFileLengthMS(AsciiString strToLoad) const override;
 	virtual void closeAnySamplesUsingFile(const void *fileToClose) override;
 

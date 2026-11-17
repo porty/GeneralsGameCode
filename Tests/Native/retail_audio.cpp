@@ -1,7 +1,7 @@
 // The OpenAL Soft platform layer over a retail install's audio (Tests/Native/
 // retail_audio.sh runs it, isolated, and checks the install is unchanged):
 //
-//   native_retail_audio_test --data INSTALL --run RUNDIR [--dump FILE OUT]
+//   native_retail_audio_test --data INSTALL --run RUNDIR [--miles-lengths TABLE] [--dump FILE OUT]
 //
 // RUNDIR (new, writable) gets an "install" directory of symbolic links to the
 // install's BIG archives, which the engine mounts as its working directory; the
@@ -9,7 +9,10 @@
 // archives:
 //
 // 1. every sound, speech and music file the audio events name is decoded by
-//    the native decoders (WAVE PCM, IMA ADPCM, MP3): none may fail;
+//    the native decoders (WAVE PCM, IMA ADPCM, MP3): none may fail; with
+//    --miles-lengths, getFileLengthMS must answer what the retail Miles
+//    answered for each file the table has (Tests/Native/Data/miles_lengths.tsv,
+//    measured by Tests/Native/Reference/miles_lengths/miles_lengths.sh);
 // 2. OpenALAudioManager, as TheAudio on an OpenAL Soft loopback device, plays
 //    the GUI click (2D), a world sound (3D, placed to the right), a speech line
 //    (stream, to its end) and a music track (MP3 stream, then faded out); the
@@ -43,7 +46,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -86,6 +92,35 @@ std::string resolve(const AudioEventInfo *info, const AsciiString &name)
 	return generic.str();
 }
 
+// Miles' lengths: (lower-case path, file bytes) -> ms.
+std::map<std::pair<std::string, Int>, Int> s_milesLengths;
+
+bool loadMilesLengths(const char *path)
+{
+	std::ifstream in(path);
+	std::string line;
+	while (std::getline(in, line))
+	{
+		if (line.empty() || line[0] == '#')
+			continue;
+		const size_t a = line.find('\t'), b = line.find('\t', a + 1);
+		if (a == std::string::npos || b == std::string::npos)
+			return false;
+		s_milesLengths[std::make_pair(line.substr(0, a), Int(std::atoi(line.c_str() + a + 1)))] = std::atoi(line.c_str() + b + 1);
+	}
+	return !s_milesLengths.empty();
+}
+
+Int fileBytes(const std::string &file)
+{
+	File *f = TheFileSystem->openFile(file.c_str(), File::READ | File::BINARY);
+	if (f == nullptr)
+		return -1;
+	const Int size = f->size();
+	f->close();
+	return size;
+}
+
 void decodeEverything(OpenALAudioManager &audio)
 {
 	std::set<std::string> seen;
@@ -114,6 +149,7 @@ void decodeEverything(OpenALAudioManager &audio)
 	int missing = 0, failed = 0, pcm = 0, adpcm = 0, mp3 = 0, stereo = 0;
 	double seconds = 0;
 	int badLength = 0;
+	int milesSame = 0, milesDifferent = 0, milesUnknown = 0;
 	const auto start = std::chrono::steady_clock::now();
 	std::vector<Short> samples;
 	for (const std::string &file : files)
@@ -143,6 +179,21 @@ void decodeEverything(OpenALAudioManager &audio)
 			case OpenALAudioDecoder::FORMAT_MP3: ++mp3; break;
 		}
 		stereo += decoder->getChannels() == 2 ? 1 : 0;
+		// What Miles answered for this file (the same path and size), against getFileLengthMS.
+		if (!s_milesLengths.empty())
+		{
+			const auto it = s_milesLengths.find(std::make_pair(lower(file), fileBytes(file)));
+			if (it == s_milesLengths.end())
+			{
+				if (milesUnknown++ < 3)
+					std::printf("  not in the Miles table: %s (%d bytes)\n", file.c_str(), fileBytes(file));
+			}
+			else if (audio.getFileLengthMS(file.c_str()) == Real(it->second))
+				++milesSame;
+			else if (milesDifferent++ < 5)
+				std::printf("  Miles' length of %s: %d ms, getFileLengthMS %.2f ms\n", file.c_str(), it->second,
+					audio.getFileLengthMS(file.c_str()));
+		}
 		// The length a script would be told (getFileLengthMS) against what decodes.
 		const Int total = decoder->getTotalFrames();
 		if (total < 0 || std::abs(total - frames) > (decoder->getFormat() == OpenALAudioDecoder::FORMAT_MP3 ? 2304 : 0))
@@ -158,7 +209,13 @@ void decodeEverything(OpenALAudioManager &audio)
 		stereo, missing, failed, seconds, elapsed);
 	check(failed == 0, "every audio file in the data decodes");
 	check(pcm > 100 && adpcm > 100 && mp3 >= 5, "PCM, IMA ADPCM and MP3 files among them");
-	check(badLength == 0, "their announced lengths (getFileLengthMS) match what decodes");
+	check(badLength == 0, "their frame counts (getTotalFrames) match what decodes");
+	if (!s_milesLengths.empty())
+	{
+		std::printf("retail audio: Miles' lengths: %d the same, %d different, %d files not in the table\n", milesSame,
+			milesDifferent, milesUnknown);
+		check(milesDifferent == 0 && milesSame > 1000, "getFileLengthMS answers what the retail Miles answered, for every file measured");
+	}
 }
 
 const int kRate = 44100;
@@ -342,12 +399,20 @@ int main(int argc, char **argv)
 			data = argv[++i];
 		else if (std::strcmp(argv[i], "--run") == 0)
 			run = argv[++i];
+		else if (std::strcmp(argv[i], "--miles-lengths") == 0 && i + 1 < argc)
+		{
+			if (!loadMilesLengths(argv[++i]))
+			{
+				std::printf("FAIL: cannot read the Miles lengths in %s\n", argv[i]);
+				return 1;
+			}
+		}
 		else if (std::strcmp(argv[i], "--dump") == 0 && i + 2 < argc)
 			dumpFile = argv[i + 1], dumpOut = argv[i + 2], i += 2;
 	}
 	if (data.empty() || run.empty())
 	{
-		std::printf("usage: native_retail_audio_test --data INSTALL --run RUNDIR [--dump FILE OUT]\n");
+		std::printf("usage: native_retail_audio_test --data INSTALL --run RUNDIR [--miles-lengths TABLE] [--dump FILE OUT]\n");
 		return 2;
 	}
 	std::error_code ec;

@@ -71,13 +71,13 @@ void put32(std::string &s, unsigned v)
 
 // A RIFF WAVE file: FORMAT, the fmt chunk's extra bytes, an optional fact chunk, the data.
 std::string makeWave(unsigned format, unsigned channels, unsigned rate, unsigned bits, unsigned blockAlign,
-	const std::string &fmtExtra, const std::string &data, int factFrames = -1)
+	const std::string &fmtExtra, const std::string &data, int factFrames = -1, unsigned avgBytesPerSec = 0)
 {
 	std::string fmt;
 	put16(fmt, format);
 	put16(fmt, channels);
 	put32(fmt, rate);
-	put32(fmt, rate * blockAlign);
+	put32(fmt, avgBytesPerSec ? avgBytesPerSec : rate * blockAlign);
 	put16(fmt, blockAlign);
 	put16(fmt, bits);
 	fmt += fmtExtra;
@@ -231,7 +231,9 @@ std::string adpcmWave(const std::vector<short> &samples, int channels, int rate,
 	std::string extra;
 	put16(extra, 2);	// cbSize
 	put16(extra, unsigned(framesPerBlock));
-	return makeWave(0x11, channels, rate, 4, blockAlign, extra, data, withFact ? frames : -1);
+	// nAvgBytesPerSec as encoders write it (11100 for 22050 Hz mono in 512-byte blocks, as the retail files).
+	return makeWave(0x11, channels, rate, 4, blockAlign, extra, data, withFact ? frames : -1,
+		unsigned(rate) * blockAlign / framesPerBlock);
 }
 
 // A decoder reads its memory source until deleted: the files decoded here stay alive.
@@ -260,7 +262,10 @@ void testDecoders(const std::string &mp3)
 	std::vector<short> got = decodeAll(pcm16Wave(tone, 1, 22050), &d);
 	check(d && d->getFormat() == OpenALAudioDecoder::FORMAT_PCM && d->getChannels() == 1 && d->getRate() == 22050
 		&& d->getTotalFrames() == 5513 && got == tone, "16-bit PCM mono decodes to its samples");
-	check(d && std::fabs(d->getLengthMS() - 5513 * 1000.0f / 22050) < 0.01f, "its length in ms");
+	check(d && std::fabs(d->getLengthMS() - 5513 * 1000.0f / 22050) < 0.01f, "its decoded length in ms");
+	// Miles' length (AIL_stream_ms_position): data bytes over the average bytes
+	// per second, in whole milliseconds, 11026000 / 44100 = 250.02.
+	check(d && d->getMilesLengthMS() == 250, "Miles' length: 250 ms, whole milliseconds");
 	if (d)
 	{
 		// Rewind and read in odd-sized pieces: the same samples.
@@ -296,15 +301,32 @@ void testDecoders(const std::string &mp3)
 		&& std::equal(expected.begin(), expected.end(), got.begin()), "IMA ADPCM mono: the reference reconstruction, sample for sample");
 	delete d;
 	const std::vector<short> stereoSrc = sine(1500, 2, 500.0, 44100, 15000.0);
-	got = decodeAll(adpcmWave(stereoSrc, 2, 44100, 512, expected, true), &d);
+	const std::string stereoAdpcm = adpcmWave(stereoSrc, 2, 44100, 512, expected, true);
+	got = decodeAll(stereoAdpcm, &d);
 	check(d && d->getChannels() == 2 && d->getTotalFrames() == 1500 && got == expected,
 		"IMA ADPCM stereo (partial last block, fact chunk): the reference reconstruction");
+	{
+		delete d;
+		// Miles' ADPCM length is not the decoded one: 36304 frames at 22050 Hz
+		// (1646.4 ms) in 512-byte blocks are 18278 data bytes at 11100 bytes/s:
+		// 1646.67, so Miles said 1647 (as for the retail files).
+		std::vector<short> reconstructed;
+		decodeAll(adpcmWave(sine(36304, 1, 300.0, 22050, 20000.0), 1, 22050, 512, reconstructed, true), &d);
+		std::printf("ADPCM: decoded %.2f ms, Miles' rule %d ms\n", d ? d->getLengthMS() : -1.0f, d ? d->getMilesLengthMS() : -1);
+		check(d && d->getTotalFrames() == 36304 && d->getMilesLengthMS() == 1647,
+			"IMA ADPCM: Miles' length from the data bytes over nAvgBytesPerSec (1647), not the frames (1646.4)");
+	}
 	delete d;
 	double err = 0;
 	for (size_t i = 0; i < expected.size() && i < stereoSrc.size(); ++i)
 		err += std::fabs(double(expected[i]) - stereoSrc[i]);
 	std::printf("ADPCM: mean error against the source %.1f\n", err / stereoSrc.size());
 	check(err / stereoSrc.size() < 400.0, "and close to the source signal");
+
+	// Rounding: to the nearest, ties to even (one retail MP3's length is an exact tie, Miles answered even).
+	check(OpenALRoundedQuotient(5, 2) == 2 && OpenALRoundedQuotient(7, 2) == 4 && OpenALRoundedQuotient(3, 2) == 2
+		&& OpenALRoundedQuotient(391984, 2) == 195992 && OpenALRoundedQuotient(391985, 2) == 195992
+		&& OpenALRoundedQuotient(11026000, 44100) == 250 && OpenALRoundedQuotient(1, 0) == -1, "rounding: nearest, ties to even");
 
 	// Malformed and unsupported files are refused with a reason.
 	const char *why = nullptr;
@@ -329,6 +351,10 @@ void testDecoders(const std::string &mp3)
 		std::printf("MP3: %d frames decoded, length %.1f ms\n", int(got.size()), d->getLengthMS());
 		check(std::fabs(d->getLengthMS() - 500.0f) < 30.0f && std::abs(int(got.size()) - d->getTotalFrames()) < 1152,
 			"its length (frame scan) and the decoded frames: 0.5 s");
+		// Miles' MP3 length is the file's bytes over the first frame's bit rate
+		// (measured on the retail CBR tracks): 2481 bytes at 32 kbit/s. This
+		// fixture is VBR (ffmpeg's LAME), for which Miles' answer is not known.
+		check(d->getMilesLengthMS() == 620, "Miles' MP3 length rule: 2481 * 8 / 32 = 620 ms");
 		double rms = 0;
 		int crossings = 0;
 		for (size_t i = 2205; i + 1 < got.size() && i < 8820; ++i)
@@ -643,11 +669,12 @@ void testManager(OpenALAudioManager &audio)
 	check(audio.getStatistics().decodeFailures == before.decodeFailures + 1 && audio.getPlayingCount2D() == 0, "a missing sound file plays nothing");
 
 	// Lengths.
-	check(near(audio.getFileLengthMS("Data\\Audio\\Sounds\\nclick.wav"), 250.0, 0.1)
-		&& near(audio.getFileLengthMS("Data\\Audio\\Tracks\\tone.mp3"), 500.0, 30.0)
-		&& audio.getFileLengthMS("Data\\Audio\\Sounds\\nmissing.wav") == 0.0f, "getFileLengthMS: WAVE, MP3 and a missing file");
+	check(audio.getFileLengthMS("Data\\Audio\\Sounds\\nclick.wav") == 250.0f
+		&& audio.getFileLengthMS("Data\\Audio\\Tracks\\tone.mp3") == 620.0f
+		&& audio.getFileLengthMS("Data\\Audio\\Sounds\\nmissing.wav") == 0.0f,
+		"getFileLengthMS: Miles' whole milliseconds for WAVE and MP3, 0 for a missing file");
 	AudioEventRTS attackDecay("NativeAttackDecay");
-	check(near(audio.getAudioLengthMS(&attackDecay), 300.0, 0.5), "getAudioLengthMS: attack, sound and decay");
+	check(audio.getAudioLengthMS(&attackDecay) == 300.0f, "getAudioLengthMS: attack, sound and decay");
 
 	// A forced sound (mission briefings) plays at once on a source of its own.
 	AudioEventRTS forced("NativeClick");

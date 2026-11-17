@@ -234,6 +234,16 @@ add_test(NAME native_retail_zh_crc_words
 set_tests_properties(native_retail_zh_crc_words PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "retail" FAIL_REGULAR_EXPRESSION "retail_crc_words.sh: FAIL")
 endif()
+# The same on the 2v2 Derky replay (an official map, no data assertions in
+# debug builds), in every build: the dump's hooks and the oracle over retail
+# data under the sanitizer trees too (batch 27; LeakSanitizer on).
+add_test(NAME native_retail_zh_crc_words_2v2
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_crc_words.sh $<TARGET_FILE:native_headless_engine> $<TARGET_FILE:native_crc_oracle>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_crc_words_2v2 ${CMAKE_CURRENT_SOURCE_DIR}/../../GeneralsReplays/GeneralsZH/1.04
+  00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep)
+set_tests_properties(native_retail_zh_crc_words_2v2 PROPERTIES
+ TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "retail" ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1"
+ FAIL_REGULAR_EXPRESSION "retail_crc_words.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 
 # Vanilla Generals (RTS_BUILD_GENERALS): the same device layer and driver over
 # the Generals engine objects (g_gameengine), and its retail tests

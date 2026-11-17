@@ -1195,6 +1195,11 @@ add_library(corei_gameengine_private INTERFACE)
 add_library(corei_gameengine_public INTERFACE)
 
 target_sources(corei_gameengine_private INTERFACE ${GAMEENGINE_SRC})
+if(NOT WIN32)
+    # The native CRC word dump's files (Common/CRCWordDump.h); Windows builds
+    # have no dump.
+    target_sources(corei_gameengine_private INTERFACE Source/Common/System/CRCWordDump.cpp)
+endif()
 
 target_include_directories(corei_gameengine_private INTERFACE
     Include/Precompiled

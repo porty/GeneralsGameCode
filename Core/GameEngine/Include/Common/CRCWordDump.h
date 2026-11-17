@@ -7,12 +7,30 @@
 // (Tests/Native/tools/crc_oracle.c). XferCRC's update is
 // crc = rotl(crc, 1) + word, which can be run backwards from a recorded value.
 //
-// Enabled by the environment: RTS_CRC_DUMP_PREFIX=<path prefix> (a directory
-// the engine may write, inside the driver's --root) and RTS_CRC_DUMP_FRAME=<N>:
-// every logic CRC of frames 0..N is written to <prefix>.f<frame>.words (the
-// words as XferCRC adds them, little-endian) and <prefix>.f<frame>.ctx (one
-// "<word index> <marker>" line per marker). RTS_REPLAY_CRC_LOG=1 prints every
-// replay CRC check (computed and recorded).
+// Enabled by the environment: RTS_CRC_DUMP_PREFIX=<path prefix> (in a
+// directory that exists inside the driver's --root) and RTS_CRC_DUMP_FRAME=<N>
+// (a frame number, digits only; anything else is refused with a message on
+// stderr): every logic CRC computed in the logic update of frames 0..N is
+// written to <prefix>.f<frame>.words (the words as XferCRC adds them,
+// little-endian) and <prefix>.f<frame>.ctx (one "<word index> <marker>" line
+// per marker, the last "<count> end crc <CRC>", the CRC getCRC returned for
+// these words). <frame> is the logic frame (GameLogic::getFrame()) when the
+// CRC was computed. A frame can have more than one: a skirmish computes two
+// at frame 0, the first before the map's objects exist; the k-th of a frame
+// (k >= 2) is <prefix>.f<frame>.<k>, so it does not overwrite the first, and
+// the "end crc" line tells which CRC a file holds. Each file is created new
+// (CRCWordDump.cpp: the name unlinked, then O_EXCL | O_NOFOLLOW), never
+// written through a link or over an existing file; one that cannot be
+// created is reported on stderr and that dump is skipped.
+//
+// RTS_REPLAY_CRC_LOG=1 prints every replay CRC check as "crc check: frame F
+// computed C recorded R". F is the check's frame as the engine's mismatch
+// message gives it (Recorder.cpp: getFrame() minus the CRC queue's size minus
+// 1; 110 for 366648.rep's first check, which runs in frame 111), NOT the frame
+// whose CRC is compared: the check compares the CRC computed at the last CRC
+// interval before it (frame 100 for the first check of the GeneralsReplays
+// recordings), so the dump that holds C is <prefix>.f100, not .f110 (its
+// "end crc" line is C).
 //
 // Shared code calls it through the CRC_DUMP_* macros below, each written at
 // the end or start of an existing statement line and without a semicolon of
@@ -60,12 +78,16 @@ namespace CRCWordDump
 	/// Opens the files for this frame's CRC (the words xfer adds) if the
 	/// environment asks for it.
 	void begin(UnsignedInt frame, const void *xfer);
+	/// CRCWordDump.cpp: creates the two files of this frame's next dump, if
+	/// the environment asks for this frame; false (both null) otherwise.
+	bool openFiles(UnsignedInt frame, FILE *&words, FILE *&marks);
 	/// One marker line at the current word index (printf format).
 	void mark(const char *format, ...);
 	/// Closes the files, noting the CRC (as getCRC returns it).
 	void end(UnsignedInt crc);
 	/// With RTS_REPLAY_CRC_LOG set, prints "crc check: frame F computed C
-	/// recorded R" (the recorded value is what crc_oracle.c tests against).
+	/// recorded R" (the recorded value is what crc_oracle.c tests against; F
+	/// is the check's frame, not the frame of the CRC it compares: see above).
 	void replayCheck(UnsignedInt frame, UnsignedInt computed, UnsignedInt recorded);
 }
 

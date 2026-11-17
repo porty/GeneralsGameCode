@@ -210,24 +210,24 @@ namespace CRCWordDump
 	unsigned long TheCount = 0;
 	static FILE *TheMarks = nullptr;
 
+	// The files are made by openFiles (CRCWordDump.cpp, native only): each is
+	// created new and exclusively (O_EXCL | O_NOFOLLOW, after unlinking the
+	// name), so a stale dump, or a symbolic or hard link planted at the name,
+	// is replaced and never written through. The frame's first dump is
+	// <prefix>.f<frame>, its k-th <prefix>.f<frame>.<k>: a second logic CRC of
+	// the same frame does not overwrite the first, and each .ctx ends with the
+	// CRC its words give ("end crc"). RTS_CRC_DUMP_FRAME must be a plain frame
+	// number (0 to 4294967295); a refused value, or a file that cannot be
+	// created, is reported on stderr. The driver (Tests/Native/Headless/
+	// engine_main.cpp) also needs the prefix's directory to exist inside its
+	// --root and removes the prefix's old dumps before the run.
+	// This block keeps its number of lines: Windows debug builds pass the
+	// __LINE__ of the code below it to the memory pools and assertions, and
+	// Windows does not compile it.
 	void begin(UnsignedInt frame, const void *xfer)
 	{
-		const char *prefix = std::getenv("RTS_CRC_DUMP_PREFIX");
-		const char *last = std::getenv("RTS_CRC_DUMP_FRAME");
-		if (prefix == nullptr || last == nullptr || TheWords != nullptr)
+		if (TheWords != nullptr || !openFiles(frame, TheWords, TheMarks))
 			return;
-		if (frame > static_cast<UnsignedInt>(std::strtoul(last, nullptr, 10)))
-			return;
-		char name[1024];
-		std::snprintf(name, sizeof(name), "%s.f%u.words", prefix, frame);
-		TheWords = std::fopen(name, "wb");
-		std::snprintf(name, sizeof(name), "%s.f%u.ctx", prefix, frame);
-		TheMarks = TheWords ? std::fopen(name, "w") : nullptr;
-		if (TheMarks == nullptr && TheWords != nullptr)
-		{
-			std::fclose(TheWords);
-			TheWords = nullptr;
-		}
 		TheOwner = xfer;
 		TheCount = 0;
 	}

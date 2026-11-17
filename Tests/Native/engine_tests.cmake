@@ -122,6 +122,17 @@ add_test(NAME native_xfer_crc
  COMMAND native_xfer_crc_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/xfer_crc_windows.txt)
 set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)
 
+# The CRC word dump's files (Common/CRCWordDump.h, CRCWordDump.cpp; batch 27):
+# links planted at a dump's name are not written through, a second dump of a
+# frame does not overwrite the first, RTS_CRC_DUMP_FRAME is parsed strictly,
+# failures are reported. Runs in every tree, the sanitizer ones included.
+add_executable(native_crc_word_dump_test crc_word_dump.cpp)
+rts_native_engine_test(native_crc_word_dump_test)
+add_test(NAME native_crc_word_dump
+ COMMAND native_crc_word_dump_test ${CMAKE_CURRENT_BINARY_DIR}/crc_word_dump)
+set_tests_properties(native_crc_word_dump PROPERTIES TIMEOUT 30
+ FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+
 # RandomValue.cpp (InitRandom, the logic/client/audio streams) against the
 # Windows reference of the original generator (Reference/reference.sh).
 add_executable(native_random_value_test random_value.cpp)

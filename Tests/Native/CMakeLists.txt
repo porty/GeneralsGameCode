@@ -50,6 +50,12 @@ target_link_libraries(native_cpu_detect_test PRIVATE core_wwlib core_wwcommon co
 target_include_directories(native_cpu_detect_test PRIVATE ../../Core/Libraries/Source/WWVegas/WWLib)
 add_test(NAME native_cpu_detect COMMAND native_cpu_detect_test)
 set_tests_properties(native_cpu_detect PROPERTIES TIMEOUT 30)
+# WWLib's ObjectPoolClass blocks on 64-bit targets (mempool.h; batch 35).
+add_executable(native_wwlib_object_pool_test wwlib_object_pool.cpp)
+target_link_libraries(native_wwlib_object_pool_test PRIVATE core_wwlib core_wwcommon corei_always Threads::Threads)
+add_test(NAME native_wwlib_object_pool COMMAND native_wwlib_object_pool_test)
+set_tests_properties(native_wwlib_object_pool PROPERTIES TIMEOUT 15
+ FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 include(thread_services.cmake)
 include(engine_synchronization.cmake)
 include(logging_io.cmake)

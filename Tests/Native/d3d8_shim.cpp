@@ -864,6 +864,44 @@ void testStreams()
 	defaultConfig();
 }
 
+void testOutOfMemory()
+{
+	// A creation the backend's memory budget refuses is
+	// D3DERR_OUTOFVIDEOMEMORY whatever the pool: DX8Wrapper::_Create_DX8_Texture
+	// frees unused textures and retries on that code only (an E_OUTOFMEMORY
+	// would skip the retry and fail the texture).
+	std::printf("-- creations beyond the backend's memory budget\n");
+	d3d8shim::Config cfg;
+	cfg.softwareBudget = uint64_t(4) << 20;	// the 32 x 32 buffers fit, a 512 x 512 texture's cache does not
+	cfg.adapterWidth = cfg.adapterHeight = 32;
+	d3d8shim::setConfig(cfg);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	check(dev != nullptr, "a device with a 4 MiB budget");
+	if (!dev)
+		return;
+	for (D3DPOOL pool : { D3DPOOL_DEFAULT, D3DPOOL_MANAGED, D3DPOOL_SYSTEMMEM })
+	{
+		IDirect3DTexture8 *t = nullptr;
+		IDirect3DVertexBuffer8 *vb = nullptr;
+		IDirect3DIndexBuffer8 *ib = nullptr;
+		const HRESULT th = dev->CreateTexture(512, 512, 1, 0, D3DFMT_A8R8G8B8, pool, &t);
+		const HRESULT vh = dev->CreateVertexBuffer(8 << 20, 0, 0, pool, &vb);
+		const HRESULT ih = dev->CreateIndexBuffer(8 << 20, 0, D3DFMT_INDEX16, pool, &ib);
+		const std::string what = "pool " + std::to_string(int(pool)) + ": texture, vertex and index buffer beyond the budget: D3DERR_OUTOFVIDEOMEMORY";
+		check(th == D3DERR_OUTOFVIDEOMEMORY && vh == D3DERR_OUTOFVIDEOMEMORY && ih == D3DERR_OUTOFVIDEOMEMORY && !t && !vb && !ib,
+			what.c_str());
+	}
+	IDirect3DSurface8 *img = nullptr;
+	check(dev->CreateImageSurface(512, 512, D3DFMT_A8R8G8B8, &img) == D3DERR_OUTOFVIDEOMEMORY && !img,
+		"an image surface (system memory) beyond the budget: D3DERR_OUTOFVIDEOMEMORY");
+	IDirect3DTexture8 *t = nullptr;
+	check(D3DXCreateTexture(dev, 512, 512, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3DERR_OUTOFVIDEOMEMORY,
+		"D3DXCreateTexture (managed) passes the code on");
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+	defaultConfig();
+}
+
 void testLocks()
 {
 	std::printf("-- locks\n");
@@ -2170,6 +2208,7 @@ int main(int argc, char **argv)
 		testPrivateData();
 		testForeignResources();
 		testStreams();
+		testOutOfMemory();
 		testLocks();
 		testResetAndRenderTargets();
 		testReset();

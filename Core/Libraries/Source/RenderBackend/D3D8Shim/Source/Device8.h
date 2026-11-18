@@ -185,6 +185,8 @@ private:
 
 	HRESULT createTextureCommon(rb::TextureType type, UINT width, UINT height, UINT depth, UINT levels, DWORD usage,
 		D3DFORMAT format, D3DPOOL pool, TextureCore *&out);
+	/// What a creation the backend refused answers (Device8.cpp says why).
+	static HRESULT outOfMemory();
 	void createImplicitSurfaces();
 	void setDefaultsBeyondBackend();
 	void releaseBindings();

@@ -501,6 +501,17 @@ void Device8::GetGammaRamp(D3DGAMMARAMP *ramp)
 }
 
 // --- Resource creation --------------------------------------------------------
+//
+// A creation the backend refuses (its memory budget, or an allocation that
+// failed) is D3DERR_OUTOFVIDEOMEMORY in every pool: D3D8 documents it beside
+// E_OUTOFMEMORY, and DX8Wrapper::_Create_DX8_Texture frees unused textures
+// and retries on D3DERR_OUTOFVIDEOMEMORY only (managed textures included),
+// so a managed texture refused for the budget gets the engine's retry.
+
+HRESULT Device8::outOfMemory()
+{
+	return D3DERR_OUTOFVIDEOMEMORY;
+}
 
 HRESULT Device8::createTextureCommon(rb::TextureType type, UINT width, UINT height, UINT depth, UINT levels, DWORD usage,
 	D3DFORMAT format, D3DPOOL pool, TextureCore *&out)
@@ -546,7 +557,7 @@ HRESULT Device8::createTextureCommon(rb::TextureType type, UINT width, UINT heig
 	desc.pool = rb::Pool(pool);
 	const rb::TextureHandle h = m_backend->createTexture(desc);
 	if (!h.valid())
-		return pool == D3DPOOL_DEFAULT ? D3DERR_OUTOFVIDEOMEMORY : E_OUTOFMEMORY;
+		return outOfMemory();
 	const rb::TextureDesc made = m_backend->textureDesc(h);
 	try
 	{
@@ -621,7 +632,7 @@ HRESULT Device8::CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, D3DPOOL
 	rb::BufferDesc desc = { rb::BufferKind::Vertex, length, usage, fvf, rb::Pool(pool) };
 	const rb::BufferHandle h = m_backend->createBuffer(desc);
 	if (!h.valid())
-		return pool == D3DPOOL_DEFAULT ? D3DERR_OUTOFVIDEOMEMORY : E_OUTOFMEMORY;
+		return outOfMemory();
 	*vertexBuffer = new VertexBuffer8(this, h, desc, pool, usage);
 	return D3D_OK;
 }
@@ -638,7 +649,7 @@ HRESULT Device8::CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT format, D
 		rb::Pool(pool) };
 	const rb::BufferHandle h = m_backend->createBuffer(desc);
 	if (!h.valid())
-		return pool == D3DPOOL_DEFAULT ? D3DERR_OUTOFVIDEOMEMORY : E_OUTOFMEMORY;
+		return outOfMemory();
 	*indexBuffer = new IndexBuffer8(this, h, desc, pool, usage);
 	return D3D_OK;
 }
@@ -674,7 +685,7 @@ HRESULT Device8::createStorage(UINT width, UINT height, D3DFORMAT format, DWORD 
 	}
 	const rb::TextureHandle h = m_backend->createTexture(desc);
 	if (!h.valid())
-		return pool == D3DPOOL_DEFAULT ? D3DERR_OUTOFVIDEOMEMORY : E_OUTOFMEMORY;
+		return outOfMemory();
 	out.reset(new TextureStorage(this, h, m_backend->textureDesc(h), format, pool, usage, lockable));
 	return D3D_OK;
 }

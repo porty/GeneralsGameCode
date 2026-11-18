@@ -26,13 +26,29 @@
 // (WW3D::Update_Movie_Capture is Windows-only), so a capture writes a valid
 // AVI of no frames; FrameGrabClass needs these calls to succeed (its
 // failure path frees a bitmap pointer it never set).
+//
+// As AVIFile's: the file and its stream are reference counted, the stream
+// holding a reference to its file, so they may be released in either order
+// (the file is finished when the last reference goes). AVIFileOpen with
+// OF_CREATE makes a new file without following a link: an existing file or
+// link at the name is removed first (the directory entry, never a link's
+// target), anything else (a directory) is refused. An AVI 1.0 file's sizes
+// and offsets are 32-bit: a frame that would take the file past 4 GiB is
+// refused (AVIERR_FILEWRITE) and the file stays valid.
 
 #include "vfw.h"
 
+#include "D3D8Shim/Window.h"
+
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <new>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 // vfw.h's MAKE_AVIERR(n): SEVERITY_ERROR, FACILITY_ITF, 0x4000 + n.
 #define AVIERR_OK 0
@@ -49,6 +65,7 @@ struct IAVIFile
 	FILE *file = nullptr;
 	bool failed = false;
 	IAVIStream *stream = nullptr;
+	ULONG refs = 1;		///< the caller's, and one for the stream while it lives
 };
 
 struct IAVIStream
@@ -61,6 +78,7 @@ struct IAVIStream
 	struct Entry { uint32_t offset, size; };
 	std::vector<Entry> index;
 	uint32_t largest = 0;
+	ULONG refs = 1;
 	bool released = false;
 };
 
@@ -68,6 +86,28 @@ namespace
 {
 
 int g_initCount = 0;
+uint64_t g_sizeLimit = 0xffffffffu;	///< RIFF's 32-bit sizes (d3d8shim::setAviSizeLimit lowers it for tests)
+
+/// Creates NAME for writing, new: never through a link, a file or link
+/// already there removed first.
+FILE *createNew(const char *name)
+{
+	for (int attempt = 0; attempt < 2; ++attempt)
+	{
+		const int fd = ::open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+		if (fd >= 0)
+		{
+			FILE *f = ::fdopen(fd, "wb");
+			if (!f)
+				::close(fd);
+			return f;
+		}
+		struct stat st;
+		if (errno != EEXIST || attempt > 0 || ::lstat(name, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISLNK(st.st_mode)) || ::unlink(name) != 0)
+			return nullptr;
+	}
+	return nullptr;
+}
 
 void put32(std::vector<uint8_t> &v, uint32_t x)
 {
@@ -200,6 +240,27 @@ bool finish(IAVIStream &s)
 		&& patch32(f, s.strhAt + 36, s.largest);
 }
 
+/// Closes F and frees it and its stream (its last reference is gone).
+void destroy(IAVIFile *f)
+{
+	if (IAVIStream *s = f->stream)
+	{
+		if (!s->format.empty() || s->headerWritten)
+			finish(*s);
+		delete s;
+	}
+	std::fclose(f->file);
+	delete f;
+}
+
+ULONG releaseFile(IAVIFile *f)
+{
+	if (--f->refs > 0)
+		return f->refs;
+	destroy(f);
+	return 0;
+}
+
 } // namespace
 
 void AVIFileInit()
@@ -225,7 +286,7 @@ HRESULT AVIFileOpenA(PAVIFILE *file, LPCSTR fileName, UINT mode, void *)
 	IAVIFile *f = new (std::nothrow) IAVIFile;
 	if (!f)
 		return AVIERR_MEMORY;
-	f->file = std::fopen(fileName, "wb");
+	f->file = createNew(fileName);
 	if (!f->file)
 	{
 		delete f;
@@ -250,6 +311,7 @@ HRESULT AVIFileCreateStreamA(PAVIFILE file, PAVISTREAM *stream, AVISTREAMINFOA *
 	s->owner = file;
 	s->info = *info;
 	file->stream = s;
+	++file->refs;	// the stream's
 	*stream = s;
 	return AVIERR_OK;
 }
@@ -281,6 +343,10 @@ HRESULT AVIStreamWrite(PAVISTREAM stream, LONG start, LONG samples, void *buffer
 	if (std::fseek(f.file, 0, SEEK_END) != 0)
 		return AVIERR_FILEWRITE;
 	const long at = std::ftell(f.file);
+	// The chunk, and the index with its entry, within RIFF's 32-bit sizes.
+	const uint64_t chunk = 8 + uint64_t(bufferSize) + (bufferSize & 1);
+	if (at < 0 || uint64_t(at) + chunk + 8 + 16 * (uint64_t(stream->index.size()) + 1) > g_sizeLimit)
+		return AVIERR_FILEWRITE;
 	std::vector<uint8_t> v;
 	fourcc(v, "00db");
 	put32(v, uint32_t(bufferSize));
@@ -302,23 +368,24 @@ HRESULT AVIStreamWrite(PAVISTREAM stream, LONG start, LONG samples, void *buffer
 
 ULONG AVIStreamRelease(PAVISTREAM stream)
 {
-	// The file finishes the stream when it is released.
-	if (stream)
-		stream->released = true;
+	if (!stream || stream->refs == 0)
+		return 0;
+	if (--stream->refs > 0)
+		return stream->refs;
+	// The file finishes the stream when its own last reference goes.
+	stream->released = true;
+	releaseFile(stream->owner);
 	return 0;
 }
 
 ULONG AVIFileRelease(PAVIFILE file)
 {
-	if (!file)
-		return 0;
-	if (file->stream)
-	{
-		if (!file->stream->format.empty() || file->stream->headerWritten)
-			finish(*file->stream);
-		delete file->stream;
-	}
-	std::fclose(file->file);
-	delete file;
-	return 0;
+	return file ? releaseFile(file) : 0;
+}
+
+uint64_t d3d8shim::setAviSizeLimit(uint64_t bytes)
+{
+	const uint64_t old = g_sizeLimit;
+	g_sizeLimit = bytes < 0xffffffffu ? bytes : 0xffffffffu;
+	return old;
 }

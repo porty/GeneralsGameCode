@@ -75,4 +75,9 @@ void deviceGammaRamp(uint16_t out[3][256], uint32_t *setCount = nullptr);
 /// released): a test's leak check.
 uint32_t gdiObjectCount();
 
+/// The largest AVI file AVIStreamWrite makes (4 GiB - 1, RIFF's 32-bit
+/// sizes, and never more): a test lowers it to check the refusal without
+/// writing gigabytes. Returns the previous limit.
+uint64_t setAviSizeLimit(uint64_t bytes);
+
 } // namespace d3d8shim

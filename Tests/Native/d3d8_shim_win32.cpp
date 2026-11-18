@@ -3,7 +3,8 @@
 // hand-worked expectations: the window rules DX8Wrapper::Resize_And_Position_Window
 // relies on, glyph pixels and metrics of the built-in font as FontCharsClass
 // reads them (a top-down 24-bit DIB section, white on black), object lifetimes,
-// the gamma ramp, and the AVI file's RIFF layout.
+// the gamma ramp, the AVI file's RIFF layout, and the AVI writer's lifetimes,
+// names (links, existing files) and 4 GiB limit (batch 35b).
 //
 //   native_d3d8_shim_win32_test DIR   (DIR: a new directory for the AVI file)
 
@@ -17,6 +18,9 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -285,6 +289,116 @@ void avi(const std::string &dir)
 		&& u32(f, idx + 8 + 16 + 8) == 4 + 32 && u32(f, idx + 8 + 4) == AVIIF_KEYFRAME, "idx1: offsets from 'movi', sizes, key frames");
 }
 
+std::vector<uint8_t> readFile(const std::string &path)
+{
+	std::vector<uint8_t> f;
+	if (FILE *in = std::fopen(path.c_str(), "rb"))
+	{
+		uint8_t b[4096];
+		size_t n;
+		while ((n = std::fread(b, 1, sizeof(b), in)) > 0)
+			f.insert(f.end(), b, b + n);
+		std::fclose(in);
+	}
+	return f;
+}
+
+/// Opens PATH and its video stream (3 x 2, 24-bit) the way FrameGrabClass does.
+bool openCapture(const std::string &path, PAVIFILE &file, PAVISTREAM &stream)
+{
+	file = nullptr;
+	stream = nullptr;
+	if (AVIFileOpenA(&file, path.c_str(), OF_WRITE | OF_CREATE, nullptr) != 0 || !file)
+		return false;
+	AVISTREAMINFOA info = {};
+	info.fccType = streamtypeVIDEO;
+	info.dwScale = 1;
+	info.dwRate = 30;
+	SetRect(&info.rcFrame, 0, 0, 3, 2);
+	BITMAPINFOHEADER bi = {};
+	bi.biSize = sizeof(bi);
+	bi.biWidth = 3;
+	bi.biHeight = 2;
+	bi.biPlanes = 1;
+	bi.biBitCount = 24;
+	bi.biSizeImage = 24;
+	return AVIFileCreateStreamA(file, &stream, &info) == 0 && AVIStreamSetFormat(stream, 0, &bi, sizeof(bi)) == 0;
+}
+
+/// The batch 35 review's findings on the AVI writer: release order, links
+/// and existing files at the name, the 4 GiB limit.
+void aviLifetimes(const std::string &dir)
+{
+	AVIFileInit();
+	uint8_t frame[24] = {};
+	PAVIFILE file = nullptr;
+	PAVISTREAM stream = nullptr;
+	std::vector<uint8_t> f;
+	// A link at the name: replaced by a new file; its target untouched.
+	const std::string target = dir + "/target.txt";
+	const std::string link = dir + "/link0.AVI";
+	if (FILE *t = std::fopen(target.c_str(), "wb"))
+	{
+		std::fputs("untouched\n", t);
+		std::fclose(t);
+	}
+	::symlink(target.c_str(), link.c_str());
+	check(openCapture(link, file, stream), "AVIFileOpen over a link");
+	AVIStreamRelease(stream);
+	AVIFileRelease(file);
+	struct stat st;
+	f = readFile(target);
+	check(std::string(f.begin(), f.end()) == "untouched\n", "the link's target is not written");
+	check(::lstat(link.c_str(), &st) == 0 && S_ISREG(st.st_mode) && readFile(link).size() > 64 && std::memcmp(readFile(link).data(), "RIFF", 4) == 0,
+		"the link is replaced by a new file");
+	// An existing file: replaced; a directory: refused.
+	const std::string existing = dir + "/existing.AVI";
+	if (FILE *t = std::fopen(existing.c_str(), "wb"))
+	{
+		std::fputs(std::string(4096, 'x').c_str(), t);
+		std::fclose(t);
+	}
+	check(openCapture(existing, file, stream), "AVIFileOpen over an existing file");
+	AVIStreamRelease(stream);
+	AVIFileRelease(file);
+	f = readFile(existing);
+	check(f.size() > 64 && f.size() < 4096 && std::memcmp(f.data(), "RIFF", 4) == 0 && u32(f, 48) == 0, "the existing file is replaced");
+	const std::string directory = dir + "/directory.AVI";
+	::mkdir(directory.c_str(), 0700);
+	file = nullptr;
+	check(AVIFileOpenA(&file, directory.c_str(), OF_WRITE | OF_CREATE, nullptr) != 0 && !file && ::stat(directory.c_str(), &st) == 0 && S_ISDIR(st.st_mode),
+		"a directory at the name is refused");
+	// 32-bit sizes: a frame past the limit is refused, the file stays valid.
+	// (The limit lowered to two frames' worth: header 224, 2 chunks of 32, index 8 + 32.)
+	const uint64_t old = d3d8shim::setAviSizeLimit(224 + 64 + 8 + 32);
+	const std::string big = dir + "/limit.AVI";
+	check(openCapture(big, file, stream), "open a capture under a lowered size limit");
+	check(AVIStreamWrite(stream, 0, 1, frame, 24, AVIIF_KEYFRAME, nullptr, nullptr) == 0
+			&& AVIStreamWrite(stream, 1, 1, frame, 24, AVIIF_KEYFRAME, nullptr, nullptr) == 0,
+		"two frames within the limit");
+	check(AVIStreamWrite(stream, 2, 1, frame, 24, AVIIF_KEYFRAME, nullptr, nullptr) != 0, "the third would pass it: refused");
+	AVIStreamRelease(stream);
+	AVIFileRelease(file);
+	d3d8shim::setAviSizeLimit(old);
+	f = readFile(big);
+	check(f.size() == 224 + 64 + 8 + 32 && u32(f, 4) == f.size() - 8 && u32(f, 48) == 2, "the file is valid at the limit, with its two frames");
+	check(d3d8shim::setAviSizeLimit(uint64_t(1) << 40) == 0xffffffffu && d3d8shim::setAviSizeLimit(0xffffffffu) == 0xffffffffu,
+		"the limit is 4 GiB - 1 and never more");
+	// The file released before its stream (FrameGrabClass releases the stream
+	// first; AVIFile allows either): the stream holds the file.
+	const std::string order = dir + "/order.AVI";
+	check(openCapture(order, file, stream), "open a capture");
+	check(AVIStreamWrite(stream, 0, 1, frame, 24, AVIIF_KEYFRAME, nullptr, nullptr) == 0, "a frame");
+	check(AVIFileRelease(file) == 1, "AVIFileRelease with the stream alive: one reference left (the stream's)");
+	f = readFile(order);
+	check(f.size() < 8 || u32(f, 4) == 0, "the file is not finished while its stream lives");
+	check(AVIStreamWrite(stream, 1, 1, frame, 24, AVIIF_KEYFRAME, nullptr, nullptr) == 0, "the stream still writes");
+	check(AVIStreamRelease(stream) == 0, "AVIStreamRelease: the last reference");
+	f = readFile(order);
+	check(f.size() > 64 && u32(f, 4) == f.size() - 8 && u32(f, 48) == 2, "then it is finished: RIFF size, 2 frames");
+	AVIFileExit();
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -298,6 +412,7 @@ int main(int argc, char **argv)
 	windows(argv[0]);
 	gdi();
 	avi(argv[1]);
+	aviLifetimes(argv[1]);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

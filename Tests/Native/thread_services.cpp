@@ -212,6 +212,26 @@ int main() {
         for (int i = 0; i < 20; ++i) ThreadClass::Switch_Thread();
         if (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(15)) return 8;
     }
+    // A lowered priority (the texture loader's -4, which DX8Wrapper's device
+    // creation requests) is accepted as a hint natively, before and after
+    // Execute; the worker runs as usual.
+    {
+        TestThread low;
+        low.Set_Priority(-4);
+        auto ready = low.entered.get_future();
+        low.Execute();
+        low.Set_Priority(-4);
+        if (!ready.get() || !low.Is_Running()) return 15;
+        low.Stop();
+    }
+    // A raised priority is not supported natively and aborts.
+    {
+        pid_t raise = fork();
+        if (raise < 0) return 16;
+        if (!raise) { TestThread high; high.Set_Priority(1); _exit(0); }
+        int raised;
+        if (waitpid(raise, &raised, 0) != raise || !WIFSIGNALED(raised) || WTERMSIG(raised) != SIGABRT) return 17;
+    }
     // Self-stop remains a lifecycle violation and aborts.
     pid_t pid=fork();
     if(pid<0) return 3;

@@ -76,8 +76,11 @@ never returns, the object is leaked deliberately.
 Switch_Thread sleeps for 1 ms, matching the Windows 1 ms event wait, so polling
 worker loops do not spin a core.
 
-Only priority zero is supported. Nonzero requests abort explicitly, including the
-texture loader's -4 request; Windows scheduling equivalence is not claimed.
+Priorities zero and below are accepted and stored but not applied: a lowered
+priority is a scheduling hint (the texture loader's -4, which DX8Wrapper's device
+creation requests; batch 35 runs the real renderer natively, which reached the
+earlier abort). Raised priorities abort explicitly. Windows
+scheduling equivalence is not claimed.
 
 Audit: actual subclasses are BuddyThreadClass, PSThreadClass, PeerThreadClass,
 PingThreadClass, GameResultsThreadClass, MouseThreadClass and LoaderThreadClass.

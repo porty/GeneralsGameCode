@@ -99,9 +99,15 @@ HWND fakeWindow()
 struct Tracker : IUnknown
 {
 	ULONG refs = 1;
+	int destroyed = 0;	// how often the count reached 0 (an object would be gone)
 	HRESULT QueryInterface(REFIID, void **object) override { *object = nullptr; return E_NOINTERFACE; }
 	ULONG AddRef() override { return ++refs; }
-	ULONG Release() override { return --refs; }
+	ULONG Release() override
+	{
+		if (--refs == 0)
+			++destroyed;
+		return refs;
+	}
 };
 const GUID kTrackerGuid = { 0x12345678, 0x1234, 0x5678, { 1, 2, 3, 4, 5, 6, 7, 8 } };
 
@@ -597,7 +603,8 @@ void testResourcesAndReferences()
 	// test_refcount, run on Windows: SetTexture, SetStreamSource and SetIndices
 	// leave it unchanged), but a bound resource the application releases stays
 	// alive inside the device until it is unbound.
-	check(dev->SetTexture(0, tex) == D3D_OK && refCount(tex) == 1, "SetTexture does not change the reference count");
+	check(dev->SetTexture(0, tex) == D3D_OK && refCount(tex) == 1 && tex->AddRef() == 2 && tex->Release() == 1,
+		"SetTexture does not change the reference count (AddRef and Release return the application's)");
 	IDirect3DBaseTexture8 *got = nullptr;
 	check(dev->GetTexture(0, &got) == D3D_OK && got == tex && refCount(tex) == 2, "GetTexture adds one");
 	got->Release();
@@ -711,8 +718,10 @@ void testPrivateData()
 		&& refCount(surface) == 2, "replacing the device by the surface itself: the device's reference returned, one on the surface");
 	Tracker tracker;
 	check(surface->SetPrivateData(kTrackerGuid, &tracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2
-		&& surface->SetPrivateData(kTrackerGuid, &tracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2,
-		"setting the same object again: added before the old one is released (2 references, never 1 between)");
+		&& tracker.Release() == 1 && surface->SetPrivateData(kTrackerGuid, &tracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK
+		&& tracker.refs == 1 && tracker.destroyed == 0,
+		"setting the object the data alone holds again: referenced before the old reference goes (never 0 between)");
+	tracker.AddRef();
 	ptr = reinterpret_cast<IUnknown *>(0x1);
 	size = 2 * sizeof(ptr);
 	check(surface->GetPrivateData(kTrackerGuid, &ptr, &size) == D3D_OK && size == sizeof(IUnknown *) && ptr == &tracker
@@ -932,6 +941,244 @@ void testDefaultBudget()
 	for (IDirect3DTexture8 *t : textures)
 		t->Release();
 	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+}
+
+// --- Hand-worked checks the mutation run asked for --------------------------------
+//
+// Each block kills mutants of the shim (Tests/Native/tools/d3d8_shim_mutants.py)
+// that the other tests let through.
+
+/// A recorded software device whose adapter identity is set by the test.
+struct IdentityRecorder : OwningRecorder
+{
+	rb::AdapterIdentity identity{};
+	const rb::AdapterIdentity &adapterIdentity() const override { return identity; }
+};
+
+void testHandWorked()
+{
+	std::printf("-- hand-worked checks (the mutation run's)\n");
+	// The inline Win32 helpers.
+	char buf[8] = "xxxxxxx";
+	check(std::strcmp(lstrcpyn(buf, "hello", 3), "he") == 0 && buf[2] == '\0' && buf[3] == 'x'
+		&& std::strcmp(lstrcpyn(buf, "hi", 8), "hi") == 0, "lstrcpyn copies at most n - 1 characters and terminates");
+	check(MulDiv(5, 3, 2) == 8 && MulDiv(-5, 3, 2) == -8 && MulDiv(7, 1, 2) == 4 && MulDiv(7, -1, 2) == -4 && MulDiv(6, 1, 4) == 2
+		&& MulDiv(1, 1, 0) == -1 && MulDiv(0x7fffffff, 4, 1) == -1 && MulDiv(0x7fffffff, 4, 4) == 0x7fffffff,
+		"MulDiv: 7.5 -> 8, -7.5 -> -8, 3.5 -> 4, -3.5 -> -4, 1.5 -> 2 (half away from zero); /0 and overflow -1; 64-bit product");
+	// The adapter identity's ids (W3DShaderManager::getChipset reads them).
+	{
+		d3d8shim::Config cfg;
+		cfg.factory = [](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+			std::unique_ptr<IdentityRecorder> r(new IdentityRecorder);
+			if (!r->reset(params))
+				return nullptr;
+			std::snprintf(r->identity.driver, sizeof(r->identity.driver), "test");
+			r->identity.vendorId = 0x10de;
+			r->identity.deviceId = 0x0201;
+			r->identity.subSysId = 0x1234;
+			r->identity.revision = 0xa3;
+			r->identity.driverVersion = (uint64_t(6) << 48) | (uint64_t(14) << 32) | (uint64_t(10) << 16) | 4523;
+			return std::unique_ptr<rb::Device>(std::move(r));
+		};
+		d3d8shim::setConfig(cfg);
+		IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+		D3DADAPTER_IDENTIFIER8 id;
+		check(d3d && d3d->GetAdapterIdentifier(0, 0, &id) == D3D_OK && id.VendorId == 0x10de && id.DeviceId == 0x0201
+			&& id.SubSysId == 0x1234 && id.Revision == 0xa3 && id.DriverVersion.HighPart == 0x0006000e
+			&& id.DriverVersion.LowPart == 0x000a11ab && std::strcmp(id.Driver, "test") == 0,
+			"GetAdapterIdentifier: the backend's vendor, device, subsystem, revision and driver version");
+		if (d3d)
+			d3d->Release();
+		defaultConfig();
+	}
+	// Caps bits the engine reads, from rb::Caps both ways.
+	for (int flip = 0; flip < 2; ++flip)
+	{
+		d3d8shim::Config cfg;
+		cfg.factory = [flip](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+			rb::Caps caps = rb::softwareDefaultCaps();
+			if (flip)
+				caps.zBias = !caps.zBias, caps.fogVertex = !caps.fogVertex, caps.fogTable = !caps.fogTable,
+				caps.fogRange = !caps.fogRange, caps.wBuffer = !caps.wBuffer;
+			std::unique_ptr<rb::SoftwareDevice> d = rb::createSoftwareDevice(params.backBufferWidth, params.backBufferHeight, &caps);
+			if (d && (params.backBufferFormat != rb::FMT_A8R8G8B8 || params.depthFormat != rb::ZFMT_D24S8) && !d->reset(params))
+				return nullptr;
+			return std::unique_ptr<rb::Device>(std::move(d));
+		};
+		d3d8shim::setConfig(cfg);
+		IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+		rb::Caps rc = rb::softwareDefaultCaps();
+		if (flip)
+			rc.zBias = !rc.zBias, rc.fogVertex = !rc.fogVertex, rc.fogTable = !rc.fogTable, rc.fogRange = !rc.fogRange, rc.wBuffer = !rc.wBuffer;
+		D3DCAPS8 c;
+		const bool got = d3d && d3d->GetDeviceCaps(0, D3DDEVTYPE_HAL, &c) == D3D_OK;
+		check(got && ((c.RasterCaps & D3DPRASTERCAPS_ZBIAS) != 0) == rc.zBias && ((c.RasterCaps & D3DPRASTERCAPS_FOGVERTEX) != 0) == rc.fogVertex
+			&& ((c.RasterCaps & D3DPRASTERCAPS_FOGTABLE) != 0) == rc.fogTable && ((c.RasterCaps & D3DPRASTERCAPS_FOGRANGE) != 0) == rc.fogRange
+			&& ((c.RasterCaps & D3DPRASTERCAPS_WBUFFER) != 0) == rc.wBuffer && c.StencilCaps == 0xff && c.ZCmpCaps == 0xff
+			&& c.AlphaCmpCaps == 0xff && c.SrcBlendCaps == 0x1fff && c.DestBlendCaps == 0x1fff && c.MaxPointSize == rc.maxPointSize,
+			flip ? "GetDeviceCaps with ZBIAS, fog and W-buffer caps inverted: the bits follow (StencilCaps all 8 operations)"
+				 : "GetDeviceCaps: ZBIAS, FOGVERTEX, FOGTABLE, FOGRANGE, WBUFFER from rb::Caps; the 8 stencil operations, compare functions, blend factors");
+		if (d3d)
+			d3d->Release();
+		defaultConfig();
+	}
+	// Reset clears what the shim keeps itself, and the scene.
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	D3DLIGHT8 light = {};
+	light.Type = D3DLIGHT_DIRECTIONAL;
+	light.Direction.z = 1.0f;
+	D3DMATERIAL8 mat = {};
+	mat.Power = 3.0f;
+	const float plane[4] = { 1, 2, 3, 4 }, c4[4] = { 5, 6, 7, 8 };
+	dev->SetLight(0, &light);
+	dev->LightEnable(0, TRUE);
+	dev->SetMaterial(&mat);
+	dev->SetClipPlane(0, plane);
+	dev->SetVertexShaderConstant(3, c4, 1);
+	dev->SetPixelShaderConstant(2, c4, 1);
+	dev->BeginScene();
+	D3DPRESENT_PARAMETERS p = windowed(32, 32);
+	check(dev->Reset(&p) == D3D_OK, "Reset inside a scene");
+	D3DLIGHT8 lo;
+	D3DMATERIAL8 mo;
+	float po[4] = { 9, 9, 9, 9 }, vco[4] = { 9, 9, 9, 9 }, pco[4] = { 9, 9, 9, 9 };
+	BOOL on = TRUE;
+	check(dev->GetLight(0, &lo) == D3DERR_INVALIDCALL && dev->GetLightEnable(0, &on) == D3DERR_INVALIDCALL,
+		"after Reset no light is set");
+	check(dev->GetMaterial(&mo) == D3D_OK && mo.Power == 0.0f && dev->GetClipPlane(0, po) == D3D_OK && po[0] == 0.0f && po[3] == 0.0f,
+		"after Reset the material and the clip planes are zero");
+	check(dev->GetVertexShaderConstant(3, vco, 1) == D3D_OK && vco[0] == 0.0f && dev->GetPixelShaderConstant(2, pco, 1) == D3D_OK
+		&& pco[3] == 0.0f, "after Reset the shader constants are zero");
+	check(dev->BeginScene() == D3D_OK && dev->EndScene() == D3D_OK, "after Reset no scene is open (BeginScene succeeds)");
+	// Clearing stencil needs stencil bits.
+	IDirect3DSurface8 *bb = nullptr, *d16 = nullptr, *d24 = nullptr;
+	dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+	dev->GetDepthStencilSurface(&d24);
+	dev->CreateDepthStencilSurface(32, 32, D3DFMT_D16, D3DMULTISAMPLE_NONE, &d16);
+	check(dev->SetRenderTarget(bb, d16) == D3D_OK && dev->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0) == D3DERR_INVALIDCALL
+		&& dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.0f, 0) == D3D_OK && dev->SetRenderTarget(bb, d24) == D3D_OK
+		&& dev->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0) == D3D_OK,
+		"Clear(STENCIL) on a D16 depth surface: D3DERR_INVALIDCALL; on D24S8: D3D_OK");
+	d16->Release();
+	d24->Release();
+	bb->Release();
+	// Present's rectangles belong to D3DSWAPEFFECT_COPY.
+	const RECT pr = { 0, 0, 16, 16 };
+	check(dev->Present(&pr, nullptr, nullptr, nullptr) == D3DERR_INVALIDCALL && dev->Present(nullptr, &pr, nullptr, nullptr) == D3DERR_INVALIDCALL
+		&& dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK, "Present with rectangles under D3DSWAPEFFECT_DISCARD: D3DERR_INVALIDCALL");
+	p.SwapEffect = D3DSWAPEFFECT_COPY;
+	check(dev->Reset(&p) == D3D_OK && dev->Present(&pr, &pr, nullptr, nullptr) == D3D_OK, "under D3DSWAPEFFECT_COPY: D3D_OK");
+	// CopyRects: no destination points copy each rectangle to its own place;
+	// a surface onto itself is refused even where the rectangles do not overlap.
+	IDirect3DSurface8 *a = nullptr, *b = nullptr;
+	dev->CreateImageSurface(8, 8, D3DFMT_A8R8G8B8, &a);
+	dev->CreateImageSurface(8, 8, D3DFMT_A8R8G8B8, &b);
+	D3DLOCKED_RECT lr;
+	a->LockRect(&lr, nullptr, 0);
+	for (int i = 0; i < 64; ++i)
+		static_cast<DWORD *>(lr.pBits)[(i / 8) * (lr.Pitch / 4) + i % 8] = 0xff000000u | DWORD(i);
+	a->UnlockRect();
+	b->LockRect(&lr, nullptr, 0);
+	for (int y = 0; y < 8; ++y)
+		std::memset(static_cast<BYTE *>(lr.pBits) + y * lr.Pitch, 0, 32);
+	b->UnlockRect();
+	const RECT src = { 4, 5, 6, 7 };
+	const POINT dst = { 0, 0 };
+	check(dev->CopyRects(a, &src, 1, b, nullptr) == D3D_OK, "CopyRects without destination points");
+	b->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+	const DWORD *px = static_cast<const DWORD *>(lr.pBits);
+	const int pitch = lr.Pitch / 4;
+	check(px[5 * pitch + 4] == 0xff000000u + 44 && px[6 * pitch + 5] == 0xff000000u + 53 && px[0] == 0,
+		"each rectangle lands at its own top left (4, 5), not at (0, 0)");
+	b->UnlockRect();
+	const RECT corner = { 0, 0, 2, 2 };
+	const POINT far = { 5, 5 };
+	check(dev->CopyRects(a, &corner, 1, a, &far) == D3DERR_INVALIDCALL && dev->CopyRects(a, &src, 1, b, &dst) == D3D_OK,
+		"CopyRects of a surface onto itself (rectangles apart): D3DERR_INVALIDCALL");
+	a->Release();
+	b->Release();
+	// D3DX: the mip count clamped to the chain (DX8Wrapper's MIP_LEVELS_n on
+	// small textures), the A4R4G4B4 and DXT5 encoders.
+	IDirect3DTexture8 *t = nullptr;
+	check(D3DXCreateTexture(dev, 4, 4, 9, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3D_OK && t && t->GetLevelCount() == 3,
+		"D3DXCreateTexture 4 x 4 asked for 9 levels: the 3 the chain has");
+	IDirect3DSurface8 *s0 = nullptr, *d0 = nullptr;
+	t->GetSurfaceLevel(0, &s0);
+	t->LockRect(0, &lr, nullptr, 0);
+	for (int i = 0; i < 16; ++i)	// alpha 0x00, 0x11, ... 0xff across the texels; colors (r, g, b) = (0xff, 0x80, 0x00)
+		static_cast<DWORD *>(lr.pBits)[(i / 4) * (lr.Pitch / 4) + i % 4] = (DWORD(i * 0x11) << 24) | 0xff8000;
+	t->UnlockRect(0);
+	IDirect3DTexture8 *t4 = nullptr, *t5 = nullptr;
+	D3DXCreateTexture(dev, 4, 4, 1, 0, D3DFMT_A4R4G4B4, D3DPOOL_MANAGED, &t4);
+	t4->GetSurfaceLevel(0, &d0);
+	check(D3DXLoadSurfaceFromSurface(d0, nullptr, nullptr, s0, nullptr, nullptr, D3DX_FILTER_POINT, 0) == D3D_OK, "A8R8G8B8 to A4R4G4B4");
+	d0->Release();
+	t4->LockRect(0, &lr, nullptr, D3DLOCK_READONLY);
+	const WORD *w4 = static_cast<const WORD *>(lr.pBits);
+	// alpha 0x11 * i / 255 * 15 = i; red 0xff -> 15; green 0x80 / 255 * 15 = 7.53 -> 8; blue 0.
+	check(w4[0] == 0x0f80 && w4[1] == 0x1f80 && w4[3] == 0x3f80 && w4[lr.Pitch / 2] == 0x4f80, "A4R4G4B4: (alpha i, 15, 8, 0) for texel i");
+	t4->UnlockRect(0);
+	D3DXCreateTexture(dev, 4, 4, 1, 0, D3DFMT_DXT5, D3DPOOL_MANAGED, &t5);
+	t5->GetSurfaceLevel(0, &d0);
+	check(D3DXLoadSurfaceFromSurface(d0, nullptr, nullptr, s0, nullptr, nullptr, D3DX_FILTER_POINT, 0) == D3D_OK, "A8R8G8B8 to DXT5");
+	d0->Release();
+	t5->LockRect(0, &lr, nullptr, D3DLOCK_READONLY);
+	const BYTE *b5 = static_cast<const BYTE *>(lr.pBits);
+	// The eight-alpha mode: a0 = the largest alpha (0xff), a1 the smallest
+	// (0); texel 0 (alpha 0) takes index 1, texel 15 (0xff) index 0; the color
+	// endpoints are the one color (0xff, 0x80, 0) in 565: (31, 32, 0) = 0xfc00.
+	const uint64_t bits = uint64_t(b5[2]) | (uint64_t(b5[3]) << 8) | (uint64_t(b5[4]) << 16) | (uint64_t(b5[5]) << 24)
+		| (uint64_t(b5[6]) << 32) | (uint64_t(b5[7]) << 40);
+	check(b5[0] == 0xff && b5[1] == 0x00 && (bits & 7) == 1 && ((bits >> 45) & 7) == 0 && b5[8] == 0x00 && b5[9] == 0xfc
+		&& b5[10] == 0x00 && b5[11] == 0xfc, "DXT5: alpha endpoints 0xff and 0, texel 0 index 1, texel 15 index 0; color 0xfc00 twice");
+	t5->UnlockRect(0);
+	s0->Release();
+	t5->Release();
+	t4->Release();
+	t->Release();
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+	// SetClipPlane and SetGammaRamp reach the backend.
+	{
+		OwningRecorder *recorder = nullptr;
+		d3d8shim::Config cfg;
+		cfg.factory = [&recorder](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+			std::unique_ptr<OwningRecorder> r(new OwningRecorder);
+			if (!r->reset(params))
+				return nullptr;
+			recorder = r.get();
+			return std::unique_ptr<rb::Device>(std::move(r));
+		};
+		d3d8shim::setConfig(cfg);
+		IDirect3D8 *rd3d = Direct3DCreate8(D3D_SDK_VERSION);
+		IDirect3DDevice8 *rdev = createDevice(rd3d, 24, 24);
+		D3DGAMMARAMP ramp;
+		for (int i = 0; i < 256; ++i)
+			ramp.red[i] = ramp.green[i] = ramp.blue[i] = WORD(i * 100);
+		const size_t before = recorder ? recorder->lines().size() : 0;
+		rdev->SetClipPlane(2, plane);
+		rdev->SetGammaRamp(0, &ramp);
+		bool clip = false, gamma = false;
+		for (size_t i = before; recorder && i < recorder->lines().size(); ++i)
+		{
+			clip = clip || recorder->lines()[i] == "setClipPlane 2 3f800000 40000000 40400000 40800000";
+			gamma = gamma || recorder->lines()[i].rfind("setGammaRamp ", 0) == 0;
+		}
+		check(clip && gamma, "SetClipPlane and SetGammaRamp reach the backend (the recorder's lines)");
+		// A refused CopyRects reaches no backend (the software device would
+		// refuse a copy within one level itself; another backend might not).
+		IDirect3DSurface8 *img = nullptr;
+		rdev->CreateImageSurface(8, 8, D3DFMT_A8R8G8B8, &img);
+		const RECT corner = { 0, 0, 2, 2 };
+		const POINT far = { 5, 5 };
+		const size_t lines = recorder ? recorder->lines().size() : 0;
+		check(rdev->CopyRects(img, &corner, 1, img, &far) == D3DERR_INVALIDCALL && recorder && recorder->lines().size() == lines,
+			"CopyRects of a surface onto itself: refused before any backend call");
+		img->Release();
+		rdev->Release();
+		rd3d->Release();
+		defaultConfig();
+	}
 }
 
 void testLocks()
@@ -1551,15 +1798,23 @@ void testD3dxFiles()
 	const std::string argbHuge = writeFile("argb_2e31.dds", dds(0x80000000u, 0x80000000u, 1, 0, std::vector<uint8_t>(64, 0)));
 	check(loadFile(dev, argbHuge, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < 4096,
 		"a 192-byte A8R8G8B8 .dds claiming 2^31 x 2^31 (its level size wrapped to 0): D3DXERR_INVALIDDATA");
-	const std::string overCaps = writeFile("dxt1_8192.dds", dds(8192, 8192, 1, MAKEFOURCC('D', 'X', 'T', '1'), std::vector<uint8_t>(64, 0)));
-	check(loadFile(dev, overCaps, &t, kLimit, largest) == D3DXERR_INVALIDDATA && largest < 4096,
-		"a .dds larger than the device's maximum texture size: D3DXERR_INVALIDDATA before decoding");
+	// 8192 x 16 DXT1 with all its 64 KiB: whole, but wider than the caps' 4096.
+	const std::string overCaps = writeFile("dxt1_8192.dds", dds(8192, 16, 1, MAKEFOURCC('D', 'X', 'T', '1'), std::vector<uint8_t>(65536, 0)));
+	check(loadFile(dev, overCaps, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < (size_t(1) << 20),
+		"a whole .dds wider than the device's maximum texture size: D3DXERR_INVALIDDATA before decoding");
 	const std::string tgaHuge = writeFile("huge.tga", tga(2, 65535, 65535, 32, 8));
 	check(loadFile(dev, tgaHuge, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < 4096,
 		"an 18-byte .tga claiming 65535 x 65535 x 32 bits: D3DXERR_INVALIDDATA, not 17 GB zero-filled first");
 	const std::string rleHuge = writeFile("huge_rle.tga", tga(10, 65535, 65535, 32, 8, { 0xff, 1, 2, 3, 4 }));
 	check(loadFile(dev, rleHuge, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < 4096,
 		"a 23-byte run-length .tga claiming the same: D3DXERR_INVALIDDATA");
+	// Within the caps (2048 x 2048 x 32: 16 MiB claimed), still checked
+	// against the file's bytes before the buffer is allocated.
+	const std::string tgaClaim = writeFile("claim.tga", tga(2, 2048, 2048, 32, 8));
+	const std::string rleClaim = writeFile("claim_rle.tga", tga(10, 2048, 2048, 32, 8, { 0xff, 1, 2, 3, 4 }));
+	check(loadFile(dev, tgaClaim, &t, kLimit, largest) == D3DXERR_INVALIDDATA && largest < 4096
+		&& loadFile(dev, rleClaim, &t, kLimit, largest) == D3DXERR_INVALIDDATA && largest < 4096,
+		"18- and 23-byte .tga files claiming 2048 x 2048 x 32 (within the caps): D3DXERR_INVALIDDATA, nothing allocated for the claim");
 	check(refCount(dev) == devRefs, "(no texture left behind)");
 	// A .dds's own levels, at their offsets: 8 x 8 DXT1, 4 levels (4, 1, 1, 1
 	// blocks), each block a different solid color (c0 = c1, indices 0).
@@ -1610,7 +1865,9 @@ void testD3dxFiles()
 	g_allocLimit = 1024;
 	const HRESULT filterHr = D3DXFilterTexture(big, nullptr, 0, D3DX_FILTER_BOX);
 	g_allocLimit = SIZE_MAX;
-	check(filterHr == E_OUTOFMEMORY, "D3DXFilterTexture when an allocation fails: E_OUTOFMEMORY");
+	D3DLOCKED_RECT unlocked;
+	check(filterHr == E_OUTOFMEMORY && big->LockRect(0, &unlocked, nullptr, 0) == D3D_OK && big->UnlockRect(0) == D3D_OK,
+		"D3DXFilterTexture when an allocation fails: E_OUTOFMEMORY, no level left locked");
 	big->Release();
 	const std::string small = writeFile("small.dds", dds(4, 4, 1, MAKEFOURCC('D', 'X', 'T', '1'), std::vector<uint8_t>(8, 0)));
 	check(loadFile(dev, small, &t, 2048, largest, 64, 64, 0) == E_OUTOFMEMORY && !t && refCount(dev) == devRefs,
@@ -2336,6 +2593,7 @@ int main(int argc, char **argv)
 		testStreams();
 		testOutOfMemory();
 		testDefaultBudget();
+		testHandWorked();
 		testLocks();
 		testLockRects();
 		testResetAndRenderTargets();

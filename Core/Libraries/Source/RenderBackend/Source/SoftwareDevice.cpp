@@ -1167,9 +1167,35 @@ void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIn
 	Buffer *vb = buf(m_stream);
 	Buffer *ib = buf(m_indices);
 	const uint64_t n = primitiveVertexCount(type, count);
+	// With a lock of the index buffer outstanding its bytes may change under
+	// the draw (a write through the lock, perhaps on another thread: D3D8
+	// leaves the content undefined): the draw's indices are copied once and
+	// that copy is both checked and drawn, so that every index fetched was
+	// checked.
+	std::vector<uint8_t> snapshot;
+	const uint8_t *indexData = ib ? ib->bytes.data() : nullptr;
+	uint64_t indexBytes = ib ? ib->bytes.size() : 0;
+	uint32_t first = startIndex;
+	try
+	{
+		if (ib && ib->locks && verdict != validate::DRAW_INVALID
+			&& validate::indexRange(startIndex, n, validate::indexSize(ib->desc.kind), indexBytes))
+		{
+			const unsigned isz = validate::indexSize(ib->desc.kind);
+			snapshot.assign(indexData + uint64_t(startIndex) * isz, indexData + (uint64_t(startIndex) + n) * isz);
+			indexData = snapshot.data();
+			indexBytes = snapshot.size();
+			first = 0;
+		}
+	}
+	catch (const std::exception &)
+	{
+		++m_stats.allocationFailures;
+		return;
+	}
 	if (verdict == validate::DRAW_INVALID || !vb || !ib
-		|| !validate::indexedDraw(m_fvf, m_stride, m_caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, ib->bytes.data(),
-			ib->bytes.size(), m_baseVertex, minIndex, vertexCount, startIndex, n))
+		|| !validate::indexedDraw(m_fvf, m_stride, m_caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, indexData,
+			indexBytes, m_baseVertex, minIndex, vertexCount, first, n))
 	{
 		invalidDraw();
 		return;
@@ -1183,7 +1209,7 @@ void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIn
 		// vertexCount): D3D8 leaves those undefined (Device.h). The scratch is
 		// the batch's, never sized by an argument.
 		const unsigned isz = validate::indexSize(ib->desc.kind);
-		const uint8_t *indices = ib->bytes.data() + uint64_t(startIndex) * isz, *vertices = vb->bytes.data();
+		const uint8_t *indices = indexData + uint64_t(first) * isz, *vertices = vb->bytes.data();
 		const uint64_t base = m_baseVertex, stride = m_stride;
 		drawBatched(type, count, [=](uint64_t i) { return vertices + (base + validate::readIndex(indices + i * isz, isz)) * stride; });
 	}

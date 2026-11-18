@@ -2191,6 +2191,185 @@ void testLockstep(int first, int seeds, int calls)
 	s_label.clear();
 }
 
+/// Locks and what a backend keeps of them (the review's cases): a DISCARD
+/// lock of a region of a render target keeps the rest of it; a draw while
+/// the index buffer is locked (written through the lock, also through a
+/// READONLY one) draws the bytes as they are, on both backends; indices
+/// rewritten under a lock for a smaller vertex buffer.
+void sceneLocks(Ctx &c)
+{
+	{
+		Device &d = c.make(8, 8);
+		TextureDesc desc = {};
+		desc.type = TextureType::Texture2D;
+		desc.width = desc.height = 8;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = FMT_A8R8G8B8;
+		desc.usage = USAGE_RENDERTARGET;
+		desc.pool = POOL_DEFAULT;
+		const TextureHandle rt = d.createTexture(desc);
+		const TextureHandle back = d.backBuffer();
+		d.setRenderTarget(rt, TextureHandle{ 0 });
+		d.clear(CLEAR_TARGET, 0xff123456, 1.0f, 0, nullptr, 0);
+		const Box region = { 0, 0, 2, 2, 0, 1 };
+		const LockedBox b = d.lockTexture(rt, 0, 0, &region, LOCK_DISCARD);
+		for (uint32_t y = 0; y < 2; ++y)
+			for (uint32_t x = 0; x < 2; ++x)
+			{
+				const uint32_t red = 0xffff0000;
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &red, 4);
+			}
+		d.unlockTexture(rt, 0, 0);
+		// Sampled into the back buffer (GL: the level goes back up whole).
+		d.setRenderTarget(back, d.depthBuffer());
+		d.setTexture(0, rt);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		quadTLT(d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff);
+		const Image img = c.snap(d);
+		check(img.at(0, 0) == 0xffff0000 && img.at(5, 5) == 0xff123456 && countPixels(img, 0xff123456) == 60,
+			"a DISCARD lock of a 2x2 region of a cleared target: the region written, the other 60 pixels kept");
+	}
+	struct V { float x, y, z, rhw; uint32_t c; };
+	const V quad[8] = { { -0.5f, -0.5f, 0.5f, 1, 0xffff0000 }, { 7.5f, -0.5f, 0.5f, 1, 0xffff0000 }, { -0.5f, 7.5f, 0.5f, 1, 0xffff0000 },
+		{ 7.5f, 7.5f, 0.5f, 1, 0xffff0000 }, { -0.5f, -0.5f, 0.5f, 1, 0xff00ff00 }, { 3.5f, -0.5f, 0.5f, 1, 0xff00ff00 },
+		{ -0.5f, 7.5f, 0.5f, 1, 0xff00ff00 }, { 3.5f, 7.5f, 0.5f, 1, 0xff00ff00 } };
+	for (int readOnly = 0; readOnly < 2; ++readOnly)
+	{
+		Device &d = c.make(8, 8);
+		const BufferHandle vb = d.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(quad), USAGE_WRITEONLY, kTL, POOL_MANAGED });
+		std::memcpy(d.lockBuffer(vb, 0, 0, 0), quad, sizeof(quad));
+		d.unlockBuffer(vb);
+		const BufferHandle ib = d.createBuffer(BufferDesc{ BufferKind::Index16, 12, USAGE_WRITEONLY, 0, POOL_MANAGED });
+		const uint16_t red[6] = { 0, 1, 2, 2, 1, 3 }, green[6] = { 4, 5, 6, 6, 5, 7 };
+		std::memcpy(d.lockBuffer(ib, 0, 0, 0), red, sizeof(red));
+		d.unlockBuffer(ib);
+		d.setFvf(kTL);
+		diffuseOnly(d);
+		d.setStreamSource(0, vb, sizeof(V));
+		d.setIndices(ib, 0);
+		d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 8, 0, 2);	// all red
+		// Rewritten under a lock, drawn before the unlock: the left half green.
+		void *p = d.lockBuffer(ib, 0, 0, readOnly ? LOCK_READONLY : 0);
+		std::memcpy(p, green, sizeof(green));
+		if (readOnly)
+			d.unlockBuffer(ib);	// a write through a READONLY lock (undefined in D3D8): drawn as written
+		d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 8, 0, 2);
+		if (!readOnly)
+			d.unlockBuffer(ib);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xff00ff00) == 32 && countPixels(img, 0xffff0000) == 32,
+			readOnly ? "indices written through a READONLY lock: drawn as written (the left half green)"
+					 : "indices rewritten under a lock, drawn before the unlock: drawn as written (the left half green)");
+	}
+	{
+		// Indices up to 7 drawn from an 8-vertex buffer; rewritten under a lock
+		// for a 4-vertex one (checked against it) and drawn before the unlock.
+		Device &d = c.make(8, 8);
+		const BufferHandle vb8 = d.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(quad), USAGE_WRITEONLY, kTL, POOL_MANAGED });
+		std::memcpy(d.lockBuffer(vb8, 0, 0, 0), quad, sizeof(quad));
+		d.unlockBuffer(vb8);
+		const BufferHandle vb4 = d.createBuffer(BufferDesc{ BufferKind::Vertex, 4 * sizeof(V), USAGE_WRITEONLY, kTL, POOL_MANAGED });
+		std::memcpy(d.lockBuffer(vb4, 0, 0, 0), quad + 4, 4 * sizeof(V));
+		d.unlockBuffer(vb4);
+		const BufferHandle ib = d.createBuffer(BufferDesc{ BufferKind::Index16, 12, USAGE_WRITEONLY, 0, POOL_MANAGED });
+		const uint16_t high[6] = { 4, 5, 6, 6, 5, 7 }, low[6] = { 0, 1, 2, 2, 1, 3 };
+		std::memcpy(d.lockBuffer(ib, 0, 0, 0), high, sizeof(high));
+		d.unlockBuffer(ib);
+		d.setFvf(kTL);
+		diffuseOnly(d);
+		d.setStreamSource(0, vb8, sizeof(V));
+		d.setIndices(ib, 0);
+		d.drawIndexedPrimitive(PT_TRIANGLELIST, 4, 4, 0, 2);
+		std::memcpy(d.lockBuffer(ib, 0, 0, 0), low, sizeof(low));
+		d.setStreamSource(0, vb4, sizeof(V));
+		d.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+		d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 4, 0, 2);
+		d.unlockBuffer(ib);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xff00ff00) == 32, "indices rewritten under a lock for a smaller vertex buffer: the checked indices drawn");
+	}
+}
+
+/// GL-only: uploads and read-backs GL refuses (an injected GL_OUT_OF_MEMORY)
+/// leave the level or range dirty and abandon what needed them; buffer
+/// uploads wait for the outstanding locks; a DISCARD lock of a whole target
+/// reads nothing back.
+void testTransfers(Kind k)
+{
+	std::printf("-- %s: transfers GL refuses; uploads deferred while locks are outstanding\n", kindName(k));
+	s_label = kindName(k);
+	std::unique_ptr<GLDevice> d = createGLDevice(8, 8, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(k));
+	d->setRenderState(RS_LIGHTING, 0);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	const TextureHandle t = makeTexture(*d, 2, 2, { 0xff00ff00, 0xff00ff00, 0xff00ff00, 0xff00ff00 });
+	d->setTexture(0, t);
+	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d->setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	// A texture upload refused: the draw is not issued; the next one uploads.
+	d->injectGLError("glTexSubImage2D", 0);
+	const uint32_t issued = d->stats().drawsIssued;
+	quadTLT(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff);
+	Image img = read(*d);
+	check(d->stats().transferFailures == 1 && d->stats().drawsIssued == issued && countPixels(img, 0xff000000) == 64,
+		"a refused texture upload: the draw is abandoned (nothing drawn)");
+	quadTLT(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff);
+	img = read(*d);
+	check(countPixels(img, 0xff00ff00) == 64, "the next draw uploads the texture again: drawn");
+	// A read-back refused: readPixels and a lock fail; the next ones read.
+	d->clear(CLEAR_TARGET, 0xff0000ff, 1.0f, 0, nullptr, 0);
+	std::vector<uint8_t> px(8 * 8 * 4);
+	d->injectGLError("glReadPixels", 0);
+	const bool refused = !d->readPixels(d->backBuffer(), px.data(), 8, 8);
+	d->injectGLError("glReadPixels", 0);
+	const LockedBox lb = d->lockTexture(d->backBuffer(), 0, 0, nullptr, LOCK_READONLY);
+	if (lb.data)
+		d->unlockTexture(d->backBuffer(), 0, 0);
+	img = read(*d);
+	check(refused && !lb.data && countPixels(img, 0xff0000ff) == 64, "a refused read-back fails readPixels and the lock; the next one reads the clear");
+	// A buffer upload refused at the unlock: the draw uploads it again.
+	struct V { float x, y, z, rhw; uint32_t c; };
+	const V q[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffffff00 }, { 7.5f, -0.5f, 0.5f, 1, 0xffffff00 }, { -0.5f, 7.5f, 0.5f, 1, 0xffffff00 },
+		{ 7.5f, 7.5f, 0.5f, 1, 0xffffff00 } };
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(q), USAGE_WRITEONLY, kTL, POOL_MANAGED });
+	d->injectGLError("glBufferSubData", 0);
+	std::memcpy(d->lockBuffer(vb, 0, 0, 0), q, sizeof(q));
+	d->unlockBuffer(vb);
+	diffuseOnly(*d);
+	d->setFvf(kTL);
+	d->setStreamSource(0, vb, sizeof(V));
+	d->drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+	img = read(*d);
+	check(countPixels(img, 0xffffff00) == 64, "a refused buffer upload at the unlock: the draw uploads it again");
+	// Nested locks: no upload while one is outstanding (its bytes may still
+	// be written); the outer unlock uploads both.
+	const uint32_t uploads = d->stats().bufferUploads;
+	uint8_t *outer = static_cast<uint8_t *>(d->lockBuffer(vb, 0, 2 * sizeof(V), 0));
+	uint8_t *inner = static_cast<uint8_t *>(d->lockBuffer(vb, 2 * sizeof(V), 2 * sizeof(V), LOCK_DISCARD));
+	(void)outer;
+	(void)inner;
+	d->unlockBuffer(vb);
+	const uint32_t afterInner = d->stats().bufferUploads;
+	d->unlockBuffer(vb);
+	check(afterInner == uploads && d->stats().bufferUploads == uploads + 1,
+		"a nested DISCARD lock's unlock uploads nothing while the outer lock is outstanding; the outer unlock does");
+	// A DISCARD lock of the whole target reads nothing back; of a region it does.
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	const uint32_t readbacks = d->stats().readbacks;
+	if (d->lockTexture(d->backBuffer(), 0, 0, nullptr, LOCK_DISCARD).data)
+		d->unlockTexture(d->backBuffer(), 0, 0);
+	const uint32_t afterWhole = d->stats().readbacks;
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	const Box region = { 0, 0, 2, 2, 0, 1 };
+	if (d->lockTexture(d->backBuffer(), 0, 0, &region, LOCK_DISCARD).data)
+		d->unlockTexture(d->backBuffer(), 0, 0);
+	check(afterWhole == readbacks && d->stats().readbacks == readbacks + 1,
+		"a DISCARD lock of the whole target reads nothing back, of a region the rest");
+	check(d->stats().glErrors == 4 && d->stats().debugMessages == 0, "no GL error but the four injected");
+	s_label.clear();
+}
+
 // --- A lock written from another thread across frames (Device.h) ---------------------
 
 void testLockAcrossThreads(Kind k)
@@ -2422,12 +2601,15 @@ int main(int argc, char **argv)
 	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
 	runScene("index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", sceneBuffers, { 1, 40, 0, "Gouraud interpolation in single precision" });
 	runScene("every texture format", sceneFormats, kExact);
+	runScene("locks: a DISCARD region of a target, draws with an index buffer locked", sceneLocks, kExact);
 	for (Kind k : s_glKinds)
 		testGLOnly(k);
 	runScene("the composite scene", sceneComposite,
 		{ 1, 700, 48, "Gouraud, blending and trilinear rounding; the ring's texel-boundary ties" });
 	testRecorderStreams();
 	testLockstep(first, seeds, calls);
+	for (Kind k : s_glKinds)
+		testTransfers(k);
 	for (Kind k : s_glKinds)
 		testLockAcrossThreads(k);
 	testPresentToWindow();

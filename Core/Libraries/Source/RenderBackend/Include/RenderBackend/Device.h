@@ -140,7 +140,11 @@ public:
 	/// counts them): each unlockBuffer ends the innermost outstanding lock.
 	/// At most MAX_BUFFER_LOCKS (16) are outstanding per buffer; a deeper
 	/// lock fails (D3D8 has no limit; the engine never nests).
-	/// A draw from a locked buffer is the caller's error, as in D3D8.
+	/// A draw from a buffer with a lock outstanding draws its bytes as they
+	/// are (D3D8 leaves them undefined; Wine draws the mapped buffer): each
+	/// backend checks and draws the same copy of the draw's indices, so no
+	/// write through a lock can make it fetch outside the vertex buffer. (A
+	/// draw reading bytes another thread is writing is the caller's race.)
 	virtual void *lockBuffer(BufferHandle buffer, uint32_t offset, uint32_t size, uint32_t flags) = 0;
 	virtual void unlockBuffer(BufferHandle buffer) = 0;
 

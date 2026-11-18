@@ -126,6 +126,20 @@ struct Buffer
 	uint32_t locks;
 	struct Lock { uint32_t offset, size, flags; } stack[MAX_BUFFER_LOCKS];
 	GLuint name = 0;
+	// Written since GL's copy (closed locks), uploaded once no lock is
+	// outstanding (an outstanding lock's bytes may still be written, perhaps
+	// on another thread: Device.h) or before a draw reads the buffer.
+	uint32_t dirtyBegin = 0, dirtyEnd = 0;
+	bool orphan = false;	// a DISCARD lock closed: the whole storage again, orphaning GL's
+	void markDirty(uint32_t offset, uint32_t size)
+	{
+		if (!size)
+			return;
+		if (dirtyBegin == dirtyEnd)
+			dirtyBegin = offset, dirtyEnd = offset + size;
+		else
+			dirtyBegin = std::min(dirtyBegin, offset), dirtyEnd = std::max(dirtyEnd, offset + size);
+	}
 };
 
 struct Shader
@@ -666,11 +680,28 @@ private:
 	bool allocateGL(Texture &t);
 	void releaseGL(Texture &t);
 	void bindScratch(const Texture &t);
-	void uploadLevel(Texture &t, uint32_t face, uint32_t level);
-	/// Uploads every level the CPU wrote (and nobody holds locked).
-	void syncToGpu(Texture &t);
-	/// Reads a render target's level 0 back into its CPU storage.
-	void syncToCpu(Texture &t);
+	/// GL errors so far (drained first when calls are not checked one by
+	/// one); transferDone: whether the transfer since MARK raised none.
+	uint32_t errorMark()
+	{
+		if (!m_gl.check)
+			m_gl.drainErrors("before a transfer");
+		return m_gl.errors;
+	}
+	bool transferDone(uint32_t mark, const char *what);
+	/// Uploads a level: false when GL refused it (the level stays dirty).
+	bool uploadLevel(Texture &t, uint32_t face, uint32_t level);
+	/// Uploads every level the CPU wrote (and nobody holds locked): false when
+	/// one failed.
+	bool syncToGpu(Texture &t);
+	/// Reads a render target's level 0 back into its CPU storage: false when
+	/// GL refused it (the CPU's pixels are stale; the level stays GL's).
+	bool syncToCpu(Texture &t);
+	/// Uploads a buffer's dirty range (all of it after a DISCARD), and with
+	/// LOCKED the ranges of its outstanding locks too (a draw reads them: D3D8
+	/// leaves their content undefined, the software device draws the bytes as
+	/// they are): false when GL refused it (the range stays dirty).
+	bool flushBuffer(Buffer &b, bool locked);
 	void viewportRect(const Texture *rt, int out[4]) const
 	{
 		const uint64_t w = rt->desc.width, h = rt->desc.height;
@@ -1333,13 +1364,29 @@ LockedBox GLDeviceImpl::lockTexture(TextureHandle h, uint32_t level, uint32_t fa
 		if (t->desc.type == TextureType::Volume)
 			offset += size_t(region->front) * lv.slicePitch;
 	}
-	// A render target's pixels are GL's: read back first (DISCARD needs them not).
+	// A render target's pixels are GL's: read back first. A DISCARD lock of
+	// the whole level needs them not; of a region it keeps the rest (the
+	// whole level goes back to GL at the next upload). A failed read-back
+	// fails the lock (the CPU's pixels are stale).
 	if (lv.gpuDirty)
 	{
-		if (flags & LOCK_DISCARD)
+		const bool whole = !region || (region->left == 0 && region->top == 0 && region->right == lv.width && region->bottom == lv.height);
+		if ((flags & LOCK_DISCARD) && whole)
 			lv.gpuDirty = false;
 		else
-			syncToCpu(*t);
+		{
+			bool ok = false;
+			try
+			{
+				ok = syncToCpu(*t);
+			}
+			catch (const std::exception &)
+			{
+				++m_stats.allocationFailures;
+			}
+			if (!ok)
+				return out;
+		}
 	}
 	out.data = lv.bytes.data() + offset;
 	out.pitch = lv.pitch;
@@ -1348,9 +1395,21 @@ LockedBox GLDeviceImpl::lockTexture(TextureHandle h, uint32_t level, uint32_t fa
 	return out;
 }
 
-void GLDeviceImpl::uploadLevel(Texture &t, uint32_t face, uint32_t level)
+bool GLDeviceImpl::transferDone(uint32_t mark, const char *what)
+{
+	if (!m_gl.check)
+		m_gl.drainErrors(what);
+	if (m_gl.errors == mark)
+		return true;
+	++m_stats.transferFailures;
+	note("%s failed: %s", what, m_gl.lastError);
+	return false;
+}
+
+bool GLDeviceImpl::uploadLevel(Texture &t, uint32_t face, uint32_t level)
 {
 	Level &lv = t.level(face, level);
+	const uint32_t mark = errorMark();
 	const GLenum image = t.target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : t.target;
 	const GLsizei w = GLsizei(lv.width), hgt = GLsizei(lv.height), d = GLsizei(lv.depth);
 	bindScratch(t);
@@ -1406,29 +1465,35 @@ void GLDeviceImpl::uploadLevel(Texture &t, uint32_t face, uint32_t level)
 		else
 			m_gl.TexSubImage2D(image, GLint(level), 0, 0, w, hgt, GL_RGBA, type, data);
 	}
+	if (!transferDone(mark, "texture upload"))
+		return false;
 	lv.cpuDirty = false;
 	++m_stats.textureUploads;
+	return true;
 }
 
-void GLDeviceImpl::syncToGpu(Texture &t)
+bool GLDeviceImpl::syncToGpu(Texture &t)
 {
 	if (t.isDepth)
-		return;
+		return true;
+	bool ok = true;
 	for (uint32_t f = 0; f < t.faces; ++f)
 		for (uint32_t l = 0; l < t.levelCount; ++l)
 		{
 			Level &lv = t.level(f, l);
 			if (lv.cpuDirty && !lv.locked)	// a locked level is being written (perhaps on another thread)
-				uploadLevel(t, f, l);
+				ok = uploadLevel(t, f, l) && ok;
 		}
+	return ok;
 }
 
-void GLDeviceImpl::syncToCpu(Texture &t)
+bool GLDeviceImpl::syncToCpu(Texture &t)
 {
 	Level &lv = t.level(0, 0);
 	if (!lv.gpuDirty)
-		return;
+		return true;
 	current();
+	const uint32_t mark = errorMark();
 	// Bound for reading and drawing: Mesa validates both bindings in
 	// glReadPixels, and the draw framebuffer may have lost its attachments
 	// (a target destroyed while attached); draws bind theirs again.
@@ -1450,8 +1515,11 @@ void GLDeviceImpl::syncToCpu(Texture &t)
 	}
 	m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
 	m_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+	if (!transferDone(mark, "read-back"))
+		return false;
 	lv.gpuDirty = false;
 	++m_stats.readbacks;
+	return true;
 }
 
 bool GLDeviceImpl::copyTexture(TextureHandle src, uint32_t srcLevel, const Rect *srcRect, TextureHandle dst, uint32_t dstLevel, int32_t dstX, int32_t dstY)
@@ -1475,8 +1543,10 @@ bool GLDeviceImpl::copyTexture(TextureHandle src, uint32_t srcLevel, const Rect 
 		return false;
 	try
 	{
-		syncToCpu(*s);	// render targets: GL's pixels first (both: the copy keeps the destination's others)
-		syncToCpu(*d);
+		// Render targets: GL's pixels first (both: the copy keeps the
+		// destination's others); a failed read-back fails the copy.
+		if (!syncToCpu(*s) || !syncToCpu(*d))
+			return false;
 	}
 	catch (const std::exception &)
 	{
@@ -1544,16 +1614,47 @@ void GLDeviceImpl::unlockBuffer(BufferHandle h)
 	if (!b || !b->locks)
 		return;
 	const Buffer::Lock lock = b->stack[--b->locks];
-	if (lock.flags & LOCK_READONLY)
-		return;
-	current();
-	m_gl.BindBuffer(GL_ARRAY_BUFFER, b->name);
+	// A READONLY lock's range too: a write through it is undefined in D3D8,
+	// but the software device draws it, and GL's copy must hold what the
+	// index checks read.
+	b->markDirty(lock.offset, lock.size);
 	if (lock.flags & LOCK_DISCARD)	// orphaned: the whole storage again (D3D8 leaves the rest undefined; the CPU copy keeps it)
-		m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(b->desc.size), b->bytes.data(), GL_DYNAMIC_DRAW);
-	else if (lock.size)
-		m_gl.BufferSubData(GL_ARRAY_BUFFER, GLintptr(lock.offset), GLsizeiptr(lock.size), b->bytes.data() + lock.offset);
+		b->orphan = true;
+	// Not while another lock is outstanding: its bytes may still be being
+	// written (on another thread: Device.h), and an upload would read them.
+	if (b->locks == 0)
+		flushBuffer(*b, false);
+}
+
+bool GLDeviceImpl::flushBuffer(Buffer &b, bool locked)
+{
+	uint32_t begin = b.dirtyBegin, end = b.dirtyEnd;
+	if (locked)
+		for (uint32_t i = 0; i < b.locks; ++i)
+		{
+			const Buffer::Lock &l = b.stack[i];
+			if (!l.size)
+				continue;
+			begin = begin == end ? l.offset : std::min(begin, l.offset);
+			end = std::max(end, l.offset + l.size);
+		}
+	const bool orphan = b.orphan && (locked || b.locks == 0);
+	if (!orphan && begin == end)
+		return true;
+	current();
+	const uint32_t mark = errorMark();
+	m_gl.BindBuffer(GL_ARRAY_BUFFER, b.name);
+	if (orphan)
+		m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(b.desc.size), b.bytes.data(), GL_DYNAMIC_DRAW);
+	else
+		m_gl.BufferSubData(GL_ARRAY_BUFFER, GLintptr(begin), GLsizeiptr(end - begin), b.bytes.data() + begin);
 	m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+	if (!transferDone(mark, "buffer upload"))
+		return false;
+	b.dirtyBegin = b.dirtyEnd = 0;
+	b.orphan = false;
 	++m_stats.bufferUploads;
+	return true;
 }
 
 bool GLDeviceImpl::readPixels(TextureHandle h, uint8_t *rgba, uint32_t width, uint32_t height)
@@ -1563,7 +1664,8 @@ bool GLDeviceImpl::readPixels(TextureHandle h, uint8_t *rgba, uint32_t width, ui
 		return false;
 	try
 	{
-		syncToCpu(*t);
+		if (!syncToCpu(*t))
+			return false;
 		// The software device's answer: the level decoded, then quantized.
 		const Level &lv = t->level(0, 0);
 		std::vector<Texel> texels(size_t(width) * height);
@@ -1589,15 +1691,26 @@ void GLDeviceImpl::present()
 		Texture *bb = tex(m_backBuffer);
 		if (bb)
 		{
-			syncToGpu(*bb);
+			bool synced = false;
+			try
+			{
+				synced = syncToGpu(*bb);
+			}
+			catch (const std::exception &)
+			{
+				++m_stats.allocationFailures;
+			}
 			int ww = 0, wh = 0;
 			SDL_GetWindowSizeInPixels(m_window, &ww, &wh);
 			m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_readFbo);
 			m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bb->name, 0);
 			m_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 			m_gl.Disable(GL_SCISSOR_TEST);
-			// Row 0 is D3D's top; the window's row 0 its bottom.
-			m_gl.BlitFramebuffer(0, 0, GLint(bb->desc.width), GLint(bb->desc.height), 0, wh, ww, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+			// Row 0 is D3D's top; the window's row 0 its bottom. (Not when the
+			// back buffer's CPU pixels could not reach GL: the window keeps
+			// the last frame.)
+			if (synced)
+				m_gl.BlitFramebuffer(0, 0, GLint(bb->desc.width), GLint(bb->desc.height), 0, wh, ww, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 			m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
 			m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		}
@@ -1645,7 +1758,9 @@ void GLDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t stenc
 	current();
 	try
 	{
-		syncToGpu(*rt);
+		// The pixels a rectangle clear keeps must be in GL first.
+		if (!syncToGpu(*rt))
+			return;
 	}
 	catch (const std::exception &)
 	{
@@ -2204,14 +2319,20 @@ template <class Call> void GLDeviceImpl::issue(PrimitiveType type, GLuint buffer
 	current();
 	glsl::ProgramKey key;
 	buildKey(type, key);
-	// What GL reads must hold the CPU's latest bytes.
-	syncToGpu(*m_rt);
+	// What GL reads must hold the CPU's latest bytes; a draw whose target or
+	// textures could not be uploaded is not issued.
+	bool synced = syncToGpu(*m_rt);
 	for (unsigned s = 0; s < key.stages; ++s)
 		if (key.stage[s].texture != glsl::TEX_NONE)
-			syncToGpu(*tex(m_stageTexture[s]));
+			synced = syncToGpu(*tex(m_stageTexture[s])) && synced;
+	if (!synced)
+		return;
 	Program *p = program(key);
 	if (!p)
+	{
+		++m_stats.failedProgramDraws;
 		return;
+	}
 	bindTargets(m_rt, m_ds);
 	m_gl.UseProgram(p->id);
 	setUniforms(*p, key);
@@ -2243,6 +2364,10 @@ void GLDeviceImpl::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint3
 	{
 		if (!beginDraw(type, count))
 			return;
+		// GL's copy as the CPU's: closed locks' writes and (D3D8: undefined,
+		// drawn as they are by the software device) outstanding ones'.
+		if (!flushBuffer(*vb, true))
+			return;
 		issue(type, vb->name, 0, m_stride, [&] { m_gl.DrawArrays(glPrimitive(type), GLint(startVertex), GLsizei(n)); });
 	}
 	catch (const std::exception &)
@@ -2260,9 +2385,33 @@ void GLDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, u
 	Buffer *vb = buf(m_stream);
 	Buffer *ib = buf(m_indices);
 	const uint64_t n = primitiveVertexCount(type, count);
+	// With a lock of the index buffer outstanding its bytes may change under
+	// the draw (a write through the lock, perhaps on another thread): the
+	// draw's indices are copied once, and that copy is both checked and given
+	// to GL (an index GL draws is always one that was checked).
+	std::vector<uint8_t> snapshot;
+	const uint8_t *indices = ib ? ib->bytes.data() : nullptr;
+	uint64_t indexBytes = ib ? ib->bytes.size() : 0;
+	uint32_t first = startIndex;
+	const unsigned isz = ib ? validate::indexSize(ib->desc.kind) : 2;
+	try
+	{
+		if (ib && ib->locks && verdict != validate::DRAW_INVALID && validate::indexRange(startIndex, n, isz, indexBytes))
+		{
+			snapshot.assign(indices + uint64_t(startIndex) * isz, indices + (uint64_t(startIndex) + n) * isz);
+			indices = snapshot.data();
+			indexBytes = snapshot.size();
+			first = 0;
+		}
+	}
+	catch (const std::exception &)
+	{
+		++m_stats.allocationFailures;
+		return;
+	}
 	if (verdict == validate::DRAW_INVALID || !vb || !ib
-		|| !validate::indexedDraw(m_fvf, m_stride, m_caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, ib->bytes.data(),
-			ib->bytes.size(), m_baseVertex, minIndex, vertexCount, startIndex, n))
+		|| !validate::indexedDraw(m_fvf, m_stride, m_caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, indices,
+			indexBytes, m_baseVertex, minIndex, vertexCount, first, n))
 	{
 		invalidDraw();
 		return;
@@ -2271,7 +2420,21 @@ void GLDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, u
 	{
 		if (!beginDraw(type, count))
 			return;
-		const unsigned isz = validate::indexSize(ib->desc.kind);
+		if (!flushBuffer(*vb, true) || !flushBuffer(*ib, true))
+			return;
+		if (!snapshot.empty())
+		{
+			// GL draws the checked copy; the range is uploaded again from the
+			// CPU's bytes once the locks close.
+			ib->markDirty(uint32_t(uint64_t(startIndex) * isz), uint32_t(snapshot.size()));
+			const uint32_t mark = errorMark();
+			m_gl.BindBuffer(GL_ARRAY_BUFFER, ib->name);
+			m_gl.BufferSubData(GL_ARRAY_BUFFER, GLintptr(uint64_t(startIndex) * isz), GLsizeiptr(snapshot.size()), snapshot.data());
+			m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+			if (!transferDone(mark, "index upload"))
+				return;
+			++m_stats.bufferUploads;
+		}
 		// Every index's vertex lies in the buffer (indexedDraw), also outside
 		// minIndex / vertexCount: no range is given to GL.
 		issue(type, vb->name, 0, m_stride, [&] {

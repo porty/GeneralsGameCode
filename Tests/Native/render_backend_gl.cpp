@@ -1643,7 +1643,8 @@ int main(int argc, char **argv)
 	runScene("cube maps from generated coordinates, volume textures", sceneCubeAndVolume, kExact);
 	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
-	runScene("render targets of every format: drawn, read, locked, copied, sampled", sceneRenderTargets, { 1, 140, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
+	runScene("render targets of every format: drawn, read, locked, copied, sampled", sceneRenderTargets,
+		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software float blend; 16-bit targets sampled as n / 31, not bit-replicated" });
 	runScene("bump environment mapping", sceneBump, kExact);
 	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
 	runScene("index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", sceneBuffers, { 1, 40, 0, "Gouraud interpolation in single precision" });

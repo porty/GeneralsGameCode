@@ -31,8 +31,15 @@
 // is the software device's own (Software.h: storage plus a 16-byte-a-texel
 // cache), read from memoryUsed() around each creation. A map loads a subset
 // (the drawables it places and the templates marked PRELOAD), so the total
-// bounds any map's; it must fit in BUDGET (the D3D8 shim's default,
-// d3d8shim::Config::softwareBudget, passed by the CMake test).
+// bounds any map's; it must fit in BUDGET (the D3D8 shim's ceiling,
+// d3d8shim::Config::softwareBudget, passed by the CMake test). A device's
+// budget is a share of the host's available memory within that ceiling
+// (D3D8Shim/Budget.h, the shim's own function, checked here): the test
+// reports the memory a host needs available for every texture at once to
+// fit, and this host's budget. Not counted: power-of-two rounding of
+// textures whose sides are not powers of two (the review of batch 34
+// measured +172 MiB for Zero Hour) and the textures outside Art/Textures and
+// Art/Terrain (189 localized and map textures, +586 MiB).
 
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
@@ -47,6 +54,9 @@
 
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
+// The shim's budget policy (no other dependency; the shim's include
+// directory is not on this engine test's path: its windows.h would shadow).
+#include "../../Core/Libraries/Source/RenderBackend/D3D8Shim/Include/D3D8Shim/Budget.h"
 
 #include <algorithm>
 #include <cctype>
@@ -624,7 +634,38 @@ int textureFootprint(uint64_t budget)
 		files.size(), dds, tga, failed, double(texels) / 1e6, maxW, maxH, double(total) * mib, largest.c_str(),
 		double(largestCharge) * mib, double(budget) * mib);
 	check(failed == 0, "every texture's header reads and every texture is created");
-	check(total <= budget, "every texture of the archives at once fits in the budget");
+	check(total <= budget, "every texture of the archives at once fits in the budget's ceiling");
+	// The policy (Budget.h): the budget is DEFAULT_BUDGET_PERCENT of the
+	// available memory within the floor and the ceiling. The least memory
+	// available for which it holds every texture, found by the shim's own
+	// function (a binary search), and this host's.
+	using namespace d3d8shim;
+	uint64_t lo = 0, hi = uint64_t(1) << 50;
+	while (lo + 1 < hi)
+	{
+		const uint64_t mid = lo + (hi - lo) / 2;
+		(softwareBudgetFor(budget, DEFAULT_BUDGET_PERCENT, DEFAULT_BUDGET_FLOOR, mid) >= total ? hi : lo) = mid;
+	}
+	uint64_t avail = 0;
+	if (FILE *mi = std::fopen("/proc/meminfo", "r"))
+	{
+		char line[256];
+		unsigned long long kib = 0;
+		while (std::fgets(line, sizeof(line), mi))
+			if (std::sscanf(line, "MemAvailable: %llu kB", &kib) == 1)
+				break;
+		std::fclose(mi);
+		avail = uint64_t(kib) << 10;
+	}
+	const uint64_t here = softwareBudgetFor(budget, DEFAULT_BUDGET_PERCENT, DEFAULT_BUDGET_FLOOR, avail);
+	std::printf("     the budget policy (%u%% of the available memory, floor %.0f MiB, ceiling %.0f MiB): every texture "
+		"at once needs %.1f MiB available; this host has %.1f MiB available: a budget of %.1f MiB (%s)\n",
+		DEFAULT_BUDGET_PERCENT, double(DEFAULT_BUDGET_FLOOR) * mib, double(budget) * mib, double(hi) * mib,
+		double(avail) * mib, double(here) * mib, here >= total ? "every texture fits" : "a subset fits");
+	check(softwareBudgetFor(budget, DEFAULT_BUDGET_PERCENT, DEFAULT_BUDGET_FLOOR, hi) >= total
+		&& softwareBudgetFor(budget, DEFAULT_BUDGET_PERCENT, DEFAULT_BUDGET_FLOOR, hi - 1) < total
+		&& hi <= total / DEFAULT_BUDGET_PERCENT * 100 + 100,
+		"the policy's budget holds every texture from total / share of available memory on (not before)");
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

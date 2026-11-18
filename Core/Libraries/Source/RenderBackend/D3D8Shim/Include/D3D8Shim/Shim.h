@@ -26,6 +26,7 @@
 #pragma once
 
 #include "d3d8.h"
+#include "D3D8Shim/Budget.h"
 #include "RenderBackend/Device.h"
 
 #include <cstdint>
@@ -47,18 +48,33 @@ struct Config
 {
 	/// Null: software devices (rb::createSoftwareDevice with SOFTWAREBUDGET).
 	DeviceFactory factory;
-	/// The software devices' memory budget: 12 GiB. The software device
-	/// charges every texture level's decoded cache (16 bytes a texel) at
-	/// creation (Software.h), so the charge is about 21 bytes a texel for a
-	/// full chain whatever the format; every texture of the retail archives
-	/// at once, created as the shim creates them (full chains), charges
-	/// 8377 MiB for Zero Hour (its Generals base archives included) and
-	/// 6278 MiB for Generals (native_retail_*_texture_footprint, which checks
-	/// they fit). A map loads a subset. The budget is a ceiling on charges,
-	/// not memory taken: a cache is built only when its level is first
-	/// sampled or read. The CMake tests pin this value
+	/// The software devices' memory budget (D3D8Shim/Budget.h): at each
+	/// device's creation, BUDGETPERCENT of the memory the host has available
+	/// (Linux: /proc/meminfo's MemAvailable), at least BUDGETFLOOR, at most
+	/// SOFTWAREBUDGET (the ceiling, 12 GiB); SOFTWAREBUDGET itself when
+	/// BUDGETPERCENT is 0 or the available memory is not known. The
+	/// environment variable RTS_D3D8_SHIM_BUDGET_MIB (a positive number of
+	/// MiB) overrides all three. The software device charges every texture
+	/// level's decoded cache (16 bytes a texel) at creation (Software.h), so
+	/// the charge is about 21 bytes a texel for a full chain whatever the
+	/// format; every texture of the retail archives at once, created as the
+	/// shim creates them (full chains), charges 8377 MiB for Zero Hour (its
+	/// Generals base archives included) and 6278 MiB for Generals
+	/// (native_retail_*_texture_footprint, which checks them against this
+	/// policy). A map loads a subset. The budget is a ceiling on charges, not
+	/// memory taken: a cache is built only when its level is first sampled
+	/// or read, but level storage and whole buffers are allocated (and
+	/// zero-filled) at creation, which is why it is a share of the memory
+	/// available rather than a fixed 12 GiB. The CMake tests pin the ceiling
 	/// (RTS_D3D8_SHIM_DEFAULT_BUDGET in Tests/Native/render_backend.cmake).
-	uint64_t softwareBudget = uint64_t(12) << 30;
+	uint64_t softwareBudget = DEFAULT_BUDGET_CEILING;
+	unsigned budgetPercent = DEFAULT_BUDGET_PERCENT;
+	uint64_t budgetFloor = DEFAULT_BUDGET_FLOOR;
+	/// The largest single resource (a buffer's bytes, a texture's or a
+	/// surface's level storage over all faces and levels), whatever the
+	/// backend: larger creations are D3DERR_OUTOFVIDEOMEMORY before the
+	/// backend is asked (a hostile size is refused, never zero-filled).
+	uint64_t maxResourceBytes = DEFAULT_MAX_RESOURCE_BYTES;
 	/// The adapter's display modes (EnumAdapterModes; the first is the
 	/// current one, GetAdapterDisplayMode). Empty: the adapter device's own
 	/// (rb::Device::displayMode).
@@ -75,6 +91,14 @@ Config config();
 /// The default backend (Config::factory null): a software device presenting
 /// PARAMS' buffers within BUDGET bytes; null when it cannot.
 std::unique_ptr<rb::Device> softwareBackend(const rb::PresentParams &params, uint64_t budget);
+
+/// The memory the host has available now (Linux: MemAvailable of
+/// /proc/meminfo, in bytes; 0 when not known).
+uint64_t availableMemory();
+/// The budget a software device created now gets under CONFIG: the
+/// environment's RTS_D3D8_SHIM_BUDGET_MIB if set, else softwareBudgetFor with
+/// CONFIG's ceiling, percent and floor and availableMemory().
+uint64_t softwareBudgetNow(const Config &config);
 
 /// The rb::Device behind DEVICE, an IDirect3DDevice8 the shim created (null
 /// for null). Owned by the IDirect3DDevice8.

@@ -537,6 +537,40 @@ HRESULT Device8::outOfMemory()
 	return D3DERR_OUTOFVIDEOMEMORY;
 }
 
+// Config::maxResourceBytes: no single resource larger, whatever budget is
+// left (a hostile size refused before the backend allocates and zero-fills
+// it). A texture's measure is its level storage, every face and level.
+bool Device8::exceedsResourceCap(uint64_t bytes) const
+{
+	return bytes > m_parent->config().maxResourceBytes;
+}
+
+namespace
+{
+
+uint64_t addSaturated(uint64_t a, uint64_t b)
+{
+	return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
+/// The level storage of a texture of FORMAT, WIDTH x HEIGHT x DEPTH, LEVELS
+/// levels (0: the full chain), FACES faces (saturating).
+uint64_t storageBytes(D3DFORMAT format, UINT width, UINT height, UINT depth, UINT levels, UINT faces)
+{
+	uint64_t total = 0;
+	for (UINT l = 0, w = width, h = height, d = depth; levels == 0 ? true : l < levels; ++l)
+	{
+		const uint64_t level = levelBytes(format, w, h, d);
+		total = addSaturated(total, level == UINT64_MAX ? UINT64_MAX : level * faces);
+		if (w == 1 && h == 1 && d == 1)
+			break;
+		w = std::max(1u, w / 2), h = std::max(1u, h / 2), d = std::max(1u, d / 2);
+	}
+	return total;
+}
+
+} // namespace
+
 HRESULT Device8::createTextureCommon(rb::TextureType type, UINT width, UINT height, UINT depth, UINT levels, DWORD usage,
 	D3DFORMAT format, D3DPOOL pool, TextureCore *&out)
 {
@@ -570,6 +604,8 @@ HRESULT Device8::createTextureCommon(rb::TextureType type, UINT width, UINT heig
 		w = std::max(1u, w / 2), h = std::max(1u, h / 2), d = std::max(1u, d / 2);
 	if (levels > full)
 		return D3DERR_INVALIDCALL;
+	if (exceedsResourceCap(storageBytes(format, width, height, depth, levels, type == rb::TextureType::Cube ? 6 : 1)))
+		return outOfMemory();
 	rb::TextureDesc desc = {};
 	desc.type = type;
 	desc.width = width;
@@ -657,6 +693,8 @@ HRESULT Device8::CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, D3DPOOL
 	// A buffer with an FVF holds at least one vertex of it (D3D8).
 	if (fvf && length < rb::fvfStride(fvf))
 		return D3DERR_INVALIDCALL;
+	if (exceedsResourceCap(length))
+		return outOfMemory();
 	rb::BufferDesc desc = { rb::BufferKind::Vertex, length, usage, fvf, rb::Pool(pool) };
 	const rb::BufferHandle h = m_backend->createBuffer(desc);
 	if (!h.valid())
@@ -678,6 +716,8 @@ HRESULT Device8::CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT format, D
 	if (length == 0 || pool > D3DPOOL_SYSTEMMEM || (format != D3DFMT_INDEX16 && format != D3DFMT_INDEX32)
 		|| (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))
 		return D3DERR_INVALIDCALL;
+	if (exceedsResourceCap(length))
+		return outOfMemory();
 	rb::BufferDesc desc = { format == D3DFMT_INDEX32 ? rb::BufferKind::Index32 : rb::BufferKind::Index16, length, usage, 0,
 		rb::Pool(pool) };
 	const rb::BufferHandle h = m_backend->createBuffer(desc);
@@ -698,6 +738,10 @@ HRESULT Device8::createStorage(UINT width, UINT height, D3DFORMAT format, DWORD 
 	const rb::Caps &c = caps();
 	if (width == 0 || height == 0 || width > c.maxTextureWidth || height > c.maxTextureHeight)
 		return D3DERR_INVALIDCALL;
+	// Depth formats have no levelBytes: their 4 bytes a pixel at most.
+	const uint64_t bytes = (usage & D3DUSAGE_DEPTHSTENCIL) ? uint64_t(width) * height * 4 : levelBytes(format, width, height);
+	if (exceedsResourceCap(bytes))
+		return outOfMemory();
 	rb::TextureDesc desc = {};
 	desc.type = rb::TextureType::Texture2D;
 	desc.width = width;

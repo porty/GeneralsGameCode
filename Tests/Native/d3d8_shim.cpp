@@ -992,7 +992,12 @@ void testDefaultBudget()
 	// A8R8G8B8 textures with their chains.
 	std::printf("-- the default software budget\n");
 	check(d3d8shim::Config().softwareBudget == RTS_D3D8_SHIM_DEFAULT_BUDGET,
-		"Config::softwareBudget is the value the texture footprint tests check (RTS_D3D8_SHIM_DEFAULT_BUDGET)");
+		"Config::softwareBudget, the ceiling, is the value the texture footprint tests check (RTS_D3D8_SHIM_DEFAULT_BUDGET)");
+	// The ceiling itself (a fixed budget: budgetPercent 0), whatever this
+	// host has available.
+	d3d8shim::Config fixed;
+	fixed.budgetPercent = 0;
+	d3d8shim::setConfig(fixed);
 	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
 	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
 	std::vector<IDirect3DTexture8 *> textures;
@@ -1009,6 +1014,103 @@ void testDefaultBudget()
 	for (IDirect3DTexture8 *t : textures)
 		t->Release();
 	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+	defaultConfig();
+}
+
+void testBudgetPolicy()
+{
+	// The budget is a share of the memory the host has available, within a
+	// floor and the ceiling (D3D8Shim/Budget.h); no single resource larger
+	// than Config::maxResourceBytes (a hostile size refused, not zero-filled).
+	std::printf("-- the budget policy and the per-resource cap\n");
+	using d3d8shim::softwareBudgetFor;
+	const uint64_t G = uint64_t(1) << 30, M = uint64_t(1) << 20;
+	const d3d8shim::Config def;
+	check(def.softwareBudget == 12 * G && def.budgetPercent == 50 && def.budgetFloor == G && def.maxResourceBytes == 256 * M,
+		"the defaults: a 12 GiB ceiling, 50% of the available memory, a 1 GiB floor, 256 MiB per resource");
+	check(softwareBudgetFor(12 * G, 50, G, 10 * G) == 5 * G && softwareBudgetFor(12 * G, 50, G, 64 * G) == 12 * G
+		&& softwareBudgetFor(12 * G, 50, G, G) == G && softwareBudgetFor(12 * G, 50, G, 0) == 12 * G
+		&& softwareBudgetFor(12 * G, 0, G, 2 * G) == 12 * G && softwareBudgetFor(4 * M, 50, G, 64 * G) == 4 * M
+		&& softwareBudgetFor(12 * G, 50, G, UINT64_MAX) == 12 * G,
+		"softwareBudgetFor: 10 GiB available: 5 GiB; 64: the 12 GiB ceiling; 1: the 1 GiB floor; unknown (0) or a fixed "
+		"budget (percent 0): the ceiling; a ceiling below the floor wins; no overflow");
+	const uint64_t avail = d3d8shim::availableMemory();
+	std::printf("     this host: %llu MiB available, a device's budget %llu MiB\n", (unsigned long long)(avail >> 20),
+		(unsigned long long)(d3d8shim::softwareBudgetNow(def) >> 20));
+	check(d3d8shim::softwareBudgetNow(def) == softwareBudgetFor(def.softwareBudget, def.budgetPercent, def.budgetFloor, avail)
+		|| std::getenv("RTS_D3D8_SHIM_BUDGET_MIB"), "softwareBudgetNow: the policy over this host's available memory");
+	// The environment's override, exact; ignored unless a positive number.
+	::setenv("RTS_D3D8_SHIM_BUDGET_MIB", "64", 1);
+	const uint64_t overridden = d3d8shim::softwareBudgetNow(def);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	const UINT texMem = dev ? dev->GetAvailableTextureMem() : 0;
+	::setenv("RTS_D3D8_SHIM_BUDGET_MIB", "0", 1);
+	const uint64_t zero = d3d8shim::softwareBudgetNow(def);
+	::setenv("RTS_D3D8_SHIM_BUDGET_MIB", "64x", 1);
+	const uint64_t junk = d3d8shim::softwareBudgetNow(def);
+	::unsetenv("RTS_D3D8_SHIM_BUDGET_MIB");
+	const uint64_t policy = d3d8shim::softwareBudgetNow(def);
+	check(overridden == 64 * M && texMem > 0 && texMem <= 64 * M && zero == policy && junk == policy,
+		"RTS_D3D8_SHIM_BUDGET_MIB=64: a 64 MiB budget (GetAvailableTextureMem within it); 0 or not a number: ignored");
+	if (dev)
+		dev->Release();
+	d3d->Release();
+	{
+		// A 4 GiB vertex buffer on a device with the 12 GiB ceiling as its
+		// budget (budgetPercent 0): refused by the cap before anything is
+		// allocated for it (with the budget alone it was created and
+		// zero-filled).
+		d3d8shim::Config ceiling;
+		ceiling.budgetPercent = 0;
+		d3d8shim::setConfig(ceiling);
+		d3d = Direct3DCreate8(D3D_SDK_VERSION);
+		dev = createDevice(d3d, 32, 32);
+		IDirect3DVertexBuffer8 *vb = nullptr;
+		IDirect3DIndexBuffer8 *ib = nullptr;
+		alloc_inject::resetLargest();
+		alloc_inject::setLimit(size_t(64) << 20);	// a request past the cap fails rather than taking 4 GiB
+		const HRESULT vh = dev->CreateVertexBuffer(0xffffffffu, 0, 0, D3DPOOL_MANAGED, &vb);
+		const HRESULT ih = dev->CreateIndexBuffer(0xfffffffeu, 0, D3DFMT_INDEX16, D3DPOOL_SYSTEMMEM, &ib);
+		alloc_inject::setLimit(SIZE_MAX);
+		check(vh == D3DERR_OUTOFVIDEOMEMORY && ih == D3DERR_OUTOFVIDEOMEMORY && !vb && !ib && alloc_inject::largest() < M,
+			"a 12 GiB budget: CreateVertexBuffer(0xffffffff), CreateIndexBuffer(0xfffffffe): D3DERR_OUTOFVIDEOMEMORY by the "
+			"cap, nothing large requested");
+		check(dev->Release() == 0 && d3d->Release() == 0, "(released)");
+	}
+	// The cap, set to 1 MiB: a resource of exactly 1 MiB is created, one
+	// byte (or one level, or one face) more is not.
+	d3d8shim::Config small;
+	small.maxResourceBytes = M;
+	d3d8shim::setConfig(small);
+	d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	dev = createDevice(d3d, 32, 32);
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	IDirect3DTexture8 *t = nullptr;
+	IDirect3DCubeTexture8 *cube = nullptr;
+	IDirect3DVolumeTexture8 *vol = nullptr;
+	IDirect3DSurface8 *img = nullptr;
+	check(dev->CreateVertexBuffer(UINT(M), 0, 0, D3DPOOL_MANAGED, &vb) == D3D_OK && vb->Release() == 0
+		&& dev->CreateVertexBuffer(UINT(M) + 1, 0, 0, D3DPOOL_MANAGED, &vb) == D3DERR_OUTOFVIDEOMEMORY
+		&& dev->CreateIndexBuffer(UINT(M) + 2, 0, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib) == D3DERR_OUTOFVIDEOMEMORY,
+		"maxResourceBytes 1 MiB: a 1 MiB vertex buffer created; 1 MiB + 1 (and an index buffer past it) refused");
+	check(dev->CreateTexture(512, 512, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3D_OK && t->Release() == 0
+		&& dev->CreateTexture(512, 512, 2, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3DERR_OUTOFVIDEOMEMORY
+		&& dev->CreateTexture(1024, 256, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3D_OK && t->Release() == 0
+		&& dev->CreateTexture(1024, 257, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3DERR_OUTOFVIDEOMEMORY,
+		"a 512 x 512 A8R8G8B8 level (1 MiB) created; with its second level, or one row more, refused");
+	check(dev->CreateCubeTexture(128, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube) == D3D_OK && cube->Release() == 0
+		&& dev->CreateCubeTexture(256, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube) == D3DERR_OUTOFVIDEOMEMORY
+		&& dev->CreateVolumeTexture(64, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol) == D3D_OK && vol->Release() == 0
+		&& dev->CreateVolumeTexture(64, 64, 65, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol) == D3DERR_OUTOFVIDEOMEMORY,
+		"a cube's six faces and a volume's depth count: 128 (384 KiB) and 64^3 (1 MiB) created, 256 and 64 x 64 x 65 refused");
+	check(dev->CreateImageSurface(512, 512, D3DFMT_A8R8G8B8, &img) == D3D_OK && img->Release() == 0
+		&& dev->CreateImageSurface(512, 513, D3DFMT_A8R8G8B8, &img) == D3DERR_OUTOFVIDEOMEMORY
+		&& dev->CreateRenderTarget(512, 513, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &img) == D3DERR_OUTOFVIDEOMEMORY,
+		"surfaces likewise: 512 x 512 created, 512 x 513 refused (image surface, render target)");
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+	defaultConfig();
 }
 
 // --- Hand-worked checks the mutation run asked for --------------------------------
@@ -3198,6 +3300,7 @@ int main(int argc, char **argv)
 		testStreams();
 		testOutOfMemory();
 		testDefaultBudget();
+		testBudgetPolicy();
 		testHandWorked();
 		testLocks();
 		testLockRects();

@@ -187,6 +187,8 @@ private:
 		D3DFORMAT format, D3DPOOL pool, TextureCore *&out);
 	/// What a creation the backend refused answers (Device8.cpp says why).
 	static HRESULT outOfMemory();
+	/// Whether BYTES exceeds Config::maxResourceBytes (a single resource).
+	bool exceedsResourceCap(uint64_t bytes) const;
 	/// The implicit surfaces over the backend's buffers (owned by the
 	/// device; may throw std::bad_alloc, leaving none).
 	void createImplicitSurfaces();

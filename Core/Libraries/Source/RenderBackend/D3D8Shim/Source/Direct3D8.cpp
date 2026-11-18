@@ -25,6 +25,7 @@
 #include "RenderBackend/Software.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <new>
 
@@ -60,6 +61,40 @@ bool backBufferMatches(D3DFORMAT display, D3DFORMAT back)
 }
 
 } // namespace
+
+uint64_t availableMemory()
+{
+	// Linux's estimate of the memory available for new allocations without
+	// swapping (page cache that can be dropped included). Elsewhere: unknown.
+	FILE *f = std::fopen("/proc/meminfo", "r");
+	if (!f)
+		return 0;
+	char line[256];
+	uint64_t kib = 0;
+	while (std::fgets(line, sizeof(line), f))
+	{
+		unsigned long long v = 0;
+		if (std::sscanf(line, "MemAvailable: %llu kB", &v) == 1)
+		{
+			kib = v;
+			break;
+		}
+	}
+	std::fclose(f);
+	return kib > (UINT64_MAX >> 10) ? UINT64_MAX : kib << 10;
+}
+
+uint64_t softwareBudgetNow(const Config &config)
+{
+	if (const char *env = std::getenv("RTS_D3D8_SHIM_BUDGET_MIB"))
+	{
+		char *end = nullptr;
+		const unsigned long long mib = std::strtoull(env, &end, 10);
+		if (end && end != env && !*end && mib > 0 && mib <= (UINT64_MAX >> 20))
+			return uint64_t(mib) << 20;
+	}
+	return softwareBudgetFor(config.softwareBudget, config.budgetPercent, config.budgetFloor, availableMemory());
+}
 
 /// The default backend: a software device presenting PARAMS' buffers.
 std::unique_ptr<rb::Device> softwareBackend(const rb::PresentParams &params, uint64_t budget)
@@ -444,7 +479,7 @@ std::unique_ptr<rb::Device> Direct3D8::createBackend(const rb::PresentParams &pa
 	try
 	{
 		std::unique_ptr<rb::Device> device = m_config.factory ? m_config.factory(params)
-															  : softwareBackend(params, m_config.softwareBudget);
+															  : softwareBackend(params, softwareBudgetNow(m_config));
 		if (!device || !device->backBuffer().valid())
 			return nullptr;
 		const rb::TextureDesc d = device->textureDesc(device->backBuffer());
@@ -518,7 +553,7 @@ IDirect3D8 *WINAPI Direct3DCreate8(UINT sdkVersion)
 	try
 	{
 		std::unique_ptr<rb::Device> adapter = config.factory ? config.factory(p)
-			: d3d8shim::softwareBackend(p, config.softwareBudget);
+			: d3d8shim::softwareBackend(p, d3d8shim::softwareBudgetNow(config));
 		if (!adapter)
 			return nullptr;
 		return new d3d8shim::Direct3D8(config, std::move(adapter));

@@ -6,7 +6,8 @@
 #
 # defines, with RTS_BUILD_RENDER_BACKEND on, the static library
 # rts_render_backend (standard C++17, no platform or WW3D2 dependency) and,
-# natively, rts_d3d8_shim (D3D8Shim/D3D8Shim.cmake).
+# natively, rts_d3d8_shim (D3D8Shim/D3D8Shim.cmake) and, with
+# RTS_BUILD_RENDER_BACKEND_GL, rts_render_backend_gl (GL/GL.cmake).
 
 option(RTS_BUILD_RENDER_BACKEND "Native builds: the render backend interface, its offscreen software reference backend and the D3D8 compatibility shim" OFF)
 
@@ -29,3 +30,6 @@ if(RTS_BUILD_RENDER_BACKEND AND NOT TARGET rts_render_backend)
  # builds only; D3D8Shim/D3D8Shim.cmake).
  include(${rts_render_backend_root}/D3D8Shim/D3D8Shim.cmake)
 endif()
+# The OpenGL 3.3 core backend (GL/GL.cmake: RTS_BUILD_RENDER_BACKEND_GL, off by
+# default, native builds only).
+include(${CMAKE_CURRENT_LIST_DIR}/GL/GL.cmake)

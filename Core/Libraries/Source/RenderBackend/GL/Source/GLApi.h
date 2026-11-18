@@ -340,6 +340,8 @@ enum : GLenum
 	X(void, DebugMessageCallback, (GLDEBUGPROC cb, const void *user), (cb, user)) \
 	X(void, DebugMessageControl, (GLenum s, GLenum t, GLenum sev, GLsizei n, const GLuint *ids, GLboolean e), (s, t, sev, n, ids, e))
 
+struct GLApi;
+
 /// A loaded entry point: calls it and, when the table checks, glGetError
 /// after it (every error counted with the call's name).
 
@@ -383,7 +385,7 @@ template <class R, class... A> inline R Entry<R (RB_GLAPIENTRY *)(A...)>::operat
 	else
 	{
 		R r = fn(a...);
-		if (api->check && fn != api->GetError.fn)
+		if (api->check && static_cast<const void *>(this) != static_cast<const void *>(&api->GetError))
 			api->drainErrors(name);
 		return r;
 	}

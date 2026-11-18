@@ -4044,3 +4044,167 @@ all of it its Windows replay test. No pin changed.
   shim (no shim test is labelled `thread`).
 - The next step is unchanged: link the renderer and run the real
   `DX8Wrapper` over the shim (the design's section 9, "Next step").
+
+## Batch 36: the OpenGL 3.3 core backend, phase 3c (2026-11-18)
+
+`rb::Device` on OpenGL 3.3 core through SDL3 (renderer-backend-design.md,
+section 11, is the full account: contexts on this machine, how it works,
+the tests and the image statistics, where the design was wrong, the next
+step). On the branch `t3/opengl-render-backend` from 195da1226 (the tip of
+`port/64bit-review-fixes` then, with batch 35's shim commits
+7430c853b..195da1226, recorded separately); new files under
+`Core/Libraries/Source/RenderBackend/GL`, `Include/RenderBackend/GL.h`,
+`RenderBackend.cmake`'s include of `GL/GL.cmake`, Tests/Native and docs.
+The new option `RTS_BUILD_RENDER_BACKEND_GL` is off by default and needs
+`RTS_BUILD_RENDER_BACKEND` and SDL3. HOME, XDG_* and TMPDIR in
+build/b36-runs/home for every run; the installs were only read. Commits
+f6d8ec66d..c8f26018d and the docs commits.
+
+### Results
+
+- **GL contexts here** (nothing installed): SDL's offscreen driver over EGL
+  gives GL 3.3 core contexts on NVIDIA (RTX 3090, 615.78.08), radeonsi (Mesa
+  26.2.5), llvmpipe (LLVM 23.1.3) and softpipe; SDL's dummy driver has no GL.
+  The tests use llvmpipe and exit 77 without a context.
+- **Coverage:** every `rb::Device` method, with the software device's
+  decisions for every argument (the same refusals, handles, defaults, lock
+  rules and budget charges); the fixed-function pipeline in generated GLSL
+  (section 4's rows: FVF fetch with XYZRHW, D3D8 lighting with all three
+  light types, specular and material sources, TCI generation and texture
+  transforms, PROJECTED, the 8-stage combiner with all 26 operations,
+  TEMP and bump mapping, vertex and table fog in three modes and range fog,
+  the alpha test, ZBIAS) and GL state for blending (13 factors, 5
+  operations), depth, stencil, culling, clip planes, the D3D viewport and
+  depth range, colour write masks; textures of every format (DXT through
+  S3TC or decoded), cube and volume maps, all address modes, mipmaps with
+  the software device's analytic level of detail; render targets of all
+  seven formats in their own bits, depth-stencil surfaces, `readPixels`,
+  copies, locks valid across frames and threads, dynamic buffers with
+  DISCARD / NOOVERWRITE; `present()` into a window of the caller's. Beyond
+  the software device: points with size, scale and sprites, lines,
+  wireframe and point fill. Not emulated, counted as the software device
+  counts them: vertex and pixel shaders, vertex blending, WRAPn, cubic
+  filters.
+- **Image differences against the software device** (llvmpipe): identical
+  in the flat scenes (the software test's cases, fog modes, cube and volume
+  maps, bump mapping, every texture format, DXT decoded); one 8-bit step in
+  the lit, filtered and blended ones (blending in 8 bits, fixed-point filter
+  weights, GLSL `pow`); one step of a 16-bit target's own precision in
+  16-bit targets (llvmpipe truncates when packing); the composite 648 of
+  9216 pixels, 607 by 1, 1 by 2 and 40 at texel-boundary ties of its
+  point-sampled ring. The table with each scene's tolerance and reason is in
+  section 11. The composite's recorded command stream equals the software
+  device's (96 lines, readPixels digests aside).
+- **Findings** (section 11): with `ARB_clip_control`'s upper-left origin,
+  Mesa's rasterizer gives top-edge pixel centres away (so clip control is
+  used for the 0..1 depth range only and the programs flip y); the software
+  device's 1/16-pixel snap and analytic LOD had to be reproduced in the
+  programs to bring edges and far mip levels to it (1151 differing composite
+  pixels before, 648 after); SDL's offscreen EGL setup is refused after 188
+  load cycles in one process; Mesa validates the draw framebuffer in
+  `glReadPixels`; the software device adds `MAXMIPLEVEL` to the computed
+  level where D3D8 documents a clamp (left as it is, GL follows it).
+
+### Tests
+
+Four new ctests with the option on (Tests/Native/render_backend_gl.cmake,
+d3d8_shim.cmake):
+`native_render_backend_gl` (498 checks: the differential scenes in both GL
+conventions, the composite's stream, GL-only features, 12 x 1500 lockstep
+calls, the cross-thread lock, the window), `native_render_backend_gl_threads`
+(label `thread`: the cross-thread lock alone, for the TSan tree) and
+`native_render_backend_gl_long` (label `long`: 100 x 3000 lockstep calls)
+and `native_d3d8_shim_composite_gl` (the composite as D3D8 calls through the
+shim onto a GL device: the software run's backend calls, the image within
+tolerance). LeakSanitizer suppressions for the GL stack's own allocations
+(Mesa, LLVM, glvnd, EGL, SDL: Data/render_backend_gl.lsan.supp; the tests
+hold SDL's GL library so that Mesa is still loaded, and nameable, when
+LeakSanitizer looks) and ThreadSanitizer suppressions for llvmpipe's and
+LLVM's own synchronization (Data/render_backend_gl.tsan.supp: without
+them TSan reported pthread_mutex_destroy / pthread_cond_destroy of
+llvmpipe's fences racing with its rasterizer threads in 7 of 20 runs of the
+`thread` test, then an LLVM JIT lock-order inversion; with them 20 of 20
+clean, and a mutant writing the locked texels from the main thread while
+the writer thread writes them is still reported, in the test's own frame). The software device's
+`native_render_backend` is unchanged (171 checks, the pins): its helpers and
+composite scene moved into `render_backend_scenes.h`, shared with the GL
+test.
+
+What the checks caught while this was written (each fixed, then the check
+passed): the upper-left origin's fill rule (4 pixels of the fill-rule
+triangle, 15 of the shading scene, 6 of the culling scene), the 1/16 snap
+and the analytic LOD (above), a test bug drawing random arguments per
+device, a readPixels of a locked level (undefined; the software device
+answers from its decoded cache), a copy carrying rendered pixels into a
+compared texture, Mesa's STATIC_DRAW performance warning on lockable
+buffers (all buffers are DYNAMIC_DRAW now), the framebuffer validation
+above, SDL's EGL limit (found by a segfault in the long run, then ASan:
+the test did not check device creation).
+
+### Windows text
+
+Only new files, the default-off option's CMake (`RenderBackend.cmake`'s
+include of `GL/GL.cmake`, which returns unless the option is on and fails
+on `WIN32`), Tests/Native and docs changed. MinGW i686 `-E -P` of all 2035
+units of a debug and a release tree with Generals on (`mingw-w64-i686-debug`,
+`mingw-w64-i686`; generated files made, `check_git
+core_browserdispatchwin core_browserenginewin`), configured from this
+worktree at c8f26018d and from a copy of 195da1226 (`git archive` into
+/var/tmp, configured there with the same `gitinfo.cpp`), every unit hashed
+with each checkout's source and build directories replaced by placeholders
+(`__FILE__` expands to absolute paths; `Tests/Native/tools/windows_epp_hash.py`
+over rewritten commands mixed the two checkouts through the precompiled
+header, so the comparison script was build/b36-runs/epp/compare.py): all
+2035 units of each tree identical but one WinMain unit per tree, by
+`__TIME__` (the same size; identical when preprocessed again within one
+second); no compile command names Tests/Native or RenderBackend. The trees
+were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`) in trees made
+for this batch, two at a time and deleted after their runs (build/b36-asan,
+-rel, -clang, -tsan: `linux-amd64-asan`, `linux-amd64-release`,
+`linux-amd64-clang-asan`, `linux-amd64-tsan` with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON
+-DRTS_BUILD_RENDER_BACKEND_GL=ON`; build/b36-default,
+`linux-amd64-experimental` with every option off but the foundation tests,
+so the render backend and GL off); builds `-j8`; HOME, XDG_* and TMPDIR in
+build/b36-runs/home, installs named by `RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | abb8a9be4 | 120 of 120 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | abb8a9be4 | 120 of 120 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | abb8a9be4 | 123 of 123 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | c8f26018d | 7 of 7 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | c8f26018d | 83 of 83 | 0 | 0 |
+
+The trees with the option on have four tests more than without it
+(`native_render_backend_gl`, `_threads`, `_long`, `native_d3d8_shim_composite_gl`);
+TSan's `thread` label one more (`native_render_backend_gl_threads`).
+c8f26018d after abb8a9be4 changes only the GL tests' environment (the TSan
+suppression file); the three trees run at abb8a9be4 were not rerun.
+The default tree's matrix run was stopped by the session's 30-minute limit
+for background commands after 81 of its 83 tests (all passed); the two left,
+`native_engine_link_check` and `native_retail_zh_windows_replays` (2566 s,
+unoptimized), were run alone afterwards and passed. A configure with
+`RTS_BUILD_RENDER_BACKEND_GL=ON` and the backend off fails with "needs
+RTS_BUILD_RENDER_BACKEND=ON". The GL tests pass with the same image
+statistics at -O1, -O2 and under both ASan builds (llvmpipe is
+deterministic run to run); `native_render_backend_gl` takes 1.8 s at -O2,
+20 s under GCC ASan; the long lockstep 7 s and 155 s.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not verified: a display (the window path ran under SDL's offscreen
+  driver), any Windows or Direct3D 8 run, performance (no GL state cache),
+  the hardware drivers' images within the llvmpipe tolerances (they pass the
+  GL error checks; 31 and 24 of 478 checks fail on NVIDIA and radeonsi for
+  rounding and point placement).
+- Next: an SDL3 window and this backend under the real W3DDisplay (the
+  shim's factory returning a GL device on the window; section 9's link
+  groups first), and before that the shim's wrapper sequence over a GL
+  device (the composite already runs there).

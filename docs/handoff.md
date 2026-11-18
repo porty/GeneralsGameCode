@@ -336,6 +336,11 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 36: see `headless-milestone.md`, batch 36 (GCC and Clang
+ASan+UBSan 120 of 120, GCC -O2 123 of 123, TSan `thread` 7 of 7, default
+options 83 of 83, 0 skipped anywhere, with `--long`; four more tests with
+`RTS_BUILD_RENDER_BACKEND_GL=ON`); Windows `-E -P` of all 2035 units of both
+MinGW trees identical to 195da1226 but `__TIME__` in WinMain.
 Tests at batch 32: see `headless-milestone.md`, batch 32, for the counts
 (the batch 31 trees rebuilt; one more test, `native_render_backend_fuzz_long`,
 label `long`, which `ctest_matrix.sh` now leaves out unless `--long` is

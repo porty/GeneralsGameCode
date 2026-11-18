@@ -1556,6 +1556,13 @@ llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
   error.
 - After every scene: no GL error, no `KHR_debug` message of medium or high
   severity, no shader log, no failed program.
+- Sanitizers: the GL tests run in the GCC and Clang ASan+UBSan trees with
+  leak detection (Mesa's, LLVM's, glvnd's and SDL's own allocations
+  suppressed by library: Data/render_backend_gl.lsan.supp) and the `thread`
+  test in the TSan tree, with llvmpipe's and LLVM's internal
+  synchronization suppressed (Data/render_backend_gl.tsan.supp: TSan cannot
+  see the driver's atomics and reported its fence mutexes in 7 of 20 runs;
+  a race planted in the test's own memory is still reported).
 
 Image differences on llvmpipe (both conventions alike; worst image of each
 scene; "max" is the largest channel difference):

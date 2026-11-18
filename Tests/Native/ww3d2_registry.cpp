@@ -376,6 +376,11 @@ int runPhase(const std::string &name, const std::string &dir)
 {
 	if (name == "use")
 		inMemory();
+	else if (name == "use-unread")
+	{
+		inMemory();
+		check(!RegistryClass::Exists("SOFTWARE\\Linked"), "nothing is read through a link at RTS_REGISTRY_FILE");
+	}
 	else if (name == "write")
 		writeFidelity();
 	else if (name == "read")
@@ -444,7 +449,7 @@ void driver(const std::string &dir)
 	const std::string link = dir + "/link.reg";
 	writeAll(target, "RTS native registry 1\nK SOFTWARE\\Linked\n");
 	::symlink(target.c_str(), link.c_str());
-	phase("use", dir, link);
+	phase("use-unread", dir, link);
 	check(readAll(target) == "RTS native registry 1\nK SOFTWARE\\Linked\n" && ::lstat(link.c_str(), &st) == 0 && S_ISLNK(st.st_mode),
 		"a link as the backing file: neither it nor its target is written");
 

@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -405,7 +406,16 @@ int main(int argc, char **argv)
 
 	// --- 2. The real renderer ---------------------------------------------------
 	d3d8shim::Config config = d3d8shim::config();
-	const uint64_t budget = config.softwareBudget;
+	// The budget the shim's own factory would give (D3D8Shim/Budget.h: a share
+	// of the host's available memory within the floor and the ceiling, or
+	// RTS_D3D8_SHIM_BUDGET_MIB), not the ceiling: the engine's devices get the
+	// policy's budget, so this one does too.
+	const uint64_t budget = d3d8shim::softwareBudgetNow(config);
+	std::printf("software budget %.0f MiB (available %.0f MiB)\n", double(budget) / 1048576.0,
+		double(d3d8shim::availableMemory()) / 1048576.0);
+	if (const char *env = std::getenv("RTS_D3D8_SHIM_BUDGET_MIB"))
+		check(budget == uint64_t(std::strtoull(env, nullptr, 10)) << 20,
+			std::string("the software budget is RTS_D3D8_SHIM_BUDGET_MIB's ") + env + " MiB");
 	config.adapterWidth = kSize;
 	config.adapterHeight = kSize;
 	config.factory = [budget](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {

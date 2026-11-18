@@ -68,6 +68,17 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_out)
  set_tests_properties(native_retail_${game}_ww3d2_render PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
   ENVIRONMENT "${rts_ww3d2_ubsan}" FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+ # The same at the budget policy's floor (D3D8Shim/Budget.h: 1 GiB, what a host
+ # with 2 GiB or less available gets): the default run's budget depends on the
+ # host's available memory, this one does not, and both must give the pins.
+ if(game STREQUAL "zh")
+  add_test(NAME native_retail_${game}_ww3d2_render_floor
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${model_game} $<TARGET_FILE:${exe}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_floor ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_floor_out)
+  set_tests_properties(native_retail_${game}_ww3d2_render_floor PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_ww3d2_ubsan};RTS_D3D8_SHIM_BUDGET_MIB=1024" FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+ endif()
 endfunction()
 
 # The native RegistryClass (WW3D2Native/Registry.cpp) compiled into a program

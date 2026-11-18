@@ -3868,7 +3868,7 @@ and the backend's tests passed in the GCC ASan tree before any fix.
 | A3 (Astra P1): another device's texture bound, released, its device released, unbound: use-after-free in `~TextureStorage` | another device's resources refused before any state change in all eight methods that take one (20ce68525) | that sequence and each method: ASan heap-use-after-free before |
 | A2 (Astra P1), Fable #3: `GetBackBuffer`, `LockRect`, `Reset` freed the locked allocation | `Reset` answers `D3DERR_DEVICELOST` while the application holds (or has locked) an implicit surface or a default-pool resource, `D3DERR_INVALIDCALL` for invalid parameters, both leaving `DEVICENOTRESET`, refusing before any binding or the backend is touched; bound-only resources do not block it; the back buffer's lockability follows the new flags (7c5033ae3) | Wine's `test_reset` cases: ASan heap-use-after-free through the lock pointer before; the `--wrapper` sequence expected `DEVICELOST` |
 | F1 (Fable, High): `SetStreamSource(1, null, 0)`, which `Apply_Render_State_Changes` issues on every vertex buffer change, failed (a `WWASSERT` in debug builds) | streams 0-15 accept a null buffer (no backend call where the backend has no stream), a buffer only on the backend's; unbinding keeps the reported stride (Wine's `test_set_stream_source`) (3291aa65a) | `streams` over a recorded device and the `--wrapper` sequence with the stream-1 unbinds: both fail before |
-| A4 (Astra P1), Fable #5: 32-bit DXT rounding and unchecked products (`levelBytes` 0 for 2^32 - 1 and 2^31 squares), `std::length_error` out of `D3DXCreateTextureFromFileExA`, a `.tga`'s 17 GB buffer allocated before its size check | `levelBytes` in 64 bits, saturating; level sizes compared without sums; images over the caps refused; a `.tga`'s claim checked against its bytes before allocating; files over 512 MiB not read; every D3DX entry point turns exceptions into HRESULTs, leaving no lock or reference behind (03b0df34d) | `D3DX: image files` with an `operator new` that records and can refuse large requests: `std::length_error` terminated the test before |
+| A4 (Astra P1), Fable #5: 32-bit DXT rounding and unchecked products (`levelBytes` 0 for 2^32 - 1 and 2^31 squares), `std::length_error` out of `D3DXCreateTextureFromFileExA`, a `.tga`'s 17 GB buffer allocated before its size check | `levelBytes` in 64 bits, saturating; level sizes compared without sums; images over the caps refused; a `.tga`'s claim checked against its bytes before allocating; files over 512 MiB not read; every D3DX entry point turns exceptions into HRESULTs (03b0df34d; the claim "leaving no lock or reference behind" made here did not hold: a texture whose construction threw kept its device referenced, and D3DXAssembleShader let std::bad_alloc out; corrected in batch 34b) | `D3DX: image files` with an `operator new` that records and can refuse large requests: `std::length_error` terminated the test before |
 | A5 (Astra P1), Fable #8: `mov r4294967296, c99999` assembled; out-of-range registers, `def_sat`, contradictory shifts accepted | numbers parsed without narrowing; ranges per version; operand classes; `def`; one shift, one `_sat`, the version's modifiers (99598bebb) | 26 sources refused (all assembled before) |
 | F4 (Fable): budget refusals of managed and system-memory creations were `E_OUTOFMEMORY` (no engine retry); 1 GiB held 38 1024 x 1024 chains | `D3DERR_OUTOFVIDEOMEMORY` in every pool (8c1a2a38d); the retail textures measured and the default set to 12 GiB (3d52fde7a) | `creations beyond the backend's memory budget` (four failures before); `the default software budget` (38 created before); `native_retail_{zh,generals}_texture_footprint` fail against 1 GiB |
 | F8 (Fable): 2D texture lock rectangles validated (D3D8 does not); a failed surface lock left the struct; dynamic managed buffers accepted | Wine's `test_lockrect_invalid` rules (2D levels unvalidated, refused only where a span would leave the level's memory; surfaces and cube faces validated and zeroed; unlock of an unlocked 2D level `D3D_OK`); dynamic managed buffers refused (a22892de2) | `lock rectangles` and the buffer creation checks: seven failures before |
@@ -4044,3 +4044,357 @@ all of it its Windows replay test. No pin changed.
   shim (no shim test is labelled `thread`).
 - The next step is unchanged: link the renderer and run the real
   `DX8Wrapper` over the shim (the design's section 9, "Next step").
+
+## Batch 34b: the review fixes for batch 34, the D3D8 shim (2026-11-18)
+
+Fable 5.2 and Astra reviewed batch 34 (the D3D8 shim's review fixes,
+merged into `port/64bit-review-fixes` at 2ef93f43c). This batch fixes every
+finding, each with a check that fails before the fix, on
+`port/64bit-review-fixes` itself (not pushed); numbered 34b so as not to
+collide with the stage-2 work (linking WW3D2 over the shim) going on in
+parallel on another branch. Changes only in
+`Core/Libraries/Source/RenderBackend/D3D8Shim`, Tests/Native and docs; HOME,
+XDG_* and TMPDIR in build/s34b-runs/home (`build/s34b-runs/env.sh`); the
+installs were only read. Commits 7430c853b..669e75c93 and this docs commit.
+
+| Commit | What |
+| --- | --- |
+| 7430c853b | `Tests/Native/alloc_inject.{h,cpp}`: a reusable allocation-failure injection harness (below); `native_d3d8_shim_test` uses it for its size-claim checks |
+| 48bc9b137 | findings 1 and 2: failed constructions give back their references; no exception leaves the API; `native_d3d8_shim_inject` |
+| cbdee173c | finding 4: private data takes an entry out of its store before releasing its object |
+| f9ec2b270 | finding 5: a `.dds` FourCC checked as an integer before it becomes a `D3DFORMAT` |
+| d8a2d0798 | finding 3: checks for the review's surviving mutants, the two hostile files; D3DX's cube edge within both caps limits; files over 512 MiB refused by their size |
+| 9cd61766e | finding 6: the assembler's per-instruction source rules, empty masks, ps.1.4 selectors, `c[n]`; its operand table and fuzz; `native_retail_d3d8_shim_shaders` |
+| 195da1226 | finding 7: the budget a share of the available memory (`D3D8Shim/Budget.h`), a per-resource cap; the footprint tests against the policy |
+| 707b09a9f | finding 8: the OpenAL stalled-update check hands off to the refill thread |
+| 669e75c93 | finding 3: the review's 70 mutants and batch 34b's reverts in `d3d8_shim_mutants.py`; the p10 check on a recorded device |
+
+### The findings and their fixes
+
+| Finding | Fix | Check (fails before the fix) |
+| --- | --- | --- |
+| 1 (Medium, Fable): failed construction leaked references: a texture registered with its device in `ResourceCore`'s constructor, then its storage threw: the device stayed referenced, a default-pool one blocked `Reset` for good (the three texture creations in every pool, the D3DX creators, `D3DXCreateTextureFromFileExA`, `CreateAdditionalSwapChain`); `Device8`'s constructor referenced its `IDirect3D8` before the implicit surfaces, which may throw (6 of 20 points), and leaked the back buffer's object | `~ResourceCore` gives back the constructor's registration when the object dies still holding its initial reference; `Device8` references its parent last and holds the implicit surfaces in `unique_ptr` (a `TextureStorage` `ownsHandle` flag: the backend's buffers are not the storage's) | `native_d3d8_shim_inject` (below): before, 47 of its 55 scenarios fail (GCC ASan), e.g. "CreateTexture, default pool: allocation 9 failing: the device's reference count is 2, was 1"; "CreateDevice: IDirect3D8 releases to 1, not 0" |
+| 2 (Medium, Fable): `std::bad_alloc` left the API from `CreateVertexBuffer` / `CreateIndexBuffer` and `createStorage` (the backend's buffer or texture leaked), the three surface creations, `CreateAdditionalSwapChain`, `Reset` gaining an automatic depth surface (after the backend had reset), `SetTransform` / `MultiplyTransform` of `D3DTS_WORLDMATRIX(n)`, shader creation (the backend's shader leaked), the first `GetSurfaceLevel` / `GetCubeMapSurface` / `GetVolumeLevel`, `D3DXAssembleShader` at every allocation | D3DX's `guarded()` moved to `Objects.h` and put on all of them; backend handles destroyed when the object owning them was not made; `Reset` makes the depth surface's object before it changes anything (`replace()` allocates nothing for one level); a shader the backend refuses after the shim's own parse is `D3DERR_OUTOFVIDEOMEMORY`; the documents' wrong claims corrected (`renderer-backend-design.md` "Every D3DX function...", batch 34's "leaving no lock or reference behind") | the same test: "an exception left the call" in 20 scenarios before (the buffers, surfaces, swap chain, transforms, parts, the assembler at every point); the shaders answered `D3DERR_INVALIDCALL` |
+| 3 (Medium, Fable): 25 of the review's 70 independent mutants survived under ASan (26 at -O2), two of them real heap overflows with hostile files | checks per surviving mutant (`testMutationSurvivors`, `testHostileFiles`, the assembler table); two code changes they found: D3DX's cube requirements squared to the larger clamped size (beyond the caps where their limits differ: now the smaller), and a file over 512 MiB was read up to the limit before being refused (now refused by its size first); `d3d8_shim_mutants.py` gains the 70 and batch 34b's reverts, says what it covers, and checks its patterns (`--check`) | the mutation run below: every non-equivalent mutant killed |
+| 4 (Low, Fable): `PrivateData::free` released before erasing (a level surface holding its own texture: ASan heap-use-after-free at Resources8.cpp:130; a re-entrant object freeing another tag: the wrong entry erased, a dangling pointer released later, :140); `clear()` and `set()` likewise | `take()` moves the object out and erases the entry; the object is released last, nothing of the store touched after; `clear()` empties the store first; `set()` puts the new entry in before the old object goes | 'private data: the entry out of the store before its object is released': ASan heap-use-after-free before; at -O2 (that case left out) five failures |
+| 5 (Low, Fable): a `.dds` FourCC at or above 0x80000000 converted to `D3DFORMAT` (UBSan at D3DX8.cpp:588, GCC and Clang) | compared as an integer first (`<= D3DFMT_FORCE_DWORD`) | FourCC 0x80000001 and 0xffffffff files: "runtime error: load of value 2147483649" before |
+| 6 (Low, Astra #3 and Fable): sources not checked per instruction (`texld r0, c0`, `texbem t0, t1`, `mov r0, t0` in ps.1.4 ...), empty write masks accepted, valid ps.1.4 selectors refused | the D3D8 pixel shader reference's rules (`D3DXAssemble.cpp`'s header lists them; renderer-backend-design.md section 9); empty masks refused; selectors `.xyz` / `.xyw` with `_dz` / `_dw`; two- and three-component swizzles replicate their last (vs.1.1: the retail `wave.vso` encodes `.xy` as x y y y); `c[n]` | a table of 43 sources: 25 of the first 42 failed before (the 43rd, vs.1.1's two-component swizzles, added later, is refused by the old code: "invalid swizzle"); the fuzz; `native_retail_d3d8_shim_shaders`: 18 compiled shaders validate, 17 sources assemble to the retail tokens word for word (`wave.nvv` refused before: its `.xy` swizzles and `c[n]`) |
+| 7 (Note, Fable): the 12 GiB budget is a ceiling on charges, not memory: `CreateVertexBuffer(0xffffffff)` zero-filled 4 GiB; a host with less memory is killed rather than answered | a device's budget is 50% of `MemAvailable` at its creation, within 1 GiB and 12 GiB (`D3D8Shim/Budget.h`, `softwareBudgetFor`; `Config::budgetPercent` 0 for a fixed budget; `RTS_D3D8_SHIM_BUDGET_MIB` overrides); no single resource over `Config::maxResourceBytes`, 256 MiB (the engine's largest buffer: 65535 vertices of at most 256 bytes, 16 MiB; the largest texture the caps allow: 85.3 MiB) | 'the budget policy and the per-resource cap': hand-worked policy values, the override, `CreateVertexBuffer(0xffffffff)` on a 12 GiB budget refused with nothing large requested, the cap's edges (six failures with the cap disabled) |
+| 8 (Low, Fable): `native_openal_audio_threads` failed once in the Clang ASan tree under load | the stalled-update check waits, after each frame, until the refill thread has requeued the played buffers (up to 10 s; no further waits after a timeout) | 50 consecutive runs under load passed (below); the original failure was not reproduced |
+
+### The injection harness
+
+`Tests/Native/alloc_inject.h` / `.cpp` replace a test executable's
+`operator new` / `delete` (link into one executable, never a library):
+they count live allocations (operator new minus delete: a leak check that
+works at -O2, not only under LeakSanitizer), refuse single requests above a
+limit and record the largest (what `d3d8_shim.cpp`'s own operator new did),
+and fail the Nth allocation made inside `Injector::call` with
+`std::bad_alloc`. `injectEach(scenario)` runs the scenario once as a warm-up
+(statics), once unarmed (N = 0: it must succeed), then with N = 1, 2, ...
+until a run in which no injected failure happened, so every allocation the
+calls under test make fails once, in its own run, with fresh objects (the
+scenario creates its `IDirect3D8` and device unarmed each time). A run fails
+when the scenario says so, when an exception left a call, or when it left
+an allocation live. `native_d3d8_shim_inject`'s scenarios check after each
+run: the call answered `D3D_OK` or an out-of-memory code (a few name
+another, e.g. `Reset` `D3DERR_INVALIDCALL` when the backend's reset fails),
+with its out pointer null on failure and no answer but `D3D_OK` unarmed;
+what it made releases to 0; the device's count is unchanged; `Reset` to the
+device's parameters succeeds (no default-pool count left); the backend's
+`memoryUsed()` is back within 256 bytes (8 bytes per handle number are
+charged for ever); the device and its `IDirect3D8` release to 0. 55
+scenarios, 670 injection points: `Direct3DCreate8`, `CreateDevice` (with and
+without a depth buffer), the three texture types in four pools/usages and a
+render target texture, both buffers in three pools, the three surface
+creations, a swap chain, two `Reset`s, the two world-matrix transforms, both
+shader kinds, the three first part accesses, private data, a palette,
+`Clear` with rectangles, `GetFrontBuffer`, the D3DX creators in two pools,
+four `D3DXCreateTextureFromFileExA` loads, `D3DXFilterTexture`,
+`D3DXLoadSurfaceFromSurface`, `D3DXAssembleShader` on four sources.
+
+### The mutation run
+
+`python3 -I Tests/Native/tools/d3d8_shim_mutants.py --config asan|o2 -j 6`
+(logs in build/s34b-runs/mut-asan, mut-o2; p10 and p16 rerun after the last
+commit in mut-*-fix): 158 mutants: batch 34's 62, Fable 5.2's 70 (the
+review's `mymut.py` / `mymut2.py`, their patterns brought up to the current
+source where this batch changed it) and 26 reverting this batch's fixes
+one at a time. "Before" is the review's own run of its 70 against the tests
+at 2ef93f43c (ASan; at -O2 n06 survived too). Documented survivors:
+`b34-a4-no-length-error` (as in batch 34), `n26` (the read loop's limit:
+behind this batch's size check, which `b34b-3-file-size-unchecked` removes),
+`p16` (UpdateTexture's level count: behind the extents check, where the
+wrapped level skip compares level 0 with a level past the chain, 0 x 0),
+`b34b-4-clear-in-place` (the store's destructor re-entered: no API sequence
+reaches it), and `b34b-5-fourcc-cast` at -O2 (UBSan only).
+
+| Mutant | Before (the review's run, ASan) | After, ASan | After, -O2 |
+| --- | --- | --- | --- |
+| r01-reset-keeps-lights | - | killed (unit) | killed (unit) |
+| r02-reset-keeps-material | - | killed (unit) | killed (unit) |
+| r03-reset-keeps-clip-planes | - | killed (unit) | killed (unit) |
+| r04-reset-keeps-vs-constants | - | killed (unit) | killed (unit) |
+| r05-reset-keeps-ps-constants | - | killed (unit) | killed (unit) |
+| r06-reset-keeps-scene | - | killed (unit) | killed (unit) |
+| r07-clip-plane-not-forwarded | - | killed (unit) | killed (unit) |
+| r08-gamma-not-forwarded | - | killed (unit) | killed (unit) |
+| r09-copyrects-origin | - | killed (unit) | killed (unit) |
+| r10-copyrects-same-surface | - | killed (unit) | killed (unit) |
+| r11-d3dx-no-mip-clamp | - | killed (unit) | killed (unit) |
+| r12-a4r4g4b4-alpha | - | killed (unit) | killed (unit) |
+| r13-dxt5-endpoints | - | killed (unit) | killed (unit) |
+| r14-tga-no-flip | - | killed (unit) | killed (unit) |
+| r15-dds-level-offset | - | killed (unit) | killed (unit) |
+| r16-asm-sat | - | killed (unit) | killed (unit) |
+| r17-asm-bx2 | - | killed (unit) | killed (unit) |
+| r18-asm-complement | - | killed (unit) | killed (unit) |
+| r19-caps-zbias | - | killed (unit) | killed (unit) |
+| r20-caps-fog | - | killed (unit) | killed (unit) |
+| r21-caps-stencil | - | killed (unit) | killed (unit) |
+| r22-adapter-vendor | - | killed (unit) | killed (unit) |
+| r23-adapter-device | - | killed (unit) | killed (unit) |
+| r24-clear-stencil-no-bits | - | killed (unit) | killed (unit) |
+| r25-present-rects-discard | - | killed (unit) | killed (unit) |
+| r26-muldiv-truncates | - | killed (unit) | killed (unit) |
+| r27-lstrcpyn-overruns | - | killed (unit) | killed (unit) |
+| r28-lightenable-no-default | - | killed (unit) | killed (unit) |
+| r29-up-keeps-stream | - | killed (unit+composite) | killed (unit+composite) |
+| r30-texture-not-held | - | killed (unit) | killed (unit) |
+| r31-viewport-unchecked | - | killed (unit) | killed (unit) |
+| b34-a1-first-word | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a1-release-first | - | killed (unit) | killed (unit) |
+| b34-f2-binds-counted | - | killed (unit) | killed (unit) |
+| b34-f2-destroyed-while-bound | - | killed (unit) | killed (unit) |
+| b34-a3-foreign-texture | - | killed (unit) | killed (unit) |
+| b34-a3-foreign-buffer | - | killed (unit) | killed (unit) |
+| b34-a3-foreign-surface | - | killed (unit) | killed (unit) |
+| b34-a2-implicit-not-checked | - | killed (unit) | killed (unit) |
+| b34-a2-invalidcall | - | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34-f1-stream1-refused | - | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34-f1-stride-cleared | - | killed (unit) | killed (unit) |
+| b34-a4-levelbytes-32bit | - | killed (unit) | killed (unit) |
+| b34-a4-levelbytes-wraps | - | killed (unit) | killed (unit) |
+| b34-a4-tga-claim-unchecked | - | killed (unit) | killed (unit) |
+| b34-a4-no-caps-extent | - | killed (unit) | killed (unit) |
+| b34-a4-exception-escapes | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a4-locked-on-failure | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a4-no-length-error | - | survives (documented) | survives (documented) |
+| b34-a5-number-wraps | - | killed (unit) | killed (unit) |
+| b34-a5-no-range | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a5-no-class | - | killed (unit) | killed (unit) |
+| b34-a5-two-shifts | - | killed (unit) | killed (unit) |
+| b34-a5-def-modifier | - | killed (unit) | killed (unit) |
+| b34-f4-e-outofmemory | - | killed (unit) | killed (unit) |
+| b34-f4-small-budget | - | killed (unit) | killed (unit) |
+| b34-f8-2d-validated | - | killed (unit) | killed (unit) |
+| b34-f8-span-unchecked | - | killed (unit) | killed (unit) |
+| b34-f8-not-zeroed | - | killed (unit) | killed (unit) |
+| b34-f8-unlock-refused | - | killed (unit) | killed (unit) |
+| b34-f8-dynamic-managed-vb | - | killed (unit) | killed (unit) |
+| b34-f7-pointsize-max | - | killed (unit) | killed (unit) |
+| n01-over-release-underflows | survived | killed (unit) | killed (unit) |
+| n02-regained-holds-no-device | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| n03-regained-default-pool-not-counted | survived | killed (unit) | killed (unit) |
+| n04-unbind-never-destroys | killed | killed (unit) | killed (unit) |
+| n05-part-surface-not-bound | survived | killed (unit) | killed (unit) |
+| n06-old-depth-not-unbound | killed under ASan, survived at -O2 | killed (unit) | killed (unit) |
+| n07-reset-ignores-backbuffer-lock | survived | killed (unit) | killed (unit) |
+| n08-reset-ignores-held-depth | killed | killed (unit) | killed (unit) |
+| n09-invalid-reset-not-notreset | killed | killed (unit) | killed (unit) |
+| n10-reset-keeps-lockable | killed | killed (unit) | killed (unit) |
+| n11-stream1-buffer-accepted | killed | killed (unit) | killed (unit) |
+| n12-getstream-any-returns-0 | survived | killed (unit) | killed (unit) |
+| n13-foreign-indices-as-null | killed | killed (unit) | killed (unit) |
+| n14-foreign-texture-as-null | killed | killed (unit) | killed (unit) |
+| n15-foreign-depth-as-null | killed | killed (unit) | killed (unit) |
+| n16-foreign-cursor | killed | killed (unit) | killed (unit) |
+| n17-foreign-frontbuffer-dest | killed | killed (unit) | killed (unit) |
+| n18-foreign-update-source | survived | killed (unit) | killed (unit) |
+| n19-foreign-copyrects-source | survived | killed (unit) | killed (unit) |
+| n20-failed-set-frees-old | killed | killed (unit) | killed (unit) |
+| n21-get-object-no-addref | killed | killed (unit) | killed (unit) |
+| n22-clear-keeps-objects | killed | killed (unit+inject) | killed (unit+inject) |
+| n23-volume-size-no-depth | survived | killed (unit) | killed (unit) |
+| n24-tga-height-over-caps | survived | killed (unit) | killed (unit) |
+| n25-dds-height-over-caps | survived | killed (unit) | killed (unit) |
+| n26-file-limit-ignored | survived | survives (documented) | survives (documented) |
+| n27-rle-packet-overruns | survived | killed (unit) | killed (unit) |
+| n28-tga-raw-claim-unchecked | killed | killed (unit) | killed (unit) |
+| n29-unvalidated-pointer-not-moved | killed | killed (unit) | killed (unit) |
+| n30-2d-part-failed-lock-zeroed | killed | killed (unit) | killed (unit) |
+| n31-cube-failed-lock-not-zeroed | killed | killed (unit) | killed (unit) |
+| n32-pointsize-max-set-ignored | killed | killed (unit) | killed (unit) |
+| n33-reset-keeps-pointsize-max-flag | survived | killed (unit) | killed (unit) |
+| n34-up-keeps-stride | killed | killed (unit) | killed (unit) |
+| n35-reset-keeps-strides | survived | killed (unit) | killed (unit) |
+| n36-dynamic-managed-ib | killed | killed (unit) | killed (unit) |
+| n37-vb-refusal-e-outofmemory | killed | killed (unit) | killed (unit) |
+| n38-ib-refusal-e-outofmemory | killed | killed (unit) | killed (unit) |
+| n39-surface-refusal-e-outofmemory | killed | killed (unit) | killed (unit) |
+| n40-implicit-holds-no-device | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| n41-device-keeps-bindings | killed | killed (unit) | killed (unit) |
+| n42-held-never-releases | killed | killed (unit+inject) | killed (unit+inject) |
+| n43-asm-ps11-six-temps | killed | killed (unit) | killed (unit) |
+| n44-asm-vs-c96 | killed | killed (unit) | killed (unit) |
+| n45-asm-output-as-source | killed | killed (unit) | killed (unit) |
+| n46-asm-dz-before-14 | survived | killed (unit) | killed (unit) |
+| n47-asm-sat-twice | killed | killed (unit) | killed (unit) |
+| n48-asm-vs-dest-modifier | killed | killed (unit) | killed (unit) |
+| n49-asm-x8-before-14 | killed | killed (unit) | killed (unit) |
+| n50-levelbytes-depth-wraps | survived | killed (unit) | killed (unit) |
+| n53-unlock-unlocked-surface-ok | killed | killed (unit) | killed (unit) |
+| n54-cube-unvalidated | killed | killed (unit) | killed (unit) |
+| p01-refused-reset-not-notreset | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| p02-reset-keeps-render-target-binding | survived | killed (unit) | killed (unit) |
+| p03-moredata-size-not-updated | killed | killed (unit) | killed (unit) |
+| p04-backbuffer-index-unchecked | killed | killed (unit) | killed (unit) |
+| p05-buffer-lock-at-end-accepted | killed | killed (unit) | killed (unit) |
+| p06-cube-requirements-not-square | survived | killed (unit) | killed (unit) |
+| p07-load-surface-no-colorkey | killed | killed (unit) | killed (unit) |
+| p08-swapchain-not-default-pool | killed | killed (unit) | killed (unit) |
+| p09-setlod-not-clamped | survived | killed (unit) | killed (unit) |
+| p10-rt-depth-smaller-accepted | survived | killed (unit) | killed (unit) |
+| p11-private-get-null-size | survived | killed (unit) | killed (unit) |
+| p12-asm-empty-statement-number | survived | killed (unit) | killed (unit) |
+| p13-dds-claims-more-levels | survived | killed (unit) | killed (unit) |
+| p14-tga-idlength-ignored | survived | killed (unit) | killed (unit) |
+| p15-getfrontbuffer-smaller-dest | killed | killed (unit) | killed (unit) |
+| p16-updatetexture-fewer-source-levels | survived | survives (documented: equivalent) | survives (documented: equivalent) |
+| p17-createdevice-two-vp-modes | killed | killed (unit) | killed (unit) |
+| p18-implicit-release-destroys | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34b-1-registration-kept | - | killed (inject) | killed (inject) |
+| b34b-1-parent-first | - | killed (inject) | killed (inject) |
+| b34b-2-vb-handle-leaked | - | killed (unit+composite+wrapper+inject) | killed (unit+composite+wrapper+inject) |
+| b34b-2-storage-handle-leaked | - | killed (unit+wrapper+inject) | killed (unit+wrapper+inject) |
+| b34b-2-transform-unguarded | - | killed (inject) | killed (inject) |
+| b34b-2-shader-invalidcall | - | killed (inject) | killed (inject) |
+| b34b-2-shader-leaked | - | killed (inject) | killed (inject) |
+| b34b-2-parts-unguarded | - | killed (inject) | killed (inject) |
+| b34b-2-assemble-unguarded | - | killed (inject) | killed (inject) |
+| b34b-2-reset-depth-unguarded | - | killed (inject) | killed (inject) |
+| b34b-4-release-before-erase | - | killed (unit) | killed (unit) |
+| b34b-4-clear-in-place | - | survives (documented) | survives (documented) |
+| b34b-5-fourcc-cast | - | killed (unit) | n/a (sanitizer only) |
+| b34b-6-texaddress-class | - | killed (unit) | killed (unit) |
+| b34b-6-texaddress-order | - | killed (unit) | killed (unit) |
+| b34b-6-14-arith-t | - | killed (unit) | killed (unit) |
+| b34b-6-texld-class | - | killed (unit) | killed (unit) |
+| b34b-6-empty-mask | - | killed (unit) | killed (unit) |
+| b34b-6-phase2 | - | killed (unit) | killed (unit) |
+| b34b-6-selectors-refused | - | killed (unit) | killed (unit) |
+| b34b-6-c-brackets | - | killed (unit) | killed (unit) |
+| b34b-7-no-cap | - | killed (unit) | killed (unit) |
+| b34b-7-no-share | - | killed (unit) | killed (unit) |
+| b34b-7-no-override | - | killed (unit) | killed (unit) |
+| b34b-3-cube-max | - | killed (unit) | killed (unit) |
+| b34b-3-file-size-unchecked | - | killed (unit) | killed (unit) |
+
+### The retail shaders
+
+The 18 compiled shaders of the archives (Zero Hour's `ShadersZH.big`: 8;
+Generals' `shaders.big`: 10) and the repository's 24 sources: all 18 pass
+the shim's token parse; 17 of the sources with a compiled counterpart
+assemble, after a small preprocessor (`#define`, `#ifdef`, each variant
+tried), to the retail tokens word for word (`wave.pso` with
+`DO_WATER_ALPHA_TEXTURE` undefined); `Trees.nvv` uses relative addressing
+(`c[a0.x + 8]`, not accepted) and is not compared. This also confirms, from
+Microsoft's own tool's output, the replicate-last rule for short swizzles
+the ps.1.4 selectors follow.
+
+### The budget
+
+What the policy means for the retail data (the footprint tests, this
+host): every texture of Zero Hour's archives at once (8377 MiB) needs
+16.4 GiB available, Generals' (6278 MiB) 12.3 GiB; this host had about
+10.3 GiB available while the tests ran: a 5.2 GiB budget, a subset of the
+textures at once (the engine frees unused textures and retries on
+`D3DERR_OUTOFVIDEOMEMORY`; not driven through the real `DX8Wrapper` yet).
+Not counted by the footprint tests (the review's figures): power-of-two
+rounding (+172 MiB) and 189 localized and map textures (+586 MiB).
+
+### The OpenAL test under load
+
+`native_openal_audio_threads` 50 times in a row (`ctest --repeat
+until-fail:50`) in the Clang ASan tree with the test and 32 busy loops
+confined to CPUs 0-15 (load average 45-66): 50 passed. Not reproduced:
+the original failure (the old test passed under the same load, and with
+the test's other threads in SCHED_IDLE beside duty-cycled busy loops;
+CFS still serviced the refill thread within about 25 ms).
+
+### Windows text
+
+Only `Core/Libraries/Source/RenderBackend/D3D8Shim` (which `D3D8Shim.cmake`
+keeps from `WIN32`), Tests/Native and docs changed; the only CMake change is
+in `Tests/Native/d3d8_shim.cmake`, inside the shim's target. MinGW i686
+`-E -P` of all 2035 units of a debug tree (build/b23-mingw) and a release
+tree (build/b14-mingw-rel), both reconfigured and hashed at 2ef93f43c (the
+generated files made there, once) and at 669e75c93 in the same trees
+(build/s34b-runs/epp): every unit preprocesses, all identical but the two
+WinMain units of each tree (same sizes: `__TIME__`); compile_commands.json
+identical between the two commits.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh --long` at 707b09a9f in the batch 31 trees of
+this checkout, reconfigured and rebuilt (`--target native_tests`; TSan
+`native_thread_tests`): build/b31-{asan,clang,rel,tsan} (`linux-amd64-asan`,
+`linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/b31-default
+(`linux-amd64-experimental`, every option off but the foundation tests);
+HOME, XDG_* and TMPDIR in build/s34b-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on. 669e75c93 changes `d3d8_shim.cpp` (the p10
+check) and the mutant script after it: the shim's twelve tests and the
+footprint tests were rerun at 669e75c93 in the GCC ASan, Clang ASan and
+-O2 trees (12 of 12 each), and the whole matrix without `--long` too
+(115, 115, 116 of as many).
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 116 of 116 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 116 of 116 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 119 of 119 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+116 = batch 34's 114 + `native_d3d8_shim_inject` + `native_retail_d3d8_shim_shaders`
+(label `retail`); 119 = 117 + the same two. The default tree has neither
+(the option off). The default tree's run took 48 minutes, nearly all of it
+its Windows replay test. No pin changed.
+
+### Where this batch differs from the review
+
+- Finding 7 asked for 50% of `MemAvailable` within a 1 GiB floor and the
+  12 GiB ceiling: done, with `Config::budgetPercent` 0 for a fixed budget
+  (tests) and an environment override; the per-resource cap applies to
+  textures and surfaces too (their level storage over every face and
+  level), though the caps already keep every texture below it.
+- Finding 6: the ps.1.4 selectors are encoded replicating their last
+  component (`.xyz` x y z z, `.xyw` x y w w), the rule Microsoft's
+  assembler applies to vs.1.1's short swizzles (the retail `wave.vso`); not
+  checked against Microsoft's ps.1.4 output (no such compiled shader in the
+  archives). Which modifier goes with which register in ps.1.4 (`_dw` on
+  `t` only) follows the reference as recalled; `_dz` is accepted on `t` and
+  `r` sources. The ps.1.0-1.3 write-mask restriction (`.rgba`, `.rgb`, `.a`)
+  was not added (not asked; no engine shader would notice).
+- Finding 8: the fix is a deterministic handoff in the test; the device's
+  pump counter is not exposed (the device is outside this batch's
+  directories).
+- Two mutants are documented as surviving rather than killed: p16
+  (equivalent behind the extents check) and the store's `clear()`
+  re-entered (not reachable through the API).
+- The review's mutant files under /var/tmp/rv34f are gone from this
+  machine; their content is in the script.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not checked: any D3D8 runtime; the budget policy with the real engine on
+  a host short of memory; TSan on the shim (no shim test is labelled
+  `thread`).
+- The next step is unchanged: link the renderer and run the real
+  `DX8Wrapper` over the shim (the other branch's stage 2); its merge will
+  meet this batch's `Device8.h` / `Objects.h` changes (the implicit
+  surfaces as `unique_ptr`, `guarded()`, the budget fields).

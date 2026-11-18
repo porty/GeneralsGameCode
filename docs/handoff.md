@@ -12,7 +12,9 @@ review fixes for batch 31, on this branch), batch 33 (the native D3D8
 compatibility shim, phase 3b stage 1, on the side branch
 `t3/native-d3d8-compat-shim` from 06e25d135) and batch 34 (the merge of
 batch 32 into that branch and the review fixes for batch 33, same branch,
-not merged into this one). Read
+merged into this one at 2ef93f43c) and batch 34b (the review fixes for
+batch 34, on this branch; numbered 34b beside the stage-2 work on linking
+WW3D2 over the shim, on another branch). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -225,6 +227,23 @@ POINTSIZE_MAX's default; the shim's Win32 and D3DX math names kept apart
 from the port's compat headers. `Tests/Native/tools/d3d8_shim_mutants.py`
 runs the shim's tests against single-change mutants (see the milestone
 document for the tables).
+Batch 34b (this branch) fixed the batch 34 reviews (Fable 5.2, Astra), each
+fix with a check that fails before it: no exception leaves the shim's API
+and a failed creation leaves no reference, count or backend resource behind
+(`Tests/Native/alloc_inject.h`, a reusable allocation-failure injection
+harness, and `native_d3d8_shim_inject`: 55 paths, 670 allocations failed
+one at a time); private data releases an object only after its entry left
+the store; a `.dds` FourCC checked as an integer; the review's surviving
+mutants killed (two real heap overflows among them, now with hostile-file
+tests); the assembler checks each source per instruction, operand and
+version, refuses empty masks, takes ps.1.4's selectors, and assembles the
+17 engine shader sources with retail counterparts to the retail tokens word
+for word (`native_retail_d3d8_shim_shaders`); the software budget is 50% of
+the host's available memory within 1 GiB and 12 GiB
+(`RTS_D3D8_SHIM_BUDGET_MIB` overrides) with a 256 MiB cap per resource; the
+OpenAL stalled-update test hands off to the refill thread (50 of 50 under
+load). `d3d8_shim_mutants.py` holds 158 mutants (Fable's 70 of batch 34
+included; `--check` verifies its patterns without a build).
 
 Batches, newest first (details in `headless-milestone.md`):
 
@@ -312,6 +331,11 @@ Tests at batch 32: see `headless-milestone.md`, batch 32, for the counts
 (the batch 31 trees rebuilt; one more test, `native_render_backend_fuzz_long`,
 label `long`, which `ctest_matrix.sh` now leaves out unless `--long` is
 given, as it does the Windows replay tests, also labelled `long`).
+Tests at batch 34b: see `headless-milestone.md`, batch 34b (build/b31-*
+trees of this checkout, reconfigured; results in build/s34b-runs; two more
+tests with the render backend on: `native_d3d8_shim_inject` and
+`native_retail_d3d8_shim_shaders`, label `retail`: 116 / 116 / 119 / 6 / 83
+passed, none skipped).
 Tests at batches 33/34: see `headless-milestone.md`, batch 34 (the shim
 branch's worktree, build/s1-* trees, results in build/s34-runs; ten more
 tests with the render backend on: `native_d3d8_shim`, `_composite`,
@@ -388,7 +412,8 @@ and Unicode output against the original EA code.
   (`git log 06e25d135..`; batch 30 was reviewed by Astra, fixed in 31;
   batch 31 by Fable, fixed in 32), batch 34 (on `t3/native-d3d8-compat-shim`,
   after its merge commit; batch 33 was reviewed by Fable and Astra, fixed
-  in 34); how much of batches 24-26 beyond
+  in 34; batch 34 by Fable and Astra, fixed in 34b), batch 34b
+  (`git log 2ef93f43c..` on this branch); how much of batches 24-26 beyond
   the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
@@ -538,7 +563,9 @@ estimates) are still the best starting scope. Reasonable ordering:
 0. Renderer: review batch 32 (and run
    `python3 -I Tests/Native/tools/render_backend_mutants.py` after any change
    to the backend or its tests: a mutant whose pattern no longer matches
-   must be updated, not dropped), and batch 34 on the shim's side branch.
+   must be updated, not dropped), and batch 34b (the shim's review fixes,
+   on this branch; the stage-2 branch will meet its `Device8.h` /
+   `Objects.h` changes when merged).
    Then link the renderer natively and run the real `DX8Wrapper` over
    the shim (renderer-backend-design.md section 9, "Next step": the 47
    missing symbols in seven groups, smallest first; then the retail fire

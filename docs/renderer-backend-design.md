@@ -3,8 +3,9 @@
 Status: batch 28, 2026-11-18, with batch 29's, batch 30's, batch 31's and
 batch 32's review fixes (the same day; `headless-milestone.md`, batches
 29-32, list what changed and why), batch 33 (phase 3b stage 1: the native
-D3D8 compatibility shim, section 9) and batch 34 (the review fixes for
-batch 33, section 9). The
+D3D8 compatibility shim, section 9), batch 34 (the review fixes for
+batch 33, section 9) and batch 34b (the review fixes for batch 34, section
+9). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
@@ -950,7 +951,8 @@ index buffers and additional swap chains (`Resources8.cpp`), formats
 (`Formats.cpp`), D3DX (`D3DX8.cpp`, `D3DXAssemble.cpp`), the dynamic
 library calls (`Win32.cpp`). `D3D8Shim/Shim.h` is its own interface:
 `setConfig` (the `rb::Device` factory, by default software devices with a
-12 GiB budget, below; the adapter's display modes; the adapter device's
+budget of half the host's available memory within 1 GiB and 12 GiB, below;
+the adapter's display modes; the adapter device's
 size) and `backendOf(device)` for tests. Semantics (D3D8's documentation;
 Wine 9.0's d3d8 and its tests, which its test bot runs on Windows, where the
 documentation is silent or where batch 34 checked a review finding: the
@@ -961,7 +963,9 @@ source says which):
   backend cannot do (a REF device, multisampling, a format or usage
   `CheckDeviceFormat` refuses, depth textures); `D3DERR_OUTOFVIDEOMEMORY`
   whenever the backend refuses a creation (its budget or a failed
-  allocation), in every pool: `DX8Wrapper::_Create_DX8_Texture` frees
+  allocation), a shader included (its tokens passed the backend's own
+  parse first), and for a resource over `Config::maxResourceBytes` (below),
+  in every pool: `DX8Wrapper::_Create_DX8_Texture` frees
   unused textures and retries on that code only (`E_OUTOFMEMORY` only when
   the shim's own allocation fails); `D3DERR_NOTFOUND` from
   `GetDepthStencilSurface` with none bound and from private data;
@@ -971,8 +975,24 @@ source says which):
   everywhere one is passed (`SetTexture`, `UpdateTexture`,
   `SetStreamSource`, `SetIndices`, `SetRenderTarget`, `CopyRects`,
   `GetFrontBuffer`, `SetCursorProperties`), refused before any state
-  changes: bound, it could outlive its device. Every D3DX function turns
-  an exception (an allocation failure) into `E_OUTOFMEMORY`.
+  changes: bound, it could outlive its device. **No exception leaves the
+  API** (batch 34b): every D3DX function, and every D3D8 method that
+  allocates (the creations, `Reset`, `SetTransform` / `MultiplyTransform`
+  of `D3DTS_WORLDMATRIX(n)`, shader creation, the first `GetSurfaceLevel` /
+  `GetCubeMapSurface` / `GetVolumeLevel`, `SetPrivateData`,
+  `SetPaletteEntries`, `Clear` with rectangles, `GetFrontBuffer`), runs
+  inside `guarded()` (`Objects.h`), which turns `std::bad_alloc` and
+  `std::length_error` into `E_OUTOFMEMORY` (another `std::exception` into
+  `D3DERR_INVALIDCALL`); what a failed call made is destroyed (a backend
+  buffer, texture or shader whose object was not made; a half-constructed
+  resource gives back its device reference and default-pool count in
+  `~ResourceCore`; `Device8`'s constructor references its `IDirect3D8`
+  last and holds the implicit surfaces in `unique_ptr`; `Reset` makes the
+  automatic depth surface's object before it changes anything), so a
+  failure leaves no reference, count, lock or backend resource behind.
+  `native_d3d8_shim_inject` fails every allocation of 55 such paths in turn
+  and checks exactly that (batch 33/34 said this of D3DX only, and it did
+  not hold: Fable 5.2's review of batch 34 found the leaks).
 - **Reference counts.** Objects start at one; `AddRef`/`Release` return the
   application's count, never including bindings (Wine's `test_refcount`:
   `SetTexture`, `SetStreamSource`, `SetIndices` leave it unchanged and the
@@ -992,7 +1012,11 @@ source says which):
   the data, `sizeof(IUnknown *)` as the size (Wine's `test_private_data`),
   referenced before the tag's old data is released; a failed set keeps the
   old data; an unknown tag is `D3DERR_NOTFOUND` whatever the size pointer;
-  a texture and each of its levels keep their own.
+  a texture and each of its levels keep their own. An entry leaves the store
+  before its object is released (`FreePrivateData`, a replacing
+  `SetPrivateData`, the store's destruction), and nothing of the store is
+  touched after the release: it may destroy the store (a level surface
+  holding its own texture) or free another tag (batch 34b).
 - **CreateDevice / Reset.** Exactly one vertex processing flag (hardware or
   mixed only with `D3DDEVCAPS_HWTRANSFORMANDLIGHT`); `BackBufferCount` 0-3
   (0 written back as 1), the swap effect, no multisampling, known flags;
@@ -1081,16 +1105,54 @@ source says which):
   bytes at most); images larger than the caps' maximum texture size are
   refused (D3DX scales them down; refusing bounds the decode, and no engine
   texture is larger: the largest in the archives is 1024 x 1024); files over
-  512 MiB are not read. `D3DXAssembleShader` assembles ps.1.0-1.4 and
+  512 MiB are refused by their size before anything is read; a `.dds`
+  FourCC is compared as an integer before it becomes a `D3DFORMAT` (values
+  from 0x80000000 lie outside the enumeration). `D3DXAssembleShader`
+  assembles ps.1.0-1.4 and
   vs.1.0-1.1 (the D3D8 opcode set, registers, write masks, `_sat` and shifts,
-  source modifiers and swizzles, co-issue, comments) and validates before
-  encoding: register numbers (never narrowed) and ranges per version,
-  operand classes, `def` (constants, no modifier), one shift and one `_sat`,
-  the modifiers a version has; tested on the engine's four run-time shaders,
-  one token by token, hand-worked modifier encodings and 26 refused
-  sources. D3DX's own encoder and filters differ in the low bits; nothing
-  pinned depends on them.
-- **The memory budget.** The default software budget is 12 GiB. The
+  source modifiers and swizzles, co-issue, comments, `c[n]`) and validates
+  before encoding: register numbers (never narrowed) and ranges per version,
+  destination classes, empty write masks, `def` (constants, no modifier),
+  one shift and one `_sat`, the modifiers a version has, and each source's
+  class per instruction, operand and version (batch 34b; the D3D8 pixel
+  shader reference): ps.1.0-1.3 texture address instructions read a `t`
+  register numbered below their destination (`texm3x3spec`'s eye-ray a
+  constant), with no modifier but `_bx2`; ps.1.4's `texld` reads `t`, or `r`
+  in phase 2, `texcrd` reads `t`, with the selectors `.xyz` / `.xyw` and
+  `_dz` / `_dw`; ps.1.4 arithmetic reads `r` and `c`, `v` only in phase 2
+  (all of a shader without `phase`), never `t`. Swizzles of two or three
+  components replicate their last (`.xy` is x y y y, as the retail
+  `wave.vso` encodes it; `.xyz` x y z z). The file's header lists what is
+  not accepted (macros, relative addressing). Checked: the engine's four
+  run-time shaders (one token by token), a table of 43 sources (refused and
+  accepted, hand-worked tokens), a fuzz of their mutations (every answer
+  `D3D_OK` or `D3DXERR_INVALIDDATA`, every assembled shader through the
+  shim's token parse), and `native_retail_d3d8_shim_shaders`: all 18
+  compiled `.pso` / `.vso` of both installs' archives pass the shim's token
+  parse, and the 17 engine `.nvp` / `.nvv` sources with a compiled
+  counterpart and no relative addressing assemble, preprocessed, to the
+  retail tokens word for word (`Trees.nvv`'s `c[a0.x + 8]` is not
+  compared). D3DX's own encoder and filters differ in the low bits; nothing
+  pinned depends on them. D3DX's cube requirements take the smaller of the
+  clamped sizes (within both of the caps' limits).
+- **The memory budget** (batch 34b; `D3D8Shim/Budget.h`). A software
+  device's budget is 50% of the memory the host has available when the
+  device is created (`/proc/meminfo`'s `MemAvailable`), at least 1 GiB, at
+  most the 12 GiB ceiling (`Config::softwareBudget`); the ceiling when the
+  available memory is not known or `Config::budgetPercent` is 0; the
+  environment's `RTS_D3D8_SHIM_BUDGET_MIB` overrides it. And no single
+  resource is larger than `Config::maxResourceBytes`, 256 MiB (a buffer's
+  bytes, a texture's or surface's level storage over every face and level),
+  refused with `D3DERR_OUTOFVIDEOMEMORY` before the backend is asked: the
+  engine's largest buffers hold 65535 vertices (WW3D2's counts are 16-bit)
+  of at most the caps' 256-byte stride, 16 MiB; the largest texture the caps
+  allow holds 85.3 MiB. Why: the budget bounds charges, not memory taken;
+  level storage and whole buffers are allocated and zero-filled at creation,
+  so with a fixed 12 GiB `CreateVertexBuffer(0xffffffff)` zero-filled 4 GiB,
+  and a host with less free memory had the process killed rather than
+  answered `D3DERR_OUTOFVIDEOMEMORY`, which the engine handles (it frees
+  unused textures and retries). The trade: a host with less than twice the
+  footprint available holds a subset of the textures at once. The
   software device charges every level's 16-byte-a-texel cache at creation
   (about 21 bytes a texel for a chain, whatever the format), so 1 GiB (batch
   33's default) held 38 managed 1024 x 1024 A8R8G8B8 chains. Measured
@@ -1100,9 +1162,15 @@ source says which):
   archives 7153 textures, 8377 MiB; Generals 3982, 6278 MiB; the largest
   texture 1024 x 1024. A map loads a subset (its drawables and the templates
   marked `PRELOAD`); a per-map figure needs the engine's map load and was
-  not measured. Every texture at once fits in 12 GiB with 47% to spare. The
-  budget bounds charges, not memory taken: a level's cache is built only
-  when it is first sampled or read.
+  not measured. Every texture at once fits in the 12 GiB ceiling with 47% to
+  spare; under the policy every texture at once needs 16.4 GiB available for
+  Zero Hour and 12.3 GiB for Generals (the footprint tests check this with
+  `softwareBudgetFor` itself; a host with 10.3 GiB available gets 5.2 GiB).
+  Not counted by the footprint tests: power-of-two rounding of textures
+  whose sides are not powers of two (+172 MiB for Zero Hour, the review's
+  figure) and the textures outside `Art/Textures` and `Art/Terrain` (189
+  localized and map textures, +586 MiB). A level's cache is built only when
+  it is first sampled or read.
 - **Linker names.** `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` live in
   namespace `d3d8shim_win32` (using-declarations bring them in) and the D3DX
   math classes and functions in inline namespace `d3d8shim_math`: their
@@ -1138,8 +1206,10 @@ resources of another device; streams; budget refusals; locks and lock
 rectangles (Wine's cases); `Reset` (Wine's `test_reset` cases), render
 targets, copies, clears, the front buffer; shaders and draw validation;
 swap chains; D3DX creation, filtering, conversion, file loading with hostile
-headers and allocation failures; the assembler; the Win32 helpers `MulDiv`
-and `lstrcpyn`; and the checks the mutation run asked for. Not every
+headers and allocation failures; the assembler (its operand table and fuzz);
+the budget policy and the per-resource cap; the Win32 helpers `MulDiv`
+and `lstrcpyn`; and the checks the mutation runs asked for (batch 34's and
+Fable 5.2's 70 mutants of batch 34). Not every
 method's every return code: a method is covered where a check names it, and
 `Tests/Native/tools/d3d8_shim_mutants.py` measures what the checks see),
 `native_d3d8_shim_composite` (section 7's composite scene issued as D3D8
@@ -1150,9 +1220,15 @@ adds and drops no backend call), `native_d3d8_shim_wrapper` (DX8Wrapper's
 call sequence, Init to Shutdown with a Reset between two frames and the
 stream-1 unbinds `Apply_Render_State_Changes` issues, drawing a triangle
 that covers exactly the 800 pixels the top-left rule gives),
-`native_d3d8_shim_values`, `native_d3d8_shim_formconv`,
+`native_d3d8_shim_inject` (every creation path, and every other call that
+allocates, 55 scenarios, with each allocation failing in turn through
+`Tests/Native/alloc_inject.h`, a reusable harness replacing the test's
+operator new: out-of-memory codes, no exception out of the API, nothing
+left referenced, counted, allocated or held by the backend, `Reset` still
+possible), `native_d3d8_shim_values`, `native_d3d8_shim_formconv`,
 `native_d3d8_shim_clash` (above), `native_d3d8_shim_z_ww3d2` / `_g_ww3d2`
-(below); with retail data, `native_retail_{zh,generals}_texture_footprint`.
+(below); with retail data, `native_retail_{zh,generals}_texture_footprint`
+and `native_retail_d3d8_shim_shaders`.
 No pin changed.
 
 **Backend calls of the shim's own.** Beyond forwarding, the shim issues
@@ -1294,9 +1370,12 @@ runtimes define): 47 symbols, in seven groups, each with its plan:
   is the documentation's. Strictness (locks of default-pool textures, draw
   validation) could refuse something the Windows runtime tolerates; a run of
   the real `DX8Wrapper` over the shim is the check.
-- **The budget is generous, not free:** 12 GiB of charges is a ceiling: a
-  long game could build caches for every texture it samples (up to the
-  archives' 8 GiB). A GPU backend holds textures on the GPU; for the software
+- **The budget is a share of the host, not free:** half the available
+  memory, at most 12 GiB of charges (batch 34b): a host short of memory
+  holds a subset of the textures at once and relies on the engine's
+  free-and-retry on `D3DERR_OUTOFVIDEOMEMORY`, which no test has driven
+  through the real `DX8Wrapper`; a long game could build caches for every
+  texture it samples (up to the archives' 8 GiB). A GPU backend holds textures on the GPU; for the software
   device, charging caches when built rather than at creation is the
   backend's design question (it charges up front so a draw cannot exceed the
   budget later).
@@ -1315,6 +1394,17 @@ against `native_retail_zh_render`'s pin. Then the W3D device's 23 files
 against the shim (measure first, as here). In parallel: review this batch.
 
 ## 10. Verified and not verified
+
+Batch 34b (section 9): Fable 5.2's and Astra's review fixes for batch 34,
+each with a check that fails before it: allocation failures in every
+creation path (`native_d3d8_shim_inject`), private data's release order,
+the `.dds` FourCC, the hostile files and the other mutants the review found
+surviving, the assembler's operand rules against the 18 retail compiled
+shaders and their sources, the budget policy and the per-resource cap; the
+mutation run over 158 mutants (Fable's 70 included). Not checked: any D3D8
+runtime; the budget policy on a host short of memory with the real engine;
+the ps.1.4 selector encodings against Microsoft's assembler (chosen by the
+rule the retail `wave.vso` shows for vertex shaders).
 
 Batch 34 (section 9): the review fixes, each with a check that fails
 before it; the shim's mutation run (`d3d8_shim_mutants.py`); the retail

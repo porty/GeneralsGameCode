@@ -550,20 +550,28 @@ public:
 	void unlockBuffer(BufferHandle) override {}
 
 	// --- Shaders: kept, never executed (caps report version 0) ---
-	ShaderHandle createVertexShader(const uint32_t *, const uint32_t *function) override { return makeShader(false, function); }
-	ShaderHandle createPixelShader(const uint32_t *function) override { return makeShader(true, function); }
-	ShaderHandle makeShader(bool pixel, const uint32_t *function)
+	// The token arrays are parsed within their lengths before anything is
+	// kept (validate::declarationTokens / functionTokens, Device.h).
+	ShaderHandle createVertexShader(const uint32_t *declaration, uint32_t declarationCount, const uint32_t *function,
+		uint32_t functionCount) override
 	{
-		if (!function)
+		uint32_t length = 0;
+		if (!validate::declarationTokens(declaration, declarationCount, length))
+			return ShaderHandle{ 0 };
+		return makeShader(false, function, functionCount);
+	}
+	ShaderHandle createPixelShader(const uint32_t *function, uint32_t functionCount) override
+	{
+		return makeShader(true, function, functionCount);
+	}
+	ShaderHandle makeShader(bool pixel, const uint32_t *function, uint32_t count)
+	{
+		uint32_t length = 0;
+		if (!validate::functionTokens(function, count, pixel, length))
 			return ShaderHandle{ 0 };
 		std::unique_ptr<Shader> s(new Shader);
 		s->pixel = pixel;
-		for (const uint32_t *p = function; ; ++p)
-		{
-			s->tokens.push_back(*p);
-			if (*p == 0x0000ffff || s->tokens.size() > 65536)	// D3DVS_END / D3DPS_END
-				break;
-		}
+		s->tokens.assign(function, function + length);
 		m_shaders.push_back(std::move(s));
 		return ShaderHandle{ uint32_t(m_shaders.size() - 1) };
 	}

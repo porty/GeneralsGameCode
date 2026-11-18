@@ -88,7 +88,8 @@ public:
 /// own storage, except the memory the caller passes a pointer to: a
 /// user-pointer draw's vertices ((n - 1) * stride + the FVF's size bytes), a
 /// clear's rectangles, readPixels' destination (width * height * 4 bytes),
-/// a clip plane, shader tokens.
+/// a clip plane, shader token arrays (the lengths
+/// given: nothing past them is read).
 std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr);
 
 /// The software device's default capabilities.

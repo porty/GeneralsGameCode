@@ -123,8 +123,29 @@ public:
 	/// declaration (D3DVSD tokens). A backend without programmable support
 	/// returns null and reports version 0 in caps(), and the engine takes its
 	/// fixed-function paths.
-	virtual ShaderHandle createVertexShader(const uint32_t *declaration, const uint32_t *function) = 0;
-	virtual ShaderHandle createPixelShader(const uint32_t *function) = 0;
+	///
+	/// Each array comes with its length in tokens, and nothing beyond that
+	/// length is read: DECLARATIONTOKENS at DECLARATION, FUNCTIONTOKENS at
+	/// FUNCTION. An array is valid when it is not null, its length is 1 to
+	/// MAX_SHADER_TOKENS, and it ends within that length: a declaration at its
+	/// first D3DVSD_END (0xFFFFFFFF; D3DVSD_CONST and D3DVSD extension tokens'
+	/// data skipped), a function, which starts with a vertex (0xFFFE....) or
+	/// pixel (0xFFFF....) version token, at its first D3DVS_END / D3DPS_END
+	/// (0x0000FFFF; comments' data skipped). Tokens after the END are not part
+	/// of the shader. Creation fails (null handle) for an invalid array (a
+	/// vertex shader needs both: D3D8's null-function declarations, fixed-
+	/// function processing of a declared layout, are not supported) and when
+	/// the device's memory budget cannot hold the shader.
+	///
+	/// D3D8 takes the arrays without lengths and reads to their END tokens;
+	/// the adapter measures them the same way (Validation.h's parse, up to
+	/// MAX_SHADER_TOKENS) over the engine's arrays, which come from shader
+	/// files read whole (W3DShaderManager::LoadAndCreateD3DShader) and
+	/// D3DXAssembleShader's buffers: the trust D3D8 places in its caller stays
+	/// at that one place, and no backend reads past a length.
+	virtual ShaderHandle createVertexShader(const uint32_t *declaration, uint32_t declarationTokens,
+		const uint32_t *function, uint32_t functionTokens) = 0;
+	virtual ShaderHandle createPixelShader(const uint32_t *function, uint32_t functionTokens) = 0;
 	virtual void destroyShader(ShaderHandle shader) = 0;			// DeleteVertexShader / DeletePixelShader
 
 	// --- Render targets ---------------------------------------------------

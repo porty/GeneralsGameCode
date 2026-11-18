@@ -199,6 +199,11 @@ enum { MAX_TEXTURE_STAGES = 8, MAX_LIGHTS = 8, MAX_CLIP_PLANES = 6, MAX_STREAMS 
 /// D3D8's shader constant register files: vs.1.1 has 96 (c0-c95), ps.1.1-1.4
 /// have 8 (c0-c7). Constant ranges beyond them are refused.
 enum { MAX_VERTEX_SHADER_CONSTANTS = 96, MAX_PIXEL_SHADER_CONSTANTS = 8 };
+/// The longest shader token array (a vertex declaration or a shader function)
+/// a device takes, in 32-bit tokens: 256 KiB, far beyond vs.1.1's 128
+/// instructions and ps.1.x's fewer, comments included (Device.h,
+/// createVertexShader).
+enum { MAX_SHADER_TOKENS = 65536 };
 
 // D3DTEXTUREOP
 enum TextureOp : uint32_t

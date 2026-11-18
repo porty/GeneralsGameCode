@@ -455,8 +455,8 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			for (int i = 0; i < 2; ++i)
 			{
 				Device &d = sides[i].dev();
-				h[i] = kind == 0 ? d.createVertexShader(vsDecl, vsTokens) : kind == 1 ? d.createVertexShader(nullptr, nullptr)
-					: kind == 2 ? d.createPixelShader(psTokens) : d.createPixelShader(nullptr);
+				h[i] = kind == 0 ? d.createVertexShader(vsDecl, 2, vsTokens, 2) : kind == 1 ? d.createVertexShader(nullptr, 0, nullptr, 0)
+					: kind == 2 ? d.createPixelShader(psTokens, 2) : d.createPixelShader(nullptr, 0);
 			}
 			if (!(h[0] == h[1]))
 				fail("both devices create the same shader handle");

@@ -117,8 +117,9 @@ public:
 	BufferDesc bufferDesc(BufferHandle buffer) const override;
 	void *lockBuffer(BufferHandle buffer, uint32_t offset, uint32_t size, uint32_t flags) override;
 	void unlockBuffer(BufferHandle buffer) override;
-	ShaderHandle createVertexShader(const uint32_t *declaration, const uint32_t *function) override;
-	ShaderHandle createPixelShader(const uint32_t *function) override;
+	ShaderHandle createVertexShader(const uint32_t *declaration, uint32_t declarationTokens, const uint32_t *function,
+		uint32_t functionTokens) override;
+	ShaderHandle createPixelShader(const uint32_t *function, uint32_t functionTokens) override;
 	void destroyShader(ShaderHandle shader) override;
 	TextureHandle backBuffer() const override;
 	TextureHandle depthBuffer() const override;

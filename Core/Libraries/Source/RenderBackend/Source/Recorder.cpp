@@ -441,26 +441,34 @@ void Recorder::unlockBuffer(BufferHandle b)
 	m_target.unlockBuffer(b);
 }
 
-static uint64_t tokenDigest(const uint32_t *tokens, uint32_t end)
+// Shader tokens are digested only for a shader the target created, and only
+// within the length the caller gave (validate::declarationTokens /
+// functionTokens): a refused creation inspects nothing, and an array without
+// its END is never read past its length. 0 when there is nothing to digest
+// (a refused call, or an array the shared parse refuses although the target
+// took it).
+ShaderHandle Recorder::createVertexShader(const uint32_t *declaration, uint32_t declarationCount, const uint32_t *function,
+	uint32_t functionCount)
 {
-	if (!tokens)
-		return 0;
-	uint32_t n = 0;
-	while (tokens[n] != end && n < 65536)
-		++n;
-	return fnv1a64(tokens, size_t(n + 1) * 4);
-}
-ShaderHandle Recorder::createVertexShader(const uint32_t *declaration, const uint32_t *function)
-{
-	const ShaderHandle h = m_target.createVertexShader(declaration, function);
-	line("createVertexShader decl=%016llx code=%016llx -> #%u", (unsigned long long)tokenDigest(declaration, 0xffffffffu),
-		(unsigned long long)tokenDigest(function, 0x0000ffffu), h.id);
+	const ShaderHandle h = m_target.createVertexShader(declaration, declarationCount, function, functionCount);
+	uint64_t decl = 0, code = 0;
+	uint32_t length = 0;
+	if (h.valid() && validate::declarationTokens(declaration, declarationCount, length))
+		decl = fnv1a64(declaration, size_t(length) * 4);
+	if (h.valid() && validate::functionTokens(function, functionCount, false, length))
+		code = fnv1a64(function, size_t(length) * 4);
+	line("createVertexShader decl=%016llx code=%016llx tokens=%u,%u -> #%u", (unsigned long long)decl, (unsigned long long)code,
+		declarationCount, functionCount, h.id);
 	return h;
 }
-ShaderHandle Recorder::createPixelShader(const uint32_t *function)
+ShaderHandle Recorder::createPixelShader(const uint32_t *function, uint32_t functionCount)
 {
-	const ShaderHandle h = m_target.createPixelShader(function);
-	line("createPixelShader code=%016llx -> #%u", (unsigned long long)tokenDigest(function, 0x0000ffffu), h.id);
+	const ShaderHandle h = m_target.createPixelShader(function, functionCount);
+	uint64_t code = 0;
+	uint32_t length = 0;
+	if (h.valid() && validate::functionTokens(function, functionCount, true, length))
+		code = fnv1a64(function, size_t(length) * 4);
+	line("createPixelShader code=%016llx tokens=%u -> #%u", (unsigned long long)code, functionCount, h.id);
 	return h;
 }
 void Recorder::destroyShader(ShaderHandle s)

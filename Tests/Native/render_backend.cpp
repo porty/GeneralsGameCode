@@ -23,6 +23,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -51,6 +52,8 @@ struct LVertex { float x, y, z, nx, ny, nz; float u, v; };
 const uint32_t kL = FVF_XYZ | FVF_NORMAL | (1u << FVF_TEXCOUNT_SHIFT);
 struct CVertex { float x, y, z; uint32_t diffuse; };
 const uint32_t kC = FVF_XYZ | FVF_DIFFUSE;
+/// A vertex declaration: stream 0, a FLOAT3 position in v0, D3DVSD_END.
+const uint32_t kVsDecl[] = { 0x20000000, 0x40020000, 0xffffffff };
 
 struct Image
 {
@@ -1385,12 +1388,12 @@ void hostileRecorderLockKeys()
 	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
 	const uint64_t withoutDepth = rec.draws().back().stateDigest;
 	const uint32_t ps[] = { 0xffff0101, 0x0000ffff };
-	rec.setPixelShader(rec.createPixelShader(ps));
+	rec.setPixelShader(rec.createPixelShader(ps, 2));
 	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
 	const uint64_t withPs = rec.draws().back().stateDigest;
 	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
 	rec.setPixelShader(ShaderHandle{ 0 });
-	rec.setVertexShader(rec.createVertexShader(nullptr, vs));
+	rec.setVertexShader(rec.createVertexShader(kVsDecl, 3, vs, 2));
 	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
 	const uint64_t withVs = rec.draws().back().stateDigest;
 	check(withDepth != withoutDepth && withPs != withoutDepth && withVs != withoutDepth && withVs != withPs,
@@ -1417,6 +1420,85 @@ void hostileNullPointers()
 		"null clip planes, pixel buffers and constants, constant ranges beyond the registers: refused, the device still draws");
 }
 
+/// A copy of N tokens in a heap block of exactly N tokens (ASan sees a read
+/// past the length the caller gave).
+std::unique_ptr<uint32_t[]> exactTokens(const uint32_t *tokens, size_t n)
+{
+	std::unique_ptr<uint32_t[]> p(new uint32_t[n]);
+	std::memcpy(p.get(), tokens, n * 4);
+	return p;
+}
+
+void hostileShaderTokens()
+{
+	// Batch 30: the device read tokens until an END or 65,537 of them, the
+	// recorder hashed up to its END (reading word 65,537 of a 65,536-word
+	// array without one), and it scanned a declaration the target refused.
+	// The lengths are now arguments; nothing past them is read.
+	auto d = device(4, 4);
+	Recorder rec(*d);
+	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
+	const uint32_t ps[] = { 0xffff0101, 0x0000ffff };
+	bool refused = true;
+	// Unterminated arrays of varied lengths, each exactly that long.
+	std::vector<uint32_t> zeros(65536, 0), noEnd(65536, 0x20000000);
+	zeros[0] = 0xffff0101;
+	for (size_t n : { size_t(1), size_t(2), size_t(3), size_t(17), size_t(4096), size_t(65535), size_t(65536) })
+	{
+		auto fn = exactTokens(zeros.data(), n);
+		auto decl = exactTokens(noEnd.data(), n);
+		fn[0] = 0xffff0101;
+		refused = refused && !d->createPixelShader(fn.get(), uint32_t(n)).valid() && !rec.createPixelShader(fn.get(), uint32_t(n)).valid();
+		fn[0] = 0xfffe0101;
+		refused = refused && !d->createVertexShader(kVsDecl, 3, fn.get(), uint32_t(n)).valid()
+			&& !rec.createVertexShader(kVsDecl, 3, fn.get(), uint32_t(n)).valid();
+		refused = refused && !d->createVertexShader(decl.get(), uint32_t(n), vs, 2).valid()
+			&& !rec.createVertexShader(decl.get(), uint32_t(n), vs, 2).valid() && !rec.createVertexShader(decl.get(), uint32_t(n), nullptr, 0).valid();
+	}
+	check(refused, "token arrays without their END (1 to 65,536 tokens, each exactly that long) are refused; nothing past them is read");
+	// A declaration whose constant data runs past its length, an END inside
+	// a declaration's constant data or a function's comment (not the END).
+	const uint32_t constPastEnd[] = { 0x20000000, 0x82000000, 0xffffffff, 0xffffffff };	// D3DVSD_CONST(0, 1): 4 data tokens
+	const uint32_t constThenEnd[] = { 0x20000000, 0x82000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
+	const uint32_t commentThenEnd[] = { 0xfffe0101, 0x0002fffe, 0x0000ffff, 0x12345678, 0x0000ffff, 0xdeadbeef };
+	const uint32_t commentPastEnd[] = { 0xfffe0101, 0x0003fffe, 0x0000ffff, 0x0000ffff };
+	auto c1 = exactTokens(constPastEnd, 4);
+	auto c2 = exactTokens(constThenEnd, 7);
+	auto c3 = exactTokens(commentThenEnd, 6);
+	auto c4 = exactTokens(commentPastEnd, 4);
+	const size_t before = rec.lines().size();
+	const ShaderHandle h1 = rec.createVertexShader(c1.get(), 4, vs, 2);
+	const ShaderHandle h2 = rec.createVertexShader(c2.get(), 7, c3.get(), 6);
+	const ShaderHandle h3 = rec.createVertexShader(kVsDecl, 3, c4.get(), 4);
+	char expect[160];
+	std::snprintf(expect, sizeof(expect), "createVertexShader decl=%016llx code=%016llx tokens=7,6 -> #%u",
+		(unsigned long long)fnv1a64(constThenEnd, 7 * 4), (unsigned long long)fnv1a64(commentThenEnd, 5 * 4), h2.id);
+	check(!h1.valid() && h2.valid() && !h3.valid() && rec.lines().size() == before + 3 && rec.lines()[before + 1] == expect,
+		"constant data and comments are skipped: an END among them is data; the digests cover the tokens up to the END");
+	// Lengths 0 and above MAX_SHADER_TOKENS, null arrays, a version token of
+	// the wrong kind; a refused creation's line digests nothing.
+	auto big = exactTokens(zeros.data(), 65536);
+	big[0] = 0xffff0101;
+	big[65535] = 0x0000ffff;
+	const ShaderHandle atMax = d->createPixelShader(big.get(), 65536);
+	check(atMax.valid() && !d->createPixelShader(ps, 0).valid() && !d->createPixelShader(nullptr, 2).valid()
+		&& !d->createPixelShader(vs, 2).valid() && !d->createVertexShader(kVsDecl, 3, ps, 2).valid()
+		&& !d->createVertexShader(nullptr, 3, vs, 2).valid() && !d->createVertexShader(kVsDecl, 0, vs, 2).valid()
+		&& !d->createVertexShader(kVsDecl, 3, nullptr, 0).valid(),
+		"lengths 0, null arrays, a pixel version in a vertex shader and the reverse are refused; MAX_SHADER_TOKENS is accepted");
+	const size_t n = rec.lines().size();
+	const ShaderHandle refusedHandle = rec.createVertexShader(constPastEnd, 4, nullptr, 0);
+	check(!refusedHandle.valid() && rec.lines().size() == n + 1
+		&& rec.lines()[n] == "createVertexShader decl=0000000000000000 code=0000000000000000 tokens=4,0 -> #0",
+		"a refused creation records the call without inspecting its tokens");
+	// Refusals consume no handle; tokens after the END are not the shader's.
+	const uint32_t trailing[] = { 0xffff0101, 0x0000ffff, 0x11111111, 0x22222222 };
+	const ShaderHandle a = rec.createPixelShader(ps, 2), b = rec.createPixelShader(trailing, 4);
+	const std::string la = rec.lines()[rec.lines().size() - 2], lb = rec.lines().back();
+	check(a.valid() && b.id == a.id + 1 && la.substr(0, 40) == lb.substr(0, 40),
+		"refused creations consume no handle; tokens after the END are not digested");
+}
+
 const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
 	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
@@ -1425,6 +1507,7 @@ const HostileCase kHostile[] = {
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
 	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
 	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
+	{ "shader-tokens", hostileShaderTokens },
 };
 
 void testHostileArguments(const char *only)
@@ -1493,8 +1576,8 @@ public:
 		return p;
 	}
 	void unlockBuffer(BufferHandle b) override { m_d.unlockBuffer(b); }
-	ShaderHandle createVertexShader(const uint32_t *d, const uint32_t *f) override { return m_d.createVertexShader(d, f); }
-	ShaderHandle createPixelShader(const uint32_t *f) override { return m_d.createPixelShader(f); }
+	ShaderHandle createVertexShader(const uint32_t *d, uint32_t dn, const uint32_t *f, uint32_t fn) override { return m_d.createVertexShader(d, dn, f, fn); }
+	ShaderHandle createPixelShader(const uint32_t *f, uint32_t fn) override { return m_d.createPixelShader(f, fn); }
 	void destroyShader(ShaderHandle s) override { m_d.destroyShader(s); }
 	TextureHandle backBuffer() const override { return m_d.backBuffer(); }
 	TextureHandle depthBuffer() const override { return m_d.depthBuffer(); }
@@ -1567,7 +1650,7 @@ RecordedRun recordDynamic(uint8_t seed)
 	rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
 	// A shader destroyed while bound is unbound.
 	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
-	const ShaderHandle sh = rec.createVertexShader(nullptr, vs);
+	const ShaderHandle sh = rec.createVertexShader(kVsDecl, 3, vs, 2);
 	rec.setFvf(kTL);
 	rec.setVertexShader(sh);
 	rec.destroyShader(sh);
@@ -1670,7 +1753,7 @@ void testCapsAndShaderCodes()
 	const uint32_t vs[] = { 0xfffe0101, 0x0000ffff };
 	ShaderHandle h[4];
 	for (ShaderHandle &x : h)
-		x = rec.createVertexShader(nullptr, vs);
+		x = rec.createVertexShader(kVsDecl, 3, vs, 2);
 	bool distinct = true;
 	for (const ShaderHandle &x : h)
 		distinct = distinct && isVertexShaderCode(vertexShaderCode(x)) && vertexShaderFromCode(vertexShaderCode(x)) == x

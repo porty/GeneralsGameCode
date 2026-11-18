@@ -16,8 +16,9 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// The draw argument checks the software device and the recorder share
-// (internal), so that both refuse the same draws: a recorded draw has
+// The argument checks the software device and the recorder share (internal):
+// draws, and shader token arrays (parsed within the length the caller gives).
+// Both refuse the same draws: a recorded draw has
 // geometry 0 exactly when the device refuses it as invalid (D3D8's
 // D3DERR_INVALIDCALL), and its digest covers exactly the bytes the device
 // reads. The rules are Device.h's ("Geometry and drawing").
@@ -135,6 +136,66 @@ inline bool indexedDraw(uint32_t fvf, uint32_t stride, const Caps &caps, BufferK
 		if (uint64_t(baseVertex) + readIndex(indices + (startIndex + i) * isz, isz) > lastFetchable)
 			return false;
 	return true;
+}
+
+// --- Shader token arrays ---------------------------------------------------
+//
+// Parsed within their length: every token is read only after its index was
+// checked against COUNT, so an array without its END token (of any length) is
+// refused without a read past COUNT tokens.
+
+enum : uint32_t { SHADER_END = 0x0000ffffu, DECLARATION_END = 0xffffffffu };
+
+/// A vertex declaration of COUNT tokens: LENGTH the tokens up to and including
+/// its first D3DVSD_END. D3DVSD_CONST tokens (type 4) are followed by 4 *
+/// their count (bits 25-28) data tokens, extension tokens (type 5) by their
+/// count (bits 24-28): skipped, so data equal to 0xFFFFFFFF is not taken for
+/// the END. False for a null array, a count of 0 or above MAX_SHADER_TOKENS,
+/// no END within COUNT, or data running past it.
+inline bool declarationTokens(const uint32_t *tokens, uint32_t count, uint32_t &length)
+{
+	if (!tokens || count == 0 || count > MAX_SHADER_TOKENS)
+		return false;
+	for (uint32_t i = 0; i < count;)
+	{
+		const uint32_t t = tokens[i];
+		if (t == DECLARATION_END)
+		{
+			length = i + 1;
+			return true;
+		}
+		const uint32_t type = t >> 29;
+		uint32_t data = 0;
+		if (type == 4)
+			data = 4 * ((t >> 25) & 0xf);
+		else if (type == 5)
+			data = (t >> 24) & 0x1f;
+		i += 1 + data;	// at most MAX_SHADER_TOKENS + 61: no wrap
+	}
+	return false;
+}
+
+/// A shader function of COUNT tokens: a version token (0xFFFE.... for a vertex
+/// shader, 0xFFFF.... for a pixel shader), then instructions up to and
+/// including the first D3DVS_END / D3DPS_END (0x0000FFFF); a comment
+/// (D3DSIO_COMMENT, low word 0xFFFE) is followed by its count (bits 16-30) of
+/// data tokens, skipped. False as declarationTokens, and for a missing or
+/// wrong version token.
+inline bool functionTokens(const uint32_t *tokens, uint32_t count, bool pixel, uint32_t &length)
+{
+	if (!tokens || count < 2 || count > MAX_SHADER_TOKENS || (tokens[0] >> 16) != (pixel ? 0xffffu : 0xfffeu))
+		return false;
+	for (uint32_t i = 1; i < count;)
+	{
+		const uint32_t t = tokens[i];
+		if (t == SHADER_END)
+		{
+			length = i + 1;
+			return true;
+		}
+		i += 1 + ((t & 0xffff) == 0xfffe ? (t >> 16) & 0x7fff : 0);	// no wrap: below 2^17
+	}
+	return false;
 }
 
 } // namespace validate

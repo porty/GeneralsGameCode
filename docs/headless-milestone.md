@@ -4832,3 +4832,132 @@ runs (the probe would have said so).
 - The real client's text: stb_truetype over Liberation Sans (decided, not
   done).
 - Next, as batch 35 said: the W3D device layer natively over the shim.
+
+## Batches 35 and 35b merged after 34b (2026-11-19)
+
+Batch 34b (the shim's review fixes, on this branch) and batches 35/35b
+(the renderer linked natively, on `t3/link-ww3d2-native-render` from
+2ef93f43c) were written in parallel from the same base; 35/35b were
+merged into this branch after 34b (`git merge --no-ff`, 28 commits). The
+numbers stay as they were: 34b, then 35 and 35b, then this merge. Batch 36
+(the OpenGL backend, `t3/opengl-render-backend`) is not merged yet and
+will follow as its own record. HOME, XDG_* and TMPDIR in build/s35m-runs;
+the installs only read.
+
+| Commit | What |
+| --- | --- |
+| 99e6badc2 | the merge |
+| 5051791bc | tests: the real renderer's device gets the shim's budget policy; `native_retail_zh_ww3d2_render_floor` |
+| 014af0b79 | `ww3d2_native_mutants.py --check`; its default tree build/b31-asan |
+| ff6666c9b | D3D8Shim's Win32 calls: no exception leaves them; seven `native_d3d8_shim_inject` scenarios |
+| 1d880e83a | the design document |
+| (this commit) | docs |
+
+### The merge
+
+Code merged cleanly but for `Tests/Native/tools/d3d8_shim_mutants.py`:
+34b added the `inject` mode (and `alloc_inject.cpp` to the test's build)
+and the `Budget.h` / `Objects.h` paths, 35 the `win32` mode (the
+`d3d8_shim_win32.cpp` program) and the Win32 units' paths; resolved with
+all five modes run per mutant and five result columns, the table of both
+sides kept (195 mutants, `--check`: every pattern as the table says).
+`Tests/Native/d3d8_shim.cmake` and `retail_render.cpp` merged without a
+conflict (34b's inject and shader tests and footprint policy beside 35's
+Win32 test, probes and the renderer as a library). Documents: the design
+document's status line and section 10 (35b, 35, then 34b, newest first),
+these records (34b, then 35, then 35b), the handoff's header.
+
+### The interactions, checked
+
+| Where the two sides meet | Found | Done |
+| --- | --- | --- |
+| Test and target names | none collide: configure is clean, 34b's two tests and 35/35b's thirteen all registered | nothing |
+| 34b's `Device8.h` / `Objects.h` (implicit surfaces in `unique_ptr`, `guarded()`, the budget fields) against WW3D2Native and the new shim units | no new unit uses `Device8`'s internals; `WinUser.cpp` reads `Config` only for the modes; the real `DX8Wrapper` over 34b's device draws both hydrants to the unchanged pins | nothing |
+| 34b's rule that no exception leaves the shim's API, against 35's Win32 calls | it did not hold: a failed allocation threw out of `createWindow`, `CreateFontA`, `CreateCompatibleDC`, `GetDC`, `CreateDIBSection` (after handing out its bits) and every AVIFile call, the finishing release included (the file leaked) | fixed (ff6666c9b); seven injection scenarios, all seven failing before the fix (exceptions out of the calls) |
+| The allocation-failure harness against the real `DX8Wrapper` path | the harness replaces operator new in one executable; the engine-linked renderer tests do not link it (the engine has its own allocator) | nothing; the out-of-memory path of the real wrapper was driven through the budget instead (below) |
+| 34b's budget policy against the hydrant test | `ww3d2_render.cpp`'s factory gave its device `Config::softwareBudget`, 34b's ceiling (12 GiB whatever the host), not the policy's budget | the policy's budget (`softwareBudgetNow`), printed and checked against `RTS_D3D8_SHIM_BUDGET_MIB` when set; a second Zero Hour run at the 1 GiB floor |
+| Shadow sources against files 34b touched | 34b touched no engine file; `native_shadow_sources` passes in every tree | nothing |
+| `ww3d2_native_mutants.py` | no `--check` (the brief asked for one), and its default tree was the stage-2 worktree's | `--check` added (a broken pattern and a repeated name shown to fail it); default build/b31-asan |
+
+The budget on this host: 50% of about 52 GiB available, so the 12 GiB
+ceiling, as before the change; the floor run gets 1024 MiB. Driven by hand
+with `RTS_D3D8_SHIM_BUDGET_MIB` (GCC ASan tree, Zero Hour): 1024, 64 and 4
+MiB give the pinned frame; at 1 MiB the real `_Create_DX8_Texture` gets
+`D3DERR_OUTOFVIDEOMEMORY` for a 64 x 64 texture, frees unused textures,
+retries, gets it again and ends in `DX8_ErrorCode`'s assertion
+(`dx8wrapper.cpp:210`): the retry helps only when unused textures hold the
+budget, and a second refusal is fatal in a debug build, as on Windows. Not
+pinned by a test.
+
+### Windows text
+
+`Tests/Native/tools/windows_epp_hash.py` over all 2035 units of
+build/b23-mingw (debug) and build/b14-mingw-rel at 336f51e23 and at the
+merge (99e6badc2), and again at ff6666c9b: identical but the two WinMain
+units (`__TIME__`, the same lengths); both trees' compile_commands.json
+identical to 336f51e23's (`build/s35m-runs/epp`). Native-only by
+construction since the merge: `NativeShadow.cmake` is included only when
+not WIN32, and the shim's units are not in a Windows build.
+
+### The mutation scripts
+
+`d3d8_shim_mutants.py --check`: 195 mutants, 0 patterns wrong (34b's 158 +
+35's 26 win32 + 35b's 11), after the merge and after ff6666c9b (whose AVI
+writer changes keep every pattern). `ww3d2_native_mutants.py --check`: 24
+mutants, 0 wrong. Run end to end on the merged
+code (GCC ASan): `d3d8_shim_mutants.py --only` the 37 mutants expected in
+the `win32` mode (the code ff6666c9b changed) and three of 34b's `inject`
+mutants, the unmutated copy passing all five modes: 40 of 40 as expected;
+`ww3d2_native_mutants.py` whole (build/b31-asan): 24 mutants, 0
+unexpected. The other 155 shim mutants were not rerun (their code did not
+change in the merge; their patterns are checked).
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` at 1d880e83a (only documents
+changed after) in the batch 31 trees of this checkout, reconfigured and
+rebuilt (`--target native_tests`; TSan `native_thread_tests`; every unit
+recompiled once, for 35b's `-fno-strict-aliasing`): build/b31-{asan,clang,
+rel,tsan} with Generals, SDL3, OpenAL, the foundation tests and the render
+backend on, build/b31-default with the options off; no new tree. HOME,
+XDG_* and TMPDIR in build/s35m-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 130 of 130 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 130 of 130 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 133 of 133 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 87 of 87 | 0 | 0 |
+
+130 = batch 34b's 116 + batch 35/35b's 13 (`native_d3d8_shim_win32`,
+`native_ww3d2_link_{zh,generals}`, `native_retail_{zh,generals}_ww3d2_render`,
+`native_d3d8_shim_{z,g}_gameenginedevice`, `native_ww3d2_registry`,
+`native_d3d8_stub_probe_signals`, `native_shadow_sources`,
+`native_strict_aliasing_flags`, `native_wwlib_64bit`,
+`native_wwlib_object_pool`) + `native_retail_zh_ww3d2_render_floor`; 133 =
+119 + the same 14; 87 = 83 + the four registered without the render backend
+(`native_shadow_sources`, `native_strict_aliasing_flags`,
+`native_wwlib_64bit`, `native_wwlib_object_pool`). The CRC pins hold
+(`retail_crc_pins.sh` inside the Windows replay tests: frames 0, 100 and
+200 of every replay in the -O2 tree, both games, and the default tree, Zero
+Hour; the observed files equal the committed ones), as do the image and
+stream pins (the synthetic and the real-path hydrants) in every tree. The
+hydrant's device got 12288 MiB in every default run (about 52 GiB
+available) and 1024 MiB in the floor runs. The unoptimized default tree's
+Zero Hour Windows replays took 2428 s; the -O2 tree's 338 s.
+
+### Not done, and what is next
+
+- Not reviewed: batch 34b, batch 35b and this merge.
+- No test drives the engine's free-and-retry on `D3DERR_OUTOFVIDEOMEMORY`
+  through the real `DX8Wrapper` (by hand only, above).
+- The shim's whole mutation run (195 mutants) was not rerun; 40 were.
+- Batch 36 (the OpenGL backend) merges next; then, as batch 35 said, the
+  W3D device layer natively over the shim.
+
+## Batch 36: the OpenGL backend (not merged yet)
+
+Written on the side branch `t3/opengl-render-backend` in parallel with
+batches 35/35b; its record comes with its merge.

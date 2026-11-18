@@ -338,7 +338,7 @@ HRESULT Device8::SetCursorProperties(UINT, UINT, IDirect3DSurface8 *cursorBitmap
 {
 	// The cursor image must be A8R8G8B8 (D3D8). Drawing it is the platform
 	// layer's (CursorCaps 0: no hardware cursor here).
-	if (!cursorBitmap)
+	if (!surfaceOf(cursorBitmap))
 		return D3DERR_INVALIDCALL;
 	D3DSURFACE_DESC desc;
 	if (FAILED(cursorBitmap->GetDesc(&desc)) || desc.Format != D3DFMT_A8R8G8B8)
@@ -708,9 +708,9 @@ HRESULT Device8::CreateImageSurface(UINT width, UINT height, D3DFORMAT format, I
 HRESULT Device8::CopyRects(IDirect3DSurface8 *source, CONST RECT *sourceRects, UINT rectCount, IDirect3DSurface8 *destination,
 	CONST POINT *destPoints)
 {
-	if (!source || !destination || source == destination)
+	Surface8 *src = surfaceOf(source), *dst = surfaceOf(destination);
+	if (!src || !dst || src == dst)
 		return D3DERR_INVALIDCALL;
-	Surface8 *src = static_cast<Surface8 *>(source), *dst = static_cast<Surface8 *>(destination);
 	if (src->isDepth() || dst->isDepth() || src->storage().format() != dst->storage().format())
 		return D3DERR_INVALIDCALL;
 	// rb::Device copies between faces 0 (2D levels): no cube faces.
@@ -734,7 +734,26 @@ HRESULT Device8::CopyRects(IDirect3DSurface8 *source, CONST RECT *sourceRects, U
 
 TextureCore *Device8::textureOf(IDirect3DBaseTexture8 *texture) const
 {
-	return texture ? dynamic_cast<TextureCore *>(texture) : nullptr;
+	TextureCore *t = texture ? dynamic_cast<TextureCore *>(texture) : nullptr;
+	return t && t->device() == this ? t : nullptr;
+}
+
+Surface8 *Device8::surfaceOf(IDirect3DSurface8 *surface) const
+{
+	Surface8 *s = static_cast<Surface8 *>(surface);
+	return s && s->device() == this ? s : nullptr;
+}
+
+VertexBuffer8 *Device8::vertexBufferOf(IDirect3DVertexBuffer8 *buffer) const
+{
+	VertexBuffer8 *b = static_cast<VertexBuffer8 *>(buffer);
+	return b && b->device() == this ? b : nullptr;
+}
+
+IndexBuffer8 *Device8::indexBufferOf(IDirect3DIndexBuffer8 *buffer) const
+{
+	IndexBuffer8 *b = static_cast<IndexBuffer8 *>(buffer);
+	return b && b->device() == this ? b : nullptr;
 }
 
 HRESULT Device8::UpdateTexture(IDirect3DBaseTexture8 *source, IDirect3DBaseTexture8 *destination)
@@ -767,9 +786,9 @@ HRESULT Device8::GetFrontBuffer(IDirect3DSurface8 *destSurface)
 {
 	// D3D8: an A8R8G8B8 system-memory surface the size of the screen; the
 	// front buffer here is the last frame of the back buffer, at its top left.
-	if (!destSurface)
+	Surface8 *dst = surfaceOf(destSurface);
+	if (!dst)
 		return D3DERR_INVALIDCALL;
-	Surface8 *dst = static_cast<Surface8 *>(destSurface);
 	const rb::Box be = m_backBuffer->storage().extent(0);
 	const rb::Box de = dst->storage().extent(dst->level());
 	if (dst->storage().format() != D3DFMT_A8R8G8B8 || dst->storage().pool() != D3DPOOL_SYSTEMMEM || de.right < be.right
@@ -811,8 +830,10 @@ HRESULT Device8::SetRenderTarget(IDirect3DSurface8 *renderTarget, IDirect3DSurfa
 {
 	// D3D8: a null render target keeps the current one; a null depth surface
 	// means none.
-	Surface8 *rt = renderTarget ? static_cast<Surface8 *>(renderTarget) : m_renderTarget;
-	Surface8 *ds = static_cast<Surface8 *>(newZStencil);
+	Surface8 *rt = renderTarget ? surfaceOf(renderTarget) : m_renderTarget;
+	Surface8 *ds = surfaceOf(newZStencil);
+	if (!rt || (newZStencil && !ds))
+		return D3DERR_INVALIDCALL;
 	if (!(rt->storage().usage() & D3DUSAGE_RENDERTARGET) || rt->level() != 0 || rt->face() != 0)
 		return D3DERR_INVALIDCALL;
 	if (ds)
@@ -1457,7 +1478,9 @@ HRESULT Device8::SetStreamSource(UINT streamNumber, IDirect3DVertexBuffer8 *stre
 {
 	if (streamNumber >= std::min<UINT>(caps().maxStreams, rb::MAX_STREAMS))
 		return D3DERR_INVALIDCALL;
-	VertexBuffer8 *vb = static_cast<VertexBuffer8 *>(streamData);
+	VertexBuffer8 *vb = vertexBufferOf(streamData);
+	if (streamData && !vb)
+		return D3DERR_INVALIDCALL;
 	if (vb)
 		vb->bind();
 	VertexBuffer8 *old = m_stream;
@@ -1482,7 +1505,9 @@ HRESULT Device8::GetStreamSource(UINT streamNumber, IDirect3DVertexBuffer8 **str
 
 HRESULT Device8::SetIndices(IDirect3DIndexBuffer8 *indexData, UINT baseVertexIndex)
 {
-	IndexBuffer8 *ib = static_cast<IndexBuffer8 *>(indexData);
+	IndexBuffer8 *ib = indexBufferOf(indexData);
+	if (indexData && !ib)
+		return D3DERR_INVALIDCALL;
 	if (ib)
 		ib->bind();
 	IndexBuffer8 *old = m_indices;

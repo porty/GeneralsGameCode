@@ -191,7 +191,14 @@ private:
 	/// The FVF and stride of stream 0 for validation (0 when a vertex shader
 	/// is bound: the backend decides).
 	bool drawValidation(D3DPRIMITIVETYPE type, UINT count) const;
+	/// The shim's object behind an interface the application passed, if it
+	/// belongs to this device (null for null or another device's: D3D8
+	/// resources are their device's; binding another's would let it outlive
+	/// its device).
 	TextureCore *textureOf(IDirect3DBaseTexture8 *texture) const;
+	Surface8 *surfaceOf(IDirect3DSurface8 *surface) const;
+	VertexBuffer8 *vertexBufferOf(IDirect3DVertexBuffer8 *buffer) const;
+	IndexBuffer8 *indexBufferOf(IDirect3DIndexBuffer8 *buffer) const;
 
 	Direct3D8 *m_parent;
 	std::unique_ptr<rb::Device> m_backend;

@@ -699,6 +699,73 @@ void testPrivateData()
 	d3d->Release();
 }
 
+void testForeignResources()
+{
+	// D3D8 resources belong to the device that created them; a device refuses
+	// another device's (D3DERR_INVALIDCALL, nothing changed). Binding one
+	// would let it outlive its device: created on A, bound on B, released,
+	// A released, unbound on B: the texture's destruction then reaches A's
+	// freed backend.
+	std::printf("-- resources of another device\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *a = createDevice(d3d, 16, 16), *b = createDevice(d3d, 16, 16);
+	IDirect3DTexture8 *tex = nullptr, *sysTex = nullptr, *vidTex = nullptr, *rtTex = nullptr;
+	a->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex);
+	a->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sysTex);
+	b->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &vidTex);
+	a->CreateTexture(8, 8, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &rtTex);
+	IDirect3DBaseTexture8 *got = reinterpret_cast<IDirect3DBaseTexture8 *>(1);
+	check(b->SetTexture(0, tex) == D3DERR_INVALIDCALL && b->GetTexture(0, &got) == D3D_OK && got == nullptr,
+		"SetTexture of another device's texture: D3DERR_INVALIDCALL, the stage unchanged");
+	check(b->UpdateTexture(sysTex, vidTex) == D3DERR_INVALIDCALL, "UpdateTexture from another device's texture");
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	a->CreateVertexBuffer(64, 0, 0, D3DPOOL_MANAGED, &vb);
+	a->CreateIndexBuffer(64, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib);
+	IDirect3DVertexBuffer8 *vbo = reinterpret_cast<IDirect3DVertexBuffer8 *>(1);
+	IDirect3DIndexBuffer8 *ibo = reinterpret_cast<IDirect3DIndexBuffer8 *>(1);
+	UINT stride = 7, base = 7;
+	check(b->SetStreamSource(0, vb, 16) == D3DERR_INVALIDCALL && b->GetStreamSource(0, &vbo, &stride) == D3D_OK && vbo == nullptr,
+		"SetStreamSource of another device's buffer: D3DERR_INVALIDCALL, the stream unchanged");
+	check(b->SetIndices(ib, 0) == D3DERR_INVALIDCALL && b->GetIndices(&ibo, &base) == D3D_OK && ibo == nullptr,
+		"SetIndices of another device's buffer: D3DERR_INVALIDCALL, unchanged");
+	IDirect3DSurface8 *rt = nullptr, *ds = nullptr, *img = nullptr, *bImg = nullptr, *level = nullptr, *cur = nullptr;
+	a->CreateRenderTarget(16, 16, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+	a->CreateDepthStencilSurface(16, 16, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &ds);
+	a->CreateImageSurface(16, 16, D3DFMT_A8R8G8B8, &img);
+	b->CreateImageSurface(16, 16, D3DFMT_A8R8G8B8, &bImg);
+	rtTex->GetSurfaceLevel(0, &level);
+	IDirect3DSurface8 *bBack = nullptr, *bDepth = nullptr;
+	b->GetRenderTarget(&bBack);
+	b->GetDepthStencilSurface(&bDepth);
+	check(b->SetRenderTarget(rt, nullptr) == D3DERR_INVALIDCALL && b->SetRenderTarget(level, nullptr) == D3DERR_INVALIDCALL
+		&& b->SetRenderTarget(nullptr, ds) == D3DERR_INVALIDCALL && b->GetRenderTarget(&cur) == D3D_OK && cur == bBack,
+		"SetRenderTarget with another device's target, texture level or depth surface: D3DERR_INVALIDCALL, unchanged");
+	if (cur)
+		cur->Release();
+	cur = nullptr;
+	check(b->GetDepthStencilSurface(&cur) == D3D_OK && cur == bDepth, "(the depth surface unchanged)");
+	if (cur)
+		cur->Release();
+	check(b->CopyRects(img, nullptr, 0, bImg, nullptr) == D3DERR_INVALIDCALL && b->CopyRects(bImg, nullptr, 0, img, nullptr) == D3DERR_INVALIDCALL,
+		"CopyRects from or to another device's surface");
+	check(b->GetFrontBuffer(img) == D3DERR_INVALIDCALL, "GetFrontBuffer into another device's surface");
+	check(b->SetCursorProperties(0, 0, img) == D3DERR_INVALIDCALL, "SetCursorProperties with another device's surface");
+	// The sequence that reached a freed device: every step refused or harmless.
+	b->SetTexture(0, tex);
+	b->SetStreamSource(0, vb, 16);
+	b->SetIndices(ib, 0);
+	b->SetRenderTarget(rt, ds);
+	for (IUnknown *u : std::initializer_list<IUnknown *>{ tex, sysTex, vb, ib, rt, ds, img, level, rtTex })
+		u->Release();
+	check(a->Release() == 0, "device A goes with its resources released");
+	check(b->SetTexture(0, nullptr) == D3D_OK && b->SetStreamSource(0, nullptr, 0) == D3D_OK && b->SetIndices(nullptr, 0) == D3D_OK
+		&& b->SetRenderTarget(bBack, bDepth) == D3D_OK, "device B unbinds (nothing of A's was bound)");
+	for (IUnknown *u : std::initializer_list<IUnknown *>{ bBack, bDepth, bImg, vidTex })
+		u->Release();
+	check(b->Release() == 0 && d3d->Release() == 0, "device B and the IDirect3D8 go");
+}
+
 void testLocks()
 {
 	std::printf("-- locks\n");
@@ -1695,6 +1762,7 @@ int main(int argc, char **argv)
 		testDefaultsAndState();
 		testResourcesAndReferences();
 		testPrivateData();
+		testForeignResources();
 		testLocks();
 		testResetAndRenderTargets();
 		testShadersAndDraws();

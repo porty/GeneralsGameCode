@@ -95,6 +95,15 @@ if(TARGET rts_d3d8_shim)
   set_tests_properties(native_d3d8_shim_${device} PROPERTIES TIMEOUT 900
    PASS_REGULAR_EXPRESSION "d3d8_shim_ww3d2: ${device}: .* as expected" FAIL_REGULAR_EXPRESSION "d3d8_shim_ww3d2: FAIL")
  endforeach()
+ # A compiler killed by a signal is an infrastructure error for the probe,
+ # retried, never "does not compile" (one renderer unit, a killing launcher).
+ list(GET rts_d3d8_shim_renderers 0 rts_probe_renderer)
+ add_test(NAME native_d3d8_stub_probe_signals
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/d3d8_stub_probe_signals.sh ${Python3_EXECUTABLE}
+   ${CMAKE_CURRENT_SOURCE_DIR}/tools/d3d8_stub_probe.py ${CMAKE_CURRENT_SOURCE_DIR}/tools/probe_kill_launcher.sh
+   ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/d3d8_stub_probe_signals ${rts_probe_renderer} ww3dformat.cpp
+   ${CMAKE_CURRENT_SOURCE_DIR}/Data/d3d8_shim_ww3d2_expected.txt)
+ set_tests_properties(native_d3d8_stub_probe_signals PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "FAIL")
  # The shim's native Win32 window, GDI and AVIFile calls (D3D8Shim/Window.h).
  add_executable(native_d3d8_shim_win32_test d3d8_shim_win32.cpp)
  target_link_libraries(native_d3d8_shim_win32_test PRIVATE rts_d3d8_shim)

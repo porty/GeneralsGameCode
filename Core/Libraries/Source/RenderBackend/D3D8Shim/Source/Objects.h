@@ -98,6 +98,10 @@ public:
 	void clear();
 
 private:
+	/// Takes the tag's entry out of the store and returns its object (to be
+	/// released by the caller, after the store is consistent again).
+	IUnknown *take(REFGUID guid, bool *found = nullptr);
+
 	struct Entry
 	{
 		GUID guid;

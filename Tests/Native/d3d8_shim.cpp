@@ -739,6 +739,93 @@ void testPrivateData()
 	d3d->Release();
 }
 
+/// An IUnknown whose last Release frees another tag of a resource's private
+/// data (a re-entrant release, as an application object may do).
+struct Reentrant : Tracker
+{
+	IDirect3DResource8 *owner = nullptr;
+	GUID tag = {};
+	ULONG Release() override
+	{
+		const ULONG n = Tracker::Release();
+		if (n == 0 && owner)
+			owner->FreePrivateData(tag);
+		return n;
+	}
+};
+
+void testPrivateDataReleaseOrder()
+{
+	// PrivateData takes an entry out of its store before it releases the
+	// entry's object: the release may destroy the store (an object holding
+	// the store's owner) or change it (an object whose last release frees
+	// another tag), and nothing of the store is touched after it.
+	std::printf("-- private data: the entry out of the store before its object is released\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	const GUID g0 = { 0x10, 0, 0, { 0 } }, g1 = { 0x11, 0, 0, { 0 } }, g2 = { 0x12, 0, 0, { 0 } };
+	// A level surface holding its own texture: the application releases
+	// both, then frees the tag (the release destroys the texture, its level
+	// and the store; under ASan the old order's erase was a
+	// heap-use-after-free).
+	IDirect3DTexture8 *texture = nullptr;
+	IDirect3DSurface8 *level = nullptr;
+	dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture);
+	texture->GetSurfaceLevel(0, &level);
+	const ULONG devRefs = refCount(dev);
+	check(level->SetPrivateData(g0, texture, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && texture->Release() == 2
+		&& level->Release() == 1, "a level surface holds its own texture in its private data (the texture's count 1)");
+	check(level->FreePrivateData(g0) == D3D_OK && refCount(dev) == devRefs - 1,
+		"FreePrivateData of that tag: D3D_OK, the texture (and the store with it) destroyed, its device reference returned");
+	// An object whose last release frees an earlier tag of the same store:
+	// the entry freed is the one asked for, and every other entry is
+	// released once (the old order erased the wrong entry: a leak and a
+	// dangling pointer released later).
+	dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture);
+	Tracker b, c, d;
+	Reentrant a;
+	a.owner = texture;
+	a.tag = g0;
+	texture->SetPrivateData(g0, &b, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+	texture->SetPrivateData(g1, &a, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+	texture->SetPrivateData(g2, &c, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+	a.Release();
+	b.Release();
+	c.Release();
+	IUnknown *got = nullptr;
+	DWORD size = sizeof(got);
+	check(texture->FreePrivateData(g1) == D3D_OK && a.destroyed == 1 && b.destroyed == 1 && b.refs == 0 && c.refs == 1
+		&& texture->GetPrivateData(g2, &got, &size) == D3D_OK && got == &c,
+		"FreePrivateData of an object whose last release frees an earlier tag: both released once, the later tag kept");
+	if (got)
+		got->Release();
+	check(texture->Release() == 0 && c.refs == 0 && c.destroyed == 1,
+		"the texture's destruction releases what its store still holds, once");
+	// The same through SetPrivateData replacing the object (a fresh store:
+	// B, A, E in that order).
+	dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture);
+	Tracker b2, e;
+	Reentrant a2;
+	a2.owner = texture;
+	a2.tag = g0;
+	texture->SetPrivateData(g0, &b2, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+	texture->SetPrivateData(g1, &a2, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+	texture->SetPrivateData(g2, &e, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+	a2.Release();
+	b2.Release();
+	e.Release();
+	got = nullptr;
+	size = sizeof(got);
+	check(texture->SetPrivateData(g1, &d, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && a2.destroyed == 1 && b2.destroyed == 1
+		&& d.refs == 2 && e.refs == 1 && texture->GetPrivateData(g1, &got, &size) == D3D_OK && got == &d,
+		"SetPrivateData replacing that object: the old one and the tag it frees released once, the new one held, the later tag kept");
+	if (got)
+		got->Release();
+	check(texture->Release() == 0 && e.refs == 0 && e.destroyed == 1 && d.refs == 1 && d.destroyed == 0,
+		"the texture's destruction releases what its store still holds, once each");
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+}
+
 void testForeignResources()
 {
 	// D3D8 resources belong to the device that created them; a device refuses
@@ -2569,6 +2656,7 @@ int main(int argc, char **argv)
 		testDefaultsAndState();
 		testResourcesAndReferences();
 		testPrivateData();
+		testPrivateDataReleaseOrder();
 		testForeignResources();
 		testStreams();
 		testOutOfMemory();

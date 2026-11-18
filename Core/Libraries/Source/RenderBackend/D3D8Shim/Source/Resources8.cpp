@@ -84,8 +84,12 @@ HRESULT PrivateData::set(REFGUID guid, CONST void *data, DWORD size, DWORD flags
 		e.object = static_cast<IUnknown *>(const_cast<void *>(data));
 		e.object->AddRef();
 	}
-	free(guid);
+	// The tag's old entry out of the store, the new one in, and only then
+	// the old object released (take()).
+	IUnknown *old = take(guid);
 	m_entries.push_back(std::move(e));	// room reserved above
+	if (old)
+		old->Release();	// may destroy this store: nothing of it is touched after
 	return D3D_OK;
 }
 
@@ -120,25 +124,46 @@ HRESULT PrivateData::get(REFGUID guid, void *data, DWORD *size) const
 	return D3DERR_NOTFOUND;
 }
 
-HRESULT PrivateData::free(REFGUID guid)
+IUnknown *PrivateData::take(REFGUID guid, bool *found)
 {
 	for (size_t i = 0; i < m_entries.size(); ++i)
 		if (m_entries[i].guid == guid)
 		{
-			if (m_entries[i].object)
-				m_entries[i].object->Release();
+			IUnknown *object = m_entries[i].object;
 			m_entries.erase(m_entries.begin() + std::ptrdiff_t(i));
-			return D3D_OK;
+			if (found)
+				*found = true;
+			return object;
 		}
-	return D3DERR_NOTFOUND;
+	if (found)
+		*found = false;
+	return nullptr;
+}
+
+HRESULT PrivateData::free(REFGUID guid)
+{
+	// The entry out first, the object released last: its release may destroy
+	// the store (an object holding the store's resource: a level surface
+	// holding its own texture) or change it (an object whose last release
+	// frees another tag), and nothing of the store is touched after it.
+	bool found = false;
+	IUnknown *object = take(guid, &found);
+	if (!found)
+		return D3DERR_NOTFOUND;
+	if (object)
+		object->Release();
+	return D3D_OK;
 }
 
 void PrivateData::clear()
 {
-	for (Entry &e : m_entries)
+	// The store emptied first (the objects' releases find it empty, whatever
+	// they free), then each object released once.
+	std::vector<Entry> entries;
+	entries.swap(m_entries);
+	for (Entry &e : entries)
 		if (e.object)
 			e.object->Release();
-	m_entries.clear();
 }
 
 // --- ResourceCore -----------------------------------------------------------

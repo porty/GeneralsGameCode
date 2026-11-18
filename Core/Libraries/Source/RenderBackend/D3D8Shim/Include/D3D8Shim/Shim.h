@@ -47,10 +47,18 @@ struct Config
 {
 	/// Null: software devices (rb::createSoftwareDevice with SOFTWAREBUDGET).
 	DeviceFactory factory;
-	/// The software devices' memory budget: 1 GiB, room for the game's
-	/// textures (the software device charges a texel cache of 16 bytes a
-	/// texel up front, Software.h).
-	uint64_t softwareBudget = uint64_t(1) << 30;
+	/// The software devices' memory budget: 12 GiB. The software device
+	/// charges every texture level's decoded cache (16 bytes a texel) at
+	/// creation (Software.h), so the charge is about 21 bytes a texel for a
+	/// full chain whatever the format; every texture of the retail archives
+	/// at once, created as the shim creates them (full chains), charges
+	/// 8377 MiB for Zero Hour (its Generals base archives included) and
+	/// 6278 MiB for Generals (native_retail_*_texture_footprint, which checks
+	/// they fit). A map loads a subset. The budget is a ceiling on charges,
+	/// not memory taken: a cache is built only when its level is first
+	/// sampled or read. The CMake tests pin this value
+	/// (RTS_D3D8_SHIM_DEFAULT_BUDGET in Tests/Native/render_backend.cmake).
+	uint64_t softwareBudget = uint64_t(12) << 30;
 	/// The adapter's display modes (EnumAdapterModes; the first is the
 	/// current one, GetAdapterDisplayMode). Empty: the adapter device's own
 	/// (rb::Device::displayMode).

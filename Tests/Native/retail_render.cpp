@@ -4,6 +4,7 @@
 //
 //   native_retail_render_test --data INSTALL --run RUNDIR --model NAME --golden FILE --key KEY --out DIR [--update]
 //   native_retail_render_test --self-test-dds   (no install: a .dds that claims too many levels)
+//   native_retail_render_test --data INSTALL --run RUNDIR --texture-footprint BUDGET
 //
 // RUNDIR (new, writable) gets "install" and "base" directories of symbolic
 // links to the install's BIG archives (as native_retail_audio_test), which the
@@ -21,6 +22,17 @@
 // does removes only what the depth test would hide anyway (the image equals
 // the unculled one), and the image and command stream digests against the
 // pins in FILE under KEY. Images and the stream go to DIR.
+//
+// --texture-footprint measures what every texture in the archives (Art/Textures
+// and Art/Terrain, the .dds where a .tga of the same name also exists, as the
+// game's loader picks) would hold of a software device's memory budget at
+// once, each created as the engine creates them through the D3D8 shim: its
+// file's format (a .tga as A8R8G8B8), its full mip chain, managed. The charge
+// is the software device's own (Software.h: storage plus a 16-byte-a-texel
+// cache), read from memoryUsed() around each creation. A map loads a subset
+// (the drawables it places and the templates marked PRELOAD), so the total
+// bounds any map's; it must fit in BUDGET (the D3D8 shim's default,
+// d3d8shim::Config::softwareBudget, passed by the CMake test).
 
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
@@ -43,6 +55,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -518,12 +532,109 @@ std::string hex(uint64_t v)
 
 } // namespace
 
+// --- The texture footprint -----------------------------------------------------------
+
+struct TextureHeader
+{
+	rb::Format format = rb::FMT_UNKNOWN;
+	uint32_t width = 0, height = 0;
+};
+
+/// A .dds's or .tga's size and the format the shim would create it in.
+bool textureHeader(const std::string &name, const std::vector<uint8_t> &f, TextureHeader &h)
+{
+	auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, f.data() + o, 4); return v; };
+	if (lower(name).size() > 4 && lower(name).compare(lower(name).size() - 4, 4, ".dds") == 0)
+	{
+		if (f.size() < 128 || std::memcmp(f.data(), "DDS ", 4) != 0)
+			return false;
+		h.height = u32(12);
+		h.width = u32(16);
+		const uint32_t fourcc = u32(84);
+		h.format = fourcc == 0x31545844 ? rb::FMT_DXT1 : fourcc == 0x33545844 ? rb::FMT_DXT3 : fourcc == 0x35545844 ? rb::FMT_DXT5
+			: (u32(80) & 0x4) ? rb::FMT_UNKNOWN : rb::FMT_A8R8G8B8;
+		return h.format != rb::FMT_UNKNOWN && h.width && h.height;
+	}
+	if (f.size() < 18)
+		return false;
+	h.width = f[12] | (f[13] << 8);
+	h.height = f[14] | (f[15] << 8);
+	h.format = rb::FMT_A8R8G8B8;
+	return h.width && h.height;
+}
+
+int textureFootprint(uint64_t budget)
+{
+	std::unique_ptr<rb::SoftwareDevice> device = rb::createSoftwareDevice(16, 16, nullptr, uint64_t(1) << 40);
+	check(device != nullptr, "a software device with a 1 TiB budget (charges only: one texture exists at a time)");
+	if (!device)
+		return 1;
+	std::map<std::string, std::string> files;	// base name (lower case) -> the file the loader opens
+	for (const char *dir : { "Art/Textures/", "Art/Terrain/" })
+		for (const char *pattern : { "*.tga", "*.dds" })	// the .dds replaces a .tga of the same name
+		{
+			FilenameList list;
+			TheFileSystem->getFileListInDirectory(dir, pattern, list, TRUE);
+			for (const AsciiString &n : list)
+			{
+				const std::string name = n.str();
+				files[lower(name.substr(0, name.rfind('.')))] = name;
+			}
+		}
+	uint64_t total = 0, texels = 0, largestCharge = 0;
+	uint32_t dds = 0, tga = 0, failed = 0, maxW = 0, maxH = 0;
+	std::string largest;
+	std::vector<uint8_t> bytes;
+	for (const auto &f : files)
+	{
+		TextureHeader h;
+		if (!readGameFile(f.second, bytes) || !textureHeader(f.second, bytes, h))
+		{
+			++failed;
+			continue;
+		}
+		rb::TextureDesc desc = {};
+		desc.type = rb::TextureType::Texture2D;
+		desc.width = h.width;
+		desc.height = h.height;
+		desc.depth = 1;
+		desc.levels = 0;	// the full chain
+		desc.format = h.format;
+		desc.pool = rb::POOL_MANAGED;
+		const uint64_t before = device->memoryUsed();
+		const rb::TextureHandle t = device->createTexture(desc);
+		if (!t.valid())
+		{
+			std::printf("     %s: %ux%u not created\n", f.second.c_str(), h.width, h.height);
+			++failed;
+			continue;
+		}
+		const uint64_t charge = device->memoryUsed() - before;
+		device->destroyTexture(t);
+		total += charge;
+		texels += uint64_t(h.width) * h.height;
+		(lower(f.second).find(".dds") != std::string::npos ? dds : tga) += 1;
+		if (charge > largestCharge)
+			largestCharge = charge, largest = f.second;
+		maxW = std::max(maxW, h.width), maxH = std::max(maxH, h.height);
+	}
+	const double mib = 1.0 / (1 << 20);
+	std::printf("     texture footprint: %zu textures (%u .dds, %u .tga, %u unreadable), %.1f Mtexels at level 0, "
+		"largest %ux%u; charged with full chains: %.1f MiB (largest one %s, %.1f MiB); budget %.1f MiB\n",
+		files.size(), dds, tga, failed, double(texels) / 1e6, maxW, maxH, double(total) * mib, largest.c_str(),
+		double(largestCharge) * mib, double(budget) * mib);
+	check(failed == 0, "every texture's header reads and every texture is created");
+	check(total <= budget, "every texture of the archives at once fits in the budget");
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	if (argc == 2 && std::strcmp(argv[1], "--self-test-dds") == 0)
 		return selfTestDdsLevels();
-	std::string data, run, model, golden, key, out;
+	std::string data, run, model, golden, key, out, footprint;
 	bool update = false;
 	for (int i = 1; i < argc; ++i)
 	{
@@ -538,9 +649,10 @@ int main(int argc, char **argv)
 			else if (a == "--golden") golden = argv[++i];
 			else if (a == "--key") key = argv[++i];
 			else if (a == "--out") out = argv[++i];
+			else if (a == "--texture-footprint") footprint = argv[++i];
 		}
 	}
-	if (data.empty() || run.empty() || model.empty() || golden.empty() || key.empty() || out.empty())
+	if (data.empty() || run.empty() || (footprint.empty() && (model.empty() || golden.empty() || key.empty() || out.empty())))
 	{
 		std::printf("usage: native_retail_render_test --data INSTALL --run RUNDIR --model NAME --golden FILE --key KEY --out DIR [--update]\n");
 		return 2;
@@ -589,6 +701,13 @@ int main(int argc, char **argv)
 		startup.initFileSystems();
 		if (baseArchives > 0)
 			TheArchiveFileSystem->loadArchiveFilesFromDirectory((base.string() + "/").c_str(), "*.big");
+		if (!footprint.empty())
+		{
+			const int status = textureFootprint(std::strtoull(footprint.c_str(), nullptr, 10));
+			startup.shutdownFileSystems();
+			startup.shutdownMemory();
+			return status;
+		}
 
 		std::vector<uint8_t> w3d;
 		const std::string file = "Art/W3D/" + model + ".W3D";

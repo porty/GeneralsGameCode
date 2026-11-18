@@ -902,6 +902,33 @@ void testOutOfMemory()
 	defaultConfig();
 }
 
+void testDefaultBudget()
+{
+	// The default budget holds the retail archives' textures
+	// (native_retail_*_texture_footprint measures them against the same
+	// value); 1 GiB, the first default, ran out after 38 managed 1024 x 1024
+	// A8R8G8B8 textures with their chains.
+	std::printf("-- the default software budget\n");
+	check(d3d8shim::Config().softwareBudget == RTS_D3D8_SHIM_DEFAULT_BUDGET,
+		"Config::softwareBudget is the value the texture footprint tests check (RTS_D3D8_SHIM_DEFAULT_BUDGET)");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	std::vector<IDirect3DTexture8 *> textures;
+	HRESULT hr = D3D_OK;
+	while (textures.size() < 48 && SUCCEEDED(hr))
+	{
+		IDirect3DTexture8 *t = nullptr;
+		hr = dev->CreateTexture(1024, 1024, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t);
+		if (SUCCEEDED(hr))
+			textures.push_back(t);
+	}
+	std::printf("     %zu managed 1024 x 1024 A8R8G8B8 chains created\n", textures.size());
+	check(textures.size() == 48, "48 managed 1024 x 1024 A8R8G8B8 textures with their chains fit (1 GiB held 38)");
+	for (IDirect3DTexture8 *t : textures)
+		t->Release();
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+}
+
 void testLocks()
 {
 	std::printf("-- locks\n");
@@ -2209,6 +2236,7 @@ int main(int argc, char **argv)
 		testForeignResources();
 		testStreams();
 		testOutOfMemory();
+		testDefaultBudget();
 		testLocks();
 		testResetAndRenderTargets();
 		testReset();

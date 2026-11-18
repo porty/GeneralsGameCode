@@ -4,6 +4,7 @@
 if(TARGET rts_d3d8_shim)
  add_executable(native_d3d8_shim_test d3d8_shim.cpp)
  target_link_libraries(native_d3d8_shim_test PRIVATE rts_d3d8_shim)
+ target_compile_definitions(native_d3d8_shim_test PRIVATE RTS_D3D8_SHIM_DEFAULT_BUDGET=${RTS_D3D8_SHIM_DEFAULT_BUDGET}ull)
  # Every adapter method's return codes, reference counts and state semantics
  # against D3D8's documented behavior, D3DX included.
  add_test(NAME native_d3d8_shim COMMAND native_d3d8_shim_test --unit)

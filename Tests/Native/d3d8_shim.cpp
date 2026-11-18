@@ -1556,6 +1556,73 @@ void testAssembler()
 		"texld in ps.1.1: D3DXERR_INVALIDDATA with a message naming it");
 	if (errors)
 		errors->Release();
+	// Modifiers, worked out by hand from d3d8types.h's encoding: _sat is
+	// D3DSPDM_SATURATE (bit 20), shifts are bits 24-27 of the destination
+	// (_x2 1, _d2 0xf), source modifiers bits 24-27 of the source (1- is
+	// D3DSPSM_COMP 6, _bx2 D3DSPSM_SIGN 4, -..._bx2 D3DSPSM_SIGNNEG 5).
+	auto tokensOf = [](const char *src, std::vector<DWORD> &out) {
+		ID3DXBuffer *b = nullptr;
+		const HRESULT h = D3DXAssembleShader(src, UINT(std::strlen(src)), 0, nullptr, &b, nullptr);
+		out.clear();
+		if (b)
+		{
+			const DWORD *t = static_cast<const DWORD *>(b->GetBufferPointer());
+			out.assign(t, t + b->GetBufferSize() / 4);
+			b->Release();
+		}
+		return h;
+	};
+	std::vector<DWORD> tok;
+	check(tokensOf("ps.1.1\nmul_sat r0, 1-v0, t0_bx2\n", tok) == D3D_OK
+		&& tok == std::vector<DWORD>{ 0xffff0101, D3DSIO_MUL, 0x801f0000, 0x96e40000, 0xb4e40000, 0x0000ffff },
+		"mul_sat r0, 1-v0, t0_bx2: 0x801f0000 (saturate), 0x96e40000 (complement), 0xb4e40000 (bias x2)");
+	check(tokensOf("ps.1.1\nmad_x2 r0, -t0_bx2, v1, r1\nmul_d2 r1.a, r0, c7\n", tok) == D3D_OK && tok.size() == 11
+		&& tok[2] == 0x810f0000 && tok[3] == 0xb5e40000 && tok[7] == 0x8f080001 && tok[9] == 0xa0e40007,
+		"mad_x2 (shift 1), -t0_bx2 (SIGNNEG 5), mul_d2 r1.a (shift 0xf, mask .a), c7");
+	check(tokensOf("ps.1.4\nmov_x8 r5, v1\nmul_d8 r0, r5, c7\ntexld r1, t5\n", tok) == D3D_OK,
+		"ps.1.4: r0-r5, t0-t5, _x8 and _d8 assemble");
+	check(tokensOf("vs.1.1\nmov oD1, v15\nmov oT7, c95\nmov r11, v0\nmov oFog.x, r0\nmov a0.x, c0\n", tok) == D3D_OK,
+		"vs.1.1: oD1, oT7, v15, c95, r11, oFog, a0.x assemble");
+	struct BadShader { const char *src, *what; };
+	const BadShader badShaders[] = {
+		{ "vs.1.1\nmov r4294967296, c99999\n", "a register number past 32 bits (mov r4294967296, c99999)" },
+		{ "vs.1.1\nmov r0, c4294967296\n", "a constant number that wraps in 32 bits" },
+		{ "vs.1.1\nmov r12, v0\n", "vs.1.1 r12 (r0-r11)" },
+		{ "vs.1.1\nmov r0, v16\n", "vs.1.1 v16 (v0-v15)" },
+		{ "vs.1.1\nmov r0, c96\n", "vs.1.1 c96 (c0-c95)" },
+		{ "vs.1.1\nmov oD2, v0\n", "vs.1.1 oD2 (oD0-oD1)" },
+		{ "vs.1.1\nmov oT8, v0\n", "vs.1.1 oT8 (oT0-oT7)" },
+		{ "vs.1.1\nmov v0, r0\n", "vs.1.1: an input register as the destination" },
+		{ "vs.1.1\nmov r0, oPos\n", "vs.1.1: an output register as a source" },
+		{ "vs.1.1\nmov_sat r0, v0\n", "vs.1.1: a destination modifier (vertex shaders have none)" },
+		{ "vs.1.1\nmov r0, v0_bx2\n", "vs.1.1: a source modifier other than negation" },
+		{ "ps.1.1\nmov r2, v0\n", "ps.1.1 r2 (r0-r1)" },
+		{ "ps.1.1\ntex t4\n", "ps.1.1 t4 (t0-t3)" },
+		{ "ps.1.1\nmov r0, c8\n", "ps.1.1 c8 (c0-c7)" },
+		{ "ps.1.1\nmov r0, v2\n", "ps.1.1 v2 (v0-v1)" },
+		{ "ps.1.4\nmov r6, v0\n", "ps.1.4 r6 (r0-r5)" },
+		{ "ps.1.1\nmov c0, v0\n", "ps.1.1: a constant as the destination" },
+		{ "ps.1.1\nmov v0, r0\n", "ps.1.1: a color input as the destination" },
+		{ "ps.1.1\ntex r0\n", "ps.1.1: tex into a temporary (texture registers only)" },
+		{ "ps.1.4\nmov t0, v0\n", "ps.1.4: a texture register as an arithmetic destination" },
+		{ "ps.1.1\ndef_sat c0, 1, 1, 1, 1\n", "def_sat (def takes no modifier)" },
+		{ "ps.1.1\ndef r0, 1, 1, 1, 1\n", "def of a temporary (constants only)" },
+		{ "ps.1.1\ndef c8, 1, 1, 1, 1\n", "def c8 in ps.1.1" },
+		{ "ps.1.1\nmul_x2_d2 r0, v0, v1\n", "contradictory shifts (_x2_d2)" },
+		{ "ps.1.1\nmul_sat_sat r0, v0, v1\n", "_sat twice" },
+		{ "ps.1.1\nmul_x8 r0, v0, v1\n", "_x8 before ps.1.4" },
+	};
+	for (const BadShader &b : badShaders)
+	{
+		ID3DXBuffer *o = nullptr, *e = nullptr;
+		const HRESULT h = D3DXAssembleShader(b.src, UINT(std::strlen(b.src)), 0, nullptr, &o, &e);
+		const std::string what = std::string("refused: ") + b.what + " (D3DXERR_INVALIDDATA, a message)";
+		check(h == D3DXERR_INVALIDDATA && !o && e, what.c_str());
+		if (o)
+			o->Release();
+		if (e)
+			e->Release();
+	}
 	// Assembled shaders go to CreatePixelShader as the engine passes them.
 	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
 	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);

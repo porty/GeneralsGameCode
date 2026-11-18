@@ -33,9 +33,19 @@
 // .a .x .y .z .w) and four-component swizzles; '+' co-issue; ';' and '//'
 // comments; lines separated by newlines (backslash-newline continuations in
 // the engine's C strings are already gone). Not accepted (D3DXERR_INVALIDDATA
-// with a message): macros, relative addressing of constants (c[a0.x]), and
-// instructions or registers a version does not have. No constant table or
-// debug comment is emitted.
+// with a message): macros, relative addressing of constants (c[a0.x]),
+// instructions a version does not have, and before anything is encoded:
+// register numbers outside the version's ranges (ps.1.0-1.3: r0-r1, t0-t3,
+// v0-v1, c0-c7; ps.1.4: r0-r5, t0-t5; vs.1.x: r0-r11, v0-v15, c0-c95 (the
+// shim's rb::MAX_VERTEX_SHADER_CONSTANTS, D3D8's minimum for vs.1.1), oD0-1,
+// oT0-7, a0), numbers that do not fit (never narrowed), registers of the
+// wrong class for the operand (inputs and constants are not destinations,
+// outputs not sources; ps.1.0-1.3 texture instructions write t registers,
+// ps.1.4 arithmetic writes r registers), def of anything but a constant or
+// with a modifier, more than one shift or _sat, modifiers a version does
+// not have (_x8 / _d4 / _d8 and _dz / _dw before ps.1.4; vertex shaders
+// have no destination modifiers and no source modifier but negation). No
+// constant table or debug comment is emitted.
 
 #include "d3dx8core.h"
 
@@ -150,6 +160,7 @@ struct Assembler
 {
 	bool pixel = false;
 	int minor = 0;
+	DWORD destType = 0;	// the last destination's register type
 	std::vector<DWORD> tokens;
 	std::string error;
 
@@ -167,12 +178,20 @@ struct Assembler
 		for (char &c : n)
 			c = char(std::tolower(static_cast<unsigned char>(c)));
 		auto num = [&](size_t at, DWORD &out) {
+			// Decimal digits, at most D3DSP_REGNUM_MASK: never narrowed (a
+			// number that does not fit is refused, not wrapped).
 			if (at >= n.size())
 				return false;
+			uint64_t v = 0;
 			for (size_t i = at; i < n.size(); ++i)
+			{
 				if (!std::isdigit(static_cast<unsigned char>(n[i])))
 					return false;
-			out = DWORD(std::strtoul(n.c_str() + at, nullptr, 10));
+				v = v * 10 + uint64_t(n[i] - '0');
+				if (v > D3DSP_REGNUM_MASK)
+					return false;
+			}
+			out = DWORD(v);
 			return true;
 		};
 		if (!pixel)
@@ -206,6 +225,55 @@ struct Assembler
 		}
 	}
 
+	/// How many registers of TYPE the version has.
+	DWORD registerCount(DWORD type) const
+	{
+		if (pixel)
+			switch (type)
+			{
+			case D3DSPR_TEMP: return minor == 4 ? 6 : 2;
+			case D3DSPR_INPUT: return 2;
+			case D3DSPR_CONST: return 8;
+			case D3DSPR_TEXTURE: return minor == 4 ? 6 : 4;
+			default: return 0;
+			}
+		switch (type)
+		{
+		case D3DSPR_TEMP: return 12;
+		case D3DSPR_INPUT: return 16;
+		case D3DSPR_CONST: return 96;
+		case D3DSPR_ADDR: return 1;
+		case D3DSPR_RASTOUT: return 3;
+		case D3DSPR_ATTROUT: return 2;
+		case D3DSPR_TEXCRDOUT: return 8;
+		default: return 0;
+		}
+	}
+
+	static std::string typeName(DWORD type, bool pixel)
+	{
+		switch (type)
+		{
+		case D3DSPR_TEMP: return "r";
+		case D3DSPR_INPUT: return "v";
+		case D3DSPR_CONST: return "c";
+		case D3DSPR_TEXTURE: return pixel ? "t" : "a";
+		case D3DSPR_RASTOUT: return "o(Pos/Fog/Pts)";
+		case D3DSPR_ATTROUT: return "oD";
+		case D3DSPR_TEXCRDOUT: return "oT";
+		default: return "?";
+		}
+	}
+
+	/// The register's number within the version's range.
+	bool inRange(int line, const std::string &text, DWORD type, DWORD number)
+	{
+		if (number >= registerCount(type))
+			return fail(line, "register '" + text + "' out of range for this shader version (" + typeName(type, pixel) + "0-"
+				+ typeName(type, pixel) + std::to_string(registerCount(type) - 1) + ")");
+		return true;
+	}
+
 	bool destination(int line, std::string text, DWORD modifiers, DWORD &out)
 	{
 		DWORD mask = D3DSP_WRITEMASK_ALL;
@@ -227,7 +295,10 @@ struct Assembler
 		DWORD type = 0, number = 0;
 		if (!reg(text, type, number))
 			return fail(line, "invalid destination register '" + text + "'");
-		out = 0x80000000u | type | (number & D3DSP_REGNUM_MASK) | mask | modifiers;
+		if (!inRange(line, text, type, number))
+			return false;
+		destType = type;
+		out = 0x80000000u | type | number | mask | modifiers;
 		return true;
 	}
 
@@ -290,11 +361,37 @@ struct Assembler
 		}
 		if ((mod == D3DSPSM_DZ || mod == D3DSPSM_DW) && negate)
 			return fail(line, "negated _dz / _dw");
+		if ((mod == D3DSPSM_DZ || mod == D3DSPSM_DW) && !(pixel && minor == 4))
+			return fail(line, "_dz / _dw before ps.1.4");
+		if (!pixel && mod != D3DSPSM_NONE && mod != D3DSPSM_NEG)
+			return fail(line, "vertex shaders have no source modifier but negation");
 		DWORD type = 0, number = 0;
 		if (!reg(text, type, number))
 			return fail(line, "invalid source register '" + text + "'");
-		out = 0x80000000u | type | (number & D3DSP_REGNUM_MASK) | swizzle | DWORD(mod);
+		// Sources: temporaries, inputs, constants (and texture registers in
+		// pixel shaders); never an output or the address register.
+		if (!(type == D3DSPR_TEMP || type == D3DSPR_INPUT || type == D3DSPR_CONST || (pixel && type == D3DSPR_TEXTURE)))
+			return fail(line, "'" + text + "' cannot be a source");
+		if (!inRange(line, text, type, number))
+			return false;
+		out = 0x80000000u | type | number | swizzle | DWORD(mod);
 		return true;
+	}
+
+	/// Whether TYPE may be OP's destination in this version.
+	bool destinationClass(DWORD opcode, DWORD type) const
+	{
+		if (!pixel)
+			return type == D3DSPR_TEMP || type == D3DSPR_RASTOUT || type == D3DSPR_ATTROUT || type == D3DSPR_TEXCRDOUT
+				|| (type == D3DSPR_ADDR && opcode == D3DSIO_MOV);
+		const bool texOp = (opcode >= D3DSIO_TEXCOORD && opcode <= D3DSIO_TEXM3x3VSPEC) || opcode == D3DSIO_TEXREG2RGB
+			|| opcode == D3DSIO_TEXDP3TEX || opcode == D3DSIO_TEXM3x2DEPTH || opcode == D3DSIO_TEXDP3
+			|| opcode == D3DSIO_TEXM3x3 || opcode == D3DSIO_TEXDEPTH;
+		if (opcode == D3DSIO_TEXKILL)
+			return type == D3DSPR_TEXTURE || (minor == 4 && type == D3DSPR_TEMP);
+		if (minor == 4)
+			return type == D3DSPR_TEMP;	// texld, texcrd, texdepth and arithmetic write r registers
+		return texOp ? type == D3DSPR_TEXTURE : (type == D3DSPR_TEMP || type == D3DSPR_TEXTURE);
 	}
 
 	bool statement(int line, std::string text)
@@ -349,39 +446,63 @@ struct Assembler
 					c = char(std::tolower(static_cast<unsigned char>(c)));
 			}
 		}
-		// Destination modifiers are suffixes of the instruction name.
+		// Destination modifiers are suffixes of the instruction name: at most
+		// one shift and one _sat; _x8 / _d4 / _d8 are ps.1.4's; vertex shaders
+		// have none.
 		DWORD dstMod = 0;
+		bool saturate = false, shifted = false;
 		for (;;)
 		{
 			const size_t us = op.rfind('_');
 			if (us == std::string::npos)
 				break;
 			const std::string m = op.substr(us);
+			DWORD shift = 0;
 			if (m == "_sat")
+			{
+				if (saturate)
+					return fail(line, "_sat given twice");
+				saturate = true;
 				dstMod |= D3DSPDM_SATURATE;
+			}
 			else if (m == "_x2")
-				dstMod |= 1u << D3DSP_DSTSHIFT_SHIFT;
+				shift = 1;
 			else if (m == "_x4")
-				dstMod |= 2u << D3DSP_DSTSHIFT_SHIFT;
+				shift = 2;
 			else if (m == "_x8")
-				dstMod |= 3u << D3DSP_DSTSHIFT_SHIFT;
+				shift = 3;
 			else if (m == "_d2")
-				dstMod |= 0xfu << D3DSP_DSTSHIFT_SHIFT;
+				shift = 0xf;
 			else if (m == "_d4")
-				dstMod |= 0xeu << D3DSP_DSTSHIFT_SHIFT;
+				shift = 0xe;
 			else if (m == "_d8")
-				dstMod |= 0xdu << D3DSP_DSTSHIFT_SHIFT;
+				shift = 0xd;
 			else
 				break;
+			if (shift)
+			{
+				if (shifted)
+					return fail(line, "more than one shift ('" + words[0] + "')");
+				if ((shift == 3 || shift == 0xe || shift == 0xd) && !(pixel && minor == 4))
+					return fail(line, "'" + m + "' before ps.1.4");
+				shifted = true;
+				dstMod |= shift << D3DSP_DSTSHIFT_SHIFT;
+			}
 			op.erase(us);
 		}
+		if (dstMod && !pixel)
+			return fail(line, "vertex shaders have no destination modifiers ('" + words[0] + "')");
 		if (op == "def")
 		{
+			if (dstMod)
+				return fail(line, "def takes no modifier ('" + words[0] + "')");
 			if (words.size() != 6)
 				return fail(line, "def takes a constant register and four values");
 			DWORD dst = 0;
 			if (!destination(line, words[1], 0, dst))
 				return false;
+			if (destType != D3DSPR_CONST)
+				return fail(line, "def defines constant registers only ('" + words[1] + "')");
 			tokens.push_back(D3DSIO_DEF);
 			tokens.push_back(dst);
 			for (int i = 0; i < 4; ++i)
@@ -413,8 +534,12 @@ struct Assembler
 			DWORD dst = 0;
 			if (!destination(line, words[1], dstMod, dst))
 				return false;
+			if (!destinationClass(found->opcode, destType))
+				return fail(line, "'" + words[1] + "' cannot be the destination of '" + found->name + "' in this version");
 			tokens.push_back(dst);
 		}
+		else if (dstMod)
+			return fail(line, "'" + std::string(found->name) + "' takes no modifier");
 		for (int i = 0; i < found->sources; ++i)
 		{
 			DWORD src = 0;

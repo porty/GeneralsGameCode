@@ -542,14 +542,19 @@ void testResourcesAndReferences()
 		&& size == 8, "GetPrivateData into too small a buffer: D3DERR_MOREDATA and the size");
 	check(tex->GetPrivateData(g2, back, &size) == D3D_OK && back[1] == 9 && tex->FreePrivateData(g2) == D3D_OK
 		&& tex->FreePrivateData(g2) == D3DERR_NOTFOUND, "GetPrivateData; FreePrivateData; again: D3DERR_NOTFOUND");
-	// Bindings hold references; the application's last Release of a bound
-	// texture leaves it alive until it is unbound.
-	check(dev->SetTexture(0, tex) == D3D_OK && refCount(tex) == 2, "SetTexture holds a reference");
+	// Bindings do not count in the reference count (Wine's d3d8
+	// test_refcount, run on Windows: SetTexture, SetStreamSource and SetIndices
+	// leave it unchanged), but a bound resource the application releases stays
+	// alive inside the device until it is unbound.
+	check(dev->SetTexture(0, tex) == D3D_OK && refCount(tex) == 1, "SetTexture does not change the reference count");
 	IDirect3DBaseTexture8 *got = nullptr;
-	check(dev->GetTexture(0, &got) == D3D_OK && got == tex && refCount(tex) == 3, "GetTexture adds one");
+	check(dev->GetTexture(0, &got) == D3D_OK && got == tex && refCount(tex) == 2, "GetTexture adds one");
 	got->Release();
-	check(tex->Release() == 1 && refCount(dev) == 1 && tracker.refs == 2,
-		"releasing a bound texture: alive (the binding's reference), the device's reference returned");
+	check(tex->Release() == 0 && refCount(dev) == 1 && tracker.refs == 2,
+		"releasing a bound texture: 0, yet alive (its private data still held), the device's reference returned");
+	got = nullptr;
+	check(dev->GetTexture(0, &got) == D3D_OK && got == tex && refCount(dev) == 2 && got->Release() == 0 && refCount(dev) == 1,
+		"GetTexture of it: a reference again (and on the device), released back to 0");
 	check(dev->SetTexture(0, nullptr) == D3D_OK && tracker.refs == 1, "unbinding it destroys it (its private data released)");
 	check(dev->SetTexture(8, nullptr) == D3DERR_INVALIDCALL && dev->GetTexture(0, &got) == D3D_OK && got == nullptr,
 		"stage 8 invalid; stage 0 now empty");
@@ -601,8 +606,8 @@ void testResourcesAndReferences()
 		&& ibd.Format == D3DFMT_INDEX32 && ibd.Pool == D3DPOOL_SYSTEMMEM, "CreateIndexBuffer INDEX32");
 	IDirect3DIndexBuffer8 *ib2 = nullptr;
 	check(dev->CreateIndexBuffer(12, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &ib2) == D3DERR_INVALIDCALL, "an index format that is not one");
-	check(dev->SetStreamSource(0, vb, 12) == D3D_OK && dev->SetIndices(ib, 3) == D3D_OK && refCount(vb) == 2 && refCount(ib) == 2,
-		"SetStreamSource / SetIndices hold references");
+	check(dev->SetStreamSource(0, vb, 12) == D3D_OK && dev->SetIndices(ib, 3) == D3D_OK && refCount(vb) == 1 && refCount(ib) == 1,
+		"SetStreamSource / SetIndices do not change the reference counts");
 	UINT stride = 0, base = 0;
 	IDirect3DVertexBuffer8 *vbo = nullptr;
 	IDirect3DIndexBuffer8 *ibo = nullptr;
@@ -615,9 +620,8 @@ void testResourcesAndReferences()
 	// destroyed and releases them.
 	Tracker vbTracker;
 	vb->SetPrivateData(kTrackerGuid, &vbTracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
-	vb->Release();
-	ib->Release();
-	check(refCount(dev) == 1, "bound buffers released by the application: the device back to one reference");
+	check(vb->Release() == 0 && ib->Release() == 0 && refCount(dev) == 1 && vbTracker.refs == 2,
+		"bound buffers released by the application: 0 each, alive while bound; the device back to one reference");
 	check(dev->Release() == 0 && vbTracker.refs == 1, "the device's last Release destroys it and the buffers it bound");
 	check(d3d->Release() == 0, "and then its IDirect3D8");
 }
@@ -780,7 +784,8 @@ void testResetAndRenderTargets()
 	check(dev->CreateTexture(16, 16, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &rtt) == D3D_OK, "a render target texture");
 	IDirect3DSurface8 *level0 = nullptr;
 	rtt->GetSurfaceLevel(0, &level0);
-	check(dev->SetRenderTarget(level0, nullptr) == D3D_OK && refCount(rtt) == 3, "SetRenderTarget holds a reference (on the texture)");
+	check(dev->SetRenderTarget(level0, nullptr) == D3D_OK && refCount(rtt) == 2,
+		"SetRenderTarget does not change the reference count (the texture's: its own and its level's)");
 	D3DVIEWPORT8 vp;
 	check(dev->GetViewport(&vp) == D3D_OK && vp.Width == 16 && vp.Height == 16, "a new render target resets the viewport to it");
 	check(dev->GetDepthStencilSurface(&cur) == D3DERR_NOTFOUND && cur == nullptr, "no depth surface: D3DERR_NOTFOUND, null (Wine's d3d8)");
@@ -788,7 +793,7 @@ void testResetAndRenderTargets()
 	check(dev->SetRenderTarget(nullptr, ds) == D3D_OK && dev->GetRenderTarget(&cur) == D3D_OK && cur == level0,
 		"a null render target keeps the current one");
 	cur->Release();
-	check(dev->SetRenderTarget(bb, nullptr) == D3D_OK && refCount(rtt) == 2, "back to the back buffer: the binding's reference returned");
+	check(dev->SetRenderTarget(bb, nullptr) == D3D_OK && refCount(rtt) == 2, "back to the back buffer: the count unchanged");
 	IDirect3DSurface8 *smallDs = nullptr;
 	dev->CreateDepthStencilSurface(8, 8, D3DFMT_D16, D3DMULTISAMPLE_NONE, &smallDs);
 	check(dev->SetRenderTarget(level0, smallDs) == D3DERR_INVALIDCALL, "a depth surface smaller than the target: D3DERR_INVALIDCALL");

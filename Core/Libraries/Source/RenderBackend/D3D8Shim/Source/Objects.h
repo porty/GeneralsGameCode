@@ -30,12 +30,16 @@
 //   volumes of a volume texture are its parts: their AddRef / Release are the
 //   texture's (Wine forwards them to the container).
 // - What the device binds (SetTexture, SetStreamSource, SetIndices, an
-//   explicit render target or depth surface) it holds a reference on until
-//   unbound (DX8Wrapper relies on it: "SetStreamSource(0, nullptr, 0);
-//   //release reference count on last rendered vertex buffer"). Those binding
-//   references count in the resource's count (Release returns them) but do
-//   not keep the device alive, so a device released by the application with
-//   resources still bound is destroyed and releases them.
+//   explicit render target or depth surface) it keeps alive until unbound,
+//   with a binding reference of its own that is internal: it never shows in
+//   the count AddRef / Release return, which is the application's references
+//   only (Wine's d3d8 test_refcount, run on Windows: SetTexture,
+//   SetStreamSource and SetIndices leave the count unchanged, and the Release
+//   of a buffer only the device binds returns 0). A bound resource released
+//   to 0 by the application is destroyed when unbound (DX8Wrapper unbinds
+//   "to release the reference count on last rendered vertex buffer"). Binding
+//   references do not keep the device alive, so a device released by the
+//   application with resources still bound is destroyed and releases them.
 // - The implicit surfaces (the back buffer, the automatic depth-stencil
 //   surface) belong to the device: Get* returns them with a reference, the
 //   last Release leaves them in place.
@@ -89,7 +93,8 @@ public:
 	/// keep the device alive).
 	void bind();
 	void unbind();
-	ULONG references() const { return m_external + m_binds; }
+	/// The application's references (the count AddRef / Release return).
+	ULONG references() const { return m_external; }
 
 	Device8 *device() const { return m_device; }
 	D3DPOOL pool() const { return m_pool; }

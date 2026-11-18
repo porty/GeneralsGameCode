@@ -148,6 +148,10 @@ ResourceCore::ResourceCore(Device8 *device, D3DPOOL pool, DWORD usage, bool impl
 
 ULONG ResourceCore::addRefCore()
 {
+	// The count is the application's references only: bindings never show in
+	// it (Wine's d3d8 test_refcount, run on Windows). A bound resource the
+	// application released (count 0) can be referenced again (GetTexture,
+	// GetStreamSource, GetIndices): it holds its device again.
 	const ULONG external = ++m_external;
 	if (external == 1)
 	{
@@ -155,26 +159,27 @@ ULONG ResourceCore::addRefCore()
 		if (!m_implicit && m_pool == D3DPOOL_DEFAULT)
 			m_device->defaultPoolResourceCreated();
 	}
-	return external + m_binds;
+	return external;
 }
 
 ULONG ResourceCore::releaseCore()
 {
 	if (m_external == 0)
-		return m_binds;	// released more often than referenced: nothing to do
+		return 0;	// released more often than referenced: nothing to do (D3D8 answers 0)
 	const ULONG external = --m_external;
-	const ULONG total = external + m_binds;
 	Device8 *device = m_device;
 	const bool dropDevice = external == 0;
 	if (dropDevice && !m_implicit && m_pool == D3DPOOL_DEFAULT)
 		device->defaultPoolResourceDestroyed();
-	if (total == 0 && !m_implicit)
+	// Bound resources stay alive inside the device (the binding is internal)
+	// until unbound; unbind() destroys them then.
+	if (external == 0 && m_binds == 0 && !m_implicit)
 		destroy();	// deletes this
 	// Last: the device's reference may be its last, and the device's
 	// destruction releases what it binds (possibly this resource).
 	if (dropDevice)
 		device->releaseResourceReference();
-	return total;
+	return external;
 }
 
 void ResourceCore::bind()

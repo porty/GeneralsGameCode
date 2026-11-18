@@ -1582,6 +1582,19 @@ batches 35/35b and merged after them (batch 36b); it is section 11.
 
 ## 10. Verified and not verified
 
+Batch 36b (section 11, "Review fixes"; `headless-milestone.md`, batch 36b):
+the merge of 35/35b into the GL branch built and tested before any change;
+each review finding's fix by a check that fails before it (on the old
+device code, or that code with only a test hook); `MAXMIPLEVEL`, `SetLOD`,
+the cube clamp, power-0 specular and buffer-unlock deferral against Wine's
+source; the GL device's generator and device by mutation (137 mutants, 128
+killed, 9 documented equivalent); random scenes image against image (400
+in the long run); the hardware drivers' failures classified (rounding
+only); the TSan suppressions shown not to hide a planted race on texel
+storage; every tree's matrix and the Windows `-E -P` (batch 36b's record).
+Not verified: a display, Windows or Direct3D 8 (Wine read, not run), a
+real driver reset, whole-buffer uploads of non-managed buffers (not done).
+
 Batch 36 (section 11): the GL backend against the software device on
 llvmpipe (every scene within its documented tolerance, the composite's
 command stream equal, 2.2 million lockstep answers equal in the long run),
@@ -1677,7 +1690,7 @@ uses, the specular non-local view vector, the unbound-stage answer and
 nothing was run there); performance; shaders; the adapter and everything of
 section 8 beyond the probe.
 
-## 11. The OpenGL 3.3 core backend (phase 3c; batch 36)
+## 11. The OpenGL 3.3 core backend (phase 3c; batch 36, review fixes batch 36b)
 
 `Core/Libraries/Source/RenderBackend/GL` (`rts_render_backend_gl`) and
 `Include/RenderBackend/GL.h`: `rb::createGLDevice(width, height, caps,
@@ -1726,9 +1739,23 @@ llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
   next reads or writes it (not while locked: the texture loader's thread may
   still be writing); a render target GL drew into is read back when the CPU
   next reads it (a lock, a copy, `readPixels`), in the target's own bits.
-  Buffers upload the unlocked range at each unlock; `DISCARD` orphans the GL
-  buffer and uploads the whole CPU copy (D3D8 leaves the rest undefined; the
-  CPU copy keeps it, as the software device does).
+  A buffer's closed locks accumulate a dirty range (`DISCARD` an orphaning:
+  the whole CPU copy, D3D8 leaving the rest undefined, the CPU copy keeping
+  it as the software device does), uploaded when the last outstanding lock
+  closes (never while one is outstanding: its bytes may still be written,
+  perhaps on another thread; Wine likewise "delays loading the buffer until
+  everything is unmapped") or when a draw reads the buffer. A draw from a
+  buffer with locks outstanding draws its bytes as they are, on both
+  backends (D3D8: undefined; Wine draws the mapped buffer): GL uploads the
+  locked ranges first, and with the index buffer locked both backends copy
+  the draw's indices once and check and draw that copy, so a write through
+  a lock (READONLY ones too) never makes either fetch outside the vertex
+  buffer. A `DISCARD` lock of a region of a render target reads the target
+  back (the rest is kept); of the whole level it does not. An upload or
+  read-back GL refuses (an error after it) keeps the level or range dirty
+  and fails what needed it: the draw is not issued, the lock, copy or
+  `readPixels` fails, `present()` keeps the last frame
+  (`stats().transferFailures`).
 - **Texels.** Textures are uploaded as the software device decodes them
   (`Texels.cpp`: bit replication, so every value is n / 255) into RGBA8, the
   signed bump formats into RGBA32F; A8R8G8B8 and X8R8G8B8 as they are (BGRA,
@@ -1776,11 +1803,25 @@ llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
   generation and texture matrices for untransformed vertices only; vertex fog
   on |z| or the range, the specular alpha otherwise; the 8-stage combiner
   with all 26 operations, `TEMP`, `DOTPRODUCT3` replicated into alpha,
-  `BUMPENVMAP(LUMINANCE)` perturbing the next stage; for 2D textures the
-  software device's **analytic level of detail** (the coordinate is N / D
-  with N and D linear in screen space, so `dFdx` of each is exact; `log2` of
-  the larger axis in level-0 texels plus `MIPMAPLODBIAS`, then `textureLod`
-  from the base level), cube and volume maps through GL's own derivatives;
+  `BUMPENVMAP(LUMINANCE)` perturbing the next stage; for every texture type
+  the software device's **analytic level of detail** (the coordinate is N /
+  D with N and D linear in screen space, so `dFdx` of each is exact; `log2`
+  of the larger axis in level-0 texels plus `MIPMAPLODBIAS`; a cube map's
+  direction derivatives scaled by 0.5 / the major axis, a volume's with its
+  depth), then **`MAXMIPLEVEL` and `SetLOD` as a clamp, per stage**: the
+  stage's base `min(max(MAXMIPLEVEL, SetLOD), last)` (SetLOD's alone
+  without a mip filter) is a uniform of the program, magnified pixels
+  sample the base level, others level `max(lod, base)` through `textureLod`
+  (Wine's semantics: below); a second sampler per stage (texture units
+  8-15) where the magnification and minification kernels differ;
+  `textureGrad` with the analytic gradients for an `ANISOTROPIC` stage (the
+  driver's footprint, the sampler's `MIN_LOD` at the base); a texture's
+  `GL_TEXTURE_BASE_LEVEL` stays 0, never per-stage state; cube faces clamp
+  whatever `ADDRESSU` / `ADDRESSV` say (Wine's D3D8 cube maps, no seamless
+  filtering);
+  `NORMALIZENORMALS` with lighting off too (generated coordinates read the
+  normal); specular at a material power of 0 (`pow(x, 0)` = 1: Wine's D3D8
+  lighting has no power-0 exception, ddraw's legacy lighting has);
   `PROJECTED` dividing as the software device divides; table fog on w (1 /
   `gl_FragCoord.w`) or on the depth for an affine projection; specular add;
   the alpha test on the rounded 8-bit alpha; `ZBIAS` as `gl_FragDepth` minus
@@ -1807,12 +1848,32 @@ llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
 - **Debug devices** (`GLDeviceOptions::debug`): `glGetError` after every GL
   call (the entry point table wraps each one, `GLApi.h`), `KHR_debug`
   messages counted by severity, every non-empty compile or link log kept;
-  `messages()` returns them.
+  `messages()` returns them. Without it (the game's devices) errors are
+  drained only around transfers and allocations.
+- **Programs' GL names** belong to the creating scope until the cache holds
+  the program (an allocation failing on the way deletes them); shaders are
+  detached before deletion; a program that fails to compile or link is
+  cached without a name and its draws counted (`failedProgramDraws`).
+- **Context loss.** The context asks for reset notification
+  (`SDL_GL_CONTEXT_RESET_LOSE_CONTEXT`; created without it where a driver
+  refuses: `usesResetNotification()`); `status()` asks
+  `glGetGraphicsResetStatus` and answers `STATUS_NOT_RESET` after a driver
+  reset (D3D8's `D3DERR_DEVICENOTRESET`); `reset()` then replaces the
+  context and rebuilds every texture's and buffer's GL object from its CPU
+  storage (render targets keep what the CPU last held; programs compile
+  again on use). Without reset notification a reset goes unreported.
+- **Points** move 1/32 pixel up-left after the 1/16 snap: an even-sized
+  point at a snapped position has its edges on pixel centres, which radeonsi
+  broke the other way from llvmpipe and NVIDIA.
+- **Test-only hooks** (`GL.h`): `injectGLError` (a named GL call not made,
+  `GL_OUT_OF_MEMORY` reported), `injectAllocationFailure` (program
+  creation's allocation points), `loseContext`, `uploadLockedForTest` (the
+  bug the lock rule prevents, for the TSan self-test).
 
 ### Tests
 
 `native_render_backend_gl` (`render_backend_gl.cpp`; with the option on,
-`Tests/Native/render_backend_gl.cmake`), 498 checks:
+`Tests/Native/render_backend_gl.cmake`), 810 checks:
 
 - **Differential scenes:** each runs on a software device and on GL devices
   with and without `ARB_clip_control` (both conventions of the generated
@@ -1820,89 +1881,163 @@ llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
   hand-worked expectations are checked on each backend (the software side
   confirms the scene is the software test's) and every GL image is compared
   with the software image under the scene's documented tolerance: at most N
-  pixels may differ, all but T of them by at most C per channel (T: pixels
-  whose point-sampled coordinate falls exactly on a texel boundary, which
-  float interpolation breaks either way). The software test's cases (fill
-  rule, shading, sampling, DXT, combiner, blending, alpha test, depth,
-  stencil, culling, clipping, lighting, fog, mipmaps, texture transforms)
-  and more: all 26 operations with modifiers and `TEMP`, point and spot
-  lights with specular and every material source, EXP / EXP2 vertex and table
-  fog and range fog, cube maps from generated normals and reflection vectors
-  with a texture matrix, volume textures, the five address modes with
-  border colours, trilinear filtering with LOD bias, `MAXMIPLEVEL` and
-  `SetLOD`, render targets of all seven formats (cleared with rectangles,
-  blended with `DESTALPHA`, a viewport with its own depth range, read back,
-  locked, copied, sampled), bump mapping with all three bump formats, every
-  stencil operation and compare function, the blend grid (5 operations x 11
-  factors), the 16 write masks, `ZBIAS`, index buffers of both sizes with
-  base vertices, strips and fans, `DISCARD` / `NOOVERWRITE` appends, nested
-  locks, and every texture format.
+  pixels may differ, each by at most C per channel (per channel R, G, B, A
+  for the 16-bit targets: one step of that channel's own precision), but
+  for at most T **identified ties**: pixels where the software device's own
+  image changes when the scene's texel-boundary coordinates are nudged by
+  1/1024 either way (u and v independently) and GL's pixel is within C of
+  such an alternative (only the composite has them; any other pixel beyond
+  C fails). The software test's cases (fill rule, shading, sampling, DXT,
+  combiner, blending, alpha test, depth, stencil, culling, clipping,
+  lighting, fog, mipmaps, texture transforms) and more: all 26 operations
+  with modifiers and `TEMP`, point and spot lights with specular and every
+  material source, EXP / EXP2 vertex and table fog and range fog, cube maps
+  from generated normals and reflection vectors with a texture matrix,
+  volume textures, mipmapped cube and volume maps minified (trilinear), the
+  five address modes with border colours, trilinear filtering with LOD bias,
+  `MAXMIPLEVEL` and `SetLOD` (the ladder: a 64x64 texture on 64, 32, 16 and
+  8 pixels in every mip mode with hand-computed levels, one texture on two
+  stages with different `MAXMIPLEVEL`s, the review's red / green two-stage
+  scene, the magnification and minification kernels apart, mipmapped cube
+  and volume maps), `ANISOTROPIC` minification, render targets of all seven
+  formats (cleared with rectangles, blended with `DESTALPHA`, a viewport
+  with its own depth range, read back, locked, copied, sampled), bump
+  mapping with all three bump formats, every stencil operation and compare
+  function, the blend grid (5 operations x 11 factors), the 16 write masks,
+  `ZBIAS`, index buffers of both sizes with base vertices, strips and fans,
+  `DISCARD` / `NOOVERWRITE` appends, nested locks, every texture format;
+  `NORMALIZENORMALS` lit and unlit under a world scale with camera-space
+  normals, specular at material power 0; the state edges (a viewport's
+  depth range deciding a depth test, `STENCILFAIL` / `STENCILZFAIL` /
+  `PASS` apart under a `STENCILMASK` of 0x0f and a reference above 0x7f,
+  `STENCILWRITEMASK` on a draw and not on a clear, a world-space clip plane
+  under a turned view, an asymmetric border colour, the alpha test's
+  rounding, `ZBIAS`'s magnitude, the viewport's scissor off the origin,
+  pretransformed depth clamped, `GREATER` on equal depth, `DECR` wrapping,
+  clear rectangles beyond the viewport, `XYZB2` vertices); stages where
+  CURRENT's alpha is not the diffuse one; a turned view's normal matrix,
+  camera-space position, perspective-correct pretransformed coordinates;
+  locks (a `DISCARD` region of a target, draws with index and vertex buffers
+  locked, through a `READONLY` lock, indices for a smaller vertex buffer,
+  nested locks' union, a copy into a texture GL holds, a target written
+  through a lock then drawn into). Scenes keep pixel centres off texel
+  boundaries and levels off k + 0.5 (checked by nudging coordinates and
+  the bias on the software device).
 - **The composite scene** through a `Recorder` over each backend: the same
   command stream (96 lines; the `readPixels` lines, which carry each
-  device's image digest, aside) and the same memory charges.
+  device's image digest, aside) and the same memory charges. Its tie
+  allowance is restricted to identified pixels: a permanent self-test
+  inverts the red channel of seven identical and of seven tie pixels of the
+  GL image, and the comparison must reject both.
 - **GL-only checks** by hand: points of size 1 and 4, the `POINTSIZE_MAX`
-  clamp, a sprite's orientation, a line, wireframe and point fill.
+  clamp, `POINTSCALE`, `POINTSIZE_MIN`, `FVF_PSIZE`, a sprite's
+  orientation, a line, wireframe and point fill; refused transfers (an
+  injected `GL_OUT_OF_MEMORY` on `glTexSubImage2D`, `glReadPixels`,
+  `glBufferSubData`: the dependent draw, lock or read abandoned, the retry
+  done), buffer uploads deferred while a lock is outstanding, `DISCARD`
+  read-backs; the programs' GL names (`glIsProgram` / `glIsShader`) around
+  an allocation failing at each of program creation's five points and a
+  program that fails to compile; a lost context recovered by `reset()`.
 - **Lockstep:** 12 seeds x 1500 random and hostile calls (every creation,
-  lock, copy, target, draw, clear, shader and reset kind) on a software
-  device and a GL device with the same 4 MiB budget; after every call the
-  answers (handles, lock results and pitches, copy and read results, draw
-  validity), the bindings, the charges and the budget refusals must be equal,
-  and a texture the CPU wrote (not rendered, not locked) must read back the
-  same. 65,351 answers per GL convention. `native_render_backend_gl_long`
-  (label `long`) runs seeds 13-112 of 3000 calls (1,090,487 answers each).
-- **A lock written from another thread** while frames are drawn and
-  presented (Device.h's rule), then drawn after the unlock; alone as
-  `native_render_backend_gl_threads` (label `thread`, for the TSan tree).
+  lock, copy, target, draw, clear, shader and reset kind; the random states
+  include `NORMALIZENORMALS`, `MAXMIPLEVEL`, `MAGFILTER`, `MIPMAPLODBIAS`) on
+  a software device and a GL device with the same 4 MiB budget; after every
+  call the answers (handles, lock results and pitches, copy and read
+  results, draw validity), the bindings, the charges and the budget refusals
+  must be equal, and a texture the CPU wrote (not rendered, not locked) must
+  read back the same. 65,351 answers per GL convention.
+- **The image fuzz:** 24 random scenes (400 in the long test) drawn on both
+  devices and compared image against image: mipmapped 2D, cube and volume
+  textures, often one texture on both stages, per stage the filters, the mip
+  filter, `MAXMIPLEVEL`, the bias and the coordinate source, `SetLOD`,
+  lighting, `NORMALIZENORMALS`, a world scale; at most 3% of the pixels may
+  differ by more than 8 (worst seen: 15 of 1024 in 400 scenes).
+  `native_render_backend_gl_long` (label `long`) runs lockstep seeds 13-112
+  of 3000 calls and image seeds 13-412.
+- **Locks written from another thread** while frames are drawn and
+  presented (Device.h's rule): two textures (A8R8G8B8, which the driver
+  copies, and R5G6B5, which the backend decodes) bound while locked must
+  move no upload counter; a buffer range written by another thread while a
+  nested `DISCARD` lock of another range is written and closed must upload
+  nothing until the outer unlock; drawn after the unlocks. Alone as
+  `native_render_backend_gl_threads` (label `thread`, for the TSan tree);
+  in TSan trees also `native_render_backend_gl_tsan_planted`, which plants
+  a race on texel storage (the test-only `uploadLockedForTest` decoding a
+  level another thread writes) and passes only when TSan reports it under
+  the suppressions.
 - **`present()` into a window of the caller's:** the window's front buffer
   shows the back buffer, top row up.
+- **Without the debug options:** `native_render_backend_gl_release` runs
+  the scenes, the GL-only checks and 2 lockstep seeds on devices with
+  `GLDeviceOptions::debug` off.
 - **Under the D3D8 shim:** `native_d3d8_shim_composite_gl` issues the
   composite as D3D8 calls through the shim onto a recorded GL device (the
   shim's `Config::factory`): every call succeeds, the command stream equals
   the software run's (which equals its pin), line for line but for
-  `readPixels`' digest, the image is within the composite's tolerance (648
-  pixels, 41 beyond one step, as above), the four draws reach GL, no GL
-  error.
+  `readPixels`' digest, the image within the composite's tolerance with the
+  same tie identification (the scene nudged through the shim on software
+  devices: 40 identified ties, none unexplained), the four draws reach GL,
+  no GL error.
 - After every scene: no GL error, no `KHR_debug` message of medium or high
   severity, no shader log, no failed program.
 - Sanitizers: the GL tests run in the GCC and Clang ASan+UBSan trees with
   leak detection (Mesa's, LLVM's, glvnd's and SDL's own allocations
   suppressed by library: Data/render_backend_gl.lsan.supp) and the `thread`
-  test in the TSan tree, with llvmpipe's and LLVM's internal
-  synchronization suppressed (Data/render_backend_gl.tsan.supp: TSan cannot
-  see the driver's atomics and reported its fence mutexes in 7 of 20 runs;
-  a race planted in the test's own memory is still reported).
+  tests in the TSan tree (Data/render_backend_gl.tsan.supp: interceptors
+  called from inside libgallium and libLLVM ignored, LLVM's lock order;
+  no report suppressed by library, so a race with a frame of the backend's
+  or the test's code is printed: the planted race shows it. The driver's
+  own copies of the backend's memory are invisible to TSan either way:
+  the upload counters check that GL is never handed memory a lock may
+  still be writing).
+- **Mutation:** `Tests/Native/tools/gl_backend_mutants.py` (137 mutants of
+  `GLDevice.cpp` and `GLShaderGen.cpp`: the kinds Fable 5.2's review found
+  surviving, each batch 36b fix reverted, the other decisions of the
+  generator and the device; `--check` validates the patterns without a
+  build): 128 killed, 9 equivalent (documented in the script: each
+  survives on llvmpipe for a stated reason); before the scenes written for
+  them, 33 of the real ones survived.
 
 Image differences on llvmpipe (both conventions alike; worst image of each
 scene; "max" is the largest channel difference):
 
-| Scene | Images | Pixels differing (worst image) | Max | Tolerance: pixels, channel, ties | Why |
-| --- | ---: | ---: | ---: | --- | --- |
-| fill rule, quad diagonals, fan of 12, Gouraud and flat shading, sampling and bilinear, DXT decoded, texture stages, blending / alpha test / depth / stencil, culling and clipping, lighting and fog, mipmaps and texture transforms (the software test's cases) | 2-9 each | 0 | 0 | identical | flat state, snapped edges |
-| EXP / EXP2 / range fog; cube and volume maps; bump mapping; every texture format | 5, 5, 3, 1 | 0 | 0 | identical | |
-| DXT through S3TC | 5 | 4 of 16 | 1 | 4, 1, 0 | the driver's palette: 1/3 and 2/3 colours truncated (0x54 where the SDK rounds to 0x55) |
-| every operation and modifier, TEMP | 1 | 2 of 2048 | 1 | 8, 1, 0 | single precision on the GPU |
-| lights | 5 | 663 of 2304 | 1 | 800, 1, 0 | per-vertex lighting in GLSL (`pow`), Gouraud interpolation |
-| address modes | 1 | 41 of 1600 | 1 | 60, 1, 0 | llvmpipe's fixed-point bilinear weights |
-| trilinear, LOD bias, MAXMIPLEVEL, SetLOD | 5 | 371 of 2304 | 2 | 450, 2, 0 | fixed-point filter and level weights |
-| 32-bit render targets | 6 | 162 of 576 | 1 | 200, 1, 0 | llvmpipe blends in 8 bits, the software device in float |
-| 16-bit render targets | 15 | 88 of 576 | 17 | 200, 17, 0 | one step of the target's precision: llvmpipe packs 8-bit results into 5 and 4 bits by truncation (a clear of 0xf0 stores 30 / 31, GL's rule and the software device's give 29); 16-bit targets sampled as n / 31, not bit-replicated |
-| stencil, compare functions, blend grid, write masks, ZBIAS | 11 | 144 of 1040 | 1 | 180, 1, 0 | 8-bit blending |
-| buffers | 1 | 32 of 1024 | 1 | 40, 1, 0 | Gouraud interpolation |
-| composite | 1 | 648 of 9216: 607 by 1, 1 by 2, 40 by up to 223 | 223 | 700, 1, 48 | Gouraud, blending and trilinear rounding; the 40: the alpha-tested ring point-sampled at u = k/8 exactly (texel-boundary ties) |
+| Scene | Pixels differing (worst image) | Max | Tolerance: pixels, channel, ties | Why |
+| --- | ---: | ---: | --- | --- |
+| the software test's cases; EXP / EXP2 / range fog; cube and volume maps (unminified); bump mapping; every texture format; NORMALIZENORMALS and power 0; the MAXMIPLEVEL / SetLOD ladder (2D, cube, volume); the state edges; CURRENT's alpha; locks | 0 | 0 | identical | flat state, snapped edges, hand-worked levels |
+| DXT through S3TC | 4 of 16 | 1 | 4, 1, 0 | the driver's palette: 1/3 and 2/3 colours truncated (0x54 where the SDK rounds to 0x55) |
+| every operation and modifier, TEMP | 2 of 2048 | 1 | 8, 1, 0 | single precision on the GPU |
+| lights | 663 of 2304 | 1 | 800, 1, 0 | per-vertex lighting in GLSL (`pow`), Gouraud interpolation |
+| mipmapped cube and volume maps minified, trilinear | 623 of 2304 | 2 | 700, 2, 0 | llvmpipe's fixed-point filter and level weights (the level of detail is the program's, as for 2D) |
+| anisotropic minification | 938 of 2304 | 150 | 1000, 160, 0 | by design: GL samples the driver's anisotropic footprint through `textureGrad` with the analytic gradients, the software device filters `ANISOTROPIC` as `LINEAR` (counted unsupported); llvmpipe's measured |
+| address modes | 41 of 1600 | 1 | 60, 1, 0 | llvmpipe's fixed-point bilinear weights |
+| trilinear, LOD bias, MAXMIPLEVEL, SetLOD | 371 of 2304 | 2 | 450, 2, 0 | fixed-point filter and level weights |
+| MAXMIPLEVEL / SetLOD, kernels apart | 320 of 8192 | 1 | 400, 1, 0 | llvmpipe's fixed-point bilinear weights |
+| 32-bit render targets | 162 of 576 | 1 | 200, 1, 0 | llvmpipe blends in 8 bits, the software device in float |
+| R5G6B5 targets | 88 of 576 | 9 | 100; R 9, G 5, B 9, A 0 | one step of each channel: llvmpipe truncates when packing 8-bit results, GL's rule and the software device round; sampled as n / 31 |
+| X1R5G5B5, A1R5G5B5 targets | 88 of 576 | 9 | 100; 9, 9, 9, 0 | the same, 5-bit channels |
+| A4R4G4B4, X4R4G4B4 targets | 13 of 576 | 17 | 40; 17 each | the same, 4-bit channels |
+| stencil, compare functions, blend grid, write masks, ZBIAS | 144 of 1040 | 1 | 180, 1, 0 | 8-bit blending |
+| a turned view; perspective-correct pretransformed coordinates | 77 of 256 | 1 | 120, 1, 0 | per-vertex lighting, bilinear weights |
+| buffers | 32 of 1024 | 1 | 40, 1, 0 | Gouraud interpolation |
+| composite | 648 of 9216: all but one by 1, one by 2, 40 identified ties up to 223 | 223 | 700, 2, 48 identified | Gouraud, blending and trilinear rounding; the alpha-tested ring point-sampled at u, v = k/8 exactly |
 
 Before the 1/16-pixel snap and the analytic level of detail the composite
 differed in 1151 pixels (edges of perspective geometry: llvmpipe snaps to
-1/256; the far floor: finite-difference LOD); after, 648, all but 41 by one step (40 of them the ring's ties). The tolerances are llvmpipe's: on the hardware drivers
-here (`--any-driver`) the same suite gives the same kinds of differences on
-more pixels (NVIDIA: lighting and fog values 0x7f where the hand-worked
-value is 0x80, the lights scene 2113 pixels by 1; radeonsi: 2117 by 1, its
-4 x 4 points placed half a pixel apart, point-sampling ties in the render
-target scene): 31 and 24 of 478 checks failed there (one of NVIDIA's was
-the test's own `glReadBuffer` on the window, since moved after the device's
-checks), none for a GL error of the device's.
+1/256; the far floor: finite-difference LOD); after, 648. The tolerances
+are llvmpipe's: on the hardware drivers here (`--any-driver`, 813 checks,
+batch 36b) NVIDIA (615.78.08) fails 34 checks and radeonsi (Mesa 26.2.5)
+16, each the same scene in both conventions, all rounding: one 8-bit step
+on more pixels than llvmpipe's tolerances (lights 2113 and 2117 pixels,
+fog, bump mapping, address modes, buffers, every texture format, the
+operations), NVIDIA's hand-worked fog and lighting values 0x7f where 0x80
+is worked out, one 4-bit step on 111 pixels of the 4444 targets (NVIDIA),
+two S3TC pixels by 5 and 2 (the hardware palettes); no GL error, no level
+of detail, placement or lock failure, and the composite within its
+tolerance with no tie drawn the other way.
 
-Runs: `native_render_backend_gl` takes about 4 s at -O1 (20 s in the GCC
-ASan tree); the long lockstep 22 s (155 s under ASan).
+Runs: `native_render_backend_gl` takes about 5 s at -O2 (10 s in the
+GCC ASan tree); the long one (lockstep seeds 13-112, 400 image scenes)
+12 s at -O2, 47 s under ASan.
 
 ### Where the design was wrong or incomplete (found here)
 
@@ -1918,26 +2053,74 @@ ASan tree); the long lockstep 22 s (155 s under ASan).
   whose target was destroyed while attached has no attachments, and reading
   through another one still reported it (`KHR_debug`, medium); read-back
   binds its framebuffer for both.
-- **`MAXMIPLEVEL` and `SetLOD`:** D3D8 calls `MAXMIPLEVEL` the largest level
-  used, a clamp of the computed level; the software device adds it to the
-  level (`base + lod`), and the GL device follows the software device
-  (`textureLod` from `GL_TEXTURE_BASE_LEVEL`). Which one Windows drivers do is
-  not verified; the engine sets `SetLOD` on managed textures when the texture
-  reduction setting is used.
+- **`MAXMIPLEVEL` and `SetLOD`** (batch 36b, verified against Wine): D3D8
+  calls `MAXMIPLEVEL` the largest level used, a clamp of the computed level.
+  Wine (wined3d, read on gitlab.winehq.org at d66f0c918e:
+  `sampler_desc_from_sampler_states` in `stateblock.c`,
+  `texture_gl_apply_base_level` in `sampler.c`) sets the GL base level to
+  `min(max(MAXMIPLEVEL, SetLOD), levels - 1)`, and to `SetLOD`'s alone when
+  `MIPFILTER` is `NONE` (`MAXMIPLEVEL` then ignored); GL measures the level
+  from that base, so a pixel is magnified at or below it and otherwise takes
+  level `max(lod, base)`. Batch 36 added the base to the level in both
+  backends (a 64x64 texture with `SetLOD(1)` minified 2x and 4x took levels
+  2 and 3 instead of 1 and 2) and, in GL, kept it in the texture object,
+  shared by every stage the texture is bound to. Both backends now follow
+  Wine, GL per stage in the program; the engine calls `SetLOD` with the
+  texture reduction on terrain and tree textures (TerrainTex.cpp,
+  W3DTreeBuffer.cpp). Windows drivers themselves were not run.
+- **Cube maps clamp** (batch 36b, found by the minified cube scene): Wine
+  creates D3D8 cube textures with `WINED3DUSAGE_LEGACY_CUBEMAP`, whose
+  address modes are "always set to clamp, regardless of the sampler state"
+  (`get_texture_address_mode`), and a D3D8 device (`WINED3D_LEGACY`) has no
+  seamless cube filtering. The software device had wrapped a face's bilinear
+  footprint with `ADDRESSU` / `ADDRESSV`; both backends clamp now.
+- **Specular at a material power of 0** (batch 36b): both backends skipped
+  it; Wine's D3D8 lighting adds `pow(n.h, 0)` = 1 (its `shininess > 0` test
+  is ddraw's legacy lighting only, `WINED3D_LEGACY_FFP_LIGHTING`, which
+  d3d8 does not set).
+- **Not done: whole-buffer uploads.** Wine notes that native D3D uploads a
+  whole non-managed buffer on any write map ("applications depend on it":
+  some write outside the range they lock) and only the locked range of a
+  managed one; this device uploads the locked ranges (the whole buffer after
+  `DISCARD`). A caller writing outside its locked range sees the software
+  device draw those bytes and GL draw its older copy. The engine's dynamic
+  buffers write inside their ranges; uploading every non-managed buffer
+  whole at each unlock would cost a copy of the whole buffer per lock.
 - **16-bit render targets sampled:** GL expands n-bit values as n / (2^n -
   1), D3D (and the software device) by bit replication; a 16-bit render
   target sampled later differs by at most one 8-bit step.
 
+### Review fixes (batch 36b)
+
+Fable 5.2 and Astra reviewed batch 36; batch 36b (headless-milestone.md)
+fixed every finding with a check that fails before the fix: the
+`MAXMIPLEVEL` / `SetLOD` clamp, per stage, in both backends (F1, Astra #2);
+`NORMALIZENORMALS` without lighting (F2); the cross-thread lock test made
+able to fail (upload counters), the TSan suppressions narrowed and a
+planted race (F3); a `DISCARD` region of a target (F4); draws with locked
+buffers (F5); points off pixel-centre ties (F6); specular at power 0 (F7);
+program creation's GL names (F8, Astra #3); minified cube and volume maps,
+anisotropy through `textureGrad`, context loss, a non-debug run, per-format
+16-bit tolerances, scenes off ties (F9); buffer uploads deferred while a
+lock is outstanding (Astra A1); refused transfers (A4); the composite's
+ties identified (A5); scenes for Fable's 18 surviving mutant kinds and the
+mutation script. Found on the way: Wine's cube-map clamp (above).
+
 ### Not verified
 
 No Windows or Direct3D 8 run (as before: the reference is the software
-device). The tolerances hold for llvmpipe 26.2.5; hardware drivers pass the
-GL error checks but not every hand-worked value. The window path ran under
-SDL's offscreen driver only (the back buffer read from the window's front
-buffer), never on a display. Performance was not measured (every draw sets
-all GL state; no state cache). Programmable shaders are not translated
-(caps report none); the engine's fixed-function fallbacks for W3DTreeBuffer
-and W3DWater (section 8's risk) are still to be checked.
+device; Wine's source decided `MAXMIPLEVEL`, the cube clamp, the power-0
+specular and buffer deferral, never Wine itself run). The tolerances hold
+for llvmpipe 26.2.5; hardware drivers pass the GL error checks but not
+every hand-worked value (above). The window path ran under SDL's offscreen
+driver only, never on a display. A real driver reset was not provoked
+(`loseContext` simulates its report; NVIDIA, radeonsi and llvmpipe grant
+reset notification here). Anisotropic filtering is the driver's (no
+reference). Performance was not measured (every draw sets all GL state; no
+state cache; non-debug devices also call `glGetError` around each
+transfer). Programmable shaders are not translated (caps report none); the
+engine's fixed-function fallbacks for W3DTreeBuffer and W3DWater (section
+8's risk) are still to be checked.
 
 ### Next step (recommended)
 

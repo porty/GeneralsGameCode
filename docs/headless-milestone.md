@@ -5141,3 +5141,236 @@ its step 0 rewritten as one current document (the GL merge done). No
 source file conflicted: 36 added files under `RenderBackend/GL`, its
 tests and one `include` in `RenderBackend.cmake`; 35/35b touched the shim,
 WW3D2 and the test CMake beside them.
+The merged tree was built (GCC -O2 and debug ASan+UBSan trees, the GL
+option on) and its tests run before anything changed: 133 of 133
+non-long tests in the -O2 tree, the GL tests (`native_render_backend_gl`,
+`_threads`, `_long`, `native_d3d8_shim_composite_gl`) in both.
+
+### The findings and their fixes
+
+Each with the check that failed before the fix (the new test against the
+previous commit's device code, or that code with only a test hook added;
+logs in build/b36b-runs while the batch ran):
+
+- **F1 (and Astra #2): `MAXMIPLEVEL` / `SetLOD` were added to the level**,
+  in both backends, and the GL device kept them in the texture object's
+  `GL_TEXTURE_BASE_LEVEL`, which every stage the texture is bound to
+  shares. Decided from Wine's source (wined3d at d66f0c918e on
+  gitlab.winehq.org, read only: `sampler_desc_from_sampler_states`,
+  `texture_gl_apply_base_level`): the base is `min(max(MAXMIPLEVEL,
+  SetLOD), last)`, SetLOD's alone when `MIPFILTER` is `NONE` (Wine ignores
+  `MAXMIPLEVEL` then: both backends follow it), and GL measures the level
+  from the base: magnified at or below it, else level `max(lod, base)`.
+  The software device does that; the GL device per stage in the program
+  (a uniform base; the level of detail the program's for every texture
+  type, cube and volume maps through the software device's analytic
+  derivatives too; a second sampler per stage, units 8-15, where the
+  magnification and minification kernels differ; `textureGrad` with the
+  sampler's `MIN_LOD` at the base for anisotropic stages); a texture's GL
+  base level stays 0. Checks: the 64x64 ladder (64, 32, 16, 8 pixels; every
+  mip mode; hand-computed levels) in `native_render_backend` (7 checks
+  failed before) and in `native_render_backend_gl` on both backends with
+  one texture on two stages, the review's red / green two-stage scene (all
+  256 pixels green on GL before), kernels apart, mipmapped cube and volume
+  maps (27 checks failed before).
+- **F2: `NORMALIZENORMALS` was ignored with lighting off** (GL). Now
+  outside the lighting block. `sceneNormalizeAndPower`: a world scale of
+  1/4, camera-space normals through a `COUNT2` matrix, lighting on and off,
+  normalization on and off (hand-worked columns 7 and 6): GL's unlit
+  normalized image failed before. In the image fuzz and the lockstep's
+  random states too.
+- **F3: the cross-thread lock test could not fail on its bug.** It now
+  holds two locked textures (A8R8G8B8, which the driver copies; R5G6B5,
+  which the backend decodes) bound over the frames and requires the upload
+  counter not to move; the review's mutant (upload while locked) is killed
+  (gl_backend_mutants.py `f19`, survived before). The TSan suppressions
+  keep only `called_from_lib` for libgallium and libLLVM and LLVM's lock
+  order: no `race:` pattern by library (those matched a frame of either
+  stack and could hide a race on the backend's memory reached through the
+  driver). `native_render_backend_gl_tsan_planted` (TSan trees, label
+  `thread`) plants a race on texel storage (a test-only hook decoding a
+  level another thread writes) and passes only when TSan reports it under
+  the suppressions. The driver's own copies of the backend's memory remain
+  invisible to TSan (uninstrumented, or a libc call from it): the counters
+  are the check there; the design document no longer says the backend's
+  memory "is still checked" without saying how.
+- **F4: a `DISCARD` lock of a region of a render target lost the rest.**
+  Only a whole-level `DISCARD` skips the read-back. `sceneLocks` (a target
+  cleared to 0x123456, a 2x2 `DISCARD` region written, sampled: 60 pixels
+  kept; GL 0 before) and the GL-only read-back counter check.
+- **F5: draws with a locked index buffer drew GL's stale copy.** D3D8 lets a
+  locked buffer be drawn (undefined content; Wine draws the mapped buffer),
+  so both backends draw the bytes as they are: GL uploads the outstanding
+  locks' ranges first, and with the index buffer locked both backends copy
+  the draw's indices once and check and draw that copy (memory-safe even
+  with a writer on another thread). Device.h says so. `sceneLocks`: indices
+  rewritten under a lock and through a `READONLY` lock, indices for a
+  smaller vertex buffer, vertices recoloured under a lock (indexed and not)
+  (all failed on GL before).
+- **F6: even-sized points were placed by the driver's tie-breaking.**
+  Points move 1/32 pixel up-left after the 1/16 snap. testGLOnly's 4x4
+  point failed on radeonsi before; passes on radeonsi, NVIDIA and llvmpipe.
+- **F7: specular at material power 0** was skipped by both backends;
+  Wine's D3D8 lighting has no such exception (its `shininess > 0` is
+  ddraw's legacy lighting only). Hand-worked 0x40 at power 0 (failed on
+  both before) and 0x2a at power 8.
+- **F8 (and Astra #3): program creation's GL names.** A scope object owns
+  the shader and program names until the cache entry exists, shaders are
+  detached before deletion, the cache entry is made before the program is
+  ever current (a deleted program stays alive while current: found by the
+  new check), failed programs' draws are counted (`failedProgramDraws`).
+  Test-only `injectAllocationFailure` sweeps program creation's five
+  allocation points; `testProgramNames` counts names with `glIsProgram` /
+  `glIsShader`: before, 10 shaders alive for 5 programs and a program leaked
+  at the log and cache points.
+- **F9:** minified mipmapped cube and volume maps (623 pixels within
+  llvmpipe's trilinear rounding with the analytic level; the scene found
+  the cube-clamp difference below); anisotropic stages through
+  `textureGrad` with analytic gradients (a scene with the measured
+  tolerance, by design); context loss: reset notification asked for,
+  `status()` reports a driver reset, `reset()` rebuilds every GL object
+  from the CPU storage (test-only `loseContext`); a run with
+  `GLDeviceOptions::debug` off (`native_render_backend_gl_release`); 16-bit
+  targets held to one step of each channel's own precision; the render
+  target scene's second quad and the point-mip variant moved off ties (192
+  and 8 software pixels flipped under a 1/1024 and 1/128 nudge before, none
+  after).
+- **A1: a nested `DISCARD` unlock read the whole buffer** while an outer
+  lock was outstanding. Closed locks accumulate a dirty range (and the
+  orphaning), uploaded when the last lock closes or a draw reads the buffer
+  (Wine: "Delay loading the buffer until everything is unmapped").
+  testTransfers (counter: failed before) and the thread test (a worker
+  writing the outer range while the inner closes).
+- **A4: refused transfers were counted as done.** Uploads and read-backs
+  report success; a refused one keeps its dirty flag and fails what needed
+  it. Test-only `injectGLError`; testTransfers (texture upload, read-back,
+  buffer upload refused: all failed before).
+- **A5: the composite's 48 ties were an unrestricted count.** Ties are now
+  identified: the software device renders the composite with the ring's
+  coordinates nudged by -1/1024, 0, +1/1024 in u and v independently, and a
+  pixel beyond the channel bound passes only where an alternative differs
+  and GL is within the bound of it (llvmpipe: 40 of 160 tie pixels drawn
+  the other way, NVIDIA and radeonsi 0). `testTieRestriction` moves red by
+  128 on 7 identical and on 7 tie pixels: both rejected (the review's
+  mutant passed before). `native_d3d8_shim_composite_gl` the same way.
+- **Found on the way: cube faces clamp.** Wine creates D3D8 cube textures
+  with `WINED3DUSAGE_LEGACY_CUBEMAP`, "always set to clamp, regardless of
+  the sampler state", without seamless filtering; the software device had
+  wrapped a face's bilinear footprint (85 off at face edges). Both clamp;
+  a hand check of a face edge under `WRAP` failed on the software device
+  before.
+- **Found, not done:** Wine notes that native D3D uploads a whole
+  non-managed buffer on any write map (applications write outside the
+  range they lock); this device uploads the locked ranges. Recorded in the
+  design document's section 11.
+
+### Test strength
+
+`Tests/Native/tools/gl_backend_mutants.py` (new; patterned after
+d3d8_shim_mutants.py: a fixed list, `--check` validates the patterns
+without a build, `--list`, equivalents documented): 137 mutants of
+`GLDevice.cpp` and `GLShaderGen.cpp` (the kinds Fable 5.2's 96 mutants left
+alive, each 36b fix reverted, the other decisions of the generator and the
+device), built and run with ASan+UBSan on llvmpipe, 4 at a time (14
+minutes). Before the new scenes (the fixes in, the scenes for the
+survivors not yet): 98 killed, 33 survived, 6 equivalent. After: 128
+killed, 0 survived, 9 equivalent: `b36b-f6-point-nudge` (llvmpipe places
+even points the same either way; radeonsi does not),
+`b36b-f5-snapshot-not-drawn` (differs only with a writer racing the draw),
+`b36b-cube-wraps` (llvmpipe clamps a cube face whatever the wrap mode),
+`g-depth-without-surface`, `g-alphafunc-always-included`,
+`g-clear-depth-unclamped` (GL clamps it), `g-texture-lod-unclamped`
+(clamped where used), `g-decode-truncates` (every decoded texel is k /
+255), `g-split-sampler-mag` (GL's c = 0.5 switch-over, not applied by
+llvmpipe). The scenes that killed the survivors: `sceneStateEdges`,
+`sceneCurrentAlpha`, `sceneTurnedView`, the GL-only point checks, the
+lock cases, the ladder's cube major axis of 2 and the volume's varying w.
+
+The image fuzz (`testImageFuzz`): random scenes image against image, 24
+by default, 400 in `native_render_backend_gl_long` (worst 15 of 1024
+pixels beyond 8; the first version found its own ties: camera-space
+normals with equal y and z, coordinates exactly 1.0). The lockstep's
+random states include `NORMALIZENORMALS`, `MAXMIPLEVEL`, `MAGFILTER` and
+`MIPMAPLODBIAS`.
+
+### Drivers
+
+`native_render_backend_gl --any-driver` (813 checks) through SDL's
+offscreen driver, from the Clang ASan tree (leak detection off for the
+hardware drivers' libraries): llvmpipe 813 of 813; NVIDIA (RTX 3090,
+615.78.08) 34 failed and radeonsi (Mesa 26.2.5) 16, each a scene's check in
+both conventions, every one rounding: one 8-bit step on more pixels than
+llvmpipe's tolerances, NVIDIA's hand-worked fog and lighting values 0x7f
+for 0x80, one 4-bit step on more 4444 pixels (NVIDIA), two S3TC palette
+pixels; none for a GL error, a level of detail, a point's placement (F6:
+radeonsi's failed before), a lock or a transfer. All three grant reset
+notification. (Batch 36 had 31 and 24 of 478 failing.)
+
+### Windows text
+
+Only Tests/Native, the GL backend's sources, the software device
+(`SoftwareDevice.cpp`, `Device.h`: native-only libraries) and docs changed
+on top of the merge. MinGW i686 `-E -P` of all 2035 units of a debug and a
+release tree with Generals on, configured from this worktree with the
+main checkout's cache settings (generated files made, `check_git
+core_browserdispatchwin core_browserenginewin`; the base tree's
+`gitinfo.cpp` copied in), against the main checkout's own MinGW trees at
+c897d0933 (build/b23-mingw, build/b14-mingw-rel there, only read), each
+unit's text with its checkout's source and build directories replaced by
+placeholders (batch 36's compare.py): debug: 2035 units, 0 differ, 0 failed
+or missing; release: 2035, 0 differ, 0 failed or missing (the release
+tree first configured without the main tree's `CMAKE_C_FLAGS=-msse2`
+differed in the GameSpy C units: the comparison sees a flag).
+The two worktree trees were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`) in trees made
+for this batch, at most two at a time, each deleted after its run
+(build/b36b-*): `linux-amd64-asan`, `-release`, `-clang-asan`, `-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON -DRTS_BUILD_RENDER_BACKEND_GL=ON`; the -O2 tree
+again with `RTS_BUILD_RENDER_BACKEND_GL=OFF` (the render backend on); the
+default tree (`linux-amd64-experimental`, every option off but the
+foundation tests). Builds `-j8`; HOME, XDG_* and TMPDIR in
+build/b36b-runs/home; the retail installs named by `RTS_RETAIL_*_DIR` and
+only read.
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | c15c60c1c | 135 of 135 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | c15c60c1c | 135 of 135 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | c15c60c1c | 138 of 138 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | c15c60c1c | 133 of 133 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 4cc9246de | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 4cc9246de | 87 of 87 | 0 | 0 |
+
+The GL-on trees have five tests more than with GL off (the four of batch
+36 and `native_render_backend_gl_release`); the TSan tree's `thread` label
+two more than batch 34b's six (`native_render_backend_gl_threads`,
+`native_render_backend_gl_tsan_planted`); the -O2 tree has three the
+debug sanitizer trees do not (`native_retail_{zh,generals}_windows_replays`,
+`native_retail_zh_crc_words`). c15c60c1c to
+4cc9246de changes only `native_thread_tests`' dependencies (the TSan
+tree's build) and docs. Also: `native_render_backend_gl_threads` 20 of 20
+clean under the narrowed suppressions; the planted race reported (in
+`decodeLevel`, against the test's writer thread); the long GL test alone:
+1,090,676 lockstep answers per convention, 400 image scenes, 989 checks
+(12 s at -O2, 47 s under ASan); `native_render_backend_gl` 10 s under GCC
+ASan. The -O2 Windows replays and CRC pins pass in that tree (part of the
+138), the default tree's Zero Hour replays in 2559 s for the whole run;
+the image, stream and hydrant pins hold in every tree
+(`native_render_backend` 179 checks, its composite pin unchanged).
+
+### Not done, and what is next
+
+- Not reviewed: batch 36b.
+- Not verified: a display, a Windows or Direct3D 8 run (Wine's source was
+  read, never run), a real driver reset (simulated), the hardware drivers'
+  images within the llvmpipe tolerances (rounding only, above), performance.
+- Not done: whole-buffer uploads for non-managed buffers (above).
+- Next: as batch 36 said: an SDL3 window and this backend under the real
+  W3DDisplay (the shim's factory returning a GL device), after section 9's
+  link groups; the merge of this branch back into `port/64bit-review-fixes`
+  once 36b is reviewed.

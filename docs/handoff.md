@@ -325,7 +325,26 @@ tolerances (identical where the state is flat; one 8-bit step where lit,
 filtered or blended; the composite 648 of 9216 pixels, 40 of them
 texel-boundary ties), the composite's command stream (equal), and 2.2
 million lockstep answers in its long run. The tests exit 77 without a GL
-context. Not on a display, not on Windows; not reviewed.
+context. Not on a display, not on Windows.
+
+Batch 36b (same side branch, 2026-11-19; `headless-milestone.md`, batch
+36b): this branch's tip (c897d0933) merged into the GL branch, then every
+finding of Fable 5.2's and Astra's reviews of batch 36 fixed with a check
+that fails before the fix. `MAXMIPLEVEL` / `SetLOD` are a clamp of the
+level (Wine's semantics, read from its source), per stage, in both
+backends (they were added to the level, and GL kept them in the texture
+object, shared by every stage); cube faces clamp (Wine's D3D8 cube maps);
+specular at power 0 and `NORMALIZENORMALS` unlit as Wine; buffer uploads
+wait for every outstanding lock, draws from locked buffers draw their bytes
+with a checked copy of the indices, refused transfers keep their dirty
+state, a `DISCARD` region of a target keeps the rest; program creation
+leaks no GL name; context loss reported and recovered by `reset()`;
+points off pixel-centre ties. Tests: hand-checked scenes for each, the
+composite's ties identified (a self-test), the cross-thread lock checked
+by upload counters with TSan's suppressions narrowed and a planted race,
+an image fuzz (random scenes image against image), a non-debug run, and
+`Tests/Native/tools/gl_backend_mutants.py` (137 mutants: 128 killed, 9
+equivalent; before the new scenes 33 survived). Not reviewed.
 
 Batches, newest first (details in `headless-milestone.md`):
 

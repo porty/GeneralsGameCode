@@ -33,6 +33,8 @@
 #include <cstdlib>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <ctime>
 #include <unistd.h>
 
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
@@ -115,3 +117,82 @@ inline char *_strupr(char *s)
 #define strupr _strupr
 #endif
 inline int _finite(double x) { return std::isfinite(x) ? 1 : 0; }
+
+// The W3D device layer's (batch 35): W3DShaderManager reads shader files into
+// process heap memory, W3DScreenshot names files by the local time and hands
+// buffers between threads by pointer exchange. Windows semantics: HeapAlloc
+// with HEAP_ZERO_MEMORY zeroes, HeapFree of null succeeds; GetLocalTime
+// gives the local calendar time to the millisecond (wDayOfWeek 0 = Sunday);
+// the pointer exchanges are full barriers returning the previous value.
+#define HEAP_ZERO_MEMORY 0x00000008
+inline HANDLE GetProcessHeap()
+{
+	static char heap;	// a handle, never dereferenced
+	return &heap;
+}
+inline LPVOID HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes)
+{
+	if (!heap)
+		return nullptr;
+	return (flags & HEAP_ZERO_MEMORY) ? std::calloc(1, bytes ? bytes : 1) : std::malloc(bytes ? bytes : 1);
+}
+inline BOOL HeapFree(HANDLE heap, DWORD, LPVOID memory)
+{
+	if (!heap)
+		return FALSE;
+	std::free(memory);
+	return TRUE;
+}
+
+typedef struct _SYSTEMTIME
+{
+	WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
+} SYSTEMTIME, *PSYSTEMTIME, *LPSYSTEMTIME;
+inline void GetLocalTime(LPSYSTEMTIME st)
+{
+	timeval now = {};
+	gettimeofday(&now, nullptr);
+	const time_t seconds = now.tv_sec;
+	tm local = {};
+	localtime_r(&seconds, &local);
+	st->wYear = WORD(local.tm_year + 1900);
+	st->wMonth = WORD(local.tm_mon + 1);
+	st->wDayOfWeek = WORD(local.tm_wday);
+	st->wDay = WORD(local.tm_mday);
+	st->wHour = WORD(local.tm_hour);
+	st->wMinute = WORD(local.tm_min);
+	st->wSecond = WORD(local.tm_sec);
+	st->wMilliseconds = WORD(now.tv_usec / 1000);
+}
+
+inline PVOID InterlockedExchangePointer(PVOID volatile *target, PVOID value)
+{
+	return __atomic_exchange_n(target, value, __ATOMIC_SEQ_CST);
+}
+inline PVOID InterlockedCompareExchangePointer(PVOID volatile *destination, PVOID exchange, PVOID comparand)
+{
+	__atomic_compare_exchange_n(destination, &comparand, exchange, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+	return comparand;
+}
+
+// W3DScreenshot writes into a directory it creates (CreateDirectory, inline:
+// FALSE when the directory already exists or cannot be made) and saves on a
+// thread of its own (CreateThread / CloseHandle: declared only; natively the
+// device layer's link names them, docs/renderer-backend-design.md, section 9).
+typedef struct _SECURITY_ATTRIBUTES *LPSECURITY_ATTRIBUTES;
+typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID parameter);
+inline BOOL CreateDirectoryA(LPCSTR path, LPSECURITY_ATTRIBUTES)
+{
+	return path && mkdir(path, 0777) == 0 ? TRUE : FALSE;
+}
+#define CreateDirectory CreateDirectoryA
+HANDLE CreateThread(LPSECURITY_ATTRIBUTES attributes, SIZE_T stackSize, LPTHREAD_START_ROUTINE start, LPVOID parameter,
+	DWORD flags, LPDWORD threadId);
+BOOL CloseHandle(HANDLE handle);
+
+// W3DDisplay's debug statistics name the executable: defined by Source/Win32.cpp
+// over Utility/executable_path.h, for the process's own module (null) only.
+// Windows' rule (Vista and later): a buffer too small gets the path truncated
+// and terminated, and the call returns SIZE.
+DWORD GetModuleFileNameA(HMODULE module, LPSTR buffer, DWORD size);
+#define GetModuleFileName GetModuleFileNameA

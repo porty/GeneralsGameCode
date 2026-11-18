@@ -1,0 +1,1 @@
+		int yoffset2 = (height - y) * width;

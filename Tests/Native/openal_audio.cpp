@@ -32,6 +32,7 @@
 
 #include <AL/al.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1006,7 +1007,15 @@ void testMusicPasses(OpenALAudioManager &audio)
 }
 
 // Streams play on while update() is late (a map load): a 4 s speech line,
-// 3 s of output mixed in real time without an update.
+// 3 s of output mixed without an update, only the refill thread feeding it.
+// The loopback device mixes as fast as it is asked (a frame, 1/30 s of output,
+// in far less time), so the test hands off to the refill thread after each
+// frame: it waits until the stream's played buffers are back in the queue
+// (AL_BUFFERS_PROCESSED 0: the thread has serviced the stream), however long
+// the scheduler keeps the thread waiting (up to 10 s a frame: a machine under
+// load), instead of assuming the thread runs within a fixed sleep. Without a
+// refill thread nothing requeues them: the first wait times out (no later
+// one is waited for) and the line runs dry after its 4 queued buffers (1.5 s).
 void testStalledUpdate(OpenALAudioManager &audio)
 {
 	frame(audio, 2);
@@ -1014,7 +1023,9 @@ void testStalledUpdate(OpenALAudioManager &audio)
 	AudioHandle line = play("NativeLongSpeech");
 	audio.update();
 	check(audio.getSourceState(line) == AL_PLAYING, "a 4 s speech line streams");
-	int silent = 0, firstSilent = -1;
+	const ALuint source = audio.getSourceOfHandle(line);
+	int silent = 0, firstSilent = -1, timeouts = 0;
+	double longestWait = 0;
 	for (int f = 0; f < 90; ++f)
 	{
 		const Levels l = renderOnly(audio, 1);
@@ -1024,9 +1035,22 @@ void testStalledUpdate(OpenALAudioManager &audio)
 				firstSilent = f;
 			++silent;
 		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+		const std::chrono::steady_clock::time_point deadline = start + std::chrono::seconds(timeouts ? 0 : 10);
+		ALint processed = 1;
+		for (;;)
+		{
+			alGetSourcei(source, AL_BUFFERS_PROCESSED, &processed);
+			if (processed == 0 || std::chrono::steady_clock::now() >= deadline)
+				break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		timeouts += processed != 0;
+		longestWait = std::max(longestWait, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 	}
-	std::printf("stalled update: %d silent frames of 90 (first %d)\n", silent, firstSilent);
+	std::printf("stalled update: %d silent frames of 90 (first %d); the refill thread's longest service %.3f s, %d timeouts\n",
+		silent, firstSilent, longestWait, timeouts);
+	check(timeouts == 0, "after every frame the refill thread requeued the played buffers (no update)");
 	check(silent == 0, "3 s without an update: heard throughout");
 	audio.update();
 	check(audio.getSourceState(line) == AL_PLAYING && audio.getStatistics().streamUnderruns == underruns,

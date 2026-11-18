@@ -3868,7 +3868,7 @@ and the backend's tests passed in the GCC ASan tree before any fix.
 | A3 (Astra P1): another device's texture bound, released, its device released, unbound: use-after-free in `~TextureStorage` | another device's resources refused before any state change in all eight methods that take one (20ce68525) | that sequence and each method: ASan heap-use-after-free before |
 | A2 (Astra P1), Fable #3: `GetBackBuffer`, `LockRect`, `Reset` freed the locked allocation | `Reset` answers `D3DERR_DEVICELOST` while the application holds (or has locked) an implicit surface or a default-pool resource, `D3DERR_INVALIDCALL` for invalid parameters, both leaving `DEVICENOTRESET`, refusing before any binding or the backend is touched; bound-only resources do not block it; the back buffer's lockability follows the new flags (7c5033ae3) | Wine's `test_reset` cases: ASan heap-use-after-free through the lock pointer before; the `--wrapper` sequence expected `DEVICELOST` |
 | F1 (Fable, High): `SetStreamSource(1, null, 0)`, which `Apply_Render_State_Changes` issues on every vertex buffer change, failed (a `WWASSERT` in debug builds) | streams 0-15 accept a null buffer (no backend call where the backend has no stream), a buffer only on the backend's; unbinding keeps the reported stride (Wine's `test_set_stream_source`) (3291aa65a) | `streams` over a recorded device and the `--wrapper` sequence with the stream-1 unbinds: both fail before |
-| A4 (Astra P1), Fable #5: 32-bit DXT rounding and unchecked products (`levelBytes` 0 for 2^32 - 1 and 2^31 squares), `std::length_error` out of `D3DXCreateTextureFromFileExA`, a `.tga`'s 17 GB buffer allocated before its size check | `levelBytes` in 64 bits, saturating; level sizes compared without sums; images over the caps refused; a `.tga`'s claim checked against its bytes before allocating; files over 512 MiB not read; every D3DX entry point turns exceptions into HRESULTs, leaving no lock or reference behind (03b0df34d) | `D3DX: image files` with an `operator new` that records and can refuse large requests: `std::length_error` terminated the test before |
+| A4 (Astra P1), Fable #5: 32-bit DXT rounding and unchecked products (`levelBytes` 0 for 2^32 - 1 and 2^31 squares), `std::length_error` out of `D3DXCreateTextureFromFileExA`, a `.tga`'s 17 GB buffer allocated before its size check | `levelBytes` in 64 bits, saturating; level sizes compared without sums; images over the caps refused; a `.tga`'s claim checked against its bytes before allocating; files over 512 MiB not read; every D3DX entry point turns exceptions into HRESULTs (03b0df34d; the claim "leaving no lock or reference behind" made here did not hold: a texture whose construction threw kept its device referenced, and D3DXAssembleShader let std::bad_alloc out; corrected in batch 34b) | `D3DX: image files` with an `operator new` that records and can refuse large requests: `std::length_error` terminated the test before |
 | A5 (Astra P1), Fable #8: `mov r4294967296, c99999` assembled; out-of-range registers, `def_sat`, contradictory shifts accepted | numbers parsed without narrowing; ranges per version; operand classes; `def`; one shift, one `_sat`, the version's modifiers (99598bebb) | 26 sources refused (all assembled before) |
 | F4 (Fable): budget refusals of managed and system-memory creations were `E_OUTOFMEMORY` (no engine retry); 1 GiB held 38 1024 x 1024 chains | `D3DERR_OUTOFVIDEOMEMORY` in every pool (8c1a2a38d); the retail textures measured and the default set to 12 GiB (3d52fde7a) | `creations beyond the backend's memory budget` (four failures before); `the default software budget` (38 created before); `native_retail_{zh,generals}_texture_footprint` fail against 1 GiB |
 | F8 (Fable): 2D texture lock rectangles validated (D3D8 does not); a failed surface lock left the struct; dynamic managed buffers accepted | Wine's `test_lockrect_invalid` rules (2D levels unvalidated, refused only where a span would leave the level's memory; surfaces and cube faces validated and zeroed; unlock of an unlocked 2D level `D3D_OK`); dynamic managed buffers refused (a22892de2) | `lock rectangles` and the buffer creation checks: seven failures before |
@@ -4045,6 +4045,918 @@ all of it its Windows replay test. No pin changed.
 - The next step is unchanged: link the renderer and run the real
   `DX8Wrapper` over the shim (the design's section 9, "Next step").
 
+## Batch 34b: the review fixes for batch 34, the D3D8 shim (2026-11-18)
+
+Fable 5.2 and Astra reviewed batch 34 (the D3D8 shim's review fixes,
+merged into `port/64bit-review-fixes` at 2ef93f43c). This batch fixes every
+finding, each with a check that fails before the fix, on
+`port/64bit-review-fixes` itself (not pushed); numbered 34b so as not to
+collide with the stage-2 work (linking WW3D2 over the shim) going on in
+parallel on another branch. Changes only in
+`Core/Libraries/Source/RenderBackend/D3D8Shim`, Tests/Native and docs; HOME,
+XDG_* and TMPDIR in build/s34b-runs/home (`build/s34b-runs/env.sh`); the
+installs were only read. Commits 7430c853b..669e75c93 and this docs commit.
+
+| Commit | What |
+| --- | --- |
+| 7430c853b | `Tests/Native/alloc_inject.{h,cpp}`: a reusable allocation-failure injection harness (below); `native_d3d8_shim_test` uses it for its size-claim checks |
+| 48bc9b137 | findings 1 and 2: failed constructions give back their references; no exception leaves the API; `native_d3d8_shim_inject` |
+| cbdee173c | finding 4: private data takes an entry out of its store before releasing its object |
+| f9ec2b270 | finding 5: a `.dds` FourCC checked as an integer before it becomes a `D3DFORMAT` |
+| d8a2d0798 | finding 3: checks for the review's surviving mutants, the two hostile files; D3DX's cube edge within both caps limits; files over 512 MiB refused by their size |
+| 9cd61766e | finding 6: the assembler's per-instruction source rules, empty masks, ps.1.4 selectors, `c[n]`; its operand table and fuzz; `native_retail_d3d8_shim_shaders` |
+| 195da1226 | finding 7: the budget a share of the available memory (`D3D8Shim/Budget.h`), a per-resource cap; the footprint tests against the policy |
+| 707b09a9f | finding 8: the OpenAL stalled-update check hands off to the refill thread |
+| 669e75c93 | finding 3: the review's 70 mutants and batch 34b's reverts in `d3d8_shim_mutants.py`; the p10 check on a recorded device |
+
+### The findings and their fixes
+
+| Finding | Fix | Check (fails before the fix) |
+| --- | --- | --- |
+| 1 (Medium, Fable): failed construction leaked references: a texture registered with its device in `ResourceCore`'s constructor, then its storage threw: the device stayed referenced, a default-pool one blocked `Reset` for good (the three texture creations in every pool, the D3DX creators, `D3DXCreateTextureFromFileExA`, `CreateAdditionalSwapChain`); `Device8`'s constructor referenced its `IDirect3D8` before the implicit surfaces, which may throw (6 of 20 points), and leaked the back buffer's object | `~ResourceCore` gives back the constructor's registration when the object dies still holding its initial reference; `Device8` references its parent last and holds the implicit surfaces in `unique_ptr` (a `TextureStorage` `ownsHandle` flag: the backend's buffers are not the storage's) | `native_d3d8_shim_inject` (below): before, 47 of its 55 scenarios fail (GCC ASan), e.g. "CreateTexture, default pool: allocation 9 failing: the device's reference count is 2, was 1"; "CreateDevice: IDirect3D8 releases to 1, not 0" |
+| 2 (Medium, Fable): `std::bad_alloc` left the API from `CreateVertexBuffer` / `CreateIndexBuffer` and `createStorage` (the backend's buffer or texture leaked), the three surface creations, `CreateAdditionalSwapChain`, `Reset` gaining an automatic depth surface (after the backend had reset), `SetTransform` / `MultiplyTransform` of `D3DTS_WORLDMATRIX(n)`, shader creation (the backend's shader leaked), the first `GetSurfaceLevel` / `GetCubeMapSurface` / `GetVolumeLevel`, `D3DXAssembleShader` at every allocation | D3DX's `guarded()` moved to `Objects.h` and put on all of them; backend handles destroyed when the object owning them was not made; `Reset` makes the depth surface's object before it changes anything (`replace()` allocates nothing for one level); a shader the backend refuses after the shim's own parse is `D3DERR_OUTOFVIDEOMEMORY`; the documents' wrong claims corrected (`renderer-backend-design.md` "Every D3DX function...", batch 34's "leaving no lock or reference behind") | the same test: "an exception left the call" in 20 scenarios before (the buffers, surfaces, swap chain, transforms, parts, the assembler at every point); the shaders answered `D3DERR_INVALIDCALL` |
+| 3 (Medium, Fable): 25 of the review's 70 independent mutants survived under ASan (26 at -O2), two of them real heap overflows with hostile files | checks per surviving mutant (`testMutationSurvivors`, `testHostileFiles`, the assembler table); two code changes they found: D3DX's cube requirements squared to the larger clamped size (beyond the caps where their limits differ: now the smaller), and a file over 512 MiB was read up to the limit before being refused (now refused by its size first); `d3d8_shim_mutants.py` gains the 70 and batch 34b's reverts, says what it covers, and checks its patterns (`--check`) | the mutation run below: every non-equivalent mutant killed |
+| 4 (Low, Fable): `PrivateData::free` released before erasing (a level surface holding its own texture: ASan heap-use-after-free at Resources8.cpp:130; a re-entrant object freeing another tag: the wrong entry erased, a dangling pointer released later, :140); `clear()` and `set()` likewise | `take()` moves the object out and erases the entry; the object is released last, nothing of the store touched after; `clear()` empties the store first; `set()` puts the new entry in before the old object goes | 'private data: the entry out of the store before its object is released': ASan heap-use-after-free before; at -O2 (that case left out) five failures |
+| 5 (Low, Fable): a `.dds` FourCC at or above 0x80000000 converted to `D3DFORMAT` (UBSan at D3DX8.cpp:588, GCC and Clang) | compared as an integer first (`<= D3DFMT_FORCE_DWORD`) | FourCC 0x80000001 and 0xffffffff files: "runtime error: load of value 2147483649" before |
+| 6 (Low, Astra #3 and Fable): sources not checked per instruction (`texld r0, c0`, `texbem t0, t1`, `mov r0, t0` in ps.1.4 ...), empty write masks accepted, valid ps.1.4 selectors refused | the D3D8 pixel shader reference's rules (`D3DXAssemble.cpp`'s header lists them; renderer-backend-design.md section 9); empty masks refused; selectors `.xyz` / `.xyw` with `_dz` / `_dw`; two- and three-component swizzles replicate their last (vs.1.1: the retail `wave.vso` encodes `.xy` as x y y y); `c[n]` | a table of 43 sources: 25 of the first 42 failed before (the 43rd, vs.1.1's two-component swizzles, added later, is refused by the old code: "invalid swizzle"); the fuzz; `native_retail_d3d8_shim_shaders`: 18 compiled shaders validate, 17 sources assemble to the retail tokens word for word (`wave.nvv` refused before: its `.xy` swizzles and `c[n]`) |
+| 7 (Note, Fable): the 12 GiB budget is a ceiling on charges, not memory: `CreateVertexBuffer(0xffffffff)` zero-filled 4 GiB; a host with less memory is killed rather than answered | a device's budget is 50% of `MemAvailable` at its creation, within 1 GiB and 12 GiB (`D3D8Shim/Budget.h`, `softwareBudgetFor`; `Config::budgetPercent` 0 for a fixed budget; `RTS_D3D8_SHIM_BUDGET_MIB` overrides); no single resource over `Config::maxResourceBytes`, 256 MiB (the engine's largest buffer: 65535 vertices of at most 256 bytes, 16 MiB; the largest texture the caps allow: 85.3 MiB) | 'the budget policy and the per-resource cap': hand-worked policy values, the override, `CreateVertexBuffer(0xffffffff)` on a 12 GiB budget refused with nothing large requested, the cap's edges (six failures with the cap disabled) |
+| 8 (Low, Fable): `native_openal_audio_threads` failed once in the Clang ASan tree under load | the stalled-update check waits, after each frame, until the refill thread has requeued the played buffers (up to 10 s; no further waits after a timeout) | 50 consecutive runs under load passed (below); the original failure was not reproduced |
+
+### The injection harness
+
+`Tests/Native/alloc_inject.h` / `.cpp` replace a test executable's
+`operator new` / `delete` (link into one executable, never a library):
+they count live allocations (operator new minus delete: a leak check that
+works at -O2, not only under LeakSanitizer), refuse single requests above a
+limit and record the largest (what `d3d8_shim.cpp`'s own operator new did),
+and fail the Nth allocation made inside `Injector::call` with
+`std::bad_alloc`. `injectEach(scenario)` runs the scenario once as a warm-up
+(statics), once unarmed (N = 0: it must succeed), then with N = 1, 2, ...
+until a run in which no injected failure happened, so every allocation the
+calls under test make fails once, in its own run, with fresh objects (the
+scenario creates its `IDirect3D8` and device unarmed each time). A run fails
+when the scenario says so, when an exception left a call, or when it left
+an allocation live. `native_d3d8_shim_inject`'s scenarios check after each
+run: the call answered `D3D_OK` or an out-of-memory code (a few name
+another, e.g. `Reset` `D3DERR_INVALIDCALL` when the backend's reset fails),
+with its out pointer null on failure and no answer but `D3D_OK` unarmed;
+what it made releases to 0; the device's count is unchanged; `Reset` to the
+device's parameters succeeds (no default-pool count left); the backend's
+`memoryUsed()` is back within 256 bytes (8 bytes per handle number are
+charged for ever); the device and its `IDirect3D8` release to 0. 55
+scenarios, 670 injection points: `Direct3DCreate8`, `CreateDevice` (with and
+without a depth buffer), the three texture types in four pools/usages and a
+render target texture, both buffers in three pools, the three surface
+creations, a swap chain, two `Reset`s, the two world-matrix transforms, both
+shader kinds, the three first part accesses, private data, a palette,
+`Clear` with rectangles, `GetFrontBuffer`, the D3DX creators in two pools,
+four `D3DXCreateTextureFromFileExA` loads, `D3DXFilterTexture`,
+`D3DXLoadSurfaceFromSurface`, `D3DXAssembleShader` on four sources.
+
+### The mutation run
+
+`python3 -I Tests/Native/tools/d3d8_shim_mutants.py --config asan|o2 -j 6`
+(logs in build/s34b-runs/mut-asan, mut-o2; p10 and p16 rerun after the last
+commit in mut-*-fix): 158 mutants: batch 34's 62, Fable 5.2's 70 (the
+review's `mymut.py` / `mymut2.py`, their patterns brought up to the current
+source where this batch changed it) and 26 reverting this batch's fixes
+one at a time. "Before" is the review's own run of its 70 against the tests
+at 2ef93f43c (ASan; at -O2 n06 survived too). Documented survivors:
+`b34-a4-no-length-error` (as in batch 34), `n26` (the read loop's limit:
+behind this batch's size check, which `b34b-3-file-size-unchecked` removes),
+`p16` (UpdateTexture's level count: behind the extents check, where the
+wrapped level skip compares level 0 with a level past the chain, 0 x 0),
+`b34b-4-clear-in-place` (the store's destructor re-entered: no API sequence
+reaches it), and `b34b-5-fourcc-cast` at -O2 (UBSan only).
+
+| Mutant | Before (the review's run, ASan) | After, ASan | After, -O2 |
+| --- | --- | --- | --- |
+| r01-reset-keeps-lights | - | killed (unit) | killed (unit) |
+| r02-reset-keeps-material | - | killed (unit) | killed (unit) |
+| r03-reset-keeps-clip-planes | - | killed (unit) | killed (unit) |
+| r04-reset-keeps-vs-constants | - | killed (unit) | killed (unit) |
+| r05-reset-keeps-ps-constants | - | killed (unit) | killed (unit) |
+| r06-reset-keeps-scene | - | killed (unit) | killed (unit) |
+| r07-clip-plane-not-forwarded | - | killed (unit) | killed (unit) |
+| r08-gamma-not-forwarded | - | killed (unit) | killed (unit) |
+| r09-copyrects-origin | - | killed (unit) | killed (unit) |
+| r10-copyrects-same-surface | - | killed (unit) | killed (unit) |
+| r11-d3dx-no-mip-clamp | - | killed (unit) | killed (unit) |
+| r12-a4r4g4b4-alpha | - | killed (unit) | killed (unit) |
+| r13-dxt5-endpoints | - | killed (unit) | killed (unit) |
+| r14-tga-no-flip | - | killed (unit) | killed (unit) |
+| r15-dds-level-offset | - | killed (unit) | killed (unit) |
+| r16-asm-sat | - | killed (unit) | killed (unit) |
+| r17-asm-bx2 | - | killed (unit) | killed (unit) |
+| r18-asm-complement | - | killed (unit) | killed (unit) |
+| r19-caps-zbias | - | killed (unit) | killed (unit) |
+| r20-caps-fog | - | killed (unit) | killed (unit) |
+| r21-caps-stencil | - | killed (unit) | killed (unit) |
+| r22-adapter-vendor | - | killed (unit) | killed (unit) |
+| r23-adapter-device | - | killed (unit) | killed (unit) |
+| r24-clear-stencil-no-bits | - | killed (unit) | killed (unit) |
+| r25-present-rects-discard | - | killed (unit) | killed (unit) |
+| r26-muldiv-truncates | - | killed (unit) | killed (unit) |
+| r27-lstrcpyn-overruns | - | killed (unit) | killed (unit) |
+| r28-lightenable-no-default | - | killed (unit) | killed (unit) |
+| r29-up-keeps-stream | - | killed (unit+composite) | killed (unit+composite) |
+| r30-texture-not-held | - | killed (unit) | killed (unit) |
+| r31-viewport-unchecked | - | killed (unit) | killed (unit) |
+| b34-a1-first-word | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a1-release-first | - | killed (unit) | killed (unit) |
+| b34-f2-binds-counted | - | killed (unit) | killed (unit) |
+| b34-f2-destroyed-while-bound | - | killed (unit) | killed (unit) |
+| b34-a3-foreign-texture | - | killed (unit) | killed (unit) |
+| b34-a3-foreign-buffer | - | killed (unit) | killed (unit) |
+| b34-a3-foreign-surface | - | killed (unit) | killed (unit) |
+| b34-a2-implicit-not-checked | - | killed (unit) | killed (unit) |
+| b34-a2-invalidcall | - | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34-f1-stream1-refused | - | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34-f1-stride-cleared | - | killed (unit) | killed (unit) |
+| b34-a4-levelbytes-32bit | - | killed (unit) | killed (unit) |
+| b34-a4-levelbytes-wraps | - | killed (unit) | killed (unit) |
+| b34-a4-tga-claim-unchecked | - | killed (unit) | killed (unit) |
+| b34-a4-no-caps-extent | - | killed (unit) | killed (unit) |
+| b34-a4-exception-escapes | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a4-locked-on-failure | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a4-no-length-error | - | survives (documented) | survives (documented) |
+| b34-a5-number-wraps | - | killed (unit) | killed (unit) |
+| b34-a5-no-range | - | killed (unit+inject) | killed (unit+inject) |
+| b34-a5-no-class | - | killed (unit) | killed (unit) |
+| b34-a5-two-shifts | - | killed (unit) | killed (unit) |
+| b34-a5-def-modifier | - | killed (unit) | killed (unit) |
+| b34-f4-e-outofmemory | - | killed (unit) | killed (unit) |
+| b34-f4-small-budget | - | killed (unit) | killed (unit) |
+| b34-f8-2d-validated | - | killed (unit) | killed (unit) |
+| b34-f8-span-unchecked | - | killed (unit) | killed (unit) |
+| b34-f8-not-zeroed | - | killed (unit) | killed (unit) |
+| b34-f8-unlock-refused | - | killed (unit) | killed (unit) |
+| b34-f8-dynamic-managed-vb | - | killed (unit) | killed (unit) |
+| b34-f7-pointsize-max | - | killed (unit) | killed (unit) |
+| n01-over-release-underflows | survived | killed (unit) | killed (unit) |
+| n02-regained-holds-no-device | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| n03-regained-default-pool-not-counted | survived | killed (unit) | killed (unit) |
+| n04-unbind-never-destroys | killed | killed (unit) | killed (unit) |
+| n05-part-surface-not-bound | survived | killed (unit) | killed (unit) |
+| n06-old-depth-not-unbound | killed under ASan, survived at -O2 | killed (unit) | killed (unit) |
+| n07-reset-ignores-backbuffer-lock | survived | killed (unit) | killed (unit) |
+| n08-reset-ignores-held-depth | killed | killed (unit) | killed (unit) |
+| n09-invalid-reset-not-notreset | killed | killed (unit) | killed (unit) |
+| n10-reset-keeps-lockable | killed | killed (unit) | killed (unit) |
+| n11-stream1-buffer-accepted | killed | killed (unit) | killed (unit) |
+| n12-getstream-any-returns-0 | survived | killed (unit) | killed (unit) |
+| n13-foreign-indices-as-null | killed | killed (unit) | killed (unit) |
+| n14-foreign-texture-as-null | killed | killed (unit) | killed (unit) |
+| n15-foreign-depth-as-null | killed | killed (unit) | killed (unit) |
+| n16-foreign-cursor | killed | killed (unit) | killed (unit) |
+| n17-foreign-frontbuffer-dest | killed | killed (unit) | killed (unit) |
+| n18-foreign-update-source | survived | killed (unit) | killed (unit) |
+| n19-foreign-copyrects-source | survived | killed (unit) | killed (unit) |
+| n20-failed-set-frees-old | killed | killed (unit) | killed (unit) |
+| n21-get-object-no-addref | killed | killed (unit) | killed (unit) |
+| n22-clear-keeps-objects | killed | killed (unit+inject) | killed (unit+inject) |
+| n23-volume-size-no-depth | survived | killed (unit) | killed (unit) |
+| n24-tga-height-over-caps | survived | killed (unit) | killed (unit) |
+| n25-dds-height-over-caps | survived | killed (unit) | killed (unit) |
+| n26-file-limit-ignored | survived | survives (documented) | survives (documented) |
+| n27-rle-packet-overruns | survived | killed (unit) | killed (unit) |
+| n28-tga-raw-claim-unchecked | killed | killed (unit) | killed (unit) |
+| n29-unvalidated-pointer-not-moved | killed | killed (unit) | killed (unit) |
+| n30-2d-part-failed-lock-zeroed | killed | killed (unit) | killed (unit) |
+| n31-cube-failed-lock-not-zeroed | killed | killed (unit) | killed (unit) |
+| n32-pointsize-max-set-ignored | killed | killed (unit) | killed (unit) |
+| n33-reset-keeps-pointsize-max-flag | survived | killed (unit) | killed (unit) |
+| n34-up-keeps-stride | killed | killed (unit) | killed (unit) |
+| n35-reset-keeps-strides | survived | killed (unit) | killed (unit) |
+| n36-dynamic-managed-ib | killed | killed (unit) | killed (unit) |
+| n37-vb-refusal-e-outofmemory | killed | killed (unit) | killed (unit) |
+| n38-ib-refusal-e-outofmemory | killed | killed (unit) | killed (unit) |
+| n39-surface-refusal-e-outofmemory | killed | killed (unit) | killed (unit) |
+| n40-implicit-holds-no-device | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| n41-device-keeps-bindings | killed | killed (unit) | killed (unit) |
+| n42-held-never-releases | killed | killed (unit+inject) | killed (unit+inject) |
+| n43-asm-ps11-six-temps | killed | killed (unit) | killed (unit) |
+| n44-asm-vs-c96 | killed | killed (unit) | killed (unit) |
+| n45-asm-output-as-source | killed | killed (unit) | killed (unit) |
+| n46-asm-dz-before-14 | survived | killed (unit) | killed (unit) |
+| n47-asm-sat-twice | killed | killed (unit) | killed (unit) |
+| n48-asm-vs-dest-modifier | killed | killed (unit) | killed (unit) |
+| n49-asm-x8-before-14 | killed | killed (unit) | killed (unit) |
+| n50-levelbytes-depth-wraps | survived | killed (unit) | killed (unit) |
+| n53-unlock-unlocked-surface-ok | killed | killed (unit) | killed (unit) |
+| n54-cube-unvalidated | killed | killed (unit) | killed (unit) |
+| p01-refused-reset-not-notreset | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| p02-reset-keeps-render-target-binding | survived | killed (unit) | killed (unit) |
+| p03-moredata-size-not-updated | killed | killed (unit) | killed (unit) |
+| p04-backbuffer-index-unchecked | killed | killed (unit) | killed (unit) |
+| p05-buffer-lock-at-end-accepted | killed | killed (unit) | killed (unit) |
+| p06-cube-requirements-not-square | survived | killed (unit) | killed (unit) |
+| p07-load-surface-no-colorkey | killed | killed (unit) | killed (unit) |
+| p08-swapchain-not-default-pool | killed | killed (unit) | killed (unit) |
+| p09-setlod-not-clamped | survived | killed (unit) | killed (unit) |
+| p10-rt-depth-smaller-accepted | survived | killed (unit) | killed (unit) |
+| p11-private-get-null-size | survived | killed (unit) | killed (unit) |
+| p12-asm-empty-statement-number | survived | killed (unit) | killed (unit) |
+| p13-dds-claims-more-levels | survived | killed (unit) | killed (unit) |
+| p14-tga-idlength-ignored | survived | killed (unit) | killed (unit) |
+| p15-getfrontbuffer-smaller-dest | killed | killed (unit) | killed (unit) |
+| p16-updatetexture-fewer-source-levels | survived | survives (documented: equivalent) | survives (documented: equivalent) |
+| p17-createdevice-two-vp-modes | killed | killed (unit) | killed (unit) |
+| p18-implicit-release-destroys | killed | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34b-1-registration-kept | - | killed (inject) | killed (inject) |
+| b34b-1-parent-first | - | killed (inject) | killed (inject) |
+| b34b-2-vb-handle-leaked | - | killed (unit+composite+wrapper+inject) | killed (unit+composite+wrapper+inject) |
+| b34b-2-storage-handle-leaked | - | killed (unit+wrapper+inject) | killed (unit+wrapper+inject) |
+| b34b-2-transform-unguarded | - | killed (inject) | killed (inject) |
+| b34b-2-shader-invalidcall | - | killed (inject) | killed (inject) |
+| b34b-2-shader-leaked | - | killed (inject) | killed (inject) |
+| b34b-2-parts-unguarded | - | killed (inject) | killed (inject) |
+| b34b-2-assemble-unguarded | - | killed (inject) | killed (inject) |
+| b34b-2-reset-depth-unguarded | - | killed (inject) | killed (inject) |
+| b34b-4-release-before-erase | - | killed (unit) | killed (unit) |
+| b34b-4-clear-in-place | - | survives (documented) | survives (documented) |
+| b34b-5-fourcc-cast | - | killed (unit) | n/a (sanitizer only) |
+| b34b-6-texaddress-class | - | killed (unit) | killed (unit) |
+| b34b-6-texaddress-order | - | killed (unit) | killed (unit) |
+| b34b-6-14-arith-t | - | killed (unit) | killed (unit) |
+| b34b-6-texld-class | - | killed (unit) | killed (unit) |
+| b34b-6-empty-mask | - | killed (unit) | killed (unit) |
+| b34b-6-phase2 | - | killed (unit) | killed (unit) |
+| b34b-6-selectors-refused | - | killed (unit) | killed (unit) |
+| b34b-6-c-brackets | - | killed (unit) | killed (unit) |
+| b34b-7-no-cap | - | killed (unit) | killed (unit) |
+| b34b-7-no-share | - | killed (unit) | killed (unit) |
+| b34b-7-no-override | - | killed (unit) | killed (unit) |
+| b34b-3-cube-max | - | killed (unit) | killed (unit) |
+| b34b-3-file-size-unchecked | - | killed (unit) | killed (unit) |
+
+### The retail shaders
+
+The 18 compiled shaders of the archives (Zero Hour's `ShadersZH.big`: 8;
+Generals' `shaders.big`: 10) and the repository's 24 sources: all 18 pass
+the shim's token parse; 17 of the sources with a compiled counterpart
+assemble, after a small preprocessor (`#define`, `#ifdef`, each variant
+tried), to the retail tokens word for word (`wave.pso` with
+`DO_WATER_ALPHA_TEXTURE` undefined); `Trees.nvv` uses relative addressing
+(`c[a0.x + 8]`, not accepted) and is not compared. This also confirms, from
+Microsoft's own tool's output, the replicate-last rule for short swizzles
+the ps.1.4 selectors follow.
+
+### The budget
+
+What the policy means for the retail data (the footprint tests, this
+host): every texture of Zero Hour's archives at once (8377 MiB) needs
+16.4 GiB available, Generals' (6278 MiB) 12.3 GiB; this host had about
+10.3 GiB available while the tests ran: a 5.2 GiB budget, a subset of the
+textures at once (the engine frees unused textures and retries on
+`D3DERR_OUTOFVIDEOMEMORY`; not driven through the real `DX8Wrapper` yet).
+Not counted by the footprint tests (the review's figures): power-of-two
+rounding (+172 MiB) and 189 localized and map textures (+586 MiB).
+
+### The OpenAL test under load
+
+`native_openal_audio_threads` 50 times in a row (`ctest --repeat
+until-fail:50`) in the Clang ASan tree with the test and 32 busy loops
+confined to CPUs 0-15 (load average 45-66): 50 passed. Not reproduced:
+the original failure (the old test passed under the same load, and with
+the test's other threads in SCHED_IDLE beside duty-cycled busy loops;
+CFS still serviced the refill thread within about 25 ms).
+
+### Windows text
+
+Only `Core/Libraries/Source/RenderBackend/D3D8Shim` (which `D3D8Shim.cmake`
+keeps from `WIN32`), Tests/Native and docs changed; the only CMake change is
+in `Tests/Native/d3d8_shim.cmake`, inside the shim's target. MinGW i686
+`-E -P` of all 2035 units of a debug tree (build/b23-mingw) and a release
+tree (build/b14-mingw-rel), both reconfigured and hashed at 2ef93f43c (the
+generated files made there, once) and at 669e75c93 in the same trees
+(build/s34b-runs/epp): every unit preprocesses, all identical but the two
+WinMain units of each tree (same sizes: `__TIME__`); compile_commands.json
+identical between the two commits.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh --long` at 707b09a9f in the batch 31 trees of
+this checkout, reconfigured and rebuilt (`--target native_tests`; TSan
+`native_thread_tests`): build/b31-{asan,clang,rel,tsan} (`linux-amd64-asan`,
+`linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/b31-default
+(`linux-amd64-experimental`, every option off but the foundation tests);
+HOME, XDG_* and TMPDIR in build/s34b-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on. 669e75c93 changes `d3d8_shim.cpp` (the p10
+check) and the mutant script after it: the shim's twelve tests and the
+footprint tests were rerun at 669e75c93 in the GCC ASan, Clang ASan and
+-O2 trees (12 of 12 each), and the whole matrix without `--long` too
+(115, 115, 116 of as many).
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 116 of 116 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 116 of 116 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 119 of 119 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+116 = batch 34's 114 + `native_d3d8_shim_inject` + `native_retail_d3d8_shim_shaders`
+(label `retail`); 119 = 117 + the same two. The default tree has neither
+(the option off). The default tree's run took 48 minutes, nearly all of it
+its Windows replay test. No pin changed.
+
+### Where this batch differs from the review
+
+- Finding 7 asked for 50% of `MemAvailable` within a 1 GiB floor and the
+  12 GiB ceiling: done, with `Config::budgetPercent` 0 for a fixed budget
+  (tests) and an environment override; the per-resource cap applies to
+  textures and surfaces too (their level storage over every face and
+  level), though the caps already keep every texture below it.
+- Finding 6: the ps.1.4 selectors are encoded replicating their last
+  component (`.xyz` x y z z, `.xyw` x y w w), the rule Microsoft's
+  assembler applies to vs.1.1's short swizzles (the retail `wave.vso`); not
+  checked against Microsoft's ps.1.4 output (no such compiled shader in the
+  archives). Which modifier goes with which register in ps.1.4 (`_dw` on
+  `t` only) follows the reference as recalled; `_dz` is accepted on `t` and
+  `r` sources. The ps.1.0-1.3 write-mask restriction (`.rgba`, `.rgb`, `.a`)
+  was not added (not asked; no engine shader would notice).
+- Finding 8: the fix is a deterministic handoff in the test; the device's
+  pump counter is not exposed (the device is outside this batch's
+  directories).
+- Two mutants are documented as surviving rather than killed: p16
+  (equivalent behind the extents check) and the store's `clear()`
+  re-entered (not reachable through the API).
+- The review's mutant files under /var/tmp/rv34f are gone from this
+  machine; their content is in the script.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not checked: any D3D8 runtime; the budget policy with the real engine on
+  a host short of memory; TSan on the shim (no shim test is labelled
+  `thread`).
+- The next step is unchanged: link the renderer and run the real
+  `DX8Wrapper` over the shim (the other branch's stage 2); its merge will
+  meet this batch's `Device8.h` / `Objects.h` changes (the implicit
+  surfaces as `unique_ptr`, `guarded()`, the budget fields).
+
+## Batch 35: the renderer linked natively; the real DX8Wrapper over the shim (2026-11-18)
+
+Phase 3b stage 2 (renderer-backend-design.md, section 9, "The link of the
+renderer", "The real renderer over the shim", "The W3D device layer"): the
+47 symbols batch 33 measured are closed, `z_ww3d2` and `g_ww3d2` link
+natively over the D3D8 shim, and the retail fire hydrant is drawn by WW3D2
+itself (WW3D::Init, Set_Render_Device, WW3DAssetManager through
+W3DFileSystem, a scene, a camera, Begin_Render / Render / End_Render,
+Present) through the real `DX8Wrapper`, the shim and a recorded software
+device, compared with the synthetic render in the same process. On the
+side branch `t3/link-ww3d2-native-render` from 2ef93f43c (not merged, not
+pushed); HOME, XDG_* and TMPDIR in build/s35-runs/home; the installs were
+only read (isolated by bwrap through retail_render.sh).
+
+| Commit | What |
+| --- | --- |
+| a73925f77 | D3D8Shim: native Win32 window calls (`D3D8Shim/Window.h`), GDI with a built-in bitmap font, an AVI writer |
+| e1c2d81a3 | WW3D2Native: WWMath's D3D conversions, `RegistryClass`, `DX8WebBrowser`; `animatedsoundmgr.cpp` compiled natively against empty WWAudio stand-ins |
+| a461b5274 | HeadlessDevice: the renderer's globals in an archive member of their own (`HeadlessWW3DGlobals.cpp`) |
+| bb0e85cae | `ThreadClass` natively: a lowered priority is a stored hint (the texture loader's -4 aborted) |
+| 5e84f00d2 | WWLib `ObjectPoolClass`: objects after the whole block link on 64-bit targets |
+| a53c6ef9d | `ddsfile.h`: the 124-byte DDS header on 64-bit targets |
+| 5d7bd71bf | the renderer libraries natively with `-fno-strict-aliasing` |
+| 8e74b59db | `native_retail_{zh,generals}_ww3d2_render`, `native_d3d8_shim_win32`; new pins |
+| 3fcaec3fe | `native_ww3d2_link_{zh,generals}` |
+| 756da18e6 | WWLib `Buffer`: the char array deleted, not a `void *` |
+| 5ca3a3df3 | debug builds: `sphereobj.cpp` left out, a stand-in sphere loader |
+| b533bee90 | the renderer tests under the sanitizers (UBSan suppressions by type, assertions fail them) |
+| c8acb21d1 | D3D8Shim: `d3dx8math.h` includes `d3dx8.h`, as the SDK's |
+| ff8b8750d | the W3D device layer measured and pinned (`native_d3d8_shim_{z,g}_gameenginedevice`) |
+| 606951266 | `d3d8_shim_mutants.py`: the Win32 additions (a `win32` mode) |
+| 6598c1a04 | the engine-text fixes keep Windows' line numbering (`#line`) |
+| (this commit) | the probe force-includes the shim's `windows.h` for units without a PCH (Clang trees); docs |
+
+### The link closure
+
+Measured as batch 33 did (each `libww3d2.a` linked whole with the shim, the
+backend, WWLib, WWMath, WWDebug, the core libraries) and now pinned by
+`native_ww3d2_link_{zh,generals}` (`$<LINK_LIBRARY:WHOLE_ARCHIVE>`; the
+link is the check): 47 undefined symbols at 2ef93f43c, 0 now, in both
+games.
+
+| Group | Symbols | Closed by |
+| --- | ---: | --- |
+| WWMath's D3D conversions | 3 | `WW3D2Native/WWMathD3D.cpp`: `matrix4.cpp`'s / `matrix3d.cpp`'s `_WIN32`-only bodies, compiled into the renderer natively (their Windows text unchanged) |
+| The W3D memory pool | 3 | the game engine's `GameMemory.cpp` (the hydrant test links the engine), WWStub's `wwallocstub.cpp` (the link test) |
+| `RegistryClass` | 6 | `WW3D2Native/Registry.cpp`: a process registry with `registry.cpp`'s rules; batch 35 backed it by an INI file (`RTS_REGISTRY_INI`), which the review showed unfaithful and crashing: batch 35b replaced it (`RTS_REGISTRY_FILE`, a format of its own) |
+| The excluded units' classes | 6 | `AnimatedSoundMgrClass` (4): `animatedsoundmgr.cpp` itself, natively, against empty `WWAudio/WWAudio.h` / `AudibleSound.h` stand-ins (`-iquote`, that unit only; it uses only `SoundLibraryBridgeClass`); `DX8WebBrowser` (2): `WW3D2Native/DX8WebBrowser.cpp`, no browser (`Initialize` false) |
+| Video for Windows | 8 | `D3D8Shim/Source/Vfw.cpp`: an uncompressed AVI writer (FrameGrabClass's failure path frees an uninitialized pointer, so the calls must succeed; natively nothing feeds frames: `WW3D::Update_Movie_Capture` is Windows-only) |
+| Window management | 9 | `D3D8Shim/Source/WinUser.cpp` over windows `d3d8shim::createWindow` makes: no non-client area, one monitor of the adapter's mode |
+| GDI text and gamma | 12 | `D3D8Shim/Source/WinGdi.cpp`: memory DCs, fonts, 24/32-bit DIB sections; text by a built-in 5 x 9 bitmap font (`BitmapFont.cpp`, written for the port), scaled by whole pixels, binary coverage; `SetDeviceGammaRamp` kept for the platform layer |
+
+The font decision: FreeType is a system library here, not a project
+dependency, and its glyphs depend on the font file and the library's
+version. stb_truetype *is* available: `cmake/stb.cmake` fetches the pinned
+stb repository (TheSuperHackers' fork, for the screenshot writer) in every
+build, and it holds `stb_truetype.h` (this paragraph first said it was not
+in the tree: corrected in batch 35b). The real constraint is the font file:
+the tree ships none, and the image tests need text that is the same on
+every platform without one. A built-in bitmap font is deterministic and
+needs no file; it is not the game's look (GDI's antialiased Arial). The
+real client's step (batch 35b's decision): stb_truetype behind the same GDI
+calls over a freely licensed, Arial-metric font shipped as game data
+(Liberation Sans, SIL OFL 1.1), with the bitmap font kept for the tests.
+
+### The real renderer over the shim: what it took
+
+The harness (`Tests/Native/ww3d2_render.cpp`, renderer flags; its engine half
+`ww3d2_render_engine.cpp` and `retail_render.cpp` built as a library, engine
+flags) links `z_ww3d2` / `g_ww3d2`, the shim and the native engine archive.
+Getting the first frame found six bugs, each with a check that failed first:
+
+| Found | Cause | Fix (Windows text unchanged) | Check that failed before |
+| --- | --- | --- | --- |
+| `Set_Render_Device` aborts | `TextureLoader::Init` asks `ThreadClass::Set_Priority(-4)`; the port's native ThreadClass aborted on any nonzero priority | lowered priorities stored, not applied; raising still aborts (`thread.cpp`'s native branch) | `native_thread_services` (new cases) |
+| every texture is the magenta "missing texture" | `ddsfile.h`'s `LegacyDDSURFACEDESC2` has DX7's `void *lpSurface`: 8 bytes natively, so the struct exceeds the file's 124-byte header and `DDSFileClass` rejects every `.dds` | a 32-bit slot natively (never used), a `static_assert` on 124 | the harness: "the texture is created from the file's DXT5 data" |
+| the light's diffuse colour arrives as zero (the model 0.38x dark) | `DX8Wrapper::Set_Light_Environment` stores a `Vector3` through a reference into a zeroed `D3DLIGHT8`; GCC -O2's type-based aliasing drops it | `-fno-strict-aliasing` on the renderer libraries natively (the MinGW builds pass it too: "type-punning issues with DX8/COM") | the harness: "the D3D light carries the light environment's diffuse colour" (it failed with the flag removed) |
+| a crash at exit | WWLib `ObjectPoolClass` places objects one `uint32` after a block's start, where an 8-byte link pointer lives: the first object overlaps it (and every object is misaligned) | objects `sizeof(uint32 *)` in, natively | `native_wwlib_object_pool` (segfaulted) |
+| ASan: alloc-dealloc mismatch in every `INIClass::Load` | WWLib `Buffer` deletes its `void *` with `delete []` (GCC emits the scalar delete) | the char array deleted natively | `native_ww3d2_link_*` (`Load_Registry`) in the ASan tree |
+| W3DWater's `D3DXAssembleShader` undeclared | the shim's `d3dx8math.h` did not include `d3dx8.h` as the SDK's does | the include, at the end | the device measurement |
+
+(Batch 35b replaced the `#line` edits below by native shadows: the files
+are upstream's again; see its section.) The engine-text changes
+(`thread.cpp`'s native branch, `mempool.h`, `buff.cpp`, both `ddsfile.h`)
+keep the Windows lines under `#ifdef _WIN32` and restore Windows' line
+numbering with a `#line` after each `#endif`: the
+first Windows comparison showed 878 debug units differing because their
+assertions embed `__LINE__` (the release units were identical: `-P`
+squeezes the blank lines); `thread.cpp`'s branch keeps its line count.
+
+Harness-level findings (no engine change): WW3D2's static object pools free
+their blocks with the global delete during static destruction, so the
+harness leaves the engine's memory manager up and clears the critical
+section pointers (`headless::Startup`'s are static objects destroyed
+first); Generals' `SimpleSceneClass` lights through
+`DX8Wrapper::Set_Light(LightClass)`, which takes a directional light's
+direction from its spot direction (Zero Hour's light environment uses the
+transform's Z axis), so the harness sets both; debug builds of WW3D2 write
+`asset_report.txt` into the current directory at shutdown (under bwrap the
+test's directory is read-only, so nothing is written).
+
+Found and not fixed (engine text; suppressed by type for the renderer tests
+only, `Tests/Native/Data/ubsan_ww3d2.supp`): WWLib's intrusive `List<T>`
+casts its sentinel nodes to `T` in `First()` / `Next()` (UBSan vptr: every
+`INIClass` walk), and `DX8MeshRendererClass`'s file-scope instance empties
+file-scope `DynamicVectorClass` / `MultiListClass` objects already
+destroyed (static destruction order in `dx8renderer.cpp`).
+
+### The real path against the synthetic render
+
+`native_retail_{zh,generals}_ww3d2_render` render both ways in one process
+(the synthetic render must still give its own pin there) and write
+`KEY.diff.txt`. Zero Hour (Generals the same but where stated):
+
+| | Synthetic (`retail_render.cpp`) | Real WW3D2 path |
+| --- | --- | --- |
+| Draws | 1: indexed triangle list, 26 triangles, 78 vertices, FVF XYZ\|NORMAL\|TEX1, stride 32 | the same |
+| Textures | DXT5 32 x 32, the file's 6 levels | WW3D's 128 x 128 A8R8G8B8 missing texture (made at init, unused) and the DXT5 32 x 32 with 4 levels (TextureLoader stops a DXT chain at 4 x 4) |
+| Render states differing at the draw | | 6: `FOGEND`, `RANGEFOGENABLE`, `FOGVERTEXMODE` (fog off in both), `AMBIENT` alpha 00 (unused), `NORMALIZENORMALS` 0 (unit normals, identity world), `SPECULARMATERIALSOURCE` (specular off) |
+| Stage states differing | | 7: stage 0 `MIPFILTER` POINT (synthetic LINEAR): **the one that changes pixels**; `ALPHAOP` MODULATE (alpha unused: opaque shader), `ALPHAARG2`, `BUMPENVMAT00/11` and stage 1 `BUMPENVLSCALE` 1.0 (DX8Wrapper's defaults; no bump op), stage 1 `TEXCOORDINDEX` 0 (stage disabled) |
+| Transforms | view (lookAt), projection | view within 9.5e-7 (W3D's camera inverse), projection identical, world identity set explicitly |
+| Lighting | material 1, ambient ff404040, one directional light | material diffuse/ambient 1 from the W3D vertex material, ambient 00404040, light 0 directional (0.85, 0.85, 0.8), direction (-0.3994, 0.4993, -0.7689) (normalized), specular colour 1 with specular off |
+| Stream | 48 lines | 128 (Generals 116): DX8Wrapper's default states at device creation (24 RS, 39 TSS lines), its dynamic index buffers, 9 `setTexture` (unbinds), 2 `setViewport`; no `reset` line (the device is created with its parameters) |
+| Statistics | 26 submitted, 10 culled, 16 rasterized, 5122 pixels written | identical; 0 invalid, unsupported or refused |
+| Image | 4599 model pixels | silhouette identical (IoU 1.0); 1109 pixels differ, by at most 30 per channel (Generals 1119, 45); mean model colour (94.1 86.8 20.2) against (93.9 86.7 20.1) |
+
+A second frame of the same scene with `WW3D::Set_Texture_Filter(TRILINEAR)`
+(W3DDisplay sets the filter from GlobalData; the harness leaves WW3D's
+default for the pinned frame) equals the synthetic image **exactly**, in
+both games: the whole difference is WW3D's default point mip filter. The
+real path reaches the software backend with sane commands; no shim or
+backend bug showed in the comparison.
+
+New pins (`Tests/Native/Data/render_backend_golden.txt`):
+`retail_zh_ww3d2_PMFireHydrt` (image b8ab717e71dc4eb5, stream
+1673a19aef97fb4b) and `retail_generals_ww3d2_PMFireHydrt2` (ef5faeaf6a2af481,
+86f10c57517c832c): the default-filter frame, which is WW3D's own behaviour.
+Checked independently of them, every run: one indexed textured clockwise-
+culled depth-tested draw per mesh with its triangles; the texture created
+from the file's DXT5 data; nothing refused or unsupported; culling
+removes some triangles and the rest rasterize; the clear colour; the
+silhouette against the synthetic one (IoU at least 0.95); at least 32
+distinct model colours (the texture); at most 3% of the model's pixels
+outside the synthetic silhouette; the light's diffuse colour; and the
+trilinear frame equal to the synthetic image. The synthetic pins did not
+move.
+
+### The DX8Wrapper debug path
+
+In the GCC debug ASan tree (WWDEBUG, `RTS_BUILD_OPTION_DEBUG`) the same
+sequence runs with no assertion: `SetStreamSource(1, nullptr, 0)` (batch
+34) is accepted, and no `DX8CALL` fails. `sphereobj.cpp`'s pointer-to-int
+`WWASSERT` is left out of native debug builds (D3D8Shim.cmake's exclusion
+list, debug only) with `WW3D2Native/SphereLoaderDebug.cpp` registering a
+sphere loader that refuses sphere prototypes. The renderer tests fail on
+"ASSERTION FAILURE" (what WWASSERT and a failing DX8CALL print); one
+assertion did fire while writing them, in the test (a reference-counted
+`FontCharsClass` destroyed on the stack), and was fixed there. The real-path
+pins are the same in the GCC -O2 and GCC debug ASan trees.
+
+### The W3D device layer (measured)
+
+`d3d8_stub_probe.py --shim` compiles each unit of `z_gameenginedevice` /
+`g_gameenginedevice` (not built natively) with its own flags and the shim
+first; `native_d3d8_shim_{z,g}_gameenginedevice` pin the outcome
+(`Data/w3d_device_expected.txt`).
+
+| | Zero Hour | Generals |
+| --- | --- | --- |
+| At first (the shim as batch 34 left it) | 86 of 103 (W3DDevice 82 of 93) | 86 of 103 |
+| Now (GCC release and debug, no-PCH) | **96 of 103** (W3DDevice 92 of 93) | 96 of 103 |
+
+What was cheap and is done: the SDK's `d3dx8math.h` include (W3DWater); the
+process heap, `GetLocalTime`, the interlocked pointer exchanges and
+`CreateDirectory` inline with Windows' semantics (W3DShaderManager,
+W3DScreenshot); `IsIconic` and `GetModuleFileName` defined (W3DDisplay);
+a types-only `dinput.h` (W3DGameClient.h includes Win32DIKeyboard.h: five
+units); declared only, as link gaps of the device layer that the platform
+layer answers: `GetAsyncKeyState` and the VK codes (W3DWaterTracks' debug
+keys), `SetCursor` / `GetCursorPos` / `ScreenToClient` (W3DMouse),
+`CreateThread` / `CloseHandle` (W3DScreenshot's saving thread). The seven
+left, by class: W3DWebBrowser (COM/ATL: no browser natively, as
+`dx8webbrowser.cpp`), MilesAudioManager (Miles, DirectSound: the OpenAL
+device's), and Win32GameEngine, Win32LocalFileSystem, Win32OSDisplay,
+Win32DIKeyboard, Win32Mouse (the Win32 device: the headless / SDL3 / Std
+devices' jobs). The plan: build the W3D device units natively as a library
+beside the headless device (the browser out, a native `W3DGameClient`
+creating the SDL3 keyboard and mouse), then measure its link against the
+renderer as this batch did WW3D2's.
+
+### Tests
+
+New (with the option on; Generals ones with `RTS_BUILD_GENERALS`):
+`native_ww3d2_link_{zh,generals}`, `native_retail_{zh,generals}_ww3d2_render`
+(label `retail`), `native_d3d8_shim_win32`,
+`native_d3d8_shim_{z,g}_gameenginedevice`; in every native tree:
+`native_wwlib_object_pool`; extended: `native_thread_services` (the
+priority rules), `native_d3d8_shim_{z,g}_ww3d2` (unit counts 113 / 112).
+
+Mutation check (`d3d8_shim_mutants.py`, a new `win32` mode, GCC ASan): 26
+mutants of the shim's window, GDI, font, AVIFile and WinBase additions, all
+killed after one test change (v04, the AVI frame time ignoring the scale,
+survived at scale 1); the 62 earlier mutants still killed. Not
+mutation-checked: `Registry.cpp`, `WWMathD3D.cpp` (their checks are in
+`native_ww3d2_link_*`, which needs the whole renderer per mutant), the
+harness.
+
+### Windows text
+
+MinGW i686 `-E -P` of all 2035 units of a debug and a release tree
+(build/s35-mingw-{dbg,rel}, Generals on, the generated files made once),
+hashed at 2ef93f43c and at 6598c1a04 in the same trees (build/s35-runs/epp):
+every unit preprocesses; all identical but the two WinMain units of each
+tree (same sizes: `__TIME__`); compile_commands.json identical between the
+two commits. Batch 33's rule "new files only" no longer holds: four engine
+files changed (above), each Windows-invisible.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh --long` at the final commit's sources (only
+documents changed after) in new trees build/s35-{rel,asan,clang,tsan}
+(`linux-amd64-release`, `linux-amd64-asan`, `linux-amd64-clang-asan`,
+`linux-amd64-tsan` with `-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/s35-default
+(`linux-amd64-experimental`, every option off but the foundation tests: the
+render backend, the shim and their tests off); HOME and XDG_* in
+build/s35-runs/home, installs named by `RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC -O2 (`linux-amd64-release`) | 125 of 125 | 0 | 0 |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 122 of 122 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 122 of 122 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 84 of 84 | 0 | 0 |
+
+125 = batch 34's 117 + the eight new tests (`native_ww3d2_link_{zh,generals}`,
+`native_retail_{zh,generals}_ww3d2_render`, `native_d3d8_shim_win32`,
+`native_d3d8_shim_{z,g}_gameenginedevice`, `native_wwlib_object_pool`); 122 =
+114 + the same eight; 84 = 83 + `native_wwlib_object_pool` (the only new
+test registered without the option). The Clang tree's first run failed the
+two device measurements: its units have no precompiled header (which brings
+`<windows.h>`), and the probe now force-includes the shim's `windows.h` for
+such units, as D3D8Shim.cmake does for the renderer (rerun: 122 of 122).
+The real-path pins are the same in the GCC -O2, GCC debug ASan and Clang
+debug ASan trees; no earlier pin moved.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not mutation-checked: `Registry.cpp`, `WWMathD3D.cpp`, the harness (above).
+- No D3D8 runtime was run; the real path was compared with the synthetic
+  render, not with a Windows capture.
+- The game's text: the built-in bitmap font is not GDI's Arial (a TrueType
+  rasterizer is the client's step).
+- Next: build the W3D device layer natively over the shim and the linked
+  renderer (the seven units above out or replaced) and draw a map's
+  terrain and objects through W3DDisplay; in parallel, review this batch.
+
+## Batch 35b: the review fixes for batch 35 (2026-11-19)
+
+The batch 35 review (Fable 5.2, Astra partial) found eleven problems; each
+fix below has a check that fails on the code before it. Same side branch
+(`t3/link-ww3d2-native-render`, on top of 50df9d07f, not pushed); named 35b
+so as not to clash with the GL batch's number. HOME, XDG_* and TMPDIR in
+build/s35b-runs; the installs only read.
+
+| Commit | What |
+| --- | --- |
+| a2dd89a11 | `RegistryClass` natively: a backing file of its own (`RTS_REGISTRY_FILE`), atomic, parents, limits; `native_ww3d2_registry` |
+| 556e976bb | D3D8Shim AVI writer: reference counts, new files never through a link, the 4 GiB limit |
+| e54edba02 | `ThreadClass`: a raised priority is a hint (said once), no abort |
+| cb863c912 | `ubsan_ww3d2.supp`: exactly three mangled type names |
+| 45a963361 | `d3d8_stub_probe.py`: a compiler killed by a signal retried, then an infrastructure error |
+| 81e5eafde | native shadows of engine text (`Core/Libraries/Source/NativeShadow`) instead of the `#line` edits |
+| cc486b5bd | `-fno-strict-aliasing` for every native unit |
+| af5d2e547 | tests: the harness's printed claims asserted, the GDI / window survivors |
+| 9c55d0ad1 | native shadows of `TARGA.h`, `wwmath.h`, `FramGrab.cpp` |
+| dac71f355 | `ww3d2_native_mutants.py` (Registry.cpp, WWMathD3D.cpp) |
+| (this commit) | docs |
+
+### The findings, the fixes, the checks
+
+| # | Finding | Fix | Failed before |
+| --- | --- | --- | --- |
+| 1 | An INI with no section crashed at first registry use (`List::First()` of an empty list is its end sentinel, cast to `INISection`): empty, comment-only, directory, non-INI files, `Load_Registry` of an empty file; the backing file rewritten in place after each change | the backing file is no longer INI (2); `Load_Registry` stops at `!Is_Valid()` and reads files of 64 MiB at most; every write is a new file (`mkstemp` beside the target, `fsync`) renamed over the old one | `native_ww3d2_registry`: against the old `Registry.cpp` (its variable renamed) 45 FAIL lines, two phases aborted (signal 6) |
+| 2 | The INI backing altered or lost values (';', end spaces, empty strings, >1023 characters, binaries cut, wide characters as '?', keys without values, deletes of the last value), let a value's line breaks make keys, aborted debug builds on long values and duplicates, never had parent keys, loaded quadratically | a versioned line format of its own (below), every field escaped, binaries in hex, keys listed with or without values; a hash per key (linear load); creating a key creates its parents (RegCreateKeyEx), the root always exists; handles on a deleted key reach nothing; RegSetValueEx's limits (names 16383, values 1 MiB, key components 255); a file it cannot read (another format or version, a link, not a regular file, a malformed line) is never written | the same test: each lifetime a process of its own (write, read, delete, read): every value back exactly, 200 000 values in one key load in 1.7 s under ASan |
+| 3 | `-fno-strict-aliasing` on the renderer only | every native unit (`cmake/compilers.cmake`, not WIN32) | `native_strict_aliasing_flags` (compile_commands.json): 364 of 2394 units with the flag in a tree configured before |
+| 4 | the `#line` edits make native line numbers wrong and are fragile | native shadows: the four files upstream's again (below) | `native_shadow_sources`; `native_wwlib_object_pool` with the shadow's patch made a no-op |
+| 5 | UBSan suppressions as substrings ('Node', 'VectorClass') | `11GenericNode`, `21GenericMultiListClass`, `11VectorClassI7Vector3E` | each removed alone fails the GCC ASan renderer tests |
+| 6 | AVI writer: use after free when the file is released first; `fopen("wb")` follows links and truncates; 32-bit offsets unchecked | reference-counted file and stream; `O_CREAT|O_EXCL|O_NOFOLLOW` after removing a file or link at the name (a directory refused); a frame past 4 GiB - 1 refused, the file left valid | `native_d3d8_shim_win32`: six FAIL lines (-O2), a heap-use-after-free (ASan) |
+| 7 | surviving mutants (Registry, window, font / GDI), printed-only claims, dead code, a clock-dependent check, RGB-only "exactly" | tests and two mutant scripts (below); the harness asserts the statistics and the 13 differing states; `GetLocalTime` against the C library's local time; the trilinear frame compared in alpha too | the mutants, and the alpha comparison: the trilinear frame is equal in RGB everywhere and in alpha on the model; the background's alpha differs (WW3D clears it to 0, the synthetic render to 255): batch 35's "exactly" held for RGB only |
+| 8 | the next 64-bit bugs: (a) `TARGA.h`'s footer and extension 34 / 511 bytes natively (26 / 495 in a file), every `.tga` refused; (b) `FrameGrabClass::ConvertFrame` indexes 32-bit pixels as `long`; (c) `WWMath::Is_Valid_Float` / `Is_Valid_Double` read through `unsigned long *` | native shadows: `int` fields (static_asserts 18 / 26 / 495); 32-bit pixels and rows 0 to height - 1 (the Windows text writes rows 1 to height, one row past its bitmap, on every platform); the value's own bytes | `native_wwlib_64bit` (sizes 34 / 511, every Targa load refused; an ASan stack-buffer-overflow in `Is_Valid_Float`); `native_ww3d2_link_*` (ASan heap-buffer-overflow in `ConvertFrame`); `native_retail_*_ww3d2_render` (retail `.tga` textures through Targa: error -1, and the missing texture from WW3D's loader) |
+| 9 | raising a thread priority aborted natively | stored, said once on stderr | `native_thread_services`: exit 17 |
+| 10 | docs: stb_truetype "not in the tree"; "five 64-bit bugs"; the registry text | corrected (below, and in the batch 35 section, the design document, the handoff) | |
+| 11 | the device probe counted a compiler killed by a signal as a unit that does not compile | the unit compiled again up to 3 times, then an infrastructure error naming it; units counted once each by path | `native_d3d8_stub_probe_signals` (a launcher that SIGKILLs the compiler): the old probe said "does not compile" |
+
+The registry's file (documented in `Registry.cpp`): a header line `RTS
+native registry 1`, then `K <path>` per key in increasing order of the
+lowercase path, `D <name> <8 hex>`, `S <name> <string>`, `B <name> <hex>`
+for its values; in every field a character from '!' to '~' other than '%'
+is itself, any other code up to 0xff is `%XX`, a wide character above 0xff
+`%uXXXXXXXX`. A zero-length file is an empty registry. `Save_Registry` /
+`Load_Registry` keep `registry.cpp`'s INI (the format other tools read):
+`Save_Registry` writes only what `Load_Registry` reads back unchanged and
+names on stderr what it leaves out; `Load_Registry` reads files with
+INIClass as Windows does (a duplicated entry still asserts in a debug
+build, as on Windows). Writing the whole registry after every change is
+linear in its size per change: right for the handful of values the engine
+keeps. `RTS_REGISTRY_INI` is gone (nothing set it).
+
+### Native shadows (finding 4)
+
+The alternative the review proposed, evaluated: a shadow directory first on
+the include path cannot win by include guards here, because all four files
+use `#pragma once` (per file, not per macro) and a quoted include looks in
+the includer's own directory first (`SLNODE.h`'s `#include "mempool.h"`
+finds WWLib's). What works: generate, at configure time, the patched file
+*and* the closure of same-directory files that include a shadowed file by
+bare name (copied unchanged but for their includes of the directory's other
+files, which name the originals by absolute path), then put each shadow
+directory just before its original on every target that has it, and swap
+the `.cpp` files in the targets' sources. Closures: `mempool.h` and
+`buff.cpp` bring `SLNODE.h`, `SLIST.h`, `multilist.h`, `slnode.cpp`,
+`multilist.cpp`; `TARGA.h` brings `TARGA.cpp`, `tgatodxt.cpp`; `ddsfile.h`
+brings `ddsfile.cpp` (each game); `wwmath.h` brings 68 of WWMath's files
+(of its 78 sources and headers; nearly every unit includes it by bare
+name): generated, so no hand
+duplication. The duplication is the patches: 11 small text pairs and 3 appended lines in
+`Core/Libraries/Source/NativeShadow/patches`, each line for line (native
+line numbers are the originals').
+
+Drift: configure fails when a patch's text does not occur as declared;
+`native_shadow_sources` fails when a patched original's SHA-256 differs from
+the one recorded (`Tests/Native/Data/native_shadow.txt`), and when any object
+of the tree depends on an original that has a shadow (Ninja's dependency
+log). Shown to bite: a changed hash; the WWVegas include mapping removed
+(an object reported against `mempool.h`); and once by accident: adding the
+WWMath shadows left 1484 objects compiled against the original `wwmath.h`
+(a shadow newly appearing earlier on the include path is no change Ninja
+sees), so the shadow set's hash is now a compile definition
+(`RTS_NATIVE_SHADOWS`), and any change of the set compiles everything again.
+
+Upstream identity: `git diff origin/main` is empty for `buff.cpp`,
+`mempool.h`, both `ddsfile.h`, `TARGA.h` and `FramGrab.cpp`; `wwmath.h`
+carries earlier port changes (142 lines, unchanged by this batch);
+`thread.cpp`'s change is inside its native-only branch with that branch's
+line count. Windows: MinGW i686 `-E -P` of all 2035 units of a debug and a
+release tree (build/s35-mingw-{dbg,rel}, Generals on, the generated files
+as batch 35 made them), hashed at the branch tip before this batch
+(50df9d07f) and after the last code commit (dac71f355), in build/s35b-runs/
+epp: every unit preprocesses; all identical but the two WinMain units of
+each tree (same sizes: `__TIME__`); the same against batch 35's hashes of
+2ef93f43c; both trees' compile_commands.json unchanged by a reconfigure
+(the shadows and the aliasing flag are native-only CMake).
+
+Keyed on the build (not on `_WIN32`): a 64-bit Windows build would compile
+the originals and keep these bugs, and so would the `#line` edits' `_WIN32`
+keys; none is configured (`cmake/mingw.cmake` refuses x86_64; MSVC presets
+are 32-bit).
+
+### -fno-strict-aliasing everywhere (finding 3)
+
+The CRC pins did not move: with the flag on every native unit (and the
+shadows), the GCC -O2 tree's whole `--long` matrix passed but for the two
+renderer tests' alpha check (finding 7, then corrected): the CRC oracle,
+the word dumps, the retail init / skirmish / replay tests and both games'
+Windows replays (`native_retail_{zh,generals}_windows_replays`, 420 s and
+170 s). The matrix below repeats it in every tree.
+
+### Item 8's sweep
+
+`long`-typed file or structure fields and `(long *)` / `(unsigned long *)`
+casts of pointers to floats or pixels in WWLib, WW3D2 (both games), WWMath,
+W3DDevice and GameEngineDevice: beyond the three fixed, the casts are in
+Windows-only units (`Except.cpp`, `registry.cpp`, `dx8webbrowser.cpp`); the
+`long` fields hold in-process values (`bfiofile.h`'s positions, WWLib
+`CRCEngine`'s running value, `ww3d.h`'s statistics, `FrameGrabClass`'s
+counter, `texturethumbnail.h`'s date, written nowhere) or are copied
+element by element into 32-bit vertex colours (`render2d.h`); `RandomClass`'s
+`unsigned long` seed yields the same bits 16-30 at 64 bits. Not 64-bit but
+found on the way (upstream, Windows the same, left): `RawFileClass::Raw_Seek`
+returns `fseek`'s 0 rather than the position, so `Targa::Save` writes the
+extension's offset as 0; `FrameGrabClass::ConvertFrame` writes one row past
+its bitmap on Windows.
+
+### Mutation runs (GCC ASan)
+
+| Script | Mutants | Before (batch 35's tests, per the review) | Now |
+| --- | ---: | --- | --- |
+| `ww3d2_native_mutants.py` (new): Registry.cpp | 20 | 9 survivors (the review's kinds r01-r09); the rest are batch 35b code | 20 killed (one survivor in the first run, b04 the file read through a link: a check added) |
+| `ww3d2_native_mutants.py`: WWMathD3D.cpp | 4 | not mutation-checked | 4 killed |
+| `d3d8_shim_mutants.py`, win32 mode | 37 | 26 killed, the review's 8 window / font / GDI kinds survived | 37 killed (the 26, the 8, the 3 AVI fixes reverted alone) |
+
+The other modes' 62 mutants (unit, composite, wrapper) were not rerun: their
+tests and the shim's D3D8 units did not change.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` at dac71f355's sources (only
+documents changed after) in batch 35's trees, reconfigured and rebuilt
+(build/s35-{rel,asan,clang,tsan,default}, the same options; no new tree);
+HOME, XDG_* and TMPDIR in build/s35b-runs, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC -O2 (`linux-amd64-release`) | 130 of 130 | 0 | 0 |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 127 of 127 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 127 of 127 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 87 of 87 | 0 | 0 |
+
+130 = batch 35's 125 + `native_ww3d2_registry`, `native_d3d8_stub_probe_signals`,
+`native_shadow_sources`, `native_strict_aliasing_flags`, `native_wwlib_64bit`;
+127 = 122 + the same five; 87 = 84 + the three registered without the render
+backend (`native_shadow_sources`, `native_strict_aliasing_flags`,
+`native_wwlib_64bit`). The CRC pins and the real-path image and stream pins
+are unchanged in every tree. The unoptimized default tree's Zero Hour
+Windows replays took 2439 s. No compiler was killed by a signal in these
+runs (the probe would have said so).
+
+### Not done, and what is next
+
+- Not reviewed.
+- The device probe's ASan signal death was not reproduced; the retry is
+  checked with a launcher that kills the compiler.
+- `Load_Registry` of a hostile INI still asserts in debug builds on
+  duplicated entries (INIClass, as on Windows); the engine never calls it.
+- The real client's text: stb_truetype over Liberation Sans (decided, not
+  done).
+- Next, as batch 35 said: the W3D device layer natively over the shim.
+
+## Batches 35 and 35b merged after 34b (2026-11-19)
+
+Batch 34b (the shim's review fixes, on this branch) and batches 35/35b
+(the renderer linked natively, on `t3/link-ww3d2-native-render` from
+2ef93f43c) were written in parallel from the same base; 35/35b were
+merged into this branch after 34b (`git merge --no-ff`, 28 commits). The
+numbers stay as they were: 34b, then 35 and 35b, then this merge. Batch 36
+(the OpenGL backend, `t3/opengl-render-backend`) is not merged yet and
+will follow as its own record. HOME, XDG_* and TMPDIR in build/s35m-runs;
+the installs only read.
+
+| Commit | What |
+| --- | --- |
+| 99e6badc2 | the merge |
+| 5051791bc | tests: the real renderer's device gets the shim's budget policy; `native_retail_zh_ww3d2_render_floor` |
+| 014af0b79 | `ww3d2_native_mutants.py --check`; its default tree build/b31-asan |
+| ff6666c9b | D3D8Shim's Win32 calls: no exception leaves them; seven `native_d3d8_shim_inject` scenarios |
+| 1d880e83a | the design document |
+| (this commit) | docs |
+
+### The merge
+
+Code merged cleanly but for `Tests/Native/tools/d3d8_shim_mutants.py`:
+34b added the `inject` mode (and `alloc_inject.cpp` to the test's build)
+and the `Budget.h` / `Objects.h` paths, 35 the `win32` mode (the
+`d3d8_shim_win32.cpp` program) and the Win32 units' paths; resolved with
+all five modes run per mutant and five result columns, the table of both
+sides kept (195 mutants, `--check`: every pattern as the table says).
+`Tests/Native/d3d8_shim.cmake` and `retail_render.cpp` merged without a
+conflict (34b's inject and shader tests and footprint policy beside 35's
+Win32 test, probes and the renderer as a library). Documents: the design
+document's status line and section 10 (35b, 35, then 34b, newest first),
+these records (34b, then 35, then 35b), the handoff's header.
+
+### The interactions, checked
+
+| Where the two sides meet | Found | Done |
+| --- | --- | --- |
+| Test and target names | none collide: configure is clean, 34b's two tests and 35/35b's thirteen all registered | nothing |
+| 34b's `Device8.h` / `Objects.h` (implicit surfaces in `unique_ptr`, `guarded()`, the budget fields) against WW3D2Native and the new shim units | no new unit uses `Device8`'s internals; `WinUser.cpp` reads `Config` only for the modes; the real `DX8Wrapper` over 34b's device draws both hydrants to the unchanged pins | nothing |
+| 34b's rule that no exception leaves the shim's API, against 35's Win32 calls | it did not hold: a failed allocation threw out of `createWindow`, `CreateFontA`, `CreateCompatibleDC`, `GetDC`, `CreateDIBSection` (after handing out its bits) and every AVIFile call, the finishing release included (the file leaked) | fixed (ff6666c9b); seven injection scenarios, all seven failing before the fix (exceptions out of the calls) |
+| The allocation-failure harness against the real `DX8Wrapper` path | the harness replaces operator new in one executable; the engine-linked renderer tests do not link it (the engine has its own allocator) | nothing; the out-of-memory path of the real wrapper was driven through the budget instead (below) |
+| 34b's budget policy against the hydrant test | `ww3d2_render.cpp`'s factory gave its device `Config::softwareBudget`, 34b's ceiling (12 GiB whatever the host), not the policy's budget | the policy's budget (`softwareBudgetNow`), printed and checked against `RTS_D3D8_SHIM_BUDGET_MIB` when set; a second Zero Hour run at the 1 GiB floor |
+| Shadow sources against files 34b touched | 34b touched no engine file; `native_shadow_sources` passes in every tree | nothing |
+| `ww3d2_native_mutants.py` | no `--check` (the brief asked for one), and its default tree was the stage-2 worktree's | `--check` added (a broken pattern and a repeated name shown to fail it); default build/b31-asan |
+
+The budget on this host: 50% of about 52 GiB available, so the 12 GiB
+ceiling, as before the change; the floor run gets 1024 MiB. Driven by hand
+with `RTS_D3D8_SHIM_BUDGET_MIB` (GCC ASan tree, Zero Hour): 1024, 64 and 4
+MiB give the pinned frame; at 1 MiB the real `_Create_DX8_Texture` gets
+`D3DERR_OUTOFVIDEOMEMORY` for a 64 x 64 texture, frees unused textures,
+retries, gets it again and ends in `DX8_ErrorCode`'s assertion
+(`dx8wrapper.cpp:210`): the retry helps only when unused textures hold the
+budget, and a second refusal is fatal in a debug build, as on Windows. Not
+pinned by a test.
+
+### Windows text
+
+`Tests/Native/tools/windows_epp_hash.py` over all 2035 units of
+build/b23-mingw (debug) and build/b14-mingw-rel at 336f51e23 and at the
+merge (99e6badc2), and again at ff6666c9b: identical but the two WinMain
+units (`__TIME__`, the same lengths); both trees' compile_commands.json
+identical to 336f51e23's (`build/s35m-runs/epp`). Native-only by
+construction since the merge: `NativeShadow.cmake` is included only when
+not WIN32, and the shim's units are not in a Windows build.
+
+### The mutation scripts
+
+`d3d8_shim_mutants.py --check`: 195 mutants, 0 patterns wrong (34b's 158 +
+35's 26 win32 + 35b's 11), after the merge and after ff6666c9b (whose AVI
+writer changes keep every pattern). `ww3d2_native_mutants.py --check`: 24
+mutants, 0 wrong. Run end to end on the merged
+code (GCC ASan): `d3d8_shim_mutants.py --only` the 37 mutants expected in
+the `win32` mode (the code ff6666c9b changed) and three of 34b's `inject`
+mutants, the unmutated copy passing all five modes: 40 of 40 as expected;
+`ww3d2_native_mutants.py` whole (build/b31-asan): 24 mutants, 0
+unexpected. The other 155 shim mutants were not rerun (their code did not
+change in the merge; their patterns are checked).
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` at 1d880e83a (only documents
+changed after) in the batch 31 trees of this checkout, reconfigured and
+rebuilt (`--target native_tests`; TSan `native_thread_tests`; every unit
+recompiled once, for 35b's `-fno-strict-aliasing`): build/b31-{asan,clang,
+rel,tsan} with Generals, SDL3, OpenAL, the foundation tests and the render
+backend on, build/b31-default with the options off; no new tree. HOME,
+XDG_* and TMPDIR in build/s35m-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 130 of 130 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 130 of 130 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 133 of 133 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 87 of 87 | 0 | 0 |
+
+130 = batch 34b's 116 + batch 35/35b's 13 (`native_d3d8_shim_win32`,
+`native_ww3d2_link_{zh,generals}`, `native_retail_{zh,generals}_ww3d2_render`,
+`native_d3d8_shim_{z,g}_gameenginedevice`, `native_ww3d2_registry`,
+`native_d3d8_stub_probe_signals`, `native_shadow_sources`,
+`native_strict_aliasing_flags`, `native_wwlib_64bit`,
+`native_wwlib_object_pool`) + `native_retail_zh_ww3d2_render_floor`; 133 =
+119 + the same 14; 87 = 83 + the four registered without the render backend
+(`native_shadow_sources`, `native_strict_aliasing_flags`,
+`native_wwlib_64bit`, `native_wwlib_object_pool`). The CRC pins hold
+(`retail_crc_pins.sh` inside the Windows replay tests: frames 0, 100 and
+200 of every replay in the -O2 tree, both games, and the default tree, Zero
+Hour; the observed files equal the committed ones), as do the image and
+stream pins (the synthetic and the real-path hydrants) in every tree. The
+hydrant's device got 12288 MiB in every default run (about 52 GiB
+available) and 1024 MiB in the floor runs. The unoptimized default tree's
+Zero Hour Windows replays took 2428 s; the -O2 tree's 338 s.
+
+### Not done, and what is next
+
+- Not reviewed: batch 34b, batch 35b and this merge.
+- No test drives the engine's free-and-retry on `D3DERR_OUTOFVIDEOMEMORY`
+  through the real `DX8Wrapper` (by hand only, above).
+- The shim's whole mutation run (195 mutants) was not rerun; 40 were.
+- Batch 36 (the OpenGL backend) merges next; then, as batch 35 said, the
+  W3D device layer natively over the shim.
+
 ## Batch 36: the OpenGL 3.3 core backend, phase 3c (2026-11-18)
 
 `rb::Device` on OpenGL 3.3 core through SDL3 (renderer-backend-design.md,
@@ -4208,3 +5120,24 @@ deterministic run to run); `native_render_backend_gl` takes 1.8 s at -O2,
   shim's factory returning a GL device on the window; section 9's link
   groups first), and before that the shim's wrapper sequence over a GL
   device (the composite already runs there).
+
+## Batch 36b: batch 36 merged after 35/35b; the batch 36 review fixes (2026-11-19)
+
+On the side branch `t3/opengl-render-backend`: `port/64bit-review-fixes`
+at c897d0933 (batches 34b, 35 and 35b, and their merge) merged into the
+GL branch with `git merge --no-ff`, then the findings of Fable 5.2's and
+Astra's reviews of batch 36 fixed, each with a check that fails before
+the fix. Not pushed.
+
+### The merge
+
+Only the three documents conflicted (`handoff.md`, `headless-milestone.md`,
+`renderer-backend-design.md`); both sides were kept: the batch records in
+the order 34b, 35, 35b, their merge, 36, 36b (the "Batch 36 not merged
+yet" placeholder of the 35/35b merge dropped for 36's own record); the
+design document's section 10 with batch 36's paragraph before the 35/35b
+merge's (newest first), section 11 after it; the handoff's batch list and
+its step 0 rewritten as one current document (the GL merge done). No
+source file conflicted: 36 added files under `RenderBackend/GL`, its
+tests and one `include` in `RenderBackend.cmake`; 35/35b touched the shim,
+WW3D2 and the test CMake beside them.

@@ -25,7 +25,13 @@ add_library(rts_d3d8_shim STATIC
  ${rts_d3d8_shim_root}/Source/Formats.cpp
  ${rts_d3d8_shim_root}/Source/D3DX8.cpp
  ${rts_d3d8_shim_root}/Source/D3DXAssemble.cpp
- ${rts_d3d8_shim_root}/Source/Win32.cpp)
+ ${rts_d3d8_shim_root}/Source/Win32.cpp
+ # The Win32 window, GDI and Video for Windows calls the renderer makes above
+ # the D3D8 seam (D3D8Shim/Window.h; docs/renderer-backend-design.md, section 9).
+ ${rts_d3d8_shim_root}/Source/WinUser.cpp
+ ${rts_d3d8_shim_root}/Source/WinGdi.cpp
+ ${rts_d3d8_shim_root}/Source/BitmapFont.cpp
+ ${rts_d3d8_shim_root}/Source/Vfw.cpp)
 target_include_directories(rts_d3d8_shim BEFORE PUBLIC ${rts_d3d8_shim_root}/Include)
 # Validation.h's shader token parse: the shim measures the engine's token
 # arrays to their END tokens with the backend's own rules.
@@ -37,15 +43,26 @@ target_compile_features(rts_d3d8_shim PUBLIC cxx_std_17)
 # the targets' own), so <windows.h>, <d3d8.h>, <d3dx8*.h>, <ddraw.h> and the
 # other headers listed in Include/ resolve to the shim's.
 #
-# Three of the renderer's units are left out natively (docs/renderer-backend-
-# design.md, "The D3D8 compatibility shim", says why and what replaces them):
-# animatedsoundmgr.cpp and soundrobj.cpp play sounds through WWAudio, which is
-# the Miles SDK's (natively: the OpenAL audio device's, a later step), and
+# Two of the renderer's units are left out natively (docs/renderer-backend-
+# design.md, section 9, says why and what replaces them): soundrobj.cpp plays
+# sounds through WWAudio, which is the Miles SDK's (natively: the OpenAL audio
+# device's, a later step; nothing the renderer links names its class), and
 # dx8webbrowser.cpp embeds Internet Explorer through COM (comutil.h, comip.h,
 # the EABrowserEngine type library); natively there is no browser, as in the
-# device layer (W3DWebBrowser).
-set(RTS_D3D8_SHIM_RENDERER_EXCLUDED animatedsoundmgr.cpp soundrobj.cpp dx8webbrowser.cpp
+# device layer (W3DWebBrowser): WW3D2Native/DX8WebBrowser.cpp answers its
+# calls. animatedsoundmgr.cpp (batch 33 left it out too) compiles natively
+# against empty WWAudio headers (WW3D2Native.cmake).
+# In debug builds (RTS_BUILD_OPTION_DEBUG) sphereobj.cpp is left out too: its
+# WWASSERT at line 1673 casts pointers to int, an error on 64-bit targets that
+# only builds with RTS_DEBUG compile (engine text, an upstream fix);
+# WW3D2Native/SphereLoaderDebug.cpp gives the asset manager its loader.
+set(rts_d3d8_shim_excluded soundrobj.cpp dx8webbrowser.cpp)
+if(RTS_BUILD_OPTION_DEBUG)
+ list(APPEND rts_d3d8_shim_excluded sphereobj.cpp)
+endif()
+set(RTS_D3D8_SHIM_RENDERER_EXCLUDED ${rts_d3d8_shim_excluded}
  CACHE INTERNAL "z_ww3d2 / g_ww3d2 units not compiled natively")
+include(${rts_d3d8_shim_root}/../WW3D2Native/WW3D2Native.cmake)
 function(rts_d3d8_shim_attach_renderer root)
  foreach(target z_ww3d2 g_ww3d2)
   if(TARGET ${target})
@@ -61,8 +78,13 @@ function(rts_d3d8_shim_attach_renderer root)
      set_source_files_properties(${source} TARGET_DIRECTORY ${target} PROPERTIES HEADER_FILE_ONLY ON)
     endif()
    endforeach()
+   rts_ww3d2_native_attach(${target})
    target_include_directories(${target} BEFORE PRIVATE ${root}/Include)
    target_link_libraries(${target} PRIVATE rts_d3d8_shim)
+   # (-fno-strict-aliasing: every native unit has it since batch 35b,
+   # cmake/compilers.cmake; DX8Wrapper::Set_Light_Environment stores a
+   # Vector3 through a reference into a D3DLIGHT8's colour, which GCC -O2
+   # dropped without it. native_strict_aliasing_flags checks the flag.)
    # The renderer's units are written against a precompiled header that
    # includes <windows.h> (its WW3D2/CMakeLists.txt): several use Win32 and
    # MSVC C runtime names (HFONT, lstrcpy, _strdup, HKEY in WWLib/registry.h)

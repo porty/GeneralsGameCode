@@ -1,0 +1,2 @@
+			unsigned int *source = &image[yoffset + x];
+			unsigned int *dest = &((unsigned int *) Bitmap)[yoffset2 + x];

@@ -1350,6 +1350,19 @@ void testHandWorked()
 		check(rdev->CopyRects(img, &corner, 1, img, &far) == D3DERR_INVALIDCALL && recorder && recorder->lines().size() == lines,
 			"CopyRects of a surface onto itself: refused before any backend call");
 		img->Release();
+		// p10 (Fable 5.2's mutants of batch 34): a depth surface smaller than
+		// the render target is refused by the shim itself, before the backend
+		// is asked (the software device refuses it too; another might not).
+		IDirect3DSurface8 *smallDs = nullptr, *bb = nullptr;
+		rdev->CreateDepthStencilSurface(16, 16, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &smallDs);
+		rdev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+		const size_t rtLines = recorder ? recorder->lines().size() : 0;
+		check(smallDs && bb && rdev->SetRenderTarget(bb, smallDs) == D3DERR_INVALIDCALL && recorder && recorder->lines().size() == rtLines,
+			"SetRenderTarget with a depth surface smaller than the 24 x 24 target: refused before any backend call");
+		if (smallDs)
+			smallDs->Release();
+		if (bb)
+			bb->Release();
 		rdev->Release();
 		rd3d->Release();
 		defaultConfig();

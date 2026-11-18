@@ -25,6 +25,9 @@
 
 #include "d3d8.h"
 
+#include "Utility/executable_path.h"
+
+#include <cstring>
 #include <dlfcn.h>
 #include <strings.h>
 
@@ -78,3 +81,21 @@ BOOL FreeLibrary(HMODULE module)
 }
 
 } // namespace d3d8shim_win32
+
+DWORD GetModuleFileNameA(HMODULE module, LPSTR buffer, DWORD size)
+{
+	if (module != nullptr || buffer == nullptr || size == 0)
+		return 0;
+	char path[4096];
+	if (!getExecutablePath(path, sizeof(path)))
+		return 0;
+	const size_t length = std::strlen(path);
+	if (length >= size)
+	{
+		std::memcpy(buffer, path, size - 1);
+		buffer[size - 1] = 0;
+		return size;
+	}
+	std::memcpy(buffer, path, length + 1);
+	return DWORD(length);
+}

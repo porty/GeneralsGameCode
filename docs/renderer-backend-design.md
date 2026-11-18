@@ -4,13 +4,18 @@ Status: batch 28, 2026-11-18, with batch 29's, batch 30's, batch 31's and
 batch 32's review fixes (the same day; `headless-milestone.md`, batches
 29-32, list what changed and why), batch 33 (phase 3b stage 1: the native
 D3D8 compatibility shim, section 9), batch 34 (the review fixes for
-batch 33, section 9) and batch 36 (phase 3c: the OpenGL 3.3 core backend,
-section 11, behind its own default-off option). The
+batch 33, section 9), batch 34b (the review fixes for batch 34, section
+9), batch 35 (phase 3b stage 2: the renderer linked natively and the real
+`DX8Wrapper` run over the shim, section 9), batch 35b (the review fixes
+for batch 35, section 9), batch 36 (phase 3c: the OpenGL 3.3 core
+backend, section 11, behind its own default-off option) and batch 36b
+(its review fixes and its merge after 35/35b, section 11). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
-library (`z_ww3d2`, `g_ww3d2`) compiles against it; nothing in the game or
-the Windows builds uses them yet. This document records how the engine reaches the renderer
+library (`z_ww3d2`, `g_ww3d2`) compiles and links against it and draws a
+retail model through the real `DX8Wrapper` in a test; nothing in the game
+or the Windows builds uses them yet. This document records how the engine reaches the renderer
 today (measured on this tree), where the backend seam is and why, the
 interface, what of Direct3D 8's fixed-function pipeline a backend has to
 emulate, the recommended first real backend, the software backend and its
@@ -888,7 +893,10 @@ it (the `-E -P` comparison, `headless-milestone.md` batch 33).
   through COM: `comutil.h`, `comip.h`, the EABrowserEngine type library; the
   device layer's `W3DWebBrowser` is likewise absent natively; the plan is a
   native `DX8WebBrowser` with no browser: `Initialize` false, `Update` and
-  `Render` empty).
+  `Render` empty). Since batch 35: `animatedsoundmgr.cpp` is compiled
+  (against empty WWAudio stand-ins), `DX8WebBrowser` and three more native
+  units come from `RenderBackend/WW3D2Native`, and debug builds leave out
+  `sphereobj.cpp` (section "The link of the renderer").
 
 ### Headers
 
@@ -929,12 +937,15 @@ it (the `-E -P` comparison, `headless-milestone.md` batch 33).
   library `LoadLibrary`/`GetProcAddress`/`FreeLibrary`: the name `D3D8.DLL`
   (any case, any directory) is the shim, whose `Direct3DCreate8` is the
   shim's (DX8Wrapper::Init's lookup); other names go to `dlopen`/`dlsym` as
-  `Utility/dynlib_compat.h` does. **Declared only** (a link names them:
-  below): the window calls of `dx8wrapper.cpp` (`SetWindowPos`,
-  `GetWindowLong`, `AdjustWindowRect`, `GetClientRect`, `MonitorFromWindow`,
-  `GetMonitorInfo`, `GetDesktopWindow`, `GetDC`, `ReleaseDC`), the GDI text
-  calls of `render2dsentence.cpp` and `SetDeviceGammaRamp`, the AVIFile calls
-  of `FramGrab.cpp`. `DbgHelpGuard.h` is the same class, empty (no
+  `Utility/dynlib_compat.h` does. **Declared only** in batch 33, **defined
+  since batch 35** (below, "The link of the renderer"): the window calls of
+  `dx8wrapper.cpp` (`SetWindowPos`, `GetWindowLong`, `AdjustWindowRect`,
+  `GetClientRect`, `MonitorFromWindow`, `GetMonitorInfo`, `GetDesktopWindow`,
+  `GetDC`, `ReleaseDC`), the GDI text calls of `render2dsentence.cpp` and
+  `SetDeviceGammaRamp`, the AVIFile calls of `FramGrab.cpp`. Declared only
+  since batch 35, for the W3D device layer (input, the cursor, a thread: the
+  platform layer's): `GetAsyncKeyState`, `SetCursor`, `GetCursorPos`,
+  `ScreenToClient`, `CreateThread`, `CloseHandle`. `DbgHelpGuard.h` is the same class, empty (no
   `dbghelp.dll` natively; `Dependencies/DbgHelp` is Windows-only). `osdep.h`
   and `osdep/osdep.h` (EA's Unix port header, included under `#ifdef _UNIX`,
   never shipped) are empty.
@@ -953,7 +964,8 @@ index buffers and additional swap chains (`Resources8.cpp`), formats
 (`Formats.cpp`), D3DX (`D3DX8.cpp`, `D3DXAssemble.cpp`), the dynamic
 library calls (`Win32.cpp`). `D3D8Shim/Shim.h` is its own interface:
 `setConfig` (the `rb::Device` factory, by default software devices with a
-12 GiB budget, below; the adapter's display modes; the adapter device's
+budget of half the host's available memory within 1 GiB and 12 GiB, below;
+the adapter's display modes; the adapter device's
 size) and `backendOf(device)` for tests. Semantics (D3D8's documentation;
 Wine 9.0's d3d8 and its tests, which its test bot runs on Windows, where the
 documentation is silent or where batch 34 checked a review finding: the
@@ -964,7 +976,9 @@ source says which):
   backend cannot do (a REF device, multisampling, a format or usage
   `CheckDeviceFormat` refuses, depth textures); `D3DERR_OUTOFVIDEOMEMORY`
   whenever the backend refuses a creation (its budget or a failed
-  allocation), in every pool: `DX8Wrapper::_Create_DX8_Texture` frees
+  allocation), a shader included (its tokens passed the backend's own
+  parse first), and for a resource over `Config::maxResourceBytes` (below),
+  in every pool: `DX8Wrapper::_Create_DX8_Texture` frees
   unused textures and retries on that code only (`E_OUTOFMEMORY` only when
   the shim's own allocation fails); `D3DERR_NOTFOUND` from
   `GetDepthStencilSurface` with none bound and from private data;
@@ -974,8 +988,28 @@ source says which):
   everywhere one is passed (`SetTexture`, `UpdateTexture`,
   `SetStreamSource`, `SetIndices`, `SetRenderTarget`, `CopyRects`,
   `GetFrontBuffer`, `SetCursorProperties`), refused before any state
-  changes: bound, it could outlive its device. Every D3DX function turns
-  an exception (an allocation failure) into `E_OUTOFMEMORY`.
+  changes: bound, it could outlive its device. **No exception leaves the
+  API** (batch 34b): every D3DX function, and every D3D8 method that
+  allocates (the creations, `Reset`, `SetTransform` / `MultiplyTransform`
+  of `D3DTS_WORLDMATRIX(n)`, shader creation, the first `GetSurfaceLevel` /
+  `GetCubeMapSurface` / `GetVolumeLevel`, `SetPrivateData`,
+  `SetPaletteEntries`, `Clear` with rectangles, `GetFrontBuffer`), runs
+  inside `guarded()` (`Objects.h`), which turns `std::bad_alloc` and
+  `std::length_error` into `E_OUTOFMEMORY` (another `std::exception` into
+  `D3DERR_INVALIDCALL`); what a failed call made is destroyed (a backend
+  buffer, texture or shader whose object was not made; a half-constructed
+  resource gives back its device reference and default-pool count in
+  `~ResourceCore`; `Device8`'s constructor references its `IDirect3D8`
+  last and holds the implicit surfaces in `unique_ptr`; `Reset` makes the
+  automatic depth surface's object before it changes anything), so a
+  failure leaves no reference, count, lock or backend resource behind.
+  `native_d3d8_shim_inject` fails every allocation of 55 such paths in turn
+  and checks exactly that (batch 33/34 said this of D3DX only, and it did
+  not hold: Fable 5.2's review of batch 34 found the leaks). Batch 35's
+  Win32 calls (below), written beside 34b, did not keep the rule; since the
+  merge they do (a null handle or `AVIERR_MEMORY`, nothing left behind; the
+  AVI writer allocates only before a call's first write), and seven more
+  scenarios check them: 62 paths, 703 allocations.
 - **Reference counts.** Objects start at one; `AddRef`/`Release` return the
   application's count, never including bindings (Wine's `test_refcount`:
   `SetTexture`, `SetStreamSource`, `SetIndices` leave it unchanged and the
@@ -995,7 +1029,11 @@ source says which):
   the data, `sizeof(IUnknown *)` as the size (Wine's `test_private_data`),
   referenced before the tag's old data is released; a failed set keeps the
   old data; an unknown tag is `D3DERR_NOTFOUND` whatever the size pointer;
-  a texture and each of its levels keep their own.
+  a texture and each of its levels keep their own. An entry leaves the store
+  before its object is released (`FreePrivateData`, a replacing
+  `SetPrivateData`, the store's destruction), and nothing of the store is
+  touched after the release: it may destroy the store (a level surface
+  holding its own texture) or free another tag (batch 34b).
 - **CreateDevice / Reset.** Exactly one vertex processing flag (hardware or
   mixed only with `D3DDEVCAPS_HWTRANSFORMANDLIGHT`); `BackBufferCount` 0-3
   (0 written back as 1), the swap effect, no multisampling, known flags;
@@ -1084,16 +1122,54 @@ source says which):
   bytes at most); images larger than the caps' maximum texture size are
   refused (D3DX scales them down; refusing bounds the decode, and no engine
   texture is larger: the largest in the archives is 1024 x 1024); files over
-  512 MiB are not read. `D3DXAssembleShader` assembles ps.1.0-1.4 and
+  512 MiB are refused by their size before anything is read; a `.dds`
+  FourCC is compared as an integer before it becomes a `D3DFORMAT` (values
+  from 0x80000000 lie outside the enumeration). `D3DXAssembleShader`
+  assembles ps.1.0-1.4 and
   vs.1.0-1.1 (the D3D8 opcode set, registers, write masks, `_sat` and shifts,
-  source modifiers and swizzles, co-issue, comments) and validates before
-  encoding: register numbers (never narrowed) and ranges per version,
-  operand classes, `def` (constants, no modifier), one shift and one `_sat`,
-  the modifiers a version has; tested on the engine's four run-time shaders,
-  one token by token, hand-worked modifier encodings and 26 refused
-  sources. D3DX's own encoder and filters differ in the low bits; nothing
-  pinned depends on them.
-- **The memory budget.** The default software budget is 12 GiB. The
+  source modifiers and swizzles, co-issue, comments, `c[n]`) and validates
+  before encoding: register numbers (never narrowed) and ranges per version,
+  destination classes, empty write masks, `def` (constants, no modifier),
+  one shift and one `_sat`, the modifiers a version has, and each source's
+  class per instruction, operand and version (batch 34b; the D3D8 pixel
+  shader reference): ps.1.0-1.3 texture address instructions read a `t`
+  register numbered below their destination (`texm3x3spec`'s eye-ray a
+  constant), with no modifier but `_bx2`; ps.1.4's `texld` reads `t`, or `r`
+  in phase 2, `texcrd` reads `t`, with the selectors `.xyz` / `.xyw` and
+  `_dz` / `_dw`; ps.1.4 arithmetic reads `r` and `c`, `v` only in phase 2
+  (all of a shader without `phase`), never `t`. Swizzles of two or three
+  components replicate their last (`.xy` is x y y y, as the retail
+  `wave.vso` encodes it; `.xyz` x y z z). The file's header lists what is
+  not accepted (macros, relative addressing). Checked: the engine's four
+  run-time shaders (one token by token), a table of 43 sources (refused and
+  accepted, hand-worked tokens), a fuzz of their mutations (every answer
+  `D3D_OK` or `D3DXERR_INVALIDDATA`, every assembled shader through the
+  shim's token parse), and `native_retail_d3d8_shim_shaders`: all 18
+  compiled `.pso` / `.vso` of both installs' archives pass the shim's token
+  parse, and the 17 engine `.nvp` / `.nvv` sources with a compiled
+  counterpart and no relative addressing assemble, preprocessed, to the
+  retail tokens word for word (`Trees.nvv`'s `c[a0.x + 8]` is not
+  compared). D3DX's own encoder and filters differ in the low bits; nothing
+  pinned depends on them. D3DX's cube requirements take the smaller of the
+  clamped sizes (within both of the caps' limits).
+- **The memory budget** (batch 34b; `D3D8Shim/Budget.h`). A software
+  device's budget is 50% of the memory the host has available when the
+  device is created (`/proc/meminfo`'s `MemAvailable`), at least 1 GiB, at
+  most the 12 GiB ceiling (`Config::softwareBudget`); the ceiling when the
+  available memory is not known or `Config::budgetPercent` is 0; the
+  environment's `RTS_D3D8_SHIM_BUDGET_MIB` overrides it. And no single
+  resource is larger than `Config::maxResourceBytes`, 256 MiB (a buffer's
+  bytes, a texture's or surface's level storage over every face and level),
+  refused with `D3DERR_OUTOFVIDEOMEMORY` before the backend is asked: the
+  engine's largest buffers hold 65535 vertices (WW3D2's counts are 16-bit)
+  of at most the caps' 256-byte stride, 16 MiB; the largest texture the caps
+  allow holds 85.3 MiB. Why: the budget bounds charges, not memory taken;
+  level storage and whole buffers are allocated and zero-filled at creation,
+  so with a fixed 12 GiB `CreateVertexBuffer(0xffffffff)` zero-filled 4 GiB,
+  and a host with less free memory had the process killed rather than
+  answered `D3DERR_OUTOFVIDEOMEMORY`, which the engine handles (it frees
+  unused textures and retries). The trade: a host with less than twice the
+  footprint available holds a subset of the textures at once. The
   software device charges every level's 16-byte-a-texel cache at creation
   (about 21 bytes a texel for a chain, whatever the format), so 1 GiB (batch
   33's default) held 38 managed 1024 x 1024 A8R8G8B8 chains. Measured
@@ -1103,9 +1179,15 @@ source says which):
   archives 7153 textures, 8377 MiB; Generals 3982, 6278 MiB; the largest
   texture 1024 x 1024. A map loads a subset (its drawables and the templates
   marked `PRELOAD`); a per-map figure needs the engine's map load and was
-  not measured. Every texture at once fits in 12 GiB with 47% to spare. The
-  budget bounds charges, not memory taken: a level's cache is built only
-  when it is first sampled or read.
+  not measured. Every texture at once fits in the 12 GiB ceiling with 47% to
+  spare; under the policy every texture at once needs 16.4 GiB available for
+  Zero Hour and 12.3 GiB for Generals (the footprint tests check this with
+  `softwareBudgetFor` itself; a host with 10.3 GiB available gets 5.2 GiB).
+  Not counted by the footprint tests: power-of-two rounding of textures
+  whose sides are not powers of two (+172 MiB for Zero Hour, the review's
+  figure) and the textures outside `Art/Textures` and `Art/Terrain` (189
+  localized and map textures, +586 MiB). A level's cache is built only when
+  it is first sampled or read.
 - **Linker names.** `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` live in
   namespace `d3d8shim_win32` (using-declarations bring them in) and the D3DX
   math classes and functions in inline namespace `d3d8shim_math`: their
@@ -1141,8 +1223,10 @@ resources of another device; streams; budget refusals; locks and lock
 rectangles (Wine's cases); `Reset` (Wine's `test_reset` cases), render
 targets, copies, clears, the front buffer; shaders and draw validation;
 swap chains; D3DX creation, filtering, conversion, file loading with hostile
-headers and allocation failures; the assembler; the Win32 helpers `MulDiv`
-and `lstrcpyn`; and the checks the mutation run asked for. Not every
+headers and allocation failures; the assembler (its operand table and fuzz);
+the budget policy and the per-resource cap; the Win32 helpers `MulDiv`
+and `lstrcpyn`; and the checks the mutation runs asked for (batch 34's and
+Fable 5.2's 70 mutants of batch 34). Not every
 method's every return code: a method is covered where a check names it, and
 `Tests/Native/tools/d3d8_shim_mutants.py` measures what the checks see),
 `native_d3d8_shim_composite` (section 7's composite scene issued as D3D8
@@ -1153,9 +1237,15 @@ adds and drops no backend call), `native_d3d8_shim_wrapper` (DX8Wrapper's
 call sequence, Init to Shutdown with a Reset between two frames and the
 stream-1 unbinds `Apply_Render_State_Changes` issues, drawing a triangle
 that covers exactly the 800 pixels the top-left rule gives),
-`native_d3d8_shim_values`, `native_d3d8_shim_formconv`,
+`native_d3d8_shim_inject` (every creation path, and every other call that
+allocates, 55 scenarios, with each allocation failing in turn through
+`Tests/Native/alloc_inject.h`, a reusable harness replacing the test's
+operator new: out-of-memory codes, no exception out of the API, nothing
+left referenced, counted, allocated or held by the backend, `Reset` still
+possible), `native_d3d8_shim_values`, `native_d3d8_shim_formconv`,
 `native_d3d8_shim_clash` (above), `native_d3d8_shim_z_ww3d2` / `_g_ww3d2`
-(below); with retail data, `native_retail_{zh,generals}_texture_footprint`.
+(below); with retail data, `native_retail_{zh,generals}_texture_footprint`
+and `native_retail_d3d8_shim_shaders`.
 No pin changed.
 
 **Backend calls of the shim's own.** Beyond forwarding, the shim issues
@@ -1202,22 +1292,156 @@ therefore an upstream change, not this stage's. Batch 29's stage 4 listed
 names answer it. `native_d3d8_shim_z_ww3d2` / `_g_ww3d2` pin this outcome
 unit by unit (`Tests/Native/Data/d3d8_shim_ww3d2_expected.txt`).
 
-**What a link of the renderer still lacks** (measured on the release
-tree's Zero Hour `libww3d2.a`: its undefined symbols minus what it, the
-shim, the backend, WWLib, WWMath, WWDebug, the core libraries and the C/C++
-runtimes define): 47 symbols, in seven groups, each with its plan:
+**What a link of the renderer lacked in batch 33** (measured on the
+release tree's Zero Hour `libww3d2.a`: its undefined symbols minus what it,
+the shim, the backend, WWLib, WWMath, WWDebug, the core libraries and the
+C/C++ runtimes define): 47 symbols, in seven groups, each with its plan
+(batch 35 closed them all: the next subsection):
 
 | Group | Symbols | Plan |
 | --- | --- | --- |
 | Window management (`dx8wrapper.cpp` above the seam) | 9: `SetWindowPos`, `GetWindowLongA`, `AdjustWindowRect`, `GetClientRect`, `MonitorFromWindow`, `GetMonitorInfoA`, `GetDesktopWindow`, `GetDC`, `ReleaseDC` | the platform layer (SDL3Window) behind the shim's declarations, or a native resize seam |
-| GDI text and gamma (`render2dsentence.cpp`, `dx8wrapper.cpp`) | 12: `CreateFontA`, `CreateCompatibleDC`, `CreateDIBSection`, `SelectObject`, `DeleteObject`, `DeleteDC`, `GetTextMetricsA`, `GetTextExtentPoint32W`, `ExtTextOutW`, `SetBkColor`, `SetTextColor`, `SetDeviceGammaRamp` | a glyph rasterizer behind the GDI calls (stb_truetype is in the tree; fonts from the game's data or a bundled font); the gamma ramp to the platform |
+| GDI text and gamma (`render2dsentence.cpp`, `dx8wrapper.cpp`) | 12: `CreateFontA`, `CreateCompatibleDC`, `CreateDIBSection`, `SelectObject`, `DeleteObject`, `DeleteDC`, `GetTextMetricsA`, `GetTextExtentPoint32W`, `ExtTextOutW`, `SetBkColor`, `SetTextColor`, `SetDeviceGammaRamp` | a glyph rasterizer behind the GDI calls (stb_truetype is fetched with stb for every build: `cmake/stb.cmake`; no font file is in the tree); the gamma ramp to the platform |
 | Video for Windows (`FramGrab.cpp`, movie capture) | 8 `AVIFile*` / `AVIStream*` | a native `FrameGrabClass` writing raw frames, or the unit excluded |
 | The excluded units' classes | `AnimatedSoundMgrClass` (4), `DX8WebBrowser::Update`/`Render` | native replacements (above) |
 | `RegistryClass` (WWLib's `registry.cpp`, Windows-only natively) | 6 | the native registry the engine already has, or an INI-backed `RegistryClass` |
 | The W3D memory pool | 3: `createW3DMemPool`, `allocateFromW3DMemPool`, `freeFromW3DMemPool` | defined by the game engine (`GameMemory.cpp`; WWStub's `wwallocstub.cpp` for tools): resolved when linked with it |
 | WWMath's D3D conversions | `To_D3DMATRIX`, `To_Matrix4x4` | `matrix4.cpp` / `matrix3d.cpp` define them under `#ifdef _WIN32`: widen those guards (`defined(_WIN32) \|\| defined(RTS_D3D8_SHIM)`, the same Windows text; prove with `-E -P`) or a native unit with their bodies |
 
+### The link of the renderer (batch 35)
+
+All 47 symbols are closed; `native_ww3d2_link_{zh,generals}` link each
+library whole (`$<LINK_LIBRARY:WHOLE_ARCHIVE>`) with the shim, WWLib,
+WWMath, WWDebug, the core libraries and WWStub's W3D pool, and check the
+native units through the renderer's own classes (`ww3d2_link.cpp`):
+
+| Group | Closed by |
+| --- | --- |
+| WWMath's conversions (3) | `RenderBackend/WW3D2Native/WWMathD3D.cpp`: the `_WIN32`-only bodies of `matrix4.cpp` / `matrix3d.cpp`, compiled into the renderer natively (the shared sources unchanged) |
+| The W3D memory pool (3) | the game engine (`GameMemory.cpp`) where the engine is linked; WWStub's `wwallocstub.cpp` otherwise |
+| `RegistryClass` (6) | `WW3D2Native/Registry.cpp`: a process registry with `registry.cpp`'s rules (types, defaults, `Set_Read_Only`, buffer sizes, case, parent keys, the registry's size limits); persisted when `RTS_REGISTRY_FILE` names a file, in a versioned format of its own (escaped fields, hex binaries), rewritten by a new file renamed over the old one; without it, in memory (deterministic tests). `Save_Registry` / `Load_Registry` keep `registry.cpp`'s INI. Batch 35's INI backing (`RTS_REGISTRY_INI`) crashed on an INI with no section and lost or altered values: replaced in batch 35b |
+| The excluded units (6) | `animatedsoundmgr.cpp` is no longer excluded: it compiles unchanged against empty `WWAudio/WWAudio.h` / `AudibleSound.h` stand-ins (`WW3D2Native/AudioStandIns`, `-iquote` for that unit only), since it plays sounds only through `SoundLibraryBridgeClass`; `WW3D2Native/DX8WebBrowser.cpp`: no browser (`Initialize` false). `soundrobj.cpp` and `dx8webbrowser.cpp` stay out |
+| Video for Windows (8) | `D3D8Shim/Source/Vfw.cpp`: an uncompressed AVI writer (FrameGrabClass's failure path frees a pointer it never set, so the calls must succeed) |
+| Window management (9) | `D3D8Shim/Source/WinUser.cpp` over windows `d3d8shim::createWindow` makes (`D3D8Shim/Window.h`): no non-client area, one monitor of the adapter's mode |
+| GDI text and gamma (12) | `D3D8Shim/Source/WinGdi.cpp` and `BitmapFont.cpp`: memory DCs, fonts, 24/32-bit DIB sections, text by a built-in 5 x 9 bitmap font scaled by whole pixels with binary coverage (deterministic, no font file; not GDI's Arial: a TrueType rasterizer over a font file is the real client's step); the gamma ramp kept for the platform layer |
+
+In debug builds (`RTS_BUILD_OPTION_DEBUG`) `sphereobj.cpp` is left out too
+(its pointer-to-int `WWASSERT`), and `WW3D2Native/SphereLoaderDebug.cpp`
+gives the asset manager a sphere loader that refuses sphere prototypes; the
+unit count is the same in every configuration (113 / 112: the four
+WW3D2Native units, the stand-in empty in release). The renderer libraries
+are built with `-fno-strict-aliasing` natively, as the MinGW builds are:
+`DX8Wrapper::Set_Light_Environment` stores a `Vector3` through a reference
+into a `D3DLIGHT8`, which GCC -O2 dropped (since batch 35b every native
+unit, `cmake/compilers.cmake`).
+
+### The real renderer over the shim (batch 35)
+
+`native_retail_{zh,generals}_ww3d2_render` (`Tests/Native/ww3d2_render.cpp`)
+run the engine's own sequence: `WW3D::Init` on a shim window,
+`Set_Render_Device(0, 128, 128, 32, windowed)` (the shim's factory gives a
+recorded software device), `WW3DAssetManager::Create_Render_Obj` of the
+retail fire hydrant through W3DFileSystem over the engine's archive file
+system, a `SimpleSceneClass` with a directional light, a `CameraClass`
+(the synthetic render's view, built with square roots only),
+`Begin_Render` / `Render` / `End_Render` (Present), a read-back. The same
+model is rendered the synthetic way (`retail_render.cpp`, built a second
+time as a library) in the same process and compared: draws, render and
+stage states, transforms, lights and material, the streams by command, the
+images. `headless-milestone.md`, batch 35, has the tables; in short: the
+same single draw (26 triangles, the same FVF), identical statistics and
+silhouette, the view within 9.5e-7 and the projection identical; 6 render
+and 7 stage states differ at the draw, of which only stage 0's `MIPFILTER`
+(WW3D's default POINT against the synthetic LINEAR) changes pixels: 1109
+pixels (Zero Hour; Generals 1119) by at most 30 (45) per channel, and a
+second frame with WW3D's trilinear filter equals the synthetic image
+exactly in both games. New pins `retail_{zh,generals}_ww3d2_*` hold the
+default-filter frame; the tests check, independently of them, the draws,
+the texture's format, the culling, the silhouette, the texture's colours,
+the light, the clear colour and the trilinear equality. Since the merge
+of batches 35/35b after 34b the test's device takes the budget the shim's
+own factory gives (`softwareBudgetNow`: batch 34b's share of the available
+memory; before, the 12 GiB ceiling regardless of the host), and
+`native_retail_zh_ww3d2_render_floor` runs it at the policy's 1 GiB floor
+(`RTS_D3D8_SHIM_BUDGET_MIB=1024`), so one run does not depend on the host.
+
+What the first run exposed was not in the shim or the backend but in
+64-bit engine code the headless engine never ran: `ddsfile.h`'s 124-byte
+DDS header holding a `void *` (every `.dds` rejected), WWLib's
+`ObjectPoolClass` placing objects over half of its 8-byte block link, the
+strict-aliasing store above, `ThreadClass`'s native abort on the texture
+loader's priority, WWLib's `Buffer` deleting a `void *`; and one shim
+header gap (`d3dx8math.h`). Batch 35 made each fix native-only text that
+preprocessed to the Windows tokens and line numbers (`#ifdef _WIN32` and a
+`#line` after the `#endif`); batch 35b replaced those edits by native
+shadows (below), the engine files upstream's again.
+
+### The W3D device layer (batch 35, measured)
+
+`d3d8_stub_probe.py --shim` measures `z_gameenginedevice` and
+`g_gameenginedevice` (103 units each, not built natively) against the shim;
+`native_d3d8_shim_{z,g}_gameenginedevice` pin it
+(`Tests/Native/Data/w3d_device_expected.txt`). At first 86 of 103 compiled
+(W3DDevice 82 of 93); now 96 of 103 in release, debug and no-PCH trees.
+Done because cheap: `d3dx8math.h` includes `d3dx8.h` as the SDK's does; the
+process heap, `GetLocalTime`, the interlocked pointer exchanges and
+`CreateDirectory` inline; `IsIconic` and `GetModuleFileName` defined; a
+types-only `dinput.h`; the input, cursor and thread names declared only
+(above). Left, by class: W3DWebBrowser (COM/ATL: no browser natively),
+MilesAudioManager (the OpenAL device's), and the five Win32Device units
+(Win32GameEngine, Win32LocalFileSystem, Win32OSDisplay, Win32DIKeyboard,
+Win32Mouse: the headless, SDL3 and Std devices' jobs). The link of the
+device layer is not measured.
+
+### Native shadows (batch 35b)
+
+Engine files a Windows build compiles stay upstream's text; where natively
+they need a 64-bit fix, the native build compiles a derived copy
+(`Core/Libraries/Source/NativeShadow/NativeShadow.cmake`, included by the
+top level when not WIN32). At configure time each patched file is written
+to `BUILD/native_shadow/...` with its patch (`patches/NAME.old` replaced by
+`NAME.new`, line for line, so native line numbers are the originals';
+`NAME.append` at the end), with the closure of same-directory files that
+include a shadowed file by bare name (a quoted include looks in the
+includer's directory first, and every one of these files is `#pragma once`,
+so a shadow directory first on the include path alone is not enough). A
+deferred pass puts each shadow directory just before its original on every
+target and swaps the shadow `.cpp` files into the targets' sources; a
+compile definition carries a hash of the shadow set, so a change of the set
+compiles everything again (Ninja's dependency log does not see a header
+newly shadowed earlier on the include path).
+
+| Original | Fix | Closure |
+| --- | --- | --- |
+| `WWLib/mempool.h` | `ObjectPoolClass`'s objects after the block's link pointer | `SLNODE.h`, `SLIST.h`, `multilist.h`, `slnode.cpp`, `multilist.cpp` |
+| `WWLib/buff.cpp` | `Buffer` deletes the char array, not a `void *` | |
+| `WWLib/TARGA.h` | the Targa 2.0 footer's and extension's 32-bit fields (`int`, sizes asserted 18 / 26 / 495) | `TARGA.cpp`, `tgatodxt.cpp` |
+| `WWMath/wwmath.h` | `Is_Valid_Float` / `Is_Valid_Double` read the value's own bytes | 68 WWMath files |
+| `WW3D2/FramGrab.cpp` | `ConvertFrame`: 32-bit pixels, rows 0 to height - 1 | |
+| `<game>/WW3D2/ddsfile.h` | the DDS header's 32-bit `lpSurface` slot (124 bytes asserted) | `ddsfile.cpp` |
+
+Checks: configure fails when a patch's text does not occur as declared;
+`native_shadow_sources` when a patched original's SHA-256 is not the one
+recorded (`Tests/Native/Data/native_shadow.txt`: look at the patch, then
+record) or any object depends on a shadowed original. The originals equal
+`origin/main` (but `wwmath.h`, which carries the port's earlier changes).
+A 64-bit Windows build would compile the originals; none is configured.
+
 ### Where the design was wrong or incomplete (with evidence)
+
+- **Batch 35: "stb_truetype is not in the tree"** (corrected in batch 35b):
+  it is, with stb (`cmake/stb.cmake` fetches the pinned stb repository for
+  every build). What is missing is a font file (none in the tree) and, for
+  the image tests, text that needs none: the GDI calls draw a built-in
+  bitmap font. The real client: stb_truetype over a freely licensed
+  Arial-metric font shipped as data (Liberation Sans, OFL).
+- **Batch 35: "the excluded units' classes need native replacements".**
+  `animatedsoundmgr.cpp` needs none: it uses nothing of WWAudio but its
+  headers' names, so it compiles unchanged against empty stand-ins.
+- **Batch 35: the renderer's 64-bit readiness.** Batch 33 measured that the
+  units compile; running them found 64-bit layout bugs in engine text no
+  compile check sees (`ddsfile.h`, `mempool.h`, `buff.cpp`) and an aliasing
+  assumption only MSVC (and the MinGW builds' flag) honour.
 
 - **Depth textures.** Section 1 lists "depth textures for shadow maps
   (`Set_Shadow_Map`)" and section 4 marks render targets with "separate
@@ -1263,11 +1487,38 @@ runtimes define): 47 symbols, in seven groups, each with its plan:
 
 ### Risks
 
-- **Windows:** none found: no Windows-visible file changed (the `-E -P`
-  comparison of all 2035 units of both MinGW trees, batch 33).
-- **The declared-only Win32 functions** make units compile that cannot link
-  yet; a later link names them (the table above). Nothing calls them in a
-  test.
+- **Windows:** none found: batch 33 and 34 changed no Windows-visible
+  file; batch 35 changed four engine files with `#line` directives, which
+  batch 35b took out again: `mempool.h`, `buff.cpp` and both `ddsfile.h` are
+  upstream's text, the native build compiling derived copies ("Native
+  shadows" below); `thread.cpp`'s change stays inside its native-only
+  branch with that branch's line count. The `-E -P` comparison of all 2035
+  units of both MinGW trees is the check either way.
+- **Native shadows drift** (batch 35b): a shadow is the original's text
+  with a patch, generated at every configure, so an upstream change to a
+  patched file either still takes the patch (configure succeeds, and
+  `native_shadow_sources` fails until its recorded hash is renewed after a
+  look) or does not (configure fails). The copied closure files follow
+  their originals automatically. A 64-bit *Windows* build would compile the
+  originals with their bugs: none is configured (`cmake/mingw.cmake`
+  refuses x86_64), and the shadows are keyed on not WIN32.
+- **The declared-only Win32 functions** (batch 35: input, cursor, a thread)
+  make W3D device units compile that cannot link yet; the device layer's
+  link names them. Nothing calls them in a test.
+- **Engine-text undefined behaviour left in place** (batch 35): WWLib's
+  `List<T>` sentinel downcasts and `DX8MeshRendererClass`'s static
+  destruction order, suppressed by type for the renderer tests
+  (`Tests/Native/Data/ubsan_ww3d2.supp`): a new vptr finding of those types
+  elsewhere in those tests would be suppressed too. Since batch 35b the
+  entries are the three exact mangled names (`11GenericNode`,
+  `21GenericMultiListClass`, `11VectorClassI7Vector3E`), each needed in the
+  GCC ASan tree; this Clang's `-fsanitize=undefined` has no vptr check.
+- **Type-based aliasing:** batch 35 gave `-fno-strict-aliasing` to the
+  renderer only; the same type punning is in game logic and common code
+  (ScriptActions' `Coord3D` as `Vector3`, `Common/Dict.h`, `Network.cpp`,
+  `wwmath.h`). Since batch 35b every native unit has it
+  (`cmake/compilers.cmake`; `native_strict_aliasing_flags`); the CRC pins
+  did not move.
 - **`windows.h` beside `Utility/dynlib_compat.h`, `d3dx8math.h` beside
   `Utility/d3dx8math_compat.h`:** batch 33's shim defined `GetProcAddress`
   and `FreeLibrary` with the mangled names of `dynlib_compat.h`'s inline
@@ -1297,25 +1548,37 @@ runtimes define): 47 symbols, in seven groups, each with its plan:
   is the documentation's. Strictness (locks of default-pool textures, draw
   validation) could refuse something the Windows runtime tolerates; a run of
   the real `DX8Wrapper` over the shim is the check.
-- **The budget is generous, not free:** 12 GiB of charges is a ceiling: a
-  long game could build caches for every texture it samples (up to the
-  archives' 8 GiB). A GPU backend holds textures on the GPU; for the software
+- **The budget is a share of the host, not free:** half the available
+  memory, at most 12 GiB of charges (batch 34b): a host short of memory
+  holds a subset of the textures at once and relies on the engine's
+  free-and-retry on `D3DERR_OUTOFVIDEOMEMORY`. Driven by hand through the
+  real `DX8Wrapper` (the hydrant test with `RTS_D3D8_SHIM_BUDGET_MIB`, after
+  the merge of batch 35): 4 MiB still renders the pinned frame; at 1 MiB
+  `_Create_DX8_Texture` gets the code, frees unused textures, retries, gets
+  it again and ends in `DX8_ErrorCode`'s assertion (a 64 x 64 texture): the
+  engine's retry only helps when unused textures hold the memory, and a
+  second refusal is fatal in debug builds, as on Windows. No test pins
+  that path; a long game could build caches for every
+  texture it samples (up to the archives' 8 GiB). A GPU backend holds textures on the GPU; for the software
   device, charging caches when built rather than at creation is the
   backend's design question (it charges up front so a draw cannot exceed the
   budget later).
 
 ### Next step (recommended)
 
-Link the renderer natively: the seven groups above, smallest first (WWMath's
-guards, the W3D memory pool by linking the engine, `RegistryClass`,
-the excluded units' native replacements, FrameGrab's raw mode; then the
-window seam over SDL3Window and the GDI glyph rasterizer), into a test that
-drives the real `DX8Wrapper::Init` / `Set_Render_Device` / `Begin_Scene` /
-`Draw` / `End_Scene` / `Reset_Device` over the shim (the sequence
-`native_d3d8_shim_wrapper` replays by hand) and then section 8's step 2: the
-retail fire hydrant through `WW3DAssetManager` and `DX8MeshRenderer`
-against `native_retail_zh_render`'s pin. Then the W3D device's 23 files
-against the shim (measure first, as here). In parallel: review this batch.
+Batch 33/34's next step is done (batch 35). Next: build the W3D device
+units natively as a library over the shim and the linked renderer (the
+browser out, a native `W3DGameClient` creating the SDL3 keyboard and mouse,
+the declared-only input / cursor / thread calls answered by the platform
+layer), measure its link as batch 35 measured WW3D2's, and draw a retail
+map's terrain and objects through `W3DDisplay` against the software
+device. Before the real client: a TrueType rasterizer behind the GDI
+calls, the texture filter from GlobalData. In parallel: review batches 33
+to 35b.
+
+Batch 36, the first real backend (OpenGL 3.3 core, section 5), was written
+on its own side branch (`t3/opengl-render-backend`) in parallel with
+batches 35/35b and merged after them (batch 36b); it is section 11.
 
 ## 10. Verified and not verified
 
@@ -1325,6 +1588,51 @@ command stream equal, 2.2 million lockstep answers equal in the long run),
 in the GCC ASan+UBSan tree as well; the hardware drivers here run the same
 suite with more rounding differences. Not verified: a display, a Windows or
 D3D8 run, performance.
+
+The merge of batches 35 and 35b after batch 34b (`headless-milestone.md`,
+"Batches 35 and 35b merged after 34b"): every tree's `--long` matrix, the
+Windows `-E -P` of all 2035 units against 34b's tip, both mutation
+scripts' patterns (`--check`), the real renderer under 34b's budget policy
+(and at its floor), 34b's no-exception rule on 35's Win32 calls (seven
+injection scenarios), the `win32`-mode shim mutants and the WW3D2Native
+mutants end to end. Not rerun: the shim's other 155 mutants (their code
+unchanged; their patterns checked).
+
+Batch 35b (section 9, "Native shadows"; `headless-milestone.md`, batch
+35b): each review finding's fix by a check that fails before it; the
+registry across process lifetimes and hostile backing files; the shadows'
+drift and dependency checks shown to fail; `-fno-strict-aliasing` on every
+native unit with no CRC pin moved (every tree's `--long` matrix); the
+Targa, `FrameGrabClass` and `Is_Valid_*` fixes, retail `.tga` textures
+through WW3D's loader; Registry.cpp, WWMathD3D.cpp and the shim's Win32
+additions by mutation (61 mutants, all killed); the Windows `-E -P` of all
+units. Not verified: the device probe's real signal death (simulated), the
+real client's text (stb_truetype: decided, not done), any GPU or Windows
+capture.
+
+Batch 35 (section 9): both renderer libraries linked whole natively (0
+undefined symbols); the real `DX8Wrapper` sequence over the shim on the
+retail fire hydrant in GCC -O2 and GCC debug ASan+UBSan trees (no
+assertion), compared with the synthetic render draw by draw and pixel by
+pixel (exactly equal with WW3D's trilinear filter); each engine fix by a
+check that fails before it; the shim's Win32 additions by 26 mutants; the
+W3D device layer's compile measured in release, debug and no-PCH trees; the
+Windows `-E -P` of all units unchanged (tokens and line numbers). Not
+verified: the W3D device layer's link, any map or more than one model, the
+game's text rendering (a bitmap font stands in), the input / cursor /
+thread calls (declared only), `Registry.cpp`'s and `WWMathD3D.cpp`'s
+tests by mutation, any GPU or Windows capture.
+
+Batch 34b (section 9): Fable 5.2's and Astra's review fixes for batch 34,
+each with a check that fails before it: allocation failures in every
+creation path (`native_d3d8_shim_inject`), private data's release order,
+the `.dds` FourCC, the hostile files and the other mutants the review found
+surviving, the assembler's operand rules against the 18 retail compiled
+shaders and their sources, the budget policy and the per-resource cap; the
+mutation run over 158 mutants (Fable's 70 included). Not checked: any D3D8
+runtime; the budget policy on a host short of memory with the real engine;
+the ps.1.4 selector encodings against Microsoft's assembler (chosen by the
+rule the retail `wave.vso` shows for vertex shaders).
 
 Batch 34 (section 9): the review fixes, each with a check that fails
 before it; the shim's mutation run (`d3d8_shim_mutants.py`); the retail

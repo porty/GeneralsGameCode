@@ -120,6 +120,12 @@ add_subdirectory(Dependencies)
 
 add_subdirectory(resources)
 
+# Native builds: derived copies of engine files with their 64-bit fixes
+# (the engine text itself unchanged; Core/Libraries/Source/NativeShadow).
+if(NOT WIN32)
+    include(Core/Libraries/Source/NativeShadow/NativeShadow.cmake)
+endif()
+
 add_subdirectory(Core)
 
 if(RTS_BUILD_NATIVE_FOUNDATION_TESTS)

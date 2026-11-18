@@ -1,0 +1,2 @@
+			long *source = &image[yoffset + x];
+			long *dest = &Bitmap[yoffset2 + x];

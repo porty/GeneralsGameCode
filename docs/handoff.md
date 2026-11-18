@@ -12,9 +12,16 @@ review fixes for batch 31, on this branch), batch 33 (the native D3D8
 compatibility shim, phase 3b stage 1, on the side branch
 `t3/native-d3d8-compat-shim` from 06e25d135) and batch 34 (the merge of
 batch 32 into that branch and the review fixes for batch 33, same branch,
-not merged into this one), and batch 36 (the OpenGL 3.3 core backend,
-phase 3c, on the side branch `t3/opengl-render-backend` from 195da1226).
-Read
+merged into this one at 2ef93f43c), batch 34b (the review fixes for
+batch 34, on this branch), batch 35 (phase 3b stage 2: the renderer linked
+natively and the real DX8Wrapper run over the shim, on the side branch
+`t3/link-ww3d2-native-render` from 2ef93f43c) and batch 35b (its review
+fixes, same branch); batches 35 and 35b were merged into this branch after
+34b (2026-11-19), batch 36 (the OpenGL 3.3 core backend, phase 3c, on
+the side branch `t3/opengl-render-backend` from 195da1226, written in
+parallel with 35/35b) and batch 36b (that branch: this branch's tip at
+c897d0933 merged into it, then the batch 36 review fixes; not merged into
+this one yet). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -46,7 +53,7 @@ code has to leave Windows behavior and symbol sets identical.
 - Other agents may work in separate git worktrees of the same repository
   (`git worktree list`); only one checkout should move this branch.
 
-## Where it stands (2026-11-18)
+## Where it stands (2026-11-19)
 
 The headless engine (Zero Hour and vanilla Generals) runs natively on Linux
 x86_64 over synthetic data and over the **retail Steam installs**: init, the
@@ -227,6 +234,77 @@ POINTSIZE_MAX's default; the shim's Win32 and D3DX math names kept apart
 from the port's compat headers. `Tests/Native/tools/d3d8_shim_mutants.py`
 runs the shim's tests against single-change mutants (see the milestone
 document for the tables).
+Batch 34b (this branch) fixed the batch 34 reviews (Fable 5.2, Astra), each
+fix with a check that fails before it: no exception leaves the shim's API
+and a failed creation leaves no reference, count or backend resource behind
+(`Tests/Native/alloc_inject.h`, a reusable allocation-failure injection
+harness, and `native_d3d8_shim_inject`: 55 paths, 670 allocations failed
+one at a time); private data releases an object only after its entry left
+the store; a `.dds` FourCC checked as an integer; the review's surviving
+mutants killed (two real heap overflows among them, now with hostile-file
+tests); the assembler checks each source per instruction, operand and
+version, refuses empty masks, takes ps.1.4's selectors, and assembles the
+17 engine shader sources with retail counterparts to the retail tokens word
+for word (`native_retail_d3d8_shim_shaders`); the software budget is 50% of
+the host's available memory within 1 GiB and 12 GiB
+(`RTS_D3D8_SHIM_BUDGET_MIB` overrides) with a 256 MiB cap per resource; the
+OpenAL stalled-update test hands off to the refill thread (50 of 50 under
+load). `d3d8_shim_mutants.py` holds 158 mutants (Fable's 70 of batch 34
+included; `--check` verifies its patterns without a build).
+
+Renderer, phase 3b stage 2 (batch 35, written on the side branch
+`t3/link-ww3d2-native-render`, merged; renderer-backend-design.md section 9, "The
+link of the renderer", "The real renderer over the shim", "The W3D device
+layer"): the 47 missing symbols are closed (the shim's Win32 window / GDI
+with a built-in bitmap font / AVI writer, `RenderBackend/WW3D2Native`:
+WWMath's conversions, `RegistryClass`, `DX8WebBrowser`;
+`animatedsoundmgr.cpp` compiled natively; the W3D pool from the engine or
+WWStub) and both renderer libraries link whole natively
+(`native_ww3d2_link_*`). `native_retail_{zh,generals}_ww3d2_render` draw the
+retail fire hydrant through WW3D2 itself (WW3D::Init, Set_Render_Device,
+WW3DAssetManager through W3DFileSystem, a scene, a camera, Begin_Render /
+Render / End_Render) and the real DX8Wrapper over the shim and a recorded
+software device, in GCC -O2 and debug ASan trees (no assertion), and
+compare it with the synthetic render in-process: same draw, statistics and
+silhouette; the only pixel-changing state is WW3D's default point mip
+filter, and with its trilinear filter the frame equals the synthetic image
+exactly; new pins `retail_*_ww3d2_*`. Running the renderer found 64-bit
+engine bugs no compile check had (fixed natively, Windows tokens and line
+numbers unchanged): two 64-bit layout bugs (`ddsfile.h`'s DDS header size,
+WWLib `ObjectPoolClass` overlapping its block link), a `void *` deleted
+(WWLib `Buffer`: undefined everywhere, GCC's scalar delete), a port
+decision revisited (`ThreadClass`'s native abort on the texture loader's
+priority) and GCC's strict aliasing dropping DX8Wrapper's light colour
+(`-fno-strict-aliasing` on the renderer, as MinGW; everywhere natively
+since batch 35b). Debug builds leave `sphereobj.cpp` out (a
+stand-in sphere loader). The W3D device layer compiles 96 of 103 units per
+game against the shim (pinned; the rest: browser, Miles, Win32Device).
+
+Batch 35b (same branch, merged with it) fixed the batch 35 review's findings: the
+native `RegistryClass` persists to a format of its own (`RTS_REGISTRY_FILE`,
+atomic rewrites, parent keys; the INI backing crashed and lost values);
+the batch 35 engine-text edits are gone: native builds compile **native
+shadows** (`Core/Libraries/Source/NativeShadow`: derived copies of engine
+files with their 64-bit fixes, generated at configure, checked by
+`native_shadow_sources`), now also for `TARGA.h` (every `.tga` was refused
+natively), `wwmath.h`'s `Is_Valid_*` and `FramGrab.cpp`;
+`-fno-strict-aliasing` on every native unit (no CRC pin moved); the AVI
+writer's lifetimes, links and 4 GiB limit; mutation scripts for the native
+renderer units. When an upstream merge changes a patched engine file,
+`native_shadow_sources` (or configure) says so: look at the patch, then
+record the new hash in `Tests/Native/Data/native_shadow.txt`.
+
+The merge of 35/35b after 34b (2026-11-19; `headless-milestone.md`,
+"Batches 35 and 35b merged after 34b") resolved the mutant script (five
+modes: unit, composite, wrapper, inject, win32) and the docs, and fixed
+where the two sides met: the hydrant test's device now gets 34b's budget
+policy (it had the 12 GiB ceiling whatever the host), with a second run at
+the 1 GiB floor (`native_retail_zh_ww3d2_render_floor`); 35's Win32 calls
+(window, GDI, AVIFile) let `std::bad_alloc` out, against 34b's rule, and
+now answer null or `AVIERR_MEMORY` (seven more `native_d3d8_shim_inject`
+scenarios, all failing before the fix); `ww3d2_native_mutants.py` has a
+`--check`. Batch 36 (the OpenGL backend, below) was merged after it on its
+own side branch (batch 36b).
 
 Renderer, phase 3c (batch 36, side branch `t3/opengl-render-backend`): the
 OpenGL 3.3 core backend (`Core/Libraries/Source/RenderBackend/GL`, behind
@@ -251,15 +329,55 @@ context. Not on a display, not on Windows; not reviewed.
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 36b (2026-11-19, side branch `t3/opengl-render-backend`): this branch
+  (35/35b merged after 34b) merged into the GL branch; the batch 36 review
+  fixes (Fable 5.2, Astra).
+
 - 36 (2026-11-18, side branch `t3/opengl-render-backend`): the OpenGL 3.3
   core backend over SDL3, the differential test against the software device,
   three ctests (`native_render_backend_gl`, `_threads` label `thread`,
   `_long` label `long`).
 
-- 32 (2026-11-18, side branch `t3/native-d3d8-compat-shim`): the native
+- 35/35b merged after 34b (2026-11-19): the conflicts (the shim's mutant
+  script, docs), the hydrant test under 34b's budget policy and at its
+  floor, 34b's no-exception rule on 35's Win32 calls, the mutant scripts'
+  `--check`; the whole matrix and the Windows `-E -P` against 34b's tip.
+
+- 35b (2026-11-19, side branch `t3/link-ww3d2-native-render`, merged): the batch 35
+  review fixes (Fable 5.2, Astra): the registry's own file format, native
+  shadows instead of `#line` edits, `-fno-strict-aliasing` everywhere,
+  Targa / Is_Valid / FrameGrab 64-bit fixes, the AVI writer, UBSan
+  suppressions by exact type, the probe's signal deaths, mutants.
+
+- 35 (2026-11-18, side branch `t3/link-ww3d2-native-render`, merged): the renderer
+  linked natively (47 symbols closed), the real DX8Wrapper drawing the
+  retail hydrant over the shim against the synthetic pin (new pins), five
+  engine bugs fixed Windows-invisibly (two of them 64-bit layout bugs; a
+  `void *` delete, a port decision and an aliasing flag the others), the
+  W3D device layer measured
+  (96 of 103), the shim's Win32 additions mutation-checked.
+
+- 34b (2026-11-18, this branch): the batch 34 review fixes (Fable 5.2,
+  Astra): no exception out of the shim's API, checked by the allocation
+  failure harness (`alloc_inject`); private data's release order; the
+  `.dds` FourCC; the assembler's operand rules against the retail shaders;
+  the software budget a share of the available memory, a per-resource cap;
+  158 mutants.
+
+- 34 (2026-11-18, side branch `t3/native-d3d8-compat-shim`, merged at
+  2ef93f43c): batch 32 merged in; the batch 33 review fixes; the shim's
+  mutation script; the retail texture footprint.
+
+- 33 (2026-11-18, side branch `t3/native-d3d8-compat-shim`; this entry
+  was numbered 32 until the merge of 35/35b): the native
   D3D8 compatibility shim over `rb::Device` and its seven tests; the
   renderer's units compiled against it (106 of 109, 105 of 108), three
   excluded natively; the link closure measured; the design's section 9.
+- 32 (2026-11-18): the batch 31 review findings (Fable 5.2): tests that
+  could not fail on batch boundaries or digests (a per-triangle reference,
+  `render_backend_mutants.py`), the recorder's shadow, a reset's memory
+  credit, `std::length_error` out of `createTexture`, ps.1.x `def`
+  constants; the fuzz's `long` label.
 - 31 (2026-11-18): the batch 30 review findings (Astra): shader token
   lengths in `rb::Device` (out-of-bounds reads of unterminated arrays),
   indexed geometry digests of the vertices the indices name, a memory
@@ -345,6 +463,19 @@ Tests at batch 32: see `headless-milestone.md`, batch 32, for the counts
 (the batch 31 trees rebuilt; one more test, `native_render_backend_fuzz_long`,
 label `long`, which `ctest_matrix.sh` now leaves out unless `--long` is
 given, as it does the Windows replay tests, also labelled `long`).
+Tests at the merge of 35/35b (1d880e83a): see `headless-milestone.md`,
+"Batches 35 and 35b merged after 34b" (build/b31-* trees, rebuilt; results
+in build/s35m-runs): GCC and Clang ASan+UBSan 130 of 130, GCC -O2 133 of
+133, TSan `thread` 6 of 6, default options 87 of 87, all with `--long`,
+none skipped; 14 more than batch 34b with the render backend on (batch
+35/35b's 13 and `native_retail_zh_ww3d2_render_floor`), 4 more without;
+Windows `-E -P` of all 2035 units of both MinGW trees identical to
+336f51e23 but `__TIME__` in WinMain.
+Tests at batch 34b: see `headless-milestone.md`, batch 34b (build/b31-*
+trees of this checkout, reconfigured; results in build/s34b-runs; two more
+tests with the render backend on: `native_d3d8_shim_inject` and
+`native_retail_d3d8_shim_shaders`, label `retail`: 116 / 116 / 119 / 6 / 83
+passed, none skipped).
 Tests at batches 33/34: see `headless-milestone.md`, batch 34 (the shim
 branch's worktree, build/s1-* trees, results in build/s34-runs; ten more
 tests with the render backend on: `native_d3d8_shim`, `_composite`,
@@ -395,8 +526,9 @@ and Unicode output against the original EA code.
 - CRC compatibility with Windows: no VC6 build was run, and no Microsoft
   msvcrt.dll exists on this machine (Wine's builtin only). The x87 reference
   is GCC under Wine, not VC6.
-- Anything that needs a renderer, a real audio device, real input, a real
-  window or a network peer. The SDL3 and OpenAL devices (batch 26) ran only
+- Anything that needs a GPU, a real audio device, real input, a window on
+  a screen or a network peer (the renderer runs natively only over the
+  shim's software device, offscreen: one retail model, no map). The SDL3 and OpenAL devices (batch 26) ran only
   under SDL's dummy video driver and OpenAL Soft's loopback and null
   backends; no real display, keyboard, mouse, sound card or input method was
   used, the mixed output was never compared with Miles', and no client entry
@@ -421,7 +553,10 @@ and Unicode output against the original EA code.
   (`git log 06e25d135..`; batch 30 was reviewed by Astra, fixed in 31;
   batch 31 by Fable, fixed in 32), batch 34 (on `t3/native-d3d8-compat-shim`,
   after its merge commit; batch 33 was reviewed by Fable and Astra, fixed
-  in 34); how much of batches 24-26 beyond
+  in 34; batch 34 by Fable and Astra, fixed in 34b), batch 34b
+  (`git log 2ef93f43c..336f51e23` on this branch), batch 35b (batch 35 was
+  reviewed by Fable 5.2 and Astra, fixed in 35b) and the merge of 35/35b
+  (`git log 336f51e23..`); how much of batches 24-26 beyond
   the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
@@ -486,9 +621,14 @@ Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-arm64-experimental`, `macos-arm64-experimental` and
 `macos-x86_64-experimental` (never run), `mingw-w64-i686*`, `vc6*`. The batch
 matrix uses those presets with `-DRTS_BUILD_GENERALS=ON
--DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON` in `build/b14-asan`,
-`b14-clang`, `b14-rel` and `b14-tsan` (`-L thread`), plus a default-options
-tree, `build/b26-default`, to show the options off change nothing.
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON` in
+`build/b31-asan`, `b31-clang`, `b31-rel` and `b31-tsan` (`-L thread`), plus
+a default-options tree, `build/b31-default`, to show the options off change
+nothing (since batch 34b; earlier batches used b14-*/b26-default and
+side-branch worktrees). Build them with `cmake --build TREE --target
+native_tests` (TSan: `native_thread_tests`): `all` includes Windows-only
+libraries and fails natively.
 
 **Skipped tests.** The retail tests skip (exit 77, reported by ctest as
 "Skipped", not failed) without the retail installs, without the
@@ -568,41 +708,34 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer, after batch 36: review it; then an SDL3 window and the GL
-   backend under the real W3DDisplay (the shim's factory, `D3D8Shim/Shim.h`
-   `setConfig`, returning `createGLDevice` on the platform layer's
-   `SDL_WINDOW_OPENGL` window, once section 9's link groups are answered);
-   cheaply before that, the shim's wrapper sequence over a GL device (the
-   composite runs there: `native_d3d8_shim_composite_gl`). Tests with the option: configure with
-   `-DRTS_BUILD_RENDER_BACKEND_GL=ON` (llvmpipe through SDL's offscreen
-   driver; a program creating many GL devices holds `SDL_GL_LoadLibrary`).
-   Earlier renderer items: review batch 32 (and run
-   `python3 -I Tests/Native/tools/render_backend_mutants.py` after any change
-   to the backend or its tests: a mutant whose pattern no longer matches
-   must be updated, not dropped), and batch 34 on the shim's side branch.
-   Then link the renderer natively and run the real `DX8Wrapper` over
-   the shim (renderer-backend-design.md section 9, "Next step": the 47
-   missing symbols in seven groups, smallest first; then the retail fire
-   hydrant through WW3D's mesh path against `native_retail_zh_render`'s
-   pin; then the W3D device's 23 files against the shim, measured first).
-   Run `python3 -I Tests/Native/tools/d3d8_shim_mutants.py` after any change
-   to the shim or its tests (a mutant whose pattern no longer matches must
-   be updated, not dropped).
-   What batch 33 did, for reference, was: the native D3D8 headers (real
-   declarations, `D3DFORMAT` keeping its D3D values and translated through
-   formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in
-   matrix4.h/matrix3d.h widened and the `_UNIX` `osdep.h` include answered
-   (shared text: check with the Windows `-E -P` comparison), measured with
-   `Tests/Native/tools/d3d8_stub_probe.py` (85 of 109 expected in a release
-   tree, more once real headers fill the stubs' five gaps, then the
-   nineteen listed in renderer-backend-design.md section 8); then the adapter over
-   `rb::Device` (shader handles encoded by `vertexShaderCode`, texture locks
-   valid across frames and threads, shader token arrays measured to their
-   END tokens as D3D8 does and passed with their lengths, a software device
-   budget large enough for the game's textures: the texel caches are
-   charged up front) and the retail fire hydrant rendered
-   through WW3D's real mesh path against `native_retail_zh_render`'s pin.
-   The window code in dx8wrapper.cpp needs a platform answer of its own.
+0. Renderer: merge the OpenGL branch (`t3/opengl-render-backend`,
+   batches 36 and 36b; this branch's tip c897d0933 is already merged into it,
+   so the merge back is a fast-forward while this branch has not moved)
+   once 36b is reviewed. Review batches 32, 34b, 35b, 36b and the 35/35b merge
+   (`git log 336f51e23..` for that merge's own commits). Then an SDL3
+   window and the GL backend under the real W3DDisplay (the shim's factory,
+   `D3D8Shim/Shim.h` `setConfig`, returning `createGLDevice` on the platform
+   layer's `SDL_WINDOW_OPENGL` window), together with the W3D device layer
+   natively over the shim and the linked renderer
+   (renderer-backend-design.md section 9, "Next step": the browser out, a
+   native `W3DGameClient` creating the SDL3 keyboard and mouse, the
+   declared-only input / cursor / thread calls answered by the platform
+   layer; measure its link, then draw a retail map through `W3DDisplay`);
+   before a real client, a TrueType rasterizer behind the GDI calls
+   (stb_truetype) and the texture filter from GlobalData. A test of the
+   engine's free-and-retry on `D3DERR_OUTOFVIDEOMEMORY` through the real
+   `DX8Wrapper` is missing (driven by hand only: a second refusal asserts).
+   Tests with the GL option: configure with `-DRTS_BUILD_RENDER_BACKEND_GL=ON`
+   (llvmpipe through SDL's offscreen driver; a program creating many GL
+   devices holds `SDL_GL_LoadLibrary`).
+   After any change, keep the mutation scripts' patterns current (a mutant
+   whose pattern no longer matches must be updated, not dropped):
+   `python3 -I Tests/Native/tools/render_backend_mutants.py` (the backend),
+   `d3d8_shim_mutants.py` (the shim; `--check` without a build),
+   `ww3d2_native_mutants.py` (Registry.cpp, WWMathD3D.cpp; `--check`) and
+   `gl_backend_mutants.py` (the GL device and its program generator; `--check`).
+   When an upstream merge changes an engine file with a native shadow,
+   `native_shadow_sources` says so (look at the patch, record the hash).
 1. Review batch 27 (a fresh read-only review: the dump's file creation and
    the driver's dump directory handling, the debug options' link check,
    miles_lengths.sh's box, the new tests), and batch 24 if the merge review

@@ -1,20 +1,37 @@
 #!/usr/bin/env python3
-"""Mutation check of the D3D8 shim's tests (docs/headless-milestone.md, batch 34).
+"""Mutation check of the D3D8 shim's tests (docs/headless-milestone.md, batches 34 and 34b).
 
 Each mutant is one small change to a copy of Core/Libraries/Source/RenderBackend/
-D3D8Shim (the source tree is never written): the kinds of mutant the batch 33
-review found surviving, and each batch 34 fix reverted alone. The render
-backend is built once, unmutated; for every mutant the shim's units and
-native_d3d8_shim_test are built in a scratch directory and the test runs in
-its three modes (--unit, --composite, --wrapper); a mutant is killed when a mode
-fails (a FAIL line, a sanitizer report, a nonzero exit, a crash or a timeout).
+D3D8Shim (the source tree is never written). What the table covers, and what it
+does not: it is a fixed list, not a generated sample, so passing says that
+these mutants are killed, not that the tests kill every change. It holds
+(1) the kinds of mutant the batch 33 review found surviving ('review'),
+(2) each batch 34 fix reverted alone ('batch 34 ...'), (3) Fable 5.2's 70
+independent mutants of batch 34 (the review's mymut.py and mymut2.py, once in /var/tmp/rv34f/mm;
+'fable34': deleted checks, swapped conditions, dropped state resets and
+references), with their patterns brought up to the current source,
+(4) each batch 34b fix reverted alone ('batch 34b ...'), and (5) the batch 35
+Win32 additions (window, GDI, bitmap font, AVIFile: 'batch 35 ...' and
+'batch 35b ...'). Not covered:
+generated operator mutants (every comparison, every constant), the backend
+(render_backend_mutants.py), D3DX's filters' arithmetic beyond the
+hand-worked values. The render backend is built once, unmutated; for every
+mutant the shim's units and native_d3d8_shim_test (d3d8_shim.cpp,
+d3d8_shim_inject.cpp, alloc_inject.cpp) are built in a scratch directory and
+the test runs in its four modes (--unit, --composite, --wrapper, --inject),
+and native_d3d8_shim_win32's program (d3d8_shim_win32.cpp, batch 35: the
+'win32' mode) runs too; a mutant is killed when a mode fails (a FAIL line, a
+sanitizer report, a nonzero exit, a crash or a timeout).
 The table names the modes expected to kill each one; the run fails when a
 mutant survives, when an expected mode does not kill it, or when the unmutated
 copy does not pass. Mutants marked 'none' are equivalent (no test can tell
 them apart: the table says why) and are expected to survive.
 
     python3 -I Tests/Native/tools/d3d8_shim_mutants.py [--config asan|clang|o2] [--out DIR] [-j N]
-        [--only NAME[,NAME...]] [--list] [--test FILE]
+        [--only NAME[,NAME...]] [--list] [--check] [--test FILE]
+
+--check only verifies that every mutant's pattern occurs as often as the
+table says in the current source (no build).
 
 --config and the scratch rules are render_backend_mutants.py's (whose build
 and run helpers this reuses): asan (GCC ASan+UBSan -O1, the default), clang,
@@ -40,8 +57,10 @@ _spec.loader.exec_module(rbm)
 REPO = rbm.REPO
 SHIM = os.path.join(rbm.LIB, 'D3D8Shim')
 TEST = os.path.join(rbm.TESTS, 'd3d8_shim.cpp')
+TEST_EXTRA = [os.path.join(rbm.TESTS, 'd3d8_shim_inject.cpp'), os.path.join(rbm.TESTS, 'alloc_inject.cpp')]
 GOLDEN = rbm.GOLDEN
-UNITS = ['Direct3D8', 'Device8', 'Resources8', 'Formats', 'D3DX8', 'D3DXAssemble', 'Win32']
+UNITS = ['Direct3D8', 'Device8', 'Resources8', 'Formats', 'D3DX8', 'D3DXAssemble', 'Win32', 'WinUser', 'WinGdi', 'BitmapFont', 'Vfw']
+WIN32_TEST = os.path.join(rbm.TESTS, 'd3d8_shim_win32.cpp')
 BUDGET = '12884901888ull'	# RTS_D3D8_SHIM_DEFAULT_BUDGET (Tests/Native/render_backend.cmake)
 
 DV = 'Source/Device8.cpp'
@@ -52,8 +71,16 @@ D3 = 'Source/Direct3D8.cpp'
 FM = 'Source/Formats.cpp'
 WB = 'Include/D3D8Shim/WinBase.h'
 SH = 'Include/D3D8Shim/Shim.h'
+BG = 'Include/D3D8Shim/Budget.h'
+OB = 'Source/Objects.h'
+WU = 'Source/WinUser.cpp'
+WG = 'Source/WinGdi.cpp'
+BF = 'Source/BitmapFont.cpp'
+VF = 'Source/Vfw.cpp'
+W32 = 'Source/Win32.cpp'
 
-U, C, R = 'unit', 'composite', 'wrapper'
+U, C, R, I, W = 'unit', 'composite', 'wrapper', 'inject', 'win32'
+MODES = (U, C, R, I, W)
 
 # name: (origin, [(file, old, new, count)], killers, needs, why)
 #   as render_backend_mutants.py: count is how often OLD occurs (all are
@@ -126,7 +153,7 @@ MUTANTS = [
     # --- Batch 34's fixes reverted one at a time -----------------------------------
     ('b34-a1-first-word', 'batch 34 A1', [(RS, '\t\te.object = static_cast<IUnknown *>(const_cast<void *>(data));\n',
         '\t\tstd::memcpy(&e.object, data, sizeof(IUnknown *));\n', 1)], {U}, '', 'D3DSPD_IUNKNOWN data read as IUnknown **'),
-    ('b34-a1-release-first', 'batch 34 A1', [(RS, '\t\te.object->AddRef();\n\t}\n\tfree(guid);\n', '\t\tfree(guid);\n\t\te.object->AddRef();\n\t}\n', 1)],
+    ('b34-a1-release-first', 'batch 34 A1', [(RS, '\t\te.object->AddRef();\n\t}\n', '\t\tif (IUnknown *o = take(guid))\n\t\t\to->Release();\n\t\te.object->AddRef();\n\t}\n', 1)],
      {U}, '', 'the old object released before the new one is referenced'),
     ('b34-f2-binds-counted', 'batch 34 F2', [(RS, '\t\t\tm_device->defaultPoolResourceCreated();\n\t}\n\treturn external;\n',
         '\t\t\tm_device->defaultPoolResourceCreated();\n\t}\n\treturn external + m_binds;\n', 1)], {U}, '',
@@ -156,13 +183,13 @@ MUTANTS = [
         '\t\treturn false;\n', '', 1)], {U}, '', 'a .tga\'s claim allocated before it is checked'),
     ('b34-a4-no-caps-extent', 'batch 34 A4', [(DX, ' || img.width > max.width\n\t\t|| img.height > max.height)', ')', 1)], {U}, '',
      'a .dds larger than the caps decoded'),
-    ('b34-a4-exception-escapes', 'batch 34 A4', [(DX, '\tcatch (const std::bad_alloc &)\n\t{\n\t\treturn E_OUTOFMEMORY;\n\t}\n',
+    ('b34-a4-exception-escapes', 'batch 34 A4', [(OB, '\tcatch (const std::bad_alloc &)\n\t{\n\t\treturn E_OUTOFMEMORY;\n\t}\n',
         '\tcatch (const std::bad_alloc &)\n\t{\n\t\tthrow;\n\t}\n', 1)], {U}, '', 'std::bad_alloc leaves D3DX'),
     ('b34-a4-locked-on-failure', 'batch 34 A4', [(DX, '\tw = desc.Width, h = desc.Height;\n\tout.resize(size_t(w) * h);\n\tD3DLOCKED_RECT lr;\n'
         '\tif (FAILED(s->LockRect(&lr, nullptr, D3DLOCK_READONLY)))\n\t\treturn D3DERR_INVALIDCALL;\n',
         '\tw = desc.Width, h = desc.Height;\n\tD3DLOCKED_RECT lr;\n\tif (FAILED(s->LockRect(&lr, nullptr, D3DLOCK_READONLY)))\n'
         '\t\treturn D3DERR_INVALIDCALL;\n\tout.resize(size_t(w) * h);\n', 1)], {U}, '', 'a failed allocation leaves the level locked'),
-    ('b34-a4-no-length-error', 'batch 34 A4', [(DX, '\tcatch (const std::length_error &)\n\t{\n\t\treturn E_OUTOFMEMORY;\n\t}\n', '', 1)], set(), 'none',
+    ('b34-a4-no-length-error', 'batch 34 A4', [(OB, '\tcatch (const std::length_error &)\n\t{\n\t\treturn E_OUTOFMEMORY;\n\t}\n', '', 1)], set(), 'none',
      'std::length_error answered as D3DERR_INVALIDCALL (by the std::exception handler) rather than E_OUTOFMEMORY: '
      'equivalent while every size is checked before a container is sized (no length_error is reachable, and a '
      'replaceable operator new may throw only std::bad_alloc, so no test can inject one)'),
@@ -177,7 +204,7 @@ MUTANTS = [
      {U}, '', 'def_sat accepted'),
     ('b34-f4-e-outofmemory', 'batch 34 F4', [(DV, 'HRESULT Device8::outOfMemory()\n{\n\treturn D3DERR_OUTOFVIDEOMEMORY;',
         'HRESULT Device8::outOfMemory()\n{\n\treturn E_OUTOFMEMORY;', 1)], {U}, '', 'budget refusals answer E_OUTOFMEMORY'),
-    ('b34-f4-small-budget', 'batch 34 F4', [(SH, 'uint64_t softwareBudget = uint64_t(12) << 30;', 'uint64_t softwareBudget = uint64_t(1) << 30;', 1)],
+    ('b34-f4-small-budget', 'batch 34 F4', [(BG, 'DEFAULT_BUDGET_CEILING = uint64_t(12) << 30;', 'DEFAULT_BUDGET_CEILING = uint64_t(1) << 30;', 1)],
      {U}, '', 'the 1 GiB default budget'),
     ('b34-f8-2d-validated', 'batch 34 F8', [(RS, '\tsetValidatesRects(desc.type != rb::TextureType::Texture2D);\n', '\tsetValidatesRects(true);\n', 1)],
      {U}, '', '2D texture levels validate rectangles'),
@@ -191,6 +218,267 @@ MUTANTS = [
         '\t// A buffer with an FVF', 1)], {U}, '', 'dynamic managed vertex buffers accepted'),
     ('b34-f7-pointsize-max', 'batch 34 F7', [(DV, '\telse if (state == D3DRS_POINTSIZE_MAX && !m_pointSizeMaxSet)\n\t\tstd::memcpy(value, &caps().maxPointSize, sizeof(DWORD));\n', '', 1)],
      {U}, '', 'D3DRS_POINTSIZE_MAX answers the backend\'s 64'),
+    # Batch 35: the shim's Win32 window, GDI, font, AVIFile and WinBase additions
+    # (native_d3d8_shim_win32, Tests/Native/d3d8_shim_win32.cpp).
+    ('w01-adjust-adds-frame', 'batch 35', [(WU, '\treturn rect ? TRUE : FALSE;\n}', '\tif (rect)\n\t\trect->top -= 20;\n\treturn rect ? TRUE : FALSE;\n}', 1)],
+     {W}, '', 'AdjustWindowRect adds a caption'),
+    ('w02-nomove-ignored', 'batch 35', [(WU, '\tif (!(flags & SWP_NOMOVE))\n', '\tif (true)\n', 1)], {W}, '', 'SWP_NOMOVE ignored'),
+    ('w03-negative-size', 'batch 35', [(WU, 's.width = cx > 0 ? cx : 0', 's.width = cx', 1)], {W}, '', 'a negative width kept'),
+    ('w04-defaulttonull-ignored', 'batch 35', [(WU, '\tif (known || flags != MONITOR_DEFAULTTONULL)\n', '\tif (true)\n', 1)], {W}, '',
+     'an unknown window is on the monitor with MONITOR_DEFAULTTONULL'),
+    ('w05-cbsize-unchecked', 'batch 35', [(WU, ' || info->cbSize < sizeof(MONITORINFO)', '', 1)], {W}, '', 'GetMonitorInfo ignores cbSize'),
+    ('w06-desktop-ignores-modes', 'batch 35', [(WU, '\tif (!c.modes.empty())\n', '\tif (false)\n', 1)], {W}, '', 'the desktop ignores the display mode'),
+    ('w07-iconic', 'batch 35', [(WU, '\t// No native window here is minimized (the platform layer\'s would say).\n\treturn FALSE;',
+        '\treturn TRUE;', 1)], {W}, '', 'IsIconic answers TRUE'),
+    ('g01-glyph-row-offset', 'batch 35', [(WG, 'y + (1 + row) * f.scaleY + dy', 'y + row * f.scaleY + dy', 1)], {W}, '', 'no leading row above the glyph'),
+    ('g02-no-opaque-rect', 'batch 35', [(WG, '\tif ((options & ETO_OPAQUE) && rect)\n', '\tif (false)\n', 1)], {W}, '', 'ETO_OPAQUE does not fill'),
+    ('g03-transparent-ignored', 'batch 35', [(WG, '\tif (d->bkMode == OPAQUE && count > 0)\n', '\tif (count > 0)\n', 1)], {W}, '',
+     'TRANSPARENT fills the cell box'),
+    ('g04-clip-ignored', 'batch 35', [(WG, 'const RECT *clip = (options & ETO_CLIPPED) && rect ? rect : nullptr;', 'const RECT *clip = nullptr;', 1)],
+     {W}, '', 'ETO_CLIPPED ignored'),
+    ('g05-rgb-not-bgr', 'batch 35', [(WG, '\tp[2] = uint8_t(color);			// red', '\tp[2] = uint8_t(color >> 16);			// red', 1)], {W}, '',
+     'red written as blue'),
+    ('g06-delete-selected', 'batch 35', [(WG, '\tif (selectedAnywhere(o))\n\t\treturn FALSE;\n', '', 1)], {W}, '', 'a selected object is deleted'),
+    ('g07-bold-no-column', 'batch 35', [(WG, 'f->bold = f->weight >= FW_SEMIBOLD ? 1 : 0;', 'f->bold = 0;', 1)], {W}, '', 'bold adds no column'),
+    ('g08-no-leading', 'batch 35', [(WG, 'LONG height() const { return 10 * scaleY; }', 'LONG height() const { return 9 * scaleY; }', 1)], {W}, '',
+     'the cell has no leading row'),
+    ('g09-gamma-not-kept', 'batch 35', [(WG, '\tstd::memcpy(g_gamma, ramp, sizeof(g_gamma));\n', '', 1)], {W}, '', 'SetDeviceGammaRamp keeps nothing'),
+    ('g10-extent-ascent', 'batch 35', [(WG, 'size->cy = d->font->height();', 'size->cy = d->font->ascent();', 1)], {W}, '', 'the extent is the ascent'),
+    ('g11-width-ignored', 'batch 35', [(WG, 'f->scaleX = width > 0 ? roundedScale(width, 6) : f->scaleY;', 'f->scaleX = f->scaleY;', 1)], {W}, '',
+     'the width asked for ignored'),
+    ('f01-glyph-a', 'batch 35', [(BF, '".###. #...# #...# #...# ##### #...# #...# ..... .....",	// A', '".###. #...# #...# #...# #...# #...# #...# ..... .....",	// A', 1)],
+     {W}, '', 'A without its bar'),
+    ('v01-frames-not-patched', 'batch 35', [(VF, 'patch32(f, s.avihAt + 16, frames)', 'patch32(f, s.avihAt + 16, 0)', 1)], {W}, '', 'avih frame count 0'),
+    ('v02-idx1-absolute', 'batch 35', [(VF, 'uint32_t(at - stream->moviAt)', 'uint32_t(at)', 1)], {W}, '', 'idx1 offsets from the file start'),
+    ('v03-any-order', 'batch 35', [(VF, '\n\t\t|| start != LONG(stream->index.size()))', ')', 1)], {W}, '', 'frames accepted out of order'),
+    ('v04-rate-scale', 'batch 35', [(VF, 'uint64_t(1000000) * i.dwScale / i.dwRate', 'uint64_t(1000000) / i.dwRate', 1)], {W}, '',
+     'the frame time ignores the scale'),
+    # Batch 35b: the batch 35 review's surviving window / font / GDI kinds, and
+    # the AVI writer's fixes reverted alone (native_d3d8_shim_win32's gdiExact
+    # and aviLifetimes).
+    ('w08-window-rect-at-origin', 'batch 35b', [(WU, 'SetRect(rect, s.x, s.y, s.x + s.width, s.y + s.height);', 'SetRect(rect, 0, 0, s.width, s.height);', 1)],
+     {W}, '', 'GetWindowRect ignores the position'),
+    ('w09-notopmost-ignored', 'batch 35b', [(WU, 'insertAfter == HWND_NOTOPMOST ? false : s.topmost', 's.topmost', 1)], {W}, '',
+     'HWND_NOTOPMOST keeps the window topmost'),
+    ('f02-glyph-b-pixel', 'batch 35b', [(BF, '"####. #...# #...# ####. #...# #...# ####. ..... .....",	// B', '"####. #...# #...# ###.. #...# #...# ####. ..... .....",	// B', 1)],
+     {W}, '', 'one pixel of B'),
+    ('g12-bold-not-drawn', 'batch 35b', [(WG, 'dx < f.scaleX + f.bold;', 'dx < f.scaleX;', 1)], {W}, '', 'bold advances but draws no extra column'),
+    ('g13-bottom-up-as-top-down', 'batch 35b', [(WG, 'const int row = b.topDown ? y : b.height - 1 - y;', 'const int row = y;', 1)], {W}, '',
+     'a bottom-up section written top-down'),
+    ('g14-alpha-untouched', 'batch 35b', [(WG, '\tif (b.bitCount == 32)\n\t\tp[3] = 0;\n', '', 1)], {W}, '', "a 32-bit section's fourth byte left as it was"),
+    ('g15-positive-height-as-character', 'batch 35b', [(WG, 'roundedScale(height, 10)', 'roundedScale(height, 9)', 1)], {W}, '',
+     "a positive height taken as the character's (9 rows)"),
+    ('g16-opaque-box-taller', 'batch 35b', [(WG, 'y + f.height() };', 'y + f.height() + f.scaleY };', 1)], {W}, '', 'the OPAQUE box one row taller'),
+    ('v05-file-release-destroys', 'batch 35b', [(VF, '\treturn file ? releaseFile(file) : 0;', '\tif (file)\n\t{\n\t\tfile->refs = 1;\n\t\treleaseFile(file);\n\t}\n\treturn 0;', 1)],
+     {W}, '', "AVIFileRelease destroys the file and its stream (the stream's reference ignored)"),
+    ('v06-follows-links', 'batch 35b', [(VF, 'O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC', 'O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC', 1)], {W}, '',
+     'AVIFileOpen opens through a link and truncates'),
+    ('v07-no-size-limit', 'batch 35b', [(VF, 'if (at < 0 || uint64_t(at) + chunk + 8 + 16 * (uint64_t(stream->index.size()) + 1) > g_sizeLimit)', 'if (at < 0)', 1)],
+     {W}, '', 'no 4 GiB limit'),
+    ('b01-heap-not-zeroed', 'batch 35', [(WB, '(flags & HEAP_ZERO_MEMORY) ? std::calloc(1, bytes ? bytes : 1) : ', '', 1)], {W}, 'asan',
+     'HEAP_ZERO_MEMORY ignored (fresh pages may be zero: a sanitizer fills allocations)'),
+    ('b02-cmpxchg-always', 'batch 35', [(WB, '\t__atomic_compare_exchange_n(destination, &comparand, exchange, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);\n\treturn comparand;',
+        '\tPVOID old = *destination;\n\t*destination = exchange;\n\treturn old;', 1)], {W}, '', 'InterlockedCompareExchangePointer always exchanges'),
+    ('b03-module-name-length', 'batch 35', [(W32, '\t\treturn size;\n', '\t\treturn DWORD(length);\n', 1)], {W}, '',
+     'GetModuleFileName returns the full length when truncated'),
+]
+
+
+def _src(rel):
+    with open(os.path.join(SHIM, rel)) as f:
+        return f.read()
+
+
+def _two_lines_before(rel, key):
+    """The line before the one holding KEY, and that line (an if and its
+    return): deleting both removes one check."""
+    lines = _src(rel).split('\n')
+    idx = [i for i, l in enumerate(lines) if key in l]
+    if len(idx) != 1:
+        return '<pattern for %r: %d lines hold the key>' % (key, len(idx))
+    return lines[idx[0] - 1] + '\n' + lines[idx[0]] + '\n'
+
+
+F = 'fable34'
+# Fable 5.2's 70 independent mutants of batch 34 (/var/tmp/rv34f/mm/mymut.py,
+# mymut2.py), patterns brought up to the current source where batch 34b
+# changed it (noted). In the review's run (tests at 2ef93f43c) 25 survived
+# under ASan (n01 n03 n05 n07 n12 n18 n19 n23 n24 n25 n26 n27 n33 n35 n46 n50,
+# p02 p06 p09 p10 p11 p12 p13 p14 p16) and n06 too at -O2.
+MUTANTS += [
+    ('n01-over-release-underflows', F, [(RS, '\tif (m_external == 0)\n\t\treturn 0;\t// released more often than referenced: nothing to do (D3D8 answers 0)\n', '', 1)],
+     {U}, '', 'a Release past 0 wraps the count'),
+    ('n02-regained-holds-no-device', F, [(RS, '\tif (external == 1)\n\t{\n\t\tm_device->addResourceReference();\n', '\tif (external == 1)\n\t{\n', 1)],
+     {U}, '', 'a regained resource holds no device reference'),
+    ('n03-regained-default-pool-not-counted', F, [(RS, '\t\tm_device->addResourceReference();\n\t\tif (!m_implicit && m_pool == D3DPOOL_DEFAULT)\n\t\t\tm_device->defaultPoolResourceCreated();\n\t}\n\treturn external;',
+        '\t\tm_device->addResourceReference();\n\t}\n\treturn external;', 1)], {U}, '', 'a regained default-pool resource not counted (Reset not refused)'),
+    ('n04-unbind-never-destroys', F, [(RS, '\tif (m_binds == 0 && m_external == 0 && !m_implicit)\n\t\tdestroy();\n}', '}', 1)], {U}, '', 'unbinding never destroys'),
+    ('n05-part-surface-not-bound', F, [(RS, '\tif (m_forward)\n\t\tm_forward->bind();\n\telse if (!implicit())\n\t\tbind();', '\tif (!m_forward && !implicit())\n\t\tbind();', 1)],
+     {U}, '', 'a texture level bound as render target does not bind its texture'),
+    ('n06-old-depth-not-unbound', F, [(DV, '\tif (oldDs && oldDs != m_depthBuffer.get())\n\t\toldDs->unbindSurface();\n\treturn D3D_OK;', '\treturn D3D_OK;', 1)],
+     {U}, '', 'a replaced explicit depth surface not unbound (batch 34b: .get())'),
+    ('n07-reset-ignores-backbuffer-lock', F, [(DV, '(s->references() > 0 || s->storage().anyLocked())', '(s->references() > 0)', 1)],
+     {U}, '', 'Reset ignores a lock of the back buffer'),
+    ('n08-reset-ignores-held-depth', F, [(DV, 'for (const Surface8 *s : { m_backBuffer.get(), m_depthBuffer.get() })', 'for (const Surface8 *s : { m_backBuffer.get() })', 1)],
+     {U}, '', 'Reset ignores a held depth surface (batch 34b: .get())'),
+    ('n09-invalid-reset-not-notreset', F, [(DV, '\tif (FAILED(hr))\n\t{\n\t\tm_notReset = true;\n\t\treturn hr;\n\t}\n\tif (!p.Windowed && !m_creation.hFocusWindow',
+        '\tif (FAILED(hr))\n\t{\n\t\treturn hr;\n\t}\n\tif (!p.Windowed && !m_creation.hFocusWindow', 1)], {U}, '', 'an invalid Reset leaves no DEVICENOTRESET'),
+    ('n10-reset-keeps-lockable', F, [(DV, '\tm_backBuffer->storage().setLockable((p.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0);\n', '', 1)], {U}, '',
+     'Reset keeps the back buffer\'s lockability'),
+    ('n11-stream1-buffer-accepted', F, [(DV, '\t\tif (vb)\n\t\t\treturn D3DERR_INVALIDCALL;\t// a stream the backend does not have\n', '', 1)], {U}, '',
+     'a buffer on stream 1 accepted'),
+    ('n12-getstream-any-returns-0', F, [(DV, 'VertexBuffer8 *vb = streamNumber == 0 ? m_stream : nullptr;', 'VertexBuffer8 *vb = m_stream;', 1)], {U}, '',
+     'GetStreamSource of any stream returns stream 0\'s buffer'),
+    ('n13-foreign-indices-as-null', F, [(DV, '\tif (indexData && !ib)\n\t\treturn D3DERR_INVALIDCALL;\n', '', 1)], {U}, '', 'another device\'s indices taken as null'),
+    ('n14-foreign-texture-as-null', F, [(DV, '\tif (texture && !t)\n\t\treturn D3DERR_INVALIDCALL;\n', '', 1)], {U}, '', 'another device\'s texture taken as null'),
+    ('n15-foreign-depth-as-null', F, [(DV, '\tif (!rt || (newZStencil && !ds))', '\tif (!rt)', 1)], {U}, '', 'another device\'s depth surface taken as null'),
+    ('n16-foreign-cursor', F, [(DV, '\tif (!surfaceOf(cursorBitmap))', '\tif (!cursorBitmap)', 1)], {U}, '', 'another device\'s cursor surface accepted'),
+    ('n17-foreign-frontbuffer-dest', F, [(DV, '\tSurface8 *dst = surfaceOf(destSurface);\n\tif (!dst)', '\tSurface8 *dst = static_cast<Surface8 *>(destSurface);\n\tif (!dst)', 1)],
+     {U}, '', 'GetFrontBuffer into another device\'s surface'),
+    ('n18-foreign-update-source', F, [(DV, '\tTextureCore *src = textureOf(source), *dst = textureOf(destination);',
+        '\tTextureCore *src = source ? dynamic_cast<TextureCore *>(source) : nullptr, *dst = textureOf(destination);', 1)], {U}, '',
+     'UpdateTexture from another device\'s source'),
+    ('n19-foreign-copyrects-source', F, [(DV, '\tSurface8 *src = surfaceOf(source), *dst = surfaceOf(destination);',
+        '\tSurface8 *src = static_cast<Surface8 *>(source), *dst = surfaceOf(destination);', 1)], {U}, '', 'CopyRects from another device\'s source'),
+    ('n20-failed-set-frees-old', F, [(RS, '\t\tif (size != sizeof(IUnknown *) || !data)\n\t\t\treturn D3DERR_INVALIDCALL;\n',
+        '\t\tif (size != sizeof(IUnknown *) || !data)\n\t\t{\n\t\t\tfree(guid);\n\t\t\treturn D3DERR_INVALIDCALL;\n\t\t}\n', 1)], {U}, '', 'a failed SetPrivateData frees the old data'),
+    ('n21-get-object-no-addref', F, [(RS, '\t\t\t\tstd::memcpy(data, &e.object, sizeof(IUnknown *));\n\t\t\t\te.object->AddRef();', '\t\t\t\tstd::memcpy(data, &e.object, sizeof(IUnknown *));', 1)],
+     {U}, '', 'GetPrivateData hands out an object without a reference'),
+    ('n22-clear-keeps-objects', F, [(RS, '\tfor (Entry &e : entries)\n\t\tif (e.object)\n\t\t\te.object->Release();\n', '', 1)], {U}, '',
+     'the store\'s destruction keeps its objects referenced (batch 34b: clear() swaps first)'),
+    ('n23-volume-size-no-depth', F, [(RS, 'out->Size = UINT(levelBytes(m_format, e.right, e.bottom, e.back));', 'out->Size = UINT(levelBytes(m_format, e.right, e.bottom));', 1)],
+     {U}, '', 'a volume level\'s Size without its depth'),
+    ('n24-tga-height-over-caps', F, [(DX, '\tif (w > max.width || h > max.height)\n\t\treturn false;', '\tif (w > max.width)\n\t\treturn false;', 1)], {U}, '',
+     'a .tga taller than the caps decoded'),
+    ('n25-dds-height-over-caps', F, [(DX, '|| img.width > max.width\n\t\t|| img.height > max.height)', '|| img.width > max.width)', 1)], {U}, '',
+     'a .dds taller than the caps decoded'),
+    ('n26-file-limit-ignored', F, [(DX, '\t\tok = out.size() + n <= limit;', '\t\tok = true;', 1)], set(), 'none',
+     'the read loop\'s limit ignored: equivalent since batch 34b, which refuses a file by its size before reading '
+     '(b34b-file-size-unchecked removes that); the loop\'s limit remains for a file that grows while read'),
+    ('n27-rle-packet-overruns', F, [(DX, '\t\t\tif (out + count * px > raw.size())\n\t\t\t\treturn false;\n', '', 1)], {U}, '',
+     'a run-length packet overruns the image (a heap overflow the review confirmed)'),
+    ('n28-tga-raw-claim-unchecked', F, [(DX, 'if ((type == 2 || type == 3) ? pixels * px > available :', 'if ((type == 2 || type == 3) ? false :', 1)], {U}, '',
+     'an uncompressed .tga\'s claim not checked against its bytes'),
+    ('n29-unvalidated-pointer-not-moved', F, [(RS, '\tif (rect && !regionPtr)\n\t\tlocked.data', '\tif (false)\n\t\tlocked.data', 1)], {U}, '',
+     'an unvalidated 2D lock not moved to its rectangle'),
+    ('n30-2d-part-failed-lock-zeroed', F, [(RS, '\telse if (m_storage->validatesRects())\n\t{\n\t\tlocked->Pitch = 0;', '\telse\n\t{\n\t\tlocked->Pitch = 0;', 1)],
+     {U}, '', 'a 2D level\'s failed lock zeroes the struct'),
+    ('n31-cube-failed-lock-not-zeroed', F, [(RS, '\tlocked->Pitch = SUCCEEDED(hr) ? INT(box.pitch) : 0;\t// a failed lock zeroes it (Wine\'s test_lockrect_invalid)\n\tlocked->pBits = SUCCEEDED(hr) ? box.data : nullptr;',
+        '\tif (SUCCEEDED(hr))\n\t{\n\t\tlocked->Pitch = INT(box.pitch);\n\t\tlocked->pBits = box.data;\n\t}', 1)], {U}, '', 'a cube face\'s failed lock leaves the struct'),
+    ('n32-pointsize-max-set-ignored', F, [(DV, '\telse if (state == D3DRS_POINTSIZE_MAX)\n\t\tm_pointSizeMaxSet = true;\n', '', 1)], {U}, '', 'POINTSIZE_MAX set but the default answered'),
+    ('n33-reset-keeps-pointsize-max-flag', F, [(DV, 'm_positionOrderSet = m_normalOrderSet = m_pointSizeMaxSet = false;', 'm_positionOrderSet = m_normalOrderSet = false;', 1)],
+     {U}, '', 'Reset keeps POINTSIZE_MAX as set'),
+    ('n34-up-keeps-stride', F, [(DV, '\tm_strides[0] = 0;\n\tif (VertexBuffer8 *vb = m_stream)', '\tif (VertexBuffer8 *vb = m_stream)', 1)], {U}, '', 'DrawPrimitiveUP keeps stream 0\'s stride'),
+    ('n35-reset-keeps-strides', F, [(DV, '\tstd::fill(std::begin(m_strides), std::end(m_strides), 0u);\n', '', 1)], {U}, '', 'Reset keeps the strides'),
+    ('n36-dynamic-managed-ib', F, [(DV, ' || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))\n\t\treturn D3DERR_INVALIDCALL;\n\tif (exceedsResourceCap(length))',
+        ')\n\t\treturn D3DERR_INVALIDCALL;\n\tif (exceedsResourceCap(length))', 1)], {U}, '', 'dynamic managed index buffers accepted (batch 34b: the cap follows)'),
+    ('n37-vb-refusal-e-outofmemory', F, [(DV, '\t\treturn outOfMemory();\n\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\t*vertexBuffer = new',
+        '\t\treturn E_OUTOFMEMORY;\n\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\t*vertexBuffer = new', 1)], {U}, '', 'a refused vertex buffer answers E_OUTOFMEMORY'),
+    ('n38-ib-refusal-e-outofmemory', F, [(DV, '\t\treturn outOfMemory();\n\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\t*indexBuffer = new',
+        '\t\treturn E_OUTOFMEMORY;\n\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\t*indexBuffer = new', 1)], {U}, '', 'a refused index buffer answers E_OUTOFMEMORY'),
+    ('n39-surface-refusal-e-outofmemory', F, [(DV, '\t\treturn outOfMemory();\n\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\tout.reset(',
+        '\t\treturn E_OUTOFMEMORY;\n\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\tout.reset(', 1)], {U}, '', 'a refused surface answers E_OUTOFMEMORY'),
+    ('n40-implicit-holds-no-device', F, [(RS, '\tif (external == 1)\n\t{\n\t\tm_device->addResourceReference();\n', '\tif (external == 1)\n\t{\n\t\tif (!m_implicit)\n\t\t\tm_device->addResourceReference();\n', 1)],
+     {U}, '', 'a held implicit surface holds no device reference'),
+    ('n41-device-keeps-bindings', F, [(DV, '\tm_destroying = true;\n\treleaseBindings();\n', '\tm_destroying = true;\n', 1)], {U}, '', 'the device\'s destruction keeps its bindings'),
+    ('n42-held-never-releases', F, [(DX, '\t\tif (p)\n\t\t\tp->Release();\n', '', 1)], {U}, '', 'D3DX\'s Held never releases'),
+    ('n43-asm-ps11-six-temps', F, [(AS, 'case D3DSPR_TEMP: return minor == 4 ? 6 : 2;', 'case D3DSPR_TEMP: return 6;', 1)], {U}, '', 'ps.1.1 has six temporaries'),
+    ('n44-asm-vs-c96', F, [(AS, 'case D3DSPR_CONST: return 96;', 'case D3DSPR_CONST: return 97;', 1)], {U}, '', 'vs.1.1 has c96'),
+    ('n45-asm-output-as-source', F, [(AS, _two_lines_before(AS, 'cannot be a source"'), '', 1)], {U}, '', 'an output register as a source'),
+    ('n46-asm-dz-before-14', F, [(AS, _two_lines_before(AS, '"_dz / _dw before ps.1.4"'), '', 1)], {U}, '', '_dz / _dw before ps.1.4'),
+    ('n47-asm-sat-twice', F, [(AS, _two_lines_before(AS, '"_sat given twice"'), '', 1)], {U}, '', '_sat twice'),
+    ('n48-asm-vs-dest-modifier', F, [(AS, _two_lines_before(AS, 'vertex shaders have no destination modifiers'), '', 1)], {U}, '', 'a vertex shader destination modifier'),
+    ('n49-asm-x8-before-14', F, [(AS, _two_lines_before(AS, "' before ps.1.4\")"), '', 1)], {U}, '', '_x8 / _d4 / _d8 before ps.1.4'),
+    ('n50-levelbytes-depth-wraps', F, [(FM, 'return mulSaturated(mulSaturated(mulSaturated(units, rows), unitBytes), depth);',
+        'return mulSaturated(mulSaturated(units, rows), unitBytes) * depth;', 1)], {U}, '', 'levelBytes wraps through the depth'),
+    ('n53-unlock-unlocked-surface-ok', F, [(RS, 'return m_validateRects ? D3DERR_INVALIDCALL : D3D_OK;', 'return D3D_OK;', 1)], {U}, '', 'an unlocked surface\'s unlock accepted'),
+    ('n54-cube-unvalidated', F, [(RS, '\tsetValidatesRects(desc.type != rb::TextureType::Texture2D);', '\tsetValidatesRects(false);', 1)], {U}, '', 'cube faces do not validate rectangles'),
+    ('p01-refused-reset-not-notreset', F, [(DV, '\tif (implicitSurfacesHeld() || m_defaultPoolResources > 0)\n\t{\n\t\tm_notReset = true;\n', '\tif (implicitSurfacesHeld() || m_defaultPoolResources > 0)\n\t{\n', 1)],
+     {U, R}, '', 'a refused Reset leaves no DEVICENOTRESET'),
+    ('p02-reset-keeps-render-target-binding', F, [(DV, '\tif (rt && rt != m_backBuffer.get())\n\t\trt->unbindSurface();\n\tif (ds && ds != m_depthBuffer.get())\n\t\tds->unbindSurface();\n}',
+        '\tif (ds && ds != m_depthBuffer.get())\n\t\tds->unbindSurface();\n}', 1)], {U}, '', 'Reset keeps the render target\'s binding (batch 34b: .get())'),
+    ('p03-moredata-size-not-updated', F, [(RS, '\t\t\tif (*size < needed)\n\t\t\t{\n\t\t\t\t*size = needed;\n', '\t\t\tif (*size < needed)\n\t\t\t{\n', 1)], {U}, '', 'MOREDATA without the size'),
+    ('p04-backbuffer-index-unchecked', F, [(DV, '\tif (backBuffer >= m_params.BackBufferCount || type != D3DBACKBUFFER_TYPE_MONO)', '\tif (type != D3DBACKBUFFER_TYPE_MONO)', 1)],
+     {U}, '', 'GetBackBuffer past BackBufferCount'),
+    ('p05-buffer-lock-at-end-accepted', F, [(RS, ' || (size == 0 && offset == m_desc.size))', ')', 1)], {U}, '', 'an empty buffer lock at the end accepted'),
+    ('p06-cube-requirements-not-square', F, [(DX, '\tif (type == rb::TextureType::Cube)\n\t\tw = h = std::min(w, h);', '\tif (false)\n\t\tw = h = std::min(w, h);', 1)],
+     {U}, '', 'D3DX\'s cube requirements not square (batch 34b: min)'),
+    ('p07-load-surface-no-colorkey', F, [(DX, '\t\tapplyColorKey(scaled, colorKey);\n\t\t// The destination\'s whole level', '\t\t// The destination\'s whole level', 1)], {U}, '',
+     'D3DXLoadSurfaceFromSurface ignores the color key'),
+    ('p08-swapchain-not-default-pool', F, [(RS, ': ResourceCore(device, D3DPOOL_DEFAULT, D3DUSAGE_RENDERTARGET, false),\n\t  m_backBuffer(', ': ResourceCore(device, D3DPOOL_MANAGED, D3DUSAGE_RENDERTARGET, false),\n\t  m_backBuffer(', 1)],
+     {U}, '', 'a swap chain not a default-pool resource'),
+    ('p09-setlod-not-clamped', F, [(RS, 'm_lod = levelCount() ? std::min<DWORD>(lod, levelCount() - 1) : 0;', 'm_lod = lod;', 1)], {U}, '', 'SetLOD not clamped'),
+    ('p10-rt-depth-smaller-accepted', F, [(DV, 'if (!ds->isDepth() || de.right < re.right || de.bottom < re.bottom)', 'if (!ds->isDepth())', 1)], {U}, '',
+     'a depth surface smaller than the render target accepted'),
+    ('p11-private-get-null-size', F, [(RS, '\t\t\tif (!size)\n\t\t\t\treturn D3DERR_INVALIDCALL;\t// Windows faults here; Wine\'s tests skip it\n', '', 1)], {U}, '',
+     'GetPrivateData with a null size'),
+    ('p12-asm-empty-statement-number', F, [(AS, '\t\t\t\tif (c < 0 || c <= last)', '\t\t\t\tif (c < 0)', 1)], {U}, '', 'write masks out of order or repeated'),
+    ('p13-dds-claims-more-levels', F, [(DX, '\t\tif (n == 0 || n > file.size() - offset)\n\t\t\tbreak;', '\t\tif (n == 0)\n\t\t\tbreak;', 1)], {U}, '',
+     'a .dds claiming more levels than it holds read past the file (a heap overflow the review confirmed)'),
+    ('p14-tga-idlength-ignored', F, [(DX, '\tsize_t in = 18 + idLength;', '\tsize_t in = 18;', 1)], {U}, '', 'a .tga\'s image id read as pixels'),
+    ('p15-getfrontbuffer-smaller-dest', F, [(DV, ' || de.right < be.right\n\t\t|| de.bottom < be.bottom)', ')', 1)], {U}, '', 'GetFrontBuffer into a smaller surface'),
+    ('p16-updatetexture-fewer-source-levels', F, [(DV, ' || src->levelCount() < dst->levelCount())', ')', 1)], set(), 'none',
+     'UpdateTexture from fewer levels: equivalent with the extents check after it (the level skip then wraps, and '
+     'level 0 is compared with a source level past the chain, 0 x 0 in rb::Device: refused); kept for the record'),
+    ('p17-createdevice-two-vp-modes', F, [(D3, '\tif (vp != D3DCREATE_SOFTWARE_VERTEXPROCESSING && vp != D3DCREATE_HARDWARE_VERTEXPROCESSING\n\t\t&& vp != D3DCREATE_MIXED_VERTEXPROCESSING)\n\t\treturn D3DERR_INVALIDCALL;\n', '', 1)],
+     {U}, '', 'two vertex processing flags accepted'),
+    ('p18-implicit-release-destroys', F, [(RS, '\tif (external == 0 && m_binds == 0 && !m_implicit)\n\t\tdestroy();\t// deletes this', '\tif (external == 0 && m_binds == 0)\n\t\tdestroy();\t// deletes this', 1)],
+     {U}, '', 'the last Release of an implicit surface destroys it'),
+]
+
+# Batch 34b's fixes reverted one at a time.
+MUTANTS += [
+    ('b34b-1-registration-kept', 'batch 34b 1', [(RS, '\tif (!m_implicit && m_external > 0)\n\t{\n\t\tif (m_pool == D3DPOOL_DEFAULT)', '\tif (false)\n\t{\n\t\tif (m_pool == D3DPOOL_DEFAULT)', 1)],
+     {I}, '', 'a resource whose construction failed keeps its device registration'),
+    ('b34b-1-parent-first', 'batch 34b 1', [(DV, '\tm_parent->AddRef();\n}\n\nDevice8::~Device8()', '}\n\nDevice8::~Device8()', 1),
+        (DV, '\tfor (int i = 0; i < 256; ++i)\n\t\tm_gamma.red[i]', '\tm_parent->AddRef();\n\tfor (int i = 0; i < 256; ++i)\n\t\tm_gamma.red[i]', 1)], {I}, '',
+     'the device references its IDirect3D8 before what may throw'),
+    ('b34b-2-vb-handle-leaked', 'batch 34b 2', [(DV, '\t\tm_backend->destroyBuffer(h);\t// the object was not made: nothing else owns the buffer\n', '', 1)], {I}, '',
+     'a vertex buffer whose object was not made leaks the backend\'s buffer'),
+    ('b34b-2-storage-handle-leaked', 'batch 34b 2', [(DV, '\t\tm_backend->destroyTexture(h);\t// the storage was not made: nothing else owns the texture\n', '', 1)], {I}, '',
+     'a surface whose storage was not made leaks the backend\'s texture'),
+    ('b34b-2-transform-unguarded', 'batch 34b 2', [(DV, '\t\tconst HRESULT hr = guarded([&]() -> HRESULT {\n\t\t\tm_worldMatrices[state] = *matrix;\n\t\t\treturn D3D_OK;\n\t\t});',
+        '\t\tm_worldMatrices[state] = *matrix;\n\t\tconst HRESULT hr = D3D_OK;', 1)], {I}, '', 'SetTransform of a world matrix lets std::bad_alloc out'),
+    ('b34b-2-shader-invalidcall', 'batch 34b 2', [(DV, '\t\tif (!v.handle.valid())\n\t\t\treturn outOfMemory();', '\t\tif (!v.handle.valid())\n\t\t\treturn D3DERR_INVALIDCALL;', 1)], {I}, '',
+     'a vertex shader the backend refuses answers D3DERR_INVALIDCALL'),
+    ('b34b-2-shader-leaked', 'batch 34b 2', [(DV, '\t\tif (FAILED(hr))\n\t\t{\n\t\t\tm_backend->destroyShader(h);\n\t\t\treturn hr;\n\t\t}\n\t\t*handle = code;',
+        '\t\tif (FAILED(hr))\n\t\t\treturn hr;\n\t\t*handle = code;', 1)], {I}, '', 'a vertex shader whose table entry failed leaks the backend\'s shader'),
+    ('b34b-2-parts-unguarded', 'batch 34b 2', [(RS, '\treturn guarded([&]() -> HRESULT {\n\t\tSurface8 *s = surface(0, level);\n\t\ts->AddRef();\n\t\t*out = s;\n\t\treturn D3D_OK;\n\t});',
+        '\tSurface8 *s = surface(0, level);\n\ts->AddRef();\n\t*out = s;\n\treturn D3D_OK;', 1)], {I}, '', 'the first GetSurfaceLevel lets std::bad_alloc out'),
+    ('b34b-2-assemble-unguarded', 'batch 34b 2', [(AS, '\treturn d3d8shim::guarded([&]() -> HRESULT {\n\t\tconst std::string text(', '\treturn ([&]() -> HRESULT {\n\t\tconst std::string text(', 1),
+        (AS, '\t\treturn D3D_OK;\n\t});\n}', '\t\treturn D3D_OK;\n\t})();\n}', 1)], {I}, '', 'D3DXAssembleShader lets std::bad_alloc out'),
+    ('b34b-2-reset-depth-unguarded', 'batch 34b 2', [(DV, '\t\thr = guarded([&]() -> HRESULT {\n\t\t\tnewDepth = implicitSurface(', '\t\thr = ([&]() -> HRESULT {\n\t\t\tnewDepth = implicitSurface(', 1),
+        (DV, 'D3DUSAGE_DEPTHSTENCIL, false);\n\t\t\treturn D3D_OK;\n\t\t});', 'D3DUSAGE_DEPTHSTENCIL, false);\n\t\t\treturn D3D_OK;\n\t\t})();', 1)], {I}, '',
+     'Reset gaining a depth surface lets std::bad_alloc out'),
+    ('b34b-4-release-before-erase', 'batch 34b 4', [(RS, '\t\t\tIUnknown *object = m_entries[i].object;\n\t\t\tm_entries.erase(',
+        '\t\t\tIUnknown *object = m_entries[i].object;\n\t\t\tif (object)\n\t\t\t\tobject->Release();\n\t\t\tobject = nullptr;\n\t\t\tm_entries.erase(', 1)], {U}, '',
+     'private data releases an object before its entry leaves the store'),
+    ('b34b-4-clear-in-place', 'batch 34b 4', [(RS, '\tstd::vector<Entry> entries;\n\tentries.swap(m_entries);\n\tfor (Entry &e : entries)\n\t\tif (e.object)\n\t\t\te.object->Release();\n',
+        '\tfor (Entry &e : m_entries)\n\t\tif (e.object)\n\t\t\te.object->Release();\n\tm_entries.clear();\n', 1)], set(), 'none',
+     'clear() releases in place: reached only from the store\'s destructor, where an object re-entering the same store '
+     'would call a resource under destruction (no API sequence reaches it); kept for the record'),
+    ('b34b-5-fourcc-cast', 'batch 34b 5', [(DX, '\t\tif (fourcc <= uint32_t(D3DFMT_FORCE_DWORD))\n\t\t\timg.format = D3DFORMAT(fourcc);', '\t\timg.format = D3DFORMAT(fourcc);', 1)],
+     {U}, 'asan', 'a .dds FourCC converted to D3DFORMAT unchecked (UBSan only)'),
+    ('b34b-6-texaddress-class', 'batch 34b 6', [(AS, _two_lines_before(AS, '": texture address instructions read t registers"'), '', 1)], {U}, '',
+     'ps.1.1 texture address sources of any class'),
+    ('b34b-6-texaddress-order', 'batch 34b 6', [(AS, _two_lines_before(AS, 'must be numbered below the destination'), '', 1)], {U}, '',
+     'ps.1.1 texture address sources numbered at or above the destination'),
+    ('b34b-6-14-arith-t', 'batch 34b 6', [(AS, _two_lines_before(AS, 'ps.1.4 arithmetic does not read t registers'), '', 1)], {U}, '',
+     'ps.1.4 arithmetic reading t registers'),
+    ('b34b-6-texld-class', 'batch 34b 6', [(AS, '\t\t\t\tif (!tReg && !(rReg && op.opcode == D3DSIO_TEX))', '\t\t\t\tif (false)', 1)], {U}, '', 'ps.1.4 texld / texcrd of any class'),
+    ('b34b-6-empty-mask', 'batch 34b 6', [(AS, _two_lines_before(AS, '"empty write mask in'), '', 1)], {U}, '', 'empty write masks'),
+    ('b34b-6-phase2', 'batch 34b 6', [(AS, _two_lines_before(AS, '" in phase 1 (before phase)"'), '', 1)], {U}, '', 'phase-2-only operands in phase 1'),
+    ('b34b-6-selectors-refused', 'batch 34b 6', [(AS, '\t\t\tif (!sw.empty() && sw.size() <= 4)', '\t\t\tif (sw.size() == 1 || sw.size() == 4)', 1)], {U}, '',
+     'swizzles of one or four components only (the ps.1.4 selectors and vs.1.1\'s .xy refused)'),
+    ('b34b-6-c-brackets', 'batch 34b 6', [(AS, "\t\tif (n.size() > 3 && n[0] == 'c' && n[1] == '[' && n.back() == ']')", '\t\tif (false)', 1)], {U}, '', 'c[n] refused'),
+    ('b34b-7-no-cap', 'batch 34b 7', [(DV, '\treturn bytes > m_parent->config().maxResourceBytes;', '\treturn bytes > UINT64_MAX - 1 && m_parent;', 1)], {U}, '',
+     'no per-resource cap'),
+    ('b34b-7-no-share', 'batch 34b 7', [(BG, '\tif (percent == 0 || available == 0)\n\t\treturn ceiling;', '\tif (percent == 0 || available != 0)\n\t\treturn ceiling;', 1)], {U}, '',
+     'the budget the ceiling whatever the available memory'),
+    ('b34b-7-no-override', 'batch 34b 7', [(D3, '\tif (const char *env = std::getenv("RTS_D3D8_SHIM_BUDGET_MIB"))', '\tif (const char *env = nullptr)', 1)], {U}, '',
+     'RTS_D3D8_SHIM_BUDGET_MIB ignored'),
+    ('b34b-3-cube-max', 'batch 34b 3', [(DX, '\t\tw = h = std::min(w, h);', '\t\tw = h = std::max(w, h);', 1)], {U}, '', 'the cube edge the larger clamped size'),
+    ('b34b-3-file-size-unchecked', 'batch 34b 3', [(DX, '\tif (!ec && size > limit)\n\t\treturn false;\n', '', 1)], {U}, '', 'a file over 512 MiB read up to the limit'),
 ]
 
 
@@ -243,10 +531,20 @@ def build_and_run(name, edits, config, out, backend, test=TEST):
             return {'error': 'the shim does not build (%s, see %s)' % (u, d)}
         objs.append(o)
     exe = os.path.join(d, 't_shim')
-    if rbm.run(cc + [test] + objs + [backend, '-ldl', '-o', exe], os.path.join(d, 'build-test.log'), 900) != 0:
+    if rbm.run(cc + [test] + TEST_EXTRA + objs + [backend, '-ldl', '-o', exe], os.path.join(d, 'build-test.log'), 900) != 0:
         return {'error': 'the test does not build (see %s)' % d}
+    win32 = os.path.join(d, 't_win32')
+    if rbm.run(cc + [WIN32_TEST] + objs + [backend, '-ldl', '-o', win32], os.path.join(d, 'build-win32.log'), 900) != 0:
+        return {'error': 'the Win32 test does not build (see %s)' % d}
+    avi = os.path.join(d, 'win32-files')
+    os.makedirs(avi, exist_ok=True)
     result = {}
-    for mode, args in ((U, ['--unit']), (C, ['--composite', '--golden', GOLDEN]), (R, ['--wrapper'])):
+    log = os.path.join(d, W + '.log')
+    start = time.time()
+    rc = rbm.run([win32, avi], log, 600, cwd=d)
+    why = rbm.first_failure(log)
+    result[W] = {'killed': rc != 0 or bool(why), 'rc': rc, 'why': why or ('exit %s' % rc), 'seconds': time.time() - start}
+    for mode, args in ((U, ['--unit']), (C, ['--composite', '--golden', GOLDEN]), (R, ['--wrapper']), (I, ['--inject'])):
         log = os.path.join(d, mode + '.log')
         start = time.time()
         rc = rbm.run([exe] + args, log, 600, cwd=d)
@@ -262,6 +560,7 @@ def main():
     ap.add_argument('-j', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument('--only')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--check', action='store_true')
     ap.add_argument('--test', default=TEST, help='the test source to build (default: Tests/Native/d3d8_shim.cpp)')
     a = ap.parse_args()
     if a.list:
@@ -269,6 +568,20 @@ def main():
             print('%-34s %-14s expected: %-24s %s%s' % (name, origin, '+'.join(sorted(killers)) or 'survives', why,
                                                        ' [needs a sanitizer]' if needs == 'asan' else ''))
         return 0
+    if a.check:
+        bad = 0
+        for name, _, edits, _, _, _ in MUTANTS:
+            for rel, old, _, count in edits:
+                n = _src(rel).count(old)
+                if n != count:
+                    print('%s: %s: the pattern occurs %d times, not %d' % (name, rel, n, count))
+                    bad += 1
+        names = [m[0] for m in MUTANTS]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            print('duplicate names: ' + ' '.join(dup))
+        print('d3d8_shim_mutants: %d mutants, %d pattern(s) wrong' % (len(MUTANTS), bad + len(dup)))
+        return 1 if bad or dup else 0
     out = os.path.abspath(a.out or os.path.join(REPO, 'build', 'd3d8-shim-mutants-' + a.config))
     if not out.startswith(os.path.join(REPO, 'build') + os.sep) and not out.startswith('/var/tmp/'):
         print('d3d8_shim_mutants: --out must lie under build/ or /var/tmp (scratch)')
@@ -282,14 +595,14 @@ def main():
     jobs = [('base', [], set(), '', 'the unmutated shim')] + [(m[0], m[2], m[3], m[4], m[5]) for m in chosen]
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         results = dict(zip([j[0] for j in jobs], pool.map(lambda j: build_and_run(j[0], j[1], a.config, out, backend, os.path.abspath(a.test)), jobs)))
-    modes = (U, C, R)
+    modes = MODES
     status = 0
-    print('| Mutant | Expected | unit | composite | wrapper | Verdict |')
-    print('| --- | --- | --- | --- | --- | --- |')
+    print('| Mutant | Expected | unit | composite | wrapper | inject | win32 | Verdict |')
+    print('| --- | --- | --- | --- | --- | --- | --- | --- |')
     for name, _, killers, needs, why in jobs:
         r = results[name]
         if 'error' in r:
-            print('| %s | | | | | ERROR: %s |' % (name, r['error']))
+            print('| %s | | | | | | | ERROR: %s |' % (name, r['error']))
             status = 1
             continue
         cell = lambda t: ('killed: %s' % r[t]['why'][:70]) if r[t]['killed'] else 'passed'
@@ -308,8 +621,8 @@ def main():
             verdict = 'ok'
         if verdict.startswith('FAIL'):
             status = 1
-        print('| %s | %s | %s | %s | %s | %s |' % (name, '+'.join(sorted(killers)) or ('survives' if name != 'base' else 'passes'),
-                                                  cell(U), cell(C), cell(R), verdict))
+        print('| %s | %s | %s | %s | %s | %s | %s | %s |' % (name, '+'.join(sorted(killers)) or ('survives' if name != 'base' else 'passes'),
+                                                            cell(U), cell(C), cell(R), cell(I), cell(W), verdict))
     print('d3d8_shim_mutants: %s (%s, %d mutants, logs in %s)' % ('PASS' if status == 0 else 'FAIL', a.config, len(chosen), out))
     return status
 

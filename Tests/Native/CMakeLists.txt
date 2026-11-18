@@ -50,6 +50,20 @@ target_link_libraries(native_cpu_detect_test PRIVATE core_wwlib core_wwcommon co
 target_include_directories(native_cpu_detect_test PRIVATE ../../Core/Libraries/Source/WWVegas/WWLib)
 add_test(NAME native_cpu_detect COMMAND native_cpu_detect_test)
 set_tests_properties(native_cpu_detect PROPERTIES TIMEOUT 30)
+# WWLib's ObjectPoolClass blocks on 64-bit targets (mempool.h; batch 35).
+add_executable(native_wwlib_object_pool_test wwlib_object_pool.cpp)
+target_link_libraries(native_wwlib_object_pool_test PRIVATE core_wwlib core_wwcommon corei_always Threads::Threads)
+add_test(NAME native_wwlib_object_pool COMMAND native_wwlib_object_pool_test)
+set_tests_properties(native_wwlib_object_pool PROPERTIES TIMEOUT 15
+ FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+# Engine structures and casts that assume a 32-bit long (WWLib's Targa,
+# WWMath's Is_Valid_*), through the native shadows that fix them.
+add_executable(native_wwlib_64bit_test wwlib_64bit.cpp)
+target_link_libraries(native_wwlib_64bit_test PRIVATE core_wwlib core_wwmath core_wwcommon corei_always Threads::Threads)
+add_test(NAME native_wwlib_64bit COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\""
+ $<TARGET_FILE:native_wwlib_64bit_test> ${CMAKE_CURRENT_BINARY_DIR}/wwlib_64bit)
+set_tests_properties(native_wwlib_64bit PROPERTIES TIMEOUT 30
+ FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 include(thread_services.cmake)
 include(engine_synchronization.cmake)
 include(logging_io.cmake)
@@ -115,6 +129,15 @@ add_test(NAME native_compiler_string_compat COMMAND native_compiler_string_compa
 # Extract the packed production LANMessage declaration and compile it with the
 # configured C++ compiler; its static_asserts pin size and field offsets.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# The native shadows of engine text (Core/Libraries/Source/NativeShadow): made
+# against the recorded originals, and no object compiled against an original.
+add_test(NAME native_shadow_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/native_shadow_sources.py
+ ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Data/native_shadow.txt)
+set_tests_properties(native_shadow_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL")
+# Every native unit compiled with -fno-strict-aliasing (cmake/compilers.cmake).
+add_test(NAME native_strict_aliasing_flags COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/strict_aliasing_flags.py
+ ${CMAKE_BINARY_DIR})
+set_tests_properties(native_strict_aliasing_flags PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL")
 add_test(NAME native_lan_wire_layout
     COMMAND ${CMAKE_COMMAND}
         -DPYTHON=${Python3_EXECUTABLE}

@@ -292,3 +292,8 @@ inline FLOAT D3DXVec3Dot(CONST D3DXVECTOR3 *a, CONST D3DXVECTOR3 *b)
 }
 
 } // inline namespace d3d8shim_math
+
+// The SDK's d3dx8math.h includes d3dx8.h: a unit that includes d3dx8math.h
+// alone has the rest of D3DX (W3DWater.cpp's D3DXAssembleShader and
+// ID3DXBuffer). Here after the math, which d3dx8.h's other parts use.
+#include "d3dx8.h"

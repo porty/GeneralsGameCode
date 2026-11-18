@@ -1,0 +1,1 @@
+		int yoffset2 = (height - 1 - y) * width; // native shadow: rows 0 to height - 1 (the Windows text writes rows 1 to height: one row past the bitmap)

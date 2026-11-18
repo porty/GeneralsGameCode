@@ -3,12 +3,14 @@
 # --expect). Every unit not listed must compile; a listed one that starts to
 # compile fails the test until it is removed here.
 #
-# TARGET units N: the library's source units (compiled + excluded natively)
-z_ww3d2 units 109
-g_ww3d2 units 108
+# TARGET units N: the library's source units (compiled + excluded natively);
+# natively each library also compiles the four units of
+# Core/Libraries/Source/RenderBackend/WW3D2Native (batch 35: 109 + 4, 108 + 4).
+# Debug builds leave sphereobj.cpp out (D3D8Shim.cmake: its pointer-to-int
+# WWASSERT at line 1673), so no unit is expected to fail any more.
+z_ww3d2 units 113
+g_ww3d2 units 112
 #
 # TARGET UNIT CONFIG REASON
 #   CONFIG: all, or debug (only with RTS_DEBUG in the unit's flags: the
 #   assertion bodies of RTS_BUILD_OPTION_DEBUG builds)
-z_ww3d2 sphereobj.cpp debug sphereobj.cpp:1673 WWASSERT(((int)out) == ((int)(tri_poly + face_ct))) casts pointers to int: an error on 64-bit targets (engine text; docs/renderer-backend-design.md)
-g_ww3d2 sphereobj.cpp debug sphereobj.cpp:1673 the same assertion (shared Core unit)

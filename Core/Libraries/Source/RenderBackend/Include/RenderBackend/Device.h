@@ -86,7 +86,9 @@ public:
 	// --- Device lifetime and presentation (IDirect3DDevice8) ------------
 	/// CreateDevice (the first call) and Reset: (re)creates the back buffer and
 	/// depth buffer. Resources in POOL_DEFAULT are lost on a reset and must be
-	/// re-created by the caller, as in D3D8.
+	/// re-created by the caller, as in D3D8. The old buffers' memory counts as
+	/// free for the new ones (D3D8 releases them first); a reset that fails
+	/// keeps the old buffers and changes nothing.
 	virtual bool reset(const PresentParams &params) = 0;
 	virtual DeviceStatus status() = 0;								// TestCooperativeLevel
 	virtual void beginScene() = 0;									// BeginScene

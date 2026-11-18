@@ -1010,6 +1010,48 @@ void hostileDeviceSize()
 	check(countPixels(read(*d), 0xff00ff00) == 16, "the device still draws after the failed resets");
 }
 
+/// Resets of D to WxH (A8R8G8B8, D24S8).
+bool resetTo(Device &d, uint32_t w, uint32_t h) { return d.reset(PresentParams{ w, h, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr }); }
+
+void hostileResetBudget()
+{
+	// Batch 31's reset created the new back and depth buffers before it
+	// destroyed the old ones: a 3840x2160 device (197.8 MiB of the default
+	// 256) could not reset to its own mode. D3D8 releases the old buffers
+	// first, and the engine resets on every mode change.
+	auto d = createSoftwareDevice(3840, 2160);
+	const uint64_t u4k = d ? d->memoryUsed() : 0;
+	std::printf("     3840x2160: %llu bytes of %llu\n", (unsigned long long)u4k, (unsigned long long)DEFAULT_MEMORY_BUDGET);
+	const bool same = d && resetTo(*d, 3840, 2160) && resetTo(*d, 3840, 2160) && d->memoryUsed() == u4k + 4 * sizeof(void *);
+	const bool down = same && resetTo(*d, 1920, 1080) && d->memoryUsed() < u4k && resetTo(*d, 3840, 2160)
+		&& d->memoryUsed() == u4k + 8 * sizeof(void *);
+	if (d)
+		quadTL(*d, 99.5f, 99.5f, 103.5f, 103.5f, 0.5f, 0xff00ff00);
+	check(same && down && countPixels(read(*d), 0xff00ff00) == 16 && d->stats().budgetRefusals == 0,
+		"a 3840x2160 device resets to its own mode twice, to 1920x1080 and back, within the default budget, and draws");
+	// A 1920x1080 device with 4 KiB to spare: its own mode again (the old
+	// buffers' charge credited), not 1920x1200 (the colour buffer fits in
+	// the credit, the depth buffer not) nor 2560x1440 (the colour buffer
+	// not): those fail and leave the device as it was.
+	const uint64_t u1080 = createSoftwareDevice(1920, 1080)->memoryUsed();
+	auto e = createSoftwareDevice(1920, 1080, nullptr, u1080 + 4096);
+	const bool again = e && resetTo(*e, 1920, 1080) && e->memoryUsed() == u1080 + 2 * sizeof(void *);
+	const TextureHandle back = e ? e->backBuffer() : TextureHandle{ 0 }, depth = e ? e->depthBuffer() : TextureHandle{ 0 };
+	const uint64_t used = e ? e->memoryUsed() : 0;
+	const bool refused = e && !resetTo(*e, 1920, 1200) && !resetTo(*e, 2560, 1440) && e->backBuffer() == back
+		&& e->depthBuffer() == depth && e->renderTarget() == back && e->memoryUsed() == used && e->stats().budgetRefusals == 2;
+	TextureDesc one = {};
+	one.type = TextureType::Texture2D;
+	one.width = one.height = one.depth = 1;
+	one.format = FMT_A8R8G8B8;
+	const bool numbers = e && e->createTexture(one).id == depth.id + 1;
+	if (e)
+		quadTL(*e, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xff00ff00);
+	check(again && refused && numbers && countPixels(read(*e), 0xff00ff00) == 16,
+		"1920x1080 with 4 KiB to spare: its own mode resets; larger modes fail with the old buffers kept, no handle number "
+		"consumed, the device drawing");
+}
+
 void hostileIndexed()
 {
 	// vertexCount allocates per-vertex storage: 2^32 - 1 would ask for ~800 GB.
@@ -2085,7 +2127,7 @@ void hostileAddressSpace()
 
 const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
-	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
+	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize }, { "reset-budget", hostileResetBudget },
 	{ "indexed", hostileIndexed }, { "copy", hostileCopy }, { "recorder-draws", hostileRecorderDraws },
 	{ "ttff-count", hostileTtffCount }, { "stride-wrap", hostileStrideWrap }, { "render-target-format", hostileRenderTargetFormat },
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },

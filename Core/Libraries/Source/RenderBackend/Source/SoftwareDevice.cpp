@@ -330,11 +330,18 @@ public:
 		color.levels = 1;
 		color.format = params.backBufferFormat;
 		color.usage = USAGE_RENDERTARGET;
+		// D3D8 releases the old buffers before it creates the new ones, so a
+		// reset to the mode the device already has never fails for memory:
+		// the old buffers' charge is credited while the new ones are created
+		// (they stay intact meanwhile, so a failure changes nothing).
+		uint64_t credit = 0;
+		for (TextureHandle old : { m_backBuffer, m_depthBuffer })
+			if (const Texture *t = tex(old))
+				credit += t->charge;
+		m_used -= credit;
 		const TextureHandle newColor = createTexture(color);
-		if (!newColor.valid())
-			return false;
 		TextureHandle newDepth = { 0 };
-		if (params.depthFormat != ZFMT_UNKNOWN)
+		if (newColor.valid() && params.depthFormat != ZFMT_UNKNOWN)
 		{
 			TextureDesc depth = color;
 			depth.format = FMT_UNKNOWN;
@@ -342,11 +349,11 @@ public:
 			depth.usage = USAGE_DEPTHSTENCIL;
 			newDepth = createTexture(depth);
 			if (!newDepth.valid())
-			{
 				discardNewTexture(newColor);	// its handle number too: a failed reset consumes none
-				return false;
-			}
 		}
+		m_used += credit;	// destroyTexture below takes the old charges off again
+		if (!newColor.valid() || (params.depthFormat != ZFMT_UNKNOWN && !newDepth.valid()))
+			return false;
 		if (m_backBuffer.valid())
 			destroyTexture(m_backBuffer);
 		if (m_depthBuffer.valid())

@@ -544,7 +544,7 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
 (`Tests/Native/render_backend.cmake`); pins in
 `Tests/Native/Data/render_backend_golden.txt` (`NAME IMAGE-HASH STREAM-HASH`).
 
-- `native_render_backend` (`Tests/Native/render_backend.cpp`): 171 checks
+- `native_render_backend` (`Tests/Native/render_backend.cpp`): 179 checks
   (the same number in every build: the one a sanitizer build cannot make,
   the address-space limit below, is printed as "skip" and counted; the
   test is given this document, `--doc`, and fails when the number here is

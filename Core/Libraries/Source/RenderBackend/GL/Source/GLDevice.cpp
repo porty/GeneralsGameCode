@@ -114,8 +114,7 @@ struct Texture
 	uint64_t charge;
 	Storage storage;
 	GLenum target = GL_TEXTURE_2D;
-	GLuint name = 0;			// a texture, or a depth surface's renderbuffer
-	int baseLevel = 0;			// GL_TEXTURE_BASE_LEVEL as set
+	GLuint name = 0;			// a texture, or a depth surface's renderbuffer (GL_TEXTURE_BASE_LEVEL stays 0: MAXMIPLEVEL and SetLOD are per stage, in the programs)
 
 	Level &level(uint32_t face, uint32_t l) { return levels[face * levelCount + l]; }
 };
@@ -273,7 +272,7 @@ struct Program
 	bool ok = false;
 	enum Uniform
 	{
-		U_WV, U_WVP, U_WORLD, U_NORMALMAT, U_TEXMAT, U_VP, U_TARGET, U_TEXSIZE, U_LODBIAS, U_CLIPPLANE, U_MATDIFFUSE, U_MATAMBIENT, U_MATSPECULAR,
+		U_WV, U_WVP, U_WORLD, U_NORMALMAT, U_TEXMAT, U_VP, U_TARGET, U_TEXSIZE, U_LODBIAS, U_BASE, U_CLIPPLANE, U_MATDIFFUSE, U_MATAMBIENT, U_MATSPECULAR,
 		U_MATEMISSIVE, U_AMBIENT, U_POWER, U_LIGHTPOS, U_LIGHTDIR, U_LIGHTSPOT, U_LIGHTDIFFUSE, U_LIGHTSPECULAR,
 		U_LIGHTAMBIENT, U_LIGHTATT, U_FOGPARAMS, U_POINT, U_POINTSCALE, U_TFACTOR, U_FOGCOLOR, U_ALPHAREF, U_ZBIAS,
 		U_BUMP, U_BUMPL, U_COUNT
@@ -282,13 +281,15 @@ struct Program
 };
 
 const char *const kUniformNames[Program::U_COUNT] = { "u_wv", "u_wvp", "u_world", "u_normalMat", "u_texMat", "u_vp", "u_target",
-	"u_texSize", "u_lodBias",
+	"u_texSize", "u_lodBias", "u_base",
 	"u_clipPlane", "u_matDiffuse", "u_matAmbient", "u_matSpecular", "u_matEmissive", "u_ambient", "u_power",
 	"u_lightPos", "u_lightDir", "u_lightSpot", "u_lightDiffuse", "u_lightSpecular", "u_lightAmbient", "u_lightAtt",
 	"u_fogParams", "u_point", "u_pointScale", "u_tfactor", "u_fogColor", "u_alphaRef", "u_zbias", "u_bump", "u_bumpL" };
 
-/// The texture unit uploads and read-backs bind to (the stages use 0-7).
-const GLenum kScratchUnit = GL_TEXTURE0 + 8;
+/// The texture unit uploads and read-backs bind to (the stages use 0-7, their
+/// magnification samplers 8-15: GL 3.3 has at least 16 fragment units and 48
+/// combined, so 16 is never sampled).
+const GLenum kScratchUnit = GL_TEXTURE0 + 16;
 const size_t kMaxMessages = 64;
 
 void *lookupProc(const char *name) { return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name)); }
@@ -682,6 +683,14 @@ private:
 	void setUniforms(const Program &p, const glsl::ProgramKey &key);
 	void applyState(const glsl::ProgramKey &key);
 	void bindStages(const glsl::ProgramKey &key);
+	/// Stage S's largest level for T (SoftwareDevice.cpp's sampleStage, Wine's
+	/// sampler_desc_from_sampler_states): MAXMIPLEVEL and SetLOD, MAXMIPLEVEL
+	/// ignored without a mip filter, at most the last level.
+	uint32_t stageBase(const Texture &t, uint32_t s) const
+	{
+		const uint32_t last = t.desc.levels - 1;
+		return m_tss[s][TSS_MIPFILTER] == TEXF_NONE ? std::min(last, t.lod) : std::min(last, std::max(t.lod, m_tss[s][TSS_MAXMIPLEVEL]));
+	}
 	void setAttributes(uint32_t fvf, GLuint buffer, uintptr_t base, uint32_t stride);
 	bool invalidDraw() { ++m_stats.invalidDraws; return false; }
 
@@ -705,7 +714,7 @@ private:
 	bool m_packedTargets = false;	// RGB565, RGB5_A1, RGBA4 render to completeness
 	float m_maxAnisotropy = 1.0f;
 	GLuint m_vao = 0, m_upBuffer = 0, m_drawFbo = 0, m_readFbo = 0;
-	GLuint m_samplers[MAX_TEXTURE_STAGES] = {};
+	GLuint m_samplers[MAX_TEXTURE_STAGES] = {}, m_magSamplers[MAX_TEXTURE_STAGES] = {};
 	TextureHandle m_fboColor = { 0 }, m_fboDepth = { 0 };
 	std::unordered_map<std::string, Program> m_programs;
 	std::deque<std::string> m_messages;
@@ -893,6 +902,7 @@ bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std
 	m_gl.GenFramebuffers(1, &m_drawFbo);
 	m_gl.GenFramebuffers(1, &m_readFbo);
 	m_gl.GenSamplers(MAX_TEXTURE_STAGES, m_samplers);
+	m_gl.GenSamplers(MAX_TEXTURE_STAGES, m_magSamplers);
 	m_gl.ProvokingVertex(GL_FIRST_VERTEX_CONVENTION);	// D3D8 flat shading: a list's or strip's first vertex, a fan's second
 	m_gl.Enable(GL_PROGRAM_POINT_SIZE);
 	m_gl.Disable(GL_DITHER);
@@ -971,6 +981,8 @@ GLDeviceImpl::~GLDeviceImpl()
 			m_gl.DeleteFramebuffers(1, &m_readFbo);
 		if (m_samplers[0])
 			m_gl.DeleteSamplers(MAX_TEXTURE_STAGES, m_samplers);
+		if (m_magSamplers[0])
+			m_gl.DeleteSamplers(MAX_TEXTURE_STAGES, m_magSamplers);
 		if (m_gl.DebugMessageCallback.loaded() && m_options.debug)
 			m_gl.DebugMessageCallback(nullptr, nullptr);
 		SDL_GL_MakeCurrent(m_window, nullptr);
@@ -1763,6 +1775,14 @@ void GLDeviceImpl::buildKey(PrimitiveType type, glsl::ProgramKey &k)
 		st.tciMode = pre ? 0 : uint8_t((ts[TSS_TEXCOORDINDEX] >> 16) <= 3 ? ts[TSS_TEXCOORDINDEX] >> 16 : 0);
 		st.tciSet = uint8_t(ts[TSS_TEXCOORDINDEX] & 7);
 		st.ttffCount = uint8_t(ttffCount(flags));
+		if (st.texture != glsl::TEX_NONE)
+		{
+			auto linear = [](uint32_t f) { return f >= TEXF_LINEAR; };
+			if (linear(ts[TSS_MAGFILTER]) != linear(ts[TSS_MINFILTER]))
+				st.filter |= glsl::FILTER_MAG_SPLIT;
+			if (m_anisotropy && ts[TSS_MINFILTER] == TEXF_ANISOTROPIC)
+				st.filter |= glsl::FILTER_ANISOTROPIC;
+		}
 	}
 }
 
@@ -1835,6 +1855,10 @@ Program *GLDeviceImpl::program(const glsl::ProgramKey &key)
 			const GLint loc = m_gl.GetUniformLocation(p.id, name);
 			if (loc >= 0)
 				m_gl.Uniform1i(loc, GLint(s));
+			std::snprintf(name, sizeof(name), "u_texM%u", s);
+			const GLint mag = m_gl.GetUniformLocation(p.id, name);
+			if (mag >= 0)
+				m_gl.Uniform1i(mag, GLint(glsl::MAG_UNIT_BASE + s));
 		}
 		++m_stats.programsLinked;
 	}
@@ -1863,18 +1887,24 @@ void GLDeviceImpl::setUniforms(const Program &p, const glsl::ProgramKey &key)
 	vec4(Program::U_VP, vp);
 	if (p.loc[Program::U_TARGET] >= 0)
 		m_gl.Uniform2fv(p.loc[Program::U_TARGET], 1, target);
-	float texSize[MAX_TEXTURE_STAGES][2] = {}, lodBias[MAX_TEXTURE_STAGES] = {};
+	// Level 0's size (the level of detail is in its texels), the bias, and
+	// each stage's largest level (stageBase).
+	float texSize[MAX_TEXTURE_STAGES][3] = {}, lodBias[MAX_TEXTURE_STAGES] = {}, base[MAX_TEXTURE_STAGES] = {};
 	for (unsigned s = 0; s < key.stages; ++s)
 		if (const Texture *t = tex(m_stageTexture[s]))
 		{
 			texSize[s][0] = float(t->desc.width);
 			texSize[s][1] = float(t->desc.height);
+			texSize[s][2] = float(t->desc.depth);
 			lodBias[s] = asFloat(m_tss[s][TSS_MIPMAPLODBIAS]);
+			base[s] = float(stageBase(*t, s));
 		}
 	if (p.loc[Program::U_TEXSIZE] >= 0)
-		m_gl.Uniform2fv(p.loc[Program::U_TEXSIZE], MAX_TEXTURE_STAGES, &texSize[0][0]);
+		m_gl.Uniform3fv(p.loc[Program::U_TEXSIZE], MAX_TEXTURE_STAGES, &texSize[0][0]);
 	if (p.loc[Program::U_LODBIAS] >= 0)
 		m_gl.Uniform1fv(p.loc[Program::U_LODBIAS], MAX_TEXTURE_STAGES, lodBias);
+	if (p.loc[Program::U_BASE] >= 0)
+		m_gl.Uniform1fv(p.loc[Program::U_BASE], MAX_TEXTURE_STAGES, base);
 	if (!key.pretransformed)
 	{
 		// The same products, in the same order, as the software device.
@@ -2048,46 +2078,76 @@ void GLDeviceImpl::applyState(const glsl::ProgramKey &key)
 
 void GLDeviceImpl::bindStages(const glsl::ProgramKey &key)
 {
+	// Per stage, in sampler objects (never the texture object, which every
+	// stage the texture is bound to shares): the program passes the level
+	// (max(lod, base); base for magnified pixels), the samplers give the
+	// kernels. A texture's GL_TEXTURE_BASE_LEVEL stays 0.
+	auto linear = [](uint32_t f) { return f >= TEXF_LINEAR; };
 	for (unsigned s = 0; s < key.stages; ++s)
 	{
-		if (key.stage[s].texture == glsl::TEX_NONE)
+		const glsl::StageKey &st = key.stage[s];
+		if (st.texture == glsl::TEX_NONE)
 			continue;
 		Texture *t = tex(m_stageTexture[s]);
 		const uint32_t *ts = m_tss[s];
-		// D3D8's largest level used: SetLOD's and MAXMIPLEVEL's, at most the last.
-		const int base = int(std::min(t->desc.levels - 1, std::max(t->lod, ts[TSS_MAXMIPLEVEL])));
-		m_gl.ActiveTexture(GL_TEXTURE0 + s);
-		m_gl.BindTexture(t->target, t->name);
-		if (t->baseLevel != base)
-		{
-			m_gl.TexParameteri(t->target, GL_TEXTURE_BASE_LEVEL, base);
-			t->baseLevel = base;
-		}
-		const GLuint smp = m_samplers[s];
-		m_gl.BindSampler(s, smp);
-		auto linear = [](uint32_t f) { return f >= TEXF_LINEAR; };
+		const uint32_t base = stageBase(*t, s);
 		const uint32_t mip = ts[TSS_MIPFILTER];
-		const bool minLinear = linear(ts[TSS_MINFILTER]);
+		const bool minLinear = linear(ts[TSS_MINFILTER]), magLinear = linear(ts[TSS_MAGFILTER]);
+		const bool split = (st.filter & glsl::FILTER_MAG_SPLIT) != 0, aniso = (st.filter & glsl::FILTER_ANISOTROPIC) != 0;
+		// Without a mip filter only level BASE is sampled: plain filtering at
+		// base 0, else the nearest mipmap held at BASE.
 		GLenum minFilter = minLinear ? GL_LINEAR : GL_NEAREST;
+		float minLod = -1000.0f, maxLod = 1000.0f;
 		if (mip == TEXF_POINT)
 			minFilter = minLinear ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST;
 		else if (mip >= TEXF_LINEAR)
 			minFilter = minLinear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR;
-		m_gl.SamplerParameteri(smp, GL_TEXTURE_MIN_FILTER, GLint(minFilter));
-		m_gl.SamplerParameteri(smp, GL_TEXTURE_MAG_FILTER, linear(ts[TSS_MAGFILTER]) ? GL_LINEAR : GL_NEAREST);
-		m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_S, GLint(glAddress(ts[TSS_ADDRESSU], m_mirrorOnce)));
-		m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_T, GLint(glAddress(ts[TSS_ADDRESSV], m_mirrorOnce)));
-		m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_R, GLint(glAddress(ts[TSS_ADDRESSW], m_mirrorOnce)));
-		float border[4];
-		colorFromArgb(ts[TSS_BORDERCOLOR], border);
-		m_gl.SamplerParameterfv(smp, GL_TEXTURE_BORDER_COLOR, border);
-		// 2D textures take MIPMAPLODBIAS in the program's level of detail.
-		m_gl.SamplerParameterf(smp, GL_TEXTURE_LOD_BIAS, t->desc.type == TextureType::Texture2D ? 0.0f : asFloat(ts[TSS_MIPMAPLODBIAS]));
-		if (m_anisotropy)
+		else if (base > 0)
 		{
-			const bool aniso = ts[TSS_MINFILTER] == TEXF_ANISOTROPIC || ts[TSS_MAGFILTER] == TEXF_ANISOTROPIC;
+			minFilter = minLinear ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST;
+			minLod = maxLod = float(base);
+		}
+		// textureGrad (anisotropic): GL's own level, clamped to the base here.
+		if (aniso)
+			minLod = std::max(minLod, float(base));
+		auto wrap = [&](GLuint smp) {
+			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_S, GLint(glAddress(ts[TSS_ADDRESSU], m_mirrorOnce)));
+			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_T, GLint(glAddress(ts[TSS_ADDRESSV], m_mirrorOnce)));
+			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_R, GLint(glAddress(ts[TSS_ADDRESSW], m_mirrorOnce)));
+			float border[4];
+			colorFromArgb(ts[TSS_BORDERCOLOR], border);
+			m_gl.SamplerParameterfv(smp, GL_TEXTURE_BORDER_COLOR, border);
+		};
+		m_gl.ActiveTexture(GL_TEXTURE0 + s);
+		m_gl.BindTexture(t->target, t->name);
+		const GLuint smp = m_samplers[s];
+		m_gl.BindSampler(s, smp);
+		m_gl.SamplerParameteri(smp, GL_TEXTURE_MIN_FILTER, GLint(minFilter));
+		// With a separate magnification sampler this one only minifies: its
+		// magnification filter is the minification kernel (so that GL's c =
+		// 0.5 switch-over for LINEAR / NEAREST_MIPMAP_* never applies).
+		m_gl.SamplerParameteri(smp, GL_TEXTURE_MAG_FILTER, (split ? minLinear : magLinear) ? GL_LINEAR : GL_NEAREST);
+		m_gl.SamplerParameterf(smp, GL_TEXTURE_MIN_LOD, minLod);
+		m_gl.SamplerParameterf(smp, GL_TEXTURE_MAX_LOD, maxLod);
+		// The program adds MIPMAPLODBIAS to its level; textureGrad's is GL's.
+		m_gl.SamplerParameterf(smp, GL_TEXTURE_LOD_BIAS, aniso ? asFloat(ts[TSS_MIPMAPLODBIAS]) : 0.0f);
+		wrap(smp);
+		if (m_anisotropy)
 			m_gl.SamplerParameterf(smp, GL_TEXTURE_MAX_ANISOTROPY,
 				aniso ? std::min(m_maxAnisotropy, float(std::max(1u, std::min(ts[TSS_MAXANISOTROPY], 16u)))) : 1.0f);
+		if (split)
+		{
+			// Magnified pixels: level BASE through the magnification kernel.
+			const GLuint mag = m_magSamplers[s];
+			m_gl.ActiveTexture(GL_TEXTURE0 + glsl::MAG_UNIT_BASE + s);
+			m_gl.BindTexture(t->target, t->name);
+			m_gl.BindSampler(glsl::MAG_UNIT_BASE + s, mag);
+			m_gl.SamplerParameteri(mag, GL_TEXTURE_MIN_FILTER, magLinear ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST);
+			m_gl.SamplerParameteri(mag, GL_TEXTURE_MAG_FILTER, magLinear ? GL_LINEAR : GL_NEAREST);
+			m_gl.SamplerParameterf(mag, GL_TEXTURE_MIN_LOD, -1000.0f);
+			m_gl.SamplerParameterf(mag, GL_TEXTURE_MAX_LOD, 1000.0f);
+			m_gl.SamplerParameterf(mag, GL_TEXTURE_LOD_BIAS, 0.0f);
+			wrap(mag);
 		}
 	}
 }

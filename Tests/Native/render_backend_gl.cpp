@@ -1186,6 +1186,140 @@ void sceneMipFiltering(Ctx &c)
 	}
 }
 
+/// MAXMIPLEVEL and SetLOD as a clamp of the computed level, per stage (the
+/// review's scenes): the ladder (drawMipLadder) in every mode, checked by hand
+/// on each backend; one texture on two stages with different MAXMIPLEVELs; a
+/// 2-level texture (red, green) on two stages with MAXMIPLEVEL 0 and 1 drawn
+/// 1:1 (yellow); magnification and minification kernels apart at the base;
+/// mipmapped cube and volume maps under the same clamps.
+void sceneMipClamp(Ctx &c)
+{
+	struct Case { uint32_t lod, maxMip, mip; int level[4]; };
+	const Case cases[] = { { 0, 0, TEXF_POINT, { 0, 1, 2, 3 } }, { 1, 0, TEXF_POINT, { 1, 1, 2, 3 } }, { 1, 0, TEXF_LINEAR, { 1, 1, 2, 3 } },
+		{ 0, 2, TEXF_POINT, { 2, 2, 2, 3 } }, { 1, 2, TEXF_LINEAR, { 2, 2, 2, 3 } }, { 0, 2, TEXF_NONE, { 0, 0, 0, 0 } },
+		{ 1, 2, TEXF_NONE, { 1, 1, 1, 1 } } };
+	for (const Case &k : cases)
+	{
+		Device &d = c.make(128, 64);
+		const uint32_t maxMip[1] = { k.maxMip };
+		drawMipLadder(d, k.lod, maxMip, 1, k.mip);
+		const Image img = c.snap(d);
+		bool ok = true;
+		for (int q = 0; q < 4; ++q)
+			ok = ok && img.at(kMipLadderX[q] + 1, 1) == kMipColors[k.level[q]];
+		char what[120];
+		std::snprintf(what, sizeof(what), "ladder, SetLOD(%u), MAXMIPLEVEL %u, mip filter %u: levels %d, %d, %d, %d", k.lod, k.maxMip, k.mip,
+			k.level[0], k.level[1], k.level[2], k.level[3]);
+		check(ok, what);
+	}
+	{
+		Device &d = c.make(128, 64);
+		const uint32_t maxMip[2] = { 0, 2 };
+		drawMipLadder(d, 0, maxMip, 2, TEXF_POINT);
+		const Image img = c.snap(d);
+		const int second[4] = { 2, 2, 2, 3 };
+		bool ok = true;
+		for (int q = 0; q < 4; ++q)
+			ok = ok && img.at(kMipLadderX[q] + 1, 1) == mipSum(q, second[q]);
+		check(ok, "one texture on stages 0 and 1, MAXMIPLEVEL 0 and 2: each stage its own clamp");
+	}
+	{
+		Device &d = c.make(16, 16);
+		const TextureHandle t = makeTexture(d, 16, 16, std::vector<uint32_t>(256, 0xffff0000), 2);
+		fillLevel(d, t, 1, 0xff00ff00);
+		for (uint32_t s = 0; s < 2; ++s)
+		{
+			d.setTexture(s, t);
+			d.setTextureStageState(s, TSS_COLOROP, s ? TOP_ADD : TOP_SELECTARG1);
+			d.setTextureStageState(s, TSS_MIPFILTER, TEXF_POINT);
+			d.setTextureStageState(s, TSS_MAXMIPLEVEL, s);
+		}
+		quadTLT(d, -0.5f, -0.5f, 15.5f, 15.5f, 0xffffffff);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xffffff00) == 256, "red level 0 plus green level 1 (MAXMIPLEVEL 0 and 1 on two stages): all 256 pixels yellow");
+	}
+	// Magnification and minification kernels apart: at SetLOD(1) the 64-pixel
+	// quad (level 0.0) and the 32-pixel one (1.0) are magnified at level 1, the
+	// 16-pixel one (2.0) minified; level 1 a checker, so the kernel shows.
+	for (int magLinear = 0; magLinear < 2; ++magLinear)
+	{
+		Device &d = c.make(128, 64);
+		const uint32_t maxMip[1] = { 0 };
+		const TextureHandle t = drawMipLadder(d, 1, maxMip, 1, TEXF_POINT);
+		const LockedBox b = d.lockTexture(t, 1, 0, nullptr, 0);
+		for (uint32_t y = 0; y < 32; ++y)
+			for (uint32_t x = 0; x < 32; ++x)
+			{
+				const uint32_t v = ((x ^ y) & 1) ? 0xffe0c020 : 0xff2040a0;
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &v, 4);
+			}
+		d.unlockTexture(t, 1, 0);
+		d.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+		d.setTextureStageState(0, TSS_MAGFILTER, magLinear ? TEXF_LINEAR : TEXF_POINT);
+		d.setTextureStageState(0, TSS_MINFILTER, magLinear ? TEXF_POINT : TEXF_LINEAR);
+		for (int q = 0; q < 4; ++q)
+		{
+			const float x = float(kMipLadderX[q]), size = float(64 >> q);
+			quadTLT(d, x - 0.5f, -0.5f, x + size - 0.5f, size - 0.5f, 0xffffffff);
+		}
+		c.snap(d);
+	}
+	// Cube (8x8, 4 levels) and volume (8x8x8, 4 levels) maps, level k in
+	// kMipColors[k] on every face and slice, on quads of 8, 4 and 2 pixels
+	// (computed levels 0, 1, 2): unclamped, MAXMIPLEVEL 1, SetLOD(2) without a
+	// mip filter.
+	for (int volume = 0; volume < 2; ++volume)
+		for (int mode = 0; mode < 3; ++mode)
+		{
+			Device &d = c.make(16, 8);
+			TextureDesc desc = {};
+			desc.type = volume ? TextureType::Volume : TextureType::Cube;
+			desc.width = desc.height = 8;
+			desc.depth = volume ? 8 : 1;
+			desc.levels = 4;
+			desc.format = FMT_A8R8G8B8;
+			desc.pool = POOL_MANAGED;
+			const TextureHandle t = d.createTexture(desc);
+			for (uint32_t f = 0; f < (volume ? 1u : 6u); ++f)
+				for (uint32_t l = 0; l < 4; ++l)
+				{
+					const Box e = d.levelExtent(t, l);
+					const LockedBox b = d.lockTexture(t, l, f, nullptr, 0);
+					for (uint32_t z = 0; z < e.back; ++z)
+						for (uint32_t y = 0; y < e.bottom; ++y)
+							for (uint32_t x = 0; x < e.right; ++x)
+								std::memcpy(static_cast<uint8_t *>(b.data) + z * b.slicePitch + y * b.pitch + x * 4, &kMipColors[l], 4);
+					d.unlockTexture(t, l, f);
+				}
+			d.setTexture(0, t);
+			d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+			d.setTextureStageState(0, TSS_MIPFILTER, mode == 2 ? TEXF_NONE : TEXF_POINT);
+			d.setTextureStageState(0, TSS_MAXMIPLEVEL, mode == 1 ? 1 : 0);
+			d.setTextureLod(t, mode == 2 ? 2 : 0);
+			struct V3 { float x, y, z, rhw; uint32_t diffuse; float u, v, w; };
+			d.setFvf(FVF_XYZRHW | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+			const float xs[3] = { 0, 8, 12 };
+			for (int q = 0; q < 3; ++q)
+			{
+				const float x0 = xs[q] - 0.5f, s = float(8 >> q), x1 = x0 + s, y1 = s - 0.5f;
+				// Cube: the +z face, directions (-1..1, 1..-1, 1); volume: u, v in 0..1 at w = 0.5.
+				const float lo = volume ? 0.0f : -1.0f, w = volume ? 0.5f : 1.0f;
+				const V3 v[4] = { { x0, -0.5f, 0.5f, 1, 0xffffffff, lo, volume ? 0.0f : 1.0f, w }, { x1, -0.5f, 0.5f, 1, 0xffffffff, 1, volume ? 0.0f : 1.0f, w },
+					{ x0, y1, 0.5f, 1, 0xffffffff, lo, volume ? 1.0f : -1.0f, w }, { x1, y1, 0.5f, 1, 0xffffffff, 1, volume ? 1.0f : -1.0f, w } };
+				d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, v, sizeof(V3));
+			}
+			const Image img = c.snap(d);
+			const int levels[3][3] = { { 0, 1, 2 }, { 1, 1, 2 }, { 2, 2, 2 } };
+			bool ok = true;
+			for (int q = 0; q < 3; ++q)
+				ok = ok && img.at(uint32_t(xs[q]), 0) == kMipColors[levels[mode][q]];
+			char what[120];
+			std::snprintf(what, sizeof(what), "%s map on 8, 4, 2 pixels, %s: levels %d, %d, %d", volume ? "volume" : "cube",
+				mode == 0 ? "unclamped" : mode == 1 ? "MAXMIPLEVEL 1" : "SetLOD(2), no mip filter", levels[mode][0], levels[mode][1], levels[mode][2]);
+			check(ok, what);
+		}
+}
+
 /// Every render target format: cleared, drawn into with blending (DESTALPHA
 /// where there is alpha), read back, locked (its bytes compared), copied and
 /// sampled into the back buffer; a viewport within the target with its own
@@ -2204,6 +2338,7 @@ int main(int argc, char **argv)
 	runScene("cube maps from generated coordinates, volume textures", sceneCubeAndVolume, kExact);
 	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
+	runScene("MAXMIPLEVEL and SetLOD: a clamp, per stage; 2D, cube and volume maps", sceneMipClamp, kExact);
 	runScene("32-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets32,
 		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software device's float blend" });
 	runScene("16-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets16,

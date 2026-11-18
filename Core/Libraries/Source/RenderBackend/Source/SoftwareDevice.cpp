@@ -1913,30 +1913,36 @@ void SoftwareDeviceImpl::sampleStage(uint32_t stage, const float coordIn[4], con
 	const float rho = std::max(rx, ry);
 	float lod = rho > 0.0f ? detmath::log2(rho) : -1000.0f;
 	lod += asFloat(ts[TSS_MIPMAPLODBIAS]);
-	const bool magnify = lod <= 0.0f;
+	// The largest level used (D3D8's MAXMIPLEVEL and SetLOD: a clamp of the
+	// computed level, which stays in level-0 texels), as Wine applies them
+	// (wined3d sampler_desc_from_sampler_states: GL_TEXTURE_BASE_LEVEL =
+	// min(max(MAXMIPLEVEL, SetLOD), last), MAXMIPLEVEL ignored without a mip
+	// filter). GL then measures the level from the base level: magnified at
+	// or below the base, else level max(lod, base).
+	const uint32_t mip = ts[TSS_MIPFILTER];
+	const uint32_t last = t->desc.levels - 1;
+	const uint32_t base = mip == TEXF_NONE ? std::min(last, t->lod) : std::min(last, std::max(t->lod, ts[TSS_MAXMIPLEVEL]));
+	const bool magnify = lod <= float(base);
 	uint32_t filter = magnify ? ts[TSS_MAGFILTER] : ts[TSS_MINFILTER];
 	if (filter >= TEXF_ANISOTROPIC)
 	{
 		filter = TEXF_LINEAR;
 		++m_stats.unsupportedStates;
 	}
-	const uint32_t base = std::min(t->desc.levels - 1, std::max(t->lod, ts[TSS_MAXMIPLEVEL]));
-	const uint32_t last = t->desc.levels - 1;
 	uint32_t level0 = base, level1 = base;
 	float levelBlend = 0.0f;
-	const uint32_t mip = ts[TSS_MIPFILTER];
 	if (!magnify && mip != TEXF_NONE && t->desc.levels > 1)
 	{
 		if (mip == TEXF_POINT)
 		{
 			const float l = std::floor(lod + 0.5f);
-			level0 = level1 = uint32_t(std::min<float>(float(last), float(base) + std::max(0.0f, l)));
+			level0 = level1 = uint32_t(std::min<float>(float(last), std::max(float(base), l)));
 		}
 		else
 		{
-			const float l = std::max(0.0f, lod);
+			const float l = std::max(float(base), lod);
 			const float fl = std::floor(l);
-			level0 = uint32_t(std::min<float>(float(last), float(base) + fl));
+			level0 = uint32_t(std::min<float>(float(last), fl));
 			level1 = std::min(last, level0 + 1);
 			levelBlend = level1 == level0 ? 0.0f : l - fl;
 		}

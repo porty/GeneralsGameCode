@@ -363,15 +363,20 @@ std::string fragmentProgram(const ProgramKey &k)
 	{
 		o.line("in vec4 v_tex%u;", s);
 		if (k.stage[s].texture != TEX_NONE)
+		{
 			o.line("uniform %s u_tex%u;", samplerType(k.stage[s].texture), s);
+			if (k.stage[s].filter & FILTER_MAG_SPLIT)
+				o.line("uniform %s u_texM%u;", samplerType(k.stage[s].texture), s);
+		}
 	}
 	o.line("uniform vec4 u_tfactor, u_fogColor;");
 	o.line("uniform vec3 u_fogParams;");
 	o.line("uniform float u_alphaRef, u_zbias;");
 	o.line("uniform vec4 u_bump[8];");
 	o.line("uniform vec2 u_bumpL[8];");
-	o.line("uniform vec2 u_texSize[8];");
+	o.line("uniform vec3 u_texSize[8];");
 	o.line("uniform float u_lodBias[8];");
+	o.line("uniform float u_base[8];");
 	o.line("layout(location = 0) out vec4 o_color;");
 	o.line("void main() {");
 	o.line(" vec4 diffuse = v_diffuse;");
@@ -392,13 +397,13 @@ std::string fragmentProgram(const ProgramKey &k)
 			o.line("  vec4 coord = vec4(gl_PointCoord, 1.0, 0.0);");
 		else
 			o.line("  vec4 coord = v_tex%u;", s);
-		const bool analytic = st.texture == TEX_2D;
-		if (analytic)
+		// The software device's analytic derivatives (shadePixel), for every
+		// texture type: the coordinate is N / D with N and D linear in screen
+		// space (D the interpolated 1 / w), so dFdx of each is exact: d(N / D)
+		// = (dN - coord dD) / D. (Point sprites: gl_PointCoord's own.)
+		const bool textured = st.texture != TEX_NONE;
+		if (textured)
 		{
-			// The software device's analytic derivatives (shadePixel): the
-			// coordinate is N / D with N and D linear in screen space (D the
-			// interpolated 1 / w), so dFdx of each is exact: d(N / D) = (dN -
-			// coord dD) / D.
 			if (k.points && k.pointSprite)
 				o.line("  vec4 dcx = dFdx(coord), dcy = dFdy(coord);");
 			else
@@ -415,28 +420,54 @@ std::string fragmentProgram(const ProgramKey &k)
 			o.line("  float qv = coord.%c; float r = qv != 0.0 ? 1.0 / qv : 0.0;", comp[q]);
 			for (unsigned c = 0; c < q; ++c)
 			{
-				if (analytic)
+				if (textured)
 					o.line("  dcx.%c = (dcx.%c - coord.%c * r * dcx.%c) * r; dcy.%c = (dcy.%c - coord.%c * r * dcy.%c) * r;",
 						comp[c], comp[c], comp[c], comp[q], comp[c], comp[c], comp[c], comp[q]);
 				o.line("  coord.%c *= r;", comp[c]);
 			}
 		}
-		if (analytic)
+		if (bumpPending)
+			o.line("  coord.xy += bump;");
+		if (textured)
 		{
-			// The level of detail in level-0 texels, plus MIPMAPLODBIAS; GL
-			// takes it from the base level (MAXMIPLEVEL / SetLOD), as the
-			// software device adds it.
-			o.line("  vec2 rxy = vec2(length(dcx.xy * u_texSize[%u]), length(dcy.xy * u_texSize[%u]));", s, s);
+			// The level of detail in level-0 texels (sampleStage): a cube map's
+			// direction derivatives scaled by 0.5 / the major axis, a volume's
+			// with the depth; plus MIPMAPLODBIAS.
+			if (st.texture == TEX_CUBE)
+			{
+				o.line("  vec3 ac = abs(coord.xyz); float ma = ac.x >= ac.y && ac.x >= ac.z ? ac.x : ac.y >= ac.z ? ac.y : ac.z;");
+				o.line("  float fs = ma > 0.0 ? 0.5 / ma : 0.0;");
+				o.line("  vec2 rxy = vec2(length(dcx.xy * fs * u_texSize[%u].xy), length(dcy.xy * fs * u_texSize[%u].xy));", s, s);
+			}
+			else if (st.texture == TEX_3D)
+				o.line("  vec2 rxy = vec2(length(dcx.xyz * u_texSize[%u]), length(dcy.xyz * u_texSize[%u]));", s, s);
+			else
+				o.line("  vec2 rxy = vec2(length(dcx.xy * u_texSize[%u].xy), length(dcy.xy * u_texSize[%u].xy));", s, s);
 			o.line("  float rho = max(rxy.x, rxy.y);");
 			o.line("  float lod = (rho > 0.0 ? log2(rho) : -1000.0) + u_lodBias[%u];", s);
 		}
-		if (bumpPending)
-			o.line("  coord.xy += bump;");
-		switch (st.texture)
+		// MAXMIPLEVEL and SetLOD (u_base: the stage's largest level, Wine's
+		// GL_TEXTURE_BASE_LEVEL, a clamp of the level): magnified at or below
+		// it, else level max(lod, base). Per stage, in the program: a texture
+		// object's base level would be shared by every stage it is bound to.
+		const std::string ss = std::to_string(s);
+		const std::string c = st.texture == TEX_2D ? "coord.xy" : "coord.xyz";
+		const std::string g = st.texture == TEX_2D ? "xy" : "xyz";
+		if (!textured)
+			o.line("  vec4 texel = vec4(1.0);");
+		else
 		{
-		case TEX_2D: o.line("  vec4 texel = textureLod(u_tex%u, coord.xy, lod);", s); break;
-		case TEX_CUBE: case TEX_3D: o.line("  vec4 texel = texture(u_tex%u, coord.xyz);", s); break;
-		default: o.line("  vec4 texel = vec4(1.0);"); break;
+			const std::string minified = (st.filter & FILTER_ANISOTROPIC)
+				? "textureGrad(u_tex" + ss + ", " + c + ", dcx." + g + ", dcy." + g + ")"
+				: "textureLod(u_tex" + ss + ", " + c + ", max(lod, u_base[" + ss + "]))";
+			if (st.filter & (FILTER_MAG_SPLIT | FILTER_ANISOTROPIC))
+			{
+				const std::string mag = (st.filter & FILTER_MAG_SPLIT) ? "u_texM" + ss : "u_tex" + ss;
+				o.line("  vec4 texel = lod <= u_base[%u] ? textureLod(%s, %s, u_base[%u]) : %s;", s, mag.c_str(), c.c_str(), s,
+					minified.c_str());
+			}
+			else
+				o.line("  vec4 texel = %s;", minified.c_str());
 		}
 		if (bumpPending)
 		{

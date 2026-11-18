@@ -50,8 +50,17 @@ struct StageKey
 	uint8_t tciMode;					// TCI_* >> 16 (0 for pretransformed vertices: generation is vertex processing)
 	uint8_t tciSet;						// the low word & 7
 	uint8_t ttffCount;					// 0: no texture matrix
-	uint8_t pad;
+	uint8_t filter;						// FILTER_* bits
 };
+
+enum : uint8_t
+{
+	FILTER_MAG_SPLIT = 1,	// the magnification and minification kernels differ: magnified pixels sample u_texM<stage>
+	FILTER_ANISOTROPIC = 2	// minified pixels through textureGrad (the driver's anisotropic footprint)
+};
+
+/// The texture unit of stage S's magnification sampler (FILTER_MAG_SPLIT).
+const unsigned MAG_UNIT_BASE = 8;
 
 struct ProgramKey
 {

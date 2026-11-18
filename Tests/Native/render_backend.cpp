@@ -661,6 +661,49 @@ void testMipmapsAndTransforms()
 		std::snprintf(what, sizeof(what), "8x8 texture on %ux%u pixels samples level %u", size, size, size == 8 ? 0 : (size == 4 ? 1 : 2));
 		check(img.at(0, 0) == expected, what);
 	}
+	// MAXMIPLEVEL and SetLOD clamp the computed level: D3D8 calls MAXMIPLEVEL
+	// the largest level used, and Wine sets GL_TEXTURE_BASE_LEVEL to
+	// min(max(MAXMIPLEVEL, SetLOD), last), MAXMIPLEVEL ignored without a mip
+	// filter (wined3d sampler_desc_from_sampler_states); GL measures the level
+	// from that base: magnified up to it, else max(level, base). Computed
+	// levels 0-3 on the ladder's four quads (drawMipLadder).
+	{
+		struct Case { uint32_t lod, maxMip, mip; int level[4]; const char *what; };
+		const Case cases[] = {
+			{ 0, 0, TEXF_POINT, { 0, 1, 2, 3 }, "no clamp: levels 0, 1, 2, 3" },
+			{ 1, 0, TEXF_POINT, { 1, 1, 2, 3 }, "SetLOD(1): levels 1, 1, 2, 3 (minified 2x and 4x: 1 and 2, not 2 and 3)" },
+			{ 1, 0, TEXF_LINEAR, { 1, 1, 2, 3 }, "SetLOD(1), linear mips: levels 1, 1, 2, 3" },
+			{ 0, 2, TEXF_POINT, { 2, 2, 2, 3 }, "MAXMIPLEVEL 2: levels 2, 2, 2, 3" },
+			{ 1, 2, TEXF_POINT, { 2, 2, 2, 3 }, "SetLOD(1) and MAXMIPLEVEL 2: the larger, 2" },
+			{ 0, 2, TEXF_NONE, { 0, 0, 0, 0 }, "MAXMIPLEVEL ignored without a mip filter: level 0" },
+			{ 1, 2, TEXF_NONE, { 1, 1, 1, 1 }, "SetLOD(1) without a mip filter: level 1" },
+		};
+		for (const Case &c : cases)
+		{
+			auto d = device(128, 64);
+			const uint32_t maxMip[1] = { c.maxMip };
+			drawMipLadder(*d, c.lod, maxMip, 1, c.mip);
+			const Image img = read(*d);
+			bool ok = true;
+			for (int q = 0; q < 4; ++q)
+				ok = ok && img.at(kMipLadderX[q] + 1, 1) == kMipColors[c.level[q]];
+			char what[160];
+			std::snprintf(what, sizeof(what), "64x64 texture on 64, 32, 16, 8 pixels: %s", c.what);
+			check(ok, what);
+		}
+		// One texture on two stages with MAXMIPLEVEL 0 and 2 (stage 1 adds):
+		// each stage its own clamp (a texture object's GL base level would be
+		// shared).
+		auto d = device(128, 64);
+		const uint32_t maxMip[2] = { 0, 2 };
+		drawMipLadder(*d, 0, maxMip, 2, TEXF_POINT);
+		const Image img = read(*d);
+		const int second[4] = { 2, 2, 2, 3 };
+		bool ok = true;
+		for (int q = 0; q < 4; ++q)
+			ok = ok && img.at(kMipLadderX[q] + 1, 1) == mipSum(q, second[q]);
+		check(ok, "one texture on stages 0 and 1, MAXMIPLEVEL 0 and 2: levels 0+2, 1+2, 2+2, 3+3");
+	}
 	// D3D's 2D texture transform takes its translation from the third row. It
 	// is vertex processing: untransformed (FVF_XYZ) vertices only.
 	auto d = device(2, 2);

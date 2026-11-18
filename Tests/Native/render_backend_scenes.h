@@ -99,6 +99,52 @@ void fillLevel(Device &d, TextureHandle t, uint32_t level, uint32_t argb)
 	d.unlockTexture(t, level, 0);
 }
 
+/// MAXMIPLEVEL and SetLOD: a 64x64 texture whose level k is kMipColors[k],
+/// point-sampled (MIPFILTER as given) on quads of 64, 32, 16 and 8 pixels at x
+/// = 0, 64, 96, 112 of a 128x64 target: computed levels 0, 1, 2 and 3 (exact
+/// powers of two: no rounding tie). STAGES copies of stage 0 (stage s > 0
+/// adds its sample to CURRENT with MAXMIPLEVEL maxMip[s]).
+const uint32_t kMipColors[7] = { 0xff800000, 0xff008000, 0xff000080, 0xff404000, 0xff400040, 0xff004040, 0xff202020 };
+const uint32_t kMipLadderX[4] = { 0, 64, 96, 112 };
+TextureHandle drawMipLadder(Device &d, uint32_t lod, const uint32_t *maxMip, uint32_t stages, uint32_t mipFilter)
+{
+	std::vector<uint32_t> level0(64 * 64, kMipColors[0]);
+	const TextureHandle t = makeTexture(d, 64, 64, level0, 0);
+	for (uint32_t l = 1; l < 7; ++l)
+		fillLevel(d, t, l, kMipColors[l]);
+	d.setTextureLod(t, lod);
+	for (uint32_t s = 0; s < stages; ++s)
+	{
+		d.setTexture(s, t);
+		d.setTextureStageState(s, TSS_COLOROP, s ? TOP_ADD : TOP_SELECTARG1);
+		d.setTextureStageState(s, TSS_COLORARG1, TA_TEXTURE);
+		d.setTextureStageState(s, TSS_COLORARG2, TA_CURRENT);
+		d.setTextureStageState(s, TSS_ALPHAOP, TOP_SELECTARG1);
+		d.setTextureStageState(s, TSS_ALPHAARG1, TA_DIFFUSE);
+		d.setTextureStageState(s, TSS_MIPFILTER, mipFilter);
+		d.setTextureStageState(s, TSS_MAXMIPLEVEL, maxMip[s]);
+		d.setTextureStageState(s, TSS_TEXCOORDINDEX, 0);
+	}
+	for (int q = 0; q < 4; ++q)
+	{
+		const float x = float(kMipLadderX[q]), size = float(64 >> q);
+		quadTLT(d, x - 0.5f, -0.5f, x + size - 0.5f, size - 0.5f, 0xffffffff);
+	}
+	return t;
+}
+
+/// The colour of levels A (stage 0) plus B (stage 1, -1: none), saturated.
+uint32_t mipSum(int a, int b)
+{
+	uint32_t out = 0xff000000;
+	for (int shift = 0; shift < 24; shift += 8)
+	{
+		uint32_t c = (kMipColors[a] >> shift & 0xff) + (b >= 0 ? (kMipColors[b] >> shift & 0xff) : 0);
+		out |= std::min(c, 255u) << shift;
+	}
+	return out;
+}
+
 /// tan(FOVY / 2) for the angles the tests use, as constants (glibc's tanf
 /// results): the pinned images must not depend on the C library's tanf.
 float tanHalf(float fovY)

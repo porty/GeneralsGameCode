@@ -24,6 +24,17 @@ if(TARGET rts_d3d8_shim)
  set_tests_properties(native_d3d8_shim native_d3d8_shim_composite native_d3d8_shim_wrapper PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 
+ # The retail shaders: every compiled .pso / .vso of the archives passes the
+ # shim's token parse, and every engine .nvp / .nvv source with a compiled
+ # counterpart assembles (D3DXAssembleShader) to its retail tokens. The
+ # installs are only read; skipped (77) without them.
+ find_package(Python3 REQUIRED COMPONENTS Interpreter)
+ add_test(NAME native_retail_d3d8_shim_shaders
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/d3d8_shim_shaders.py $<TARGET_FILE:native_d3d8_shim_test>
+   ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_shaders)
+ set_tests_properties(native_retail_d3d8_shim_shaders PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS retail
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+
  # The shim's format tables against WW3D2's formconv.cpp itself, compiled
  # natively against the shim.
  if(RTS_BUILD_ZEROHOUR)

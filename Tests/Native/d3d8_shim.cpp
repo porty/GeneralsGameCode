@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <new>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -2241,6 +2242,189 @@ void testHostileFiles()
 	check(dev->Release() == 0 && d3d->Release() == 0, "released");
 }
 
+// --- The assembler's operand rules, table-driven; and its fuzz -------------------
+//
+// The D3D8 pixel shader reference's source rules per instruction, operand and
+// version (D3DXAssemble.cpp's header lists them), empty write masks, ps.1.4's
+// texld / texcrd selectors, c[n]. Expected tokens worked out by hand from
+// d3d8types.h: a source is 0x80000000 | type << 28 | modifier << 24 |
+// swizzle << 16 | number (t: type 3, r: 0, c: 2, v: 1); .xyz is swizzle 0xa4
+// (x y z z), .xyw 0xf4 (x y w w); _dz is modifier 9, _dw 10.
+
+struct AsmCase
+{
+	const char *src;
+	bool accepted;
+	std::vector<DWORD> tokens;	// when accepted and non-empty: the exact tokens
+	const char *what;
+};
+
+const std::vector<AsmCase> &asmCases()
+{
+	static const std::vector<AsmCase> cases = {
+		// Refused: sources of the wrong class for the instruction (the review's).
+		{ "ps.1.4\ntexld r0, c0\n", false, {}, "ps.1.4 texld of a constant" },
+		{ "ps.1.4\ntexld r0, v0\n", false, {}, "ps.1.4 texld of a color register" },
+		{ "ps.1.4\ntexcrd r0.rgb, c1\n", false, {}, "ps.1.4 texcrd of a constant" },
+		{ "ps.1.4\ntexcrd r0.rgb, r1\n", false, {}, "ps.1.4 texcrd of a temporary (t registers only)" },
+		{ "ps.1.4\nmov r0, t0\n", false, {}, "ps.1.4 arithmetic reading a t register" },
+		{ "ps.1.1\ntex t0\ntexbem t1, c0\n", false, {}, "ps.1.1 texbem of a constant" },
+		{ "ps.1.1\ntex t1\ntexbem t0, t1\n", false, {}, "ps.1.1 texbem t0, t1 (the source numbered above the destination)" },
+		{ "ps.1.1\ntexm3x2pad t1, v0\n", false, {}, "ps.1.1 texm3x2pad of a color register" },
+		{ "ps.1.1\ntex t0\ntexreg2ar t1, r0\n", false, {}, "ps.1.1 texreg2ar of a temporary" },
+		{ "ps.1.1\ntex t0\ntexbem t1, -t0\n", false, {}, "ps.1.1 texbem of a negated source (no modifier but _bx2)" },
+		{ "ps.1.1\ntex t0\ntexbem t1, t0.a\n", false, {}, "ps.1.1 texbem of a swizzled source" },
+		{ "ps.1.1\ntex t0\ntexm3x3pad t1, t0\ntexm3x3pad t2, t0\ntexm3x3spec t3, t0, t1\n", false, {},
+			"ps.1.1 texm3x3spec whose eye-ray vector is not a constant" },
+		// Refused: empty write masks.
+		{ "ps.1.1\nmov r0., r1\n", false, {}, "an empty write mask (mov r0., r1)" },
+		{ "vs.1.1\nmov r0., v0\n", false, {}, "an empty write mask in a vertex shader" },
+		{ "ps.1.1\ndef c0., 1, 1, 1, 1\n", false, {}, "def with an empty write mask" },
+		// Refused: write masks out of order or repeated (p12).
+		{ "vs.1.1\nmov r0.yx, v0\n", false, {}, "a write mask out of order (.yx)" },
+		{ "vs.1.1\nmov r0.xxy, v0\n", false, {}, "a write mask repeating a component (.xxy)" },
+		// Refused: _dz / _dw before ps.1.4 (n46), and where ps.1.4 has none.
+		{ "ps.1.1\ntex t0\nmov r0, t0_dz\n", false, {}, "_dz before ps.1.4" },
+		{ "ps.1.3\ntex t0\nmov r0, t0_dw\n", false, {}, "_dw before ps.1.4" },
+		{ "ps.1.4\nmov r0, r1_dz\n", false, {}, "ps.1.4 _dz on an arithmetic source" },
+		{ "ps.1.4\ntexld r0, t0_dz.xyw\n", false, {}, "ps.1.4 _dz with .xyw" },
+		{ "ps.1.4\ntexld r0, t0_dw.xyz\n", false, {}, "ps.1.4 _dw with .xyz" },
+		{ "ps.1.4\ntexcrd r0.rgb, t0_bx2\n", false, {}, "ps.1.4 texcrd with _bx2 (no modifier but _dz / _dw)" },
+		// Refused: selectors.
+		{ "ps.1.4\ntexld r0, t0.xyy\n", false, {}, "ps.1.4 texld with .xyy (selectors .xyz and .xyw)" },
+		{ "ps.1.4\ntexld r0, t0.xw\n", false, {}, "a two-component swizzle" },
+		{ "ps.1.4\nmov r0, r1.xyz\n", false, {}, "ps.1.4 a selector on an arithmetic source" },
+		{ "ps.1.1\ntex t0\nmov r0, t0.xyz\n", false, {}, "a three-component swizzle before ps.1.4" },
+		{ "ps.1.4\ntexld r0, t0\nphase\ntexld r1, r0.xyw\n", false, {}, "ps.1.4 texld of an r register with .xyw" },
+		// Refused: what ps.1.4 allows in phase 2 only, used in phase 1.
+		{ "ps.1.4\ntexld r1, t0\ntexld r0, r1\nphase\nmov r0, r0\n", false, {}, "ps.1.4 texld of an r register in phase 1" },
+		{ "ps.1.4\nmov r0, v0\nphase\ntexld r1, t0\n", false, {}, "ps.1.4 a color register in phase 1" },
+		{ "ps.1.4\nphase\nphase\n", false, {}, "phase twice" },
+		{ "vs.1.1\nmov r0, c[a0.x+8]\n", false, {}, "relative addressing (c[a0.x + 8])" },
+		// Accepted, with their tokens.
+		{ "ps.1.4\ntexld r0, t0.xyz\n", true, { 0xffff0104, D3DSIO_TEX, 0x800f0000, 0xb0a40000, 0x0000ffff },
+			"ps.1.4 texld r0, t0.xyz (selector .xyz: swizzle 0xa4)" },
+		{ "ps.1.4\ntexcrd r0.rgb, t0_dw.xyw\n", true, { 0xffff0104, D3DSIO_TEXCOORD, 0x80070000, 0xbaf40000, 0x0000ffff },
+			"ps.1.4 texcrd r0.rgb, t0_dw.xyw (_dw 10, selector .xyw: swizzle 0xf4)" },
+		{ "ps.1.4\ntexld r2, t1.xyw_da\n", true, { 0xffff0104, D3DSIO_TEX, 0x800f0002, 0xbaf40001, 0x0000ffff },
+			"ps.1.4 texld r2, t1.xyw_da (the modifier after the selector; _da is _dw)" },
+		{ "ps.1.4\ntexld r0, t0_dz\n", true, { 0xffff0104, D3DSIO_TEX, 0x800f0000, 0xb9e40000, 0x0000ffff },
+			"ps.1.4 texld r0, t0_dz (_dz 9)" },
+		{ "ps.1.4\ntexcrd r1.rgb, t1\ntexld r0, t0\nphase\ntexld r2, r1.xyz\nmul r0, r0, v0\n", true,
+			{ 0xffff0104, D3DSIO_TEXCOORD, 0x80070001, 0xb0e40001, D3DSIO_TEX, 0x800f0000, 0xb0e40000, D3DSIO_PHASE,
+				D3DSIO_TEX, 0x800f0002, 0x80a40001, D3DSIO_MUL, 0x800f0000, 0x80e40000, 0x90e40000, 0x0000ffff },
+			"ps.1.4 phase 2: texld of an r register (.xyz), a color register" },
+		{ "ps.1.4\ntexld r0, t0\nmul r0, r0, v0\n", true, {}, "ps.1.4 without phase: all phase 2 (a color register)" },
+		{ "ps.1.1\ntex t0\ntexbem t1, t0\n", true, { 0xffff0101, D3DSIO_TEX, 0xb00f0000, D3DSIO_TEXBEM, 0xb00f0001, 0xb0e40000, 0x0000ffff },
+			"ps.1.1 texbem t1, t0" },
+		{ "ps.1.1\ntex t0\ntexm3x2pad t1, t0_bx2\ntexm3x2tex t2, t0_bx2\n", true,
+			{ 0xffff0101, D3DSIO_TEX, 0xb00f0000, D3DSIO_TEXM3x2PAD, 0xb00f0001, 0xb4e40000, D3DSIO_TEXM3x2TEX, 0xb00f0002, 0xb4e40000,
+				0x0000ffff },
+			"ps.1.1 texm3x2pad / texm3x2tex of t0_bx2" },
+		{ "ps.1.1\ntex t0\ntexm3x3pad t1, t0\ntexm3x3pad t2, t0\ntexm3x3spec t3, t0, c0\n", true, {},
+			"ps.1.1 texm3x3spec t3, t0, c0" },
+		{ "vs.1.1\ndp4 oPos.x, v0, c[4]\n", true, { 0xfffe0101, D3DSIO_DP4, 0xc0010000, 0x90e40000, 0xa0e40004, 0x0000ffff },
+			"vs.1.1 c[4] is c4" },
+		{ "vs.1.1\nmad oT1.xy, r1.xy, c6.xy, c6.zw\n", true,
+			{ 0xfffe0101, D3DSIO_MAD, 0xe0030001, 0x80540001, 0xa0540006, 0xa0fe0006, 0x0000ffff },
+			"vs.1.1 two-component swizzles replicate their last (.xy 0x54, .zw 0xfe: the retail wave.vso's encoding)" },
+	};
+	return cases;
+}
+
+std::vector<DWORD> assembled(const char *src, size_t len, HRESULT &hr)
+{
+	ID3DXBuffer *b = nullptr, *e = nullptr;
+	hr = D3DXAssembleShader(src, UINT(len), 0, nullptr, &b, &e);
+	std::vector<DWORD> out;
+	if (b)
+	{
+		const DWORD *t = static_cast<const DWORD *>(b->GetBufferPointer());
+		out.assign(t, t + b->GetBufferSize() / 4);
+		b->Release();
+	}
+	if (e)
+		e->Release();
+	return out;
+}
+
+void testAssemblerOperands()
+{
+	for (const AsmCase &c : asmCases())
+	{
+		HRESULT hr = D3D_OK;
+		const std::vector<DWORD> tok = assembled(c.src, std::strlen(c.src), hr);
+		const bool ok = c.accepted ? (hr == D3D_OK && (c.tokens.empty() || tok == c.tokens)) : (hr == D3DXERR_INVALIDDATA && tok.empty());
+		const std::string what = std::string(c.accepted ? "assembles: " : "refused: ") + c.what;
+		check(ok, what.c_str());
+	}
+}
+
+/// The assembler fuzz: every table source, the engine's run-time shaders and
+/// their mutations (characters replaced, inserted and deleted from the
+/// assembly alphabet; a fixed seed): never a crash or a sanitizer report; the
+/// answer D3D_OK or D3DXERR_INVALIDDATA; an accepted shader's tokens pass
+/// the shim's own parse (CreatePixelShader / CreateVertexShader).
+void testAssemblerFuzz(const std::vector<std::string> &engineShaders)
+{
+	std::printf("-- D3DXAssembleShader fuzz\n");
+	std::vector<std::string> seeds = engineShaders;
+	for (const AsmCase &c : asmCases())
+		seeds.push_back(c.src);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	const DWORD decl[] = { D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT4), D3DVSD_END() };
+	const char alphabet[] = "rtvc0123456789._,-+xyzwrgba \n;dszbx2[]";
+	uint32_t seed = 0x2545f491u;
+	auto next = [&seed]() {
+		seed ^= seed << 13;
+		seed ^= seed >> 17;
+		seed ^= seed << 5;
+		return seed;
+	};
+	size_t runs = 0, accepted = 0, badAnswers = 0, badTokens = 0;
+	for (const std::string &base : seeds)
+		for (int m = 0; m < 300; ++m)
+		{
+			std::string text = base;
+			const int edits = 1 + int(next() % 4);
+			for (int e = 0; e < edits && !text.empty(); ++e)
+			{
+				const size_t at = next() % text.size();
+				const char c = alphabet[next() % (sizeof(alphabet) - 1)];
+				switch (next() % 3)
+				{
+				case 0: text[at] = c; break;
+				case 1: text.insert(text.begin() + std::ptrdiff_t(at), c); break;
+				default: text.erase(at, 1); break;
+				}
+			}
+			HRESULT hr = D3D_OK;
+			const std::vector<DWORD> tok = assembled(text.data(), text.size(), hr);
+			++runs;
+			if (hr != D3D_OK && hr != D3DXERR_INVALIDDATA && hr != D3DERR_INVALIDCALL)
+				++badAnswers;
+			if (hr != D3D_OK)
+				continue;
+			++accepted;
+			DWORD h = 0;
+			const bool pixel = !tok.empty() && (tok[0] >> 16) == 0xffff;
+			const HRESULT created = pixel ? dev->CreatePixelShader(tok.data(), &h) : dev->CreateVertexShader(decl, tok.data(), &h, 0);
+			if (FAILED(created))
+				++badTokens;
+			else if (pixel)
+				dev->DeletePixelShader(h);
+			else
+				dev->DeleteVertexShader(h);
+		}
+	std::printf("     %zu sources (%zu seeds), %zu assembled\n", runs, seeds.size(), accepted);
+	check(badAnswers == 0, "every mutated source: D3D_OK or D3DXERR_INVALIDDATA");
+	check(badTokens == 0, "every source assembled passes the shim's token parse (CreatePixelShader / CreateVertexShader)");
+	check(accepted > 0 && accepted < runs, "(the fuzz both assembles and refuses)");
+	dev->Release();
+	d3d->Release();
+}
+
 /// The engine's four run-time pixel shaders (W3DWater.cpp, W3DProfilerFrameCapture.cpp).
 void testAssembler()
 {
@@ -2410,6 +2594,7 @@ void testAssembler()
 		if (e)
 			e->Release();
 	}
+	testAssemblerOperands();
 	// Assembled shaders go to CreatePixelShader as the engine passes them.
 	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
 	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
@@ -2420,6 +2605,7 @@ void testAssembler()
 	out->Release();
 	dev->Release();
 	d3d->Release();
+	testAssemblerFuzz({ trapezoid, river, bump, swizzle });
 }
 
 // --- The composite scene through the shim -------------------------------------------
@@ -2936,8 +3122,60 @@ int runWrapperSequence()
 
 } // namespace
 
+/// --assemble FILE: D3DXAssembleShader of FILE's text; prints the tokens
+/// (hex, one line) or the error. --validate FILE: FILE's tokens (a compiled
+/// .pso / .vso) through CreatePixelShader / CreateVertexShader. For
+/// d3d8_shim_shaders.py (the retail shaders). Exit 0 when assembled /
+/// accepted.
+int shaderTool(const std::string &mode, const std::string &path)
+{
+	std::ifstream f(path, std::ios::binary);
+	const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	if (!f.good() && !f.eof())
+	{
+		std::printf("cannot read %s\n", path.c_str());
+		return 2;
+	}
+	if (mode == "--assemble")
+	{
+		ID3DXBuffer *b = nullptr, *e = nullptr;
+		const HRESULT hr = D3DXAssembleShader(bytes.data(), UINT(bytes.size()), 0, nullptr, &b, &e);
+		if (hr == D3D_OK && b)
+		{
+			const DWORD *t = static_cast<const DWORD *>(b->GetBufferPointer());
+			std::printf("tokens:");
+			for (DWORD i = 0; i < b->GetBufferSize() / 4; ++i)
+				std::printf(" %08x", unsigned(t[i]));
+			std::printf("\n");
+		}
+		else
+			std::printf("refused: %s\n", e ? static_cast<const char *>(e->GetBufferPointer()) : "(no message)");
+		if (b)
+			b->Release();
+		if (e)
+			e->Release();
+		return hr == D3D_OK ? 0 : 1;
+	}
+	std::vector<DWORD> tokens(bytes.size() / 4);
+	std::memcpy(tokens.data(), bytes.data(), tokens.size() * 4);
+	tokens.push_back(0x0000ffff);	// a guard: the parse stops at the file's own END
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	const DWORD decl[] = { D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT4), D3DVSD_END() };
+	DWORD h = 0;
+	const bool pixel = !tokens.empty() && (tokens[0] >> 16) == 0xffff;
+	const HRESULT hr = tokens.size() < 2 ? D3DERR_INVALIDCALL
+		: pixel ? dev->CreatePixelShader(tokens.data(), &h) : dev->CreateVertexShader(decl, tokens.data(), &h, 0);
+	std::printf("%s: %s\n", pixel ? "pixel shader" : "vertex shader", hr == D3D_OK ? "accepted" : "refused");
+	dev->Release();
+	d3d->Release();
+	return hr == D3D_OK ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 3 && (std::string(argv[1]) == "--assemble" || std::string(argv[1]) == "--validate"))
+		return shaderTool(argv[1], argv[2]);
 	std::string mode, golden;
 	for (int i = 1; i < argc; ++i)
 	{

@@ -30,11 +30,27 @@
 // a0, oPos, oFog, oPts, oD, oT (vs); destination write masks (.rgba / .xyzw
 // subsets), _sat and the _x2 / _x4 / _d2 shifts; source negation, 1-
 // (complement), _bias, _bx2, _x2, _dz / _db, _dw / _da, replicate (.r .g .b
-// .a .x .y .z .w) and four-component swizzles; '+' co-issue; ';' and '//'
-// comments; lines separated by newlines (backslash-newline continuations in
-// the engine's C strings are already gone). Not accepted (D3DXERR_INVALIDDATA
-// with a message): macros, relative addressing of constants (c[a0.x]),
-// instructions a version does not have, and before anything is encoded:
+// .a .x .y .z .w) and four-component swizzles (vertex shaders: one to four
+// components, the last replicated: .xy is x y y y), ps.1.4's texld / texcrd
+// selectors (.xyz / .rgb, .xyw / .rga, encoded likewise: x y z z, x y w w; a
+// modifier before or after them: t0_dw.xyw); c[n] for cn;
+// '+' co-issue; ';' and '//' comments; lines separated by newlines
+// (backslash-newline continuations in the engine's C strings are already
+// gone). Not accepted (D3DXERR_INVALIDDATA with a message): macros (#define,
+// #ifdef: the engine's .nvp / .nvv sources are preprocessed before they are
+// assembled), relative addressing of constants (c[a0.x]), instructions a
+// version does not have, empty write masks (r0.), and before anything is
+// encoded: sources of the wrong class for the instruction, the operand and
+// the version (the D3D8 pixel shader reference): ps.1.0-1.3 texture address
+// instructions (texbem, texbeml, texreg2ar / gb / rgb, texm3x2pad / tex /
+// depth, texm3x3pad / tex / spec / vspec, texm3x3, texdp3, texdp3tex) read a
+// t register numbered below their destination (texm3x3spec's second source:
+// a constant), with no modifier but _bx2 and no swizzle; ps.1.4's texld reads
+// a t register, or an r register in phase 2 (selector .xyz only), texcrd a t
+// register, with the selectors above and _dz / _db (with .xyz) or _dw / _da
+// (with .xyw, t registers only); ps.1.4 arithmetic reads r and c registers,
+// v registers in phase 2 only (a shader without phase is all phase 2), never
+// t registers, and no selector or _dz / _dw;
 // register numbers outside the version's ranges (ps.1.0-1.3: r0-r1, t0-t3,
 // v0-v1, c0-c7; ps.1.4: r0-r5, t0-t5; vs.1.x: r0-r11, v0-v15, c0-c95 (the
 // shim's rb::MAX_VERTEX_SHADER_CONSTANTS, D3D8's minimum for vs.1.1), oD0-1,
@@ -50,6 +66,7 @@
 #include "d3dx8core.h"
 #include "Objects.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <string>
@@ -161,7 +178,12 @@ struct Assembler
 {
 	bool pixel = false;
 	int minor = 0;
-	DWORD destType = 0;	// the last destination's register type
+	DWORD destType = 0;	// the last destination's register type and number
+	DWORD destNumber = 0;
+	int swizzleLength = 0;	// the last source's swizzle components (0: none)
+	bool phaseSeen = false;	// ps.1.4: after the phase instruction
+	int phase2Line = 0;		// ps.1.4: the first line using what only phase 2 may (0: none)
+	std::string phase2What;
 	std::vector<DWORD> tokens;
 	std::string error;
 
@@ -203,6 +225,14 @@ struct Assembler
 			if (n.compare(0, 2, "od") == 0) { type = D3DSPR_ATTROUT; return num(2, number); }
 			if (n.compare(0, 2, "ot") == 0) { type = D3DSPR_TEXCRDOUT; return num(2, number); }
 			if (n == "a0") { type = D3DSPR_ADDR; number = 0; return true; }
+		}
+		// c[n]: the constant cn (c[a0.x + n], relative addressing, is refused:
+		// the brackets must hold a number only).
+		if (n.size() > 3 && n[0] == 'c' && n[1] == '[' && n.back() == ']')
+		{
+			n = "c" + n.substr(2, n.size() - 3);
+			if (n.size() == 1)
+				return false;
 		}
 		switch (n.empty() ? 0 : n[0])
 		{
@@ -291,6 +321,8 @@ struct Assembler
 				mask |= DWORD(D3DSP_WRITEMASK_0) << c;
 				last = c;
 			}
+			if (mask == 0)
+				return fail(line, "empty write mask in '" + text + "'");
 			text.erase(dot);
 		}
 		DWORD type = 0, number = 0;
@@ -299,12 +331,14 @@ struct Assembler
 		if (!inRange(line, text, type, number))
 			return false;
 		destType = type;
+		destNumber = number;
 		out = 0x80000000u | type | number | mask | modifiers;
 		return true;
 	}
 
 	bool source(int line, std::string text, DWORD &out)
 	{
+		swizzleLength = 0;
 		DWORD mod = D3DSPSM_NONE;
 		bool negate = false, complement = false;
 		if (!text.empty() && text[0] == '-')
@@ -321,14 +355,17 @@ struct Assembler
 			const size_t us = sw.find('_');
 			if (us != std::string::npos)
 				suffix = sw.substr(us), sw.erase(us);
+			// One to four components, the last replicated (vs.1.1's .xy is
+			// x y y y, as the retail wave.vso encodes it); pixel shaders take
+			// one or four, and three as ps.1.4's texld / texcrd selectors
+			// (checkSource).
 			int c[4];
-			if (sw.size() == 1)
-				c[0] = c[1] = c[2] = c[3] = component(char(std::tolower(static_cast<unsigned char>(sw[0]))));
-			else if (sw.size() == 4)
+			if (!sw.empty() && sw.size() <= 4)
 				for (int i = 0; i < 4; ++i)
-					c[i] = component(char(std::tolower(static_cast<unsigned char>(sw[size_t(i)]))));
+					c[i] = component(char(std::tolower(static_cast<unsigned char>(sw[std::min(size_t(i), sw.size() - 1)]))));
 			else
 				return fail(line, "invalid swizzle '." + sw + "'");
+			swizzleLength = int(sw.size());
 			swizzle = 0;
 			for (int i = 0; i < 4; ++i)
 			{
@@ -393,6 +430,88 @@ struct Assembler
 		if (minor == 4)
 			return type == D3DSPR_TEMP;	// texld, texcrd, texdepth and arithmetic write r registers
 		return texOp ? type == D3DSPR_TEXTURE : (type == D3DSPR_TEMP || type == D3DSPR_TEXTURE);
+	}
+
+	/// Whether SRC (a source token) may be operand INDEX of OP in this
+	/// version (the D3D8 pixel shader reference; the header lists the rules).
+	bool checkSource(int line, const Op &op, int index, DWORD src, const std::string &text)
+	{
+		if (!pixel)
+			return true;	// vertex shaders: source() checked the classes; any swizzle
+		if (swizzleLength == 2)
+			return fail(line, "'" + text + "': invalid swizzle (pixel shaders: one or four components)");
+		const DWORD type = src & D3DSP_REGTYPE_MASK, number = src & D3DSP_REGNUM_MASK;
+		const DWORD mod = src & D3DSP_SRCMOD_MASK, swizzle = src & D3DSP_SWIZZLE_MASK;
+		const bool tReg = type == D3DSPR_TEXTURE, rReg = type == D3DSPR_TEMP;
+		const bool divide = mod == D3DSPSM_DZ || mod == D3DSPSM_DW;
+		const DWORD xyz = 0xa4u << D3DSP_SWIZZLE_SHIFT, xyw = 0xf4u << D3DSP_SWIZZLE_SHIFT;
+		const std::string where = "'" + text + "' as source " + std::to_string(index + 1) + " of '" + op.name + "'";
+		if (minor == 4)
+		{
+			if (op.opcode == D3DSIO_TEX || op.opcode == D3DSIO_TEXCOORD)	// texld, texcrd
+			{
+				if (!tReg && !(rReg && op.opcode == D3DSIO_TEX))
+					return fail(line, where + ": " + (op.opcode == D3DSIO_TEX ? "texld reads t registers (r registers in phase 2)"
+						: "texcrd reads t registers"));
+				const bool sel = swizzleLength == 0 || (swizzleLength == 3 && (swizzle == xyz || swizzle == xyw));
+				if (!sel)
+					return fail(line, where + ": the selectors are .xyz and .xyw");
+				if (rReg && swizzleLength && swizzle != xyz)
+					return fail(line, where + ": an r register is read .xyz");
+				if (mod == D3DSPSM_DZ && swizzleLength && swizzle != xyz)
+					return fail(line, where + ": _dz goes with .xyz");
+				if (mod == D3DSPSM_DW && ((swizzleLength && swizzle != xyw) || !tReg))
+					return fail(line, where + ": _dw goes with .xyw, on a t register");
+				if (mod != D3DSPSM_NONE && !divide)
+					return fail(line, where + ": no modifier but _dz / _dw");
+				if (rReg)
+					phase2Only(line, "texld of an r register");
+				return true;
+			}
+			// Arithmetic (and bem): r and c registers, v in phase 2; never t.
+			if (tReg)
+				return fail(line, where + ": ps.1.4 arithmetic does not read t registers (texcrd / texld first)");
+			if (divide)
+				return fail(line, where + ": _dz / _dw only on texld / texcrd sources");
+			if (swizzleLength == 3)
+				return fail(line, where + ": selectors only on texld / texcrd sources");
+			if (type == D3DSPR_INPUT)
+				phase2Only(line, "a v register");
+			return true;
+		}
+		if (swizzleLength == 3)
+			return fail(line, where + ": invalid swizzle");
+		const bool texAddress = op.opcode == D3DSIO_TEXBEM || op.opcode == D3DSIO_TEXBEML || op.opcode == D3DSIO_TEXREG2AR
+			|| op.opcode == D3DSIO_TEXREG2GB || op.opcode == D3DSIO_TEXREG2RGB || op.opcode == D3DSIO_TEXM3x2PAD
+			|| op.opcode == D3DSIO_TEXM3x2TEX || op.opcode == D3DSIO_TEXM3x2DEPTH || op.opcode == D3DSIO_TEXM3x3PAD
+			|| op.opcode == D3DSIO_TEXM3x3TEX || op.opcode == D3DSIO_TEXM3x3SPEC || op.opcode == D3DSIO_TEXM3x3VSPEC
+			|| op.opcode == D3DSIO_TEXM3x3 || op.opcode == D3DSIO_TEXDP3 || op.opcode == D3DSIO_TEXDP3TEX;
+		if (!texAddress)
+			return true;	// ps.1.0-1.3 arithmetic: r, t, c and v registers
+		if (op.opcode == D3DSIO_TEXM3x3SPEC && index == 1)
+		{
+			if (type != D3DSPR_CONST || mod != D3DSPSM_NONE || swizzleLength)
+				return fail(line, where + ": the eye-ray vector is a constant register");
+			return true;
+		}
+		if (!tReg)
+			return fail(line, where + ": texture address instructions read t registers");
+		if (number >= destNumber)
+			return fail(line, where + ": the source's t register must be numbered below the destination's");
+		if ((mod != D3DSPSM_NONE && mod != D3DSPSM_SIGN) || swizzleLength)
+			return fail(line, where + ": no modifier but _bx2, no swizzle");
+		return true;
+	}
+
+	/// Notes the first use of what ps.1.4 allows in phase 2 only; the phase
+	/// instruction refuses the shader if one came before it.
+	void phase2Only(int line, const std::string &what)
+	{
+		if (!phaseSeen && phase2Line == 0)
+		{
+			phase2Line = line;
+			phase2What = what;
+		}
 	}
 
 	bool statement(int line, std::string text)
@@ -529,6 +648,14 @@ struct Assembler
 		const size_t params = (found->noDest ? 0 : 1) + size_t(found->sources);
 		if (words.size() - 1 != params)
 			return fail(line, "'" + std::string(found->name) + "' takes " + std::to_string(params) + " parameter(s)");
+		if (found->opcode == D3DSIO_PHASE)
+		{
+			if (phaseSeen)
+				return fail(line, "phase given twice");
+			if (phase2Line)
+				return fail(phase2Line, phase2What + " in phase 1 (before phase)");
+			phaseSeen = true;
+		}
 		tokens.push_back(found->opcode | (coissue ? D3DSI_COISSUE : 0));
 		if (!found->noDest)
 		{
@@ -544,7 +671,7 @@ struct Assembler
 		for (int i = 0; i < found->sources; ++i)
 		{
 			DWORD src = 0;
-			if (!source(line, words[size_t(2 + i)], src))
+			if (!source(line, words[size_t(2 + i)], src) || !checkSource(line, *found, i, src, words[size_t(2 + i)]))
 				return false;
 			tokens.push_back(src);
 		}

@@ -3045,8 +3045,8 @@ build/b29-runs/home for every run; the installs were only read.
 | Pin | Before | After | Why |
 | --- | --- | --- | --- |
 | composite | 69054d2d8f30298b 22e0c063eb956135 | unchanged | R5G6B5, no DXT; the libm-free log2 moved no quantized pixel; the recorder rewrite left the stream byte-identical |
-| retail_zh_PMFireHydrt | cd1e6cda3e28a4fc 0d8bc54eda6b9d18 | e3380c8614ff579f d832cf2cfb1bce49 | DXT rounding (item 9): 1235 of 16384 pixels differ, by one step in one channel at most; the stream differs only in its readPixels line, which carries the image hash |
-| retail_generals_PMFireHydrt2 | 98ef7a5beeb71538 d822a1f0b2eb5208 | 9f5d99f8a7f91daa 408c8b50aa4b5aab | the same: 689 pixels, at most one step |
+| retail_zh_PMFireHydrt | cd1e6cda3e28a4fc 0d8bc54eda6b9d18 | e3380c8614ff579f d832cf2cfb1bce49 | DXT rounding (item 9): 1235 of 16384 pixels differ, each channel by one step at most (corrected in batch 30: 166 of them in two or three channels, not "in one channel at most"); the stream differs only in its readPixels line, which carries the image hash |
+| retail_generals_PMFireHydrt2 | 98ef7a5beeb71538 d822a1f0b2eb5208 | 9f5d99f8a7f91daa 408c8b50aa4b5aab | the same: 689 pixels, each channel by one step at most (57 in two or three channels) |
 
 No other change moved a pin; the bit patterns of the deterministic math
 at six arguments are pinned in native_render_backend (new).
@@ -3112,4 +3112,179 @@ same in the three trees with the option on (GCC debug and -O2, Clang).
 - Nothing is wired to the renderer yet; the next step is in the design's
   section 8 (real D3D8 headers, the two `_WIN32` guards, `osdep.h`; then the
   24 units the probe lists; then the adapter).
+- No GPU, no Direct3D 8 reference images; arm64 not run.
+
+## Batch 30: the review fixes for batch 29, the renderer backend (2026-11-18)
+
+Fable 5.2 reviewed batch 29 (467a4f9eb..c41b7f48b, merged as 15155a7a1),
+and Astra's partial review (cut off) independently found three of the same
+memory-safety problems (compressed render targets, the projected texcoord
+count, the overlapping same-texture copy). All fourteen findings are fixed
+or answered here, each with a check that fails on the code before it (the
+failing output of each new hostile case on the batch 29 library, under GCC
+and Clang ASan+UBSan and GCC -O2, is kept in build/b30-runs/prefix/). New
+files, Tests/Native and docs only; HOME and XDG_* in build/b30-runs/home for
+every run; the installs were only read. Commits ac515881c..6d3e46df5.
+
+| # | Finding | Fix | Check failing before |
+| --- | --- | --- | --- |
+| 1 | `TTFF` count byte unchecked into the `PROJECTED` divide (`coord[count - 1]` of a `float[4]`) | counts 5-255 are `DISABLE`, the `PROJECTED` bit kept (D3D8 defines `COUNT1`-`COUNT4`) (21dfdfc8b) | `--hostile ttff-count`: UBSan "index 254 out of bounds for type 'float [4]'" (GCC, Clang); SEGV at -O2 (not "stack smashing" here, the same overflow) |
+| 2 | `vertexRangeFits` multiplied an unchecked 32-bit stride into a wrapping product | `Source/Validation.h`, shared by device and recorder: strides above the new `caps().maxStreamStride` (256; the largest FVF vertex is 184 bytes) refused, ranges compared by division, indexed scratch sized by the index count, never `vertexCount`; an index buffer as the stream, a vertex buffer as indices, an index whose vertex leaves the buffer refused (8a3149858) | `--hostile stride-wrap`: ASan heap-buffer-overflow (GCC), UBSan pointer overflow (Clang), SEGV at -O2 (the review's three probes in sequence); each alone (prefix/stride3-prefix-*.log): heap-buffer-overflow, heap-buffer-overflow, ASan out of memory allocating 0xcbffffff34 bytes; refused now |
+| 3 | render targets of any format, type and with `USAGE_DEPTHSTENCIL` created and bound | `createTexture`: a render target is 2D, of a format `canEncode` writes, never also a depth surface; a depth surface is 2D of a supported depth format; `setRenderTarget` refuses a non-target, a colour texture as depth, a depth surface smaller than the target; `clear` and draws check the target (`renderable()`) (21dfdfc8b) | `--hostile render-target-format`: ASan stack-buffer-overflow (GCC, Clang), SEGV at -O2 |
+| 4 | `copyTexture` onto its own level: memcpy with overlap | refused (CopyRects copies between two surfaces; another level of the texture still works) (21dfdfc8b) | `--hostile copy-overlap`: ASan memcpy-param-overlap; the check fails at -O2 |
+| 5 | the device returned from `drawPrimitiveUP` before unbinding stream 0; the recorder always unbound | the device unbinds first, whatever becomes of the draw (8a3149858) | `--hostile up-unbinds`: the device drew from the old buffer after a line, an invalid and an empty UP draw (all three builds) |
+| 6 | the recorder's second buffer lock erased (refused) or overwrote (nested) the first lock's state | buffer locks nest in device and recorder (a stack per buffer, each unlock ends the innermost); a refused lock changes nothing (8a3149858) | `--hostile recorder-nested-locks`: the unlock digested nothing, the device never got the bytes |
+| 7 | destroy: the recorder unbound any id, the device returned early for ids beyond its table | a destroy unbinds its handle wherever bound, whether or not it names a resource, in both (8a3149858) | `--hostile recorder-destroy-unbound`: the device sampled the texture later created under that number (red, not the unbound white) |
+| 8 | the recorder digested n * stride, the device read (n - 1) * stride + the FVF's size | both use (n - 1) * stride + the FVF's size (Device.h states it: D3D8 documents no size; Wine's d3d8 copies n * stride from a UP pointer, so portable callers provide that) (8a3149858) | `--hostile padded-stride`: ASan heap-buffer-overflow in fnv1a64 (GCC, Clang); geometry 0 for a draw the device took (-O2) |
+| 9 | the recorder's texture lock key collided for level >= 256; `DISCARD \| READONLY` zero-filled the copy without copying back; the state digest left out the depth-stencil target and shaders | full (texture, face, level) keys, only granted locks stored; a texture level locked once at a time in the device (Wine: "already mapped"); `DISCARD \| READONLY` refused by the device; a `DISCARD` buffer lock zero-fills only its range; the digest covers depth-stencil target and shader bindings, `DrawRecord` carries them and stream, stride, indices, base vertex (8a3149858) | `--hostile recorder-lock-keys`: face 1's unlock digested nothing |
+| 10 | d3d8_stub_probe.py counted CMake's PCH unit; the design's "109 plus the one it excludes for Miles" and attribution of the last 24 | the PCH unit left out; section 8 rewritten: 42/42/44/44 and 85 of 109 (release and default trees; 83 with `RTS_BUILD_OPTION_DEBUG`, GCC or Clang); five of the 24 are the stubs' gaps (9f69dd4f7, docs) | the old script printed 86 of 110 at stage 4 |
+| 11 | DetMath.h claimed the same bits on every IEEE-754 platform; cos 72.8 ulp off at -39086.125 | `#error` unless `FLT_EVAL_METHOD` is 0; cos reduced by quadrant (Cody-Waite) beyond [-pi, pi], within half an ulp of `cosl` for every float with \|x\| <= 1.6e6 (exhaustively), bounded beyond (`fmod`) (ac515881c, 871387351) | native_render_backend's new check (cos(-39086.125) is `cosl` rounded, huge arguments in [-1, 1]) fails on batch 29's DetMath and on ac515881c's (UBSan float-cast-overflow, found by the fuzz test) |
+| 12 | render_backend_no_libm.sh's pattern missed asinh, acosh, atanh, erf, gamma | an allowlist of the IEEE-exact functions over the names libm exports; `native_render_backend_no_libm_self_test` (d85ea4280) | the old script passed a library calling asinh, acosh, atanh, erf, lgamma, tgamma (exit 0) |
+| 13 | `setClipPlane(i, nullptr)`, `readPixels(t, nullptr, ...)` SEGV | refused; the recorder logs a null plane and does not read null or out-of-register-file shader constants (21dfdfc8b) | `--hostile null-pointers`: UBSan null load (GCC), null to memcpy (Clang), SEGV at -O2 |
+| 14 | wording and test hygiene | batch 29's pins table corrected (below); the recorder's queries listed (Recorder.cpp, design section 6) instead of "reads nothing back"; retail_render.cpp checks readPixels and both writes, render_backend.cpp's `read()` checks readPixels (6d3e46df5) | none (wording; the checks are new) |
+
+### The fuzz test
+
+`native_render_backend_fuzz` (`Tests/Native/render_backend_fuzz.cpp`,
+295c37bee): 200 seeds of 5000 calls, each seed's sequence fixed by
+splitmix64, every `rb::Device` method with random and hostile arguments
+(the wrapping strides and counts above, huge offsets, levels, faces and
+extents, null pointers, unknown enumerators, nested and outstanding locks,
+locks of destroyed textures) mixed with drawable state, run in lockstep on
+a bare software device and on a `Recorder` over a second one. Checked: no
+ASan/UBSan report (the test sizes every pointer as Device.h requires;
+user-pointer vertices are heap arrays of exactly the bytes a draw reads);
+at every draw the `DrawRecord`'s bindings, render and stage states against
+the device's (`SoftwareDevice::bindings()`, new) and geometry 0 exactly
+when the device refused the draw; the two devices' answers call by call
+and their stats after every call, their images at the end; a coverage
+floor. Per run: 140,305 draws (35,476 with geometry, 102,161 refused),
+10,437 triangles rasterized, 130,118 pixels written, 22,435 locks granted,
+147,808 refused; 1 s at -O1, 3 s with ASan+UBSan at -O1, about 6 s in the
+debug ASan tree. A buffer lock left outstanding across a draw is the
+caller's error (the bare and recorded devices differ there by design: the
+recorder's copy reaches its target at the unlock), so the test unlocks
+those before each draw.
+
+Reverting one batch 30 fix at a time (build/b30-quick/mut/, GCC
+ASan+UBSan, all 200 seeds):
+
+| Reverted | Result |
+| --- | --- |
+| `TTFF` count | UBSan index out of bounds |
+| stride cap | ASan global-buffer-overflow |
+| render target formats (`createTexture` only) | passes: `setRenderTarget`'s own check still refuses them |
+| render target formats, both checks | ASan heap-buffer-overflow |
+| overlapping copy | ASan memcpy-param-overlap |
+| `drawPrimitiveUP` unbinding | seed 1, call 222: the record's bindings differ from the device's |
+| destroy of a not-yet-created handle | seed 3, call 195: bindings differ |
+| the recorder's lock stack | seed 30: a refused draw recorded with geometry |
+| the recorder's n * stride digest | ASan heap-buffer-overflow |
+| per-index check | ASan heap-buffer-overflow |
+| `DISCARD \| READONLY` | seed 4: a refused draw recorded with geometry |
+| null clip plane | UBSan null load |
+| a second texture lock granted | passes: a rule, no memory effect (the hostile case checks it) |
+| the recorder forgetting locks of destroyed textures | passes: not observable (its own queries answer an empty extent for a destroyed texture, so its unlock reads nothing) |
+
+Its first run of the finished library found an overflow in batch 30's own
+cos (a light's theta of 1e30: `int64_t(k)`; Clang's UBSan, GCC's does not
+check float-to-integer casts by default), fixed in 871387351.
+
+### Pins
+
+| Pin | Before | After | Why |
+| --- | --- | --- | --- |
+| composite | 69054d2d8f30298b 22e0c063eb956135 | 69054d2d8f30298b bbe4fb0ed67ee0c9 | the state digest covers the depth-stencil target and shaders (item 9): the stream differs only in its four draws' `state=` lines; the image is byte-identical |
+| retail_zh_PMFireHydrt | e3380c8614ff579f d832cf2cfb1bce49 | e3380c8614ff579f 52aa0279d3912821 | the same: one `state=` line |
+| retail_generals_PMFireHydrt2 | 9f5d99f8a7f91daa 408c8b50aa4b5aab | 9f5d99f8a7f91daa cc2cfaad9ec1d023 | the same |
+
+No image pin moved; the `DetMath` bit patterns at the six pinned arguments
+did not move (cos keeps its [-pi, pi] path). Batch 29's table said its DXT
+rounding changed pixels "by one step in one channel at most"; batch 28's and
+batch 30's images compared channel by channel: Zero Hour 1235 pixels, 1069
+in one channel, 162 in two, 4 in three; Generals 689, 632, 53, 4; every
+channel by one step at most (corrected in that table).
+
+### Not changed, or changed differently from the review's words
+
+- x87 (11): the review said cos differs under `g++ -m32` (x87) even on
+  [-10, 10]. Not reproduced: every 7th float in [-10, 10] (312 million)
+  gave the same cos bits under GCC -m32 at -O0 and -O2 (`FLT_EVAL_METHOD`
+  2), with -std=c++17 and gnu++17, Clang -m32 with and without
+  `-mfpmath=387 -mno-sse`, and x86-64; samples of log2, exp2, exp, cos over
+  [-200, 200] and pow on a grid agreed too, and batch 29's composite pin
+  held under GCC -m32. The `#error` stays: nothing established the claim
+  there, and double rounding can differ.
+- drawPrimitiveUP (5): the review said D3D8's DrawPrimitiveUP unbinds stream
+  0 and the index buffer. The D3D8 documentation says stream 0 for
+  DrawPrimitiveUP; the index buffer is unbound by DrawIndexedPrimitiveUP,
+  which the interface does not have (the engine does not call it). Device
+  and recorder unbind stream 0.
+- Padded strides (8): the rule chosen is (n - 1) * stride + the FVF's size
+  (what the device reads), not n * stride: with it the recorder never reads
+  past what the device reads, and the review's reproducing array (exactly
+  the bytes the device reads) stays a valid caller.
+- Destroy (7): the device unbinds any nonzero handle (rather than the
+  recorder asking the device whether a handle is live).
+- Locks (6, 9): buffers nest (as D3D8 and Wine count them), texture levels
+  lock once (Wine refuses a mapped sub-resource); the recorder follows
+  both.
+- The probe (10): "compiler-dependent" is configuration-dependent: a Clang
+  release tree gives 85 like GCC's; both ASan trees give 83 because
+  `RTS_BUILD_OPTION_DEBUG` compiles assertion bodies. One of those,
+  `sphereobj.cpp:1673` (`WWASSERT(((int)out) == ((int)(tri_poly +
+  face_ct)))`), truncates pointers on 64-bit debug builds; not changed
+  (Windows text).
+- Null pointers (13): the interface's void methods refuse silently (no
+  state change); there is no `HRESULT` to return.
+
+### Windows text
+
+Only new files (`Source/Validation.h`, the fuzz and libm-probe tests),
+files of the default-off render backend, Tests/Native and docs changed.
+MinGW i686 `-E -P` of all 2035 units of the debug tree (build/b23-mingw)
+and the release tree (build/b14-mingw-rel), both reconfigured at 15155a7a1
+with the generated files made once (`check_git core_browserdispatchwin
+core_browserenginewin`), hashed at 15155a7a1 and at 6d3e46df5 in the same
+trees: all preprocess, all identical apart from the two WinMain units of
+each tree (same sizes, `__TIME__`); compile_commands.json unchanged after
+reconfiguring at 6d3e46df5.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh` at 6d3e46df5 (the last code commit; the docs
+commit after it changes no unit) in new trees build/b30-{asan,clang,rel,tsan}
+(`linux-amd64-asan`, `linux-amd64-clang-asan`, `linux-amd64-release`,
+`linux-amd64-tsan` with `-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/b30-default
+(`linux-amd64-experimental`, every option off but the foundation tests);
+HOME and XDG_* in build/b30-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 103 of 103 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 103 of 103 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 106 of 106 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+103 = batch 29's 101 + `native_render_backend_fuzz` +
+`native_render_backend_no_libm_self_test`; 106 = 104 + the same two. The
+pins are the same in the three trees with the option on.
+
+Outside ctest: every new hostile case on the batch 29 library and on each
+intermediate commit (quick GCC/Clang ASan+UBSan and GCC -O2 builds of the
+library and the test, build/b30-quick and build/b30-runs/commit/); cos
+exhaustively against `cosl` (build/b30-quick/detmath/); the stub probe in
+the GCC ASan, Clang ASan, GCC release, default and a configure-only Clang
+release tree (build/b30-runs/probe/).
+
+### Not done, and what is next
+
+- Not reviewed.
+- Nothing is wired to the renderer yet; the next step is unchanged (the
+  design's section 8: real D3D8 headers, the two `_WIN32` guards,
+  `osdep.h`; then the nineteen units; then the adapter).
 - No GPU, no Direct3D 8 reference images; arm64 not run.

@@ -5,7 +5,9 @@ Written 2026-11-07 so work could continue on a larger machine; refreshed
 (the SDL3/OpenAL phase 1 devices), which were written on side branches in
 parallel with batches 23-24, batch 27 (the review fixes for those), batch 28
 (the renderer backend interface, on the side branch
-`t3/renderer-backend-design`) and batch 29 (its review fixes, same branch). Read this first, then `headless-milestone.md`
+`t3/renderer-backend-design`), batch 29 (its review fixes, same branch,
+merged) and batch 30 (the review fixes for batch 29, on this branch). Read
+this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
 13, apart from batch 26's device rows), `native-compile-coverage.md` and
@@ -145,21 +147,42 @@ over synthetic scenes, against MinGW's `<d3d8.h>` and over a retail W3D
 model with its DXT5 texture. Nothing renders through it yet. Batch 29 fixed
 the review's twelve findings (D3D8 rules for pretransformed vertices,
 lighting without normals and fog; argument validation; the recorder's
-copies of buffers and state; no libm behind the pins; the SDK's DXT
-rounding, which moved the two retail pins by one step in some pixels) and
-measured what a native `d3d8.h` buys: 86 of `z_ww3d2`'s 110 units compile
-with real D3D8/D3DX declarations once two `_WIN32`-only `To_D3DMATRIX`
-guards and an `osdep.h` are answered (0 today with the PCH); the other 24
-need GDI text, DDS caps without DirectDraw, the browser, frame capture and
-CRT names (`renderer-backend-design.md`, section 8).
+copies of buffers and state; no transcendental libm behind the pins; the
+SDK's DXT rounding, which moved the two retail image pins by one step per
+channel in some pixels) and measured what a native `d3d8.h` buys. Batch 30
+fixed the batch 29 review's findings (Fable 5.2, Astra): memory safety for
+any caller argument (texture transform counts, wrapping strides, render
+target formats, overlapping copies, null pointers), the device and the
+recorder deciding every draw, lock and destroy alike through shared
+checks (`Source/Validation.h`), cos accurate and bounded for any argument
+and `FLT_EVAL_METHOD` 0 required, an allowlist for the C library math the
+library may call, and a deterministic Device + Recorder fuzz test
+(`native_render_backend_fuzz`, 200 seeds x 5000 calls, seconds). The
+stream pins moved (the state digest covers the depth-stencil target and
+shaders now), no image pin. With the probe corrected (it counted CMake's
+PCH unit): 85 of `z_ww3d2`'s 109 units compile with real D3D8/D3DX
+declarations once two `_WIN32`-only `To_D3DMATRIX` guards and an `osdep.h`
+are answered (83 with `RTS_BUILD_OPTION_DEBUG`; 0 today with the PCH); of
+the other 24, five stop at the stubs' own gaps and nineteen need GDI text,
+DDS caps without DirectDraw, the browser, frame capture, Miles, `HIWORD`/
+`ZeroMemory` and CRT names (`renderer-backend-design.md`, section 8).
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 30 (2026-11-18): the batch 29 review findings (Fable 5.2, Astra's partial
+  review): `TTFF` counts above 4, strides wrapping the range check, render
+  targets the pixel stage cannot write, overlapping copies, null pointers;
+  `drawPrimitiveUP` unbinding, nested and refused locks, destroying
+  not-yet-created handles, padded strides, lock keys, `DISCARD | READONLY`
+  and the state digest, all decided alike by device and recorder; cos;
+  `FLT_EVAL_METHOD`; the libm allowlist; the stub probe's PCH unit; a fuzz
+  test; checked writes in retail_render.cpp.
 - 29 (2026-11-18): the batch 28 review findings (Fable 5.2): pretransformed
   vertices skip texture transforms and generation, lighting without normals,
   fog on |z| and table fog on w or z, `BOTHSRCALPHA`; argument validation
-  (hostile-argument tests under ASan/UBSan); the recorder reading nothing
-  back from its target; libm-free math; the SDK's DXT rounding (retail pins
+  (hostile-argument tests under ASan/UBSan); the recorder keeping its own
+  copies of buffers and state (no read locks of its target, no state
+  queries per draw); no transcendental libm; the SDK's DXT rounding (retail pins
   moved); caps fields, field offsets, `SetVertexShader` codes;
   retail_render.sh's quoting and output directory; d3d8_usage.py by
   receiver; the stub-header probe (on `t3/renderer-backend-design`).
@@ -214,6 +237,9 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 30: see `headless-milestone.md`, batch 30, for the counts
+(build/b30-* trees; two more tests with the render backend on:
+`native_render_backend_fuzz`, `native_render_backend_no_libm_self_test`).
 Tests at batch 29 (ca2d33551, the batch 28 trees rebuilt): see
 `headless-milestone.md`, batch 29, for the counts (four more tests with the
 render backend on: `native_render_backend_no_libm`,
@@ -420,13 +446,14 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: review batch 29 first. Then the native D3D8 headers (real
+0. Renderer: review batch 30 first. Then the native D3D8 headers (real
    declarations, `D3DFORMAT` keeping its D3D values and translated through
    formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in
    matrix4.h/matrix3d.h widened and the `_UNIX` `osdep.h` include answered
    (shared text: check with the Windows `-E -P` comparison), measured with
-   `Tests/Native/tools/d3d8_stub_probe.py` (86 of 110 expected, then the 24
-   listed in renderer-backend-design.md section 8); then the adapter over
+   `Tests/Native/tools/d3d8_stub_probe.py` (85 of 109 expected in a release
+   tree, more once real headers fill the stubs' five gaps, then the
+   nineteen listed in renderer-backend-design.md section 8); then the adapter over
    `rb::Device` (shader handles encoded by `vertexShaderCode`, texture locks
    valid across frames and threads) and the retail fire hydrant rendered
    through WW3D's real mesh path against `native_retail_zh_render`'s pin.

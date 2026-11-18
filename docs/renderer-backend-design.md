@@ -1,7 +1,8 @@
 # Renderer backend design (phase 3a)
 
-Status: batch 28, 2026-11-18, with batch 29's review fixes (the same day;
-`headless-milestone.md`, batch 29, lists what changed and why). The
+Status: batch 28, 2026-11-18, with batch 29's and batch 30's review fixes
+(the same day; `headless-milestone.md`, batches 29 and 30, list what
+changed and why). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 nothing in the game or the Windows builds uses them yet. This document records how the engine reaches the renderer
@@ -266,7 +267,7 @@ software backend does with it.
 | Transform | row vectors, `v * World * View * Projection`; normals by the inverse transpose of world-view; `NORMALIZENORMALS` | yes |
 | Clipping | homogeneous near (`z >= 0`) and far (`z <= w`) planes, guard band; user clip planes in world space (`CLIPPLANEENABLE`: the wrapper supports them, no live caller); pretransformed vertices are only scissored | yes |
 | Lighting | per vertex in camera space: `emissive + ambient * RS_AMBIENT + sum(atten * spot * (ambient * La + diffuse * Ld * max(N.L, 0)))`, alpha from the diffuse source; directional, point (range, `1/(a0 + a1 d + a2 d^2)`), spot (theta/phi/falloff); material sources (`COLOR1`/`COLOR2`/`MATERIAL`) gated by `COLORVERTEX` and the vertex having the color; specular (the game never sets `LOCALVIEWER`, so D3D8's default, a local viewer, applies); lighting on with no normal in the FVF still lights, with N = 0 (emissive and ambient terms only; the vertex color is a material source, not passed through); without lighting the vertex colors pass (white / black when absent) | yes; the non-local view vector, (0,0,-1), is unverified and unused |
-| Texture coordinates | `TEXCOORDINDEX` set selection and generation (`TCI_*` camera-space position, normal, reflection); coordinates padded with 1 then 0; texture matrices per stage (`TTFF_COUNTn`): a 2D coordinate is `(u, v, 1, 0)`, so a 2D transform's translation lives in the third row. Generation and the matrices are vertex processing: pretransformed (`XYZRHW`) vertices bypass both and take their set as given (Wine's `compute_texture_matrix` returns identity for them); the `PROJECTED` divide is the rasterizer's and applies to both | yes (tests: the third-row rule on `XYZ` vertices, its absence on `XYZRHW`, `TCI` ignored there, the divide kept) |
+| Texture coordinates | `TEXCOORDINDEX` set selection and generation (`TCI_*` camera-space position, normal, reflection); coordinates padded with 1 then 0; texture matrices per stage (`TTFF_COUNTn`): a 2D coordinate is `(u, v, 1, 0)`, so a 2D transform's translation lives in the third row. Generation and the matrices are vertex processing: pretransformed (`XYZRHW`) vertices bypass both and take their set as given (Wine's `compute_texture_matrix` returns identity for them); the `PROJECTED` divide is the rasterizer's and applies to both. D3D8 defines `COUNT1`-`COUNT4`; counts 5-255 are treated as `DISABLE` (the `PROJECTED` bit kept) | yes (tests: the third-row rule on `XYZ` vertices, its absence on `XYZRHW`, `TCI` ignored there, the divide kept, counts above 4) |
 | Stage combiner | 8 stages, all 26 operations (17 used), arguments `DIFFUSE`/`CURRENT`/`TEXTURE`/`TFACTOR`/`SPECULAR`/`TEMP` with `COMPLEMENT`/`ALPHAREPLICATE`, `ARG0` for the triadic ops, `RESULTARG`; color and alpha separately; `DOTPRODUCT3` replicates into alpha; each stage saturates; stage 0's `CURRENT` is the diffuse color; a disabled color op ends the cascade; `BUMPENVMAP(LUMINANCE)` perturbs the next stage's coordinates by the 2x2 matrix (and scales its color) | yes; what an unbound stage's `TEXTURE` argument returns is not specified by D3D8 and W3D never relies on it (untextured shaders select `DIFFUSE`); the reference answers opaque white |
 | Sampling | point/linear magnification and minification, mipmaps (`MIPFILTER` none/point/linear, `MIPMAPLODBIAS`, `MAXMIPLEVEL`, `SetLOD`), anisotropic (used by the texture filter settings), wrap/clamp/border(`BORDERCOLOR`) per axis (mirror modes exist in D3D8, unused), cube maps (face selection as D3D), volume maps; texel centers at half-texel offsets; `WRAP0` cylindrical coordinate wrapping (W3DWater) | yes; anisotropic and cubic sample as linear, `WRAPn` not emulated (both counted) |
 | Formats | the 25 `WW3DFormat`s as textures: 8/16/24/32-bit RGB(A), L8/A8L8/A4L4, A8, DXT1-5 (DXT1's 1-bit alpha mode; the palettes as the DX8 SDK's pseudo-code computes them, with its rounding: `(2 c0 + c1 + 1) / 3`, `(6 a0 + a1 + 3) / 7`, `(4 a0 + a1 + 2) / 5`, the three-color mode's `(c0 + c1) / 2` unrounded; hardware differs in the low bits), signed bump formats; `P8` has no palette support anywhere in the game's paths | yes (P8 reads as luminance) |
@@ -339,27 +340,58 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   No C library transcendental is called: `std::sqrt` is exact, and log2
   (mip LOD and the trilinear weight), exp (exp fog), pow (specular, spot
   falloff) and cos (spot cones) come from `RenderBackend/DetMath.h`: exact
-  range reduction (`frexp`, `ldexp`, `floor`) and double-precision series
-  in a fixed order, the same bits on every IEEE-754 platform, within one
-  float ulp of glibc's (two for pow). Batch 28 called libm's, and log2f
-  reached the pinned images through the trilinear weights.
-  `native_render_backend_no_libm` fails if the library references any
-  libm transcendental symbol. The tests' own matrices take tan and sin of
-  their angles as hex-float constants. What remains platform-dependent is
-  IEEE single and double arithmetic itself (and the compiler not
-  contracting it: `-ffp-contract=off`), so the pins should hold on arm64;
+  range reduction (`frexp`, `ldexp`, `floor`, `fmod`) and double-precision
+  series in a fixed order. log2, exp and pow are within one float ulp of
+  glibc's (two for pow); cos is within half an ulp of `cosl` for every
+  float with |x| <= 1.6e6 (checked exhaustively in batch 30; [-pi, pi] by
+  its series directly, beyond by a Cody-Waite reduction by quadrant) and
+  bounded beyond (batch 29's reduction by a rounded 2 pi was 72.8 ulp off
+  at -39086.125 and gave inf for huge arguments). Batch 28 called libm's,
+  and log2f reached the pinned images through the trilinear weights.
+  `native_render_backend_no_libm` fails if the library references any C
+  library math function outside an allowlist of the IEEE-exact ones (floor,
+  ceil, trunc, frexp, ldexp, fmod, sqrt, fabs, copysign and their float
+  forms), checked against the names libm actually exports; its self-test
+  must fail on a library calling asinh, acosh, atanh, erf, lgamma and tgamma
+  (batch 29's pattern missed them). The tests' own matrices take tan and sin
+  of their angles as hex-float constants. "The same bits" holds where float
+  and double arithmetic is evaluated in its own precision (`FLT_EVAL_METHOD`
+  0: x86-64, x86 with SSE2 math, arm64); `DetMath.h` refuses anything else
+  with `#error`, x87 extended precision (i686's default) included: batch 30
+  found no difference there in samples of all five functions under GCC and
+  Clang `-m32`, and the composite pin held, but nothing established it. What
+  remains platform-dependent is IEEE single and double arithmetic itself
+  (and the compiler not contracting it), so the pins should hold on arm64;
   that was not run.
 - **Validated** as the D3D8 runtime validates before a driver sees a call
-  (batch 29, after the review reproduced out-of-bounds accesses and
-  overflow): draws with a stride below the FVF's size, ranges outside their
-  buffers, more primitives than `maxPrimitiveCount`, no position or null
+  (batches 29 and 30, after the reviews reproduced out-of-bounds accesses,
+  overflow and use-after-free): the rules are in `Device.h` and the draw
+  checks in `Source/Validation.h`, shared with the recorder. Draws with an
+  unknown primitive type, more primitives than `maxPrimitiveCount`, no
+  position, a stride below the FVF's vertex size or above
+  `caps().maxStreamStride` (256: the largest FVF vertex is 184 bytes), a
+  stream that is not a vertex buffer or indices that are not an index
+  buffer, ranges or indexed vertices outside their buffers, or null
   user-pointer vertices are refused and counted in `stats().invalidDraws`;
-  `primitiveVertexCount` is 64-bit; viewports clip to the target in 64-bit
-  arithmetic; pretransformed coordinates beyond 2^24 pixels are refused
-  (the setup's range); locks outside a level, a volume's front/back or a
-  compressed block grid fail; creation and `reset` fail, keeping the
-  previous buffers, when the back buffer cannot be created (0x0, beyond the
-  caps). Only a user-pointer draw's vertex memory is the caller's to size.
+  ranges are compared by division, so no 32-bit argument wraps a 64-bit
+  size, and the scratch a draw allocates is bounded by the caps' primitive
+  count, never by an argument such as `vertexCount`. A draw reads (n - 1) *
+  stride + the FVF's vertex size bytes: the last vertex's padding is not
+  read (D3D8 documents no size; Wine's d3d8 copies n * stride from a UP
+  pointer). `drawPrimitiveUP` unbinds stream 0 whatever becomes of the
+  draw. `TTFF` counts above 4 are `DISABLE`. Render targets are 2D textures
+  of a format the pixel stage encodes, never also depth-stencil surfaces;
+  `setRenderTarget` refuses a depth surface smaller than the target. A
+  texture level is locked once at a time; buffer locks nest; `DISCARD |
+  READONLY` locks fail; a copy onto its own level fails; null clip planes,
+  pixel buffers and shader constants are refused. A destroy unbinds its
+  handle wherever bound, whether or not it names a resource. Viewports clip
+  to the target in 64-bit arithmetic; pretransformed coordinates beyond 2^24
+  pixels are refused (the setup's range); locks outside a level, a volume's
+  front/back or a compressed block grid fail; creation and `reset` fail,
+  keeping the previous buffers, when the back buffer cannot be created (0x0,
+  beyond the caps). Only memory the caller passes a pointer to is the
+  caller's to size (`Software.h` lists it).
 - **What it does not do is counted**, never guessed: `stats()` has
   `unsupportedDraws` (points, lines, vertex or pixel shaders bound,
   non-solid fill) and `unsupportedStates` (vertex blending, `WRAPn`, point
@@ -376,23 +408,29 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
 `rb::Recorder` wraps any `rb::Device` and records every call as a line of
 text: handles as creation-ordered integers, floats as bit patterns, the
 bytes written into a locked resource as an FNV-1a 64 digest at unlock, the
-bytes each draw consumes as a digest, and for each draw a `DrawRecord` (type,
-counts, FVF, bound textures, the 256 render states and 8x32 stage states,
-and a digest of the whole fixed-function state: transforms, material, enabled
-lights, viewport, target, enabled clip planes). `hash()` digests the stream;
-`write()` saves it (a new file: a link planted at the name is replaced, not
-written through). It reads nothing back from the device it wraps, so it can
-wrap a GPU backend: it keeps its own copy of every buffer (a buffer lock
-hands the caller the copy, the unlock copies the locked range to the
-device's lock; draws digest from the copies, never read-locking a
-write-only dynamic buffer) and of the state set through it, taken from the
+bytes each draw reads as a digest (0 for a draw the device refuses, by the
+same checks), and for each draw a `DrawRecord` (type, counts, FVF, bound
+textures, targets, stream, indices, the 256 render states and 8x32 stage
+states, and a digest of the whole fixed-function state: transforms,
+material, enabled lights, viewport, color and depth-stencil targets, shader
+bindings, enabled clip planes). `hash()` digests the stream; `write()`
+saves it (a new file: a link planted at the name is replaced, not written
+through). It never read-locks the device it wraps and never asks it for
+state per draw, so it can wrap a GPU backend: it keeps its own copy of every
+buffer created through it (a buffer lock hands the caller the copy, the
+unlock copies the locked range to the device's lock; locks nest, each
+unlock ends the innermost; draws digest from the copies, never read-locking
+a write-only dynamic buffer) and of the state set through it, taken from the
 device once at construction and after each successful `reset` (D3D8's
-defaults: nothing bound, the default lights). A `DISCARD` lock zero-fills
-the copy (a texture's `DISCARD` lock its locked region) so whatever the
-device's memory held never reaches a digest; bytes outside a `DISCARD`
-lock's range then read as zero in later draw digests, and are undefined in
-the device, as in D3D8. A texture lock is the device's memory; its digest
-reads what the caller left there.
+defaults: nothing bound, the default lights). It does ask about the call it
+records: each call's result, a locked texture's description and extent,
+the targets and viewport after `setRenderTarget`, `destroyTexture` and
+`reset`, the caps with the defaults (`Recorder.cpp` lists them). A
+`DISCARD` lock zero-fills the locked range of the copy (a texture's
+`DISCARD` lock its locked region) so whatever the device's memory held
+never reaches a digest, and the unlock copies the zeros on, so the copy
+keeps matching the device's bytes. A texture lock is the device's memory;
+its digest reads what the caller left there.
 
 ## 7. Tests
 
@@ -400,7 +438,7 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
 (`Tests/Native/render_backend.cmake`); pins in
 `Tests/Native/Data/render_backend_golden.txt` (`NAME IMAGE-HASH STREAM-HASH`).
 
-- `native_render_backend` (`Tests/Native/render_backend.cpp`): 104 checks
+- `native_render_backend` (`Tests/Native/render_backend.cpp`): 128 checks
   with values worked out by hand: the deterministic math (against the C
   library, exact cases and edges, bit patterns at six arguments pinned);
   the top-left rule (a right triangle covers exactly the 10 pixels with x +
@@ -421,11 +459,16 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   z (affine), specular-alpha fog for pretransformed vertices, mip level
   selection on 8x8/4x4/2x2 pixels, the 2D texture transform's third-row
   translation on `XYZ` vertices and its absence, with `TCI` generation's,
-  on `XYZRHW` ones (the `PROJECTED` divide kept); nine hostile-argument
-  cases (each runnable alone: `--hostile NAME`; stride, primitive count,
-  viewport, RHW range, volume lock, device size, indexed ranges, copy
-  offsets, the recorder's digests), which must neither trip ASan/UBSan nor
-  draw; the recorder over a GPU-like target (`DISCARD` locks return a
+  on `XYZRHW` ones (the `PROJECTED` divide kept); the deterministic math's
+  bit patterns, `cos` at the review's -39086.125 and bounded for huge
+  arguments; nineteen hostile-argument cases (each runnable alone:
+  `--hostile NAME`; batch 29's stride, primitive count, viewport, RHW range,
+  volume lock, device size, indexed ranges, copy offsets, the recorder's
+  digests; batch 30's `TTFF` counts, wrapping strides, render target
+  formats, overlapping copies, `drawPrimitiveUP` unbinding, nested buffer
+  locks, destroying a handle before it exists, padded strides, texture lock
+  keys and `DISCARD | READONLY`, null pointers), which must neither trip
+  ASan/UBSan nor draw; the recorder over a GPU-like target (`DISCARD` locks return a
   per-run pattern, write-only buffers refuse read locks: no read lock, the
   same stream from two patterns, the records after `reset` and
   `destroyShader`); the caps fields and the `SetVertexShader` codes; then a
@@ -437,8 +480,25 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   `composite.ppm` and `composite.stream.txt` to the build tree, after
   planting a symbolic and a hard link at those names: the victims must
   keep their contents.
+- `native_render_backend_fuzz` (`render_backend_fuzz.cpp`, batch 30): 200
+  seeds of 5000 calls of every `rb::Device` method with random and hostile
+  arguments (splitmix64 per seed: the same calls everywhere), in lockstep on
+  a bare software device and a `Recorder` over a second one. Checked: no
+  ASan/UBSan report (the test sizes every pointer it passes as `Device.h`
+  requires; user-pointer vertices are heap arrays of exactly the bytes a
+  draw reads); at every draw the `DrawRecord` against the device's
+  `SoftwareDevice::bindings()`, render and stage states, and geometry 0
+  exactly when the device refused the draw; both devices' answers call by
+  call, their stats after every call, their images at the end; a coverage
+  floor (about 140,000 draws, 35,000 with geometry, 10,000 triangles,
+  130,000 pixels and 22,000 locks per run). 3 s at -O1 with ASan+UBSan, 6
+  s in the debug ASan tree. Reverting batch 30's fixes one at a time, 11 of
+  14 make it fail (`headless-milestone.md`, batch 30); it found an overflow
+  in batch 30's own `cos`.
 - `native_render_backend_no_libm` (`render_backend_no_libm.sh`): `nm -u`
-  over the library; any log/exp/pow/trigonometric symbol fails it.
+  over the library; any C library math function outside the IEEE-exact
+  allowlist fails it. `native_render_backend_no_libm_self_test` runs it over
+  a library calling transcendentals and passes only if it fails.
 - `native_render_backend_d3d8_values` (`render_backend_d3d8_values.sh`):
   compiles `render_backend_d3d8_values.cpp` with `i686-w64-mingw32-g++
   -fsyntax-only`: `static_assert`s that every enumerator in `Types.h` equals
@@ -481,7 +541,9 @@ Updating a pin after a deliberate change: run the test executable with
 `sh Tests/Native/retail_render.sh zh EXE ROOT FILE OUT --update`, which binds
 the golden file writable and refuses one that is a link), look at the new
 PPM, commit the line, and say in the commit why each pin moved (batch 29:
-the DXT rounding moved both retail pins, see `headless-milestone.md`).
+the DXT rounding moved both retail image pins; batch 30: the state digest's
+depth-stencil target and shaders moved the three stream pins, the images
+did not move; see `headless-milestone.md`).
 
 ## 8. The first wiring step and its risk
 
@@ -490,24 +552,38 @@ Batch 28 promised "109 failures to 0" from a native `d3d8.h`; that was not
 measured, and each unit stops at its *first* missing header, so it said
 nothing about what follows. Batch 29 measured it with
 `Tests/Native/tools/d3d8_stub_probe.py BUILD_DIR WORK [--stage N]
-[--no-pch]`: every one of `z_ww3d2`'s 110 units (`compile_coverage.py`'s
-109 plus the one it excludes for Miles), `-fsyntax-only` with the native
-flags of a configured tree and a generated stub include directory, first
-errors classified. The stubs are measurement devices, not a port.
+[--no-pch]`: every one of `z_ww3d2`'s 109 source units, `-fsyntax-only`
+with the native flags of a configured tree and a generated stub include
+directory, first errors classified. The stubs are measurement devices, not
+a port. (Batch 29 counted 110: the 110th was CMake's precompiled-header
+unit, `CMakeFiles/z_ww3d2.dir/cmake_pch.hxx.cxx`, which only includes the
+PCH header and so "compiled" in every no-PCH stage and in stage 4; batch
+30's probe leaves it out. `compile_coverage.py` excludes none of
+`z_ww3d2`'s units, so batch 29's "109 plus the one it excludes for Miles"
+was wrong too.)
 
 | Stage: stub include directory | With the target's PCH | Without it |
 | --- | ---: | ---: |
-| 0: none (today) | 0 of 110 | 43 of 110 |
-| 1: empty `d3d8.h`, `d3dx8.h`, `d3dx8core.h`, `d3dx8math.h`, `ddraw.h` | 0 | 43 |
-| 2: real D3D8 declarations (MinGW's `d3d8types.h`/`d3d8caps.h`/`d3d8.h` behind a prelude of Win32 base types and COM macros), the port's `d3dx8math_compat.h`, the 9 D3DX functions | 0 | 45 |
-| 3: 2 plus empty `windows.h`, `mmsystem.h`, `vfw.h`, `comutil.h` | 0 | 45 |
-| 4: 3 plus `To_D3DMATRIX`/`To_Matrix4x4` declared and an empty `osdep.h` | **86** | **86** |
+| 0: none (today) | 0 of 109 | 42 of 109 |
+| 1: empty `d3d8.h`, `d3dx8.h`, `d3dx8core.h`, `d3dx8math.h`, `ddraw.h` | 0 | 42 |
+| 2: real D3D8 declarations (MinGW's `d3d8types.h`/`d3d8caps.h`/`d3d8.h` behind a prelude of Win32 base types and COM macros), the port's `d3dx8math_compat.h`, the 9 D3DX functions | 0 | 44 |
+| 3: 2 plus empty `windows.h`, `mmsystem.h`, `vfw.h`, `comutil.h` | 0 | 44 |
+| 4: 3 plus `To_D3DMATRIX`/`To_Matrix4x4` declared and an empty `osdep.h` | **85** | **85** |
+
+Measured in batch 30 in a GCC release tree (`linux-amd64-release`), a
+default-options GCC debug tree and a Clang release tree (no PCH: stages 0,
+2 and 4): the same numbers. Trees with `RTS_BUILD_OPTION_DEBUG` (the ASan
+presets, GCC or Clang) give 83 at stage 4: two assertion bodies fail
+there, `sphereobj.cpp:1673` (a `WWASSERT` casting a pointer to `int`: a
+truncation on 64-bit debug builds) and `streakRender.cpp:1342` (MSVC's
+`_finite` in a `DEBUG_ASSERTCRASH`). So the number depends on the
+configuration, not the compiler.
 
 What the stages show:
 
 - `z_ww3d2`'s precompiled header (GeneralsMD's WW3D2/CMakeLists.txt:248)
   lists `dx8wrapper.h` and `<windows.h>`, so with the PCH every unit stops
-  at `d3d8.h` first and at `windows.h` once that exists. Without it, 43
+  at `d3d8.h` first and at `windows.h` once that exists. Without it, 42
   units compile today: they never include D3D8 at all. The 109 were never
   109 D3D8 problems.
 - Real D3D8 declarations alone gain 2 units: the units that use them stop
@@ -518,22 +594,27 @@ What the stages show:
   the Windows preprocessed text stays the same), and 12 units include a
   nonexistent `osdep.h` under EA's own `#ifdef _UNIX`, which native builds
   define.
-- With both answered, **86 of 110** compile, PCH or not. The other 24 stop
-  at, first error each: GDI (`HFONT` in `render2dsentence.cpp` and
-  `assetmgr.cpp`; the 2D text renderer draws glyphs with 17 GDI calls of 14
-  functions: `CreateFont`, `CreateCompatibleDC`, `CreateDIBSection`,
-  `SelectObject`, `ExtTextOutW`, `GetTextExtentPoint32W`, `GetTextMetrics`,
-  ...), DirectDraw's DDS caps (`DDSCAPS2_CUBEMAP` in `ddsfile.cpp`, which
-  includes `<ddraw.h>`), the embedded browser (`dx8webbrowser.cpp`:
-  `comip.h`, `comutil.h`, COM), video capture (`FramGrab.cpp`: `vfw.h`,
-  `windowsx.h`), `d3dx8tex.h` (`textureloader.cpp`), `d3d8types.h` included
-  directly (`dx8wrapper.cpp`, `ww3d.cpp`), the Miles SDK
-  (`animatedsoundmgr.cpp`, `soundrobj.cpp`), `HIWORD` (`dx8caps.cpp`),
-  `ZeroMemory` (3), MSVC CRT names (`_strdup` 3, `strupr` 2, `lstrcpy`,
-  `lstrcpyn`), `D3DX_PI` and `D3DXMATRIX` multiplication (`pointgr.cpp`,
-  `sortingrenderer.cpp`: the math compat lacks them), `osdep/osdep.h`
-  (`meshmdlio.cpp`). These are first errors: what lies behind each is not
-  measured.
+- With both answered, **85 of 109** compile, PCH or not. The other 24 stop
+  at, first error each:
+  - five at gaps of the stubs themselves, which real headers fill:
+    `d3d8types.h` included directly (`dx8wrapper.cpp`, `ww3d.cpp`, through
+    `rddesc.h`; the stub provides `d3d8.h` only), `d3dx8tex.h`
+    (`textureloader.cpp`), `D3DX_PI` (`pointgr.cpp`) and `D3DXMATRIX`
+    multiplication (`sortingrenderer.cpp`), which the port's
+    `d3dx8math_compat.h` standing in for `d3dx8math.h` lacks;
+  - nineteen at what headers do not buy: GDI (`HFONT` in
+    `render2dsentence.cpp` and `assetmgr.cpp`; the 2D text renderer draws
+    glyphs with 17 GDI calls of 14 functions: `CreateFont`,
+    `CreateCompatibleDC`, `CreateDIBSection`, `SelectObject`, `ExtTextOutW`,
+    `GetTextExtentPoint32W`, `GetTextMetrics`, ...), DirectDraw's DDS caps
+    (`DDSCAPS2_CUBEMAP` in `ddsfile.cpp`, which includes `<ddraw.h>`), the
+    embedded browser (`dx8webbrowser.cpp`: `comip.h`), video capture
+    (`FramGrab.cpp`: `windowsx.h`), the Miles SDK (`animatedsoundmgr.cpp`,
+    `soundrobj.cpp`), `HIWORD` (`dx8caps.cpp`), `ZeroMemory` (3), MSVC CRT
+    names (`_strdup` 3, `strupr` 2, `lstrcpy`, `lstrcpyn`), `osdep/osdep.h`
+    (`meshmdlio.cpp`).
+
+  These are first errors: what lies behind each is not measured.
 - Not visible to `-fsyntax-only` with an empty `windows.h` (the bodies that
   call Win32 functions are among the 24 or would fail at link): the window
   management in `dx8wrapper.cpp` above the seam (`SetWindowPos` twice,
@@ -546,11 +627,14 @@ What the stages show:
   `Direct3DCreate8` returning the adapter.
 
 So the progress measure for step 1 is the probe's stage 4 number with the
-real headers instead of stubs: 86 of 110 is what a correct `d3d8.h`,
-`d3dx8*.h`, the two `_WIN32` guards and an `osdep.h` buy; the last 24 need
-GDI text rendering, DDS parsing without DirectDraw, the browser and frame
-capture left out natively (as the device layer's browser is), and CRT
-compat names.
+real headers instead of stubs: 85 of 109 with the stubs (83 with
+`RTS_BUILD_OPTION_DEBUG`); real `d3d8types.h`, `d3dx8tex.h` and a complete
+D3DX math header move the first errors of five more units, and what stops
+them next is not measured. The nineteen others need GDI text rendering,
+DDS parsing without DirectDraw, the browser and frame capture left out
+natively (as the device layer's browser is), the Miles-based units out (as
+in `compile_coverage.py`'s device code), `HIWORD`/`ZeroMemory` and CRT
+compat names; the debug configuration adds the two assertion bodies.
 
 **Step 2: implement the D3D8 classes over `rb::Device`** (the adapter:
 COM-style reference counts, `HRESULT`s, `D3DX` mip filtering, surface
@@ -602,15 +686,17 @@ backend under llvmpipe.
 
 ## 9. Verified and not verified
 
-Verified (batches 28-29): everything in section 7 passes in the matrix trees
+Verified (batches 28-30): everything in section 7 passes in the matrix trees
 (GCC ASan+UBSan, Clang ASan+UBSan, GCC -O2; the image and stream pins are
 the same in all three; the counts are in `headless-milestone.md`); the D3D8
 values, sizes and offsets against MinGW's `<d3d8.h>`; the retail tests over
-the Steam installs, isolated, the installs unchanged; the libm independence
-of the library by its symbols; each batch 29 fix by a check that fails on
-the batch 28 code (listed in `headless-milestone.md`, batch 29). Section 1
-is `d3d8_usage.py`'s output, section 8's table `d3d8_stub_probe.py`'s; the
-texture loader's cross-thread locks were read in the source, not run.
+the Steam installs, isolated, the installs unchanged; the library's C
+library math by its symbols (the IEEE-exact allowlist); each batch 29 and
+batch 30 fix by a check that fails on the code before it (listed in
+`headless-milestone.md`, batches 29 and 30); `cos` against `cosl` over every
+float with |x| <= 1.6e6. Section 1 is `d3d8_usage.py`'s output, section 8's
+table `d3d8_stub_probe.py`'s; the texture loader's cross-thread locks were
+read in the source, not run.
 
 Not verified: anything on a GPU; any comparison of the software backend's
 images with real Direct3D 8 output (no Windows run, no D3D8 reference
@@ -620,6 +706,6 @@ pin, and a GPU backend compared with a Windows capture is the real check
 (in particular: w- versus z-based table fog for pretransformed vertices,
 where the documentation and Wine differ, the DXT palette rounding hardware
 uses, the specular non-local view vector, the unbound-stage answer and
-`ZBIAS`'s unit); arm64 and macOS images (no libm is involved any more, but
+`ZBIAS`'s unit); arm64 and macOS images (no transcendental libm is involved any more, but
 nothing was run there); performance; shaders; the adapter and everything of
 section 8 beyond the probe.

@@ -1582,8 +1582,10 @@ The merge of batches 35 and 35b after batch 34b (`headless-milestone.md`,
 "Batches 35 and 35b merged after 34b"): every tree's `--long` matrix, the
 Windows `-E -P` of all 2035 units against 34b's tip, both mutation
 scripts' patterns (`--check`), the real renderer under 34b's budget policy
-(and at its floor). Not rerun: the mutation runs themselves (no shim or
-WW3D2Native source changed in the merge).
+(and at its floor), 34b's no-exception rule on 35's Win32 calls (seven
+injection scenarios), the `win32`-mode shim mutants and the WW3D2Native
+mutants end to end. Not rerun: the shim's other 155 mutants (their code
+unchanged; their patterns checked).
 
 Batch 35b (section 9, "Native shadows"; `headless-milestone.md`, batch
 35b): each review finding's fix by a check that fails before it; the

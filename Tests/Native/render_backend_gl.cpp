@@ -2309,9 +2309,10 @@ void sceneComposite(Ctx &c)
 }
 
 /// The composite's tolerance cannot pass a wrong pixel off as a tie: the GL
-/// image with the red channel inverted on seven pixels where it equals the
-/// software image (none of them a tie), then on seven of the identified tie
-/// pixels, must each fail the comparison; the image itself passes.
+/// image with the red channel moved by 128 on seven pixels where it equals
+/// the software image (none of them a tie), then on seven of the identified
+/// tie pixels (where a nudged software image differs), must each fail the
+/// comparison; the image itself passes.
 void testTieRestriction()
 {
 	std::printf("-- the composite's tie allowance: identified pixels only\n");
@@ -2324,28 +2325,32 @@ void testTieRestriction()
 	const Image glImg = read(*gl);
 	const Diff d = compare(swImg, glImg, 2, &alts);
 	std::vector<uint32_t> identical, ties;
+	uint32_t otherWay = 0;	// tie pixels GL drew the other way (llvmpipe: 40; NVIDIA and radeonsi: 0)
 	for (uint32_t i = 0; i < swImg.w * swImg.h; ++i)
 	{
 		bool tie = false;
 		for (const Image &alt : alts)
 			tie = tie || pixelDiff(alt, swImg, i);
-		if (tie && pixelDiff(swImg, glImg, i) > 2)
+		if (tie)
+		{
 			ties.push_back(i);
-		else if (!tie && !pixelDiff(swImg, glImg, i))
+			otherWay += pixelDiff(swImg, glImg, i) > 2;
+		}
+		else if (!pixelDiff(swImg, glImg, i))
 			identical.push_back(i);
 	}
 	char what[200];
-	std::snprintf(what, sizeof(what), "the GL composite: %u pixels differ, %u identified ties, %u unexplained (of %zu tie pixels drawn the other way)",
-		d.pixels, d.explained, d.over, ties.size());
-	check(d.over == 0 && d.explained == ties.size() && !ties.empty(), what);
+	std::snprintf(what, sizeof(what), "the GL composite: %u pixels differ, %u identified ties, %u unexplained (of %zu tie pixels, %u drawn the other way)",
+		d.pixels, d.explained, d.over, ties.size(), otherWay);
+	check(d.over == 0 && d.explained == otherWay && ties.size() >= 7, what);
 	for (int which = 0; which < 2; ++which)
 	{
 		const std::vector<uint32_t> &set = which ? ties : identical;
 		Image mutant = glImg;
 		for (size_t k = 0; k < 7 && k < set.size(); ++k)
-			mutant.rgba[set[k * (set.size() / 7)] * 4] ^= 0xff;
+			mutant.rgba[set[k * (set.size() / 7)] * 4] += 128;
 		const Diff m = compare(swImg, mutant, 2, &alts);
-		std::snprintf(what, sizeof(what), "red inverted on 7 %s pixels: rejected (%u unexplained)", which ? "identified tie" : "identical", m.over);
+		std::snprintf(what, sizeof(what), "red moved by 128 on 7 %s pixels: rejected (%u unexplained)", which ? "identified tie" : "identical", m.over);
 		check(m.over >= 7 && set.size() >= 7, what);
 	}
 }

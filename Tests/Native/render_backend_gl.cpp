@@ -1202,6 +1202,10 @@ void sceneMipFiltering(Ctx &c)
 		d.setTextureStageState(0, TSS_MIPFILTER, variant == 4 ? TEXF_POINT : TEXF_LINEAR);
 		if (variant == 1)
 			d.setTextureStageState(0, TSS_MIPMAPLODBIAS, bitsOf(1.0f));
+		// Point mips: a bias of 1/16 keeps every pixel's level more than
+		// 1/128 from a half (a level of k + 0.5 rounds either way).
+		if (variant == 4)
+			d.setTextureStageState(0, TSS_MIPMAPLODBIAS, bitsOf(0.0625f));
 		if (variant == 2)
 			d.setTextureStageState(0, TSS_MAXMIPLEVEL, 2);
 		if (variant == 3)
@@ -1285,6 +1289,37 @@ void sceneNormalizeAndPower(Ctx &c)
 	}
 }
 
+/// MAXMIPLEVEL / SetLOD with the magnification and minification kernels
+/// apart: magnified pixels take the magnification filter at the base level
+/// (GL: a second sampler per stage).
+void sceneMipKernels(Ctx &c)
+{
+	// Magnification and minification kernels apart: at SetLOD(1) a 40-pixel
+	// quad (level 0.68) is magnified at level 1, a 24-pixel one (1.42)
+	// minified (sizes off the switch-over at exactly 1.0); level 1 a checker,
+	// so the kernel shows.
+	for (int magLinear = 0; magLinear < 2; ++magLinear)
+	{
+		Device &d = c.make(128, 64);
+		const uint32_t maxMip[1] = { 0 };
+		const TextureHandle t = drawMipLadder(d, 1, maxMip, 1, TEXF_POINT);
+		const LockedBox b = d.lockTexture(t, 1, 0, nullptr, 0);
+		for (uint32_t y = 0; y < 32; ++y)
+			for (uint32_t x = 0; x < 32; ++x)
+			{
+				const uint32_t v = ((x ^ y) & 1) ? 0xffe0c020 : 0xff2040a0;
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &v, 4);
+			}
+		d.unlockTexture(t, 1, 0);
+		d.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+		d.setTextureStageState(0, TSS_MAGFILTER, magLinear ? TEXF_LINEAR : TEXF_POINT);
+		d.setTextureStageState(0, TSS_MINFILTER, magLinear ? TEXF_POINT : TEXF_LINEAR);
+		quadTLT(d, -0.5f, -0.5f, 39.5f, 39.5f, 0xffffffff, 1.0f / 256.0f, 1.0f / 256.0f, 1.0f + 1.0f / 256.0f, 1.0f + 1.0f / 256.0f);
+		quadTLT(d, 63.5f, -0.5f, 87.5f, 23.5f, 0xffffffff, 1.0f / 256.0f, 1.0f / 256.0f, 1.0f + 1.0f / 256.0f, 1.0f + 1.0f / 256.0f);
+		c.snap(d);
+	}
+}
+
 /// MAXMIPLEVEL and SetLOD as a clamp of the computed level, per stage (the
 /// review's scenes): the ladder (drawMipLadder) in every mode, checked by hand
 /// on each backend; one texture on two stages with different MAXMIPLEVELs; a
@@ -1336,32 +1371,6 @@ void sceneMipClamp(Ctx &c)
 		quadTLT(d, -0.5f, -0.5f, 15.5f, 15.5f, 0xffffffff);
 		const Image img = c.snap(d);
 		check(countPixels(img, 0xffffff00) == 256, "red level 0 plus green level 1 (MAXMIPLEVEL 0 and 1 on two stages): all 256 pixels yellow");
-	}
-	// Magnification and minification kernels apart: at SetLOD(1) the 64-pixel
-	// quad (level 0.0) and the 32-pixel one (1.0) are magnified at level 1, the
-	// 16-pixel one (2.0) minified; level 1 a checker, so the kernel shows.
-	for (int magLinear = 0; magLinear < 2; ++magLinear)
-	{
-		Device &d = c.make(128, 64);
-		const uint32_t maxMip[1] = { 0 };
-		const TextureHandle t = drawMipLadder(d, 1, maxMip, 1, TEXF_POINT);
-		const LockedBox b = d.lockTexture(t, 1, 0, nullptr, 0);
-		for (uint32_t y = 0; y < 32; ++y)
-			for (uint32_t x = 0; x < 32; ++x)
-			{
-				const uint32_t v = ((x ^ y) & 1) ? 0xffe0c020 : 0xff2040a0;
-				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &v, 4);
-			}
-		d.unlockTexture(t, 1, 0);
-		d.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
-		d.setTextureStageState(0, TSS_MAGFILTER, magLinear ? TEXF_LINEAR : TEXF_POINT);
-		d.setTextureStageState(0, TSS_MINFILTER, magLinear ? TEXF_POINT : TEXF_LINEAR);
-		for (int q = 0; q < 4; ++q)
-		{
-			const float x = float(kMipLadderX[q]), size = float(64 >> q);
-			quadTLT(d, x - 0.5f, -0.5f, x + size - 0.5f, size - 0.5f, 0xffffffff);
-		}
-		c.snap(d);
 	}
 	// Cube (8x8, 4 levels) and volume (8x8x8, 4 levels) maps, level k in
 	// kMipColors[k] on every face and slice, on quads of 8, 4 and 2 pixels
@@ -1504,7 +1513,9 @@ void renderTargets(Ctx &c, const std::vector<Format> &formats)
 		d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
 		quadTLT(d, -0.5f, -0.5f, 15.5f, 15.5f, 0xffffffff);
 		d.setTexture(0, copy);
-		quadTLT(d, 15.5f, -0.5f, 23.5f, 23.5f, 0xffffffff);
+		// Coordinates a quarter texel on (1/64): 16 texels on 8 x 24 pixels
+		// would put pixel centres exactly on texel boundaries (ties).
+		quadTLT(d, 15.5f, -0.5f, 23.5f, 23.5f, 0xffffffff, 1.0f / 64.0f, 1.0f / 64.0f, 1.0f + 1.0f / 64.0f, 1.0f + 1.0f / 64.0f);
 		c.snap(d);
 	}
 }
@@ -2754,6 +2765,8 @@ int main(int argc, char **argv)
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
 	runScene("NORMALIZENORMALS lit and unlit, specular power 0", sceneNormalizeAndPower, kExact);
 	runScene("MAXMIPLEVEL and SetLOD: a clamp, per stage; 2D, cube and volume maps", sceneMipClamp, kExact);
+	runScene("MAXMIPLEVEL and SetLOD with the magnification and minification kernels apart", sceneMipKernels,
+		{ 1, 400, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("32-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets32,
 		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software device's float blend" });
 	runScene("16-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets16,

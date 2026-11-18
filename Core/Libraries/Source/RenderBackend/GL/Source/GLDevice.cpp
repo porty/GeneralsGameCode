@@ -32,10 +32,11 @@
 // Conventions: GL's window y equals D3D's screen y (row 0 of every render
 // target is D3D's top row, as in the CPU storage, so textures, read-back and
 // render-to-texture need no flip); GL samples pixels at +0.5, so the vertex
-// programs shift by half a pixel. With ARB_clip_control the y flip and the
-// 0..1 depth range are GL's own (glClipControl(GL_UPPER_LEFT,
-// GL_ZERO_TO_ONE)); without it the vertex programs flip y and map z to
-// GL's -w..w. The viewport is applied in the vertex program against a GL
+// programs shift by half a pixel and flip y themselves. With ARB_clip_control
+// the 0..1 depth range is GL's own (glClipControl(GL_LOWER_LEFT,
+// GL_ZERO_TO_ONE)); without it the vertex programs map z to GL's -w..w.
+// (An upper-left origin would flip y too, but Mesa's rasterizer then gives
+// the pixel centres on a top edge away: measured, render_backend_gl.cpp.) The viewport is applied in the vertex program against a GL
 // viewport covering the whole target, and the scissor is D3D's viewport
 // within the target (SoftwareDevice.cpp's viewportRect), so any 32-bit
 // viewport maps as D3D8 maps it.
@@ -272,7 +273,7 @@ struct Program
 	bool ok = false;
 	enum Uniform
 	{
-		U_WV, U_WVP, U_WORLD, U_NORMALMAT, U_TEXMAT, U_XFORM, U_CLIPPLANE, U_MATDIFFUSE, U_MATAMBIENT, U_MATSPECULAR,
+		U_WV, U_WVP, U_WORLD, U_NORMALMAT, U_TEXMAT, U_VP, U_TARGET, U_TEXSIZE, U_LODBIAS, U_CLIPPLANE, U_MATDIFFUSE, U_MATAMBIENT, U_MATSPECULAR,
 		U_MATEMISSIVE, U_AMBIENT, U_POWER, U_LIGHTPOS, U_LIGHTDIR, U_LIGHTSPOT, U_LIGHTDIFFUSE, U_LIGHTSPECULAR,
 		U_LIGHTAMBIENT, U_LIGHTATT, U_FOGPARAMS, U_POINT, U_POINTSCALE, U_TFACTOR, U_FOGCOLOR, U_ALPHAREF, U_ZBIAS,
 		U_BUMP, U_BUMPL, U_COUNT
@@ -280,7 +281,8 @@ struct Program
 	GLint loc[U_COUNT];
 };
 
-const char *const kUniformNames[Program::U_COUNT] = { "u_wv", "u_wvp", "u_world", "u_normalMat", "u_texMat", "u_xform",
+const char *const kUniformNames[Program::U_COUNT] = { "u_wv", "u_wvp", "u_world", "u_normalMat", "u_texMat", "u_vp", "u_target",
+	"u_texSize", "u_lodBias",
 	"u_clipPlane", "u_matDiffuse", "u_matAmbient", "u_matSpecular", "u_matEmissive", "u_ambient", "u_power",
 	"u_lightPos", "u_lightDir", "u_lightSpot", "u_lightDiffuse", "u_lightSpecular", "u_lightAmbient", "u_lightAtt",
 	"u_fogParams", "u_point", "u_pointScale", "u_tfactor", "u_fogColor", "u_alphaRef", "u_zbias", "u_bump", "u_bumpL" };
@@ -897,10 +899,13 @@ bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std
 	m_gl.Disable(GL_MULTISAMPLE);
 	m_gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	m_gl.PixelStorei(GL_PACK_ALIGNMENT, 1);
+	// ARB_clip_control for D3D's 0..1 depth range only: with an upper-left
+	// origin Mesa's rasterizer gives top edges' pixel centres away (its
+	// tie-break follows the origin), so the y flip stays the program's.
 	if (m_clipControl)
-		m_gl.ClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
+		m_gl.ClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
 	// Point sprites' (0, 0) is D3D's top left: window row 0 here.
-	m_gl.PointParameteri(GL_POINT_SPRITE_COORD_ORIGIN, m_clipControl ? GL_UPPER_LEFT : GL_LOWER_LEFT);
+	m_gl.PointParameteri(GL_POINT_SPRITE_COORD_ORIGIN, GL_LOWER_LEFT);
 	// The packed render target formats D3D8 stores 16-bit pixels in.
 	m_packedTargets = true;
 	for (GLenum internal : { GLenum(GL_RGB565), GLenum(GL_RGB5_A1), GLenum(GL_RGBA4) })
@@ -1847,30 +1852,25 @@ void GLDeviceImpl::setUniforms(const Program &p, const glsl::ProgramKey &key)
 	auto vec3 = [&](int u, const float *v, int n = 1) { if (p.loc[u] >= 0) m_gl.Uniform3fv(p.loc[u], n, v); };
 	auto color = [&](int u, const Color4 &c) { vec4(u, &c.r); };
 	auto scalar = [&](int u, float v) { if (p.loc[u] >= 0) m_gl.Uniform1f(p.loc[u], v); };
-	const Texture *rt = m_rt;
-	const double W = rt->desc.width, H = rt->desc.height;
-	float xform[4];
-	if (key.pretransformed)
-	{
-		xform[0] = float(2.0 / W);
-		xform[1] = float(1.0 / W - 1.0);
-		xform[2] = float(2.0 / H);
-		xform[3] = float(1.0 / H - 1.0);
-	}
-	else
-	{
-		// SoftwareDevice.cpp's projection, sx = vx + (1 + x / w) vw / 2 (and
-		// y down), plus GL's half-pixel center, against a viewport of the
-		// whole target.
-		const double vx = m_viewport.x, vy = m_viewport.y, vw = m_viewport.width, vh = m_viewport.height;
-		xform[0] = float(vw / W);
-		xform[1] = float((2.0 * vx + vw + 1.0) / W - 1.0);
-		xform[2] = float(-vh / H);
-		xform[3] = float((2.0 * vy + vh + 1.0) / H - 1.0);
-	}
-	if (m_clipControl)	// GL negates y itself (upper-left origin)
-		xform[2] = -xform[2], xform[3] = -xform[3];
-	vec4(Program::U_XFORM, xform);
+	// D3D's viewport and the target, for the vertex program's mapping to
+	// GL's window (the GL viewport covers the whole target).
+	const float vp[4] = { float(m_viewport.x), float(m_viewport.y), float(m_viewport.width * 0.5), float(m_viewport.height * 0.5) };
+	const float target[2] = { float(2.0 / m_rt->desc.width), float(2.0 / m_rt->desc.height) };
+	vec4(Program::U_VP, vp);
+	if (p.loc[Program::U_TARGET] >= 0)
+		m_gl.Uniform2fv(p.loc[Program::U_TARGET], 1, target);
+	float texSize[MAX_TEXTURE_STAGES][2] = {}, lodBias[MAX_TEXTURE_STAGES] = {};
+	for (unsigned s = 0; s < key.stages; ++s)
+		if (const Texture *t = tex(m_stageTexture[s]))
+		{
+			texSize[s][0] = float(t->desc.width);
+			texSize[s][1] = float(t->desc.height);
+			lodBias[s] = asFloat(m_tss[s][TSS_MIPMAPLODBIAS]);
+		}
+	if (p.loc[Program::U_TEXSIZE] >= 0)
+		m_gl.Uniform2fv(p.loc[Program::U_TEXSIZE], MAX_TEXTURE_STAGES, &texSize[0][0]);
+	if (p.loc[Program::U_LODBIAS] >= 0)
+		m_gl.Uniform1fv(p.loc[Program::U_LODBIAS], MAX_TEXTURE_STAGES, lodBias);
 	if (!key.pretransformed)
 	{
 		// The same products, in the same order, as the software device.
@@ -2014,7 +2014,7 @@ void GLDeviceImpl::applyState(const glsl::ProgramKey &key)
 	// CULL_CCW culls negative areas, GL's back faces.
 	const uint32_t cull = m_rs[RS_CULLMODE];
 	enable(GL_CULL_FACE, cull == CULL_CW || cull == CULL_CCW);
-	m_gl.FrontFace(m_clipControl ? GL_CW : GL_CCW);
+	m_gl.FrontFace(GL_CCW);
 	m_gl.CullFace(cull == CULL_CW ? GL_FRONT : GL_BACK);
 	const uint32_t fill = m_rs[RS_FILLMODE];
 	m_gl.PolygonMode(GL_FRONT_AND_BACK, fill == FILL_POINT ? GL_POINT : fill == FILL_WIREFRAME ? GL_LINE : GL_FILL);
@@ -2077,7 +2077,8 @@ void GLDeviceImpl::bindStages(const glsl::ProgramKey &key)
 		float border[4];
 		colorFromArgb(ts[TSS_BORDERCOLOR], border);
 		m_gl.SamplerParameterfv(smp, GL_TEXTURE_BORDER_COLOR, border);
-		m_gl.SamplerParameterf(smp, GL_TEXTURE_LOD_BIAS, asFloat(ts[TSS_MIPMAPLODBIAS]));
+		// 2D textures take MIPMAPLODBIAS in the program's level of detail.
+		m_gl.SamplerParameterf(smp, GL_TEXTURE_LOD_BIAS, t->desc.type == TextureType::Texture2D ? 0.0f : asFloat(ts[TSS_MIPMAPLODBIAS]));
 		if (m_anisotropy)
 		{
 			const bool aniso = ts[TSS_MINFILTER] == TEXF_ANISOTROPIC || ts[TSS_MAGFILTER] == TEXF_ANISOTROPIC;

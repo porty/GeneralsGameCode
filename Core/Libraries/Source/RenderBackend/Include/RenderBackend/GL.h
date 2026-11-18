@@ -98,9 +98,9 @@ struct GLDeviceOptions
 	/// call, shader logs kept.
 	bool debug = false;
 	DxtUpload dxt = DxtUpload::Auto;
-	/// Use ARB_clip_control (GL 4.5) for D3D's upper-left origin and 0..1
-	/// depth when the driver has it; else (or when false) the generated
-	/// vertex programs flip y and map depth themselves.
+	/// Use ARB_clip_control (GL 4.5) for D3D's 0..1 depth range when the
+	/// driver has it; else (or when false) the generated vertex programs map
+	/// depth to GL's -w..w themselves. The y flip is the programs' either way.
 	bool clipControl = true;
 };
 
@@ -116,7 +116,7 @@ public:
 	/// GL_RENDERER, GL_VERSION, GL_SHADING_LANGUAGE_VERSION.
 	virtual std::string renderer() const = 0;
 	virtual std::string version() const = 0;
-	/// Whether ARB_clip_control is in use, DXT goes to GL compressed.
+	/// Whether ARB_clip_control (the 0..1 depth range) is in use, DXT goes to GL compressed.
 	virtual bool usesClipControl() const = 0;
 	virtual bool usesNativeDxt() const = 0;
 	/// Programs in the cache.

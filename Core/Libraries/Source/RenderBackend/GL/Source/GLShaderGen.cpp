@@ -156,7 +156,8 @@ std::string vertexProgram(const ProgramKey &k)
 	o.line("uniform mat4 u_wv, u_wvp, u_world;");
 	o.line("uniform mat3 u_normalMat;");
 	o.line("uniform mat4 u_texMat[8];");
-	o.line("uniform vec4 u_xform;");
+	o.line("uniform vec4 u_vp;");		// viewport x, y, width / 2, height / 2
+	o.line("uniform vec2 u_target;");	// 2 / target width, 2 / target height
 	o.line("uniform vec4 u_clipPlane[6];");
 	o.line("uniform vec4 u_matDiffuse, u_matAmbient, u_matSpecular, u_matEmissive, u_ambient;");
 	o.line("uniform float u_power;");
@@ -196,10 +197,10 @@ std::string vertexProgram(const ProgramKey &k)
 	if (k.pretransformed)
 	{
 		// Screen coordinates and rhw as given; the viewport does not apply
-		// (u_xform maps pixel centers to GL's, half a pixel apart).
+		// (snapped to 1/16 pixel, then half a pixel on to GL's centres).
 		o.line(" float w = 1.0 / a_position.w;");
 		o.line(" if (!(a_position.w > 0.0) || isinf(w)) w = 1.0;");
-		o.line(" vec2 p = a_position.xy * u_xform.xz + u_xform.yw;");
+		o.line(" vec2 p = (floor(a_position.xy * 16.0 + 0.5) * 0.0625 + 0.5) * u_target - 1.0;");
 		o.line(" gl_Position = vec4(p * w, %s * w, w);", k.clipControl ? "a_position.z" : "(2.0 * a_position.z - 1.0)");
 	}
 	else
@@ -207,8 +208,17 @@ std::string vertexProgram(const ProgramKey &k)
 		o.line(" vec4 pos = vec4(a_position.xyz, 1.0);");
 		o.line(" eye = (u_wv * pos).xyz;");
 		o.line(" vec4 c = u_wvp * pos;");
-		o.line(" gl_Position = vec4(c.x * u_xform.x + c.w * u_xform.y, c.y * u_xform.z + c.w * u_xform.w, %s, c.w);",
-			k.clipControl ? "c.z" : "2.0 * c.z - c.w");
+		// D3D's screen position (SoftwareDevice.cpp's project), snapped to
+		// 1/16 pixel as the software device (and D3D8-era hardware) snaps it,
+		// then GL's: half a pixel on, y flipped (row 0 is D3D's top). Vertices
+		// behind the eye are left to GL's clipping unsnapped.
+		o.line(" vec2 p = c.xy;");
+		o.line(" if (c.w > 0.0) {");
+		o.line("  vec2 sxy = vec2(u_vp.x + (1.0 + c.x / c.w) * u_vp.z, u_vp.y + (1.0 - c.y / c.w) * u_vp.w);");
+		o.line("  p = ((floor(sxy * 16.0 + 0.5) * 0.0625 + 0.5) * u_target - 1.0) * c.w;");
+		o.line(" } else");
+		o.line("  p = vec2((c.x + c.w) * u_vp.z + (u_vp.x + 0.5) * c.w, (c.w - c.y) * u_vp.w + (u_vp.y + 0.5) * c.w) * u_target - c.w;");
+		o.line(" gl_Position = vec4(p, %s, c.w);", k.clipControl ? "c.z" : "2.0 * c.z - c.w");
 		if (hasNormal)
 		{
 			o.line(" n = u_normalMat * a_normal;");
@@ -360,6 +370,8 @@ std::string fragmentProgram(const ProgramKey &k)
 	o.line("uniform float u_alphaRef, u_zbias;");
 	o.line("uniform vec4 u_bump[8];");
 	o.line("uniform vec2 u_bumpL[8];");
+	o.line("uniform vec2 u_texSize[8];");
+	o.line("uniform float u_lodBias[8];");
 	o.line("layout(location = 0) out vec4 o_color;");
 	o.line("void main() {");
 	o.line(" vec4 diffuse = v_diffuse;");
@@ -380,19 +392,49 @@ std::string fragmentProgram(const ProgramKey &k)
 			o.line("  vec4 coord = vec4(gl_PointCoord, 1.0, 0.0);");
 		else
 			o.line("  vec4 coord = v_tex%u;", s);
+		const bool analytic = st.texture == TEX_2D;
+		if (analytic)
+		{
+			// The software device's analytic derivatives (shadePixel): the
+			// coordinate is N / D with N and D linear in screen space (D the
+			// interpolated 1 / w), so dFdx of each is exact: d(N / D) = (dN -
+			// coord dD) / D.
+			if (k.points && k.pointSprite)
+				o.line("  vec4 dcx = dFdx(coord), dcy = dFdy(coord);");
+			else
+			{
+				o.line("  float D = gl_FragCoord.w;");
+				o.line("  vec4 N = coord * D;");
+				o.line("  vec4 dcx = (dFdx(N) - coord * dFdx(D)) / D, dcy = (dFdy(N) - coord * dFdy(D)) / D;");
+			}
+		}
 		if (st.projected && st.coordCount >= 2)
 		{
 			const unsigned q = st.coordCount - 1;
 			const char comp[4] = { 'x', 'y', 'z', 'w' };
 			o.line("  float qv = coord.%c; float r = qv != 0.0 ? 1.0 / qv : 0.0;", comp[q]);
 			for (unsigned c = 0; c < q; ++c)
+			{
+				if (analytic)
+					o.line("  dcx.%c = (dcx.%c - coord.%c * r * dcx.%c) * r; dcy.%c = (dcy.%c - coord.%c * r * dcy.%c) * r;",
+						comp[c], comp[c], comp[c], comp[q], comp[c], comp[c], comp[c], comp[q]);
 				o.line("  coord.%c *= r;", comp[c]);
+			}
+		}
+		if (analytic)
+		{
+			// The level of detail in level-0 texels, plus MIPMAPLODBIAS; GL
+			// takes it from the base level (MAXMIPLEVEL / SetLOD), as the
+			// software device adds it.
+			o.line("  vec2 rxy = vec2(length(dcx.xy * u_texSize[%u]), length(dcy.xy * u_texSize[%u]));", s, s);
+			o.line("  float rho = max(rxy.x, rxy.y);");
+			o.line("  float lod = (rho > 0.0 ? log2(rho) : -1000.0) + u_lodBias[%u];", s);
 		}
 		if (bumpPending)
 			o.line("  coord.xy += bump;");
 		switch (st.texture)
 		{
-		case TEX_2D: o.line("  vec4 texel = texture(u_tex%u, coord.xy);", s); break;
+		case TEX_2D: o.line("  vec4 texel = textureLod(u_tex%u, coord.xy, lod);", s); break;
 		case TEX_CUBE: case TEX_3D: o.line("  vec4 texel = texture(u_tex%u, coord.xyz);", s); break;
 		default: o.line("  vec4 texel = vec4(1.0);"); break;
 		}

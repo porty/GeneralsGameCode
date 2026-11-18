@@ -57,7 +57,7 @@ struct ProgramKey
 {
 	uint32_t fvf;
 	uint8_t pretransformed;
-	uint8_t clipControl;				// ARB_clip_control: upper-left origin, 0..1 depth
+	uint8_t clipControl;				// ARB_clip_control: GL takes D3D's 0..1 depth
 	uint8_t lighting;
 	uint8_t lightCount;
 	uint8_t lightTypes[MAX_LIGHTS];	// LIGHT_* of the enabled lights, in order

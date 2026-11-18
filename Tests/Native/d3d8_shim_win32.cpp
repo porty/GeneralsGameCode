@@ -30,8 +30,9 @@ void check(bool ok, const std::string &what)
 		++s_failures;
 }
 
-void windows()
+void windows(const char *argv0)
 {
+	const char *self = std::strrchr(argv0, '/') ? std::strrchr(argv0, '/') + 1 : argv0;
 	d3d8shim::Config c = d3d8shim::config();
 	c.modes.clear();
 	c.adapterWidth = 1024;
@@ -77,7 +78,7 @@ void windows()
 	check(!IsIconic(GetDesktopWindow()), "IsIconic: no native window is minimized");
 	char exe[4096];
 	const DWORD n = GetModuleFileNameA(nullptr, exe, sizeof(exe));
-	check(n > 0 && n < sizeof(exe) && std::strstr(exe, "native_d3d8_shim_win32_test") != nullptr && exe[n] == 0,
+	check(n > 0 && n < sizeof(exe) && std::strstr(exe, self) != nullptr && exe[n] == 0,
 		"GetModuleFileName(null): this executable's path");
 	char tiny[5];
 	check(GetModuleFileNameA(nullptr, tiny, sizeof(tiny)) == sizeof(tiny) && tiny[4] == 0 && std::strncmp(tiny, exe, 4) == 0,
@@ -227,8 +228,8 @@ void avi(const std::string &dir)
 	AVISTREAMINFOA info = {};
 	info.fccType = streamtypeVIDEO;
 	info.fccHandler = mmioFOURCC('M', 'S', 'V', 'C');
-	info.dwScale = 1;
-	info.dwRate = 25;
+	info.dwScale = 2;	// 25 frames a second as 50 / 2: the frame time uses both
+	info.dwRate = 50;
 	SetRect(&info.rcFrame, 0, 0, 3, 2);
 	PAVISTREAM stream = nullptr;
 	check(AVIFileCreateStreamA(file, &stream, &info) == 0 && stream, "AVIFileCreateStream");
@@ -273,8 +274,8 @@ void avi(const std::string &dir)
 	check(std::memcmp(&f[24], "avih", 4) == 0 && u32(f, 32) == 40000 && u32(f, 48) == 2 && u32(f, 56) == 1 && u32(f, 60) == 24
 		&& u32(f, 64) == 3 && u32(f, 68) == 2, "avih: 40000 us a frame, 2 frames, 1 stream, the largest frame, 3x2");
 	const size_t strh = 12 + 12 + 64 + 12;
-	check(std::memcmp(&f[strh], "strh", 4) == 0 && std::memcmp(&f[strh + 8], "vids", 4) == 0 && u32(f, strh + 8 + 20) == 1 && u32(f, strh + 8 + 24) == 25
-		&& u32(f, strh + 8 + 32) == 2, "strh: vids, scale 1 and rate 25, length 2");
+	check(std::memcmp(&f[strh], "strh", 4) == 0 && std::memcmp(&f[strh + 8], "vids", 4) == 0 && u32(f, strh + 8 + 20) == 2 && u32(f, strh + 8 + 24) == 50
+		&& u32(f, strh + 8 + 32) == 2, "strh: vids, scale 2 and rate 50, length 2");
 	check(std::memcmp(&f[strh + 64], "strf", 4) == 0 && u32(f, strh + 64 + 4) == 40 && u32(f, strh + 64 + 8 + 4) == 3, "strf: the BITMAPINFOHEADER");
 	check(std::memcmp(&f[moviList], "LIST", 4) == 0 && u32(f, moviList + 4) == 4 + 64 && std::memcmp(&f[moviList + 8], "movi", 4) == 0
 		&& std::memcmp(&f[moviList + 12], "00db", 4) == 0 && u32(f, moviList + 16) == 24 && f[moviList + 20] == 0x10
@@ -294,7 +295,7 @@ int main(int argc, char **argv)
 		std::printf("usage: native_d3d8_shim_win32_test DIR\n");
 		return 2;
 	}
-	windows();
+	windows(argv[0]);
 	gdi();
 	avi(argv[1]);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);

@@ -177,7 +177,9 @@ void fonts()
 {
 	const uint32_t objects = d3d8shim::gdiObjectCount();
 	{
-		FontCharsClass font;
+		// Reference counted (the asset manager hands fonts out): released, not destroyed.
+		FontCharsClass *made = NEW_REF(FontCharsClass, ());
+		FontCharsClass &font = *made;
 		// 9 points at 96 dpi: a 12-pixel character height, scale 1 (BitmapFont).
 		check(font.Initialize_GDI_Font("Arial", 9, false), "FontCharsClass::Initialize_GDI_Font over the shim's GDI");
 		check(font.Get_Char_Height() == 10, "the character height is the font's cell (tmHeight)");
@@ -204,6 +206,7 @@ void fonts()
 			}
 		check(exact, "Blit_Char: the glyph's coverage as A4R4G4B4 (white, opaque) where the font set it, the overlap column ORed");
 		check(texels[0] == 0x1234 && texels[1 * 16 + 1] == 0x1234 && texels[1 * 16 + 9] == 0x1234, "nothing outside the glyph's cell");
+		made->Release_Ref();
 	}
 	check(d3d8shim::gdiObjectCount() == objects, "Free_GDI_Font releases every GDI object");
 }

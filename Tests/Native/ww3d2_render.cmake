@@ -10,6 +10,13 @@
 # the renderer library is linked before the engine archive, so the renderer's
 # own globals and WW3D2 objects are the library's (HeadlessWW3DGlobals.cpp).
 
+# The engine-text undefined behaviour the vptr check reports on these paths,
+# suppressed by type (Data/ubsan_ww3d2.supp says what and why); an engine
+# assertion (WWASSERT and DEBUG_ASSERTCRASH print "ASSERTION FAILURE" in
+# debug builds: a failing DX8CALL is one) fails the tests.
+set(rts_ww3d2_ubsan "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp")
+set(rts_ww3d2_fail "FAIL|ASSERTION FAILURE|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+
 # Compile TARGET like RENDERER (its include directories, the shim's first, its
 # definitions and options; not its precompiled header).
 function(rts_native_like_renderer target renderer)
@@ -31,8 +38,8 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
   core_wwstub core_wwlib core_wwmath core_wwdebug core_libraries core_debug core_profile_legacy core_compression)
  add_test(NAME native_ww3d2_link_${game} COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\""
   $<TARGET_FILE:native_ww3d2_link_${game}_test> ${CMAKE_CURRENT_BINARY_DIR}/ww3d2_link_${game})
- set_tests_properties(native_ww3d2_link_${game} PROPERTIES TIMEOUT 60
-  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ set_tests_properties(native_ww3d2_link_${game} PROPERTIES TIMEOUT 60 ENVIRONMENT "${rts_ww3d2_ubsan}"
+  FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
 
  set(engine_lib native_ww3d2_render_engine_${game})
  add_library(${engine_lib} STATIC ww3d2_render_engine.cpp retail_render.cpp Headless/headless_startup.cpp)
@@ -60,7 +67,7 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_out)
  set_tests_properties(native_retail_${game}_ww3d2_render PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
-  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  ENVIRONMENT "${rts_ww3d2_ubsan}" FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
 endfunction()
 
 # The renderer and engine targets are defined after Tests/Native: named here,

@@ -1,0 +1,22 @@
+# UBSan suppressions for the tests that run the real renderer natively
+# (native_ww3d2_link_*, native_retail_*_ww3d2_render; ww3d2_render.cmake sets
+# UBSAN_OPTIONS=suppressions=this file). Each entry is engine text (Windows
+# builds compile it; not edited) whose undefined behaviour the -fsanitize=vptr
+# check reports, recorded in docs/headless-milestone.md, batch 35:
+#
+# WWLib's intrusive List<T> (LISTNODE.h) casts its sentinel nodes, plain
+# GenericNodes, to T in First() / Next() before testing Is_Valid(): every walk
+# of a list reaches the end through such a cast (INIClass's sections and
+# entries: WW3D2's INI files, RegistryClass's Save/Load_Registry format).
+# (vptr_check suppressions match the dynamic type's name.)
+vptr_check:INISection
+vptr_check:INIEntry
+vptr_check:Node
+# DX8MeshRendererClass's destructor (TheDX8MeshRenderer, a file-scope object of
+# dx8renderer.cpp) calls Shutdown() during static destruction, after the
+# file-scope DynamicVectorClass and MultiListClass objects it empties were
+# destroyed (static destruction order; nothing is used after the process
+# returns from main otherwise).
+vptr_check:MultiListClass
+vptr_check:DynamicVectorClass
+vptr_check:VectorClass

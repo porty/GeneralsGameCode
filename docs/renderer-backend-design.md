@@ -3,8 +3,9 @@
 Status: batch 28, 2026-11-18, with batch 29's, batch 30's, batch 31's and
 batch 32's review fixes (the same day; `headless-milestone.md`, batches
 29-32, list what changed and why), batch 33 (phase 3b stage 1: the native
-D3D8 compatibility shim, section 9) and batch 34 (the review fixes for
-batch 33, section 9). The
+D3D8 compatibility shim, section 9), batch 34 (the review fixes for
+batch 33, section 9) and batch 36 (phase 3c: the OpenGL 3.3 core backend,
+section 11, behind its own default-off option). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
@@ -299,6 +300,8 @@ software backend does with it.
 | Gamma | `SetGammaRamp` | accepted, ignored |
 
 ## 5. The first real backend: OpenGL 3.3 core, then SDL3 GPU
+
+(Implemented in batch 36: section 11.)
 
 Recommendation: **OpenGL 3.3 core profile** (4.x features where present)
 through SDL3's GL context, with the fixed-function pipeline emulated by GLSL
@@ -1316,6 +1319,13 @@ against the shim (measure first, as here). In parallel: review this batch.
 
 ## 10. Verified and not verified
 
+Batch 36 (section 11): the GL backend against the software device on
+llvmpipe (every scene within its documented tolerance, the composite's
+command stream equal, 2.2 million lockstep answers equal in the long run),
+in the GCC ASan+UBSan tree as well; the hardware drivers here run the same
+suite with more rounding differences. Not verified: a display, a Windows or
+D3D8 run, performance.
+
 Batch 34 (section 9): the review fixes, each with a check that fails
 before it; the shim's mutation run (`d3d8_shim_mutants.py`); the retail
 texture footprint. Not checked: TSan on the shim (none of its tests is
@@ -1358,3 +1368,263 @@ uses, the specular non-local view vector, the unbound-stage answer and
 `ZBIAS`'s unit); arm64 and macOS images (no transcendental libm is involved any more, but
 nothing was run there); performance; shaders; the adapter and everything of
 section 8 beyond the probe.
+
+## 11. The OpenGL 3.3 core backend (phase 3c; batch 36)
+
+`Core/Libraries/Source/RenderBackend/GL` (`rts_render_backend_gl`) and
+`Include/RenderBackend/GL.h`: `rb::createGLDevice(width, height, caps,
+budget, options)` gives an `rb::GLDevice`, the whole `rb::Device` interface
+on an OpenGL 3.3 core context created through SDL3. Behind the new option
+`RTS_BUILD_RENDER_BACKEND_GL` (off by default; `GL/GL.cmake` refuses it
+without `RTS_BUILD_RENDER_BACKEND` and on `WIN32`, and needs the SDL3 CMake
+package). New files, `RenderBackend.cmake`'s include of `GL/GL.cmake`,
+Tests/Native and docs only: no Windows unit sees any of it.
+
+### Contexts on this machine (measured, 2026-11-18)
+
+Nothing had to be installed. With SDL 3.4.18's **offscreen** video driver
+(EGL pbuffers; `SDL_VIDEO_DRIVER=offscreen`) a GL 3.3 core context is
+created on each of: NVIDIA's driver (RTX 3090, 615.78.08: GL 3.3.0 as
+requested), Mesa 26.2.5's radeonsi (the Ryzen 9950X3D's integrated GPU, GL
+4.6 core, with `__EGL_VENDOR_LIBRARY_FILENAMES` naming glvnd's Mesa vendor
+file), **llvmpipe** (LLVM 23.1.3, GL 4.6 core: that file plus
+`LIBGL_ALWAYS_SOFTWARE=1`) and softpipe (GL 3.3, `GALLIUM_DRIVER=softpipe`).
+SDL's **dummy** driver has no GL ("OpenGL support is either not configured
+in SDL or not available"). Mesa prints "Not allowed to force software
+rendering when API explicitly selects a hardware device" when SDL's EGL
+setup asks for a device first; the context is llvmpipe all the same
+(`GL_RENDERER` says so, and the test prints it). The tests use llvmpipe
+through the offscreen driver: they set those variables unless already set
+(`--any-driver` keeps the environment's choice). No `glxinfo`/`eglinfo` is
+installed (mesa-utils, not needed). On a machine without a GL context the
+test exits 77 saying why; what to install there: SDL3 and Mesa's EGL and
+llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
+`libsdl3-dev libegl1 libegl-mesa0 libgl1-mesa-dri`).
+
+### How it works
+
+- **What is decided on the CPU is the software device's decision**, code
+  for code (`GLDevice.cpp` follows `SoftwareDevice.cpp` method by method):
+  `Validation.h`'s draw and shader-token checks, creation rules, handle
+  numbers (creation order, never reused), D3D8's default states (also
+  `POINTSIZE_MAX` 64, so that recorded streams compare equal), lock rules,
+  what a destroy unbinds, `reset`'s transactional buffers, and the memory
+  budget's charges (`textureCharge` is the software device's: level storage
+  plus 16 bytes a texel, which here hold GL's copy instead of a decoded
+  cache): the same calls are refused, the same budget refusals happen.
+- **Storage.** Every texture level and buffer keeps CPU storage in its rb
+  format: what a lock hands out, valid until the unlock across frames and
+  threads (section 3, decision 6). A level the CPU wrote is uploaded when GL
+  next reads or writes it (not while locked: the texture loader's thread may
+  still be writing); a render target GL drew into is read back when the CPU
+  next reads it (a lock, a copy, `readPixels`), in the target's own bits.
+  Buffers upload the unlocked range at each unlock; `DISCARD` orphans the GL
+  buffer and uploads the whole CPU copy (D3D8 leaves the rest undefined; the
+  CPU copy keeps it, as the software device does).
+- **Texels.** Textures are uploaded as the software device decodes them
+  (`Texels.cpp`: bit replication, so every value is n / 255) into RGBA8, the
+  signed bump formats into RGBA32F; A8R8G8B8 and X8R8G8B8 as they are (BGRA,
+  alpha swizzled to 1 for X8). DXT goes to GL compressed (S3TC) when the
+  driver has it (`DxtUpload::Auto`, the default; the hardware's palette
+  rounding then applies) or decoded (`DxtUpload::Decode`, the software
+  device's palettes exactly). Render targets keep their format in GL (RGBA8,
+  RGB565, RGB5_A1, RGBA4: blending and read-back see the bits D3D8 stores;
+  probed at creation, RGBA8 through the codecs where a driver cannot render
+  them); formats without alpha keep it at 1 (written as 1, masked from
+  draws), as `DESTALPHA` reads it.
+- **Conventions.** GL's window y equals D3D's screen y: row 0 of every target
+  is D3D's top row, as in the CPU storage, so textures, read-back and
+  render-to-texture need no flip. The GL viewport is the whole target; the
+  generated vertex program maps D3D's viewport itself and the scissor is
+  D3D's viewport within the target (`viewportRect`), so any 32-bit viewport
+  maps as the software device maps it. Screen positions are **snapped to
+  1/16 pixel** in the vertex program (the software device's `snap16`, D3D8-era
+  hardware's precision) and moved half a pixel to GL's centres; with that,
+  llvmpipe's top-left rule covers exactly the software device's pixels.
+  `ARB_clip_control` is used for D3D's 0..1 depth only
+  (`GL_LOWER_LEFT, GL_ZERO_TO_ONE`; without it the program maps z to -w..w):
+  with `GL_UPPER_LEFT` Mesa's rasterizer gives the pixel centres on a top
+  edge away (measured: the right triangle lost its 4 top-row pixels), so the
+  y flip stays the program's. Culling by D3D's winding (`CULL_CCW` culls
+  negative screen areas: GL's back faces with `glFrontFace(GL_CCW)`); flat
+  shading from D3D's vertex (`GL_FIRST_VERTEX_CONVENTION`: a list's or
+  strip's first, a fan's second).
+- **The fixed-function pipeline in GLSL** (`GLShaderGen.cpp`), from a
+  `ProgramKey` of everything that changes code (the FVF, pretransformed or
+  not, lighting with the enabled lights' types, the four material sources as
+  resolved by `COLORVERTEX` and the FVF's colours, local viewer, specular,
+  `NORMALIZENORMALS`, fog table and vertex modes, range fog, an affine
+  projection, the enabled clip planes, flat shading, the alpha test's
+  function, `ZBIAS`, points, point scale and sprites, and per active stage
+  the colour and alpha operations, the six arguments with their modifiers,
+  `RESULTARG`, the bound texture's type, the coordinate source, `TTFF` count
+  and `PROJECTED`); programs are cached by the key's bytes. Every section 4
+  row: FVF fetch (D3DCOLOR as BGRA bytes, coordinate sets padded (u, 1, 0, 0)
+  / (u, v, 1, 0) / (u, v, w, 1)); `v * World * View * Projection` and the
+  normal matrix computed on the CPU as the software device computes them;
+  D3D8 lighting per vertex (directional, point with range and attenuation,
+  spot with theta / phi / falloff, `detmath::cos` of the cone angles on the
+  CPU; specular with the half vector; lighting without a normal); `TCI`
+  generation and texture matrices for untransformed vertices only; vertex fog
+  on |z| or the range, the specular alpha otherwise; the 8-stage combiner
+  with all 26 operations, `TEMP`, `DOTPRODUCT3` replicated into alpha,
+  `BUMPENVMAP(LUMINANCE)` perturbing the next stage; for 2D textures the
+  software device's **analytic level of detail** (the coordinate is N / D
+  with N and D linear in screen space, so `dFdx` of each is exact; `log2` of
+  the larger axis in level-0 texels plus `MIPMAPLODBIAS`, then `textureLod`
+  from the base level), cube and volume maps through GL's own derivatives;
+  `PROJECTED` dividing as the software device divides; table fog on w (1 /
+  `gl_FragCoord.w`) or on the depth for an affine projection; specular add;
+  the alpha test on the rounded 8-bit alpha; `ZBIAS` as `gl_FragDepth` minus
+  bias * 256 / (2^24 - 1). Blending (13 factors, `BOTH*` overriding the
+  destination, 5 operations), depth, stencil (8 operations), colour write
+  mask, clip planes (`gl_ClipDistance`, world space), pretransformed depth
+  clamped, never clipped (`GL_DEPTH_CLAMP`).
+- **Beyond the software device:** points with D3D8's size, scale
+  (`POINTSCALE_A/B/C` on the eye distance and the viewport height), clamp to
+  `POINTSIZE_MIN`, `POINTSIZE_MAX` and the caps' `maxPointSize`, and sprites
+  (`gl_PointCoord`, (0, 0) at the top left); lines; `FILL_WIREFRAME` and
+  `FILL_POINT`; anisotropic filtering where the driver has it. The default
+  caps are the software device's (`maxPointSize` 1.0: give caps to draw
+  larger points), with the texture sizes limited to the driver's.
+- **Not emulated, counted** (`stats().unsupportedDraws` /
+  `unsupportedStates`, as the software device counts them): vertex and pixel
+  shaders (caps report version 0, so the engine keeps its fixed-function
+  terrain, road and water paths), vertex blending, `WRAPn`, the cubic
+  filters. `setGammaRamp` is kept, not applied (caps: no fullscreen gamma).
+- **Present.** With `GLDeviceOptions::window` (an `SDL_WINDOW_OPENGL`
+  window), `present()` blits the back buffer to the window, flipped, and
+  swaps; without one the device makes a hidden window of its own and
+  `present()` flushes.
+- **Debug devices** (`GLDeviceOptions::debug`): `glGetError` after every GL
+  call (the entry point table wraps each one, `GLApi.h`), `KHR_debug`
+  messages counted by severity, every non-empty compile or link log kept;
+  `messages()` returns them.
+
+### Tests
+
+`native_render_backend_gl` (`render_backend_gl.cpp`; with the option on,
+`Tests/Native/render_backend_gl.cmake`), 498 checks:
+
+- **Differential scenes:** each runs on a software device and on GL devices
+  with and without `ARB_clip_control` (both conventions of the generated
+  programs; their images are identical to each other); the software test's
+  hand-worked expectations are checked on each backend (the software side
+  confirms the scene is the software test's) and every GL image is compared
+  with the software image under the scene's documented tolerance: at most N
+  pixels may differ, all but T of them by at most C per channel (T: pixels
+  whose point-sampled coordinate falls exactly on a texel boundary, which
+  float interpolation breaks either way). The software test's cases (fill
+  rule, shading, sampling, DXT, combiner, blending, alpha test, depth,
+  stencil, culling, clipping, lighting, fog, mipmaps, texture transforms)
+  and more: all 26 operations with modifiers and `TEMP`, point and spot
+  lights with specular and every material source, EXP / EXP2 vertex and table
+  fog and range fog, cube maps from generated normals and reflection vectors
+  with a texture matrix, volume textures, the five address modes with
+  border colours, trilinear filtering with LOD bias, `MAXMIPLEVEL` and
+  `SetLOD`, render targets of all seven formats (cleared with rectangles,
+  blended with `DESTALPHA`, a viewport with its own depth range, read back,
+  locked, copied, sampled), bump mapping with all three bump formats, every
+  stencil operation and compare function, the blend grid (5 operations x 11
+  factors), the 16 write masks, `ZBIAS`, index buffers of both sizes with
+  base vertices, strips and fans, `DISCARD` / `NOOVERWRITE` appends, nested
+  locks, and every texture format.
+- **The composite scene** through a `Recorder` over each backend: the same
+  command stream (96 lines; the `readPixels` lines, which carry each
+  device's image digest, aside) and the same memory charges.
+- **GL-only checks** by hand: points of size 1 and 4, the `POINTSIZE_MAX`
+  clamp, a sprite's orientation, a line, wireframe and point fill.
+- **Lockstep:** 12 seeds x 1500 random and hostile calls (every creation,
+  lock, copy, target, draw, clear, shader and reset kind) on a software
+  device and a GL device with the same 4 MiB budget; after every call the
+  answers (handles, lock results and pitches, copy and read results, draw
+  validity), the bindings, the charges and the budget refusals must be equal,
+  and a texture the CPU wrote (not rendered, not locked) must read back the
+  same. 65,351 answers per GL convention. `native_render_backend_gl_long`
+  (label `long`) runs seeds 13-112 of 3000 calls (1,090,487 answers each).
+- **A lock written from another thread** while frames are drawn and
+  presented (Device.h's rule), then drawn after the unlock; alone as
+  `native_render_backend_gl_threads` (label `thread`, for the TSan tree).
+- **`present()` into a window of the caller's:** the window's front buffer
+  shows the back buffer, top row up.
+- After every scene: no GL error, no `KHR_debug` message of medium or high
+  severity, no shader log, no failed program.
+
+Image differences on llvmpipe (both conventions alike; worst image of each
+scene; "max" is the largest channel difference):
+
+| Scene | Images | Pixels differing (worst image) | Max | Tolerance: pixels, channel, ties | Why |
+| --- | ---: | ---: | ---: | --- | --- |
+| fill rule, quad diagonals, fan of 12, Gouraud and flat shading, sampling and bilinear, DXT decoded, texture stages, blending / alpha test / depth / stencil, culling and clipping, lighting and fog, mipmaps and texture transforms (the software test's cases) | 2-9 each | 0 | 0 | identical | flat state, snapped edges |
+| EXP / EXP2 / range fog; cube and volume maps; bump mapping; every texture format | 5, 5, 3, 1 | 0 | 0 | identical | |
+| DXT through S3TC | 5 | 4 of 16 | 1 | 4, 1, 0 | the driver's palette: 1/3 and 2/3 colours truncated (0x54 where the SDK rounds to 0x55) |
+| every operation and modifier, TEMP | 1 | 2 of 2048 | 1 | 8, 1, 0 | single precision on the GPU |
+| lights | 5 | 663 of 2304 | 1 | 800, 1, 0 | per-vertex lighting in GLSL (`pow`), Gouraud interpolation |
+| address modes | 1 | 41 of 1600 | 1 | 60, 1, 0 | llvmpipe's fixed-point bilinear weights |
+| trilinear, LOD bias, MAXMIPLEVEL, SetLOD | 5 | 371 of 2304 | 2 | 450, 2, 0 | fixed-point filter and level weights |
+| 32-bit render targets | 6 | 162 of 576 | 1 | 200, 1, 0 | llvmpipe blends in 8 bits, the software device in float |
+| 16-bit render targets | 15 | 88 of 576 | 17 | 200, 17, 0 | one step of the target's precision: llvmpipe packs 8-bit results into 5 and 4 bits by truncation (a clear of 0xf0 stores 30 / 31, GL's rule and the software device's give 29); 16-bit targets sampled as n / 31, not bit-replicated |
+| stencil, compare functions, blend grid, write masks, ZBIAS | 11 | 144 of 1040 | 1 | 180, 1, 0 | 8-bit blending |
+| buffers | 1 | 32 of 1024 | 1 | 40, 1, 0 | Gouraud interpolation |
+| composite | 1 | 648 of 9216: 607 by 1, 1 by 2, 40 by up to 223 | 223 | 700, 1, 48 | Gouraud, blending and trilinear rounding; the 40: the alpha-tested ring point-sampled at u = k/8 exactly (texel-boundary ties) |
+
+Before the 1/16-pixel snap and the analytic level of detail the composite
+differed in 1151 pixels (edges of perspective geometry: llvmpipe snaps to
+1/256; the far floor: finite-difference LOD); after, 648, all but 41 by one step (40 of them the ring's ties). The tolerances are llvmpipe's: on the hardware drivers
+here (`--any-driver`) the same suite gives the same kinds of differences on
+more pixels (NVIDIA: lighting and fog values 0x7f where the hand-worked
+value is 0x80, the lights scene 2113 pixels by 1; radeonsi: 2117 by 1, its
+4 x 4 points placed half a pixel apart, point-sampling ties in the render
+target scene): 31 and 24 of 478 checks failed there (one of NVIDIA's was
+the test's own `glReadBuffer` on the window, since moved after the device's
+checks), none for a GL error of the device's.
+
+Runs: `native_render_backend_gl` takes about 4 s at -O1 (20 s in the GCC
+ASan tree); the long lockstep 22 s (155 s under ASan).
+
+### Where the design was wrong or incomplete (found here)
+
+- **SDL's EGL re-initialization:** SDL loads its GL library (EGL, offscreen)
+  with the first GL window and unloads it with the last; through the
+  offscreen driver each load enumerates and initializes an EGL device again,
+  and after 188 such cycles in one process it fails ("Could not find a
+  valid EGL device to initialize"; no file descriptor, thread or memory
+  growth was seen). A program creating many devices in turn holds the
+  library (`SDL_GL_LoadLibrary`), as the test does; one device per process
+  (the game) is not affected.
+- **Mesa validates the draw framebuffer in `glReadPixels`:** a framebuffer
+  whose target was destroyed while attached has no attachments, and reading
+  through another one still reported it (`KHR_debug`, medium); read-back
+  binds its framebuffer for both.
+- **`MAXMIPLEVEL` and `SetLOD`:** D3D8 calls `MAXMIPLEVEL` the largest level
+  used, a clamp of the computed level; the software device adds it to the
+  level (`base + lod`), and the GL device follows the software device
+  (`textureLod` from `GL_TEXTURE_BASE_LEVEL`). Which one Windows drivers do is
+  not verified; the engine sets `SetLOD` on managed textures when the texture
+  reduction setting is used.
+- **16-bit render targets sampled:** GL expands n-bit values as n / (2^n -
+  1), D3D (and the software device) by bit replication; a 16-bit render
+  target sampled later differs by at most one 8-bit step.
+
+### Not verified
+
+No Windows or Direct3D 8 run (as before: the reference is the software
+device). The tolerances hold for llvmpipe 26.2.5; hardware drivers pass the
+GL error checks but not every hand-worked value. The window path ran under
+SDL's offscreen driver only (the back buffer read from the window's front
+buffer), never on a display. Performance was not measured (every draw sets
+all GL state; no state cache). Programmable shaders are not translated
+(caps report none); the engine's fixed-function fallbacks for W3DTreeBuffer
+and W3DWater (section 8's risk) are still to be checked.
+
+### Next step (recommended)
+
+Wire an SDL3 window and this backend under the real W3DDisplay: the
+platform layer's `SDL3Window` creates an `SDL_WINDOW_OPENGL` window, the
+D3D8 shim's factory (`D3D8Shim/Shim.h`, `setConfig`) returns
+`createGLDevice(..., options.window = that window)` instead of a software
+device, and `DX8Wrapper::Init` / `Set_Render_Device` run over it; after
+section 9's link groups (window management, GDI text) are answered. Before
+that, cheaply: run the shim's composite and wrapper tests over a GL device
+(their images against the software pins within this section's tolerances),
+and add a GL state cache once a real frame's call counts are known.

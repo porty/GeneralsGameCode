@@ -79,6 +79,23 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
   set_tests_properties(native_retail_${game}_ww3d2_render_floor PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_ww3d2_ubsan};RTS_D3D8_SHIM_BUDGET_MIB=1024" FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
  endif()
+ # With the OpenGL backend: the same calls drive a GL device (llvmpipe through
+ # SDL's offscreen driver) and the software device below a mirror
+ # (render_mirror.h); the software checks and pins hold, the GL frames are
+ # compared with the software frames under the tolerance rule of
+ # renderer-backend-design.md section 11, and the llvmpipe frame is pinned
+ # (retail_<game>_ww3d2_gl_<model>). 77 without a GL context.
+ if(TARGET rts_render_backend_gl)
+  target_compile_definitions(${exe} PRIVATE RTS_WW3D2_RENDER_GL)
+  target_link_libraries(${exe} PRIVATE rts_render_backend_gl SDL3::SDL3)
+  add_test(NAME native_retail_${game}_ww3d2_render_gl
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${model_game} $<TARGET_FILE:${exe}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_gl ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_gl_out --gl)
+  set_tests_properties(native_retail_${game}_ww3d2_render_gl PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_ww3d2_ubsan};LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+   FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+ endif()
 endfunction()
 
 # The native RegistryClass (WW3D2Native/Registry.cpp) compiled into a program

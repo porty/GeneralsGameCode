@@ -309,7 +309,7 @@ struct Coverage
 {
 	uint64_t calls = 0, draws = 0, digested = 0, invalid = 0, pixels = 0, triangles = 0, bufferLocks = 0, textureLocks = 0,
 		lockRefused = 0, targets = 0, shadersMade = 0, shadersRefused = 0, unterminated = 0, budgetRefusals = 0, touched = 0,
-		untouched = 0, outsideRange = 0, largeDraws = 0, hugeArrays = 0, oddBudgetSeeds = 0, copyUndone = 0;
+		untouched = 0, outsideRange = 0, largeDraws = 0, hugeArrays = 0, oddBudgetSeeds = 0, copyUndone = 0, basedFlips = 0;
 };
 
 void compareDraw(Side &recorded, const SoftwareBindings &b, uint32_t invalidBefore, size_t drawsBefore, uint32_t count, Coverage &cov)
@@ -881,12 +881,15 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			const bool rebind = sane && kind != 2 && rng.chance(60) && !vertexBuffers.empty();
 			const BufferHandle vb = { rebind ? vertexBuffers[rng.below(uint32_t(vertexBuffers.size()))] : 0 };
 			const BufferHandle ib = { rebind && !indexBuffers.empty() ? indexBuffers[rng.below(uint32_t(indexBuffers.size()))] : 0 };
+			// Half the indexed draws through a base vertex (the digest must
+			// follow it: the vertex an index names is base + index).
+			const uint32_t base = rng.chance(50) ? 1 + rng.below(3) : 0;
 			if (rebind)
 				for (Side &s : sides)
 				{
 					s.dev().setStreamSource(0, vb, fvfStride(sides[0].sw->bindings().fvf));
 					if (kind == 1)
-						s.dev().setIndices(ib, 0);
+						s.dev().setIndices(ib, base);
 				}
 			// Sometimes a valid draw of every vertex of a large buffer (a strip
 			// of up to some 270,000 triangles): its scratch must not scale
@@ -985,6 +988,7 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 					}
 					touched = touched && named;
 					cov.outsideRange += outside;
+					cov.basedFlips += before.baseVertex != 0;
 				}
 				if (kind == 2)
 					exact[offset] ^= 0x5a;

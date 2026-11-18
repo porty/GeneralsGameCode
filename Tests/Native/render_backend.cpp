@@ -295,6 +295,50 @@ void testInterpolation()
 	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
 	img = read(*d);
 	check(img.at(5, 5) == 0xffff0000 && img.at(10, 2) == 0xffff0000, "flat shading takes the first vertex");
+
+	// Which vertex a strip's and a fan's triangles take their flat colour
+	// from (D3D8: a strip triangle i's first vertex, i, also for the odd
+	// triangles, whose first two vertices swap to keep the winding; a fan
+	// triangle i's second vertex, i + 1). Strip: four triangles over two
+	// 8x8 squares, T0 = (0,0) (0,8) (8,0) holds pixel (1,1), T1 = (8,0)
+	// (0,8) (8,8) pixel (6,6), T2 = (8,0) (8,8) (16,0) pixel (9,1), T3 =
+	// (16,0) (8,8) (16,8) pixel (14,6). Fan from (0,0) over the right and
+	// bottom edges: T0 to (16,0) (16,8) holds pixel (14,2), T1 to (16,8)
+	// (16,16) pixel (14,10), T2 to (16,16) (8,16) pixel (9,14), T3 to (8,16)
+	// (0,16) pixel (2,12). Every vertex has its own colour. (The depth
+	// buffer is cleared too: the triangles above left z = 0.5 there.)
+	const uint32_t colors[6] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0xffffff00, 0xff00ffff };
+	const float strip[6][2] = { { 0, 0 }, { 0, 8 }, { 8, 0 }, { 8, 8 }, { 16, 0 }, { 16, 8 } };
+	const float fan[6][2] = { { 0, 0 }, { 16, 0 }, { 16, 8 }, { 16, 16 }, { 8, 16 }, { 0, 16 } };
+	TLVertex sv[6], fv[6];
+	for (int i = 0; i < 6; ++i)
+	{
+		sv[i] = TLVertex{ strip[i][0], strip[i][1], 0.5f, 1, colors[i] };
+		fv[i] = TLVertex{ fan[i][0], fan[i][1], 0.5f, 1, colors[i] };
+	}
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 4, sv, sizeof(TLVertex));
+	img = read(*d);
+	check(img.at(1, 1) == colors[0] && img.at(6, 6) == colors[1] && img.at(9, 1) == colors[2] && img.at(14, 6) == colors[3]
+		&& countPixels(img, 0xff000000) == 16 * 8,
+		"a flat strip: triangle i (even or odd) takes vertex i's colour; the four cover the 16x8 rectangle");
+	uint32_t covered[2];
+	for (int cw = 0; cw < 2; ++cw)
+	{
+		d->setRenderState(RS_CULLMODE, cw ? CULL_CW : CULL_CCW);
+		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+		d->drawPrimitiveUP(PT_TRIANGLESTRIP, 4, sv, sizeof(TLVertex));
+		covered[cw] = 256 - countPixels(read(*d), 0xff000000);
+	}
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	check((covered[0] == 0 && covered[1] == 128) || (covered[0] == 128 && covered[1] == 0),
+		"the strip's odd triangles keep its winding: one cull mode removes all four, the other none");
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_TRIANGLEFAN, 4, fv, sizeof(TLVertex));
+	img = read(*d);
+	check(img.at(14, 2) == colors[1] && img.at(14, 10) == colors[2] && img.at(9, 14) == colors[3] && img.at(2, 12) == colors[4]
+		&& countPixels(img, 0xff000000) == 0, "a flat fan: triangle i takes vertex i + 1's colour; the four cover the 16x16 target");
+	d->setRenderState(RS_SHADEMODE, SHADE_GOURAUD);
 }
 
 void testTexturing()
@@ -1566,6 +1610,18 @@ void hostileShaderTokens()
 	check(!refusedHandle.valid() && rec.lines().size() == n + 1
 		&& rec.lines()[n] == "createVertexShader decl=0000000000000000 code=0000000000000000 tokens=4,0 -> #0",
 		"a refused creation records the call without inspecting its tokens");
+	// Valid arrays the target refuses for its budget: the recorder digests
+	// nothing of them either (batch 31 digested a refused pixel shader's
+	// tokens; the fuzz reached that only on its 14th seed).
+	auto full = createSoftwareDevice(4, 4);
+	auto tight = createSoftwareDevice(4, 4, nullptr, full->memoryUsed() + 64);
+	Recorder tr(*tight);
+	const ShaderHandle tp = tr.createPixelShader(ps, 2), tv = tr.createVertexShader(kVsDecl, 3, vs, 2);
+	const std::vector<std::string> &tl = tr.lines();
+	check(!tp.valid() && !tv.valid() && tight->stats().budgetRefusals == 2 && tl.size() == 2
+		&& tl[0] == "createPixelShader code=0000000000000000 tokens=2 -> #0"
+		&& tl[1] == "createVertexShader decl=0000000000000000 code=0000000000000000 tokens=3,2 -> #0",
+		"valid shaders the target's budget refuses: the recorder's lines digest no tokens");
 	// Refusals consume no handle; tokens after the END are not the shader's.
 	const uint32_t trailing[] = { 0xffff0101, 0x0000ffff, 0x11111111, 0x22222222 };
 	const ShaderHandle a = rec.createPixelShader(ps, 2), b = rec.createPixelShader(trailing, 4);
@@ -1627,7 +1683,9 @@ void hostileShaderDef()
 /// One draw of the triangle (1, 2, 3) of four TL vertices 24 bytes apart (4
 /// bytes of padding each) through a recorder: KIND 0 drawIndexedPrimitive
 /// with indices {1, 2, 3}, minIndex 0 and vertexCount 1 (a range that holds
-/// only vertex 0), 1 drawPrimitive from vertex 1, 2 drawPrimitiveUP.
+/// only vertex 0), 1 drawPrimitive from vertex 1, 2 drawPrimitiveUP, 3
+/// drawIndexedPrimitive with indices {0, 1, 2} and baseVertex 1 (the same
+/// vertices named through the base).
 /// PERTURB: 0 none, 1 the colors of vertices 1-3, 2 vertex 0 (position and
 /// color), 3 the padding of every vertex. The geometry digest and the image.
 std::pair<uint64_t, uint64_t> drawNamedVertices(int kind, int perturb)
@@ -1659,16 +1717,18 @@ std::pair<uint64_t, uint64_t> drawNamedVertices(int kind, int perturb)
 	const BufferHandle ib = rec.createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_MANAGED });
 	std::memcpy(rec.lockBuffer(vb, 0, 0, 0), vertices, sizeof(vertices));
 	rec.unlockBuffer(vb);
-	const uint16_t indices[3] = { 1, 2, 3 };
-	std::memcpy(rec.lockBuffer(ib, 0, 0, 0), indices, sizeof(indices));
+	const uint16_t indices[3] = { 1, 2, 3 }, based[3] = { 0, 1, 2 };
+	std::memcpy(rec.lockBuffer(ib, 0, 0, 0), kind == 3 ? based : indices, sizeof(indices));
 	rec.unlockBuffer(ib);
 	rec.setStreamSource(0, vb, 24);
-	rec.setIndices(ib, 0);
+	rec.setIndices(ib, kind == 3 ? 1 : 0);
 	rec.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
 	if (kind == 0)
 		rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 1, 0, 1);
 	else if (kind == 1)
 		rec.drawPrimitive(PT_TRIANGLELIST, 1, 1);
+	else if (kind == 3)
+		rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 3, 0, 1);
 	else
 	{
 		std::unique_ptr<uint8_t[]> up(new uint8_t[2 * 24 + 20]);	// exactly what the draw reads
@@ -1684,8 +1744,12 @@ void hostileIndexedDigest()
 	// Batch 30: with indices {1, 2, 3}, minIndex 0, vertexCount 1 the device
 	// rendered vertices 1-3 and the recorder digested vertex 0: two scenes
 	// differing only in the rendered vertices had one geometry digest.
-	static const char *const kinds[] = { "indexed (indices outside minIndex/vertexCount)", "drawPrimitive", "drawPrimitiveUP" };
-	for (int kind = 0; kind < 3; ++kind)
+	// Batch 31's tests drew every indexed draw with baseVertex 0, so a digest
+	// ignoring the base passed them: kind 3 names vertices 1-3 as base 1 +
+	// indices {0, 1, 2}, and vertex 0 must not reach its digest.
+	static const char *const kinds[] = { "indexed (indices outside minIndex/vertexCount)", "drawPrimitive", "drawPrimitiveUP",
+		"indexed (baseVertex 1)" };
+	for (int kind = 0; kind < 4; ++kind)
 	{
 		const auto base = drawNamedVertices(kind, 0), touched = drawNamedVertices(kind, 1), vertex0 = drawNamedVertices(kind, 2),
 			padding = drawNamedVertices(kind, 3);
@@ -1872,67 +1936,132 @@ void hostileHugeArrays()
 		"before any allocation, no exception leaves the device or the recorder");
 }
 
-/// The draws of a strip, a fan and a list of COUNT triangles over a 16x16
-/// target, additively (each covered pixel gains its triangle's flat colour),
-/// from user memory: whole, or in SPLIT-triangle pieces (even, so strips keep
-/// their parity). 0 when nothing was drawn or a pixel saturated.
-uint64_t largeDrawImage(PrimitiveType type, uint32_t count, uint32_t split)
+/// Vertex I's colour in a large draw: (I + 1) * 0x9E3779 mod 2^24, a
+/// bijection, so every vertex below 2^24 - 1 has its own colour, never black,
+/// and neighbours differ in every channel; alpha one half.
+uint32_t largeDrawColor(uint64_t i) { return 0x80000000u | uint32_t(((i + 1) * 0x9e3779u) & 0xffffffu); }
+
+/// What a large draw left: the image's digest and the device's counts.
+struct LargeDraw
+{
+	uint64_t image = 0;
+	uint32_t pixels = 0, rasterized = 0, culled = 0;
+	bool operator==(const LargeDraw &o) const
+	{
+		return image == o.image && pixels == o.pixels && rasterized == o.rasterized && culled == o.culled;
+	}
+};
+
+/// COUNT triangles of TYPE over a 16x16 target, flat shaded, culling CCW,
+/// blended SRCALPHA / INVSRCALPHA (so the order matters: a pixel shows its
+/// last few triangles), every vertex its own colour (largeDrawColor): a
+/// zigzag one pixel a step, the fan's centre at the top left. REFERENCE
+/// false: one draw, from user memory (SOURCE 0), a vertex buffer (1, from
+/// vertex 1) or a vertex and index buffer (2, base vertex 1, indices 0..n-1).
+/// REFERENCE true: each triangle alone, a one-triangle list of the vertices
+/// D3D8 gives triangle i (a list's 3i..3i+2; a strip's i, i+1, i+2, the
+/// first two swapped when i is odd; a fan's 0, i+1, i+2), all three the
+/// colour of its provoking vertex (a list's or strip's first, i for a
+/// strip, a fan's second, i + 1): nothing of drawBatched's batches is used.
+LargeDraw largeDraw(PrimitiveType type, uint32_t count, bool reference, int source)
 {
 	auto d = device(16, 16);
 	diffuseOnly(*d);
 	d->setRenderState(RS_ALPHABLENDENABLE, 1);
-	d->setRenderState(RS_SRCBLEND, BLEND_ONE);
-	d->setRenderState(RS_DESTBLEND, BLEND_ONE);
+	d->setRenderState(RS_SRCBLEND, BLEND_SRCALPHA);
+	d->setRenderState(RS_DESTBLEND, BLEND_INVSRCALPHA);
 	d->setRenderState(RS_CULLMODE, CULL_CCW);
 	d->setRenderState(RS_SHADEMODE, SHADE_FLAT);
 	d->setFvf(kTL);
 	const uint64_t n = primitiveVertexCount(type, count);
 	std::vector<TLVertex> v(n);
 	for (uint64_t i = 0; i < n; ++i)
-	{
-		// A zigzag one pixel a step (the fan's centre at the top left), the flat
-		// colour 0, 1 or 2 by vertex: the provoking vertex shows, and no pixel
-		// reaches 255 (the sums stay below 100: an equal image is not saturation).
-		const float x = float(i / 2 % 16), y = i % 2 ? 14.0f : 2.0f;
-		const uint64_t every = type == PT_TRIANGLEFAN ? 97 : 7;	// the fan's triangles are large: fewer coloured
-		v[i] = TLVertex{ x, y, 0.5f, 1, i % every ? 0u : i % 2 ? 0x00010101u : 0x00020202u };
-	}
+		v[i] = TLVertex{ float(i / 2 % 16), i % 2 ? 14.0f : 2.0f, 0.5f, 1, largeDrawColor(i) };
 	if (type == PT_TRIANGLELIST)
 		for (uint64_t i = 0; i < n; i += 3)
 			v[i + 1].y = 14.0f, v[i + 2].x += 1.0f;
-	for (uint32_t first = 0; first < count; first += split)
-	{
-		const uint32_t c = std::min(split, count - first);
-		if (type == PT_TRIANGLEFAN)
+	if (reference)
+		for (uint64_t t = 0; t < count; ++t)
 		{
-			std::vector<TLVertex> piece(c + 2);
-			piece[0] = v[0];
-			std::copy(v.begin() + 1 + first, v.begin() + 2 + first + c, piece.begin() + 1);
-			d->drawPrimitiveUP(type, c, piece.data(), sizeof(TLVertex));
+			uint64_t a = 3 * t, b = 3 * t + 1, c = 3 * t + 2, provoking = 3 * t;
+			if (type == PT_TRIANGLESTRIP)
+				a = t % 2 ? t + 1 : t, b = t % 2 ? t : t + 1, c = t + 2, provoking = t;
+			else if (type == PT_TRIANGLEFAN)
+				a = 0, b = t + 1, c = t + 2, provoking = t + 1;
+			TLVertex tri[3] = { v[a], v[b], v[c] };
+			for (TLVertex &x : tri)
+				x.diffuse = v[provoking].diffuse;
+			d->drawPrimitiveUP(PT_TRIANGLELIST, 1, tri, sizeof(TLVertex));
 		}
+	else if (source == 0)
+	{
+		std::unique_ptr<TLVertex[]> exact(new TLVertex[n]);	// exactly the vertices: ASan sees a read past them
+		std::copy(v.begin(), v.end(), exact.get());
+		d->drawPrimitiveUP(type, count, exact.get(), sizeof(TLVertex));
+	}
+	else
+	{
+		const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, uint32_t((n + 1) * sizeof(TLVertex)), 0, kTL, POOL_MANAGED });
+		const BufferHandle ib = d->createBuffer(BufferDesc{ BufferKind::Index32, uint32_t(n * 4), 0, 0, POOL_MANAGED });
+		TLVertex *p = static_cast<TLVertex *>(d->lockBuffer(vb, 0, 0, 0));
+		uint32_t *q = static_cast<uint32_t *>(d->lockBuffer(ib, 0, 0, 0));
+		if (!p || !q)
+			return LargeDraw{};
+		p[0] = TLVertex{ 8, 8, 0.5f, 1, 0xffffffff };	// vertex 0: never drawn
+		std::copy(v.begin(), v.end(), p + 1);
+		for (uint64_t i = 0; i < n; ++i)
+			q[i] = uint32_t(i);
+		d->unlockBuffer(vb);
+		d->unlockBuffer(ib);
+		d->setStreamSource(0, vb, sizeof(TLVertex));
+		d->setIndices(ib, 1);
+		if (source == 1)
+			d->drawPrimitive(type, 1, count);
 		else
-			d->drawPrimitiveUP(type, c, v.data() + (type == PT_TRIANGLELIST ? 3 * first : first), sizeof(TLVertex));
+			d->drawIndexedPrimitive(type, 0, uint32_t(n), 0, count);
 	}
 	const Image img = read(*d);
-	bool saturated = false;
-	for (size_t i = 0; i < img.rgba.size(); i += 4)
-		saturated = saturated || img.rgba[i] == 255;
-	return d->stats().pixelsWritten == 0 || saturated ? 0 : imageHash(img.rgba.data(), img.w, img.h);
+	LargeDraw r;
+	r.image = imageHash(img.rgba.data(), img.w, img.h);
+	r.pixels = d->stats().pixelsWritten;
+	r.rasterized = d->stats().trianglesRasterized;
+	r.culled = d->stats().trianglesCulled;
+	return r;
 }
 
 void hostileLargeDraws()
 {
 	// Batch 30 sized a draw's scratch by its vertex count: 3 * 0xfffff
 	// vertices of 204 bytes (640 MiB) for a valid draw from a 48 MiB buffer.
-	// Triangles are transformed 4096 at a time now; a draw crossing batches
-	// gives the pixels of the same triangles drawn in pieces below a batch.
+	// Triangles are transformed 4096 at a time now. Batch 31 compared a
+	// 9000-triangle draw with the same triangles in 1000-triangle draws,
+	// additively, colouring only every 7th (a fan's every 97th) vertex: a
+	// triangle duplicated or dropped at a batch boundary was black, and both
+	// sides shared the strip's provoking-vertex rule, so the review's mutants
+	// passed. Now every triangle has its own colour under an order-sensitive
+	// blend, and the reference draws each triangle alone by D3D8's rules;
+	// the counts end just before, at and after the boundaries (4096, 8192),
+	// where a batch's last triangles are the ones the image shows. The
+	// device's counts (pixels written, triangles rasterized and culled) see
+	// every triangle, wherever it lies.
+	const uint32_t counts[] = { 4095, 4096, 4097, 8193, 9000 };
 	for (PrimitiveType type : { PT_TRIANGLESTRIP, PT_TRIANGLEFAN, PT_TRIANGLELIST })
 	{
-		const uint64_t whole = largeDrawImage(type, 9000, 9000), pieces = largeDrawImage(type, 9000, 1000);
-		char what[160];
-		std::snprintf(what, sizeof(what), "%s of 9000 triangles (three batches): the image of the same triangles in 1000-triangle draws",
-			primitiveTypeName(type));
-		check(whole != 0 && whole == pieces, what);
+		bool same = true, drawn = true;
+		for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i)
+		{
+			const LargeDraw whole = largeDraw(type, counts[i], false, int(i % 3)), ref = largeDraw(type, counts[i], true, 0);
+			if (!(whole == ref))
+				std::printf("     %s of %u (source %d): image %016llx / %016llx, pixels %u / %u, rasterized %u / %u, culled %u / %u\n",
+					primitiveTypeName(type), counts[i], int(i % 3), (unsigned long long)whole.image, (unsigned long long)ref.image,
+					whole.pixels, ref.pixels, whole.rasterized, ref.rasterized, whole.culled, ref.culled);
+			same = same && whole == ref;
+			drawn = drawn && ref.pixels > 0 && ref.rasterized > 0;
+		}
+		char what[200];
+		std::snprintf(what, sizeof(what), "%ss of 4095 to 9000 triangles (up to three batches; user memory, a vertex buffer, indexed with a "
+			"base): the image and counts of each triangle drawn alone", primitiveTypeName(type));
+		check(same && drawn, what);
 	}
 	// The caps' largest draw from a vertex buffer (all vertices at the origin:
 	// every triangle degenerate, culled after its transform).

@@ -28,6 +28,9 @@
 # What is shadowed (the reasons in the patches' text):
 #   WWLib/mempool.h     ObjectPoolClass's objects after the block's link pointer
 #   WWLib/buff.cpp      Buffer deletes the char array, not a void *
+#   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
+#   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
+#   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
@@ -65,6 +68,18 @@ set(rts_wwvegas "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas")
 rts_shadow_dir(wwlib "${rts_wwvegas}/WWLib" "${rts_shadow_root}/core/WWLib")
 rts_shadow_patch(wwlib mempool.h 1 wwlib-mempool)
 rts_shadow_patch(wwlib buff.cpp 2 wwlib-buff)
+rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-footer)
+rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-keycolor)
+rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-offsets)
+rts_shadow_append(wwlib TARGA.h wwlib-targa)
+rts_shadow_dir(wwmath "${rts_wwvegas}/WWMath" "${rts_shadow_root}/core/WWMath")
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-valid-float)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-valid-double)
+rts_shadow_append(wwmath wwmath.h wwmath)
+rts_shadow_dir(ww3d2 "${rts_wwvegas}/WW3D2" "${rts_shadow_root}/core/WW3D2")
+rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-image)
+rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-rows)
+rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-pixels)
 rts_shadow_dir(zh_ww3d2 "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/zh/WW3D2")
 rts_shadow_patch(zh_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
 rts_shadow_append(zh_ww3d2 ddsfile.h ww3d2-ddsfile)
@@ -199,6 +214,14 @@ foreach(id ${rts_shadow_ids})
 endforeach()
 # ORIGINAL|SHADOW|patched or copied, a line each: native_shadow_sources reads it.
 rts_shadow_write("${rts_shadow_root}/shadows.txt" "${rts_shadow_list}")
+# A unit that included an original keeps it in Ninja's dependency log, and a
+# shadow that newly appears before it on the include path is no change Ninja
+# sees: a definition naming the set of shadows changes every command line
+# when the set changes, so everything is compiled again. (A patch's text
+# changing changes the shadow file itself, which the dependency log has.)
+string(SHA256 rts_shadow_set "${rts_shadow_list}")
+string(SUBSTRING "${rts_shadow_set}" 0 16 rts_shadow_set)
+add_compile_definitions(RTS_NATIVE_SHADOWS=0x${rts_shadow_set})
 set_property(GLOBAL PROPERTY RTS_NATIVE_SHADOW_DIR_MAP "${rts_shadow_dir_map}")
 set_property(GLOBAL PROPERTY RTS_NATIVE_SHADOW_SOURCE_MAP "${rts_shadow_source_map}")
 

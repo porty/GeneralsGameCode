@@ -1,0 +1,2 @@
+	unsigned long * plong = (unsigned long *)(&x) + 1;
+	unsigned long exponent = ((*plong) & 0x7FF00000) >> (32-12);

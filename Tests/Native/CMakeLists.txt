@@ -56,6 +56,14 @@ target_link_libraries(native_wwlib_object_pool_test PRIVATE core_wwlib core_wwco
 add_test(NAME native_wwlib_object_pool COMMAND native_wwlib_object_pool_test)
 set_tests_properties(native_wwlib_object_pool PROPERTIES TIMEOUT 15
  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+# Engine structures and casts that assume a 32-bit long (WWLib's Targa,
+# WWMath's Is_Valid_*), through the native shadows that fix them.
+add_executable(native_wwlib_64bit_test wwlib_64bit.cpp)
+target_link_libraries(native_wwlib_64bit_test PRIVATE core_wwlib core_wwmath core_wwcommon corei_always Threads::Threads)
+add_test(NAME native_wwlib_64bit COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\""
+ $<TARGET_FILE:native_wwlib_64bit_test> ${CMAKE_CURRENT_BINARY_DIR}/wwlib_64bit)
+set_tests_properties(native_wwlib_64bit PROPERTIES TIMEOUT 30
+ FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 include(thread_services.cmake)
 include(engine_synchronization.cmake)
 include(logging_io.cmake)

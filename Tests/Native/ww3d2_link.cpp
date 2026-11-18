@@ -30,6 +30,7 @@
 
 #include "D3D8Shim/Window.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -234,6 +235,48 @@ void movie(const std::string &dir)
 	check(u32(48) == 2 && u32(64) == 4 && u32(68) == 2 && u32(32) == 33333, "two 4x2 frames at 30 frames a second (avih)");
 }
 
+/// FrameGrabClass::ConvertGrab (batch 35b): ConvertFrame flips a 32-bit
+/// frame vertically and swaps red and blue into its bitmap, then writes it
+/// as an AVI frame. Natively the engine text indexed the pixels as long (8
+/// bytes) and wrote rows 1 to height (one past the bitmap); the native shadow
+/// of FramGrab.cpp indexes 32-bit pixels and rows 0 to height - 1.
+void frameConvert(const std::string &dir)
+{
+	const std::string base = dir + "/convert";
+	std::vector<uint32_t> src(8 * 4);
+	for (uint32_t i = 0; i < src.size(); ++i)
+		src[i] = 0xa0000000u | i << 16 | (3 * i) << 8 | (5 * i);	// bytes: 5i, 3i, i, 0xa0
+	std::vector<uint8_t> bitmap;
+	{
+		FrameGrabClass grab(base.c_str(), FrameGrabClass::AVI, 8, 4, 32, 30.0f);
+		grab.ConvertGrab(src.data());
+		const uint8_t *b = reinterpret_cast<const uint8_t *>(grab.GetBuffer());
+		if (b)
+			bitmap.assign(b, b + src.size() * 4);
+	}
+	bool exact = bitmap.size() == src.size() * 4;
+	for (int y = 0; exact && y < 4; ++y)
+		for (int x = 0; x < 8; ++x)
+		{
+			const uint32_t s = src[y * 8 + x];
+			const uint8_t *d = &bitmap[((3 - y) * 8 + x) * 4];
+			exact = exact && d[0] == uint8_t(s >> 16) && d[1] == uint8_t(s >> 8) && d[2] == uint8_t(s) && d[3] == 0;
+		}
+	check(exact, "FrameGrabClass::ConvertGrab of an 8x4 frame: rows flipped, red and blue swapped, the fourth byte 0, 32-bit pixels");
+	std::vector<uint8_t> f;
+	if (FILE *in = std::fopen((base + "0.AVI").c_str(), "rb"))
+	{
+		uint8_t b[4096];
+		size_t n;
+		while ((n = std::fread(b, 1, sizeof(b), in)) > 0)
+			f.insert(f.end(), b, b + n);
+		std::fclose(in);
+	}
+	// The header (224 bytes: RIFF, hdrl, strl with a 40-byte strf, LIST movi) and the 00db chunk's 8.
+	check(f.size() > 232 + 128 && std::memcmp(&f[224], "00db", 4) == 0 && std::equal(bitmap.begin(), bitmap.end(), f.begin() + 232),
+		"and writes that bitmap as the AVI's frame");
+}
+
 void sounds()
 {
 	AnimatedSoundMgrClass::Initialize("native_test_missing_w3danimsound.ini");
@@ -267,6 +310,7 @@ int main(int argc, char **argv)
 	registry(argv[1]);
 	fonts();
 	movie(argv[1]);
+	frameConvert(argv[1]);
 	sounds();
 	browser();
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);

@@ -32,8 +32,11 @@
 #include "light.h"
 #include "rendobj.h"
 #include "scene.h"
+#include "texture.h"
 #include "texturefilter.h"
+#include "textureloader.h"
 #include "ww3d.h"
+#include "WWLib/TARGA.h"
 #include "WWMath/aabox.h"
 #include "WWMath/matrix3d.h"
 #include "WWMath/vector2.h"
@@ -769,6 +772,42 @@ int main(int argc, char **argv)
 		check(!pinnedImage.empty(), "the golden file pins " + key);
 		check(pinnedImage == image, "the real-path image hash equals the pin");
 		check(pinnedStream == stream, "the real-path command stream hash equals the pin");
+	}
+
+	// --- 5b. Retail Targa textures (batch 35b) -----------------------------------------
+	// Uncompressed textures come through Targa (TextureLoader): with WWLib's
+	// TARGA.h declaring its 32-bit file fields long, Targa::Open read 34
+	// bytes of a 26-byte footer and every .tga came up as the missing
+	// texture. Read here through W3DFileSystem (the archives), once by Targa
+	// itself and once by WW3D's texture loader; after the pins (the stream's
+	// hash was taken above).
+	{
+		struct Tga
+		{
+			const char *name;
+			int size, depth;
+		};
+		const std::vector<Tga> tgas = game == "zh"
+			? std::vector<Tga>{ { "zhca_abair.tga", 64, 32 }, { "zhca_aihero3.tga", 64, 24 }, { "zhca_aimissletm.tga", 32, 32 } }
+			: std::vector<Tga>{ { "caust00.tga", 64, 32 }, { "caust01.tga", 64, 32 } };
+		for (const Tga &t : tgas)
+		{
+			Targa targa;
+			const long error = targa.Load(t.name, TGAF_IMAGE, false);
+			bool opaque = false;
+			if (error == 0 && targa.GetImage())
+				for (int i = 0; i < t.size * t.size * t.depth / 8 && !opaque; ++i)
+					opaque = targa.GetImage()[i] != 0;
+			check(error == 0 && targa.Header.Width == t.size && targa.Header.Height == t.size && targa.Header.PixelDepth == t.depth && opaque,
+				fmt("Targa::Load of the retail %s through the archives: %dx%d, %d bits (error %ld)", t.name, t.size, t.size, t.depth, error));
+			TextureClass *tex = assets->Get_Texture(t.name);
+			if (tex)
+				TextureLoader::Request_Foreground_Loading(tex);
+			check(tex && tex->Is_Initialized() && !tex->Is_Missing_Texture() && tex->Get_Width() == t.size,
+				fmt("WW3D's texture loader loads %s (not the missing texture), %d wide", t.name, tex ? tex->Get_Width() : 0));
+			if (tex)
+				tex->Release_Ref();
+		}
 	}
 
 	// --- 6. Shutdown, as W3DDisplay does it -----------------------------------------------

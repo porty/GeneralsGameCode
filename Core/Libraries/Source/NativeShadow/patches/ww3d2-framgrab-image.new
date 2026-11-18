@@ -1,0 +1,1 @@
+	unsigned int *image = (unsigned int *) BitmapPointer; // native shadow: 32-bit pixels (long is 64-bit natively)

@@ -1,0 +1,2 @@
+	unsigned int bits; __builtin_memcpy(&bits, &x, 4); const unsigned int * plong = &bits; // native shadow: the float's own 4 bytes (unsigned long is 8 natively)
+	unsigned int exponent = ((*plong) & 0x7F800000) >> (32-9);

@@ -565,6 +565,8 @@ void testResourcesAndReferences()
 		"a format without an rb::Format (Q8W8V8U8): D3DERR_INVALIDCALL (the design's policy)");
 	check(dev->CreateTexture(8192, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL,
 		"wider than MaxTextureWidth");
+	check(dev->CreateTexture(16, 16, 1, D3DUSAGE_DEPTHSTENCIL, D3DFMT_D24S8, D3DPOOL_DEFAULT, &tex) == D3DERR_NOTAVAILABLE && !tex,
+		"a depth texture: D3DERR_NOTAVAILABLE (CheckDeviceFormat's answer; DX8Wrapper::_Create_DX8_ZTexture handles it)");
 	IDirect3DCubeTexture8 *cube = nullptr;
 	check(dev->CreateCubeTexture(8, 0, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &cube) == D3D_OK && cube->GetLevelCount() == 4
 		&& cube->GetType() == D3DRTYPE_CUBETEXTURE, "CreateCubeTexture 8, DXT1: 4 levels");

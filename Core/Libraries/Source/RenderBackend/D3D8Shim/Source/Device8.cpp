@@ -497,8 +497,11 @@ HRESULT Device8::createTextureCommon(rb::TextureType type, UINT width, UINT heig
 		return D3DERR_INVALIDCALL;
 	if ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED)
 		return D3DERR_INVALIDCALL;
+	// No depth textures: rb::Device samples no depth surface. D3DERR_NOTAVAILABLE,
+	// as CheckDeviceFormat answers for them, is what DX8Wrapper::
+	// _Create_DX8_ZTexture handles (a null texture; the shadow-map path off).
 	if (usage & D3DUSAGE_DEPTHSTENCIL)
-		return D3DERR_INVALIDCALL;	// no depth textures (CheckDeviceFormat answers so)
+		return D3DERR_NOTAVAILABLE;
 	const rb::Format f = toRbFormat(format);
 	if (f == rb::FMT_UNKNOWN || !m_backend->supportsFormat(f, usage & D3DUSAGE_RENDERTARGET, type))
 		return D3DERR_INVALIDCALL;

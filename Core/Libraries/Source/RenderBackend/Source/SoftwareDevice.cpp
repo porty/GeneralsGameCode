@@ -999,10 +999,9 @@ void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIn
 	Buffer *vb = buf(m_stream);
 	Buffer *ib = buf(m_indices);
 	const uint64_t n = primitiveVertexCount(type, count);
-	uint64_t rangeOffset = 0, rangeSize = 0;
 	if (verdict == validate::DRAW_INVALID || !vb || !ib
 		|| !validate::indexedDraw(m_fvf, m_stride, m_caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, ib->bytes.data(),
-			ib->bytes.size(), m_baseVertex, minIndex, vertexCount, startIndex, n, rangeOffset, rangeSize))
+			ib->bytes.size(), m_baseVertex, minIndex, vertexCount, startIndex, n))
 	{
 		invalidDraw();
 		return;

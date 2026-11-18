@@ -673,7 +673,19 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 
 // The draws' geometry: a digest of the bytes the device reads, 0 for a draw
 // the device refuses or that has no primitives (validate::*, the device's own
-// checks, over the recorder's copies of the buffers).
+// checks, over the recorder's copies of the buffers). The device reads each
+// vertex's FVF-sized bytes (not the padding up to the stride) of the vertices
+// the draw names: for an indexed draw the vertices its indices name, in index
+// order, whatever minIndex and vertexCount claim (the device renders those).
+
+/// FNV-1a 64 of N vertices from BASE, STRIDE apart, VERTEXSIZE bytes of each,
+/// continuing from SEED.
+static uint64_t vertexDigest(const uint8_t *base, uint64_t n, uint32_t stride, uint32_t vertexSize, uint64_t seed)
+{
+	for (uint64_t i = 0; i < n; ++i)
+		seed = fnv1a64(base + i * stride, vertexSize, seed);
+	return seed;
+}
 
 void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t count)
 {
@@ -684,7 +696,7 @@ void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t 
 	uint64_t offset = 0, size = 0;
 	if (validate::drawCommon(type, count, st.fvf, m_impl->caps) == validate::DRAW_OK && vb && vb->desc.kind == BufferKind::Vertex
 		&& validate::vertexRange(st.fvf, st.stride, m_impl->caps, startVertex, n, vb->bytes.size(), offset, size))
-		g = fnv1a64(vb->bytes.data() + offset, size_t(size));
+		g = vertexDigest(vb->bytes.data() + offset, n, st.stride, fvfStride(st.fvf), 0xcbf29ce484222325ull);
 	line("drawPrimitive %s start=%u count=%u fvf=%x vb=#%u stride=%u geometry=%016llx", primitiveTypeName(type), startVertex, count,
 		st.fvf, st.stream.id, st.stride, (unsigned long long)g);
 	recordDraw(type, count, false, false, g);
@@ -698,14 +710,19 @@ void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint3
 	uint64_t g = 0;
 	const uint64_t n = primitiveVertexCount(type, count);
 	const BufferCopy *vb = m_impl->buffer(st.stream), *ib = m_impl->buffer(st.indices);
-	uint64_t offset = 0, size = 0;
 	if (validate::drawCommon(type, count, st.fvf, m_impl->caps) == validate::DRAW_OK && vb && ib
 		&& validate::indexedDraw(st.fvf, st.stride, m_impl->caps, vb->desc.kind, vb->bytes.size(), ib->desc.kind, ib->bytes.data(),
-			ib->bytes.size(), st.baseVertex, minIndex, vertexCount, startIndex, n, offset, size))
+			ib->bytes.size(), st.baseVertex, minIndex, vertexCount, startIndex, n))
 	{
+		// The indices, then the vertex each names (every one inside the buffer:
+		// indexedDraw checked them).
 		const unsigned isz = validate::indexSize(ib->desc.kind);
-		g = fnv1a64(ib->bytes.data() + uint64_t(startIndex) * isz, size_t(n * isz));
-		g = fnv1a64(vb->bytes.data() + offset, size_t(size), g);
+		const uint8_t *indices = ib->bytes.data() + uint64_t(startIndex) * isz;
+		const uint32_t vertexSize = fvfStride(st.fvf);
+		g = fnv1a64(indices, size_t(n * isz));
+		for (uint64_t i = 0; i < n; ++i)
+			g = fnv1a64(vb->bytes.data() + (uint64_t(st.baseVertex) + validate::readIndex(indices + i * isz, isz)) * st.stride,
+				vertexSize, g);
 	}
 	line("drawIndexedPrimitive %s min=%u vertices=%u start=%u count=%u fvf=%x vb=#%u stride=%u ib=#%u base=%u geometry=%016llx",
 		primitiveTypeName(type), minIndex, vertexCount, startIndex, count, st.fvf, st.stream.id, st.stride,
@@ -717,12 +734,14 @@ void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint3
 
 void Recorder::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *vertices, uint32_t stride)
 {
-	// The caller's memory, exactly what the device reads ((n - 1) * stride +
-	// fvfStride): nothing for a draw the device refuses.
+	// The caller's memory, exactly what the device reads (each vertex's FVF
+	// size, (n - 1) * stride + fvfStride in all): nothing for a draw the
+	// device refuses.
 	uint64_t g = 0, size = 0;
+	const uint64_t n = primitiveVertexCount(type, count);
 	if (validate::drawCommon(type, count, m_impl->st.fvf, m_impl->caps) == validate::DRAW_OK && vertices
-		&& validate::userPointerBytes(m_impl->st.fvf, stride, m_impl->caps, primitiveVertexCount(type, count), size))
-		g = fnv1a64(vertices, size_t(size));
+		&& validate::userPointerBytes(m_impl->st.fvf, stride, m_impl->caps, n, size))
+		g = vertexDigest(static_cast<const uint8_t *>(vertices), n, stride, fvfStride(m_impl->st.fvf), 0xcbf29ce484222325ull);
 	line("drawPrimitiveUP %s count=%u fvf=%x stride=%u geometry=%016llx", primitiveTypeName(type), count, m_impl->st.fvf, stride,
 		(unsigned long long)g);
 	recordDraw(type, count, false, true, g);

@@ -18,10 +18,11 @@
 
 // The argument checks the software device and the recorder share (internal):
 // draws, and shader token arrays (parsed within the length the caller gives).
-// Both refuse the same draws: a recorded draw has
-// geometry 0 exactly when the device refuses it as invalid (D3D8's
-// D3DERR_INVALIDCALL), and its digest covers exactly the bytes the device
-// reads. The rules are Device.h's ("Geometry and drawing").
+// Both refuse the same draws: a recorded draw has geometry 0 exactly when the
+// device refuses it as invalid (D3D8's D3DERR_INVALIDCALL), and its digest
+// covers exactly the bytes the device reads: each vertex's FVF-sized bytes,
+// the vertices an indexed draw's indices name (not its minIndex/vertexCount
+// range), and the indices. The rules are Device.h's ("Geometry and drawing").
 //
 // Every product below is bounded before it is formed: ranges are compared by
 // division, so no 32-bit argument (a stride, a base vertex index, a start
@@ -116,16 +117,20 @@ inline uint32_t readIndex(const uint8_t *p, unsigned indexBytes)
 /// themselves: the stream is a vertex buffer and the indices an index buffer;
 /// [base + minIndex, + vertexCount) lies in the vertex buffer (D3D8's
 /// runtime checks the range), the indices in theirs, and every index's
-/// vertex in the vertex buffer (the device fetches each one; D3D8 leaves an
-/// index outside the range undefined). VERTEXOFFSET / VERTEXSIZE: the range's
-/// bytes, for the recorder's digest.
+/// vertex in the vertex buffer (the device fetches each one). An index
+/// outside [minIndex, minIndex + vertexCount) is not refused: D3D8 calls the
+/// range the vertices the call uses and leaves others undefined, but its
+/// retail runtime passes them on and hardware vertex processing reads them,
+/// so the device reads the vertex the index names, and the recorder's digest
+/// covers exactly those vertices (vertexDigest), not the range.
 inline bool indexedDraw(uint32_t fvf, uint32_t stride, const Caps &caps, BufferKind vbKind, uint64_t vbBytes,
 	BufferKind ibKind, const uint8_t *indices, uint64_t ibBytes, uint32_t baseVertex, uint32_t minIndex, uint32_t vertexCount,
-	uint32_t startIndex, uint64_t indexCount, uint64_t &vertexOffset, uint64_t &vertexSize)
+	uint32_t startIndex, uint64_t indexCount)
 {
 	if (vbKind != BufferKind::Vertex || (ibKind != BufferKind::Index16 && ibKind != BufferKind::Index32) || vertexCount == 0)
 		return false;
-	if (!vertexRange(fvf, stride, caps, uint64_t(baseVertex) + minIndex, vertexCount, vbBytes, vertexOffset, vertexSize))
+	uint64_t rangeOffset = 0, rangeSize = 0;
+	if (!vertexRange(fvf, stride, caps, uint64_t(baseVertex) + minIndex, vertexCount, vbBytes, rangeOffset, rangeSize))
 		return false;
 	const unsigned isz = indexSize(ibKind);
 	if (!indexRange(startIndex, indexCount, isz, ibBytes))

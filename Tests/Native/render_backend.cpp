@@ -1499,6 +1499,79 @@ void hostileShaderTokens()
 		"refused creations consume no handle; tokens after the END are not digested");
 }
 
+/// One draw of the triangle (1, 2, 3) of four TL vertices 24 bytes apart (4
+/// bytes of padding each) through a recorder: KIND 0 drawIndexedPrimitive
+/// with indices {1, 2, 3}, minIndex 0 and vertexCount 1 (a range that holds
+/// only vertex 0), 1 drawPrimitive from vertex 1, 2 drawPrimitiveUP.
+/// PERTURB: 0 none, 1 the colors of vertices 1-3, 2 vertex 0 (position and
+/// color), 3 the padding of every vertex. The geometry digest and the image.
+std::pair<uint64_t, uint64_t> drawNamedVertices(int kind, int perturb)
+{
+	auto sw = device(16, 16);
+	Recorder rec(*sw);
+	rec.setRenderState(RS_CULLMODE, CULL_NONE);
+	rec.setRenderState(RS_LIGHTING, 0);
+	diffuseOnly(rec);
+	rec.setFvf(kTL);
+	uint8_t vertices[4 * 24];
+	std::memset(vertices, 0x5a, sizeof(vertices));
+	const TLVertex v[4] = { { 14, 14, 0.5f, 1, 0xffffffff }, { 1, 1, 0.5f, 1, 0xffff0000 }, { 12, 1, 0.5f, 1, 0xffff0000 },
+		{ 1, 12, 0.5f, 1, 0xffff0000 } };
+	for (int i = 0; i < 4; ++i)
+		std::memcpy(vertices + i * 24, &v[i], sizeof(TLVertex));
+	if (perturb == 1)
+		for (int i = 1; i < 4; ++i)
+			std::memcpy(vertices + i * 24 + 16, "\x00\xff\x00\xff", 4);	// green
+	if (perturb == 2)
+	{
+		const TLVertex other = { 3, 3, 0.25f, 1, 0xff0000ff };
+		std::memcpy(vertices, &other, sizeof(other));
+	}
+	if (perturb == 3)
+		for (int i = 0; i < 4; ++i)
+			std::memset(vertices + i * 24 + 20, 0xa5, 4);
+	const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(vertices), 0, kTL, POOL_MANAGED });
+	const BufferHandle ib = rec.createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_MANAGED });
+	std::memcpy(rec.lockBuffer(vb, 0, 0, 0), vertices, sizeof(vertices));
+	rec.unlockBuffer(vb);
+	const uint16_t indices[3] = { 1, 2, 3 };
+	std::memcpy(rec.lockBuffer(ib, 0, 0, 0), indices, sizeof(indices));
+	rec.unlockBuffer(ib);
+	rec.setStreamSource(0, vb, 24);
+	rec.setIndices(ib, 0);
+	rec.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	if (kind == 0)
+		rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 1, 0, 1);
+	else if (kind == 1)
+		rec.drawPrimitive(PT_TRIANGLELIST, 1, 1);
+	else
+	{
+		std::unique_ptr<uint8_t[]> up(new uint8_t[2 * 24 + 20]);	// exactly what the draw reads
+		std::memcpy(up.get(), vertices + 24, 2 * 24 + 20);
+		rec.drawPrimitiveUP(PT_TRIANGLELIST, 1, up.get(), 24);
+	}
+	const Image img = read(rec);
+	return { rec.draws().empty() ? 0 : rec.draws().back().geometryDigest, imageHash(img.rgba.data(), img.w, img.h) };
+}
+
+void hostileIndexedDigest()
+{
+	// Batch 30: with indices {1, 2, 3}, minIndex 0, vertexCount 1 the device
+	// rendered vertices 1-3 and the recorder digested vertex 0: two scenes
+	// differing only in the rendered vertices had one geometry digest.
+	static const char *const kinds[] = { "indexed (indices outside minIndex/vertexCount)", "drawPrimitive", "drawPrimitiveUP" };
+	for (int kind = 0; kind < 3; ++kind)
+	{
+		const auto base = drawNamedVertices(kind, 0), touched = drawNamedVertices(kind, 1), vertex0 = drawNamedVertices(kind, 2),
+			padding = drawNamedVertices(kind, 3);
+		char what[200];
+		std::snprintf(what, sizeof(what), "%s: the digest changes with the vertices the device renders (and the image does)", kinds[kind]);
+		check(base.first != 0 && touched.first != base.first && touched.second != base.second, what);
+		std::snprintf(what, sizeof(what), "%s: a vertex it does not read and the padding beyond the FVF's size leave digest and image", kinds[kind]);
+		check(vertex0.first == base.first && vertex0.second == base.second && padding.first == base.first && padding.second == base.second, what);
+	}
+}
+
 const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
 	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
@@ -1507,7 +1580,7 @@ const HostileCase kHostile[] = {
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
 	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
 	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
-	{ "shader-tokens", hostileShaderTokens },
+	{ "shader-tokens", hostileShaderTokens }, { "indexed-digest", hostileIndexedDigest },
 };
 
 void testHostileArguments(const char *only)

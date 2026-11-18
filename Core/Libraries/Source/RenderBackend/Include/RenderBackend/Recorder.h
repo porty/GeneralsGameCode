@@ -58,8 +58,10 @@ struct DrawRecord
 	uint32_t stageStates[MAX_TEXTURE_STAGES][TSS_COUNT];
 	uint64_t stateDigest;		// the fixed-function state above (targets, shaders, textures, render and stage
 								// states) plus transforms, material, enabled lights, viewport, enabled clip planes
-	uint64_t geometryDigest;	// the vertex (and index) bytes the draw reads; 0 for a draw the device refuses
-								// (D3DERR_INVALIDCALL) or one without primitives
+	uint64_t geometryDigest;	// the bytes the draw reads: its indices, then each vertex it names in order (an
+								// indexed draw: the vertices its indices name, not its minIndex/vertexCount range),
+								// the FVF's size of each; 0 for a draw the device refuses (D3DERR_INVALIDCALL) or
+								// one without primitives
 };
 
 class Recorder : public Device

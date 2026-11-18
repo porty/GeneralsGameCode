@@ -212,8 +212,13 @@ public:
 	// An indexed draw reads its COUNT indices from STARTINDEX, and the vertex
 	// BASEVERTEXINDEX + index for each: [base + minIndex, + vertexCount) must
 	// lie in the vertex buffer (D3D8 checks the range) and so must every
-	// indexed vertex (D3D8 leaves one outside the range undefined; here it is
-	// read if it lies in the buffer, else the draw is refused).
+	// indexed vertex, else the draw is refused. An index outside [minIndex,
+	// minIndex + vertexCount) is not refused: D3D8 documents the range as the
+	// vertices the call uses and leaves others undefined, but its retail
+	// runtime passes such indices on and hardware vertex processing reads the
+	// vertex they name, so that vertex is read here too, and it is what the
+	// recorder's geometry digest covers (the vertices the indices name, not
+	// the range).
 	virtual void setStreamSource(uint32_t stream, BufferHandle buffer, uint32_t stride) = 0;	// SetStreamSource
 	virtual void setIndices(BufferHandle buffer, uint32_t baseVertexIndex) = 0;			// SetIndices
 	/// Clear: RECTS null clears the viewport (D3D8 clears the viewport, not the

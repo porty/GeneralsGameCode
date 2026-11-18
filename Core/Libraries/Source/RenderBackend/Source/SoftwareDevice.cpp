@@ -1981,10 +1981,15 @@ void SoftwareDeviceImpl::sampleStage(uint32_t stage, const float coordIn[4], con
 		const Level &lv = t->level(face, level);
 		const Texel *texels = t->decoded(face, level);
 		const int w = int(lv.width), h = int(lv.height), d = int(lv.depth);
+		// A cube face clamps whatever the address modes (Wine's D3D8 cube maps:
+		// WINED3DUSAGE_LEGACY_CUBEMAP, "always set to clamp, regardless of the
+		// sampler state"; no seamless filtering across faces).
+		const uint32_t addressU = t->desc.type == TextureType::Cube ? uint32_t(TADDRESS_CLAMP) : ts[TSS_ADDRESSU];
+		const uint32_t addressV = t->desc.type == TextureType::Cube ? uint32_t(TADDRESS_CLAMP) : ts[TSS_ADDRESSV];
 		auto fetch = [&](int x, int y, int z, float c[4]) {
 			bool b = false;
-			x = wrapCoord(x, w, ts[TSS_ADDRESSU], b);
-			y = wrapCoord(y, h, ts[TSS_ADDRESSV], b);
+			x = wrapCoord(x, w, addressU, b);
+			y = wrapCoord(y, h, addressV, b);
 			z = volume ? wrapCoord(z, d, ts[TSS_ADDRESSW], b) : 0;
 			const float *src = b ? border : texels[(size_t(z) * h + y) * w + x].c;
 			std::memcpy(c, src, 16);

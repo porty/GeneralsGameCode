@@ -2272,10 +2272,13 @@ void GLDeviceImpl::bindStages(const glsl::ProgramKey &key)
 		// textureGrad (anisotropic): GL's own level, clamped to the base here.
 		if (aniso)
 			minLod = std::max(minLod, float(base));
+		// A cube map clamps on each face whatever the address modes (Wine's
+		// D3D8 cube maps; no seamless filtering: GL's default).
+		const bool cube = st.texture == glsl::TEX_CUBE;
 		auto wrap = [&](GLuint smp) {
-			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_S, GLint(glAddress(ts[TSS_ADDRESSU], m_mirrorOnce)));
-			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_T, GLint(glAddress(ts[TSS_ADDRESSV], m_mirrorOnce)));
-			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_R, GLint(glAddress(ts[TSS_ADDRESSW], m_mirrorOnce)));
+			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_S, cube ? GL_CLAMP_TO_EDGE : GLint(glAddress(ts[TSS_ADDRESSU], m_mirrorOnce)));
+			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_T, cube ? GL_CLAMP_TO_EDGE : GLint(glAddress(ts[TSS_ADDRESSV], m_mirrorOnce)));
+			m_gl.SamplerParameteri(smp, GL_TEXTURE_WRAP_R, cube ? GL_CLAMP_TO_EDGE : GLint(glAddress(ts[TSS_ADDRESSW], m_mirrorOnce)));
 			float border[4];
 			colorFromArgb(ts[TSS_BORDERCOLOR], border);
 			m_gl.SamplerParameterfv(smp, GL_TEXTURE_BORDER_COLOR, border);

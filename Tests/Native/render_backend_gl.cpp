@@ -1176,6 +1176,112 @@ void sceneCubeAndVolume(Ctx &c)
 	c.snap(d);
 }
 
+/// Mipmapped cube and volume maps minified with trilinear filtering (the
+/// level of detail the program's, as for 2D: the software device's
+/// derivatives): reflection vectors of the tilted grid into a 16x16 cube,
+/// and the receding plane through a 16x16x16 volume.
+void sceneMinifiedCubeVolume(Ctx &c)
+{
+	{
+		Device &d = c.make(48, 48);
+		const TextureHandle cube = makeFormatTexture(d, FMT_A8R8G8B8, 16, 16, 5, 0, TextureType::Cube);
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		Matrix4 view = Matrix4::identity();
+		view.m[3][0] = 0.37f;
+		view.m[3][1] = -0.21f;
+		view.m[3][2] = 9.0f;	// far: the grid minified
+		d.setTransform(TS_VIEW, view);
+		d.setTexture(0, cube);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_TEXCOORDINDEX, TCI_CAMERASPACEREFLECTIONVECTOR);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MIPFILTER, TEXF_LINEAR);
+		std::vector<NC> v;
+		std::vector<uint32_t> idx;
+		lightGrid(v, idx, 1.0f);
+		drawMesh(d, kNC, v.data(), uint32_t(v.size() * sizeof(NC)), sizeof(NC), idx);
+		c.snap(d);
+	}
+	{
+		Device &d = c.make(48, 48);
+		const TextureHandle vol = makeFormatTexture(d, FMT_A8R8G8B8, 16, 16, 9, 0, TextureType::Volume, 16);
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		d.setTexture(0, vol);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MIPFILTER, TEXF_LINEAR);
+		struct XT3 { float x, y, z; uint32_t diffuse; float u, v, w; };
+		const XT3 plane[4] = { { -4, -1, 1.5f, 0xffffffff, 0, 0, 0.3f }, { 4, -1, 1.5f, 0xffffffff, 4, 0, 0.3f },
+			{ -4, -1, 30, 0xffffffff, 0, 30, 0.7f }, { 4, -1, 30, 0xffffffff, 4, 30, 0.7f } };
+		d.setFvf(FVF_XYZ | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, plane, sizeof(XT3));
+		c.snap(d);
+	}
+	{
+		// A cube face clamps at its edges whatever ADDRESSU / ADDRESSV say
+		// (Wine's D3D8 cube maps): a 2x2 face, red left, blue right, bilinear
+		// over 4 x 4 pixels; the left column samples s = 0.125 (a quarter
+		// texel past the left texel's centre towards the edge): red, where
+		// WRAP would mix in a quarter of blue.
+		Device &d = c.make(4, 4);
+		TextureDesc desc = {};
+		desc.type = TextureType::Cube;
+		desc.width = desc.height = 2;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = FMT_A8R8G8B8;
+		desc.pool = POOL_MANAGED;
+		const TextureHandle cube = d.createTexture(desc);
+		for (uint32_t f = 0; f < 6; ++f)
+		{
+			const LockedBox b = d.lockTexture(cube, 0, f, nullptr, 0);
+			const uint32_t row[2] = { 0xffff0000, 0xff0000ff };
+			for (uint32_t y = 0; y < 2; ++y)
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch, row, 8);
+			d.unlockTexture(cube, 0, f);
+		}
+		d.setTexture(0, cube);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_ADDRESSU, TADDRESS_WRAP);
+		d.setTextureStageState(0, TSS_ADDRESSV, TADDRESS_WRAP);
+		struct V3 { float x, y, z, rhw; uint32_t diffuse; float u, v, w; };
+		const V3 q[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffffffff, -1, 0.5f, 1 }, { 3.5f, -0.5f, 0.5f, 1, 0xffffffff, 1, 0.5f, 1 },
+			{ -0.5f, 3.5f, 0.5f, 1, 0xffffffff, -1, -0.5f, 1 }, { 3.5f, 3.5f, 0.5f, 1, 0xffffffff, 1, -0.5f, 1 } };
+		d.setFvf(FVF_XYZRHW | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(V3));
+		const Image img = c.snap(d);
+		check(img.at(0, 1) == 0xffff0000 && img.at(3, 1) == 0xff0000ff, "a cube face clamps at its edges under WRAP (left column red, right blue)");
+	}
+}
+
+/// ANISOTROPIC minification on the receding plane: the software device
+/// filters it as LINEAR (counted unsupported); GL samples through
+/// textureGrad with the analytic gradients, the driver's anisotropic
+/// footprint (MAXANISOTROPY 8), so the images differ by design where the
+/// footprint is long: the tolerance is that measured on llvmpipe.
+void sceneAnisotropic(Ctx &c)
+{
+	struct XT { float x, y, z; uint32_t diffuse; float u, v; };
+	const XT plane[4] = { { -4, -1, 1.5f, 0xffffffff, 0, 0 }, { 4, -1, 1.5f, 0xffffffff, 8, 0 }, { -4, -1, 30, 0xffffffff, 0, 60 },
+		{ 4, -1, 30, 0xffffffff, 8, 60 } };
+	Device &d = c.make(48, 48);
+	d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+	const TextureHandle t = makeFormatTexture(d, FMT_R5G6B5, 32, 32, 11, 0);
+	d.setTexture(0, t);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_MINFILTER, TEXF_ANISOTROPIC);
+	d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+	d.setTextureStageState(0, TSS_MIPFILTER, TEXF_LINEAR);
+	d.setTextureStageState(0, TSS_MAXANISOTROPY, 8);
+	d.setFvf(FVF_XYZ | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT));
+	d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, plane, sizeof(XT));
+	c.snap(d);
+}
+
 /// The address modes (point and linear) and the border colour.
 void sceneAddressing(Ctx &c)
 {
@@ -2780,6 +2886,11 @@ int main(int argc, char **argv)
 		{ 1, 800, 0, "per-vertex lighting in GLSL (pow, the half vector) and Gouraud interpolation: a quantization step" });
 	runScene("EXP and EXP2 fog, vertex and table; range fog", sceneFogModes, kExact);
 	runScene("cube maps from generated coordinates, volume textures", sceneCubeAndVolume, kExact);
+	runScene("mipmapped cube and volume maps minified, trilinear", sceneMinifiedCubeVolume,
+		{ 2, 700, 0, "trilinear: llvmpipe's fixed-point filter and level weights (the level of detail the program's, as for 2D)" });
+	runScene("anisotropic minification (GL: the driver's footprint)", sceneAnisotropic,
+		{ 160, 1000, 0, "by design: GL takes the driver's anisotropic footprint (textureGrad, analytic gradients), "
+			"the software device filters ANISOTROPIC as LINEAR; llvmpipe's measured" });
 	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
 	runScene("NORMALIZENORMALS lit and unlit, specular power 0", sceneNormalizeAndPower, kExact);

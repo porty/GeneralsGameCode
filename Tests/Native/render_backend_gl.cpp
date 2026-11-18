@@ -2079,6 +2079,9 @@ void testPresentToWindow()
 			quadTL(*d, -0.5f, -0.5f, 31.5f, 7.5f, 0.5f, 0xffff0000);	// the top rows red
 			for (int frame = 0; frame < 3; ++frame)
 				d->present();
+			// (Before the test's own GL calls below, which the device's debug
+			// output would count.)
+			check(d->presentedFrames() == 3 && d->stats().glErrors == 0 && d->stats().debugMessages == 0, "three frames presented, no GL error");
 			// The window's framebuffer: its row 0 is the bottom one.
 			typedef void (*ReadPixels)(int, int, int, int, unsigned, unsigned, void *);
 			typedef void (*BindFramebuffer)(unsigned, unsigned);
@@ -2096,7 +2099,6 @@ void testPresentToWindow()
 			}
 			std::printf("     window: top %02x%02x%02x, bottom %02x%02x%02x\n", top[0], top[1], top[2], bottom[0], bottom[1], bottom[2]);
 			check(top[0] == 0xff && top[2] == 0 && bottom[0] == 0 && bottom[2] == 0x80, "the window shows the back buffer, top row up");
-			check(d->presentedFrames() == 3 && d->stats().glErrors == 0 && d->stats().debugMessages == 0, "three frames presented, no GL error");
 		}
 		d.reset();
 		SDL_DestroyWindow(window);
@@ -2160,14 +2162,14 @@ int main(int argc, char **argv)
 	// (RenderBackend/GL.h). This test creates several hundred devices.
 	const bool sdl = SDL_InitSubSystem(SDL_INIT_VIDEO) && SDL_GL_LoadLibrary(nullptr);
 	std::string why;
-	std::unique_ptr<GLDevice> probe = createGLDevice(16, 16, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(GL_CLIP_CONTROL), &why);
+	std::unique_ptr<GLDevice> probe = createGLDevice(16, 16, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(GL_CLIP_CONTROL, DxtUpload::Auto), &why);
 	if (!probe)
 	{
 		std::printf("SKIP: no OpenGL 3.3 core context: %s (SDL_VIDEO_DRIVER=%s%s%s)\n", why.c_str(),
 			getenv("SDL_VIDEO_DRIVER") ? getenv("SDL_VIDEO_DRIVER") : "(default)", sdl ? "" : "; SDL: ", sdl ? "" : SDL_GetError());
 		return 77;
 	}
-	std::printf("GL: %s, %s; clip control %s, S3TC %s\n", probe->renderer().c_str(), probe->version().c_str(),
+	std::printf("GL: %s, %s; clip control (0..1 depth) %s, DXT through S3TC by default %s\n", probe->renderer().c_str(), probe->version().c_str(),
 		probe->usesClipControl() ? "yes" : "no", probe->usesNativeDxt() ? "yes" : "no");
 	if (!anyDriver && probe->renderer().find("llvmpipe") == std::string::npos)
 		std::printf("note: not llvmpipe; the tolerances were measured there\n");

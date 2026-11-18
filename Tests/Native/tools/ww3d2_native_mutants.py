@@ -15,9 +15,11 @@ report, a nonzero exit, a crash or a timeout). The run fails when a mutant
 expected to be killed survives, or when the unmutated copy does not pass.
 Mutants marked 'none' are equivalent (the table says why).
 
-    python3 -I Tests/Native/tools/ww3d2_native_mutants.py [--tree build/s35-asan] [--out DIR] [-j N]
-        [--only NAME[,NAME...]] [--list]
+    python3 -I Tests/Native/tools/ww3d2_native_mutants.py [--tree build/b31-asan] [--out DIR] [-j N]
+        [--only NAME[,NAME...]] [--list] [--check]
 
+--check only verifies that every mutant's pattern occurs as often as the
+table says in the current source, and that the names are unique (no build).
 --tree is a configured native tree with RTS_BUILD_RENDER_BACKEND on (its
 test programs are built first); --out defaults to build/ww3d2-native-mutants
 under the repository. HOME and TMPDIR are the caller's: set them to scratch
@@ -194,12 +196,29 @@ def build_and_run(name, unit, edits, tree, info, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--tree', default=os.path.join(REPO, 'build', 's35-asan'))
+    ap.add_argument('--tree', default=os.path.join(REPO, 'build', 'b31-asan'))
     ap.add_argument('--out', default=os.path.join(REPO, 'build', 'ww3d2-native-mutants'))
     ap.add_argument('-j', type=int, default=4)
     ap.add_argument('--only', default='')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
+    if a.check:
+        bad = 0
+        for name, unit, edits, _, _ in MUTANTS:
+            with open(os.path.join(NATIVE, unit)) as f:
+                text = f.read()
+            for old, _, count in edits:
+                n = text.count(old)
+                if n != count:
+                    print('%s: %s: the pattern occurs %d times, not %d' % (name, unit, n, count))
+                    bad += 1
+        names = [m[0] for m in MUTANTS]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            print('duplicate names: ' + ' '.join(dup))
+        print('ww3d2_native_mutants: %d mutants, %d pattern(s) wrong' % (len(MUTANTS), bad + len(dup)))
+        return 1 if bad or dup else 0
     if a.list:
         for name, unit, _, expect, why in MUTANTS:
             print('%-30s %-14s %-7s %s' % (name, unit, expect, why))

@@ -52,7 +52,15 @@ target_compile_features(rts_d3d8_shim PUBLIC cxx_std_17)
 # device layer (W3DWebBrowser): WW3D2Native/DX8WebBrowser.cpp answers its
 # calls. animatedsoundmgr.cpp (batch 33 left it out too) compiles natively
 # against empty WWAudio headers (WW3D2Native.cmake).
-set(RTS_D3D8_SHIM_RENDERER_EXCLUDED soundrobj.cpp dx8webbrowser.cpp
+# In debug builds (RTS_BUILD_OPTION_DEBUG) sphereobj.cpp is left out too: its
+# WWASSERT at line 1673 casts pointers to int, an error on 64-bit targets that
+# only builds with RTS_DEBUG compile (engine text, an upstream fix);
+# WW3D2Native/SphereLoaderDebug.cpp gives the asset manager its loader.
+set(rts_d3d8_shim_excluded soundrobj.cpp dx8webbrowser.cpp)
+if(RTS_BUILD_OPTION_DEBUG)
+ list(APPEND rts_d3d8_shim_excluded sphereobj.cpp)
+endif()
+set(RTS_D3D8_SHIM_RENDERER_EXCLUDED ${rts_d3d8_shim_excluded}
  CACHE INTERNAL "z_ww3d2 / g_ww3d2 units not compiled natively")
 include(${rts_d3d8_shim_root}/../WW3D2Native/WW3D2Native.cmake)
 function(rts_d3d8_shim_attach_renderer root)

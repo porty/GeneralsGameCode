@@ -567,8 +567,8 @@ estimates) are still the best starting scope. Reasonable ordering:
    backend under the real W3DDisplay (the shim's factory, `D3D8Shim/Shim.h`
    `setConfig`, returning `createGLDevice` on the platform layer's
    `SDL_WINDOW_OPENGL` window, once section 9's link groups are answered);
-   cheaply before that, the shim's composite and wrapper tests over a GL
-   device. Tests with the option: configure with
+   cheaply before that, the shim's wrapper sequence over a GL device (the
+   composite runs there: `native_d3d8_shim_composite_gl`). Tests with the option: configure with
    `-DRTS_BUILD_RENDER_BACKEND_GL=ON` (llvmpipe through SDL's offscreen
    driver; a program creating many GL devices holds `SDL_GL_LoadLibrary`).
    Earlier renderer items: review batch 32 (and run

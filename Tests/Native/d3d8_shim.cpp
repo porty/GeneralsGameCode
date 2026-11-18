@@ -25,12 +25,17 @@
 #include "alloc_inject.h"
 
 #include "RenderBackend/Recorder.h"
+#if defined(RTS_D3D8_SHIM_TEST_GL)
+#include "RenderBackend/GL.h"
+#include <SDL3/SDL.h>
+#endif
 #include "RenderBackend/Software.h"
 
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -2900,7 +2905,37 @@ bool compositeThroughShim(IDirect3DDevice8 *d)
 	return ok;
 }
 
-int runComposite(const std::string &goldenPath)
+/// The composite's recorded stream against its pin (render_backend_golden.txt).
+void checkPinnedStream(const rb::Recorder &rec, const std::string &pinned)
+{
+	// The scene destroys its index buffer while it is bound; in D3D8 a
+	// bound buffer is held by the device (SetIndices adds a reference), so
+	// the D3D8 version unbinds it first: one "setIndices #0" the direct
+	// scene does not issue, right before the buffer's destroy. Without that
+	// line the stream must be the pinned one, line for line: the shim adds
+	// no backend call of its own and drops none.
+	const std::vector<std::string> &lines = rec.lines();
+	uint64_t all = 0xcbf29ce484222325ull, without = all;
+	int extra = 0;
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		all = rb::fnv1a64("\n", 1, rb::fnv1a64(lines[i].data(), lines[i].size(), all));
+		const bool unbind = lines[i] == "setIndices #0 base=0" && i + 1 < lines.size()
+			&& lines[i + 1].rfind("destroyBuffer #", 0) == 0 && i + 3 >= lines.size();
+		if (unbind)
+		{
+			++extra;
+			continue;
+		}
+		without = rb::fnv1a64("\n", 1, rb::fnv1a64(lines[i].data(), lines[i].size(), without));
+	}
+	check(!rec.truncated() && all == rec.hash(), "the stream's lines digest to the recorder's hash");
+	std::printf("     stream without the unbind: %s (%zu lines)\n", hex(without).c_str(), lines.size() - size_t(extra));
+	check(extra == 1 && pinned == hex(without),
+		"the command stream equals its pin but for that one unbind: the shim adds no backend call of its own");
+}
+
+int runComposite(const std::string &goldenPath, std::vector<uint8_t> *imageOut = nullptr, std::vector<std::string> *linesOut = nullptr)
 {
 	std::printf("-- the composite scene through the shim, against native_render_backend's pins\n");
 	OwningRecorder *recorder = nullptr;
@@ -2926,37 +2961,17 @@ int runComposite(const std::string &goldenPath)
 	check(recorder->readPixels(recorder->renderTarget(), rgba.data(), 96, 96), "the image reads back");
 	const std::string image = hex(rb::imageHash(rgba.data(), 96, 96)), stream = hex(recorder->hash());
 	std::printf("     through the shim: image %s stream %s\n", image.c_str(), stream.c_str());
+	if (imageOut)
+		*imageOut = rgba;
+	if (linesOut)
+		*linesOut = recorder->lines();
 	const auto golden = loadGolden(goldenPath);
 	const auto it = golden.find("composite");
 	check(it != golden.end(), "the golden file pins the composite");
 	if (it != golden.end())
 	{
 		check(it->second.first == image, "the image equals native_render_backend's composite pin");
-		// The scene destroys its index buffer while it is bound; in D3D8 a
-		// bound buffer is held by the device (SetIndices adds a reference), so
-		// the D3D8 version unbinds it first: one "setIndices #0" the direct
-		// scene does not issue, right before the buffer's destroy. Without that
-		// line the stream must be the pinned one, line for line: the shim adds
-		// no backend call of its own and drops none.
-		const std::vector<std::string> &lines = recorder->lines();
-		uint64_t all = 0xcbf29ce484222325ull, without = all;
-		int extra = 0;
-		for (size_t i = 0; i < lines.size(); ++i)
-		{
-			all = rb::fnv1a64("\n", 1, rb::fnv1a64(lines[i].data(), lines[i].size(), all));
-			const bool unbind = lines[i] == "setIndices #0 base=0" && i + 1 < lines.size()
-				&& lines[i + 1].rfind("destroyBuffer #", 0) == 0 && i + 3 >= lines.size();
-			if (unbind)
-			{
-				++extra;
-				continue;
-			}
-			without = rb::fnv1a64("\n", 1, rb::fnv1a64(lines[i].data(), lines[i].size(), without));
-		}
-		check(!recorder->truncated() && all == recorder->hash(), "the stream's lines digest to the recorder's hash");
-		std::printf("     stream without the unbind: %s (%zu lines)\n", hex(without).c_str(), lines.size() - size_t(extra));
-		check(extra == 1 && it->second.second == hex(without),
-			"the command stream equals its pin but for that one unbind: the shim adds no backend call of its own");
+		checkPinnedStream(*recorder, it->second.second);
 	}
 	check(recorder->device->stats().invalidDraws == 0 && recorder->device->stats().unsupportedDraws == 0, "no draw refused or unsupported");
 	dev->Release();
@@ -2964,6 +2979,105 @@ int runComposite(const std::string &goldenPath)
 	defaultConfig();
 	return s_failures;
 }
+
+
+#if defined(RTS_D3D8_SHIM_TEST_GL)
+/// The composite as D3D8 calls through the shim onto a GL device (llvmpipe
+/// through SDL's offscreen driver, as native_render_backend_gl): the software
+/// run's command stream (pinned), the image within the composite's
+/// tolerance of the same calls on a software device (renderer-backend-
+/// design.md, section 11), and no GL error. 77 without a GL context.
+int runCompositeGL(const std::string &goldenPath)
+{
+	std::vector<uint8_t> reference;
+	std::vector<std::string> referenceLines;
+	runComposite(goldenPath, &reference, &referenceLines);
+	std::printf("-- the composite scene through the shim onto a GL device\n");
+	setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
+	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+	setenv("GALLIUM_DRIVER", "llvmpipe", 0);
+	for (const char *vendor : { "/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json" })
+		if (access(vendor, R_OK) == 0)
+		{
+			setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 0);
+			break;
+		}
+	struct RecordedGL
+	{
+		std::unique_ptr<rb::GLDevice> device;
+	};
+	struct OwningGLRecorder : RecordedGL, rb::Recorder
+	{
+		explicit OwningGLRecorder(std::unique_ptr<rb::GLDevice> d) : RecordedGL{ std::move(d) }, rb::Recorder(*device) {}
+	};
+	// SDL's video subsystem and GL library held to the process's end: Mesa
+	// stays loaded, so LeakSanitizer's suppressions for its allocations
+	// (Data/render_backend_gl.lsan.supp, by library) can name it.
+	SDL_InitSubSystem(SDL_INIT_VIDEO);
+	SDL_GL_LoadLibrary(nullptr);
+	std::string why;
+	OwningGLRecorder *recorder = nullptr;
+	rb::GLDeviceOptions options;
+	options.debug = true;
+	options.dxt = rb::DxtUpload::Decode;
+	std::unique_ptr<rb::GLDevice> probe = rb::createGLDevice(16, 16, nullptr, rb::DEFAULT_MEMORY_BUDGET, options, &why);
+	if (!probe)
+	{
+		std::printf("SKIP: no OpenGL 3.3 core context: %s\n", why.c_str());
+		return 77;
+	}
+	std::printf("     GL: %s\n", probe->renderer().c_str());
+	d3d8shim::Config cfg;
+	cfg.factory = [&](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+		if (params.backBufferWidth != 96)
+			return d3d8shim::softwareBackend(params, uint64_t(256) << 20);
+		std::unique_ptr<OwningGLRecorder> r(new OwningGLRecorder(std::move(probe)));
+		if (!r->reset(params))
+			return nullptr;
+		recorder = r.get();
+		return std::unique_ptr<rb::Device>(std::move(r));
+	};
+	d3d8shim::setConfig(cfg);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 96, 96, D3DFMT_A8R8G8B8, D3DFMT_D24S8);
+	check(dev && recorder && d3d8shim::backendOf(dev) == recorder, "a 96 x 96 device over a recorded GL device");
+	if (!dev || !recorder)
+		return 1;
+	check(compositeThroughShim(dev), "every D3D8 call of the scene succeeds");
+	std::vector<uint8_t> rgba(96 * 96 * 4);
+	check(recorder->readPixels(recorder->renderTarget(), rgba.data(), 96, 96), "the image reads back");
+	// The software run's stream, which equals its pin (above), line for line
+	// but for readPixels' image digests.
+	auto masked = [](std::vector<std::string> lines) {
+		for (std::string &l : lines)
+			if (l.rfind("readPixels ", 0) == 0)
+				l = l.substr(0, l.find(" -> "));
+		return lines;
+	};
+	check(!referenceLines.empty() && masked(referenceLines) == masked(recorder->lines()),
+		"the command stream equals the software run's (readPixels' digests aside): the same backend calls");
+	uint32_t differ = 0, beyond = 0, maxDiff = 0;
+	for (size_t i = 0; i < 96 * 96 && reference.size() == rgba.size(); ++i)
+	{
+		int m = 0;
+		for (int c = 0; c < 4; ++c)
+			m = std::max(m, std::abs(int(rgba[i * 4 + c]) - int(reference[i * 4 + c])));
+		differ += m != 0;
+		beyond += m > 1;
+		maxDiff = std::max<uint32_t>(maxDiff, uint32_t(m));
+	}
+	std::printf("     against the software device: %u of 9216 pixels differ, %u by more than 1 (max %u)\n", differ, beyond, maxDiff);
+	check(reference.size() == rgba.size() && differ <= 700 && beyond <= 48,
+		"the image within the composite's tolerance of the software device's (700 pixels, 1, 48 texel-boundary ties)");
+	const rb::GLStats &st = recorder->device->stats();
+	check(st.invalidDraws == 0 && st.unsupportedDraws == 0 && st.drawsIssued == 4, "the four draws reach GL");
+	check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0, "no GL error, debug message or shader log");
+	dev->Release();
+	d3d->Release();
+	defaultConfig();
+	return s_failures;
+}
+#endif
 
 // --- DX8Wrapper's call sequence ----------------------------------------------------------
 
@@ -3316,6 +3430,13 @@ int main(int argc, char **argv)
 	}
 	else if (mode == "--composite" && !golden.empty())
 		runComposite(golden);
+#if defined(RTS_D3D8_SHIM_TEST_GL)
+	else if (mode == "--composite-gl" && !golden.empty())
+	{
+		if (runCompositeGL(golden) == 77)
+			return 77;
+	}
+#endif
 	else if (mode == "--wrapper")
 		runWrapperSequence();
 	else if (mode == "--inject")

@@ -23,6 +23,18 @@ if(TARGET rts_d3d8_shim)
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  set_tests_properties(native_d3d8_shim native_d3d8_shim_composite native_d3d8_shim_wrapper PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ # The same composite through the shim onto a GL device (with
+ # RTS_BUILD_RENDER_BACKEND_GL): the pinned stream, the image within the
+ # composite's tolerance of the software run's; 77 without a GL context.
+ if(TARGET rts_render_backend_gl)
+  target_link_libraries(native_d3d8_shim_test PRIVATE rts_render_backend_gl SDL3::SDL3)
+  target_compile_definitions(native_d3d8_shim_test PRIVATE RTS_D3D8_SHIM_TEST_GL=1)
+  add_test(NAME native_d3d8_shim_composite_gl
+   COMMAND native_d3d8_shim_test --composite-gl --golden ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt)
+  set_tests_properties(native_d3d8_shim_composite_gl PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+   ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ endif()
 
  # The retail shaders: every compiled .pso / .vso of the archives passes the
  # shim's token parse, and every engine .nvp / .nvv source with a compiled

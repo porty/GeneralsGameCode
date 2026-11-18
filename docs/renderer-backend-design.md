@@ -1547,6 +1547,13 @@ llvmpipe with glvnd (Arch: `sdl3 mesa libglvnd`; Debian/Ubuntu:
   `native_render_backend_gl_threads` (label `thread`, for the TSan tree).
 - **`present()` into a window of the caller's:** the window's front buffer
   shows the back buffer, top row up.
+- **Under the D3D8 shim:** `native_d3d8_shim_composite_gl` issues the
+  composite as D3D8 calls through the shim onto a recorded GL device (the
+  shim's `Config::factory`): every call succeeds, the command stream equals
+  the software run's (which equals its pin), line for line but for
+  `readPixels`' digest, the image is within the composite's tolerance (648
+  pixels, 41 beyond one step, as above), the four draws reach GL, no GL
+  error.
 - After every scene: no GL error, no `KHR_debug` message of medium or high
   severity, no shader log, no failed program.
 

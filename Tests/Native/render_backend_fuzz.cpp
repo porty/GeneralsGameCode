@@ -309,7 +309,7 @@ struct Coverage
 {
 	uint64_t calls = 0, draws = 0, digested = 0, invalid = 0, pixels = 0, triangles = 0, bufferLocks = 0, textureLocks = 0,
 		lockRefused = 0, targets = 0, shadersMade = 0, shadersRefused = 0, unterminated = 0, budgetRefusals = 0, touched = 0,
-		untouched = 0, outsideRange = 0, largeDraws = 0;
+		untouched = 0, outsideRange = 0, largeDraws = 0, hugeArrays = 0;
 };
 
 void compareDraw(Side &recorded, const SoftwareBindings &b, uint32_t invalidBefore, size_t drawsBefore, uint32_t count, Coverage &cov)
@@ -367,6 +367,12 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			return;
 		}
 	}
+	// On the same seeds a third device with a budget of 2^64 - 1, given only
+	// textures whose arrays would exceed PTRDIFF_MAX bytes (the budget does
+	// not refuse them; the arrays' limits must, before any allocation).
+	std::unique_ptr<SoftwareDevice> unbounded;
+	if (seed % 4 == 0)
+		unbounded = createSoftwareDevice(4, 4, &caps, UINT64_MAX);
 	RecorderLimits limits;
 	limits.copyBudget = kBudget;
 	sides[1].rec.reset(new Recorder(*sides[1].sw, limits));
@@ -421,6 +427,33 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 				fail("both devices create the same texture handle");
 			if (h[0].valid())
 				textures = h[0].id + 1;
+			if (unbounded && rng.chance(20))
+			{
+				// A depth surface of more than 2^61 pixels (4 bytes of depth
+				// each: beyond PTRDIFF_MAX), or a 1-byte volume of more than
+				// 2^59 texels (16 bytes of cache each).
+				TextureDesc u = {};
+				const bool depth = rng.chance(50);
+				u.type = depth ? TextureType::Texture2D : TextureType::Volume;
+				u.width = depth ? 0x5a827a00u + uint32_t(rng.next() % 0xa57d8600u) : 65536;
+				u.height = depth ? 0x5a827a00u + uint32_t(rng.next() % 0xa57d8600u) : 65535 + rng.below(2);
+				u.depth = depth ? 1 : 0x08100000u + uint32_t(rng.next() % 0xf7f00000u);
+				u.levels = rng.below(3);
+				u.format = depth ? FMT_UNKNOWN : rng.chance(50) ? FMT_A8 : FMT_L8;
+				u.depthFormat = depth ? (rng.chance(50) ? ZFMT_D24S8 : ZFMT_D16) : ZFMT_UNKNOWN;
+				u.usage = depth ? USAGE_DEPTHSTENCIL : 0;
+				const uint64_t used = unbounded->memoryUsed();
+				try
+				{
+					if (unbounded->createTexture(u).valid() || unbounded->memoryUsed() != used || unbounded->stats().allocationFailures)
+						fail("a texture whose arrays exceed PTRDIFF_MAX bytes is refused before any allocation (budget 2^64 - 1)");
+				}
+				catch (...)
+				{
+					fail("no exception leaves createTexture (budget 2^64 - 1, arrays beyond PTRDIFF_MAX bytes)");
+				}
+				++cov.hugeArrays;
+			}
 		}
 		else if (op < 6)
 		{
@@ -1146,17 +1179,17 @@ int main(int argc, char **argv)
 		(unsigned long long)cov.textureLocks, (unsigned long long)cov.lockRefused, (unsigned long long)cov.targets);
 	std::printf("fuzz: %llu shaders created, %llu refused (%llu token arrays invalid); %llu creations refused by the budget; "
 		"digests exact: %llu bytes read changed the digest, %llu bytes not read left it (%llu indexed draws naming vertices "
-		"outside minIndex/vertexCount); %llu draws of a whole large buffer\n",
+		"outside minIndex/vertexCount); %llu draws of a whole large buffer; %llu textures beyond PTRDIFF_MAX refused\n",
 		(unsigned long long)cov.shadersMade, (unsigned long long)cov.shadersRefused, (unsigned long long)cov.unterminated,
 		(unsigned long long)cov.budgetRefusals, (unsigned long long)cov.touched, (unsigned long long)cov.untouched,
-		(unsigned long long)cov.outsideRange, (unsigned long long)cov.largeDraws);
+		(unsigned long long)cov.outsideRange, (unsigned long long)cov.largeDraws, (unsigned long long)cov.hugeArrays);
 	// The generator must reach the pipeline, not only its refusals: a change
 	// that made every draw invalid would otherwise pass.
 	if (seeds >= 20 && (cov.digested * 20 < cov.draws || cov.pixels < seeds * 50 || cov.triangles < seeds * 5 || cov.textureLocks < seeds
 		|| cov.bufferLocks < seeds))
 		fail("coverage: draws with geometry, triangles, pixels and locks reached");
 	if (seeds >= 20 && (cov.shadersMade < seeds || cov.shadersRefused < seeds || cov.budgetRefusals < seeds || cov.touched < seeds
-		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20))
+		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20 || cov.hugeArrays < seeds / 4))
 		fail("coverage: shaders made and refused, budget refusals, exact-digest checks both ways, indices outside their range");
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

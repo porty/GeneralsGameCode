@@ -1771,6 +1771,49 @@ void hostileMemoryBudget()
 	check(!a.truncated() && a.lines().empty(), "clearRecord restarts a truncated record");
 }
 
+void hostileHugeArrays()
+{
+	// Batch 31 caught only std::bad_alloc. Under caps without size limits and
+	// a budget of 2^64 - 1, a 0x60000000^2 depth-stencil surface's charge
+	// (5 bytes a pixel, 2^63.5) fits, and depth.assign threw
+	// std::length_error (more than PTRDIFF_MAX bytes), which escaped
+	// createTexture. A volume whose texel cache would exceed PTRDIFF_MAX bytes
+	// fit the charge too, and its storage allocation was tried (2^59 bytes).
+	Caps unlimited = softwareDefaultCaps();
+	unlimited.maxTextureWidth = unlimited.maxTextureHeight = unlimited.maxVolumeExtent = 0xffffffffu;
+	auto d = createSoftwareDevice(4, 4, &unlimited, UINT64_MAX);
+	Recorder rec(*d);
+	TextureDesc depth = {};
+	depth.type = TextureType::Texture2D;
+	depth.width = depth.height = 0x60000000u;
+	depth.depth = depth.levels = 1;
+	depth.depthFormat = ZFMT_D24S8;
+	depth.usage = USAGE_DEPTHSTENCIL;
+	TextureDesc volume = {};
+	volume.type = TextureType::Volume;
+	volume.width = 65536;
+	volume.height = 65535;
+	volume.depth = 0x08100000u;	// 2^59.01 texels: 2^63.01 bytes of cache, 2^59.01 of storage
+	volume.levels = 1;
+	volume.format = FMT_A8;
+	const uint64_t used = d->memoryUsed();
+	bool escaped = false, made = false;
+	for (Device *dev : { static_cast<Device *>(d.get()), static_cast<Device *>(&rec) })
+		for (const TextureDesc *desc : { &depth, &volume })
+			try
+			{
+				made = dev->createTexture(*desc).valid() || made;
+			}
+			catch (...)
+			{
+				escaped = true;
+			}
+	std::printf("     %u budget refusals, %u allocation failures\n", d->stats().budgetRefusals, d->stats().allocationFailures);
+	check(!escaped && !made && d->stats().budgetRefusals == 4 && d->stats().allocationFailures == 0 && d->memoryUsed() == used,
+		"budget 2^64 - 1, caps without limits: a 0x60000000^2 depth surface and a volume with a cache above PTRDIFF_MAX bytes are refused "
+		"before any allocation, no exception leaves the device or the recorder");
+}
+
 /// The draws of a strip, a fan and a list of COUNT triangles over a 16x16
 /// target, additively (each covered pixel gains its triangle's flat colour),
 /// from user memory: whole, or in SPLIT-triangle pieces (even, so strips keep
@@ -2048,7 +2091,7 @@ const HostileCase kHostile[] = {
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
 	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
 	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
-	{ "shader-tokens", hostileShaderTokens }, { "shader-def", hostileShaderDef }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget },
+	{ "shader-tokens", hostileShaderTokens }, { "shader-def", hostileShaderDef }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget }, { "huge-arrays", hostileHugeArrays },
 	{ "large-draws", hostileLargeDraws }, { "alloc-failure", hostileAllocationFailure }, { "address-space", hostileAddressSpace },
 };
 

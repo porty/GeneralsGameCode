@@ -47,8 +47,11 @@
 // fixed at its creation (DEFAULT_MEMORY_BUDGET, 256 MiB, unless its factory
 // is given another). A creation the budget cannot hold fails as D3D8's
 // E_OUTOFMEMORY / D3DERR_OUTOFVIDEOMEMORY would (a null handle), and so does
-// one whose allocation fails although the budget had room (std::bad_alloc is
-// caught at the method's boundary: no exception leaves a Device method).
+// one whose allocation fails although the budget had room (std::bad_alloc,
+// and any other std::exception the standard library throws, is caught at the
+// method's boundary: no exception leaves a Device method). Arrays beyond
+// PTRDIFF_MAX bytes, which a budget near 2^64 does not exclude, are refused
+// before the standard library would throw std::length_error for them.
 // Creation is transactional: a failed creation changes nothing, consumes no
 // handle number, and leaves no part of a resource behind. Sizes are checked
 // against the budget before anything is allocated, so no argument (a 4 GiB

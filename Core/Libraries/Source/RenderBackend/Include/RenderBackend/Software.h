@@ -48,7 +48,8 @@ struct SoftwareStats
 	uint32_t unsupportedStates;		// pixels or vertices that met a state the backend does not emulate
 	uint32_t invalidDraws;			// draws refused for invalid arguments (D3DERR_INVALIDCALL in D3D8)
 	uint32_t budgetRefusals;		// creations refused because the memory budget could not hold them
-	uint32_t allocationFailures;	// allocations that failed (std::bad_alloc, caught): creations refused, draws and
+	uint32_t allocationFailures;	// allocations that failed (std::bad_alloc or another std::exception, caught):
+									// creations refused, draws and
 									// readPixels abandoned
 };
 

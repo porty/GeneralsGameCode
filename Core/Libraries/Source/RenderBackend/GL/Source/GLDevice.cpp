@@ -1410,7 +1410,10 @@ void GLDeviceImpl::syncToCpu(Texture &t)
 	if (!lv.gpuDirty)
 		return;
 	current();
-	m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_readFbo);
+	// Bound for reading and drawing: Mesa validates both bindings in
+	// glReadPixels, and the draw framebuffer may have lost its attachments
+	// (a target destroyed while attached); draws bind theirs again.
+	m_gl.BindFramebuffer(GL_FRAMEBUFFER, m_readFbo);
 	m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.name, 0);
 	m_gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
 	if (t.storage.native)
@@ -1427,7 +1430,7 @@ void GLDeviceImpl::syncToCpu(Texture &t)
 		}
 	}
 	m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
-	m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+	m_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
 	lv.gpuDirty = false;
 	++m_stats.readbacks;
 }

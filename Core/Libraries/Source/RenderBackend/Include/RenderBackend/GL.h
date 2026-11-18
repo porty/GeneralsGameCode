@@ -92,7 +92,13 @@ struct GLDeviceOptions
 {
 	/// An SDL_Window created with SDL_WINDOW_OPENGL to render into (present()
 	/// shows the back buffer there). Null: the device creates a hidden window
-	/// of its own (offscreen: tests, SDL's offscreen video driver).
+	/// of its own (offscreen: tests, SDL's offscreen video driver), and
+	/// initializes SDL's video subsystem for its lifetime. SDL loads its GL
+	/// library (EGL, offscreen) with the first GL window and unloads it with
+	/// the last; through the offscreen driver every load initializes an EGL
+	/// device again, which Mesa 26.2.5 with SDL 3.4.18 refused after 188
+	/// cycles (measured): a program creating many devices in turn holds the
+	/// library (SDL_GL_LoadLibrary) meanwhile, as render_backend_gl.cpp does.
 	void *window = nullptr;
 	/// A debug context: KHR_debug messages counted, glGetError after every
 	/// call, shader logs kept.

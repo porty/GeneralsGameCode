@@ -1611,7 +1611,13 @@ void lockstep(Kind kind, uint64_t seed, int calls, uint32_t &compared)
 {
 	const uint64_t budget = uint64_t(4) << 20;
 	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(32, 32, nullptr, budget);
-	std::unique_ptr<GLDevice> gl = createGLDevice(32, 32, nullptr, budget, glOptions(kind));
+	std::string why;
+	std::unique_ptr<GLDevice> gl = createGLDevice(32, 32, nullptr, budget, glOptions(kind), &why);
+	if (!sw || !gl)
+	{
+		check(false, "the devices of seed " + std::to_string(seed) + ": " + why);
+		return;
+	}
 	Device *dev[2] = { sw.get(), gl.get() };
 	Rng r{ seed };
 	uint32_t textures = 2, buffers = 0, shaders = 0;
@@ -2147,12 +2153,18 @@ int main(int argc, char **argv)
 			s_out = argv[++i];
 	if (!anyDriver)
 		softwareContext();
+	// SDL's video subsystem and GL library held for the whole run: SDL loads
+	// and unloads EGL with its first and last GL window, and through the
+	// offscreen driver each load enumerates and initializes an EGL device
+	// again, which Mesa 26.2.5 with SDL 3.4.18 refused after 188 cycles here
+	// (RenderBackend/GL.h). This test creates several hundred devices.
+	const bool sdl = SDL_InitSubSystem(SDL_INIT_VIDEO) && SDL_GL_LoadLibrary(nullptr);
 	std::string why;
 	std::unique_ptr<GLDevice> probe = createGLDevice(16, 16, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(GL_CLIP_CONTROL), &why);
 	if (!probe)
 	{
-		std::printf("SKIP: no OpenGL 3.3 core context: %s (SDL_VIDEO_DRIVER=%s)\n", why.c_str(),
-			getenv("SDL_VIDEO_DRIVER") ? getenv("SDL_VIDEO_DRIVER") : "(default)");
+		std::printf("SKIP: no OpenGL 3.3 core context: %s (SDL_VIDEO_DRIVER=%s%s%s)\n", why.c_str(),
+			getenv("SDL_VIDEO_DRIVER") ? getenv("SDL_VIDEO_DRIVER") : "(default)", sdl ? "" : "; SDL: ", sdl ? "" : SDL_GetError());
 		return 77;
 	}
 	std::printf("GL: %s, %s; clip control %s, S3TC %s\n", probe->renderer().c_str(), probe->version().c_str(),

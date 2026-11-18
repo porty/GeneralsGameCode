@@ -1,0 +1,78 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 TheSuperHackers
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// The native side of the shim's Win32 window and GDI calls (WinUser.h,
+// WinGdi.h; Source/WinUser.cpp, Source/WinGdi.cpp, Source/BitmapFont.cpp):
+// what a native entry point and the tests use. The engine never includes
+// this. docs/renderer-backend-design.md, section 9, "The link of the
+// renderer".
+//
+// Windows. Natively there is no Win32 window: an HWND the window calls
+// answer for is one made here (the platform layer, SDL3Window, makes one
+// for its window and follows its size). A window has no non-client area
+// (decorations are the compositor's): AdjustWindowRect leaves a rectangle
+// as it is, and the client area is the window. The desktop and its one
+// monitor have the adapter's current display mode's size (Config::modes[0],
+// else the adapter device's size), at the origin; the work area is the
+// monitor.
+//
+// GDI. Memory DCs, fonts and 24/32-bit DIB sections, with text drawn by a
+// built-in bitmap font (5 x 9 cells scaled by whole pixels, binary
+// coverage): deterministic on every platform and needing no font file. It
+// is not the game's look (GDI's Arial antialiased): a TrueType rasterizer
+// over a font file is a later step (section 9 says which).
+
+#pragma once
+
+#include "windows.h"
+
+#include <cstdint>
+
+namespace d3d8shim
+{
+
+/// A window of WIDTH x HEIGHT client pixels at the origin with STYLE
+/// (GetWindowLong's GWL_STYLE); null when WIDTH or HEIGHT is not positive.
+HWND createWindow(int width, int height, DWORD style = WS_POPUP | WS_VISIBLE);
+/// Forgets WINDOW (false when it is not one createWindow made).
+bool destroyWindow(HWND window);
+
+struct WindowState
+{
+	int x = 0, y = 0;			///< screen position (no frame: the client area's origin)
+	int width = 0, height = 0;	///< client size
+	DWORD style = 0;
+	bool topmost = false;		///< last placed with HWND_TOPMOST
+	uint32_t setWindowPosCalls = 0;
+};
+/// WINDOW's state (false when it is not one createWindow made).
+bool windowState(HWND window, WindowState &out);
+
+/// The desktop's (and its monitor's) size: the adapter's current mode.
+void desktopSize(int &width, int &height);
+
+/// The ramp SetDeviceGammaRamp last set (red, green, blue; 256 WORDs each),
+/// the identity (i * 257) until then. SETCOUNT counts the successful calls.
+void deviceGammaRamp(uint16_t out[3][256], uint32_t *setCount = nullptr);
+
+/// GDI objects alive (fonts, bitmaps, DCs made by CreateFont,
+/// CreateDIBSection, CreateCompatibleDC and GetDC, not yet deleted or
+/// released): a test's leak check.
+uint32_t gdiObjectCount();
+
+} // namespace d3d8shim

@@ -19,10 +19,10 @@
 // Window management (a winuser.h subset) for native builds of the renderer:
 // what dx8wrapper.cpp's window code above the D3D8 seam (resizing and placing
 // the game window on mode changes) and the 2D text renderer's screen DC name.
-// Declared only: natively the window is the platform layer's (SDL3Window),
-// which answers these behind a seam of its own, not the render backend's
-// (docs/renderer-backend-design.md, section 8, and "The D3D8 compatibility
-// shim"); a link of those units names them.
+// Defined natively by Source/WinUser.cpp over the windows D3D8Shim/Window.h
+// makes (the platform layer, SDL3Window, makes one for its window): no
+// non-client area, one monitor of the adapter's mode
+// (docs/renderer-backend-design.md, section 9).
 
 #pragma once
 
@@ -50,6 +50,7 @@ typedef struct tagMONITORINFO
 #define MONITOR_DEFAULTTONULL 0x00000000
 #define MONITOR_DEFAULTTOPRIMARY 0x00000001
 #define MONITOR_DEFAULTTONEAREST 0x00000002
+#define MONITORINFOF_PRIMARY 0x00000001
 #define SM_CXSCREEN 0
 #define SM_CYSCREEN 1
 #define WS_OVERLAPPED 0x00000000L

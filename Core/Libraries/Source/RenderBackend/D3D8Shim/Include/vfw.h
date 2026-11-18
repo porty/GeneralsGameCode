@@ -19,10 +19,8 @@
 // <vfw.h> (Video for Windows, the AVIFile subset) for native builds of the
 // renderer: the types the frame grabber (framgrab.h: FrameGrabClass, which
 // ww3d.cpp holds for movie capture) stores and the AVIFile functions
-// FramGrab.cpp calls. The functions are declared only: there is no native
-// AVI writer, so a link of FramGrab.cpp names them (docs/renderer-backend-
-// design.md, "The D3D8 compatibility shim": the plan is FrameGrabClass's
-// raw-frame mode natively, AVI capture left to Windows).
+// FramGrab.cpp calls, defined natively by Source/Vfw.cpp as an uncompressed
+// AVI writer (docs/renderer-backend-design.md, section 9).
 
 #pragma once
 

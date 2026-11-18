@@ -8,12 +8,19 @@
 # OUT is written through, isolated or not; older output directories in OUT
 # are removed), and this script checks that a listing of the install (paths,
 # sizes, modification times) is the same after the run. With --update the
-# golden file is writable too; it must be a plain file with one name.
+# golden file is writable too; it must be a plain file with one name. With
+# --texture-footprint BUDGET the test measures the archives' textures against
+# BUDGET bytes instead of rendering (retail_render.cpp), isolated the same way.
 #
-#   retail_render.sh zh|generals EXE ROOT GOLDEN OUT [--update]
+#   retail_render.sh zh|generals EXE ROOT GOLDEN OUT [--update | --texture-footprint BUDGET]
 set -u
 game=$1 exe=$2 root=$3 golden=$4 out=$5
 update=${6:-}
+budget=
+if [ "$update" = --texture-footprint ]; then
+	budget=${7:?retail_render: --texture-footprint needs a budget}
+	update=
+fi
 case $game in
 zh) model=PMFireHydrt ;;
 generals) model=PMFireHydrt2 ;;
@@ -62,8 +69,13 @@ else
 	isolate() { "$@"; }
 fi
 
-HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run" --model "$model" \
-	--golden "$golden" --key "retail_${game}_$model" --out "$outrun" $update
+if [ -n "$budget" ]; then
+	HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run" \
+		--texture-footprint "$budget"
+else
+	HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run" --model "$model" \
+		--golden "$golden" --key "retail_${game}_$model" --out "$outrun" $update
+fi
 status=$?
 # Keep the newest outputs only (rm does not follow a link named run.*).
 for old in "$out"/run.*; do

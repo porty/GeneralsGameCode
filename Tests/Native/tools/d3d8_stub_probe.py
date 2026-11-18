@@ -2,6 +2,8 @@
 """What lies behind <d3d8.h> in z_ww3d2 (docs/renderer-backend-design.md, section 8).
 
 usage: d3d8_stub_probe.py BUILD_DIR WORK_DIR [--stage N] [--no-pch] [--jobs N] [--d3d8-dir DIR] [--json FILE]
+                          [--target z_ww3d2|g_ww3d2] [--max-errors N] [--log-dir DIR]
+                          [--expect FILE] [--excluded A.cpp,B.cpp]
 
 Compiles (-fsyntax-only) every z_ww3d2 unit with the native flags of a native
 configure (BUILD_DIR/compile_commands.json, as compile_coverage.py does) and
@@ -27,6 +29,22 @@ generated for the stage, then classifies each unit's first error
      To_D3DMATRIX / To_Matrix4x4 conversions only under _WIN32 (declared
      here, in d3d8.h; To_D3DXMATRIX is not needed), and 12 units include a
      nonexistent "osdep.h" under EA's #ifdef _UNIX (an empty one here)
+
+Stage 0 in a tree configured with RTS_BUILD_RENDER_BACKEND on measures the
+native D3D8 shim itself (D3D8Shim.cmake puts its include directory first on
+the renderer targets): no stub directory, the tree's own flags.
+--target picks the renderer library (z_ww3d2, Zero Hour; g_ww3d2, Generals);
+--max-errors N lets each unit report N errors instead of its first, and
+--log-dir DIR keeps each failing unit's diagnostics in DIR/<unit>.log.
+--expect FILE turns the measurement into a check (native_d3d8_shim_ww3d2): FILE
+lists the units expected not to compile ("TARGET UNIT CONFIG REASON", CONFIG
+"all", or "debug" for units that fail only with RTS_DEBUG in their flags) and
+each target's number of source units ("TARGET units N": compiled plus
+excluded must add up to it);
+every other unit must compile and every listed one must fail, else the run
+prints FAIL and exits 1 (a unit that starts compiling means the list is
+updated). --excluded names units the native build leaves out on purpose
+(D3D8Shim.cmake's RTS_D3D8_SHIM_RENDERER_EXCLUDED): they must not be compiled.
 
 Nothing here is a port: the stubs are measurement devices. The numbers it
 prints for a stage are the units that compile and the first errors of the
@@ -204,6 +222,11 @@ def main():
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--d3d8-dir', default='/usr/i686-w64-mingw32/include')
     ap.add_argument('--json')
+    ap.add_argument('--target', default='z_ww3d2')
+    ap.add_argument('--max-errors', type=int, default=1)
+    ap.add_argument('--log-dir')
+    ap.add_argument('--expect')
+    ap.add_argument('--excluded', default='')
     ap.add_argument('--no-pch', action='store_true', help="without the target's forced precompiled header "
                     "(z_ww3d2's lists <windows.h>): the units' own includes only")
     args = ap.parse_args()
@@ -212,16 +235,24 @@ def main():
     # (CMakeFiles/z_ww3d2.dir/cmake_pch.hxx.cxx, which only includes the PCH
     # header) is in compile_commands.json too, but it is no source of the
     # library; counted, it compiled with every no-PCH stage and stage 4.
-    units = [e for e in entries if compile_coverage.target_of(e['command']) == 'z_ww3d2'
+    units = [e for e in entries if compile_coverage.target_of(e['command']) == args.target
              and not os.path.basename(e['file']).startswith('cmake_pch.')]
     stub = make_stage(args.stage, os.path.abspath(args.work_dir), args.d3d8_dir) if args.stage else None
+    os.makedirs(args.work_dir, exist_ok=True)
     pch_dir = tempfile.mkdtemp(dir=os.path.abspath(args.work_dir), prefix='pch.')
 
     def run(e):
         cmd = compile_coverage.prepare(e, True, pch_dir, 'nopch' if args.no_pch else 'compile')
         if stub:
             cmd = cmd[:1] + ['-isystem', stub] + cmd[1:]
+        if args.max_errors != 1:
+            cmd = [('-fmax-errors=%d' % args.max_errors if a == '-fmax-errors=1' else
+                    '-ferror-limit=%d' % args.max_errors if a == '-ferror-limit=1' else a) for a in cmd]
         r = subprocess.run(cmd, cwd=e['directory'], capture_output=True, text=True)
+        if args.log_dir and r.returncode != 0:
+            os.makedirs(args.log_dir, exist_ok=True)
+            with open(os.path.join(args.log_dir, os.path.basename(e['file']) + '.log'), 'w') as f:
+                f.write(r.stderr)
         err = '' if r.returncode == 0 else next((l for l in r.stderr.splitlines() if 'error' in l), r.stderr.strip()[:200])
         return os.path.relpath(e['file'], ROOT), r.returncode == 0, err
 
@@ -234,8 +265,8 @@ def main():
             cat, what = compile_coverage.classify(err)
             cats[cat] += 1
             names['%s: %s' % (cat, what)] += 1
-    print('stage %d%s: %d of %d z_ww3d2 units compile, %d fail' % (args.stage, ' (no PCH)' if args.no_pch else '', ok,
-                                                                  len(results), len(results) - ok))
+    print('stage %d%s: %d of %d %s units compile, %d fail' % (args.stage, ' (no PCH)' if args.no_pch else '', ok,
+                                                             len(results), args.target, len(results) - ok))
     for c, n in cats.most_common():
         print('  %3d %s' % (n, c))
     print('first errors by name:')
@@ -243,7 +274,54 @@ def main():
         print('  %3d %s' % (n, c))
     if args.json:
         json.dump([{'unit': r, 'ok': g, 'error': e} for r, g, e in results], open(args.json, 'w'), indent=1)
+    excluded = [x for x in args.excluded.split(',') if x]
+    if excluded:
+        print('excluded natively (not compiled): %s' % ', '.join(excluded))
+    if not args.expect:
+        return 0
+    debug = {os.path.relpath(e['file'], ROOT): '-DRTS_DEBUG' in e['command'] for e in units}
+    expected = {}
+    total = None
+    for line in open(args.expect):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split(None, 3)
+        if fields[1] == 'units':
+            if fields[0] == args.target:
+                total = int(fields[2])
+            continue
+        target, unit, config, reason = fields
+        if target == args.target:
+            expected[unit] = (config, reason)
+    problems = []
+    for rel, good, err in results:
+        base = os.path.basename(rel)
+        if base in excluded:
+            problems.append('%s is compiled although excluded natively' % rel)
+            continue
+        config = expected.get(base, (None, None))[0]
+        should_fail = config == 'all' or (config == 'debug' and debug[rel])
+        if good and should_fail:
+            problems.append('%s compiles now: remove it from %s' % (rel, os.path.basename(args.expect)))
+        elif not good and not should_fail:
+            problems.append('%s does not compile: %s' % (rel, err))
+    present = {os.path.basename(r) for r, _, _ in results}
+    for unit in expected:
+        if unit not in present:
+            problems.append('%s is listed but is no unit of %s' % (unit, args.target))
+    if total is None:
+        problems.append('%s lists no unit count for %s' % (os.path.basename(args.expect), args.target))
+    elif len(results) + len(excluded) != total:
+        problems.append('%d units compiled and %d excluded, %d expected: a unit appeared or went missing' % (
+            len(results), len(excluded), total))
+    if problems:
+        print('d3d8_shim_ww3d2: FAIL: %s' % '; '.join(problems))
+        return 1
+    print('d3d8_shim_ww3d2: %s: %d of %d units compile, %d expected failure(s), %d excluded: as expected' % (
+        args.target, ok, len(results) + len(excluded), len(results) - ok, len(excluded)))
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

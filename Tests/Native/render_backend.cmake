@@ -1,6 +1,10 @@
 # The render backend interface (rb::Device) and its offscreen software
 # reference backend (Core/Libraries/Source/RenderBackend, RTS_BUILD_RENDER_BACKEND,
 # off by default; docs/renderer-backend-design.md).
+# The D3D8 shim's default software device budget (D3D8Shim/Shim.h,
+# Config::softwareBudget; native_d3d8_shim checks the two agree, and
+# native_retail_*_texture_footprint that every retail texture fits in it).
+set(RTS_D3D8_SHIM_DEFAULT_BUDGET 12884901888)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../Core/Libraries/Source/RenderBackend/RenderBackend.cmake)
 if(TARGET rts_render_backend)
  # Synthetic geometry: D3D8 fixed-function semantics case by case, then a
@@ -66,6 +70,18 @@ if(TARGET rts_render_backend)
   set_tests_properties(native_retail_${game}_render PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS retail
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  endforeach()
+ # Every texture of the archives at once, created as the D3D8 shim creates
+ # them (full chains, managed), against the shim's default software budget
+ # (D3D8Shim/Shim.h, Config::softwareBudget; d3d8_shim.cpp checks the two
+ # agree): whatever a map loads fits.
+ foreach(game zh generals)
+  add_test(NAME native_retail_${game}_texture_footprint
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${game} $<TARGET_FILE:native_retail_render_test>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_footprint ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_footprint_out --texture-footprint ${RTS_D3D8_SHIM_DEFAULT_BUDGET})
+  set_tests_properties(native_retail_${game}_texture_footprint PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ endforeach()
  # retail_render.sh's outputs: links planted at their names in OUT are not
  # written through (isolation off and under bwrap), and paths with spaces work.
  foreach(game zh generals)
@@ -81,3 +97,4 @@ if(TARGET rts_render_backend)
  set_tests_properties(native_retail_render_dds_levels PROPERTIES TIMEOUT 60
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/d3d8_shim.cmake)

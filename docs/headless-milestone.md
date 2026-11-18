@@ -3698,3 +3698,349 @@ library before each fix with the new tests); the review's fz.cpp above.
 - The next step is unchanged (the design's section 8).
 - No GPU, no Direct3D 8 reference images, no Windows check of the
   provoking-vertex rules or the out-of-range index behaviour; arm64 not run.
+
+## Batch 33: the native D3D8 compatibility shim, phase 3b stage 1 (2026-11-18)
+
+The native Direct3D 8 compatibility shim, and `z_ww3d2` / `g_ww3d2`
+compiled against it (renderer-backend-design.md, section 9, is the full
+account: wiring, headers, the adapter's semantics, coverage, measurements,
+where the design was wrong, risks, the next step). New files, the
+default-off option's CMake, Tests/Native and docs only; on a side branch
+(`t3/native-d3d8-compat-shim`, from 06e25d135); HOME and XDG_* in
+build/s1-runs/home for every run (the worktree's `build/`); the installs
+were only read. Commits 6feba487d..487f948b5 and this docs commit.
+(Recorded as batch 32 on its branch, written in parallel with the batch 32
+above; renumbered 33 when batch 34 merged the two.)
+
+| Commit | What |
+| --- | --- |
+| 6feba487d | `d3d8_stub_probe.py`: `--target` (z_ww3d2 / g_ww3d2), `--max-errors`, `--log-dir`; stage 0 in a tree with the option measures the shim |
+| 4a57f9905 | `Core/Libraries/Source/RenderBackend/D3D8Shim`: the D3D8 / D3DX / Win32 headers and the adapter over `rb::Device` (IDirect3D8, the device, every resource interface, D3DX's nine functions and an assembler, `LoadLibrary("D3D8.DLL")`); `D3D8Shim.cmake` puts its include directory first on the renderer targets, force-including its `windows.h` where precompiled headers are off |
+| eaf7f4db0 | `native_d3d8_shim` (unit), `native_d3d8_shim_composite`, `native_d3d8_shim_wrapper` |
+| 23b152b56 | three renderer units left out natively: `animatedsoundmgr.cpp`, `soundrobj.cpp` (Miles), `dx8webbrowser.cpp` (Internet Explorer through COM) |
+| 39f5ef986 | `native_d3d8_shim_values` (against MinGW's headers), `native_d3d8_shim_formconv` (against `formconv.cpp`), `native_d3d8_shim_z_ww3d2` / `_g_ww3d2` (the units' compile, pinned per unit) |
+| f2a94102c | depth textures `D3DERR_NOTAVAILABLE` (what `_Create_DX8_ZTexture` handles) |
+| 487f948b5 | the compile checks pin each library's unit count |
+
+### Results
+
+- **WW3D2 units compiling natively** (`-fsyntax-only`, the trees' own
+  flags): Zero Hour's `z_ww3d2` from 0 of 109 (42 without the precompiled
+  header) to 106 of 109 in a GCC release tree, 105 in the GCC and Clang
+  debug ASan trees; Generals' `g_ww3d2` from 0 of 108 (43) to 105 / 104.
+  The 3 not compiled in every tree are the units excluded natively; the 1
+  more in debug trees is `sphereobj.cpp:1673`, a `WWASSERT` casting pointers
+  to `int` (engine text: a 64-bit error no header can answer; the fix is a
+  Windows-text change, left for upstream). In the release tree both
+  `libww3d2.a` build (`-c`, 216 units).
+- **Link closure** (not required this stage, measured): Zero Hour's
+  `libww3d2.a` still lacks 47 symbols in seven groups (window management 9,
+  GDI text and gamma 12, VfW 8, the excluded units' classes 6,
+  `RegistryClass` 6, the W3D memory pool 3, WWMath's `To_D3DMATRIX` /
+  `To_Matrix4x4`), each with a plan in the design's section 9.
+- **API coverage:** the 52 device methods the engine calls, all; 83 of the
+  94 (11 not provided, none called by the engine: state blocks, patches,
+  `ProcessVertices`, `DrawIndexedPrimitiveUP`); `IDirect3D8` 13 of 13 (the
+  11 the engine calls); every resource method; the 9 D3DX functions (plus
+  `D3DXCheckTextureRequirements`).
+- **The composite scene through the shim** equals native_render_backend's
+  pinned image, and its pinned command stream once the single `setIndices
+  #0` D3D8 requires before a bound index buffer can be released is taken
+  out: the shim adds and drops no backend call. No pin changed.
+
+### Tests and what each catches
+
+Seven new tests (with the option on): `native_d3d8_shim` (213 checks),
+`native_d3d8_shim_composite`, `native_d3d8_shim_wrapper`,
+`native_d3d8_shim_values` (1044 values, offsets and sizes, 12 GUIDs;
+skipped (77) without the cross compiler; its own wrong-value self-check
+must fail), `native_d3d8_shim_formconv` (297 conversions),
+`native_d3d8_shim_z_ww3d2`, `native_d3d8_shim_g_ww3d2`. Each enforces what
+it claims; checked by breaking the shim on purpose in a scratch tree
+(build/s1-quick; build/s1-runs/mut), every break caught:
+
+| Break | Caught by |
+| --- | --- |
+| two DXT entries of the format table swapped | `native_d3d8_shim_formconv`: 4 conversions differ |
+| the order states' defaults written to the backend at reset (one extra backend call) | `native_d3d8_shim_composite`: the stream no longer equals its pin |
+| `SetTexture` holding no reference | `native_d3d8_shim`: three reference-count checks |
+| `Reset` ignoring live default-pool resources | `native_d3d8_shim` (2 checks), `native_d3d8_shim_wrapper` (2) |
+| `DrawPrimitiveUP` keeping stream 0 bound | `native_d3d8_shim` (2 checks) |
+| `sphereobj.cpp` dropped from the expected failures | `native_d3d8_shim_z_ww3d2` in a debug tree |
+| a compiling unit listed as an expected failure | `native_d3d8_shim_z_ww3d2`: "compiles now" |
+| two excluded units dropped from `--excluded` | the unit count (added in 487f948b5 after this case passed unnoticed) |
+
+The values test found two errors in the first headers
+(`D3DVSD_TOKENTYPEMASK` overflowing `int`; missing `D3DORDER_QUADRATIC` and
+the GetInfo identifiers), the unit test three in the first test program
+(its expectations, not the shim: a failing call nulls its out pointer, the
+software caps do report hardware T&L, a token count), and the design
+review two gaps written up in section 9 (depth textures, cube-face copies).
+
+### Windows text
+
+Only new files, the default-off option's CMake (`RenderBackend.cmake`,
+`D3D8Shim.cmake`, which returns on `WIN32`), Tests/Native and docs changed.
+MinGW i686 `-E -P` of all 2035 units of a debug tree
+(`mingw-w64-i686-debug`, build/s1-mingw-dbg) and a release tree
+(`mingw-w64-i686`, build/s1-mingw-rel), both with Generals on and the
+generated files made once (`check_git core_browserdispatchwin
+core_browserenginewin`), hashed at 06e25d135 and at HEAD in the same trees:
+all 2035 units of each tree preprocess, all identical apart from the two
+WinMain units of each tree (same sizes: `__TIME__`); compile_commands.json
+unchanged between the two commits.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh` at f2a94102c (487f948b5 changes the probe
+and its expectation file only; the two compile checks were rerun at
+487f948b5 in the GCC release, GCC ASan and Clang ASan trees, as expected)
+in new trees build/s1-{asan,clang,rel,tsan} (`linux-amd64-asan`,
+`linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/s1-default
+(`linux-amd64-experimental`, every option off but the foundation tests);
+HOME and XDG_* in build/s1-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 110 of 110 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 110 of 110 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 113 of 113 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+110 = batch 31's 103 + the seven shim tests; 113 = 106 + the same seven
+(counted before the merge of batch 32, see batch 34).
+The default tree has none of them (the option off: the renderer targets get
+no shim there, checked in its compile_commands.json). The shim's tests also
+ran clean with `ASAN_OPTIONS=detect_leaks=1` in the GCC ASan tree.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not linked: the renderer's 47 missing symbols (above); the real
+  `DX8Wrapper` has not run over the shim (its call sequence is replayed by
+  hand in `native_d3d8_shim_wrapper`). Next: link it (the design's section
+  9, "Next step"), then the retail fire hydrant through WW3D's mesh path
+  against `native_retail_zh_render`'s pin; the W3D device's 23 files
+  against the shim after that (not measured).
+- No D3D8 runtime was run: return codes and defaults are the
+  documentation's and Wine's as remembered; `D3DRS_POINTSIZE_MIN`'s default
+  (the backend's 0, Wine's 1.0f) is open.
+- The main branch moved while this ran (a766b5874: `Validation.h` skips
+  `D3DSIO_DEF`'s floats in shader token arrays); the shim measures tokens with
+  that parse and gains the fix on merge; no file overlaps.
+
+## Batch 34: batch 32 merged into the shim's branch; the review fixes for batch 33 (2026-11-18)
+
+Astra and Fable 5.2 reviewed batch 33 (the native D3D8 shim). This batch
+merges batch 32 into the shim's side branch and addresses every finding,
+each with a check that fails before the fix; on `t3/native-d3d8-compat-shim`
+(not merged into `port/64bit-review-fixes`, not pushed); changes only in
+`Core/Libraries/Source/RenderBackend/D3D8Shim`, Tests/Native and docs. HOME,
+XDG_* and TMPDIR in build/s34-runs/home (the worktree's `build/`); the
+installs were only read; Wine 9.0's d3d8 sources and tests were fetched
+read-only into build/s34-runs/wine-9.0-ref as a reference (nothing from them
+was run or copied). Commits 3b49dc8ec..a61cb0bc5 and this docs commit.
+
+### The merge
+
+3b49dc8ec: `git merge --no-ff port/64bit-review-fixes` (c89e81d5b) into the
+shim's branch (dc43f46de). Only the three documents conflicted, and both
+sets of notes are kept: `headless-milestone.md` has batch 32 (the batch 31
+review fixes) and then the shim's record, recorded as batch 32 on its branch
+and renumbered 33 here; `handoff.md` keeps both status paragraphs, test
+counts, review lists and next steps; the design document's status names
+both. Where the shim's text said "batch 32" for itself it now says 33. The
+code merged without conflicts (the shim measures shader tokens with batch
+32's corrected `Validation.h` parse); the merged tree built and the shim's
+and the backend's tests passed in the GCC ASan tree before any fix.
+
+### The findings and their fixes
+
+| Finding | Fix (commit) | Check (fails before the fix) |
+| --- | --- | --- |
+| A1 (Astra P1): `SetPrivateData(D3DSPD_IUNKNOWN)` read the object's first word as the interface pointer; the tests passed `&pointer` | the data is the pointer (Wine's `test_private_data`); the new object referenced before the tag's old one is released; a failed set keeps the old data; unknown tags `D3DERR_NOTFOUND` first (da9595827) | the corrected calls and Wine's private-data cases: ASan SEGV in `PrivateData::set` before |
+| F2 (Fable): reference counts included bindings | counts are the application's; the binding reference internal, a bound resource released to 0 lives until unbound; a `Release` past 0 answers 0 (e6b86e32c) | nine checks (Wine's `test_refcount` counts; `GetTexture` of a bound-only texture) fail before |
+| A3 (Astra P1): another device's texture bound, released, its device released, unbound: use-after-free in `~TextureStorage` | another device's resources refused before any state change in all eight methods that take one (20ce68525) | that sequence and each method: ASan heap-use-after-free before |
+| A2 (Astra P1), Fable #3: `GetBackBuffer`, `LockRect`, `Reset` freed the locked allocation | `Reset` answers `D3DERR_DEVICELOST` while the application holds (or has locked) an implicit surface or a default-pool resource, `D3DERR_INVALIDCALL` for invalid parameters, both leaving `DEVICENOTRESET`, refusing before any binding or the backend is touched; bound-only resources do not block it; the back buffer's lockability follows the new flags (7c5033ae3) | Wine's `test_reset` cases: ASan heap-use-after-free through the lock pointer before; the `--wrapper` sequence expected `DEVICELOST` |
+| F1 (Fable, High): `SetStreamSource(1, null, 0)`, which `Apply_Render_State_Changes` issues on every vertex buffer change, failed (a `WWASSERT` in debug builds) | streams 0-15 accept a null buffer (no backend call where the backend has no stream), a buffer only on the backend's; unbinding keeps the reported stride (Wine's `test_set_stream_source`) (3291aa65a) | `streams` over a recorded device and the `--wrapper` sequence with the stream-1 unbinds: both fail before |
+| A4 (Astra P1), Fable #5: 32-bit DXT rounding and unchecked products (`levelBytes` 0 for 2^32 - 1 and 2^31 squares), `std::length_error` out of `D3DXCreateTextureFromFileExA`, a `.tga`'s 17 GB buffer allocated before its size check | `levelBytes` in 64 bits, saturating; level sizes compared without sums; images over the caps refused; a `.tga`'s claim checked against its bytes before allocating; files over 512 MiB not read; every D3DX entry point turns exceptions into HRESULTs, leaving no lock or reference behind (03b0df34d) | `D3DX: image files` with an `operator new` that records and can refuse large requests: `std::length_error` terminated the test before |
+| A5 (Astra P1), Fable #8: `mov r4294967296, c99999` assembled; out-of-range registers, `def_sat`, contradictory shifts accepted | numbers parsed without narrowing; ranges per version; operand classes; `def`; one shift, one `_sat`, the version's modifiers (99598bebb) | 26 sources refused (all assembled before) |
+| F4 (Fable): budget refusals of managed and system-memory creations were `E_OUTOFMEMORY` (no engine retry); 1 GiB held 38 1024 x 1024 chains | `D3DERR_OUTOFVIDEOMEMORY` in every pool (8c1a2a38d); the retail textures measured and the default set to 12 GiB (3d52fde7a) | `creations beyond the backend's memory budget` (four failures before); `the default software budget` (38 created before); `native_retail_{zh,generals}_texture_footprint` fail against 1 GiB |
+| F8 (Fable): 2D texture lock rectangles validated (D3D8 does not); a failed surface lock left the struct; dynamic managed buffers accepted | Wine's `test_lockrect_invalid` rules (2D levels unvalidated, refused only where a span would leave the level's memory; surfaces and cube faces validated and zeroed; unlock of an unlocked 2D level `D3D_OK`); dynamic managed buffers refused (a22892de2) | `lock rectangles` and the buffer creation checks: seven failures before |
+| F7 (Fable): `POINTSIZE_MAX` default pinned at 64; `POINTSIZE_MIN` open | `POINTSIZE_MAX` answers the caps' `MaxPointSize` until set (no backend call); `POINTSIZE_MIN` 0 pinned (1d8c7dbfe) | the defaults table fails before (166: 64.0, expected 1.0) |
+| F7 (Fable): the shim and `Utility/dynlib_compat.h` / `d3dx8math_compat.h` share linker names; a unit including the shim's `windows.h` and `dynlib_compat.h` compiled | namespaces of the shim's own (using-declarations; an inline namespace for the math) (ad80714ee) | new `native_d3d8_shim_clash`: five failures before (GCC and Clang) |
+| F6 (Fable): 30 of 69 single-change mutants survived | hand-worked checks and `Tests/Native/tools/d3d8_shim_mutants.py` (a61cb0bc5) | the mutation run below |
+| F7 (Fable): the documents' claims | section 9 of the design document rewritten where they were wrong (this docs commit): what is tested, where the shim issues its own backend calls and drops calls, 211 objects (not 216 units), 83 of 94 with `GetRasterStatus` / `GetInfo` named, `POINTSIZE_MIN`, the header risks, the draw-validation risk | (documents) |
+
+### The mutation run
+
+`python3 -I Tests/Native/tools/d3d8_shim_mutants.py` (new; logs in
+build/s34-runs/mut): 62 single-change mutants, 31 of the kinds the review
+found surviving (Reset not clearing shim-kept state or the scene, clip planes
+and gamma not forwarded, `CopyRects`, D3DX's mip clamp and encoders, the
+file readers' flip and offsets, the assembler's modifiers, caps bits,
+adapter ids, stencil clears, `Present`'s rectangles, `MulDiv`, `lstrcpyn`,
+and a few more) and 31 reverting batch 34's fixes one at a time; one is
+documented as equivalent (`std::length_error` caught only by the
+`std::exception` handler: no length error is reachable once sizes are
+checked, and a replaceable `operator new` can throw only `std::bad_alloc`).
+The reviewer's own 69 mutants were not available; these are written from the
+review's list. Before = the tests at 1d8c7dbfe (every fix, no hand-worked
+block); after = a61cb0bc5.
+
+| Mutant | What | Before (tests at 1d8c7dbfe) | After, ASan | After, -O2 |
+| --- | --- | --- | --- | --- |
+| r01-reset-keeps-lights | Reset keeps the lights set | survived | killed (unit) | killed (unit) |
+| r02-reset-keeps-material | Reset keeps the material | killed (unit) | killed (unit) | killed (unit) |
+| r03-reset-keeps-clip-planes | Reset keeps the clip planes | survived | killed (unit) | killed (unit) |
+| r04-reset-keeps-vs-constants | Reset keeps the vertex shader constants | survived | killed (unit) | killed (unit) |
+| r05-reset-keeps-ps-constants | Reset keeps the pixel shader constants | survived | killed (unit) | killed (unit) |
+| r06-reset-keeps-scene | Reset leaves a scene open | survived | killed (unit) | killed (unit) |
+| r07-clip-plane-not-forwarded | SetClipPlane not forwarded | survived | killed (unit) | killed (unit) |
+| r08-gamma-not-forwarded | SetGammaRamp not forwarded | survived | killed (unit) | killed (unit) |
+| r09-copyrects-origin | CopyRects without destination points copies to (0, 0) | survived | killed (unit) | killed (unit) |
+| r10-copyrects-same-surface | CopyRects of a surface onto itself allowed | survived | killed (unit) | killed (unit) |
+| r11-d3dx-no-mip-clamp | D3DX's mip count not clamped to the chain | survived | killed (unit) | killed (unit) |
+| r12-a4r4g4b4-alpha | the A4R4G4B4 encoder drops alpha | survived | killed (unit) | killed (unit) |
+| r13-dxt5-endpoints | DXT5 alpha endpoints swapped | survived | killed (unit) | killed (unit) |
+| r14-tga-no-flip | a bottom-up .tga not flipped | killed (unit) | killed (unit) | killed (unit) |
+| r15-dds-level-offset | every .dds level read from the first level's offset | killed (unit) | killed (unit) | killed (unit) |
+| r16-asm-sat | _sat not encoded | killed (unit) | killed (unit) | killed (unit) |
+| r17-asm-bx2 | _bx2 not encoded | killed (unit) | killed (unit) | killed (unit) |
+| r18-asm-complement | 1- not encoded | killed (unit) | killed (unit) | killed (unit) |
+| r19-caps-zbias | D3DPRASTERCAPS_ZBIAS whatever rb | survived | killed (unit) | killed (unit) |
+| r20-caps-fog | D3DPRASTERCAPS_FOGTABLE never | survived | killed (unit) | killed (unit) |
+| r21-caps-stencil | a stencil operation missing from StencilCaps | survived | killed (unit) | killed (unit) |
+| r22-adapter-vendor | the adapter's vendor id not passed | survived | killed (unit) | killed (unit) |
+| r23-adapter-device | the adapter's device id not passed | survived | killed (unit) | killed (unit) |
+| r24-clear-stencil-no-bits | Clear of stencil on a depth surface without stencil | survived | killed (unit) | killed (unit) |
+| r25-present-rects-discard | Present's rectangles accepted under DISCARD | survived | killed (unit) | killed (unit) |
+| r26-muldiv-truncates | MulDiv truncates | survived | killed (unit) | killed (unit) |
+| r27-lstrcpyn-overruns | lstrcpyn copies n characters | survived | killed (unit) | killed (unit) |
+| r28-lightenable-no-default | LightEnable of an unset light sets no default light | killed (unit) | killed (unit) | killed (unit) |
+| r29-up-keeps-stream | DrawPrimitiveUP leaves stream 0 bound | killed (unit+composite) | killed (unit+composite) | killed (unit+composite) |
+| r30-texture-not-held | SetTexture keeps no binding reference (a bound texture released by the application is destroyed while bound) | killed (unit) | killed (unit) | killed (unit) |
+| r31-viewport-unchecked | a viewport outside the render target accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-a1-first-word | D3DSPD_IUNKNOWN data read as IUnknown ** | killed (unit) | killed (unit) | killed (unit) |
+| b34-a1-release-first | the old object released before the new one is referenced | survived | killed (unit) | killed (unit) |
+| b34-f2-binds-counted | AddRef counts the bindings | survived | killed (unit) | killed (unit) |
+| b34-f2-destroyed-while-bound | a bound resource destroyed by the application's last Release | killed (unit) | killed (unit) | killed (unit) |
+| b34-a3-foreign-texture | another device's texture accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-a3-foreign-buffer | another device's vertex buffer accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-a3-foreign-surface | another device's surface accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-a2-implicit-not-checked | Reset while the application holds the back buffer | killed (unit) | killed (unit) | killed (unit) |
+| b34-a2-invalidcall | Reset with live default-pool resources answers D3DERR_INVALIDCALL | killed (unit+wrapper) | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34-f1-stream1-refused | a null buffer on stream 1 refused | killed (unit+wrapper) | killed (unit+wrapper) | killed (unit+wrapper) |
+| b34-f1-stride-cleared | unbinding takes the stride GetStreamSource reports | killed (unit) | killed (unit) | killed (unit) |
+| b34-a4-levelbytes-32bit | DXT block rounding in 32 bits | killed (unit) | killed (unit) | killed (unit) |
+| b34-a4-levelbytes-wraps | level sizes wrap | killed (unit) | killed (unit) | killed (unit) |
+| b34-a4-tga-claim-unchecked | a .tga's claim allocated before it is checked | survived | killed (unit) | killed (unit) |
+| b34-a4-no-caps-extent | a .dds larger than the caps decoded | survived | killed (unit) | killed (unit) |
+| b34-a4-exception-escapes | std | killed (unit) | killed (unit) | killed (unit) |
+| b34-a4-locked-on-failure | a failed allocation leaves the level locked | survived | killed (unit) | killed (unit) |
+| b34-a4-no-length-error | std::length_error not caught on its own (equivalent: unreachable) | survives (equivalent) | survives (equivalent) | survives (equivalent) |
+| b34-a5-number-wraps | register numbers narrowed | killed (unit) | killed (unit) | killed (unit) |
+| b34-a5-no-range | register ranges not checked | killed (unit) | killed (unit) | killed (unit) |
+| b34-a5-no-class | destination classes not checked | killed (unit) | killed (unit) | killed (unit) |
+| b34-a5-two-shifts | two shifts accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-a5-def-modifier | def_sat accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-f4-e-outofmemory | budget refusals answer E_OUTOFMEMORY | killed (unit) | killed (unit) | killed (unit) |
+| b34-f4-small-budget | the 1 GiB default budget | killed (unit) | killed (unit) | killed (unit) |
+| b34-f8-2d-validated | 2D texture levels validate rectangles | killed (unit) | killed (unit) | killed (unit) |
+| b34-f8-span-unchecked | a 2D rectangle reaching outside the level accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-f8-not-zeroed | a failed surface lock leaves the struct | killed (unit) | killed (unit) | killed (unit) |
+| b34-f8-unlock-refused | unlocking an unlocked 2D level refused | killed (unit) | killed (unit) | killed (unit) |
+| b34-f8-dynamic-managed-vb | dynamic managed vertex buffers accepted | killed (unit) | killed (unit) | killed (unit) |
+| b34-f7-pointsize-max | D3DRS_POINTSIZE_MAX answers the backend's 64 | killed (unit) | killed (unit) | killed (unit) |
+
+Before: 26 of the 61 non-equivalent mutants survived (21 of the 31 review
+kinds; 5 fix reverts the batch's own checks did not see: two hidden behind
+another check, the caps limit refusing the hostile files before their claim
+checks mattered, and three no check observed: `AddRef`'s return while bound,
+an object only private data holds, a level left locked by a failed D3DX
+allocation). After: all 61 killed under ASan and at -O2.
+
+### The retail texture footprint
+
+`native_retail_{zh,generals}_texture_footprint` (label `retail`; skip 77
+without data): every texture in `Art/Textures` and `Art/Terrain` (the `.dds`
+where a `.tga` of the same name exists, as the loader picks), created as the
+shim creates them (the file's format, a `.tga` as A8R8G8B8, the full chain,
+managed) on a software device, one at a time, its charge read from
+`memoryUsed()`: Zero Hour with its Generals base archives 7153 textures
+(6602 `.dds`, 551 `.tga`), 384.9 Mtexels at level 0, 8377.2 MiB; Generals
+3982 (3615, 367), 286.6 Mtexels, 6278.3 MiB; the largest texture 1024 x 1024
+in both. The new default, 12 GiB, holds every texture at once with 47% to
+spare. A map loads a subset; a per-map figure needs the engine's map load
+(not measured).
+
+### Windows text
+
+Only the default-off option's files (D3D8Shim, which `D3D8Shim.cmake` keeps
+from `WIN32`), Tests/Native and docs changed. MinGW i686 `-E -P` of all 2035
+units of the debug and release trees (build/s1-mingw-{dbg,rel}), hashed at
+port/64bit-review-fixes' tip (c89e81d5b) and at a61cb0bc5 in the same trees
+(build/s34-runs/epp): every unit preprocesses, all identical but the two
+WinMain units of each tree (same sizes: `__TIME__`); compile_commands.json
+identical between the two commits.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh --long` at a61cb0bc5 (this docs commit
+changes only documents) in the batch 33 trees, reconfigured and rebuilt
+(build/s1-{asan,clang,rel,tsan}: `linux-amd64-asan`,
+`linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`; build/s1-default, `linux-amd64-experimental`
+with every option off but the foundation tests, so the render backend and
+the shim off); HOME and XDG_* in build/s34-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 114 of 114 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 114 of 114 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 117 of 117 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+114 = batch 32's 104 + batch 33's seven shim tests + `native_d3d8_shim_clash`
++ the two texture footprint tests; 117 = 107 + the same ten. With `--long`
+the counts include the `long` tests (the fuzz's long run; the Windows
+replays where registered). The default tree's run took 33 minutes, nearly
+all of it its Windows replay test. No pin changed.
+
+### Where this batch differs from the reviews
+
+- Fable #3 said Windows also fails `Reset` for bound-but-released
+  default-pool resources. Wine's `test_reset` ("Test with DEFAULT pool
+  resources bound but otherwise not referenced", no `todo_wine`, run on
+  Windows) shows the opposite: with a vertex buffer, an index buffer and a
+  texture all bound and released, `Reset` succeeds; it fails only while the
+  texture is still referenced. The shim follows the test.
+- A2 asked for the refusal before bindings are released. Done; Windows
+  appears to drop the state even on a failed reset (Wine's test: a
+  `GetIndices` after it "crashes on Windows"), which nothing the engine does
+  can observe.
+- F8: D3D8 hands out a pointer for any rectangle on a 2D level; the shim
+  refuses one whose span would reach outside the level's memory (memory
+  safety over fidelity), and refuses images larger than the caps where D3DX
+  scales them down (A4).
+- F4 asked for a real map's footprint: what was measured is every texture
+  of the archives at once, which bounds any map's; a per-map figure was not.
+- The buffer unlock without a lock stays `D3DERR_INVALIDCALL` (Wine answers
+  `D3D_OK`, but no Wine test pins it on Windows).
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not checked: any D3D8 runtime (Wine's tests are the reference); TSan on the
+  shim (no shim test is labelled `thread`).
+- The next step is unchanged: link the renderer and run the real
+  `DX8Wrapper` over the shim (the design's section 9, "Next step").

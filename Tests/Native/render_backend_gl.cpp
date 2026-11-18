@@ -1636,7 +1636,7 @@ void sceneStateEdges(Ctx &c)
 		Image img = c.snap(d);
 		check(countPixels(img, 0xffff0000) == 64 && countPixels(img, 0xff00ff00) == 64 && countPixels(img, 0xff0000ff) == 128
 				&& img.at(2, 2) == 0xffff0000 && img.at(2, 12) == 0xff00ff00 && img.at(12, 12) == 0xff0000ff,
-			"stencil FAIL INCR, ZFAIL INVERT, PASS DECRSAT under STENCILMASK 0x0f, reference 0x8c, WRITEMASK 0xf0");
+			"stencil fail INCR, zfail INVERT, pass DECRSAT under STENCILMASK 0x0f, reference 0x8c, WRITEMASK 0xf0");
 		// A clear sets every stencil bit whatever STENCILWRITEMASK says
 		// (D3D8; Wine clears with the mask at ~0).
 		d.setRenderState(RS_STENCILWRITEMASK, 0x0f);

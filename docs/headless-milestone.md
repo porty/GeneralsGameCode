@@ -3288,3 +3288,194 @@ release tree (build/b30-runs/probe/).
   design's section 8: real D3D8 headers, the two `_WIN32` guards,
   `osdep.h`; then the nineteen units; then the adapter).
 - No GPU, no Direct3D 8 reference images; arm64 not run.
+
+## Batch 31: the review fixes for batch 30, the renderer backend (2026-11-18)
+
+Astra reviewed batch 30 (6d3e46df5, docs 4431ca342) and found three issues
+in `Core/Libraries/Source/RenderBackend/Source`, with reproducers. All three
+are fixed, each with permanent hostile-argument cases that fail before and
+pass after under GCC and Clang ASan+UBSan and GCC -O2, and the fuzz test's
+generator now covers all three. New files, Tests/Native and docs only;
+HOME and XDG_* in build/b31-runs/home for every run; the installs were only
+read. Commits cd1cabe6e..717c9be37 and this docs commit.
+
+| # | Finding | Fix | Check failing before |
+| --- | --- | --- | --- |
+| P1 | Shader tokens read out of bounds: the device read word 65,537 of a 65,536-word array without an END before checking its limit (SoftwareDevice.cpp:563), the recorder dereferenced before checking and hashed n + 1 words (Recorder.cpp:449), and it scanned a declaration the target refused | the arrays' lengths are in the interface: `createVertexShader(decl, declTokens, fn, fnTokens)`, `createPixelShader(fn, fnTokens)` (Device.h, Recorder.h, the device, tests, design section 3); `Validation.h` parses within the length, checking each index before the read (declarations skip `D3DVSD_CONST` and extension data, functions check the version token and skip comments, so an END inside data is not taken for the END); refused without an END, above `MAX_SHADER_TOKENS` (65,536), null, or of the wrong kind; the recorder digests tokens only for a shader the target created (cd1cabe6e) | `--hostile shader-tokens` uses the new signatures, so it cannot compile on batch 30; build/b31-quick/p1-prefix.cpp (the old API, unterminated arrays in exact-size heap blocks) on batch 30: ASan heap-buffer-overflow at SoftwareDevice.cpp:563 (device) and Recorder.cpp:449 (recorder, the refused declaration) for 17 and 65,536 tokens, GCC and Clang; SEGV at -O2 for 17 (build/b31-runs/prefix/p1-*.log) |
+| P2 | Indexed geometry digests omitted the vertices the device renders (Recorder.cpp:694): 4 vertices, indices {1,2,3}, minIndex 0, vertexCount 1: validation accepts it, the recorder digested vertex 0, the device rendered 1-3 | the digest covers exactly what the device reads: the indices, then each vertex they name in index order, the FVF's size of each; non-indexed and UP draws each vertex's FVF-sized bytes (not the padding to the stride; equal to the old digest when the stride is the FVF's size). Such draws stay valid (below) (d9fa2c0c7) | `--hostile indexed-digest` on cd1cabe6e: 4 failures (GCC, Clang, -O2): the indexed digest did not change with the rendered vertices and changed with vertex 0 and with padding; the non-indexed digests changed with padding |
+| P3 | `createBuffer({size = UINT32_MAX})` tried 4 GiB and `std::bad_alloc` escaped under a 256 MiB address-space limit; the recorder allocated a second copy | a memory budget per device (`createSoftwareDevice(w, h, caps, budget)`, `DEFAULT_MEMORY_BUDGET` 256 MiB), every creation charged in checked 64-bit arithmetic before any allocation (texture storage and every level's texel cache up front, depth surfaces, buffers, shader tokens, bookkeeping, 8 bytes per handle number); creation transactional (no handle number consumed by a failure, a failed reset's colour buffer given back); `std::bad_alloc` caught at every method boundary (`stats().budgetRefusals`, `allocationFailures`); draws transformed 4096 triangles at a time in scratch reserved with the device; buffer locks at most 16 deep; the recorder's `RecorderLimits` (copy budget, staged before forwarding; record budget, then `truncated()` with `hash()` still whole) (91aae0927) | build/b31-quick/p3-probe.cpp (names the P2 library has) on d9fa2c0c7: the 4 GiB buffer and a 4096^2 A8R8G8B8 texture accepted (GCC, Clang, -O2); `std::bad_alloc` escaped the injection sweep (all three); under `RLIMIT_AS` + 256 MiB the 4 GiB buffer and the caps' largest valid draw (640 MiB of scratch) aborted with an uncaught `std::bad_alloc` (-O2); the same probe passes on the fix (build/b31-runs/prefix/p3-*.log) |
+| tidy | DetMath.h's `FLT_EVAL_METHOD` guard does not enforce the rounding mode or prohibit `-ffast-math` | documented precisely in DetMath.h and the design (round-to-nearest assumed, not checked; FTZ/DAZ runtime state, set by `crtfastmath.o` when any object was built with `-ffast-math`; `-ffast-math` leaves `FLT_EVAL_METHOD` 0); a second `#error` refuses `__FAST_MATH__` / `__FINITE_MATH_ONLY__` in units including the header (GCC and Clang checked) (85125ee34) | none (documentation; the new `#error` fires with `-ffast-math` and `-ffinite-math-only`, not without) |
+
+New hostile cases (25 now): `shader-tokens`, `indexed-digest`,
+`memory-budget` (4 GiB buffers through device and recorder, the caps'
+largest textures, extents of 2^32 - 1 under caps without limits, a 64 KiB
+budget filled and freed, shaders and a reset beyond the budget, lock depth,
+a recorder copy budget below its target's, a 4 KiB record budget),
+`large-draws` (strips, fans and lists of 9000 triangles equal the same
+triangles in 1000-triangle draws, the images checked unsaturated; the caps'
+0xfffff-triangle draw from a 48 MiB buffer), `alloc-failure` (the test's
+`operator new` fails each of a creation/lock/draw/read/reset/destroy
+sequence's 69 allocations in turn: no exception escapes, no handle number
+is consumed, the device's accounting returns to its start plus 8 bytes per
+number issued, the recorder holds no copies), `address-space` (the review's
+256 MiB `RLIMIT_AS` in a forked child; it cannot work under ASan or TSan,
+whose shadow memory needs the address space, so there it prints "skipped"
+and `alloc-failure` covers the same paths).
+
+### The contract chosen for indexed draws (P2)
+
+The review offered two: refuse indices outside [minIndex, minIndex +
+vertexCount), or digest the vertices actually referenced. D3D8 documents
+the range as "the vertices used during this call" and leaves other indices
+undefined; as far as remembered (not verified here: no Windows run) its
+retail runtime does not check them, debug runtimes may warn, hardware
+vertex processing reads the vertex an index names, and software vertex
+processing transforms only the range. Refusing would make
+the backend refuse draws that render on Windows hardware, which the engine
+may issue unnoticed; so the draws stay valid, the device reads the named
+vertex (as before), and the digest now covers exactly those vertices.
+Every named vertex must still lie in the vertex buffer, as before.
+
+### The fuzz test
+
+`native_render_backend_fuzz` (cd4ea9843) now generates: random shader
+token arrays (declaration and function tokens with their data, version
+tokens of either kind, END tokens anywhere or nowhere; 1 to 65,537 tokens,
+mostly short, each in a heap block of exactly its length; prefixes, null
+arrays, counts beyond the maximum over a one-token array), checked against
+an independent parse in the test and the recorder's line; exact geometry
+digests (after 30% of the draws the device took, one byte of the vertex
+memory is flipped, on both sides, and the draw repeated: the digest must
+change exactly when the byte is in the FVF-sized part of a vertex the draw
+reads, for indexed draws a vertex its indices name, in their range or not);
+every seed under a 4 MiB budget (devices and recorder copies), buffer
+sizes up to 2^32 - 1, texture extents up to 2^32 - 1 under caps without
+limits on every fourth seed, locks nested around the limit, strips over
+every vertex of a large buffer; after every call both devices must hold the
+same memory, within budget, and the test's `operator new` flags any single
+allocation above 16 MiB. Per run: 139,400 draws (46,800 with geometry),
+14,500 triangles, 184,000 pixels, 4,300 shaders created and 16,000 refused,
+2,800 budget refusals, 7,200 bytes read and 3,400 not read checked, 880
+indexed draws naming vertices outside their range, 47 whole-buffer strips.
+Run time, 200 seeds of 5000 calls: 18 s GCC ASan+UBSan -O1, 14 s Clang
+ASan+UBSan -O1, 5 s GCC -O2 (build/b31-quick; batch 30's was 3 s / 1 s);
+in the matrix trees see below.
+
+Each batch 31 fix reverted alone (build/b31-quick/mut/, GCC ASan+UBSan,
+200 seeds, the final test; summary-final.txt):
+
+| Reverted | Result |
+| --- | --- |
+| function token parse reads one past the length | ASan heap-buffer-overflow |
+| declaration token parse reads one past the length | ASan heap-buffer-overflow |
+| the recorder digests a refused shader's tokens | the shader line check fails |
+| indexed digest over the minIndex/vertexCount range | a byte of a named vertex changed, the digest did not |
+| non-indexed digest including the padding | a byte not read changed the digest |
+| the device's buffer budget | an allocation above 16 MiB flagged |
+| the recorder's copy budget before forwarding | the devices' stats and memory differ (the guard's refusal) |
+| the lock depth in the device | the devices grant nested locks differently |
+| the texture budget | memory beyond the budget |
+| the draw batches | an allocation above 16 MiB flagged |
+
+Before the large-strip and allocation-guard additions, the recorder copy
+budget and the batch revert were not caught (the first only cost time and
+memory: the oversized copy was freed when the target refused); both
+additions were made for that.
+
+### Pins
+
+| Pin | Before | After | Why |
+| --- | --- | --- | --- |
+| composite | 69054d2d8f30298b bbe4fb0ed67ee0c9 | 69054d2d8f30298b deac513c4d98649e | P2: only the indexed draw's `geometry=` differs (indices 0 1 2 0 2 3: six vertices in index order instead of the range's four); the image is byte-identical |
+| retail_zh_PMFireHydrt | e3380c8614ff579f 52aa0279d3912821 | e3380c8614ff579f f1b69c191f66e5e8 | the same: one `geometry=` line (78 indices over 52 vertices); image byte-identical (cmp against build/b30-rel's output) |
+| retail_generals_PMFireHydrt2 | 9f5d99f8a7f91daa cc2cfaad9ec1d023 | 9f5d99f8a7f91daa 6616450cc02a4e7e | the same |
+
+The draw batching moved no pixel (transformVertex depends only on the
+vertex bytes and the state), and the UP digests of the composite (stride =
+the FVF's size) did not move.
+
+### Not changed, or changed differently from the review's words
+
+- P2: digest the referenced vertices rather than refuse (above). The
+  digest also drops the padding of non-indexed and UP draws, so "covers
+  exactly the bytes the device reads" holds for every draw kind.
+- P1: beyond the lengths, the function's version token is checked (vertex
+  vs pixel) and a vertex shader needs a valid declaration (D3D8 requires
+  one); D3D8's null-function vertex shaders (fixed-function processing of a
+  declared layout) are refused: the engine passes a function in every
+  `CreateVertexShader` call found (W3DShaderManager.cpp:3088). The adapter
+  will measure the engine's arrays by D3D8's own rule (to the END), which
+  is where the trust D3D8 places in its caller remains.
+- P3: the decoded texel cache (16 bytes a texel) is charged at creation
+  for every level, conservatively, so that no draw can exceed the budget
+  later; with the 256 MiB default a 4096 x 4096 32-bit texture with
+  mipmaps does not fit (85 MiB of texels, 341 MiB of cache). A software
+  device for real game content will need a larger budget, or a cheaper
+  cache. Other policies added: buffers of an unknown kind are refused;
+  buffer locks nest at most 16 deep (D3D8 has no limit; the engine never
+  nests); handle numbers are charged 8 bytes each for good (the tables keep
+  destroyed slots), so a device at the default budget can issue about 32
+  million; a recorder whose copy budget is below its target's forwards a
+  buffer beyond it and destroys the target's buffer again, which consumes
+  that handle number in the target (documented: give the recorder at least
+  the target's budget, the default). The record's growth is bounded
+  (64 MiB by default, then `truncated()`), not unbounded as before.
+- The rlimit test is skipped (printed, inside the passing
+  `native_render_backend`) in the sanitizer trees, where `RLIMIT_AS`
+  cannot work; the injection sweep runs everywhere.
+- DetMath: beyond documenting, `__FAST_MATH__` and `__FINITE_MATH_ONLY__`
+  are refused at compile time; the rounding mode and FTZ/DAZ are runtime
+  state and are not checked.
+
+### Windows text
+
+Only files of the default-off render backend, Tests/Native and docs
+changed. MinGW i686 `-E -P` of all 2035 units of the debug tree
+(build/b23-mingw) and the release tree (build/b14-mingw-rel), reconfigured
+at 717c9be37 (compile_commands.json unchanged against batch 30's copies),
+hashed against batch 30's hashes of 6d3e46df5 (the starting HEAD 4431ca342
+changed docs only): all preprocess, all identical apart from the two WinMain
+units of each tree (same sizes, `__TIME__`).
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh` at 717c9be37 (the last commit before this
+docs commit) in new trees build/b31-{asan,clang,rel,tsan}
+(`linux-amd64-asan`, `linux-amd64-clang-asan`, `linux-amd64-release`,
+`linux-amd64-tsan` with `-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/b31-default
+(`linux-amd64-experimental`, every option off but the foundation tests);
+HOME and XDG_* in build/b31-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 103 of 103 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 103 of 103 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 106 of 106 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+The same tests as batch 30 (the new cases are inside
+`native_render_backend` and `native_render_backend_fuzz`). Inside the
+passing `native_render_backend`, the `address-space` case ran in the -O2
+tree and printed "skipped" in the two sanitizer trees (above).
+`native_render_backend_fuzz` took 43 s in both debug ASan trees and 5.6 s
+at -O2 (batch 30: about 6 s in the debug ASan tree). The pins are the same
+in the three trees with the option on.
+
+Outside ctest: the before/after probes (build/b31-quick/p1-prefix.cpp,
+p3-probe.cpp; indexed-digest built on cd1cabe6e) in quick GCC/Clang
+ASan+UBSan and GCC -O2 builds, logs in build/b31-runs/prefix/; the reverts
+in build/b31-quick/mut/.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Nothing is wired to the renderer yet; the next step is unchanged (the
+  design's section 8), now with the adapter's two new duties: measure
+  shader token arrays to their END as D3D8 does, and give the software
+  device a budget sized for the game's textures.
+- No GPU, no Direct3D 8 reference images, no Windows check of the
+  out-of-range index behaviour; arm64 not run.

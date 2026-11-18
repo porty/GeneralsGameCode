@@ -6,7 +6,8 @@ Written 2026-11-07 so work could continue on a larger machine; refreshed
 parallel with batches 23-24, batch 27 (the review fixes for those), batch 28
 (the renderer backend interface, on the side branch
 `t3/renderer-backend-design`), batch 29 (its review fixes, same branch,
-merged) and batch 30 (the review fixes for batch 29, on this branch). Read
+merged), batch 30 (the review fixes for batch 29, on this branch) and
+batch 31 (the review fixes for batch 30, on this branch). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -159,7 +160,16 @@ and `FLT_EVAL_METHOD` 0 required, an allowlist for the C library math the
 library may call, and a deterministic Device + Recorder fuzz test
 (`native_render_backend_fuzz`, 200 seeds x 5000 calls, seconds). The
 stream pins moved (the state digest covers the depth-stencil target and
-shaders now), no image pin. With the probe corrected (it counted CMake's
+shaders now), no image pin. Batch 31 fixed Astra's three findings on
+batch 30: shader token arrays now carry their lengths through the
+interface (`createVertexShader(decl, n, fn, m)`; nothing reads past them),
+geometry digests cover exactly the vertices a draw reads (an indexed draw's
+indices may name vertices outside minIndex/vertexCount: valid, as D3D8's
+retail runtime treats them, and now digested), and every device has a
+memory budget (256 MiB default) checked before any allocation, with
+transactional creation and no `std::bad_alloc` escaping; the recorder's
+copies and record are bounded too. The three stream pins moved again (the
+indexed digests), no image pin. With the probe corrected (it counted CMake's
 PCH unit): 85 of `z_ww3d2`'s 109 units compile with real D3D8/D3DX
 declarations once two `_WIN32`-only `To_D3DMATRIX` guards and an `osdep.h`
 are answered (83 with `RTS_BUILD_OPTION_DEBUG`; 0 today with the PCH); of
@@ -169,6 +179,14 @@ DDS caps without DirectDraw, the browser, frame capture, Miles, `HIWORD`/
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 31 (2026-11-18): the batch 30 review findings (Astra): shader token
+  lengths in `rb::Device` (out-of-bounds reads of unterminated arrays),
+  indexed geometry digests of the vertices the indices name, a memory
+  budget per device and for the recorder (4 GiB buffers, argument-sized
+  draw scratch, `std::bad_alloc` escaping), creation transactional; the
+  fuzz test covers all three (exact digests by byte flips, random shader
+  arrays, sizes to 2^32 - 1 under a 4 MiB budget); DetMath.h's guard
+  documented and `-ffast-math` refused.
 - 30 (2026-11-18): the batch 29 review findings (Fable 5.2, Astra's partial
   review): `TTFF` counts above 4, strides wrapping the range check, render
   targets the pixel stage cannot write, overlapping copies, null pointers;
@@ -237,6 +255,9 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 31: see `headless-milestone.md`, batch 31, for the counts
+(build/b31-* trees; no new ctest: the new cases are inside
+`native_render_backend` and `native_render_backend_fuzz`).
 Tests at batch 30: see `headless-milestone.md`, batch 30, for the counts
 (build/b30-* trees; two more tests with the render backend on:
 `native_render_backend_fuzz`, `native_render_backend_no_libm_self_test`).
@@ -301,7 +322,8 @@ and Unicode output against the original EA code.
   dump and oracle, batch 26's Miles script and table check, and the docs;
   fixed in batch 27), 28 (Fable 5.2; fixed in batch 29). Not reviewed:
   batch 27 (`git log 07e0d8ee4..` up to its docs commit), batch 29
-  (`git log 467a4f9eb..` on `t3/renderer-backend-design`); how much of batches 24-26 beyond
+  (`git log 467a4f9eb..` on `t3/renderer-backend-design`), batch 31
+  (`git log 4431ca342..`; batch 30 was reviewed by Astra, fixed in 31); how much of batches 24-26 beyond
   the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
@@ -446,7 +468,7 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: review batch 30 first. Then the native D3D8 headers (real
+0. Renderer: review batch 31 first. Then the native D3D8 headers (real
    declarations, `D3DFORMAT` keeping its D3D values and translated through
    formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in
    matrix4.h/matrix3d.h widened and the `_UNIX` `osdep.h` include answered
@@ -455,7 +477,10 @@ estimates) are still the best starting scope. Reasonable ordering:
    tree, more once real headers fill the stubs' five gaps, then the
    nineteen listed in renderer-backend-design.md section 8); then the adapter over
    `rb::Device` (shader handles encoded by `vertexShaderCode`, texture locks
-   valid across frames and threads) and the retail fire hydrant rendered
+   valid across frames and threads, shader token arrays measured to their
+   END tokens as D3D8 does and passed with their lengths, a software device
+   budget large enough for the game's textures: the texel caches are
+   charged up front) and the retail fire hydrant rendered
    through WW3D's real mesh path against `native_retail_zh_render`'s pin.
    The window code in dx8wrapper.cpp needs a platform answer of its own.
 1. Review batch 27 (a fresh read-only review: the dump's file creation and

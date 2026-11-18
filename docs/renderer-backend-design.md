@@ -1,8 +1,8 @@
 # Renderer backend design (phase 3a)
 
-Status: batch 28, 2026-11-18, with batch 29's and batch 30's review fixes
-(the same day; `headless-milestone.md`, batches 29 and 30, list what
-changed and why). The
+Status: batch 28, 2026-11-18, with batch 29's, batch 30's and batch 31's
+review fixes (the same day; `headless-milestone.md`, batches 29-31, list
+what changed and why). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 nothing in the game or the Windows builds uses them yet. This document records how the engine reaches the renderer
@@ -185,7 +185,11 @@ state machine is D3D8's.
   depth-stencil and image surfaces; `lockTexture`/`unlockTexture`,
   `copyTexture` = `CopyRects`/`UpdateTexture`, `setTextureLod`;
   `createBuffer`/`lockBuffer`/`unlockBuffer`; `createVertexShader`/
-  `createPixelShader` from D3D8 shader tokens); render targets
+  `createPixelShader` from D3D8 shader tokens, each array with its length
+  in tokens: D3D8 takes them unterminated-length and reads to their END
+  tokens, which no backend can bound; the adapter measures the engine's
+  arrays once, as D3D8 would, and every backend reads only within the
+  length, batch 31); render targets
   (`setRenderTarget`, `backBuffer`, `depthBuffer`, `readPixels` =
   `GetFrontBuffer`); fixed-function state (render, stage, texture,
   transform, material, lights, clip planes, viewport); programmable state
@@ -255,6 +259,17 @@ Decisions and reasons:
    on the main one: CPU staging memory owned by the lock, not a slot of a
    per-frame ring, uploaded at unlock. The software device's level storage
    satisfies this; a GL backend's must be designed for it.
+7. **A memory budget per device; creation transactional** (batch 31).
+   Every creation is charged against a budget fixed when the device is
+   created (`DEFAULT_MEMORY_BUDGET`, 256 MiB, unless the factory is given
+   another), computed in checked 64-bit arithmetic from the description
+   before anything is allocated, and refused (D3D8's `E_OUTOFMEMORY` /
+   `D3DERR_OUTOFVIDEOMEMORY`) when it does not fit: no argument makes a
+   device try to allocate more than its budget. A failed creation changes
+   nothing and consumes no handle number; `std::bad_alloc` never leaves a
+   `Device` method (a creation is refused, a draw or `readPixels`
+   abandoned and counted). `GetAvailableTextureMem` reports what the budget
+   has left. A GPU backend charges its staging copies the same way.
 
 ## 4. What a backend must emulate of D3D8's fixed-function pipeline
 
@@ -359,14 +374,25 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   0: x86-64, x86 with SSE2 math, arm64); `DetMath.h` refuses anything else
   with `#error`, x87 extended precision (i686's default) included: batch 30
   found no difference there in samples of all five functions under GCC and
-  Clang `-m32`, and the composite pin held, but nothing established it. What
+  Clang `-m32`, and the composite pin held, but nothing established it. That
+  guard is about the compiled unit's evaluation precision only (batch 31,
+  `DetMath.h` lists it): it does not enforce round-to-nearest (the bits
+  assume it; `fesetround` or the x87 control word anywhere in the process
+  changes them), nor IEEE subnormals (FTZ/DAZ are runtime state, which
+  `crtfastmath.o` sets at startup when any object in the program was built
+  with `-ffast-math`), nor the absence of `-ffast-math` (which leaves
+  `FLT_EVAL_METHOD` 0). A second `#error` refuses `__FAST_MATH__` and
+  `__FINITE_MATH_ONLY__` in every unit including `DetMath.h`; the separate
+  flags behind them (`-fassociative-math`, `-freciprocal-math`,
+  `-ffp-contract=fast`, ...) define no macro and are not detected. What
   remains platform-dependent is IEEE single and double arithmetic itself
   (and the compiler not contracting it), so the pins should hold on arm64;
   that was not run.
 - **Validated** as the D3D8 runtime validates before a driver sees a call
   (batches 29 and 30, after the reviews reproduced out-of-bounds accesses,
   overflow and use-after-free): the rules are in `Device.h` and the draw
-  checks in `Source/Validation.h`, shared with the recorder. Draws with an
+  checks in `Source/Validation.h`, shared with the recorder (batch 31 adds
+  shader token arrays and the budget's charges). Draws with an
   unknown primitive type, more primitives than `maxPrimitiveCount`, no
   position, a stride below the FVF's vertex size or above
   `caps().maxStreamStride` (256: the largest FVF vertex is 184 bytes), a
@@ -378,13 +404,24 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   count, never by an argument such as `vertexCount`. A draw reads (n - 1) *
   stride + the FVF's vertex size bytes: the last vertex's padding is not
   read (D3D8 documents no size; Wine's d3d8 copies n * stride from a UP
-  pointer). `drawPrimitiveUP` unbinds stream 0 whatever becomes of the
+  pointer). An indexed draw reads the vertex each index names, also outside
+  [minIndex, minIndex + vertexCount): D3D8 documents the range as the
+  vertices the call uses and leaves others undefined, but its retail
+  runtime passes such indices on and hardware vertex processing reads the
+  vertex they name (as remembered: no Windows run checked it), so refusing
+  them could refuse draws that render on Windows (batch 31; every named
+  vertex must still lie in the buffer).
+  `drawPrimitiveUP` unbinds stream 0 whatever becomes of the
   draw. `TTFF` counts above 4 are `DISABLE`. Render targets are 2D textures
   of a format the pixel stage encodes, never also depth-stencil surfaces;
   `setRenderTarget` refuses a depth surface smaller than the target. A
   texture level is locked once at a time; buffer locks nest; `DISCARD |
   READONLY` locks fail; a copy onto its own level fails; null clip planes,
-  pixel buffers and shader constants are refused. A destroy unbinds its
+  pixel buffers and shader constants are refused. Shader token arrays are
+  parsed within the length given (declarations skipping `D3DVSD_CONST` and
+  extension data, functions skipping comments, the version token checked)
+  and refused without their END, above `MAX_SHADER_TOKENS` (65,536) or null;
+  buffer locks nest at most `MAX_BUFFER_LOCKS` (16) deep. A destroy unbinds its
   handle wherever bound, whether or not it names a resource. Viewports clip
   to the target in 64-bit arithmetic; pretransformed coordinates beyond 2^24
   pixels are refused (the setup's range); locks outside a level, a volume's
@@ -392,6 +429,26 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   keeping the previous buffers, when the back buffer cannot be created (0x0,
   beyond the caps). Only memory the caller passes a pointer to is the
   caller's to size (`Software.h` lists it).
+- **Within a memory budget** (batch 31; decision 7 in section 3):
+  `createSoftwareDevice`'s fourth argument, 256 MiB by default. Charged up
+  front: a texture's level storage *and* every level's decoded texel cache
+  (16 bytes a texel; built on first sampling, so charged at creation so that
+  no draw can exceed the budget later), depth surfaces' 5 bytes a pixel,
+  buffers' bytes plus 1 KiB, shaders' tokens, 256 bytes of bookkeeping per
+  resource, 8 bytes per handle number issued (never reused). The default
+  holds no 4096 x 4096 A8R8G8B8 texture with mipmaps (85 MiB of texels,
+  341 MiB of cache): a device for that is given more. Outside the budget,
+  bounded by constants: the draw scratch (4096 triangles transformed at a
+  time, 2.5 MiB reserved with the device; batch 30's scratch was sized by
+  the draw, 640 MiB for the caps' largest valid draw) and clipping's
+  per-triangle polygons (at most 15 vertices). Every argument-derived
+  allocation batch 30 had is now one of these: texture storage and caches,
+  buffers, shader tokens (charged); draw scratch (constant); the handle
+  tables (charged per number); lock state (a flag per level, a count per
+  buffer); the recorder's copies, lock stacks and texture lock records
+  (its copy budget, reserved with the copy, bounded by the target's live
+  levels) and its record (its record budget). `stats()` counts
+  `budgetRefusals` and `allocationFailures`.
 - **What it does not do is counted**, never guessed: `stats()` has
   `unsupportedDraws` (points, lines, vertex or pixel shaders bound,
   non-solid fill) and `unsupportedStates` (vertex blending, `WRAPn`, point
@@ -409,7 +466,13 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
 text: handles as creation-ordered integers, floats as bit patterns, the
 bytes written into a locked resource as an FNV-1a 64 digest at unlock, the
 bytes each draw reads as a digest (0 for a draw the device refuses, by the
-same checks), and for each draw a `DrawRecord` (type, counts, FVF, bound
+same checks: since batch 31 exactly those bytes: its indices, then each
+vertex it reads in order, the FVF's size of each, so neither the padding up
+to the stride nor, for an indexed draw, the vertices of the minIndex /
+vertexCount range that no index names; batch 30 digested the range, so
+two scenes differing only in vertices drawn through out-of-range indices
+had one digest), shader tokens up to their END and only for a shader the
+target created, and for each draw a `DrawRecord` (type, counts, FVF, bound
 textures, targets, stream, indices, the 256 render states and 8x32 stage
 states, and a digest of the whole fixed-function state: transforms,
 material, enabled lights, viewport, color and depth-stencil targets, shader
@@ -430,7 +493,16 @@ the targets and viewport after `setRenderTarget`, `destroyTexture` and
 `DISCARD` lock its locked region) so whatever the device's memory held
 never reaches a digest, and the unlock copies the zeros on, so the copy
 keeps matching the device's bytes. A texture lock is the device's memory;
-its digest reads what the caller left there.
+its digest reads what the caller left there. Its own memory is bounded
+(`RecorderLimits`, batch 31): buffer copies within a copy budget (by
+default the device default's 256 MiB, charged as the device charges
+buffers), staged before the call is forwarded so that a copy the recorder
+cannot make refuses the call with nothing created anywhere (beyond the
+copy budget the call is forwarded, the target's own budget refuses it when
+it is no larger, and a buffer the target creates anyway is destroyed
+again); lines and draw records up to a record budget (64 MiB), after which
+`truncated()` is set and `hash()`, a running digest, still covers the whole
+stream.
 
 ## 7. Tests
 
@@ -461,14 +533,26 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   translation on `XYZ` vertices and its absence, with `TCI` generation's,
   on `XYZRHW` ones (the `PROJECTED` divide kept); the deterministic math's
   bit patterns, `cos` at the review's -39086.125 and bounded for huge
-  arguments; nineteen hostile-argument cases (each runnable alone:
+  arguments; twenty-five hostile-argument cases (each runnable alone:
   `--hostile NAME`; batch 29's stride, primitive count, viewport, RHW range,
   volume lock, device size, indexed ranges, copy offsets, the recorder's
   digests; batch 30's `TTFF` counts, wrapping strides, render target
   formats, overlapping copies, `drawPrimitiveUP` unbinding, nested buffer
   locks, destroying a handle before it exists, padded strides, texture lock
-  keys and `DISCARD | READONLY`, null pointers), which must neither trip
-  ASan/UBSan nor draw; the recorder over a GPU-like target (`DISCARD` locks return a
+  keys and `DISCARD | READONLY`, null pointers; batch 31's unterminated
+  shader token arrays of 1 to 65,536 tokens in exact-size heap blocks,
+  geometry digests of indices outside minIndex / vertexCount and of
+  padding, the memory budget (4 GiB buffers, the caps' largest textures,
+  extents of 2^32 - 1 under caps without limits, a 64 KiB budget, lock
+  depth, a recorder copy budget below its target's, the record budget),
+  draws across the 4096-triangle batches (equal to the same triangles in
+  smaller draws, unsaturated) and the caps' largest valid draw, an
+  allocation failure injected at each of a sequence's 69 allocations in
+  turn by the test's own `operator new` (no exception escapes, no handle
+  number consumed, the accounting back to its start), and the review's
+  256 MiB `RLIMIT_AS` in a forked child (skipped under the sanitizers,
+  where it cannot work; the injection covers them)), which must neither
+  trip ASan/UBSan nor draw; the recorder over a GPU-like target (`DISCARD` locks return a
   per-run pattern, write-only buffers refuse read locks: no read lock, the
   same stream from two patterns, the records after `reset` and
   `destroyShader`); the caps fields and the `SetVertexShader` codes; then a
@@ -491,10 +575,22 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   exactly when the device refused the draw; both devices' answers call by
   call, their stats after every call, their images at the end; a coverage
   floor (about 140,000 draws, 35,000 with geometry, 10,000 triangles,
-  130,000 pixels and 22,000 locks per run). 3 s at -O1 with ASan+UBSan, 6
-  s in the debug ASan tree. Reverting batch 30's fixes one at a time, 11 of
-  14 make it fail (`headless-milestone.md`, batch 30); it found an overflow
-  in batch 30's own `cos`.
+  130,000 pixels and 22,000 locks per run). Reverting batch 30's fixes one
+  at a time, 11 of 14 make it fail (`headless-milestone.md`, batch 30); it
+  found an overflow in batch 30's own `cos`. Batch 31 extended it: random
+  shader token arrays (terminated or not, 1 to 65,537 tokens, exact-size
+  heap blocks, prefixes, null arrays, counts beyond the maximum) against an
+  independent parse in the test and the recorder's line; exact geometry
+  digests (after 30% of the draws the device took, one byte of the vertex
+  memory flipped and the draw repeated: the digest must change exactly when
+  the byte lies in a vertex the draw reads); every seed under a 4 MiB
+  budget with buffer sizes and (every fourth seed, caps without limits)
+  texture extents up to 2^32 - 1, locks nested past the limit, strips over
+  whole large buffers, both devices holding the same memory after every
+  call, and the test's `operator new` flagging any allocation above 16 MiB.
+  Each of batch 31's ten fixes reverted alone makes it fail. 18 s at -O1
+  with ASan+UBSan (14 s Clang), 43 s in the debug ASan trees, 5.6 s at
+  -O2.
 - `native_render_backend_no_libm` (`render_backend_no_libm.sh`): `nm -u`
   over the library; any C library math function outside the IEEE-exact
   allowlist fails it. `native_render_backend_no_libm_self_test` runs it over
@@ -543,7 +639,9 @@ the golden file writable and refuses one that is a link), look at the new
 PPM, commit the line, and say in the commit why each pin moved (batch 29:
 the DXT rounding moved both retail image pins; batch 30: the state digest's
 depth-stencil target and shaders moved the three stream pins, the images
-did not move; see `headless-milestone.md`).
+did not move; batch 31: indexed geometry digests of the vertices the
+indices name moved the three stream pins, the images did not move; see
+`headless-milestone.md`).
 
 ## 8. The first wiring step and its risk
 
@@ -686,14 +784,14 @@ backend under llvmpipe.
 
 ## 9. Verified and not verified
 
-Verified (batches 28-30): everything in section 7 passes in the matrix trees
+Verified (batches 28-31): everything in section 7 passes in the matrix trees
 (GCC ASan+UBSan, Clang ASan+UBSan, GCC -O2; the image and stream pins are
 the same in all three; the counts are in `headless-milestone.md`); the D3D8
 values, sizes and offsets against MinGW's `<d3d8.h>`; the retail tests over
 the Steam installs, isolated, the installs unchanged; the library's C
-library math by its symbols (the IEEE-exact allowlist); each batch 29 and
-batch 30 fix by a check that fails on the code before it (listed in
-`headless-milestone.md`, batches 29 and 30); `cos` against `cosl` over every
+library math by its symbols (the IEEE-exact allowlist); each batch 29,
+30 and 31 fix by a check that fails on the code before it (listed in
+`headless-milestone.md`, batches 29-31); `cos` against `cosl` over every
 float with |x| <= 1.6e6. Section 1 is `d3d8_usage.py`'s output, section 8's
 table `d3d8_stub_probe.py`'s; the texture loader's cross-thread locks were
 read in the source, not run.

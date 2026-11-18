@@ -1498,9 +1498,11 @@ void sceneMipClamp(Ctx &c)
 		check(countPixels(img, 0xffffff00) == 256, "red level 0 plus green level 1 (MAXMIPLEVEL 0 and 1 on two stages): all 256 pixels yellow");
 	}
 	// Cube (8x8, 4 levels) and volume (8x8x8, 4 levels) maps, level k in
-	// kMipColors[k] on every face and slice, on quads of 8, 4 and 2 pixels
-	// (computed levels 0, 1, 2): unclamped, MAXMIPLEVEL 1, SetLOD(2) without a
-	// mip filter.
+	// kMipColors[k] on every face and slice, on quads of 8, 4 and 2 pixels:
+	// unclamped, MAXMIPLEVEL 1, SetLOD(2) without a mip filter. The cube's
+	// directions have a major axis of 2 (the derivatives scaled by 0.5 / 2:
+	// computed levels 0, 1, 2); the volume's w runs 0.25 .. 2.25 with u, so
+	// its depth adds to the level (8 / S * sqrt(5): levels 1.16, 2.16, 3.16).
 	for (int volume = 0; volume < 2; ++volume)
 		for (int mode = 0; mode < 3; ++mode)
 		{
@@ -1535,14 +1537,16 @@ void sceneMipClamp(Ctx &c)
 			for (int q = 0; q < 3; ++q)
 			{
 				const float x0 = xs[q] - 0.5f, s = float(8 >> q), x1 = x0 + s, y1 = s - 0.5f;
-				// Cube: the +z face, directions (-1..1, 1..-1, 1); volume: u, v in 0..1 at w = 0.5.
-				const float lo = volume ? 0.0f : -1.0f, w = volume ? 0.5f : 1.0f;
-				const V3 v[4] = { { x0, -0.5f, 0.5f, 1, 0xffffffff, lo, volume ? 0.0f : 1.0f, w }, { x1, -0.5f, 0.5f, 1, 0xffffffff, 1, volume ? 0.0f : 1.0f, w },
-					{ x0, y1, 0.5f, 1, 0xffffffff, lo, volume ? 1.0f : -1.0f, w }, { x1, y1, 0.5f, 1, 0xffffffff, 1, volume ? 1.0f : -1.0f, w } };
+				// Cube: the +z face, directions (-2..2, 2..-2, 2); volume: u, v in 0..1, w = 0.25 + 2u.
+				const float lo = volume ? 0.0f : -2.0f, hi = volume ? 1.0f : 2.0f, top = volume ? 0.0f : 2.0f, bottom = volume ? 1.0f : -2.0f;
+				const float w0 = volume ? 0.25f : 2.0f, w1 = volume ? 2.25f : 2.0f;
+				const V3 v[4] = { { x0, -0.5f, 0.5f, 1, 0xffffffff, lo, top, w0 }, { x1, -0.5f, 0.5f, 1, 0xffffffff, hi, top, w1 },
+					{ x0, y1, 0.5f, 1, 0xffffffff, lo, bottom, w0 }, { x1, y1, 0.5f, 1, 0xffffffff, hi, bottom, w1 } };
 				d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, v, sizeof(V3));
 			}
 			const Image img = c.snap(d);
-			const int levels[3][3] = { { 0, 1, 2 }, { 1, 1, 2 }, { 2, 2, 2 } };
+			const int cubeLevels[3][3] = { { 0, 1, 2 }, { 1, 1, 2 }, { 2, 2, 2 } }, volumeLevels[3][3] = { { 1, 2, 3 }, { 1, 2, 3 }, { 2, 2, 2 } };
+			const int (&levels)[3][3] = volume ? volumeLevels : cubeLevels;
 			bool ok = true;
 			for (int q = 0; q < 3; ++q)
 				ok = ok && img.at(uint32_t(xs[q]), 0) == kMipColors[levels[mode][q]];
@@ -1551,6 +1555,332 @@ void sceneMipClamp(Ctx &c)
 				mode == 0 ? "unclamped" : mode == 1 ? "MAXMIPLEVEL 1" : "SetLOD(2), no mip filter", levels[mode][0], levels[mode][1], levels[mode][2]);
 			check(ok, what);
 		}
+}
+
+/// The state the review's surviving mutants changed unseen (Fable 5.2,
+/// batch 36), each where it decides the image, checked by hand on both
+/// backends and compared exactly: a viewport's own depth range deciding a
+/// depth test; distinct STENCILFAIL / STENCILZFAIL / PASS operations, a
+/// STENCILMASK below 0xff, a reference above 0x7f, STENCILWRITEMASK on a
+/// draw and (ignored) on a clear; clip planes in world space under a
+/// non-identity view; an asymmetric border colour; the alpha test on the
+/// rounded 8-bit alpha; ZBIAS's magnitude; the viewport's scissor away from
+/// the origin; pretransformed depth beyond 0..1 clamped, not clipped.
+void sceneStateEdges(Ctx &c)
+{
+	// A viewport's depth range: a quad at z 0.6 through MinZ 0.5 .. MaxZ 1
+	// lands at 0.8; a quad at z 0.7 through 0 .. 1 (0.7) then passes LESS.
+	{
+		Device &d = c.make(16, 16);
+		d.setRenderState(RS_ZENABLE, 1);
+		d.setRenderState(RS_ZFUNC, CMP_LESS);
+		const Viewport near = { 0, 0, 16, 16, 0.5f, 1.0f }, full = { 0, 0, 16, 16, 0.0f, 1.0f };
+		const CVertex blue[4] = { { -1, 1, 0.6f, 0xff0000ff }, { 1, 1, 0.6f, 0xff0000ff }, { -1, -1, 0.6f, 0xff0000ff }, { 1, -1, 0.6f, 0xff0000ff } };
+		const CVertex red[4] = { { -1, 1, 0.7f, 0xffff0000 }, { 0, 1, 0.7f, 0xffff0000 }, { -1, -1, 0.7f, 0xffff0000 }, { 0, -1, 0.7f, 0xffff0000 } };
+		diffuseOnly(d);
+		d.setFvf(kC);
+		d.setViewport(near);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, blue, sizeof(CVertex));
+		d.setViewport(full);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, red, sizeof(CVertex));
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xffff0000) == 128 && countPixels(img, 0xff0000ff) == 128,
+			"depth range 0.5 .. 1 puts z 0.6 at 0.8: a later z 0.7 through 0 .. 1 passes LESS (the left half red)");
+	}
+	// Stencil: the left half REPLACEd with 0x8c; then EQUAL 0x0c under
+	// STENCILMASK 0x0f with FAIL INCR, ZFAIL INVERT, PASS DECRSAT, the top
+	// half failing the depth test: left top 0x73 (ZFAIL), left bottom 0x8b
+	// (PASS), right 0x01 (FAIL). STENCILWRITEMASK 0xf0 on a REPLACE of 0x00
+	// over the right bottom quarter: 0x01 kept (0x01 & 0x0f). Each value
+	// shown by its own colour (EQUAL, mask 0xff).
+	{
+		Device &d = c.make(16, 16);
+		diffuseOnly(d);
+		d.setRenderState(RS_ZENABLE, 1);
+		d.setRenderState(RS_ZFUNC, CMP_LESS);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 7.5f, 0.2f, 0xff000000);	// depth 0.2 over the top half
+		d.setRenderState(RS_ZWRITEENABLE, 0);
+		d.setRenderState(RS_STENCILENABLE, 1);
+		d.setRenderState(RS_STENCILFUNC, CMP_ALWAYS);
+		d.setRenderState(RS_STENCILPASS, STENCILOP_REPLACE);
+		d.setRenderState(RS_STENCILZFAIL, STENCILOP_REPLACE);
+		d.setRenderState(RS_STENCILREF, 0x8c);
+		d.setRenderState(RS_ZFUNC, CMP_ALWAYS);
+		quadTL(d, -0.5f, -0.5f, 7.5f, 15.5f, 0.5f, 0xff000000);
+		d.setRenderState(RS_ZFUNC, CMP_LESS);
+		d.setRenderState(RS_STENCILFUNC, CMP_EQUAL);
+		d.setRenderState(RS_STENCILREF, 0x0c);
+		d.setRenderState(RS_STENCILMASK, 0x0f);
+		d.setRenderState(RS_STENCILFAIL, STENCILOP_INCR);
+		d.setRenderState(RS_STENCILZFAIL, STENCILOP_INVERT);
+		d.setRenderState(RS_STENCILPASS, STENCILOP_DECRSAT);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, 0xff000000);
+		d.setRenderState(RS_STENCILFUNC, CMP_ALWAYS);
+		d.setRenderState(RS_STENCILPASS, STENCILOP_REPLACE);
+		d.setRenderState(RS_STENCILFAIL, STENCILOP_KEEP);
+		d.setRenderState(RS_STENCILZFAIL, STENCILOP_KEEP);
+		d.setRenderState(RS_STENCILREF, 0x00);
+		d.setRenderState(RS_STENCILMASK, 0xff);
+		d.setRenderState(RS_STENCILWRITEMASK, 0xf0);
+		d.setRenderState(RS_ZFUNC, CMP_ALWAYS);
+		quadTL(d, 7.5f, 7.5f, 15.5f, 15.5f, 0.5f, 0xff000000);
+		d.setRenderState(RS_STENCILWRITEMASK, 0xff);
+		d.setRenderState(RS_STENCILPASS, STENCILOP_KEEP);
+		d.setRenderState(RS_STENCILFUNC, CMP_EQUAL);
+		const uint32_t values[3] = { 0x73, 0x8b, 0x01 }, colours[3] = { 0xffff0000, 0xff00ff00, 0xff0000ff };
+		for (int k = 0; k < 3; ++k)
+		{
+			d.setRenderState(RS_STENCILREF, values[k]);
+			quadTL(d, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, colours[k]);
+		}
+		Image img = c.snap(d);
+		check(countPixels(img, 0xffff0000) == 64 && countPixels(img, 0xff00ff00) == 64 && countPixels(img, 0xff0000ff) == 128
+				&& img.at(2, 2) == 0xffff0000 && img.at(2, 12) == 0xff00ff00 && img.at(12, 12) == 0xff0000ff,
+			"stencil FAIL INCR, ZFAIL INVERT, PASS DECRSAT under STENCILMASK 0x0f, reference 0x8c, WRITEMASK 0xf0");
+		// A clear sets every stencil bit whatever STENCILWRITEMASK says
+		// (D3D8; Wine clears with the mask at ~0).
+		d.setRenderState(RS_STENCILWRITEMASK, 0x0f);
+		d.clear(CLEAR_STENCIL, 0, 1.0f, 0xa5, nullptr, 0);
+		d.setRenderState(RS_STENCILWRITEMASK, 0xff);
+		d.setRenderState(RS_STENCILREF, 0xa5);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, 0xffffffff);
+		img = c.snap(d);
+		check(countPixels(img, 0xffffffff) == 256, "a stencil clear under STENCILWRITEMASK 0x0f sets every bit (0xa5 everywhere)");
+	}
+	// A clip plane in world space under a view that moves and turns the
+	// scene: x < 0.25 (world) clipped away.
+	{
+		Device &d = c.make(16, 16);
+		diffuseOnly(d);
+		Matrix4 view = Matrix4::identity();
+		view.m[0][0] = 0.8f, view.m[0][1] = 0.6f, view.m[1][0] = -0.6f, view.m[1][1] = 0.8f;	// turned about z
+		view.m[3][0] = 0.3f;
+		d.setTransform(TS_VIEW, view);
+		const float plane[4] = { 1, 0, 0, -0.25f };
+		d.setClipPlane(0, plane);
+		d.setRenderState(RS_CLIPPLANEENABLE, 1);
+		const CVertex q[4] = { { -2, 2, 0.5f, 0xffffff00 }, { 2, 2, 0.5f, 0xffffff00 }, { -2, -2, 0.5f, 0xffffff00 }, { 2, -2, 0.5f, 0xffffff00 } };
+		d.setFvf(kC);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(CVertex));
+		const Image img = c.snap(d);
+		const uint32_t n = countPixels(img, 0xffffff00);
+		char what[120];
+		std::snprintf(what, sizeof(what), "a world-space clip plane under a turned and moved view keeps part of the target (%u pixels)", n);
+		check(n > 40 && n < 216, what);
+	}
+	// An asymmetric border colour.
+	{
+		Device &d = c.make(8, 8);
+		const TextureHandle t = makeTexture(d, 2, 2, { 0xff808080, 0xff808080, 0xff808080, 0xff808080 });
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_ADDRESSU, TADDRESS_BORDER);
+		d.setTextureStageState(0, TSS_ADDRESSV, TADDRESS_BORDER);
+		d.setTextureStageState(0, TSS_BORDERCOLOR, 0xc02060e0);
+		quadTLT(d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff, -0.5f, -0.5f, 1.5f, 1.5f);
+		const Image img = c.snap(d);
+		check(img.at(0, 0) == 0xc02060e0 && img.at(4, 4) == 0xff808080, "BORDER: the border colour 0xc02060e0 (red, green, blue, alpha apart)");
+	}
+	// The alpha test on the rounded 8-bit alpha: alpha falls from 0x84 to
+	// 0x7c across 64 pixels (an eighth of a step a pixel); EQUAL 0x80 keeps
+	// the pixels whose alpha rounds to 0x80.
+	{
+		Device &d = c.make(64, 4);
+		diffuseOnly(d);
+		d.setRenderState(RS_ALPHATESTENABLE, 1);
+		d.setRenderState(RS_ALPHAFUNC, CMP_EQUAL);
+		d.setRenderState(RS_ALPHAREF, 0x80);
+		const TLVertex q[4] = { { -0.5f, -0.5f, 0.5f, 1, 0x84ffffff }, { 63.5f, -0.5f, 0.5f, 1, 0x7cffffff }, { -0.5f, 3.5f, 0.5f, 1, 0x84ffffff },
+			{ 63.5f, 3.5f, 0.5f, 1, 0x7cffffff } };
+		d.setFvf(kTL);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(TLVertex));
+		const Image img = c.snap(d);
+		uint32_t kept = 0;
+		for (uint32_t x = 0; x < 64; ++x)
+			kept += (img.at(x, 1) & 0x00ffffff) == 0x00ffffff;
+		char what[120];
+		std::snprintf(what, sizeof(what), "alpha EQUAL 0x80 on a gradient 0x84 .. 0x7c: the pixels rounding to 0x80 kept (%u of 64: x = 28 .. 35)", kept);
+		// alpha(x) = 132 - (x + 0.5) / 8: rounds to 128 for x = 28 .. 35 (truncation would keep 32 .. 39).
+		const auto keptAt = [&](uint32_t x) { return (img.at(x, 1) & 0x00ffffff) == 0x00ffffff; };
+		check(kept == 8 && keptAt(28) && keptAt(35) && !keptAt(27) && !keptAt(36), what);
+	}
+	// ZBIAS's magnitude: 256 units of the 24-bit depth a step. A quad 200
+	// units behind one drawn first passes LESS with ZBIAS 1; one 320 units
+	// behind does not.
+	{
+		Device &d = c.make(16, 8);
+		diffuseOnly(d);
+		d.setRenderState(RS_ZENABLE, 1);
+		d.setRenderState(RS_ZFUNC, CMP_LESS);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 7.5f, 0.5f, 0xff000000);
+		d.setRenderState(RS_ZBIAS, 1);
+		quadTL(d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f + 200.0f / 16777215.0f, 0xff00ff00);
+		quadTL(d, 7.5f, -0.5f, 15.5f, 7.5f, 0.5f + 320.0f / 16777215.0f, 0xffff0000);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xff00ff00) == 64 && countPixels(img, 0xffff0000) == 0,
+			"ZBIAS 1 (256 depth units): 200 units behind passes, 320 units behind does not");
+	}
+	// The viewport's scissor away from the origin: a pretransformed quad over
+	// the whole target drawn within the viewport (3, 5) 6 x 4 only.
+	{
+		Device &d = c.make(16, 16);
+		diffuseOnly(d);
+		const Viewport vp = { 3, 5, 6, 4, 0.0f, 1.0f };
+		d.setViewport(vp);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, 0xff00ffff);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xff00ffff) == 24 && img.at(3, 5) == 0xff00ffff && img.at(8, 8) == 0xff00ffff && img.at(2, 5) == 0xff000000,
+			"a pretransformed quad within the viewport (3, 5) 6 x 4: 24 pixels");
+	}
+	// GREATER on an equal depth fails (GREATEREQUAL would pass); DECR from
+	// 0 wraps to 0xff (DECRSAT would stay); a clear rectangle beyond the
+	// viewport clears within it only; XYZB2 vertices (two blend weights
+	// skipped) drawn where they are.
+	{
+		Device &d = c.make(16, 16);
+		diffuseOnly(d);
+		d.setRenderState(RS_ZENABLE, 1);
+		d.setRenderState(RS_ZFUNC, CMP_LESSEQUAL);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, 0xff202020);
+		d.setRenderState(RS_ZFUNC, CMP_GREATER);
+		quadTL(d, -0.5f, -0.5f, 7.5f, 15.5f, 0.5f, 0xffff0000);
+		d.setRenderState(RS_ZFUNC, CMP_ALWAYS);
+		d.setRenderState(RS_STENCILENABLE, 1);
+		d.setRenderState(RS_STENCILFUNC, CMP_ALWAYS);
+		d.setRenderState(RS_STENCILPASS, STENCILOP_DECR);
+		d.setRenderState(RS_COLORWRITEENABLE, 0);
+		quadTL(d, 7.5f, -0.5f, 15.5f, 7.5f, 0.5f, 0xffffffff);
+		d.setRenderState(RS_COLORWRITEENABLE, 0xf);
+		d.setRenderState(RS_STENCILPASS, STENCILOP_KEEP);
+		d.setRenderState(RS_STENCILFUNC, CMP_EQUAL);
+		d.setRenderState(RS_STENCILREF, 0xff);
+		quadTL(d, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, 0xff00ff00);
+		d.setRenderState(RS_STENCILENABLE, 0);
+		const Viewport vp = { 2, 10, 4, 4, 0.0f, 1.0f };
+		d.setViewport(vp);
+		const Rect all = { 0, 0, 16, 16 };
+		d.clear(CLEAR_TARGET, 0xff0000ff, 1.0f, 0, &all, 1);
+		const Viewport whole = { 0, 0, 16, 16, 0.0f, 1.0f };
+		d.setViewport(whole);
+		struct B2 { float x, y, z, b0, b1; uint32_t c; };
+		const B2 q[4] = { { 0.0f, 0.0f, 0.5f, 0.3f, 0.7f, 0xffffff00 }, { 1.0f, 0.0f, 0.5f, 0.3f, 0.7f, 0xffffff00 },
+			{ 0.0f, -1.0f, 0.5f, 0.3f, 0.7f, 0xffffff00 }, { 1.0f, -1.0f, 0.5f, 0.3f, 0.7f, 0xffffff00 } };
+		d.setFvf(FVF_XYZB2 | FVF_DIFFUSE);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(B2));
+		const Image img = c.snap(d);
+		check(img.at(3, 3) == 0xff202020 && countPixels(img, 0xffff0000) == 0, "GREATER on an equal depth fails");
+		check(img.at(12, 3) == 0xff00ff00 && img.at(12, 6) == 0xff00ff00, "stencil DECR from 0 wraps to 0xff");
+		check(countPixels(img, 0xff0000ff) == 16 && img.at(2, 10) == 0xff0000ff && img.at(1, 10) != 0xff0000ff,
+			"a clear rectangle over the target clears the viewport (2, 10) 4 x 4 only");
+		check(countPixels(img, 0xffffff00) == 64 && img.at(12, 12) == 0xffffff00, "XYZB2 vertices: the bottom right quarter");
+	}
+	// Pretransformed depth beyond 0 .. 1: clamped, never clipped.
+	{
+		Device &d = c.make(16, 8);
+		diffuseOnly(d);
+		d.setRenderState(RS_ZENABLE, 1);
+		d.setRenderState(RS_ZFUNC, CMP_LESSEQUAL);
+		quadTL(d, -0.5f, -0.5f, 7.5f, 7.5f, 1.5f, 0xffff00ff);
+		quadTL(d, 7.5f, -0.5f, 15.5f, 7.5f, -0.5f, 0xff00ff00);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xffff00ff) == 64 && countPixels(img, 0xff00ff00) == 64,
+			"pretransformed z 1.5 and -0.5 clamped to 1 and 0 (drawn, LESSEQUAL against the clear's 1.0)");
+	}
+}
+
+/// Stage combinations where CURRENT's alpha is not the diffuse alpha: a
+/// BLENDCURRENTALPHA stage, an alpha DISABLE stage passing CURRENT on,
+/// DOTPRODUCT3 replicated into the alpha (read back from the target).
+void sceneCurrentAlpha(Ctx &c)
+{
+	Device &d = c.make(24, 8);
+	const TextureHandle t = makeTexture(d, 2, 2, { 0x40c08040, 0x40c08040, 0x40c08040, 0x40c08040 });
+	d.setTexture(0, t);
+	d.setRenderState(RS_TEXTUREFACTOR, 0xff20e060);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_COLORARG1, TA_TEXTURE);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_ALPHAARG1, TA_TEXTURE);	// CURRENT's alpha 0x40, the diffuse alpha 0xc0
+	// BLENDCURRENTALPHA: TFACTOR * 0.25 + DIFFUSE * 0.75.
+	d.setTextureStageState(1, TSS_COLOROP, TOP_BLENDCURRENTALPHA);
+	d.setTextureStageState(1, TSS_COLORARG1, TA_TFACTOR);
+	d.setTextureStageState(1, TSS_COLORARG2, TA_DIFFUSE);
+	d.setTextureStageState(1, TSS_ALPHAOP, TOP_DISABLE);	// CURRENT's alpha (0x40) on
+	quadTLT(d, -0.5f, -0.5f, 7.5f, 7.5f, 0xc0000000 | 0x00406080);
+	// DOTPRODUCT3 of the texture and TFACTOR, replicated into the alpha.
+	d.setTextureStageState(1, TSS_COLOROP, TOP_DISABLE);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_DOTPRODUCT3);
+	d.setTextureStageState(0, TSS_COLORARG2, TA_TFACTOR);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_ALPHAARG1, TA_DIFFUSE);
+	quadTLT(d, 7.5f, -0.5f, 15.5f, 7.5f, 0xc0406080);
+	const Image img = c.snap(d);
+	// 0.25 * (0x20, 0xe0, 0x60) + 0.75 * (0x40, 0x60, 0x80) = (0x38, 0x80, 0x78), alpha 0x40.
+	check(img.at(3, 3) == 0x40388078, "BLENDCURRENTALPHA weights by CURRENT's alpha (0x40), an alpha DISABLE stage passes CURRENT's alpha");
+	const uint32_t dot = img.at(11, 3);
+	check((dot >> 24) == (dot & 0xff) && ((dot >> 16) & 0xff) == (dot & 0xff), "DOTPRODUCT3's result replicated into the alpha");
+}
+
+/// Under a view that turns the scene (its normal matrix not symmetric):
+/// lighting a tilted quad, CAMERASPACEPOSITION coordinates; and
+/// pretransformed vertices with RHW varying (perspective-correct
+/// coordinates through a linear-filtered gradient).
+void sceneTurnedView(Ctx &c)
+{
+	{
+		Device &d = c.make(16, 16);
+		Matrix4 view = Matrix4::identity();
+		view.m[0][0] = 0.8f, view.m[0][1] = 0.6f, view.m[1][0] = -0.6f, view.m[1][1] = 0.8f;
+		view.m[3][2] = 2.0f;
+		d.setTransform(TS_VIEW, view);
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		d.setRenderState(RS_LIGHTING, 1);
+		Material m = {};
+		m.diffuse = Color4{ 1, 1, 1, 1 };
+		d.setMaterial(m);
+		Light l = {};
+		l.type = LIGHT_DIRECTIONAL;
+		l.diffuse = Color4{ 1, 1, 1, 1 };
+		l.direction = Vec3{ 0.0f, 0.6f, 0.8f };
+		d.setLight(0, l);
+		d.enableLight(0, true);
+		const TextureHandle t = makeTexture(d, 4, 4, { 0xff000000, 0xff404040, 0xff808080, 0xffc0c0c0, 0xff400000, 0xff404000, 0xff408000, 0xff40c000,
+			0xff800000, 0xff804000, 0xff808000, 0xff80c000, 0xffc00000, 0xffc04000, 0xffc08000, 0xffc0c000 });
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_MODULATE);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_TEXCOORDINDEX, TCI_CAMERASPACEPOSITION);
+		struct NV { float x, y, z, nx, ny, nz; };
+		const NV q[4] = { { -1, 1, 0, 0.6f, 0, -0.8f }, { 1, 1, 0, 0.6f, 0, -0.8f }, { -1, -1, 0, 0.6f, 0, -0.8f }, { 1, -1, 0, 0.6f, 0, -0.8f } };
+		d.setFvf(FVF_XYZ | FVF_NORMAL);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(NV));
+		c.snap(d);
+	}
+	{
+		Device &d = c.make(32, 16);
+		std::vector<uint32_t> ramp(16);
+		for (uint32_t i = 0; i < 16; ++i)
+			ramp[i] = 0xff000000u | (i * 0x10u) << 16 | (0xf0u - i * 0x10u);
+		const TextureHandle t = makeTexture(d, 16, 1, ramp);
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_ADDRESSU, TADDRESS_CLAMP);
+		// The right edge four times as far: u perspective-correct.
+		const TLTVertex q[4] = { { -0.5f, -0.5f, 0.5f, 1.0f, 0xffffffff, 0, 0.5f }, { 31.5f, -0.5f, 0.5f, 0.25f, 0xffffffff, 1, 0.5f },
+			{ -0.5f, 15.5f, 0.5f, 1.0f, 0xffffffff, 0, 0.5f }, { 31.5f, 15.5f, 0.5f, 0.25f, 0xffffffff, 1, 0.5f } };
+		d.setFvf(kTLT);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(TLTVertex));
+		const Image img = c.snap(d);
+		// At the middle column u = (0.5 * 0.25) / (0.5 * 1 + 0.5 * 0.25) = 0.2, not 0.5.
+		const uint32_t mid = img.at(16, 8);
+		char what[120];
+		std::snprintf(what, sizeof(what), "RHW 1 to 0.25: the middle column samples u = 0.2 (red %u, not near 128)", (mid >> 16) & 0xff);
+		check(((mid >> 16) & 0xff) < 64, what);
+	}
 }
 
 /// Every render target format: cleared, drawn into with blending (DESTALPHA
@@ -1896,8 +2226,44 @@ void testGLOnly(Kind k)
 	quadTL(*d, 4, 4, 28, 28, 0.5f, 0xffffffff);
 	img = read(*d);
 	check(countPixels(img, 0xffffffff) == 4, "FILL_POINT draws the vertices");
+	// POINTSCALEENABLE: size = viewport height * POINTSIZE * sqrt(1 / (A +
+	// B d + C d^2)); A = B = 0, C = 1, an XYZ point 4 in front of the eye:
+	// 32 * 1 / 4 = 8 pixels.
+	d->setTexture(0, TextureHandle{ 0 });
+	diffuseOnly(*d);
+	d->setRenderState(RS_POINTSPRITEENABLE, 0);
+	d->setRenderState(RS_FILLMODE, FILL_SOLID);
+	d->setRenderState(RS_POINTSIZE, bitsOf(1.0f));
+	d->setRenderState(RS_POINTSIZE_MAX, bitsOf(64.0f));
+	d->setRenderState(RS_POINTSCALEENABLE, 1);
+	d->setRenderState(RS_POINTSCALE_A, bitsOf(0.0f));
+	d->setRenderState(RS_POINTSCALE_B, bitsOf(0.0f));
+	d->setRenderState(RS_POINTSCALE_C, bitsOf(1.0f));
+	d->setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+	const CVertex scaled = { 0, 0, 4, 0xffffff00 };
+	d->setFvf(kC);
+	d->drawPrimitiveUP(PT_POINTLIST, 1, &scaled, sizeof(CVertex));
+	check(countPixels(read(*d), 0xffffff00) == 64, "POINTSCALE (A 0, B 0, C 1) at eye distance 4: 32 * 1 / 4 = 8 x 8 pixels");
+	d->setRenderState(RS_POINTSCALEENABLE, 0);
+	d->setTransform(TS_PROJECTION, Matrix4::identity());
+	// POINTSIZE_MIN raises a size of 1 to 6.
+	d->setRenderState(RS_POINTSIZE_MIN, bitsOf(6.0f));
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->setFvf(kTL);
+	d->drawPrimitiveUP(PT_POINTLIST, 1, pts, sizeof(TLVertex));
+	check(countPixels(read(*d), 0xffff0000) == 36, "POINTSIZE_MIN 6 raises POINTSIZE 1 (6 x 6)");
+	d->setRenderState(RS_POINTSIZE_MIN, bitsOf(0.0f));
+	// The FVF's per-vertex point size: 5 and 3.
+	struct PV { float x, y, z, rhw, size; uint32_t c; };
+	const PV sized[2] = { { 8, 8, 0.5f, 1, 5.0f, 0xff00ffff }, { 20, 20, 0.5f, 1, 3.0f, 0xffff00ff } };
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->setFvf(FVF_XYZRHW | FVF_PSIZE | FVF_DIFFUSE);
+	d->drawPrimitiveUP(PT_POINTLIST, 2, sized, sizeof(PV));
+	img = read(*d);
+	check(countPixels(img, 0xff00ffff) == 25 && countPixels(img, 0xffff00ff) == 9, "FVF_PSIZE: the vertices' own sizes (5 x 5 and 3 x 3)");
 	const GLStats &st = d->stats();
-	check(st.unsupportedDraws == 0 && st.drawsIssued == 7, "every one of them reached GL");
+	check(st.unsupportedDraws == 0 && st.drawsIssued == 10, "every one of them reached GL");
 	check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0, "no GL error, debug message or shader log");
 	s_label.clear();
 }
@@ -2210,12 +2576,13 @@ void lockstep(Kind kind, uint64_t seed, int calls, uint32_t &compared)
 		case 12: case 13:
 		{
 			const RenderState rs = a.pick({ RS_CULLMODE, RS_ZENABLE, RS_ALPHABLENDENABLE, RS_SRCBLEND, RS_DESTBLEND, RS_FOGENABLE,
-				RS_LIGHTING, RS_STENCILENABLE, RS_FILLMODE, RS_ALPHATESTENABLE, RS_SHADEMODE, RS_COLORWRITEENABLE, RS_ZBIAS, RS_BLENDOP });
+				RS_LIGHTING, RS_STENCILENABLE, RS_FILLMODE, RS_ALPHATESTENABLE, RS_SHADEMODE, RS_COLORWRITEENABLE, RS_ZBIAS, RS_BLENDOP,
+				RS_NORMALIZENORMALS });
 			const uint32_t v = a.below(10);
 			for (Device *d : dev)
 				d->setRenderState(rs, v);
 			const TextureStageState ts = a.pick({ TSS_COLOROP, TSS_ALPHAOP, TSS_COLORARG1, TSS_MINFILTER, TSS_MIPFILTER, TSS_ADDRESSU,
-				TSS_TEXTURETRANSFORMFLAGS, TSS_TEXCOORDINDEX });
+				TSS_TEXTURETRANSFORMFLAGS, TSS_TEXCOORDINDEX, TSS_MAXMIPLEVEL, TSS_MAGFILTER, TSS_MIPMAPLODBIAS });
 			const uint32_t stage = a.below(3), sv = a.below(28);
 			for (Device *d : dev)
 				d->setTextureStageState(stage, ts, sv);
@@ -2515,6 +2882,66 @@ void sceneLocks(Ctx &c)
 		d.unlockBuffer(ib);
 		const Image img = c.snap(d);
 		check(countPixels(img, 0xff00ff00) == 32, "indices rewritten under a lock for a smaller vertex buffer: the checked indices drawn");
+	}
+	{
+		// Vertices recoloured under a lock and drawn before the unlock; then
+		// two nested locks recolouring two halves, both closed, drawn.
+		Device &d = c.make(8, 8);
+		const BufferHandle vb = d.createBuffer(BufferDesc{ BufferKind::Vertex, 4 * sizeof(V), USAGE_WRITEONLY, kTL, POOL_MANAGED });
+		std::memcpy(d.lockBuffer(vb, 0, 0, 0), quad, 4 * sizeof(V));
+		d.unlockBuffer(vb);
+		d.setFvf(kTL);
+		diffuseOnly(d);
+		d.setStreamSource(0, vb, sizeof(V));
+		d.drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+		V *p = static_cast<V *>(d.lockBuffer(vb, 0, 0, 0));
+		for (int i = 0; i < 4; ++i)
+			p[i].c = 0xff0000ff;
+		d.drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+		d.unlockBuffer(vb);
+		Image img = c.snap(d);
+		check(countPixels(img, 0xff0000ff) == 64, "vertices recoloured under a lock, drawn before the unlock: drawn as written");
+		V *outer = static_cast<V *>(d.lockBuffer(vb, 0, 2 * sizeof(V), 0));
+		V *inner = static_cast<V *>(d.lockBuffer(vb, 2 * sizeof(V), 2 * sizeof(V), 0));
+		outer[0].c = outer[1].c = 0xffffff00;
+		inner[0].c = inner[1].c = 0xff00ffff;
+		d.unlockBuffer(vb);
+		d.unlockBuffer(vb);
+		d.drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+		img = c.snap(d);
+		// Gouraud from yellow (top) to cyan (bottom): the top row mostly red, the bottom row mostly blue.
+		const uint32_t top = img.at(0, 0), bottom = img.at(0, 7);
+		check(((top >> 16) & 0xff) > 200 && (top & 0xff) < 64 && ((bottom >> 16) & 0xff) < 64 && (bottom & 0xff) > 200,
+			"two nested locks' writes (yellow above, cyan below) both drawn after both close");
+	}
+	{
+		// A copy into a texture GL already holds; a target the CPU wrote (a
+		// lock) and then drawn into keeps the CPU's pixels.
+		Device &d = c.make(8, 8);
+		const TextureHandle a = makeTexture(d, 2, 2, { 0xffff0000, 0xffff0000, 0xffff0000, 0xffff0000 });
+		const TextureHandle b = makeTexture(d, 2, 2, { 0xff00ff00, 0xff00ff00, 0xff00ff00, 0xff00ff00 });
+		d.setTexture(0, a);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		quadTLT(d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff);
+		check(d.copyTexture(b, 0, nullptr, a, 0, 0, 0), "a texture copies");
+		quadTLT(d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff);
+		Image img = c.snap(d);
+		check(countPixels(img, 0xff00ff00) == 64, "a copy into a texture already drawn: drawn with the copied texels");
+		const TextureHandle back = d.backBuffer();
+		const LockedBox lb = d.lockTexture(back, 0, 0, nullptr, 0);
+		for (uint32_t y = 0; y < 4; ++y)
+			for (uint32_t x = 0; x < 8; ++x)
+			{
+				const uint32_t magenta = 0xffff00ff;
+				std::memcpy(static_cast<uint8_t *>(lb.data) + y * lb.pitch + x * 4, &magenta, 4);
+			}
+		d.unlockTexture(back, 0, 0);
+		d.setTexture(0, TextureHandle{ 0 });
+		diffuseOnly(d);
+		quadTL(d, -0.5f, 5.5f, 7.5f, 7.5f, 0.5f, 0xff0000ff);
+		img = c.snap(d);
+		check(countPixels(img, 0xffff00ff) == 32 && countPixels(img, 0xff0000ff) == 16 && countPixels(img, 0xff00ff00) == 16,
+			"the target's top half written through a lock, then drawn into: the CPU's pixels kept");
 	}
 }
 
@@ -3254,6 +3681,11 @@ int main(int argc, char **argv)
 	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
 	runScene("index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", sceneBuffers, { 1, 40, 0, "Gouraud interpolation in single precision" });
 	runScene("every texture format", sceneFormats, kExact);
+	runScene("state edges: depth range, stencil operations and masks, world clip planes, border colour, alpha rounding, ZBIAS, scissor, depth clamp",
+		sceneStateEdges, kExact);
+	runScene("stages where CURRENT's alpha is not the diffuse alpha", sceneCurrentAlpha, kExact);
+	runScene("a turned view (lighting, camera-space position), perspective-correct pretransformed coordinates", sceneTurnedView,
+		{ 1, 120, 0, "per-vertex lighting and bilinear weights: a quantization step" });
 	runScene("locks: a DISCARD region of a target, draws with an index buffer locked", sceneLocks, kExact);
 	for (Kind k : s_glKinds)
 		testGLOnly(k);
@@ -3262,6 +3694,7 @@ int main(int argc, char **argv)
 	testTieRestriction();
 	testRecorderStreams();
 	testLockstep(first, seeds, calls);
+	testImageFuzz(first, imageSeeds);
 	for (Kind k : s_glKinds)
 		testTransfers(k);
 	for (Kind k : s_glKinds)

@@ -1,0 +1,1 @@
+		FreeListHead = (T*)((char *)BlockListHead + sizeof(uint32 *)); // native shadow: the objects follow the block's link, a pointer (one uint32 is half of it on 64-bit targets)

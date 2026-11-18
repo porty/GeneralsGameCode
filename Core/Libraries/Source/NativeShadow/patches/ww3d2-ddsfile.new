@@ -1,0 +1,1 @@
+	unsigned Surface; // native shadow: the file's 32-bit slot (DX7's lpSurface); a pointer makes the struct larger than a .dds file's 124-byte header on 64-bit targets

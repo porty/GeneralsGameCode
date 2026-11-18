@@ -1,0 +1,9 @@
+# The engine files Core/Libraries/Source/NativeShadow patches, each with the
+# SHA-256 of the text its patches were written against (native_shadow_sources).
+# When one changes upstream, look at its patch (patches/*.old must still say
+# what the file says, and the fix must still be right), then record the new
+# hash here. "SHA256 PATH", PATH from the repository's root.
+d68845db53790010d9610a91e10e3a7689ff39dce9a88aec2e1d81ea0bb9d8c9 Core/Libraries/Source/WWVegas/WWLib/mempool.h
+040393feb8942d2ebef753fb52e045323e49913915c56635065306c9f22566d9 Core/Libraries/Source/WWVegas/WWLib/buff.cpp
+4d645a042880d5a2cb2c0200cbdc471ac4710aed441a824d010a0079325707ce GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/ddsfile.h
+134182a9fde0071bb341603aa2cbbfb87418b2729ea7a583b9f46b3332b744ef Generals/Code/Libraries/Source/WWVegas/WW3D2/ddsfile.h

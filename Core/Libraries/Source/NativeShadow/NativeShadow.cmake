@@ -1,0 +1,275 @@
+# Native shadows of engine text (docs/renderer-backend-design.md, section 9,
+# "Native shadows"): 64-bit fixes the engine's Windows-compiled files need
+# natively, made without editing those files. Native builds only (the top
+# level includes this file when not WIN32); a Windows build never sees it, so
+# the Windows text and the Windows compile commands stay as they are.
+#
+# For each patched engine file a derived copy is generated at configure time
+# under BUILD/native_shadow: the original's text with the patch applied
+# (patches/NAME.old replaced by patches/NAME.new, which keeps every line where
+# it is; patches/NAME.append added at the end). A file of the same directory
+# that includes a shadowed file by its bare name ("mempool.h") would reach
+# the original (a quoted include looks in the includer's directory first),
+# so it is copied too, unchanged but for its includes of the directory's
+# other files, which name the originals by absolute path: the closure of the
+# patched files under "includes by bare name", computed here. Then, once the
+# whole project is configured, every target's include directories get the
+# shadow directory just before the original one (WWVegas, the root of
+# "WWLib/..." includes, gets BUILD/native_shadow/core), and every target's
+# sources the shadow copy instead of the original .cpp.
+#
+# Checks: configuration fails when a patch's text does not occur in its file
+# exactly as often as declared (an upstream change there must be looked at);
+# native_shadow_sources (Tests/Native) fails when a patched original differs
+# from the one the patch was made against (its recorded SHA-256), and when
+# any object of the build depends on an original that has a shadow (Ninja's
+# dependency log). The originals stay byte-identical to upstream.
+#
+# What is shadowed (the reasons in the patches' text):
+#   WWLib/mempool.h     ObjectPoolClass's objects after the block's link pointer
+#   WWLib/buff.cpp      Buffer deletes the char array, not a void *
+#   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
+# Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
+# configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
+
+if(WIN32)
+ return()
+endif()
+
+set(rts_shadow_root "${CMAKE_BINARY_DIR}/native_shadow")
+set(rts_shadow_patches "${CMAKE_CURRENT_LIST_DIR}/patches")
+set(rts_shadow_ids)
+
+# rts_shadow_dir(ID SOURCE_DIR SHADOW_DIR)
+macro(rts_shadow_dir id src dst)
+ list(APPEND rts_shadow_ids ${id})
+ set(rts_shadow_${id}_src "${src}")
+ set(rts_shadow_${id}_dst "${dst}")
+ set(rts_shadow_${id}_seeds)
+endmacro()
+
+# rts_shadow_patch(ID FILE COUNT PATCH): PATCH.old, which occurs COUNT times
+# in FILE, becomes PATCH.new.
+macro(rts_shadow_patch id file count patch)
+ list(APPEND rts_shadow_${id}_seeds "${file}")
+ list(APPEND rts_shadow_${id}_${file}_patches "${count}:${patch}")
+endmacro()
+
+# rts_shadow_append(ID FILE PATCH): PATCH.append added at FILE's end.
+macro(rts_shadow_append id file patch)
+ list(APPEND rts_shadow_${id}_seeds "${file}")
+ list(APPEND rts_shadow_${id}_${file}_appends "${patch}")
+endmacro()
+
+set(rts_wwvegas "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas")
+rts_shadow_dir(wwlib "${rts_wwvegas}/WWLib" "${rts_shadow_root}/core/WWLib")
+rts_shadow_patch(wwlib mempool.h 1 wwlib-mempool)
+rts_shadow_patch(wwlib buff.cpp 2 wwlib-buff)
+rts_shadow_dir(zh_ww3d2 "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/zh/WW3D2")
+rts_shadow_patch(zh_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
+rts_shadow_append(zh_ww3d2 ddsfile.h ww3d2-ddsfile)
+rts_shadow_dir(generals_ww3d2 "${PROJECT_SOURCE_DIR}/Generals/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/generals/WW3D2")
+rts_shadow_patch(generals_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
+rts_shadow_append(generals_ww3d2 ddsfile.h ww3d2-ddsfile)
+
+# Include directories that reach a shadowed directory by a path: the shadow
+# root before them ("WWLib/mempool.h" through WWVegas).
+set(rts_shadow_dir_map "${rts_wwvegas}|${rts_shadow_root}/core")
+
+# Writes TEXT to PATH unless PATH holds it already (no rebuild otherwise).
+function(rts_shadow_write path text)
+ if(EXISTS "${path}")
+  file(READ "${path}" old)
+  if(old STREQUAL text)
+   return()
+  endif()
+ endif()
+ file(WRITE "${path}" "${text}")
+endfunction()
+
+function(rts_shadow_count text needle out)
+ set(n 0)
+ string(LENGTH "${needle}" len)
+ while(TRUE)
+  string(FIND "${text}" "${needle}" at)
+  if(at EQUAL -1)
+   break()
+  endif()
+  math(EXPR n "${n} + 1")
+  math(EXPR at "${at} + ${len}")
+  string(SUBSTRING "${text}" ${at} -1 text)
+ endwhile()
+ set(${out} ${n} PARENT_SCOPE)
+endfunction()
+
+set(rts_shadow_source_map)
+set(rts_shadow_list "")
+foreach(id ${rts_shadow_ids})
+ set(src "${rts_shadow_${id}_src}")
+ set(dst "${rts_shadow_${id}_dst}")
+ file(GLOB names RELATIVE "${src}" "${src}/*")
+ set(files)
+ foreach(name ${names})
+  if(NOT IS_DIRECTORY "${src}/${name}" AND name MATCHES "\\.(h|hpp|inl|cpp|c)$")
+   list(APPEND files "${name}")
+   # Any change in the directory can change the closure: configure again.
+   set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/${name}")
+  endif()
+ endforeach()
+ # Each file's quoted includes.
+ foreach(f ${files})
+  file(STRINGS "${src}/${f}" lines REGEX "^[ \t]*#[ \t]*include[ \t]*\"[^\"]+\"")
+  set(rts_inc_${f})
+  foreach(line IN LISTS lines)
+   if(line MATCHES "^[ \t]*#[ \t]*include[ \t]*\"([^\"]+)\"")
+    list(APPEND rts_inc_${f} "${CMAKE_MATCH_1}")
+   endif()
+  endforeach()
+ endforeach()
+ # The closure: the patched files, and every file including one by bare name.
+ set(closure ${rts_shadow_${id}_seeds})
+ list(REMOVE_DUPLICATES closure)
+ set(changed TRUE)
+ while(changed)
+  set(changed FALSE)
+  foreach(f ${files})
+   if(NOT f IN_LIST closure)
+    foreach(q ${rts_inc_${f}})
+     if(q IN_LIST closure)
+      list(APPEND closure "${f}")
+      set(changed TRUE)
+      break()
+     endif()
+    endforeach()
+   endif()
+  endforeach()
+ endwhile()
+ set(headers FALSE)
+ foreach(f ${closure})
+  if(NOT EXISTS "${src}/${f}")
+   message(FATAL_ERROR "NativeShadow: ${src}/${f} does not exist")
+  endif()
+  file(READ "${src}/${f}" text)
+  foreach(p ${rts_shadow_${id}_${f}_patches})
+   string(REGEX MATCH "^([0-9]+):(.*)$" ignored "${p}")
+   set(count ${CMAKE_MATCH_1})
+   set(patch ${CMAKE_MATCH_2})
+   file(READ "${rts_shadow_patches}/${patch}.old" old)
+   file(READ "${rts_shadow_patches}/${patch}.new" new)
+   set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${rts_shadow_patches}/${patch}.old" "${rts_shadow_patches}/${patch}.new")
+   rts_shadow_count("${text}" "${old}" found)
+   if(NOT found EQUAL count)
+    message(FATAL_ERROR "NativeShadow: patches/${patch}.old occurs ${found} time(s) in ${src}/${f}, "
+     "not ${count}: the engine file changed; look at the patch again (Core/Libraries/Source/NativeShadow)")
+   endif()
+   string(REPLACE "${old}" "${new}" text "${text}")
+  endforeach()
+  foreach(a ${rts_shadow_${id}_${f}_appends})
+   file(READ "${rts_shadow_patches}/${a}.append" more)
+   set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rts_shadow_patches}/${a}.append")
+   string(APPEND text "${more}")
+  endforeach()
+  # Includes of the directory's other files: the originals, by absolute path.
+  foreach(q ${rts_inc_${f}})
+   if(NOT q IN_LIST closure AND EXISTS "${src}/${q}" AND NOT IS_DIRECTORY "${src}/${q}")
+    string(REPLACE "." "\\." pattern "${q}")
+    string(REGEX REPLACE "(#[ \t]*include[ \t]*)\"${pattern}\"" "\\1\"${src}/${q}\"" text "${text}")
+   endif()
+  endforeach()
+  rts_shadow_write("${dst}/${f}" "${text}")
+  string(APPEND rts_shadow_list "${src}/${f}|${dst}/${f}|")
+  if(rts_shadow_${id}_${f}_patches OR rts_shadow_${id}_${f}_appends)
+   string(APPEND rts_shadow_list "patched\n")
+  else()
+   string(APPEND rts_shadow_list "copied\n")
+  endif()
+  if(f MATCHES "\\.(cpp|c)$")
+   list(APPEND rts_shadow_source_map "${src}/${f}|${dst}/${f}")
+  else()
+   set(headers TRUE)
+  endif()
+ endforeach()
+ # Bare names of the directory's shadowed headers: the shadow directory before it.
+ if(headers)
+  list(APPEND rts_shadow_dir_map "${src}|${dst}")
+ endif()
+ list(JOIN closure " " shown)
+ message(STATUS "NativeShadow: ${id}: ${shown}")
+endforeach()
+# ORIGINAL|SHADOW|patched or copied, a line each: native_shadow_sources reads it.
+rts_shadow_write("${rts_shadow_root}/shadows.txt" "${rts_shadow_list}")
+set_property(GLOBAL PROPERTY RTS_NATIVE_SHADOW_DIR_MAP "${rts_shadow_dir_map}")
+set_property(GLOBAL PROPERTY RTS_NATIVE_SHADOW_SOURCE_MAP "${rts_shadow_source_map}")
+
+function(rts_shadow_all_targets dir out)
+ get_property(targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+ get_property(subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+ foreach(sub ${subdirs})
+  rts_shadow_all_targets("${sub}" more)
+  list(APPEND targets ${more})
+ endforeach()
+ set(${out} ${targets} PARENT_SCOPE)
+endfunction()
+
+# Every target: shadow include directories before the originals, shadow
+# sources instead of the originals.
+function(rts_shadow_attach)
+ get_property(dir_map GLOBAL PROPERTY RTS_NATIVE_SHADOW_DIR_MAP)
+ get_property(source_map GLOBAL PROPERTY RTS_NATIVE_SHADOW_SOURCE_MAP)
+ rts_shadow_all_targets("${PROJECT_SOURCE_DIR}" targets)
+ foreach(target ${targets})
+  get_target_property(type ${target} TYPE)
+  get_target_property(base ${target} SOURCE_DIR)
+  set(properties INTERFACE_INCLUDE_DIRECTORIES INTERFACE_SOURCES)
+  if(NOT type STREQUAL "INTERFACE_LIBRARY")
+   list(APPEND properties INCLUDE_DIRECTORIES SOURCES)
+  endif()
+  foreach(property ${properties})
+   get_target_property(values ${target} ${property})
+   if(NOT values)
+    continue()
+   endif()
+   set(result)
+   set(touched FALSE)
+   foreach(value ${values})
+    set(path "${value}")
+    if(NOT value MATCHES "^\\$<" AND NOT IS_ABSOLUTE "${value}")
+     set(path "${base}/${value}")
+    endif()
+    if(NOT value MATCHES "^\\$<")
+     cmake_path(NORMAL_PATH path)
+     string(REGEX REPLACE "/$" "" path "${path}")
+    endif()
+    if(property MATCHES "INCLUDE_DIRECTORIES")
+     foreach(entry ${dir_map})
+      string(REPLACE "|" ";" pair "${entry}")
+      list(GET pair 0 original)
+      list(GET pair 1 shadow)
+      if(path STREQUAL original AND NOT shadow IN_LIST result)
+       list(APPEND result "${shadow}")
+       set(touched TRUE)
+      endif()
+     endforeach()
+     list(APPEND result "${value}")
+    else()
+     set(replaced "${value}")
+     foreach(entry ${source_map})
+      string(REPLACE "|" ";" pair "${entry}")
+      list(GET pair 0 original)
+      list(GET pair 1 shadow)
+      if(path STREQUAL original)
+       set(replaced "${shadow}")
+       set(touched TRUE)
+      endif()
+     endforeach()
+     list(APPEND result "${replaced}")
+    endif()
+   endforeach()
+   if(touched)
+    set_property(TARGET ${target} PROPERTY ${property} "${result}")
+   endif()
+  endforeach()
+ endforeach()
+endfunction()
+cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL rts_shadow_attach)

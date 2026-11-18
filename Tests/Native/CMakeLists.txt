@@ -121,6 +121,11 @@ add_test(NAME native_compiler_string_compat COMMAND native_compiler_string_compa
 # Extract the packed production LANMessage declaration and compile it with the
 # configured C++ compiler; its static_asserts pin size and field offsets.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# The native shadows of engine text (Core/Libraries/Source/NativeShadow): made
+# against the recorded originals, and no object compiled against an original.
+add_test(NAME native_shadow_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/native_shadow_sources.py
+ ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Data/native_shadow.txt)
+set_tests_properties(native_shadow_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL")
 add_test(NAME native_lan_wire_layout
     COMMAND ${CMAKE_COMMAND}
         -DPYTHON=${Python3_EXECUTABLE}

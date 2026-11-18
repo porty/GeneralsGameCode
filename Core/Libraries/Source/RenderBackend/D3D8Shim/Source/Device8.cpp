@@ -141,11 +141,13 @@ Device8::Device8(Direct3D8 *parent, std::unique_ptr<rb::Device> backend, const D
 	const D3DPRESENT_PARAMETERS &params)
 	: m_parent(parent), m_backend(std::move(backend)), m_creation(creation), m_params(params)
 {
-	m_parent->AddRef();
 	for (int i = 0; i < 256; ++i)
 		m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = WORD(i * 257);
-	createImplicitSurfaces();
+	createImplicitSurfaces();	// may throw: the members made so far go with the exception
 	setDefaultsBeyondBackend();
+	// Last, when nothing can throw any more: a constructor that throws must
+	// not leave the IDirect3D8 referenced (CreateDevice answers E_OUTOFMEMORY).
+	m_parent->AddRef();
 }
 
 Device8::~Device8()
@@ -156,32 +158,33 @@ Device8::~Device8()
 		m_backend->destroyShader(v.second.handle);
 	for (auto &p : m_pixelShaders)
 		m_backend->destroyShader(p.second.handle);
-	// The implicit buffers are the backend's: not destroyed through the surfaces.
-	for (Surface8 *s : { m_backBuffer, m_depthBuffer })
-		if (s)
-		{
-			s->storage().replace(rb::TextureHandle{ 0 }, s->storage().desc(), s->storage().format());
-			delete s;
-		}
+	// The implicit buffers are the backend's (their storage does not own them).
+	m_backBuffer.reset();
+	m_depthBuffer.reset();
 	m_backend.reset();
 	m_parent->Release();
 }
 
+std::unique_ptr<Surface8> Device8::implicitSurface(rb::TextureHandle handle, D3DFORMAT format, DWORD usage, bool lockable)
+{
+	const rb::TextureDesc desc = handle.valid() ? m_backend->textureDesc(handle) : rb::TextureDesc{};
+	std::unique_ptr<TextureStorage> storage(
+		new TextureStorage(this, handle, desc, format, D3DPOOL_DEFAULT, usage, lockable, false));
+	return std::unique_ptr<Surface8>(new Surface8(this, std::move(storage), true));
+}
+
 void Device8::createImplicitSurfaces()
 {
-	const rb::TextureHandle back = m_backend->backBuffer();
-	std::unique_ptr<TextureStorage> b(new TextureStorage(this, back, m_backend->textureDesc(back), m_params.BackBufferFormat,
-		D3DPOOL_DEFAULT, D3DUSAGE_RENDERTARGET, (m_params.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0));
-	m_backBuffer = new Surface8(this, std::move(b), true);
+	std::unique_ptr<Surface8> back = implicitSurface(m_backend->backBuffer(), m_params.BackBufferFormat,
+		D3DUSAGE_RENDERTARGET, (m_params.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0);
 	const rb::TextureHandle depth = m_backend->depthBuffer();
+	std::unique_ptr<Surface8> ds;
 	if (depth.valid())
-	{
-		std::unique_ptr<TextureStorage> d(new TextureStorage(this, depth, m_backend->textureDesc(depth),
-			m_params.AutoDepthStencilFormat, D3DPOOL_DEFAULT, D3DUSAGE_DEPTHSTENCIL, false));
-		m_depthBuffer = new Surface8(this, std::move(d), true);
-	}
-	m_renderTarget = m_backBuffer;
-	m_depthStencil = m_depthBuffer;
+		ds = implicitSurface(depth, m_params.AutoDepthStencilFormat, D3DUSAGE_DEPTHSTENCIL, false);
+	m_backBuffer = std::move(back);
+	m_depthBuffer = std::move(ds);
+	m_renderTarget = m_backBuffer.get();
+	m_depthStencil = m_depthBuffer.get();
 }
 
 void Device8::setDefaultsBeyondBackend()
@@ -230,14 +233,14 @@ void Device8::releaseBindings()
 		ib->unbind();
 	}
 	Surface8 *rt = m_renderTarget, *ds = m_depthStencil;
-	m_renderTarget = m_backBuffer;
-	m_depthStencil = m_depthBuffer;
+	m_renderTarget = m_backBuffer.get();
+	m_depthStencil = m_depthBuffer.get();
 	if (!m_destroying && m_backBuffer)
 		m_backend->setRenderTarget(m_backBuffer->storage().handle(),
 			m_depthBuffer ? m_depthBuffer->storage().handle() : rb::TextureHandle{ 0 });
-	if (rt && rt != m_backBuffer)
+	if (rt && rt != m_backBuffer.get())
 		rt->unbindSurface();
-	if (ds && ds != m_depthBuffer)
+	if (ds && ds != m_depthBuffer.get())
 		ds->unbindSurface();
 }
 
@@ -368,19 +371,24 @@ HRESULT Device8::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS *params, IDirec
 	*swapChain = nullptr;
 	if (!params || !params->Windowed)
 		return D3DERR_INVALIDCALL;	// D3D8: additional swap chains are windowed
-	D3DPRESENT_PARAMETERS p = *params;
-	rb::PresentParams rp;
-	HRESULT hr = m_parent->checkPresentParams(p, rp);
-	if (FAILED(hr))
-		return hr;
-	std::unique_ptr<TextureStorage> back;
-	hr = createStorage(p.BackBufferWidth, p.BackBufferHeight, p.BackBufferFormat, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT,
-		(p.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0, back);
-	if (FAILED(hr))
-		return hr;
-	*params = p;
-	*swapChain = new SwapChain8(this, std::move(back), p);
-	return D3D_OK;
+	return guarded([&]() -> HRESULT {
+		D3DPRESENT_PARAMETERS p = *params;
+		rb::PresentParams rp;
+		HRESULT hr = m_parent->checkPresentParams(p, rp);
+		if (FAILED(hr))
+			return hr;
+		std::unique_ptr<TextureStorage> back;
+		hr = createStorage(p.BackBufferWidth, p.BackBufferHeight, p.BackBufferFormat, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT,
+			(p.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0, back);
+		if (FAILED(hr))
+			return hr;
+		// A throw from here destroys BACK (still owned here, or by the
+		// constructor's parameter) and the half-made swap chain gives its
+		// device registration back (~ResourceCore).
+		*swapChain = new SwapChain8(this, std::move(back), p);
+		*params = p;
+		return D3D_OK;
+	});
 }
 
 HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
@@ -416,6 +424,22 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 		m_notReset = true;
 		return D3DERR_DEVICELOST;
 	}
+	// What the reset allocates, before anything changes: the automatic depth
+	// surface's object for a device that had none (its buffer is attached
+	// once the backend has made it; replace() then allocates nothing).
+	std::unique_ptr<Surface8> newDepth;
+	if (!m_depthBuffer && p.EnableAutoDepthStencil)
+	{
+		hr = guarded([&]() -> HRESULT {
+			newDepth = implicitSurface(rb::TextureHandle{ 0 }, p.AutoDepthStencilFormat, D3DUSAGE_DEPTHSTENCIL, false);
+			return D3D_OK;
+		});
+		if (FAILED(hr))
+		{
+			m_notReset = true;
+			return hr;
+		}
+	}
 	releaseBindings();
 	if (!m_backend->reset(rp))
 	{
@@ -429,17 +453,13 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 	m_backBuffer->storage().replace(back, m_backend->textureDesc(back), p.BackBufferFormat);
 	m_backBuffer->storage().setLockable((p.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0);
 	const rb::TextureHandle depth = m_backend->depthBuffer();
+	if (!m_depthBuffer && depth.valid() && newDepth)
+		m_depthBuffer = std::move(newDepth);
 	if (m_depthBuffer)
 		m_depthBuffer->storage().replace(depth, depth.valid() ? m_backend->textureDesc(depth) : rb::TextureDesc{},
 			p.AutoDepthStencilFormat);
-	else if (depth.valid())
-	{
-		std::unique_ptr<TextureStorage> d(new TextureStorage(this, depth, m_backend->textureDesc(depth),
-			p.AutoDepthStencilFormat, D3DPOOL_DEFAULT, D3DUSAGE_DEPTHSTENCIL, false));
-		m_depthBuffer = new Surface8(this, std::move(d), true);
-	}
-	m_renderTarget = m_backBuffer;
-	m_depthStencil = depth.valid() ? m_depthBuffer : nullptr;
+	m_renderTarget = m_backBuffer.get();
+	m_depthStencil = depth.valid() ? m_depthBuffer.get() : nullptr;
 	setDefaultsBeyondBackend();
 	m_notReset = false;
 	m_inScene = false;
@@ -450,7 +470,7 @@ bool Device8::implicitSurfacesHeld() const
 {
 	// An application reference, or a lock (whose pointer the application may
 	// still use) of the back buffer or the automatic depth surface.
-	for (const Surface8 *s : { m_backBuffer, m_depthBuffer })
+	for (const Surface8 *s : { m_backBuffer.get(), m_depthBuffer.get() })
 		if (s && (s->references() > 0 || s->storage().anyLocked()))
 			return true;
 	return false;
@@ -477,7 +497,7 @@ HRESULT Device8::GetBackBuffer(UINT backBuffer, D3DBACKBUFFER_TYPE type, IDirect
 		return D3DERR_INVALIDCALL;
 	// rb::Device presents one back buffer: every index of the chain is it.
 	m_backBuffer->AddRef();
-	*surface = m_backBuffer;
+	*surface = m_backBuffer.get();
 	return D3D_OK;
 }
 
@@ -641,8 +661,13 @@ HRESULT Device8::CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, D3DPOOL
 	const rb::BufferHandle h = m_backend->createBuffer(desc);
 	if (!h.valid())
 		return outOfMemory();
-	*vertexBuffer = new VertexBuffer8(this, h, desc, pool, usage);
-	return D3D_OK;
+	const HRESULT hr = guarded([&]() -> HRESULT {
+		*vertexBuffer = new VertexBuffer8(this, h, desc, pool, usage);
+		return D3D_OK;
+	});
+	if (FAILED(hr))
+		m_backend->destroyBuffer(h);	// the object was not made: nothing else owns the buffer
+	return hr;
 }
 
 HRESULT Device8::CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT format, D3DPOOL pool, IDirect3DIndexBuffer8 **indexBuffer)
@@ -658,8 +683,13 @@ HRESULT Device8::CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT format, D
 	const rb::BufferHandle h = m_backend->createBuffer(desc);
 	if (!h.valid())
 		return outOfMemory();
-	*indexBuffer = new IndexBuffer8(this, h, desc, pool, usage);
-	return D3D_OK;
+	const HRESULT hr = guarded([&]() -> HRESULT {
+		*indexBuffer = new IndexBuffer8(this, h, desc, pool, usage);
+		return D3D_OK;
+	});
+	if (FAILED(hr))
+		m_backend->destroyBuffer(h);
+	return hr;
 }
 
 HRESULT Device8::createStorage(UINT width, UINT height, D3DFORMAT format, DWORD usage, D3DPOOL pool, bool lockable,
@@ -694,8 +724,13 @@ HRESULT Device8::createStorage(UINT width, UINT height, D3DFORMAT format, DWORD 
 	const rb::TextureHandle h = m_backend->createTexture(desc);
 	if (!h.valid())
 		return outOfMemory();
-	out.reset(new TextureStorage(this, h, m_backend->textureDesc(h), format, pool, usage, lockable));
-	return D3D_OK;
+	const HRESULT hr = guarded([&]() -> HRESULT {
+		out.reset(new TextureStorage(this, h, m_backend->textureDesc(h), format, pool, usage, lockable));
+		return D3D_OK;
+	});
+	if (FAILED(hr))
+		m_backend->destroyTexture(h);	// the storage was not made: nothing else owns the texture
+	return hr;
 }
 
 HRESULT Device8::CreateRenderTarget(UINT width, UINT height, D3DFORMAT format, D3DMULTISAMPLE_TYPE multiSample, BOOL lockable,
@@ -706,11 +741,13 @@ HRESULT Device8::CreateRenderTarget(UINT width, UINT height, D3DFORMAT format, D
 	*surface = nullptr;
 	if (multiSample != D3DMULTISAMPLE_NONE)
 		return D3DERR_INVALIDCALL;
-	std::unique_ptr<TextureStorage> s;
-	const HRESULT hr = createStorage(width, height, format, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, lockable != 0, s);
-	if (SUCCEEDED(hr))
-		*surface = new Surface8(this, std::move(s), false);
-	return hr;
+	return guarded([&]() -> HRESULT {
+		std::unique_ptr<TextureStorage> s;
+		const HRESULT hr = createStorage(width, height, format, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, lockable != 0, s);
+		if (SUCCEEDED(hr))
+			*surface = new Surface8(this, std::move(s), false);	// a throw destroys S
+		return hr;
+	});
 }
 
 HRESULT Device8::CreateDepthStencilSurface(UINT width, UINT height, D3DFORMAT format, D3DMULTISAMPLE_TYPE multiSample,
@@ -721,11 +758,13 @@ HRESULT Device8::CreateDepthStencilSurface(UINT width, UINT height, D3DFORMAT fo
 	*surface = nullptr;
 	if (multiSample != D3DMULTISAMPLE_NONE)
 		return D3DERR_INVALIDCALL;
-	std::unique_ptr<TextureStorage> s;
-	const HRESULT hr = createStorage(width, height, format, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, false, s);
-	if (SUCCEEDED(hr))
-		*surface = new Surface8(this, std::move(s), false);
-	return hr;
+	return guarded([&]() -> HRESULT {
+		std::unique_ptr<TextureStorage> s;
+		const HRESULT hr = createStorage(width, height, format, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, false, s);
+		if (SUCCEEDED(hr))
+			*surface = new Surface8(this, std::move(s), false);	// a throw destroys S
+		return hr;
+	});
 }
 
 HRESULT Device8::CreateImageSurface(UINT width, UINT height, D3DFORMAT format, IDirect3DSurface8 **surface)
@@ -733,11 +772,13 @@ HRESULT Device8::CreateImageSurface(UINT width, UINT height, D3DFORMAT format, I
 	if (!surface)
 		return D3DERR_INVALIDCALL;
 	*surface = nullptr;
-	std::unique_ptr<TextureStorage> s;
-	const HRESULT hr = createStorage(width, height, format, 0, D3DPOOL_SYSTEMMEM, true, s);
-	if (SUCCEEDED(hr))
-		*surface = new Surface8(this, std::move(s), false);
-	return hr;
+	return guarded([&]() -> HRESULT {
+		std::unique_ptr<TextureStorage> s;
+		const HRESULT hr = createStorage(width, height, format, 0, D3DPOOL_SYSTEMMEM, true, s);
+		if (SUCCEEDED(hr))
+			*surface = new Surface8(this, std::move(s), false);	// a throw destroys S
+		return hr;
+	});
 }
 
 // --- Copies ---------------------------------------------------------------------
@@ -883,16 +924,16 @@ HRESULT Device8::SetRenderTarget(IDirect3DSurface8 *renderTarget, IDirect3DSurfa
 	m_backend->setRenderTarget(c, d);
 	if (!(m_backend->renderTarget() == c) || !(m_backend->depthStencil() == d))
 		return D3DERR_INVALIDCALL;
-	if (rt != m_backBuffer)
+	if (rt != m_backBuffer.get())
 		rt->bindSurface();
-	if (ds && ds != m_depthBuffer)
+	if (ds && ds != m_depthBuffer.get())
 		ds->bindSurface();
 	Surface8 *oldRt = m_renderTarget, *oldDs = m_depthStencil;
 	m_renderTarget = rt;
 	m_depthStencil = ds;
-	if (oldRt && oldRt != m_backBuffer)
+	if (oldRt && oldRt != m_backBuffer.get())
 		oldRt->unbindSurface();
-	if (oldDs && oldDs != m_depthBuffer)
+	if (oldDs && oldDs != m_depthBuffer.get())
 		oldDs->unbindSurface();
 	return D3D_OK;
 }
@@ -972,7 +1013,15 @@ HRESULT Device8::SetTransform(D3DTRANSFORMSTATETYPE state, CONST D3DMATRIX *matr
 	if (!matrix || !transformValid(state))
 		return D3DERR_INVALIDCALL;
 	if (state > D3DTS_WORLD)
-		m_worldMatrices[state] = *matrix;	// vertex blending matrices: kept, not drawn with
+	{
+		// Vertex blending matrices: kept, not drawn with (a map node: may fail).
+		const HRESULT hr = guarded([&]() -> HRESULT {
+			m_worldMatrices[state] = *matrix;
+			return D3D_OK;
+		});
+		if (FAILED(hr))
+			return hr;
+	}
 	else
 		m_backend->setTransform(rb::TransformState(state), toRb(*matrix));
 	return D3D_OK;
@@ -1367,16 +1416,31 @@ HRESULT Device8::CreateVertexShader(CONST DWORD *declaration, CONST DWORD *funct
 	// not supported by rb::Device.
 	if (!function || !rb::validate::functionTokens(function, rb::MAX_SHADER_TOKENS, false, fnTokens))
 		return D3DERR_INVALIDCALL;
-	const rb::ShaderHandle h = m_backend->createVertexShader(declaration, declTokens, function, fnTokens);
-	if (!h.valid())
-		return D3DERR_INVALIDCALL;	// no vertex shaders (caps: version 0), or no memory
-	const DWORD code = rb::vertexShaderCode(h);
-	VertexShader &v = m_vertexShaders[code];
-	v.handle = h;
-	v.declaration.assign(declaration, declaration + declTokens);
-	v.function.assign(function, function + fnTokens);
-	*handle = code;
-	return D3D_OK;
+	return guarded([&]() -> HRESULT {
+		// The copies first (they may fail with nothing created), then the
+		// backend's shader, then the table's entry (a failure destroys it).
+		VertexShader v;
+		v.declaration.assign(declaration, declaration + declTokens);
+		v.function.assign(function, function + fnTokens);
+		// The arrays passed the backend's own parse (Validation.h): a refusal
+		// now is its memory (Device.h: an invalid array or the budget).
+		v.handle = m_backend->createVertexShader(declaration, declTokens, function, fnTokens);
+		if (!v.handle.valid())
+			return outOfMemory();
+		const DWORD code = rb::vertexShaderCode(v.handle);
+		const rb::ShaderHandle h = v.handle;
+		const HRESULT hr = guarded([&]() -> HRESULT {
+			m_vertexShaders.emplace(code, std::move(v));
+			return D3D_OK;
+		});
+		if (FAILED(hr))
+		{
+			m_backend->destroyShader(h);
+			return hr;
+		}
+		*handle = code;
+		return D3D_OK;
+	});
 }
 
 HRESULT Device8::SetVertexShader(DWORD handle)
@@ -1449,14 +1513,25 @@ HRESULT Device8::CreatePixelShader(CONST DWORD *function, DWORD *handle)
 	uint32_t tokens = 0;
 	if (!handle || !function || !rb::validate::functionTokens(function, rb::MAX_SHADER_TOKENS, true, tokens))
 		return D3DERR_INVALIDCALL;
-	const rb::ShaderHandle h = m_backend->createPixelShader(function, tokens);
-	if (!h.valid())
-		return D3DERR_INVALIDCALL;	// no pixel shaders (caps: version 0), or no memory
-	PixelShader &p = m_pixelShaders[h.id];
-	p.handle = h;
-	p.function.assign(function, function + tokens);
-	*handle = h.id;
-	return D3D_OK;
+	return guarded([&]() -> HRESULT {
+		PixelShader p;
+		p.function.assign(function, function + tokens);
+		p.handle = m_backend->createPixelShader(function, tokens);
+		if (!p.handle.valid())
+			return outOfMemory();	// the array passed the backend's parse: its memory
+		const rb::ShaderHandle h = p.handle;
+		const HRESULT hr = guarded([&]() -> HRESULT {
+			m_pixelShaders.emplace(h.id, std::move(p));
+			return D3D_OK;
+		});
+		if (FAILED(hr))
+		{
+			m_backend->destroyShader(h);
+			return hr;
+		}
+		*handle = h.id;
+		return D3D_OK;
+	});
 }
 
 HRESULT Device8::SetPixelShader(DWORD handle)

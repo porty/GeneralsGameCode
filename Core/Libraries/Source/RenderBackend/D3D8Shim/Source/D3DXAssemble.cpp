@@ -48,6 +48,7 @@
 // constant table or debug comment is emitted.
 
 #include "d3dx8core.h"
+#include "Objects.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -572,39 +573,43 @@ HRESULT WINAPI D3DXAssembleShader(LPCVOID srcData, UINT srcDataLen, DWORD, LPD3D
 		*compilationErrors = nullptr;
 	if (!srcData || srcDataLen == 0)
 		return D3DERR_INVALIDCALL;
-	const std::string text(static_cast<const char *>(srcData), srcDataLen);
-	Assembler a;
-	int lineNumber = 1;
-	bool ok = true;
-	std::string line;
-	for (size_t i = 0; i <= text.size() && ok; ++i)
-	{
-		const char c = i < text.size() ? text[i] : '\n';
-		if (c != '\n')
+	// Every allocation (the text, the assembler's tables, the buffers) may
+	// fail: E_OUTOFMEMORY, and no buffer handed out.
+	return d3d8shim::guarded([&]() -> HRESULT {
+		const std::string text(static_cast<const char *>(srcData), srcDataLen);
+		Assembler a;
+		int lineNumber = 1;
+		bool ok = true;
+		std::string line;
+		for (size_t i = 0; i <= text.size() && ok; ++i)
 		{
-			line += c;
-			continue;
+			const char c = i < text.size() ? text[i] : '\n';
+			if (c != '\n')
+			{
+				line += c;
+				continue;
+			}
+			// Comments: ';' and '//' to the end of the line.
+			size_t cut = line.find(';');
+			const size_t slashes = line.find("//");
+			if (slashes != std::string::npos && (cut == std::string::npos || slashes < cut))
+				cut = slashes;
+			if (cut != std::string::npos)
+				line.erase(cut);
+			ok = a.statement(lineNumber, line);
+			line.clear();
+			++lineNumber;
 		}
-		// Comments: ';' and '//' to the end of the line.
-		size_t cut = line.find(';');
-		const size_t slashes = line.find("//");
-		if (slashes != std::string::npos && (cut == std::string::npos || slashes < cut))
-			cut = slashes;
-		if (cut != std::string::npos)
-			line.erase(cut);
-		ok = a.statement(lineNumber, line);
-		line.clear();
-		++lineNumber;
-	}
-	if (ok && a.tokens.empty())
-		ok = a.fail(lineNumber, "no version");
-	if (!ok)
-	{
-		const std::string message = "D3DXAssembleShader" + a.error + "\n";
-		setBuffer(compilationErrors, message.c_str(), message.size() + 1);
-		return D3DXERR_INVALIDDATA;
-	}
-	a.tokens.push_back(D3DPS_END());
-	setBuffer(compiledShader, a.tokens.data(), a.tokens.size() * sizeof(DWORD));
-	return D3D_OK;
+		if (ok && a.tokens.empty())
+			ok = a.fail(lineNumber, "no version");
+		if (!ok)
+		{
+			const std::string message = "D3DXAssembleShader" + a.error + "\n";
+			setBuffer(compilationErrors, message.c_str(), message.size() + 1);
+			return D3DXERR_INVALIDDATA;
+		}
+		a.tokens.push_back(D3DPS_END());
+		setBuffer(compiledShader, a.tokens.data(), a.tokens.size() * sizeof(DWORD));
+		return D3D_OK;
+	});
 }

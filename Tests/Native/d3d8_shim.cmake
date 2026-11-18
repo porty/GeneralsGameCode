@@ -2,7 +2,7 @@
 # D3D8Shim, with RTS_BUILD_RENDER_BACKEND; docs/renderer-backend-design.md,
 # "The D3D8 compatibility shim"). Included by render_backend.cmake.
 if(TARGET rts_d3d8_shim)
- add_executable(native_d3d8_shim_test d3d8_shim.cpp alloc_inject.cpp)
+ add_executable(native_d3d8_shim_test d3d8_shim.cpp d3d8_shim_inject.cpp alloc_inject.cpp)
  target_link_libraries(native_d3d8_shim_test PRIVATE rts_d3d8_shim)
  target_compile_definitions(native_d3d8_shim_test PRIVATE RTS_D3D8_SHIM_DEFAULT_BUDGET=${RTS_D3D8_SHIM_DEFAULT_BUDGET}ull)
  # Every adapter method's return codes, reference counts and state semantics
@@ -15,6 +15,12 @@ if(TARGET rts_d3d8_shim)
  # DX8Wrapper's D3D8 call sequence (Init to Shutdown, a Reset between two
  # frames) drawing a triangle whose pixels are worked out by hand.
  add_test(NAME native_d3d8_shim_wrapper COMMAND native_d3d8_shim_test --wrapper)
+ # Every creation path (and every other call that allocates) with each of its
+ # allocations failing in turn (alloc_inject.h): out-of-memory codes, no
+ # exception out of the API, nothing left referenced, counted or allocated.
+ add_test(NAME native_d3d8_shim_inject COMMAND native_d3d8_shim_test --inject)
+ set_tests_properties(native_d3d8_shim_inject PROPERTIES TIMEOUT 600
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  set_tests_properties(native_d3d8_shim native_d3d8_shim_composite native_d3d8_shim_wrapper PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 

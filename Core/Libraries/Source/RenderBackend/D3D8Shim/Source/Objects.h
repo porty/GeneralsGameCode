@@ -53,10 +53,37 @@
 #include <initializer_list>
 #include <cstring>
 #include <memory>
+#include <new>
+#include <stdexcept>
 #include <vector>
 
 namespace d3d8shim
 {
+
+/// The API boundary of every D3D8 and D3DX entry point that may allocate:
+/// runs BODY and turns an exception (an allocation that failed, a length a
+/// container refuses) into an HRESULT, so none leaves the API. BODY owns what
+/// it creates until it hands it out (RAII, or a catch that destroys it), so
+/// a failure leaves no reference, count or backend resource behind.
+template <typename F> HRESULT guarded(F &&body)
+{
+	try
+	{
+		return body();
+	}
+	catch (const std::bad_alloc &)
+	{
+		return E_OUTOFMEMORY;
+	}
+	catch (const std::length_error &)
+	{
+		return E_OUTOFMEMORY;
+	}
+	catch (const std::exception &)
+	{
+		return D3DERR_INVALIDCALL;
+	}
+}
 
 class Device8;
 
@@ -84,8 +111,11 @@ private:
 class ResourceCore
 {
 public:
+	/// Registers with DEVICE (its reference, the default-pool count) unless
+	/// IMPLICIT; a derived constructor that throws afterwards leaves the
+	/// object holding its initial reference, which the destructor gives back.
 	ResourceCore(Device8 *device, D3DPOOL pool, DWORD usage, bool implicit);
-	virtual ~ResourceCore() {}
+	virtual ~ResourceCore();
 
 	ULONG addRefCore();
 	ULONG releaseCore();
@@ -129,9 +159,11 @@ class Volume8;
 class TextureStorage
 {
 public:
+	/// OWNSHANDLE false for the device's implicit buffers (the backend's own:
+	/// never destroyed through the storage).
 	TextureStorage(Device8 *device, rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format,
-		D3DPOOL pool, DWORD usage, bool lockable);
-	~TextureStorage();	// destroys the rb texture
+		D3DPOOL pool, DWORD usage, bool lockable, bool ownsHandle = true);
+	~TextureStorage();	// destroys the rb texture it owns
 
 	rb::TextureHandle handle() const { return m_handle; }
 	const rb::TextureDesc &desc() const { return m_desc; }
@@ -153,6 +185,8 @@ public:
 	bool anyLocked() const;
 	/// After a Reset the implicit buffers are new rb textures (the back
 	/// buffer lockable as the new D3DPRESENTFLAG_LOCKABLE_BACKBUFFER says).
+	/// Allocates nothing for a one-level 2D texture (the constructor reserved
+	/// its lock flag), so a Reset cannot fail halfway through it.
 	void replace(rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format);
 	void setLockable(bool lockable) { m_lockable = lockable; }
 	/// Whether LockRect validates its rectangle: D3D8 does for surfaces and
@@ -169,6 +203,7 @@ private:
 	DWORD m_usage;
 	DWORD m_levels;
 	bool m_lockable;
+	bool m_ownsHandle;
 	bool m_validateRects = true;
 	std::vector<bool> m_locked;	// face * levels + level
 };

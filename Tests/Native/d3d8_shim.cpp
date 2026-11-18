@@ -45,7 +45,9 @@
 // alloc_inject.cpp: a test can refuse single allocations above a limit
 // (std::bad_alloc, as a failed allocation would) and read the largest request
 // made, to show that a file's claimed size is checked before anything is
-// allocated for it.
+// allocated for it; --inject (d3d8_shim_inject.cpp) fails each allocation of
+// every creation path in turn.
+int runInjection();
 
 namespace
 {
@@ -2586,10 +2588,11 @@ int main(int argc, char **argv)
 		runComposite(golden);
 	else if (mode == "--wrapper")
 		runWrapperSequence();
-
+	else if (mode == "--inject")
+		s_failures += runInjection();
 	else
 	{
-		std::printf("usage: native_d3d8_shim_test --unit | --composite --golden FILE | --wrapper\n");
+		std::printf("usage: native_d3d8_shim_test --unit | --composite --golden FILE | --wrapper | --inject\n");
 		return 2;
 	}
 	std::printf("%s: %d failure(s)\n", s_failures ? "FAIL" : "ok", s_failures);

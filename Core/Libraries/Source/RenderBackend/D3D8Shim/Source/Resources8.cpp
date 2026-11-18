@@ -154,6 +154,23 @@ ResourceCore::ResourceCore(Device8 *device, D3DPOOL pool, DWORD usage, bool impl
 	}
 }
 
+ResourceCore::~ResourceCore()
+{
+	// Every destruction but one happens at an application count of 0, after
+	// releaseCore gave the device its counts back (or with no registration:
+	// implicit objects, parts). The exception: a derived constructor threw
+	// after this base registered (an allocation of the texture's storage,
+	// a swap chain's back buffer), so the object dies holding its initial
+	// reference. Give back what the constructor took, or the device would
+	// stay referenced and Reset refused for good.
+	if (!m_implicit && m_external > 0)
+	{
+		if (m_pool == D3DPOOL_DEFAULT)
+			m_device->defaultPoolResourceDestroyed();
+		m_device->releaseResourceReference();
+	}
+}
+
 ULONG ResourceCore::addRefCore()
 {
 	// The count is the application's references only: bindings never show in
@@ -217,16 +234,19 @@ DWORD ResourceCore::setPriority(DWORD p)
 // --- TextureStorage ---------------------------------------------------------
 
 TextureStorage::TextureStorage(Device8 *device, rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format,
-	D3DPOOL pool, DWORD usage, bool lockable)
+	D3DPOOL pool, DWORD usage, bool lockable, bool ownsHandle)
 	: m_device(device), m_handle(handle), m_desc(desc), m_format(format), m_pool(pool), m_usage(usage),
-	  m_levels(device->backend().textureLevels(handle)), m_lockable(lockable)
+	  m_levels(device->backend().textureLevels(handle)), m_lockable(lockable), m_ownsHandle(ownsHandle)
 {
+	// At least one flag's room, so replace() with a one-level texture (a
+	// Reset's new buffers) allocates nothing.
+	m_locked.reserve(std::max<size_t>(1, size_t(faces()) * m_levels));
 	m_locked.assign(size_t(faces()) * m_levels, false);
 }
 
 TextureStorage::~TextureStorage()
 {
-	if (m_handle.valid())
+	if (m_ownsHandle && m_handle.valid())
 		m_device->backend().destroyTexture(m_handle);
 }
 
@@ -432,10 +452,13 @@ HRESULT Texture8::GetSurfaceLevel(UINT level, IDirect3DSurface8 **out)
 	*out = nullptr;
 	if (level >= levelCount())
 		return D3DERR_INVALIDCALL;
-	Surface8 *s = surface(0, level);
-	s->AddRef();
-	*out = s;
-	return D3D_OK;
+	// The level's object is made on first use (an allocation that may fail).
+	return guarded([&]() -> HRESULT {
+		Surface8 *s = surface(0, level);
+		s->AddRef();
+		*out = s;
+		return D3D_OK;
+	});
 }
 
 HRESULT Texture8::LockRect(UINT level, D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags)
@@ -474,10 +497,12 @@ HRESULT CubeTexture8::GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT level, IDire
 	*out = nullptr;
 	if (UINT(face) > 5 || level >= levelCount())
 		return D3DERR_INVALIDCALL;
-	Surface8 *s = surface(UINT(face), level);
-	s->AddRef();
-	*out = s;
-	return D3D_OK;
+	return guarded([&]() -> HRESULT {
+		Surface8 *s = surface(UINT(face), level);
+		s->AddRef();
+		*out = s;
+		return D3D_OK;
+	});
 }
 
 HRESULT CubeTexture8::LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags)
@@ -520,10 +545,12 @@ HRESULT VolumeTexture8::GetVolumeLevel(UINT level, IDirect3DVolume8 **out)
 	*out = nullptr;
 	if (level >= levelCount())
 		return D3DERR_INVALIDCALL;
-	Volume8 *v = volume(level);
-	v->AddRef();
-	*out = v;
-	return D3D_OK;
+	return guarded([&]() -> HRESULT {
+		Volume8 *v = volume(level);
+		v->AddRef();
+		*out = v;
+		return D3D_OK;
+	});
 }
 
 HRESULT VolumeTexture8::LockBox(UINT level, D3DLOCKED_BOX *locked, CONST D3DBOX *box, DWORD flags)

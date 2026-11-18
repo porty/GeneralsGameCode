@@ -730,28 +730,6 @@ const char *errorName(HRESULT hr)
 	}
 }
 
-/// Runs a D3DX function's body: an exception (an allocation that failed, a
-/// length a container refuses) becomes an HRESULT, never leaving the API.
-template <typename F> HRESULT guarded(F &&body)
-{
-	try
-	{
-		return body();
-	}
-	catch (const std::bad_alloc &)
-	{
-		return E_OUTOFMEMORY;
-	}
-	catch (const std::length_error &)
-	{
-		return E_OUTOFMEMORY;
-	}
-	catch (const std::exception &)
-	{
-		return D3DERR_INVALIDCALL;
-	}
-}
-
 /// A file's bytes, at most LIMIT of them (false for a larger file).
 bool readWholeFile(const std::string &path, std::vector<uint8_t> &out, uint64_t limit)
 {

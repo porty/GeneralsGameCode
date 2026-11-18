@@ -187,7 +187,10 @@ private:
 		D3DFORMAT format, D3DPOOL pool, TextureCore *&out);
 	/// What a creation the backend refused answers (Device8.cpp says why).
 	static HRESULT outOfMemory();
+	/// The implicit surfaces over the backend's buffers (owned by the
+	/// device; may throw std::bad_alloc, leaving none).
 	void createImplicitSurfaces();
+	std::unique_ptr<Surface8> implicitSurface(rb::TextureHandle handle, D3DFORMAT format, DWORD usage, bool lockable);
 	void setDefaultsBeyondBackend();
 	void releaseBindings();
 	/// Whether the application holds (or has locked) an implicit surface: Reset
@@ -219,8 +222,8 @@ private:
 	bool m_positionOrderSet = false, m_normalOrderSet = false;	// D3DRS_POSITIONORDER / NORMALORDER set since the reset
 	bool m_pointSizeMaxSet = false;	// D3DRS_POINTSIZE_MAX set since the reset
 
-	Surface8 *m_backBuffer = nullptr;		// implicit
-	Surface8 *m_depthBuffer = nullptr;		// implicit (null without EnableAutoDepthStencil)
+	std::unique_ptr<Surface8> m_backBuffer;		// implicit (the backend's buffer: the storage does not own it)
+	std::unique_ptr<Surface8> m_depthBuffer;	// implicit (null without EnableAutoDepthStencil)
 	Surface8 *m_renderTarget = nullptr;		// bound (a binding reference unless implicit)
 	Surface8 *m_depthStencil = nullptr;
 	std::array<TextureCore *, rb::MAX_TEXTURE_STAGES> m_textures{};

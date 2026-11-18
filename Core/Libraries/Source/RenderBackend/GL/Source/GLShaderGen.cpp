@@ -134,6 +134,13 @@ const char *compareOp(uint8_t f)
 
 const char *interp(const ProgramKey &k) { return k.flat ? "flat " : ""; }
 
+/// Points (and point fill) move 1/32 pixel up and left after the 1/16-pixel
+/// snap: an even-sized point at a snapped position has its edges exactly on
+/// pixel centres, which drivers break either way (radeonsi shifted a 4 x 4
+/// point at (4, 4) by a pixel; llvmpipe and NVIDIA did not); 1/32 below the
+/// snap grid decides them as the top-left rule does for a quad [2, 6).
+const char *pointNudge(const ProgramKey &k) { return k.points ? " - 0.03125" : ""; }
+
 std::string vertexProgram(const ProgramKey &k)
 {
 	Out o;
@@ -200,7 +207,7 @@ std::string vertexProgram(const ProgramKey &k)
 		// (snapped to 1/16 pixel, then half a pixel on to GL's centres).
 		o.line(" float w = 1.0 / a_position.w;");
 		o.line(" if (!(a_position.w > 0.0) || isinf(w)) w = 1.0;");
-		o.line(" vec2 p = (floor(a_position.xy * 16.0 + 0.5) * 0.0625 + 0.5) * u_target - 1.0;");
+		o.line(" vec2 p = (floor(a_position.xy * 16.0 + 0.5) * 0.0625%s + 0.5) * u_target - 1.0;", pointNudge(k));
 		o.line(" gl_Position = vec4(p * w, %s * w, w);", k.clipControl ? "a_position.z" : "(2.0 * a_position.z - 1.0)");
 	}
 	else
@@ -215,7 +222,7 @@ std::string vertexProgram(const ProgramKey &k)
 		o.line(" vec2 p = c.xy;");
 		o.line(" if (c.w > 0.0) {");
 		o.line("  vec2 sxy = vec2(u_vp.x + (1.0 + c.x / c.w) * u_vp.z, u_vp.y + (1.0 - c.y / c.w) * u_vp.w);");
-		o.line("  p = ((floor(sxy * 16.0 + 0.5) * 0.0625 + 0.5) * u_target - 1.0) * c.w;");
+		o.line("  p = ((floor(sxy * 16.0 + 0.5) * 0.0625%s + 0.5) * u_target - 1.0) * c.w;", pointNudge(k));
 		o.line(" } else");
 		o.line("  p = vec2((c.x + c.w) * u_vp.z + (u_vp.x + 0.5) * c.w, (c.w - c.y) * u_vp.w + (u_vp.y + 0.5) * c.w) * u_target - c.w;");
 		o.line(" gl_Position = vec4(p, %s, c.w);", k.clipControl ? "c.z" : "2.0 * c.z - c.w");

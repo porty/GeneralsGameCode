@@ -156,8 +156,11 @@ IDirect3DDevice8 *createDevice(IDirect3D8 *d3d, UINT w, UINT h, D3DFORMAT back =
 
 // D3D8's default render states after CreateDevice / Reset (with an automatic
 // depth buffer): the SDK documentation's defaults, worked out by hand.
-// Not listed (not pinned): D3DRS_POINTSIZE_MIN (the reference backend's 0;
-// Wine's wined3d starts at 1.0f: unverified) and D3DRS_SOFTWAREVERTEXPROCESSING.
+// D3DRS_POINTSIZE_MIN is 0 (Wine's d3d8 sets it to 0 at creation and reset
+// over wined3d's 1.0f; its stateblock test expects 0), D3DRS_POINTSIZE_MAX
+// the device's D3DCAPS8::MaxPointSize (wined3d's default: the device's
+// limit), 1.0 for the software device. Not listed (not pinned):
+// D3DRS_SOFTWAREVERTEXPROCESSING.
 const std::map<DWORD, DWORD> &defaultRenderStates()
 {
 	static const std::map<DWORD, DWORD> states = {
@@ -182,7 +185,7 @@ const std::map<DWORD, DWORD> &defaultRenderStates()
 		{ D3DRS_POINTSCALEENABLE, FALSE }, { D3DRS_POINTSCALE_A, bitsOf(1.0f) }, { D3DRS_POINTSCALE_B, bitsOf(0.0f) },
 		{ D3DRS_POINTSCALE_C, bitsOf(0.0f) }, { D3DRS_MULTISAMPLEANTIALIAS, TRUE }, { D3DRS_MULTISAMPLEMASK, 0xffffffff },
 		{ D3DRS_PATCHEDGESTYLE, D3DPATCHEDGE_DISCRETE }, { D3DRS_PATCHSEGMENTS, bitsOf(1.0f) },
-		{ D3DRS_DEBUGMONITORTOKEN, D3DDMT_ENABLE }, { D3DRS_POINTSIZE_MAX, bitsOf(64.0f) },
+		{ D3DRS_DEBUGMONITORTOKEN, D3DDMT_ENABLE }, { D3DRS_POINTSIZE_MAX, bitsOf(1.0f) }, { D3DRS_POINTSIZE_MIN, bitsOf(0.0f) },
 		{ D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xf }, { D3DRS_TWEENFACTOR, bitsOf(0.0f) },
 		{ D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_POSITIONORDER, D3DORDER_CUBIC }, { D3DRS_NORMALORDER, D3DORDER_LINEAR },
 	};
@@ -461,7 +464,7 @@ void testDefaultsAndState()
 	std::printf("-- device state: defaults, setters and getters\n");
 	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
 	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
-	check(defaultStatesHold(dev), "after CreateDevice: D3D8's default render states (76), stage states (8 x 27), "
+	check(defaultStatesHold(dev), "after CreateDevice: D3D8's default render states (77), stage states (8 x 27), "
 		"transforms (identity), material (zero), no light set");
 	check(dev->SetRenderState(D3DRS_FOGCOLOR, 0x123456) == D3D_OK, "SetRenderState");
 	DWORD v = 0;
@@ -471,6 +474,8 @@ void testDefaultsAndState()
 		"render states D3D8 does not define (0, 11, 174) and null: D3DERR_INVALIDCALL");
 	check(dev->SetRenderState(D3DRS_POSITIONORDER, D3DORDER_QUINTIC) == D3D_OK && dev->GetRenderState(D3DRS_POSITIONORDER, &v) == D3D_OK
 		&& v == D3DORDER_QUINTIC, "D3DRS_POSITIONORDER set and read back");
+	check(dev->SetRenderState(D3DRS_POINTSIZE_MAX, bitsOf(8.0f)) == D3D_OK && dev->GetRenderState(D3DRS_POINTSIZE_MAX, &v) == D3D_OK
+		&& v == bitsOf(8.0f), "D3DRS_POINTSIZE_MAX set and read back");
 	check(dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_ADD) == D3D_OK && dev->GetTextureStageState(1, D3DTSS_COLOROP, &v) == D3D_OK
 		&& v == D3DTOP_ADD, "SetTextureStageState / GetTextureStageState");
 	check(dev->SetTextureStageState(8, D3DTSS_COLOROP, D3DTOP_ADD) == D3DERR_INVALIDCALL

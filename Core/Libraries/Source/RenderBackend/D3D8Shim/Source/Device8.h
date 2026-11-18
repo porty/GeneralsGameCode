@@ -217,6 +217,7 @@ private:
 	bool m_inScene = false;
 	bool m_cursorVisible = false;
 	bool m_positionOrderSet = false, m_normalOrderSet = false;	// D3DRS_POSITIONORDER / NORMALORDER set since the reset
+	bool m_pointSizeMaxSet = false;	// D3DRS_POINTSIZE_MAX set since the reset
 
 	Surface8 *m_backBuffer = nullptr;		// implicit
 	Surface8 *m_depthBuffer = nullptr;		// implicit (null without EnableAutoDepthStencil)

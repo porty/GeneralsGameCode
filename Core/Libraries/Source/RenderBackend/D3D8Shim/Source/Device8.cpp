@@ -187,9 +187,13 @@ void Device8::createImplicitSurfaces()
 void Device8::setDefaultsBeyondBackend()
 {
 	// D3D8's defaults for the render states rb::Device has none for (the
-	// N-patch interpolation orders) are answered by GetRenderState until the
-	// state is set: the shim adds no call of its own to the backend's stream.
-	m_positionOrderSet = m_normalOrderSet = false;
+	// N-patch interpolation orders), or another for (D3DRS_POINTSIZE_MAX:
+	// D3D8 starts at the device's MaxPointSize, wined3d's limit; the software
+	// device at 64), are answered by GetRenderState until the state is set:
+	// the shim adds no call of its own to the backend's stream. The backend
+	// clamps points with its own until then (the software device draws no
+	// points; a backend that does should start at its caps' maxPointSize).
+	m_positionOrderSet = m_normalOrderSet = m_pointSizeMaxSet = false;
 	m_vertexShader = m_pixelShader = 0;
 	std::memset(m_vsConstants, 0, sizeof(m_vsConstants));
 	std::memset(m_psConstants, 0, sizeof(m_psConstants));
@@ -1112,6 +1116,8 @@ HRESULT Device8::SetRenderState(D3DRENDERSTATETYPE state, DWORD value)
 		m_positionOrderSet = true;
 	else if (state == D3DRS_NORMALORDER)
 		m_normalOrderSet = true;
+	else if (state == D3DRS_POINTSIZE_MAX)
+		m_pointSizeMaxSet = true;
 	m_backend->setRenderState(rb::RenderState(state), value);
 	return D3D_OK;
 }
@@ -1124,6 +1130,8 @@ HRESULT Device8::GetRenderState(D3DRENDERSTATETYPE state, DWORD *value)
 		*value = D3DORDER_CUBIC;
 	else if (state == D3DRS_NORMALORDER && !m_normalOrderSet)
 		*value = D3DORDER_LINEAR;
+	else if (state == D3DRS_POINTSIZE_MAX && !m_pointSizeMaxSet)
+		std::memcpy(value, &caps().maxPointSize, sizeof(DWORD));
 	else
 		*value = m_backend->renderState(rb::RenderState(state));
 	return D3D_OK;

@@ -12,7 +12,9 @@ review fixes for batch 31, on this branch), batch 33 (the native D3D8
 compatibility shim, phase 3b stage 1, on the side branch
 `t3/native-d3d8-compat-shim` from 06e25d135) and batch 34 (the merge of
 batch 32 into that branch and the review fixes for batch 33, same branch,
-not merged into this one). Read
+not merged into this one), and batch 36 (the OpenGL 3.3 core backend,
+phase 3c, on the side branch `t3/opengl-render-backend` from 195da1226).
+Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -226,7 +228,33 @@ from the port's compat headers. `Tests/Native/tools/d3d8_shim_mutants.py`
 runs the shim's tests against single-change mutants (see the milestone
 document for the tables).
 
+Renderer, phase 3c (batch 36, side branch `t3/opengl-render-backend`): the
+OpenGL 3.3 core backend (`Core/Libraries/Source/RenderBackend/GL`, behind
+the new default-off `RTS_BUILD_RENDER_BACKEND_GL`, which needs
+`RTS_BUILD_RENDER_BACKEND` and SDL3; renderer-backend-design.md section 11):
+every `rb::Device` method, the software device's decisions for every
+argument (refusals, handles, defaults, locks, budget charges: the same), the
+fixed-function pipeline in GLSL generated from the draw's state and cached
+(lighting, the 8-stage combiner with all 26 operations, texture coordinate
+generation and transforms, fog, alpha test, bump mapping, ZBIAS), textures
+of every format (DXT through S3TC or decoded by the software codecs),
+render targets in their own bits, locks valid across frames and threads,
+points and sprites. Contexts come from SDL's offscreen driver over EGL:
+NVIDIA, radeonsi, llvmpipe and softpipe all work here; nothing had to be
+installed. `native_render_backend_gl` runs every scene on the software and
+the GL device (llvmpipe) and compares the images under documented
+tolerances (identical where the state is flat; one 8-bit step where lit,
+filtered or blended; the composite 648 of 9216 pixels, 40 of them
+texel-boundary ties), the composite's command stream (equal), and 2.2
+million lockstep answers in its long run. The tests exit 77 without a GL
+context. Not on a display, not on Windows; not reviewed.
+
 Batches, newest first (details in `headless-milestone.md`):
+
+- 36 (2026-11-18, side branch `t3/opengl-render-backend`): the OpenGL 3.3
+  core backend over SDL3, the differential test against the software device,
+  three ctests (`native_render_backend_gl`, `_threads` label `thread`,
+  `_long` label `long`).
 
 - 32 (2026-11-18, side branch `t3/native-d3d8-compat-shim`): the native
   D3D8 compatibility shim over `rb::Device` and its seven tests; the
@@ -535,7 +563,15 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: review batch 32 (and run
+0. Renderer, after batch 36: review it; then an SDL3 window and the GL
+   backend under the real W3DDisplay (the shim's factory, `D3D8Shim/Shim.h`
+   `setConfig`, returning `createGLDevice` on the platform layer's
+   `SDL_WINDOW_OPENGL` window, once section 9's link groups are answered);
+   cheaply before that, the shim's composite and wrapper tests over a GL
+   device. Tests with the option: configure with
+   `-DRTS_BUILD_RENDER_BACKEND_GL=ON` (llvmpipe through SDL's offscreen
+   driver; a program creating many GL devices holds `SDL_GL_LoadLibrary`).
+   Earlier renderer items: review batch 32 (and run
    `python3 -I Tests/Native/tools/render_backend_mutants.py` after any change
    to the backend or its tests: a mutant whose pattern no longer matches
    must be updated, not dropped), and batch 34 on the shim's side branch.

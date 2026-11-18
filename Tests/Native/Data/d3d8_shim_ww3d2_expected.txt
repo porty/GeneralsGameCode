@@ -3,6 +3,10 @@
 # --expect). Every unit not listed must compile; a listed one that starts to
 # compile fails the test until it is removed here.
 #
+# TARGET units N: the library's source units (compiled + excluded natively)
+z_ww3d2 units 109
+g_ww3d2 units 108
+#
 # TARGET UNIT CONFIG REASON
 #   CONFIG: all, or debug (only with RTS_DEBUG in the unit's flags: the
 #   assertion bodies of RTS_BUILD_OPTION_DEBUG builds)

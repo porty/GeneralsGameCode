@@ -38,7 +38,9 @@ the renderer targets): no stub directory, the tree's own flags.
 --log-dir DIR keeps each failing unit's diagnostics in DIR/<unit>.log.
 --expect FILE turns the measurement into a check (native_d3d8_shim_ww3d2): FILE
 lists the units expected not to compile ("TARGET UNIT CONFIG REASON", CONFIG
-"all", or "debug" for units that fail only with RTS_DEBUG in their flags);
+"all", or "debug" for units that fail only with RTS_DEBUG in their flags) and
+each target's number of source units ("TARGET units N": compiled plus
+excluded must add up to it);
 every other unit must compile and every listed one must fail, else the run
 prints FAIL and exits 1 (a unit that starts compiling means the list is
 updated). --excluded names units the native build leaves out on purpose
@@ -279,11 +281,17 @@ def main():
         return 0
     debug = {os.path.relpath(e['file'], ROOT): '-DRTS_DEBUG' in e['command'] for e in units}
     expected = {}
+    total = None
     for line in open(args.expect):
         line = line.strip()
         if not line or line.startswith('#'):
             continue
-        target, unit, config, reason = line.split(None, 3)
+        fields = line.split(None, 3)
+        if fields[1] == 'units':
+            if fields[0] == args.target:
+                total = int(fields[2])
+            continue
+        target, unit, config, reason = fields
         if target == args.target:
             expected[unit] = (config, reason)
     problems = []
@@ -302,6 +310,11 @@ def main():
     for unit in expected:
         if unit not in present:
             problems.append('%s is listed but is no unit of %s' % (unit, args.target))
+    if total is None:
+        problems.append('%s lists no unit count for %s' % (os.path.basename(args.expect), args.target))
+    elif len(results) + len(excluded) != total:
+        problems.append('%d units compiled and %d excluded, %d expected: a unit appeared or went missing' % (
+            len(results), len(excluded), total))
     if problems:
         print('d3d8_shim_ww3d2: FAIL: %s' % '; '.join(problems))
         return 1

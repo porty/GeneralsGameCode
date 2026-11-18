@@ -47,6 +47,9 @@ struct SoftwareStats
 	uint32_t unsupportedDraws;		// draws not rasterized: points, lines, shaders, non-solid fill
 	uint32_t unsupportedStates;		// pixels or vertices that met a state the backend does not emulate
 	uint32_t invalidDraws;			// draws refused for invalid arguments (D3DERR_INVALIDCALL in D3D8)
+	uint32_t budgetRefusals;		// creations refused because the memory budget could not hold them
+	uint32_t allocationFailures;	// allocations that failed (std::bad_alloc, caught): creations refused, draws and
+									// readPixels abandoned
 };
 
 /// What is bound for the next draw (tests compare it with a Recorder's
@@ -69,6 +72,10 @@ public:
 	/// The frame count present() advanced.
 	virtual uint32_t presentedFrames() const = 0;
 	virtual SoftwareBindings bindings() const = 0;
+	/// The memory budget (createSoftwareDevice's) and what the resources
+	/// created hold of it.
+	virtual uint64_t memoryBudget() const = 0;
+	virtual uint64_t memoryUsed() const = 0;
 };
 
 /// A software device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a
@@ -88,9 +95,29 @@ public:
 /// own storage, except the memory the caller passes a pointer to: a
 /// user-pointer draw's vertices ((n - 1) * stride + the FVF's size bytes), a
 /// clear's rectangles, readPixels' destination (width * height * 4 bytes),
-/// a clip plane, shader token arrays (the lengths
-/// given: nothing past them is read).
-std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr);
+/// a clip plane, shader token arrays (the lengths given: nothing past them is
+/// read).
+///
+/// MEMORYBUDGET bounds what the device holds for resources (Device.h,
+/// "Memory"). Charged at creation, released at destruction: a texture's
+/// level storage and, for every level, its decoded texel cache (16 bytes a
+/// texel: the cache is built when a level is first sampled or read, so it is
+/// charged up front and a draw cannot exceed the budget later), a
+/// depth-stencil surface's 5 bytes a pixel, a buffer's bytes, a shader's
+/// tokens, each resource's bookkeeping (validate::RESOURCE_OVERHEAD and
+/// validate::BUFFER_OVERHEAD, a texture's per-level records), and 8 bytes per
+/// handle number ever issued (handles are never reused: the table keeps
+/// destroyed slots). With the default budget a 4096 x 4096 A8R8G8B8 texture
+/// with its mipmaps (85 MiB of texels, 341 MiB of cache) does not fit; give
+/// such a device more. Outside the budget, bounded by constants rather than
+/// arguments: a draw's vertex scratch (triangles are transformed in batches
+/// of 4096: about 2.5 MiB, allocated with the device) and clipping's
+/// per-triangle polygons (at most 15 vertices: 3 and one per clip plane).
+/// Null when the back buffer
+/// cannot be created (as above, or the budget cannot hold it) or the
+/// device's own allocation fails.
+std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr,
+	uint64_t memoryBudget = DEFAULT_MEMORY_BUDGET);
 
 /// The software device's default capabilities.
 Caps softwareDefaultCaps();

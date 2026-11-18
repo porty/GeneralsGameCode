@@ -42,7 +42,7 @@ uint64_t fnv1a64(const void *bytes, size_t size, uint64_t seed = 0xcbf29ce484222
 
 struct DrawRecord
 {
-	uint32_t sequence;			// index in the stream's lines
+	uint32_t sequence;			// index in the stream's lines (counting lines not kept: Recorder::truncated)
 	PrimitiveType type;
 	uint32_t primitiveCount;
 	uint32_t vertexCount;		// vertices referenced (primitiveVertexCount)
@@ -64,6 +64,22 @@ struct DrawRecord
 								// one without primitives
 };
 
+/// The record a Recorder keeps by default (lines and draw records): 64 MiB.
+const uint64_t DEFAULT_RECORD_BUDGET = uint64_t(64) << 20;
+
+/// What a Recorder may hold (Recorder.cpp lists every allocation it makes).
+struct RecorderLimits
+{
+	/// Its buffer copies, charged as the target charges buffers
+	/// (validate::bufferCharge). Give it at least the target's budget: then it
+	/// never refuses a buffer the target would hold.
+	uint64_t copyBudget = DEFAULT_MEMORY_BUDGET;
+	/// The lines and draw records kept: beyond it the recorder keeps hashing
+	/// (hash() stays the digest of the whole stream) but stores no further
+	/// line or record, and truncated() says so.
+	uint64_t recordBudget = DEFAULT_RECORD_BUDGET;
+};
+
 class Recorder : public Device
 {
 public:
@@ -77,15 +93,32 @@ public:
 	/// does ask about the call it records (Recorder.cpp lists the queries).
 	/// Texture locks are TARGET's own memory: their digest at unlock reads
 	/// what the caller left there (a DISCARD lock is zero-filled first).
-	explicit Recorder(Device &target);
+	///
+	/// Memory (Device.h, "Memory"): a buffer copy is allocated, within
+	/// LIMITS.copyBudget, before the call reaches TARGET, so that a copy the
+	/// recorder cannot make refuses the call without TARGET seeing it (no
+	/// handle created, none consumed); a buffer beyond the copy budget is
+	/// passed on (TARGET's budget refuses it too when it is no larger) and, if
+	/// TARGET creates it anyway, destroyed again and refused. No exception
+	/// leaves a Device method: a failed allocation refuses a creation or a
+	/// lock (TARGET's lock is undone) or stops the record (truncated()).
+	explicit Recorder(Device &target, const RecorderLimits &limits = RecorderLimits());
 	~Recorder() override;
 
+	/// The lines and draw records kept (all of them unless truncated()).
 	const std::vector<std::string> &lines() const { return m_lines; }
 	const std::vector<DrawRecord> &draws() const { return m_draws; }
-	/// FNV-1a 64 of the lines, each followed by '\n'.
-	uint64_t hash() const;
-	/// Writes the lines to PATH, a new file (createNew).
+	/// FNV-1a 64 of every line recorded, each followed by '\n' (kept or not).
+	uint64_t hash() const { return m_hash; }
+	/// The record reached LIMITS.recordBudget (or an allocation for it failed):
+	/// lines and draws hold its beginning only.
+	bool truncated() const { return m_truncated; }
+	/// What the buffer copies hold of LIMITS.copyBudget.
+	uint64_t copyBytes() const;
+	/// Writes the lines kept to PATH, a new file (createNew); false when the
+	/// record is truncated (the file holds its beginning).
 	bool write(const char *path) const;
+	/// Empties the record and restarts hash().
 	void clearRecord();
 
 	// Device
@@ -162,12 +195,20 @@ private:
 		__attribute__((format(printf, 2, 3)))
 #endif
 		;
-	void recordDraw(PrimitiveType type, uint32_t primitiveCount, bool indexed, bool userPointer, uint64_t geometryDigest);
+	/// Records the draw just written to the stream; returns its state digest.
+	uint64_t recordDraw(PrimitiveType type, uint32_t primitiveCount, bool indexed, bool userPointer, uint64_t geometryDigest);
+	/// Room in the record for BYTES more (false, and truncated, beyond it).
+	bool recordRoom(uint64_t bytes);
 
 	Device &m_target;
+	RecorderLimits m_limits;
 	std::unique_ptr<Impl> m_impl;
 	std::vector<std::string> m_lines;
 	std::vector<DrawRecord> m_draws;
+	uint64_t m_hash = 0xcbf29ce484222325ull;
+	uint32_t m_lineCount = 0;		// lines recorded, kept or not (DrawRecord::sequence)
+	uint64_t m_recordBytes = 0;		// what m_lines and m_draws are charged
+	bool m_truncated = false;
 };
 
 // ---------------------------------------------------------------------------

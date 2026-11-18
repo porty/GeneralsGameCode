@@ -143,6 +143,40 @@ inline bool indexedDraw(uint32_t fvf, uint32_t stride, const Caps &caps, BufferK
 	return true;
 }
 
+// --- Resources and the memory budget ---------------------------------------
+//
+// What a creation is charged against a device's memory budget (Device.h,
+// "Memory"; Software.h lists the software device's charges). The recorder
+// charges its buffer copies the same BUFFER charge, so with equal budgets it
+// never refuses a buffer its target would hold.
+
+/// A resource's bookkeeping: its object, container entries and allocator
+/// headers, rounded up.
+const uint64_t RESOURCE_OVERHEAD = 256;
+/// A buffer's bookkeeping, including room for its lock stack (MAX_BUFFER_LOCKS
+/// records in the recorder).
+const uint64_t BUFFER_OVERHEAD = 1024;
+
+/// A buffer description a device creates: a known kind, a size above 0.
+inline bool bufferDesc(const BufferDesc &d)
+{
+	return d.size != 0 && (d.kind == BufferKind::Vertex || d.kind == BufferKind::Index16 || d.kind == BufferKind::Index32);
+}
+inline uint64_t bufferCharge(const BufferDesc &d) { return uint64_t(d.size) + BUFFER_OVERHEAD; }
+
+/// TOTAL += A * B, false (TOTAL unchanged) when the sum would exceed LIMIT;
+/// no product or sum wraps.
+inline bool addProduct(uint64_t &total, uint64_t a, uint64_t b, uint64_t limit)
+{
+	if (total > limit)
+		return false;
+	const uint64_t room = limit - total;
+	if (a != 0 && b > room / a)
+		return false;
+	total += a * b;
+	return true;
+}
+
 // --- Shader token arrays ---------------------------------------------------
 //
 // Parsed within their length: every token is read only after its index was

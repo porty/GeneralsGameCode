@@ -42,6 +42,13 @@
 // checks as the software device (Validation.h), so a draw the device
 // refuses records geometry 0 and the digest covers exactly the bytes the
 // device reads.
+//
+// What it allocates, and the bound of each: a buffer copy (the buffer's
+// size, charged against RecorderLimits::copyBudget with its lock stack's
+// room before the call is forwarded); a texture lock's record (one per
+// locked level: bounded by the target's textures); the lines and draw
+// records (RecorderLimits::recordBudget, then truncated()). Draw digests
+// allocate nothing. Every allocation is caught where it is made.
 
 #include "RenderBackend/Recorder.h"
 
@@ -50,6 +57,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <map>
+#include <new>
 #include <tuple>
 
 namespace rb
@@ -108,6 +116,7 @@ struct Recorder::Impl
 	Shadow st;
 	Caps caps;	// the target's, read with the defaults (the draw checks use it)
 	std::map<uint32_t, BufferCopy> buffers;
+	uint64_t copyBytes = 0;		// the copies' charge (validate::bufferCharge each)
 	std::map<TextureLockKey, LockState> textureLocks;	// one per locked level (a second lock is refused)
 
 	const BufferCopy *buffer(BufferHandle h) const
@@ -168,33 +177,48 @@ struct Recorder::Impl
 	}
 };
 
-Recorder::Recorder(Device &target)
-	: m_target(target), m_impl(new Impl)
+Recorder::Recorder(Device &target, const RecorderLimits &limits)
+	: m_target(target), m_limits(limits), m_impl(new Impl)
 {
 	m_impl->defaults(m_target);
 }
 
 Recorder::~Recorder() = default;
 
+uint64_t Recorder::copyBytes() const { return m_impl->copyBytes; }
+
+bool Recorder::recordRoom(uint64_t bytes)
+{
+	if (!m_truncated && bytes <= m_limits.recordBudget && m_recordBytes <= m_limits.recordBudget - bytes)
+		return true;
+	m_truncated = true;
+	return false;
+}
+
 void Recorder::line(const char *fmt, ...)
 {
 	char buf[1024];
 	va_list ap;
 	va_start(ap, fmt);
-	std::vsnprintf(buf, sizeof(buf), fmt, ap);
+	int n = std::vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
-	m_lines.emplace_back(buf);
-}
-
-uint64_t Recorder::hash() const
-{
-	uint64_t h = 0xcbf29ce484222325ull;
-	for (const std::string &l : m_lines)
+	n = n < 0 ? 0 : n >= int(sizeof(buf)) ? int(sizeof(buf)) - 1 : n;
+	// The stream's digest covers every line; the record keeps lines while its
+	// budget lasts.
+	m_hash = fnv1a64(buf, size_t(n), m_hash);
+	m_hash = fnv1a64("\n", 1, m_hash);
+	++m_lineCount;
+	if (!recordRoom(uint64_t(n) + sizeof(std::string)))
+		return;
+	try
 	{
-		h = fnv1a64(l.data(), l.size(), h);
-		h = fnv1a64("\n", 1, h);
+		m_lines.emplace_back(buf, size_t(n));
+		m_recordBytes += uint64_t(n) + sizeof(std::string);
 	}
-	return h;
+	catch (const std::bad_alloc &)
+	{
+		m_truncated = true;
+	}
 }
 
 bool Recorder::write(const char *path) const
@@ -202,16 +226,22 @@ bool Recorder::write(const char *path) const
 	FILE *f = createNew(path, false);
 	if (!f)
 		return false;
-	bool ok = true;
+	bool ok = !m_truncated;
 	for (const std::string &l : m_lines)
-		ok = ok && std::fprintf(f, "%s\n", l.c_str()) > 0;
+		ok = std::fprintf(f, "%s\n", l.c_str()) > 0 && ok;
 	return std::fclose(f) == 0 && ok;
 }
 
 void Recorder::clearRecord()
 {
 	m_lines.clear();
+	m_lines.shrink_to_fit();
 	m_draws.clear();
+	m_draws.shrink_to_fit();
+	m_hash = 0xcbf29ce484222325ull;
+	m_lineCount = 0;
+	m_recordBytes = 0;
+	m_truncated = false;
 }
 
 // --- Queries pass through unrecorded ----------------------------------------
@@ -313,13 +343,10 @@ LockedBox Recorder::lockTexture(TextureHandle t, uint32_t level, uint32_t face, 
 				std::memset(static_cast<uint8_t *>(b.data) + size_t(z) * b.slicePitch + size_t(y) * b.pitch, 0,
 					(r.right - r.left + unit - 1) / unit * formatBytes(d.format));
 	}
-	if (region)
-		line("lockTexture #%u level=%u face=%u [%u,%u,%u,%u,%u,%u] flags=%x -> %s pitch=%u", t.id, level, face, region->left,
-			region->top, region->right, region->bottom, region->front, region->back, flags, b.data ? "ok" : "null", b.pitch);
-	else
-		line("lockTexture #%u level=%u face=%u all flags=%x -> %s pitch=%u", t.id, level, face, flags, b.data ? "ok" : "null", b.pitch);
 	// A refused lock leaves any lock of the level alone (the device refuses a
-	// second lock of a locked level).
+	// second lock of a locked level). A lock the recorder cannot keep a
+	// record of (its allocation failed) is undone and refused.
+	LockedBox out = b;
 	if (b.data)
 	{
 		LockState s = {};
@@ -328,9 +355,22 @@ LockedBox Recorder::lockTexture(TextureHandle t, uint32_t level, uint32_t face, 
 		s.whole = region == nullptr;
 		if (region)
 			s.region = *region;
-		m_impl->textureLocks[TextureLockKey(t.id, face, level)] = s;
+		try
+		{
+			m_impl->textureLocks[TextureLockKey(t.id, face, level)] = s;
+		}
+		catch (const std::bad_alloc &)
+		{
+			m_target.unlockTexture(t, level, face);
+			out = LockedBox{ nullptr, 0, 0 };
+		}
 	}
-	return b;
+	if (region)
+		line("lockTexture #%u level=%u face=%u [%u,%u,%u,%u,%u,%u] flags=%x -> %s pitch=%u", t.id, level, face, region->left,
+			region->top, region->right, region->bottom, region->front, region->back, flags, out.data ? "ok" : "null", out.pitch);
+	else
+		line("lockTexture #%u level=%u face=%u all flags=%x -> %s pitch=%u", t.id, level, face, flags, out.data ? "ok" : "null", out.pitch);
+	return out;
 }
 void Recorder::unlockTexture(TextureHandle t, uint32_t level, uint32_t face)
 {
@@ -373,16 +413,57 @@ void Recorder::setTextureLod(TextureHandle t, uint32_t lod) { line("setTextureLo
 
 BufferHandle Recorder::createBuffer(const BufferDesc &d)
 {
-	const BufferHandle h = m_target.createBuffer(d);
 	static const char *const kinds[] = { "VERTEX", "INDEX16", "INDEX32" };
-	line("createBuffer %s size=%u usage=%x fvf=%x pool=%u -> #%u", kinds[unsigned(d.kind) % 3], d.size, d.usage, d.fvf, unsigned(d.pool), h.id);
-	if (h.valid())
+	// The copy first, within the copy budget and before TARGET sees the call:
+	// a copy that cannot be made refuses the call with nothing created
+	// anywhere (the map node is staged and moved in without allocating).
+	const bool valid = validate::bufferDesc(d);
+	const uint64_t charge = validate::bufferCharge(d);
+	const bool overBudget = valid && (charge > m_limits.copyBudget || m_impl->copyBytes > m_limits.copyBudget - charge);
+	std::map<uint32_t, BufferCopy> staged;
+	if (valid && !overBudget)
 	{
-		BufferCopy &c = m_impl->buffers[h.id];
-		c.desc = d;
-		c.bytes.assign(d.size, 0);
-		c.locks.clear();
+		try
+		{
+			BufferCopy &c = staged[0];
+			c.desc = d;
+			c.bytes.assign(d.size, 0);
+			c.locks.reserve(MAX_BUFFER_LOCKS);
+		}
+		catch (const std::bad_alloc &)
+		{
+			line("createBuffer %s size=%u usage=%x fvf=%x pool=%u -> #0 (recorder: no memory for the copy)", kinds[unsigned(d.kind) % 3],
+				d.size, d.usage, d.fvf, unsigned(d.pool));
+			return BufferHandle{ 0 };
+		}
 	}
+	BufferHandle h = m_target.createBuffer(d);
+	const char *note = "";
+	if (h.valid() && overBudget)
+	{
+		// TARGET holds more than the recorder may copy: undone (TARGET has
+		// consumed the handle number; a copy budget at least TARGET's avoids it).
+		m_target.destroyBuffer(h);
+		h = BufferHandle{ 0 };
+		note = " (recorder: beyond the copy budget)";
+	}
+	else if (h.valid() && valid)
+	{
+		auto old = m_impl->buffers.find(h.id);	// a target that reuses handle numbers
+		if (old != m_impl->buffers.end())
+		{
+			m_impl->copyBytes -= validate::bufferCharge(old->second.desc);
+			m_impl->buffers.erase(old);
+		}
+		auto node = staged.extract(staged.begin());
+		node.key() = h.id;
+		m_impl->buffers.insert(std::move(node));
+		m_impl->copyBytes += charge;
+	}
+	// (A buffer TARGET creates although the shared rules refuse it keeps no
+	// copy: the recorder refuses its locks and records its draws as refused.)
+	line("createBuffer %s size=%u usage=%x fvf=%x pool=%u -> #%u%s", kinds[unsigned(d.kind) % 3], d.size, d.usage, d.fvf, unsigned(d.pool),
+		h.id, note);
 	return h;
 }
 void Recorder::destroyBuffer(BufferHandle b)
@@ -393,7 +474,12 @@ void Recorder::destroyBuffer(BufferHandle b)
 		m_impl->st.stream = BufferHandle{ 0 };
 	if (b.valid() && m_impl->st.indices == b)
 		m_impl->st.indices = BufferHandle{ 0 };
-	m_impl->buffers.erase(b.id);
+	auto it = m_impl->buffers.find(b.id);
+	if (it != m_impl->buffers.end())
+	{
+		m_impl->copyBytes -= validate::bufferCharge(it->second.desc);
+		m_impl->buffers.erase(it);
+	}
 	m_target.destroyBuffer(b);
 }
 void *Recorder::lockBuffer(BufferHandle b, uint32_t offset, uint32_t size, uint32_t flags)
@@ -404,9 +490,12 @@ void *Recorder::lockBuffer(BufferHandle b, uint32_t offset, uint32_t size, uint3
 	if (!p)
 		return nullptr;
 	auto copy = m_impl->buffers.find(b.id);
-	if (copy == m_impl->buffers.end() || offset > copy->second.bytes.size() || (size && size > copy->second.bytes.size() - offset))
+	if (copy == m_impl->buffers.end() || offset > copy->second.bytes.size() || (size && size > copy->second.bytes.size() - offset)
+		|| copy->second.locks.size() >= MAX_BUFFER_LOCKS)
 	{
-		m_target.unlockBuffer(b);	// a buffer (or range) the recorder's copy does not have: refused
+		// A buffer (or range) the recorder's copy does not have, or locks
+		// nested deeper than the stack reserved for them: refused.
+		m_target.unlockBuffer(b);
 		return nullptr;
 	}
 	LockState s = {};
@@ -414,7 +503,7 @@ void *Recorder::lockBuffer(BufferHandle b, uint32_t offset, uint32_t size, uint3
 	s.offset = offset;
 	s.size = size ? size : uint32_t(copy->second.bytes.size()) - offset;
 	s.flags = flags;
-	copy->second.locks.push_back(s);	// locks nest, as the device's do
+	copy->second.locks.push_back(s);	// locks nest, as the device's do (within the reserved MAX_BUFFER_LOCKS)
 	// DISCARD: the locked range's contents are undefined; zeroed, so that
 	// only what the caller writes is digested, and the unlock copies the
 	// zeros to the target too (the copy keeps matching the target's bytes).
@@ -622,11 +711,11 @@ void Recorder::clear(uint32_t flags, uint32_t color, float z, uint32_t stencil, 
 	m_target.clear(flags, color, z, stencil, rects, count);
 }
 
-void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool userPointer, uint64_t geometryDigest)
+uint64_t Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool userPointer, uint64_t geometryDigest)
 {
 	const Shadow &st = m_impl->st;
 	DrawRecord r = {};
-	r.sequence = uint32_t(m_lines.size() - 1);
+	r.sequence = m_lineCount - 1;
 	r.type = type;
 	r.primitiveCount = count;
 	const uint64_t vertices = primitiveVertexCount(type, count);
@@ -668,7 +757,19 @@ void Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, bool
 	h = fnv1a64(&r.pixelShader, sizeof(r.pixelShader), h);
 	r.stateDigest = h;
 	r.geometryDigest = geometryDigest;
-	m_draws.push_back(r);
+	if (recordRoom(sizeof(DrawRecord)))
+	{
+		try
+		{
+			m_draws.push_back(r);
+			m_recordBytes += sizeof(DrawRecord);
+		}
+		catch (const std::bad_alloc &)
+		{
+			m_truncated = true;
+		}
+	}
+	return h;
 }
 
 // The draws' geometry: a digest of the bytes the device reads, 0 for a draw
@@ -699,8 +800,7 @@ void Recorder::drawPrimitive(PrimitiveType type, uint32_t startVertex, uint32_t 
 		g = vertexDigest(vb->bytes.data() + offset, n, st.stride, fvfStride(st.fvf), 0xcbf29ce484222325ull);
 	line("drawPrimitive %s start=%u count=%u fvf=%x vb=#%u stride=%u geometry=%016llx", primitiveTypeName(type), startVertex, count,
 		st.fvf, st.stream.id, st.stride, (unsigned long long)g);
-	recordDraw(type, count, false, false, g);
-	line("  state=%016llx", (unsigned long long)m_draws.back().stateDigest);
+	line("  state=%016llx", (unsigned long long)recordDraw(type, count, false, false, g));
 	m_target.drawPrimitive(type, startVertex, count);
 }
 
@@ -727,8 +827,7 @@ void Recorder::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint3
 	line("drawIndexedPrimitive %s min=%u vertices=%u start=%u count=%u fvf=%x vb=#%u stride=%u ib=#%u base=%u geometry=%016llx",
 		primitiveTypeName(type), minIndex, vertexCount, startIndex, count, st.fvf, st.stream.id, st.stride,
 		st.indices.id, st.baseVertex, (unsigned long long)g);
-	recordDraw(type, count, true, false, g);
-	line("  state=%016llx", (unsigned long long)m_draws.back().stateDigest);
+	line("  state=%016llx", (unsigned long long)recordDraw(type, count, true, false, g));
 	m_target.drawIndexedPrimitive(type, minIndex, vertexCount, startIndex, count);
 }
 
@@ -744,8 +843,7 @@ void Recorder::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *v
 		g = vertexDigest(static_cast<const uint8_t *>(vertices), n, stride, fvfStride(m_impl->st.fvf), 0xcbf29ce484222325ull);
 	line("drawPrimitiveUP %s count=%u fvf=%x stride=%u geometry=%016llx", primitiveTypeName(type), count, m_impl->st.fvf, stride,
 		(unsigned long long)g);
-	recordDraw(type, count, false, true, g);
-	line("  state=%016llx", (unsigned long long)m_draws.back().stateDigest);
+	line("  state=%016llx", (unsigned long long)recordDraw(type, count, false, true, g));
 	// D3D8 unbinds stream 0 after a UP draw.
 	m_impl->st.stream = BufferHandle{ 0 };
 	m_impl->st.stride = 0;

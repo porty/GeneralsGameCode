@@ -42,6 +42,20 @@
 // destruction is unbound and the next resource created under that number is
 // not bound by accident. Every implementation (the software device, the
 // recorder's view of a draw) makes the same decisions.
+//
+// Memory: a device holds the resources created through it within a budget
+// fixed at its creation (DEFAULT_MEMORY_BUDGET, 256 MiB, unless its factory
+// is given another). A creation the budget cannot hold fails as D3D8's
+// E_OUTOFMEMORY / D3DERR_OUTOFVIDEOMEMORY would (a null handle), and so does
+// one whose allocation fails although the budget had room (std::bad_alloc is
+// caught at the method's boundary: no exception leaves a Device method).
+// Creation is transactional: a failed creation changes nothing, consumes no
+// handle number, and leaves no part of a resource behind. Sizes are checked
+// against the budget before anything is allocated, so no argument (a 4 GiB
+// buffer, a texture of the caps' largest extent in every dimension) makes
+// the device try to allocate more than its budget. A draw or readPixels whose
+// internal allocation fails (the process has less memory than the budget
+// promised) is abandoned and counted, never thrown.
 
 #pragma once
 
@@ -76,7 +90,9 @@ public:
 	virtual void endScene() = 0;									// EndScene
 	virtual void present() = 0;										// Present
 	virtual void setGammaRamp(const GammaRamp &ramp) = 0;			// SetGammaRamp
-	virtual uint32_t availableTextureMemory() const = 0;			// GetAvailableTextureMem
+	/// GetAvailableTextureMem: what the memory budget has left (at most
+	/// 0xFFFFFFFF).
+	virtual uint32_t availableTextureMemory() const = 0;
 	virtual void evictManagedResources() = 0;						// ResourceManagerDiscardBytes(0)
 
 	// --- Resources --------------------------------------------------------
@@ -86,7 +102,8 @@ public:
 	/// among others a USAGE_RENDERTARGET texture that is not 2D or of a format
 	/// supportsFormat(format, USAGE_RENDERTARGET, ...) refuses, USAGE_DEPTHSTENCIL
 	/// with USAGE_RENDERTARGET, a depth-stencil surface that is not 2D or of an
-	/// unsupported depth format.
+	/// unsupported depth format, a level whose pitch or slice pitch does not fit
+	/// in 32 bits, and one the memory budget cannot hold.
 	virtual TextureHandle createTexture(const TextureDesc &desc) = 0;
 	virtual void destroyTexture(TextureHandle texture) = 0;			// Release
 	virtual TextureDesc textureDesc(TextureHandle texture) const = 0;
@@ -107,12 +124,17 @@ public:
 		TextureHandle dst, uint32_t dstLevel, int32_t dstX, int32_t dstY) = 0;
 	virtual void setTextureLod(TextureHandle texture, uint32_t lod) = 0;	// SetLOD (managed textures)
 
-	virtual BufferHandle createBuffer(const BufferDesc &desc) = 0;	// CreateVertexBuffer / CreateIndexBuffer
+	/// CreateVertexBuffer / CreateIndexBuffer: null for a size of 0, a kind
+	/// other than Vertex, Index16, Index32, or one the memory budget cannot
+	/// hold.
+	virtual BufferHandle createBuffer(const BufferDesc &desc) = 0;
 	virtual void destroyBuffer(BufferHandle buffer) = 0;
 	virtual BufferDesc bufferDesc(BufferHandle buffer) const = 0;
 	/// Lock: SIZE 0 locks to the end. LOCK_DISCARD / LOCK_NOOVERWRITE as D3D8;
 	/// LOCK_DISCARD | LOCK_READONLY fails. Buffer locks nest (D3D8; Wine
 	/// counts them): each unlockBuffer ends the innermost outstanding lock.
+	/// At most MAX_BUFFER_LOCKS (16) are outstanding per buffer; a deeper
+	/// lock fails (D3D8 has no limit; the engine never nests).
 	/// A draw from a locked buffer is the caller's error, as in D3D8.
 	virtual void *lockBuffer(BufferHandle buffer, uint32_t offset, uint32_t size, uint32_t flags) = 0;
 	virtual void unlockBuffer(BufferHandle buffer) = 0;

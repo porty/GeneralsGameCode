@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <vector>
 
 namespace rb
@@ -108,6 +109,7 @@ struct Texture
 	std::vector<uint32_t> depth;	// 24-bit
 	std::vector<uint8_t> stencil;
 	bool isDepth;
+	uint64_t charge;	// against the device's memory budget (textureCharge)
 
 	Level &level(uint32_t face, uint32_t l) { return levels[face * levelCount + l]; }
 	const Texel *decoded(uint32_t face, uint32_t l)
@@ -129,6 +131,7 @@ struct Buffer
 {
 	BufferDesc desc;
 	std::vector<uint8_t> bytes;
+	uint32_t locks;		// outstanding (they nest, up to MAX_BUFFER_LOCKS)
 };
 
 struct Shader
@@ -136,6 +139,46 @@ struct Shader
 	bool pixel;
 	std::vector<uint32_t> tokens;
 };
+
+/// A handle number's slot in a resource table: charged when issued, never
+/// released (handles are not reused, so the tables keep destroyed slots).
+const uint64_t kHandleSlot = sizeof(void *);
+/// Triangles transformed together: the draw scratch holds at most 3 * this
+/// many vertices (a list's), whatever a draw's count.
+const uint32_t kBatchTriangles = 4096;
+
+/// The memory a texture of DESC (levels and depth already settled) holds:
+/// its levels' storage and decoded caches (every face), their records, the
+/// texture's bookkeeping; a depth-stencil surface's 24-bit depth and 8-bit
+/// stencil. False when a level's pitch or slice pitch does not fit in 32
+/// bits (LockedBox carries them) or the total exceeds LIMIT; nothing wraps.
+bool textureCharge(const TextureDesc &desc, bool isDepth, uint32_t faces, uint64_t limit, uint64_t &charge)
+{
+	uint64_t total = validate::RESOURCE_OVERHEAD;
+	if (isDepth)
+	{
+		if (!validate::addProduct(total, uint64_t(desc.width) * desc.height, sizeof(uint32_t) + sizeof(uint8_t), limit))
+			return false;
+		charge = total;
+		return true;
+	}
+	const uint64_t unitBytes = formatBytes(desc.format);
+	const bool compressed = formatIsCompressed(desc.format);
+	for (uint32_t l = 0; l < desc.levels; ++l)
+	{
+		const uint64_t w = std::max(1u, desc.width >> l), h = std::max(1u, desc.height >> l), d = std::max(1u, desc.depth >> l);
+		const uint64_t pitch = (compressed ? (w + 3) / 4 : w) * unitBytes;	// below 2^37
+		const uint64_t rows = compressed ? (h + 3) / 4 : h;
+		if (pitch > 0xffffffffu || rows > 0xffffffffu / pitch)
+			return false;
+		if (!validate::addProduct(total, pitch * rows, d * faces, limit)		// storage
+			|| !validate::addProduct(total, w * h, d * faces * sizeof(Texel), limit)	// decoded cache (w * h < 2^64)
+			|| !validate::addProduct(total, sizeof(Level), faces, limit))
+			return false;
+	}
+	charge = total;
+	return true;
+}
 
 /// A transformed vertex. Before projection x, y, z, w are clip space; the
 /// texture coordinates are per stage, after generation and transform.
@@ -185,9 +228,10 @@ bool renderable(const Texture *t)
 class SoftwareDeviceImpl final : public SoftwareDevice
 {
 public:
-	SoftwareDeviceImpl(uint32_t width, uint32_t height, const Caps &caps)
-		: m_caps(caps)
+	SoftwareDeviceImpl(uint32_t width, uint32_t height, const Caps &caps, uint64_t budget)
+		: m_caps(caps), m_budget(budget)
 	{
+		m_batch.reserve(3 * kBatchTriangles);	// the draw scratch, once (it may throw: createSoftwareDevice catches)
 		std::memset(&m_adapter, 0, sizeof(m_adapter));
 		std::strcpy(m_adapter.driver, "rb_software");
 		std::strcpy(m_adapter.description, "Render backend software reference (offscreen)");
@@ -211,6 +255,8 @@ public:
 	const SoftwareStats &stats() const override { return m_stats; }
 	void resetStats() override { std::memset(&m_stats, 0, sizeof(m_stats)); }
 	uint32_t presentedFrames() const override { return m_frames; }
+	uint64_t memoryBudget() const override { return m_budget; }
+	uint64_t memoryUsed() const override { return m_used; }
 	SoftwareBindings bindings() const override
 	{
 		SoftwareBindings b = {};
@@ -281,7 +327,7 @@ public:
 			newDepth = createTexture(depth);
 			if (!newDepth.valid())
 			{
-				destroyTexture(newColor);
+				discardNewTexture(newColor);	// its handle number too: a failed reset consumes none
 				return false;
 			}
 		}
@@ -304,7 +350,12 @@ public:
 	void endScene() override { m_inScene = false; }
 	void present() override { ++m_frames; }
 	void setGammaRamp(const GammaRamp &) override {}
-	uint32_t availableTextureMemory() const override { return 256u << 20; }
+	uint32_t availableTextureMemory() const override
+	{
+		return uint32_t(std::min<uint64_t>(m_budget - m_used, 0xffffffffu));
+	}
+	/// What the budget has left: a creation charged more is refused.
+	uint64_t room() const { return m_budget - m_used; }
 	void evictManagedResources() override {}
 
 	// --- Textures ---
@@ -340,44 +391,75 @@ public:
 			desc.levels = full;
 		if (isDepth || (desc.usage & USAGE_RENDERTARGET))
 			desc.levels = 1;
-		std::unique_ptr<Texture> t(new Texture);
-		t->desc = desc;
-		t->isDepth = isDepth;
-		t->faces = desc.type == TextureType::Cube ? 6 : 1;
-		t->levelCount = desc.levels;
-		t->lod = 0;
-		if (isDepth)
+		const uint32_t faces = desc.type == TextureType::Cube ? 6 : 1;
+		// Charged before anything is allocated: the sizes are the arguments'.
+		uint64_t charge = 0;
+		if (room() < kHandleSlot || !textureCharge(desc, isDepth, faces, room() - kHandleSlot, charge))
 		{
-			t->depth.assign(size_t(desc.width) * desc.height, 0xffffff);
-			t->stencil.assign(size_t(desc.width) * desc.height, 0);
+			++m_stats.budgetRefusals;
+			return TextureHandle{ 0 };
+		}
+		try
+		{
+			std::unique_ptr<Texture> t(new Texture);
+			t->desc = desc;
+			t->isDepth = isDepth;
+			t->faces = faces;
+			t->levelCount = desc.levels;
+			t->lod = 0;
+			t->charge = charge;
+			if (isDepth)
+			{
+				t->depth.assign(size_t(desc.width) * desc.height, 0xffffff);
+				t->stencil.assign(size_t(desc.width) * desc.height, 0);
+			}
+			else
+			{
+				t->levels.resize(size_t(t->faces) * desc.levels);
+				for (uint32_t f = 0; f < t->faces; ++f)
+					for (uint32_t l = 0; l < desc.levels; ++l)
+					{
+						Level &lv = t->level(f, l);
+						lv.width = std::max(1u, desc.width >> l);
+						lv.height = std::max(1u, desc.height >> l);
+						lv.depth = std::max(1u, desc.depth >> l);
+						// Both fit in 32 bits (textureCharge).
+						if (formatIsCompressed(desc.format))
+						{
+							lv.pitch = std::max(1u, (lv.width + 3) / 4) * formatBytes(desc.format);
+							lv.slicePitch = lv.pitch * std::max(1u, (lv.height + 3) / 4);
+						}
+						else
+						{
+							lv.pitch = lv.width * formatBytes(desc.format);
+							lv.slicePitch = lv.pitch * lv.height;
+						}
+						lv.bytes.assign(size_t(lv.slicePitch) * lv.depth, 0);
+						lv.decodedValid = false;
+						lv.locked = false;
+					}
+			}
+			m_textures.push_back(std::move(t));	// the last step that may throw: nothing is kept before it
+		}
+		catch (const std::bad_alloc &)
+		{
+			++m_stats.allocationFailures;
+			return TextureHandle{ 0 };
+		}
+		m_used += charge + kHandleSlot;
+		return TextureHandle{ uint32_t(m_textures.size() - 1) };
+	}
+	/// Undoes the creation of H, the texture created last (nothing bound it):
+	/// its charge and its handle number are given back.
+	void discardNewTexture(TextureHandle h)
+	{
+		if (h.id + 1 == m_textures.size() && m_textures.back())
+		{
+			m_used -= m_textures.back()->charge + kHandleSlot;
+			m_textures.pop_back();
 		}
 		else
-		{
-			t->levels.resize(size_t(t->faces) * desc.levels);
-			for (uint32_t f = 0; f < t->faces; ++f)
-				for (uint32_t l = 0; l < desc.levels; ++l)
-				{
-					Level &lv = t->level(f, l);
-					lv.width = std::max(1u, desc.width >> l);
-					lv.height = std::max(1u, desc.height >> l);
-					lv.depth = std::max(1u, desc.depth >> l);
-					if (formatIsCompressed(desc.format))
-					{
-						lv.pitch = std::max(1u, (lv.width + 3) / 4) * formatBytes(desc.format);
-						lv.slicePitch = lv.pitch * std::max(1u, (lv.height + 3) / 4);
-					}
-					else
-					{
-						lv.pitch = lv.width * formatBytes(desc.format);
-						lv.slicePitch = lv.pitch * lv.height;
-					}
-					lv.bytes.assign(size_t(lv.slicePitch) * lv.depth, 0);
-					lv.decodedValid = false;
-					lv.locked = false;
-				}
-		}
-		m_textures.push_back(std::move(t));
-		return TextureHandle{ uint32_t(m_textures.size() - 1) };
+			destroyTexture(h);
 	}
 	Texture *tex(TextureHandle h) const
 	{
@@ -397,8 +479,11 @@ public:
 			m_renderTarget = m_backBuffer == h ? TextureHandle{ 0 } : m_backBuffer;
 		if (m_depthStencil == h)
 			m_depthStencil = TextureHandle{ 0 };
-		if (h.id < m_textures.size())
+		if (h.id < m_textures.size() && m_textures[h.id])
+		{
+			m_used -= m_textures[h.id]->charge;
 			m_textures[h.id].reset();
+		}
 	}
 	TextureDesc textureDesc(TextureHandle h) const override
 	{
@@ -510,12 +595,29 @@ public:
 	// --- Buffers ---
 	BufferHandle createBuffer(const BufferDesc &desc) override
 	{
-		if (desc.size == 0)
+		if (!validate::bufferDesc(desc))
 			return BufferHandle{ 0 };
-		std::unique_ptr<Buffer> b(new Buffer);
-		b->desc = desc;
-		b->bytes.assign(desc.size, 0);
-		m_buffers.push_back(std::move(b));
+		// Charged before anything is allocated (a 4 GiB size is refused here).
+		const uint64_t charge = validate::bufferCharge(desc);
+		if (charge + kHandleSlot > room())
+		{
+			++m_stats.budgetRefusals;
+			return BufferHandle{ 0 };
+		}
+		try
+		{
+			std::unique_ptr<Buffer> b(new Buffer);
+			b->desc = desc;
+			b->bytes.assign(desc.size, 0);
+			b->locks = 0;
+			m_buffers.push_back(std::move(b));	// the last step that may throw
+		}
+		catch (const std::bad_alloc &)
+		{
+			++m_stats.allocationFailures;
+			return BufferHandle{ 0 };
+		}
+		m_used += charge + kHandleSlot;
 		return BufferHandle{ uint32_t(m_buffers.size() - 1) };
 	}
 	Buffer *buf(BufferHandle h) const { return h.id < m_buffers.size() ? m_buffers[h.id].get() : nullptr; }
@@ -529,8 +631,11 @@ public:
 			m_stream = BufferHandle{ 0 };
 		if (m_indices == h)
 			m_indices = BufferHandle{ 0 };
-		if (h.id < m_buffers.size())
+		if (h.id < m_buffers.size() && m_buffers[h.id])
+		{
+			m_used -= validate::bufferCharge(m_buffers[h.id]->desc);
 			m_buffers[h.id].reset();
+		}
 	}
 	BufferDesc bufferDesc(BufferHandle h) const override
 	{
@@ -538,16 +643,23 @@ public:
 		return b ? b->desc : BufferDesc();
 	}
 	/// Buffer locks nest (D3D8; Wine counts them): a second lock of a locked
-	/// buffer succeeds, each unlock ends one. DISCARD | READONLY is refused.
+	/// buffer succeeds, each unlock ends one, up to MAX_BUFFER_LOCKS deep.
+	/// DISCARD | READONLY is refused.
 	void *lockBuffer(BufferHandle h, uint32_t offset, uint32_t size, uint32_t flags) override
 	{
 		Buffer *b = buf(h);
 		if (!b || offset > b->desc.size || (size && size > b->desc.size - offset)
-			|| (flags & (LOCK_DISCARD | LOCK_READONLY)) == (LOCK_DISCARD | LOCK_READONLY))
+			|| (flags & (LOCK_DISCARD | LOCK_READONLY)) == (LOCK_DISCARD | LOCK_READONLY) || b->locks >= MAX_BUFFER_LOCKS)
 			return nullptr;
+		++b->locks;
 		return b->bytes.data() + offset;
 	}
-	void unlockBuffer(BufferHandle) override {}
+	void unlockBuffer(BufferHandle h) override
+	{
+		Buffer *b = buf(h);
+		if (b && b->locks)
+			--b->locks;
+	}
 
 	// --- Shaders: kept, never executed (caps report version 0) ---
 	// The token arrays are parsed within their lengths before anything is
@@ -569,16 +681,35 @@ public:
 		uint32_t length = 0;
 		if (!validate::functionTokens(function, count, pixel, length))
 			return ShaderHandle{ 0 };
-		std::unique_ptr<Shader> s(new Shader);
-		s->pixel = pixel;
-		s->tokens.assign(function, function + length);
-		m_shaders.push_back(std::move(s));
+		const uint64_t charge = shaderCharge(length);
+		if (charge + kHandleSlot > room())
+		{
+			++m_stats.budgetRefusals;
+			return ShaderHandle{ 0 };
+		}
+		try
+		{
+			std::unique_ptr<Shader> s(new Shader);
+			s->pixel = pixel;
+			s->tokens.assign(function, function + length);
+			m_shaders.push_back(std::move(s));	// the last step that may throw
+		}
+		catch (const std::bad_alloc &)
+		{
+			++m_stats.allocationFailures;
+			return ShaderHandle{ 0 };
+		}
+		m_used += charge + kHandleSlot;
 		return ShaderHandle{ uint32_t(m_shaders.size() - 1) };
 	}
+	static uint64_t shaderCharge(size_t tokens) { return uint64_t(tokens) * 4 + validate::RESOURCE_OVERHEAD; }
 	void destroyShader(ShaderHandle h) override
 	{
-		if (h.id && h.id < m_shaders.size())
+		if (h.id && h.id < m_shaders.size() && m_shaders[h.id])
+		{
+			m_used -= shaderCharge(m_shaders[h.id]->tokens.size());
 			m_shaders[h.id].reset();
+		}
 		if (m_vertexShader == h)
 			m_vertexShader = ShaderHandle{ 0 };
 		if (m_pixelShader == h)
@@ -612,7 +743,16 @@ public:
 		Texture *t = tex(h);
 		if (!t || t->isDepth || !rgba || width != t->desc.width || height != t->desc.height)
 			return false;
-		const Texel *texels = t->decoded(0, 0);
+		const Texel *texels = nullptr;
+		try
+		{
+			texels = t->decoded(0, 0);	// charged at creation; the allocation may still fail
+		}
+		catch (const std::bad_alloc &)
+		{
+			++m_stats.allocationFailures;
+			return false;
+		}
 		for (size_t i = 0; i < size_t(width) * height; ++i)
 			for (int c = 0; c < 4; ++c)
 				rgba[i * 4 + c] = quantize8(texels[i].c[c]);
@@ -683,7 +823,8 @@ private:
 	bool beginRaster(PrimitiveType type, uint32_t count);
 	void prepareDraw();
 	void transformVertex(const uint8_t *src, Vtx &out);
-	void drawTriangles(PrimitiveType type, uint32_t count, const std::vector<const Vtx *> &verts);
+	template <class Fetch> void drawBatched(PrimitiveType type, uint32_t count, Fetch fetch);
+	void drawTriangles(PrimitiveType type, uint64_t first, uint32_t count, const Vtx *v, const Vtx *fan0);
 	void clipAndRasterize(const Vtx *a, const Vtx *b, const Vtx *c, const Vtx *flatSource);
 	void rasterize(const ScreenVtx *v, const float *flatDiffuse, const float *flatSpecular);
 	void shadePixel(int px, int py, const double l[3], const ScreenVtx *v, const double grad[2][3],
@@ -691,6 +832,9 @@ private:
 	void sampleStage(uint32_t stage, const float coord[4], const float dcdx[4], const float dcdy[4], float out[4]);
 
 	Caps m_caps;
+	uint64_t m_budget;
+	uint64_t m_used = 0;
+	std::vector<Vtx> m_batch;	// the draw scratch (kBatchTriangles), reserved once
 	AdapterIdentity m_adapter;
 	PresentParams m_params;
 	SoftwareStats m_stats = {};
@@ -976,18 +1120,19 @@ void SoftwareDeviceImpl::drawPrimitive(PrimitiveType type, uint32_t startVertex,
 		invalidDraw();
 		return;
 	}
-	if (!beginRaster(type, count))
-		return;
-	// n is at most 3 * caps.maxPrimitiveCount and the range lies in the buffer.
-	std::vector<Vtx> storage(n);
-	std::vector<const Vtx *> verts(n);
-	const uint8_t *base = vb->bytes.data() + offset;
-	for (uint64_t i = 0; i < n; ++i)
+	try
 	{
-		transformVertex(base + i * m_stride, storage[i]);
-		verts[i] = &storage[i];
+		if (!beginRaster(type, count))
+			return;
+		// The range lies in the buffer (vertexRange).
+		const uint8_t *base = vb->bytes.data() + offset;
+		const uint32_t stride = m_stride;
+		drawBatched(type, count, [base, stride](uint64_t i) { return base + i * stride; });
 	}
-	drawTriangles(type, count, verts);
+	catch (const std::bad_alloc &)
+	{
+		++m_stats.allocationFailures;	// abandoned (a texel cache or a clip polygon)
+	}
 }
 
 void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, uint32_t vertexCount, uint32_t startIndex, uint32_t count)
@@ -1006,26 +1151,23 @@ void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIn
 		invalidDraw();
 		return;
 	}
-	if (!beginRaster(type, count))
-		return;
-	// Transform each vertex the indices name once. The scratch is sized by
-	// the index count (bounded by the caps), never by vertexCount, which only
-	// the vertex buffer's size bounds. Indices outside [minIndex, minIndex +
-	// vertexCount) are undefined in D3D8; they are transformed like the rest.
-	const unsigned isz = validate::indexSize(ib->desc.kind);
-	std::vector<uint32_t> indices(n);
-	for (uint64_t i = 0; i < n; ++i)
-		indices[i] = validate::readIndex(ib->bytes.data() + (startIndex + i) * isz, isz);
-	std::vector<uint32_t> unique(indices);
-	std::sort(unique.begin(), unique.end());
-	unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
-	std::vector<Vtx> storage(unique.size());
-	for (size_t k = 0; k < unique.size(); ++k)
-		transformVertex(vb->bytes.data() + (uint64_t(m_baseVertex) + unique[k]) * m_stride, storage[k]);
-	std::vector<const Vtx *> verts(n);
-	for (uint64_t i = 0; i < n; ++i)
-		verts[i] = &storage[size_t(std::lower_bound(unique.begin(), unique.end(), indices[i]) - unique.begin())];
-	drawTriangles(type, count, verts);
+	try
+	{
+		if (!beginRaster(type, count))
+			return;
+		// The vertex each index names (indexedDraw checked every one lies in
+		// the buffer), whether or not it lies in [minIndex, minIndex +
+		// vertexCount): D3D8 leaves those undefined (Device.h). The scratch is
+		// the batch's, never sized by an argument.
+		const unsigned isz = validate::indexSize(ib->desc.kind);
+		const uint8_t *indices = ib->bytes.data() + uint64_t(startIndex) * isz, *vertices = vb->bytes.data();
+		const uint64_t base = m_baseVertex, stride = m_stride;
+		drawBatched(type, count, [=](uint64_t i) { return vertices + (base + validate::readIndex(indices + i * isz, isz)) * stride; });
+	}
+	catch (const std::bad_alloc &)
+	{
+		++m_stats.allocationFailures;
+	}
 }
 
 void SoftwareDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, const void *vertices, uint32_t stride)
@@ -1045,37 +1187,66 @@ void SoftwareDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, con
 		invalidDraw();
 		return;
 	}
-	if (!beginRaster(type, count))
-		return;
-	// The caller's memory: (n - 1) * stride + fvfStride bytes are read.
-	std::vector<Vtx> storage(n);
-	std::vector<const Vtx *> verts(n);
-	for (uint64_t i = 0; i < n; ++i)
+	try
 	{
-		transformVertex(static_cast<const uint8_t *>(vertices) + i * stride, storage[i]);
-		verts[i] = &storage[i];
+		if (!beginRaster(type, count))
+			return;
+		// The caller's memory: (n - 1) * stride + fvfStride bytes are read.
+		const uint8_t *base = static_cast<const uint8_t *>(vertices);
+		drawBatched(type, count, [base, stride](uint64_t i) { return base + i * stride; });
 	}
-	drawTriangles(type, count, verts);
+	catch (const std::bad_alloc &)
+	{
+		++m_stats.allocationFailures;
+	}
 }
 
-void SoftwareDeviceImpl::drawTriangles(PrimitiveType type, uint32_t count, const std::vector<const Vtx *> &v)
+/// Draws COUNT triangles of TYPE whose I-th vertex (in the draw's vertex
+/// sequence: a list's 3 per triangle, a strip's or fan's shared ones) is the
+/// FVF vertex at FETCH(I), kBatchTriangles at a time: the scratch is
+/// m_batch's, bounded whatever COUNT is. transformVertex depends only on the
+/// bytes and the state, so a vertex two batches share (a strip's last two, a
+/// fan's first) transforms to the same values in both: batching changes no
+/// pixel.
+template <class Fetch> void SoftwareDeviceImpl::drawBatched(PrimitiveType type, uint32_t count, Fetch fetch)
 {
-	// Flat shading takes the first vertex of a list or strip triangle and the
-	// second vertex of a fan triangle (D3D8). Odd strip triangles swap their
-	// first two vertices to keep the strip's winding.
-	for (size_t i = 0; i < count; ++i)
+	Vtx fan0;
+	if (type == PT_TRIANGLEFAN)
+		transformVertex(fetch(0), fan0);
+	for (uint64_t first = 0; first < count; first += kBatchTriangles)
+	{
+		const uint32_t n = uint32_t(std::min<uint64_t>(kBatchTriangles, count - first));
+		// The batch's vertices: a list's 3n from 3 * first, a strip's n + 2
+		// from first, a fan's n + 1 from first + 1 (its vertex 0 is fan0).
+		const uint64_t base = type == PT_TRIANGLELIST ? 3 * first : type == PT_TRIANGLESTRIP ? first : first + 1;
+		const uint32_t vertices = type == PT_TRIANGLELIST ? 3 * n : type == PT_TRIANGLESTRIP ? n + 2 : n + 1;
+		m_batch.resize(vertices);	// within the capacity reserved at creation: no allocation
+		for (uint32_t k = 0; k < vertices; ++k)
+			transformVertex(fetch(base + k), m_batch[k]);
+		drawTriangles(type, first, n, m_batch.data(), &fan0);
+	}
+}
+
+/// Triangles FIRST to FIRST + COUNT - 1 of a draw, their vertices at V (V[0] is
+/// the batch's first: drawBatched), a fan's vertex 0 at FAN0. Flat shading
+/// takes the first vertex of a list or strip triangle and the second vertex
+/// of a fan triangle (D3D8). Odd strip triangles (by their index in the
+/// draw) swap their first two vertices to keep the strip's winding.
+void SoftwareDeviceImpl::drawTriangles(PrimitiveType type, uint64_t first, uint32_t count, const Vtx *v, const Vtx *fan0)
+{
+	for (uint32_t k = 0; k < count; ++k)
 	{
 		if (type == PT_TRIANGLELIST)
-			clipAndRasterize(v[i * 3], v[i * 3 + 1], v[i * 3 + 2], v[i * 3]);
+			clipAndRasterize(&v[k * 3], &v[k * 3 + 1], &v[k * 3 + 2], &v[k * 3]);
 		else if (type == PT_TRIANGLESTRIP)
 		{
-			if (i & 1)
-				clipAndRasterize(v[i + 1], v[i], v[i + 2], v[i]);
+			if ((first + k) & 1)
+				clipAndRasterize(&v[k + 1], &v[k], &v[k + 2], &v[k]);
 			else
-				clipAndRasterize(v[i], v[i + 1], v[i + 2], v[i]);
+				clipAndRasterize(&v[k], &v[k + 1], &v[k + 2], &v[k]);
 		}
 		else
-			clipAndRasterize(v[0], v[i + 1], v[i + 2], v[i + 1]);
+			clipAndRasterize(fan0, &v[k], &v[k + 1], &v[k]);
 	}
 }
 
@@ -2122,13 +2293,20 @@ Caps softwareDefaultCaps()
 	return c;
 }
 
-std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps)
+std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps, uint64_t memoryBudget)
 {
 	const Caps c = caps ? *caps : softwareDefaultCaps();
-	std::unique_ptr<SoftwareDeviceImpl> d(new SoftwareDeviceImpl(width, height, c));
-	if (!d->created())
-		return nullptr;
-	return std::unique_ptr<SoftwareDevice>(d.release());
+	try
+	{
+		std::unique_ptr<SoftwareDeviceImpl> d(new SoftwareDeviceImpl(width, height, c, memoryBudget));
+		if (!d->created())
+			return nullptr;
+		return std::unique_ptr<SoftwareDevice>(d.release());
+	}
+	catch (const std::bad_alloc &)
+	{
+		return nullptr;	// the device's own tables or scratch
+	}
 }
 
 } // namespace rb

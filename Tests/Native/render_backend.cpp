@@ -16,9 +16,14 @@
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <cstring>
 #include <fstream>
@@ -29,6 +34,34 @@
 #include <vector>
 
 using namespace rb;
+
+// Allocation failure injection (--hostile alloc-failure): the test's own
+// operator new, which throws std::bad_alloc for the allocation numbered
+// s_failAt after arming (counted in s_allocs) and is plain malloc otherwise.
+// Works under ASan, where an address-space limit cannot be used.
+namespace
+{
+long s_failAt = -1;
+long s_allocs = 0;
+bool s_injected = false;
+}
+
+void *operator new(std::size_t n)
+{
+	if (s_failAt >= 0 && s_allocs++ == s_failAt)
+	{
+		s_injected = true;
+		throw std::bad_alloc();
+	}
+	if (void *p = std::malloc(n ? n : 1))
+		return p;
+	throw std::bad_alloc();
+}
+void *operator new[](std::size_t n) { return operator new(n); }
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 
 namespace
 {
@@ -1572,6 +1605,391 @@ void hostileIndexedDigest()
 	}
 }
 
+void hostileMemoryBudget()
+{
+	// Batch 30: createBuffer({size = UINT32_MAX}) allocated 4 GiB (std::bad_alloc
+	// escaped under a 256 MiB address-space limit), the recorder a second copy.
+	auto d = device(16, 16);
+	const uint64_t used = d->memoryUsed();
+	const BufferDesc huge = { BufferKind::Vertex, 0xffffffffu, 0, kTL, POOL_DEFAULT };
+	const BufferDesc small = { BufferKind::Vertex, 60, 0, kTL, POOL_DEFAULT };
+	const BufferHandle h0 = d->createBuffer(huge), s0 = d->createBuffer(small);
+	check(!h0.valid() && s0.id == 1 && d->stats().budgetRefusals == 1 && d->memoryUsed() == used + 60 + 1024 + sizeof(void *)
+		&& d->availableTextureMemory() == uint32_t(d->memoryBudget() - d->memoryUsed()),
+		"a 4 GiB buffer is refused by the default budget before any allocation; the refusal consumes no handle");
+	Recorder rec(*d);
+	const BufferHandle h1 = rec.createBuffer(huge), s1 = rec.createBuffer(small);
+	check(!h1.valid() && s1.id == 2 && rec.copyBytes() == 60 + 1024 && d->stats().budgetRefusals == 2,
+		"the recorder copies nothing beyond its budget, the target's budget refuses the call, no handle is consumed");
+	// The caps' largest textures: their storage and texel caches exceed 256 MiB.
+	TextureDesc big = {};
+	big.type = TextureType::Texture2D;
+	big.width = big.height = 4096;
+	big.depth = 1;
+	big.format = FMT_A8R8G8B8;
+	TextureDesc cube = big, volume = big;
+	cube.type = TextureType::Cube;
+	cube.format = FMT_DXT1;
+	volume.type = TextureType::Volume;
+	volume.width = volume.height = volume.depth = 256;
+	const uint64_t before = d->memoryUsed();
+	check(!d->createTexture(big).valid() && !rec.createTexture(cube).valid() && !d->createTexture(volume).valid()
+		&& d->stats().budgetRefusals == 5 && d->memoryUsed() == before,
+		"4096x4096 A8R8G8B8 with mipmaps, a 4096 DXT1 cube, a 256^3 volume: refused by the budget, nothing held");
+	// Caps without limits: pitches beyond 32 bits, products beyond 64.
+	Caps unlimited = softwareDefaultCaps();
+	unlimited.maxTextureWidth = unlimited.maxTextureHeight = unlimited.maxVolumeExtent = 0xffffffffu;
+	auto wide = createSoftwareDevice(4, 4, &unlimited);
+	TextureDesc w1 = big, w2 = big, w3 = volume;
+	w1.width = w1.height = 0xffffffffu;
+	w1.format = FMT_A8R8G8B8;
+	w2.width = 0x40000000u;
+	w2.height = 1;
+	w2.levels = 1;
+	w3.width = w3.height = w3.depth = 0xffffffffu;
+	w3.format = FMT_DXT5;
+	check(wide && !wide->createTexture(w1).valid() && !wide->createTexture(w2).valid() && !wide->createTexture(w3).valid()
+		&& wide->stats().budgetRefusals == 3, "extents of 2^32 - 1 (caps without limits): refused, no size wraps");
+	// A 64 KiB budget: what fits, what is refused, what a destroy gives back.
+	auto s = createSoftwareDevice(16, 16, nullptr, 64 << 10);
+	uint32_t made = 0;
+	BufferHandle last = { 0 };
+	for (int i = 0; i < 16; ++i)
+	{
+		const BufferHandle b = s->createBuffer(BufferDesc{ BufferKind::Vertex, 8192, 0, kTL, POOL_DEFAULT });
+		made += b.valid();
+		last = b.valid() ? b : last;
+	}
+	const bool within = s->memoryUsed() <= s->memoryBudget() && s->stats().budgetRefusals == 16 - made;
+	s->destroyBuffer(last);
+	const BufferHandle again = s->createBuffer(BufferDesc{ BufferKind::Vertex, 8192, 0, kTL, POOL_DEFAULT });
+	check(s && s->memoryBudget() == (64 << 10) && made > 0 && made < 16 && within && again.id == last.id + 1,
+		"a 64 KiB budget holds some 8 KiB buffers, refuses the rest; a destroy makes room again");
+	std::vector<uint32_t> tokens(MAX_SHADER_TOKENS, 0);
+	tokens[0] = 0xffff0101;
+	tokens.back() = 0x0000ffff;
+	const uint32_t ps[] = { 0xffff0101, 0x0000ffff };
+	const TextureHandle back = s->backBuffer();
+	const bool resetRefused = !s->reset(PresentParams{ 128, 128, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr });
+	check(!s->createPixelShader(tokens.data(), MAX_SHADER_TOKENS).valid() && s->createPixelShader(ps, 2).valid() && resetRefused
+		&& s->backBuffer() == back, "a shader and a reset the budget cannot hold are refused (the back buffer kept); a small shader fits");
+	// Buffer locks nest MAX_BUFFER_LOCKS deep, in the device and the recorder.
+	auto n = device(4, 4);
+	Recorder nr(*n);
+	const BufferHandle nb = nr.createBuffer(small);
+	uint32_t granted = 0;
+	for (uint32_t i = 0; i <= MAX_BUFFER_LOCKS; ++i)
+		granted += nr.lockBuffer(nb, 0, 0, 0) != nullptr;
+	const bool deeper = n->lockBuffer(nb, 0, 0, 0) == nullptr;
+	for (uint32_t i = 0; i < MAX_BUFFER_LOCKS; ++i)
+		nr.unlockBuffer(nb);
+	const bool afterwards = nr.lockBuffer(nb, 0, 0, 0) != nullptr;
+	nr.unlockBuffer(nb);
+	check(granted == MAX_BUFFER_LOCKS && deeper && afterwards, "16 nested buffer locks are granted, a 17th is refused (device and recorder)");
+	// A recorder whose copy budget is below its target's: refused, undone.
+	auto t = device(4, 4);
+	RecorderLimits limits;
+	limits.copyBudget = 4096;
+	Recorder tr(*t, limits);
+	const uint64_t tUsed = t->memoryUsed();
+	const BufferHandle tb = tr.createBuffer(BufferDesc{ BufferKind::Vertex, 8192, 0, kTL, POOL_DEFAULT });
+	check(!tb.valid() && tr.copyBytes() == 0 && t->memoryUsed() == tUsed + sizeof(void *) && !t->bufferDesc(BufferHandle{ 1 }).size,
+		"beyond the recorder's copy budget (smaller than the target's): the target's buffer is destroyed again, the call refused");
+	// The record's budget: lines stop being kept, the stream's digest does not.
+	auto r1 = device(4, 4), r2 = device(4, 4);
+	RecorderLimits tiny;
+	tiny.recordBudget = 4096;
+	Recorder a(*r1, tiny), b(*r2);
+	for (Recorder *r : { &a, &b })
+		for (uint32_t i = 0; i < 300; ++i)
+		{
+			r->setRenderState(RS_ALPHAREF, i);
+			if (i % 10 == 0)
+				r->drawPrimitiveUP(PT_TRIANGLELIST, 1, nullptr, 0);
+		}
+	uint64_t kept = 0;
+	for (const std::string &l : a.lines())
+		kept += l.size() + sizeof(std::string);
+	kept += a.draws().size() * sizeof(DrawRecord);
+	const bool sequences = !a.draws().empty() && a.draws().size() < b.draws().size()
+		&& a.draws().back().sequence == b.draws()[a.draws().size() - 1].sequence
+		&& b.lines()[b.draws().back().sequence].rfind("drawPrimitiveUP", 0) == 0;
+	check(a.truncated() && !b.truncated() && kept <= 4096 && a.lines().size() < b.lines().size() && a.hash() == b.hash()
+		&& b.draws().size() == 30 && sequences,
+		"a 4 KiB record keeps its beginning and says so; hash() still digests the whole stream");
+	a.clearRecord();
+	check(!a.truncated() && a.lines().empty(), "clearRecord restarts a truncated record");
+}
+
+/// The draws of a strip, a fan and a list of COUNT triangles over a 16x16
+/// target, additively (each covered pixel gains its triangle's flat colour),
+/// from user memory: whole, or in SPLIT-triangle pieces (even, so strips keep
+/// their parity). 0 when nothing was drawn or a pixel saturated.
+uint64_t largeDrawImage(PrimitiveType type, uint32_t count, uint32_t split)
+{
+	auto d = device(16, 16);
+	diffuseOnly(*d);
+	d->setRenderState(RS_ALPHABLENDENABLE, 1);
+	d->setRenderState(RS_SRCBLEND, BLEND_ONE);
+	d->setRenderState(RS_DESTBLEND, BLEND_ONE);
+	d->setRenderState(RS_CULLMODE, CULL_CCW);
+	d->setRenderState(RS_SHADEMODE, SHADE_FLAT);
+	d->setFvf(kTL);
+	const uint64_t n = primitiveVertexCount(type, count);
+	std::vector<TLVertex> v(n);
+	for (uint64_t i = 0; i < n; ++i)
+	{
+		// A zigzag one pixel a step (the fan's centre at the top left), the flat
+		// colour 0, 1 or 2 by vertex: the provoking vertex shows, and no pixel
+		// reaches 255 (the sums stay below 100: an equal image is not saturation).
+		const float x = float(i / 2 % 16), y = i % 2 ? 14.0f : 2.0f;
+		const uint64_t every = type == PT_TRIANGLEFAN ? 97 : 7;	// the fan's triangles are large: fewer coloured
+		v[i] = TLVertex{ x, y, 0.5f, 1, i % every ? 0u : i % 2 ? 0x00010101u : 0x00020202u };
+	}
+	if (type == PT_TRIANGLELIST)
+		for (uint64_t i = 0; i < n; i += 3)
+			v[i + 1].y = 14.0f, v[i + 2].x += 1.0f;
+	for (uint32_t first = 0; first < count; first += split)
+	{
+		const uint32_t c = std::min(split, count - first);
+		if (type == PT_TRIANGLEFAN)
+		{
+			std::vector<TLVertex> piece(c + 2);
+			piece[0] = v[0];
+			std::copy(v.begin() + 1 + first, v.begin() + 2 + first + c, piece.begin() + 1);
+			d->drawPrimitiveUP(type, c, piece.data(), sizeof(TLVertex));
+		}
+		else
+			d->drawPrimitiveUP(type, c, v.data() + (type == PT_TRIANGLELIST ? 3 * first : first), sizeof(TLVertex));
+	}
+	const Image img = read(*d);
+	bool saturated = false;
+	for (size_t i = 0; i < img.rgba.size(); i += 4)
+		saturated = saturated || img.rgba[i] == 255;
+	return d->stats().pixelsWritten == 0 || saturated ? 0 : imageHash(img.rgba.data(), img.w, img.h);
+}
+
+void hostileLargeDraws()
+{
+	// Batch 30 sized a draw's scratch by its vertex count: 3 * 0xfffff
+	// vertices of 204 bytes (640 MiB) for a valid draw from a 48 MiB buffer.
+	// Triangles are transformed 4096 at a time now; a draw crossing batches
+	// gives the pixels of the same triangles drawn in pieces below a batch.
+	for (PrimitiveType type : { PT_TRIANGLESTRIP, PT_TRIANGLEFAN, PT_TRIANGLELIST })
+	{
+		const uint64_t whole = largeDrawImage(type, 9000, 9000), pieces = largeDrawImage(type, 9000, 1000);
+		char what[160];
+		std::snprintf(what, sizeof(what), "%s of 9000 triangles (three batches): the image of the same triangles in 1000-triangle draws",
+			primitiveTypeName(type));
+		check(whole != 0 && whole == pieces, what);
+	}
+	// The caps' largest draw from a vertex buffer (all vertices at the origin:
+	// every triangle degenerate, culled after its transform).
+	auto d = device(4, 4);
+	d->setFvf(FVF_XYZRHW);
+	const uint32_t count = d->caps().maxPrimitiveCount;
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, count * 3 * 16, 0, FVF_XYZRHW, POOL_DEFAULT });
+	d->setStreamSource(0, vb, 16);
+	d->drawPrimitive(PT_TRIANGLELIST, 0, count);
+	check(vb.valid() && d->stats().trianglesSubmitted == count && d->stats().trianglesCulled == count && d->stats().invalidDraws == 0
+		&& d->stats().allocationFailures == 0, "0xfffff triangles (3 * 0xfffff vertices) from a 48 MiB buffer: drawn in batches");
+}
+
+/// The sequence the allocation failure sweep repeats: creations, locks,
+/// draws, a read-back and a reset through a recorder, then everything
+/// destroyed. Returns false if an exception left a Device method.
+bool allocationSequence(Recorder &rec, std::vector<TextureHandle> &textures, std::vector<BufferHandle> &buffers,
+	std::vector<ShaderHandle> &shaders, std::vector<uint8_t> &pixels)
+{
+	try
+	{
+		TextureDesc td = {};
+		td.type = TextureType::Texture2D;
+		td.width = td.height = 8;
+		td.depth = 1;
+		td.format = FMT_A8R8G8B8;
+		const TextureHandle t = rec.createTexture(td);
+		const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, 3 * sizeof(TLTVertex), 0, kTLT, POOL_DEFAULT });
+		const BufferHandle ib = rec.createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_DEFAULT });
+		const uint32_t ps[] = { 0xffff0101, 0x0000ffff }, vs[] = { 0xfffe0101, 0x0000ffff };
+		const ShaderHandle p = rec.createPixelShader(ps, 2), v = rec.createVertexShader(kVsDecl, 3, vs, 2);
+		textures.push_back(t);
+		buffers.push_back(vb);
+		buffers.push_back(ib);
+		shaders.push_back(p);
+		shaders.push_back(v);
+		const LockedBox box = rec.lockTexture(t, 0, 0, nullptr, 0);
+		if (box.data)
+			for (uint32_t y = 0; y < 8; ++y)
+				std::memset(static_cast<uint8_t *>(box.data) + y * box.pitch, 0x80, 32);
+		rec.unlockTexture(t, 0, 0);
+		const TLTVertex tri[3] = { { 0, 0, 0.5f, 1, 0xffffffff, 0, 0 }, { 16, 0, 0.5f, 1, 0xffffffff, 1, 0 },
+			{ 0, 16, 0.5f, 1, 0xffffffff, 0, 1 } };
+		if (void *q = rec.lockBuffer(vb, 0, 0, LOCK_DISCARD))
+			std::memcpy(q, tri, sizeof(tri));
+		rec.unlockBuffer(vb);
+		const uint16_t idx[3] = { 0, 1, 2 };
+		if (void *q = rec.lockBuffer(ib, 0, 0, 0))
+			std::memcpy(q, idx, sizeof(idx));
+		rec.unlockBuffer(ib);
+		rec.setFvf(kTLT);
+		rec.setTexture(0, t);
+		rec.setStreamSource(0, vb, sizeof(TLTVertex));
+		rec.setIndices(ib, 0);
+		rec.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+		rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 3, 0, 1);
+		rec.drawPrimitiveUP(PT_TRIANGLELIST, 1, tri, sizeof(TLTVertex));
+		rec.readPixels(rec.backBuffer(), pixels.data(), 16, 16);
+		rec.reset(PresentParams{ 16, 16, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr });
+		for (TextureHandle h : textures)
+			rec.destroyTexture(h);
+		for (BufferHandle h : buffers)
+			rec.destroyBuffer(h);
+		for (ShaderHandle h : shaders)
+			rec.destroyShader(h);
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+void hostileAllocationFailure()
+{
+	// Batch 30 let std::bad_alloc out of every creation, draw and recorder
+	// call. Each allocation of the sequence above fails in turn (the test's
+	// operator new): no exception may leave the device or the recorder, a
+	// failed creation consumes no handle number in the device (the recorder
+	// refuses before forwarding), and afterwards the device holds exactly
+	// its back buffers plus 8 bytes per handle number issued.
+	bool escaped = false, ids = true, memory = true, copies = true;
+	long points = 0;
+	for (long k = 0; k < 100000; ++k)
+	{
+		auto sw = device(16, 16);
+		std::vector<uint8_t> pixels(16 * 16 * 4);
+		std::vector<TextureHandle> textures;
+		std::vector<BufferHandle> buffers;
+		std::vector<ShaderHandle> shaders;
+		textures.reserve(4), buffers.reserve(4), shaders.reserve(4);
+		bool ok;
+		uint64_t used, copyBytes;
+		{
+			Recorder rec(*sw);
+			used = sw->memoryUsed();
+			s_injected = false;
+			s_allocs = 0;
+			s_failAt = k;
+			ok = allocationSequence(rec, textures, buffers, shaders, pixels);
+			s_failAt = -1;
+			copyBytes = rec.copyBytes();
+		}
+		if (!s_injected)
+			break;	// every allocation of the sequence has failed once
+		++points;
+		escaped = escaped || !ok;
+		if (!ok)
+			continue;
+		// The handle numbers issued: the successful creations' (a reset's new
+		// back buffers among them, after the sequence's textures).
+		uint32_t nextTexture = 3, nextBuffer = 1, nextShader = 1, issued = 0;
+		for (TextureHandle h : textures)
+			nextTexture = h.valid() ? h.id + 1 : nextTexture;
+		nextTexture = std::max(nextTexture, std::max(sw->backBuffer().id, sw->depthBuffer().id) + 1);
+		for (BufferHandle h : buffers)
+			nextBuffer = h.valid() ? std::max(nextBuffer, h.id + 1) : nextBuffer;
+		for (ShaderHandle h : shaders)
+			nextShader = h.valid() ? std::max(nextShader, h.id + 1) : nextShader;
+		issued = (nextTexture - 3) + (nextBuffer - 1) + (nextShader - 1);
+		memory = memory && sw->memoryUsed() == used + issued * sizeof(void *);
+		copies = copies && copyBytes == 0;
+		const uint32_t ps[] = { 0xffff0101, 0x0000ffff };
+		TextureDesc td = {};
+		td.type = TextureType::Texture2D;
+		td.width = td.height = td.depth = 1;
+		td.format = FMT_A8R8G8B8;
+		ids = ids && sw->createTexture(td).id == nextTexture && sw->createBuffer(BufferDesc{ BufferKind::Vertex, 4, 0, 0, POOL_DEFAULT }).id == nextBuffer
+			&& sw->createPixelShader(ps, 2).id == nextShader;
+	}
+	std::printf("     %ld allocation(s) failed in turn\n", points);
+	check(points > 20 && !escaped, "no std::bad_alloc leaves the device or the recorder, whichever allocation fails");
+	check(ids, "a creation whose allocation failed consumed no handle number");
+	check(memory && copies, "afterwards the device holds its back buffers and 8 bytes per handle issued; the recorder no copies");
+}
+
+/// The address-space limit the review used, in a child process: the device
+/// and recorder must refuse (or fail and recover), never throw. Not under the
+/// sanitizers, whose shadow memory an RLIMIT_AS does not allow.
+void hostileAddressSpace()
+{
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+	std::printf("     skipped: a sanitizer build (alloc-failure covers it there)\n");
+	return;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+	std::printf("     skipped: a sanitizer build (alloc-failure covers it there)\n");
+	return;
+#endif
+#endif
+	long pages = 0;
+	if (FILE *f = std::fopen("/proc/self/statm", "r"))
+	{
+		if (std::fscanf(f, "%ld", &pages) != 1)
+			pages = 0;
+		std::fclose(f);
+	}
+	std::fflush(stdout);
+	const pid_t pid = fork();
+	if (pid == 0)
+	{
+		const rlim_t limit = rlim_t(pages) * rlim_t(sysconf(_SC_PAGESIZE)) + (rlim_t(256) << 20);
+		const rlimit r = { limit, limit };
+		int failures = setrlimit(RLIMIT_AS, &r) == 0 ? 0 : 100;
+		try
+		{
+			auto d = device(16, 16);
+			Recorder rec(*d);
+			const BufferDesc huge = { BufferKind::Vertex, 0xffffffffu, 0, kTL, POOL_DEFAULT };
+			failures += d->createBuffer(huge).valid() + rec.createBuffer(huge).valid();
+			TextureDesc big = {};
+			big.type = TextureType::Texture2D;
+			big.width = big.height = 4096;
+			big.depth = 1;
+			big.format = FMT_A8R8G8B8;
+			failures += rec.createTexture(big).valid();
+			// The largest draw: its scratch no longer scales with it.
+			const uint32_t count = d->caps().maxPrimitiveCount;
+			rec.setFvf(FVF_XYZRHW);
+			const BufferHandle vb = rec.createBuffer(BufferDesc{ BufferKind::Vertex, count * 3 * 16, 0, FVF_XYZRHW, POOL_DEFAULT });
+			rec.setStreamSource(0, vb, 16);
+			rec.drawPrimitive(PT_TRIANGLELIST, 0, count);
+			failures += !vb.valid() || d->stats().trianglesCulled != count;
+			rec.destroyBuffer(vb);
+			// Fill the budget: refusals (budget or allocation), never a throw.
+			uint32_t made = 0;
+			for (int i = 0; i < 12; ++i)
+				made += d->createBuffer(BufferDesc{ BufferKind::Vertex, 32u << 20, 0, kTL, POOL_DEFAULT }).valid();
+			failures += made == 0 || made == 12;
+			std::printf("     child: %u of 12 32 MiB buffers made; %u budget refusals, %u allocation failures\n", made,
+				d->stats().budgetRefusals, d->stats().allocationFailures);
+		}
+		catch (...)
+		{
+			std::printf("FAIL an exception left the device under the address-space limit\n");
+			failures += 1000;
+		}
+		std::fflush(stdout);
+		_exit(failures > 255 ? 255 : failures);
+	}
+	int status = 0;
+	const bool waited = pid > 0 && waitpid(pid, &status, 0) == pid;
+	if (waited && !WIFEXITED(status))
+		std::printf("     child: killed by signal %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+	check(waited && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		"under a 256 MiB address-space limit (RLIMIT_AS): huge creations refused, the largest draw drawn, the budget filled without a throw");
+}
+
 const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
 	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
@@ -1580,7 +1998,8 @@ const HostileCase kHostile[] = {
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
 	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
 	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
-	{ "shader-tokens", hostileShaderTokens }, { "indexed-digest", hostileIndexedDigest },
+	{ "shader-tokens", hostileShaderTokens }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget },
+	{ "large-draws", hostileLargeDraws }, { "alloc-failure", hostileAllocationFailure }, { "address-space", hostileAddressSpace },
 };
 
 void testHostileArguments(const char *only)

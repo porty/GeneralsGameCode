@@ -204,6 +204,11 @@ enum { MAX_VERTEX_SHADER_CONSTANTS = 96, MAX_PIXEL_SHADER_CONSTANTS = 8 };
 /// instructions and ps.1.x's fewer, comments included (Device.h,
 /// createVertexShader).
 enum { MAX_SHADER_TOKENS = 65536 };
+/// How deep buffer locks nest (Device.h, lockBuffer): a deeper lock fails.
+enum { MAX_BUFFER_LOCKS = 16 };
+/// The memory a device may hold for the resources created through it, by
+/// default (Device.h, "Memory"): 256 MiB.
+const uint64_t DEFAULT_MEMORY_BUDGET = uint64_t(256) << 20;
 
 // D3DTEXTUREOP
 enum TextureOp : uint32_t

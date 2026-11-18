@@ -2,5 +2,5 @@
 # FNV-1a 64 of the 8-bit RGBA image and of the recorded command stream.
 # Regenerate a line with the test's --update (see docs/renderer-backend-design.md).
 composite 69054d2d8f30298b deac513c4d98649e
-retail_zh_PMFireHydrt e3380c8614ff579f 52aa0279d3912821
-retail_generals_PMFireHydrt2 9f5d99f8a7f91daa cc2cfaad9ec1d023
+retail_zh_PMFireHydrt e3380c8614ff579f f1b69c191f66e5e8
+retail_generals_PMFireHydrt2 9f5d99f8a7f91daa 6616450cc02a4e7e

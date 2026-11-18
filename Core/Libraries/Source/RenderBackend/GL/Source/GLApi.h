@@ -366,6 +366,12 @@ struct GLApi
 #undef RB_GL_DECLARE
 	bool check = false;			// glGetError after every call
 	uint32_t errors = 0;		// errors glGetError reported
+	/// Test-only (GLDevice::injectGLError): the call named injectName after
+	/// injectSkip more is not made and reports GL_OUT_OF_MEMORY.
+	const char *injectName = nullptr;
+	uint32_t injectSkip = 0;
+	uint32_t injected = 0;		// injected errors not yet drained
+	bool injectNow(const char *name);
 	char firstError[128] = {};	// the first: "name: 0x0502"
 	char lastError[128] = {};
 
@@ -380,6 +386,12 @@ template <class R, class... A> inline R Entry<R (RB_GLAPIENTRY *)(A...)>::operat
 {
 	if constexpr (std::is_void<R>::value)
 	{
+		if (api->injectName && api->injectNow(name))
+		{
+			if (api->check)
+				api->drainErrors(name);
+			return;
+		}
 		fn(a...);
 		if (api->check)
 			api->drainErrors(name);

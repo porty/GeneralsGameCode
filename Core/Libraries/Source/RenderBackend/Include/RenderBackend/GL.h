@@ -71,10 +71,12 @@ struct GLStats
 	uint32_t programsLinked;		// generated programs compiled and linked
 	uint32_t programCacheHits;		// draws whose program was in the cache
 	uint32_t programFailures;		// programs that did not compile or link (their draws are not issued)
+	uint32_t failedProgramDraws;	// draws not issued because their program had failed
 	uint32_t shaderLogs;			// compile or link logs that were not empty
 	uint32_t textureUploads;		// texture levels uploaded
 	uint32_t bufferUploads;			// buffer ranges uploaded
 	uint32_t readbacks;				// render target levels read back
+	uint32_t transferFailures;		// uploads and read-backs GL reported an error for (kept dirty; what needed them abandoned)
 	uint32_t glErrors;				// glGetError reports (checked after every call with GLDeviceOptions::debug)
 	uint32_t debugMessages;			// KHR_debug messages of high or medium severity
 	uint32_t debugMessagesLow;		// of low severity or notifications
@@ -132,6 +134,12 @@ public:
 	virtual std::vector<std::string> messages() const = 0;
 	/// Waits for the GL commands issued so far (glFinish).
 	virtual void finish() = 0;
+
+	// --- Test-only hooks (never needed by a caller) ---
+	/// The (SKIP + 1)-th call of the GL function FUNCTION ("glTexSubImage2D")
+	/// from now is not made and reports GL_OUT_OF_MEMORY, as a driver
+	/// refusing it would.
+	virtual void injectGLError(const char *function, uint32_t skip) = 0;
 };
 
 /// A GL device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a D24S8

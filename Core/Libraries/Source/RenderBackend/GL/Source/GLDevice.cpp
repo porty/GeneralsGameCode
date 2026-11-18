@@ -332,6 +332,12 @@ public:
 	size_t programCount() const override { return m_programs.size(); }
 	std::vector<std::string> messages() const override { return std::vector<std::string>(m_messages.begin(), m_messages.end()); }
 	void finish() override { current(); m_gl.Finish(); }
+	void injectGLError(const char *function, uint32_t skip) override
+	{
+		m_injectName = function ? function : "";
+		m_gl.injectName = m_injectName.c_str();
+		m_gl.injectSkip = skip;
+	}
 
 	// --- Adapter ---
 	const AdapterIdentity &adapterIdentity() const override { return m_adapter; }
@@ -718,6 +724,7 @@ private:
 	TextureHandle m_fboColor = { 0 }, m_fboDepth = { 0 };
 	std::unordered_map<std::string, Program> m_programs;
 	std::deque<std::string> m_messages;
+	std::string m_injectName;
 
 	std::vector<std::unique_ptr<Texture>> m_textures;
 	std::vector<std::unique_ptr<Buffer>> m_buffers;

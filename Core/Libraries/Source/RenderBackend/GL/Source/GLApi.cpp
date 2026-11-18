@@ -49,8 +49,29 @@ bool GLApi::load(void *(*lookup)(const char *name), const char **missing)
 	return *missing == nullptr;
 }
 
+bool GLApi::injectNow(const char *name)
+{
+	if (std::strcmp(name, injectName) != 0)
+		return false;
+	if (injectSkip)
+	{
+		--injectSkip;
+		return false;
+	}
+	injectName = nullptr;
+	++injected;
+	return true;
+}
+
 void GLApi::drainErrors(const char *where)
 {
+	for (; injected; --injected)
+	{
+		++errors;
+		std::snprintf(lastError, sizeof(lastError), "%s: 0x%04x (injected)", where, GL_OUT_OF_MEMORY);
+		if (!firstError[0])
+			std::memcpy(firstError, lastError, sizeof(firstError));
+	}
 	// A lost context reports errors forever: at most a bounded number per call.
 	for (int i = 0; i < 16; ++i)
 	{

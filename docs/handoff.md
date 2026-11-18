@@ -12,9 +12,13 @@ review fixes for batch 31, on this branch), batch 33 (the native D3D8
 compatibility shim, phase 3b stage 1, on the side branch
 `t3/native-d3d8-compat-shim` from 06e25d135) and batch 34 (the merge of
 batch 32 into that branch and the review fixes for batch 33, same branch,
-merged into this one at 2ef93f43c) and batch 34b (the review fixes for
-batch 34, on this branch; numbered 34b beside the stage-2 work on linking
-WW3D2 over the shim, on another branch). Read
+merged into this one at 2ef93f43c), batch 34b (the review fixes for
+batch 34, on this branch), batch 35 (phase 3b stage 2: the renderer linked
+natively and the real DX8Wrapper run over the shim, on the side branch
+`t3/link-ww3d2-native-render` from 2ef93f43c) and batch 35b (its review
+fixes, same branch); batches 35 and 35b were merged into this branch after
+34b (2026-11-19). Batch 36 (the OpenGL backend, side branch
+`t3/opengl-render-backend`) is not merged yet. Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -245,7 +249,63 @@ OpenAL stalled-update test hands off to the refill thread (50 of 50 under
 load). `d3d8_shim_mutants.py` holds 158 mutants (Fable's 70 of batch 34
 included; `--check` verifies its patterns without a build).
 
+Renderer, phase 3b stage 2 (batch 35, side branch
+`t3/link-ww3d2-native-render`; renderer-backend-design.md section 9, "The
+link of the renderer", "The real renderer over the shim", "The W3D device
+layer"): the 47 missing symbols are closed (the shim's Win32 window / GDI
+with a built-in bitmap font / AVI writer, `RenderBackend/WW3D2Native`:
+WWMath's conversions, `RegistryClass`, `DX8WebBrowser`;
+`animatedsoundmgr.cpp` compiled natively; the W3D pool from the engine or
+WWStub) and both renderer libraries link whole natively
+(`native_ww3d2_link_*`). `native_retail_{zh,generals}_ww3d2_render` draw the
+retail fire hydrant through WW3D2 itself (WW3D::Init, Set_Render_Device,
+WW3DAssetManager through W3DFileSystem, a scene, a camera, Begin_Render /
+Render / End_Render) and the real DX8Wrapper over the shim and a recorded
+software device, in GCC -O2 and debug ASan trees (no assertion), and
+compare it with the synthetic render in-process: same draw, statistics and
+silhouette; the only pixel-changing state is WW3D's default point mip
+filter, and with its trilinear filter the frame equals the synthetic image
+exactly; new pins `retail_*_ww3d2_*`. Running the renderer found 64-bit
+engine bugs no compile check had (fixed natively, Windows tokens and line
+numbers unchanged): two 64-bit layout bugs (`ddsfile.h`'s DDS header size,
+WWLib `ObjectPoolClass` overlapping its block link), a `void *` deleted
+(WWLib `Buffer`: undefined everywhere, GCC's scalar delete), a port
+decision revisited (`ThreadClass`'s native abort on the texture loader's
+priority) and GCC's strict aliasing dropping DX8Wrapper's light colour
+(`-fno-strict-aliasing` on the renderer, as MinGW; everywhere natively
+since batch 35b). Debug builds leave `sphereobj.cpp` out (a
+stand-in sphere loader). The W3D device layer compiles 96 of 103 units per
+game against the shim (pinned; the rest: browser, Miles, Win32Device).
+
+Batch 35b (same side branch) fixed the batch 35 review's findings: the
+native `RegistryClass` persists to a format of its own (`RTS_REGISTRY_FILE`,
+atomic rewrites, parent keys; the INI backing crashed and lost values);
+the batch 35 engine-text edits are gone: native builds compile **native
+shadows** (`Core/Libraries/Source/NativeShadow`: derived copies of engine
+files with their 64-bit fixes, generated at configure, checked by
+`native_shadow_sources`), now also for `TARGA.h` (every `.tga` was refused
+natively), `wwmath.h`'s `Is_Valid_*` and `FramGrab.cpp`;
+`-fno-strict-aliasing` on every native unit (no CRC pin moved); the AVI
+writer's lifetimes, links and 4 GiB limit; mutation scripts for the native
+renderer units. When an upstream merge changes a patched engine file,
+`native_shadow_sources` (or configure) says so: look at the patch, then
+record the new hash in `Tests/Native/Data/native_shadow.txt`.
+
 Batches, newest first (details in `headless-milestone.md`):
+
+- 35b (2026-11-19, side branch `t3/link-ww3d2-native-render`): the batch 35
+  review fixes (Fable 5.2, Astra): the registry's own file format, native
+  shadows instead of `#line` edits, `-fno-strict-aliasing` everywhere,
+  Targa / Is_Valid / FrameGrab 64-bit fixes, the AVI writer, UBSan
+  suppressions by exact type, the probe's signal deaths, mutants.
+
+- 35 (2026-11-18, side branch `t3/link-ww3d2-native-render`): the renderer
+  linked natively (47 symbols closed), the real DX8Wrapper drawing the
+  retail hydrant over the shim against the synthetic pin (new pins), five
+  engine bugs fixed Windows-invisibly (two of them 64-bit layout bugs; a
+  `void *` delete, a port decision and an aliasing flag the others), the
+  W3D device layer measured
+  (96 of 103), the shim's Win32 additions mutation-checked.
 
 - 32 (2026-11-18, side branch `t3/native-d3d8-compat-shim`): the native
   D3D8 compatibility shim over `rb::Device` and its seven tests; the

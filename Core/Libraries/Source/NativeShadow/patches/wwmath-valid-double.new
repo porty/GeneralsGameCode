@@ -1,0 +1,2 @@
+	unsigned int bits[2]; __builtin_memcpy(bits, &x, 8); const unsigned int * plong = bits + 1; // native shadow: the double's high 32 bits (little-endian targets)
+	unsigned int exponent = ((*plong) & 0x7FF00000) >> (32-12);

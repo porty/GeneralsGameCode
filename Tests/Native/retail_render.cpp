@@ -58,6 +58,8 @@
 // directory is not on this engine test's path: its windows.h would shadow).
 #include "../../Core/Libraries/Source/RenderBackend/D3D8Shim/Include/D3D8Shim/Budget.h"
 
+#include "retail_render.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -424,7 +426,7 @@ int selfTestDdsLevels()
 
 struct Vertex { float x, y, z, nx, ny, nz, u, v; };
 const uint32_t kFvf = rb::FVF_XYZ | rb::FVF_NORMAL | (1u << rb::FVF_TEXCOUNT_SHIFT);
-const uint32_t kSize = 128;
+const uint32_t kSize = retail_render::kSize;
 
 struct Frame
 {
@@ -433,6 +435,7 @@ struct Frame
 	std::vector<rb::DrawRecord> draws;
 	rb::SoftwareStats stats = {};
 	std::vector<rb::TextureDesc> textures;
+	std::vector<std::string> lines;
 	bool readOk = false, streamWritten = false;
 };
 
@@ -458,14 +461,9 @@ Frame render(const std::vector<Mesh> &meshes, const std::vector<TexImage> &image
 		for (int k = 0; k < 3; ++k)
 			lo[k] = std::min(lo[k], a[k]), hi[k] = std::max(hi[k], b[k]);
 	}
-	const float center[3] = { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
-	const float radius = 0.5f * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2]));
-	const float fov = kFov, dist = radius / sinHalf(fov) * 1.05f;
-	const float dir[3] = { 0.62f, -0.62f, 0.48f };	// W3D is z-up
-	const float eye[3] = { center[0] + dir[0] * dist, center[1] + dir[1] * dist, center[2] + dir[2] * dist };
-	const float up[3] = { 0, 0, 1 };
-	d.setTransform(rb::TS_VIEW, lookAtRH(eye, center, up));
-	d.setTransform(rb::TS_PROJECTION, perspectiveRH(fov, 1.0f, dist - radius * 1.5f > 0.01f ? dist - radius * 1.5f : 0.01f, dist + radius * 1.5f));
+	const retail_render::View view = retail_render::viewFor(lo, hi);
+	d.setTransform(rb::TS_VIEW, lookAtRH(view.eye, view.center, view.up));
+	d.setTransform(rb::TS_PROJECTION, perspectiveRH(kFov, 1.0f, view.zn, view.zf));
 	d.beginScene();
 	d.clear(rb::CLEAR_TARGET | rb::CLEAR_ZBUFFER, 0xff304050, 1.0f, 0, nullptr, 0);
 	d.setRenderState(rb::RS_CULLMODE, cull);
@@ -528,6 +526,7 @@ Frame render(const std::vector<Mesh> &meshes, const std::vector<TexImage> &image
 	frame.imageHash = rb::imageHash(frame.rgba.data(), kSize, kSize);
 	frame.streamHash = d.hash();
 	frame.draws = d.draws();
+	frame.lines = d.lines();
 	frame.stats = sw->stats();
 	frame.streamWritten = streamOut.empty() || d.write(streamOut.c_str());
 	return frame;
@@ -541,6 +540,75 @@ std::string hex(uint64_t v)
 }
 
 } // namespace
+
+namespace retail_render
+{
+
+View viewFor(const float lo[3], const float hi[3])
+{
+	View v;
+	for (int k = 0; k < 3; ++k)
+		v.center[k] = (lo[k] + hi[k]) * 0.5f;
+	const float radius = 0.5f * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2]));
+	const float fov = kFov, dist = radius / sinHalf(fov) * 1.05f;
+	const float dir[3] = { 0.62f, -0.62f, 0.48f };	// W3D is z-up
+	for (int k = 0; k < 3; ++k)
+		v.eye[k] = v.center[k] + dir[k] * dist;
+	v.up[0] = 0, v.up[1] = 0, v.up[2] = 1;
+	v.zn = dist - radius * 1.5f > 0.01f ? dist - radius * 1.5f : 0.01f;
+	v.zf = dist + radius * 1.5f;
+	v.tanHalfFov = tanHalf(fov);
+	return v;
+}
+
+bool renderSynthetic(const std::string &model, Synthetic &out)
+{
+	std::vector<uint8_t> w3d;
+	if (!readGameFile("Art/W3D/" + model + ".W3D", w3d) || w3d.empty())
+		return false;
+	std::vector<Mesh> meshes;
+	for (const Chunk &c : chunks(w3d.data(), w3d.size()))
+		if (c.type == W3D_CHUNK_MESH)
+		{
+			Mesh m;
+			if (!parseMesh(c, m))
+				return false;
+			meshes.push_back(std::move(m));
+		}
+	std::vector<TexImage> images;
+	for (const Mesh &m : meshes)
+	{
+		TexImage img;
+		const std::string tex = m.textureId < m.textures.size() ? m.textures[m.textureId] : std::string();
+		if (tex.empty() || !loadTexture(tex, img))
+			return false;
+		Synthetic::MeshInfo info;
+		info.name = m.name;
+		info.texture = tex;
+		info.textureFile = img.file;
+		info.vertices = m.header.NumVertices;
+		info.triangles = m.header.NumTris;
+		const float a[3] = { m.header.Min.X, m.header.Min.Y, m.header.Min.Z }, b[3] = { m.header.Max.X, m.header.Max.Y, m.header.Max.Z };
+		for (int k = 0; k < 3; ++k)
+			info.min[k] = a[k], info.max[k] = b[k];
+		out.meshes.push_back(info);
+		images.push_back(std::move(img));
+	}
+	if (meshes.empty())
+		return false;
+	const Frame frame = render(meshes, images, rb::CULL_CW, std::string());
+	out.rgba = frame.rgba;
+	out.imageHash = frame.imageHash;
+	out.streamHash = frame.streamHash;
+	out.draws = frame.draws;
+	out.lines = frame.lines;
+	out.stats = frame.stats;
+	return frame.readOk;
+}
+
+} // namespace retail_render
+
+#ifndef RTS_RETAIL_RENDER_LIBRARY
 
 // --- The texture footprint -----------------------------------------------------------
 
@@ -857,3 +925,5 @@ int main(int argc, char **argv)
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
 }
+
+#endif // RTS_RETAIL_RENDER_LIBRARY

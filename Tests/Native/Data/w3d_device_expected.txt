@@ -1,0 +1,29 @@
+# The W3D device library (z_gameenginedevice: Zero Hour, g_gameenginedevice:
+# Generals) measured against the D3D8 shim and the renderer's headers
+# (native_d3d8_shim_{z,g}_gameenginedevice: d3d8_stub_probe.py --shim, each
+# unit -fsyntax-only with its own flags and the shim's include directory
+# first). Not built natively (the build does not attach the shim to these
+# targets; the headless device stands in for them). Every unit not listed
+# must compile; a listed one that starts to compile fails the test until it
+# is removed here (docs/renderer-backend-design.md, section 9, "The W3D
+# device layer").
+#
+# TARGET units N
+z_gameenginedevice units 103
+g_gameenginedevice units 103
+#
+# TARGET UNIT CONFIG REASON
+z_gameenginedevice W3DWebBrowser.cpp all the embedded browser through COM/ATL (CComQIIDPtr, I_ID): no browser natively, as dx8webbrowser.cpp
+z_gameenginedevice MilesAudioManager.cpp all the Miles SDK and DirectSound (dsound.h): natively the OpenAL audio device
+z_gameenginedevice Win32GameEngine.cpp all Win32 and Miles (mss.h's __stdcall prototypes): natively the headless / SDL3 game engine
+z_gameenginedevice Win32LocalFileSystem.cpp all Win32 file finding (WIN32_FIND_DATA): natively StdLocalFileSystem
+z_gameenginedevice Win32OSDisplay.cpp all Win32 message boxes (MB_OK): natively the platform layer
+z_gameenginedevice Win32DIKeyboard.cpp all DirectInput: natively SDL3Keyboard
+z_gameenginedevice Win32Mouse.cpp all Win32 window messages (WM_LBUTTONDOWN): natively SDL3Mouse
+g_gameenginedevice W3DWebBrowser.cpp all the embedded browser through COM/ATL, as Zero Hour's
+g_gameenginedevice MilesAudioManager.cpp all the Miles SDK and DirectSound, as Zero Hour's
+g_gameenginedevice Win32GameEngine.cpp all Win32 and Miles, as Zero Hour's
+g_gameenginedevice Win32LocalFileSystem.cpp all Win32 file finding, as Zero Hour's
+g_gameenginedevice Win32OSDisplay.cpp all Win32 message boxes, as Zero Hour's
+g_gameenginedevice Win32DIKeyboard.cpp all DirectInput, as Zero Hour's
+g_gameenginedevice Win32Mouse.cpp all Win32 window messages, as Zero Hour's

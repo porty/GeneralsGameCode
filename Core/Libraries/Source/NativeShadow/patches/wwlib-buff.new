@@ -1,0 +1,1 @@
+delete [] static_cast<char *>(BufferPtr); /* native shadow: the char array the constructors make (deleting a void * is undefined) */

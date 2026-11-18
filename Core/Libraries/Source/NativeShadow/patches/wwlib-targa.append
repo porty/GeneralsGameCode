@@ -1,0 +1,3 @@
+static_assert(sizeof(TGA2Footer) == 26, "native shadow: a Targa 2.0 file's 26-byte footer");
+static_assert(sizeof(TGA2Extension) == 495, "native shadow: a Targa 2.0 file's 495-byte extension area");
+static_assert(sizeof(TGAHeader) == 18, "native shadow: a Targa file's 18-byte header");

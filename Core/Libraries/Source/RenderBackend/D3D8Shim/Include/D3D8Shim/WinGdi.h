@@ -19,10 +19,9 @@
 // GDI (a wingdi.h subset) for native builds of the renderer: the types,
 // constants and functions the 2D text renderer (render2dsentence.cpp:
 // FontCharsClass draws glyphs into a DIB section with GDI) and the asset
-// manager name. Declared only: there is no native definition yet, so a link
-// of those units names them (docs/renderer-backend-design.md, "The D3D8
-// compatibility shim": the plan is a glyph rasterizer behind these calls,
-// stb_truetype being in the tree already).
+// manager name. Defined natively by Source/WinGdi.cpp: memory DCs, fonts,
+// 24/32-bit DIB sections and text drawn with a built-in bitmap font
+// (D3D8Shim/Window.h; docs/renderer-backend-design.md, section 9).
 
 #pragma once
 

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 // Released by the test; a detached worker reads only these globals after Stop.
@@ -211,6 +212,48 @@ int main() {
         auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 20; ++i) ThreadClass::Switch_Thread();
         if (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(15)) return 8;
+    }
+    // A lowered priority (the texture loader's -4, which DX8Wrapper's device
+    // creation requests) is accepted as a hint natively, before and after
+    // Execute; the worker runs as usual.
+    {
+        TestThread low;
+        low.Set_Priority(-4);
+        auto ready = low.entered.get_future();
+        low.Execute();
+        low.Set_Priority(-4);
+        if (!ready.get() || !low.Is_Running()) return 15;
+        low.Stop();
+    }
+    // A raised priority is a hint natively too: stored, not applied, said
+    // once on stderr (it aborted until batch 35b); the worker runs as usual.
+    {
+        int err[2];
+        if (pipe(err) != 0) return 16;
+        pid_t raise = fork();
+        if (raise < 0) return 16;
+        if (!raise) {
+            dup2(err[1], 2);
+            close(err[0]);
+            TestThread high;
+            high.Set_Priority(1);
+            auto ready = high.entered.get_future();
+            high.Execute();
+            high.Set_Priority(2);
+            if (!ready.get() || !high.Is_Running()) _exit(1);
+            high.Stop();
+            _exit(0);
+        }
+        close(err[1]);
+        std::string said;
+        char b[256];
+        for (ssize_t n; (n = read(err[0], b, sizeof(b))) > 0;) said.append(b, size_t(n));
+        close(err[0]);
+        int raised;
+        if (waitpid(raise, &raised, 0) != raise || !WIFEXITED(raised) || WEXITSTATUS(raised) != 0) return 17;
+        const std::string line = "ThreadClass: native thread priorities are hints; a raised priority is ignored\n";
+        const size_t first = said.find(line);
+        if (first == std::string::npos || said.find(line, first + 1) != std::string::npos) return 18;
     }
     // Self-stop remains a lifecycle violation and aborts.
     pid_t pid=fork();

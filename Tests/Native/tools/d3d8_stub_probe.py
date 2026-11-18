@@ -3,7 +3,7 @@
 
 usage: d3d8_stub_probe.py BUILD_DIR WORK_DIR [--stage N] [--no-pch] [--jobs N] [--d3d8-dir DIR] [--json FILE]
                           [--target z_ww3d2|g_ww3d2] [--max-errors N] [--log-dir DIR]
-                          [--expect FILE] [--excluded A.cpp,B.cpp]
+                          [--expect FILE] [--excluded A.cpp,B.cpp] [--shim DIR]
 
 Compiles (-fsyntax-only) every z_ww3d2 unit with the native flags of a native
 configure (BUILD_DIR/compile_commands.json, as compile_coverage.py does) and
@@ -46,6 +46,17 @@ prints FAIL and exits 1 (a unit that starts compiling means the list is
 updated). --excluded names units the native build leaves out on purpose
 (D3D8Shim.cmake's RTS_D3D8_SHIM_RENDERER_EXCLUDED): they must not be compiled.
 
+A compiler killed by a signal (an out-of-memory kill: GCC's driver reports
+"Killed signal terminated program cc1plus", Clang's "unable to execute
+command" or "failed due to signal"; or the process itself dies of a signal)
+says nothing about the unit: the unit is compiled again, up to 3 more times,
+and a unit still killed then fails the run as an infrastructure error, never
+as "does not compile" (batch 35b). Units are counted once each by source
+file; CMake's own generated units (precompiled-header units, anything in a
+CMakeFiles directory of the build tree) are not source units. --units A.cpp,B.cpp limits the run to
+those units (the unit count is then not checked); --launcher CMD prefixes
+every compiler command (a test's way to simulate a killed compiler).
+
 Nothing here is a port: the stubs are measurement devices. The numbers it
 prints for a stage are the units that compile and the first errors of the
 rest, by category and by name.
@@ -56,6 +67,7 @@ import concurrent.futures
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -175,6 +187,10 @@ UINT D3DXGetFVFVertexSize(DWORD);
 '''
 
 
+# What a compiler driver prints when a signal killed the compiler proper.
+KILLED = re.compile(r'Killed signal terminated program|unable to execute command|failed due to signal|terminated by signal')
+
+
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f:
@@ -227,16 +243,32 @@ def main():
     ap.add_argument('--log-dir')
     ap.add_argument('--expect')
     ap.add_argument('--excluded', default='')
+    ap.add_argument('--shim', help="the D3D8 shim's include directory, put first on each unit's command line "
+                    "(and its windows.h force-included where the unit has no PCH): measures a target the build does not "
+                    "attach the shim to, such as the W3D device library (z_gameenginedevice)")
     ap.add_argument('--no-pch', action='store_true', help="without the target's forced precompiled header "
                     "(z_ww3d2's lists <windows.h>): the units' own includes only")
+    ap.add_argument('--units', default='', help='only these units (basenames, comma-separated); no unit count check')
+    ap.add_argument('--launcher', default='', help='a command put before every compiler command')
+    ap.add_argument('--retries', type=int, default=3, help='compiles again a unit whose compiler a signal killed')
     args = ap.parse_args()
     entries = json.load(open(os.path.join(args.build_dir, 'compile_commands.json')))
     # z_ww3d2's source units: CMake's precompiled-header unit
     # (CMakeFiles/z_ww3d2.dir/cmake_pch.hxx.cxx, which only includes the PCH
     # header) is in compile_commands.json too, but it is no source of the
     # library; counted, it compiled with every no-PCH stage and stage 4.
-    units = [e for e in entries if compile_coverage.target_of(e['command']) == args.target
-             and not os.path.basename(e['file']).startswith('cmake_pch.')]
+    build_dir = os.path.realpath(args.build_dir) + os.sep
+    units, seen = [], set()
+    for e in entries:
+        path = os.path.realpath(os.path.join(e['directory'], e['file']))
+        if (compile_coverage.target_of(e['command']) != args.target or os.path.basename(path).startswith('cmake_pch.')
+                or (path.startswith(build_dir) and os.sep + 'CMakeFiles' + os.sep in path) or path in seen):
+            continue
+        seen.add(path)
+        units.append(e)
+    only = [x for x in args.units.split(',') if x]
+    if only:
+        units = [e for e in units if os.path.basename(e['file']) in only]
     stub = make_stage(args.stage, os.path.abspath(args.work_dir), args.d3d8_dir) if args.stage else None
     os.makedirs(args.work_dir, exist_ok=True)
     pch_dir = tempfile.mkdtemp(dir=os.path.abspath(args.work_dir), prefix='pch.')
@@ -245,19 +277,42 @@ def main():
         cmd = compile_coverage.prepare(e, True, pch_dir, 'nopch' if args.no_pch else 'compile')
         if stub:
             cmd = cmd[:1] + ['-isystem', stub] + cmd[1:]
+        if args.shim:
+            shim = os.path.abspath(args.shim)
+            # The target's precompiled header includes <windows.h>; where there is
+            # none (--no-pch, or a tree without precompiled headers: the Clang
+            # presets), the shim's is force-included, as D3D8Shim.cmake does for
+            # the renderer.
+            no_pch = args.no_pch or 'cmake_pch.hxx' not in e['command']
+            cmd = cmd[:1] + ['-I', shim] + (['-include', os.path.join(shim, 'windows.h')] if no_pch else []) + cmd[1:]
         if args.max_errors != 1:
             cmd = [('-fmax-errors=%d' % args.max_errors if a == '-fmax-errors=1' else
                     '-ferror-limit=%d' % args.max_errors if a == '-ferror-limit=1' else a) for a in cmd]
-        r = subprocess.run(cmd, cwd=e['directory'], capture_output=True, text=True)
+        if args.launcher:
+            cmd = shlex.split(args.launcher) + cmd
+        killed = 0
+        while True:
+            r = subprocess.run(cmd, cwd=e['directory'], capture_output=True, text=True)
+            if not (r.returncode < 0 or KILLED.search(r.stderr)):
+                break
+            killed += 1
+            if killed > args.retries:
+                return os.path.relpath(e['file'], ROOT), False, 'killed by a signal %d times' % killed, killed
         if args.log_dir and r.returncode != 0:
             os.makedirs(args.log_dir, exist_ok=True)
             with open(os.path.join(args.log_dir, os.path.basename(e['file']) + '.log'), 'w') as f:
                 f.write(r.stderr)
         err = '' if r.returncode == 0 else next((l for l in r.stderr.splitlines() if 'error' in l), r.stderr.strip()[:200])
-        return os.path.relpath(e['file'], ROOT), r.returncode == 0, err
+        return os.path.relpath(e['file'], ROOT), r.returncode == 0, err, killed
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(run, units))
+        attempts = list(pool.map(run, units))
+    # A unit whose compiler a signal killed every time: no result.
+    lost = [(rel, n) for rel, _, _, n in attempts if n > args.retries]
+    for rel, good, _, n in attempts:
+        if 0 < n <= args.retries:
+            print('note: %s: the compiler was killed by a signal %d time(s); compiled again' % (rel, n))
+    results = [(rel, good, err) for rel, good, err, n in attempts if n <= args.retries]
     ok = sum(1 for _, good, _ in results if good)
     cats, names = collections.Counter(), collections.Counter()
     for rel, good, err in results:
@@ -277,6 +332,10 @@ def main():
     excluded = [x for x in args.excluded.split(',') if x]
     if excluded:
         print('excluded natively (not compiled): %s' % ', '.join(excluded))
+    if lost:
+        print('d3d8_shim_ww3d2: FAIL: infrastructure error, not a compile result: %s' % '; '.join(
+            '%s: the compiler was killed by a signal %d times' % (rel, n) for rel, n in lost))
+        return 1
     if not args.expect:
         return 0
     debug = {os.path.relpath(e['file'], ROOT): '-DRTS_DEBUG' in e['command'] for e in units}
@@ -308,9 +367,11 @@ def main():
             problems.append('%s does not compile: %s' % (rel, err))
     present = {os.path.basename(r) for r, _, _ in results}
     for unit in expected:
-        if unit not in present:
+        if unit not in present and not only:
             problems.append('%s is listed but is no unit of %s' % (unit, args.target))
-    if total is None:
+    if only:
+        pass
+    elif total is None:
         problems.append('%s lists no unit count for %s' % (os.path.basename(args.expect), args.target))
     elif len(results) + len(excluded) != total:
         problems.append('%d units compiled and %d excluded, %d expected: a unit appeared or went missing' % (

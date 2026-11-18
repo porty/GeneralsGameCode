@@ -4,3 +4,5 @@
 composite 69054d2d8f30298b deac513c4d98649e
 retail_zh_PMFireHydrt e3380c8614ff579f f1b69c191f66e5e8
 retail_generals_PMFireHydrt2 9f5d99f8a7f91daa 6616450cc02a4e7e
+retail_zh_ww3d2_PMFireHydrt b8ab717e71dc4eb5 1673a19aef97fb4b
+retail_generals_ww3d2_PMFireHydrt2 ef5faeaf6a2af481 86f10c57517c832c

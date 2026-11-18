@@ -1,0 +1,1 @@
+static_assert(sizeof(LegacyDDSURFACEDESC2) == 124, "native shadow: LegacyDDSURFACEDESC2 is a .dds file's 124-byte header");

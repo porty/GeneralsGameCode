@@ -9,16 +9,19 @@ these mutants are killed, not that the tests kill every change. It holds
 (2) each batch 34 fix reverted alone ('batch 34 ...'), (3) Fable 5.2's 70
 independent mutants of batch 34 (the review's mymut.py and mymut2.py, once in /var/tmp/rv34f/mm;
 'fable34': deleted checks, swapped conditions, dropped state resets and
-references), with their patterns brought up to the current source, and
-(4) each batch 34b fix reverted alone ('batch 34b ...'). Not covered:
+references), with their patterns brought up to the current source,
+(4) each batch 34b fix reverted alone ('batch 34b ...'), and (5) the batch 35
+Win32 additions (window, GDI, bitmap font, AVIFile: 'batch 35 ...' and
+'batch 35b ...'). Not covered:
 generated operator mutants (every comparison, every constant), the backend
 (render_backend_mutants.py), D3DX's filters' arithmetic beyond the
 hand-worked values. The render backend is built once, unmutated; for every
 mutant the shim's units and native_d3d8_shim_test (d3d8_shim.cpp,
 d3d8_shim_inject.cpp, alloc_inject.cpp) are built in a scratch directory and
-the test runs in its four modes (--unit, --composite, --wrapper, --inject); a
-mutant is killed when a mode fails (a FAIL line, a sanitizer report, a nonzero
-exit, a crash or a timeout).
+the test runs in its four modes (--unit, --composite, --wrapper, --inject),
+and native_d3d8_shim_win32's program (d3d8_shim_win32.cpp, batch 35: the
+'win32' mode) runs too; a mutant is killed when a mode fails (a FAIL line, a
+sanitizer report, a nonzero exit, a crash or a timeout).
 The table names the modes expected to kill each one; the run fails when a
 mutant survives, when an expected mode does not kill it, or when the unmutated
 copy does not pass. Mutants marked 'none' are equivalent (no test can tell
@@ -56,7 +59,8 @@ SHIM = os.path.join(rbm.LIB, 'D3D8Shim')
 TEST = os.path.join(rbm.TESTS, 'd3d8_shim.cpp')
 TEST_EXTRA = [os.path.join(rbm.TESTS, 'd3d8_shim_inject.cpp'), os.path.join(rbm.TESTS, 'alloc_inject.cpp')]
 GOLDEN = rbm.GOLDEN
-UNITS = ['Direct3D8', 'Device8', 'Resources8', 'Formats', 'D3DX8', 'D3DXAssemble', 'Win32']
+UNITS = ['Direct3D8', 'Device8', 'Resources8', 'Formats', 'D3DX8', 'D3DXAssemble', 'Win32', 'WinUser', 'WinGdi', 'BitmapFont', 'Vfw']
+WIN32_TEST = os.path.join(rbm.TESTS, 'd3d8_shim_win32.cpp')
 BUDGET = '12884901888ull'	# RTS_D3D8_SHIM_DEFAULT_BUDGET (Tests/Native/render_backend.cmake)
 
 DV = 'Source/Device8.cpp'
@@ -69,9 +73,14 @@ WB = 'Include/D3D8Shim/WinBase.h'
 SH = 'Include/D3D8Shim/Shim.h'
 BG = 'Include/D3D8Shim/Budget.h'
 OB = 'Source/Objects.h'
+WU = 'Source/WinUser.cpp'
+WG = 'Source/WinGdi.cpp'
+BF = 'Source/BitmapFont.cpp'
+VF = 'Source/Vfw.cpp'
+W32 = 'Source/Win32.cpp'
 
-U, C, R, I = 'unit', 'composite', 'wrapper', 'inject'
-MODES = (U, C, R, I)
+U, C, R, I, W = 'unit', 'composite', 'wrapper', 'inject', 'win32'
+MODES = (U, C, R, I, W)
 
 # name: (origin, [(file, old, new, count)], killers, needs, why)
 #   as render_backend_mutants.py: count is how often OLD occurs (all are
@@ -209,6 +218,69 @@ MUTANTS = [
         '\t// A buffer with an FVF', 1)], {U}, '', 'dynamic managed vertex buffers accepted'),
     ('b34-f7-pointsize-max', 'batch 34 F7', [(DV, '\telse if (state == D3DRS_POINTSIZE_MAX && !m_pointSizeMaxSet)\n\t\tstd::memcpy(value, &caps().maxPointSize, sizeof(DWORD));\n', '', 1)],
      {U}, '', 'D3DRS_POINTSIZE_MAX answers the backend\'s 64'),
+    # Batch 35: the shim's Win32 window, GDI, font, AVIFile and WinBase additions
+    # (native_d3d8_shim_win32, Tests/Native/d3d8_shim_win32.cpp).
+    ('w01-adjust-adds-frame', 'batch 35', [(WU, '\treturn rect ? TRUE : FALSE;\n}', '\tif (rect)\n\t\trect->top -= 20;\n\treturn rect ? TRUE : FALSE;\n}', 1)],
+     {W}, '', 'AdjustWindowRect adds a caption'),
+    ('w02-nomove-ignored', 'batch 35', [(WU, '\tif (!(flags & SWP_NOMOVE))\n', '\tif (true)\n', 1)], {W}, '', 'SWP_NOMOVE ignored'),
+    ('w03-negative-size', 'batch 35', [(WU, 's.width = cx > 0 ? cx : 0', 's.width = cx', 1)], {W}, '', 'a negative width kept'),
+    ('w04-defaulttonull-ignored', 'batch 35', [(WU, '\tif (known || flags != MONITOR_DEFAULTTONULL)\n', '\tif (true)\n', 1)], {W}, '',
+     'an unknown window is on the monitor with MONITOR_DEFAULTTONULL'),
+    ('w05-cbsize-unchecked', 'batch 35', [(WU, ' || info->cbSize < sizeof(MONITORINFO)', '', 1)], {W}, '', 'GetMonitorInfo ignores cbSize'),
+    ('w06-desktop-ignores-modes', 'batch 35', [(WU, '\tif (!c.modes.empty())\n', '\tif (false)\n', 1)], {W}, '', 'the desktop ignores the display mode'),
+    ('w07-iconic', 'batch 35', [(WU, '\t// No native window here is minimized (the platform layer\'s would say).\n\treturn FALSE;',
+        '\treturn TRUE;', 1)], {W}, '', 'IsIconic answers TRUE'),
+    ('g01-glyph-row-offset', 'batch 35', [(WG, 'y + (1 + row) * f.scaleY + dy', 'y + row * f.scaleY + dy', 1)], {W}, '', 'no leading row above the glyph'),
+    ('g02-no-opaque-rect', 'batch 35', [(WG, '\tif ((options & ETO_OPAQUE) && rect)\n', '\tif (false)\n', 1)], {W}, '', 'ETO_OPAQUE does not fill'),
+    ('g03-transparent-ignored', 'batch 35', [(WG, '\tif (d->bkMode == OPAQUE && count > 0)\n', '\tif (count > 0)\n', 1)], {W}, '',
+     'TRANSPARENT fills the cell box'),
+    ('g04-clip-ignored', 'batch 35', [(WG, 'const RECT *clip = (options & ETO_CLIPPED) && rect ? rect : nullptr;', 'const RECT *clip = nullptr;', 1)],
+     {W}, '', 'ETO_CLIPPED ignored'),
+    ('g05-rgb-not-bgr', 'batch 35', [(WG, '\tp[2] = uint8_t(color);			// red', '\tp[2] = uint8_t(color >> 16);			// red', 1)], {W}, '',
+     'red written as blue'),
+    ('g06-delete-selected', 'batch 35', [(WG, '\tif (selectedAnywhere(o))\n\t\treturn FALSE;\n', '', 1)], {W}, '', 'a selected object is deleted'),
+    ('g07-bold-no-column', 'batch 35', [(WG, 'f->bold = f->weight >= FW_SEMIBOLD ? 1 : 0;', 'f->bold = 0;', 1)], {W}, '', 'bold adds no column'),
+    ('g08-no-leading', 'batch 35', [(WG, 'LONG height() const { return 10 * scaleY; }', 'LONG height() const { return 9 * scaleY; }', 1)], {W}, '',
+     'the cell has no leading row'),
+    ('g09-gamma-not-kept', 'batch 35', [(WG, '\tstd::memcpy(g_gamma, ramp, sizeof(g_gamma));\n', '', 1)], {W}, '', 'SetDeviceGammaRamp keeps nothing'),
+    ('g10-extent-ascent', 'batch 35', [(WG, 'size->cy = d->font->height();', 'size->cy = d->font->ascent();', 1)], {W}, '', 'the extent is the ascent'),
+    ('g11-width-ignored', 'batch 35', [(WG, 'f->scaleX = width > 0 ? roundedScale(width, 6) : f->scaleY;', 'f->scaleX = f->scaleY;', 1)], {W}, '',
+     'the width asked for ignored'),
+    ('f01-glyph-a', 'batch 35', [(BF, '".###. #...# #...# #...# ##### #...# #...# ..... .....",	// A', '".###. #...# #...# #...# #...# #...# #...# ..... .....",	// A', 1)],
+     {W}, '', 'A without its bar'),
+    ('v01-frames-not-patched', 'batch 35', [(VF, 'patch32(f, s.avihAt + 16, frames)', 'patch32(f, s.avihAt + 16, 0)', 1)], {W}, '', 'avih frame count 0'),
+    ('v02-idx1-absolute', 'batch 35', [(VF, 'uint32_t(at - stream->moviAt)', 'uint32_t(at)', 1)], {W}, '', 'idx1 offsets from the file start'),
+    ('v03-any-order', 'batch 35', [(VF, '\n\t\t|| start != LONG(stream->index.size()))', ')', 1)], {W}, '', 'frames accepted out of order'),
+    ('v04-rate-scale', 'batch 35', [(VF, 'uint64_t(1000000) * i.dwScale / i.dwRate', 'uint64_t(1000000) / i.dwRate', 1)], {W}, '',
+     'the frame time ignores the scale'),
+    # Batch 35b: the batch 35 review's surviving window / font / GDI kinds, and
+    # the AVI writer's fixes reverted alone (native_d3d8_shim_win32's gdiExact
+    # and aviLifetimes).
+    ('w08-window-rect-at-origin', 'batch 35b', [(WU, 'SetRect(rect, s.x, s.y, s.x + s.width, s.y + s.height);', 'SetRect(rect, 0, 0, s.width, s.height);', 1)],
+     {W}, '', 'GetWindowRect ignores the position'),
+    ('w09-notopmost-ignored', 'batch 35b', [(WU, 'insertAfter == HWND_NOTOPMOST ? false : s.topmost', 's.topmost', 1)], {W}, '',
+     'HWND_NOTOPMOST keeps the window topmost'),
+    ('f02-glyph-b-pixel', 'batch 35b', [(BF, '"####. #...# #...# ####. #...# #...# ####. ..... .....",	// B', '"####. #...# #...# ###.. #...# #...# ####. ..... .....",	// B', 1)],
+     {W}, '', 'one pixel of B'),
+    ('g12-bold-not-drawn', 'batch 35b', [(WG, 'dx < f.scaleX + f.bold;', 'dx < f.scaleX;', 1)], {W}, '', 'bold advances but draws no extra column'),
+    ('g13-bottom-up-as-top-down', 'batch 35b', [(WG, 'const int row = b.topDown ? y : b.height - 1 - y;', 'const int row = y;', 1)], {W}, '',
+     'a bottom-up section written top-down'),
+    ('g14-alpha-untouched', 'batch 35b', [(WG, '\tif (b.bitCount == 32)\n\t\tp[3] = 0;\n', '', 1)], {W}, '', "a 32-bit section's fourth byte left as it was"),
+    ('g15-positive-height-as-character', 'batch 35b', [(WG, 'roundedScale(height, 10)', 'roundedScale(height, 9)', 1)], {W}, '',
+     "a positive height taken as the character's (9 rows)"),
+    ('g16-opaque-box-taller', 'batch 35b', [(WG, 'y + f.height() };', 'y + f.height() + f.scaleY };', 1)], {W}, '', 'the OPAQUE box one row taller'),
+    ('v05-file-release-destroys', 'batch 35b', [(VF, '\treturn file ? releaseFile(file) : 0;', '\tif (file)\n\t{\n\t\tfile->refs = 1;\n\t\treleaseFile(file);\n\t}\n\treturn 0;', 1)],
+     {W}, '', "AVIFileRelease destroys the file and its stream (the stream's reference ignored)"),
+    ('v06-follows-links', 'batch 35b', [(VF, 'O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC', 'O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC', 1)], {W}, '',
+     'AVIFileOpen opens through a link and truncates'),
+    ('v07-no-size-limit', 'batch 35b', [(VF, 'if (at < 0 || uint64_t(at) + chunk + 8 + 16 * (uint64_t(stream->index.size()) + 1) > g_sizeLimit)', 'if (at < 0)', 1)],
+     {W}, '', 'no 4 GiB limit'),
+    ('b01-heap-not-zeroed', 'batch 35', [(WB, '(flags & HEAP_ZERO_MEMORY) ? std::calloc(1, bytes ? bytes : 1) : ', '', 1)], {W}, 'asan',
+     'HEAP_ZERO_MEMORY ignored (fresh pages may be zero: a sanitizer fills allocations)'),
+    ('b02-cmpxchg-always', 'batch 35', [(WB, '\t__atomic_compare_exchange_n(destination, &comparand, exchange, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);\n\treturn comparand;',
+        '\tPVOID old = *destination;\n\t*destination = exchange;\n\treturn old;', 1)], {W}, '', 'InterlockedCompareExchangePointer always exchanges'),
+    ('b03-module-name-length', 'batch 35', [(W32, '\t\treturn size;\n', '\t\treturn DWORD(length);\n', 1)], {W}, '',
+     'GetModuleFileName returns the full length when truncated'),
 ]
 
 
@@ -461,7 +533,17 @@ def build_and_run(name, edits, config, out, backend, test=TEST):
     exe = os.path.join(d, 't_shim')
     if rbm.run(cc + [test] + TEST_EXTRA + objs + [backend, '-ldl', '-o', exe], os.path.join(d, 'build-test.log'), 900) != 0:
         return {'error': 'the test does not build (see %s)' % d}
+    win32 = os.path.join(d, 't_win32')
+    if rbm.run(cc + [WIN32_TEST] + objs + [backend, '-ldl', '-o', win32], os.path.join(d, 'build-win32.log'), 900) != 0:
+        return {'error': 'the Win32 test does not build (see %s)' % d}
+    avi = os.path.join(d, 'win32-files')
+    os.makedirs(avi, exist_ok=True)
     result = {}
+    log = os.path.join(d, W + '.log')
+    start = time.time()
+    rc = rbm.run([win32, avi], log, 600, cwd=d)
+    why = rbm.first_failure(log)
+    result[W] = {'killed': rc != 0 or bool(why), 'rc': rc, 'why': why or ('exit %s' % rc), 'seconds': time.time() - start}
     for mode, args in ((U, ['--unit']), (C, ['--composite', '--golden', GOLDEN]), (R, ['--wrapper']), (I, ['--inject'])):
         log = os.path.join(d, mode + '.log')
         start = time.time()
@@ -515,12 +597,12 @@ def main():
         results = dict(zip([j[0] for j in jobs], pool.map(lambda j: build_and_run(j[0], j[1], a.config, out, backend, os.path.abspath(a.test)), jobs)))
     modes = MODES
     status = 0
-    print('| Mutant | Expected | unit | composite | wrapper | inject | Verdict |')
-    print('| --- | --- | --- | --- | --- | --- | --- |')
+    print('| Mutant | Expected | unit | composite | wrapper | inject | win32 | Verdict |')
+    print('| --- | --- | --- | --- | --- | --- | --- | --- |')
     for name, _, killers, needs, why in jobs:
         r = results[name]
         if 'error' in r:
-            print('| %s | | | | | | ERROR: %s |' % (name, r['error']))
+            print('| %s | | | | | | | ERROR: %s |' % (name, r['error']))
             status = 1
             continue
         cell = lambda t: ('killed: %s' % r[t]['why'][:70]) if r[t]['killed'] else 'passed'
@@ -539,8 +621,8 @@ def main():
             verdict = 'ok'
         if verdict.startswith('FAIL'):
             status = 1
-        print('| %s | %s | %s | %s | %s | %s | %s |' % (name, '+'.join(sorted(killers)) or ('survives' if name != 'base' else 'passes'),
-                                                       cell(U), cell(C), cell(R), cell(I), verdict))
+        print('| %s | %s | %s | %s | %s | %s | %s | %s |' % (name, '+'.join(sorted(killers)) or ('survives' if name != 'base' else 'passes'),
+                                                            cell(U), cell(C), cell(R), cell(I), cell(W), verdict))
     print('d3d8_shim_mutants: %s (%s, %d mutants, logs in %s)' % ('PASS' if status == 0 else 'FAIL', a.config, len(chosen), out))
     return status
 

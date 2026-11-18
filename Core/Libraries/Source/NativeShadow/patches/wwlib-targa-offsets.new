@@ -1,0 +1,3 @@
+	int           ColorCor;
+	int           PostStamp;
+	int           ScanLine;

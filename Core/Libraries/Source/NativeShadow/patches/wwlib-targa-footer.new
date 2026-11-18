@@ -1,0 +1,2 @@
+	int Extension; // native shadow: the file's 32-bit fields (long is 64-bit natively)
+	int Developer;

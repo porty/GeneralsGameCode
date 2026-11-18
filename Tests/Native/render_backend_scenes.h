@@ -193,7 +193,9 @@ uint32_t countPixels(const Image &img, uint32_t argb)
 // The composite scene: perspective, lighting, a mipmapped bilinear checker, an
 // indexed vertex and index buffer, fog, a blended overlay, an alpha-tested
 // cutout and a stencil mask, through the recorder.
-void composite(Device &d)
+// NUDGEU, NUDGEV (default 0, the pinned scene) move the cutout's texture
+// coordinates by that much: render_backend_gl.cpp's tie analysis.
+void composite(Device &d, float nudgeU = 0.0f, float nudgeV = 0.0f)
 {
 	d.reset(PresentParams{ 96, 96, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr });
 	d.beginScene();
@@ -316,7 +318,7 @@ void composite(Device &d)
 	d.setRenderState(RS_ALPHAREF, 0x80);
 	d.setRenderState(RS_ALPHAFUNC, CMP_GREATEREQUAL);
 	d.setRenderState(RS_ZENABLE, 0);
-	quadTLT(d, 60.0f, 4.0f, 92.0f, 36.0f, 0xffffffff);
+	quadTLT(d, 60.0f, 4.0f, 92.0f, 36.0f, 0xffffffff, nudgeU, nudgeV, 1.0f + nudgeU, 1.0f + nudgeV);
 	d.setRenderState(RS_ALPHATESTENABLE, 0);
 	d.setRenderState(RS_ZENABLE, 1);
 	d.setRenderState(RS_ZWRITEENABLE, 1);

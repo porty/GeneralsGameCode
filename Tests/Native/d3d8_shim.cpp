@@ -2761,8 +2761,9 @@ const DWORD kC = D3DFVF_XYZ | D3DFVF_DIFFUSE;
 struct TLTVertex { float x, y, z, rhw; DWORD diffuse; float u, v; };
 const DWORD kTLT = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 
-/// render_backend.cpp's composite(), call for call, as D3D8 calls.
-bool compositeThroughShim(IDirect3DDevice8 *d)
+/// render_backend.cpp's composite(), call for call, as D3D8 calls (NUDGEU,
+/// NUDGEV: its cutout's texture coordinates moved, as composite()'s).
+bool compositeThroughShim(IDirect3DDevice8 *d, float nudgeU = 0.0f, float nudgeV = 0.0f)
 {
 	bool ok = true;
 	auto hr = [&ok](HRESULT h) { ok = ok && SUCCEEDED(h); };
@@ -2897,8 +2898,9 @@ bool compositeThroughShim(IDirect3DDevice8 *d)
 	hr(d->SetRenderState(D3DRS_ALPHAREF, 0x80));
 	hr(d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL));
 	hr(d->SetRenderState(D3DRS_ZENABLE, 0));
-	const TLTVertex q[4] = { { 60, 4, 0.5f, 1, 0xffffffff, 0, 0 }, { 92, 4, 0.5f, 1, 0xffffffff, 1, 0 },
-		{ 60, 36, 0.5f, 1, 0xffffffff, 0, 1 }, { 92, 36, 0.5f, 1, 0xffffffff, 1, 1 } };
+	const float u0 = nudgeU, v0 = nudgeV, u1 = 1.0f + nudgeU, v1 = 1.0f + nudgeV;
+	const TLTVertex q[4] = { { 60, 4, 0.5f, 1, 0xffffffff, u0, v0 }, { 92, 4, 0.5f, 1, 0xffffffff, u1, v0 },
+		{ 60, 36, 0.5f, 1, 0xffffffff, u0, v1 }, { 92, 36, 0.5f, 1, 0xffffffff, u1, v1 } };
 	hr(d->SetVertexShader(kTLT));
 	hr(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(TLTVertex)));
 	hr(d->SetRenderState(D3DRS_ALPHATESTENABLE, 0));
@@ -2995,6 +2997,32 @@ int runComposite(const std::string &goldenPath, std::vector<uint8_t> *imageOut =
 
 
 #if defined(RTS_D3D8_SHIM_TEST_GL)
+/// The composite's tie analysis (render_backend_gl.cpp's): the scene through
+/// the shim on software devices with the cutout's coordinates nudged by
+/// -1/1024, 0 or +1/1024 in u and v independently (eight images).
+std::vector<std::vector<uint8_t>> compositeAlternatives()
+{
+	std::vector<std::vector<uint8_t>> alts;
+	const float n[3] = { -1.0f / 1024.0f, 0.0f, 1.0f / 1024.0f };
+	for (int u = 0; u < 3; ++u)
+		for (int v = 0; v < 3; ++v)
+			if (u != 1 || v != 1)
+			{
+				defaultConfig();
+				IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+				IDirect3DDevice8 *dev = createDevice(d3d, 96, 96, D3DFMT_A8R8G8B8, D3DFMT_D24S8);
+				std::vector<uint8_t> rgba(96 * 96 * 4);
+				rb::Device *b = dev ? d3d8shim::backendOf(dev) : nullptr;
+				if (!b || !compositeThroughShim(dev, n[u], n[v]) || !b->readPixels(b->renderTarget(), rgba.data(), 96, 96))
+					check(false, "a nudged composite through the shim");
+				alts.push_back(rgba);
+				if (dev)
+					dev->Release();
+				d3d->Release();
+			}
+	return alts;
+}
+
 /// The composite as D3D8 calls through the shim onto a GL device (llvmpipe
 /// through SDL's offscreen driver, as native_render_backend_gl): the software
 /// run's command stream (pinned), the image within the composite's
@@ -3005,6 +3033,7 @@ int runCompositeGL(const std::string &goldenPath)
 	std::vector<uint8_t> reference;
 	std::vector<std::string> referenceLines;
 	runComposite(goldenPath, &reference, &referenceLines);
+	const std::vector<std::vector<uint8_t>> alternatives = compositeAlternatives();
 	std::printf("-- the composite scene through the shim onto a GL device\n");
 	setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
 	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
@@ -3069,19 +3098,33 @@ int runCompositeGL(const std::string &goldenPath)
 	};
 	check(!referenceLines.empty() && masked(referenceLines) == masked(recorder->lines()),
 		"the command stream equals the software run's (readPixels' digests aside): the same backend calls");
-	uint32_t differ = 0, beyond = 0, maxDiff = 0;
-	for (size_t i = 0; i < 96 * 96 && reference.size() == rgba.size(); ++i)
-	{
+	// render_backend_gl.cpp's tolerance: at most 700 pixels differ, each by
+	// at most 2, but for at most 48 identified ties (a nudged software image
+	// differs there and GL's pixel is within 2 of it).
+	auto diff = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, size_t i) {
 		int m = 0;
 		for (int c = 0; c < 4; ++c)
-			m = std::max(m, std::abs(int(rgba[i * 4 + c]) - int(reference[i * 4 + c])));
+			m = std::max(m, std::abs(int(a[i * 4 + c]) - int(b[i * 4 + c])));
+		return m;
+	};
+	uint32_t differ = 0, ties = 0, unexplained = 0, maxDiff = 0;
+	for (size_t i = 0; i < 96 * 96 && reference.size() == rgba.size(); ++i)
+	{
+		const int m = diff(rgba, reference, i);
 		differ += m != 0;
-		beyond += m > 1;
 		maxDiff = std::max<uint32_t>(maxDiff, uint32_t(m));
+		if (m <= 2)
+			continue;
+		bool tie = false;
+		for (const std::vector<uint8_t> &alt : alternatives)
+			tie = tie || (alt.size() == rgba.size() && diff(alt, reference, i) != 0 && diff(alt, rgba, i) <= 2);
+		ties += tie;
+		unexplained += !tie;
 	}
-	std::printf("     against the software device: %u of 9216 pixels differ, %u by more than 1 (max %u)\n", differ, beyond, maxDiff);
-	check(reference.size() == rgba.size() && differ <= 700 && beyond <= 48,
-		"the image within the composite's tolerance of the software device's (700 pixels, 1, 48 texel-boundary ties)");
+	std::printf("     against the software device: %u of 9216 pixels differ (max %u), %u identified ties, %u beyond 2 unexplained\n", differ, maxDiff,
+		ties, unexplained);
+	check(reference.size() == rgba.size() && differ <= 700 && ties <= 48 && unexplained == 0,
+		"the image within the composite's tolerance of the software device's (700 pixels, 2, 48 identified texel-boundary ties)");
 	const rb::GLStats &st = recorder->device->stats();
 	check(st.invalidDraws == 0 && st.unsupportedDraws == 0 && st.drawsIssued == 4, "the four draws reach GL");
 	check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0, "no GL error, debug message or shader log");

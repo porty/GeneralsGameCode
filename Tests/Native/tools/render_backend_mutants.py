@@ -12,8 +12,9 @@ survives, when an expected test does not kill it, or when the unmutated copy
 does not pass.
 
     python3 -I Tests/Native/tools/render_backend_mutants.py [--config asan|clang|o2] [--out DIR] [-j N]
-        [--only NAME[,NAME...]] [--list]
+        [--only NAME[,NAME...]] [--list] [--check]
 
+--check verifies every mutant's pattern against the source (no build).
 --config asan (GCC ASan+UBSan -O1, the default), clang (the same with Clang)
 or o2 (GCC -O2: mutants marked asan are then reported as not applicable, since
 only a sanitizer sees their reads past an array). --out defaults to
@@ -124,7 +125,7 @@ MUTANTS = [
         'const uint32_t opcode = t & 0xffffu;', 1)], {'main', 'fuzz'}, '', 'a parameter token taken for a comment or a def'),
     ('b32-no-array-limit', 'batch 32 (4)', [(SD, '{ return count <= uint64_t(PTRDIFF_MAX) / size; }', '{ return count == count; }', 1)],
      {'main', 'fuzz'}, '', 'arrays beyond PTRDIFF_MAX bytes not refused'),
-    ('b32-catch-bad-alloc-only', 'batch 32 (4)', [(SD, 'catch (const std::exception &)', 'catch (const std::bad_alloc &)', 8),
+    ('b32-catch-bad-alloc-only', 'batch 32 (4)', [(SD, 'catch (const std::exception &)', 'catch (const std::bad_alloc &)', 9),
         (RC, 'catch (const std::exception &)', 'catch (const std::bad_alloc &)', 4)], set(), 'none',
      'only std::bad_alloc caught: equivalent while the array limit holds (no other exception is reachable; a '
      'replaceable operator new may throw only std::bad_alloc, so no test can inject another)'),
@@ -212,7 +213,19 @@ def main():
     ap.add_argument('-j', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument('--only')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
+    if a.check:
+        wrong = 0
+        for name, _, edits, _, _, _ in MUTANTS:
+            for rel, old, _, count in edits:
+                with open(os.path.join(LIB, rel)) as f:
+                    n = f.read().count(old)
+                if n != count:
+                    print('%s: %s: the pattern occurs %d times, not %d' % (name, rel, n, count))
+                    wrong += 1
+        print('render_backend_mutants: %d mutants, %d pattern(s) wrong' % (len(MUTANTS), wrong))
+        return 1 if wrong else 0
     if a.list:
         for name, origin, _, killers, needs, why in MUTANTS:
             print('%-34s %-20s expected: %-10s %s%s' % (name, origin, '+'.join(sorted(killers)) or 'survives', why,

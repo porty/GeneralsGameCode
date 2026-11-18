@@ -102,10 +102,25 @@ Image read(Device &d, TextureHandle t = TextureHandle{ 0 })
 struct Diff
 {
 	uint32_t pixels = 0, maxChannel = 0, total = 0;
-	uint32_t over = 0;	// pixels differing by more than the tolerance's channel bound
+	uint32_t over = 0;		// pixels differing by more than the tolerance's channel bound (and not explained as ties)
+	uint32_t explained = 0;	// of the rest: identified ties, within the bound of an alternative software image
 };
 
-Diff compare(const Image &a, const Image &b, uint32_t bound = 0)
+uint32_t pixelDiff(const Image &a, const Image &b, uint32_t i)
+{
+	uint32_t m = 0;
+	for (int c = 0; c < 4; ++c)
+		m = std::max<uint32_t>(m, uint32_t(std::abs(int(a.rgba[i * 4 + c]) - int(b.rgba[i * 4 + c]))));
+	return m;
+}
+
+/// A (the software image) against B (GL's), every channel within BOUND but
+/// for the pixels counted in over; with ALTERNATIVES (the software device's
+/// images with the scene's texel-boundary coordinates nudged either way), a
+/// pixel beyond BOUND is a tie when an alternative differs from A there
+/// (the sample lies on a texel boundary) and B is within BOUND of that
+/// alternative: counted in explained, not in over.
+Diff compare(const Image &a, const Image &b, uint32_t bound = 0, const std::vector<Image> *alternatives = nullptr)
 {
 	Diff d;
 	if (a.w != b.w || a.h != b.h)
@@ -117,23 +132,32 @@ Diff compare(const Image &a, const Image &b, uint32_t bound = 0)
 	d.total = a.w * a.h;
 	for (uint32_t i = 0; i < d.total; ++i)
 	{
-		uint32_t m = 0;
-		for (int c = 0; c < 4; ++c)
-			m = std::max<uint32_t>(m, uint32_t(std::abs(int(a.rgba[i * 4 + c]) - int(b.rgba[i * 4 + c]))));
+		const uint32_t m = pixelDiff(a, b, i);
 		if (m)
 			++d.pixels;
-		if (m > bound)
-			++d.over;
 		d.maxChannel = std::max(d.maxChannel, m);
+		if (m <= bound)
+			continue;
+		bool tie = false;
+		if (alternatives)
+			for (const Image &alt : *alternatives)
+				tie = tie || (alt.w == a.w && alt.h == a.h && pixelDiff(alt, a, i) != 0 && pixelDiff(alt, b, i) <= bound);
+		if (tie)
+			++d.explained;
+		else
+			++d.over;
 	}
 	return d;
 }
 
 /// The tolerance a scene's GL image is held to against the software image:
-/// at most MAXPIXELS pixels may differ; all but TIES of them by at most
-/// MAXCHANNEL in every channel (TIES: pixels whose point-sampled texel
-/// coordinate lies exactly on a texel boundary, which GL's interpolation
-/// rounds either way). {0, 0, 0}: identical.
+/// at most MAXPIXELS pixels may differ, each by at most MAXCHANNEL in every
+/// channel, but for at most TIES identified ties: pixels where the software
+/// device's own sample changes when the scene's texel-boundary coordinates
+/// are nudged either way (its alternative images, Ctx::alternatives), and
+/// GL's pixel is within MAXCHANNEL of such an alternative (GL's
+/// interpolation rounds a coordinate exactly on a boundary either way).
+/// {0, 0, 0}: identical.
 struct Tolerance
 {
 	uint32_t maxChannel, maxPixels, ties;
@@ -163,6 +187,7 @@ struct Ctx
 	Kind kind;
 	std::vector<std::unique_ptr<Device>> devices;
 	std::vector<Image> snaps;	// the images the scene compares across backends
+	std::vector<std::vector<Image>> alternatives;	// per snap (software only): the tie analysis' images
 	bool gl() const { return kind != SOFTWARE; }
 
 	/// SoftwareDevice's test helper device(): lighting off, no culling,
@@ -252,15 +277,16 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 		bool same = g.snaps.size() == sw.snaps.size();
 		for (size_t k = 0; same && k < g.snaps.size(); ++k)
 		{
-			const Diff d = compare(sw.snaps[k], g.snaps[k], tol.maxChannel);
+			const Diff d = compare(sw.snaps[k], g.snaps[k], tol.maxChannel, k < sw.alternatives.size() ? &sw.alternatives[k] : nullptr);
+			worst.explained = std::max(worst.explained, d.explained);
 			if (d.pixels > worst.pixels)
 				worst.pixels = d.pixels, worst.total = d.total;
 			worst.maxChannel = std::max(worst.maxChannel, d.maxChannel);
 			worst.over = std::max(worst.over, d.over);
-			if (d.pixels > tol.maxPixels || d.over > tol.ties)
+			if (d.pixels > tol.maxPixels || d.over > 0 || d.explained > tol.ties)
 			{
-				std::printf("     image %zu: %u of %u pixels differ, by up to %u, %u beyond %u (tolerance %u pixels, %u ties)\n", k, d.pixels,
-					d.total, d.maxChannel, d.over, tol.maxChannel, tol.maxPixels, tol.ties);
+				std::printf("     image %zu: %u of %u pixels differ, by up to %u, %u beyond %u unexplained, %u identified ties (tolerance %u pixels, %u ties)\n",
+					k, d.pixels, d.total, d.maxChannel, d.over, tol.maxChannel, d.explained, tol.maxPixels, tol.ties);
 				for (uint32_t y = 0, shown = 0; y < g.snaps[k].h && shown < 8; ++y)
 					for (uint32_t x = 0; x < g.snaps[k].w && shown < 8; ++x)
 						if (sw.snaps[k].at(x, y) != g.snaps[k].at(x, y))
@@ -272,8 +298,8 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 			}
 		}
 		char what[200];
-		std::snprintf(what, sizeof(what), "%zu image(s) within tolerance of the software device's (%u pixels, %u, %u ties; worst %u pixels, %u, %u)",
-			sw.snaps.size(), tol.maxPixels, tol.maxChannel, tol.ties, worst.pixels, worst.maxChannel, worst.over);
+		std::snprintf(what, sizeof(what), "%zu image(s) within tolerance of the software device's (%u pixels, %u, %u ties; worst %u pixels, %u, %u ties, %u unexplained)",
+			sw.snaps.size(), tol.maxPixels, tol.maxChannel, tol.ties, worst.pixels, worst.maxChannel, worst.explained, worst.over);
 		check(same && g.snaps.size() == sw.snaps.size(), what);
 		st.worst[i] = worst;
 	}
@@ -1740,12 +1766,33 @@ void testGLOnly(Kind k)
 
 // --- The composite scene through Recorders ------------------------------------
 
+/// The composite's tie analysis: its image on the software device with the
+/// cutout ring's texture coordinates (u, v = k / 8 exactly at every fourth
+/// pixel centre) nudged by -1/1024, 0 or +1/1024 each, independently (eight
+/// alternatives: a pixel on a boundary in u and v has four samples).
+std::vector<Image> compositeAlternatives()
+{
+	std::vector<Image> alts;
+	const float n[3] = { -1.0f / 1024.0f, 0.0f, 1.0f / 1024.0f };
+	for (int u = 0; u < 3; ++u)
+		for (int v = 0; v < 3; ++v)
+			if (u != 1 || v != 1)
+			{
+				std::unique_ptr<SoftwareDevice> d = createSoftwareDevice(16, 16);
+				composite(*d, n[u], n[v]);
+				alts.push_back(read(*d));
+			}
+	return alts;
+}
+
 void sceneComposite(Ctx &c)
 {
 	Device &d = c.make(16, 16, true);
 	Recorder rec(d);
 	composite(rec);
 	const Image img = c.snap(rec);
+	if (!c.gl())
+		c.alternatives.push_back(compositeAlternatives());
 	if (!s_out.empty())
 		writePpm((s_out + "/composite-" + kindName(c.kind) + ".ppm").c_str(), img.rgba.data(), img.w, img.h);
 	check(rec.draws().size() == 4, "four draws recorded");
@@ -1755,6 +1802,48 @@ void sceneComposite(Ctx &c)
 		for (uint32_t x = 60; x < 92; ++x)
 			ringPixels += (img.at(x, y) & 0x00ffffff) == 0x00ffd040;
 	check(ringPixels > 200 && img.at(76, 20) != 0xffffd040, "the cutout ring is drawn and its center is cut out");
+}
+
+/// The composite's tolerance cannot pass a wrong pixel off as a tie: the GL
+/// image with the red channel inverted on seven pixels where it equals the
+/// software image (none of them a tie), then on seven of the identified tie
+/// pixels, must each fail the comparison; the image itself passes.
+void testTieRestriction()
+{
+	std::printf("-- the composite's tie allowance: identified pixels only\n");
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(16, 16);
+	composite(*sw);
+	const Image swImg = read(*sw);
+	const std::vector<Image> alts = compositeAlternatives();
+	std::unique_ptr<GLDevice> gl = createGLDevice(16, 16, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(s_glKinds[0]));
+	composite(*gl);
+	const Image glImg = read(*gl);
+	const Diff d = compare(swImg, glImg, 2, &alts);
+	std::vector<uint32_t> identical, ties;
+	for (uint32_t i = 0; i < swImg.w * swImg.h; ++i)
+	{
+		bool tie = false;
+		for (const Image &alt : alts)
+			tie = tie || pixelDiff(alt, swImg, i);
+		if (tie && pixelDiff(swImg, glImg, i) > 2)
+			ties.push_back(i);
+		else if (!tie && !pixelDiff(swImg, glImg, i))
+			identical.push_back(i);
+	}
+	char what[200];
+	std::snprintf(what, sizeof(what), "the GL composite: %u pixels differ, %u identified ties, %u unexplained (of %zu tie pixels drawn the other way)",
+		d.pixels, d.explained, d.over, ties.size());
+	check(d.over == 0 && d.explained == ties.size() && !ties.empty(), what);
+	for (int which = 0; which < 2; ++which)
+	{
+		const std::vector<uint32_t> &set = which ? ties : identical;
+		Image mutant = glImg;
+		for (size_t k = 0; k < 7 && k < set.size(); ++k)
+			mutant.rgba[set[k * (set.size() / 7)] * 4] ^= 0xff;
+		const Diff m = compare(swImg, mutant, 2, &alts);
+		std::snprintf(what, sizeof(what), "red inverted on 7 %s pixels: rejected (%u unexplained)", which ? "identified tie" : "identical", m.over);
+		check(m.over >= 7 && set.size() >= 7, what);
+	}
 }
 
 /// The composite's command stream over a software device and over a GL one:
@@ -2678,7 +2767,8 @@ int main(int argc, char **argv)
 	for (Kind k : s_glKinds)
 		testGLOnly(k);
 	runScene("the composite scene", sceneComposite,
-		{ 1, 700, 48, "Gouraud, blending and trilinear rounding; the ring's texel-boundary ties" });
+		{ 2, 700, 48, "Gouraud, blending and trilinear rounding (one pixel by 2); the ring's identified texel-boundary ties" });
+	testTieRestriction();
 	testRecorderStreams();
 	testLockstep(first, seeds, calls);
 	for (Kind k : s_glKinds)

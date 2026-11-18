@@ -444,7 +444,14 @@ BufferHandle Recorder::createBuffer(const BufferDesc &d)
 	{
 		// TARGET holds more than the recorder may copy: undone (TARGET has
 		// consumed the handle number; a copy budget at least TARGET's avoids it).
+		// The destroy unbinds the number wherever TARGET has it bound (a
+		// stream or indices set before the buffer existed): so does the
+		// shadow, as destroyBuffer does.
 		m_target.destroyBuffer(h);
+		if (m_impl->st.stream == h)
+			m_impl->st.stream = BufferHandle{ 0 };
+		if (m_impl->st.indices == h)
+			m_impl->st.indices = BufferHandle{ 0 };
 		h = BufferHandle{ 0 };
 		note = " (recorder: beyond the copy budget)";
 	}

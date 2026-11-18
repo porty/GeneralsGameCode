@@ -1787,6 +1787,22 @@ void hostileMemoryBudget()
 	const BufferHandle tb = tr.createBuffer(BufferDesc{ BufferKind::Vertex, 8192, 0, kTL, POOL_DEFAULT });
 	check(!tb.valid() && tr.copyBytes() == 0 && t->memoryUsed() == tUsed + sizeof(void *) && !t->bufferDesc(BufferHandle{ 1 }).size,
 		"beyond the recorder's copy budget (smaller than the target's): the target's buffer is destroyed again, the call refused");
+	// The review's case (batch 31): stream 0 and the indices bound to #2
+	// before #2 exists; the 1 MiB buffer the target creates as #2 is beyond
+	// the copy budget and destroyed again, which unbinds #2 in the target;
+	// the recorder's shadow kept it, and its next draw recorded #2.
+	auto u = device(4, 4);
+	Recorder ur(*u, limits);
+	const BufferHandle first = ur.createBuffer(BufferDesc{ BufferKind::Vertex, 60, 0, kTL, POOL_DEFAULT });
+	ur.setFvf(kTL);
+	ur.setStreamSource(0, BufferHandle{ first.id + 1 }, 20);
+	ur.setIndices(BufferHandle{ first.id + 1 }, 0);
+	const BufferHandle large = ur.createBuffer(BufferDesc{ BufferKind::Vertex, 1u << 20, 0, kTL, POOL_DEFAULT });
+	ur.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const SoftwareBindings ub = u->bindings();
+	check(first.id == 1 && !large.valid() && !ub.stream.valid() && !ub.indices.valid() && !ur.draws().empty()
+		&& ur.draws().back().stream == ub.stream && ur.draws().back().indices == ub.indices,
+		"a buffer beyond the copy budget, destroyed again, is unbound in the recorder's shadow as in the target");
 	// The record's budget: lines stop being kept, the stream's digest does not.
 	auto r1 = device(4, 4), r2 = device(4, 4);
 	RecorderLimits tiny;

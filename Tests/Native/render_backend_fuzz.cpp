@@ -309,7 +309,7 @@ struct Coverage
 {
 	uint64_t calls = 0, draws = 0, digested = 0, invalid = 0, pixels = 0, triangles = 0, bufferLocks = 0, textureLocks = 0,
 		lockRefused = 0, targets = 0, shadersMade = 0, shadersRefused = 0, unterminated = 0, budgetRefusals = 0, touched = 0,
-		untouched = 0, outsideRange = 0, largeDraws = 0, hugeArrays = 0;
+		untouched = 0, outsideRange = 0, largeDraws = 0, hugeArrays = 0, oddBudgetSeeds = 0, copyUndone = 0;
 };
 
 void compareDraw(Side &recorded, const SoftwareBindings &b, uint32_t invalidBefore, size_t drawsBefore, uint32_t count, Coverage &cov)
@@ -375,6 +375,18 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 		unbounded = createSoftwareDevice(4, 4, &caps, UINT64_MAX);
 	RecorderLimits limits;
 	limits.copyBudget = kBudget;
+	// Every fifth seed a copy budget below the target's (which then creates
+	// buffers the recorder destroys again): the bare side would decide
+	// differently, so both sides are recorders with the same limits there,
+	// and the draw records are still checked against the device.
+	static const uint64_t kOddCopyBudgets[] = { 4096, 16384, 65536, uint64_t(1) << 20, (uint64_t(3) << 20) + 7 };
+	const bool oddBudget = seed % 5 == 2;
+	if (oddBudget)
+	{
+		limits.copyBudget = kOddCopyBudgets[(seed / 5) % 5];
+		sides[0].rec.reset(new Recorder(*sides[0].sw, limits));
+		++cov.oddBudgetSeeds;
+	}
 	sides[1].rec.reset(new Recorder(*sides[1].sw, limits));
 	uint32_t textures = 3, buffers = 1, shaders = 1;	// next ids (approximately: the handles picked range a bit beyond)
 	static float constants[MAX_VERTEX_SHADER_CONSTANTS * 4];
@@ -560,6 +572,10 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 				h[i] = sides[i].dev().createBuffer(d);
 			if (!(h[0] == h[1]))
 				fail("both devices create the same buffer handle");
+			const std::string &created = sides[1].rec->lines().back();
+			const char *const undone = " (recorder: beyond the copy budget)";
+			if (created.size() > std::strlen(undone) && created.compare(created.size() - std::strlen(undone), std::string::npos, undone) == 0)
+				++buffers, ++cov.copyUndone;	// the target consumed a handle number
 			if (h[0].valid())
 			{
 				buffers = h[0].id + 1;
@@ -1096,7 +1112,7 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			std::printf("     op %u\n", op);
 			break;
 		}
-		if (sides[0].sw->memoryUsed() > kBudget || sides[1].rec->copyBytes() > kBudget || sides[1].rec->truncated())
+		if (sides[0].sw->memoryUsed() > kBudget || sides[1].rec->copyBytes() > limits.copyBudget || sides[1].rec->truncated())
 		{
 			fail("the devices and the recorder's copies stay within their budgets, the record within its own");
 			break;
@@ -1179,17 +1195,18 @@ int main(int argc, char **argv)
 		(unsigned long long)cov.textureLocks, (unsigned long long)cov.lockRefused, (unsigned long long)cov.targets);
 	std::printf("fuzz: %llu shaders created, %llu refused (%llu token arrays invalid); %llu creations refused by the budget; "
 		"digests exact: %llu bytes read changed the digest, %llu bytes not read left it (%llu indexed draws naming vertices "
-		"outside minIndex/vertexCount); %llu draws of a whole large buffer; %llu textures beyond PTRDIFF_MAX refused\n",
+		"outside minIndex/vertexCount); %llu draws of a whole large buffer; %llu textures beyond PTRDIFF_MAX refused; %llu seeds with a copy budget below the target's, %llu buffers the recorder destroyed again\n",
 		(unsigned long long)cov.shadersMade, (unsigned long long)cov.shadersRefused, (unsigned long long)cov.unterminated,
 		(unsigned long long)cov.budgetRefusals, (unsigned long long)cov.touched, (unsigned long long)cov.untouched,
-		(unsigned long long)cov.outsideRange, (unsigned long long)cov.largeDraws, (unsigned long long)cov.hugeArrays);
+		(unsigned long long)cov.outsideRange, (unsigned long long)cov.largeDraws, (unsigned long long)cov.hugeArrays,
+		(unsigned long long)cov.oddBudgetSeeds, (unsigned long long)cov.copyUndone);
 	// The generator must reach the pipeline, not only its refusals: a change
 	// that made every draw invalid would otherwise pass.
 	if (seeds >= 20 && (cov.digested * 20 < cov.draws || cov.pixels < seeds * 50 || cov.triangles < seeds * 5 || cov.textureLocks < seeds
 		|| cov.bufferLocks < seeds))
 		fail("coverage: draws with geometry, triangles, pixels and locks reached");
 	if (seeds >= 20 && (cov.shadersMade < seeds || cov.shadersRefused < seeds || cov.budgetRefusals < seeds || cov.touched < seeds
-		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20 || cov.hugeArrays < seeds / 4))
+		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20 || cov.hugeArrays < seeds / 4 || cov.copyUndone < seeds / 5))
 		fail("coverage: shaders made and refused, budget refusals, exact-digest checks both ways, indices outside their range");
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

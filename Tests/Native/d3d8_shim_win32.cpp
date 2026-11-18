@@ -1,0 +1,279 @@
+// The D3D8 shim's native Win32 window, GDI and AVIFile calls (D3D8Shim/Window.h;
+// Source/WinUser.cpp, WinGdi.cpp, BitmapFont.cpp, Vfw.cpp), checked against
+// hand-worked expectations: the window rules DX8Wrapper::Resize_And_Position_Window
+// relies on, glyph pixels and metrics of the built-in font as FontCharsClass
+// reads them (a top-down 24-bit DIB section, white on black), object lifetimes,
+// the gamma ramp, and the AVI file's RIFF layout.
+//
+//   native_d3d8_shim_win32_test DIR   (DIR: a new directory for the AVI file)
+
+#include <windows.h>
+#include <vfw.h>
+
+#include "D3D8Shim/Shim.h"
+#include "D3D8Shim/Window.h"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+int s_failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+	if (!ok)
+		++s_failures;
+}
+
+void windows()
+{
+	d3d8shim::Config c = d3d8shim::config();
+	c.modes.clear();
+	c.adapterWidth = 1024;
+	c.adapterHeight = 768;
+	d3d8shim::setConfig(c);
+
+	check(d3d8shim::createWindow(0, 10) == nullptr && d3d8shim::createWindow(10, -1) == nullptr, "createWindow refuses an empty size");
+	const HWND w = d3d8shim::createWindow(640, 480, WS_POPUP | WS_VISIBLE);
+	check(w != nullptr, "createWindow");
+	RECT r = { 9, 9, 9, 9 };
+	check(GetClientRect(w, &r) && r.left == 0 && r.top == 0 && r.right == 640 && r.bottom == 480, "GetClientRect: the client size at the origin");
+	check(!GetClientRect(reinterpret_cast<HWND>(uintptr_t(0x7)), &r) && !GetClientRect(w, nullptr), "GetClientRect fails for an unknown window or no rectangle");
+	check(GetWindowLongA(w, GWL_STYLE) == LONG(WS_POPUP | WS_VISIBLE) && GetWindowLongA(w, GWL_EXSTYLE) == 0, "GetWindowLong: the style");
+	RECT a = { 0, 0, 800, 600 };
+	check(AdjustWindowRect(&a, WS_OVERLAPPED | WS_CAPTION, FALSE) && a.left == 0 && a.top == 0 && a.right == 800 && a.bottom == 600,
+		"AdjustWindowRect: no non-client area natively");
+	// Resize_And_Position_Window's windowed branch: centre in the work area.
+	check(SetWindowPos(w, nullptr, 112, 84, 800, 600, SWP_NOZORDER), "SetWindowPos");
+	d3d8shim::WindowState s;
+	check(d3d8shim::windowState(w, s) && s.x == 112 && s.y == 84 && s.width == 800 && s.height == 600 && !s.topmost && s.setWindowPosCalls == 1,
+		"SetWindowPos moves and sizes");
+	check(SetWindowPos(w, HWND_TOPMOST, 5, 6, 1, 2, SWP_NOMOVE | SWP_NOSIZE) && d3d8shim::windowState(w, s) && s.x == 112 && s.width == 800
+		&& s.topmost, "SWP_NOMOVE / SWP_NOSIZE keep position and size; HWND_TOPMOST is kept");
+	check(SetWindowPos(w, nullptr, 0, 0, -5, 10, SWP_NOZORDER) && d3d8shim::windowState(w, s) && s.width == 0 && s.height == 10 && s.topmost,
+		"a negative size is 0; SWP_NOZORDER keeps the order");
+	check(GetWindowRect(w, &r) && r.left == 0 && r.right == 0 && r.bottom == 10, "GetWindowRect: the window at its position");
+	const HMONITOR m = MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY);
+	MONITORINFO mi = {};
+	check(m != nullptr && !GetMonitorInfoA(m, &mi), "GetMonitorInfo needs cbSize");
+	mi.cbSize = sizeof(mi);
+	check(GetMonitorInfoA(m, &mi) && mi.rcMonitor.right == 1024 && mi.rcMonitor.bottom == 768 && mi.rcWork.right == 1024
+		&& mi.dwFlags == MONITORINFOF_PRIMARY, "the monitor is the adapter's mode, its work area the whole of it");
+	check(MonitorFromWindow(reinterpret_cast<HWND>(uintptr_t(0x7)), MONITOR_DEFAULTTONULL) == nullptr
+		&& MonitorFromWindow(reinterpret_cast<HWND>(uintptr_t(0x7)), MONITOR_DEFAULTTONEAREST) == m, "MONITOR_DEFAULTTONULL for an unknown window");
+	check(GetClientRect(GetDesktopWindow(), &r) && r.right == 1024 && r.bottom == 768 && GetSystemMetrics(SM_CXSCREEN) == 1024,
+		"the desktop has the adapter's size");
+	// The first configured mode wins over the adapter size.
+	D3DDISPLAYMODE mode = { 1280, 720, 60, D3DFMT_X8R8G8B8 };
+	c.modes.push_back(mode);
+	d3d8shim::setConfig(c);
+	check(GetSystemMetrics(SM_CYSCREEN) == 720, "the desktop follows the current display mode");
+	check(d3d8shim::destroyWindow(w) && !d3d8shim::destroyWindow(w) && !GetClientRect(w, &r), "destroyWindow forgets the window");
+}
+
+/// The glyph rows of 'A' (BitmapFont.cpp) as the DIB shows them at scale 1.
+const char *const kA[9] = { ".###.", "#...#", "#...#", "#...#", "#####", "#...#", "#...#", ".....", "....." };
+
+void gdi()
+{
+	const uint32_t objectsBefore = d3d8shim::gdiObjectCount();
+	const HDC screen = GetDC(nullptr);
+	check(screen != nullptr, "GetDC(null): the screen");
+	check(GetDC(reinterpret_cast<HWND>(uintptr_t(0x7))) == nullptr, "GetDC of an unknown window fails");
+	// FontCharsClass::Create_GDI_Font's sequence, at a 9-pixel character height (scale 1).
+	const HFONT font = CreateFontA(-9, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+		ANTIALIASED_QUALITY, VARIABLE_PITCH, "Arial");
+	const HDC dc = CreateCompatibleDC(screen);
+	check(font && dc, "CreateFont, CreateCompatibleDC");
+	const HGDIOBJ oldFont = SelectObject(dc, font);
+	check(oldFont != nullptr, "SelectObject returns the DC's stock font");
+	TEXTMETRICA tm = {};
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 10 && tm.tmAscent == 8 && tm.tmDescent == 2 && tm.tmInternalLeading == 1
+		&& tm.tmMaxCharWidth == 6 && tm.tmAveCharWidth == 6 && tm.tmOverhang == 0 && tm.tmWeight == FW_NORMAL,
+		"metrics at scale 1: cell 10 rows (1 leading + 9), ascent 8, advance 6");
+	BITMAPINFOHEADER bi = {};
+	bi.biSize = sizeof(bi);
+	bi.biWidth = 13;	// a 39-byte row padded to 40
+	bi.biHeight = -10;	// top-down
+	bi.biPlanes = 1;
+	bi.biBitCount = 24;
+	bi.biCompression = BI_RGB;
+	uint8_t *bits = nullptr;
+	const HBITMAP bmp = CreateDIBSection(screen, reinterpret_cast<const BITMAPINFO *>(&bi), DIB_RGB_COLORS, reinterpret_cast<void **>(&bits), nullptr, 0);
+	check(bmp && bits, "CreateDIBSection: a top-down 24-bit section");
+	check(ReleaseDC(nullptr, screen) == 1, "ReleaseDC");
+	const HGDIOBJ oldBitmap = SelectObject(dc, bmp);
+	check(oldBitmap != nullptr, "SelectObject returns the DC's stock bitmap");
+	check(SetBkColor(dc, RGB(0, 0, 0)) == RGB(255, 255, 255) && SetTextColor(dc, RGB(255, 255, 255)) == RGB(0, 0, 0),
+		"SetBkColor / SetTextColor return the previous colours (white, black)");
+	// Store_GDI_Char: ExtTextOutW with ETO_OPAQUE over the whole bitmap, then
+	// the extent; 'W' is drawn one column to the right.
+	std::memset(bits, 0x77, 40 * 10);
+	const RECT all = { 0, 0, 13, 10 };
+	const wchar_t A = L'A';
+	check(ExtTextOutW(dc, 1, 0, ETO_OPAQUE, &all, &A, 1, nullptr), "ExtTextOutW");
+	bool exact = true;
+	for (int y = 0; y < 10; ++y)
+		for (int x = 0; x < 13; ++x)
+		{
+			// Row 0 is the leading; glyph row r at y = 1 + r; columns 1..5.
+			const bool on = y >= 1 && x >= 1 && x <= 5 && kA[y - 1][x - 1] == '#';
+			const uint8_t *p = bits + y * 40 + x * 3;
+			exact = exact && p[0] == (on ? 255 : 0) && p[1] == (on ? 255 : 0) && p[2] == (on ? 255 : 0);
+		}
+	check(exact, "'A' is drawn pixel for pixel, white on the opaque black background, row padding untouched");
+	check(bits[39] == 0x77, "the row's padding byte is not written");
+	SIZE ext = {};
+	check(GetTextExtentPoint32W(dc, &A, 1, &ext) && ext.cx == 6 && ext.cy == 10, "GetTextExtentPoint32W: one advance, the cell height");
+	const wchar_t two[2] = { L'i', 0x263a };
+	check(GetTextExtentPoint32W(dc, two, 2, &ext) && ext.cx == 12, "a character outside the font has the same advance (the box)");
+	// Colours: text red on blue, transparent background, clipped to a rectangle.
+	std::memset(bits, 0, 40 * 10);
+	SetTextColor(dc, RGB(255, 0, 0));
+	SetBkColor(dc, RGB(0, 0, 255));
+	check(SetBkMode(dc, TRANSPARENT) == OPAQUE, "SetBkMode returns OPAQUE, the default");
+	const RECT clip = { 0, 0, 3, 10 };
+	check(ExtTextOutW(dc, 0, 0, ETO_CLIPPED, &clip, &A, 1, nullptr), "ExtTextOutW, clipped and transparent");
+	bool clipped = true;
+	for (int y = 0; y < 10; ++y)
+		for (int x = 0; x < 13; ++x)
+		{
+			const bool on = y >= 1 && x < 3 && kA[y - 1][x] == '#';
+			const uint8_t *p = bits + y * 40 + x * 3;
+			clipped = clipped && p[0] == 0 && p[1] == 0 && p[2] == (on ? 255 : 0);	// BGR: red is the third byte
+		}
+	check(clipped, "TRANSPARENT leaves the background, ETO_CLIPPED clips, colours land as BGR");
+	// Scale and bold: a 20-pixel cell (scale 2) at bold weight.
+	const HFONT bold = CreateFontA(20, 0, 0, 0, FW_BOLD, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	SelectObject(dc, bold);
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 20 && tm.tmAscent == 16 && tm.tmMaxCharWidth == 13 && tm.tmWeight == FW_BOLD,
+		"a 20-pixel bold font: scale 2, advance 12 + 1 for the bold column");
+	const HFONT narrow = CreateFontA(-18, 6, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Generals");
+	SelectObject(dc, narrow);
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 20 && tm.tmAveCharWidth == 6, "a width asked for scales the columns on their own");
+	// Lifetimes.
+	check(!DeleteObject(narrow), "a font selected into a DC is not deleted");
+	check(SelectObject(dc, oldFont) == reinterpret_cast<HGDIOBJ>(narrow) && DeleteObject(narrow) && DeleteObject(bold), "deleted once deselected");
+	check(!DeleteObject(bmp) && SelectObject(dc, oldBitmap) == reinterpret_cast<HGDIOBJ>(bmp) && DeleteObject(bmp), "the same for the bitmap");
+	check(DeleteObject(font) && !DeleteObject(font), "a deleted object is no longer a handle");
+	check(DeleteObject(oldFont), "deleting a stock object succeeds and does nothing");
+	check(DeleteDC(dc) && !DeleteDC(dc), "DeleteDC");
+	check(ExtTextOutW(dc, 0, 0, 0, nullptr, &A, 1, nullptr) == FALSE && SetBkColor(dc, 0) == 0xFFFFFFFF, "a deleted DC fails");
+	BITMAPINFOHEADER bad = bi;
+	bad.biBitCount = 8;
+	void *none = reinterpret_cast<void *>(1);
+	check(!CreateDIBSection(nullptr, reinterpret_cast<const BITMAPINFO *>(&bad), DIB_RGB_COLORS, &none, nullptr, 0) && none == nullptr,
+		"an 8-bit DIB section is refused and its bits pointer nulled");
+	check(d3d8shim::gdiObjectCount() == objectsBefore, "every GDI object made here is gone");
+
+	// The gamma ramp (DX8Wrapper::Set_Gamma without device gamma).
+	uint16_t ramp[3][256];
+	uint32_t sets = 0;
+	d3d8shim::deviceGammaRamp(ramp, &sets);
+	check(sets == 0 && ramp[0][0] == 0 && ramp[1][128] == 128 * 257 && ramp[2][255] == 65535, "the gamma ramp starts as the identity");
+	for (int c = 0; c < 3; ++c)
+		for (int i = 0; i < 256; ++i)
+			ramp[c][i] = uint16_t(i * 100 + c);
+	const HWND desktop = GetDesktopWindow();
+	const HDC ddc = GetDC(desktop);
+	check(!SetDeviceGammaRamp(ddc, nullptr), "SetDeviceGammaRamp needs a ramp");
+	check(SetDeviceGammaRamp(ddc, ramp), "SetDeviceGammaRamp on the desktop's DC");
+	check(ReleaseDC(desktop, ddc) == 1, "ReleaseDC of the desktop's DC");
+	uint16_t back[3][256];
+	d3d8shim::deviceGammaRamp(back, &sets);
+	check(sets == 1 && back[2][255] == uint16_t(255 * 100 + 2) && back[0][1] == 100, "the ramp is kept as set");
+}
+
+uint32_t u32(const std::vector<uint8_t> &f, size_t at)
+{
+	return at + 4 <= f.size() ? uint32_t(f[at]) | uint32_t(f[at + 1]) << 8 | uint32_t(f[at + 2]) << 16 | uint32_t(f[at + 3]) << 24 : 0;
+}
+
+void avi(const std::string &dir)
+{
+	const std::string path = dir + "/capture0.AVI";
+	PAVIFILE file = nullptr;
+	AVIFileInit();
+	check(AVIFileOpenA(&file, path.c_str(), OF_READ, nullptr) != 0 && file == nullptr, "AVIFileOpen for reading is unsupported");
+	check(AVIFileOpenA(&file, path.c_str(), OF_WRITE | OF_CREATE, nullptr) == 0 && file, "AVIFileOpen creates");
+	AVISTREAMINFOA info = {};
+	info.fccType = streamtypeVIDEO;
+	info.fccHandler = mmioFOURCC('M', 'S', 'V', 'C');
+	info.dwScale = 1;
+	info.dwRate = 25;
+	SetRect(&info.rcFrame, 0, 0, 3, 2);
+	PAVISTREAM stream = nullptr;
+	check(AVIFileCreateStreamA(file, &stream, &info) == 0 && stream, "AVIFileCreateStream");
+	PAVISTREAM second = nullptr;
+	check(AVIFileCreateStreamA(file, &second, &info) != 0 && !second, "one stream a file");
+	BITMAPINFOHEADER bi = {};
+	bi.biSize = sizeof(bi);
+	bi.biWidth = 3;
+	bi.biHeight = 2;
+	bi.biPlanes = 1;
+	bi.biBitCount = 24;
+	bi.biSizeImage = 12 * 2;	// rows padded to 4 bytes
+	check(AVIStreamWrite(stream, 0, 1, &bi, 4, AVIIF_KEYFRAME, nullptr, nullptr) != 0, "no frame before the format");
+	check(AVIStreamSetFormat(stream, 0, &bi, sizeof(bi)) == 0, "AVIStreamSetFormat");
+	uint8_t frame[24];
+	LONG samples = -1, bytes = -1;
+	for (int i = 0; i < 2; ++i)
+	{
+		std::memset(frame, 0x10 + i, sizeof(frame));
+		check(AVIStreamWrite(stream, i, 1, frame, sizeof(frame), AVIIF_KEYFRAME, &samples, &bytes) == 0 && samples == 1 && bytes == 24,
+			"AVIStreamWrite of frame " + std::to_string(i));
+	}
+	check(AVIStreamWrite(stream, 5, 1, frame, sizeof(frame), 0, nullptr, nullptr) != 0, "frames are written in order");
+	AVIStreamRelease(stream);
+	AVIFileRelease(file);
+	AVIFileExit();
+
+	std::vector<uint8_t> f;
+	if (FILE *in = std::fopen(path.c_str(), "rb"))
+	{
+		uint8_t b[4096];
+		size_t n;
+		while ((n = std::fread(b, 1, sizeof(b), in)) > 0)
+			f.insert(f.end(), b, b + n);
+		std::fclose(in);
+	}
+	// RIFF(4+4+4) LIST hdrl(12) avih(8+56) LIST strl(12) strh(8+56) strf(8+40)
+	// LIST movi(12) 2 x 00db(8+24) idx1(8+32): 12 + 12 + 64 + 12 + 64 + 48 + 12 + 64 + 40.
+	const size_t moviList = 12 + 12 + 64 + 12 + 64 + 48;
+	check(f.size() == moviList + 12 + 64 + 40, "the file's size: " + std::to_string(f.size()));
+	check(std::memcmp(f.data(), "RIFF", 4) == 0 && u32(f, 4) == f.size() - 8 && std::memcmp(&f[8], "AVI ", 4) == 0, "RIFF 'AVI ' and its size");
+	check(std::memcmp(&f[24], "avih", 4) == 0 && u32(f, 32) == 40000 && u32(f, 48) == 2 && u32(f, 56) == 1 && u32(f, 60) == 24
+		&& u32(f, 64) == 3 && u32(f, 68) == 2, "avih: 40000 us a frame, 2 frames, 1 stream, the largest frame, 3x2");
+	const size_t strh = 12 + 12 + 64 + 12;
+	check(std::memcmp(&f[strh], "strh", 4) == 0 && std::memcmp(&f[strh + 8], "vids", 4) == 0 && u32(f, strh + 8 + 20) == 1 && u32(f, strh + 8 + 24) == 25
+		&& u32(f, strh + 8 + 32) == 2, "strh: vids, scale 1 and rate 25, length 2");
+	check(std::memcmp(&f[strh + 64], "strf", 4) == 0 && u32(f, strh + 64 + 4) == 40 && u32(f, strh + 64 + 8 + 4) == 3, "strf: the BITMAPINFOHEADER");
+	check(std::memcmp(&f[moviList], "LIST", 4) == 0 && u32(f, moviList + 4) == 4 + 64 && std::memcmp(&f[moviList + 8], "movi", 4) == 0
+		&& std::memcmp(&f[moviList + 12], "00db", 4) == 0 && u32(f, moviList + 16) == 24 && f[moviList + 20] == 0x10
+		&& f[moviList + 12 + 32 + 8] == 0x11, "movi: two '00db' chunks with the frames' bytes");
+	const size_t idx = moviList + 12 + 64;
+	check(std::memcmp(&f[idx], "idx1", 4) == 0 && u32(f, idx + 4) == 32 && u32(f, idx + 8 + 8) == 4 && u32(f, idx + 8 + 12) == 24
+		&& u32(f, idx + 8 + 16 + 8) == 4 + 32 && u32(f, idx + 8 + 4) == AVIIF_KEYFRAME, "idx1: offsets from 'movi', sizes, key frames");
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	if (argc != 2)
+	{
+		std::printf("usage: native_d3d8_shim_win32_test DIR\n");
+		return 2;
+	}
+	windows();
+	gdi();
+	avi(argv[1]);
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}

@@ -51,6 +51,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <chrono>
+#include <initializer_list>
 #include <thread>
 #include <vector>
 
@@ -1589,6 +1591,452 @@ void testRecorderStreams()
 	s_label.clear();
 }
 
+// --- The same calls on both devices: every answer compared -----------------------
+
+struct Rng
+{
+	uint64_t s;
+	uint64_t next() { uint64_t z = (s += 0x9e3779b97f4a7c15ull); z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull; z = (z ^ (z >> 27)) * 0x94d049bb133111ebull; return z ^ (z >> 31); }
+	uint32_t below(uint32_t n) { return uint32_t(next() % n); }
+	template <class T> T pick(std::initializer_list<T> list) { return *(list.begin() + below(uint32_t(list.size()))); }
+};
+
+/// SEED's sequence of CALLS random (and hostile) calls on a software device
+/// and a GL device with the same 4 MiB budget: the same handles, the same
+/// refusals (draws, locks, creations, copies, targets, budget), the same
+/// bindings and charges after every call; no GL error.
+void lockstep(Kind kind, uint64_t seed, int calls, uint32_t &compared)
+{
+	const uint64_t budget = uint64_t(4) << 20;
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(32, 32, nullptr, budget);
+	std::unique_ptr<GLDevice> gl = createGLDevice(32, 32, nullptr, budget, glOptions(kind));
+	Device *dev[2] = { sw.get(), gl.get() };
+	Rng r{ seed };
+	uint32_t textures = 2, buffers = 0, shaders = 0;
+	std::vector<bool> rendered(4096, false);	// textures holding rendered pixels (copies of render targets)
+	std::vector<uint32_t> locks(4096, 0);		// levels locked (reading one is undefined: the devices' answers may differ)
+	std::vector<uint8_t> vertices(15 * 300 + 64);
+	auto agree = [&](bool same, const char *what, int call) {
+		++compared;
+		if (!same)
+		{
+			char msg[200];
+			std::snprintf(msg, sizeof(msg), "seed %llu call %d: %s differs", (unsigned long long)seed, call, what);
+			check(false, msg);
+			return false;
+		}
+		return true;
+	};
+	const uint32_t fvfs[] = { kTL, kTLT, kC, kL, kTV, 0, FVF_XYZB2 | FVF_DIFFUSE, FVF_XYZ | FVF_NORMAL | FVF_PSIZE | (3u << FVF_TEXCOUNT_SHIFT) };
+	for (int call = 0; call < calls; ++call)
+	{
+		const uint32_t what = r.below(24);
+		const uint64_t sub = r.next();	// both devices get the same arguments
+		Rng a{ sub };
+		bool ok = true;
+		switch (what)
+		{
+		case 0: case 1:
+		{
+			TextureDesc d = {};
+			d.type = TextureType(a.below(4));
+			d.width = a.pick({ 0u, 1u, 3u, 4u, 8u, 16u, 33u, 5000u });
+			d.height = a.pick({ 0u, 1u, 4u, 8u, 16u, 64u });
+			d.depth = a.pick({ 0u, 1u, 2u, 4u });
+			d.levels = a.below(7);
+			d.format = Format(a.below(FMT_COUNT + 2));
+			d.depthFormat = DepthFormat(a.below(ZFMT_COUNT + 1));
+			d.usage = a.pick({ 0u, uint32_t(USAGE_RENDERTARGET), uint32_t(USAGE_DEPTHSTENCIL), uint32_t(USAGE_DYNAMIC), 3u });
+			d.pool = Pool(a.below(3));
+			const TextureHandle h0 = sw->createTexture(d), h1 = gl->createTexture(d);
+			ok = agree(h0.id == h1.id, "createTexture", call);
+			textures = std::max(textures, h0.id + 1);
+			break;
+		}
+		case 2:
+		{
+			const TextureHandle h = { a.below(textures + 2) };
+			sw->destroyTexture(h);
+			gl->destroyTexture(h);
+			break;
+		}
+		case 3: case 4:
+		{
+			const TextureHandle h = { a.below(textures + 1) };
+			const uint32_t level = a.below(4), face = a.below(7);
+			Box box = { a.below(9), a.below(9), a.below(17), a.below(17), a.below(3), a.below(5) };
+			const bool region = a.below(2);
+			const uint32_t flags = a.pick({ 0u, uint32_t(LOCK_READONLY), uint32_t(LOCK_DISCARD), uint32_t(LOCK_DISCARD | LOCK_READONLY), uint32_t(LOCK_NOOVERWRITE) });
+			const uint8_t byte = uint8_t(a.below(256));
+			LockedBox l[2];
+			for (int i = 0; i < 2; ++i)
+			{
+				l[i] = dev[i]->lockTexture(h, level, face, region ? &box : nullptr, flags);
+				if (l[i].data && !(flags & LOCK_READONLY))
+					*static_cast<uint8_t *>(l[i].data) = byte;
+			}
+			ok = agree((l[0].data != nullptr) == (l[1].data != nullptr) && l[0].pitch == l[1].pitch && l[0].slicePitch == l[1].slicePitch,
+				"lockTexture", call);
+			if (l[0].data && h.id < locks.size())
+				locks[h.id] |= 1u << (face * 4 + level);
+			if (a.below(4))
+			{
+				for (Device *d : dev)
+					d->unlockTexture(h, level, face);
+				if (h.id < locks.size() && face < 7 && level < 4)
+					locks[h.id] &= ~(1u << (face * 4 + level));
+			}
+			break;
+		}
+		case 5:
+		{
+			const TextureHandle h = { a.below(textures + 1) };
+			const uint32_t level = a.below(4), face = a.below(7);
+			for (Device *d : dev)
+				d->unlockTexture(h, level, face);
+			if (h.id < locks.size() && face < 7 && level < 4)
+				locks[h.id] &= ~(1u << (face * 4 + level));
+			break;
+		}
+		case 6:
+		{
+			BufferDesc d = {};
+			d.kind = BufferKind(a.below(4));
+			d.size = a.pick({ 0u, 12u, 64u, 1000u, 4096u, 5000000u });
+			d.usage = a.pick({ 0u, uint32_t(USAGE_WRITEONLY), uint32_t(USAGE_DYNAMIC | USAGE_WRITEONLY) });
+			d.fvf = 0;
+			d.pool = Pool(a.below(3));
+			const BufferHandle h0 = sw->createBuffer(d), h1 = gl->createBuffer(d);
+			ok = agree(h0.id == h1.id, "createBuffer", call);
+			buffers = std::max(buffers, h0.id + 1);
+			break;
+		}
+		case 7:
+		{
+			const BufferHandle h = { a.below(buffers + 2) };
+			sw->destroyBuffer(h);
+			gl->destroyBuffer(h);
+			break;
+		}
+		case 8: case 9:
+		{
+			const BufferHandle h = { a.below(buffers + 1) };
+			const uint32_t offset = a.pick({ 0u, 4u, 12u, 100u, 5000u }), size = a.pick({ 0u, 4u, 8u, 60u, 1000u });
+			const uint32_t flags = a.pick({ 0u, uint32_t(LOCK_READONLY), uint32_t(LOCK_DISCARD), uint32_t(LOCK_NOOVERWRITE), uint32_t(LOCK_DISCARD | LOCK_READONLY) });
+			const uint8_t fill = uint8_t(a.below(256));
+			void *p[2];
+			for (int i = 0; i < 2; ++i)
+			{
+				p[i] = dev[i]->lockBuffer(h, offset, size, flags);
+				if (p[i] && !(flags & LOCK_READONLY))
+				{
+					const uint32_t n = size ? size : dev[i]->bufferDesc(h).size - offset;
+					for (uint32_t k = 0; k < n; ++k)
+						static_cast<uint8_t *>(p[i])[k] = uint8_t(fill + k * 37);
+				}
+			}
+			ok = agree((p[0] != nullptr) == (p[1] != nullptr), "lockBuffer", call);
+			if (a.below(3))
+				for (Device *d : dev)
+					d->unlockBuffer(h);
+			break;
+		}
+		case 10:
+		{
+			const BufferHandle h = { a.below(buffers + 1) };
+			const uint32_t stream = a.below(2), stride = a.pick({ 0u, 16u, 20u, 24u, 28u, 32u, 300u });
+			for (Device *d : dev)
+				d->setStreamSource(stream, h, stride);
+			const BufferHandle ib = { a.below(buffers + 1) };
+			const uint32_t base = a.below(4);
+			for (Device *d : dev)
+				d->setIndices(ib, base);
+			break;
+		}
+		case 11:
+		{
+			const uint32_t fvf = fvfs[a.below(8)];
+			const TextureHandle t = { a.below(textures + 1) };
+			const uint32_t stage = a.below(9);
+			for (Device *d : dev)
+			{
+				d->setFvf(fvf);
+				d->setTexture(stage, t);
+			}
+			break;
+		}
+		case 12: case 13:
+		{
+			const RenderState rs = a.pick({ RS_CULLMODE, RS_ZENABLE, RS_ALPHABLENDENABLE, RS_SRCBLEND, RS_DESTBLEND, RS_FOGENABLE,
+				RS_LIGHTING, RS_STENCILENABLE, RS_FILLMODE, RS_ALPHATESTENABLE, RS_SHADEMODE, RS_COLORWRITEENABLE, RS_ZBIAS, RS_BLENDOP });
+			const uint32_t v = a.below(10);
+			for (Device *d : dev)
+				d->setRenderState(rs, v);
+			const TextureStageState ts = a.pick({ TSS_COLOROP, TSS_ALPHAOP, TSS_COLORARG1, TSS_MINFILTER, TSS_MIPFILTER, TSS_ADDRESSU,
+				TSS_TEXTURETRANSFORMFLAGS, TSS_TEXCOORDINDEX });
+			const uint32_t stage = a.below(3), sv = a.below(28);
+			for (Device *d : dev)
+				d->setTextureStageState(stage, ts, sv);
+			break;
+		}
+		case 14: case 15: case 16: case 17:
+		{
+			const PrimitiveType type = PrimitiveType(a.below(8));
+			const uint32_t count = a.below(6);
+			const uint32_t before0 = sw->stats().invalidDraws, before1 = gl->stats().invalidDraws;
+			if (what == 14)
+			{
+				const uint32_t start = a.below(20);
+				for (Device *d : dev)
+					d->drawPrimitive(type, start, count);
+			}
+			else if (what == 15)
+			{
+				const uint32_t minIndex = a.below(4), n = a.below(20), start = a.below(10);
+				for (Device *d : dev)
+					d->drawIndexedPrimitive(type, minIndex, n, start, count);
+			}
+			else
+			{
+				for (size_t k = 0; k < vertices.size(); ++k)
+					vertices[k] = uint8_t(a.below(256));
+				// Positions within reach: every float the FVFs read starts as a small value.
+				for (size_t k = 0; k + 4 <= vertices.size(); k += 4)
+				{
+					const float f = float(int(a.below(64)) - 16) * 0.5f;
+					std::memcpy(&vertices[k], &f, 4);
+				}
+				const uint32_t stride = a.pick({ 0u, 16u, 20u, 24u, 28u, 32u, 64u, 300u });
+				const bool null = a.below(8) == 0;
+				if (what == 17)
+				{
+					// Well formed: pretransformed triangles within the target,
+					// no shader bound, whatever else the state is.
+					for (size_t k = 0; k + 20 <= vertices.size(); k += 20)
+					{
+						const float xyzw[4] = { float(a.below(40)) - 4.0f, float(a.below(40)) - 4.0f, float(a.below(5)) * 0.25f, 1.0f };
+						std::memcpy(&vertices[k], xyzw, 16);
+					}
+					const PrimitiveType tri = a.pick({ PT_TRIANGLELIST, PT_TRIANGLESTRIP, PT_TRIANGLEFAN, PT_POINTLIST, PT_LINELIST });
+					for (Device *d : dev)
+					{
+						d->setVertexShader(ShaderHandle{ 0 });
+						d->setPixelShader(ShaderHandle{ 0 });
+						d->setFvf(kTL);
+						d->drawPrimitiveUP(tri, count + 1, vertices.data(), 20);
+					}
+				}
+				else
+					for (Device *d : dev)
+						d->drawPrimitiveUP(type, count, null ? nullptr : vertices.data(), stride);
+			}
+			ok = agree(sw->stats().invalidDraws - before0 == gl->stats().invalidDraws - before1, "a draw's validity", call);
+			break;
+		}
+		case 18:
+		{
+			const TextureHandle c = { a.below(textures + 1) }, z = { a.below(3) ? a.below(textures + 1) : 0 };
+			for (Device *d : dev)
+				d->setRenderTarget(c, z);
+			const Viewport v0 = sw->viewport(), v1 = gl->viewport();
+			ok = agree(sw->renderTarget().id == gl->renderTarget().id && sw->depthStencil().id == gl->depthStencil().id
+				&& std::memcmp(&v0, &v1, sizeof(v0)) == 0, "setRenderTarget", call);
+			if (!ok)
+				std::printf("     targets #%u #%u / #%u #%u, viewports %u %u %u %u %g %g / %u %u %u %u %g %g\n", sw->renderTarget().id,
+					sw->depthStencil().id, gl->renderTarget().id, gl->depthStencil().id, v0.x, v0.y, v0.width, v0.height, v0.minZ, v0.maxZ,
+					v1.x, v1.y, v1.width, v1.height, v1.minZ, v1.maxZ);
+			break;
+		}
+		case 19:
+		{
+			const TextureHandle s = { a.below(textures + 1) }, t = { a.below(textures + 1) };
+			const Rect rect = { int32_t(a.below(6)) - 1, int32_t(a.below(6)), int32_t(a.below(20)), int32_t(a.below(20)) };
+			const uint32_t sl = a.below(3), dl = a.below(3);
+			const int32_t x = int32_t(a.below(10)) - 2, y = int32_t(a.below(10));
+			const bool full = a.below(2);
+			const bool c0 = sw->copyTexture(s, sl, full ? nullptr : &rect, t, dl, x, y);
+			const bool c1 = gl->copyTexture(s, sl, full ? nullptr : &rect, t, dl, x, y);
+			ok = agree(c0 == c1, "copyTexture", call);
+			if (c0 && t.id < rendered.size() && s.id < rendered.size())
+				rendered[t.id] = rendered[t.id] || rendered[s.id] || (sw->textureDesc(s).usage & USAGE_RENDERTARGET);
+			break;
+		}
+		case 20:
+		{
+			const TextureHandle t = { a.below(textures + 1) };
+			const TextureDesc d = sw->textureDesc(t);
+			const bool right = a.below(4);
+			const uint32_t w = right ? d.width : a.below(40), h = right ? d.height : a.below(40);
+			std::vector<uint8_t> px[2];
+			bool got[2];
+			for (int i = 0; i < 2; ++i)
+			{
+				px[i].assign(size_t(w) * h * 4 + 4, 0);
+				got[i] = dev[i]->readPixels(t, px[i].data(), w, h);
+			}
+			ok = agree(got[0] == got[1], "readPixels", call);
+			// Untouched by GL rendering (never a target): the same texels.
+			if (ok && got[0] && !(d.usage & USAGE_RENDERTARGET) && !(t.id < rendered.size() && (rendered[t.id] || locks[t.id])))
+			{
+				ok = agree(px[0] == px[1], "readPixels of a texture the CPU wrote", call);
+				if (!ok)
+				{
+					size_t i = 0;
+					while (px[0][i] == px[1][i])
+						++i;
+					std::printf("     #%u %ux%u format %s usage %x levels %u: byte %zu: %02x / %02x\n", t.id, d.width, d.height, formatName(d.format),
+						d.usage, d.levels, i, px[0][i], px[1][i]);
+				}
+			}
+			break;
+		}
+		case 21:
+		{
+			const uint32_t flags = a.below(8), color = uint32_t(a.next()), stencil = a.below(256);
+			const float z = float(a.below(5)) * 0.25f;
+			const Rect rects[2] = { { int32_t(a.below(20)) - 4, int32_t(a.below(20)), int32_t(a.below(40)), int32_t(a.below(40)) }, { 0, 0, 3, 3 } };
+			const uint32_t n = a.below(3);
+			for (Device *d : dev)
+				d->clear(flags, color, z, stencil, n ? rects : nullptr, n);
+			Viewport v = { a.below(40), a.below(40), a.pick({ 0u, 8u, 32u, 0xffffffffu }), a.pick({ 0u, 8u, 32u, 0x80000000u }), 0.0f, 1.0f };
+			if (a.below(2))
+				for (Device *d : dev)
+					d->setViewport(v);
+			break;
+		}
+		case 22:
+		{
+			const uint32_t vs[] = { 0xfffe0101, 0x0000ffff }, ps[] = { 0xffff0101, 0x0000ffff }, decl[] = { 0x20000000, 0xffffffff };
+			const bool pixel = a.below(2), valid = a.below(4);
+			const uint32_t n = valid ? 2 : 1;
+			ShaderHandle h[2];
+			for (int i = 0; i < 2; ++i)
+				h[i] = pixel ? dev[i]->createPixelShader(ps, n) : dev[i]->createVertexShader(decl, 2, vs, n);
+			ok = agree(h[0].id == h[1].id, "shader creation", call);
+			shaders = std::max(shaders, h[0].id + 1);
+			const ShaderHandle bind = { a.below(shaders + 1) };
+			const int op = int(a.below(4));
+			for (Device *d : dev)
+			{
+				if (op == 0) d->setVertexShader(bind);
+				else if (op == 1) d->setPixelShader(bind);
+				else if (op == 2) d->destroyShader(bind);
+				else setVertexShaderCode(*d, vertexShaderCode(bind));
+			}
+			break;
+		}
+		default:
+		{
+			const TextureHandle t = { a.below(textures + 1) };
+			const uint32_t lod = a.below(5);
+			for (Device *d : dev)
+				d->setTextureLod(t, lod);
+			if (a.below(16) == 0)
+			{
+				const PresentParams p = { a.pick({ 0u, 16u, 32u, 40u }), a.pick({ 8u, 32u }), a.pick({ FMT_A8R8G8B8, FMT_R5G6B5, FMT_DXT1 }),
+					a.pick({ ZFMT_D24S8, ZFMT_UNKNOWN, ZFMT_D16 }), true, 0, nullptr };
+				const bool r0 = sw->reset(p), r1 = gl->reset(p);
+				ok = agree(r0 == r1 && sw->backBuffer().id == gl->backBuffer().id, "reset", call);
+				textures = std::max(textures, sw->backBuffer().id + 2);
+			}
+			break;
+		}
+		}
+		const SoftwareBindings b0 = sw->bindings(), b1 = gl->bindings();
+		ok = ok && agree(std::memcmp(&b0, &b1, sizeof(b0)) == 0, "the bindings", call)
+			&& agree(sw->memoryUsed() == gl->memoryUsed() && sw->availableTextureMemory() == gl->availableTextureMemory(), "the budget's charges", call)
+			&& agree(sw->stats().budgetRefusals == gl->stats().budgetRefusals, "the budget refusals", call);
+		if (!ok)
+			break;
+	}
+	const GLStats &st = gl->stats();
+	if (st.glErrors || st.debugMessages || st.shaderLogs)
+		for (const std::string &m : gl->messages())
+			std::printf("     | %s\n", m.c_str());
+	char what[160];
+	std::snprintf(what, sizeof(what), "seed %llu: no GL error (%u), debug message (%u) or shader log (%u) over %d calls; %u draws issued",
+		(unsigned long long)seed, st.glErrors, st.debugMessages, st.shaderLogs, calls, st.drawsIssued);
+	check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0 && st.programFailures == 0, what);
+}
+
+void testLockstep(int first, int seeds, int calls)
+{
+	for (Kind k : s_glKinds)
+	{
+		std::printf("-- %s: the same %d random calls as a software device, %d seeds\n", kindName(k), calls, seeds);
+		s_label = kindName(k);
+		const int before = s_failures;
+		uint32_t compared = 0;
+		for (int seed = first; seed < first + seeds; ++seed)
+			lockstep(k, uint64_t(seed), calls, compared);
+		char what[120];
+		std::snprintf(what, sizeof(what), "%u answers compared, all equal", compared);
+		check(s_failures == before, what);
+	}
+	s_label.clear();
+}
+
+// --- A lock written from another thread across frames (Device.h) ---------------------
+
+void testLockAcrossThreads(Kind k)
+{
+	std::printf("-- %s: a texture lock written from another thread while frames are drawn and presented\n", kindName(k));
+	s_label = kindName(k);
+	std::unique_ptr<GLDevice> d = createGLDevice(64, 64, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(k));
+	d->setRenderState(RS_LIGHTING, 0);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	TextureDesc desc = {};
+	desc.type = TextureType::Texture2D;
+	desc.width = desc.height = 64;
+	desc.depth = 1;
+	desc.levels = 1;
+	desc.format = FMT_A8R8G8B8;
+	desc.pool = POOL_MANAGED;
+	const TextureHandle t = d->createTexture(desc);
+	const LockedBox box = d->lockTexture(t, 0, 0, nullptr, 0);
+	auto pattern = [](uint32_t x, uint32_t y) { return 0xff000000u | (x * 4) << 16 | (y * 4) << 8 | ((x ^ y) * 4); };
+	std::atomic<uint32_t> rows(0);
+	std::thread writer([&] {
+		for (uint32_t y = 0; y < 64; ++y)
+		{
+			for (uint32_t x = 0; x < 64; ++x)
+			{
+				const uint32_t v = pattern(x, y);
+				std::memcpy(static_cast<uint8_t *>(box.data) + y * box.pitch + x * 4, &v, 4);
+			}
+			rows.store(y + 1, std::memory_order_release);
+			if (y % 8 == 7)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	});
+	uint32_t frames = 0;
+	diffuseOnly(*d);
+	while (rows.load(std::memory_order_acquire) < 64 || frames < 3)
+	{
+		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff102030, 1.0f, 0, nullptr, 0);
+		d->setTexture(0, t);	// bound while locked: GL keeps its old copy until the unlock
+		quadTL(*d, 8, 8, 24, 24, 0.5f, 0xffff0000);
+		d->present();
+		++frames;
+	}
+	writer.join();
+	d->unlockTexture(t, 0, 0);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d->setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	quadTLT(*d, -0.5f, -0.5f, 63.5f, 63.5f, 0xffffffff);
+	const Image img = read(*d);
+	bool same = true;
+	for (uint32_t y = 0; y < 64; ++y)
+		for (uint32_t x = 0; x < 64; ++x)
+			same = same && img.at(x, y) == pattern(x, y);
+	char what[160];
+	std::snprintf(what, sizeof(what), "the texels written on the other thread over %u presented frames are drawn after the unlock", frames);
+	check(same && frames >= 3 && d->presentedFrames() == frames, what);
+	check(d->stats().glErrors == 0 && d->stats().debugMessages == 0, "no GL error or debug message");
+	s_label.clear();
+}
+
 // --- main ------------------------------------------------------------------------
 
 /// SDL's offscreen driver and Mesa's llvmpipe through EGL, unless the caller
@@ -1620,10 +2068,19 @@ void softwareContext()
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	bool anyDriver = false;
+	bool anyDriver = false, threadsOnly = false;
+	int seeds = 12, calls = 1500, first = 1;
 	for (int i = 1; i < argc; ++i)
 		if (std::strcmp(argv[i], "--any-driver") == 0)
 			anyDriver = true;
+		else if (std::strcmp(argv[i], "--threads") == 0)
+			threadsOnly = true;
+		else if (std::strcmp(argv[i], "--seeds") == 0 && i + 1 < argc)
+			seeds = std::atoi(argv[++i]);
+		else if (std::strcmp(argv[i], "--first") == 0 && i + 1 < argc)
+			first = std::atoi(argv[++i]);
+		else if (std::strcmp(argv[i], "--calls") == 0 && i + 1 < argc)
+			calls = std::atoi(argv[++i]);
 		else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc)
 			s_out = argv[++i];
 	if (!anyDriver)
@@ -1644,6 +2101,13 @@ int main(int argc, char **argv)
 	if (probe->usesClipControl())
 		s_glKinds.push_back(GL_PLAIN);
 	probe.reset();
+	if (threadsOnly)
+	{
+		for (Kind k : s_glKinds)
+			testLockAcrossThreads(k);
+		std::printf("%s (%d checks, %d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_checks, s_failures);
+		return s_failures == 0 ? 0 : 1;
+	}
 
 	runScene("coverage and the top-left rule", sceneFillRule, kExact);
 	runScene("a quad split along either diagonal", sceneQuadDiagonals, kExact);
@@ -1678,6 +2142,9 @@ int main(int argc, char **argv)
 	runScene("the composite scene", sceneComposite,
 		{ 1, 700, 48, "Gouraud, blending and trilinear rounding; the ring's texel-boundary ties" });
 	testRecorderStreams();
+	testLockstep(first, seeds, calls);
+	for (Kind k : s_glKinds)
+		testLockAcrossThreads(k);
 
 	std::printf("-- image differences against the software device\n");
 	for (const SceneStats &s : s_sceneStats)

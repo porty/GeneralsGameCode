@@ -1,0 +1,14 @@
+# LeakSanitizer: allocations the GL stack keeps past exit (Mesa's drivers and
+# LLVM's JIT, the glvnd dispatch, EGL, SDL's video subsystem). The render
+# backend's own allocations are not suppressed.
+leak:libgallium
+leak:libLLVM
+leak:libEGL
+leak:libGLdispatch
+leak:libGLX
+leak:libgbm
+leak:libdrm
+leak:libSDL3
+leak:libdbus
+leak:libglapi
+leak:libvulkan

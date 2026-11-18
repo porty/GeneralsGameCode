@@ -1492,7 +1492,8 @@ BufferHandle GLDeviceImpl::createBuffer(const BufferDesc &desc)
 		const uint32_t errorsKnown = (m_gl.drainErrors("before an allocation"), m_gl.errors);
 		m_gl.GenBuffers(1, &b->name);
 		m_gl.BindBuffer(GL_ARRAY_BUFFER, b->name);
-		m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(desc.size), b->bytes.data(), (desc.usage & USAGE_DYNAMIC) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
+		// Every D3D8 buffer can be locked at any time (managed ones too).
+		m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(desc.size), b->bytes.data(), GL_DYNAMIC_DRAW);
 		m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
 		if (!m_gl.check)
 			m_gl.drainErrors("buffer allocation");

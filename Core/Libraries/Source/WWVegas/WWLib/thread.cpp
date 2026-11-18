@@ -425,10 +425,10 @@ void ThreadClass::Set_Priority(int priority)
 {
 	#ifndef _WIN32
         Check_Owner();
-        if (priority > 0) { // lowering (the texture loader's -4) is a hint: stored, not applied
-            std::fprintf(stderr, "ThreadClass: raised native priority unsupported\n");
-            std::abort();
-        }
+        static std::once_flag raised_said; // a priority is a hint natively: stored, not applied (raising said once)
+        if (priority > 0) std::call_once(raised_said, [] {
+            std::fprintf(stderr, "ThreadClass: native thread priorities are hints; a raised priority is ignored\n");
+        });
         thread_priority=priority;
 	#else
 		thread_priority=priority;

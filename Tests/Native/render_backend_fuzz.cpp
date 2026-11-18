@@ -151,9 +151,10 @@ struct Tokens
 
 /// Random tokens: for a declaration stream, register, D3DVSD_CONST (with up
 /// to 15 * 4 data tokens) and extension tokens; for a function a version
-/// token (mostly of the right kind) then instructions and comments (up to 7
-/// data tokens); END tokens, terminated or not, at any length from 1 to
-/// 65,537 (mostly short).
+/// token (mostly of the right kind) then instructions, parameter tokens,
+/// comments (up to 7 data tokens) and defs (a register and four floats, some
+/// of them an END's, a comment's or a def's bits); END tokens, terminated or
+/// not, at any length from 1 to 65,537 (mostly short).
 Tokens randomTokens(Rng &r, bool declaration, bool pixel)
 {
 	static const uint32_t kLengths[] = { 1, 2, 3, 4, 5, 8, 17, 64, 1000, 4096, 65535, 65536, 65537 };
@@ -168,8 +169,20 @@ Tokens randomTokens(Rng &r, bool declaration, bool pixel)
 		if (declaration)
 			v = what < 30 ? 0x20000000u : what < 55 ? 0x40020000u | r.below(16) : what < 65 ? 0x80000000u | (r.below(16) << 25)
 				: what < 72 ? 0xa0000000u | (r.below(32) << 24) : what < 76 ? end : uint32_t(r.next());
+		else if (what < 8 && i + 5 < t.n)
+		{
+			// D3DSIO_DEF: a register and four raw floats, among them values that
+			// look like an END, a comment or a def.
+			static const uint32_t kDefFloats[] = { 0x0000ffffu, 0x3f7ffffeu, 0x0003fffeu, 0x00000051u, 0x3f800000u, 0u, 0xffffffffu };
+			t.p[i++] = 0x51;
+			t.p[i++] = 0xa00f0000u | r.below(8);
+			for (int k = 0; k < 3; ++k)
+				t.p[i++] = r.chance(70) ? r.pick(kDefFloats) : uint32_t(r.next());
+			v = r.chance(70) ? r.pick(kDefFloats) : uint32_t(r.next());
+		}
 		else
-			v = what < 50 ? r.below(0x60) : what < 62 ? (r.below(8) << 16) | 0xfffe : what < 66 ? end : uint32_t(r.next());
+			v = what < 50 ? r.below(0x60) | (r.chance(30) ? 0x80000000u : 0) : what < 62 ? (r.below(8) << 16) | 0xfffe | (r.chance(10) ? 0x80000000u : 0)
+				: what < 66 ? end : uint32_t(r.next());
 		t.p[i] = v;
 	}
 	if (!declaration && r.chance(90))
@@ -200,8 +213,14 @@ uint32_t referenceLength(const uint32_t *p, uint32_t count, bool declaration, bo
 			return uint32_t(i + 1);
 		if (declaration)
 			i += 1 + (t >> 29 == 4 ? 4 * ((t >> 25) & 15) : t >> 29 == 5 ? (t >> 24) & 31 : 0);
+		else if (t >> 31)
+			++i;	// a parameter token (bit 31), whatever its low word
+		else if ((t & 0xffff) == 0xfffe)
+			i += 1 + ((t >> 16) & 0x7fff);	// a comment and its data
+		else if ((t & 0xffff) == 0x51)
+			i += 6;	// def: the register and four raw floats
 		else
-			i += 1 + ((t & 0xffff) == 0xfffe ? (t >> 16) & 0x7fff : 0);
+			++i;
 	}
 	return 0;
 }

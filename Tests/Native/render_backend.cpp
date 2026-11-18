@@ -1532,6 +1532,56 @@ void hostileShaderTokens()
 		"refused creations consume no handle; tokens after the END are not digested");
 }
 
+/// The recorder's line for a shader of the tokens at P, the first LENGTH of
+/// them digested, created as handle H.
+std::string shaderLine(bool pixel, const uint32_t *p, uint32_t count, uint32_t length, ShaderHandle h)
+{
+	char line[160];
+	if (pixel)
+		std::snprintf(line, sizeof(line), "createPixelShader code=%016llx tokens=%u -> #%u",
+			(unsigned long long)fnv1a64(p, size_t(length) * 4), count, h.id);
+	else
+		std::snprintf(line, sizeof(line), "createVertexShader decl=%016llx code=%016llx tokens=3,%u -> #%u",
+			(unsigned long long)fnv1a64(kVsDecl, 12), (unsigned long long)fnv1a64(p, size_t(length) * 4), count, h.id);
+	return line;
+}
+
+void hostileShaderDef()
+{
+	// Batch 31's parse skipped comments but not the four raw floats of a
+	// D3DSIO_DEF (0x51): 0.9999999 (0x3F7FFFFE) read as a comment of 16,255
+	// tokens refused a valid ps.1.1 shader, and a denormal 0x0000FFFF ended a
+	// shader inside its constant. Instruction tokens have bit 31 clear; a
+	// parameter token whose low word is 0xFFFE is not a comment.
+	auto d = device(4, 4);
+	Recorder rec(*d);
+	// ps.1.1: def c0, 0.9999999, 0.5, 0.25, 1.0; mov r0, c0; end.
+	const uint32_t psDef[] = { 0xffff0101, 0x00000051, 0xa00f0000, 0x3f7ffffe, 0x3f000000, 0x3e800000, 0x3f800000, 0x00000001,
+		0x800f0000, 0xa0e40000, 0x0000ffff };
+	auto a = exactTokens(psDef, 11);
+	const ShaderHandle ha = rec.createPixelShader(a.get(), 11);
+	check(ha.valid() && rec.lines().back() == shaderLine(true, psDef, 11, 11, ha) && d->createPixelShader(a.get(), 11).valid(),
+		"ps.1.1 def c0, 0.9999999 (0x3F7FFFFE), ...: accepted, all 11 tokens digested (not a comment of 16,255 tokens)");
+	// vs.1.1: def c4, <denormal 0x0000FFFF>, 0, 0, 0; mov oPos, c4; end: the
+	// denormal is data, the END the last token.
+	const uint32_t vsDef[] = { 0xfffe0101, 0x00000051, 0xa00f0004, 0x0000ffff, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+		0xc00f0000, 0xa0e40004, 0x0000ffff };
+	auto b = exactTokens(vsDef, 11);
+	const ShaderHandle hb = rec.createVertexShader(kVsDecl, 3, b.get(), 11);
+	check(hb.valid() && rec.lines().back() == shaderLine(false, vsDef, 11, 11, hb),
+		"vs.1.1 def c4 with a float of bits 0x0000FFFF: the float is data, the shader ends at its END (11 tokens digested)");
+	// A def whose floats run past the length is refused, an END among them
+	// or not; a parameter token with the low word 0xFFFE (bit 31 set) is a
+	// register, not a comment.
+	const uint32_t defCut[] = { 0xffff0101, 0x00000051, 0xa00f0000, 0x0000ffff, 0x0000ffff };
+	auto c = exactTokens(defCut, 5);
+	const uint32_t paramFffe[] = { 0xffff0101, 0x00000001, 0x800ffffe, 0xa0e40000, 0x0000ffff };
+	auto e = exactTokens(paramFffe, 5);
+	const ShaderHandle hc = rec.createPixelShader(c.get(), 5), he = rec.createPixelShader(e.get(), 5);
+	check(!hc.valid() && !d->createPixelShader(c.get(), 5).valid() && he.valid() && rec.lines().back() == shaderLine(true, paramFffe, 5, 5, he),
+		"a def cut short by the length is refused (its floats are not an END); a parameter token 0x800FFFFE is not a comment");
+}
+
 /// One draw of the triangle (1, 2, 3) of four TL vertices 24 bytes apart (4
 /// bytes of padding each) through a recorder: KIND 0 drawIndexedPrimitive
 /// with indices {1, 2, 3}, minIndex 0 and vertexCount 1 (a range that holds
@@ -1998,7 +2048,7 @@ const HostileCase kHostile[] = {
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
 	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
 	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
-	{ "shader-tokens", hostileShaderTokens }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget },
+	{ "shader-tokens", hostileShaderTokens }, { "shader-def", hostileShaderDef }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget },
 	{ "large-draws", hostileLargeDraws }, { "alloc-failure", hostileAllocationFailure }, { "address-space", hostileAddressSpace },
 };
 

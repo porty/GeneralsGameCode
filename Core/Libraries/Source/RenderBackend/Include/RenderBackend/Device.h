@@ -153,7 +153,9 @@ public:
 	/// first D3DVSD_END (0xFFFFFFFF; D3DVSD_CONST and D3DVSD extension tokens'
 	/// data skipped), a function, which starts with a vertex (0xFFFE....) or
 	/// pixel (0xFFFF....) version token, at its first D3DVS_END / D3DPS_END
-	/// (0x0000FFFF; comments' data skipped). Tokens after the END are not part
+	/// (0x0000FFFF; the data of comments, and the register and four raw floats
+	/// of a D3DSIO_DEF, skipped: instruction tokens are those with bit 31
+	/// clear). Tokens after the END are not part
 	/// of the shader. Creation fails (null handle) for an invalid array (a
 	/// vertex shader needs both: D3D8's null-function declarations, fixed-
 	/// function processing of a declared layout, are not supported) and when

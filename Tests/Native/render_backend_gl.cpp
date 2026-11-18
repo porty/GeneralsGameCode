@@ -2894,12 +2894,23 @@ void sceneLocks(Ctx &c)
 		diffuseOnly(d);
 		d.setStreamSource(0, vb, sizeof(V));
 		d.drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+		// Indexed, then not: each draw with the lock still outstanding.
+		const BufferHandle ib = d.createBuffer(BufferDesc{ BufferKind::Index16, 12, USAGE_WRITEONLY, 0, POOL_MANAGED });
+		const uint16_t idx[6] = { 0, 1, 2, 2, 1, 3 };
+		std::memcpy(d.lockBuffer(ib, 0, 0, 0), idx, sizeof(idx));
+		d.unlockBuffer(ib);
+		d.setIndices(ib, 0);
 		V *p = static_cast<V *>(d.lockBuffer(vb, 0, 0, 0));
+		for (int i = 0; i < 4; ++i)
+			p[i].c = 0xff00ff00;
+		d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 4, 0, 2);
+		Image img = c.snap(d);
+		check(countPixels(img, 0xff00ff00) == 64, "vertices recoloured under a lock, an indexed draw before the unlock: drawn as written");
 		for (int i = 0; i < 4; ++i)
 			p[i].c = 0xff0000ff;
 		d.drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
 		d.unlockBuffer(vb);
-		Image img = c.snap(d);
+		img = c.snap(d);
 		check(countPixels(img, 0xff0000ff) == 64, "vertices recoloured under a lock, drawn before the unlock: drawn as written");
 		V *outer = static_cast<V *>(d.lockBuffer(vb, 0, 2 * sizeof(V), 0));
 		V *inner = static_cast<V *>(d.lockBuffer(vb, 2 * sizeof(V), 2 * sizeof(V), 0));

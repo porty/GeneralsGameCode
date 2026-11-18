@@ -211,10 +211,10 @@ void Device8::releaseBindings()
 			m_backend->setTexture(s, rb::TextureHandle{ 0 });
 			t->unbind();
 		}
+	std::fill(std::begin(m_strides), std::end(m_strides), 0u);
 	if (VertexBuffer8 *vb = m_stream)
 	{
 		m_stream = nullptr;
-		m_stride = 0;
 		m_backend->setStreamSource(0, rb::BufferHandle{ 0 }, 0);
 		vb->unbind();
 	}
@@ -1256,7 +1256,7 @@ HRESULT Device8::DrawPrimitive(D3DPRIMITIVETYPE type, UINT startVertex, UINT pri
 		if (v == rb::validate::DRAW_EMPTY)
 			return D3D_OK;
 		uint64_t offset = 0, size = 0;
-		if (!m_stream || !rb::validate::vertexRange(m_vertexShader, m_stride, caps(), startVertex,
+		if (!m_stream || !rb::validate::vertexRange(m_vertexShader, m_strides[0], caps(), startVertex,
 							 rb::primitiveVertexCount(rb::PrimitiveType(type), primitiveCount), m_stream->desc().size, offset, size))
 			return D3DERR_INVALIDCALL;
 	}
@@ -1279,7 +1279,7 @@ HRESULT Device8::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, UINT minIndex, UINT
 		if (!m_stream || !m_indices || numVertices == 0)
 			return D3DERR_INVALIDCALL;
 		uint64_t offset = 0, size = 0;
-		if (!rb::validate::vertexRange(m_vertexShader, m_stride, caps(), uint64_t(m_baseVertex) + minIndex, numVertices,
+		if (!rb::validate::vertexRange(m_vertexShader, m_strides[0], caps(), uint64_t(m_baseVertex) + minIndex, numVertices,
 				m_stream->desc().size, offset, size))
 			return D3DERR_INVALIDCALL;
 		if (!rb::validate::indexRange(startIndex, rb::primitiveVertexCount(rb::PrimitiveType(type), primitiveCount),
@@ -1306,11 +1306,11 @@ HRESULT Device8::DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT primitiveCount, CON
 			return D3DERR_INVALIDCALL;
 	}
 	m_backend->drawPrimitiveUP(rb::PrimitiveType(type), primitiveCount, vertexData, vertexStride);
-	// D3D8: stream 0 is unbound afterwards.
+	// D3D8: stream 0 is unbound afterwards, its stride 0.
+	m_strides[0] = 0;
 	if (VertexBuffer8 *vb = m_stream)
 	{
 		m_stream = nullptr;
-		m_stride = 0;
 		vb->unbind();
 	}
 	return D3D_OK;
@@ -1494,17 +1494,30 @@ HRESULT Device8::GetPixelShaderFunction(DWORD handle, void *data, DWORD *sizeOfD
 
 HRESULT Device8::SetStreamSource(UINT streamNumber, IDirect3DVertexBuffer8 *streamData, UINT stride)
 {
-	if (streamNumber >= std::min<UINT>(caps().maxStreams, rb::MAX_STREAMS))
+	// D3D8 has 16 streams (Wine's d3d8 bounds the index by its state's 16).
+	// A null buffer is accepted on each (DX8Wrapper unbinds stream 1 on every
+	// vertex buffer change, and its debug DX8CALL asserts on a failure); a
+	// buffer only on the streams the backend has. Unbinding keeps the stride
+	// GetStreamSource reports (Wine's test_set_stream_source, run on Windows).
+	if (streamNumber >= MAX_D3D8_STREAMS)
 		return D3DERR_INVALIDCALL;
 	VertexBuffer8 *vb = vertexBufferOf(streamData);
 	if (streamData && !vb)
 		return D3DERR_INVALIDCALL;
+	const UINT backendStreams = std::min<UINT>(caps().maxStreams, rb::MAX_STREAMS);
+	if (streamNumber >= backendStreams)
+	{
+		if (vb)
+			return D3DERR_INVALIDCALL;	// a stream the backend does not have
+		return D3D_OK;					// nothing bound there: nothing to tell the backend
+	}
 	if (vb)
 		vb->bind();
 	VertexBuffer8 *old = m_stream;
 	m_stream = vb;
-	m_stride = vb ? stride : 0;
-	m_backend->setStreamSource(streamNumber, vb ? vb->handle() : rb::BufferHandle{ 0 }, m_stride);
+	if (vb)
+		m_strides[streamNumber] = stride;
+	m_backend->setStreamSource(streamNumber, vb ? vb->handle() : rb::BufferHandle{ 0 }, vb ? stride : 0);
 	if (old)
 		old->unbind();
 	return D3D_OK;
@@ -1512,12 +1525,13 @@ HRESULT Device8::SetStreamSource(UINT streamNumber, IDirect3DVertexBuffer8 *stre
 
 HRESULT Device8::GetStreamSource(UINT streamNumber, IDirect3DVertexBuffer8 **streamData, UINT *stride)
 {
-	if (!streamData || !stride || streamNumber >= std::min<UINT>(caps().maxStreams, rb::MAX_STREAMS))
+	if (!streamData || !stride || streamNumber >= MAX_D3D8_STREAMS)
 		return D3DERR_INVALIDCALL;
-	*streamData = m_stream;
-	*stride = m_stride;
-	if (m_stream)
-		m_stream->AddRef();
+	VertexBuffer8 *vb = streamNumber == 0 ? m_stream : nullptr;
+	*streamData = vb;
+	*stride = m_strides[streamNumber];
+	if (vb)
+		vb->AddRef();
 	return D3D_OK;
 }
 

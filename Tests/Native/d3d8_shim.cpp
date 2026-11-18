@@ -71,6 +71,18 @@ struct Tracker : IUnknown
 };
 const GUID kTrackerGuid = { 0x12345678, 0x1234, 0x5678, { 1, 2, 3, 4, 5, 6, 7, 8 } };
 
+/// A software device recorded: what the composite test of
+/// native_render_backend draws on (16 x 16, then a reset to the scene's size).
+struct RecordedSoftware
+{
+	std::unique_ptr<rb::SoftwareDevice> device;
+	RecordedSoftware() : device(rb::createSoftwareDevice(16, 16)) {}
+};
+struct OwningRecorder : RecordedSoftware, rb::Recorder
+{
+	OwningRecorder() : RecordedSoftware(), rb::Recorder(*device) {}
+};
+
 ULONG refCount(IUnknown *u)
 {
 	u->AddRef();
@@ -615,7 +627,7 @@ void testResourcesAndReferences()
 		&& ibo == ib && base == 3, "GetStreamSource / GetIndices");
 	vbo->Release();
 	ibo->Release();
-	check(dev->SetStreamSource(1, vb, 12) == D3DERR_INVALIDCALL, "stream 1: beyond MaxStreams (1)");
+	check(dev->SetStreamSource(1, vb, 12) == D3DERR_INVALIDCALL, "a buffer on stream 1: beyond MaxStreams (1)");
 	// A device released by the application with resources still bound is
 	// destroyed and releases them.
 	Tracker vbTracker;
@@ -764,6 +776,58 @@ void testForeignResources()
 	for (IUnknown *u : std::initializer_list<IUnknown *>{ bBack, bDepth, bImg, vidTex })
 		u->Release();
 	check(b->Release() == 0 && d3d->Release() == 0, "device B and the IDirect3D8 go");
+}
+
+void testStreams()
+{
+	// D3D8 bounds the stream index by 16 (Wine's d3d8: the state's 16
+	// streams); a null buffer on any of them is accepted.
+	// DX8Wrapper::Apply_Render_State_Changes issues SetStreamSource(1, null, 0)
+	// on every vertex buffer change (MAX_VERTEX_STREAMS 2), and WWDEBUG's
+	// DX8CALL asserts on any failure: on a backend with one stream that call
+	// must succeed, and reaches no backend (it has nothing to unbind there).
+	std::printf("-- streams\n");
+	OwningRecorder *recorder = nullptr;
+	d3d8shim::Config cfg;
+	cfg.factory = [&recorder](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+		if (params.backBufferWidth != 24)
+			return d3d8shim::softwareBackend(params, uint64_t(256) << 20);	// the adapter's
+		std::unique_ptr<OwningRecorder> r(new OwningRecorder);
+		if (!r->reset(params))
+			return nullptr;
+		recorder = r.get();
+		return std::unique_ptr<rb::Device>(std::move(r));
+	};
+	d3d8shim::setConfig(cfg);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 24, 24);
+	check(dev && recorder, "a device over a recorded software device (one stream)");
+	if (!dev || !recorder)
+		return;
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	dev->CreateVertexBuffer(64, 0, 0, D3DPOOL_MANAGED, &vb);
+	const size_t before = recorder->lines().size();
+	check(dev->SetStreamSource(1, nullptr, 0) == D3D_OK && dev->SetStreamSource(15, nullptr, 0) == D3D_OK
+		&& recorder->lines().size() == before, "SetStreamSource(1 or 15, null): D3D_OK, no backend call");
+	check(dev->SetStreamSource(16, nullptr, 0) == D3DERR_INVALIDCALL && dev->SetStreamSource(1, vb, 16) == D3DERR_INVALIDCALL,
+		"stream 16: D3DERR_INVALIDCALL; a buffer on a stream the backend lacks: D3DERR_INVALIDCALL");
+	IDirect3DVertexBuffer8 *got = reinterpret_cast<IDirect3DVertexBuffer8 *>(1);
+	UINT stride = 7;
+	check(dev->GetStreamSource(1, &got, &stride) == D3D_OK && got == nullptr && stride == 0
+		&& dev->GetStreamSource(16, &got, &stride) == D3DERR_INVALIDCALL, "GetStreamSource of stream 1: null; 16 invalid");
+	// Wine's test_set_stream_source (run on Windows): unbinding keeps the
+	// stride GetStreamSource reports; binding with stride 0 reports 0.
+	check(dev->SetStreamSource(0, vb, 32) == D3D_OK && dev->SetStreamSource(0, nullptr, 0) == D3D_OK
+		&& dev->GetStreamSource(0, &got, &stride) == D3D_OK && got == nullptr && stride == 32,
+		"SetStreamSource(0, null, 0) after a stride of 32: GetStreamSource answers null, 32");
+	check(dev->SetStreamSource(0, vb, 0) == D3D_OK && dev->GetStreamSource(0, &got, &stride) == D3D_OK && got == vb && stride == 0,
+		"SetStreamSource(0, vb, 0): vb, 0");
+	if (got)
+		got->Release();
+	dev->SetStreamSource(0, nullptr, 0);
+	vb->Release();
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+	defaultConfig();
 }
 
 void testLocks()
@@ -1302,18 +1366,6 @@ void testAssembler()
 
 // --- The composite scene through the shim -------------------------------------------
 
-/// A software device recorded: what the composite test of
-/// native_render_backend draws on (16 x 16, then a reset to the scene's size).
-struct RecordedSoftware
-{
-	std::unique_ptr<rb::SoftwareDevice> device;
-	RecordedSoftware() : device(rb::createSoftwareDevice(16, 16)) {}
-};
-struct OwningRecorder : RecordedSoftware, rb::Recorder
-{
-	OwningRecorder() : RecordedSoftware(), rb::Recorder(*device) {}
-};
-
 std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
 {
 	std::map<std::string, std::pair<std::string, std::string>> out;
@@ -1589,7 +1641,10 @@ bool drawTriangle(IDirect3DDevice8 *dev, IDirect3DVertexBuffer8 *vb, IDirect3DIn
 	if (p)
 		std::memcpy(p, idx, sizeof(idx));
 	hr(ib->Unlock());
+	// Apply_Render_State_Changes: every stream of MAX_VERTEX_STREAMS (2), the
+	// empty one unbound.
 	hr(dev->SetStreamSource(0, vb, sizeof(TLVertex)));
+	hr(dev->SetStreamSource(1, nullptr, 0));
 	hr(dev->SetIndices(ib, 0));
 	hr(dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
 	hr(dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 3, 0, 1));
@@ -1780,7 +1835,8 @@ int runWrapperSequence()
 	ok = ok && drawTriangle(dev, vb, ib);
 	ok = ok && dev->EndScene() == D3D_OK && dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK;
 	// End_Scene releases the buffers of the frame.
-	ok = ok && dev->SetStreamSource(0, nullptr, 0) == D3D_OK && dev->SetIndices(nullptr, 0) == D3D_OK;
+	ok = ok && dev->SetStreamSource(0, nullptr, 0) == D3D_OK && dev->SetStreamSource(1, nullptr, 0) == D3D_OK
+		&& dev->SetIndices(nullptr, 0) == D3D_OK;
 	check(ok, "a frame: BeginScene, Clear (with stencil: D24S8), DrawIndexedPrimitive, EndScene, Present");
 	const std::vector<DWORD> before = frontBuffer(dev, 64, 48);
 	unsigned covered = 0;
@@ -1810,7 +1866,8 @@ int runWrapperSequence()
 	ok = true;
 	for (DWORD s = 0; s < 8; ++s)
 		ok = ok && dev->SetTexture(s, nullptr) == D3D_OK;
-	ok = ok && dev->SetStreamSource(0, nullptr, 0) == D3D_OK && dev->SetIndices(nullptr, 0) == D3D_OK;
+	ok = ok && dev->SetStreamSource(0, nullptr, 0) == D3D_OK && dev->SetStreamSource(1, nullptr, 0) == D3D_OK
+		&& dev->SetIndices(nullptr, 0) == D3D_OK;
 	vb->Release();
 	ib->Release();
 	check(ok && dev->Release() == 0, "Release_Device: unbind everything, the device's last Release");
@@ -1841,6 +1898,7 @@ int main(int argc, char **argv)
 		testResourcesAndReferences();
 		testPrivateData();
 		testForeignResources();
+		testStreams();
 		testLocks();
 		testResetAndRenderTargets();
 		testReset();

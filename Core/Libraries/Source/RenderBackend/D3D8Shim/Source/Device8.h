@@ -221,8 +221,9 @@ private:
 	Surface8 *m_renderTarget = nullptr;		// bound (a binding reference unless implicit)
 	Surface8 *m_depthStencil = nullptr;
 	std::array<TextureCore *, rb::MAX_TEXTURE_STAGES> m_textures{};
-	VertexBuffer8 *m_stream = nullptr;
-	UINT m_stride = 0;
+	enum { MAX_D3D8_STREAMS = 16 };
+	VertexBuffer8 *m_stream = nullptr;		// stream 0 (rb::Device has rb::MAX_STREAMS = 1)
+	UINT m_strides[MAX_D3D8_STREAMS] = {};	// what GetStreamSource reports
 	IndexBuffer8 *m_indices = nullptr;
 	UINT m_baseVertex = 0;
 

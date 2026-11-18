@@ -2,7 +2,7 @@
 # D3D8Shim, with RTS_BUILD_RENDER_BACKEND; docs/renderer-backend-design.md,
 # "The D3D8 compatibility shim"). Included by render_backend.cmake.
 if(TARGET rts_d3d8_shim)
- add_executable(native_d3d8_shim_test d3d8_shim.cpp)
+ add_executable(native_d3d8_shim_test d3d8_shim.cpp alloc_inject.cpp)
  target_link_libraries(native_d3d8_shim_test PRIVATE rts_d3d8_shim)
  target_compile_definitions(native_d3d8_shim_test PRIVATE RTS_D3D8_SHIM_DEFAULT_BUDGET=${RTS_D3D8_SHIM_DEFAULT_BUDGET}ull)
  # Every adapter method's return codes, reference counts and state semantics

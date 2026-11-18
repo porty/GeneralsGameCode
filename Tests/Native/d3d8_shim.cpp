@@ -22,6 +22,8 @@
 #include "d3dx8.h"
 #include "windows.h"
 
+#include "alloc_inject.h"
+
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
 
@@ -40,34 +42,10 @@
 #include <vector>
 
 // Every operator new of the test (and of the shim, linked in) goes through
-// here: a test can refuse single allocations above a limit (std::bad_alloc,
-// as a failed allocation would) and read the largest request made, to show
-// that a file's claimed size is checked before anything is allocated for it.
-namespace
-{
-std::atomic<size_t> g_allocLimit{ SIZE_MAX };
-std::atomic<size_t> g_largestAlloc{ 0 };
-
-void *allocate(size_t n)
-{
-	size_t largest = g_largestAlloc.load(std::memory_order_relaxed);
-	while (n > largest && !g_largestAlloc.compare_exchange_weak(largest, n, std::memory_order_relaxed))
-	{
-	}
-	if (n > g_allocLimit.load(std::memory_order_relaxed))
-		throw std::bad_alloc();
-	if (void *p = std::malloc(n ? n : 1))
-		return p;
-	throw std::bad_alloc();
-}
-} // namespace
-
-void *operator new(size_t n) { return allocate(n); }
-void *operator new[](size_t n) { return allocate(n); }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete[](void *p) noexcept { std::free(p); }
-void operator delete(void *p, size_t) noexcept { std::free(p); }
-void operator delete[](void *p, size_t) noexcept { std::free(p); }
+// alloc_inject.cpp: a test can refuse single allocations above a limit
+// (std::bad_alloc, as a failed allocation would) and read the largest request
+// made, to show that a file's claimed size is checked before anything is
+// allocated for it.
 
 namespace
 {
@@ -1766,12 +1744,12 @@ HRESULT loadFile(IDirect3DDevice8 *dev, const std::string &path, IDirect3DTextur
 	UINT width = D3DX_DEFAULT, UINT height = D3DX_DEFAULT, UINT mips = 0)
 {
 	*t = nullptr;
-	g_largestAlloc = 0;
-	g_allocLimit = limit;
+	alloc_inject::resetLargest();
+	alloc_inject::setLimit(limit);
 	const HRESULT hr = D3DXCreateTextureFromFileExA(dev, path.c_str(), width, height, mips, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED,
 		D3DX_FILTER_BOX, D3DX_FILTER_BOX, 0, nullptr, nullptr, t);
-	g_allocLimit = SIZE_MAX;
-	largest = g_largestAlloc;
+	alloc_inject::setLimit(SIZE_MAX);
+	largest = alloc_inject::largest();
 	return hr;
 }
 
@@ -1862,9 +1840,9 @@ void testD3dxFiles()
 	// leaving the function (and nothing it created is left behind).
 	IDirect3DTexture8 *big = nullptr;
 	D3DXCreateTexture(dev, 64, 64, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &big);
-	g_allocLimit = 1024;
+	alloc_inject::setLimit(1024);
 	const HRESULT filterHr = D3DXFilterTexture(big, nullptr, 0, D3DX_FILTER_BOX);
-	g_allocLimit = SIZE_MAX;
+	alloc_inject::setLimit(SIZE_MAX);
 	D3DLOCKED_RECT unlocked;
 	check(filterHr == E_OUTOFMEMORY && big->LockRect(0, &unlocked, nullptr, 0) == D3D_OK && big->UnlockRect(0) == D3D_OK,
 		"D3DXFilterTexture when an allocation fails: E_OUTOFMEMORY, no level left locked");
@@ -2608,6 +2586,7 @@ int main(int argc, char **argv)
 		runComposite(golden);
 	else if (mode == "--wrapper")
 		runWrapperSequence();
+
 	else
 	{
 		std::printf("usage: native_d3d8_shim_test --unit | --composite --golden FILE | --wrapper\n");

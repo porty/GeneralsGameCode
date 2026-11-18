@@ -31,7 +31,10 @@
 #pragma once
 
 struct _D3DMATRIX;
-struct D3DXMATRIX;
+inline namespace d3d8shim_math
+{
+struct D3DXMATRIX;	// d3dx8math.h's (its inline namespace)
+}
 class Matrix4x4;
 class Matrix3D;
 

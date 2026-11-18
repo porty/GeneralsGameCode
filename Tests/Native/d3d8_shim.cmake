@@ -48,6 +48,15 @@ if(TARGET rts_d3d8_shim)
  set_tests_properties(native_d3d8_shim_values PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
   FAIL_REGULAR_EXPRESSION "d3d8_shim_values: FAIL")
 
+ # The shim beside the port's Utility/dynlib_compat.h and d3dx8math_compat.h:
+ # a unit including both of a pair does not compile, and objects from each
+ # side define no symbol in common (no silent ODR merge at link time).
+ add_test(NAME native_d3d8_shim_clash
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/d3d8_shim_clash.py ${CMAKE_CXX_COMPILER}
+   ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Include ${PROJECT_SOURCE_DIR}/Dependencies/Utility
+   ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Source/Win32.cpp ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_clash)
+ set_tests_properties(native_d3d8_shim_clash PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "d3d8_shim_clash: FAIL")
+
  # The renderer's units compiled (-fsyntax-only, the tree's own flags) against
  # the shim: every unit but the expected failures listed in
  # Data/d3d8_shim_ww3d2_expected.txt and the units excluded natively

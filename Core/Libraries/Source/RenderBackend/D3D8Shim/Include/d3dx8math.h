@@ -42,6 +42,16 @@
 #define D3DXToDegree(radian) ((radian) * (180.0f / D3DX_PI))
 #endif
 
+// The classes and functions live in an inline namespace: unqualified names
+// work as the SDK's, but their linker names differ from those of
+// Utility/d3dx8math_compat.h's D3DXMATRIX / D3DXVECTOR4 / D3DXVec4Transform /
+// D3DXVec4Dot (the engine's native stand-ins, a different class of the same
+// name), so the two can never merge at link time (an ODR violation no linker
+// reports); a unit including both cannot name D3DXMATRIX (ambiguous: a
+// compile error). native_d3d8_shim_clash checks both.
+inline namespace d3d8shim_math
+{
+
 struct D3DXVECTOR2
 {
 	D3DXVECTOR2() {}
@@ -280,3 +290,5 @@ inline FLOAT D3DXVec3Dot(CONST D3DXVECTOR3 *a, CONST D3DXVECTOR3 *b)
 {
 	return (a->x * b->x + a->y * b->y) + a->z * b->z;
 }
+
+} // inline namespace d3d8shim_math

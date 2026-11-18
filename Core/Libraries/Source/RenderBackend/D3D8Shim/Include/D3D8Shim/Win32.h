@@ -247,9 +247,21 @@ typedef IDispatch *LPDISPATCH;
 // Dynamic libraries. The renderer loads D3D8.DLL and looks up Direct3DCreate8
 // (DX8Wrapper::Init): the shim answers those two names itself (the library
 // is the shim: Direct3DCreate8 below); any other name goes to dlopen/dlsym
-// as Utility/dynlib_compat.h does. Defined in the shim library.
+// as Utility/dynlib_compat.h does. Defined in the shim library, in a
+// namespace of its own brought in by using-declarations: their linker names
+// differ from dynlib_compat.h's inline GetProcAddress / FreeLibrary (the same
+// signatures at global scope), so linking the engine's units with the shim
+// cannot silently replace one definition by the other; a unit including both
+// headers does not compile (a using-declaration and a function of the same
+// signature in one scope). native_d3d8_shim_clash checks both.
 
+namespace d3d8shim_win32
+{
 HMODULE LoadLibraryA(LPCSTR name);
 FARPROC GetProcAddress(HMODULE module, LPCSTR name);
 BOOL FreeLibrary(HMODULE module);
+} // namespace d3d8shim_win32
+using d3d8shim_win32::LoadLibraryA;
+using d3d8shim_win32::GetProcAddress;
+using d3d8shim_win32::FreeLibrary;
 #define LoadLibrary LoadLibraryA

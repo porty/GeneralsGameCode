@@ -47,6 +47,9 @@ bool isD3D8(LPCSTR name)
 
 } // namespace
 
+namespace d3d8shim_win32
+{
+
 HMODULE LoadLibraryA(LPCSTR name)
 {
 	if (!name)
@@ -73,3 +76,5 @@ BOOL FreeLibrary(HMODULE module)
 		return TRUE;
 	return dlclose(module) == 0 ? TRUE : FALSE;
 }
+
+} // namespace d3d8shim_win32

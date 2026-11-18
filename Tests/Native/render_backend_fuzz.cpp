@@ -16,13 +16,26 @@
 //   stage states, and a geometry digest of 0 exactly when the device refused
 //   the draw as invalid or it had no primitives;
 // - the two devices agree call by call (lock results, readPixels, created
-//   handles) and at the end of the seed (stats, the back buffer, the target):
-//   the recorder forwards every call unchanged.
+//   handles, memory held) and at the end of the seed (stats, the back buffer,
+//   the target): the recorder forwards every call unchanged;
+// - geometry digests are exact, not merely nonzero: after a draw the device
+//   took, one byte of the vertex memory is changed and the draw repeated;
+//   the digest must change when the byte is in a vertex the draw reads (its
+//   FVF-sized part; for an indexed draw a vertex an index names, inside
+//   minIndex/vertexCount or not) and stay when it is not;
+// - shader token arrays (random tokens, unterminated arrays of varied
+//   length, each in a heap block of exactly its length) are accepted exactly
+//   when an independent parse here finds them valid (budget allowing), and
+//   the recorder digests the tokens up to the END;
+// - every creation within a small memory budget (4 MiB per device and for
+//   the recorder's copies), with sizes up to 2^32 - 1, and on every fourth
+//   seed caps without texture size limits: refused, never allocated.
 //
 // Sizes stay small (textures up to 32 texels, buffers up to 1 KB, a 16x16
 // back buffer) so 200 seeds of 5000 calls take seconds; hostile values
-// (wrapping strides and counts, huge offsets and levels, null pointers,
-// invalid enumerators) come from fixed lists mixed with the small ones.
+// (wrapping strides and counts, huge offsets, levels and sizes, null
+// pointers, invalid enumerators) come from fixed lists mixed with the small
+// ones.
 
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
@@ -33,11 +46,40 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <new>
 #include <string>
 #include <tuple>
 #include <vector>
 
 using namespace rb;
+
+// No single allocation may exceed kLargestAllocation: the fuzz budget is
+// 4 MiB, so a larger one is a size taken from an argument past the budget
+// (a 4 GiB buffer copy, say). It is not made: flagged, and std::bad_alloc
+// thrown (which the library must also survive).
+namespace
+{
+const size_t kLargestAllocation = size_t(16) << 20;
+size_t s_oversized = 0;
+}
+
+void *operator new(std::size_t n)
+{
+	if (n > kLargestAllocation)
+	{
+		if (!s_oversized)
+			s_oversized = n;
+		throw std::bad_alloc();
+	}
+	if (void *p = std::malloc(n ? n : 1))
+		return p;
+	throw std::bad_alloc();
+}
+void *operator new[](std::size_t n) { return operator new(n); }
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 
 namespace
 {
@@ -99,6 +141,71 @@ void fillPattern(uint8_t *p, size_t bytes, uint64_t seed, unsigned indexBytes)
 	}
 }
 
+/// A shader token array of N tokens in a heap block of exactly N (so that ASan
+/// sees any read past the length given).
+struct Tokens
+{
+	std::unique_ptr<uint32_t[]> p;
+	uint32_t n = 0;
+};
+
+/// Random tokens: for a declaration stream, register, D3DVSD_CONST (with up
+/// to 15 * 4 data tokens) and extension tokens; for a function a version
+/// token (mostly of the right kind) then instructions and comments (up to 7
+/// data tokens); END tokens, terminated or not, at any length from 1 to
+/// 65,537 (mostly short).
+Tokens randomTokens(Rng &r, bool declaration, bool pixel)
+{
+	static const uint32_t kLengths[] = { 1, 2, 3, 4, 5, 8, 17, 64, 1000, 4096, 65535, 65536, 65537 };
+	Tokens t;
+	t.n = r.chance(85) ? 1 + r.below(12) : r.pick(kLengths);
+	t.p.reset(new uint32_t[t.n]);
+	const uint32_t end = declaration ? 0xffffffffu : 0x0000ffffu;
+	for (uint32_t i = 0; i < t.n; ++i)
+	{
+		uint32_t v;
+		const uint32_t what = r.below(100);
+		if (declaration)
+			v = what < 30 ? 0x20000000u : what < 55 ? 0x40020000u | r.below(16) : what < 65 ? 0x80000000u | (r.below(16) << 25)
+				: what < 72 ? 0xa0000000u | (r.below(32) << 24) : what < 76 ? end : uint32_t(r.next());
+		else
+			v = what < 50 ? r.below(0x60) : what < 62 ? (r.below(8) << 16) | 0xfffe : what < 66 ? end : uint32_t(r.next());
+		t.p[i] = v;
+	}
+	if (!declaration && r.chance(90))
+		t.p[0] = (r.chance(90) ? (pixel ? 0xffff0000u : 0xfffe0000u) : (pixel ? 0xfffe0000u : 0xffff0000u)) | 0x0101;
+	if (r.chance(50))
+		t.p[t.n - 1] = end;	// terminated at its end (if no earlier END)
+	return t;
+}
+
+/// The test's own parse of a token array (the rules of Device.h, written
+/// independently of Validation.h): the tokens up to and including the END,
+/// 0 when the array is not valid.
+uint32_t referenceLength(const uint32_t *p, uint32_t count, bool declaration, bool pixel)
+{
+	if (!p || count == 0 || count > MAX_SHADER_TOKENS)
+		return 0;
+	uint64_t i = 0;
+	if (!declaration)
+	{
+		if (count < 2 || p[0] >> 16 != (pixel ? 0xffffu : 0xfffeu))
+			return 0;
+		i = 1;
+	}
+	while (i < count)
+	{
+		const uint32_t t = p[i];
+		if (t == (declaration ? 0xffffffffu : 0x0000ffffu))
+			return uint32_t(i + 1);
+		if (declaration)
+			i += 1 + (t >> 29 == 4 ? 4 * ((t >> 25) & 15) : t >> 29 == 5 ? (t >> 24) & 31 : 0);
+		else
+			i += 1 + ((t & 0xffff) == 0xfffe ? (t >> 16) & 0x7fff : 0);
+	}
+	return 0;
+}
+
 Matrix4 matrixFrom(Rng &r)
 {
 	Matrix4 m = Matrix4::identity();
@@ -146,9 +253,12 @@ const uint32_t kStarts[] = { 0, 0, 0, 1, 2, 3, 4, 7, 0x7fffffffu, 0xfffffff0u, 0
 const uint32_t kBases[] = { 0, 0, 0, 1, 2, 5, 0x7fffffffu, 0xffffffffu };
 const uint32_t kVertexCounts[] = { 0, 1, 2, 3, 4, 6, 8, 16, 64, 0x7fffffffu, 0xffffffffu };
 const uint32_t kBufferSizes[] = { 0, 1, 2, 3, 6, 12, 16, 20, 48, 60, 64, 96, 100, 184, 256, 300, 512, 1000, 1024 };
+// Beyond the fuzz budget (4 MiB) or near it: refused before any allocation.
+const uint32_t kHugeSizes[] = { 1u << 20, 3u << 20, 4u << 20, 1u << 28, 0x7fffffffu, 0xfffffc00u, 0xffffffffu };
+const uint64_t kBudget = uint64_t(4) << 20;
 const uint32_t kOffsets[] = { 0, 0, 0, 1, 4, 12, 16, 100, 1023, 1024, 1025, 0x7fffffffu, 0xffffffffu };
 const uint32_t kLockFlags[] = { 0, 0, LOCK_READONLY, LOCK_DISCARD, LOCK_NOOVERWRITE, LOCK_DISCARD | LOCK_READONLY, LOCK_NO_DIRTY_UPDATE };
-const uint32_t kExtents[] = { 1, 2, 3, 4, 5, 8, 16, 32, 0, 4097, 0x80000000u, 0xffffffffu };
+const uint32_t kExtents[] = { 1, 2, 3, 4, 5, 8, 16, 32, 0, 256, 512, 4096, 4097, 0x10000u, 0x80000000u, 0xffffffffu };
 const uint32_t kUsages[] = { 0, 0, 0, USAGE_RENDERTARGET, USAGE_RENDERTARGET, USAGE_DEPTHSTENCIL, USAGE_RENDERTARGET | USAGE_DEPTHSTENCIL,
 	USAGE_DYNAMIC, USAGE_WRITEONLY | USAGE_DYNAMIC };
 const uint32_t kLevels[] = { 0, 1, 1, 2, 3, 6, 100 };
@@ -179,7 +289,8 @@ struct Side
 struct Coverage
 {
 	uint64_t calls = 0, draws = 0, digested = 0, invalid = 0, pixels = 0, triangles = 0, bufferLocks = 0, textureLocks = 0,
-		lockRefused = 0, targets = 0;
+		lockRefused = 0, targets = 0, shadersMade = 0, shadersRefused = 0, unterminated = 0, budgetRefusals = 0, touched = 0,
+		untouched = 0, outsideRange = 0, largeDraws = 0;
 };
 
 void compareDraw(Side &recorded, const SoftwareBindings &b, uint32_t invalidBefore, size_t drawsBefore, uint32_t count, Coverage &cov)
@@ -223,22 +334,26 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 	s_seed = seed;
 	Rng rng{ seed * 0x2545f4914f6cdd1dull + 1 };
 	Side sides[2];
+	// Every fourth seed: caps without texture size limits, so that extents
+	// up to 2^32 - 1 reach the budget's arithmetic.
+	Caps caps = softwareDefaultCaps();
+	if (seed % 4 == 0)
+		caps.maxTextureWidth = caps.maxTextureHeight = caps.maxVolumeExtent = 0xffffffffu;
 	for (int i = 0; i < 2; ++i)
 	{
-		sides[i].sw = createSoftwareDevice(16, 16);
+		sides[i].sw = createSoftwareDevice(16, 16, &caps, kBudget);
 		if (!sides[i].sw)
 		{
 			fail("the software device is created");
 			return;
 		}
 	}
-	sides[1].rec.reset(new Recorder(*sides[1].sw));
+	RecorderLimits limits;
+	limits.copyBudget = kBudget;
+	sides[1].rec.reset(new Recorder(*sides[1].sw, limits));
 	uint32_t textures = 3, buffers = 1, shaders = 1;	// next ids (approximately: the handles picked range a bit beyond)
 	static float constants[MAX_VERTEX_SHADER_CONSTANTS * 4];
 	static uint8_t upVertices[8192];
-	static const uint32_t vsTokens[] = { 0xfffe0101, 0x0000ffff };
-	static const uint32_t psTokens[] = { 0xffff0101, 0x0000ffff };
-	static const uint32_t vsDecl[] = { 0x20000000, 0xffffffff };
 	// Buffer locks left outstanding (they nest), per buffer. A draw from a
 	// locked buffer is the caller's error in D3D8, and the two sides differ
 	// there by design (the recorder's copy reaches the device at the unlock):
@@ -384,7 +499,7 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			BufferDesc d = {};
 			const uint32_t kind = rng.below(10);
 			d.kind = BufferKind(kind < 6 ? 0 : kind < 8 ? 1 : kind < 9 ? 2 : 3);
-			d.size = rng.pick(kBufferSizes);
+			d.size = rng.chance(92) ? rng.pick(kBufferSizes) : rng.pick(kHugeSizes);
 			d.usage = rng.pick(kUsages) & ~uint32_t(USAGE_RENDERTARGET | USAGE_DEPTHSTENCIL);
 			d.fvf = rng.pick(kFvfs);
 			d.pool = Pool(rng.below(3));
@@ -439,6 +554,22 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			cov.bufferLocks += p[0] != nullptr;
 			cov.lockRefused += p[0] == nullptr;
 		}
+		else if (op < 34 && rng.chance(10))
+		{
+			// Locks nested around MAX_BUFFER_LOCKS deep (the deeper ones are
+			// refused by both devices alike), then as many unlocks.
+			const BufferHandle b = buffer();
+			const uint32_t depth = MAX_BUFFER_LOCKS - 2 + rng.below(6);
+			uint32_t granted[2] = { 0, 0 };
+			for (int i = 0; i < 2; ++i)
+				for (uint32_t k = 0; k < depth; ++k)
+					granted[i] += sides[i].dev().lockBuffer(b, 0, 0, LOCK_READONLY) != nullptr;
+			if (granted[0] != granted[1])
+				fail("both devices grant nested buffer locks alike");
+			for (int i = 0; i < 2; ++i)
+				for (uint32_t k = 0; k < granted[i]; ++k)
+					sides[i].dev().unlockBuffer(b);
+		}
 		else if (op < 34)
 		{
 			const BufferHandle b = buffer();
@@ -450,16 +581,53 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 		}
 		else if (op < 36)
 		{
-			const uint32_t kind = rng.below(4);
+			// A vertex shader (a declaration and a function) or a pixel shader
+			// from random token arrays; sometimes a shorter count than the array
+			// (a prefix), a null array, or a count beyond MAX_SHADER_TOKENS over
+			// a one-token array (refused before any token is read).
+			const bool vertex = rng.chance(50);
+			Tokens decl = randomTokens(rng, true, false), fn = randomTokens(rng, false, !vertex);
+			uint32_t declCount = decl.n, fnCount = fn.n;
+			if (rng.chance(10))
+				declCount = rng.below(decl.n + 1);
+			if (rng.chance(10))
+				fnCount = rng.below(fn.n + 1);
+			if (rng.chance(3))
+				fnCount = rng.chance(50) ? MAX_SHADER_TOKENS + 1 : 0xffffffffu, fn.n = 1;
+			const bool nullDecl = rng.chance(4), nullFn = rng.chance(4);
+			const uint32_t *dp = nullDecl ? nullptr : decl.p.get(), *fp = nullFn ? nullptr : fn.p.get();
+			if (fn.n == 1 && fnCount > 1)
+				fp = fn.p.get();	// the hostile count: the array really is one token long
+			const uint32_t declLength = referenceLength(dp, declCount, true, false);
+			const uint32_t fnLength = referenceLength(fp, fnCount, false, !vertex);
+			const bool valid = fnLength && (!vertex || declLength);
+			cov.unterminated += !valid;
 			ShaderHandle h[2];
+			const uint32_t refusalsBefore = sides[0].sw->stats().budgetRefusals;
 			for (int i = 0; i < 2; ++i)
 			{
 				Device &d = sides[i].dev();
-				h[i] = kind == 0 ? d.createVertexShader(vsDecl, 2, vsTokens, 2) : kind == 1 ? d.createVertexShader(nullptr, 0, nullptr, 0)
-					: kind == 2 ? d.createPixelShader(psTokens, 2) : d.createPixelShader(nullptr, 0);
+				h[i] = vertex ? d.createVertexShader(dp, declCount, fp, fnCount) : d.createPixelShader(fp, fnCount);
 			}
 			if (!(h[0] == h[1]))
 				fail("both devices create the same shader handle");
+			if (h[0].valid() && !valid)
+				fail("a shader token array the reference parse refuses was accepted");
+			if (!h[0].valid() && valid && sides[0].sw->stats().budgetRefusals == refusalsBefore)
+				fail("a valid shader token array was refused (not for the budget)");
+			// The recorder digests the tokens up to the END, and only for a
+			// shader created.
+			char expect[160];
+			const unsigned long long fd = h[0].valid() ? (unsigned long long)fnv1a64(fp, size_t(fnLength) * 4) : 0;
+			if (vertex)
+				std::snprintf(expect, sizeof(expect), "createVertexShader decl=%016llx code=%016llx tokens=%u,%u -> #%u",
+					h[0].valid() ? (unsigned long long)fnv1a64(dp, size_t(declLength) * 4) : 0ull, fd, declCount, fnCount, h[0].id);
+			else
+				std::snprintf(expect, sizeof(expect), "createPixelShader code=%016llx tokens=%u -> #%u", fd, fnCount, h[0].id);
+			if (sides[1].rec->lines().empty() || sides[1].rec->lines().back() != expect)
+				fail("the recorder's shader line digests the tokens up to the END (nothing for a refused one)");
+			cov.shadersMade += h[0].valid();
+			cov.shadersRefused += !h[0].valid();
 			if (h[0].valid())
 				shaders = h[0].id + 1;
 		}
@@ -629,12 +797,12 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			// Draws.
 			unlockAll();
 			const uint32_t kind = rng.below(3);
-			const PrimitiveType type = PrimitiveType(rng.chance(85) ? PT_TRIANGLELIST + rng.below(3) : rng.below(8));
+			PrimitiveType type = PrimitiveType(rng.chance(85) ? PT_TRIANGLELIST + rng.below(3) : rng.below(8));
 			// Mostly arguments a buffer of up to 1 KB can satisfy; the rest
 			// from the hostile lists.
 			const bool sane = rng.chance(75);
 			uint32_t count = sane ? 1 + rng.below(4) : rng.pick(kCounts);
-			const uint32_t start = sane ? rng.below(3) : rng.pick(kStarts), minIndex = rng.chance(70) ? rng.below(4) : rng.pick(kStarts);
+			uint32_t start = sane ? rng.below(3) : rng.pick(kStarts), minIndex = rng.chance(70) ? rng.below(4) : rng.pick(kStarts);
 			const uint32_t vertexCount = rng.chance(70) ? 1 + rng.below(16) : rng.pick(kVertexCounts);
 			const uint64_t data = rng.next();
 			uint32_t stride = rng.chance(70) ? fvfStride(sides[0].sw->bindings().fvf) + (rng.chance(80) ? 0 : 4 * rng.below(4))
@@ -652,6 +820,17 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 					if (kind == 1)
 						s.dev().setIndices(ib, 0);
 				}
+			// Sometimes a valid draw of every vertex of a large buffer (a strip
+			// of up to some 270,000 triangles): its scratch must not scale
+			// with it (the 16 MiB allocation guard).
+			bool large = false;
+			if (rebind && kind == 0 && rng.chance(10))
+			{
+				const BufferDesc d = sides[0].sw->bufferDesc(vb);
+				const uint32_t vertexStride = fvfStride(sides[0].sw->bindings().fvf);
+				if (d.size >= 65536 && vertexStride && (sides[0].sw->bindings().fvf & FVF_POSITION_MASK))
+					large = true, count = d.size / vertexStride - 2, type = PT_TRIANGLESTRIP;
+			}
 			// A user-pointer draw reads (n - 1) * stride + the FVF's size of the
 			// caller's memory (Device.h): the vertices are a heap array of exactly
 			// that size when the draw is one the device may take (so ASan sees
@@ -675,6 +854,8 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 					vertices = exact.get();
 				}
 			}
+			if (large)
+				start = 0, ++cov.largeDraws;
 			const SoftwareBindings before = sides[1].sw->bindings();
 			const uint32_t invalidBefore = sides[1].sw->stats().invalidDraws;
 			const size_t drawsBefore = sides[1].rec->draws().size();
@@ -690,6 +871,84 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			}
 			compareDraw(sides[1], before, invalidBefore, drawsBefore, count, cov);
 			++cov.draws;
+			// The digest is exact: one byte of the vertex memory changed, the
+			// same draw again. A byte of a vertex the draw reads (its FVF-sized
+			// part; an indexed draw's vertices are the ones its indices name)
+			// must change the digest, any other byte must not.
+			const uint64_t g = sides[1].rec->draws().size() == drawsBefore + 1 ? sides[1].rec->draws().back().geometryDigest : 0;
+			if (g != 0 && rng.chance(30))
+			{
+				const uint32_t vertexSize = fvfStride(before.fvf), drawStride = kind == 2 ? stride : before.stride;
+				const uint64_t n = primitiveVertexCount(type, count);
+				std::vector<uint8_t> vbBytes, ibBytes;
+				auto copyOf = [&](BufferHandle b, std::vector<uint8_t> &out) {
+					Device &d = sides[1].dev();
+					const uint32_t size = d.bufferDesc(b).size;
+					if (const void *p = d.lockBuffer(b, 0, 0, LOCK_READONLY))
+					{
+						out.assign(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + size);
+						d.unlockBuffer(b);
+					}
+				};
+				uint64_t memory = 0;
+				if (kind == 2)
+					memory = (n - 1) * drawStride + vertexSize;	// exactly the array (the device took the draw)
+				else
+				{
+					copyOf(before.stream, vbBytes);
+					memory = vbBytes.size();
+					if (kind == 1)
+						copyOf(before.indices, ibBytes);
+				}
+				const uint64_t offset = rng.next() % memory, vertex = offset / drawStride;
+				bool touched = offset % drawStride < vertexSize;
+				if (kind == 0)
+					touched = touched && vertex >= start && vertex < start + n;
+				else if (kind == 1)
+				{
+					const unsigned isz = sides[1].dev().bufferDesc(before.indices).kind == BufferKind::Index32 ? 4 : 2;
+					bool named = false, outside = false;
+					for (uint64_t i = 0; i < n; ++i)
+					{
+						const uint8_t *q = ibBytes.data() + (start % 64 + i) * isz;
+						const uint32_t index = isz == 4 ? uint32_t(q[0] | (q[1] << 8) | (q[2] << 16) | (uint32_t(q[3]) << 24)) : uint32_t(q[0] | (q[1] << 8));
+						named = named || uint64_t(before.baseVertex) + index == vertex;
+						outside = outside || index < minIndex || uint64_t(index) >= uint64_t(minIndex) + vertexCount;
+					}
+					touched = touched && named;
+					cov.outsideRange += outside;
+				}
+				if (kind == 2)
+					exact[offset] ^= 0x5a;
+				else
+					for (Side &side : sides)
+						if (uint8_t *p = static_cast<uint8_t *>(side.dev().lockBuffer(before.stream, uint32_t(offset), 1, 0)))
+						{
+							*p ^= 0x5a;
+							side.dev().unlockBuffer(before.stream);
+						}
+				const SoftwareBindings again = sides[1].sw->bindings();
+				const uint32_t invalidAgain = sides[1].sw->stats().invalidDraws;
+				const size_t drawsAgain = sides[1].rec->draws().size();
+				for (Side &side : sides)
+				{
+					Device &d = side.dev();
+					if (kind == 0)
+						d.drawPrimitive(type, start, count);
+					else if (kind == 1)
+						d.drawIndexedPrimitive(type, minIndex, vertexCount, start % 64, count);
+					else
+						d.drawPrimitiveUP(type, count, exact.get(), stride);
+				}
+				compareDraw(sides[1], again, invalidAgain, drawsAgain, count, cov);
+				const uint64_t g2 = sides[1].rec->draws().size() == drawsAgain + 1 ? sides[1].rec->draws().back().geometryDigest : 0;
+				if (touched && g2 == g)
+					fail("a byte of a vertex the draw reads changed, the geometry digest did not");
+				if (!touched && g2 != g)
+					fail("a byte the draw does not read changed the geometry digest");
+				cov.touched += touched;
+				cov.untouched += !touched;
+			}
 		}
 		else if (op < 98 && rng.chance(60))
 		{
@@ -778,10 +1037,23 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 		}
 		// The recorder forwards each call unchanged: the devices' counters
 		// agree after every call (the first divergent call is the one named).
-		if (std::memcmp(&sides[0].sw->stats(), &sides[1].sw->stats(), sizeof(SoftwareStats)) != 0)
+		if (std::memcmp(&sides[0].sw->stats(), &sides[1].sw->stats(), sizeof(SoftwareStats)) != 0
+			|| sides[0].sw->memoryUsed() != sides[1].sw->memoryUsed())
 		{
-			fail("both devices have the same stats after the call (op above)");
+			fail("both devices have the same stats and hold the same memory after the call (op above)");
 			std::printf("     op %u\n", op);
+			break;
+		}
+		if (sides[0].sw->memoryUsed() > kBudget || sides[1].rec->copyBytes() > kBudget || sides[1].rec->truncated())
+		{
+			fail("the devices and the recorder's copies stay within their budgets, the record within its own");
+			break;
+		}
+		if (s_oversized)
+		{
+			std::printf("     an allocation of %zu bytes\n", s_oversized);
+			fail("no allocation larger than 16 MiB (an argument-sized one past the budget)");
+			s_oversized = 0;
 			break;
 		}
 		if (s_failures > 40)
@@ -812,6 +1084,7 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			fail("both devices end with the same back buffer and target");
 	}
 	const SoftwareStats &st = sides[0].sw->stats();
+	cov.budgetRefusals += st.budgetRefusals;
 	cov.pixels += st.pixelsWritten;
 	cov.triangles += st.trianglesRasterized;
 	if (verbose)
@@ -852,11 +1125,20 @@ int main(int argc, char **argv)
 		(unsigned long long)cov.draws, (unsigned long long)cov.digested, (unsigned long long)cov.invalid,
 		(unsigned long long)cov.triangles, (unsigned long long)cov.pixels, (unsigned long long)cov.bufferLocks,
 		(unsigned long long)cov.textureLocks, (unsigned long long)cov.lockRefused, (unsigned long long)cov.targets);
+	std::printf("fuzz: %llu shaders created, %llu refused (%llu token arrays invalid); %llu creations refused by the budget; "
+		"digests exact: %llu bytes read changed the digest, %llu bytes not read left it (%llu indexed draws naming vertices "
+		"outside minIndex/vertexCount); %llu draws of a whole large buffer\n",
+		(unsigned long long)cov.shadersMade, (unsigned long long)cov.shadersRefused, (unsigned long long)cov.unterminated,
+		(unsigned long long)cov.budgetRefusals, (unsigned long long)cov.touched, (unsigned long long)cov.untouched,
+		(unsigned long long)cov.outsideRange, (unsigned long long)cov.largeDraws);
 	// The generator must reach the pipeline, not only its refusals: a change
 	// that made every draw invalid would otherwise pass.
 	if (seeds >= 20 && (cov.digested * 20 < cov.draws || cov.pixels < seeds * 50 || cov.triangles < seeds * 5 || cov.textureLocks < seeds
 		|| cov.bufferLocks < seeds))
 		fail("coverage: draws with geometry, triangles, pixels and locks reached");
+	if (seeds >= 20 && (cov.shadersMade < seeds || cov.shadersRefused < seeds || cov.budgetRefusals < seeds || cov.touched < seeds
+		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20))
+		fail("coverage: shaders made and refused, budget refusals, exact-digest checks both ways, indices outside their range");
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

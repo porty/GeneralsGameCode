@@ -4044,3 +4044,256 @@ all of it its Windows replay test. No pin changed.
   shim (no shim test is labelled `thread`).
 - The next step is unchanged: link the renderer and run the real
   `DX8Wrapper` over the shim (the design's section 9, "Next step").
+
+## Batch 35: the renderer linked natively; the real DX8Wrapper over the shim (2026-11-18)
+
+Phase 3b stage 2 (renderer-backend-design.md, section 9, "The link of the
+renderer", "The real renderer over the shim", "The W3D device layer"): the
+47 symbols batch 33 measured are closed, `z_ww3d2` and `g_ww3d2` link
+natively over the D3D8 shim, and the retail fire hydrant is drawn by WW3D2
+itself (WW3D::Init, Set_Render_Device, WW3DAssetManager through
+W3DFileSystem, a scene, a camera, Begin_Render / Render / End_Render,
+Present) through the real `DX8Wrapper`, the shim and a recorded software
+device, compared with the synthetic render in the same process. On the
+side branch `t3/link-ww3d2-native-render` from 2ef93f43c (not merged, not
+pushed); HOME, XDG_* and TMPDIR in build/s35-runs/home; the installs were
+only read (isolated by bwrap through retail_render.sh).
+
+| Commit | What |
+| --- | --- |
+| a73925f77 | D3D8Shim: native Win32 window calls (`D3D8Shim/Window.h`), GDI with a built-in bitmap font, an AVI writer |
+| e1c2d81a3 | WW3D2Native: WWMath's D3D conversions, `RegistryClass`, `DX8WebBrowser`; `animatedsoundmgr.cpp` compiled natively against empty WWAudio stand-ins |
+| a461b5274 | HeadlessDevice: the renderer's globals in an archive member of their own (`HeadlessWW3DGlobals.cpp`) |
+| bb0e85cae | `ThreadClass` natively: a lowered priority is a stored hint (the texture loader's -4 aborted) |
+| 5e84f00d2 | WWLib `ObjectPoolClass`: objects after the whole block link on 64-bit targets |
+| a53c6ef9d | `ddsfile.h`: the 124-byte DDS header on 64-bit targets |
+| 5d7bd71bf | the renderer libraries natively with `-fno-strict-aliasing` |
+| 8e74b59db | `native_retail_{zh,generals}_ww3d2_render`, `native_d3d8_shim_win32`; new pins |
+| 3fcaec3fe | `native_ww3d2_link_{zh,generals}` |
+| 756da18e6 | WWLib `Buffer`: the char array deleted, not a `void *` |
+| 5ca3a3df3 | debug builds: `sphereobj.cpp` left out, a stand-in sphere loader |
+| b533bee90 | the renderer tests under the sanitizers (UBSan suppressions by type, assertions fail them) |
+| c8acb21d1 | D3D8Shim: `d3dx8math.h` includes `d3dx8.h`, as the SDK's |
+| ff8b8750d | the W3D device layer measured and pinned (`native_d3d8_shim_{z,g}_gameenginedevice`) |
+| 606951266 | `d3d8_shim_mutants.py`: the Win32 additions (a `win32` mode) |
+| 6598c1a04 | the engine-text fixes keep Windows' line numbering (`#line`) |
+| (this commit) | the probe force-includes the shim's `windows.h` for units without a PCH (Clang trees); docs |
+
+### The link closure
+
+Measured as batch 33 did (each `libww3d2.a` linked whole with the shim, the
+backend, WWLib, WWMath, WWDebug, the core libraries) and now pinned by
+`native_ww3d2_link_{zh,generals}` (`$<LINK_LIBRARY:WHOLE_ARCHIVE>`; the
+link is the check): 47 undefined symbols at 2ef93f43c, 0 now, in both
+games.
+
+| Group | Symbols | Closed by |
+| --- | ---: | --- |
+| WWMath's D3D conversions | 3 | `WW3D2Native/WWMathD3D.cpp`: `matrix4.cpp`'s / `matrix3d.cpp`'s `_WIN32`-only bodies, compiled into the renderer natively (their Windows text unchanged) |
+| The W3D memory pool | 3 | the game engine's `GameMemory.cpp` (the hydrant test links the engine), WWStub's `wwallocstub.cpp` (the link test) |
+| `RegistryClass` | 6 | `WW3D2Native/Registry.cpp`: a process registry with `registry.cpp`'s rules; INI-backed when `RTS_REGISTRY_INI` names a file, in `Save_Registry`'s format |
+| The excluded units' classes | 6 | `AnimatedSoundMgrClass` (4): `animatedsoundmgr.cpp` itself, natively, against empty `WWAudio/WWAudio.h` / `AudibleSound.h` stand-ins (`-iquote`, that unit only; it uses only `SoundLibraryBridgeClass`); `DX8WebBrowser` (2): `WW3D2Native/DX8WebBrowser.cpp`, no browser (`Initialize` false) |
+| Video for Windows | 8 | `D3D8Shim/Source/Vfw.cpp`: an uncompressed AVI writer (FrameGrabClass's failure path frees an uninitialized pointer, so the calls must succeed; natively nothing feeds frames: `WW3D::Update_Movie_Capture` is Windows-only) |
+| Window management | 9 | `D3D8Shim/Source/WinUser.cpp` over windows `d3d8shim::createWindow` makes: no non-client area, one monitor of the adapter's mode |
+| GDI text and gamma | 12 | `D3D8Shim/Source/WinGdi.cpp`: memory DCs, fonts, 24/32-bit DIB sections; text by a built-in 5 x 9 bitmap font (`BitmapFont.cpp`, written for the port), scaled by whole pixels, binary coverage; `SetDeviceGammaRamp` kept for the platform layer |
+
+The font decision: FreeType is a system library here, not a project
+dependency, and its glyphs depend on the font file and the library's
+version; stb_truetype is not in the tree (batch 33's design text said it
+was: corrected). A built-in bitmap font is deterministic on every platform
+and needs no font file, which the image tests need; it is not the game's
+look (GDI's antialiased Arial). A TrueType rasterizer over a licensed font
+file is the step for the real client.
+
+### The real renderer over the shim: what it took
+
+The harness (`Tests/Native/ww3d2_render.cpp`, renderer flags; its engine half
+`ww3d2_render_engine.cpp` and `retail_render.cpp` built as a library, engine
+flags) links `z_ww3d2` / `g_ww3d2`, the shim and the native engine archive.
+Getting the first frame found six bugs, each with a check that failed first:
+
+| Found | Cause | Fix (Windows text unchanged) | Check that failed before |
+| --- | --- | --- | --- |
+| `Set_Render_Device` aborts | `TextureLoader::Init` asks `ThreadClass::Set_Priority(-4)`; the port's native ThreadClass aborted on any nonzero priority | lowered priorities stored, not applied; raising still aborts (`thread.cpp`'s native branch) | `native_thread_services` (new cases) |
+| every texture is the magenta "missing texture" | `ddsfile.h`'s `LegacyDDSURFACEDESC2` has DX7's `void *lpSurface`: 8 bytes natively, so the struct exceeds the file's 124-byte header and `DDSFileClass` rejects every `.dds` | a 32-bit slot natively (never used), a `static_assert` on 124 | the harness: "the texture is created from the file's DXT5 data" |
+| the light's diffuse colour arrives as zero (the model 0.38x dark) | `DX8Wrapper::Set_Light_Environment` stores a `Vector3` through a reference into a zeroed `D3DLIGHT8`; GCC -O2's type-based aliasing drops it | `-fno-strict-aliasing` on the renderer libraries natively (the MinGW builds pass it too: "type-punning issues with DX8/COM") | the harness: "the D3D light carries the light environment's diffuse colour" (it failed with the flag removed) |
+| a crash at exit | WWLib `ObjectPoolClass` places objects one `uint32` after a block's start, where an 8-byte link pointer lives: the first object overlaps it (and every object is misaligned) | objects `sizeof(uint32 *)` in, natively | `native_wwlib_object_pool` (segfaulted) |
+| ASan: alloc-dealloc mismatch in every `INIClass::Load` | WWLib `Buffer` deletes its `void *` with `delete []` (GCC emits the scalar delete) | the char array deleted natively | `native_ww3d2_link_*` (`Load_Registry`) in the ASan tree |
+| W3DWater's `D3DXAssembleShader` undeclared | the shim's `d3dx8math.h` did not include `d3dx8.h` as the SDK's does | the include, at the end | the device measurement |
+
+The engine-text changes (`thread.cpp`'s native branch, `mempool.h`,
+`buff.cpp`, both `ddsfile.h`) keep the Windows lines under `#ifdef _WIN32`
+and restore Windows' line numbering with a `#line` after each `#endif`: the
+first Windows comparison showed 878 debug units differing because their
+assertions embed `__LINE__` (the release units were identical: `-P`
+squeezes the blank lines); `thread.cpp`'s branch keeps its line count.
+
+Harness-level findings (no engine change): WW3D2's static object pools free
+their blocks with the global delete during static destruction, so the
+harness leaves the engine's memory manager up and clears the critical
+section pointers (`headless::Startup`'s are static objects destroyed
+first); Generals' `SimpleSceneClass` lights through
+`DX8Wrapper::Set_Light(LightClass)`, which takes a directional light's
+direction from its spot direction (Zero Hour's light environment uses the
+transform's Z axis), so the harness sets both; debug builds of WW3D2 write
+`asset_report.txt` into the current directory at shutdown (under bwrap the
+test's directory is read-only, so nothing is written).
+
+Found and not fixed (engine text; suppressed by type for the renderer tests
+only, `Tests/Native/Data/ubsan_ww3d2.supp`): WWLib's intrusive `List<T>`
+casts its sentinel nodes to `T` in `First()` / `Next()` (UBSan vptr: every
+`INIClass` walk), and `DX8MeshRendererClass`'s file-scope instance empties
+file-scope `DynamicVectorClass` / `MultiListClass` objects already
+destroyed (static destruction order in `dx8renderer.cpp`).
+
+### The real path against the synthetic render
+
+`native_retail_{zh,generals}_ww3d2_render` render both ways in one process
+(the synthetic render must still give its own pin there) and write
+`KEY.diff.txt`. Zero Hour (Generals the same but where stated):
+
+| | Synthetic (`retail_render.cpp`) | Real WW3D2 path |
+| --- | --- | --- |
+| Draws | 1: indexed triangle list, 26 triangles, 78 vertices, FVF XYZ\|NORMAL\|TEX1, stride 32 | the same |
+| Textures | DXT5 32 x 32, the file's 6 levels | WW3D's 128 x 128 A8R8G8B8 missing texture (made at init, unused) and the DXT5 32 x 32 with 4 levels (TextureLoader stops a DXT chain at 4 x 4) |
+| Render states differing at the draw | | 6: `FOGEND`, `RANGEFOGENABLE`, `FOGVERTEXMODE` (fog off in both), `AMBIENT` alpha 00 (unused), `NORMALIZENORMALS` 0 (unit normals, identity world), `SPECULARMATERIALSOURCE` (specular off) |
+| Stage states differing | | 7: stage 0 `MIPFILTER` POINT (synthetic LINEAR): **the one that changes pixels**; `ALPHAOP` MODULATE (alpha unused: opaque shader), `ALPHAARG2`, `BUMPENVMAT00/11` and stage 1 `BUMPENVLSCALE` 1.0 (DX8Wrapper's defaults; no bump op), stage 1 `TEXCOORDINDEX` 0 (stage disabled) |
+| Transforms | view (lookAt), projection | view within 9.5e-7 (W3D's camera inverse), projection identical, world identity set explicitly |
+| Lighting | material 1, ambient ff404040, one directional light | material diffuse/ambient 1 from the W3D vertex material, ambient 00404040, light 0 directional (0.85, 0.85, 0.8), direction (-0.3994, 0.4993, -0.7689) (normalized), specular colour 1 with specular off |
+| Stream | 48 lines | 128 (Generals 116): DX8Wrapper's default states at device creation (24 RS, 39 TSS lines), its dynamic index buffers, 9 `setTexture` (unbinds), 2 `setViewport`; no `reset` line (the device is created with its parameters) |
+| Statistics | 26 submitted, 10 culled, 16 rasterized, 5122 pixels written | identical; 0 invalid, unsupported or refused |
+| Image | 4599 model pixels | silhouette identical (IoU 1.0); 1109 pixels differ, by at most 30 per channel (Generals 1119, 45); mean model colour (94.1 86.8 20.2) against (93.9 86.7 20.1) |
+
+A second frame of the same scene with `WW3D::Set_Texture_Filter(TRILINEAR)`
+(W3DDisplay sets the filter from GlobalData; the harness leaves WW3D's
+default for the pinned frame) equals the synthetic image **exactly**, in
+both games: the whole difference is WW3D's default point mip filter. The
+real path reaches the software backend with sane commands; no shim or
+backend bug showed in the comparison.
+
+New pins (`Tests/Native/Data/render_backend_golden.txt`):
+`retail_zh_ww3d2_PMFireHydrt` (image b8ab717e71dc4eb5, stream
+1673a19aef97fb4b) and `retail_generals_ww3d2_PMFireHydrt2` (ef5faeaf6a2af481,
+86f10c57517c832c): the default-filter frame, which is WW3D's own behaviour.
+Checked independently of them, every run: one indexed textured clockwise-
+culled depth-tested draw per mesh with its triangles; the texture created
+from the file's DXT5 data; nothing refused or unsupported; culling
+removes some triangles and the rest rasterize; the clear colour; the
+silhouette against the synthetic one (IoU at least 0.95); at least 32
+distinct model colours (the texture); at most 3% of the model's pixels
+outside the synthetic silhouette; the light's diffuse colour; and the
+trilinear frame equal to the synthetic image. The synthetic pins did not
+move.
+
+### The DX8Wrapper debug path
+
+In the GCC debug ASan tree (WWDEBUG, `RTS_BUILD_OPTION_DEBUG`) the same
+sequence runs with no assertion: `SetStreamSource(1, nullptr, 0)` (batch
+34) is accepted, and no `DX8CALL` fails. `sphereobj.cpp`'s pointer-to-int
+`WWASSERT` is left out of native debug builds (D3D8Shim.cmake's exclusion
+list, debug only) with `WW3D2Native/SphereLoaderDebug.cpp` registering a
+sphere loader that refuses sphere prototypes. The renderer tests fail on
+"ASSERTION FAILURE" (what WWASSERT and a failing DX8CALL print); one
+assertion did fire while writing them, in the test (a reference-counted
+`FontCharsClass` destroyed on the stack), and was fixed there. The real-path
+pins are the same in the GCC -O2 and GCC debug ASan trees.
+
+### The W3D device layer (measured)
+
+`d3d8_stub_probe.py --shim` compiles each unit of `z_gameenginedevice` /
+`g_gameenginedevice` (not built natively) with its own flags and the shim
+first; `native_d3d8_shim_{z,g}_gameenginedevice` pin the outcome
+(`Data/w3d_device_expected.txt`).
+
+| | Zero Hour | Generals |
+| --- | --- | --- |
+| At first (the shim as batch 34 left it) | 86 of 103 (W3DDevice 82 of 93) | 86 of 103 |
+| Now (GCC release and debug, no-PCH) | **96 of 103** (W3DDevice 92 of 93) | 96 of 103 |
+
+What was cheap and is done: the SDK's `d3dx8math.h` include (W3DWater); the
+process heap, `GetLocalTime`, the interlocked pointer exchanges and
+`CreateDirectory` inline with Windows' semantics (W3DShaderManager,
+W3DScreenshot); `IsIconic` and `GetModuleFileName` defined (W3DDisplay);
+a types-only `dinput.h` (W3DGameClient.h includes Win32DIKeyboard.h: five
+units); declared only, as link gaps of the device layer that the platform
+layer answers: `GetAsyncKeyState` and the VK codes (W3DWaterTracks' debug
+keys), `SetCursor` / `GetCursorPos` / `ScreenToClient` (W3DMouse),
+`CreateThread` / `CloseHandle` (W3DScreenshot's saving thread). The seven
+left, by class: W3DWebBrowser (COM/ATL: no browser natively, as
+`dx8webbrowser.cpp`), MilesAudioManager (Miles, DirectSound: the OpenAL
+device's), and Win32GameEngine, Win32LocalFileSystem, Win32OSDisplay,
+Win32DIKeyboard, Win32Mouse (the Win32 device: the headless / SDL3 / Std
+devices' jobs). The plan: build the W3D device units natively as a library
+beside the headless device (the browser out, a native `W3DGameClient`
+creating the SDL3 keyboard and mouse), then measure its link against the
+renderer as this batch did WW3D2's.
+
+### Tests
+
+New (with the option on; Generals ones with `RTS_BUILD_GENERALS`):
+`native_ww3d2_link_{zh,generals}`, `native_retail_{zh,generals}_ww3d2_render`
+(label `retail`), `native_d3d8_shim_win32`,
+`native_d3d8_shim_{z,g}_gameenginedevice`; in every native tree:
+`native_wwlib_object_pool`; extended: `native_thread_services` (the
+priority rules), `native_d3d8_shim_{z,g}_ww3d2` (unit counts 113 / 112).
+
+Mutation check (`d3d8_shim_mutants.py`, a new `win32` mode, GCC ASan): 26
+mutants of the shim's window, GDI, font, AVIFile and WinBase additions, all
+killed after one test change (v04, the AVI frame time ignoring the scale,
+survived at scale 1); the 62 earlier mutants still killed. Not
+mutation-checked: `Registry.cpp`, `WWMathD3D.cpp` (their checks are in
+`native_ww3d2_link_*`, which needs the whole renderer per mutant), the
+harness.
+
+### Windows text
+
+MinGW i686 `-E -P` of all 2035 units of a debug and a release tree
+(build/s35-mingw-{dbg,rel}, Generals on, the generated files made once),
+hashed at 2ef93f43c and at 6598c1a04 in the same trees (build/s35-runs/epp):
+every unit preprocesses; all identical but the two WinMain units of each
+tree (same sizes: `__TIME__`); compile_commands.json identical between the
+two commits. Batch 33's rule "new files only" no longer holds: four engine
+files changed (above), each Windows-invisible.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh --long` at the final commit's sources (only
+documents changed after) in new trees build/s35-{rel,asan,clang,tsan}
+(`linux-amd64-release`, `linux-amd64-asan`, `linux-amd64-clang-asan`,
+`linux-amd64-tsan` with `-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/s35-default
+(`linux-amd64-experimental`, every option off but the foundation tests: the
+render backend, the shim and their tests off); HOME and XDG_* in
+build/s35-runs/home, installs named by `RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC -O2 (`linux-amd64-release`) | 125 of 125 | 0 | 0 |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 122 of 122 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 122 of 122 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 84 of 84 | 0 | 0 |
+
+125 = batch 34's 117 + the eight new tests (`native_ww3d2_link_{zh,generals}`,
+`native_retail_{zh,generals}_ww3d2_render`, `native_d3d8_shim_win32`,
+`native_d3d8_shim_{z,g}_gameenginedevice`, `native_wwlib_object_pool`); 122 =
+114 + the same eight; 84 = 83 + `native_wwlib_object_pool` (the only new
+test registered without the option). The Clang tree's first run failed the
+two device measurements: its units have no precompiled header (which brings
+`<windows.h>`), and the probe now force-includes the shim's `windows.h` for
+such units, as D3D8Shim.cmake does for the renderer (rerun: 122 of 122).
+The real-path pins are the same in the GCC -O2, GCC debug ASan and Clang
+debug ASan trees; no earlier pin moved.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not mutation-checked: `Registry.cpp`, `WWMathD3D.cpp`, the harness (above).
+- No D3D8 runtime was run; the real path was compared with the synthetic
+  render, not with a Windows capture.
+- The game's text: the built-in bitmap font is not GDI's Arial (a TrueType
+  rasterizer is the client's step).
+- Next: build the W3D device layer natively over the shim and the linked
+  renderer (the seven units above out or replaced) and draw a map's
+  terrain and objects through W3DDisplay; in parallel, review this batch.

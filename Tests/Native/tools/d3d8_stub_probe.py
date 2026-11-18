@@ -228,7 +228,7 @@ def main():
     ap.add_argument('--expect')
     ap.add_argument('--excluded', default='')
     ap.add_argument('--shim', help="the D3D8 shim's include directory, put first on each unit's command line "
-                    "(and its windows.h force-included without the PCH): measures a target the build does not "
+                    "(and its windows.h force-included where the unit has no PCH): measures a target the build does not "
                     "attach the shim to, such as the W3D device library (z_gameenginedevice)")
     ap.add_argument('--no-pch', action='store_true', help="without the target's forced precompiled header "
                     "(z_ww3d2's lists <windows.h>): the units' own includes only")
@@ -250,7 +250,12 @@ def main():
             cmd = cmd[:1] + ['-isystem', stub] + cmd[1:]
         if args.shim:
             shim = os.path.abspath(args.shim)
-            cmd = cmd[:1] + ['-I', shim] + (['-include', os.path.join(shim, 'windows.h')] if args.no_pch else []) + cmd[1:]
+            # The target's precompiled header includes <windows.h>; where there is
+            # none (--no-pch, or a tree without precompiled headers: the Clang
+            # presets), the shim's is force-included, as D3D8Shim.cmake does for
+            # the renderer.
+            no_pch = args.no_pch or 'cmake_pch.hxx' not in e['command']
+            cmd = cmd[:1] + ['-I', shim] + (['-include', os.path.join(shim, 'windows.h')] if no_pch else []) + cmd[1:]
         if args.max_errors != 1:
             cmd = [('-fmax-errors=%d' % args.max_errors if a == '-fmax-errors=1' else
                     '-ferror-limit=%d' % args.max_errors if a == '-ferror-limit=1' else a) for a in cmd]

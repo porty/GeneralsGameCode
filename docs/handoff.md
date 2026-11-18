@@ -12,7 +12,9 @@ review fixes for batch 31, on this branch), batch 33 (the native D3D8
 compatibility shim, phase 3b stage 1, on the side branch
 `t3/native-d3d8-compat-shim` from 06e25d135) and batch 34 (the merge of
 batch 32 into that branch and the review fixes for batch 33, same branch,
-not merged into this one). Read
+merged into this one at 2ef93f43c) and batch 35 (phase 3b stage 2: the
+renderer linked natively and the real DX8Wrapper run over the shim, on the
+side branch `t3/link-ww3d2-native-render` from 2ef93f43c, not merged). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -226,7 +228,39 @@ from the port's compat headers. `Tests/Native/tools/d3d8_shim_mutants.py`
 runs the shim's tests against single-change mutants (see the milestone
 document for the tables).
 
+Renderer, phase 3b stage 2 (batch 35, side branch
+`t3/link-ww3d2-native-render`; renderer-backend-design.md section 9, "The
+link of the renderer", "The real renderer over the shim", "The W3D device
+layer"): the 47 missing symbols are closed (the shim's Win32 window / GDI
+with a built-in bitmap font / AVI writer, `RenderBackend/WW3D2Native`:
+WWMath's conversions, `RegistryClass`, `DX8WebBrowser`;
+`animatedsoundmgr.cpp` compiled natively; the W3D pool from the engine or
+WWStub) and both renderer libraries link whole natively
+(`native_ww3d2_link_*`). `native_retail_{zh,generals}_ww3d2_render` draw the
+retail fire hydrant through WW3D2 itself (WW3D::Init, Set_Render_Device,
+WW3DAssetManager through W3DFileSystem, a scene, a camera, Begin_Render /
+Render / End_Render) and the real DX8Wrapper over the shim and a recorded
+software device, in GCC -O2 and debug ASan trees (no assertion), and
+compare it with the synthetic render in-process: same draw, statistics and
+silhouette; the only pixel-changing state is WW3D's default point mip
+filter, and with its trilinear filter the frame equals the synthetic image
+exactly; new pins `retail_*_ww3d2_*`. Running the renderer found 64-bit
+engine bugs no compile check had (fixed natively, Windows tokens and line
+numbers unchanged): `ddsfile.h`'s DDS header size, WWLib `ObjectPoolClass`
+overlapping its block link, WWLib `Buffer` deleting a `void *`,
+`ThreadClass`'s native abort on the texture loader's priority, and GCC's
+strict aliasing dropping DX8Wrapper's light colour (`-fno-strict-aliasing`
+on the renderer, as MinGW). Debug builds leave `sphereobj.cpp` out (a
+stand-in sphere loader). The W3D device layer compiles 96 of 103 units per
+game against the shim (pinned; the rest: browser, Miles, Win32Device).
+
 Batches, newest first (details in `headless-milestone.md`):
+
+- 35 (2026-11-18, side branch `t3/link-ww3d2-native-render`): the renderer
+  linked natively (47 symbols closed), the real DX8Wrapper drawing the
+  retail hydrant over the shim against the synthetic pin (new pins), five
+  64-bit engine bugs fixed Windows-invisibly, the W3D device layer measured
+  (96 of 103), the shim's Win32 additions mutation-checked.
 
 - 32 (2026-11-18, side branch `t3/native-d3d8-compat-shim`): the native
   D3D8 compatibility shim over `rb::Device` and its seven tests; the

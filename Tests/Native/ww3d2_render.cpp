@@ -1082,7 +1082,8 @@ int main(int argc, char **argv)
 		for (const std::vector<uint8_t> &alt : alternatives)
 			altsDiffer += alt != rgba;
 		note(fmt("tie images differing from the software frame: %u of %zu", altsDiffer, alternatives.size()));
-		check(alternatives.size() == 10 && trilinearAlternatives.size() == 10, "ten tie images of each frame");
+		check(alternatives.size() == 10 && trilinearAlternatives.size() == 10 && altsDiffer == 10,
+			"ten tie images of each frame, each differing from the software frame (the nudges reach the sampling)");
 		check(glRgba.size() == rgba.size() && a.differ <= kPixels && a.ties <= kTies && a.unexplained == 0,
 			fmt("the GL frame (WW3D's default filter) within the tolerance of the software frame (%u pixels, %u, %u identified ties)", kPixels,
 				kChannel, kTies));

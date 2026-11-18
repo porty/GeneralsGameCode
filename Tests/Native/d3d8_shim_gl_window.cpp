@@ -18,6 +18,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -369,6 +370,40 @@ int main(int argc, char **argv)
 			check(stretched, fmt("the 64 x 48 back buffer is stretched over the 128 x 96 window (%u pixels compared)", compared));
 			check(small->Release() == 0, "that device released");
 		}
+	}
+
+	// --- The Win32 calls the shim leaves to the platform layer (WinPlatform.cpp) ---
+	{
+		static std::atomic<int> ran(0);
+		struct Routine
+		{
+			static DWORD run(LPVOID p)
+			{
+				ran.fetch_add(*static_cast<int *>(p));
+				return 0;
+			}
+		};
+		static int seven = 7;
+		const HANDLE thread = CreateThread(nullptr, 0, Routine::run, &seven, 0, nullptr);
+		const HANDLE second = CreateThread(nullptr, 0, Routine::run, &seven, 0, nullptr);
+		check(thread != nullptr && second != nullptr && thread != second, "CreateThread: two threads, two handles");
+		for (int i = 0; i < 5000 && ran.load() != 14; ++i)
+			SDL_Delay(1);
+		check(ran.load() == 14, "each ran its routine with its parameter");
+		check(CloseHandle(thread) == TRUE && CloseHandle(thread) == FALSE && CloseHandle(second) == TRUE,
+			"CloseHandle releases a thread handle once; a closed one is refused");
+		int dummy = 0;
+		check(CloseHandle(&dummy) == FALSE && CloseHandle(nullptr) == FALSE, "a handle CreateThread did not make is refused");
+		check(CreateThread(nullptr, 0, nullptr, nullptr, 0, nullptr) == nullptr
+				&& CreateThread(nullptr, 0, Routine::run, &seven, 4 /* CREATE_SUSPENDED */, nullptr) == nullptr,
+			"no routine, or a suspended thread (not supported): no thread");
+		check(GetAsyncKeyState(VK_F12) == 0 && GetAsyncKeyState('Q') == 0 && GetAsyncKeyState(0x07) == 0, "GetAsyncKeyState: no key is down");
+		POINT pt = { 100, 50 };
+		const bool moved = SetWindowPos(hwnd, nullptr, 30, 20, 0, 0, SWP_NOZORDER | SWP_NOSIZE) == TRUE;
+		const bool converted = ScreenToClient(hwnd, &pt) == TRUE;
+		check(moved && converted && pt.x == 70 && pt.y == 30, fmt("ScreenToClient subtracts the window's position (%ld, %ld)", (long)pt.x, (long)pt.y));
+		check(ScreenToClient(nullptr, &pt) == FALSE && ScreenToClient(hwnd, nullptr) == FALSE && GetCursorPos(nullptr) == FALSE && GetCursorPos(&pt) == TRUE,
+			"ScreenToClient refuses an unknown window; GetCursorPos answers");
 	}
 
 	// --- Teardown -------------------------------------------------------------------

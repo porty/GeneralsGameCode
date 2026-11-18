@@ -56,6 +56,7 @@
 
 #include <cstdarg>
 #include <cstring>
+#include <exception>
 #include <map>
 #include <new>
 #include <tuple>
@@ -215,7 +216,7 @@ void Recorder::line(const char *fmt, ...)
 		m_lines.emplace_back(buf, size_t(n));
 		m_recordBytes += uint64_t(n) + sizeof(std::string);
 	}
-	catch (const std::bad_alloc &)
+	catch (const std::exception &)
 	{
 		m_truncated = true;
 	}
@@ -359,7 +360,7 @@ LockedBox Recorder::lockTexture(TextureHandle t, uint32_t level, uint32_t face, 
 		{
 			m_impl->textureLocks[TextureLockKey(t.id, face, level)] = s;
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			m_target.unlockTexture(t, level, face);
 			out = LockedBox{ nullptr, 0, 0 };
@@ -430,7 +431,7 @@ BufferHandle Recorder::createBuffer(const BufferDesc &d)
 			c.bytes.assign(d.size, 0);
 			c.locks.reserve(MAX_BUFFER_LOCKS);
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			line("createBuffer %s size=%u usage=%x fvf=%x pool=%u -> #0 (recorder: no memory for the copy)", kinds[unsigned(d.kind) % 3],
 				d.size, d.usage, d.fvf, unsigned(d.pool));
@@ -443,7 +444,14 @@ BufferHandle Recorder::createBuffer(const BufferDesc &d)
 	{
 		// TARGET holds more than the recorder may copy: undone (TARGET has
 		// consumed the handle number; a copy budget at least TARGET's avoids it).
+		// The destroy unbinds the number wherever TARGET has it bound (a
+		// stream or indices set before the buffer existed): so does the
+		// shadow, as destroyBuffer does.
 		m_target.destroyBuffer(h);
+		if (m_impl->st.stream == h)
+			m_impl->st.stream = BufferHandle{ 0 };
+		if (m_impl->st.indices == h)
+			m_impl->st.indices = BufferHandle{ 0 };
 		h = BufferHandle{ 0 };
 		note = " (recorder: beyond the copy budget)";
 	}
@@ -764,7 +772,7 @@ uint64_t Recorder::recordDraw(PrimitiveType type, uint32_t count, bool indexed, 
 			m_draws.push_back(r);
 			m_recordBytes += sizeof(DrawRecord);
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			m_truncated = true;
 		}

@@ -1,7 +1,7 @@
 // The render backend interface and its software reference backend over
 // synthetic geometry (docs/renderer-backend-design.md):
 //
-//   native_render_backend_test --golden FILE --out DIR [--update]
+//   native_render_backend_test --golden FILE --out DIR [--update] [--doc DESIGN.md]
 //   native_render_backend_test --hostile CASE   (one hostile-argument case)
 //
 // Each case checks D3D8 fixed-function semantics with values worked out by
@@ -66,13 +66,23 @@ void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 namespace
 {
 
-int s_failures = 0;
+int s_failures = 0, s_checks = 0, s_skipped = 0;
 
 void check(bool ok, const char *what)
 {
 	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	++s_checks;
 	if (!ok)
 		++s_failures;
+}
+
+/// A check this build cannot make (counted, so that every build reports the
+/// same number of checks).
+void skip(const char *what, const char *why)
+{
+	std::printf("skip %s (%s)\n", what, why);
+	++s_checks;
+	++s_skipped;
 }
 
 uint32_t bitsOf(float f) { uint32_t v; std::memcpy(&v, &f, 4); return v; }
@@ -295,6 +305,50 @@ void testInterpolation()
 	d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
 	img = read(*d);
 	check(img.at(5, 5) == 0xffff0000 && img.at(10, 2) == 0xffff0000, "flat shading takes the first vertex");
+
+	// Which vertex a strip's and a fan's triangles take their flat colour
+	// from (D3D8: a strip triangle i's first vertex, i, also for the odd
+	// triangles, whose first two vertices swap to keep the winding; a fan
+	// triangle i's second vertex, i + 1). Strip: four triangles over two
+	// 8x8 squares, T0 = (0,0) (0,8) (8,0) holds pixel (1,1), T1 = (8,0)
+	// (0,8) (8,8) pixel (6,6), T2 = (8,0) (8,8) (16,0) pixel (9,1), T3 =
+	// (16,0) (8,8) (16,8) pixel (14,6). Fan from (0,0) over the right and
+	// bottom edges: T0 to (16,0) (16,8) holds pixel (14,2), T1 to (16,8)
+	// (16,16) pixel (14,10), T2 to (16,16) (8,16) pixel (9,14), T3 to (8,16)
+	// (0,16) pixel (2,12). Every vertex has its own colour. (The depth
+	// buffer is cleared too: the triangles above left z = 0.5 there.)
+	const uint32_t colors[6] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0xffffff00, 0xff00ffff };
+	const float strip[6][2] = { { 0, 0 }, { 0, 8 }, { 8, 0 }, { 8, 8 }, { 16, 0 }, { 16, 8 } };
+	const float fan[6][2] = { { 0, 0 }, { 16, 0 }, { 16, 8 }, { 16, 16 }, { 8, 16 }, { 0, 16 } };
+	TLVertex sv[6], fv[6];
+	for (int i = 0; i < 6; ++i)
+	{
+		sv[i] = TLVertex{ strip[i][0], strip[i][1], 0.5f, 1, colors[i] };
+		fv[i] = TLVertex{ fan[i][0], fan[i][1], 0.5f, 1, colors[i] };
+	}
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_TRIANGLESTRIP, 4, sv, sizeof(TLVertex));
+	img = read(*d);
+	check(img.at(1, 1) == colors[0] && img.at(6, 6) == colors[1] && img.at(9, 1) == colors[2] && img.at(14, 6) == colors[3]
+		&& countPixels(img, 0xff000000) == 16 * 8,
+		"a flat strip: triangle i (even or odd) takes vertex i's colour; the four cover the 16x8 rectangle");
+	uint32_t covered[2];
+	for (int cw = 0; cw < 2; ++cw)
+	{
+		d->setRenderState(RS_CULLMODE, cw ? CULL_CW : CULL_CCW);
+		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+		d->drawPrimitiveUP(PT_TRIANGLESTRIP, 4, sv, sizeof(TLVertex));
+		covered[cw] = 256 - countPixels(read(*d), 0xff000000);
+	}
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	check((covered[0] == 0 && covered[1] == 128) || (covered[0] == 128 && covered[1] == 0),
+		"the strip's odd triangles keep its winding: one cull mode removes all four, the other none");
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_TRIANGLEFAN, 4, fv, sizeof(TLVertex));
+	img = read(*d);
+	check(img.at(14, 2) == colors[1] && img.at(14, 10) == colors[2] && img.at(9, 14) == colors[3] && img.at(2, 12) == colors[4]
+		&& countPixels(img, 0xff000000) == 0, "a flat fan: triangle i takes vertex i + 1's colour; the four cover the 16x16 target");
+	d->setRenderState(RS_SHADEMODE, SHADE_GOURAUD);
 }
 
 void testTexturing()
@@ -1010,6 +1064,48 @@ void hostileDeviceSize()
 	check(countPixels(read(*d), 0xff00ff00) == 16, "the device still draws after the failed resets");
 }
 
+/// Resets of D to WxH (A8R8G8B8, D24S8).
+bool resetTo(Device &d, uint32_t w, uint32_t h) { return d.reset(PresentParams{ w, h, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr }); }
+
+void hostileResetBudget()
+{
+	// Batch 31's reset created the new back and depth buffers before it
+	// destroyed the old ones: a 3840x2160 device (197.8 MiB of the default
+	// 256) could not reset to its own mode. D3D8 releases the old buffers
+	// first, and the engine resets on every mode change.
+	auto d = createSoftwareDevice(3840, 2160);
+	const uint64_t u4k = d ? d->memoryUsed() : 0;
+	std::printf("     3840x2160: %llu bytes of %llu\n", (unsigned long long)u4k, (unsigned long long)DEFAULT_MEMORY_BUDGET);
+	const bool same = d && resetTo(*d, 3840, 2160) && resetTo(*d, 3840, 2160) && d->memoryUsed() == u4k + 4 * sizeof(void *);
+	const bool down = same && resetTo(*d, 1920, 1080) && d->memoryUsed() < u4k && resetTo(*d, 3840, 2160)
+		&& d->memoryUsed() == u4k + 8 * sizeof(void *);
+	if (d)
+		quadTL(*d, 99.5f, 99.5f, 103.5f, 103.5f, 0.5f, 0xff00ff00);
+	check(same && down && countPixels(read(*d), 0xff00ff00) == 16 && d->stats().budgetRefusals == 0,
+		"a 3840x2160 device resets to its own mode twice, to 1920x1080 and back, within the default budget, and draws");
+	// A 1920x1080 device with 4 KiB to spare: its own mode again (the old
+	// buffers' charge credited), not 1920x1200 (the colour buffer fits in
+	// the credit, the depth buffer not) nor 2560x1440 (the colour buffer
+	// not): those fail and leave the device as it was.
+	const uint64_t u1080 = createSoftwareDevice(1920, 1080)->memoryUsed();
+	auto e = createSoftwareDevice(1920, 1080, nullptr, u1080 + 4096);
+	const bool again = e && resetTo(*e, 1920, 1080) && e->memoryUsed() == u1080 + 2 * sizeof(void *);
+	const TextureHandle back = e ? e->backBuffer() : TextureHandle{ 0 }, depth = e ? e->depthBuffer() : TextureHandle{ 0 };
+	const uint64_t used = e ? e->memoryUsed() : 0;
+	const bool refused = e && !resetTo(*e, 1920, 1200) && !resetTo(*e, 2560, 1440) && e->backBuffer() == back
+		&& e->depthBuffer() == depth && e->renderTarget() == back && e->memoryUsed() == used && e->stats().budgetRefusals == 2;
+	TextureDesc one = {};
+	one.type = TextureType::Texture2D;
+	one.width = one.height = one.depth = 1;
+	one.format = FMT_A8R8G8B8;
+	const bool numbers = e && e->createTexture(one).id == depth.id + 1;
+	if (e)
+		quadTL(*e, -0.5f, -0.5f, 3.5f, 3.5f, 0.5f, 0xff00ff00);
+	check(again && refused && numbers && countPixels(read(*e), 0xff00ff00) == 16,
+		"1920x1080 with 4 KiB to spare: its own mode resets; larger modes fail with the old buffers kept, no handle number "
+		"consumed, the device drawing");
+}
+
 void hostileIndexed()
 {
 	// vertexCount allocates per-vertex storage: 2^32 - 1 would ask for ~800 GB.
@@ -1524,6 +1620,18 @@ void hostileShaderTokens()
 	check(!refusedHandle.valid() && rec.lines().size() == n + 1
 		&& rec.lines()[n] == "createVertexShader decl=0000000000000000 code=0000000000000000 tokens=4,0 -> #0",
 		"a refused creation records the call without inspecting its tokens");
+	// Valid arrays the target refuses for its budget: the recorder digests
+	// nothing of them either (batch 31 digested a refused pixel shader's
+	// tokens; the fuzz reached that only on its 14th seed).
+	auto full = createSoftwareDevice(4, 4);
+	auto tight = createSoftwareDevice(4, 4, nullptr, full->memoryUsed() + 64);
+	Recorder tr(*tight);
+	const ShaderHandle tp = tr.createPixelShader(ps, 2), tv = tr.createVertexShader(kVsDecl, 3, vs, 2);
+	const std::vector<std::string> &tl = tr.lines();
+	check(!tp.valid() && !tv.valid() && tight->stats().budgetRefusals == 2 && tl.size() == 2
+		&& tl[0] == "createPixelShader code=0000000000000000 tokens=2 -> #0"
+		&& tl[1] == "createVertexShader decl=0000000000000000 code=0000000000000000 tokens=3,2 -> #0",
+		"valid shaders the target's budget refuses: the recorder's lines digest no tokens");
 	// Refusals consume no handle; tokens after the END are not the shader's.
 	const uint32_t trailing[] = { 0xffff0101, 0x0000ffff, 0x11111111, 0x22222222 };
 	const ShaderHandle a = rec.createPixelShader(ps, 2), b = rec.createPixelShader(trailing, 4);
@@ -1532,10 +1640,62 @@ void hostileShaderTokens()
 		"refused creations consume no handle; tokens after the END are not digested");
 }
 
+/// The recorder's line for a shader of the tokens at P, the first LENGTH of
+/// them digested, created as handle H.
+std::string shaderLine(bool pixel, const uint32_t *p, uint32_t count, uint32_t length, ShaderHandle h)
+{
+	char line[160];
+	if (pixel)
+		std::snprintf(line, sizeof(line), "createPixelShader code=%016llx tokens=%u -> #%u",
+			(unsigned long long)fnv1a64(p, size_t(length) * 4), count, h.id);
+	else
+		std::snprintf(line, sizeof(line), "createVertexShader decl=%016llx code=%016llx tokens=3,%u -> #%u",
+			(unsigned long long)fnv1a64(kVsDecl, 12), (unsigned long long)fnv1a64(p, size_t(length) * 4), count, h.id);
+	return line;
+}
+
+void hostileShaderDef()
+{
+	// Batch 31's parse skipped comments but not the four raw floats of a
+	// D3DSIO_DEF (0x51): 0.9999999 (0x3F7FFFFE) read as a comment of 16,255
+	// tokens refused a valid ps.1.1 shader, and a denormal 0x0000FFFF ended a
+	// shader inside its constant. Instruction tokens have bit 31 clear; a
+	// parameter token whose low word is 0xFFFE is not a comment.
+	auto d = device(4, 4);
+	Recorder rec(*d);
+	// ps.1.1: def c0, 0.9999999, 0.5, 0.25, 1.0; mov r0, c0; end.
+	const uint32_t psDef[] = { 0xffff0101, 0x00000051, 0xa00f0000, 0x3f7ffffe, 0x3f000000, 0x3e800000, 0x3f800000, 0x00000001,
+		0x800f0000, 0xa0e40000, 0x0000ffff };
+	auto a = exactTokens(psDef, 11);
+	const ShaderHandle ha = rec.createPixelShader(a.get(), 11);
+	check(ha.valid() && rec.lines().back() == shaderLine(true, psDef, 11, 11, ha) && d->createPixelShader(a.get(), 11).valid(),
+		"ps.1.1 def c0, 0.9999999 (0x3F7FFFFE), ...: accepted, all 11 tokens digested (not a comment of 16,255 tokens)");
+	// vs.1.1: def c4, <denormal 0x0000FFFF>, 0, 0, 0; mov oPos, c4; end: the
+	// denormal is data, the END the last token.
+	const uint32_t vsDef[] = { 0xfffe0101, 0x00000051, 0xa00f0004, 0x0000ffff, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+		0xc00f0000, 0xa0e40004, 0x0000ffff };
+	auto b = exactTokens(vsDef, 11);
+	const ShaderHandle hb = rec.createVertexShader(kVsDecl, 3, b.get(), 11);
+	check(hb.valid() && rec.lines().back() == shaderLine(false, vsDef, 11, 11, hb),
+		"vs.1.1 def c4 with a float of bits 0x0000FFFF: the float is data, the shader ends at its END (11 tokens digested)");
+	// A def whose floats run past the length is refused, an END among them
+	// or not; a parameter token with the low word 0xFFFE (bit 31 set) is a
+	// register, not a comment.
+	const uint32_t defCut[] = { 0xffff0101, 0x00000051, 0xa00f0000, 0x0000ffff, 0x0000ffff };
+	auto c = exactTokens(defCut, 5);
+	const uint32_t paramFffe[] = { 0xffff0101, 0x00000001, 0x800ffffe, 0xa0e40000, 0x0000ffff };
+	auto e = exactTokens(paramFffe, 5);
+	const ShaderHandle hc = rec.createPixelShader(c.get(), 5), he = rec.createPixelShader(e.get(), 5);
+	check(!hc.valid() && !d->createPixelShader(c.get(), 5).valid() && he.valid() && rec.lines().back() == shaderLine(true, paramFffe, 5, 5, he),
+		"a def cut short by the length is refused (its floats are not an END); a parameter token 0x800FFFFE is not a comment");
+}
+
 /// One draw of the triangle (1, 2, 3) of four TL vertices 24 bytes apart (4
 /// bytes of padding each) through a recorder: KIND 0 drawIndexedPrimitive
 /// with indices {1, 2, 3}, minIndex 0 and vertexCount 1 (a range that holds
-/// only vertex 0), 1 drawPrimitive from vertex 1, 2 drawPrimitiveUP.
+/// only vertex 0), 1 drawPrimitive from vertex 1, 2 drawPrimitiveUP, 3
+/// drawIndexedPrimitive with indices {0, 1, 2} and baseVertex 1 (the same
+/// vertices named through the base).
 /// PERTURB: 0 none, 1 the colors of vertices 1-3, 2 vertex 0 (position and
 /// color), 3 the padding of every vertex. The geometry digest and the image.
 std::pair<uint64_t, uint64_t> drawNamedVertices(int kind, int perturb)
@@ -1567,16 +1727,18 @@ std::pair<uint64_t, uint64_t> drawNamedVertices(int kind, int perturb)
 	const BufferHandle ib = rec.createBuffer(BufferDesc{ BufferKind::Index16, 6, 0, 0, POOL_MANAGED });
 	std::memcpy(rec.lockBuffer(vb, 0, 0, 0), vertices, sizeof(vertices));
 	rec.unlockBuffer(vb);
-	const uint16_t indices[3] = { 1, 2, 3 };
-	std::memcpy(rec.lockBuffer(ib, 0, 0, 0), indices, sizeof(indices));
+	const uint16_t indices[3] = { 1, 2, 3 }, based[3] = { 0, 1, 2 };
+	std::memcpy(rec.lockBuffer(ib, 0, 0, 0), kind == 3 ? based : indices, sizeof(indices));
 	rec.unlockBuffer(ib);
 	rec.setStreamSource(0, vb, 24);
-	rec.setIndices(ib, 0);
+	rec.setIndices(ib, kind == 3 ? 1 : 0);
 	rec.clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
 	if (kind == 0)
 		rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 1, 0, 1);
 	else if (kind == 1)
 		rec.drawPrimitive(PT_TRIANGLELIST, 1, 1);
+	else if (kind == 3)
+		rec.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 3, 0, 1);
 	else
 	{
 		std::unique_ptr<uint8_t[]> up(new uint8_t[2 * 24 + 20]);	// exactly what the draw reads
@@ -1592,8 +1754,12 @@ void hostileIndexedDigest()
 	// Batch 30: with indices {1, 2, 3}, minIndex 0, vertexCount 1 the device
 	// rendered vertices 1-3 and the recorder digested vertex 0: two scenes
 	// differing only in the rendered vertices had one geometry digest.
-	static const char *const kinds[] = { "indexed (indices outside minIndex/vertexCount)", "drawPrimitive", "drawPrimitiveUP" };
-	for (int kind = 0; kind < 3; ++kind)
+	// Batch 31's tests drew every indexed draw with baseVertex 0, so a digest
+	// ignoring the base passed them: kind 3 names vertices 1-3 as base 1 +
+	// indices {0, 1, 2}, and vertex 0 must not reach its digest.
+	static const char *const kinds[] = { "indexed (indices outside minIndex/vertexCount)", "drawPrimitive", "drawPrimitiveUP",
+		"indexed (baseVertex 1)" };
+	for (int kind = 0; kind < 4; ++kind)
 	{
 		const auto base = drawNamedVertices(kind, 0), touched = drawNamedVertices(kind, 1), vertex0 = drawNamedVertices(kind, 2),
 			padding = drawNamedVertices(kind, 3);
@@ -1695,6 +1861,22 @@ void hostileMemoryBudget()
 	const BufferHandle tb = tr.createBuffer(BufferDesc{ BufferKind::Vertex, 8192, 0, kTL, POOL_DEFAULT });
 	check(!tb.valid() && tr.copyBytes() == 0 && t->memoryUsed() == tUsed + sizeof(void *) && !t->bufferDesc(BufferHandle{ 1 }).size,
 		"beyond the recorder's copy budget (smaller than the target's): the target's buffer is destroyed again, the call refused");
+	// The review's case (batch 31): stream 0 and the indices bound to #2
+	// before #2 exists; the 1 MiB buffer the target creates as #2 is beyond
+	// the copy budget and destroyed again, which unbinds #2 in the target;
+	// the recorder's shadow kept it, and its next draw recorded #2.
+	auto u = device(4, 4);
+	Recorder ur(*u, limits);
+	const BufferHandle first = ur.createBuffer(BufferDesc{ BufferKind::Vertex, 60, 0, kTL, POOL_DEFAULT });
+	ur.setFvf(kTL);
+	ur.setStreamSource(0, BufferHandle{ first.id + 1 }, 20);
+	ur.setIndices(BufferHandle{ first.id + 1 }, 0);
+	const BufferHandle large = ur.createBuffer(BufferDesc{ BufferKind::Vertex, 1u << 20, 0, kTL, POOL_DEFAULT });
+	ur.drawPrimitive(PT_TRIANGLELIST, 0, 1);
+	const SoftwareBindings ub = u->bindings();
+	check(first.id == 1 && !large.valid() && !ub.stream.valid() && !ub.indices.valid() && !ur.draws().empty()
+		&& ur.draws().back().stream == ub.stream && ur.draws().back().indices == ub.indices,
+		"a buffer beyond the copy budget, destroyed again, is unbound in the recorder's shadow as in the target");
 	// The record's budget: lines stop being kept, the stream's digest does not.
 	auto r1 = device(4, 4), r2 = device(4, 4);
 	RecorderLimits tiny;
@@ -1721,67 +1903,175 @@ void hostileMemoryBudget()
 	check(!a.truncated() && a.lines().empty(), "clearRecord restarts a truncated record");
 }
 
-/// The draws of a strip, a fan and a list of COUNT triangles over a 16x16
-/// target, additively (each covered pixel gains its triangle's flat colour),
-/// from user memory: whole, or in SPLIT-triangle pieces (even, so strips keep
-/// their parity). 0 when nothing was drawn or a pixel saturated.
-uint64_t largeDrawImage(PrimitiveType type, uint32_t count, uint32_t split)
+void hostileHugeArrays()
+{
+	// Batch 31 caught only std::bad_alloc. Under caps without size limits and
+	// a budget of 2^64 - 1, a 0x60000000^2 depth-stencil surface's charge
+	// (5 bytes a pixel, 2^63.5) fits, and depth.assign threw
+	// std::length_error (more than PTRDIFF_MAX bytes), which escaped
+	// createTexture. A volume whose texel cache would exceed PTRDIFF_MAX bytes
+	// fit the charge too, and its storage allocation was tried (2^59 bytes).
+	Caps unlimited = softwareDefaultCaps();
+	unlimited.maxTextureWidth = unlimited.maxTextureHeight = unlimited.maxVolumeExtent = 0xffffffffu;
+	auto d = createSoftwareDevice(4, 4, &unlimited, UINT64_MAX);
+	Recorder rec(*d);
+	TextureDesc depth = {};
+	depth.type = TextureType::Texture2D;
+	depth.width = depth.height = 0x60000000u;
+	depth.depth = depth.levels = 1;
+	depth.depthFormat = ZFMT_D24S8;
+	depth.usage = USAGE_DEPTHSTENCIL;
+	TextureDesc volume = {};
+	volume.type = TextureType::Volume;
+	volume.width = 65536;
+	volume.height = 65535;
+	volume.depth = 0x08100000u;	// 2^59.01 texels: 2^63.01 bytes of cache, 2^59.01 of storage
+	volume.levels = 1;
+	volume.format = FMT_A8;
+	const uint64_t used = d->memoryUsed();
+	bool escaped = false, made = false;
+	for (Device *dev : { static_cast<Device *>(d.get()), static_cast<Device *>(&rec) })
+		for (const TextureDesc *desc : { &depth, &volume })
+			try
+			{
+				made = dev->createTexture(*desc).valid() || made;
+			}
+			catch (...)
+			{
+				escaped = true;
+			}
+	std::printf("     %u budget refusals, %u allocation failures\n", d->stats().budgetRefusals, d->stats().allocationFailures);
+	check(!escaped && !made && d->stats().budgetRefusals == 4 && d->stats().allocationFailures == 0 && d->memoryUsed() == used,
+		"budget 2^64 - 1, caps without limits: a 0x60000000^2 depth surface and a volume with a cache above PTRDIFF_MAX bytes are refused "
+		"before any allocation, no exception leaves the device or the recorder");
+}
+
+/// Vertex I's colour in a large draw: (I + 1) * 0x9E3779 mod 2^24, a
+/// bijection, so every vertex below 2^24 - 1 has its own colour, never black,
+/// and neighbours differ in every channel; alpha one half.
+uint32_t largeDrawColor(uint64_t i) { return 0x80000000u | uint32_t(((i + 1) * 0x9e3779u) & 0xffffffu); }
+
+/// What a large draw left: the image's digest and the device's counts.
+struct LargeDraw
+{
+	uint64_t image = 0;
+	uint32_t pixels = 0, rasterized = 0, culled = 0;
+	bool operator==(const LargeDraw &o) const
+	{
+		return image == o.image && pixels == o.pixels && rasterized == o.rasterized && culled == o.culled;
+	}
+};
+
+/// COUNT triangles of TYPE over a 16x16 target, flat shaded, culling CCW,
+/// blended SRCALPHA / INVSRCALPHA (so the order matters: a pixel shows its
+/// last few triangles), every vertex its own colour (largeDrawColor): a
+/// zigzag one pixel a step, the fan's centre at the top left. REFERENCE
+/// false: one draw, from user memory (SOURCE 0), a vertex buffer (1, from
+/// vertex 1) or a vertex and index buffer (2, base vertex 1, indices 0..n-1).
+/// REFERENCE true: each triangle alone, a one-triangle list of the vertices
+/// D3D8 gives triangle i (a list's 3i..3i+2; a strip's i, i+1, i+2, the
+/// first two swapped when i is odd; a fan's 0, i+1, i+2), all three the
+/// colour of its provoking vertex (a list's or strip's first, i for a
+/// strip, a fan's second, i + 1): nothing of drawBatched's batches is used.
+LargeDraw largeDraw(PrimitiveType type, uint32_t count, bool reference, int source)
 {
 	auto d = device(16, 16);
 	diffuseOnly(*d);
 	d->setRenderState(RS_ALPHABLENDENABLE, 1);
-	d->setRenderState(RS_SRCBLEND, BLEND_ONE);
-	d->setRenderState(RS_DESTBLEND, BLEND_ONE);
+	d->setRenderState(RS_SRCBLEND, BLEND_SRCALPHA);
+	d->setRenderState(RS_DESTBLEND, BLEND_INVSRCALPHA);
 	d->setRenderState(RS_CULLMODE, CULL_CCW);
 	d->setRenderState(RS_SHADEMODE, SHADE_FLAT);
 	d->setFvf(kTL);
 	const uint64_t n = primitiveVertexCount(type, count);
 	std::vector<TLVertex> v(n);
 	for (uint64_t i = 0; i < n; ++i)
-	{
-		// A zigzag one pixel a step (the fan's centre at the top left), the flat
-		// colour 0, 1 or 2 by vertex: the provoking vertex shows, and no pixel
-		// reaches 255 (the sums stay below 100: an equal image is not saturation).
-		const float x = float(i / 2 % 16), y = i % 2 ? 14.0f : 2.0f;
-		const uint64_t every = type == PT_TRIANGLEFAN ? 97 : 7;	// the fan's triangles are large: fewer coloured
-		v[i] = TLVertex{ x, y, 0.5f, 1, i % every ? 0u : i % 2 ? 0x00010101u : 0x00020202u };
-	}
+		v[i] = TLVertex{ float(i / 2 % 16), i % 2 ? 14.0f : 2.0f, 0.5f, 1, largeDrawColor(i) };
 	if (type == PT_TRIANGLELIST)
 		for (uint64_t i = 0; i < n; i += 3)
 			v[i + 1].y = 14.0f, v[i + 2].x += 1.0f;
-	for (uint32_t first = 0; first < count; first += split)
-	{
-		const uint32_t c = std::min(split, count - first);
-		if (type == PT_TRIANGLEFAN)
+	if (reference)
+		for (uint64_t t = 0; t < count; ++t)
 		{
-			std::vector<TLVertex> piece(c + 2);
-			piece[0] = v[0];
-			std::copy(v.begin() + 1 + first, v.begin() + 2 + first + c, piece.begin() + 1);
-			d->drawPrimitiveUP(type, c, piece.data(), sizeof(TLVertex));
+			uint64_t a = 3 * t, b = 3 * t + 1, c = 3 * t + 2, provoking = 3 * t;
+			if (type == PT_TRIANGLESTRIP)
+				a = t % 2 ? t + 1 : t, b = t % 2 ? t : t + 1, c = t + 2, provoking = t;
+			else if (type == PT_TRIANGLEFAN)
+				a = 0, b = t + 1, c = t + 2, provoking = t + 1;
+			TLVertex tri[3] = { v[a], v[b], v[c] };
+			for (TLVertex &x : tri)
+				x.diffuse = v[provoking].diffuse;
+			d->drawPrimitiveUP(PT_TRIANGLELIST, 1, tri, sizeof(TLVertex));
 		}
+	else if (source == 0)
+	{
+		std::unique_ptr<TLVertex[]> exact(new TLVertex[n]);	// exactly the vertices: ASan sees a read past them
+		std::copy(v.begin(), v.end(), exact.get());
+		d->drawPrimitiveUP(type, count, exact.get(), sizeof(TLVertex));
+	}
+	else
+	{
+		const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, uint32_t((n + 1) * sizeof(TLVertex)), 0, kTL, POOL_MANAGED });
+		const BufferHandle ib = d->createBuffer(BufferDesc{ BufferKind::Index32, uint32_t(n * 4), 0, 0, POOL_MANAGED });
+		TLVertex *p = static_cast<TLVertex *>(d->lockBuffer(vb, 0, 0, 0));
+		uint32_t *q = static_cast<uint32_t *>(d->lockBuffer(ib, 0, 0, 0));
+		if (!p || !q)
+			return LargeDraw{};
+		p[0] = TLVertex{ 8, 8, 0.5f, 1, 0xffffffff };	// vertex 0: never drawn
+		std::copy(v.begin(), v.end(), p + 1);
+		for (uint64_t i = 0; i < n; ++i)
+			q[i] = uint32_t(i);
+		d->unlockBuffer(vb);
+		d->unlockBuffer(ib);
+		d->setStreamSource(0, vb, sizeof(TLVertex));
+		d->setIndices(ib, 1);
+		if (source == 1)
+			d->drawPrimitive(type, 1, count);
 		else
-			d->drawPrimitiveUP(type, c, v.data() + (type == PT_TRIANGLELIST ? 3 * first : first), sizeof(TLVertex));
+			d->drawIndexedPrimitive(type, 0, uint32_t(n), 0, count);
 	}
 	const Image img = read(*d);
-	bool saturated = false;
-	for (size_t i = 0; i < img.rgba.size(); i += 4)
-		saturated = saturated || img.rgba[i] == 255;
-	return d->stats().pixelsWritten == 0 || saturated ? 0 : imageHash(img.rgba.data(), img.w, img.h);
+	LargeDraw r;
+	r.image = imageHash(img.rgba.data(), img.w, img.h);
+	r.pixels = d->stats().pixelsWritten;
+	r.rasterized = d->stats().trianglesRasterized;
+	r.culled = d->stats().trianglesCulled;
+	return r;
 }
 
 void hostileLargeDraws()
 {
 	// Batch 30 sized a draw's scratch by its vertex count: 3 * 0xfffff
 	// vertices of 204 bytes (640 MiB) for a valid draw from a 48 MiB buffer.
-	// Triangles are transformed 4096 at a time now; a draw crossing batches
-	// gives the pixels of the same triangles drawn in pieces below a batch.
+	// Triangles are transformed 4096 at a time now. Batch 31 compared a
+	// 9000-triangle draw with the same triangles in 1000-triangle draws,
+	// additively, colouring only every 7th (a fan's every 97th) vertex: a
+	// triangle duplicated or dropped at a batch boundary was black, and both
+	// sides shared the strip's provoking-vertex rule, so the review's mutants
+	// passed. Now every triangle has its own colour under an order-sensitive
+	// blend, and the reference draws each triangle alone by D3D8's rules;
+	// the counts end just before, at and after the boundaries (4096, 8192),
+	// where a batch's last triangles are the ones the image shows. The
+	// device's counts (pixels written, triangles rasterized and culled) see
+	// every triangle, wherever it lies.
+	const uint32_t counts[] = { 4095, 4096, 4097, 8193, 9000 };
 	for (PrimitiveType type : { PT_TRIANGLESTRIP, PT_TRIANGLEFAN, PT_TRIANGLELIST })
 	{
-		const uint64_t whole = largeDrawImage(type, 9000, 9000), pieces = largeDrawImage(type, 9000, 1000);
-		char what[160];
-		std::snprintf(what, sizeof(what), "%s of 9000 triangles (three batches): the image of the same triangles in 1000-triangle draws",
-			primitiveTypeName(type));
-		check(whole != 0 && whole == pieces, what);
+		bool same = true, drawn = true;
+		for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i)
+		{
+			const LargeDraw whole = largeDraw(type, counts[i], false, int(i % 3)), ref = largeDraw(type, counts[i], true, 0);
+			if (!(whole == ref))
+				std::printf("     %s of %u (source %d): image %016llx / %016llx, pixels %u / %u, rasterized %u / %u, culled %u / %u\n",
+					primitiveTypeName(type), counts[i], int(i % 3), (unsigned long long)whole.image, (unsigned long long)ref.image,
+					whole.pixels, ref.pixels, whole.rasterized, ref.rasterized, whole.culled, ref.culled);
+			same = same && whole == ref;
+			drawn = drawn && ref.pixels > 0 && ref.rasterized > 0;
+		}
+		char what[200];
+		std::snprintf(what, sizeof(what), "%ss of 4095 to 9000 triangles (up to three batches; user memory, a vertex buffer, indexed with a "
+			"base): the image and counts of each triangle drawn alone", primitiveTypeName(type));
+		check(same && drawn, what);
 	}
 	// The caps' largest draw from a vertex buffer (all vertices at the origin:
 	// every triangle degenerate, culled after its transform).
@@ -1921,14 +2211,17 @@ void hostileAllocationFailure()
 /// The address-space limit the review used, in a child process: the device
 /// and recorder must refuse (or fail and recover), never throw. Not under the
 /// sanitizers, whose shadow memory an RLIMIT_AS does not allow.
+const char *const kAddressSpaceCheck =
+	"under a 256 MiB address-space limit (RLIMIT_AS): huge creations refused, the largest draw drawn, the budget filled without a throw";
+
 void hostileAddressSpace()
 {
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-	std::printf("     skipped: a sanitizer build (alloc-failure covers it there)\n");
+	skip(kAddressSpaceCheck, "a sanitizer build; alloc-failure covers it there");
 	return;
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-	std::printf("     skipped: a sanitizer build (alloc-failure covers it there)\n");
+	skip(kAddressSpaceCheck, "a sanitizer build; alloc-failure covers it there");
 	return;
 #endif
 #endif
@@ -1986,19 +2279,18 @@ void hostileAddressSpace()
 	const bool waited = pid > 0 && waitpid(pid, &status, 0) == pid;
 	if (waited && !WIFEXITED(status))
 		std::printf("     child: killed by signal %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
-	check(waited && WIFEXITED(status) && WEXITSTATUS(status) == 0,
-		"under a 256 MiB address-space limit (RLIMIT_AS): huge creations refused, the largest draw drawn, the budget filled without a throw");
+	check(waited && WIFEXITED(status) && WEXITSTATUS(status) == 0, kAddressSpaceCheck);
 }
 
 const HostileCase kHostile[] = {
 	{ "stride", hostileStride }, { "primitive-count", hostilePrimitiveCount }, { "viewport", hostileViewport },
-	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize },
+	{ "rhw-range", hostileRhwRange }, { "volume-lock", hostileVolumeLock }, { "device-size", hostileDeviceSize }, { "reset-budget", hostileResetBudget },
 	{ "indexed", hostileIndexed }, { "copy", hostileCopy }, { "recorder-draws", hostileRecorderDraws },
 	{ "ttff-count", hostileTtffCount }, { "stride-wrap", hostileStrideWrap }, { "render-target-format", hostileRenderTargetFormat },
 	{ "copy-overlap", hostileCopyOverlap }, { "up-unbinds", hostileUpUnbinds }, { "recorder-nested-locks", hostileRecorderNestedLocks },
 	{ "recorder-destroy-unbound", hostileRecorderDestroyUnbound }, { "padded-stride", hostilePaddedStride },
 	{ "recorder-lock-keys", hostileRecorderLockKeys }, { "null-pointers", hostileNullPointers },
-	{ "shader-tokens", hostileShaderTokens }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget },
+	{ "shader-tokens", hostileShaderTokens }, { "shader-def", hostileShaderDef }, { "indexed-digest", hostileIndexedDigest }, { "memory-budget", hostileMemoryBudget }, { "huge-arrays", hostileHugeArrays },
 	{ "large-draws", hostileLargeDraws }, { "alloc-failure", hostileAllocationFailure }, { "address-space", hostileAddressSpace },
 };
 
@@ -2385,12 +2677,14 @@ void testRecorderAndGolden(const std::string &goldenPath, const std::string &out
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	std::string golden, out = ".";
+	std::string golden, out = ".", doc;
 	bool update = false;
 	for (int i = 1; i < argc; ++i)
 	{
 		if (std::strcmp(argv[i], "--golden") == 0 && i + 1 < argc)
 			golden = argv[++i];
+		else if (std::strcmp(argv[i], "--doc") == 0 && i + 1 < argc)
+			doc = argv[++i];
 		else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc)
 			out = argv[++i];
 		else if (std::strcmp(argv[i], "--update") == 0)
@@ -2400,7 +2694,7 @@ int main(int argc, char **argv)
 		if (std::strcmp(argv[i], "--hostile") == 0)
 		{
 			testHostileArguments(argv[i + 1]);
-			std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+			std::printf("%s (%d checks, %d skipped, %d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_checks, s_skipped, s_failures);
 			return s_failures == 0 ? 0 : 1;
 		}
 	if (golden.empty())
@@ -2421,6 +2715,18 @@ int main(int argc, char **argv)
 	testRecorderTargets();
 	testCapsAndShaderCodes();
 	testRecorderAndGolden(golden, out, update);
-	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	// The design document states the number of checks: it must be this
+	// run's (the same in every build: a skipped check counts).
+	if (!doc.empty())
+	{
+		std::ifstream f(doc);
+		std::stringstream text;
+		text << f.rdbuf();
+		char stated[160];
+		std::snprintf(stated, sizeof(stated), "`native_render_backend` (`Tests/Native/render_backend.cpp`): %d checks", s_checks + 1);
+		std::printf("     the document should say: %s\n", stated);
+		check(f.is_open() && text.str().find(stated) != std::string::npos, "the design document states this test's number of checks");
+	}
+	std::printf("%s (%d checks, %d skipped, %d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_checks, s_skipped, s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

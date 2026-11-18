@@ -49,7 +49,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <exception>
 #include <new>
 #include <vector>
 
@@ -147,17 +149,26 @@ const uint64_t kHandleSlot = sizeof(void *);
 /// many vertices (a list's), whatever a draw's count.
 const uint32_t kBatchTriangles = 4096;
 
+/// True when an array of COUNT elements of SIZE bytes can be a std::vector:
+/// at most PTRDIFF_MAX bytes (a larger one throws std::length_error, not
+/// std::bad_alloc, before any allocation).
+inline bool arrayFits(uint64_t count, uint64_t size) { return count <= uint64_t(PTRDIFF_MAX) / size; }
+
 /// The memory a texture of DESC (levels and depth already settled) holds:
 /// its levels' storage and decoded caches (every face), their records, the
 /// texture's bookkeeping; a depth-stencil surface's 24-bit depth and 8-bit
 /// stencil. False when a level's pitch or slice pitch does not fit in 32
-/// bits (LockedBox carries them) or the total exceeds LIMIT; nothing wraps.
+/// bits (LockedBox carries them), an array would exceed PTRDIFF_MAX bytes
+/// (under a budget near 2^64 the charge alone does not exclude it), or the
+/// total exceeds LIMIT; nothing wraps.
 bool textureCharge(const TextureDesc &desc, bool isDepth, uint32_t faces, uint64_t limit, uint64_t &charge)
 {
 	uint64_t total = validate::RESOURCE_OVERHEAD;
 	if (isDepth)
 	{
-		if (!validate::addProduct(total, uint64_t(desc.width) * desc.height, sizeof(uint32_t) + sizeof(uint8_t), limit))
+		const uint64_t pixels = uint64_t(desc.width) * desc.height;	// below 2^64
+		if (!arrayFits(pixels, sizeof(uint32_t))
+			|| !validate::addProduct(total, pixels, sizeof(uint32_t) + sizeof(uint8_t), limit))
 			return false;
 		charge = total;
 		return true;
@@ -170,6 +181,11 @@ bool textureCharge(const TextureDesc &desc, bool isDepth, uint32_t faces, uint64
 		const uint64_t pitch = (compressed ? (w + 3) / 4 : w) * unitBytes;	// below 2^37
 		const uint64_t rows = compressed ? (h + 3) / 4 : h;
 		if (pitch > 0xffffffffu || rows > 0xffffffffu / pitch)
+			return false;
+		// The level's storage (slice pitch * depth bytes) and decoded cache
+		// (w * h * d texels) as arrays; w * h * d may exceed 2^64.
+		if (!arrayFits(pitch * rows, 1) || d > uint64_t(PTRDIFF_MAX) / (pitch * rows) || !arrayFits(w * h, sizeof(Texel))
+			|| d > uint64_t(PTRDIFF_MAX) / sizeof(Texel) / (w * h))
 			return false;
 		if (!validate::addProduct(total, pitch * rows, d * faces, limit)		// storage
 			|| !validate::addProduct(total, w * h, d * faces * sizeof(Texel), limit)	// decoded cache (w * h < 2^64)
@@ -314,11 +330,18 @@ public:
 		color.levels = 1;
 		color.format = params.backBufferFormat;
 		color.usage = USAGE_RENDERTARGET;
+		// D3D8 releases the old buffers before it creates the new ones, so a
+		// reset to the mode the device already has never fails for memory:
+		// the old buffers' charge is credited while the new ones are created
+		// (they stay intact meanwhile, so a failure changes nothing).
+		uint64_t credit = 0;
+		for (TextureHandle old : { m_backBuffer, m_depthBuffer })
+			if (const Texture *t = tex(old))
+				credit += t->charge;
+		m_used -= credit;
 		const TextureHandle newColor = createTexture(color);
-		if (!newColor.valid())
-			return false;
 		TextureHandle newDepth = { 0 };
-		if (params.depthFormat != ZFMT_UNKNOWN)
+		if (newColor.valid() && params.depthFormat != ZFMT_UNKNOWN)
 		{
 			TextureDesc depth = color;
 			depth.format = FMT_UNKNOWN;
@@ -326,11 +349,11 @@ public:
 			depth.usage = USAGE_DEPTHSTENCIL;
 			newDepth = createTexture(depth);
 			if (!newDepth.valid())
-			{
 				discardNewTexture(newColor);	// its handle number too: a failed reset consumes none
-				return false;
-			}
 		}
+		m_used += credit;	// destroyTexture below takes the old charges off again
+		if (!newColor.valid() || (params.depthFormat != ZFMT_UNKNOWN && !newDepth.valid()))
+			return false;
 		if (m_backBuffer.valid())
 			destroyTexture(m_backBuffer);
 		if (m_depthBuffer.valid())
@@ -441,7 +464,7 @@ public:
 			}
 			m_textures.push_back(std::move(t));	// the last step that may throw: nothing is kept before it
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			++m_stats.allocationFailures;
 			return TextureHandle{ 0 };
@@ -612,7 +635,7 @@ public:
 			b->locks = 0;
 			m_buffers.push_back(std::move(b));	// the last step that may throw
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			++m_stats.allocationFailures;
 			return BufferHandle{ 0 };
@@ -694,7 +717,7 @@ public:
 			s->tokens.assign(function, function + length);
 			m_shaders.push_back(std::move(s));	// the last step that may throw
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			++m_stats.allocationFailures;
 			return ShaderHandle{ 0 };
@@ -748,7 +771,7 @@ public:
 		{
 			texels = t->decoded(0, 0);	// charged at creation; the allocation may still fail
 		}
-		catch (const std::bad_alloc &)
+		catch (const std::exception &)
 		{
 			++m_stats.allocationFailures;
 			return false;
@@ -1129,7 +1152,7 @@ void SoftwareDeviceImpl::drawPrimitive(PrimitiveType type, uint32_t startVertex,
 		const uint32_t stride = m_stride;
 		drawBatched(type, count, [base, stride](uint64_t i) { return base + i * stride; });
 	}
-	catch (const std::bad_alloc &)
+	catch (const std::exception &)
 	{
 		++m_stats.allocationFailures;	// abandoned (a texel cache or a clip polygon)
 	}
@@ -1164,7 +1187,7 @@ void SoftwareDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIn
 		const uint64_t base = m_baseVertex, stride = m_stride;
 		drawBatched(type, count, [=](uint64_t i) { return vertices + (base + validate::readIndex(indices + i * isz, isz)) * stride; });
 	}
-	catch (const std::bad_alloc &)
+	catch (const std::exception &)
 	{
 		++m_stats.allocationFailures;
 	}
@@ -1195,7 +1218,7 @@ void SoftwareDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, con
 		const uint8_t *base = static_cast<const uint8_t *>(vertices);
 		drawBatched(type, count, [base, stride](uint64_t i) { return base + i * stride; });
 	}
-	catch (const std::bad_alloc &)
+	catch (const std::exception &)
 	{
 		++m_stats.allocationFailures;
 	}
@@ -2303,7 +2326,7 @@ std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t he
 			return nullptr;
 		return std::unique_ptr<SoftwareDevice>(d.release());
 	}
-	catch (const std::bad_alloc &)
+	catch (const std::exception &)
 	{
 		return nullptr;	// the device's own tables or scratch
 	}

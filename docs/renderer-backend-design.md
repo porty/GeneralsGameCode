@@ -1,9 +1,10 @@
 # Renderer backend design (phase 3a)
 
-Status: batch 28, 2026-11-18, with batch 29's, batch 30's and batch 31's
-review fixes (the same day; `headless-milestone.md`, batches 29-31, list
-what changed and why), and batch 32 (phase 3b stage 1: the native D3D8
-compatibility shim, section 9). The
+Status: batch 28, 2026-11-18, with batch 29's, batch 30's, batch 31's and
+batch 32's review fixes (the same day; `headless-milestone.md`, batches
+29-32, list what changed and why), batch 33 (phase 3b stage 1: the native
+D3D8 compatibility shim, section 9) and batch 34 (the review fixes for
+batch 33, section 9). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
@@ -292,7 +293,7 @@ software backend does with it.
 | Per pixel | specular add (`SPECULARENABLE`), fog: vertex fog on the eye distance \|z\| (W3D's right-handed camera has z < 0 in front; Wine: `abs(ec_pos.z)`) or the range with `RANGEFOGENABLE`; table fog on w (1/rhw) when the projection is a perspective one, else on the depth value z (D3D8's w-based fog needs `D3DPRASTERCAPS_WFOG` and a perspective projection; the projection set decides for pretransformed vertices too; Wine fogs pretransformed vertices on z always); linear/exp/exp2; for pretransformed vertices or without vertex fog the specular alpha is the fog factor; alpha test on the 8-bit alpha, stencil (func, ref, mask, write mask, 8 ops incl. wrapping/saturating), depth (`ZFUNC`, `ZWRITEENABLE`, `ZBIAS` 0-16), blending (13 factors, 5 ops; `SRCBLEND` `BOTHSRCALPHA`/`BOTHINVSRCALPHA` set the destination factor too, whatever `DESTBLEND` says; the engine uses neither), `COLORWRITEENABLE`; dithering may be ignored | yes; `ZBIAS` is implementation-defined in D3D8: one unit is 256/2^24 of the depth range |
 | Rasterization | D3D8/9 pixel centers on integer coordinates (GL and Vulkan sample at +0.5: a GPU backend shifts by half a pixel), top-left fill rule, culling by screen-space winding with y down (`CULL_CCW` default, W3D culls `CW`), flat shading from the first vertex (second for fans), `FILLMODE` wireframe/point | yes, except non-solid fill (counted) |
 | Primitives | triangle lists/strips/fans; point lists with point sprites and scale (W3DSnow); lines are not used | points not rasterized (counted) |
-| Render targets | render-to-texture (shadows, water reflection, projectors), separate depth-stencil surfaces and depth textures (shadow maps), `CopyRects`/`UpdateTexture`, front buffer read-back | yes, except depth textures: a depth surface samples as unbound (corrected in batch 32, section 9) |
+| Render targets | render-to-texture (shadows, water reflection, projectors), separate depth-stencil surfaces and depth textures (shadow maps), `CopyRects`/`UpdateTexture`, front buffer read-back | yes, except depth textures: a depth surface samples as unbound (corrected in batch 33, section 9) |
 | Resources | lock semantics (`DISCARD`/`NOOVERWRITE` on dynamic buffers, read-only locks, sub-rectangle and volume box locks, compressed formats lock whole blocks), managed vs default pool (default-pool resources are lost on `Reset`), `SetLOD` | locks yes; nothing is ever lost in memory |
 | Shaders | vs.1.1 and ps.1.1-1.4 token streams from the shader archives and `D3DXAssembleShader`; constants | not executed: caps report version 0, which makes `W3DShaderManager::getChipset` choose the fixed-function terrain, road and water paths (`DC_GENERIC_PIXEL_SHADER_1_1` and above select the shader paths); W3DTreeBuffer's vertex shader and the water's pixel shaders need checking for fallbacks |
 | Gamma | `SetGammaRamp` | accepted, ignored |
@@ -395,7 +396,8 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   (batches 29 and 30, after the reviews reproduced out-of-bounds accesses,
   overflow and use-after-free): the rules are in `Device.h` and the draw
   checks in `Source/Validation.h`, shared with the recorder (batch 31 adds
-  shader token arrays and the budget's charges). Draws with an
+  shader token arrays and the budget's charges, batch 32 the `def`
+  instruction). Draws with an
   unknown primitive type, more primitives than `maxPrimitiveCount`, no
   position, a stride below the FVF's vertex size or above
   `caps().maxStreamStride` (256: the largest FVF vertex is 184 bytes), a
@@ -422,7 +424,12 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   READONLY` locks fail; a copy onto its own level fails; null clip planes,
   pixel buffers and shader constants are refused. Shader token arrays are
   parsed within the length given (declarations skipping `D3DVSD_CONST` and
-  extension data, functions skipping comments, the version token checked)
+  extension data; functions skipping comments and a `def`'s register and
+  four raw floats, which may hold any bits, an END's 0x0000FFFF or a
+  comment's 0x....FFFE among them (batch 32: batch 31 read 0.9999999 as a
+  comment of 16,255 tokens and refused a valid ps.1.1 shader); an
+  instruction token, comments included, has bit 31 clear, a parameter
+  token bit 31 set; the version token checked)
   and refused without their END, above `MAX_SHADER_TOKENS` (65,536) or null;
   buffer locks nest at most `MAX_BUFFER_LOCKS` (16) deep. A destroy unbinds its
   handle wherever bound, whether or not it names a resource. Viewports clip
@@ -430,7 +437,12 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   pixels are refused (the setup's range); locks outside a level, a volume's
   front/back or a compressed block grid fail; creation and `reset` fail,
   keeping the previous buffers, when the back buffer cannot be created (0x0,
-  beyond the caps). Only memory the caller passes a pointer to is the
+  beyond the caps, beyond the budget). A `reset` counts the old buffers'
+  memory as free for the new ones, as D3D8 releases them first (batch 32:
+  batch 31 created the new ones beside the old, so a 3840x2160 device,
+  197.8 MiB of the default 256, could not reset to its own mode); the old
+  buffers stay until both new ones exist, so a failed reset changes
+  nothing. Only memory the caller passes a pointer to is the
   caller's to size (`Software.h` lists it).
 - **Within a memory budget** (batch 31; decision 7 in section 3):
   `createSoftwareDevice`'s fourth argument, 256 MiB by default. Charged up
@@ -451,7 +463,11 @@ reference and a test oracle, not a renderer for play (no SIMD, no threads).
   buffer); the recorder's copies, lock stacks and texture lock records
   (its copy budget, reserved with the copy, bounded by the target's live
   levels) and its record (its record budget). `stats()` counts
-  `budgetRefusals` and `allocationFailures`.
+  `budgetRefusals` and `allocationFailures`. Since batch 32 every array is
+  also held to PTRDIFF_MAX bytes before anything is allocated (with a budget
+  near 2^64 the charge alone admitted a 0x60000000^2 depth surface, whose
+  `std::vector` threw `std::length_error`), and every method boundary
+  catches `std::exception`, not only `std::bad_alloc`.
 - **What it does not do is counted**, never guessed: `stats()` has
   `unsupportedDraws` (points, lines, vertex or pixel shaders bound,
   non-solid fill) and `unsupportedStates` (vertex blending, `WRAPn`, point
@@ -503,9 +519,16 @@ buffers), staged before the call is forwarded so that a copy the recorder
 cannot make refuses the call with nothing created anywhere (beyond the
 copy budget the call is forwarded, the target's own budget refuses it when
 it is no larger, and a buffer the target creates anyway is destroyed
-again); lines and draw records up to a record budget (64 MiB), after which
-`truncated()` is set and `hash()`, a running digest, still covers the whole
-stream.
+again, and unbound in the recorder's shadow as the destroy unbinds it in
+the target: batch 32; batch 31's shadow kept a stream or index binding made
+before the buffer existed); lines and draw records up to a record budget
+(64 MiB), after which `truncated()` is set and `hash()`, a running digest,
+still covers the whole stream. The copy is staged within the recorder's
+own budget, not the target's: with the default `RecorderLimits` (256 MiB)
+over a device of 16 MiB, a 217 MiB buffer is allocated and zero-filled as
+a copy and freed again when the target refuses it (the batch 31 review's
+measurement). That is within the recorder's bound, but wasted work and
+memory: give the recorder the target's budget.
 
 ## 7. Tests
 
@@ -513,13 +536,20 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
 (`Tests/Native/render_backend.cmake`); pins in
 `Tests/Native/Data/render_backend_golden.txt` (`NAME IMAGE-HASH STREAM-HASH`).
 
-- `native_render_backend` (`Tests/Native/render_backend.cpp`): 128 checks
+- `native_render_backend` (`Tests/Native/render_backend.cpp`): 171 checks
+  (the same number in every build: the one a sanitizer build cannot make,
+  the address-space limit below, is printed as "skip" and counted; the
+  test is given this document, `--doc`, and fails when the number here is
+  not its own)
   with values worked out by hand: the deterministic math (against the C
   library, exact cases and edges, bit patterns at six arguments pinned);
   the top-left rule (a right triangle covers exactly the 10 pixels with x +
   y < 4; a quad split along either diagonal, drawn additively, covers the
   same pixels once each, with 12 pixel centers on the shared edge; a closed
-  12-triangle fan), Gouraud and flat shading, point and bilinear sampling
+  12-triangle fan), Gouraud and flat shading (the flat colour's vertex
+  worked out for a strip of four triangles, two of them odd, and a fan of
+  four: a strip triangle i takes vertex i, a fan triangle i vertex i + 1;
+  the odd triangles keep the strip's winding), point and bilinear sampling
   (D3D9 texel mapping), DXT1 four- and three-color blocks and blocks whose
   palettes tell the SDK's rounding from truncation (DXT1, DXT5's eight- and
   six-alpha modes), the combiner (`ADD`, `MODULATE2X`, `COMPLEMENT`,
@@ -536,7 +566,7 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   translation on `XYZ` vertices and its absence, with `TCI` generation's,
   on `XYZRHW` ones (the `PROJECTED` divide kept); the deterministic math's
   bit patterns, `cos` at the review's -39086.125 and bounded for huge
-  arguments; twenty-five hostile-argument cases (each runnable alone:
+  arguments; twenty-eight hostile-argument cases (each runnable alone:
   `--hostile NAME`; batch 29's stride, primitive count, viewport, RHW range,
   volume lock, device size, indexed ranges, copy offsets, the recorder's
   digests; batch 30's `TTFF` counts, wrapping strides, render target
@@ -548,13 +578,28 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   padding, the memory budget (4 GiB buffers, the caps' largest textures,
   extents of 2^32 - 1 under caps without limits, a 64 KiB budget, lock
   depth, a recorder copy budget below its target's, the record budget),
-  draws across the 4096-triangle batches (equal to the same triangles in
-  smaller draws, unsaturated) and the caps' largest valid draw, an
-  allocation failure injected at each of a sequence's 69 allocations in
+  draws across the 4096-triangle batches and the caps' largest valid draw,
+  an allocation failure injected at each of a sequence's 69 allocations in
   turn by the test's own `operator new` (no exception escapes, no handle
   number consumed, the accounting back to its start), and the review's
   256 MiB `RLIMIT_AS` in a forked child (skipped under the sanitizers,
-  where it cannot work; the injection covers them)), which must neither
+  where it cannot work; the injection covers them); batch 32's `def`
+  instructions (`shader-def`: ps.1.1 `def c0, 0.9999999, ...`, a vs.1.1
+  def holding 0x0000FFFF, a def cut by the length, a parameter token
+  0x800FFFFE), arrays beyond PTRDIFF_MAX bytes under a budget of 2^64 - 1
+  (`huge-arrays`), resets within the budget (`reset-budget`: 3840x2160 to
+  its own mode, to 1920x1080 and back; a 1920x1080 device with 4 KiB to
+  spare), the recorder's shadow after a buffer it undid (`memory-budget`),
+  valid shaders refused for the budget digesting nothing, indexed digests
+  through a base vertex (`indexed-digest`), and `large-draws` rewritten:
+  strips, fans and lists of 4095, 4096, 4097, 8193 and 9000 triangles from
+  user memory, a vertex buffer and an indexed buffer with a base, every
+  vertex its own colour, blended `SRCALPHA`/`INVSRCALPHA` so the order
+  shows, compared (image, pixels written, triangles rasterized and culled)
+  with each triangle drawn alone by D3D8's rules (batch 31's version
+  coloured one vertex in 7, a fan's one in 97, additively, and shared the
+  strip's flat-colour rule with what it compared against: the review's
+  mutants passed it)), which must neither
   trip ASan/UBSan nor draw; the recorder over a GPU-like target (`DISCARD` locks return a
   per-run pattern, write-only buffers refuse read locks: no read lock, the
   same stream from two patterns, the records after `reset` and
@@ -567,9 +612,11 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   `composite.ppm` and `composite.stream.txt` to the build tree, after
   planting a symbolic and a hard link at those names: the victims must
   keep their contents.
-- `native_render_backend_fuzz` (`render_backend_fuzz.cpp`, batch 30): 200
-  seeds of 5000 calls of every `rb::Device` method with random and hostile
-  arguments (splitmix64 per seed: the same calls everywhere), in lockstep on
+- `native_render_backend_fuzz` (`render_backend_fuzz.cpp`, batch 30): 50
+  seeds (1-50; `native_render_backend_fuzz_long`, label `long`, runs seeds
+  51-300, `ctest_matrix.sh --long`) of 5000 calls of every `rb::Device`
+  method with random and hostile arguments (splitmix64 per seed: the same
+  calls everywhere), in lockstep on
   a bare software device and a `Recorder` over a second one. Checked: no
   ASan/UBSan report (the test sizes every pointer it passes as `Device.h`
   requires; user-pointer vertices are heap arrays of exactly the bytes a
@@ -577,10 +624,8 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   `SoftwareDevice::bindings()`, render and stage states, and geometry 0
   exactly when the device refused the draw; both devices' answers call by
   call, their stats after every call, their images at the end; a coverage
-  floor (about 140,000 draws, 35,000 with geometry, 10,000 triangles,
-  130,000 pixels and 22,000 locks per run). Reverting batch 30's fixes one
-  at a time, 11 of 14 make it fail (`headless-milestone.md`, batch 30); it
-  found an overflow in batch 30's own `cos`. Batch 31 extended it: random
+  floor per seed. It found an overflow in batch 30's own `cos`. Batch 31
+  extended it: random
   shader token arrays (terminated or not, 1 to 65,537 tokens, exact-size
   heap blocks, prefixes, null arrays, counts beyond the maximum) against an
   independent parse in the test and the recorder's line; exact geometry
@@ -591,9 +636,30 @@ All `native_`-prefixed, registered with `RTS_BUILD_RENDER_BACKEND=ON`
   texture extents up to 2^32 - 1, locks nested past the limit, strips over
   whole large buffers, both devices holding the same memory after every
   call, and the test's `operator new` flagging any allocation above 16 MiB.
-  Each of batch 31's ten fixes reverted alone makes it fail. 18 s at -O1
-  with ASan+UBSan (14 s Clang), 43 s in the debug ASan trees, 5.6 s at
-  -O2.
+  Batch 32: `def` instructions with floats that look like an END, a
+  comment or a def, and parameter tokens with the low word 0xFFFE; half the
+  indexed draws through a base vertex of 1-3 (the byte flips then check
+  digests through the base); every fifth seed a recorder copy budget below
+  the target's (both sides recorders with the same limits, the draw
+  records still checked against the device); on every fourth seed a third
+  device with a budget of 2^64 - 1 given depth surfaces of more than 2^61
+  pixels and volumes of more than 2^59 texels (refused, nothing allocated,
+  no exception). The default run prints, and with `--doc` (as ctest runs
+  it) finds verbatim in this document, these two lines:
+
+  ```
+  fuzz: seeds 1..50, 250000 calls: 35341 draws (11211 with geometry, 26074 refused as invalid), 12821 triangles rasterized, 85454 pixels written, 4573 buffer and 649 texture locks granted, 37235 refused, 254 target switches
+  fuzz: 979 shaders created, 3912 refused (3912 token arrays invalid); 649 creations refused by the budget; digests exact: 1791 bytes read changed the digest, 844 bytes not read left it (186 indexed draws naming vertices outside minIndex/vertexCount, 134 through a base vertex); 6 draws of a whole large buffer; 507 textures beyond PTRDIFF_MAX refused; 10 seeds with a copy budget below the target's, 492 buffers the recorder destroyed again
+  ```
+
+  `Tests/Native/tools/render_backend_mutants.py` builds the library with
+  each of 32 single changes (the batch 31 review's mutants, every batch 31
+  and batch 32 fix reverted alone) and runs both tests: every one is
+  killed by `native_render_backend` itself except one documented as
+  equivalent, most by the fuzz test as well (`headless-milestone.md`,
+  batch 32, has the table). The default run takes about 1 s at -O2, 2.5 s
+  with GCC ASan+UBSan at -O1 (2.2 s Clang); the matrix trees' times are in
+  `headless-milestone.md`, batch 32.
 - `native_render_backend_no_libm` (`render_backend_no_libm.sh`): `nm -u`
   over the library; any C library math function outside the IEEE-exact
   allowlist fails it. `native_render_backend_no_libm_self_test` runs it over
@@ -649,7 +715,7 @@ indices name moved the three stream pins, the images did not move; see
 ## 8. The first wiring step and its risk
 
 **Step 1: compile `z_ww3d2` natively against D3D8 compatibility headers.**
-(Done in batch 32 with the shim's real headers instead of stubs: section 9.
+(Done in batch 33 with the shim's real headers instead of stubs: section 9.
 What follows is batch 29-30's measurement that planned it.)
 Batch 28 promised "109 failures to 0" from a native `d3d8.h`; that was not
 measured, and each unit stops at its *first* missing header, so it said
@@ -739,7 +805,7 @@ natively (as the device layer's browser is), the Miles-based units out (as
 in `compile_coverage.py`'s device code), `HIWORD`/`ZeroMemory` and CRT
 compat names; the debug configuration adds the two assertion bodies.
 
-**Step 2: implement the D3D8 classes over `rb::Device`** (batch 32 did the
+**Step 2: implement the D3D8 classes over `rb::Device`** (batch 33 did the
 adapter, tested by itself; the rest of this step is open: section 9; the adapter:
 COM-style reference counts, `HRESULT`s, `D3DX` mip filtering, surface
 conversion, cube and volume texture creation and shader assembly on the
@@ -788,13 +854,13 @@ backend under llvmpipe.
   "finish the seam" in source form, upstreamable, no-cost on Windows when
   the DX8 backend is a cast) can follow at any pace, or never.
 
-## 9. The D3D8 compatibility shim (phase 3b, stage 1; batch 32)
+## 9. The D3D8 compatibility shim (phase 3b, stage 1; batch 33)
 
 `Core/Libraries/Source/RenderBackend/D3D8Shim`: Direct3D 8, D3DX and the
 Win32 surface the renderer touches, for native builds, implemented over
 `rb::Device`. New files only; built with `RTS_BUILD_RENDER_BACKEND` on (its
 CMake, `D3D8Shim.cmake`, returns on `WIN32`), so no Windows unit sees any of
-it (the `-E -P` comparison, `headless-milestone.md` batch 32).
+it (the `-E -P` comparison, `headless-milestone.md` batch 33).
 
 ### Wiring
 
@@ -1073,7 +1139,7 @@ runtimes define): 47 symbols, in seven groups, each with its plan:
 ### Risks
 
 - **Windows:** none found: no Windows-visible file changed (the `-E -P`
-  comparison of all 2035 units of both MinGW trees, batch 32).
+  comparison of all 2035 units of both MinGW trees, batch 33).
 - **The declared-only Win32 functions** make units compile that cannot link
   yet; a later link names them (the table above). Nothing calls them in a
   test.
@@ -1109,7 +1175,7 @@ against the shim (measure first, as here). In parallel: review this batch.
 
 ## 10. Verified and not verified
 
-Verified in batch 32 (section 9): the shim's tests in the matrix trees; its
+Verified in batch 33 (section 9): the shim's tests in the matrix trees; its
 header values, offsets and GUIDs against MinGW's; its format tables against
 `formconv.cpp` compiled natively; the renderer's units compiled against it
 (release: both libraries built with `-c`) in GCC release, GCC debug ASan and
@@ -1120,14 +1186,15 @@ image and (but for one D3D8-required unbind) the pinned stream; the Windows
 Wine's as remembered), a link of the renderer, the real `DX8Wrapper` (its
 call sequence is replayed by hand), the W3D device's units against it.
 
-Verified (batches 28-31): everything in section 7 passes in the matrix trees
+Verified (batches 28-32): everything in section 7 passes in the matrix trees
 (GCC ASan+UBSan, Clang ASan+UBSan, GCC -O2; the image and stream pins are
 the same in all three; the counts are in `headless-milestone.md`); the D3D8
 values, sizes and offsets against MinGW's `<d3d8.h>`; the retail tests over
 the Steam installs, isolated, the installs unchanged; the library's C
 library math by its symbols (the IEEE-exact allowlist); each batch 29,
-30 and 31 fix by a check that fails on the code before it (listed in
-`headless-milestone.md`, batches 29-31); `cos` against `cosl` over every
+30, 31 and 32 fix by a check that fails on the code before it (listed in
+`headless-milestone.md`, batches 29-32), and since batch 32 the tests'
+strength by the mutant script (section 7); `cos` against `cosl` over every
 float with |x| <= 1.6e6. Section 1 is `d3d8_usage.py`'s output, section 8's
 table `d3d8_stub_probe.py`'s; the texture loader's cross-thread locks were
 read in the source, not run.

@@ -214,12 +214,18 @@ inline bool declarationTokens(const uint32_t *tokens, uint32_t count, uint32_t &
 	return false;
 }
 
+enum : uint32_t { SHADER_OPCODE_DEF = 0x51, SHADER_OPCODE_COMMENT = 0xfffe, SHADER_PARAMETER_BIT = 0x80000000u };
+
 /// A shader function of COUNT tokens: a version token (0xFFFE.... for a vertex
 /// shader, 0xFFFF.... for a pixel shader), then instructions up to and
-/// including the first D3DVS_END / D3DPS_END (0x0000FFFF); a comment
-/// (D3DSIO_COMMENT, low word 0xFFFE) is followed by its count (bits 16-30) of
-/// data tokens, skipped. False as declarationTokens, and for a missing or
-/// wrong version token.
+/// including the first D3DVS_END / D3DPS_END (0x0000FFFF). In version 1.x
+/// streams an instruction token has bit 31 clear and its parameter tokens
+/// have it set, with two kinds of raw data among them, both skipped: a
+/// comment (D3DSIO_COMMENT, low word 0xFFFE, bit 31 clear) is followed by its
+/// count (bits 16-30) of data tokens, and D3DSIO_DEF (0x51, bit 31 clear) by
+/// its destination register and four raw IEEE floats, any of which may look
+/// like an END (0x0000FFFF, a denormal) or a comment (0x3F7FFFFE, 0.9999999).
+/// False as declarationTokens, and for a missing or wrong version token.
 inline bool functionTokens(const uint32_t *tokens, uint32_t count, bool pixel, uint32_t &length)
 {
 	if (!tokens || count < 2 || count > MAX_SHADER_TOKENS || (tokens[0] >> 16) != (pixel ? 0xffffu : 0xfffeu))
@@ -232,7 +238,13 @@ inline bool functionTokens(const uint32_t *tokens, uint32_t count, bool pixel, u
 			length = i + 1;
 			return true;
 		}
-		i += 1 + ((t & 0xffff) == 0xfffe ? (t >> 16) & 0x7fff : 0);	// no wrap: below 2^17
+		const uint32_t opcode = t & (SHADER_PARAMETER_BIT | 0xffffu);	// 0x8000.... for a parameter token
+		if (opcode == SHADER_OPCODE_COMMENT)
+			i += 1 + ((t >> 16) & 0x7fff);	// no wrap: below 2^17
+		else if (opcode == SHADER_OPCODE_DEF)
+			i += 1 + 5;
+		else
+			++i;
 	}
 	return false;
 }

@@ -10,15 +10,22 @@ if(TARGET rts_render_backend)
  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/render_backend)
  add_test(NAME native_render_backend
   COMMAND native_render_backend_test --golden ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
-   --out ${CMAKE_CURRENT_BINARY_DIR}/render_backend)
+   --out ${CMAKE_CURRENT_BINARY_DIR}/render_backend --doc ${CMAKE_CURRENT_SOURCE_DIR}/../../docs/renderer-backend-design.md)
  set_tests_properties(native_render_backend PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  # Device and Recorder calls with random and hostile arguments, deterministic
  # seeds, a bare device and a recorded one in lockstep (render_backend_fuzz.cpp).
  add_executable(native_render_backend_fuzz_test render_backend_fuzz.cpp)
  target_link_libraries(native_render_backend_fuzz_test PRIVATE rts_render_backend)
- add_test(NAME native_render_backend_fuzz COMMAND native_render_backend_fuzz_test --seeds 200 --calls 5000)
+ # The default 50 seeds (about 15 s in a debug ASan tree); 250 more under the
+ # label long (ctest_matrix.sh --long), seeds 51-300.
+ # The design document quotes the default run's summary lines (--doc checks them).
+ add_test(NAME native_render_backend_fuzz COMMAND native_render_backend_fuzz_test --seeds 50 --calls 5000
+  --doc ${CMAKE_CURRENT_SOURCE_DIR}/../../docs/renderer-backend-design.md)
  set_tests_properties(native_render_backend_fuzz PROPERTIES TIMEOUT 300
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ add_test(NAME native_render_backend_fuzz_long COMMAND native_render_backend_fuzz_test --first 51 --seeds 250 --calls 5000)
+ set_tests_properties(native_render_backend_fuzz_long PROPERTIES TIMEOUT 1200 LABELS long
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  # Only the exact C library math functions in the backend (an allowlist: the
  # pins must not depend on libm), and the check's own negative case: a library

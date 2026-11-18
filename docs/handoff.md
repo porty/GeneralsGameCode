@@ -8,8 +8,11 @@ parallel with batches 23-24, batch 27 (the review fixes for those), batch 28
 `t3/renderer-backend-design`), batch 29 (its review fixes, same branch,
 merged), batch 30 (the review fixes for batch 29, on this branch),
 batch 31 (the review fixes for batch 30, on this branch) and batch 32 (the
-native D3D8 compatibility shim, phase 3b stage 1, on the side branch
-`t3/native-d3d8-compat-shim` from 06e25d135, not merged). Read
+review fixes for batch 31, on this branch), batch 33 (the native D3D8
+compatibility shim, phase 3b stage 1, on the side branch
+`t3/native-d3d8-compat-shim` from 06e25d135) and batch 34 (the merge of
+batch 32 into that branch and the review fixes for batch 33, same branch,
+not merged into this one). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -171,7 +174,20 @@ retail runtime treats them, and now digested), and every device has a
 memory budget (256 MiB default) checked before any allocation, with
 transactional creation and no `std::bad_alloc` escaping; the recorder's
 copies and record are bounded too. The three stream pins moved again (the
-indexed digests), no image pin. With the probe corrected (it counted CMake's
+indexed digests), no image pin. Batch 32 fixed Fable's findings on batch
+31 (no memory-safety defect among them): the tests could not fail on
+batch-boundary or digest errors (now every large-draw triangle is compared
+with a per-triangle reference, flat strips and fans are worked out by hand,
+indexed digests run through a base vertex, and
+`Tests/Native/tools/render_backend_mutants.py` shows 31 of 32 single-change
+mutants killed, the 32nd documented as equivalent); the recorder's shadow
+kept a buffer it had undone in the target; a reset to the device's own mode
+could fail for memory (now the old buffers' charge is credited); a
+`std::length_error` could escape `createTexture` (arrays held to PTRDIFF_MAX
+bytes, `std::exception` caught); a ps.1.x `def` constant's raw floats were
+parsed as tokens. The fuzz runs 50 seeds by default and 250 more under the
+label `long`; the design document's test figures are checked by the tests.
+No pin moved. With the probe corrected (it counted CMake's
 PCH unit): 85 of `z_ww3d2`'s 109 units compile with real D3D8/D3DX
 declarations once two `_WIN32`-only `To_D3DMATRIX` guards and an `osdep.h`
 are answered (83 with `RTS_BUILD_OPTION_DEBUG`; 0 today with the PCH); of
@@ -179,7 +195,7 @@ the other 24, five stop at the stubs' own gaps and nineteen need GDI text,
 DDS caps without DirectDraw, the browser, frame capture, Miles, `HIWORD`/
 `ZeroMemory` and CRT names (`renderer-backend-design.md`, section 8).
 
-Renderer, phase 3b stage 1 (batch 32, side branch): the native Direct3D 8
+Renderer, phase 3b stage 1 (batch 33, side branch): the native Direct3D 8
 compatibility shim (`Core/Libraries/Source/RenderBackend/D3D8Shim`, with
 `RTS_BUILD_RENDER_BACKEND`; renderer-backend-design.md section 9): D3D8,
 D3DX and Win32 headers with the SDK's values (1044 checked against MinGW's),
@@ -278,7 +294,11 @@ failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
 Tests at batch 32: see `headless-milestone.md`, batch 32, for the counts
-(build/s1-* trees in the batch's worktree; seven more tests with the render
+(the batch 31 trees rebuilt; one more test, `native_render_backend_fuzz_long`,
+label `long`, which `ctest_matrix.sh` now leaves out unless `--long` is
+given, as it does the Windows replay tests, also labelled `long`).
+Tests at batches 33/34: see `headless-milestone.md`, batch 34 (the shim
+branch's worktree, build/s34-* trees; seven more tests with the render
 backend on: `native_d3d8_shim`, `_composite`, `_wrapper`, `_values`,
 `_formconv`, `_z_ww3d2`, `_g_ww3d2`).
 Tests at batch 31: see `headless-milestone.md`, batch 31, for the counts
@@ -348,9 +368,11 @@ and Unicode output against the original EA code.
   dump and oracle, batch 26's Miles script and table check, and the docs;
   fixed in batch 27), 28 (Fable 5.2; fixed in batch 29). Not reviewed:
   batch 27 (`git log 07e0d8ee4..` up to its docs commit), batch 29
-  (`git log 467a4f9eb..` on `t3/renderer-backend-design`), batch 31
-  (`git log 4431ca342..`; batch 30 was reviewed by Astra, fixed in 31),
-  batch 32 (`git log 06e25d135..` on `t3/native-d3d8-compat-shim`); how much of batches 24-26 beyond
+  (`git log 467a4f9eb..` on `t3/renderer-backend-design`), batch 32
+  (`git log 06e25d135..`; batch 30 was reviewed by Astra, fixed in 31;
+  batch 31 by Fable, fixed in 32), batch 34 (on `t3/native-d3d8-compat-shim`,
+  after its merge commit; batch 33 was reviewed by Fable and Astra, fixed
+  in 34); how much of batches 24-26 beyond
   the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
@@ -425,8 +447,10 @@ tree, `build/b26-default`, to show the options off change nothing.
 (`RTS_HEADLESS_ISOLATION=off` runs them with the path guards only), and the
 isolation and script tests skip without bwrap. ctest's "100% tests passed, 0
 tests failed out of N" does not count skips separately; run the matrix with
-`sh Tests/Native/ctest_matrix.sh [-j N] BUILD_DIR...`, which prints passed,
-skipped (named) and failed per tree, and report all three.
+`sh Tests/Native/ctest_matrix.sh [-j N] [--long] BUILD_DIR...`, which prints passed,
+skipped (named) and failed per tree, and report all three. Tests labelled
+`long` (the Windows replays, the fuzz's long run) run only with `--long`
+(since batch 32; before, the matrix ran them by default).
 
 **Windows text check.** The "all units identical" check: in a MinGW i686
 debug tree and a release tree (here build/b23-mingw and
@@ -495,14 +519,16 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: review batches 31 and 32 first (32 is on its side branch;
-   merge it after a766b5874, whose `Validation.h` shader parse the shim
-   uses). Then link the renderer natively and run the real `DX8Wrapper` over
+0. Renderer: review batch 32 (and run
+   `python3 -I Tests/Native/tools/render_backend_mutants.py` after any change
+   to the backend or its tests: a mutant whose pattern no longer matches
+   must be updated, not dropped), and batch 34 on the shim's side branch.
+   Then link the renderer natively and run the real `DX8Wrapper` over
    the shim (renderer-backend-design.md section 9, "Next step": the 47
    missing symbols in seven groups, smallest first; then the retail fire
    hydrant through WW3D's mesh path against `native_retail_zh_render`'s
    pin; then the W3D device's 23 files against the shim, measured first).
-   What batch 32 did, for reference, was: the native D3D8 headers (real
+   What batch 33 did, for reference, was: the native D3D8 headers (real
    declarations, `D3DFORMAT` keeping its D3D values and translated through
    formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in
    matrix4.h/matrix3d.h widened and the `_UNIX` `osdep.h` include answered

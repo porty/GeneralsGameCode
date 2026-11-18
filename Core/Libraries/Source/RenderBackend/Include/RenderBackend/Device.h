@@ -47,8 +47,11 @@
 // fixed at its creation (DEFAULT_MEMORY_BUDGET, 256 MiB, unless its factory
 // is given another). A creation the budget cannot hold fails as D3D8's
 // E_OUTOFMEMORY / D3DERR_OUTOFVIDEOMEMORY would (a null handle), and so does
-// one whose allocation fails although the budget had room (std::bad_alloc is
-// caught at the method's boundary: no exception leaves a Device method).
+// one whose allocation fails although the budget had room (std::bad_alloc,
+// and any other std::exception the standard library throws, is caught at the
+// method's boundary: no exception leaves a Device method). Arrays beyond
+// PTRDIFF_MAX bytes, which a budget near 2^64 does not exclude, are refused
+// before the standard library would throw std::length_error for them.
 // Creation is transactional: a failed creation changes nothing, consumes no
 // handle number, and leaves no part of a resource behind. Sizes are checked
 // against the budget before anything is allocated, so no argument (a 4 GiB
@@ -83,7 +86,9 @@ public:
 	// --- Device lifetime and presentation (IDirect3DDevice8) ------------
 	/// CreateDevice (the first call) and Reset: (re)creates the back buffer and
 	/// depth buffer. Resources in POOL_DEFAULT are lost on a reset and must be
-	/// re-created by the caller, as in D3D8.
+	/// re-created by the caller, as in D3D8. The old buffers' memory counts as
+	/// free for the new ones (D3D8 releases them first); a reset that fails
+	/// keeps the old buffers and changes nothing.
 	virtual bool reset(const PresentParams &params) = 0;
 	virtual DeviceStatus status() = 0;								// TestCooperativeLevel
 	virtual void beginScene() = 0;									// BeginScene
@@ -153,7 +158,9 @@ public:
 	/// first D3DVSD_END (0xFFFFFFFF; D3DVSD_CONST and D3DVSD extension tokens'
 	/// data skipped), a function, which starts with a vertex (0xFFFE....) or
 	/// pixel (0xFFFF....) version token, at its first D3DVS_END / D3DPS_END
-	/// (0x0000FFFF; comments' data skipped). Tokens after the END are not part
+	/// (0x0000FFFF; the data of comments, and the register and four raw floats
+	/// of a D3DSIO_DEF, skipped: instruction tokens are those with bit 31
+	/// clear). Tokens after the END are not part
 	/// of the shader. Creation fails (null handle) for an invalid array (a
 	/// vertex shader needs both: D3D8's null-function declarations, fixed-
 	/// function processing of a declared layout, are not supported) and when

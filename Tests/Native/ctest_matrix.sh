@@ -5,7 +5,12 @@
 # 0 tests failed out of N" counts a skipped test as not failed, so "N of N"
 # alone can hide skips.
 #
-#   ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] BUILD_DIR...
+#   ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] BUILD_DIR...
+#
+# Tests labelled "long" (native_retail_*_windows_replays: minutes at -O2,
+# hours unoptimized; native_render_backend_fuzz_long: minutes under ASan) are
+# left out unless --long is given: -LE '^long$' is added, or joined to the
+# -LE given ('(LABEL)|^long$'); with -L LABEL both apply.
 #
 # Each tree's full output is kept in BUILD_DIR/ctest-matrix.log. A tree counts
 # as failed when a test failed, when ctest itself exited nonzero (whatever the
@@ -13,23 +18,36 @@
 # do not add up to the "K/N" total ctest announced (a test missing from the
 # parsed lines). Exit 1 if any tree failed, 2 on a usage error.
 set -u
-jobs=8 label=
+usage="usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] BUILD_DIR..."
+jobs=8 include= exclude= long=0
 while [ $# -gt 0 ]; do
 	case $1 in
-	-j) jobs=$2; shift 2 ;;
-	-L|-LE) label="$1 $2"; shift 2 ;;
-	-*) echo "usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] BUILD_DIR..."; exit 2 ;;
+	-j) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; jobs=$2; shift 2 ;;
+	-L) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; include=$2; shift 2 ;;
+	-LE) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; exclude=$2; shift 2 ;;
+	--long) long=1; shift ;;
+	-*) echo "$usage"; exit 2 ;;
 	*) break ;;
 	esac
 done
-[ $# -gt 0 ] || { echo "usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] BUILD_DIR..."; exit 2; }
+[ $# -gt 0 ] || { echo "$usage"; exit 2; }
+if [ $long -eq 0 ]; then
+	exclude=${exclude:+($exclude)|}'^long$'
+fi
+# ctest over TREE with the label options (a function: its own positional
+# parameters, so labels with spaces or regex characters stay one word).
+run_ctest() {
+	set -- --test-dir "$1" -R '^native_'
+	[ -z "$include" ] || set -- "$@" -L "$include"
+	[ -z "$exclude" ] || set -- "$@" -LE "$exclude"
+	ctest "$@" -j "$jobs" --output-on-failure
+}
 status=0
 summary=
 for tree in "$@"; do
 	[ -f "$tree/CTestTestfile.cmake" ] || { echo "ctest_matrix: no ctest tree at '$tree'"; status=1; continue; }
 	log="$tree/ctest-matrix.log"
-	# shellcheck disable=SC2086
-	ctest --test-dir "$tree" -R '^native_' $label -j "$jobs" --output-on-failure > "$log" 2>&1
+	run_ctest "$tree" > "$log" 2>&1
 	ctest_rc=$?
 	# ctest's per-test lines: "  3/79 Test  #3: native_x ....   Passed    0.01 sec",
 	# "***Skipped", "***Failed", "***Timeout", "***Exception: SegFault", "***Not Run".

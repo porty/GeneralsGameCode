@@ -2,7 +2,11 @@
 // and hostile arguments, run in lockstep on a bare software device and on a
 // Recorder over a second one (docs/renderer-backend-design.md, section 7).
 //
-//   native_render_backend_fuzz_test [--seeds N] [--calls N] [--first SEED] [--verbose]
+//   native_render_backend_fuzz_test [--seeds N] [--calls N] [--first SEED] [--verbose] [--doc DESIGN.md]
+//
+// --doc: the design document quotes this run's two "fuzz:" summary lines
+// (the default run's: seeds 1-50, 5000 calls); each must appear in it
+// verbatim, so that the figures documented cannot go stale.
 //
 // Each seed's call sequence is fixed (splitmix64 from the seed): the same
 // seeds give the same calls on every run and platform. Checked:
@@ -32,7 +36,8 @@
 //   seed caps without texture size limits: refused, never allocated.
 //
 // Sizes stay small (textures up to 32 texels, buffers up to 1 KB, a 16x16
-// back buffer) so 200 seeds of 5000 calls take seconds; hostile values
+// back buffer) so the default 50 seeds of 5000 calls take seconds (about 15
+// in a debug ASan tree; the long test runs 250); hostile values
 // (wrapping strides and counts, huge offsets, levels and sizes, null
 // pointers, invalid enumerators) come from fixed lists mixed with the small
 // ones.
@@ -44,9 +49,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <new>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -151,9 +158,10 @@ struct Tokens
 
 /// Random tokens: for a declaration stream, register, D3DVSD_CONST (with up
 /// to 15 * 4 data tokens) and extension tokens; for a function a version
-/// token (mostly of the right kind) then instructions and comments (up to 7
-/// data tokens); END tokens, terminated or not, at any length from 1 to
-/// 65,537 (mostly short).
+/// token (mostly of the right kind) then instructions, parameter tokens,
+/// comments (up to 7 data tokens) and defs (a register and four floats, some
+/// of them an END's, a comment's or a def's bits); END tokens, terminated or
+/// not, at any length from 1 to 65,537 (mostly short).
 Tokens randomTokens(Rng &r, bool declaration, bool pixel)
 {
 	static const uint32_t kLengths[] = { 1, 2, 3, 4, 5, 8, 17, 64, 1000, 4096, 65535, 65536, 65537 };
@@ -168,8 +176,20 @@ Tokens randomTokens(Rng &r, bool declaration, bool pixel)
 		if (declaration)
 			v = what < 30 ? 0x20000000u : what < 55 ? 0x40020000u | r.below(16) : what < 65 ? 0x80000000u | (r.below(16) << 25)
 				: what < 72 ? 0xa0000000u | (r.below(32) << 24) : what < 76 ? end : uint32_t(r.next());
+		else if (what < 8 && i + 5 < t.n)
+		{
+			// D3DSIO_DEF: a register and four raw floats, among them values that
+			// look like an END, a comment or a def.
+			static const uint32_t kDefFloats[] = { 0x0000ffffu, 0x3f7ffffeu, 0x0003fffeu, 0x00000051u, 0x3f800000u, 0u, 0xffffffffu };
+			t.p[i++] = 0x51;
+			t.p[i++] = 0xa00f0000u | r.below(8);
+			for (int k = 0; k < 3; ++k)
+				t.p[i++] = r.chance(70) ? r.pick(kDefFloats) : uint32_t(r.next());
+			v = r.chance(70) ? r.pick(kDefFloats) : uint32_t(r.next());
+		}
 		else
-			v = what < 50 ? r.below(0x60) : what < 62 ? (r.below(8) << 16) | 0xfffe : what < 66 ? end : uint32_t(r.next());
+			v = what < 50 ? r.below(0x60) | (r.chance(30) ? 0x80000000u : 0) : what < 62 ? (r.below(8) << 16) | 0xfffe | (r.chance(10) ? 0x80000000u : 0)
+				: what < 66 ? end : uint32_t(r.next());
 		t.p[i] = v;
 	}
 	if (!declaration && r.chance(90))
@@ -200,8 +220,14 @@ uint32_t referenceLength(const uint32_t *p, uint32_t count, bool declaration, bo
 			return uint32_t(i + 1);
 		if (declaration)
 			i += 1 + (t >> 29 == 4 ? 4 * ((t >> 25) & 15) : t >> 29 == 5 ? (t >> 24) & 31 : 0);
+		else if (t >> 31)
+			++i;	// a parameter token (bit 31), whatever its low word
+		else if ((t & 0xffff) == 0xfffe)
+			i += 1 + ((t >> 16) & 0x7fff);	// a comment and its data
+		else if ((t & 0xffff) == 0x51)
+			i += 6;	// def: the register and four raw floats
 		else
-			i += 1 + ((t & 0xffff) == 0xfffe ? (t >> 16) & 0x7fff : 0);
+			++i;
 	}
 	return 0;
 }
@@ -290,7 +316,7 @@ struct Coverage
 {
 	uint64_t calls = 0, draws = 0, digested = 0, invalid = 0, pixels = 0, triangles = 0, bufferLocks = 0, textureLocks = 0,
 		lockRefused = 0, targets = 0, shadersMade = 0, shadersRefused = 0, unterminated = 0, budgetRefusals = 0, touched = 0,
-		untouched = 0, outsideRange = 0, largeDraws = 0;
+		untouched = 0, outsideRange = 0, largeDraws = 0, hugeArrays = 0, oddBudgetSeeds = 0, copyUndone = 0, basedFlips = 0;
 };
 
 void compareDraw(Side &recorded, const SoftwareBindings &b, uint32_t invalidBefore, size_t drawsBefore, uint32_t count, Coverage &cov)
@@ -348,8 +374,26 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			return;
 		}
 	}
+	// On the same seeds a third device with a budget of 2^64 - 1, given only
+	// textures whose arrays would exceed PTRDIFF_MAX bytes (the budget does
+	// not refuse them; the arrays' limits must, before any allocation).
+	std::unique_ptr<SoftwareDevice> unbounded;
+	if (seed % 4 == 0)
+		unbounded = createSoftwareDevice(4, 4, &caps, UINT64_MAX);
 	RecorderLimits limits;
 	limits.copyBudget = kBudget;
+	// Every fifth seed a copy budget below the target's (which then creates
+	// buffers the recorder destroys again): the bare side would decide
+	// differently, so both sides are recorders with the same limits there,
+	// and the draw records are still checked against the device.
+	static const uint64_t kOddCopyBudgets[] = { 4096, 16384, 65536, uint64_t(1) << 20, (uint64_t(3) << 20) + 7 };
+	const bool oddBudget = seed % 5 == 2;
+	if (oddBudget)
+	{
+		limits.copyBudget = kOddCopyBudgets[(seed / 5) % 5];
+		sides[0].rec.reset(new Recorder(*sides[0].sw, limits));
+		++cov.oddBudgetSeeds;
+	}
 	sides[1].rec.reset(new Recorder(*sides[1].sw, limits));
 	uint32_t textures = 3, buffers = 1, shaders = 1;	// next ids (approximately: the handles picked range a bit beyond)
 	static float constants[MAX_VERTEX_SHADER_CONSTANTS * 4];
@@ -402,6 +446,33 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 				fail("both devices create the same texture handle");
 			if (h[0].valid())
 				textures = h[0].id + 1;
+			if (unbounded && rng.chance(20))
+			{
+				// A depth surface of more than 2^61 pixels (4 bytes of depth
+				// each: beyond PTRDIFF_MAX), or a 1-byte volume of more than
+				// 2^59 texels (16 bytes of cache each).
+				TextureDesc u = {};
+				const bool depth = rng.chance(50);
+				u.type = depth ? TextureType::Texture2D : TextureType::Volume;
+				u.width = depth ? 0x5a827a00u + uint32_t(rng.next() % 0xa57d8600u) : 65536;
+				u.height = depth ? 0x5a827a00u + uint32_t(rng.next() % 0xa57d8600u) : 65535 + rng.below(2);
+				u.depth = depth ? 1 : 0x08100000u + uint32_t(rng.next() % 0xf7f00000u);
+				u.levels = rng.below(3);
+				u.format = depth ? FMT_UNKNOWN : rng.chance(50) ? FMT_A8 : FMT_L8;
+				u.depthFormat = depth ? (rng.chance(50) ? ZFMT_D24S8 : ZFMT_D16) : ZFMT_UNKNOWN;
+				u.usage = depth ? USAGE_DEPTHSTENCIL : 0;
+				const uint64_t used = unbounded->memoryUsed();
+				try
+				{
+					if (unbounded->createTexture(u).valid() || unbounded->memoryUsed() != used || unbounded->stats().allocationFailures)
+						fail("a texture whose arrays exceed PTRDIFF_MAX bytes is refused before any allocation (budget 2^64 - 1)");
+				}
+				catch (...)
+				{
+					fail("no exception leaves createTexture (budget 2^64 - 1, arrays beyond PTRDIFF_MAX bytes)");
+				}
+				++cov.hugeArrays;
+			}
 		}
 		else if (op < 6)
 		{
@@ -508,6 +579,10 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 				h[i] = sides[i].dev().createBuffer(d);
 			if (!(h[0] == h[1]))
 				fail("both devices create the same buffer handle");
+			const std::string &created = sides[1].rec->lines().back();
+			const char *const undone = " (recorder: beyond the copy budget)";
+			if (created.size() > std::strlen(undone) && created.compare(created.size() - std::strlen(undone), std::string::npos, undone) == 0)
+				++buffers, ++cov.copyUndone;	// the target consumed a handle number
 			if (h[0].valid())
 			{
 				buffers = h[0].id + 1;
@@ -813,12 +888,15 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			const bool rebind = sane && kind != 2 && rng.chance(60) && !vertexBuffers.empty();
 			const BufferHandle vb = { rebind ? vertexBuffers[rng.below(uint32_t(vertexBuffers.size()))] : 0 };
 			const BufferHandle ib = { rebind && !indexBuffers.empty() ? indexBuffers[rng.below(uint32_t(indexBuffers.size()))] : 0 };
+			// Half the indexed draws through a base vertex (the digest must
+			// follow it: the vertex an index names is base + index).
+			const uint32_t base = rng.chance(50) ? 1 + rng.below(3) : 0;
 			if (rebind)
 				for (Side &s : sides)
 				{
 					s.dev().setStreamSource(0, vb, fvfStride(sides[0].sw->bindings().fvf));
 					if (kind == 1)
-						s.dev().setIndices(ib, 0);
+						s.dev().setIndices(ib, base);
 				}
 			// Sometimes a valid draw of every vertex of a large buffer (a strip
 			// of up to some 270,000 triangles): its scratch must not scale
@@ -917,6 +995,7 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 					}
 					touched = touched && named;
 					cov.outsideRange += outside;
+					cov.basedFlips += before.baseVertex != 0;
 				}
 				if (kind == 2)
 					exact[offset] ^= 0x5a;
@@ -1044,7 +1123,7 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 			std::printf("     op %u\n", op);
 			break;
 		}
-		if (sides[0].sw->memoryUsed() > kBudget || sides[1].rec->copyBytes() > kBudget || sides[1].rec->truncated())
+		if (sides[0].sw->memoryUsed() > kBudget || sides[1].rec->copyBytes() > limits.copyBudget || sides[1].rec->truncated())
 		{
 			fail("the devices and the recorder's copies stay within their budgets, the record within its own");
 			break;
@@ -1097,11 +1176,17 @@ void run(uint64_t seed, uint32_t calls, bool verbose, Coverage &cov)
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	uint64_t seeds = 200, first = 1;
+	uint64_t seeds = 50, first = 1;	// native_render_backend_fuzz; native_render_backend_fuzz_long (label long) runs 250
 	uint32_t calls = 5000;
 	bool verbose = false;
+	const char *doc = nullptr;
 	for (int i = 1; i < argc; ++i)
 	{
+		if (std::strcmp(argv[i], "--doc") == 0 && i + 1 < argc)
+		{
+			doc = argv[++i];
+			continue;
+		}
 		if (std::strcmp(argv[i], "--seeds") == 0 && i + 1 < argc)
 			seeds = std::strtoull(argv[++i], nullptr, 10);
 		else if (std::strcmp(argv[i], "--calls") == 0 && i + 1 < argc)
@@ -1112,32 +1197,43 @@ int main(int argc, char **argv)
 			verbose = true;
 		else
 		{
-			std::printf("usage: native_render_backend_fuzz_test [--seeds N] [--calls N] [--first SEED] [--verbose]\n");
+			std::printf("usage: native_render_backend_fuzz_test [--seeds N] [--calls N] [--first SEED] [--verbose] [--doc DESIGN.md]\n");
 			return 2;
 		}
 	}
 	Coverage cov;
 	for (uint64_t s = first; s < first + seeds && s_failures <= 40; ++s)
 		run(s, calls, verbose, cov);
-	std::printf("fuzz: seeds %llu..%llu, %llu calls: %llu draws (%llu with geometry, %llu refused as invalid), %llu triangles "
-		"rasterized, %llu pixels written, %llu buffer and %llu texture locks granted, %llu refused, %llu target switches\n",
+	char summary[2][1024];
+	std::snprintf(summary[0], sizeof(summary[0]), "fuzz: seeds %llu..%llu, %llu calls: %llu draws (%llu with geometry, %llu refused as invalid), %llu triangles "
+		"rasterized, %llu pixels written, %llu buffer and %llu texture locks granted, %llu refused, %llu target switches",
 		(unsigned long long)first, (unsigned long long)(first + seeds - 1), (unsigned long long)cov.calls,
 		(unsigned long long)cov.draws, (unsigned long long)cov.digested, (unsigned long long)cov.invalid,
 		(unsigned long long)cov.triangles, (unsigned long long)cov.pixels, (unsigned long long)cov.bufferLocks,
 		(unsigned long long)cov.textureLocks, (unsigned long long)cov.lockRefused, (unsigned long long)cov.targets);
-	std::printf("fuzz: %llu shaders created, %llu refused (%llu token arrays invalid); %llu creations refused by the budget; "
+	std::snprintf(summary[1], sizeof(summary[1]), "fuzz: %llu shaders created, %llu refused (%llu token arrays invalid); %llu creations refused by the budget; "
 		"digests exact: %llu bytes read changed the digest, %llu bytes not read left it (%llu indexed draws naming vertices "
-		"outside minIndex/vertexCount); %llu draws of a whole large buffer\n",
+		"outside minIndex/vertexCount, %llu through a base vertex); %llu draws of a whole large buffer; %llu textures beyond PTRDIFF_MAX refused; %llu seeds with a copy budget below the target's, %llu buffers the recorder destroyed again",
 		(unsigned long long)cov.shadersMade, (unsigned long long)cov.shadersRefused, (unsigned long long)cov.unterminated,
 		(unsigned long long)cov.budgetRefusals, (unsigned long long)cov.touched, (unsigned long long)cov.untouched,
-		(unsigned long long)cov.outsideRange, (unsigned long long)cov.largeDraws);
+		(unsigned long long)cov.outsideRange, (unsigned long long)cov.basedFlips, (unsigned long long)cov.largeDraws, (unsigned long long)cov.hugeArrays,
+		(unsigned long long)cov.oddBudgetSeeds, (unsigned long long)cov.copyUndone);
+	std::printf("%s\n%s\n", summary[0], summary[1]);
+	if (doc)
+	{
+		std::ifstream f(doc);
+		std::stringstream text;
+		text << f.rdbuf();
+		if (!f.is_open() || text.str().find(summary[0]) == std::string::npos || text.str().find(summary[1]) == std::string::npos)
+			fail("the design document quotes this run's two summary lines verbatim (update them from the lines above)");
+	}
 	// The generator must reach the pipeline, not only its refusals: a change
 	// that made every draw invalid would otherwise pass.
 	if (seeds >= 20 && (cov.digested * 20 < cov.draws || cov.pixels < seeds * 50 || cov.triangles < seeds * 5 || cov.textureLocks < seeds
 		|| cov.bufferLocks < seeds))
 		fail("coverage: draws with geometry, triangles, pixels and locks reached");
 	if (seeds >= 20 && (cov.shadersMade < seeds || cov.shadersRefused < seeds || cov.budgetRefusals < seeds || cov.touched < seeds
-		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20))
+		|| cov.untouched < seeds || cov.outsideRange < seeds / 4 || cov.largeDraws < seeds / 20 || cov.hugeArrays < seeds / 4 || cov.copyUndone < seeds / 5 || cov.basedFlips < seeds / 2))
 		fail("coverage: shaders made and refused, budget refusals, exact-digest checks both ways, indices outside their range");
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

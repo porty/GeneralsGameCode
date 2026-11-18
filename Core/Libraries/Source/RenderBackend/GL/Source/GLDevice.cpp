@@ -346,6 +346,14 @@ public:
 	size_t programCount() const override { return m_programs.size(); }
 	std::vector<std::string> messages() const override { return std::vector<std::string>(m_messages.begin(), m_messages.end()); }
 	void finish() override { current(); m_gl.Finish(); }
+	void injectAllocationFailure(uint32_t skip) override { m_allocationFailureIn = int64_t(skip); }
+	/// Test-only (injectAllocationFailure): throws where an allocation of
+	/// program creation could.
+	void allocationPoint()
+	{
+		if (m_allocationFailureIn >= 0 && m_allocationFailureIn-- == 0)
+			throw std::bad_alloc();
+	}
 	void injectGLError(const char *function, uint32_t skip) override
 	{
 		m_injectName = function ? function : "";
@@ -756,6 +764,7 @@ private:
 	std::unordered_map<std::string, Program> m_programs;
 	std::deque<std::string> m_messages;
 	std::string m_injectName;
+	int64_t m_allocationFailureIn = -1;
 
 	std::vector<std::unique_ptr<Texture>> m_textures;
 	std::vector<std::unique_ptr<Buffer>> m_buffers;
@@ -1919,16 +1928,43 @@ Program *GLDeviceImpl::program(const glsl::ProgramKey &key)
 		++m_stats.programCacheHits;
 		return it->second.ok ? &it->second : nullptr;
 	}
-	Program p;
+	// The GL names are this scope's until the cache holds the program: an
+	// allocation failing on the way (the sources, a log, the cache entry:
+	// the caller catches it) deletes them. Shaders are detached before they
+	// are deleted: a deleted shader still attached stays alive.
+	struct Names
+	{
+		GLApi &gl;
+		GLuint vs = 0, fs = 0, prog = 0;
+		void dropShaders()
+		{
+			for (GLuint *s : { &vs, &fs })
+				if (*s)
+				{
+					if (prog)
+						gl.DetachShader(prog, *s);
+					gl.DeleteShader(*s);
+					*s = 0;
+				}
+		}
+		~Names()
+		{
+			dropShaders();
+			if (prog)
+				gl.DeleteProgram(prog);
+		}
+	} names{ m_gl };
+	allocationPoint();
 	const glsl::Programs src = glsl::generate(key);
-	auto compile = [&](GLenum type, const std::string &text) {
-		const GLuint s = m_gl.CreateShader(type);
+	auto compile = [&](GLenum type, const std::string &text, GLuint &s) {
+		s = m_gl.CreateShader(type);
 		const GLchar *str = text.c_str();
 		m_gl.ShaderSource(s, 1, &str, nullptr);
 		m_gl.CompileShader(s);
 		GLint ok = 0, length = 0;
 		m_gl.GetShaderiv(s, GL_COMPILE_STATUS, &ok);
 		m_gl.GetShaderiv(s, GL_INFO_LOG_LENGTH, &length);
+		allocationPoint();
 		if (length > 1)
 		{
 			std::string log(size_t(length), '\0');
@@ -1937,40 +1973,48 @@ Program *GLDeviceImpl::program(const glsl::ProgramKey &key)
 			note("%s shader log: %s", type == GL_VERTEX_SHADER ? "vertex" : "fragment", log.c_str());
 		}
 		if (!ok)
-		{
 			note("program source:\n%s", text.c_str());
-			m_gl.DeleteShader(s);
-			return GLuint(0);
-		}
-		return s;
+		return ok != 0;
 	};
-	const GLuint vs = compile(GL_VERTEX_SHADER, src.vertex), fs = compile(GL_FRAGMENT_SHADER, src.fragment);
-	if (vs && fs)
+	Program p;
+	bool ok = compile(GL_VERTEX_SHADER, src.vertex, names.vs) && compile(GL_FRAGMENT_SHADER, src.fragment, names.fs);
+	if (ok)
 	{
-		p.id = m_gl.CreateProgram();
-		m_gl.AttachShader(p.id, vs);
-		m_gl.AttachShader(p.id, fs);
-		m_gl.LinkProgram(p.id);
-		GLint ok = 0, length = 0;
-		m_gl.GetProgramiv(p.id, GL_LINK_STATUS, &ok);
-		m_gl.GetProgramiv(p.id, GL_INFO_LOG_LENGTH, &length);
+		names.prog = m_gl.CreateProgram();
+		m_gl.AttachShader(names.prog, names.vs);
+		m_gl.AttachShader(names.prog, names.fs);
+		m_gl.LinkProgram(names.prog);
+		GLint linked = 0, length = 0;
+		m_gl.GetProgramiv(names.prog, GL_LINK_STATUS, &linked);
+		m_gl.GetProgramiv(names.prog, GL_INFO_LOG_LENGTH, &length);
+		allocationPoint();
 		if (length > 1)
 		{
 			std::string log(size_t(length), '\0');
-			m_gl.GetProgramInfoLog(p.id, length, nullptr, &log[0]);
+			m_gl.GetProgramInfoLog(names.prog, length, nullptr, &log[0]);
 			++m_stats.shaderLogs;
 			note("program log: %s", log.c_str());
 		}
-		p.ok = ok != 0;
+		ok = linked != 0;
 	}
-	if (vs)
-		m_gl.DeleteShader(vs);
-	if (fs)
-		m_gl.DeleteShader(fs);
-	if (p.ok)
+	names.dropShaders();	// the linked program keeps its code
+	if (ok)
 	{
+		p.id = names.prog;
 		for (int u = 0; u < Program::U_COUNT; ++u)
 			p.loc[u] = m_gl.GetUniformLocation(p.id, kUniformNames[u]);
+	}
+	p.ok = ok;
+	// The cache entry: a failed program is cached too (without a name: its
+	// draws are counted in failedProgramDraws, not compiled again). Before
+	// the program is ever current: a deleted program stays alive while it
+	// is.
+	allocationPoint();
+	auto ins = m_programs.emplace(id, p);
+	if (ok)
+		names.prog = 0;	// the cache's now (a program that failed to link is deleted with NAMES)
+	if (ok)
+	{
 		m_gl.UseProgram(p.id);
 		for (unsigned s = 0; s < key.stages; ++s)
 		{
@@ -1987,13 +2031,7 @@ Program *GLDeviceImpl::program(const glsl::ProgramKey &key)
 		++m_stats.programsLinked;
 	}
 	else
-	{
 		++m_stats.programFailures;
-		if (p.id)
-			m_gl.DeleteProgram(p.id);
-		p.id = 0;
-	}
-	auto ins = m_programs.emplace(id, p);
 	return ins.first->second.ok ? &ins.first->second : nullptr;
 }
 

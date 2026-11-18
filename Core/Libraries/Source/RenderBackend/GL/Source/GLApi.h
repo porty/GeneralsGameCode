@@ -321,6 +321,7 @@ enum : GLenum
 	X(void, DeleteShader, (GLuint s), (s)) \
 	X(GLuint, CreateProgram, (), ()) \
 	X(void, AttachShader, (GLuint p, GLuint s), (p, s)) \
+	X(void, DetachShader, (GLuint p, GLuint s), (p, s)) \
 	X(void, LinkProgram, (GLuint p), (p)) \
 	X(void, GetProgramiv, (GLuint p, GLenum q, GLint *v), (p, q, v)) \
 	X(void, GetProgramInfoLog, (GLuint p, GLsizei b, GLsizei *l, GLchar *log), (p, b, l, log)) \

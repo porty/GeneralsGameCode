@@ -2370,6 +2370,79 @@ void testTransfers(Kind k)
 	s_label.clear();
 }
 
+/// Programs and shaders alive in the current context (the first 4096 names).
+void liveNames(uint32_t &programs, uint32_t &shaders)
+{
+	typedef unsigned char (*IsName)(unsigned);
+	const IsName isProgram = reinterpret_cast<IsName>(SDL_GL_GetProcAddress("glIsProgram"));
+	const IsName isShader = reinterpret_cast<IsName>(SDL_GL_GetProcAddress("glIsShader"));
+	programs = shaders = 0;
+	for (unsigned id = 1; id <= 4096 && isProgram && isShader; ++id)
+	{
+		programs += isProgram(id) ? 1 : 0;
+		shaders += isShader(id) ? 1 : 0;
+	}
+}
+
+/// GL-only: the generated programs' GL names. Linked programs keep no shader
+/// alive (detached before deletion); an allocation failing at any point of a
+/// program's creation (the sources, the shaders' and the program's logs, the
+/// cache entry) leaks no name and caches nothing; a program that fails to
+/// compile is cached as failed and its draws counted.
+void testProgramNames(Kind k)
+{
+	std::printf("-- %s: program creation's GL names under allocation failures\n", kindName(k));
+	s_label = kindName(k);
+	std::unique_ptr<GLDevice> d = createGLDevice(8, 8, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(k));
+	d->setRenderState(RS_LIGHTING, 0);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	d->setRenderState(RS_ALPHATESTENABLE, 1);
+	diffuseOnly(*d);
+	uint32_t programs = 0, shaders = 0;
+	auto names = [&](const char *what) {
+		liveNames(programs, shaders);
+		char msg[200];
+		const size_t linked = d->programCount() - d->stats().programFailures;	// failed programs are cached without a name
+		std::snprintf(msg, sizeof(msg), "%s: %u programs alive, %zu linked in the cache; %u shaders alive", what, programs, linked, shaders);
+		check(programs == linked && shaders == 0, msg);
+	};
+	// Each alpha function makes a new program.
+	for (uint32_t f = CMP_LESS; f <= CMP_NOTEQUAL; ++f)
+	{
+		d->setRenderState(RS_ALPHAFUNC, f);
+		quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffffffff);
+	}
+	names("five programs linked");
+	// Five allocation points per program (sources, two shader logs, the
+	// program log, the cache entry): each failing in turn, then none.
+	bool sweep = true;
+	for (uint32_t point = 0; point < 6; ++point)
+	{
+		const size_t cached = d->programCount();
+		const uint32_t failures = d->stats().allocationFailures;
+		d->injectAllocationFailure(point);
+		d->setRenderState(RS_ALPHAFUNC, CMP_GREATEREQUAL);
+		d->setTextureStageState(0, TSS_COLORARG2, point & 1 ? TA_SPECULAR : TA_DIFFUSE);
+		d->setTextureStageState(0, TSS_ALPHAARG2, TA_DIFFUSE | (point << 4 & TA_COMPLEMENT));
+		quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffffffff);
+		const bool failed = d->stats().allocationFailures == failures + 1;
+		sweep = sweep && (point < 5 ? failed && d->programCount() == cached : !failed && d->programCount() == cached + 1);
+		d->injectAllocationFailure(0xffffffffu);
+		char what[80];
+		std::snprintf(what, sizeof(what), "allocation point %u %s", point, point < 5 ? "failing" : "(none failing)");
+		names(what);
+	}
+	check(sweep, "points 0-4 fail the draw and cache nothing; with none failing the program is linked and cached");
+	// A program that does not compile: cached as failed, each draw counted.
+	d->setTextureStageState(0, TSS_COLOROP, TOP_ADD);
+	d->injectGLError("glCompileShader", 0);
+	quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffffffff);
+	quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffffffff);
+	check(d->stats().programFailures == 1 && d->stats().failedProgramDraws == 2, "a program that failed to compile: failed once, both its draws counted");
+	names("after the failed program");
+	s_label.clear();
+}
+
 // --- A lock written from another thread across frames (Device.h) ---------------------
 
 void testLockAcrossThreads(Kind k)
@@ -2610,6 +2683,8 @@ int main(int argc, char **argv)
 	testLockstep(first, seeds, calls);
 	for (Kind k : s_glKinds)
 		testTransfers(k);
+	for (Kind k : s_glKinds)
+		testProgramNames(k);
 	for (Kind k : s_glKinds)
 		testLockAcrossThreads(k);
 	testPresentToWindow();

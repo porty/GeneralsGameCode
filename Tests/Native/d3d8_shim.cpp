@@ -832,9 +832,13 @@ void testResetAndRenderTargets()
 	IDirect3DVertexBuffer8 *vb = nullptr;
 	dev->CreateVertexBuffer(64, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb);
 	D3DPRESENT_PARAMETERS p = windowed(48, 40);
-	check(dev->Reset(&p) == D3DERR_INVALIDCALL && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET
+	check(dev->Reset(&p) == D3DERR_DEVICELOST && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET
 		&& dev->Present(nullptr, nullptr, nullptr, nullptr) == D3DERR_DEVICELOST,
-		"Reset with a D3DPOOL_DEFAULT buffer alive: D3DERR_INVALIDCALL; the device needs a reset (DEVICENOTRESET, Present DEVICELOST)");
+		"Reset with a D3DPOOL_DEFAULT buffer alive: D3DERR_DEVICELOST; the device needs a reset (DEVICENOTRESET, Present DEVICELOST)");
+	IDirect3DBaseTexture8 *still = nullptr;
+	check(dev->GetTexture(2, &still) == D3D_OK && still == managed, "the failed Reset changed no binding");
+	if (still)
+		still->Release();
 	vb->Release();
 	check(dev->Reset(&p) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK, "after releasing it Reset succeeds");
 	check(defaultStatesHold(dev), "after Reset: D3D8's defaults again (LIGHTING back to TRUE)");
@@ -910,6 +914,80 @@ void testResetAndRenderTargets()
 	rtt->Release();
 	check(dev->Release() == 0, "everything released: the device goes");
 	d3d->Release();
+}
+
+void testReset()
+{
+	// Wine's d3d8 test_reset (run on Windows), where the shim can follow it:
+	// Reset fails with D3DERR_DEVICELOST while the application holds a
+	// default-pool resource or a reference to an implicit surface, with
+	// D3DERR_INVALIDCALL for invalid parameters; either way the device then
+	// needs a reset (TestCooperativeLevel: D3DERR_DEVICENOTRESET).
+	// Default-pool resources only the device binds do not block it. The shim
+	// refuses before it touches the bindings or the backend, so a pointer
+	// from a lock of the back buffer stays valid.
+	std::printf("-- Reset (Wine's test_reset)\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	D3DPRESENT_PARAMETERS p = windowed(32, 32);
+	p.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+	IDirect3DDevice8 *dev = nullptr;
+	d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev);
+	D3DPRESENT_PARAMETERS r = windowed(40, 24);
+	r.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+	IDirect3DSurface8 *bb = nullptr;
+	D3DLOCKED_RECT lr = {};
+	check(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK && bb->LockRect(&lr, nullptr, 0) == D3D_OK && lr.pBits,
+		"the back buffer, locked (D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)");
+	check(dev->Reset(&r) == D3DERR_DEVICELOST && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET,
+		"Reset while the application holds the back buffer: D3DERR_DEVICELOST, then DEVICENOTRESET");
+	std::memset(lr.pBits, 0x5a, size_t(lr.Pitch) * 32);	// the lock's memory is still the surface's (ASan: no use after free)
+	D3DSURFACE_DESC sd;
+	check(bb->GetDesc(&sd) == D3D_OK && sd.Width == 32 && bb->UnlockRect() == D3D_OK, "the back buffer is unchanged and unlocks");
+	check(bb->Release() == 0 && dev->Reset(&r) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK,
+		"released: Reset succeeds and the device is usable");
+	IDirect3DSurface8 *ds = nullptr;
+	check(dev->GetDepthStencilSurface(&ds) == D3D_OK && dev->Reset(&r) == D3DERR_DEVICELOST && ds->Release() == 0
+		&& dev->Reset(&r) == D3D_OK, "a reference to the automatic depth surface blocks Reset too (D3DERR_DEVICELOST)");
+	IDirect3DTexture8 *tex = nullptr;
+	dev->CreateTexture(16, 16, 1, 0, D3DFMT_R5G6B5, D3DPOOL_DEFAULT, &tex);
+	check(dev->Reset(&r) == D3DERR_DEVICELOST && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET && tex->Release() == 0
+		&& dev->Reset(&r) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK,
+		"a default-pool texture: D3DERR_DEVICELOST; released, Reset succeeds");
+	IDirect3DSurface8 *rt = nullptr;
+	dev->CreateRenderTarget(16, 16, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+	check(dev->Reset(&r) == D3DERR_DEVICELOST && rt->Release() == 0 && dev->Reset(&r) == D3D_OK, "a render target: likewise");
+	// Default-pool resources bound but no longer referenced do not block it.
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	dev->CreateVertexBuffer(16, 0, D3DFVF_XYZ, D3DPOOL_DEFAULT, &vb);
+	dev->CreateIndexBuffer(16, 0, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib);
+	dev->CreateTexture(16, 16, 0, 0, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &tex);
+	check(dev->SetStreamSource(0, vb, 16) == D3D_OK && vb->Release() == 0 && dev->SetIndices(ib, 0) == D3D_OK && ib->Release() == 0
+		&& dev->SetTexture(0, tex) == D3D_OK, "bound default-pool buffers released to 0; a bound texture still referenced");
+	check(dev->Reset(&r) == D3DERR_DEVICELOST && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET, "the referenced texture blocks Reset");
+	check(tex->Release() == 0 && dev->Reset(&r) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK,
+		"released (still bound): Reset succeeds, the bound-only resources go with the bindings");
+	// System-memory and managed resources are fine, locked ones included.
+	IDirect3DTexture8 *sys = nullptr, *managed = nullptr;
+	dev->CreateTexture(16, 16, 1, 0, D3DFMT_R5G6B5, D3DPOOL_SYSTEMMEM, &sys);
+	dev->CreateTexture(16, 16, 1, 0, D3DFMT_R5G6B5, D3DPOOL_MANAGED, &managed);
+	check(sys->LockRect(0, &lr, nullptr, 0) == D3D_OK && dev->Reset(&r) == D3D_OK && sys->UnlockRect(0) == D3D_OK,
+		"system-memory and managed textures do not block Reset (a locked one neither)");
+	sys->Release();
+	managed->Release();
+	// Invalid parameters: D3DERR_INVALIDCALL, and the device needs a reset.
+	D3DPRESENT_PARAMETERS bad = windowed(32, 32);
+	bad.Windowed = FALSE;
+	bad.BackBufferWidth = 801;
+	check(dev->Reset(&bad) == D3DERR_INVALIDCALL && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET,
+		"fullscreen at a size no mode has: D3DERR_INVALIDCALL, then DEVICENOTRESET");
+	check(dev->Reset(&r) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK, "a valid Reset recovers");
+	D3DPRESENT_PARAMETERS plain = windowed(40, 24);
+	check(dev->Reset(&plain) == D3D_OK && dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK
+		&& bb->LockRect(&lr, nullptr, 0) == D3DERR_INVALIDCALL && bb->Release() == 0 && dev->Reset(&r) == D3D_OK
+		&& dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK && bb->LockRect(&lr, nullptr, 0) == D3D_OK
+		&& bb->UnlockRect() == D3D_OK && bb->Release() == 0, "the back buffer locks as the last Reset's D3DPRESENTFLAG_LOCKABLE_BACKBUFFER says");
+	check(dev->Release() == 0 && d3d->Release() == 0, "everything released");
 }
 
 void testShadersAndDraws()
@@ -1005,7 +1083,7 @@ void testSwapChain()
 	IDirect3DSwapChain8 *chain2 = nullptr;
 	check(dev->CreateAdditionalSwapChain(&full, &chain2) == D3DERR_INVALIDCALL, "a fullscreen additional swap chain: D3DERR_INVALIDCALL");
 	D3DPRESENT_PARAMETERS r = windowed(32, 32);
-	check(dev->Reset(&r) == D3DERR_INVALIDCALL, "Reset with a swap chain alive (D3D8: release them first)");
+	check(dev->Reset(&r) == D3DERR_DEVICELOST, "Reset with a swap chain alive: D3DERR_DEVICELOST (D3D8: release them first)");
 	chain->Release();
 	check(bb->Release() == 0 && refCount(dev) == 1, "the swap chain goes with its back buffer's last reference");
 	check(dev->Reset(&r) == D3D_OK, "then Reset succeeds");
@@ -1711,7 +1789,7 @@ int runWrapperSequence()
 	// Reset_Device: release the default-pool resources first (the dynamic
 	// buffers: DynamicVBAccessClass::_Deinit), TestCooperativeLevel, Reset.
 	D3DPRESENT_PARAMETERS again = pp;
-	check(dev->Reset(&again) == D3DERR_INVALIDCALL, "Reset_Device without releasing the dynamic buffers: D3DERR_INVALIDCALL");
+	check(dev->Reset(&again) == D3DERR_DEVICELOST, "Reset_Device without releasing the dynamic buffers: D3DERR_DEVICELOST");
 	vb->Release();
 	ib->Release();
 	check(dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET, "TestCooperativeLevel then says D3DERR_DEVICENOTRESET");
@@ -1765,6 +1843,7 @@ int main(int argc, char **argv)
 		testForeignResources();
 		testLocks();
 		testResetAndRenderTargets();
+		testReset();
 		testShadersAndDraws();
 		testSwapChain();
 		testD3dx();

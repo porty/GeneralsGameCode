@@ -149,8 +149,12 @@ public:
 	/// for the whole level) and the unlock (Source/Resources8.cpp: D3D8's rules).
 	HRESULT lock(UINT face, UINT level, const RECT *rect, const D3DBOX *box, DWORD flags, rb::LockedBox &out);
 	HRESULT unlock(UINT face, UINT level);
-	/// After a Reset the implicit buffers are new rb textures.
+	/// Whether any level of any face is locked.
+	bool anyLocked() const;
+	/// After a Reset the implicit buffers are new rb textures (the back
+	/// buffer lockable as the new D3DPRESENTFLAG_LOCKABLE_BACKBUFFER says).
 	void replace(rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format);
+	void setLockable(bool lockable) { m_lockable = lockable; }
 
 private:
 	Device8 *m_device;

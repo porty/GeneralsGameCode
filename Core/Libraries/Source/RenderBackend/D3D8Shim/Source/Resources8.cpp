@@ -312,6 +312,14 @@ HRESULT TextureStorage::unlock(UINT face, UINT level)
 	return D3D_OK;
 }
 
+bool TextureStorage::anyLocked() const
+{
+	for (const bool l : m_locked)
+		if (l)
+			return true;
+	return false;
+}
+
 // --- TextureCore and the texture interfaces ---------------------------------
 
 namespace

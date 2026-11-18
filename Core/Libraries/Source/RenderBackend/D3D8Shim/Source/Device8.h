@@ -188,6 +188,9 @@ private:
 	void createImplicitSurfaces();
 	void setDefaultsBeyondBackend();
 	void releaseBindings();
+	/// Whether the application holds (or has locked) an implicit surface: Reset
+	/// refuses then.
+	bool implicitSurfacesHeld() const;
 	/// The FVF and stride of stream 0 for validation (0 when a vertex shader
 	/// is bound: the backend decides).
 	bool drawValidation(D3DPRIMITIVETYPE type, UINT count) const;

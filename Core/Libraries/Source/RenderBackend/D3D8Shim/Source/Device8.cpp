@@ -383,15 +383,17 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 {
 	if (!params)
 		return D3DERR_INVALIDCALL;
-	// D3D8: every explicit D3DPOOL_DEFAULT resource (render targets, depth
-	// surfaces, default-pool textures and buffers, additional swap chains)
-	// must be released first; otherwise the reset fails and the device needs
-	// one that succeeds (TestCooperativeLevel: D3DERR_DEVICENOTRESET).
-	if (m_defaultPoolResources > 0)
-	{
-		m_notReset = true;
-		return D3DERR_INVALIDCALL;
-	}
+	// Wine's d3d8 test_reset (run on Windows): invalid parameters are
+	// D3DERR_INVALIDCALL; a reset is refused with D3DERR_DEVICELOST while the
+	// application holds an explicit D3DPOOL_DEFAULT resource (render targets,
+	// depth surfaces, default-pool textures and buffers, additional swap
+	// chains) or a reference to an implicit surface (the back buffer, the
+	// automatic depth surface). Either failure leaves the device needing a
+	// reset that succeeds (TestCooperativeLevel: D3DERR_DEVICENOTRESET).
+	// Default-pool resources only the device binds do not block it: the
+	// bindings go with the reset. The shim refuses before it releases any
+	// binding or resets the backend, so nothing the application can still
+	// reach (a lock of the back buffer included) is freed.
 	D3DPRESENT_PARAMETERS p = *params;
 	rb::PresentParams rp;
 	HRESULT hr = m_parent->checkPresentParams(p, rp);
@@ -405,6 +407,11 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 		m_notReset = true;
 		return D3DERR_INVALIDCALL;
 	}
+	if (implicitSurfacesHeld() || m_defaultPoolResources > 0)
+	{
+		m_notReset = true;
+		return D3DERR_DEVICELOST;
+	}
 	releaseBindings();
 	if (!m_backend->reset(rp))
 	{
@@ -416,6 +423,7 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 	// The implicit surfaces stay the same objects over the new buffers.
 	const rb::TextureHandle back = m_backend->backBuffer();
 	m_backBuffer->storage().replace(back, m_backend->textureDesc(back), p.BackBufferFormat);
+	m_backBuffer->storage().setLockable((p.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0);
 	const rb::TextureHandle depth = m_backend->depthBuffer();
 	if (m_depthBuffer)
 		m_depthBuffer->storage().replace(depth, depth.valid() ? m_backend->textureDesc(depth) : rb::TextureDesc{},
@@ -432,6 +440,16 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 	m_notReset = false;
 	m_inScene = false;
 	return D3D_OK;
+}
+
+bool Device8::implicitSurfacesHeld() const
+{
+	// An application reference, or a lock (whose pointer the application may
+	// still use) of the back buffer or the automatic depth surface.
+	for (const Surface8 *s : { m_backBuffer, m_depthBuffer })
+		if (s && (s->references() > 0 || s->storage().anyLocked()))
+			return true;
+	return false;
 }
 
 HRESULT Device8::Present(CONST RECT *sourceRect, CONST RECT *destRect, HWND, CONST RGNDATA *dirtyRegion)

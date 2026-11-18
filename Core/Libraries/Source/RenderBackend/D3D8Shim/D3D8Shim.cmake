@@ -103,3 +103,51 @@ endfunction()
 # it runs, so the path is substituted now.
 cmake_language(EVAL CODE
  "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL rts_d3d8_shim_attach_renderer [[${rts_d3d8_shim_root}]])")
+
+# The W3D device libraries (z_gameenginedevice, g_gameenginedevice), batch 37:
+# the shim's include directory first, the seven units that need Win32
+# messages, DirectInput, COM/ATL or Miles left out (Tests/Native/Data/
+# w3d_device_expected.txt says why; natively the SDL3, OpenAL and Std devices
+# do their jobs), and W3DMouse, which compiles but derives from Win32Mouse
+# (W3DGameClient.h's native shadow creates the SDL3 mouse instead). Not part of a native build's default link either: the native
+# W3D client test links them (Tests/Native/w3d_display.cmake).
+set(RTS_D3D8_SHIM_DEVICE_EXCLUDED W3DWebBrowser.cpp MilesAudioManager.cpp Win32GameEngine.cpp Win32LocalFileSystem.cpp
+ Win32OSDisplay.cpp Win32DIKeyboard.cpp Win32Mouse.cpp W3DMouse.cpp
+ CACHE INTERNAL "z_gameenginedevice / g_gameenginedevice units not compiled natively")
+function(rts_d3d8_shim_attach_device root)
+ foreach(target z_gameenginedevice g_gameenginedevice)
+  if(TARGET ${target})
+   get_target_property(sources ${target} SOURCES)
+   if(TARGET corei_gameenginedevice_private)
+    get_target_property(shared corei_gameenginedevice_private INTERFACE_SOURCES)
+    if(shared)
+     list(APPEND sources ${shared})
+    endif()
+   endif()
+   # The target's sources are named relative to its own directory.
+   get_target_property(dir ${target} SOURCE_DIR)
+   foreach(source ${sources})
+    get_filename_component(name ${source} NAME)
+    if(name IN_LIST RTS_D3D8_SHIM_DEVICE_EXCLUDED)
+     get_filename_component(path ${source} ABSOLUTE BASE_DIR ${dir})
+     set_source_files_properties(${path} TARGET_DIRECTORY ${target} PROPERTIES HEADER_FILE_ONLY ON)
+    endif()
+   endforeach()
+   target_include_directories(${target} BEFORE PRIVATE ${root}/Include)
+   target_link_libraries(${target} PRIVATE rts_d3d8_shim)
+   if(CMAKE_DISABLE_PRECOMPILE_HEADERS)
+    target_compile_options(${target} PRIVATE "SHELL:-include ${root}/Include/windows.h")
+   endif()
+   # With the OpenGL backend: the native W3D client's own unit (the engine's
+   # factory, WinMain's globals, the application window over the shim's GL
+   # window; Core/GameEngineDevice/Include/W3DNativeDevice/W3DNativeClient.h),
+   # compiled with the library's own flags.
+   if(TARGET rts_d3d8_shim_gl)
+    target_sources(${target} PRIVATE ${root}/../../../../GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp)
+    target_link_libraries(${target} PUBLIC rts_d3d8_shim_gl)
+   endif()
+  endif()
+ endforeach()
+endfunction()
+cmake_language(EVAL CODE
+ "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL rts_d3d8_shim_attach_device [[${rts_d3d8_shim_root}]])")

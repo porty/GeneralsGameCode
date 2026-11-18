@@ -1,0 +1,1 @@
+extern Win32Mouse *TheWin32Mouse;

@@ -1,0 +1,8 @@
+inline Keyboard *W3DGameClient::createKeyboard() { return NEW DirectInputKeyboard; }
+inline Mouse *W3DGameClient::createMouse()
+{
+	//return new DirectInputMouse;
+	Win32Mouse * mouse = NEW W3DMouse;
+	TheWin32Mouse = mouse;   ///< global cheat for the WndProc()
+	return mouse;
+}

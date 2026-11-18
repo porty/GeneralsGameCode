@@ -1,0 +1,1 @@
+class Win32Mouse; extern Win32Mouse *TheWin32Mouse; // native shadow: declared only (no Win32Mouse natively)

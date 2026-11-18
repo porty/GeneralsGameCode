@@ -37,9 +37,11 @@ endif()
 # The shim's SDL3 / OpenGL window and its GL device factory
 # (D3D8Shim/GLWindow.h): an SDL_WINDOW_OPENGL window with the HWND the shim's
 # window calls answer for, CreateDevice for it giving a GL device presenting
-# into it. renderer-backend-design.md, section 12.
+# into it; the Win32 input and thread calls the shim leaves to the platform
+# layer (WinPlatform.cpp). renderer-backend-design.md, section 12.
 if(TARGET rts_d3d8_shim)
- add_library(rts_d3d8_shim_gl STATIC ${rts_render_backend_root}/D3D8Shim/Source/GLWindow.cpp)
+ add_library(rts_d3d8_shim_gl STATIC ${rts_render_backend_root}/D3D8Shim/Source/GLWindow.cpp
+  ${rts_render_backend_root}/D3D8Shim/Source/WinPlatform.cpp)
  target_link_libraries(rts_d3d8_shim_gl PUBLIC rts_d3d8_shim rts_render_backend_gl SDL3::SDL3)
  target_compile_features(rts_d3d8_shim_gl PUBLIC cxx_std_17)
 endif()

@@ -137,3 +137,7 @@ endif()
 if(RTS_BUILD_GENERALS)
  rts_add_ww3d2_render(generals g_ww3d2 g_gameengine native_engine_generals Generals)
 endif()
+
+
+# The native W3D client over the GL window (batch 37).
+include(${CMAKE_CURRENT_LIST_DIR}/w3d_display.cmake)

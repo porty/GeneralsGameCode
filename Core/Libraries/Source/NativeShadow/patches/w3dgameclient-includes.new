@@ -1,0 +1,4 @@
+#include "SDL3Device/GameClient/SDL3Keyboard.h" // native shadow: the platform layer's keyboard and mouse (SDL3Keyboard,
+#include "SDL3Device/GameClient/SDL3Mouse.h" // SDL3Mouse) instead of DirectInput's and W3DMouse, whose base Win32Mouse
+// is the Windows device (its WM_ messages); W3D-drawn cursors are not drawn natively
+// (docs/renderer-backend-design.md, section 12)

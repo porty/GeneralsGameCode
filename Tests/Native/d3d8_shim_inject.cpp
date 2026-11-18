@@ -29,13 +29,19 @@
 //   resource still counted), and the device and its IDirect3D8 release to 0;
 // - the whole run left no allocation live (the harness's count of operator
 //   new minus delete: leaks are seen at -O2 too, not only by LeakSanitizer).
+// The shim's Win32 calls (batch 35: windows, GDI objects, the AVI writer)
+// keep the same rule since the merge after batch 34b: a failed allocation is
+// a null handle or AVIERR_MEMORY, never an exception, and leaves no window,
+// GDI object or file handle behind.
 
 #include "alloc_inject.h"
 
 #include "D3D8Shim/Shim.h"
+#include "D3D8Shim/Window.h"
 #include "d3d8.h"
 #include "d3dx8.h"
 #include "windows.h"
+#include "vfw.h"
 
 #include "RenderBackend/Software.h"
 
@@ -298,6 +304,117 @@ const char *kShaders[] = {
 };
 
 } // namespace
+
+// --- The shim's Win32 calls (batch 35) ------------------------------------------
+
+/// A GDI scenario: no GDI object is left whatever failed.
+std::string gdiLeft(uint32_t before, std::string why)
+{
+	if (why.empty() && d3d8shim::gdiObjectCount() != before)
+		why = "GDI objects " + std::to_string(d3d8shim::gdiObjectCount()) + ", not " + std::to_string(before) + " (one left behind)";
+	return why;
+}
+
+const HRESULT kAviMemory = HRESULT(0x80044067L);	// AVIERR_MEMORY
+
+void runWin32()
+{
+	run("d3d8shim::createWindow", [](Injector &inj) {
+		const HWND w = inj.call([] { return d3d8shim::createWindow(64, 32); }, HWND(nullptr));
+		return w && !d3d8shim::destroyWindow(w) ? "the window is not one createWindow made" : "";
+	});
+	run("CreateFontA", [](Injector &inj) {
+		const uint32_t before = d3d8shim::gdiObjectCount();
+		const HFONT f = inj.call([] {
+			return CreateFontA(-12, 0, 0, 0, FW_BOLD, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0,
+				"a face name longer than any short-string buffer holds");
+		}, HFONT(nullptr));
+		return gdiLeft(before, f && !DeleteObject(f) ? "DeleteObject of the font failed" : "");
+	});
+	run("CreateCompatibleDC", [](Injector &inj) {
+		const uint32_t before = d3d8shim::gdiObjectCount();
+		const HDC dc = inj.call([] { return CreateCompatibleDC(nullptr); }, HDC(nullptr));
+		return gdiLeft(before, dc && !DeleteDC(dc) ? "DeleteDC failed" : "");
+	});
+	run("GetDC of a window", [](Injector &inj) {
+		const uint32_t before = d3d8shim::gdiObjectCount();
+		const HWND w = d3d8shim::createWindow(64, 32);
+		if (!w)
+			return std::string("createWindow failed unarmed");
+		const HDC dc = inj.call([w] { return GetDC(w); }, HDC(nullptr));
+		std::string why = dc && ReleaseDC(w, dc) != 1 ? "ReleaseDC failed" : "";
+		d3d8shim::destroyWindow(w);
+		return gdiLeft(before, why);
+	});
+	run("CreateDIBSection", [](Injector &inj) {
+		const uint32_t before = d3d8shim::gdiObjectCount();
+		BITMAPINFOHEADER bi = {};
+		bi.biSize = sizeof(bi);
+		bi.biWidth = 16;
+		bi.biHeight = -16;
+		bi.biPlanes = 1;
+		bi.biBitCount = 32;
+		bi.biCompression = BI_RGB;
+		void *bits = nullptr;
+		const HBITMAP b = inj.call([&] {
+			return CreateDIBSection(nullptr, reinterpret_cast<const BITMAPINFO *>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0);
+		}, HBITMAP(nullptr));
+		std::string why = !b && bits ? "a failed CreateDIBSection handed out bits" : "";
+		if (b && !DeleteObject(b) && why.empty())
+			why = "DeleteObject of the section failed";
+		return gdiLeft(before, why);
+	});
+	// The AVI writer: open, stream, format, frames and the release that
+	// finishes the file, each step through call(); a step that fails ends the
+	// run (AVIERR_MEMORY is the only failure allowed), and what was made is
+	// still released. When nothing failed the file is complete.
+	for (int frames : { 1, 3 })
+		run("AVIFile, " + std::to_string(frames) + " frame(s) and the finishing release", [frames](Injector &inj) {
+			std::filesystem::create_directories("d3d8_shim_files");
+			const std::string path = "d3d8_shim_files/inject.avi";
+			PAVIFILE file = nullptr;
+			PAVISTREAM stream = nullptr;
+			std::string why;
+			auto step = [&](const char *what, HRESULT hr) {
+				if (hr != 0 && hr != kAviMemory && hr != kEscaped && why.empty())
+					why = std::string(what) + " answered " + hex(uint32_t(hr)) + ", not AVIERR_MEMORY";
+				return hr == 0;
+			};
+			bool ok = step("AVIFileOpen", api(inj, [&] { return AVIFileOpenA(&file, path.c_str(), OF_WRITE | OF_CREATE, nullptr); }));
+			AVISTREAMINFOA info = {};
+			info.fccType = streamtypeVIDEO;
+			info.dwScale = 1;
+			info.dwRate = 30;
+			SetRect(&info.rcFrame, 0, 0, 4, 2);
+			ok = ok && step("AVIFileCreateStream", api(inj, [&] { return AVIFileCreateStreamA(file, &stream, &info); }));
+			BITMAPINFOHEADER bi = {};
+			bi.biSize = sizeof(bi);
+			bi.biWidth = 4;
+			bi.biHeight = 2;
+			bi.biPlanes = 1;
+			bi.biBitCount = 32;
+			ok = ok && step("AVIStreamSetFormat", api(inj, [&] { return AVIStreamSetFormat(stream, 0, &bi, sizeof(bi)); }));
+			uint8_t pixels[32] = {};
+			LONG written = 0;
+			for (int i = 0; ok && i < frames; ++i)
+				ok = step("AVIStreamWrite", api(inj, [&] { return AVIStreamWrite(stream, i, 1, pixels, sizeof(pixels), 0, &written, nullptr); }));
+			if (stream)
+				inj.call([&] { return AVIStreamRelease(stream); }, ULONG(0));
+			if (file)
+				inj.call([&] { return AVIFileRelease(file); }, ULONG(0));
+			if (why.empty() && ok && !inj.fired())
+			{
+				std::ifstream in(path, std::ios::binary | std::ios::ate);
+				const std::streamoff size = in ? std::streamoff(in.tellg()) : -1;
+				// RIFF..movi (12 + 12 + 64 + 12 + 64 + 48 + 12), the frames (8 + 32
+				// each), idx1 (8 + 16 each).
+				const std::streamoff expected = 224 + 40 * frames + 8 + 16 * frames;
+				if (size != expected)
+					why = "the finished file has " + std::to_string(size) + " bytes, not " + std::to_string(expected);
+			}
+			return why;
+		});
+}
 
 int runInjection()
 {
@@ -591,6 +708,8 @@ int runInjection()
 				errors->Release();
 			return why;
 		});
+
+	runWin32();
 
 	std::printf("%s: %d injection scenario(s) failed\n", s_failed ? "FAIL" : "ok", s_failed);
 	return s_failed;

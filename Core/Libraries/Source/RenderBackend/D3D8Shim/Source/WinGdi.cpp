@@ -144,9 +144,20 @@ Object *findAny(void *handle)
 	return nullptr;
 }
 
+/// Registers O, a new object, or destroys it and answers null when the set
+/// cannot grow: no exception leaves a GDI call (batch 34b's rule for the
+/// shim's API), and a failed creation leaves no object behind.
 template <typename T> T *add(T *o)
 {
-	g_objects.insert(o);
+	try
+	{
+		g_objects.insert(o);
+	}
+	catch (const std::bad_alloc &)
+	{
+		delete o;
+		return nullptr;
+	}
 	return o;
 }
 
@@ -241,7 +252,15 @@ HFONT CreateFontA(int height, int width, int, int, int weight, DWORD italic, DWO
 	f->bold = f->weight >= FW_SEMIBOLD ? 1 : 0;
 	f->italic = italic ? 1 : 0;
 	f->charSet = BYTE(charSet);
-	f->face = faceName ? faceName : "";
+	try
+	{
+		f->face = faceName ? faceName : "";
+	}
+	catch (const std::bad_alloc &)
+	{
+		delete f;
+		return nullptr;
+	}
 	std::lock_guard<std::mutex> lock(g_gdiMutex);
 	return reinterpret_cast<HFONT>(add(f));
 }
@@ -402,9 +421,12 @@ HBITMAP CreateDIBSection(HDC dc, CONST BITMAPINFO *info, UINT usage, void **bits
 		delete b;
 		return nullptr;
 	}
+	uint8_t *data = b->bits.data();
+	if (!add(b))
+		return nullptr;
 	if (bits)
-		*bits = b->bits.data();
-	return reinterpret_cast<HBITMAP>(add(b));
+		*bits = data;
+	return reinterpret_cast<HBITMAP>(b);
 }
 
 COLORREF SetBkColor(HDC dc, COLORREF color)

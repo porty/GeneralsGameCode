@@ -34,7 +34,12 @@
 // link at the name is removed first (the directory entry, never a link's
 // target), anything else (a directory) is refused. An AVI 1.0 file's sizes
 // and offsets are 32-bit: a frame that would take the file past 4 GiB is
-// refused (AVIERR_FILEWRITE) and the file stays valid.
+// refused (AVIERR_FILEWRITE) and the file stays valid. No exception leaves
+// these calls (the shim's rule since batch 34b): an allocation that fails is
+// AVIERR_MEMORY before anything of that call reaches the file, and the
+// release that finishes a file allocates nothing but the headers it may
+// still have to write (a failure there leaves the file unfinished, still
+// closed and freed).
 
 #include "vfw.h"
 
@@ -44,6 +49,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <stdexcept>
 #include <vector>
 
 #include <fcntl.h>
@@ -124,20 +130,32 @@ void fourcc(std::vector<uint8_t> &v, const char *f)
 	v.insert(v.end(), f, f + 4);
 }
 
-bool write(IAVIFile &f, const std::vector<uint8_t> &v)
+bool write(IAVIFile &f, const void *p, size_t n)
 {
-	if (!f.failed && std::fwrite(v.data(), 1, v.size(), f.file) != v.size())
+	if (!f.failed && n > 0 && std::fwrite(p, 1, n, f.file) != n)
 		f.failed = true;
 	return !f.failed;
 }
 
+bool write(IAVIFile &f, const std::vector<uint8_t> &v)
+{
+	return write(f, v.data(), v.size());
+}
+
+/// X little-endian at P (4 bytes).
+void le32(uint8_t *p, uint32_t x)
+{
+	for (int i = 0; i < 4; ++i)
+		p[i] = uint8_t(x >> (8 * i));
+}
+
 bool patch32(IAVIFile &f, long at, uint32_t x)
 {
-	std::vector<uint8_t> v;
-	put32(v, x);
+	uint8_t b[4];
+	le32(b, x);
 	if (f.failed || std::fseek(f.file, at, SEEK_SET) != 0)
 		return f.failed = true, false;
-	return write(f, v);
+	return write(f, b, sizeof(b));
 }
 
 uint32_t microsecondsPerFrame(const AVISTREAMINFOA &i)
@@ -218,21 +236,24 @@ bool finish(IAVIStream &s)
 	IAVIFile &f = *s.owner;
 	if (!s.headerWritten && !writeHeader(s))
 		return false;
-	std::vector<uint8_t> v;
-	fourcc(v, "idx1");
-	put32(v, uint32_t(16 * s.index.size()));
-	for (const IAVIStream::Entry &e : s.index)
-	{
-		fourcc(v, "00db");
-		put32(v, AVIIF_KEYFRAME);
-		put32(v, e.offset);
-		put32(v, e.size);
-	}
 	if (std::fseek(f.file, 0, SEEK_END) != 0)
 		return f.failed = true, false;
 	const long moviEnd = std::ftell(f.file);
-	if (!write(f, v))
+	// idx1, an entry at a time (nothing allocated).
+	uint8_t b[16];
+	std::memcpy(b, "idx1", 4);
+	le32(b + 4, uint32_t(16 * s.index.size()));
+	if (!write(f, b, 8))
 		return false;
+	for (const IAVIStream::Entry &e : s.index)
+	{
+		std::memcpy(b, "00db", 4);
+		le32(b + 4, AVIIF_KEYFRAME);
+		le32(b + 8, e.offset);
+		le32(b + 12, e.size);
+		if (!write(f, b, sizeof(b)))
+			return false;
+	}
 	const long end = std::ftell(f.file);
 	const uint32_t frames = uint32_t(s.index.size());
 	return patch32(f, s.riffSizeAt, uint32_t(end - 8)) && patch32(f, s.moviSizeAt, uint32_t(moviEnd - s.moviAt))
@@ -245,8 +266,15 @@ void destroy(IAVIFile *f)
 {
 	if (IAVIStream *s = f->stream)
 	{
-		if (!s->format.empty() || s->headerWritten)
-			finish(*s);
+		try
+		{
+			if (!s->format.empty() || s->headerWritten)
+				finish(*s);
+		}
+		catch (const std::bad_alloc &)
+		{
+			f->failed = true;	// the headers could not be made: unfinished
+		}
 		delete s;
 	}
 	std::fclose(f->file);
@@ -323,7 +351,15 @@ HRESULT AVIStreamSetFormat(PAVISTREAM stream, LONG position, void *format, LONG 
 	if (stream->headerWritten)
 		return AVIERR_UNSUPPORTED;	// a format change after frames
 	const uint8_t *p = static_cast<const uint8_t *>(format);
-	stream->format.assign(p, p + formatSize);
+	try
+	{
+		std::vector<uint8_t> copy(p, p + formatSize);
+		stream->format.swap(copy);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return AVIERR_MEMORY;	// the old format kept
+	}
 	return AVIERR_OK;
 }
 
@@ -338,8 +374,24 @@ HRESULT AVIStreamWrite(PAVISTREAM stream, LONG start, LONG samples, void *buffer
 		|| start != LONG(stream->index.size()))
 		return AVIERR_BADPARAM;
 	IAVIFile &f = *stream->owner;
-	if (!stream->headerWritten && !writeHeader(*stream))
-		return AVIERR_FILEWRITE;
+	// What may allocate comes before anything of this frame is written: the
+	// headers (built whole, then written) and room for the frame's index
+	// entry.
+	try
+	{
+		if (stream->index.size() == stream->index.capacity())
+			stream->index.reserve(stream->index.empty() ? 16 : 2 * stream->index.size());
+		if (!stream->headerWritten && !writeHeader(*stream))
+			return AVIERR_FILEWRITE;
+	}
+	catch (const std::bad_alloc &)
+	{
+		return AVIERR_MEMORY;
+	}
+	catch (const std::length_error &)
+	{
+		return AVIERR_MEMORY;
+	}
 	if (std::fseek(f.file, 0, SEEK_END) != 0)
 		return AVIERR_FILEWRITE;
 	const long at = std::ftell(f.file);
@@ -347,14 +399,11 @@ HRESULT AVIStreamWrite(PAVISTREAM stream, LONG start, LONG samples, void *buffer
 	const uint64_t chunk = 8 + uint64_t(bufferSize) + (bufferSize & 1);
 	if (at < 0 || uint64_t(at) + chunk + 8 + 16 * (uint64_t(stream->index.size()) + 1) > g_sizeLimit)
 		return AVIERR_FILEWRITE;
-	std::vector<uint8_t> v;
-	fourcc(v, "00db");
-	put32(v, uint32_t(bufferSize));
-	const uint8_t *p = static_cast<const uint8_t *>(buffer);
-	v.insert(v.end(), p, p + bufferSize);
-	if (bufferSize & 1)
-		v.push_back(0);
-	if (!write(f, v))
+	uint8_t head[8];
+	std::memcpy(head, "00db", 4);
+	le32(head + 4, uint32_t(bufferSize));
+	const uint8_t pad = 0;
+	if (!write(f, head, sizeof(head)) || !write(f, buffer, size_t(bufferSize)) || ((bufferSize & 1) && !write(f, &pad, 1)))
 		return AVIERR_FILEWRITE;
 	stream->index.push_back(IAVIStream::Entry{ uint32_t(at - stream->moviAt), uint32_t(bufferSize) });
 	if (uint32_t(bufferSize) > stream->largest)

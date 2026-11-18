@@ -30,6 +30,7 @@
 
 #include <map>
 #include <mutex>
+#include <new>
 
 namespace
 {
@@ -60,11 +61,19 @@ HWND createWindow(int width, int height, DWORD style)
 	std::lock_guard<std::mutex> lock(g_windowMutex);
 	// Handles are opaque values, never dereferenced (as Win32's).
 	const HWND window = reinterpret_cast<HWND>(g_nextWindow);
-	g_nextWindow += 0x10;
-	NativeWindow &w = g_windows[window];
+	NativeWindow w;
 	w.state.width = width;
 	w.state.height = height;
 	w.state.style = style;
+	try
+	{
+		g_windows.emplace(window, w);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return nullptr;	// no exception leaves the shim (batch 34b's rule)
+	}
+	g_nextWindow += 0x10;
 	return window;
 }
 

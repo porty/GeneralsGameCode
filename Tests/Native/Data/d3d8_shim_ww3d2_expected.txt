@@ -1,0 +1,10 @@
+# The renderer's units (z_ww3d2: Zero Hour, g_ww3d2: Generals) expected NOT to
+# compile natively against the D3D8 shim (native_d3d8_shim_ww3d2; d3d8_stub_probe.py
+# --expect). Every unit not listed must compile; a listed one that starts to
+# compile fails the test until it is removed here.
+#
+# TARGET UNIT CONFIG REASON
+#   CONFIG: all, or debug (only with RTS_DEBUG in the unit's flags: the
+#   assertion bodies of RTS_BUILD_OPTION_DEBUG builds)
+z_ww3d2 sphereobj.cpp debug sphereobj.cpp:1673 WWASSERT(((int)out) == ((int)(tri_poly + face_ct))) casts pointers to int: an error on 64-bit targets (engine text; docs/renderer-backend-design.md)
+g_ww3d2 sphereobj.cpp debug sphereobj.cpp:1673 the same assertion (shared Core unit)

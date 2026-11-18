@@ -111,6 +111,10 @@ DEFINE_GUID(IID_IDirect3DSwapChain8, 0x928c088b, 0x76b9, 0x4c6b, 0xa5, 0x36, 0xa
 #define D3DSPD_IUNKNOWN 0x00000001L
 #define D3DCURRENT_DISPLAY_MODE 0x00EFFFFFL
 
+// GetInfo's information identifiers (the shim answers S_FALSE: none supported)
+#define D3DDEVINFOID_RESOURCEMANAGER 5
+#define D3DDEVINFOID_VERTEXSTATS 6
+
 interface IDirect3D8 : public IUnknown
 {
 	virtual HRESULT RegisterSoftwareDevice(void *initializeFunction) = 0;

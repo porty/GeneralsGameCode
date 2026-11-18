@@ -16,4 +16,55 @@ if(TARGET rts_d3d8_shim)
  add_test(NAME native_d3d8_shim_wrapper COMMAND native_d3d8_shim_test --wrapper)
  set_tests_properties(native_d3d8_shim native_d3d8_shim_composite native_d3d8_shim_wrapper PROPERTIES TIMEOUT 120
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+
+ # The shim's format tables against WW3D2's formconv.cpp itself, compiled
+ # natively against the shim.
+ if(RTS_BUILD_ZEROHOUR)
+ add_executable(native_d3d8_shim_formconv_test d3d8_shim_formconv.cpp
+  ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WW3D2/formconv.cpp)
+ target_include_directories(native_d3d8_shim_formconv_test BEFORE PRIVATE
+  ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Include)
+ target_include_directories(native_d3d8_shim_formconv_test PRIVATE ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WW3D2)
+ # What z_ww3d2 compiles with (its WW3D2/CMakeLists.txt), the sources aside.
+ target_link_libraries(native_d3d8_shim_formconv_test PRIVATE rts_d3d8_shim core_wwlib core_wwdebug z_wwcommon zi_always)
+ add_test(NAME native_d3d8_shim_formconv COMMAND native_d3d8_shim_formconv_test)
+ set_tests_properties(native_d3d8_shim_formconv PROPERTIES TIMEOUT 60
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+ endif()
+
+ # The headers' enumerators, macros, GUIDs and struct layouts against the
+ # SDK's (MinGW's <d3d8.h>, <ddraw.h>); skipped (77) without the cross compiler.
+ find_package(Python3 REQUIRED COMPONENTS Interpreter)
+ find_program(RTS_D3D8_SHIM_MINGW_CXX i686-w64-mingw32-g++)
+ set(rts_d3d8_shim_mingw "")
+ if(RTS_D3D8_SHIM_MINGW_CXX)
+  set(rts_d3d8_shim_mingw ${RTS_D3D8_SHIM_MINGW_CXX})
+ endif()
+ add_test(NAME native_d3d8_shim_values
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/d3d8_shim_values.py
+   ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Include ${PROJECT_SOURCE_DIR}/Dependencies/Utility
+   ${CMAKE_CXX_COMPILER} "${rts_d3d8_shim_mingw}" ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_values)
+ set_tests_properties(native_d3d8_shim_values PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+  FAIL_REGULAR_EXPRESSION "d3d8_shim_values: FAIL")
+
+ # The renderer's units compiled (-fsyntax-only, the tree's own flags) against
+ # the shim: every unit but the expected failures listed in
+ # Data/d3d8_shim_ww3d2_expected.txt and the units excluded natively
+ # (D3D8Shim.cmake) must compile, and every listed one must still fail.
+ string(REPLACE ";" "," rts_d3d8_shim_excluded "${RTS_D3D8_SHIM_RENDERER_EXCLUDED}")
+ set(rts_d3d8_shim_renderers)
+ if(RTS_BUILD_ZEROHOUR)
+  list(APPEND rts_d3d8_shim_renderers z_ww3d2)
+ endif()
+ if(RTS_BUILD_GENERALS)
+  list(APPEND rts_d3d8_shim_renderers g_ww3d2)
+ endif()
+ foreach(renderer ${rts_d3d8_shim_renderers})
+  add_test(NAME native_d3d8_shim_${renderer}
+   COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/d3d8_stub_probe.py ${CMAKE_BINARY_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_${renderer} --target ${renderer} --jobs 8
+    --expect ${CMAKE_CURRENT_SOURCE_DIR}/Data/d3d8_shim_ww3d2_expected.txt --excluded "${rts_d3d8_shim_excluded}")
+  set_tests_properties(native_d3d8_shim_${renderer} PROPERTIES TIMEOUT 600
+   PASS_REGULAR_EXPRESSION "d3d8_shim_ww3d2: ${renderer}: .* as expected" FAIL_REGULAR_EXPRESSION "d3d8_shim_ww3d2: FAIL")
+ endforeach()
 endif()

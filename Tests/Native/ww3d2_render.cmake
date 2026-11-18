@@ -22,6 +22,18 @@ endfunction()
 # engine half is compiled like), ENGINE_ARCHIVE (the native engine archive),
 # GAME_DIR (GeneralsMD or Generals).
 function(rts_add_ww3d2_render game renderer engine_target engine_archive game_dir)
+ # The whole renderer library linked (every object), without the engine: the
+ # W3D memory pool from WWStub. The link is the closure check; the program
+ # checks the native units that close it (ww3d2_link.cpp).
+ add_executable(native_ww3d2_link_${game}_test ww3d2_link.cpp)
+ rts_native_like_renderer(native_ww3d2_link_${game}_test ${renderer})
+ target_link_libraries(native_ww3d2_link_${game}_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${renderer}>" rts_d3d8_shim
+  core_wwstub core_wwlib core_wwmath core_wwdebug core_libraries core_debug core_profile_legacy core_compression)
+ add_test(NAME native_ww3d2_link_${game} COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\""
+  $<TARGET_FILE:native_ww3d2_link_${game}_test> ${CMAKE_CURRENT_BINARY_DIR}/ww3d2_link_${game})
+ set_tests_properties(native_ww3d2_link_${game} PROPERTIES TIMEOUT 60
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+
  set(engine_lib native_ww3d2_render_engine_${game})
  add_library(${engine_lib} STATIC ww3d2_render_engine.cpp retail_render.cpp Headless/headless_startup.cpp)
  rts_native_like_gameengine(${engine_lib} ${engine_target})

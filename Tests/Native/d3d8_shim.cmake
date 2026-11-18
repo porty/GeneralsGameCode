@@ -80,8 +80,7 @@ if(TARGET rts_d3d8_shim)
  # The shim's native Win32 window, GDI and AVIFile calls (D3D8Shim/Window.h).
  add_executable(native_d3d8_shim_win32_test d3d8_shim_win32.cpp)
  target_link_libraries(native_d3d8_shim_win32_test PRIVATE rts_d3d8_shim)
- add_test(NAME native_d3d8_shim_win32 COMMAND ${CMAKE_COMMAND} -E env --
-  sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\"" $<TARGET_FILE:native_d3d8_shim_win32_test>
+ add_test(NAME native_d3d8_shim_win32 COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\"" $<TARGET_FILE:native_d3d8_shim_win32_test>
   ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_win32)
  set_tests_properties(native_d3d8_shim_win32 PROPERTIES TIMEOUT 60
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")

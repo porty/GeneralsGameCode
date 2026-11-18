@@ -187,10 +187,12 @@ const Tolerance kExact = { 0, 0, 0, "identical" };
 enum Kind { SOFTWARE, GL_CLIP_CONTROL, GL_PLAIN };
 const char *kindName(Kind k) { return k == SOFTWARE ? "software" : k == GL_CLIP_CONTROL ? "gl" : "gl-noclip"; }
 
+bool s_releaseDevices = false;	// --release-devices: GLDeviceOptions::debug off (no glGetError per call, no KHR_debug)
+
 GLDeviceOptions glOptions(Kind k, DxtUpload dxt = DxtUpload::Decode)
 {
 	GLDeviceOptions o;
-	o.debug = true;
+	o.debug = !s_releaseDevices;
 	o.dxt = dxt;
 	o.clipControl = k == GL_CLIP_CONTROL;
 	return o;
@@ -2873,6 +2875,8 @@ int main(int argc, char **argv)
 			anyDriver = true;
 		else if (std::strcmp(argv[i], "--threads") == 0)
 			threadsOnly = true;
+		else if (std::strcmp(argv[i], "--release-devices") == 0)
+			s_releaseDevices = true;
 		else if (std::strcmp(argv[i], "--seeds") == 0 && i + 1 < argc)
 			seeds = std::atoi(argv[++i]);
 		else if (std::strcmp(argv[i], "--first") == 0 && i + 1 < argc)

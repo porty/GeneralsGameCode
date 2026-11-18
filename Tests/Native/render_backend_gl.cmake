@@ -23,6 +23,13 @@ if(TARGET rts_render_backend_gl)
  set_tests_properties(native_render_backend_gl PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
   ENVIRONMENT "${rts_render_backend_gl_env}"
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ # The same scenes with GLDeviceOptions::debug off (the game's devices: no
+ # glGetError after every call, no KHR_debug; errors drained around
+ # transfers and allocations only), 2 lockstep seeds.
+ add_test(NAME native_render_backend_gl_release COMMAND native_render_backend_gl_test --release-devices --seeds 2)
+ set_tests_properties(native_render_backend_gl_release PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
+  ENVIRONMENT "${rts_render_backend_gl_env}"
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  # The lock written from another thread across presented frames alone, for
  # the TSan tree (label thread).
  add_test(NAME native_render_backend_gl_threads COMMAND native_render_backend_gl_test --threads)

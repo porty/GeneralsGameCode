@@ -1,7 +1,7 @@
 // The render backend interface and its software reference backend over
 // synthetic geometry (docs/renderer-backend-design.md):
 //
-//   native_render_backend_test --golden FILE --out DIR [--update]
+//   native_render_backend_test --golden FILE --out DIR [--update] [--doc DESIGN.md]
 //   native_render_backend_test --hostile CASE   (one hostile-argument case)
 //
 // Each case checks D3D8 fixed-function semantics with values worked out by
@@ -66,13 +66,23 @@ void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 namespace
 {
 
-int s_failures = 0;
+int s_failures = 0, s_checks = 0, s_skipped = 0;
 
 void check(bool ok, const char *what)
 {
 	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	++s_checks;
 	if (!ok)
 		++s_failures;
+}
+
+/// A check this build cannot make (counted, so that every build reports the
+/// same number of checks).
+void skip(const char *what, const char *why)
+{
+	std::printf("skip %s (%s)\n", what, why);
+	++s_checks;
+	++s_skipped;
 }
 
 uint32_t bitsOf(float f) { uint32_t v; std::memcpy(&v, &f, 4); return v; }
@@ -2201,14 +2211,17 @@ void hostileAllocationFailure()
 /// The address-space limit the review used, in a child process: the device
 /// and recorder must refuse (or fail and recover), never throw. Not under the
 /// sanitizers, whose shadow memory an RLIMIT_AS does not allow.
+const char *const kAddressSpaceCheck =
+	"under a 256 MiB address-space limit (RLIMIT_AS): huge creations refused, the largest draw drawn, the budget filled without a throw";
+
 void hostileAddressSpace()
 {
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-	std::printf("     skipped: a sanitizer build (alloc-failure covers it there)\n");
+	skip(kAddressSpaceCheck, "a sanitizer build; alloc-failure covers it there");
 	return;
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-	std::printf("     skipped: a sanitizer build (alloc-failure covers it there)\n");
+	skip(kAddressSpaceCheck, "a sanitizer build; alloc-failure covers it there");
 	return;
 #endif
 #endif
@@ -2266,8 +2279,7 @@ void hostileAddressSpace()
 	const bool waited = pid > 0 && waitpid(pid, &status, 0) == pid;
 	if (waited && !WIFEXITED(status))
 		std::printf("     child: killed by signal %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
-	check(waited && WIFEXITED(status) && WEXITSTATUS(status) == 0,
-		"under a 256 MiB address-space limit (RLIMIT_AS): huge creations refused, the largest draw drawn, the budget filled without a throw");
+	check(waited && WIFEXITED(status) && WEXITSTATUS(status) == 0, kAddressSpaceCheck);
 }
 
 const HostileCase kHostile[] = {
@@ -2665,12 +2677,14 @@ void testRecorderAndGolden(const std::string &goldenPath, const std::string &out
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	std::string golden, out = ".";
+	std::string golden, out = ".", doc;
 	bool update = false;
 	for (int i = 1; i < argc; ++i)
 	{
 		if (std::strcmp(argv[i], "--golden") == 0 && i + 1 < argc)
 			golden = argv[++i];
+		else if (std::strcmp(argv[i], "--doc") == 0 && i + 1 < argc)
+			doc = argv[++i];
 		else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc)
 			out = argv[++i];
 		else if (std::strcmp(argv[i], "--update") == 0)
@@ -2680,7 +2694,7 @@ int main(int argc, char **argv)
 		if (std::strcmp(argv[i], "--hostile") == 0)
 		{
 			testHostileArguments(argv[i + 1]);
-			std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+			std::printf("%s (%d checks, %d skipped, %d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_checks, s_skipped, s_failures);
 			return s_failures == 0 ? 0 : 1;
 		}
 	if (golden.empty())
@@ -2701,6 +2715,18 @@ int main(int argc, char **argv)
 	testRecorderTargets();
 	testCapsAndShaderCodes();
 	testRecorderAndGolden(golden, out, update);
-	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	// The design document states the number of checks: it must be this
+	// run's (the same in every build: a skipped check counts).
+	if (!doc.empty())
+	{
+		std::ifstream f(doc);
+		std::stringstream text;
+		text << f.rdbuf();
+		char stated[160];
+		std::snprintf(stated, sizeof(stated), "`native_render_backend` (`Tests/Native/render_backend.cpp`): %d checks", s_checks + 1);
+		std::printf("     the document should say: %s\n", stated);
+		check(f.is_open() && text.str().find(stated) != std::string::npos, "the design document states this test's number of checks");
+	}
+	std::printf("%s (%d checks, %d skipped, %d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_checks, s_skipped, s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

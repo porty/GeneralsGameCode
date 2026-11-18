@@ -40,6 +40,15 @@
 // is llvmpipe the GL frame's image is pinned too (retail_<game>_ww3d2_gl_NAME;
 // --update with --gl rewrites only that pin), elsewhere the tolerance alone
 // decides. 77 without a GL 3.3 core context.
+//
+// With --window (implies --gl) the engine's window is the shim's SDL3 /
+// OpenGL window (D3D8Shim/GLWindow.h, hidden): WW3D::Init gets its HWND, the
+// GL device presents into it (End_Render's Present is a blit and
+// SDL_GL_SwapWindow), the window must show the GL frame exactly, and a lost
+// context (the GL device's test hook, as a driver reset reports it) is
+// recovered by the engine's own path: WW3D::Begin_Render sees
+// D3DERR_DEVICENOTRESET and calls DX8Wrapper::Reset_Device, after which the
+// same frame is drawn again, equal to the frame before the loss.
 
 #include <windows.h>
 
@@ -64,6 +73,7 @@
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
 #if defined(RTS_WW3D2_RENDER_GL)
+#include "D3D8Shim/GLWindow.h"
 #include "RenderBackend/GL.h"
 #include "render_mirror.h"
 #include <SDL3/SDL.h>
@@ -183,6 +193,8 @@ std::unique_ptr<rb::GLDevice> glBackend(const rb::PresentParams &params, uint64_
 {
 	rb::GLDeviceOptions options;
 	options.debug = true;
+	// CreateDevice for the shim's GL window (--window) presents into it.
+	options.window = d3d8shim::glWindowFor(static_cast<HWND>(params.window));
 	std::unique_ptr<rb::GLDevice> device = rb::createGLDevice(params.backBufferWidth, params.backBufferHeight, nullptr, budget, options, why);
 	if (!device)
 		return nullptr;
@@ -435,7 +447,7 @@ int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	std::string data, run, model, golden, key, out;
-	bool update = false, useGL = false, anyDriver = false;
+	bool update = false, useGL = false, anyDriver = false, useWindow = false;
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string a = argv[i];
@@ -445,6 +457,8 @@ int main(int argc, char **argv)
 			useGL = true;
 		else if (a == "--any-driver")
 			anyDriver = true;
+		else if (a == "--window")
+			useGL = useWindow = true;
 		else if (i + 1 < argc)
 		{
 			if (a == "--data") data = argv[++i];
@@ -620,7 +634,22 @@ int main(int argc, char **argv)
 	};
 	d3d8shim::setConfig(config);
 
+#if defined(RTS_WW3D2_RENDER_GL)
+	std::unique_ptr<d3d8shim::GLWindow> glWindow;
+	if (useWindow)
+	{
+		d3d8shim::GLWindowOptions wo;
+		wo.title = "ww3d2_render";
+		wo.width = wo.height = int(kSize);
+		wo.hidden = true;
+		std::string why;
+		glWindow = d3d8shim::GLWindow::create(wo, &why);
+		check(glWindow != nullptr, "the shim's SDL3 / OpenGL window, hidden: " + why);
+	}
+	const HWND window = glWindow ? glWindow->hwnd() : d3d8shim::createWindow(int(kSize), int(kSize));
+#else
 	const HWND window = d3d8shim::createWindow(int(kSize), int(kSize));
+#endif
 	check(window != nullptr, "a native window of the frame's size");
 	check(WW3D::Init(window) == WW3D_ERROR_OK, "WW3D::Init (DX8Wrapper::Init: D3D8.DLL, Direct3DCreate8, the adapter)");
 	// W3DDisplay::init's settings.
@@ -717,6 +746,14 @@ int main(int argc, char **argv)
 		{
 			readOk = rec->readPixels(rec->renderTarget(), glRgba.data(), kSize, kSize);
 			rgba = s_mirror->lastRead(0);
+		}
+		if (glWindow)
+		{
+			std::vector<uint8_t> front;
+			int fw = 0, fh = 0;
+			const bool read = glWindow->readFront(front, fw, fh);
+			check(read && fw == int(kSize) && fh == int(kSize) && front == glRgba,
+				"the window shows the GL frame End_Render presented, exactly (Present: a blit and SDL_GL_SwapWindow)");
 		}
 	}
 	else
@@ -1074,6 +1111,26 @@ int main(int argc, char **argv)
 			gBoth += sg[i] && sb[i], gEither += sg[i] || sb[i];
 		check(gEither && gBoth == gEither, fmt("the GL frame's silhouette is the software frame's (%u of %u pixels)", gBoth, gEither));
 	}
+	// --- 4c. A lost context, recovered by the engine's own path (--window) ---------
+	if (useWindow && s_gl && s_mirror && rec)
+	{
+		s_gl->loseContext();
+		const WW3DErrorType lost = WW3D::Begin_Render(true, true, Vector3(48.0f / 255.0f, 64.0f / 255.0f, 80.0f / 255.0f));
+		check(lost == WW3D_ERROR_GENERIC && s_gl->status() == rb::STATUS_OK && s_gl->stats().contextRecoveries == 1,
+			"after a driver reset WW3D::Begin_Render resets the device (DX8Wrapper::Reset_Device) and skips the frame; the context is replaced");
+		std::vector<uint8_t> again(rgba.size()), front;
+		bool drawn = WW3D::Begin_Render(true, true, Vector3(48.0f / 255.0f, 64.0f / 255.0f, 80.0f / 255.0f)) == WW3D_ERROR_OK
+			&& WW3D::Render(scene, camera) == WW3D_ERROR_OK && WW3D::End_Render(true) == WW3D_ERROR_OK
+			&& rec->readPixels(rec->renderTarget(), again.data(), kSize, kSize);
+		int fw = 0, fh = 0;
+		drawn = drawn && glWindow && glWindow->readFront(front, fw, fh);
+		check(drawn && again == glTrilinear && s_mirror->lastRead(0) == trilinear && front == again,
+			"the next frame is drawn and presented again: equal to the frame before the loss (GL and software), the window shows it");
+		const rb::GLStats st = s_gl->stats();
+		check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0 && st.programFailures == 0 && st.transferFailures == 0
+				&& st.invalidDraws == 0 && st.unsupportedDraws == 0 && s_mirror->mismatches() == 0,
+			"no GL error, message, shader log or refused draw after the recovery; GL and software still answer alike");
+	}
 #endif
 
 	// --- 5. Outputs and pins ------------------------------------------------------------
@@ -1179,6 +1236,14 @@ int main(int argc, char **argv)
 	assets->Free_Assets();
 	delete assets;
 	check(WW3D::Shutdown() == WW3D_ERROR_OK, "WW3D::Shutdown");
+#if defined(RTS_WW3D2_RENDER_GL)
+	if (glWindow)
+	{
+		glWindow.reset();
+		check(d3d8shim::glWindowFor(window) == nullptr, "the GL window is destroyed");
+	}
+	else
+#endif
 	check(d3d8shim::destroyWindow(window), "the window is destroyed");
 	ww3d2_render::engineShutdown();
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);

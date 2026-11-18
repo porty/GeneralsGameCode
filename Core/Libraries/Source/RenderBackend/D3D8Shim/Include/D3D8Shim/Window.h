@@ -42,6 +42,7 @@
 #include "windows.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace d3d8shim
 {
@@ -62,6 +63,20 @@ struct WindowState
 };
 /// WINDOW's state (false when it is not one createWindow made).
 bool windowState(HWND window, WindowState &out);
+
+/// The platform layer's window behind WINDOW changed: its client area is
+/// now WIDTH x HEIGHT (a user's resize, a fullscreen switch). Changes the
+/// state GetClientRect and GetWindowRect answer; no listener is called.
+/// False when WINDOW is not one createWindow made or the size is negative.
+bool setClientSize(HWND window, int width, int height);
+
+/// Called after SetWindowPos changed WINDOW's position or size (the engine
+/// sizing its window to the resolution: DX8Wrapper::Set_Render_Device), with
+/// the new state, outside the shim's lock: the platform layer moves and
+/// sizes its real window to follow. One listener per window; an empty one
+/// removes it. False when WINDOW is not one createWindow made.
+using WindowListener = std::function<void(HWND window, const WindowState &state)>;
+bool setWindowListener(HWND window, WindowListener listener);
 
 /// The desktop's (and its monitor's) size: the adapter's current mode.
 void desktopSize(int &width, int &height);

@@ -11,10 +11,10 @@
 # golden file is writable too; it must be a plain file with one name. With
 # --texture-footprint BUDGET the test measures the archives' textures against
 # BUDGET bytes instead of rendering (retail_render.cpp), isolated the same way.
-# --gl and --any-driver are passed on to the test (ww3d2_render.cpp: the frame
-# on a GL device as well).
+# --gl, --window and --any-driver are passed on to the test (ww3d2_render.cpp:
+# the frame on a GL device as well, in the shim's SDL3 / OpenGL window).
 #
-#   retail_render.sh zh|generals EXE ROOT GOLDEN OUT [--update | --texture-footprint BUDGET] [--gl [--any-driver]]
+#   retail_render.sh zh|generals EXE ROOT GOLDEN OUT [--update | --texture-footprint BUDGET] [--gl | --window] [--any-driver]
 set -u
 game=$1 exe=$2 root=$3 golden=$4 out=$5
 shift 5
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 	--texture-footprint)
 		budget=${2:?retail_render: --texture-footprint needs a budget}
 		shift ;;
-	--gl | --any-driver) extra="$extra $1" ;;
+	--gl | --window | --any-driver) extra="$extra $1" ;;
 	*) echo "retail_render: unknown argument $1"; exit 2 ;;
 	esac
 	shift

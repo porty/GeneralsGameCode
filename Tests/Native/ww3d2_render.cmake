@@ -87,7 +87,7 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
  # (retail_<game>_ww3d2_gl_<model>). 77 without a GL context.
  if(TARGET rts_render_backend_gl)
   target_compile_definitions(${exe} PRIVATE RTS_WW3D2_RENDER_GL)
-  target_link_libraries(${exe} PRIVATE rts_render_backend_gl SDL3::SDL3)
+  target_link_libraries(${exe} PRIVATE rts_d3d8_shim_gl rts_render_backend_gl SDL3::SDL3)
   add_test(NAME native_retail_${game}_ww3d2_render_gl
    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${model_game} $<TARGET_FILE:${exe}>
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_gl ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
@@ -95,6 +95,18 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
   set_tests_properties(native_retail_${game}_ww3d2_render_gl PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_ww3d2_ubsan};LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
    FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+  # The same in the shim's SDL3 / OpenGL window (hidden): the window shows the
+  # presented frame, and a lost context is recovered by WW3D::Begin_Render's
+  # own reset. Zero Hour only (the path is the same code in both games).
+  if(game STREQUAL "zh")
+   add_test(NAME native_retail_${game}_ww3d2_render_window
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${model_game} $<TARGET_FILE:${exe}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_window ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_window_out --window)
+   set_tests_properties(native_retail_${game}_ww3d2_render_window PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_ww3d2_ubsan};LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+    FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+  endif()
  endif()
 endfunction()
 

@@ -34,6 +34,16 @@ if(TARGET rts_d3d8_shim)
   set_tests_properties(native_d3d8_shim_composite_gl PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
    ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The shim's SDL3 / OpenGL window (D3D8Shim/GLWindow.h): CreateDevice for
+  # its HWND presents into it, resizes both ways, a reset to the new size, a
+  # lost context recovered through TestCooperativeLevel / Reset; hidden, on
+  # SDL's offscreen driver. 77 without a GL context.
+  add_executable(native_d3d8_shim_gl_window_test d3d8_shim_gl_window.cpp)
+  target_link_libraries(native_d3d8_shim_gl_window_test PRIVATE rts_d3d8_shim_gl)
+  add_test(NAME native_d3d8_shim_gl_window COMMAND native_d3d8_shim_gl_window_test)
+  set_tests_properties(native_d3d8_shim_gl_window PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+   ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  endif()
 
  # The retail shaders: every compiled .pso / .vso of the archives passes the

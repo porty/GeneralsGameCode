@@ -77,6 +77,7 @@ struct GLStats
 	uint32_t bufferUploads;			// buffer ranges uploaded
 	uint32_t readbacks;				// render target levels read back
 	uint32_t transferFailures;		// uploads and read-backs GL reported an error for (kept dirty; what needed them abandoned)
+	uint32_t contextRecoveries;		// lost contexts replaced by reset() (every GL object again from the CPU storage)
 	uint32_t glErrors;				// glGetError reports (checked after every call with GLDeviceOptions::debug)
 	uint32_t debugMessages;			// KHR_debug messages of high or medium severity
 	uint32_t debugMessagesLow;		// of low severity or notifications
@@ -127,6 +128,10 @@ public:
 	/// Whether ARB_clip_control (the 0..1 depth range) is in use, DXT goes to GL compressed.
 	virtual bool usesClipControl() const = 0;
 	virtual bool usesNativeDxt() const = 0;
+	/// Whether the context reports driver resets (it asked for reset
+	/// notification and the driver granted it): status() can only see a
+	/// reset then.
+	virtual bool usesResetNotification() const = 0;
 	/// Programs in the cache.
 	virtual size_t programCount() const = 0;
 	/// The debug device's messages: GL errors, KHR_debug messages, non-empty
@@ -145,6 +150,9 @@ public:
 	/// the cache entry) throws std::bad_alloc, as a failed allocation there
 	/// would.
 	virtual void injectAllocationFailure(uint32_t skip) = 0;
+	/// As if the driver had reported a reset of the context: status() says
+	/// STATUS_NOT_RESET until reset() has replaced the context.
+	virtual void loseContext() = 0;
 };
 
 /// A GL device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a D24S8

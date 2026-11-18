@@ -2668,6 +2668,50 @@ void testProgramNames(Kind k)
 	s_label.clear();
 }
 
+/// GL-only: a lost context (simulated: loseContext, as a driver reset
+/// reported through glGetGraphicsResetStatus) makes status() NOT_RESET;
+/// reset() replaces the context and rebuilds every GL object from the CPU
+/// storage: the same texture and buffer handles draw the same image.
+void testContextLoss(Kind k)
+{
+	std::printf("-- %s: a lost context recovered by reset()\n", kindName(k));
+	s_label = kindName(k);
+	std::unique_ptr<GLDevice> d = createGLDevice(8, 8, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(k));
+	std::printf("     reset notification: %s\n", d->usesResetNotification() ? "granted" : "not granted (resets go unreported)");
+	std::vector<uint32_t> texels(16);
+	for (uint32_t i = 0; i < 16; ++i)
+		texels[i] = 0xff000000u | (i * 0x101010u) | (i & 1 ? 0xff0000u : 0);
+	const TextureHandle t = makeTexture(*d, 4, 4, texels);
+	struct V { float x, y, z, rhw; uint32_t c; float u, v; };
+	const V q[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffffffff, 0, 0 }, { 7.5f, -0.5f, 0.5f, 1, 0xffffffff, 1, 0 },
+		{ -0.5f, 7.5f, 0.5f, 1, 0xffffffff, 0, 1 }, { 7.5f, 7.5f, 0.5f, 1, 0xffffffff, 1, 1 } };
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(q), USAGE_WRITEONLY, kTLT, POOL_MANAGED });
+	std::memcpy(d->lockBuffer(vb, 0, 0, 0), q, sizeof(q));
+	d->unlockBuffer(vb);
+	auto draw = [&] {
+		d->setRenderState(RS_LIGHTING, 0);
+		d->setRenderState(RS_CULLMODE, CULL_NONE);
+		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+		d->setTexture(0, t);
+		d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d->setFvf(kTLT);
+		d->setStreamSource(0, vb, sizeof(V));
+		d->drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+		return read(*d);
+	};
+	const Image before = draw();
+	check(d->status() == STATUS_OK, "status() OK before");
+	d->loseContext();
+	check(d->status() == STATUS_NOT_RESET, "a lost context: status() NOT_RESET");
+	const PresentParams p = { 8, 8, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr };
+	check(d->reset(p) && d->status() == STATUS_OK && d->stats().contextRecoveries == 1, "reset() replaces the context: status() OK");
+	const Image after = draw();
+	check(compare(before, after).pixels == 0 && countPixels(after, 0xff000000) < 64,
+		"the texture and vertex buffer created before the loss draw the same image after the reset");
+	check(d->stats().glErrors == 0 && d->stats().debugMessages == 0, "no GL error or debug message");
+	s_label.clear();
+}
+
 // --- A lock written from another thread across frames (Device.h) ---------------------
 
 void testLockAcrossThreads(Kind k)
@@ -2928,6 +2972,8 @@ int main(int argc, char **argv)
 		testTransfers(k);
 	for (Kind k : s_glKinds)
 		testProgramNames(k);
+	for (Kind k : s_glKinds)
+		testContextLoss(k);
 	for (Kind k : s_glKinds)
 		testLockAcrossThreads(k);
 	testPresentToWindow();

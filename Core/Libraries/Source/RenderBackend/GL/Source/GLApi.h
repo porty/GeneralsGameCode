@@ -337,9 +337,11 @@ enum : GLenum
 	X(void, UniformMatrix3fv, (GLint l, GLsizei n, GLboolean t, const GLfloat *v), (l, n, t, v)) \
 	X(void, UniformMatrix4fv, (GLint l, GLsizei n, GLboolean t, const GLfloat *v), (l, n, t, v))
 
-// Optional: GL 4.5 / ARB_clip_control, GL 4.3 / KHR_debug (null when absent).
+// Optional: GL 4.5 / ARB_clip_control, GL 4.3 / KHR_debug, GL 4.5 /
+// KHR_robustness (null when absent).
 #define RB_GL_OPTIONAL_FUNCTIONS(X) \
 	X(void, ClipControl, (GLenum o, GLenum d), (o, d)) \
+	X(GLenum, GetGraphicsResetStatus, (), ()) \
 	X(void, DebugMessageCallback, (GLDEBUGPROC cb, const void *user), (cb, user)) \
 	X(void, DebugMessageControl, (GLenum s, GLenum t, GLenum sev, GLsizei n, const GLuint *ids, GLboolean e), (s, t, sev, n, ids, e))
 

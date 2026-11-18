@@ -317,6 +317,17 @@ public:
 	/// The context, the entry points, the caps; then the first reset. WHY
 	/// says what failed.
 	bool create(uint32_t width, uint32_t height, const Caps *caps, std::string &why);
+	/// SDL's attributes for the context (RESETNOTIFICATION: ask for driver
+	/// reset reports).
+	void setContextAttributes(bool resetNotification);
+	/// The context on m_window, its entry points and the device's own GL
+	/// objects; contextDown deletes them and the context (and every
+	/// resource's GL name; their CPU storage stays).
+	bool contextUp(std::string &why);
+	void contextDown();
+	/// A lost context replaced: contextDown, contextUp, every resource's GL
+	/// object again from its CPU storage.
+	bool recover();
 
 	// --- GLDevice ---
 	const GLStats &stats() const override { m_stats.glErrors = m_gl.errors; return m_stats; }
@@ -343,6 +354,7 @@ public:
 	std::string version() const override { return m_version; }
 	bool usesClipControl() const override { return m_clipControl; }
 	bool usesNativeDxt() const override { return m_nativeDxt; }
+	bool usesResetNotification() const override { return m_resetNotification; }
 	size_t programCount() const override { return m_programs.size(); }
 	std::vector<std::string> messages() const override { return std::vector<std::string>(m_messages.begin(), m_messages.end()); }
 	void finish() override { current(); m_gl.Finish(); }
@@ -389,6 +401,12 @@ public:
 	// --- Lifetime (SoftwareDevice.cpp's reset, step for step) ---
 	bool reset(const PresentParams &params) override
 	{
+		if (m_lost)
+		{
+			if (!recover())
+				return false;
+			m_lost = false;
+		}
 		if (params.backBufferWidth == 0 || params.backBufferHeight == 0 || !canEncode(params.backBufferFormat)
 			|| (params.depthFormat != ZFMT_UNKNOWN && !supportsDepthFormat(params.depthFormat)))
 			return false;
@@ -432,7 +450,24 @@ public:
 		setDefaultState();
 		return true;
 	}
-	DeviceStatus status() override { return STATUS_OK; }
+	/// D3D8's TestCooperativeLevel: a driver reset (reported on a context
+	/// with reset notification, or simulated by loseContext) makes the
+	/// device lost until reset() rebuilds it (D3DERR_DEVICENOTRESET: it can
+	/// be reset at once).
+	DeviceStatus status() override
+	{
+		if (!m_lost && m_resetNotification && m_gl.GetGraphicsResetStatus.loaded())
+		{
+			current();
+			if (m_gl.GetGraphicsResetStatus() != GL_NO_ERROR)
+			{
+				m_lost = true;
+				note("the GL context was reset by the driver");
+			}
+		}
+		return m_lost ? STATUS_NOT_RESET : STATUS_OK;
+	}
+	void loseContext() override { m_lost = true; }
 	void beginScene() override {}
 	void endScene() override {}
 	void present() override;
@@ -764,6 +799,7 @@ private:
 	std::unordered_map<std::string, Program> m_programs;
 	std::deque<std::string> m_messages;
 	std::string m_injectName;
+	bool m_lost = false, m_resetNotification = false;
 	int64_t m_allocationFailureIn = -1;
 
 	std::vector<std::unique_ptr<Texture>> m_textures;
@@ -834,20 +870,9 @@ bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std
 		}
 		m_videoInit = true;
 	}
-	SDL_GL_ResetAttributes();
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-	int flags = m_options.debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0;
-#if defined(__APPLE__)
-	flags |= SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG;
-#endif
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, flags);
-	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
 	if (!m_window)
 	{
+		setContextAttributes(true);
 		// Rendering goes to framebuffer objects: the window only carries the
 		// context.
 		m_window = SDL_CreateWindow("rb_gl", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
@@ -859,7 +884,72 @@ bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std
 		}
 		m_ownWindow = true;
 	}
+	if (!contextUp(why))
+		return false;
+	m_caps = caps ? *caps : softwareDefaultCaps();
+	GLint maxTexture = 0, max3d = 0, maxCube = 0;
+	m_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
+	m_gl.GetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &max3d);
+	m_gl.GetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &maxCube);
+	m_caps.maxTextureWidth = std::min<unsigned>(m_caps.maxTextureWidth, unsigned(std::max(1, std::min(maxTexture, maxCube))));
+	m_caps.maxTextureHeight = std::min<unsigned>(m_caps.maxTextureHeight, unsigned(std::max(1, std::min(maxTexture, maxCube))));
+	m_caps.maxVolumeExtent = std::min<unsigned>(m_caps.maxVolumeExtent, unsigned(std::max(1, max3d)));
+	std::memset(&m_adapter, 0, sizeof(m_adapter));
+	std::snprintf(m_adapter.driver, sizeof(m_adapter.driver), "rb_gl");
+	std::snprintf(m_adapter.description, sizeof(m_adapter.description), "Render backend OpenGL (%s)", m_renderer.c_str());
+	m_adapter.vendorId = 0;	// as the software device: getChipset classifies by caps
+	m_adapter.driverVersion = 1;
+
+	m_textures.emplace_back();	// handle 0 is null
+	m_buffers.emplace_back();
+	m_shaders.emplace_back();
+	setDefaultState();
+	PresentParams p = {};
+	p.backBufferWidth = width;
+	p.backBufferHeight = height;
+	p.backBufferFormat = FMT_A8R8G8B8;
+	p.depthFormat = ZFMT_D24S8;
+	p.windowed = true;
+	p.window = m_options.window;
+	if (!reset(p))
+	{
+		why = "the back buffer (" + std::to_string(width) + "x" + std::to_string(height) + ")";
+		return false;
+	}
+	return true;
+}
+
+void GLDeviceImpl::setContextAttributes(bool resetNotification)
+{
+	SDL_GL_ResetAttributes();
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+	int flags = m_options.debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0;
+#if defined(__APPLE__)
+	flags |= SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG;
+#endif
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, flags);
+	// A driver reset is reported (glGetGraphicsResetStatus: status()) on a
+	// context that asks for it.
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, resetNotification ? SDL_GL_CONTEXT_RESET_LOSE_CONTEXT : SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
+	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+}
+
+bool GLDeviceImpl::contextUp(std::string &why)
+{
+	setContextAttributes(true);
 	m_context = SDL_GL_CreateContext(m_window);
+	m_resetNotification = m_context != nullptr;
+	if (!m_context)
+	{
+		// Without reset notification (a driver without the robustness
+		// extensions): a reset then goes unreported.
+		setContextAttributes(false);
+		m_context = SDL_GL_CreateContext(m_window);
+	}
 	if (!m_context)
 	{
 		why = std::string("GL 3.3 core context: ") + SDL_GetError();
@@ -929,20 +1019,6 @@ bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std
 		}
 	}
 
-	m_caps = caps ? *caps : softwareDefaultCaps();
-	GLint maxTexture = 0, max3d = 0, maxCube = 0;
-	m_gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
-	m_gl.GetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &max3d);
-	m_gl.GetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &maxCube);
-	m_caps.maxTextureWidth = std::min<unsigned>(m_caps.maxTextureWidth, unsigned(std::max(1, std::min(maxTexture, maxCube))));
-	m_caps.maxTextureHeight = std::min<unsigned>(m_caps.maxTextureHeight, unsigned(std::max(1, std::min(maxTexture, maxCube))));
-	m_caps.maxVolumeExtent = std::min<unsigned>(m_caps.maxVolumeExtent, unsigned(std::max(1, max3d)));
-	std::memset(&m_adapter, 0, sizeof(m_adapter));
-	std::snprintf(m_adapter.driver, sizeof(m_adapter.driver), "rb_gl");
-	std::snprintf(m_adapter.description, sizeof(m_adapter.description), "Render backend OpenGL (%s)", m_renderer.c_str());
-	m_adapter.vendorId = 0;	// as the software device: getChipset classifies by caps
-	m_adapter.driverVersion = 1;
-
 	m_gl.GenVertexArrays(1, &m_vao);
 	m_gl.BindVertexArray(m_vao);
 	m_gl.GenBuffers(1, &m_upBuffer);
@@ -984,57 +1060,91 @@ bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std
 	m_gl.drainErrors("device setup");
 	if (m_gl.errors)
 		note("GL errors during setup: %s", m_gl.firstError);
+	return true;
+}
 
-	m_textures.emplace_back();	// handle 0 is null
-	m_buffers.emplace_back();
-	m_shaders.emplace_back();
-	setDefaultState();
-	PresentParams p = {};
-	p.backBufferWidth = width;
-	p.backBufferHeight = height;
-	p.backBufferFormat = FMT_A8R8G8B8;
-	p.depthFormat = ZFMT_D24S8;
-	p.windowed = true;
-	p.window = m_options.window;
-	if (!reset(p))
+void GLDeviceImpl::contextDown()
+{
+	if (!m_context)
+		return;
+	current();
+	for (auto &t : m_textures)
+		if (t)
+			releaseGL(*t);
+	for (auto &b : m_buffers)
+		if (b && b->name)
+		{
+			m_gl.DeleteBuffers(1, &b->name);
+			b->name = 0;
+		}
+	for (auto &p : m_programs)
+		if (p.second.id)
+			m_gl.DeleteProgram(p.second.id);
+	m_programs.clear();
+	if (m_vao)
+		m_gl.DeleteVertexArrays(1, &m_vao);
+	if (m_upBuffer)
+		m_gl.DeleteBuffers(1, &m_upBuffer);
+	if (m_drawFbo)
+		m_gl.DeleteFramebuffers(1, &m_drawFbo);
+	if (m_readFbo)
+		m_gl.DeleteFramebuffers(1, &m_readFbo);
+	if (m_samplers[0])
+		m_gl.DeleteSamplers(MAX_TEXTURE_STAGES, m_samplers);
+	if (m_magSamplers[0])
+		m_gl.DeleteSamplers(MAX_TEXTURE_STAGES, m_magSamplers);
+	m_vao = m_upBuffer = m_drawFbo = m_readFbo = 0;
+	std::memset(m_samplers, 0, sizeof(m_samplers));
+	std::memset(m_magSamplers, 0, sizeof(m_magSamplers));
+	m_fboColor = m_fboDepth = TextureHandle{ 0 };
+	if (m_gl.DebugMessageCallback.loaded() && m_options.debug)
+		m_gl.DebugMessageCallback(nullptr, nullptr);
+	SDL_GL_MakeCurrent(m_window, nullptr);
+	SDL_GL_DestroyContext(m_context);
+	m_context = nullptr;
+}
+
+bool GLDeviceImpl::recover()
+{
+	// A new context; every GL object again from the CPU storage (each level
+	// and buffer has one): textures upload when next used, render targets
+	// keep what the CPU last held of them (D3D8 loses default-pool contents
+	// with the device), buffers upload now.
+	contextDown();
+	std::string why;
+	if (!contextUp(why))
 	{
-		why = "the back buffer (" + std::to_string(width) + "x" + std::to_string(height) + ")";
+		note("context recovery failed: %s", why.c_str());
 		return false;
 	}
+	for (auto &t : m_textures)
+		if (t)
+		{
+			if (!allocateGL(*t))
+				return false;
+			for (Level &lv : t->levels)
+				lv.gpuDirty = false, lv.cpuDirty = true;
+		}
+	for (auto &b : m_buffers)
+		if (b)
+		{
+			const uint32_t mark = errorMark();
+			m_gl.GenBuffers(1, &b->name);
+			m_gl.BindBuffer(GL_ARRAY_BUFFER, b->name);
+			m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(b->desc.size), b->bytes.data(), GL_DYNAMIC_DRAW);
+			m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+			if (!transferDone(mark, "buffer recovery"))
+				return false;
+			b->dirtyBegin = b->dirtyEnd = 0;
+			b->orphan = false;
+		}
+	++m_stats.contextRecoveries;
 	return true;
 }
 
 GLDeviceImpl::~GLDeviceImpl()
 {
-	if (m_context)
-	{
-		current();
-		for (auto &t : m_textures)
-			if (t)
-				releaseGL(*t);
-		for (auto &b : m_buffers)
-			if (b && b->name)
-				m_gl.DeleteBuffers(1, &b->name);
-		for (auto &p : m_programs)
-			if (p.second.id)
-				m_gl.DeleteProgram(p.second.id);
-		if (m_vao)
-			m_gl.DeleteVertexArrays(1, &m_vao);
-		if (m_upBuffer)
-			m_gl.DeleteBuffers(1, &m_upBuffer);
-		if (m_drawFbo)
-			m_gl.DeleteFramebuffers(1, &m_drawFbo);
-		if (m_readFbo)
-			m_gl.DeleteFramebuffers(1, &m_readFbo);
-		if (m_samplers[0])
-			m_gl.DeleteSamplers(MAX_TEXTURE_STAGES, m_samplers);
-		if (m_magSamplers[0])
-			m_gl.DeleteSamplers(MAX_TEXTURE_STAGES, m_magSamplers);
-		if (m_gl.DebugMessageCallback.loaded() && m_options.debug)
-			m_gl.DebugMessageCallback(nullptr, nullptr);
-		SDL_GL_MakeCurrent(m_window, nullptr);
-		SDL_GL_DestroyContext(m_context);
-	}
+	contextDown();
 	if (m_ownWindow && m_window)
 		SDL_DestroyWindow(m_window);
 	if (m_videoInit)

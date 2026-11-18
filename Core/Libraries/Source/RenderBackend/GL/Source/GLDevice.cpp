@@ -1725,8 +1725,10 @@ void GLDeviceImpl::buildKey(PrimitiveType type, glsl::ProgramKey &k)
 			k.materialSource[i] = colorVertex && sources[i] == MCS_COLOR1 && (fvf & FVF_DIFFUSE) ? glsl::SRC_DIFFUSE
 				: colorVertex && sources[i] == MCS_COLOR2 && (fvf & FVF_SPECULAR) ? glsl::SRC_SPECULAR : glsl::SRC_MATERIAL;
 		k.localViewer = m_rs[RS_LOCALVIEWER] != 0;
-		k.normalize = m_rs[RS_NORMALIZENORMALS] != 0;
 	}
+	// The normal is normalized with lighting off too (camera-space normal and
+	// reflection vector generation read it), as the software device and Wine.
+	k.normalize = !pre && m_rs[RS_NORMALIZENORMALS] != 0;
 	k.specular = m_rs[RS_SPECULARENABLE] != 0;
 	k.fog = m_rs[RS_FOGENABLE] != 0;
 	if (k.fog)

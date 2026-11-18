@@ -1450,7 +1450,9 @@ void SoftwareDeviceImpl::transformVertex(const uint8_t *src, Vtx &o)
 			const float ld[3] = { l.diffuse.r, l.diffuse.g, l.diffuse.b };
 			for (int k = 0; k < 3; ++k)
 				d[k] += atten * (ma[k] * la[k] + (ndotl > 0.0f ? md[k] * ld[k] * ndotl : 0.0f));
-			if (specular && ndotl > 0.0f && m_material.power > 0.0f)
+			// No power-0 exception: pow(x, 0) is 1 (Wine's D3D8 path; only ddraw's
+			// legacy lighting skips a material power of 0).
+			if (specular && ndotl > 0.0f)
 			{
 				float h[3] = { L[0] + view[0], L[1] + view[1], L[2] + view[2] };
 				const float hl = std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);

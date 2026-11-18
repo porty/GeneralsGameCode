@@ -1186,6 +1186,79 @@ void sceneMipFiltering(Ctx &c)
 	}
 }
 
+/// NORMALIZENORMALS with lighting on and off (camera-space normal generation
+/// reads the normal either way), a world scale of 1/4; and specular with a
+/// material power of 0 (pow(x, 0) = 1: Wine's D3D8 lighting has no power-0
+/// exception, ddraw's legacy lighting has).
+void sceneNormalizeAndPower(Ctx &c)
+{
+	// Columns of an 8x1 texture; u = n.x / 2 + 1/2 (a COUNT2 texture matrix).
+	std::vector<uint32_t> cols(8);
+	for (uint32_t i = 0; i < 8; ++i)
+		cols[i] = 0xff000000u | (i * 0x20u) << 16 | (0xe0u - i * 0x20u);
+	struct NV { float x, y, z, nx, ny, nz; };
+	const NV quad[4] = { { -4, 4, 2, 0.6f, 0, -0.8f }, { 4, 4, 2, 0.6f, 0, -0.8f }, { -4, -4, 2, 0.6f, 0, -0.8f },
+		{ 4, -4, 2, 0.6f, 0, -0.8f } };
+	for (int lit = 0; lit < 2; ++lit)
+		for (int normalize = 0; normalize < 2; ++normalize)
+		{
+			Device &d = c.make(8, 8);
+			const TextureHandle t = makeTexture(d, 8, 1, cols);
+			d.setTexture(0, t);
+			d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+			d.setTextureStageState(0, TSS_ADDRESSU, TADDRESS_CLAMP);
+			d.setTextureStageState(0, TSS_TEXCOORDINDEX, TCI_CAMERASPACENORMAL);
+			Matrix4 m = Matrix4::identity();
+			m.m[0][0] = 0.5f, m.m[3][0] = 0.5f, m.m[1][1] = 0.0f, m.m[3][1] = 0.5f;	// (n, 1) * m: (u, v) = (n.x / 2 + 1/2, 1/2)
+			d.setTransform(TransformState(TS_TEXTURE0), m);
+			d.setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, TTFF_COUNT2);
+			Matrix4 world = Matrix4::identity();
+			world.m[0][0] = world.m[1][1] = world.m[2][2] = 0.25f;
+			d.setTransform(TS_WORLD, world);	// the quad (at 4 times the size) covers the target; normals scaled by 4
+			d.setRenderState(RS_LIGHTING, lit);
+			d.setRenderState(RS_NORMALIZENORMALS, normalize);
+			d.setFvf(FVF_XYZ | FVF_NORMAL);
+			d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, quad, sizeof(NV));
+			const Image img = c.snap(d);
+			// The world's scale of 1/4 makes the normal matrix 4: the normal (0.6,
+			// 0, -0.8) becomes (2.4, 0, -3.2): u = 1.7, clamped (column 7);
+			// normalized u = 0.8 (column 6).
+			const uint32_t want = cols[normalize ? 6 : 7];
+			char what[120];
+			std::snprintf(what, sizeof(what), "lighting %s, NORMALIZENORMALS %s: the camera-space normal %s (column %d)", lit ? "on" : "off",
+				normalize ? "on" : "off", normalize ? "normalized" : "as transformed", normalize ? 6 : 7);
+			check(countPixels(img, want) == 64, what);
+		}
+	// Specular, material power 0: a directional light at 37 degrees, n.h =
+	// 0.949; specular = material specular * light specular * 1.
+	for (int power = 0; power < 2; ++power)
+	{
+		Device &d = c.make(8, 8);
+		d.setRenderState(RS_LIGHTING, 1);
+		d.setRenderState(RS_SPECULARENABLE, 1);
+		d.setRenderState(RS_LOCALVIEWER, 0);
+		Material mat = {};
+		mat.diffuse = Color4{ 0, 0, 0, 1 };
+		mat.specular = Color4{ 0.25f, 0.25f, 0.25f, 1 };
+		mat.power = power ? 8.0f : 0.0f;
+		d.setMaterial(mat);
+		Light l = {};
+		l.type = LIGHT_DIRECTIONAL;
+		l.specular = Color4{ 1, 1, 1, 1 };
+		l.direction = Vec3{ 0.6f, 0, 0.8f };
+		d.setLight(0, l);
+		d.enableLight(0, true);
+		diffuseOnly(d);
+		const NV flat[4] = { { -1, 1, 0.5f, 0, 0, -1 }, { 1, 1, 0.5f, 0, 0, -1 }, { -1, -1, 0.5f, 0, 0, -1 }, { 1, -1, 0.5f, 0, 0, -1 } };
+		d.setFvf(FVF_XYZ | FVF_NORMAL);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, flat, sizeof(NV));
+		const Image img = c.snap(d);
+		// power 0: 0.25 * 1 = 0x40; power 8: 0.25 * 0.949^8 = 0.1647 = 0x2a.
+		const uint32_t want = power ? 0xff2a2a2a : 0xff404040;
+		check(countPixels(img, want) == 64, power ? "specular, material power 8: 0.25 * (n.h)^8" : "specular, material power 0: 0.25 * (n.h)^0 = 0.25");
+	}
+}
+
 /// MAXMIPLEVEL and SetLOD as a clamp of the computed level, per stage (the
 /// review's scenes): the ladder (drawMipLadder) in every mode, checked by hand
 /// on each backend; one texture on two stages with different MAXMIPLEVELs; a
@@ -2338,6 +2411,7 @@ int main(int argc, char **argv)
 	runScene("cube maps from generated coordinates, volume textures", sceneCubeAndVolume, kExact);
 	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
+	runScene("NORMALIZENORMALS lit and unlit, specular power 0", sceneNormalizeAndPower, kExact);
 	runScene("MAXMIPLEVEL and SetLOD: a clamp, per stage; 2D, cube and volume maps", sceneMipClamp, kExact);
 	runScene("32-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets32,
 		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software device's float blend" });

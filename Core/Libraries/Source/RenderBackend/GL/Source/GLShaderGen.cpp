@@ -280,7 +280,9 @@ std::string vertexProgram(const ProgramKey &k)
 			o.line("   d += atten * (ma.rgb * u_lightAmbient[%u].rgb + (ndotl > 0.0 ? md.rgb * u_lightDiffuse[%u].rgb * ndotl : vec3(0.0)));", i, i);
 			if (k.specular)
 			{
-				o.line("   if (ndotl > 0.0 && u_power > 0.0) {");
+				// No exception for a material power of 0 (pow(x, 0) = 1): Wine's
+				// D3D8 lighting has none; only ddraw's legacy lighting skips it.
+				o.line("   if (ndotl > 0.0) {");
 				o.line("    vec3 h = L + view; float hl = length(h);");
 				o.line("    if (hl > 0.0) { float ndoth = dot(n, h) / hl;"
 					" if (ndoth > 0.0) s += atten * ms.rgb * u_lightSpecular[%u].rgb * pow(ndoth, u_power); }", i);

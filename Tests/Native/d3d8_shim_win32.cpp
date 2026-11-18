@@ -16,6 +16,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,11 @@ void windows(const char *argv0)
 	check(SetWindowPos(w, nullptr, 0, 0, -5, 10, SWP_NOZORDER) && d3d8shim::windowState(w, s) && s.width == 0 && s.height == 10 && s.topmost,
 		"a negative size is 0; SWP_NOZORDER keeps the order");
 	check(GetWindowRect(w, &r) && r.left == 0 && r.right == 0 && r.bottom == 10, "GetWindowRect: the window at its position");
+	check(SetWindowPos(w, nullptr, 112, 84, 800, 600, SWP_NOZORDER) && GetWindowRect(w, &r) && r.left == 112 && r.top == 84 && r.right == 912
+			&& r.bottom == 684,
+		"GetWindowRect: position and size (112, 84, 912, 684)");
+	check(SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE) && d3d8shim::windowState(w, s) && !s.topmost && s.x == 112,
+		"HWND_NOTOPMOST takes the window out of the topmost band");
 	const HMONITOR m = MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY);
 	MONITORINFO mi = {};
 	check(m != nullptr && !GetMonitorInfoA(m, &mi), "GetMonitorInfo needs cbSize");
@@ -98,10 +104,243 @@ void windows(const char *argv0)
 	check(InterlockedExchangePointer(&slot, &one) == nullptr && slot == &one, "InterlockedExchangePointer returns the old value");
 	check(InterlockedCompareExchangePointer(&slot, &two, nullptr) == &one && slot == &one, "InterlockedCompareExchangePointer: no exchange on a mismatch");
 	check(InterlockedCompareExchangePointer(&slot, &two, &one) == &one && slot == &two, "InterlockedCompareExchangePointer: exchange on a match");
+	// GetLocalTime against the C library's local time read around it (equal
+	// to one of the two readings: a second boundary may pass between them).
 	SYSTEMTIME st = {};
+	const std::time_t before = std::time(nullptr);
 	GetLocalTime(&st);
-	check(st.wYear >= 2026 && st.wMonth >= 1 && st.wMonth <= 12 && st.wDay >= 1 && st.wDay <= 31 && st.wDayOfWeek <= 6 && st.wMilliseconds < 1000,
-		"GetLocalTime: a calendar time");
+	const std::time_t after = std::time(nullptr);
+	bool sameTime = false;
+	for (std::time_t t : { before, after })
+	{
+		std::tm tm = {};
+		localtime_r(&t, &tm);
+		sameTime = sameTime || (st.wYear == tm.tm_year + 1900 && st.wMonth == tm.tm_mon + 1 && st.wDay == tm.tm_mday && st.wDayOfWeek == tm.tm_wday
+			&& st.wHour == tm.tm_hour && st.wMinute == tm.tm_min && st.wSecond == tm.tm_sec);
+	}
+	check(sameTime && st.wMilliseconds < 1000, "GetLocalTime: the local calendar time (year to second, day of the week)");
+}
+
+/// Every glyph of the built-in font, ' ' to '~' (BitmapFont.cpp's table,
+/// copied: a change to the font's pixels must change this reference too).
+const char *const kFont[95] = {
+	"..... ..... ..... ..... ..... ..... ..... ..... .....",
+	"..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#.. ..... .....",
+	".#.#. .#.#. .#.#. ..... ..... ..... ..... ..... .....",
+	".#.#. .#.#. ##### .#.#. ##### .#.#. .#.#. ..... .....",
+	"..#.. .#### #.#.. .###. ..#.# ####. ..#.. ..... .....",
+	"##... ##..# ...#. ..#.. .#... #..## ...## ..... .....",
+	".##.. #..#. #.#.. .#... #.#.# #..#. .##.# ..... .....",
+	"..#.. ..#.. .#... ..... ..... ..... ..... ..... .....",
+	"...#. ..#.. .#... .#... .#... ..#.. ...#. ..... .....",
+	".#... ..#.. ...#. ...#. ...#. ..#.. .#... ..... .....",
+	"..... ..#.. #.#.# .###. #.#.# ..#.. ..... ..... .....",
+	"..... ..#.. ..#.. ##### ..#.. ..#.. ..... ..... .....",
+	"..... ..... ..... ..... ..... .##.. ..#.. .#... .....",
+	"..... ..... ..... ##### ..... ..... ..... ..... .....",
+	"..... ..... ..... ..... ..... .##.. .##.. ..... .....",
+	"..... ....# ...#. ..#.. .#... #.... ..... ..... .....",
+	".###. #...# #..## #.#.# ##..# #...# .###. ..... .....",
+	"..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###. ..... .....",
+	".###. #...# ....# ...#. ..#.. .#... ##### ..... .....",
+	"##### ...#. ..#.. ...#. ....# #...# .###. ..... .....",
+	"...#. ..##. .#.#. #..#. ##### ...#. ...#. ..... .....",
+	"##### #.... ####. ....# ....# #...# .###. ..... .....",
+	"..##. .#... #.... ####. #...# #...# .###. ..... .....",
+	"##### ....# ...#. ..#.. .#... .#... .#... ..... .....",
+	".###. #...# #...# .###. #...# #...# .###. ..... .....",
+	".###. #...# #...# .#### ....# ...#. .##.. ..... .....",
+	"..... .##.. .##.. ..... .##.. .##.. ..... ..... .....",
+	"..... .##.. .##.. ..... .##.. ..#.. .#... ..... .....",
+	"...#. ..#.. .#... #.... .#... ..#.. ...#. ..... .....",
+	"..... ..... ##### ..... ##### ..... ..... ..... .....",
+	".#... ..#.. ...#. ....# ...#. ..#.. .#... ..... .....",
+	".###. #...# ....# ...#. ..#.. ..... ..#.. ..... .....",
+	".###. #...# ....# .##.# #.#.# #.#.# .###. ..... .....",
+	".###. #...# #...# #...# ##### #...# #...# ..... .....",
+	"####. #...# #...# ####. #...# #...# ####. ..... .....",
+	".###. #...# #.... #.... #.... #...# .###. ..... .....",
+	"###.. #..#. #...# #...# #...# #..#. ###.. ..... .....",
+	"##### #.... #.... ####. #.... #.... ##### ..... .....",
+	"##### #.... #.... ####. #.... #.... #.... ..... .....",
+	".###. #...# #.... #.### #...# #...# .#### ..... .....",
+	"#...# #...# #...# ##### #...# #...# #...# ..... .....",
+	".###. ..#.. ..#.. ..#.. ..#.. ..#.. .###. ..... .....",
+	"..### ...#. ...#. ...#. ...#. #..#. .##.. ..... .....",
+	"#...# #..#. #.#.. ##... #.#.. #..#. #...# ..... .....",
+	"#.... #.... #.... #.... #.... #.... ##### ..... .....",
+	"#...# ##.## #.#.# #.#.# #...# #...# #...# ..... .....",
+	"#...# #...# ##..# #.#.# #..## #...# #...# ..... .....",
+	".###. #...# #...# #...# #...# #...# .###. ..... .....",
+	"####. #...# #...# ####. #.... #.... #.... ..... .....",
+	".###. #...# #...# #...# #.#.# #..#. .##.# ..... .....",
+	"####. #...# #...# ####. #.#.. #..#. #...# ..... .....",
+	".#### #.... #.... .###. ....# ....# ####. ..... .....",
+	"##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#.. ..... .....",
+	"#...# #...# #...# #...# #...# #...# .###. ..... .....",
+	"#...# #...# #...# #...# #...# .#.#. ..#.. ..... .....",
+	"#...# #...# #...# #.#.# #.#.# #.#.# .#.#. ..... .....",
+	"#...# #...# .#.#. ..#.. .#.#. #...# #...# ..... .....",
+	"#...# #...# #...# .#.#. ..#.. ..#.. ..#.. ..... .....",
+	"##### ....# ...#. ..#.. .#... #.... ##### ..... .....",
+	".###. .#... .#... .#... .#... .#... .###. ..... .....",
+	"..... #.... .#... ..#.. ...#. ....# ..... ..... .....",
+	".###. ...#. ...#. ...#. ...#. ...#. .###. ..... .....",
+	"..#.. .#.#. #...# ..... ..... ..... ..... ..... .....",
+	"..... ..... ..... ..... ..... ..... ..... ##### .....",
+	".#... ..#.. ...#. ..... ..... ..... ..... ..... .....",
+	"..... ..... .###. ....# .#### #...# .#### ..... .....",
+	"#.... #.... #.##. ##..# #...# #...# ####. ..... .....",
+	"..... ..... .###. #.... #.... #...# .###. ..... .....",
+	"....# ....# .##.# #..## #...# #...# .#### ..... .....",
+	"..... ..... .###. #...# ##### #.... .###. ..... .....",
+	"..##. .#..# .#... ###.. .#... .#... .#... ..... .....",
+	"..... ..... .#### #...# #...# #...# .#### ....# .###.",
+	"#.... #.... #.##. ##..# #...# #...# #...# ..... .....",
+	"..#.. ..... .##.. ..#.. ..#.. ..#.. .###. ..... .....",
+	"...#. ..... ..##. ...#. ...#. ...#. ...#. #..#. .##..",
+	"#.... #.... #..#. #.#.. ##... #.#.. #..#. ..... .....",
+	".##.. ..#.. ..#.. ..#.. ..#.. ..#.. .###. ..... .....",
+	"..... ..... ##.#. #.#.# #.#.# #...# #...# ..... .....",
+	"..... ..... #.##. ##..# #...# #...# #...# ..... .....",
+	"..... ..... .###. #...# #...# #...# .###. ..... .....",
+	"..... ..... ####. #...# #...# #...# ####. #.... #....",
+	"..... ..... .#### #...# #...# #...# .#### ....# ....#",
+	"..... ..... #.##. ##..# #.... #.... #.... ..... .....",
+	"..... ..... .###. #.... .###. ....# ####. ..... .....",
+	".#... .#... ###.. .#... .#... .#..# ..##. ..... .....",
+	"..... ..... #...# #...# #...# #..## .##.# ..... .....",
+	"..... ..... #...# #...# #...# .#.#. ..#.. ..... .....",
+	"..... ..... #...# #...# #.#.# #.#.# .#.#. ..... .....",
+	"..... ..... #...# .#.#. ..#.. .#.#. #...# ..... .....",
+	"..... ..... #...# #...# #...# #...# .#### ....# .###.",
+	"..... ..... ##### ...#. ..#.. .#... ##### ..... .....",
+	"...#. ..#.. ..#.. .#... ..#.. ..#.. ...#. ..... .....",
+	"..#.. ..#.. ..#.. ..#.. ..#.. ..#.. ..#.. ..... .....",
+	".#... ..#.. ..#.. ...#. ..#.. ..#.. .#... ..... .....",
+	"..... ..... .#... #.#.# ...#. ..... ..... ..... .....",
+};
+
+/// Glyph CH's pixel at (COL, ROW) in the reference table.
+bool fontPixel(int ch, int col, int row)
+{
+	return col >= 0 && col < 5 && row >= 0 && row < 9 && kFont[ch - 0x20][row * 6 + col] == '#';
+}
+
+struct Dib
+{
+	HBITMAP bitmap = nullptr;
+	uint8_t *bits = nullptr;
+	int stride = 0;
+};
+
+Dib makeDib(int width, int height, int bitCount)
+{
+	BITMAPINFOHEADER bi = {};
+	bi.biSize = sizeof(bi);
+	bi.biWidth = width;
+	bi.biHeight = height;	// negative: top-down
+	bi.biPlanes = 1;
+	bi.biBitCount = WORD(bitCount);
+	bi.biCompression = BI_RGB;
+	Dib d;
+	d.bitmap = CreateDIBSection(nullptr, reinterpret_cast<const BITMAPINFO *>(&bi), DIB_RGB_COLORS, reinterpret_cast<void **>(&d.bits), nullptr, 0);
+	d.stride = (width * bitCount / 8 + 3) & ~3;
+	return d;
+}
+
+/// The batch 35 review's surviving GDI mutants: every glyph pixel against
+/// the reference table, the bold column, bottom-up sections, the 32-bit
+/// alpha byte, positive heights, the OPAQUE box.
+void gdiExact()
+{
+	const uint32_t objectsBefore = d3d8shim::gdiObjectCount();
+	const HDC dc = CreateCompatibleDC(nullptr);
+	const HFONT font = CreateFontA(-9, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	// A 32-bit top-down section larger than a cell (8 x 12): OPAQUE fills
+	// the cell box only (advance 6 x height 10), white text on black.
+	Dib d = makeDib(8, -12, 32);
+	const HGDIOBJ oldBitmap = SelectObject(dc, d.bitmap);
+	const HGDIOBJ oldFont = SelectObject(dc, font);
+	SetBkColor(dc, RGB(0, 0, 0));
+	SetTextColor(dc, RGB(255, 255, 255));
+	int wrong = 0, wrongAlpha = 0, wrongBox = 0;
+	std::string first;
+	for (int ch = 0x20; ch < 0x7f; ++ch)
+	{
+		std::memset(d.bits, 0x55, size_t(d.stride) * 12);
+		const wchar_t c = wchar_t(ch);
+		ExtTextOutW(dc, 0, 0, 0, nullptr, &c, 1, nullptr);
+		for (int y = 0; y < 12; ++y)
+			for (int x = 0; x < 8; ++x)
+			{
+				const uint8_t *p = d.bits + y * d.stride + x * 4;
+				if (x >= 6 || y >= 10)
+				{
+					wrongBox += p[0] != 0x55 || p[1] != 0x55 || p[2] != 0x55 || p[3] != 0x55;
+					continue;
+				}
+				const uint8_t v = fontPixel(ch, x, y - 1) ? 255 : 0;
+				if (p[0] != v || p[1] != v || p[2] != v)
+				{
+					if (!wrong++)
+						first = std::string("'") + char(ch) + "' at (" + std::to_string(x) + ", " + std::to_string(y) + ")";
+				}
+				wrongAlpha += p[3] != 0;
+			}
+	}
+	check(wrong == 0, "every glyph ' ' to '~' pixel for pixel against the reference table" + (wrong ? ": first wrong " + first : std::string()));
+	check(wrongAlpha == 0, "a 32-bit section's fourth byte is 0 where text or background is drawn");
+	check(wrongBox == 0, "OPAQUE fills the cell box only (one advance by the cell height), nothing beyond it");
+	// Bold: each set column also covers the next (GDI's simulated bold), advance 7.
+	const HFONT bold = CreateFontA(-9, 0, 0, 0, FW_BOLD, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	SelectObject(dc, bold);
+	std::memset(d.bits, 0x55, size_t(d.stride) * 12);
+	const wchar_t B = L'B';
+	ExtTextOutW(dc, 0, 0, 0, nullptr, &B, 1, nullptr);
+	bool boldOk = true;
+	for (int y = 0; y < 10; ++y)
+		for (int x = 0; x < 8; ++x)
+		{
+			const uint8_t *p = d.bits + y * d.stride + x * 4;
+			const uint8_t v = fontPixel('B', x, y - 1) || fontPixel('B', x - 1, y - 1) ? 255 : 0;
+			boldOk = boldOk && (x < 7 ? p[0] == v && p[1] == v && p[2] == v : p[0] == 0x55);
+		}
+	check(boldOk, "bold 'B': every set pixel also covers the column to its right; the box 7 wide");
+	// Heights: positive is the cell (10 rows), negative the character (9).
+	TEXTMETRICA tm = {};
+	const HFONT cell14 = CreateFontA(14, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	const HFONT char14 = CreateFontA(-14, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	SelectObject(dc, cell14);
+	const bool cell = GetTextMetricsA(dc, &tm) && tm.tmHeight == 10;
+	SelectObject(dc, char14);
+	check(cell && GetTextMetricsA(dc, &tm) && tm.tmHeight == 20,
+		"a positive height is the cell's (14 / 10 rows: scale 1), a negative one the character's (14 / 9 rows: scale 2)");
+	// A bottom-up 24-bit section: the first row in memory is the bottom one.
+	SelectObject(dc, font);
+	Dib up = makeDib(6, 10, 24);
+	SelectObject(dc, up.bitmap);
+	std::memset(up.bits, 0x55, size_t(up.stride) * 10);
+	ExtTextOutW(dc, 0, 0, 0, nullptr, &B, 1, nullptr);
+	bool upOk = true;
+	for (int y = 0; y < 10; ++y)
+		for (int x = 0; x < 6; ++x)
+		{
+			const uint8_t *p = up.bits + (9 - y) * up.stride + x * 3;
+			const uint8_t v = fontPixel('B', x, y - 1) ? 255 : 0;
+			upOk = upOk && p[0] == v && p[1] == v && p[2] == v;
+		}
+	check(upOk, "a bottom-up section: glyph row y at memory row height - 1 - y");
+	SelectObject(dc, oldBitmap);
+	SelectObject(dc, oldFont);
+	DeleteObject(d.bitmap);
+	DeleteObject(up.bitmap);
+	DeleteObject(font);
+	DeleteObject(bold);
+	DeleteObject(cell14);
+	DeleteObject(char14);
+	DeleteDC(dc);
+	check(d3d8shim::gdiObjectCount() == objectsBefore, "gdiExact frees what it made");
 }
 
 /// The glyph rows of 'A' (BitmapFont.cpp) as the DIB shows them at scale 1.
@@ -411,6 +650,7 @@ int main(int argc, char **argv)
 	}
 	windows(argv[0]);
 	gdi();
+	gdiExact();
 	avi(argv[1]);
 	aviLifetimes(argv[1]);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);

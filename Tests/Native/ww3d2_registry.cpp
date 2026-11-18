@@ -219,6 +219,10 @@ void deleteSome()
 		RegistryClass r(kNested, false);
 		r.Delete_Value("v");	// the last value of its key
 	}
+	const char *file = std::getenv("RTS_REGISTRY_FILE");
+	const std::string text = file ? readAll(file) : std::string();
+	check(text.find("K SOFTWARE\\EA\\Test\n") != std::string::npos && text.find("D v ") == std::string::npos,
+		"Delete_Value of a key's last value is in the file at once (the key stays)");
 	RegistryClass::Delete_Registry_Tree(const_cast<char *>("SOFTWARE\\EA"));
 	RegistryClass::Delete_Registry_Tree(const_cast<char *>("SOFTWARE\\Native Registry Test"));
 	check(!RegistryClass::Exists(kFidelity), "deleted in this lifetime");

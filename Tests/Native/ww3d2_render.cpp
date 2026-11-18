@@ -409,9 +409,6 @@ int main(int argc, char **argv)
 		std::unique_ptr<rb::Device> sw = d3d8shim::softwareBackend(params, budget);
 		if (!sw)
 			return nullptr;
-		rb::RecorderLimits limits;
-		limits.copyBudget = budget;
-		(void)limits;
 		std::unique_ptr<OwningRecorder> r(new OwningRecorder(std::move(sw)));
 		s_recorder = r.get();
 		++s_devicesMade;
@@ -543,7 +540,9 @@ int main(int argc, char **argv)
 	for (const std::string &l : lines)
 		if (l.rfind("createTexture", 0) == 0)
 			note("  real " + l);
-	// States at the first draw of each.
+	// States at the first draw of each (each differing one, with both values,
+	// is also checked below against the batch 35 measurement).
+	std::vector<std::string> stateDiffs;
 	if (!draws.empty() && !syn.draws.empty())
 	{
 		const rb::DrawRecord &a = syn.draws.front(), &b = draws.front();
@@ -552,6 +551,7 @@ int main(int argc, char **argv)
 			if (a.renderStates[s] != b.renderStates[s])
 			{
 				note(fmt("  RS %-24s synthetic %-10u real %u", rb::renderStateName(s), a.renderStates[s], b.renderStates[s]));
+				stateDiffs.push_back(fmt("RS %s %u %u", rb::renderStateName(s), a.renderStates[s], b.renderStates[s]));
 				++differ;
 			}
 		note(fmt("render states differing at the first draw: %d", differ));
@@ -564,6 +564,7 @@ int main(int argc, char **argv)
 					note(fmt("  TSS %u %-22s synthetic %-14s real %s", t, rb::textureStageStateName(s),
 						op ? rb::textureOpName(a.stageStates[t][s]) : fmt("%u", a.stageStates[t][s]).c_str(),
 						op ? rb::textureOpName(b.stageStates[t][s]) : fmt("%u", b.stageStates[t][s]).c_str()));
+					stateDiffs.push_back(fmt("TSS %u %s %u %u", t, rb::textureStageStateName(s), a.stageStates[t][s], b.stageStates[t][s]));
 					++differ;
 				}
 		note(fmt("stage states differing at the first draw: %d", differ));
@@ -653,18 +654,31 @@ int main(int argc, char **argv)
 			sumSyn[0] / synCovered, sumSyn[1] / synCovered, sumSyn[2] / synCovered, sum[0] / realCovered, sum[1] / realCovered,
 			sum[2] / realCovered, colours.size()));
 	{
-		uint32_t triDiffer = 0, triWorst = 0;
+		uint32_t triDiffer = 0, triWorst = 0, alphaInside = 0, alphaOutside = 0;
+		std::map<std::pair<int, int>, int> alphaPairs;
 		for (size_t i = 0; trilinearOk && i < sa.size(); ++i)
 		{
 			triDiffer += std::memcmp(&syn.rgba[i * 4], &trilinear[i * 4], 3) != 0;
 			for (int c = 0; c < 3; ++c)
 				triWorst = std::max<uint32_t>(triWorst, uint32_t(std::abs(int(syn.rgba[i * 4 + c]) - int(trilinear[i * 4 + c]))));
+			if (syn.rgba[i * 4 + 3] != trilinear[i * 4 + 3])
+			{
+				(sa[i] ? alphaInside : alphaOutside) += 1;
+				++alphaPairs[{ syn.rgba[i * 4 + 3], trilinear[i * 4 + 3] }];
+			}
 		}
+		note(fmt("trilinear frame alpha: %u model pixels and %u others differ from the synthetic image's", alphaInside, alphaOutside));
+		for (const auto &p : alphaPairs)
+			note(fmt("  alpha synthetic %d, real %d: %d pixels", p.first.first, p.first.second, p.second));
 		note(fmt("with WW3D's trilinear filter (second frame, not pinned): pixels differing %u, largest channel difference %u", triDiffer,
 			triWorst));
 		// The synthetic render samples trilinearly (MIPFILTER LINEAR): with the
-		// same sampling the real path gives its image exactly.
-		check(trilinearOk && triDiffer == 0, "with WW3D's trilinear filter the real path's image equals the synthetic image exactly");
+		// same sampling the real path gives its image exactly in RGB, and in
+		// alpha where the model is; the background's alpha is the clear's
+		// (WW3D::Begin_Render clears alpha to 0, the synthetic render to 255).
+		check(trilinearOk && triDiffer == 0, "with WW3D's trilinear filter the real path's image equals the synthetic image exactly (RGB)");
+		check(trilinearOk && alphaInside == 0 && (alphaPairs.empty() || (alphaPairs.size() == 1 && alphaPairs.begin()->first == std::make_pair(255, 0))),
+			"and in alpha on the model; elsewhere only the clear's alpha differs (255 synthetic, 0 WW3D)");
 	}
 	note(fmt("real stats: %u draw(s), %u triangles submitted, %u culled, %u clipped, %u rasterized, %u pixels written; invalid draws %u, "
 		"unsupported draws %u, unsupported states %u, budget refusals %u",
@@ -689,8 +703,6 @@ int main(int argc, char **argv)
 		fmt("one indexed, textured, clockwise-culled, depth-tested triangle-list draw per mesh with its triangles (%u of %u)", drawnTriangles,
 			meshTriangles));
 	bool textureMade = false;
-	for (const retail_render::Synthetic::MeshInfo &m : syn.meshes)
-		(void)m;
 	for (const std::string &l : lines)
 		if (l.rfind("createTexture 2D 32x32", 0) == 0 && l.find("DXT5") != std::string::npos)
 			textureMade = true;
@@ -710,12 +722,26 @@ int main(int argc, char **argv)
 	check(realClear == synClear, "the clear colour is the synthetic render's");
 	check(iou >= 0.95, fmt("the silhouette agrees with the synthetic one (same geometry and camera): IoU %.4f >= 0.95", iou));
 	check(colours.size() >= 32, fmt("the model shows the texture's colours (%zu distinct colours >= 32)", colours.size()));
+	check(onlyReal * 100 <= realCovered * 3, fmt("the real path draws nothing the synthetic does not (%u pixels outside, at most 3%%)", onlyReal));
+	// The same work for the rasterizer as the synthetic render's.
+	check(stats.draws == syn.stats.draws && stats.trianglesSubmitted == syn.stats.trianglesSubmitted
+			&& stats.trianglesCulled == syn.stats.trianglesCulled && stats.trianglesClipped == 0
+			&& stats.trianglesRasterized == syn.stats.trianglesRasterized && stats.pixelsWritten == syn.stats.pixelsWritten,
+		fmt("the statistics equal the synthetic render's (%u draw(s), %u submitted, %u culled, %u rasterized, %u pixels)", stats.draws,
+			stats.trianglesSubmitted, stats.trianglesCulled, stats.trianglesRasterized, stats.pixelsWritten));
+	// The states that differ from the synthetic render at the draw, with both
+	// values: batch 35's measurement (headless-milestone.md); any change in
+	// what DX8Wrapper sets fails here until the table is looked at again.
 	{
-		// Outside both silhouettes the frame is the clear colour.
-		uint32_t stray = 0;
-		for (size_t i = 0; i < sa.size(); ++i)
-			stray += !sa[i] && sb[i] && false;
-		check(onlyReal * 100 <= realCovered * 3, fmt("the real path draws nothing the synthetic does not (%u pixels outside, at most 3%%)", onlyReal));
+		static const char *const expected[] = { "RS FOGEND 1065353216 1148846080", "RS RANGEFOGENABLE 0 1", "RS AMBIENT 4282400832 4210752",
+			"RS FOGVERTEXMODE 0 3", "RS NORMALIZENORMALS 1 0", "RS SPECULARMATERIALSOURCE 2 0", "TSS 0 ALPHAOP 2 4", "TSS 0 ALPHAARG2 1 0",
+			"TSS 0 BUMPENVMAT00 0 1065353216", "TSS 0 BUMPENVMAT11 0 1065353216", "TSS 0 MIPFILTER 2 1", "TSS 1 TEXCOORDINDEX 1 0",
+			"TSS 1 BUMPENVLSCALE 0 1065353216" };
+		const std::vector<std::string> want(std::begin(expected), std::end(expected));
+		std::string got;
+		for (const std::string &d : stateDiffs)
+			got += (got.empty() ? "" : "; ") + d;
+		check(stateDiffs == want, "the 6 render and 7 stage states that differ at the draw are batch 35's, with their values: " + got);
 	}
 
 	// --- 5. Outputs and pins ------------------------------------------------------------

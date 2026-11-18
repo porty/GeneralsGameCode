@@ -41,6 +41,7 @@
 #include "d3dx8.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <cmath>
 #include <cstdio>
 #include <new>
@@ -410,7 +411,7 @@ HRESULT checkRequirements(LPDIRECT3DDEVICE8 device, UINT *width, UINT *height, U
 	const UINT maxH = type == rb::TextureType::Volume ? c.maxVolumeExtent : c.maxTextureHeight;
 	w = std::min(w, maxW), h = std::min(h, maxH), z = std::min(z, type == rb::TextureType::Volume ? c.maxVolumeExtent : 1u);
 	if (type == rb::TextureType::Cube)
-		w = h = std::max(w, h);
+		w = h = std::min(w, h);	// square, within both limits (the caps' may differ)
 	if (format)
 	{
 		const D3DFORMAT f = closestFormat(d, *format, usage, type);
@@ -737,9 +738,15 @@ const char *errorName(HRESULT hr)
 	}
 }
 
-/// A file's bytes, at most LIMIT of them (false for a larger file).
+/// A file's bytes, at most LIMIT of them (false for a larger file, refused
+/// by its size before anything is read; the read stops at LIMIT too, for a
+/// file that grows or whose size is not known).
 bool readWholeFile(const std::string &path, std::vector<uint8_t> &out, uint64_t limit)
 {
+	std::error_code ec;
+	const uintmax_t size = std::filesystem::file_size(path, ec);
+	if (!ec && size > limit)
+		return false;
 	FILE *f = std::fopen(path.c_str(), "rb");
 	if (!f)
 		return false;

@@ -1950,6 +1950,297 @@ void testD3dxFiles()
 	check(dev->Release() == 0 && d3d->Release() == 0, "released");
 }
 
+// --- The batch 34 review's surviving mutants ---------------------------------------
+//
+// Fable 5.2's 70 independent mutants of batch 34 (Tests/Native/tools/
+// d3d8_shim_mutants.py lists them): each check below kills one or more that
+// every other check let through (the mutant named in the check's comment).
+
+/// A software device with CAPS (the adapter's size within them).
+d3d8shim::Config capsConfig(const rb::Caps &caps)
+{
+	d3d8shim::Config cfg;
+	cfg.adapterWidth = cfg.adapterHeight = 32;
+	cfg.factory = [caps](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+		std::unique_ptr<rb::SoftwareDevice> d = rb::createSoftwareDevice(params.backBufferWidth, params.backBufferHeight, &caps);
+		if (d && params.backBufferFormat != rb::FMT_A8R8G8B8 && !d->reset(params))
+			return nullptr;
+		return std::unique_ptr<rb::Device>(std::move(d));
+	};
+	return cfg;
+}
+
+void testMutationSurvivors()
+{
+	std::printf("-- the batch 34 review's surviving mutants\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	D3DPRESENT_PARAMETERS same = windowed(32, 32);
+	{
+		// n01: a Release past 0 answers 0 and changes nothing (a bound
+		// texture the application released stays alive until unbound).
+		IDirect3DTexture8 *t = nullptr;
+		dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t);
+		Tracker tr;
+		t->SetPrivateData(kTrackerGuid, &tr, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+		tr.Release();
+		dev->SetTexture(0, t);
+		check(t->Release() == 0 && t->Release() == 0 && tr.destroyed == 0,
+			"a bound texture released to 0, then once more: 0 again, still alive (bound)");
+		IDirect3DBaseTexture8 *got = nullptr;
+		check(dev->GetTexture(0, &got) == D3D_OK && got == t && got->Release() == 0 && dev->SetTexture(0, nullptr) == D3D_OK
+			&& tr.destroyed == 1, "GetTexture regains it at 1 (not past a wrapped count); unbound, it goes once");
+	}
+	{
+		// n03: a bound-only default-pool texture regained through GetTexture
+		// is the application's again: Reset refuses while it is held.
+		IDirect3DTexture8 *t = nullptr;
+		dev->CreateTexture(4, 4, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t);
+		dev->SetTexture(0, t);
+		t->Release();
+		IDirect3DBaseTexture8 *got = nullptr;
+		dev->GetTexture(0, &got);
+		check(got == t && dev->Reset(&same) == D3DERR_DEVICELOST,
+			"a default-pool texture only bound, regained through GetTexture: Reset D3DERR_DEVICELOST while it is held");
+		check(got && got->Release() == 0 && dev->Reset(&same) == D3D_OK, "released again: Reset succeeds");
+	}
+	{
+		// n05, p02: a texture level bound as the render target keeps its
+		// texture alive after the application's last Release; Reset and
+		// the device's destruction unbind it, and it goes then.
+		IDirect3DTexture8 *t = nullptr;
+		IDirect3DSurface8 *level = nullptr, *ds = nullptr;
+		dev->CreateTexture(32, 32, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t);
+		t->GetSurfaceLevel(0, &level);
+		dev->GetDepthStencilSurface(&ds);
+		Tracker tr;
+		t->SetPrivateData(kTrackerGuid, &tr, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+		tr.Release();
+		check(dev->SetRenderTarget(level, ds) == D3D_OK && level->Release() == 1 && t->Release() == 0 && tr.destroyed == 0,
+			"a render target texture's level bound, the application's references released: the texture lives (bound)");
+		ds->Release();
+		check(dev->Reset(&same) == D3D_OK && tr.destroyed == 1, "Reset unbinds it: the texture goes");
+		IDirect3DDevice8 *other = createDevice(d3d, 32, 32);
+		Tracker tr2;
+		other->CreateTexture(32, 32, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t);
+		t->GetSurfaceLevel(0, &level);
+		t->SetPrivateData(kTrackerGuid, &tr2, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+		tr2.Release();
+		other->SetRenderTarget(level, nullptr);
+		level->Release();
+		t->Release();
+		check(tr2.destroyed == 0 && other->Release() == 0 && tr2.destroyed == 1,
+			"bound likewise on a device released by the application: the device's destruction unbinds it, it goes");
+	}
+	{
+		// n06: SetRenderTarget replacing an explicit depth surface the
+		// application released unbinds it: it goes then (not leaked).
+		IDirect3DSurface8 *ds = nullptr, *autoDs = nullptr, *bb = nullptr;
+		dev->CreateDepthStencilSurface(32, 32, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &ds);
+		dev->GetDepthStencilSurface(&autoDs);
+		dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+		Tracker tr;
+		ds->SetPrivateData(kTrackerGuid, &tr, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
+		tr.Release();
+		check(dev->SetRenderTarget(bb, ds) == D3D_OK && ds->Release() == 0 && tr.destroyed == 0
+			&& dev->SetRenderTarget(bb, autoDs) == D3D_OK && tr.destroyed == 1,
+			"an explicit depth surface bound and released, then replaced: unbound, it goes");
+		bb->Release();
+		autoDs->Release();
+		// p10: a depth surface smaller than the render target is refused.
+		IDirect3DSurface8 *small = nullptr;
+		dev->CreateDepthStencilSurface(16, 16, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &small);
+		dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+		check(dev->SetRenderTarget(bb, small) == D3DERR_INVALIDCALL,
+			"SetRenderTarget: a 16 x 16 depth surface with the 32 x 32 back buffer: D3DERR_INVALIDCALL");
+		bb->Release();
+		small->Release();
+	}
+	{
+		// n07: the back buffer locked (lockable), its reference released:
+		// Reset refuses while the lock lasts (its pointer is still usable).
+		IDirect3DDevice8 *lockable = nullptr;
+		D3DPRESENT_PARAMETERS p = windowed(32, 32);
+		p.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+		d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &lockable);
+		IDirect3DSurface8 *bb = nullptr;
+		D3DLOCKED_RECT lr = {};
+		lockable->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+		D3DPRESENT_PARAMETERS r = p;
+		check(bb->LockRect(&lr, nullptr, 0) == D3D_OK && bb->Release() == 0 && lockable->Reset(&r) == D3DERR_DEVICELOST,
+			"the back buffer locked and not referenced: Reset D3DERR_DEVICELOST");
+		r = p;
+		check(bb->UnlockRect() == D3D_OK && lockable->Reset(&r) == D3D_OK, "unlocked: Reset succeeds");
+		lockable->Release();
+	}
+	{
+		// n12, n35: GetStreamSource of stream 1 is stream 1's (null, stride
+		// 0), not stream 0's; stream 0 unbound keeps its stride (Wine's
+		// test_set_stream_source) until Reset clears every stride.
+		IDirect3DVertexBuffer8 *vb = nullptr, *got = reinterpret_cast<IDirect3DVertexBuffer8 *>(1);
+		dev->CreateVertexBuffer(64, 0, D3DFVF_XYZ, D3DPOOL_MANAGED, &vb);
+		UINT stride = 99;
+		check(dev->SetStreamSource(0, vb, 12) == D3D_OK && dev->GetStreamSource(1, &got, &stride) == D3D_OK && got == nullptr
+			&& stride == 0, "GetStreamSource(1) with a buffer on stream 0: null and stride 0, not stream 0's buffer");
+		dev->SetStreamSource(0, nullptr, 0);
+		vb->Release();
+		check(dev->GetStreamSource(0, &got, &stride) == D3D_OK && got == nullptr && stride == 12 && dev->Reset(&same) == D3D_OK
+			&& dev->GetStreamSource(0, &got, &stride) == D3D_OK && got == nullptr && stride == 0,
+			"stream 0 unbound keeps its stride 12; after Reset, 0");
+	}
+	{
+		// n33: Reset forgets that D3DRS_POINTSIZE_MAX was set: the caps'
+		// MaxPointSize again (1.0 for the software device), not the backend's 64.
+		const float eight = 8.0f;
+		DWORD v = 0;
+		dev->SetRenderState(D3DRS_POINTSIZE_MAX, bitsOf(eight));
+		check(dev->Reset(&same) == D3D_OK && dev->GetRenderState(D3DRS_POINTSIZE_MAX, &v) == D3D_OK && v == bitsOf(1.0f),
+			"D3DRS_POINTSIZE_MAX set, then Reset: the caps' MaxPointSize again");
+	}
+	{
+		// n23: a volume level's Size counts its depth.
+		IDirect3DVolumeTexture8 *vt = nullptr;
+		D3DVOLUME_DESC vd = {};
+		check(dev->CreateVolumeTexture(8, 8, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vt) == D3D_OK
+			&& vt->GetLevelDesc(0, &vd) == D3D_OK && vd.Size == 8 * 8 * 4 * 4, "an 8 x 8 x 4 A8R8G8B8 volume: Size 1024 bytes");
+		vt->Release();
+		// n50: levelBytes saturates when the depth makes it overflow.
+		check(d3d8shim::levelBytes(D3DFMT_A8R8G8B8, 1u << 20, 1u << 20, 1u << 30) == UINT64_MAX,
+			"levelBytes: 2^20 x 2^20 x 2^30 x 4 bytes (2^72) saturates (not 0)");
+	}
+	{
+		// p09: SetLOD clamps to the last level.
+		IDirect3DTexture8 *t = nullptr;
+		dev->CreateTexture(8, 8, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t);
+		check(t->SetLOD(100) == 0 && t->GetLOD() == 3, "SetLOD(100) on a 4-level managed texture: GetLOD 3");
+		// p11: GetPrivateData of a known tag with a null size pointer.
+		DWORD data = 7;
+		check(t->SetPrivateData(kTrackerGuid, &data, sizeof(data), 0) == D3D_OK
+			&& t->GetPrivateData(kTrackerGuid, &data, nullptr) == D3DERR_INVALIDCALL,
+			"GetPrivateData of a known tag with a null size: D3DERR_INVALIDCALL");
+		t->Release();
+		// p16: UpdateTexture from a source with fewer levels than the
+		// destination is refused.
+		IDirect3DTexture8 *src = nullptr, *dst = nullptr;
+		dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &src);
+		dev->CreateTexture(8, 8, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &dst);
+		check(dev->UpdateTexture(src, dst) == D3DERR_INVALIDCALL, "UpdateTexture: a 1-level source, a 4-level destination");
+		src->Release();
+		dst->Release();
+	}
+	{
+		// n18, n19: another device's source in UpdateTexture and CopyRects,
+		// made where this device has a resource under the same handle number
+		// (both devices create the same objects in the same order): only the
+		// device check can refuse it.
+		IDirect3DDevice8 *a = createDevice(d3d, 32, 32), *b = createDevice(d3d, 32, 32);
+		IDirect3DTexture8 *srcA = nullptr, *srcB = nullptr, *dstB = nullptr;
+		IDirect3DSurface8 *imgA = nullptr, *imgB = nullptr, *imgB2 = nullptr;
+		a->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &srcA);
+		b->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &srcB);
+		a->CreateImageSurface(8, 8, D3DFMT_A8R8G8B8, &imgA);
+		b->CreateImageSurface(8, 8, D3DFMT_A8R8G8B8, &imgB);
+		b->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &dstB);
+		b->CreateImageSurface(8, 8, D3DFMT_A8R8G8B8, &imgB2);
+		check(b->UpdateTexture(srcB, dstB) == D3D_OK && b->UpdateTexture(srcA, dstB) == D3DERR_INVALIDCALL,
+			"UpdateTexture with another device's source (its handle number one of this device's): D3DERR_INVALIDCALL");
+		check(b->CopyRects(imgB, nullptr, 0, imgB2, nullptr) == D3D_OK && b->CopyRects(imgA, nullptr, 0, imgB2, nullptr) == D3DERR_INVALIDCALL,
+			"CopyRects with another device's source surface likewise: D3DERR_INVALIDCALL");
+		for (IUnknown *u : std::initializer_list<IUnknown *>{ srcA, srcB, dstB, imgA, imgB, imgB2 })
+			u->Release();
+		check(a->Release() == 0 && b->Release() == 0, "(released)");
+	}
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+
+	// p06: a cube map's edge lies within both of the caps' limits (D3DX's
+	// requirements on caps whose limits differ: the smaller, and the chain
+	// of that edge).
+	rb::Caps caps = rb::softwareDefaultCaps();
+	caps.maxTextureWidth = 64;
+	caps.maxTextureHeight = 256;
+	d3d8shim::setConfig(capsConfig(caps));
+	d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	dev = d3d ? createDevice(d3d, 32, 32) : nullptr;
+	IDirect3DCubeTexture8 *cube = nullptr;
+	D3DSURFACE_DESC cd = {};
+	check(dev && D3DXCreateCubeTexture(dev, 256, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube) == D3D_OK && cube
+		&& cube->GetLevelDesc(0, &cd) == D3D_OK && cd.Width == 64 && cd.Height == 64 && cube->GetLevelCount() == 7,
+		"D3DXCreateCubeTexture(256) with caps of 64 x 256: a 64 edge, its 7 levels");
+	if (cube)
+		cube->Release();
+	if (dev)
+		dev->Release();
+	if (d3d)
+		d3d->Release();
+	defaultConfig();
+}
+
+void testHostileFiles()
+{
+	std::printf("-- D3DX: hostile files the review confirmed (overruns) and the caps' height\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	IDirect3DTexture8 *t = nullptr;
+	size_t largest = 0;
+	const size_t kLimit = size_t(64) << 20;
+	// n27: a run-length packet whose pixels overrun the image (a repeat
+	// packet of 8 pixels, a raw one of 8, into a 2 x 2 image): refused (the
+	// review wrote the packet past the buffer without the bound).
+	const std::string rleRepeat = writeFile("rle_overrun_repeat.tga", tga(10, 2, 2, 32, 8, { 0x87, 1, 2, 3, 4 }));
+	std::vector<uint8_t> raw = { 0x07 };
+	raw.resize(1 + 8 * 4, 0x55);
+	const std::string rleRaw = writeFile("rle_overrun_raw.tga", tga(10, 2, 2, 32, 8, raw));
+	check(loadFile(dev, rleRepeat, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t
+		&& loadFile(dev, rleRaw, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t,
+		"a run-length .tga whose packet holds more pixels than the image (repeat and raw): D3DXERR_INVALIDDATA");
+	// p13: a .dds claiming more levels than it holds: the levels it holds
+	// (each its own blocks), the rest filtered from them, nothing read past
+	// the file (the review read past its buffer without the bound).
+	std::vector<uint8_t> blocks;
+	const WORD colors[5] = { 0xf800, 0xf800, 0xf800, 0xf800, 0x07e0 };	// level 0: red, level 1: green
+	for (WORD c : colors)
+	{
+		const uint8_t b[8] = { uint8_t(c), uint8_t(c >> 8), uint8_t(c), uint8_t(c >> 8), 0, 0, 0, 0 };
+		blocks.insert(blocks.end(), b, b + 8);
+	}
+	const std::string shortChain = writeFile("short_chain.dds", dds(8, 8, 4, MAKEFOURCC('D', 'X', 'T', '1'), blocks));
+	bool levelsOk = loadFile(dev, shortChain, &t, kLimit, largest) == D3D_OK && t && t->GetLevelCount() == 4;
+	for (UINT l = 1; levelsOk && l < 4; ++l)
+	{
+		D3DLOCKED_RECT lr;
+		levelsOk = SUCCEEDED(t->LockRect(l, &lr, nullptr, D3DLOCK_READONLY));
+		// Level 1 is the file's green block; 2 and 3 are filtered from it: green.
+		levelsOk = levelsOk && std::memcmp(lr.pBits, &blocks[32], 4) == 0;
+		t->UnlockRect(l);
+	}
+	check(levelsOk, "an 8 x 8 DXT1 .dds claiming 4 levels holding 2: levels 0-1 the file's, 2-3 filtered from level 1");
+	if (t)
+		t->Release();
+	// n24, n25: images taller than the caps' maximum (4096), whole and
+	// narrow (the width within the caps): refused before decoding.
+	const std::string tallTga = writeFile("tall.tga", tga(2, 1, 8192, 32, 8, std::vector<uint8_t>(8192 * 4, 0x7f)));
+	const std::string tallDds = writeFile("tall.dds", dds(4, 8192, 1, MAKEFOURCC('D', 'X', 'T', '1'), std::vector<uint8_t>(2048 * 8, 0)));
+	check(loadFile(dev, tallTga, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t
+		&& loadFile(dev, tallDds, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t,
+		"a whole 1 x 8192 .tga and a whole 4 x 8192 .dds (taller than the caps): D3DXERR_INVALIDDATA");
+	// p14: a .tga's image id (ID length bytes after the header) is skipped.
+	std::vector<uint8_t> withId = tga(2, 1, 1, 32, 8 | 0x20, { 'i', 'd', '!', 0x10, 0x20, 0x30, 0xff });
+	withId[0] = 3;
+	const std::string idTga = writeFile("with_id.tga", withId);
+	check(loadFile(dev, idTga, &t, kLimit, largest, D3DX_DEFAULT, D3DX_DEFAULT, 1) == D3D_OK && pixelAt(t, 0, 0, 0) == 0xff302010,
+		"a .tga with a 3-byte image id: the pixel after it (B, G, R, A 0x10, 0x20, 0x30, 0xff)");
+	if (t)
+		t->Release();
+	// n26: a file over 512 MiB (sparse: a valid 2 x 2 .tga, then zeros) is
+	// refused by its size, before anything is read.
+	const std::string big = writeFile("over_512mib.tga", tga(2, 2, 2, 32, 8, std::vector<uint8_t>(16, 0x40)));
+	std::filesystem::resize_file(big, (uint64_t(512) << 20) + 1);
+	check(loadFile(dev, big, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < (size_t(1) << 20),
+		"a valid .tga padded past 512 MiB: D3DXERR_INVALIDDATA by its size, nothing read for it");
+	std::filesystem::remove(big);
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+}
+
 /// The engine's four run-time pixel shaders (W3DWater.cpp, W3DProfilerFrameCapture.cpp).
 void testAssembler()
 {
@@ -2678,6 +2969,8 @@ int main(int argc, char **argv)
 		testSwapChain();
 		testD3dx();
 		testD3dxFiles();
+		testMutationSurvivors();
+		testHostileFiles();
 		testAssembler();
 	}
 	else if (mode == "--composite" && !golden.empty())

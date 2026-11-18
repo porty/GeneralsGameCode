@@ -1186,9 +1186,8 @@ void sceneMipFiltering(Ctx &c)
 /// where there is alpha), read back, locked (its bytes compared), copied and
 /// sampled into the back buffer; a viewport within the target with its own
 /// depth range, clear rectangles.
-void sceneRenderTargets(Ctx &c)
+void renderTargets(Ctx &c, const std::vector<Format> &formats)
 {
-	const Format formats[] = { FMT_A8R8G8B8, FMT_X8R8G8B8, FMT_R5G6B5, FMT_X1R5G5B5, FMT_A1R5G5B5, FMT_A4R4G4B4, FMT_X4R4G4B4 };
 	for (Format f : formats)
 	{
 		Device &d = c.make(24, 24);
@@ -1225,17 +1224,36 @@ void sceneRenderTargets(Ctx &c)
 		d.setFvf(kC);
 		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(CVertex));
 		c.snap(d, rt);
-		// The locked bytes, as an image of their own.
+		// The locked texels, decoded here (bit replication) into an image of
+		// their own: what a lock of the target hands the CPU.
 		const LockedBox lb = d.lockTexture(rt, 0, 0, nullptr, LOCK_READONLY);
-		Image bytes;
-		bytes.w = 16 * formatBytes(f);
-		bytes.h = 16;
-		bytes.rgba.assign(size_t(bytes.w) * bytes.h * 4, 0);
+		check(lb.data != nullptr, "the render target locks");
+		Image texels;
+		texels.w = texels.h = 16;
+		texels.rgba.assign(16 * 16 * 4, 0);
+		auto widen = [](uint32_t v, unsigned bits) { uint32_t r = v << (8 - bits); for (unsigned h = bits; h < 8; h += bits) r |= r >> h; return uint8_t(r); };
 		for (uint32_t y = 0; y < 16 && lb.data; ++y)
-			for (uint32_t x = 0; x < bytes.w; ++x)
-				bytes.rgba[(size_t(y) * bytes.w + x) * 4] = static_cast<const uint8_t *>(lb.data)[y * lb.pitch + x];
+			for (uint32_t x = 0; x < 16; ++x)
+			{
+				const uint8_t *p = static_cast<const uint8_t *>(lb.data) + y * lb.pitch + x * formatBytes(f);
+				const uint32_t v = formatBytes(f) == 4 ? uint32_t(p[0] | p[1] << 8 | p[2] << 16 | p[3] << 24) : uint32_t(p[0] | p[1] << 8);
+				uint8_t *o = &texels.rgba[(y * 16 + x) * 4];
+				switch (f)
+				{
+				case FMT_A8R8G8B8: case FMT_X8R8G8B8: o[0] = uint8_t(v >> 16); o[1] = uint8_t(v >> 8); o[2] = uint8_t(v); o[3] = f == FMT_X8R8G8B8 ? 255 : uint8_t(v >> 24); break;
+				case FMT_R5G6B5: o[0] = widen((v >> 11) & 31, 5); o[1] = widen((v >> 5) & 63, 6); o[2] = widen(v & 31, 5); o[3] = 255; break;
+				case FMT_X1R5G5B5: case FMT_A1R5G5B5:
+					o[0] = widen((v >> 10) & 31, 5); o[1] = widen((v >> 5) & 31, 5); o[2] = widen(v & 31, 5);
+					o[3] = f == FMT_X1R5G5B5 || (v & 0x8000) ? 255 : 0;
+					break;
+				default:
+					o[0] = widen((v >> 8) & 15, 4); o[1] = widen((v >> 4) & 15, 4); o[2] = widen(v & 15, 4);
+					o[3] = f == FMT_X4R4G4B4 ? 255 : widen(v >> 12, 4);
+					break;
+				}
+			}
 		d.unlockTexture(rt, 0, 0);
-		c.snaps.push_back(bytes);
+		c.snaps.push_back(texels);
 		// Copied to a managed texture and sampled in the back buffer.
 		desc.usage = 0;
 		desc.pool = POOL_MANAGED;
@@ -1253,6 +1271,9 @@ void sceneRenderTargets(Ctx &c)
 		c.snap(d);
 	}
 }
+
+void sceneRenderTargets32(Ctx &c) { renderTargets(c, { FMT_A8R8G8B8, FMT_X8R8G8B8 }); }
+void sceneRenderTargets16(Ctx &c) { renderTargets(c, { FMT_R5G6B5, FMT_X1R5G5B5, FMT_A1R5G5B5, FMT_A4R4G4B4, FMT_X4R4G4B4 }); }
 
 /// Bump environment mapping: BUMPENVMAP (U8V8) and BUMPENVMAPLUMINANCE
 /// (X8L8V8U8, L6V5U5) perturbing the next stage's coordinates.
@@ -1643,8 +1664,11 @@ int main(int argc, char **argv)
 	runScene("cube maps from generated coordinates, volume textures", sceneCubeAndVolume, kExact);
 	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
-	runScene("render targets of every format: drawn, read, locked, copied, sampled", sceneRenderTargets,
-		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software float blend; 16-bit targets sampled as n / 31, not bit-replicated" });
+	runScene("32-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets32,
+		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software device's float blend" });
+	runScene("16-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets16,
+		{ 17, 200, 0, "one step of the target's precision (llvmpipe packs 8-bit results into 5 and 4 bits by truncation, "
+			"GL and the software device round); sampled as n / 31, not bit-replicated" });
 	runScene("bump environment mapping", sceneBump, kExact);
 	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
 	runScene("index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", sceneBuffers, { 1, 40, 0, "Gouraud interpolation in single precision" });

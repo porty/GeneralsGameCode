@@ -36,9 +36,31 @@ target_compile_features(rts_d3d8_shim PUBLIC cxx_std_17)
 # The renderer's units against the shim: its include directory first (before
 # the targets' own), so <windows.h>, <d3d8.h>, <d3dx8*.h>, <ddraw.h> and the
 # other headers listed in Include/ resolve to the shim's.
+#
+# Three of the renderer's units are left out natively (docs/renderer-backend-
+# design.md, "The D3D8 compatibility shim", says why and what replaces them):
+# animatedsoundmgr.cpp and soundrobj.cpp play sounds through WWAudio, which is
+# the Miles SDK's (natively: the OpenAL audio device's, a later step), and
+# dx8webbrowser.cpp embeds Internet Explorer through COM (comutil.h, comip.h,
+# the EABrowserEngine type library); natively there is no browser, as in the
+# device layer (W3DWebBrowser).
+set(RTS_D3D8_SHIM_RENDERER_EXCLUDED animatedsoundmgr.cpp soundrobj.cpp dx8webbrowser.cpp
+ CACHE INTERNAL "z_ww3d2 / g_ww3d2 units not compiled natively")
 function(rts_d3d8_shim_attach_renderer root)
  foreach(target z_ww3d2 g_ww3d2)
   if(TARGET ${target})
+   # The shared units come through corei_ww3d2's interface sources.
+   get_target_property(sources ${target} SOURCES)
+   if(TARGET corei_ww3d2)
+    get_target_property(shared corei_ww3d2 INTERFACE_SOURCES)
+    list(APPEND sources ${shared})
+   endif()
+   foreach(source ${sources})
+    get_filename_component(name ${source} NAME)
+    if(name IN_LIST RTS_D3D8_SHIM_RENDERER_EXCLUDED)
+     set_source_files_properties(${source} TARGET_DIRECTORY ${target} PROPERTIES HEADER_FILE_ONLY ON)
+    endif()
+   endforeach()
    target_include_directories(${target} BEFORE PRIVATE ${root}/Include)
    target_link_libraries(${target} PRIVATE rts_d3d8_shim)
    # The renderer's units are written against a precompiled header that

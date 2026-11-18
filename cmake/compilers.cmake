@@ -54,6 +54,14 @@ if (NOT IS_VS6_BUILD)
         # Prevent FMA contraction (a*b+c -> fmadd) which skips intermediate
         # rounding and breaks cross-platform deterministic math parity with MSVC (/fp:precise).
         add_compile_options(-ffp-contract=off)
+        if(NOT WIN32)
+            # Native builds: the engine type-puns throughout (Vector3 through
+            # D3D8 colours in DX8Wrapper, Coord3D as Vector3 in ScriptActions,
+            # Dict's data, the network's packets, WWMath's float bits); MSVC never
+            # assumes strict aliasing and the MinGW builds pass this flag too
+            # (cmake/mingw.cmake). Batch 35 found GCC -O2 dropping such a store.
+            add_compile_options(-fno-strict-aliasing)
+        endif()
     endif()
 else()
     if(RTS_BUILD_OPTION_VC6_FULL_DEBUG)

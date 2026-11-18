@@ -126,6 +126,10 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME native_shadow_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/native_shadow_sources.py
  ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Data/native_shadow.txt)
 set_tests_properties(native_shadow_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL")
+# Every native unit compiled with -fno-strict-aliasing (cmake/compilers.cmake).
+add_test(NAME native_strict_aliasing_flags COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/strict_aliasing_flags.py
+ ${CMAKE_BINARY_DIR})
+set_tests_properties(native_strict_aliasing_flags PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL")
 add_test(NAME native_lan_wire_layout
     COMMAND ${CMAKE_COMMAND}
         -DPYTHON=${Python3_EXECUTABLE}

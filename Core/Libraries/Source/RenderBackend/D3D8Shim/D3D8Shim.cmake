@@ -73,6 +73,13 @@ function(rts_d3d8_shim_attach_renderer root)
    rts_ww3d2_native_attach(${target})
    target_include_directories(${target} BEFORE PRIVATE ${root}/Include)
    target_link_libraries(${target} PRIVATE rts_d3d8_shim)
+   # The renderer type-puns its own math types and D3D8's structures
+   # (DX8Wrapper::Set_Light_Environment stores a Vector3 through a reference
+   # into a D3DLIGHT8's colour): with type-based aliasing GCC drops such
+   # stores at -O2 (batch 35: the light's diffuse colour arrived as zero).
+   # MSVC never assumes strict aliasing, and the MinGW builds pass this flag
+   # too (cmake/mingw.cmake).
+   target_compile_options(${target} PRIVATE -fno-strict-aliasing)
    # The renderer's units are written against a precompiled header that
    # includes <windows.h> (its WW3D2/CMakeLists.txt): several use Win32 and
    # MSVC C runtime names (HFONT, lstrcpy, _strdup, HKEY in WWLib/registry.h)

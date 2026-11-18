@@ -804,6 +804,708 @@ void sceneMipmapsAndTransforms(Ctx &c)
 	check(img.at(0, 0) == 0xff00ff00, "XYZRHW vertices: COUNT3 | PROJECTED divides u by q (0.375 / 0.5 = 0.75)");
 }
 
+// --- Beyond the software test's cases: the rest of the interface ----------------
+
+/// A pretransformed vertex with both colours and one coordinate set.
+struct TV { float x, y, z, rhw; uint32_t diffuse, specular; float u, v; };
+const uint32_t kTV = FVF_XYZRHW | FVF_DIFFUSE | FVF_SPECULAR | (1u << FVF_TEXCOUNT_SHIFT);
+
+void quadTV(Device &d, float x0, float y0, float x1, float y1, uint32_t diffuse, uint32_t specular, float u0 = 0, float v0 = 0,
+	float u1 = 1, float v1 = 1, float z = 0.5f)
+{
+	const TV v[4] = { { x0, y0, z, 1, diffuse, specular, u0, v0 }, { x1, y0, z, 1, diffuse, specular, u1, v0 },
+		{ x0, y1, z, 1, diffuse, specular, u0, v1 }, { x1, y1, z, 1, diffuse, specular, u1, v1 } };
+	d.setFvf(kTV);
+	d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, v, sizeof(TV));
+}
+
+TextureHandle makeFormatTexture(Device &d, Format f, uint32_t w, uint32_t h, uint32_t seed, uint32_t levels = 1,
+	TextureType type = TextureType::Texture2D, uint32_t depth = 1)
+{
+	TextureDesc desc = {};
+	desc.type = type;
+	desc.width = w;
+	desc.height = h;
+	desc.depth = depth;
+	desc.levels = levels;
+	desc.format = f;
+	desc.pool = POOL_MANAGED;
+	const TextureHandle t = d.createTexture(desc);
+	uint32_t x = seed * 2654435761u + 1;
+	const uint32_t faces = type == TextureType::Cube ? 6 : 1;
+	for (uint32_t face = 0; face < faces; ++face)
+		for (uint32_t l = 0; l < d.textureLevels(t); ++l)
+		{
+			const Box e = d.levelExtent(t, l);
+			const LockedBox b = d.lockTexture(t, l, face, nullptr, 0);
+			if (!b.data)
+				continue;
+			const uint32_t rows = formatIsCompressed(f) ? (e.bottom + 3) / 4 : e.bottom;
+			const size_t bytes = size_t(b.slicePitch) * e.back;
+			(void)rows;
+			for (size_t i = 0; i < bytes; ++i)
+			{
+				x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+				static_cast<uint8_t *>(b.data)[i] = uint8_t(x >> 7);
+			}
+			d.unlockTexture(t, l, face);
+		}
+	return t;
+}
+
+/// Every D3DTOP (bump mapping apart) on the colour and the alpha, plain and
+/// with COMPLEMENT / ALPHAREPLICATE / ARG0, a stage to TEMP read back by the
+/// next.
+void sceneAllOperations(Ctx &c)
+{
+	Device &d = c.make(64, 32);
+	const TextureHandle t = makeTexture(d, 2, 2, { 0xc0804020, 0x40ff8000, 0x8010f0a0, 0xff606060 });
+	d.setTexture(0, t);
+	d.setRenderState(RS_TEXTUREFACTOR, 0x9030c070);
+	int cell = 0;
+	for (int variant = 0; variant < 2; ++variant)
+		for (uint32_t op = TOP_SELECTARG1; op <= TOP_LERP; ++op)
+		{
+			if (op == TOP_BUMPENVMAP || op == TOP_BUMPENVMAPLUMINANCE)
+				continue;
+			const uint32_t a1 = TA_TEXTURE | (variant ? TA_COMPLEMENT : 0), a2 = TA_DIFFUSE | (variant ? TA_ALPHAREPLICATE : 0);
+			d.setTextureStageState(0, TSS_COLOROP, op);
+			d.setTextureStageState(0, TSS_COLORARG1, a1);
+			d.setTextureStageState(0, TSS_COLORARG2, a2);
+			d.setTextureStageState(0, TSS_COLORARG0, variant ? TA_SPECULAR : TA_TFACTOR);
+			d.setTextureStageState(0, TSS_ALPHAOP, op);
+			d.setTextureStageState(0, TSS_ALPHAARG1, a1);
+			d.setTextureStageState(0, TSS_ALPHAARG2, a2);
+			d.setTextureStageState(0, TSS_ALPHAARG0, TA_TFACTOR);
+			const float x = float((cell % 16) * 4), y = float((cell / 16) * 4);
+			quadTV(d, x - 0.5f, y - 0.5f, x + 3.5f, y + 3.5f, 0xa0408020 + uint32_t(cell) * 0x01020304u, 0x30a05010, 0, 0, 1, 1);
+			++cell;
+		}
+	// TEMP: stage 0 to TEMP, stage 1 adds TEMP to CURRENT (the diffuse).
+	d.setTextureStageState(0, TSS_COLOROP, TOP_MODULATE);
+	d.setTextureStageState(0, TSS_COLORARG1, TA_TEXTURE);
+	d.setTextureStageState(0, TSS_COLORARG2, TA_DIFFUSE);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_ALPHAARG1, TA_TEXTURE);
+	d.setTextureStageState(0, TSS_RESULTARG, TA_TEMP);
+	d.setTextureStageState(1, TSS_COLOROP, TOP_ADD);
+	d.setTextureStageState(1, TSS_COLORARG1, TA_TEMP);
+	d.setTextureStageState(1, TSS_COLORARG2, TA_CURRENT);
+	d.setTextureStageState(1, TSS_ALPHAOP, TOP_SELECTARG1);
+	d.setTextureStageState(1, TSS_ALPHAARG1, TA_TEMP | TA_COMPLEMENT);
+	quadTV(d, 47.5f, 27.5f, 63.5f, 31.5f, 0x80204060, 0, 0, 0, 1, 1);
+	const Image img = c.snap(d);
+	check(img.at(0, 0) == 0xc0804020, "SELECTARG1 passes the texel");
+}
+
+/// Draws an indexed triangle list from new vertex and index buffers
+/// (INDEX32: 32-bit indices), BASE vertices in.
+void drawMesh(Device &d, uint32_t fvf, const void *vertices, uint32_t vertexBytes, uint32_t stride, const std::vector<uint32_t> &indices,
+	bool index32 = false, uint32_t base = 0)
+{
+	const BufferHandle vb = d.createBuffer(BufferDesc{ BufferKind::Vertex, vertexBytes + base * stride, USAGE_WRITEONLY, fvf, POOL_MANAGED });
+	uint8_t *v = static_cast<uint8_t *>(d.lockBuffer(vb, 0, 0, 0));
+	std::memset(v, 0, base * stride);
+	std::memcpy(v + base * stride, vertices, vertexBytes);
+	d.unlockBuffer(vb);
+	const unsigned isz = index32 ? 4 : 2;
+	const BufferHandle ib = d.createBuffer(BufferDesc{ index32 ? BufferKind::Index32 : BufferKind::Index16, uint32_t(indices.size() * isz),
+		USAGE_WRITEONLY, 0, POOL_MANAGED });
+	uint8_t *ip = static_cast<uint8_t *>(d.lockBuffer(ib, 0, 0, 0));
+	for (size_t i = 0; i < indices.size(); ++i)
+	{
+		if (index32)
+			std::memcpy(ip + i * 4, &indices[i], 4);
+		else
+		{
+			const uint16_t x = uint16_t(indices[i]);
+			std::memcpy(ip + i * 2, &x, 2);
+		}
+	}
+	d.unlockBuffer(ib);
+	d.setStreamSource(0, vb, stride);
+	d.setIndices(ib, base);
+	d.setFvf(fvf);
+	d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, vertexBytes / stride, 0, uint32_t(indices.size() / 3));
+	d.setStreamSource(0, BufferHandle{ 0 }, 0);
+	d.setIndices(BufferHandle{ 0 }, 0);
+	d.destroyBuffer(vb);
+	d.destroyBuffer(ib);
+}
+
+struct NC { float x, y, z, nx, ny, nz; uint32_t diffuse, specular; };
+const uint32_t kNC = FVF_XYZ | FVF_NORMAL | FVF_DIFFUSE | FVF_SPECULAR;
+
+/// A 12 x 12 grid in front of the camera, its normals tilted.
+void lightGrid(std::vector<NC> &v, std::vector<uint32_t> &idx, float normalScale)
+{
+	const int n = 12;
+	for (int j = 0; j <= n; ++j)
+		for (int i = 0; i <= n; ++i)
+		{
+			const float x = -4.0f + 8.0f * float(i) / n, y = -4.0f + 8.0f * float(j) / n;
+			const float nx = 0.6f * (float(i) / n - 0.5f), ny = 0.6f * (float(j) / n - 0.5f);
+			v.push_back(NC{ x, y, 6.0f + 0.15f * float(i), nx * normalScale, ny * normalScale, -normalScale,
+				0xc0000000u | uint32_t(i * 20) << 16 | uint32_t(j * 20), 0x80000000u | uint32_t(j * 18) << 8 });
+		}
+	for (int j = 0; j < n; ++j)
+		for (int i = 0; i < n; ++i)
+		{
+			const uint32_t a = uint32_t(j * (n + 1) + i);
+			idx.insert(idx.end(), { a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 });
+		}
+}
+
+void lightSetup(Device &d)
+{
+	d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+	Matrix4 view = Matrix4::identity();
+	view.m[3][0] = 0.25f;
+	d.setTransform(TS_VIEW, view);
+	d.setRenderState(RS_LIGHTING, 1);
+	d.setRenderState(RS_AMBIENT, 0xff102030);
+	Material m = {};
+	m.diffuse = Color4{ 0.8f, 0.7f, 0.6f, 0.9f };
+	m.ambient = Color4{ 0.5f, 0.5f, 0.5f, 1 };
+	m.specular = Color4{ 1, 1, 1, 1 };
+	m.emissive = Color4{ 0.05f, 0.0f, 0.1f, 0 };
+	m.power = 8.0f;
+	d.setMaterial(m);
+	Light dir = {};
+	dir.type = LIGHT_DIRECTIONAL;
+	dir.diffuse = Color4{ 0.4f, 0.4f, 0.5f, 1 };
+	dir.specular = Color4{ 0.5f, 0.5f, 0.5f, 1 };
+	dir.direction = Vec3{ -0.2f, -0.3f, 1.0f };
+	Light point = {};
+	point.type = LIGHT_POINT;
+	point.diffuse = Color4{ 0.9f, 0.3f, 0.1f, 1 };
+	point.specular = Color4{ 0.7f, 0.7f, 0.2f, 1 };
+	point.ambient = Color4{ 0.1f, 0.0f, 0.0f, 1 };
+	point.position = Vec3{ 1.5f, 1.0f, 3.0f };
+	point.range = 9.0f;
+	point.attenuation0 = 0.3f;
+	point.attenuation1 = 0.1f;
+	point.attenuation2 = 0.02f;
+	Light spot = point;
+	spot.type = LIGHT_SPOT;
+	spot.diffuse = Color4{ 0.1f, 0.6f, 0.9f, 1 };
+	spot.position = Vec3{ -2.0f, -1.0f, 2.0f };
+	spot.direction = Vec3{ 0.3f, 0.2f, 1.0f };
+	spot.theta = 0.5f;
+	spot.phi = 1.2f;
+	spot.falloff = 2.0f;
+	d.setLight(0, dir);
+	d.setLight(1, point);
+	d.setLight(3, spot);
+	d.enableLight(0, true);
+	d.enableLight(1, true);
+	d.enableLight(3, true);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG2);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG2);
+}
+
+/// Directional, point and spot lights with specular; the material sources
+/// from the vertex colours, local and non-local viewers, NORMALIZENORMALS.
+void sceneLights(Ctx &c)
+{
+	std::vector<NC> v, scaled;
+	std::vector<uint32_t> idx, idx2;
+	lightGrid(v, idx, 1.0f);
+	lightGrid(scaled, idx2, 3.0f);
+	struct Variant { uint32_t diffuseSrc, ambientSrc, specularSrc, emissiveSrc, colorVertex, localViewer, specular, normalize; bool scaled; };
+	const Variant variants[] = {
+		{ MCS_MATERIAL, MCS_MATERIAL, MCS_MATERIAL, MCS_MATERIAL, 1, 1, 1, 0, false },
+		{ MCS_COLOR1, MCS_COLOR1, MCS_COLOR2, MCS_MATERIAL, 1, 1, 1, 0, false },
+		{ MCS_COLOR2, MCS_MATERIAL, MCS_COLOR1, MCS_COLOR2, 1, 0, 1, 0, false },
+		{ MCS_COLOR1, MCS_COLOR1, MCS_COLOR2, MCS_MATERIAL, 0, 1, 1, 0, false },
+		{ MCS_MATERIAL, MCS_MATERIAL, MCS_MATERIAL, MCS_MATERIAL, 1, 1, 0, 1, true },
+	};
+	for (const Variant &var : variants)
+	{
+		Device &d = c.make(48, 48);
+		lightSetup(d);
+		d.setRenderState(RS_DIFFUSEMATERIALSOURCE, var.diffuseSrc);
+		d.setRenderState(RS_AMBIENTMATERIALSOURCE, var.ambientSrc);
+		d.setRenderState(RS_SPECULARMATERIALSOURCE, var.specularSrc);
+		d.setRenderState(RS_EMISSIVEMATERIALSOURCE, var.emissiveSrc);
+		d.setRenderState(RS_COLORVERTEX, var.colorVertex);
+		d.setRenderState(RS_LOCALVIEWER, var.localViewer);
+		d.setRenderState(RS_SPECULARENABLE, var.specular);
+		d.setRenderState(RS_NORMALIZENORMALS, var.normalize);
+		const std::vector<NC> &mesh = var.scaled ? scaled : v;
+		drawMesh(d, kNC, mesh.data(), uint32_t(mesh.size() * sizeof(NC)), sizeof(NC), idx);
+		c.snap(d);
+	}
+}
+
+/// EXP and EXP2, vertex and table fog, range fog; FOGDENSITY.
+void sceneFogModes(Ctx &c)
+{
+	std::vector<NC> v;
+	std::vector<uint32_t> idx;
+	lightGrid(v, idx, 1.0f);
+	for (int mode = 0; mode < 5; ++mode)
+	{
+		Device &d = c.make(32, 32);
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		d.setRenderState(RS_FOGENABLE, 1);
+		d.setRenderState(RS_FOGCOLOR, 0xff4080c0);
+		d.setRenderState(RS_FOGSTART, bitsOf(4.0f));
+		d.setRenderState(RS_FOGEND, bitsOf(9.0f));
+		d.setRenderState(RS_FOGDENSITY, bitsOf(0.15f));
+		const uint32_t fog[5][3] = { { FOG_EXP, FOG_NONE, 0 }, { FOG_EXP2, FOG_NONE, 0 }, { FOG_LINEAR, FOG_NONE, 1 },
+			{ FOG_NONE, FOG_EXP, 0 }, { FOG_NONE, FOG_EXP2, 0 } };
+		d.setRenderState(RS_FOGVERTEXMODE, fog[mode][0]);
+		d.setRenderState(RS_FOGTABLEMODE, fog[mode][1]);
+		d.setRenderState(RS_RANGEFOGENABLE, fog[mode][2]);
+		drawMesh(d, kNC, v.data(), uint32_t(v.size() * sizeof(NC)), sizeof(NC), idx);
+		c.snap(d);
+	}
+}
+
+/// Camera-space normal and reflection vector generation into a cube map, a
+/// COUNT3 texture matrix, a volume texture with three coordinates.
+void sceneCubeAndVolume(Ctx &c)
+{
+	const uint32_t faceColors[6] = { 0xffff0000, 0xff00ffff, 0xff00ff00, 0xffff00ff, 0xff0000ff, 0xffffff00 };
+	for (int gen = 0; gen < 3; ++gen)
+	{
+		Device &d = c.make(32, 32);
+		TextureDesc desc = {};
+		desc.type = TextureType::Cube;
+		desc.width = desc.height = 4;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = FMT_A8R8G8B8;
+		desc.pool = POOL_MANAGED;
+		const TextureHandle cube = d.createTexture(desc);
+		for (uint32_t f = 0; f < 6; ++f)
+		{
+			const LockedBox b = d.lockTexture(cube, 0, f, nullptr, 0);
+			for (uint32_t y = 0; y < 4; ++y)
+				for (uint32_t x = 0; x < 4; ++x)
+				{
+					const uint32_t col = faceColors[f] ^ ((x + y * 4) * 0x00080808u);
+					std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &col, 4);
+				}
+			d.unlockTexture(cube, 0, f);
+		}
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		// Off the axes: no reflection vector with two equal major components,
+		// no face coordinate on a texel boundary (ties either way).
+		Matrix4 view = Matrix4::identity();
+		view.m[3][0] = 0.37f;
+		view.m[3][1] = -0.21f;
+		d.setTransform(TS_VIEW, view);
+		d.setTexture(0, cube);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_TEXCOORDINDEX, gen == 0 ? TCI_CAMERASPACENORMAL : TCI_CAMERASPACEREFLECTIONVECTOR);
+		if (gen == 2)
+		{
+			Matrix4 r = Matrix4::identity();	// a rotation about y
+			r.m[0][0] = 0.8f, r.m[0][2] = -0.6f, r.m[2][0] = 0.6f, r.m[2][2] = 0.8f;
+			d.setTransform(TransformState(TS_TEXTURE0), r);
+			d.setTextureStageState(0, TSS_TEXTURETRANSFORMFLAGS, TTFF_COUNT3);
+		}
+		std::vector<NC> v;
+		std::vector<uint32_t> idx;
+		lightGrid(v, idx, 1.0f);
+		drawMesh(d, kNC, v.data(), uint32_t(v.size() * sizeof(NC)), sizeof(NC), idx);
+		c.snap(d);
+	}
+	Device &d = c.make(16, 16);
+	const TextureHandle vol = makeFormatTexture(d, FMT_A8R8G8B8, 4, 4, 7, 1, TextureType::Volume, 4);
+	d.setTexture(0, vol);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	struct V3 { float x, y, z, rhw; uint32_t diffuse; float u, v, w; };
+	for (int slice = 0; slice < 4; ++slice)
+	{
+		const float w = 0.125f + 0.25f * float(slice), x0 = float(slice * 4) - 0.5f;
+		const V3 q[4] = { { x0, -0.5f, 0.5f, 1, 0xffffffff, 0, 0, w }, { x0 + 4, -0.5f, 0.5f, 1, 0xffffffff, 1, 0, w },
+			{ x0, 15.5f, 0.5f, 1, 0xffffffff, 0, 1, w }, { x0 + 4, 15.5f, 0.5f, 1, 0xffffffff, 1, 1, w } };
+		d.setFvf(FVF_XYZRHW | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(V3));
+	}
+	c.snap(d);
+}
+
+/// The address modes (point and linear) and the border colour.
+void sceneAddressing(Ctx &c)
+{
+	Device &d = c.make(40, 40);
+	const TextureHandle t = makeFormatTexture(d, FMT_A8R8G8B8, 4, 4, 3);
+	d.setTexture(0, t);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_BORDERCOLOR, 0x80ff00ff);
+	const uint32_t modes[5] = { TADDRESS_WRAP, TADDRESS_MIRROR, TADDRESS_CLAMP, TADDRESS_BORDER, TADDRESS_MIRRORONCE };
+	for (int f = 0; f < 2; ++f)
+		for (int m = 0; m < 5; ++m)
+		{
+			d.setTextureStageState(0, TSS_MAGFILTER, f ? TEXF_LINEAR : TEXF_POINT);
+			d.setTextureStageState(0, TSS_MINFILTER, f ? TEXF_LINEAR : TEXF_POINT);
+			d.setTextureStageState(0, TSS_ADDRESSU, modes[m]);
+			d.setTextureStageState(0, TSS_ADDRESSV, modes[(m + 2) % 5]);
+			const float x = float(m * 8), y = float(f * 20);
+			// No pixel centre on a texel boundary (4u = 1.75x - 4.125, 4v = 0.82 (y + 0.5) - 4).
+			quadTV(d, x - 0.5f, y - 0.5f, x + 7.5f, y + 19.5f, 0xffffffff, 0, -1.25f, -1.0f, 2.25f, 3.1f);
+		}
+	c.snap(d);
+}
+
+/// Trilinear filtering on a receding plane; MIPMAPLODBIAS, MAXMIPLEVEL and
+/// SetLOD; point mips.
+void sceneMipFiltering(Ctx &c)
+{
+	struct XT { float x, y, z; uint32_t diffuse; float u, v; };
+	const XT plane[4] = { { -4, -1, 1.5f, 0xffffffff, 0, 0 }, { 4, -1, 1.5f, 0xffffffff, 8, 0 }, { -4, -1, 30, 0xffffffff, 0, 60 },
+		{ 4, -1, 30, 0xffffffff, 8, 60 } };
+	for (int variant = 0; variant < 5; ++variant)
+	{
+		Device &d = c.make(48, 48);
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		const TextureHandle t = makeFormatTexture(d, FMT_R5G6B5, 32, 32, 11, 0);
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MIPFILTER, variant == 4 ? TEXF_POINT : TEXF_LINEAR);
+		if (variant == 1)
+			d.setTextureStageState(0, TSS_MIPMAPLODBIAS, bitsOf(1.0f));
+		if (variant == 2)
+			d.setTextureStageState(0, TSS_MAXMIPLEVEL, 2);
+		if (variant == 3)
+			d.setTextureLod(t, 1);
+		d.setFvf(FVF_XYZ | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT));
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, plane, sizeof(XT));
+		c.snap(d);
+	}
+}
+
+/// Every render target format: cleared, drawn into with blending (DESTALPHA
+/// where there is alpha), read back, locked (its bytes compared), copied and
+/// sampled into the back buffer; a viewport within the target with its own
+/// depth range, clear rectangles.
+void sceneRenderTargets(Ctx &c)
+{
+	const Format formats[] = { FMT_A8R8G8B8, FMT_X8R8G8B8, FMT_R5G6B5, FMT_X1R5G5B5, FMT_A1R5G5B5, FMT_A4R4G4B4, FMT_X4R4G4B4 };
+	for (Format f : formats)
+	{
+		Device &d = c.make(24, 24);
+		TextureDesc desc = {};
+		desc.type = TextureType::Texture2D;
+		desc.width = desc.height = 16;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = f;
+		desc.usage = USAGE_RENDERTARGET;
+		desc.pool = POOL_DEFAULT;
+		const TextureHandle rt = d.createTexture(desc);
+		d.setRenderTarget(rt, d.depthBuffer());
+		d.clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0x60204080, 1.0f, 0, nullptr, 0);
+		const Rect rects[2] = { { 1, 1, 5, 4 }, { 10, 12, 20, 20 } };
+		d.clear(CLEAR_TARGET, 0xc0f0e0d0, 1.0f, 0, rects, 2);
+		diffuseOnly(d);
+		d.setRenderState(RS_ALPHABLENDENABLE, 1);
+		d.setRenderState(RS_SRCBLEND, BLEND_SRCALPHA);
+		d.setRenderState(RS_DESTBLEND, BLEND_INVSRCALPHA);
+		const TLVertex tri[3] = { { 1, 1, 0.5f, 1, 0xa0ff8000 }, { 15, 3, 0.5f, 1, 0x4000ff40 }, { 5, 15, 0.5f, 1, 0xff2020ff } };
+		d.setFvf(kTL);
+		d.drawPrimitiveUP(PT_TRIANGLELIST, 1, tri, sizeof(TLVertex));
+		d.setRenderState(RS_SRCBLEND, BLEND_DESTALPHA);
+		d.setRenderState(RS_DESTBLEND, BLEND_INVDESTALPHA);
+		quadTL(d, 7.5f, 7.5f, 15.5f, 15.5f, 0.5f, 0x80ffffff);
+		d.setRenderState(RS_ALPHABLENDENABLE, 0);
+		// A viewport within the target with depth 0.25 .. 0.5: the quad's z
+		// 0.5 lands at 0.375, in front of the cleared 1.0.
+		const Viewport vp = { 2, 9, 6, 5, 0.25f, 0.5f };
+		d.setViewport(vp);
+		d.setRenderState(RS_ZENABLE, 1);
+		const CVertex q[4] = { { -1, 1, 0.5f, 0xff00ff00 }, { 1, 1, 0.5f, 0xff00ff00 }, { -1, -1, 0.5f, 0xff00ff00 }, { 1, -1, 0.5f, 0xff00ff00 } };
+		d.setFvf(kC);
+		d.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(CVertex));
+		c.snap(d, rt);
+		// The locked bytes, as an image of their own.
+		const LockedBox lb = d.lockTexture(rt, 0, 0, nullptr, LOCK_READONLY);
+		Image bytes;
+		bytes.w = 16 * formatBytes(f);
+		bytes.h = 16;
+		bytes.rgba.assign(size_t(bytes.w) * bytes.h * 4, 0);
+		for (uint32_t y = 0; y < 16 && lb.data; ++y)
+			for (uint32_t x = 0; x < bytes.w; ++x)
+				bytes.rgba[(size_t(y) * bytes.w + x) * 4] = static_cast<const uint8_t *>(lb.data)[y * lb.pitch + x];
+		d.unlockTexture(rt, 0, 0);
+		c.snaps.push_back(bytes);
+		// Copied to a managed texture and sampled in the back buffer.
+		desc.usage = 0;
+		desc.pool = POOL_MANAGED;
+		const TextureHandle copy = d.createTexture(desc);
+		const Rect part = { 0, 0, 16, 8 };
+		check(d.copyTexture(rt, 0, &part, copy, 0, 0, 8) && d.copyTexture(rt, 0, &part, copy, 0, 0, 0), "a render target copies");
+		d.setRenderTarget(d.backBuffer(), d.depthBuffer());
+		d.clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+		d.setTexture(0, rt);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+		quadTLT(d, -0.5f, -0.5f, 15.5f, 15.5f, 0xffffffff);
+		d.setTexture(0, copy);
+		quadTLT(d, 15.5f, -0.5f, 23.5f, 23.5f, 0xffffffff);
+		c.snap(d);
+	}
+}
+
+/// Bump environment mapping: BUMPENVMAP (U8V8) and BUMPENVMAPLUMINANCE
+/// (X8L8V8U8, L6V5U5) perturbing the next stage's coordinates.
+void sceneBump(Ctx &c)
+{
+	const Format bumps[3] = { FMT_U8V8, FMT_X8L8V8U8, FMT_L6V5U5 };
+	for (int i = 0; i < 3; ++i)
+	{
+		Device &d = c.make(32, 32);
+		const TextureHandle bump = makeFormatTexture(d, bumps[i], 8, 8, 21 + i);
+		const TextureHandle base = makeFormatTexture(d, FMT_A8R8G8B8, 16, 16, 5);
+		d.setTexture(0, bump);
+		d.setTexture(1, base);
+		d.setTextureStageState(0, TSS_COLOROP, i ? TOP_BUMPENVMAPLUMINANCE : TOP_BUMPENVMAP);
+		d.setTextureStageState(0, TSS_BUMPENVMAT00, bitsOf(0.05f));
+		d.setTextureStageState(0, TSS_BUMPENVMAT01, bitsOf(0.02f));
+		d.setTextureStageState(0, TSS_BUMPENVMAT10, bitsOf(-0.03f));
+		d.setTextureStageState(0, TSS_BUMPENVMAT11, bitsOf(0.06f));
+		d.setTextureStageState(0, TSS_BUMPENVLSCALE, bitsOf(1.5f));
+		d.setTextureStageState(0, TSS_BUMPENVLOFFSET, bitsOf(0.1f));
+		d.setTextureStageState(1, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(1, TSS_COLORARG1, TA_TEXTURE);
+		d.setTextureStageState(1, TSS_ALPHAOP, TOP_SELECTARG1);
+		d.setTextureStageState(1, TSS_TEXCOORDINDEX, 0);
+		quadTLT(d, -0.5f, -0.5f, 31.5f, 31.5f, 0xffffffff, 0.03125f, 0.03125f, 1.03125f, 1.03125f);
+		c.snap(d);
+	}
+}
+
+/// Stencil operations (all 8, wrapping and saturating), the compare
+/// functions on depth and stencil, blend operations and factors, the colour
+/// write mask, ZBIAS.
+void sceneRasterState(Ctx &c)
+{
+	Device &s = c.make(32, 8);
+	s.setRenderState(RS_STENCILENABLE, 1);
+	s.setRenderState(RS_COLORWRITEENABLE, 0);
+	s.setRenderState(RS_ZENABLE, 0);
+	s.setRenderState(RS_STENCILREF, 0x5a);
+	s.setRenderState(RS_STENCILWRITEMASK, 0xf3);
+	s.clear(CLEAR_STENCIL, 0, 1.0f, 0xfe, nullptr, 0);
+	for (uint32_t op = STENCILOP_KEEP; op <= STENCILOP_DECR; ++op)
+	{
+		s.setRenderState(RS_STENCILPASS, op);
+		const float x = float((op - 1) * 4);
+		for (int k = 0; k < 3; ++k)
+			quadTL(s, x - 0.5f, -0.5f, x + 3.5f, 7.5f, 0.5f, 0xffffffff);
+	}
+	// Read the stencil values back through EQUAL tests, one per value of interest.
+	s.setRenderState(RS_STENCILPASS, STENCILOP_KEEP);
+	s.setRenderState(RS_COLORWRITEENABLE, 0xf);
+	s.setRenderState(RS_ALPHABLENDENABLE, 1);
+	s.setRenderState(RS_SRCBLEND, BLEND_ONE);
+	s.setRenderState(RS_DESTBLEND, BLEND_ONE);
+	s.setRenderState(RS_STENCILMASK, 0xff);
+	s.setRenderState(RS_STENCILWRITEMASK, 0);
+	for (uint32_t v = 0; v < 256; ++v)
+	{
+		s.setRenderState(RS_STENCILFUNC, CMP_EQUAL);
+		s.setRenderState(RS_STENCILREF, v);
+		quadTL(s, -0.5f, -0.5f, 31.5f, 7.5f, 0.5f, 0xff000000u | (v << 16) | ((v * 7) & 0xff) << 8 | ((v * 13) & 0xff));
+	}
+	c.snap(s);
+	for (uint32_t func = CMP_NEVER; func <= CMP_ALWAYS; ++func)
+	{
+		Device &z = c.make(16, 4);
+		quadTL(z, -0.5f, -0.5f, 15.5f, 3.5f, 0.5f, 0xff0000ff);
+		z.setRenderState(RS_ZFUNC, func);
+		z.setRenderState(RS_STENCILENABLE, 1);
+		z.setRenderState(RS_STENCILFUNC, func);
+		z.setRenderState(RS_STENCILREF, 1);
+		const TLVertex ramp[4] = { { -0.5f, -0.5f, 0.0f, 1, 0xffff0000 }, { 15.5f, -0.5f, 1.0f, 1, 0xff00ff00 },
+			{ -0.5f, 3.5f, 0.0f, 1, 0xffff0000 }, { 15.5f, 3.5f, 1.0f, 1, 0xff00ff00 } };
+		z.setFvf(kTL);
+		z.drawPrimitiveUP(PT_TRIANGLESTRIP, 2, ramp, sizeof(TLVertex));
+		c.snap(z);
+	}
+	Device &b = c.make(52, 20);
+	b.clear(CLEAR_TARGET, 0x80406080, 1.0f, 0, nullptr, 0);
+	diffuseOnly(b);
+	b.setRenderState(RS_ALPHABLENDENABLE, 1);
+	b.setRenderState(RS_ZENABLE, 0);
+	for (uint32_t op = BLENDOP_ADD; op <= BLENDOP_MAX; ++op)
+		for (uint32_t f = BLEND_ZERO; f <= BLEND_SRCALPHASAT; ++f)
+		{
+			b.setRenderState(RS_BLENDOP, op);
+			b.setRenderState(RS_SRCBLEND, f);
+			b.setRenderState(RS_DESTBLEND, BLEND_SRCALPHASAT + 1 - f);
+			const float x = float((f - 1) * 4), y = float((op - 1) * 4);
+			quadTL(b, x - 0.5f, y - 0.5f, x + 3.5f, y + 3.5f, 0.5f, 0x9060c030);
+		}
+	b.setRenderState(RS_ALPHABLENDENABLE, 0);
+	for (uint32_t mask = 0; mask < 16; ++mask)
+	{
+		b.setRenderState(RS_COLORWRITEENABLE, mask);
+		quadTL(b, float(mask * 3) - 0.5f, 19.5f - 1.0f, float(mask * 3) + 2.5f, 19.5f, 0.5f, 0x33cc99ff);
+	}
+	c.snap(b);
+	Device &zb = c.make(8, 8);
+	quadTL(zb, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffff0000);
+	zb.setRenderState(RS_ZFUNC, CMP_LESS);
+	zb.setRenderState(RS_ZBIAS, 1);
+	quadTL(zb, -0.5f, -0.5f, 3.5f, 7.5f, 0.5f, 0xff00ff00);
+	zb.setRenderState(RS_ZBIAS, 0);
+	quadTL(zb, 3.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xff0000ff);
+	const Image img = c.snap(zb);
+	check(img.at(1, 1) == 0xff00ff00 && img.at(6, 1) == 0xffff0000, "ZBIAS 1 pulls a coplanar quad in front; without it LESS fails");
+}
+
+/// Indexed lists, strips and fans from 16- and 32-bit index buffers through a
+/// base vertex; a dynamic buffer appended to with NOOVERWRITE and renewed with
+/// DISCARD; a range lock in the middle of a buffer; nested locks.
+void sceneBuffers(Ctx &c)
+{
+	Device &d = c.make(32, 32);
+	std::vector<TLVertex> verts;
+	for (int i = 0; i < 16; ++i)
+		verts.push_back(TLVertex{ float(i % 4) * 8.0f + 2.0f, float(i / 4) * 8.0f + 2.0f, 0.5f, 1, 0xff000000u | uint32_t(i * 0x0f1f2f) });
+	drawMesh(d, kTL, verts.data(), uint32_t(verts.size() * sizeof(TLVertex)), sizeof(TLVertex), { 0, 1, 4, 5, 6, 9, 10, 11, 14 }, false, 3);
+	drawMesh(d, kTL, verts.data(), uint32_t(verts.size() * sizeof(TLVertex)), sizeof(TLVertex), { 2, 3, 6, 12, 13, 8 }, true, 5);
+	// A strip and a fan through one index buffer.
+	const BufferHandle vb = d.createBuffer(BufferDesc{ BufferKind::Vertex, uint32_t(verts.size() * sizeof(TLVertex)), USAGE_WRITEONLY | USAGE_DYNAMIC,
+		kTL, POOL_DEFAULT });
+	std::memcpy(d.lockBuffer(vb, 0, 0, LOCK_DISCARD), verts.data(), verts.size() * sizeof(TLVertex));
+	d.unlockBuffer(vb);
+	const BufferHandle ib = d.createBuffer(BufferDesc{ BufferKind::Index16, 32, USAGE_WRITEONLY, 0, POOL_MANAGED });
+	const uint16_t strip[8] = { 8, 12, 9, 13, 10, 14, 11, 15 };
+	std::memcpy(d.lockBuffer(ib, 0, 0, 0), strip, sizeof(strip));
+	d.unlockBuffer(ib);
+	d.setFvf(kTL);
+	d.setStreamSource(0, vb, sizeof(TLVertex));
+	d.setIndices(ib, 0);
+	d.drawIndexedPrimitive(PT_TRIANGLESTRIP, 8, 8, 0, 6);
+	d.drawIndexedPrimitive(PT_TRIANGLEFAN, 8, 8, 2, 3);
+	// Appends: vertices 16 bytes at a time with NOOVERWRITE, each drawn.
+	const BufferHandle dyn = d.createBuffer(BufferDesc{ BufferKind::Vertex, 6 * sizeof(TLVertex), USAGE_WRITEONLY | USAGE_DYNAMIC, kTL, POOL_DEFAULT });
+	for (int round = 0; round < 3; ++round)
+	{
+		for (int k = 0; k < 2; ++k)
+		{
+			TLVertex t[3] = { { 20.0f + float(k * 5), 20.0f + float(round * 3), 0.4f, 1, 0xffff00ff },
+				{ 25.0f + float(k * 5), 20.0f + float(round * 3), 0.4f, 1, 0xff00ffff }, { 20.0f + float(k * 5), 23.0f + float(round * 3), 0.4f, 1, 0xffffff00 } };
+			void *p = d.lockBuffer(dyn, uint32_t(k * 3 * sizeof(TLVertex)), 3 * sizeof(TLVertex), k == 0 ? LOCK_DISCARD : LOCK_NOOVERWRITE);
+			std::memcpy(p, t, sizeof(t));
+			d.unlockBuffer(dyn);
+			d.setStreamSource(0, dyn, sizeof(TLVertex));
+			d.drawPrimitive(PT_TRIANGLELIST, uint32_t(k * 3), 1);
+		}
+	}
+	// Nested locks of one buffer: each unlock uploads its own range.
+	uint8_t *outer = static_cast<uint8_t *>(d.lockBuffer(vb, 0, 0, 0));
+	uint8_t *inner = static_cast<uint8_t *>(d.lockBuffer(vb, 4 * sizeof(TLVertex), sizeof(TLVertex), 0));
+	TLVertex moved = verts[4];
+	moved.diffuse = 0xffffffff;
+	std::memcpy(inner, &moved, sizeof(moved));
+	d.unlockBuffer(vb);
+	reinterpret_cast<TLVertex *>(outer)[0].diffuse = 0xff808080;
+	d.unlockBuffer(vb);
+	const uint16_t list[3] = { 0, 1, 4 };
+	std::memcpy(d.lockBuffer(ib, 16, 6, 0), list, sizeof(list));
+	d.unlockBuffer(ib);
+	d.setStreamSource(0, vb, sizeof(TLVertex));
+	d.drawIndexedPrimitive(PT_TRIANGLELIST, 0, 5, 8, 1);
+	c.snap(d);
+}
+
+/// Every texture format the device creates, decoded and sampled (point): the
+/// software device's codecs on both sides.
+void sceneFormats(Ctx &c)
+{
+	Device &d = c.make(64, 32);
+	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
+	for (uint32_t f = FMT_R8G8B8; f < FMT_COUNT; ++f)
+	{
+		const TextureHandle t = makeFormatTexture(d, Format(f), 8, 8, f);
+		d.setTexture(0, t);
+		const float x = float(((f - 1) % 8) * 8), y = float(((f - 1) / 8) * 8);
+		quadTLT(d, x - 0.5f, y - 0.5f, x + 7.5f, y + 7.5f, 0xffffffff);
+	}
+	c.snap(d);
+}
+
+/// GL-only: what the software device does not rasterize (points, sprites,
+/// lines, wireframe and point fill), checked by hand.
+void testGLOnly(Kind k)
+{
+	std::printf("-- %s: points, point sprites, lines, wireframe (the software device counts them unsupported)\n", kindName(k));
+	s_label = kindName(k);
+	Caps caps = softwareDefaultCaps();
+	caps.maxPointSize = 64.0f;
+	std::unique_ptr<GLDevice> d = createGLDevice(32, 32, &caps, DEFAULT_MEMORY_BUDGET, glOptions(k));
+	d->setRenderState(RS_LIGHTING, 0);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+	diffuseOnly(*d);
+	const TLVertex pts[2] = { { 4, 4, 0.5f, 1, 0xffff0000 }, { 20, 20, 0.5f, 1, 0xff00ff00 } };
+	d->setFvf(kTL);
+	d->drawPrimitiveUP(PT_POINTLIST, 2, pts, sizeof(TLVertex));
+	Image img = read(*d);
+	check(img.at(4, 4) == 0xffff0000 && img.at(20, 20) == 0xff00ff00 && countPixels(img, 0xff000000) == 32 * 32 - 2,
+		"POINTSIZE 1: one pixel per point, at its centre");
+	d->setRenderState(RS_POINTSIZE, bitsOf(4.0f));
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_POINTLIST, 2, pts, sizeof(TLVertex));
+	img = read(*d);
+	check(countPixels(img, 0xffff0000) == 16 && countPixels(img, 0xff00ff00) == 16 && img.at(2, 2) == 0xffff0000 && img.at(5, 5) == 0xffff0000
+		&& img.at(6, 6) == 0xff000000, "POINTSIZE 4: 4 x 4 pixels around each point");
+	d->setRenderState(RS_POINTSIZE, bitsOf(100.0f));
+	d->setRenderState(RS_POINTSIZE_MAX, bitsOf(6.0f));
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->drawPrimitiveUP(PT_POINTLIST, 1, pts, sizeof(TLVertex));
+	check(countPixels(read(*d), 0xffff0000) == 36, "POINTSIZE_MAX clamps the size (6 x 6)");
+	// A sprite: the texture's top-left texel at the sprite's top left.
+	const TextureHandle t = makeTexture(*d, 2, 2, { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff });
+	d->setTexture(0, t);
+	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d->setRenderState(RS_POINTSPRITEENABLE, 1);
+	d->setRenderState(RS_POINTSIZE, bitsOf(8.0f));
+	d->setRenderState(RS_POINTSIZE_MAX, bitsOf(64.0f));
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	const TLVertex sprite = { 16, 16, 0.5f, 1, 0xffffffff };
+	d->drawPrimitiveUP(PT_POINTLIST, 1, &sprite, sizeof(TLVertex));
+	img = read(*d);
+	check(img.at(13, 13) == 0xffff0000 && img.at(18, 13) == 0xff00ff00 && img.at(13, 18) == 0xff0000ff && img.at(18, 18) == 0xffffffff,
+		"a point sprite maps the texture with (0, 0) at its top left");
+	d->setRenderState(RS_POINTSPRITEENABLE, 0);
+	d->setTexture(0, TextureHandle{ 0 });
+	diffuseOnly(*d);
+	// Lines and wireframe.
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	const TLVertex line[2] = { { 2, 10, 0.5f, 1, 0xffffffff }, { 30, 10, 0.5f, 1, 0xffffffff } };
+	d->drawPrimitiveUP(PT_LINELIST, 1, line, sizeof(TLVertex));
+	img = read(*d);
+	check(countPixels(img, 0xffffffff) >= 27 && countPixels(img, 0xffffffff) <= 29 && img.at(15, 10) == 0xffffffff, "a horizontal line");
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->setRenderState(RS_FILLMODE, FILL_WIREFRAME);
+	quadTL(*d, 4, 4, 28, 28, 0.5f, 0xffffffff);
+	img = read(*d);
+	check(img.at(10, 10) == 0xff000000 && img.at(16, 4) == 0xffffffff && img.at(4, 16) == 0xffffffff && img.at(16, 16) == 0xffffffff,
+		"FILL_WIREFRAME draws the edges only (the strip's shared diagonal among them)");
+	d->setRenderState(RS_FILLMODE, FILL_POINT);
+	d->setRenderState(RS_POINTSIZE, bitsOf(1.0f));	// point fill takes the point size too
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	quadTL(*d, 4, 4, 28, 28, 0.5f, 0xffffffff);
+	img = read(*d);
+	check(countPixels(img, 0xffffffff) == 4, "FILL_POINT draws the vertices");
+	const GLStats &st = d->stats();
+	check(st.unsupportedDraws == 0 && st.drawsIssued == 7, "every one of them reached GL");
+	check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0, "no GL error, debug message or shader log");
+	s_label.clear();
+}
+
 // --- The composite scene through Recorders ------------------------------------
 
 void sceneComposite(Ctx &c)
@@ -934,6 +1636,20 @@ int main(int argc, char **argv)
 	runScene("culling and clipping", sceneCullAndClip, kExact);
 	runScene("lighting and fog", sceneLightingAndFog, kExact);
 	runScene("mipmap selection, texture transforms", sceneMipmapsAndTransforms, kExact);
+	runScene("every texture operation and argument modifier, TEMP", sceneAllOperations, { 1, 8, 0, "GPU single-precision arithmetic: a quantization step" });
+	runScene("directional, point and spot lights, specular, material sources", sceneLights,
+		{ 1, 800, 0, "per-vertex lighting in GLSL (pow, the half vector) and Gouraud interpolation: a quantization step" });
+	runScene("EXP and EXP2 fog, vertex and table; range fog", sceneFogModes, kExact);
+	runScene("cube maps from generated coordinates, volume textures", sceneCubeAndVolume, kExact);
+	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
+	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
+	runScene("render targets of every format: drawn, read, locked, copied, sampled", sceneRenderTargets, { 1, 140, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
+	runScene("bump environment mapping", sceneBump, kExact);
+	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
+	runScene("index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", sceneBuffers, { 1, 40, 0, "Gouraud interpolation in single precision" });
+	runScene("every texture format", sceneFormats, kExact);
+	for (Kind k : s_glKinds)
+		testGLOnly(k);
 	runScene("the composite scene", sceneComposite,
 		{ 1, 700, 48, "Gouraud, blending and trilinear rounding; the ring's texel-boundary ties" });
 	testRecorderStreams();

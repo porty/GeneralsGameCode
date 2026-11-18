@@ -155,6 +155,10 @@ public:
 	/// buffer lockable as the new D3DPRESENTFLAG_LOCKABLE_BACKBUFFER says).
 	void replace(rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format);
 	void setLockable(bool lockable) { m_lockable = lockable; }
+	/// Whether LockRect validates its rectangle: D3D8 does for surfaces and
+	/// cube faces, not for 2D texture levels (Resources8.cpp).
+	bool validatesRects() const { return m_validateRects; }
+	void setValidatesRects(bool v) { m_validateRects = v; }
 
 private:
 	Device8 *m_device;
@@ -165,6 +169,7 @@ private:
 	DWORD m_usage;
 	DWORD m_levels;
 	bool m_lockable;
+	bool m_validateRects = true;
 	std::vector<bool> m_locked;	// face * levels + level
 };
 

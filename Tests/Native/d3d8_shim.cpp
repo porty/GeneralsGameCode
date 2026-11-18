@@ -939,13 +939,12 @@ void testLocks()
 	D3DLOCKED_RECT lr = {}, lr2 = {};
 	check(tex->LockRect(0, &lr, nullptr, 0) == D3D_OK && lr.pBits && lr.Pitch == 32, "a managed texture locks (pitch 32)");
 	check(tex->LockRect(0, &lr2, nullptr, 0) == D3DERR_INVALIDCALL && !lr2.pBits, "a second lock of the level: D3DERR_INVALIDCALL");
-	check(tex->UnlockRect(0) == D3D_OK && tex->UnlockRect(0) == D3DERR_INVALIDCALL, "UnlockRect; a second: D3DERR_INVALIDCALL");
-	const RECT r = { 2, 2, 4, 6 }, bad = { 4, 2, 2, 6 }, outside = { 0, 0, 9, 1 };
+	check(tex->UnlockRect(0) == D3D_OK && tex->UnlockRect(0) == D3D_OK, "UnlockRect; a second: D3D_OK for a 2D texture (Wine's test_lockrect_invalid)");
+	const RECT r = { 2, 2, 4, 6 };
 	check(tex->LockRect(0, &lr2, &r, 0) == D3D_OK && static_cast<BYTE *>(lr2.pBits) == static_cast<BYTE *>(lr.pBits) + 2 * 32 + 2 * 4,
 		"a sub-rectangle lock points at its first texel");
 	tex->UnlockRect(0);
-	check(tex->LockRect(0, &lr2, &bad, 0) == D3DERR_INVALIDCALL && tex->LockRect(0, &lr2, &outside, 0) == D3DERR_INVALIDCALL
-		&& tex->LockRect(1, &lr2, nullptr, 0) == D3DERR_INVALIDCALL, "inverted, outside, past the levels: D3DERR_INVALIDCALL");
+	check(tex->LockRect(1, &lr2, nullptr, 0) == D3DERR_INVALIDCALL, "a level past the chain: D3DERR_INVALIDCALL");
 	check(tex->LockRect(0, &lr2, nullptr, D3DLOCK_DISCARD | D3DLOCK_READONLY) == D3DERR_INVALIDCALL, "DISCARD | READONLY");
 	tex->Release();
 	IDirect3DTexture8 *def = nullptr, *dyn = nullptr;
@@ -971,6 +970,10 @@ void testLocks()
 	for (IDirect3DSurface8 *s : { rt, rtl, img, ds, bb })
 		s->Release();
 	IDirect3DVertexBuffer8 *vb = nullptr;
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	check(dev->CreateVertexBuffer(64, D3DUSAGE_DYNAMIC, 0, D3DPOOL_MANAGED, &vb) == D3DERR_INVALIDCALL && !vb
+		&& dev->CreateIndexBuffer(64, D3DUSAGE_DYNAMIC, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib) == D3DERR_INVALIDCALL && !ib,
+		"dynamic managed buffers: D3DERR_INVALIDCALL, as dynamic managed textures (D3DUSAGE_DYNAMIC excludes D3DPOOL_MANAGED)");
 	dev->CreateVertexBuffer(64, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb);
 	BYTE *p = nullptr, *q = nullptr;
 	check(vb->Lock(16, 16, &p, D3DLOCK_DISCARD) == D3D_OK && p && vb->Lock(0, 0, &q, D3DLOCK_NOOVERWRITE) == D3D_OK
@@ -981,6 +984,97 @@ void testLocks()
 	vb->Release();
 	dev->Release();
 	d3d->Release();
+}
+
+void testLockRects()
+{
+	// Wine's d3d8 test_lockrect_invalid (run on Windows): LockRect of a 2D
+	// texture's level does not validate the rectangle (D3D_OK, the pointer at
+	// its top left), and unlocking a level not locked is D3D_OK; image
+	// surfaces and cube faces validate it (D3DERR_INVALIDCALL) and a failed
+	// lock zeroes D3DLOCKED_RECT. The shim refuses, for memory safety, a
+	// rectangle on a 2D level that would reach outside the level's memory
+	// (D3D8 hands out a pointer there).
+	std::printf("-- lock rectangles (Wine's test_lockrect_invalid)\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	const RECT valid[] = { { 60, 60, 68, 68 }, { 120, 60, 128, 68 }, { 60, 120, 68, 128 } };
+	struct Invalid { RECT r; bool insideLevel; };
+	const Invalid invalid[] = {
+		{ { 60, 60, 60, 68 }, true },		// 0 height
+		{ { 60, 60, 68, 60 }, true },		// 0 width
+		{ { 68, 60, 60, 68 }, true },		// left > right
+		{ { 60, 68, 68, 60 }, true },		// top > bottom
+		{ { -8, 60, 0, 68 }, false },		// left < surface
+		{ { 60, -8, 68, 0 }, false },		// top < surface
+		{ { -16, 60, -8, 68 }, false },		// right < surface
+		{ { 60, -16, 68, -8 }, false },		// bottom < surface
+		{ { 60, 60, 136, 68 }, true },		// right > surface (rows 60-67 reach into the next rows)
+		{ { 60, 60, 68, 136 }, false },		// bottom > surface (past the level's last row)
+		{ { 136, 60, 144, 68 }, true },		// left > surface (still inside the level's memory)
+		{ { 60, 136, 68, 144 }, false },	// top > surface
+	};
+	IDirect3DTexture8 *tex = nullptr;
+	IDirect3DCubeTexture8 *cube = nullptr;
+	IDirect3DSurface8 *img = nullptr, *level = nullptr;
+	dev->CreateTexture(128, 128, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex);
+	dev->CreateCubeTexture(128, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube);
+	dev->CreateImageSurface(128, 128, D3DFMT_A8R8G8B8, &img);
+	tex->GetSurfaceLevel(0, &level);
+	D3DLOCKED_RECT lr;
+	tex->LockRect(0, &lr, nullptr, 0);
+	BYTE *texBase = static_cast<BYTE *>(lr.pBits);
+	tex->UnlockRect(0);
+	img->LockRect(&lr, nullptr, 0);
+	BYTE *imgBase = static_cast<BYTE *>(lr.pBits);
+	img->UnlockRect();
+	bool okValid = true;
+	for (const RECT &r : valid)
+	{
+		okValid = okValid && tex->LockRect(0, &lr, &r, 0) == D3D_OK && static_cast<BYTE *>(lr.pBits) == texBase + r.top * lr.Pitch + r.left * 4
+			&& tex->UnlockRect(0) == D3D_OK;
+		okValid = okValid && img->LockRect(&lr, &r, 0) == D3D_OK && static_cast<BYTE *>(lr.pBits) == imgBase + r.top * lr.Pitch + r.left * 4
+			&& img->UnlockRect() == D3D_OK;
+	}
+	check(okValid, "valid rectangles: the pointer at top * pitch + left * 4 (texture and image surface)");
+	bool okTex = true, okImg = true, okCube = true;
+	for (const Invalid &v : invalid)
+	{
+		lr.pBits = reinterpret_cast<void *>(0xdeadbeef);
+		lr.Pitch = 1;
+		HRESULT h = level->LockRect(&lr, &v.r, 0);
+		if (v.insideLevel)
+			okTex = okTex && h == D3D_OK && static_cast<BYTE *>(lr.pBits) == texBase + v.r.top * 512 + v.r.left * 4 && level->UnlockRect() == D3D_OK;
+		else
+			okTex = okTex && h == D3DERR_INVALIDCALL && lr.pBits == reinterpret_cast<void *>(0xdeadbeef);
+		lr.pBits = reinterpret_cast<void *>(0xdeadbeef);
+		lr.Pitch = 1;
+		h = img->LockRect(&lr, &v.r, 0);
+		okImg = okImg && h == D3DERR_INVALIDCALL && !lr.pBits && lr.Pitch == 0;
+		lr.pBits = reinterpret_cast<void *>(0xdeadbeef);
+		lr.Pitch = 1;
+		h = cube->LockRect(D3DCUBEMAP_FACE_NEGATIVE_X, 0, &lr, &v.r, 0);
+		okCube = okCube && h == D3DERR_INVALIDCALL && !lr.pBits && lr.Pitch == 0;
+	}
+	check(okTex, "a 2D texture's level: empty, inverted and overhanging rectangles lock at their top left; ones reaching outside the level's memory are refused");
+	check(okImg, "an image surface: every invalid rectangle D3DERR_INVALIDCALL, D3DLOCKED_RECT zeroed");
+	check(okCube, "a cube face: likewise");
+	lr.pBits = reinterpret_cast<void *>(0xdeadbeef);
+	lr.Pitch = 1;
+	check(img->LockRect(&lr, nullptr, 0) == D3D_OK && img->LockRect(&lr, nullptr, 0) == D3DERR_INVALIDCALL && !lr.pBits && lr.Pitch == 0
+		&& img->UnlockRect() == D3D_OK && img->UnlockRect() == D3DERR_INVALIDCALL,
+		"an image surface locked twice: the second D3DERR_INVALIDCALL, zeroed; unlocked twice: D3DERR_INVALIDCALL");
+	check(tex->LockRect(0, &lr, nullptr, 0) == D3D_OK, "the texture locked");
+	lr.pBits = reinterpret_cast<void *>(0xdeadbeef);
+	lr.Pitch = 1;
+	check(tex->LockRect(0, &lr, nullptr, 0) == D3DERR_INVALIDCALL && lr.pBits == reinterpret_cast<void *>(0xdeadbeef) && lr.Pitch == 1
+		&& level->LockRect(&lr, nullptr, 0) == D3DERR_INVALIDCALL && tex->UnlockRect(0) == D3D_OK && tex->UnlockRect(0) == D3D_OK
+		&& level->UnlockRect() == D3D_OK, "a 2D texture locked twice: D3DERR_INVALIDCALL, untouched; unlocked twice: D3D_OK");
+	level->Release();
+	img->Release();
+	cube->Release();
+	tex->Release();
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
 }
 
 void testResetAndRenderTargets()
@@ -2238,6 +2332,7 @@ int main(int argc, char **argv)
 		testOutOfMemory();
 		testDefaultBudget();
 		testLocks();
+		testLockRects();
 		testResetAndRenderTargets();
 		testReset();
 		testShadersAndDraws();

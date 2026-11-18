@@ -26,9 +26,17 @@
 //   image surfaces (system memory) always. A refused lock is
 //   D3DERR_INVALIDCALL and leaves *LOCKED untouched.
 // - A level (a surface) is locked once at a time; UnlockRect / UnlockBox of a
-//   level not locked is D3DERR_INVALIDCALL. The pointer stays valid until the
-//   unlock (rb::Device's guarantee: the texture loader fills locked levels on
-//   its own thread across frames).
+//   level not locked is D3DERR_INVALIDCALL, but D3D_OK for a 2D texture's
+//   level (Wine's d3d8 test_lockrect_invalid, run on Windows). The pointer
+//   stays valid until the unlock (rb::Device's guarantee: the texture loader
+//   fills locked levels on its own thread across frames).
+// - Rectangles: surfaces and cube faces refuse an empty, inverted or
+//   overhanging one (D3DERR_INVALIDCALL) and a failed LockRect of them zeroes
+//   D3DLOCKED_RECT; a 2D texture's level does not validate it and locks at
+//   its top left (test_lockrect_invalid), except that the shim refuses one
+//   whose span would reach outside the level's memory (D3D8 hands out a
+//   pointer there: memory safety first). A failed lock of a 2D texture's
+//   level leaves D3DLOCKED_RECT as it was.
 // - Depth-stencil surfaces are not locked (D3D8 allows D3DFMT_D16_LOCKABLE;
 //   rb::Device has no depth lock): D3DERR_INVALIDCALL.
 // - Buffer locks nest (each Unlock ends the innermost; rb::Device allows
@@ -281,10 +289,34 @@ HRESULT TextureStorage::lock(UINT face, UINT level, const RECT *rect, const D3DB
 	const rb::Box *regionPtr = nullptr;
 	if (rect)
 	{
-		if (rect->left < 0 || rect->top < 0 || rect->left >= rect->right || rect->top >= rect->bottom)
+		const rb::Box e = extent(level);
+		const bool proper = rect->left >= 0 && rect->top >= 0 && rect->left < rect->right && rect->top < rect->bottom
+			&& uint32_t(rect->right) <= e.right && uint32_t(rect->bottom) <= e.bottom;
+		if (proper)
+		{
+			region = rb::Box{ uint32_t(rect->left), uint32_t(rect->top), uint32_t(rect->right), uint32_t(rect->bottom), 0, 1 };
+			regionPtr = &region;
+		}
+		else if (m_validateRects || rect->left < 0 || rect->top < 0)
 			return D3DERR_INVALIDCALL;
-		region = rb::Box{ uint32_t(rect->left), uint32_t(rect->top), uint32_t(rect->right), uint32_t(rect->bottom), 0, 1 };
-		regionPtr = &region;
+		else
+		{
+			// A 2D level, unvalidated: the whole level locked and the pointer
+			// moved to the rectangle's top left, if everything the rectangle
+			// spans (to its farther edges) lies in the level's rows. In units
+			// (4 x 4 blocks for DXT), with the tightest pitch (a larger one
+			// only adds room).
+			const rb::Format f = m_desc.format;
+			const uint64_t unit = rb::formatIsCompressed(f) ? 4 : 1;
+			const uint64_t rowUnits = (uint64_t(e.right) + unit - 1) / unit, rows = (uint64_t(e.bottom) + unit - 1) / unit;
+			const uint64_t x = uint64_t(rect->left) / unit, y = uint64_t(rect->top) / unit;
+			const uint64_t xEnd = (uint64_t(std::max(rect->left, rect->right)) + unit - 1) / unit;
+			const uint64_t yEnd = std::max<uint64_t>(y + 1, (uint64_t(std::max(rect->top, rect->bottom)) + unit - 1) / unit);
+			if (yEnd > rows || (yEnd - 1) * rowUnits + xEnd > rows * rowUnits)
+				return D3DERR_INVALIDCALL;
+			region.left = uint32_t(x);	// the pointer's offset, applied with the lock's real pitch
+			region.top = uint32_t(y);
+		}
 	}
 	else if (box)
 	{
@@ -292,9 +324,12 @@ HRESULT TextureStorage::lock(UINT face, UINT level, const RECT *rect, const D3DB
 		regionPtr = &region;
 	}
 	const uint32_t rbFlags = flags & (D3DLOCK_READONLY | D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK | D3DLOCK_NO_DIRTY_UPDATE);
-	const rb::LockedBox locked = m_device->backend().lockTexture(m_handle, level, face, regionPtr, rbFlags);
+	rb::LockedBox locked = m_device->backend().lockTexture(m_handle, level, face, regionPtr, rbFlags);
 	if (!locked.data)
 		return D3DERR_INVALIDCALL;
+	if (rect && !regionPtr)
+		locked.data = static_cast<uint8_t *>(locked.data) + size_t(region.top) * locked.pitch
+			+ size_t(region.left) * rb::formatBytes(m_desc.format);
 	m_locked[key] = true;
 	out = locked;
 	return D3D_OK;
@@ -306,7 +341,7 @@ HRESULT TextureStorage::unlock(UINT face, UINT level)
 		return D3DERR_INVALIDCALL;
 	const size_t key = size_t(face) * m_levels + level;
 	if (!m_locked[key])
-		return D3DERR_INVALIDCALL;
+		return m_validateRects ? D3DERR_INVALIDCALL : D3D_OK;	// a 2D texture's level: D3D_OK (Wine's test)
 	m_device->backend().unlockTexture(m_handle, level, face);
 	m_locked[key] = false;
 	return D3D_OK;
@@ -339,6 +374,7 @@ TextureCore::TextureCore(Device8 *device, rb::TextureHandle handle, const rb::Te
 	: ResourceCore(device, pool, usage, false),
 	  TextureStorage(device, handle, desc, format, pool, usage, textureLockable(pool, usage))
 {
+	setValidatesRects(desc.type != rb::TextureType::Texture2D);
 }
 
 TextureCore::~TextureCore() = default;
@@ -446,15 +482,12 @@ HRESULT CubeTexture8::GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT level, IDire
 
 HRESULT CubeTexture8::LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags)
 {
-	if (!locked || UINT(face) > 5)
+	if (!locked)
 		return D3DERR_INVALIDCALL;
 	rb::LockedBox box;
-	const HRESULT hr = lock(UINT(face), level, rect, nullptr, flags, box);
-	if (SUCCEEDED(hr))
-	{
-		locked->Pitch = INT(box.pitch);
-		locked->pBits = box.data;
-	}
+	const HRESULT hr = UINT(face) > 5 ? D3DERR_INVALIDCALL : lock(UINT(face), level, rect, nullptr, flags, box);
+	locked->Pitch = SUCCEEDED(hr) ? INT(box.pitch) : 0;	// a failed lock zeroes it (Wine's test_lockrect_invalid)
+	locked->pBits = SUCCEEDED(hr) ? box.data : nullptr;
 	return hr;
 }
 
@@ -574,6 +607,11 @@ HRESULT Surface8::LockRect(D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags
 	{
 		locked->Pitch = INT(box.pitch);
 		locked->pBits = box.data;
+	}
+	else if (m_storage->validatesRects())
+	{
+		locked->Pitch = 0;	// a failed lock zeroes it, but for a 2D texture's level (Wine's test_lockrect_invalid)
+		locked->pBits = nullptr;
 	}
 	return hr;
 }

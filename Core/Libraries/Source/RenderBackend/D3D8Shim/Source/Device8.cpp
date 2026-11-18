@@ -626,6 +626,10 @@ HRESULT Device8::CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, D3DPOOL
 	*vertexBuffer = nullptr;
 	if (length == 0 || pool > D3DPOOL_SYSTEMMEM || (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)))
 		return D3DERR_INVALIDCALL;
+	// D3DUSAGE_DYNAMIC excludes D3DPOOL_MANAGED, for buffers as for textures
+	// (the D3D8 documentation; DX8Wrapper puts dynamic buffers in the default pool).
+	if ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED)
+		return D3DERR_INVALIDCALL;
 	// A buffer with an FVF holds at least one vertex of it (D3D8).
 	if (fvf && length < rb::fvfStride(fvf))
 		return D3DERR_INVALIDCALL;
@@ -643,7 +647,7 @@ HRESULT Device8::CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT format, D
 		return D3DERR_INVALIDCALL;
 	*indexBuffer = nullptr;
 	if (length == 0 || pool > D3DPOOL_SYSTEMMEM || (format != D3DFMT_INDEX16 && format != D3DFMT_INDEX32)
-		|| (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)))
+		|| (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))
 		return D3DERR_INVALIDCALL;
 	rb::BufferDesc desc = { format == D3DFMT_INDEX32 ? rb::BufferKind::Index32 : rb::BufferKind::Index16, length, usage, 0,
 		rb::Pool(pool) };

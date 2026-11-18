@@ -11,8 +11,10 @@ if(TARGET rts_render_backend_gl)
  add_executable(native_render_backend_gl_test render_backend_gl.cpp)
  target_link_libraries(native_render_backend_gl_test PRIVATE rts_render_backend_gl SDL3::SDL3 Threads::Threads)
  # Mesa, LLVM and the GL dispatch libraries keep allocations past exit (not
- # the backend's): suppressed for LeakSanitizer by library.
- set(rts_render_backend_gl_env "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
+ # the backend's): suppressed for LeakSanitizer by library; ThreadSanitizer
+ # ignores the races it reports inside llvmpipe (Data/render_backend_gl.tsan.supp).
+ set(rts_render_backend_gl_env "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+  "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.tsan.supp")
  # Every scene against the software device (images within each scene's
  # documented tolerance), the composite's command stream, GL-only features,
  # 12 seeds x 1500 random calls in lockstep with a software device, a lock

@@ -1,0 +1,13 @@
+# ThreadSanitizer: Mesa's llvmpipe synchronizes its rasterizer threads with
+# its own atomics, which TSan cannot see in the uninstrumented driver; it
+# then reports pthread_mutex_destroy / pthread_cond_destroy of a fence (from
+# the GL call that waits on it) racing with the worker thread's last use.
+# Ignored inside the driver only: the render backend's own memory (the
+# cross-thread texture lock) is still checked.
+called_from_lib:libgallium
+race:libgallium
+# LLVM, which llvmpipe uses to compile shaders, the same way (its JIT's
+# locks, seen as a lock-order inversion).
+called_from_lib:libLLVM
+race:libLLVM
+deadlock:libLLVM

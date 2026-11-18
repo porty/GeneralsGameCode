@@ -210,6 +210,21 @@ browser); both libraries build with `-c` in a release tree; a link still
 lacks 47 symbols in seven groups, each with a plan. The composite scene
 issued as D3D8 calls through the shim gives the pinned image and the pinned
 stream (but for one unbind D3D8 requires). Nothing links the renderer yet.
+Batch 34 (same branch) merged batch 32 in and fixed the batch 33 reviews
+(Astra, Fable 5.2), each fix with a check that fails before it: private data
+takes the interface pointer; Reset refuses (D3DERR_DEVICELOST) while the
+application holds an implicit surface or a default-pool resource, before it
+frees anything; another device's resources are refused; D3DX checks file
+claims in 64 bits before allocating and lets no exception out; the
+assembler validates registers and modifiers; null buffers on streams 1-15
+(DX8Wrapper unbinds stream 1 on every vertex buffer change); reference
+counts without bindings; budget refusals are D3DERR_OUTOFVIDEOMEMORY in
+every pool and the default budget is 12 GiB (the retail archives' textures
+charge 8377 MiB, measured); lock rectangles as Wine's tests;
+POINTSIZE_MAX's default; the shim's Win32 and D3DX math names kept apart
+from the port's compat headers. `Tests/Native/tools/d3d8_shim_mutants.py`
+runs the shim's tests against single-change mutants (see the milestone
+document for the tables).
 
 Batches, newest first (details in `headless-milestone.md`):
 
@@ -298,9 +313,10 @@ Tests at batch 32: see `headless-milestone.md`, batch 32, for the counts
 label `long`, which `ctest_matrix.sh` now leaves out unless `--long` is
 given, as it does the Windows replay tests, also labelled `long`).
 Tests at batches 33/34: see `headless-milestone.md`, batch 34 (the shim
-branch's worktree, build/s34-* trees; seven more tests with the render
-backend on: `native_d3d8_shim`, `_composite`, `_wrapper`, `_values`,
-`_formconv`, `_z_ww3d2`, `_g_ww3d2`).
+branch's worktree, build/s1-* trees, results in build/s34-runs; ten more
+tests with the render backend on: `native_d3d8_shim`, `_composite`,
+`_wrapper`, `_values`, `_formconv`, `_clash`, `_z_ww3d2`, `_g_ww3d2`, and
+`native_retail_{zh,generals}_texture_footprint`, label `retail`).
 Tests at batch 31: see `headless-milestone.md`, batch 31, for the counts
 (build/b31-* trees; no new ctest: the new cases are inside
 `native_render_backend` and `native_render_backend_fuzz`).
@@ -528,6 +544,9 @@ estimates) are still the best starting scope. Reasonable ordering:
    missing symbols in seven groups, smallest first; then the retail fire
    hydrant through WW3D's mesh path against `native_retail_zh_render`'s
    pin; then the W3D device's 23 files against the shim, measured first).
+   Run `python3 -I Tests/Native/tools/d3d8_shim_mutants.py` after any change
+   to the shim or its tests (a mutant whose pattern no longer matches must
+   be updated, not dropped).
    What batch 33 did, for reference, was: the native D3D8 headers (real
    declarations, `D3DFORMAT` keeping its D3D values and translated through
    formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in

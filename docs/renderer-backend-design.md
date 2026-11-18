@@ -292,9 +292,9 @@ software backend does with it.
 | Formats | the 25 `WW3DFormat`s as textures: 8/16/24/32-bit RGB(A), L8/A8L8/A4L4, A8, DXT1-5 (DXT1's 1-bit alpha mode; the palettes as the DX8 SDK's pseudo-code computes them, with its rounding: `(2 c0 + c1 + 1) / 3`, `(6 a0 + a1 + 3) / 7`, `(4 a0 + a1 + 2) / 5`, the three-color mode's `(c0 + c1) / 2` unrounded; hardware differs in the low bits), signed bump formats; `P8` has no palette support anywhere in the game's paths | yes (P8 reads as luminance) |
 | Per pixel | specular add (`SPECULARENABLE`), fog: vertex fog on the eye distance \|z\| (W3D's right-handed camera has z < 0 in front; Wine: `abs(ec_pos.z)`) or the range with `RANGEFOGENABLE`; table fog on w (1/rhw) when the projection is a perspective one, else on the depth value z (D3D8's w-based fog needs `D3DPRASTERCAPS_WFOG` and a perspective projection; the projection set decides for pretransformed vertices too; Wine fogs pretransformed vertices on z always); linear/exp/exp2; for pretransformed vertices or without vertex fog the specular alpha is the fog factor; alpha test on the 8-bit alpha, stencil (func, ref, mask, write mask, 8 ops incl. wrapping/saturating), depth (`ZFUNC`, `ZWRITEENABLE`, `ZBIAS` 0-16), blending (13 factors, 5 ops; `SRCBLEND` `BOTHSRCALPHA`/`BOTHINVSRCALPHA` set the destination factor too, whatever `DESTBLEND` says; the engine uses neither), `COLORWRITEENABLE`; dithering may be ignored | yes; `ZBIAS` is implementation-defined in D3D8: one unit is 256/2^24 of the depth range |
 | Rasterization | D3D8/9 pixel centers on integer coordinates (GL and Vulkan sample at +0.5: a GPU backend shifts by half a pixel), top-left fill rule, culling by screen-space winding with y down (`CULL_CCW` default, W3D culls `CW`), flat shading from the first vertex (second for fans), `FILLMODE` wireframe/point | yes, except non-solid fill (counted) |
-| Primitives | triangle lists/strips/fans; point lists with point sprites and scale (W3DSnow); lines are not used | points not rasterized (counted) |
+| Primitives | triangle lists/strips/fans; point lists with point sprites and scale (W3DSnow; D3D8's defaults: `POINTSIZE_MIN` 0, `POINTSIZE_MAX` the caps' `MaxPointSize`); lines are not used | points not rasterized (counted); its `POINTSIZE_MAX` default is 64, the D3D8 shim answers the caps' 1.0 (section 9) |
 | Render targets | render-to-texture (shadows, water reflection, projectors), separate depth-stencil surfaces and depth textures (shadow maps), `CopyRects`/`UpdateTexture`, front buffer read-back | yes, except depth textures: a depth surface samples as unbound (corrected in batch 33, section 9) |
-| Resources | lock semantics (`DISCARD`/`NOOVERWRITE` on dynamic buffers, read-only locks, sub-rectangle and volume box locks, compressed formats lock whole blocks), managed vs default pool (default-pool resources are lost on `Reset`), `SetLOD` | locks yes; nothing is ever lost in memory |
+| Resources | lock semantics (`DISCARD`/`NOOVERWRITE` on dynamic buffers, read-only locks, sub-rectangle and volume box locks, compressed formats lock whole blocks; a 2D texture level's rectangle is not validated, a surface's or cube face's is), managed vs default pool (default-pool resources are lost on `Reset`, which fails with `D3DERR_DEVICELOST` while the application holds one or an implicit surface), reference counts that never include bindings, `SetLOD` | locks yes; nothing is ever lost in memory; the D3D8 shim keeps the D3D8 rules (section 9) |
 | Shaders | vs.1.1 and ps.1.1-1.4 token streams from the shader archives and `D3DXAssembleShader`; constants | not executed: caps report version 0, which makes `W3DShaderManager::getChipset` choose the fixed-function terrain, road and water paths (`DC_GENERIC_PIXEL_SHADER_1_1` and above select the shader paths); W3DTreeBuffer's vertex shader and the water's pixel shaders need checking for fallbacks |
 | Gamma | `SetGammaRamp` | accepted, ignored |
 
@@ -950,53 +950,101 @@ index buffers and additional swap chains (`Resources8.cpp`), formats
 (`Formats.cpp`), D3DX (`D3DX8.cpp`, `D3DXAssemble.cpp`), the dynamic
 library calls (`Win32.cpp`). `D3D8Shim/Shim.h` is its own interface:
 `setConfig` (the `rb::Device` factory, by default software devices with a
-1 GiB budget, room for the game's textures given the texel caches charged
-up front; the adapter's display modes; the adapter device's size) and
-`backendOf(device)` for tests. Semantics (D3D8's documentation; Wine's d3d8
-where the documentation is silent, said in the source):
+12 GiB budget, below; the adapter's display modes; the adapter device's
+size) and `backendOf(device)` for tests. Semantics (D3D8's documentation;
+Wine 9.0's d3d8 and its tests, which its test bot runs on Windows, where the
+documentation is silent or where batch 34 checked a review finding: the
+source says which):
 
 - **Return codes.** `D3DERR_INVALIDCALL` for invalid arguments, with no state
   changed and out pointers nulled; `D3DERR_NOTAVAILABLE` for what the
   backend cannot do (a REF device, multisampling, a format or usage
-  `CheckDeviceFormat` refuses, depth textures); `D3DERR_OUTOFVIDEOMEMORY` /
-  `E_OUTOFMEMORY` when the backend refuses a creation for its budget;
-  `D3DERR_NOTFOUND` from `GetDepthStencilSurface` with none bound and from
-  private data; `D3DERR_MOREDATA`; `D3DERR_DEVICENOTRESET` /
-  `D3DERR_DEVICELOST` after a failed `Reset`.
+  `CheckDeviceFormat` refuses, depth textures); `D3DERR_OUTOFVIDEOMEMORY`
+  whenever the backend refuses a creation (its budget or a failed
+  allocation), in every pool: `DX8Wrapper::_Create_DX8_Texture` frees
+  unused textures and retries on that code only (`E_OUTOFMEMORY` only when
+  the shim's own allocation fails); `D3DERR_NOTFOUND` from
+  `GetDepthStencilSurface` with none bound and from private data;
+  `D3DERR_MOREDATA`; `D3DERR_DEVICELOST` from a `Reset` refused for live
+  resources and `D3DERR_DEVICENOTRESET` from `TestCooperativeLevel` after
+  any failed `Reset`. A resource of another device is `D3DERR_INVALIDCALL`
+  everywhere one is passed (`SetTexture`, `UpdateTexture`,
+  `SetStreamSource`, `SetIndices`, `SetRenderTarget`, `CopyRects`,
+  `GetFrontBuffer`, `SetCursorProperties`), refused before any state
+  changes: bound, it could outlive its device. Every D3DX function turns
+  an exception (an allocation failure) into `E_OUTOFMEMORY`.
 - **Reference counts.** Objects start at one; `AddRef`/`Release` return the
-  count; a resource holds its device while the application holds the
+  application's count, never including bindings (Wine's `test_refcount`:
+  `SetTexture`, `SetStreamSource`, `SetIndices` leave it unchanged and the
+  `Release` of a buffer only the device binds returns 0; a `Release` past 0
+  returns 0); a resource holds its device while the application holds the
   resource, the device its `IDirect3D8`; a texture's surfaces and a volume
-  texture's volumes are parts whose counts are the container's;
-  `SetTexture`, `SetStreamSource`, `SetIndices` and an explicit render
-  target or depth surface hold their resource until unbound (D3D8: "SetTexture
-  increments the reference count"; `DX8Wrapper::Release_Device` unbinds
-  "to release the reference count"), and those binding references do not keep
-  the device alive, so a device released with resources still bound goes and
-  releases them. The implicit back buffer and depth surface belong to the
-  device. `Get*` methods add a reference.
+  texture's volumes are parts whose counts are the container's. The device
+  keeps what it binds (textures, streams, indices, an explicit render target
+  or depth surface) alive with an internal binding reference until unbound,
+  so a bound resource the application released to 0 is destroyed at the
+  unbind (`DX8Wrapper::Release_Device` unbinds "to release the reference
+  count"); a `Get*` of it references it (and its device) again. Binding
+  references do not keep the device alive: a device released with resources
+  still bound goes and releases them. The implicit back buffer and depth
+  surface belong to the device. `Get*` methods add a reference.
+- **Private data.** `D3DSPD_IUNKNOWN` takes the interface pointer itself as
+  the data, `sizeof(IUnknown *)` as the size (Wine's `test_private_data`),
+  referenced before the tag's old data is released; a failed set keeps the
+  old data; an unknown tag is `D3DERR_NOTFOUND` whatever the size pointer;
+  a texture and each of its levels keep their own.
 - **CreateDevice / Reset.** Exactly one vertex processing flag (hardware or
   mixed only with `D3DDEVCAPS_HWTRANSFORMANDLIGHT`); `BackBufferCount` 0-3
   (0 written back as 1), the swap effect, no multisampling, known flags;
   windowed: no refresh rate or presentation interval, the desktop's format or
   its alpha variant (`D3DFMT_UNKNOWN` written back as the desktop's), a size
   (natively there is no window whose client area a 0 size would mean);
-  fullscreen: a configured mode, and a window. `Reset` fails while explicit
-  `D3DPOOL_DEFAULT` resources (or additional swap chains) live, leaving the
-  device needing a reset; a successful one unbinds everything and restores
-  D3D8's default states. Display formats have no alpha: a backend's
-  `A8R8G8B8` screen is an `X8R8G8B8` display mode.
-- **Defaults.** After `CreateDevice` and `Reset`: the 76 render states and
+  fullscreen: a configured mode, and a window. `Reset` (Wine's `test_reset`):
+  invalid parameters are `D3DERR_INVALIDCALL`; it fails with
+  `D3DERR_DEVICELOST` while the application holds an explicit
+  `D3DPOOL_DEFAULT` resource (an additional swap chain included) or a
+  reference to, or a lock of, the back buffer or the automatic depth surface;
+  default-pool resources only bound do not block it. Either failure leaves
+  the device needing a reset (`DEVICENOTRESET`, `Present` `DEVICELOST`).
+  The shim refuses before it releases a binding or resets the backend, so
+  nothing the application can still reach is freed (Windows drops the state
+  even on a failed reset; nothing the engine does can tell). A successful one
+  unbinds everything, restores D3D8's default states and the shim-kept
+  state (lights, material, clip planes, shader constants, world matrices,
+  clip status), closes an open scene, and takes the back buffer's
+  lockability from the new flags. Display formats have no alpha: a
+  backend's `A8R8G8B8` screen is an `X8R8G8B8` display mode.
+- **Defaults.** After `CreateDevice` and `Reset`: the 77 render states and
   8 x 27 stage states of D3D8's defaults (checked by hand-worked tables in
   `native_d3d8_shim`), identity transforms, a zero material, no light set
   (`GetLight` refuses; `LightEnable` of an unset light sets D3D8's default
   white directional light along +z). `D3DRS_POSITIONORDER` (cubic) and
-  `D3DRS_NORMALORDER` (linear) have no default in `rb::Device`: the shim
-  answers them until they are set, issuing no backend call of its own.
+  `D3DRS_NORMALORDER` (linear) have no default in `rb::Device`, and
+  `D3DRS_POINTSIZE_MAX`'s is the caps' `MaxPointSize` in D3D8 (wined3d's
+  default: the device's limit) where the software device starts at 64: the
+  shim answers these until they are set, issuing no backend call of its own
+  (the backend clamps points with its 64 until then; it draws none).
+  `D3DRS_POINTSIZE_MIN` is 0, the backend's: Wine's d3d8 sets 0 at creation
+  and reset and its stateblock test expects 0.
 - **Locks.** `D3DPOOL_DEFAULT` textures lock only when dynamic, render
   targets only when created lockable, the back buffer only with
   `D3DPRESENTFLAG_LOCKABLE_BACKBUFFER`; a level once at a time; buffer locks
-  nest; an unlock without a lock is `D3DERR_INVALIDCALL` (Wine's d3d8 answers
-  `D3D_OK` for buffers). The pointer stays valid until the unlock (decision 6).
+  nest. Rectangles (Wine's `test_lockrect_invalid`): a 2D texture's level
+  does not validate them (an empty, inverted or overhanging rectangle locks
+  at its top left) and unlocking it unlocked is `D3D_OK`; image surfaces,
+  render targets and cube faces refuse invalid ones and a failed lock zeroes
+  `D3DLOCKED_RECT`; a buffer or surface unlock without a lock is
+  `D3DERR_INVALIDCALL` (Wine answers `D3D_OK` for buffers; no Wine test pins
+  it). The shim refuses, for memory safety, a 2D rectangle whose span would
+  reach outside the level's memory (D3D8 hands out a pointer there). The
+  pointer stays valid until the unlock (decision 6). `D3DUSAGE_DYNAMIC`
+  excludes `D3DPOOL_MANAGED` for buffers as for textures.
+- **Streams.** D3D8 has 16 (Wine bounds the index by its 16): a null buffer
+  is accepted on each, with no backend call where the backend has no such
+  stream (`DX8Wrapper::Apply_Render_State_Changes` unbinds stream 1 on every
+  vertex buffer change; WWDEBUG's `DX8CALL` asserts on any failure); a buffer
+  only on the backend's streams (`rb::MAX_STREAMS` 1). Unbinding keeps the
+  stride `GetStreamSource` reports (Wine's `test_set_stream_source`).
 - **Draws** are checked with `Source/Validation.h`'s rules (shared with the
   backend) before they are forwarded: an invalid one returns
   `D3DERR_INVALIDCALL` and is not issued; indexed draws' indices are not read
@@ -1017,7 +1065,8 @@ where the documentation is silent, said in the source):
   says where each comes from); no power-of-two restriction; `CursorCaps` 0
   (the cursor is the platform layer's).
 - **D3DX.** Creation applies `D3DXCheckTextureRequirements` (default sizes,
-  the caps' limits, the full chain for `D3DX_DEFAULT`, the closest supported
+  the caps' limits, the full chain for `D3DX_DEFAULT` and a larger count
+  clamped to the chain, which `MIP_LEVELS_n` on small textures relies on, the closest supported
   format: alpha kept, bump formats among themselves); filtering and surface
   conversion decode through rb's codecs and encode every `rb::Format` but the
   palettized ones (DXT by bounding-box endpoints; DXT1's three-color mode for
@@ -1025,19 +1074,53 @@ where the documentation is silent, said in the source):
   other filters average each footprint; color keys become transparent black;
   `D3DXCreateTextureFromFileExA` reads `.dds` (DXT1-5, the uncompressed
   formats by their masks, the levels a file holds) and `.tga` (8/16/24/32
-  bits, uncompressed or run-length), backslashes as separators;
-  `D3DXAssembleShader` assembles ps.1.0-1.4 and vs.1.0-1.1 (the D3D8 opcode
-  set, registers, write masks, `_sat` and shifts, source modifiers and
-  swizzles, co-issue, comments); tested on the engine's four run-time
-  shaders, one token by token. D3DX's own encoder and filters differ in the
-  low bits; nothing pinned depends on them.
+  bits, uncompressed or run-length), backslashes as separators. A file's
+  claims are checked before anything is allocated for them: level sizes in
+  64 bits, saturating (`levelBytes`), against what the file holds; a `.tga`'s
+  pixels against its bytes (run-length: 128 pixels per packet of 1 + bpp
+  bytes at most); images larger than the caps' maximum texture size are
+  refused (D3DX scales them down; refusing bounds the decode, and no engine
+  texture is larger: the largest in the archives is 1024 x 1024); files over
+  512 MiB are not read. `D3DXAssembleShader` assembles ps.1.0-1.4 and
+  vs.1.0-1.1 (the D3D8 opcode set, registers, write masks, `_sat` and shifts,
+  source modifiers and swizzles, co-issue, comments) and validates before
+  encoding: register numbers (never narrowed) and ranges per version,
+  operand classes, `def` (constants, no modifier), one shift and one `_sat`,
+  the modifiers a version has; tested on the engine's four run-time shaders,
+  one token by token, hand-worked modifier encodings and 26 refused
+  sources. D3DX's own encoder and filters differ in the low bits; nothing
+  pinned depends on them.
+- **The memory budget.** The default software budget is 12 GiB. The
+  software device charges every level's 16-byte-a-texel cache at creation
+  (about 21 bytes a texel for a chain, whatever the format), so 1 GiB (batch
+  33's default) held 38 managed 1024 x 1024 A8R8G8B8 chains. Measured
+  (`native_retail_{zh,generals}_texture_footprint`, every texture of the
+  retail archives, `Art/Textures` and `Art/Terrain`, created as the shim
+  creates them: full chains, managed): Zero Hour with its Generals base
+  archives 7153 textures, 8377 MiB; Generals 3982, 6278 MiB; the largest
+  texture 1024 x 1024. A map loads a subset (its drawables and the templates
+  marked `PRELOAD`); a per-map figure needs the engine's map load and was
+  not measured. Every texture at once fits in 12 GiB with 47% to spare. The
+  budget bounds charges, not memory taken: a level's cache is built only
+  when it is first sampled or read.
+- **Linker names.** `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` live in
+  namespace `d3d8shim_win32` (using-declarations bring them in) and the D3DX
+  math classes and functions in inline namespace `d3d8shim_math`: their
+  linker names differ from `Utility/dynlib_compat.h`'s inline functions and
+  `Utility/d3dx8math_compat.h`'s classes of the same source names (batch
+  33's shared them: a link of the engine with the shim would have merged
+  them silently), and a unit including both of a pair does not compile
+  (`native_d3d8_shim_clash`).
 
 **Coverage.** Of the 52 `IDirect3DDevice8` methods the engine calls, 52 are
 implemented with the semantics above (the three cursor methods validate and
-keep state; drawing the cursor is the platform's). Of all 94: 83; the other
-11 return `D3DERR_INVALIDCALL` and are listed as not provided (no caller in
-the engine): the six state block methods, the three patch methods,
-`ProcessVertices` (only under `PRE_TRANSFORM_VERTEX`) and
+keep state; drawing the cursor is the platform's). Of all 94: 83 have
+bodies, two of which always answer what D3D8 answers for a feature the
+device lacks: `GetRasterStatus` always `D3DERR_INVALIDCALL` (no
+`D3DCAPS_READ_SCANLINE`), `GetInfo` always `S_FALSE` (no information
+queries); the other 11 return `D3DERR_INVALIDCALL` and are listed as not
+provided (no caller in the engine): the six state block methods, the three
+patch methods, `ProcessVertices` (only under `PRE_TRANSFORM_VERTEX`) and
 `DrawIndexedPrimitiveUP` (`rb::Device` has no indexed user-pointer draw).
 Of `IDirect3D8`'s 13 methods, all 13 (the 11 the engine calls with full
 semantics; `RegisterSoftwareDevice` answers `D3DERR_NOTAVAILABLE`,
@@ -1046,17 +1129,47 @@ semantics; `RegisterSoftwareDevice` answers `D3DERR_NOTAVAILABLE`,
 and `D3DXCheckTextureRequirements`.
 
 **Tests** (all `native_`, with the option on; Tests/Native/d3d8_shim.cmake):
-`native_d3d8_shim` (213 checks: every adapter method's return codes,
-reference counts and state semantics against hand-worked D3D8 expectations),
+`native_d3d8_shim` (the unit checks, hand-worked: the entry points; the
+adapter queries; `CreateDevice`'s parameter rules; the default render and
+stage states, transforms, material, lights after creation and `Reset`; the
+setters and getters of the fixed-function state; resource creation rules,
+reference counts with and without bindings, private data (Wine's cases);
+resources of another device; streams; budget refusals; locks and lock
+rectangles (Wine's cases); `Reset` (Wine's `test_reset` cases), render
+targets, copies, clears, the front buffer; shaders and draw validation;
+swap chains; D3DX creation, filtering, conversion, file loading with hostile
+headers and allocation failures; the assembler; the Win32 helpers `MulDiv`
+and `lstrcpyn`; and the checks the mutation run asked for. Not every
+method's every return code: a method is covered where a check names it, and
+`Tests/Native/tools/d3d8_shim_mutants.py` measures what the checks see),
 `native_d3d8_shim_composite` (section 7's composite scene issued as D3D8
 calls through the shim over a recorded software device: the pinned image,
 and the pinned command stream once the one `setIndices #0` D3D8 requires
-before releasing a bound index buffer is removed: the shim adds and drops
-no backend call), `native_d3d8_shim_wrapper` (DX8Wrapper's call sequence,
-Init to Shutdown with a Reset between two frames, drawing a triangle that
-covers exactly the 800 pixels the top-left rule gives),
+before releasing a bound index buffer is removed: for that scene, the shim
+adds and drops no backend call), `native_d3d8_shim_wrapper` (DX8Wrapper's
+call sequence, Init to Shutdown with a Reset between two frames and the
+stream-1 unbinds `Apply_Render_State_Changes` issues, drawing a triangle
+that covers exactly the 800 pixels the top-left rule gives),
 `native_d3d8_shim_values`, `native_d3d8_shim_formconv`,
-`native_d3d8_shim_z_ww3d2` / `_g_ww3d2` (below). No pin changed.
+`native_d3d8_shim_clash` (above), `native_d3d8_shim_z_ww3d2` / `_g_ww3d2`
+(below); with retail data, `native_retail_{zh,generals}_texture_footprint`.
+No pin changed.
+
+**Backend calls of the shim's own.** Beyond forwarding, the shim issues
+backend calls in these places only: `LightEnable` of a light never set
+(`setLight` with D3D8's default light first); `Reset` and the device's
+destruction (unbinding textures, stream 0, indices, the render target and
+depth surface: `setTexture`/`setStreamSource`/`setIndices` with null,
+`setRenderTarget` back to the implicit buffers; destroying shaders);
+`GetFrontBuffer` (`readPixels` of the back buffer and a lock and unlock of
+the destination); D3DX (the creations, locks and unlocks its work takes,
+through the public interfaces). It drops: draws `Validation.h` refuses (`D3DERR_INVALIDCALL`, not issued), a
+null stream binding on a stream the backend lacks, and every call it
+refuses for its arguments (another device's resources, invalid states,
+`Reset` refusals). Its own answers without backend calls: the N-patch
+orders' and `POINTSIZE_MAX`'s defaults, lights, the material, clip planes,
+shader constants, world matrices 1-255, clip status, palettes, the gamma
+ramp, the cursor.
 
 ### What compiles (measured)
 
@@ -1072,8 +1185,9 @@ build of both libraries:
 | GCC debug ASan, PCH | 105 of 109, 3 excluded | 104 of 108, 3 excluded |
 | Clang debug ASan, no PCH | 105 of 109, 3 excluded | 104 of 108, 3 excluded |
 
-In the release configuration both static libraries build (`-c`:
-`libww3d2.a`, 216 units). The one remaining failure, debug configurations
+In the release configuration both static libraries build (`-c`: the
+two `libww3d2.a`, 106 objects for Zero Hour and 105 for Generals, every unit
+but the three excluded; batch 33 said 216 units, which was wrong). The one remaining failure, debug configurations
 only, is engine text: `sphereobj.cpp:1673`,
 `WWASSERT(((int)out) == ((int)(tri_poly + face_ct)))`, casts pointers to
 `int`, an error on any 64-bit target (GCC: "loses precision"; Clang: "cast
@@ -1123,11 +1237,19 @@ runtimes define): 47 symbols, in seven groups, each with its plan:
   for one adapter; a recorder replaying a stream into another device does not
   see them.
 - **Defaults.** `rb::Device` gives no default for `D3DRS_POSITIONORDER` /
-  `D3DRS_NORMALORDER` (D3D8: cubic, linear; the shim answers them), and its
-  `D3DRS_POINTSIZE_MIN` default is 0 where Wine's wined3d starts at 1.0f;
-  which one D3D8 has is not verified (point sprites are W3DSnow's, which sets
-  its point states). Changing the backend's default would move the stream
-  pins.
+  `D3DRS_NORMALORDER` (D3D8: cubic, linear) and starts `D3DRS_POINTSIZE_MAX`
+  at 64 where D3D8 starts at the caps' `MaxPointSize`: the shim answers
+  them. `D3DRS_POINTSIZE_MIN` (batch 33: open) is 0, the backend's, as
+  Wine's d3d8 sets it at creation and reset. Changing the backend's defaults
+  would move the stream pins; a GPU backend should start `POINTSIZE_MAX` at
+  its caps' value.
+- **Reference counts and Reset (batch 33).** Batch 33 counted bindings in
+  the reference count and refused `Reset` for live default-pool resources
+  with `D3DERR_INVALIDCALL` while letting it free a back buffer the
+  application held (and had locked); Wine's tests, run on Windows, say
+  otherwise (above).
+- **The memory budget (batch 33).** "1 GiB, room for the game's textures"
+  was not measured: the retail archives charge 8377 MiB (above).
 - **One back buffer.** `BackBufferCount` 2-3 (DX8Wrapper asks for 2
   fullscreen) presents one buffer: `GetBackBuffer(1)` is the same surface.
   Nothing in the engine renders into a chain buffer other than the current.
@@ -1143,22 +1265,41 @@ runtimes define): 47 symbols, in seven groups, each with its plan:
 - **The declared-only Win32 functions** make units compile that cannot link
   yet; a later link names them (the table above). Nothing calls them in a
   test.
-- **`windows.h` beside `Utility/dynlib_compat.h`:** both define
-  `LoadLibrary` (the shim's an out-of-line function, the compat header's an
-  inline one): a unit including both would not compile. No renderer unit
-  includes `dynlib_compat.h`; the W3D device's units, compiled against the
-  shim next, may (ScriptEngine.cpp does, in the game engine, which does not
-  get the shim).
-- **`d3dx8math.h` beside `Utility/d3dx8math_compat.h`:** two `D3DXMATRIX`
-  definitions; `BezierSegment.h` includes the compat header natively. A W3D
-  device unit including both would not compile: the compat header should
-  yield to the shim's when the shim's directory is on the path.
-- **Semantics only as good as remembered:** no D3D8 runtime was run; the
-  return codes and defaults are the documentation's and Wine's as
-  remembered, cross-checked against the values in MinGW's headers only.
-  Strictness (locks of default-pool textures, Reset with live default-pool
-  resources) could refuse something the Windows runtime tolerates; a run of
+- **`windows.h` beside `Utility/dynlib_compat.h`, `d3dx8math.h` beside
+  `Utility/d3dx8math_compat.h`:** batch 33's shim defined `GetProcAddress`
+  and `FreeLibrary` with the mangled names of `dynlib_compat.h`'s inline
+  ones (strong in `Win32.cpp`, so a link of `ScriptEngine.cpp`'s objects
+  with the shim would have silently used the shim's), and `D3DXMATRIX` /
+  `D3DXVECTOR4` / `D3DXVec4Transform` / `D3DXVec4Dot` with those of
+  `d3dx8math_compat.h`'s different classes (`BezierSegment.h`); a unit
+  including `windows.h` and `dynlib_compat.h` compiled in either order.
+  Batch 34 gave the shim's names their own namespaces (above): the linker
+  names differ and a unit including both of a pair fails to compile
+  (`native_d3d8_shim_clash`). What remains: a W3D device unit that needs
+  both (it cannot compile) must take one; `BezierSegment.h` and
+  `ScriptEngine.cpp` are in the game engine, which does not get the shim.
+- **Draw validation stricter than a retail runtime:** the shim checks every
+  draw with `Validation.h`'s rules (vertex and index ranges against the
+  buffers, strides, primitive counts) and drops a draw it refuses
+  (`D3DERR_INVALIDCALL`), where a retail runtime with hardware vertex
+  processing may draw it (the debug runtime refuses it); a draw the game
+  issues slightly out of range would be missing from the image rather than
+  drawn. The backend counts refused draws (`invalidDraws`): a run of the real
+  renderer should report them.
+- **Semantics checked against Wine, not Windows:** no D3D8 runtime was run.
+  Batch 34 checked the reviews' findings against Wine 9.0's d3d8 sources
+  and tests (read-only: `test_reset`, `test_refcount`, `test_private_data`,
+  `test_set_stream_source`, `test_lockrect_invalid`, `test_resource_access`,
+  wined3d's state defaults), which Wine's test bot runs on Windows; the rest
+  is the documentation's. Strictness (locks of default-pool textures, draw
+  validation) could refuse something the Windows runtime tolerates; a run of
   the real `DX8Wrapper` over the shim is the check.
+- **The budget is generous, not free:** 12 GiB of charges is a ceiling: a
+  long game could build caches for every texture it samples (up to the
+  archives' 8 GiB). A GPU backend holds textures on the GPU; for the software
+  device, charging caches when built rather than at creation is the
+  backend's design question (it charges up front so a draw cannot exceed the
+  budget later).
 
 ### Next step (recommended)
 
@@ -1174,6 +1315,13 @@ against `native_retail_zh_render`'s pin. Then the W3D device's 23 files
 against the shim (measure first, as here). In parallel: review this batch.
 
 ## 10. Verified and not verified
+
+Batch 34 (section 9): the review fixes, each with a check that fails
+before it; the shim's mutation run (`d3d8_shim_mutants.py`); the retail
+texture footprint. Not checked: TSan on the shim (none of its tests is
+labelled `thread`: the shim is single-threaded as D3D8's
+`D3DCREATE_MULTITHREADED`-less devices are, apart from locks held across
+frames, decision 6), and any D3D8 runtime.
 
 Verified in batch 33 (section 9): the shim's tests in the matrix trees; its
 header values, offsets and GUIDs against MinGW's; its format tables against

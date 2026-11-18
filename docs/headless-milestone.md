@@ -4091,7 +4091,7 @@ games.
 | --- | ---: | --- |
 | WWMath's D3D conversions | 3 | `WW3D2Native/WWMathD3D.cpp`: `matrix4.cpp`'s / `matrix3d.cpp`'s `_WIN32`-only bodies, compiled into the renderer natively (their Windows text unchanged) |
 | The W3D memory pool | 3 | the game engine's `GameMemory.cpp` (the hydrant test links the engine), WWStub's `wwallocstub.cpp` (the link test) |
-| `RegistryClass` | 6 | `WW3D2Native/Registry.cpp`: a process registry with `registry.cpp`'s rules; INI-backed when `RTS_REGISTRY_INI` names a file, in `Save_Registry`'s format |
+| `RegistryClass` | 6 | `WW3D2Native/Registry.cpp`: a process registry with `registry.cpp`'s rules; batch 35 backed it by an INI file (`RTS_REGISTRY_INI`), which the review showed unfaithful and crashing: batch 35b replaced it (`RTS_REGISTRY_FILE`, a format of its own) |
 | The excluded units' classes | 6 | `AnimatedSoundMgrClass` (4): `animatedsoundmgr.cpp` itself, natively, against empty `WWAudio/WWAudio.h` / `AudibleSound.h` stand-ins (`-iquote`, that unit only; it uses only `SoundLibraryBridgeClass`); `DX8WebBrowser` (2): `WW3D2Native/DX8WebBrowser.cpp`, no browser (`Initialize` false) |
 | Video for Windows | 8 | `D3D8Shim/Source/Vfw.cpp`: an uncompressed AVI writer (FrameGrabClass's failure path frees an uninitialized pointer, so the calls must succeed; natively nothing feeds frames: `WW3D::Update_Movie_Capture` is Windows-only) |
 | Window management | 9 | `D3D8Shim/Source/WinUser.cpp` over windows `d3d8shim::createWindow` makes: no non-client area, one monitor of the adapter's mode |
@@ -4099,11 +4099,16 @@ games.
 
 The font decision: FreeType is a system library here, not a project
 dependency, and its glyphs depend on the font file and the library's
-version; stb_truetype is not in the tree (batch 33's design text said it
-was: corrected). A built-in bitmap font is deterministic on every platform
-and needs no font file, which the image tests need; it is not the game's
-look (GDI's antialiased Arial). A TrueType rasterizer over a licensed font
-file is the step for the real client.
+version. stb_truetype *is* available: `cmake/stb.cmake` fetches the pinned
+stb repository (TheSuperHackers' fork, for the screenshot writer) in every
+build, and it holds `stb_truetype.h` (this paragraph first said it was not
+in the tree: corrected in batch 35b). The real constraint is the font file:
+the tree ships none, and the image tests need text that is the same on
+every platform without one. A built-in bitmap font is deterministic and
+needs no file; it is not the game's look (GDI's antialiased Arial). The
+real client's step (batch 35b's decision): stb_truetype behind the same GDI
+calls over a freely licensed, Arial-metric font shipped as game data
+(Liberation Sans, SIL OFL 1.1), with the bitmap font kept for the tests.
 
 ### The real renderer over the shim: what it took
 
@@ -4121,9 +4126,11 @@ Getting the first frame found six bugs, each with a check that failed first:
 | ASan: alloc-dealloc mismatch in every `INIClass::Load` | WWLib `Buffer` deletes its `void *` with `delete []` (GCC emits the scalar delete) | the char array deleted natively | `native_ww3d2_link_*` (`Load_Registry`) in the ASan tree |
 | W3DWater's `D3DXAssembleShader` undeclared | the shim's `d3dx8math.h` did not include `d3dx8.h` as the SDK's does | the include, at the end | the device measurement |
 
-The engine-text changes (`thread.cpp`'s native branch, `mempool.h`,
-`buff.cpp`, both `ddsfile.h`) keep the Windows lines under `#ifdef _WIN32`
-and restore Windows' line numbering with a `#line` after each `#endif`: the
+(Batch 35b replaced the `#line` edits below by native shadows: the files
+are upstream's again; see its section.) The engine-text changes
+(`thread.cpp`'s native branch, `mempool.h`, `buff.cpp`, both `ddsfile.h`)
+keep the Windows lines under `#ifdef _WIN32` and restore Windows' line
+numbering with a `#line` after each `#endif`: the
 first Windows comparison showed 878 debug units differing because their
 assertions embed `__LINE__` (the release units were identical: `-P`
 squeezes the blank lines); `thread.cpp`'s branch keeps its line count.
@@ -4297,3 +4304,177 @@ debug ASan trees; no earlier pin moved.
 - Next: build the W3D device layer natively over the shim and the linked
   renderer (the seven units above out or replaced) and draw a map's
   terrain and objects through W3DDisplay; in parallel, review this batch.
+
+## Batch 35b: the review fixes for batch 35 (2026-11-19)
+
+The batch 35 review (Fable 5.2, Astra partial) found eleven problems; each
+fix below has a check that fails on the code before it. Same side branch
+(`t3/link-ww3d2-native-render`, on top of 50df9d07f, not pushed); named 35b
+so as not to clash with the GL batch's number. HOME, XDG_* and TMPDIR in
+build/s35b-runs; the installs only read.
+
+| Commit | What |
+| --- | --- |
+| a2dd89a11 | `RegistryClass` natively: a backing file of its own (`RTS_REGISTRY_FILE`), atomic, parents, limits; `native_ww3d2_registry` |
+| 556e976bb | D3D8Shim AVI writer: reference counts, new files never through a link, the 4 GiB limit |
+| e54edba02 | `ThreadClass`: a raised priority is a hint (said once), no abort |
+| cb863c912 | `ubsan_ww3d2.supp`: exactly three mangled type names |
+| 45a963361 | `d3d8_stub_probe.py`: a compiler killed by a signal retried, then an infrastructure error |
+| 81e5eafde | native shadows of engine text (`Core/Libraries/Source/NativeShadow`) instead of the `#line` edits |
+| cc486b5bd | `-fno-strict-aliasing` for every native unit |
+| af5d2e547 | tests: the harness's printed claims asserted, the GDI / window survivors |
+| 9c55d0ad1 | native shadows of `TARGA.h`, `wwmath.h`, `FramGrab.cpp` |
+| dac71f355 | `ww3d2_native_mutants.py` (Registry.cpp, WWMathD3D.cpp) |
+| (this commit) | docs |
+
+### The findings, the fixes, the checks
+
+| # | Finding | Fix | Failed before |
+| --- | --- | --- | --- |
+| 1 | An INI with no section crashed at first registry use (`List::First()` of an empty list is its end sentinel, cast to `INISection`): empty, comment-only, directory, non-INI files, `Load_Registry` of an empty file; the backing file rewritten in place after each change | the backing file is no longer INI (2); `Load_Registry` stops at `!Is_Valid()` and reads files of 64 MiB at most; every write is a new file (`mkstemp` beside the target, `fsync`) renamed over the old one | `native_ww3d2_registry`: against the old `Registry.cpp` (its variable renamed) 45 FAIL lines, two phases aborted (signal 6) |
+| 2 | The INI backing altered or lost values (';', end spaces, empty strings, >1023 characters, binaries cut, wide characters as '?', keys without values, deletes of the last value), let a value's line breaks make keys, aborted debug builds on long values and duplicates, never had parent keys, loaded quadratically | a versioned line format of its own (below), every field escaped, binaries in hex, keys listed with or without values; a hash per key (linear load); creating a key creates its parents (RegCreateKeyEx), the root always exists; handles on a deleted key reach nothing; RegSetValueEx's limits (names 16383, values 1 MiB, key components 255); a file it cannot read (another format or version, a link, not a regular file, a malformed line) is never written | the same test: each lifetime a process of its own (write, read, delete, read): every value back exactly, 200 000 values in one key load in 1.7 s under ASan |
+| 3 | `-fno-strict-aliasing` on the renderer only | every native unit (`cmake/compilers.cmake`, not WIN32) | `native_strict_aliasing_flags` (compile_commands.json): 364 of 2394 units with the flag in a tree configured before |
+| 4 | the `#line` edits make native line numbers wrong and are fragile | native shadows: the four files upstream's again (below) | `native_shadow_sources`; `native_wwlib_object_pool` with the shadow's patch made a no-op |
+| 5 | UBSan suppressions as substrings ('Node', 'VectorClass') | `11GenericNode`, `21GenericMultiListClass`, `11VectorClassI7Vector3E` | each removed alone fails the GCC ASan renderer tests |
+| 6 | AVI writer: use after free when the file is released first; `fopen("wb")` follows links and truncates; 32-bit offsets unchecked | reference-counted file and stream; `O_CREAT|O_EXCL|O_NOFOLLOW` after removing a file or link at the name (a directory refused); a frame past 4 GiB - 1 refused, the file left valid | `native_d3d8_shim_win32`: six FAIL lines (-O2), a heap-use-after-free (ASan) |
+| 7 | surviving mutants (Registry, window, font / GDI), printed-only claims, dead code, a clock-dependent check, RGB-only "exactly" | tests and two mutant scripts (below); the harness asserts the statistics and the 13 differing states; `GetLocalTime` against the C library's local time; the trilinear frame compared in alpha too | the mutants, and the alpha comparison: the trilinear frame is equal in RGB everywhere and in alpha on the model; the background's alpha differs (WW3D clears it to 0, the synthetic render to 255): batch 35's "exactly" held for RGB only |
+| 8 | the next 64-bit bugs: (a) `TARGA.h`'s footer and extension 34 / 511 bytes natively (26 / 495 in a file), every `.tga` refused; (b) `FrameGrabClass::ConvertFrame` indexes 32-bit pixels as `long`; (c) `WWMath::Is_Valid_Float` / `Is_Valid_Double` read through `unsigned long *` | native shadows: `int` fields (static_asserts 18 / 26 / 495); 32-bit pixels and rows 0 to height - 1 (the Windows text writes rows 1 to height, one row past its bitmap, on every platform); the value's own bytes | `native_wwlib_64bit` (sizes 34 / 511, every Targa load refused; an ASan stack-buffer-overflow in `Is_Valid_Float`); `native_ww3d2_link_*` (ASan heap-buffer-overflow in `ConvertFrame`); `native_retail_*_ww3d2_render` (retail `.tga` textures through Targa: error -1, and the missing texture from WW3D's loader) |
+| 9 | raising a thread priority aborted natively | stored, said once on stderr | `native_thread_services`: exit 17 |
+| 10 | docs: stb_truetype "not in the tree"; "five 64-bit bugs"; the registry text | corrected (below, and in the batch 35 section, the design document, the handoff) | |
+| 11 | the device probe counted a compiler killed by a signal as a unit that does not compile | the unit compiled again up to 3 times, then an infrastructure error naming it; units counted once each by path | `native_d3d8_stub_probe_signals` (a launcher that SIGKILLs the compiler): the old probe said "does not compile" |
+
+The registry's file (documented in `Registry.cpp`): a header line `RTS
+native registry 1`, then `K <path>` per key in increasing order of the
+lowercase path, `D <name> <8 hex>`, `S <name> <string>`, `B <name> <hex>`
+for its values; in every field a character from '!' to '~' other than '%'
+is itself, any other code up to 0xff is `%XX`, a wide character above 0xff
+`%uXXXXXXXX`. A zero-length file is an empty registry. `Save_Registry` /
+`Load_Registry` keep `registry.cpp`'s INI (the format other tools read):
+`Save_Registry` writes only what `Load_Registry` reads back unchanged and
+names on stderr what it leaves out; `Load_Registry` reads files with
+INIClass as Windows does (a duplicated entry still asserts in a debug
+build, as on Windows). Writing the whole registry after every change is
+linear in its size per change: right for the handful of values the engine
+keeps. `RTS_REGISTRY_INI` is gone (nothing set it).
+
+### Native shadows (finding 4)
+
+The alternative the review proposed, evaluated: a shadow directory first on
+the include path cannot win by include guards here, because all four files
+use `#pragma once` (per file, not per macro) and a quoted include looks in
+the includer's own directory first (`SLNODE.h`'s `#include "mempool.h"`
+finds WWLib's). What works: generate, at configure time, the patched file
+*and* the closure of same-directory files that include a shadowed file by
+bare name (copied unchanged but for their includes of the directory's other
+files, which name the originals by absolute path), then put each shadow
+directory just before its original on every target that has it, and swap
+the `.cpp` files in the targets' sources. Closures: `mempool.h` and
+`buff.cpp` bring `SLNODE.h`, `SLIST.h`, `multilist.h`, `slnode.cpp`,
+`multilist.cpp`; `TARGA.h` brings `TARGA.cpp`, `tgatodxt.cpp`; `ddsfile.h`
+brings `ddsfile.cpp` (each game); `wwmath.h` brings 68 of WWMath's files
+(of its 78 sources and headers; nearly every unit includes it by bare
+name): generated, so no hand
+duplication. The duplication is the patches: 11 small text pairs and 3 appended lines in
+`Core/Libraries/Source/NativeShadow/patches`, each line for line (native
+line numbers are the originals').
+
+Drift: configure fails when a patch's text does not occur as declared;
+`native_shadow_sources` fails when a patched original's SHA-256 differs from
+the one recorded (`Tests/Native/Data/native_shadow.txt`), and when any object
+of the tree depends on an original that has a shadow (Ninja's dependency
+log). Shown to bite: a changed hash; the WWVegas include mapping removed
+(an object reported against `mempool.h`); and once by accident: adding the
+WWMath shadows left 1484 objects compiled against the original `wwmath.h`
+(a shadow newly appearing earlier on the include path is no change Ninja
+sees), so the shadow set's hash is now a compile definition
+(`RTS_NATIVE_SHADOWS`), and any change of the set compiles everything again.
+
+Upstream identity: `git diff origin/main` is empty for `buff.cpp`,
+`mempool.h`, both `ddsfile.h`, `TARGA.h` and `FramGrab.cpp`; `wwmath.h`
+carries earlier port changes (142 lines, unchanged by this batch);
+`thread.cpp`'s change is inside its native-only branch with that branch's
+line count. Windows: MinGW i686 `-E -P` of all 2035 units of a debug and a
+release tree (build/s35-mingw-{dbg,rel}, Generals on, the generated files
+as batch 35 made them), hashed at the branch tip before this batch
+(50df9d07f) and after the last code commit (dac71f355), in build/s35b-runs/
+epp: every unit preprocesses; all identical but the two WinMain units of
+each tree (same sizes: `__TIME__`); the same against batch 35's hashes of
+2ef93f43c; both trees' compile_commands.json unchanged by a reconfigure
+(the shadows and the aliasing flag are native-only CMake).
+
+Keyed on the build (not on `_WIN32`): a 64-bit Windows build would compile
+the originals and keep these bugs, and so would the `#line` edits' `_WIN32`
+keys; none is configured (`cmake/mingw.cmake` refuses x86_64; MSVC presets
+are 32-bit).
+
+### -fno-strict-aliasing everywhere (finding 3)
+
+The CRC pins did not move: with the flag on every native unit (and the
+shadows), the GCC -O2 tree's whole `--long` matrix passed but for the two
+renderer tests' alpha check (finding 7, then corrected): the CRC oracle,
+the word dumps, the retail init / skirmish / replay tests and both games'
+Windows replays (`native_retail_{zh,generals}_windows_replays`, 420 s and
+170 s). The matrix below repeats it in every tree.
+
+### Item 8's sweep
+
+`long`-typed file or structure fields and `(long *)` / `(unsigned long *)`
+casts of pointers to floats or pixels in WWLib, WW3D2 (both games), WWMath,
+W3DDevice and GameEngineDevice: beyond the three fixed, the casts are in
+Windows-only units (`Except.cpp`, `registry.cpp`, `dx8webbrowser.cpp`); the
+`long` fields hold in-process values (`bfiofile.h`'s positions, WWLib
+`CRCEngine`'s running value, `ww3d.h`'s statistics, `FrameGrabClass`'s
+counter, `texturethumbnail.h`'s date, written nowhere) or are copied
+element by element into 32-bit vertex colours (`render2d.h`); `RandomClass`'s
+`unsigned long` seed yields the same bits 16-30 at 64 bits. Not 64-bit but
+found on the way (upstream, Windows the same, left): `RawFileClass::Raw_Seek`
+returns `fseek`'s 0 rather than the position, so `Targa::Save` writes the
+extension's offset as 0; `FrameGrabClass::ConvertFrame` writes one row past
+its bitmap on Windows.
+
+### Mutation runs (GCC ASan)
+
+| Script | Mutants | Before (batch 35's tests, per the review) | Now |
+| --- | ---: | --- | --- |
+| `ww3d2_native_mutants.py` (new): Registry.cpp | 20 | 9 survivors (the review's kinds r01-r09); the rest are batch 35b code | 20 killed (one survivor in the first run, b04 the file read through a link: a check added) |
+| `ww3d2_native_mutants.py`: WWMathD3D.cpp | 4 | not mutation-checked | 4 killed |
+| `d3d8_shim_mutants.py`, win32 mode | 37 | 26 killed, the review's 8 window / font / GDI kinds survived | 37 killed (the 26, the 8, the 3 AVI fixes reverted alone) |
+
+The other modes' 62 mutants (unit, composite, wrapper) were not rerun: their
+tests and the shim's D3D8 units did not change.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` at dac71f355's sources (only
+documents changed after) in batch 35's trees, reconfigured and rebuilt
+(build/s35-{rel,asan,clang,tsan,default}, the same options; no new tree);
+HOME, XDG_* and TMPDIR in build/s35b-runs, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC -O2 (`linux-amd64-release`) | 130 of 130 | 0 | 0 |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 127 of 127 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 127 of 127 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 87 of 87 | 0 | 0 |
+
+130 = batch 35's 125 + `native_ww3d2_registry`, `native_d3d8_stub_probe_signals`,
+`native_shadow_sources`, `native_strict_aliasing_flags`, `native_wwlib_64bit`;
+127 = 122 + the same five; 87 = 84 + the three registered without the render
+backend (`native_shadow_sources`, `native_strict_aliasing_flags`,
+`native_wwlib_64bit`). The CRC pins and the real-path image and stream pins
+are unchanged in every tree. The unoptimized default tree's Zero Hour
+Windows replays took 2439 s. No compiler was killed by a signal in these
+runs (the probe would have said so).
+
+### Not done, and what is next
+
+- Not reviewed.
+- The device probe's ASan signal death was not reproduced; the retry is
+  checked with a launcher that kills the compiler.
+- `Load_Registry` of a hostile INI still asserts in debug builds on
+  duplicated entries (INIClass, as on Windows); the engine never calls it.
+- The real client's text: stb_truetype over Liberation Sans (decided, not
+  done).
+- Next, as batch 35 said: the W3D device layer natively over the shim.

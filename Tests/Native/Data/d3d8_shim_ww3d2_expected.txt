@@ -3,9 +3,11 @@
 # --expect). Every unit not listed must compile; a listed one that starts to
 # compile fails the test until it is removed here.
 #
-# TARGET units N: the library's source units (compiled + excluded natively)
-z_ww3d2 units 109
-g_ww3d2 units 108
+# TARGET units N: the library's source units (compiled + excluded natively);
+# natively each library also compiles the three units of
+# Core/Libraries/Source/RenderBackend/WW3D2Native (batch 35: 109 + 3, 108 + 3)
+z_ww3d2 units 112
+g_ww3d2 units 111
 #
 # TARGET UNIT CONFIG REASON
 #   CONFIG: all, or debug (only with RTS_DEBUG in the unit's flags: the

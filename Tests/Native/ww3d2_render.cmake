@@ -70,6 +70,25 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
   ENVIRONMENT "${rts_ww3d2_ubsan}" FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
 endfunction()
 
+# The native RegistryClass (WW3D2Native/Registry.cpp) compiled into a program
+# of its own, like the renderer library (one renderer's flags suffice: the
+# unit is the same in both), so that its phases run as separate processes
+# (restarts) and a mutant rebuilds one unit (tools/ww3d2_native_mutants.py).
+if(RTS_BUILD_ZEROHOUR)
+ set(rts_registry_renderer z_ww3d2)
+else()
+ set(rts_registry_renderer g_ww3d2)
+endif()
+add_executable(native_ww3d2_registry_test ww3d2_registry.cpp
+ ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/WW3D2Native/Registry.cpp)
+rts_native_like_renderer(native_ww3d2_registry_test ${rts_registry_renderer})
+target_link_libraries(native_ww3d2_registry_test PRIVATE core_wwstub core_wwlib core_wwdebug core_libraries core_debug
+ core_profile_legacy core_compression)
+add_test(NAME native_ww3d2_registry COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\""
+ $<TARGET_FILE:native_ww3d2_registry_test> ${CMAKE_CURRENT_BINARY_DIR}/ww3d2_registry)
+set_tests_properties(native_ww3d2_registry PROPERTIES TIMEOUT 300 ENVIRONMENT "${rts_ww3d2_ubsan}"
+ FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+
 # The renderer and engine targets are defined after Tests/Native: named here,
 # resolved when the build is generated.
 if(RTS_BUILD_ZEROHOUR)

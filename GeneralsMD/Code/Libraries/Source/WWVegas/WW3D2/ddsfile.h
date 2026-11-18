@@ -138,7 +138,13 @@ struct LegacyDDSURFACEDESC2 {
 	};
 	unsigned AlphaBitDepth;
 	unsigned Reserved;
+#ifdef _WIN32
 	void* Surface;
+#else
+	// The file's 32-bit slot (DX7's lpSurface): a pointer would make the
+	// struct larger than the 124 bytes a .dds header holds on 64-bit targets.
+	unsigned Surface;
+#endif
 	union
 	{
 		LegacyDDCOLORKEY CKDestOverlay;
@@ -151,6 +157,9 @@ struct LegacyDDSURFACEDESC2 {
 	LegacyDDSCAPS2 Caps;
 	unsigned TextureStage;
 };
+#ifndef _WIN32
+static_assert(sizeof(LegacyDDSURFACEDESC2) == 124, "LegacyDDSURFACEDESC2 is a .dds file's 124-byte header");
+#endif
 
 
 enum DDSType

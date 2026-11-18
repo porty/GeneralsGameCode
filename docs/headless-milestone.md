@@ -3479,3 +3479,135 @@ in build/b31-quick/mut/.
   device a budget sized for the game's textures.
 - No GPU, no Direct3D 8 reference images, no Windows check of the
   out-of-range index behaviour; arm64 not run.
+
+## Batch 32: the native D3D8 compatibility shim, phase 3b stage 1 (2026-11-18)
+
+The native Direct3D 8 compatibility shim, and `z_ww3d2` / `g_ww3d2`
+compiled against it (renderer-backend-design.md, section 9, is the full
+account: wiring, headers, the adapter's semantics, coverage, measurements,
+where the design was wrong, risks, the next step). New files, the
+default-off option's CMake, Tests/Native and docs only; on a side branch
+(`t3/native-d3d8-compat-shim`, from 06e25d135); HOME and XDG_* in
+build/s1-runs/home for every run (the worktree's `build/`); the installs
+were only read. Commits 6feba487d..487f948b5 and this docs commit.
+
+| Commit | What |
+| --- | --- |
+| 6feba487d | `d3d8_stub_probe.py`: `--target` (z_ww3d2 / g_ww3d2), `--max-errors`, `--log-dir`; stage 0 in a tree with the option measures the shim |
+| 4a57f9905 | `Core/Libraries/Source/RenderBackend/D3D8Shim`: the D3D8 / D3DX / Win32 headers and the adapter over `rb::Device` (IDirect3D8, the device, every resource interface, D3DX's nine functions and an assembler, `LoadLibrary("D3D8.DLL")`); `D3D8Shim.cmake` puts its include directory first on the renderer targets, force-including its `windows.h` where precompiled headers are off |
+| eaf7f4db0 | `native_d3d8_shim` (unit), `native_d3d8_shim_composite`, `native_d3d8_shim_wrapper` |
+| 23b152b56 | three renderer units left out natively: `animatedsoundmgr.cpp`, `soundrobj.cpp` (Miles), `dx8webbrowser.cpp` (Internet Explorer through COM) |
+| 39f5ef986 | `native_d3d8_shim_values` (against MinGW's headers), `native_d3d8_shim_formconv` (against `formconv.cpp`), `native_d3d8_shim_z_ww3d2` / `_g_ww3d2` (the units' compile, pinned per unit) |
+| f2a94102c | depth textures `D3DERR_NOTAVAILABLE` (what `_Create_DX8_ZTexture` handles) |
+| 487f948b5 | the compile checks pin each library's unit count |
+
+### Results
+
+- **WW3D2 units compiling natively** (`-fsyntax-only`, the trees' own
+  flags): Zero Hour's `z_ww3d2` from 0 of 109 (42 without the precompiled
+  header) to 106 of 109 in a GCC release tree, 105 in the GCC and Clang
+  debug ASan trees; Generals' `g_ww3d2` from 0 of 108 (43) to 105 / 104.
+  The 3 not compiled in every tree are the units excluded natively; the 1
+  more in debug trees is `sphereobj.cpp:1673`, a `WWASSERT` casting pointers
+  to `int` (engine text: a 64-bit error no header can answer; the fix is a
+  Windows-text change, left for upstream). In the release tree both
+  `libww3d2.a` build (`-c`, 216 units).
+- **Link closure** (not required this stage, measured): Zero Hour's
+  `libww3d2.a` still lacks 47 symbols in seven groups (window management 9,
+  GDI text and gamma 12, VfW 8, the excluded units' classes 6,
+  `RegistryClass` 6, the W3D memory pool 3, WWMath's `To_D3DMATRIX` /
+  `To_Matrix4x4`), each with a plan in the design's section 9.
+- **API coverage:** the 52 device methods the engine calls, all; 83 of the
+  94 (11 not provided, none called by the engine: state blocks, patches,
+  `ProcessVertices`, `DrawIndexedPrimitiveUP`); `IDirect3D8` 13 of 13 (the
+  11 the engine calls); every resource method; the 9 D3DX functions (plus
+  `D3DXCheckTextureRequirements`).
+- **The composite scene through the shim** equals native_render_backend's
+  pinned image, and its pinned command stream once the single `setIndices
+  #0` D3D8 requires before a bound index buffer can be released is taken
+  out: the shim adds and drops no backend call. No pin changed.
+
+### Tests and what each catches
+
+Seven new tests (with the option on): `native_d3d8_shim` (213 checks),
+`native_d3d8_shim_composite`, `native_d3d8_shim_wrapper`,
+`native_d3d8_shim_values` (1044 values, offsets and sizes, 12 GUIDs;
+skipped (77) without the cross compiler; its own wrong-value self-check
+must fail), `native_d3d8_shim_formconv` (297 conversions),
+`native_d3d8_shim_z_ww3d2`, `native_d3d8_shim_g_ww3d2`. Each enforces what
+it claims; checked by breaking the shim on purpose in a scratch tree
+(build/s1-quick; build/s1-runs/mut), every break caught:
+
+| Break | Caught by |
+| --- | --- |
+| two DXT entries of the format table swapped | `native_d3d8_shim_formconv`: 4 conversions differ |
+| the order states' defaults written to the backend at reset (one extra backend call) | `native_d3d8_shim_composite`: the stream no longer equals its pin |
+| `SetTexture` holding no reference | `native_d3d8_shim`: three reference-count checks |
+| `Reset` ignoring live default-pool resources | `native_d3d8_shim` (2 checks), `native_d3d8_shim_wrapper` (2) |
+| `DrawPrimitiveUP` keeping stream 0 bound | `native_d3d8_shim` (2 checks) |
+| `sphereobj.cpp` dropped from the expected failures | `native_d3d8_shim_z_ww3d2` in a debug tree |
+| a compiling unit listed as an expected failure | `native_d3d8_shim_z_ww3d2`: "compiles now" |
+| two excluded units dropped from `--excluded` | the unit count (added in 487f948b5 after this case passed unnoticed) |
+
+The values test found two errors in the first headers
+(`D3DVSD_TOKENTYPEMASK` overflowing `int`; missing `D3DORDER_QUADRATIC` and
+the GetInfo identifiers), the unit test three in the first test program
+(its expectations, not the shim: a failing call nulls its out pointer, the
+software caps do report hardware T&L, a token count), and the design
+review two gaps written up in section 9 (depth textures, cube-face copies).
+
+### Windows text
+
+Only new files, the default-off option's CMake (`RenderBackend.cmake`,
+`D3D8Shim.cmake`, which returns on `WIN32`), Tests/Native and docs changed.
+MinGW i686 `-E -P` of all 2035 units of a debug tree
+(`mingw-w64-i686-debug`, build/s1-mingw-dbg) and a release tree
+(`mingw-w64-i686`, build/s1-mingw-rel), both with Generals on and the
+generated files made once (`check_git core_browserdispatchwin
+core_browserenginewin`), hashed at 06e25d135 and at HEAD in the same trees:
+all 2035 units of each tree preprocess, all identical apart from the two
+WinMain units of each tree (same sizes: `__TIME__`); compile_commands.json
+unchanged between the two commits.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh` at f2a94102c (487f948b5 changes the probe
+and its expectation file only; the two compile checks were rerun at
+487f948b5 in the GCC release, GCC ASan and Clang ASan trees, as expected)
+in new trees build/s1-{asan,clang,rel,tsan} (`linux-amd64-asan`,
+`linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`) and build/s1-default
+(`linux-amd64-experimental`, every option off but the foundation tests);
+HOME and XDG_* in build/s1-runs/home, installs named by
+`RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 110 of 110 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 110 of 110 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 113 of 113 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+110 = batch 31's 103 + the seven shim tests; 113 = 106 + the same seven.
+The default tree has none of them (the option off: the renderer targets get
+no shim there, checked in its compile_commands.json). The shim's tests also
+ran clean with `ASAN_OPTIONS=detect_leaks=1` in the GCC ASan tree.
+
+### Not done, and what is next
+
+- Not reviewed.
+- Not linked: the renderer's 47 missing symbols (above); the real
+  `DX8Wrapper` has not run over the shim (its call sequence is replayed by
+  hand in `native_d3d8_shim_wrapper`). Next: link it (the design's section
+  9, "Next step"), then the retail fire hydrant through WW3D's mesh path
+  against `native_retail_zh_render`'s pin; the W3D device's 23 files
+  against the shim after that (not measured).
+- No D3D8 runtime was run: return codes and defaults are the
+  documentation's and Wine's as remembered; `D3DRS_POINTSIZE_MIN`'s default
+  (the backend's 0, Wine's 1.0f) is open.
+- The main branch moved while this ran (a766b5874: `Validation.h` skips
+  `D3DSIO_DEF`'s floats in shader token arrays); the shim measures tokens with
+  that parse and gains the fix on merge; no file overlaps.

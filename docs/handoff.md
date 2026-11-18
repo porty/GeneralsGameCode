@@ -6,8 +6,10 @@ Written 2026-11-07 so work could continue on a larger machine; refreshed
 parallel with batches 23-24, batch 27 (the review fixes for those), batch 28
 (the renderer backend interface, on the side branch
 `t3/renderer-backend-design`), batch 29 (its review fixes, same branch,
-merged), batch 30 (the review fixes for batch 29, on this branch) and
-batch 31 (the review fixes for batch 30, on this branch). Read
+merged), batch 30 (the review fixes for batch 29, on this branch),
+batch 31 (the review fixes for batch 30, on this branch) and batch 32 (the
+native D3D8 compatibility shim, phase 3b stage 1, on the side branch
+`t3/native-d3d8-compat-shim` from 06e25d135, not merged). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -177,8 +179,28 @@ the other 24, five stop at the stubs' own gaps and nineteen need GDI text,
 DDS caps without DirectDraw, the browser, frame capture, Miles, `HIWORD`/
 `ZeroMemory` and CRT names (`renderer-backend-design.md`, section 8).
 
+Renderer, phase 3b stage 1 (batch 32, side branch): the native Direct3D 8
+compatibility shim (`Core/Libraries/Source/RenderBackend/D3D8Shim`, with
+`RTS_BUILD_RENDER_BACKEND`; renderer-backend-design.md section 9): D3D8,
+D3DX and Win32 headers with the SDK's values (1044 checked against MinGW's),
+and IDirect3D8 / IDirect3DDevice8 / every resource interface implemented
+over `rb::Device` with D3D8's return codes, reference counts, lock rules,
+Reset rules and default states (the 52 device methods the engine calls, 83
+of 94; the 9 D3DX functions with an assembler). The renderer's units compile
+against it: `z_ww3d2` 106 of 109 (release; 105 in debug trees, where
+`sphereobj.cpp`'s pointer-to-int assertion is engine text no header can
+fix), `g_ww3d2` 105 of 108, 3 units excluded natively (Miles, the embedded
+browser); both libraries build with `-c` in a release tree; a link still
+lacks 47 symbols in seven groups, each with a plan. The composite scene
+issued as D3D8 calls through the shim gives the pinned image and the pinned
+stream (but for one unbind D3D8 requires). Nothing links the renderer yet.
+
 Batches, newest first (details in `headless-milestone.md`):
 
+- 32 (2026-11-18, side branch `t3/native-d3d8-compat-shim`): the native
+  D3D8 compatibility shim over `rb::Device` and its seven tests; the
+  renderer's units compiled against it (106 of 109, 105 of 108), three
+  excluded natively; the link closure measured; the design's section 9.
 - 31 (2026-11-18): the batch 30 review findings (Astra): shader token
   lengths in `rb::Device` (out-of-bounds reads of unterminated arrays),
   indexed geometry digests of the vertices the indices name, a memory
@@ -255,6 +277,10 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 32: see `headless-milestone.md`, batch 32, for the counts
+(build/s1-* trees in the batch's worktree; seven more tests with the render
+backend on: `native_d3d8_shim`, `_composite`, `_wrapper`, `_values`,
+`_formconv`, `_z_ww3d2`, `_g_ww3d2`).
 Tests at batch 31: see `headless-milestone.md`, batch 31, for the counts
 (build/b31-* trees; no new ctest: the new cases are inside
 `native_render_backend` and `native_render_backend_fuzz`).
@@ -323,7 +349,8 @@ and Unicode output against the original EA code.
   fixed in batch 27), 28 (Fable 5.2; fixed in batch 29). Not reviewed:
   batch 27 (`git log 07e0d8ee4..` up to its docs commit), batch 29
   (`git log 467a4f9eb..` on `t3/renderer-backend-design`), batch 31
-  (`git log 4431ca342..`; batch 30 was reviewed by Astra, fixed in 31); how much of batches 24-26 beyond
+  (`git log 4431ca342..`; batch 30 was reviewed by Astra, fixed in 31),
+  batch 32 (`git log 06e25d135..` on `t3/native-d3d8-compat-shim`); how much of batches 24-26 beyond
   the findings that review read is not recorded here.
 - Clang's ASan `strict_init_order` fires before main in every engine-linked
   test (cpudetect.cpp's static `_CPU_Detect_Init` reaching wwstring.cpp's
@@ -468,7 +495,14 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: review batch 31 first. Then the native D3D8 headers (real
+0. Renderer: review batches 31 and 32 first (32 is on its side branch;
+   merge it after a766b5874, whose `Validation.h` shader parse the shim
+   uses). Then link the renderer natively and run the real `DX8Wrapper` over
+   the shim (renderer-backend-design.md section 9, "Next step": the 47
+   missing symbols in seven groups, smallest first; then the retail fire
+   hydrant through WW3D's mesh path against `native_retail_zh_render`'s
+   pin; then the W3D device's 23 files against the shim, measured first).
+   What batch 32 did, for reference, was: the native D3D8 headers (real
    declarations, `D3DFORMAT` keeping its D3D values and translated through
    formconv.cpp; the 9 D3DX functions), the `To_D3DMATRIX` guards in
    matrix4.h/matrix3d.h widened and the `_UNIX` `osdep.h` include answered

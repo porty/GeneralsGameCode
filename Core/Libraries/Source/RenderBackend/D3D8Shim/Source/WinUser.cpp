@@ -225,3 +225,9 @@ int GetSystemMetrics(int index)
 	default: return 0;
 	}
 }
+
+BOOL IsIconic(HWND)
+{
+	// No native window here is minimized (the platform layer's would say).
+	return FALSE;
+}

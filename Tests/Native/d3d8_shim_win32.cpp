@@ -74,6 +74,29 @@ void windows()
 	d3d8shim::setConfig(c);
 	check(GetSystemMetrics(SM_CYSCREEN) == 720, "the desktop follows the current display mode");
 	check(d3d8shim::destroyWindow(w) && !d3d8shim::destroyWindow(w) && !GetClientRect(w, &r), "destroyWindow forgets the window");
+	check(!IsIconic(GetDesktopWindow()), "IsIconic: no native window is minimized");
+	char exe[4096];
+	const DWORD n = GetModuleFileNameA(nullptr, exe, sizeof(exe));
+	check(n > 0 && n < sizeof(exe) && std::strstr(exe, "native_d3d8_shim_win32_test") != nullptr && exe[n] == 0,
+		"GetModuleFileName(null): this executable's path");
+	char tiny[5];
+	check(GetModuleFileNameA(nullptr, tiny, sizeof(tiny)) == sizeof(tiny) && tiny[4] == 0 && std::strncmp(tiny, exe, 4) == 0,
+		"GetModuleFileName into a small buffer: truncated, terminated, returns its size");
+	check(GetModuleFileNameA(reinterpret_cast<HMODULE>(uintptr_t(0x10)), exe, sizeof(exe)) == 0, "another module: 0");
+	void *heap = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 64);
+	bool zero = heap != nullptr;
+	for (int i = 0; zero && i < 64; ++i)
+		zero = static_cast<char *>(heap)[i] == 0;
+	check(zero && HeapFree(GetProcessHeap(), 0, heap) && HeapFree(GetProcessHeap(), 0, nullptr), "HeapAlloc zeroes with HEAP_ZERO_MEMORY; HeapFree");
+	void *volatile slot = nullptr;
+	int one = 0, two = 0;
+	check(InterlockedExchangePointer(&slot, &one) == nullptr && slot == &one, "InterlockedExchangePointer returns the old value");
+	check(InterlockedCompareExchangePointer(&slot, &two, nullptr) == &one && slot == &one, "InterlockedCompareExchangePointer: no exchange on a mismatch");
+	check(InterlockedCompareExchangePointer(&slot, &two, &one) == &one && slot == &two, "InterlockedCompareExchangePointer: exchange on a match");
+	SYSTEMTIME st = {};
+	GetLocalTime(&st);
+	check(st.wYear >= 2026 && st.wMonth >= 1 && st.wMonth <= 12 && st.wDay >= 1 && st.wDay <= 31 && st.wDayOfWeek <= 6 && st.wMilliseconds < 1000,
+		"GetLocalTime: a calendar time");
 }
 
 /// The glyph rows of 'A' (BitmapFont.cpp) as the DIB shows them at scale 1.

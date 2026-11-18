@@ -77,6 +77,24 @@ if(TARGET rts_d3d8_shim)
   set_tests_properties(native_d3d8_shim_${renderer} PROPERTIES TIMEOUT 600
    PASS_REGULAR_EXPRESSION "d3d8_shim_ww3d2: ${renderer}: .* as expected" FAIL_REGULAR_EXPRESSION "d3d8_shim_ww3d2: FAIL")
  endforeach()
+ # The W3D device library measured against the shim (not built natively):
+ # every unit compiles but those listed in Data/w3d_device_expected.txt.
+ set(rts_d3d8_shim_devices)
+ if(RTS_BUILD_ZEROHOUR)
+  list(APPEND rts_d3d8_shim_devices z_gameenginedevice)
+ endif()
+ if(RTS_BUILD_GENERALS)
+  list(APPEND rts_d3d8_shim_devices g_gameenginedevice)
+ endif()
+ foreach(device ${rts_d3d8_shim_devices})
+  add_test(NAME native_d3d8_shim_${device}
+   COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/d3d8_stub_probe.py ${CMAKE_BINARY_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_${device} --target ${device} --jobs 8
+    --shim ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Include
+    --expect ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_device_expected.txt)
+  set_tests_properties(native_d3d8_shim_${device} PROPERTIES TIMEOUT 900
+   PASS_REGULAR_EXPRESSION "d3d8_shim_ww3d2: ${device}: .* as expected" FAIL_REGULAR_EXPRESSION "d3d8_shim_ww3d2: FAIL")
+ endforeach()
  # The shim's native Win32 window, GDI and AVIFile calls (D3D8Shim/Window.h).
  add_executable(native_d3d8_shim_win32_test d3d8_shim_win32.cpp)
  target_link_libraries(native_d3d8_shim_win32_test PRIVATE rts_d3d8_shim)

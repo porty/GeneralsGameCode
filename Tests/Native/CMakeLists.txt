@@ -184,6 +184,10 @@ if(TARGET native_openal_audio_test)
     # native_openal_audio_threads: the OpenAL streams' refill thread.
     add_dependencies(native_thread_tests native_openal_audio_test)
 endif()
+if(TARGET native_render_backend_gl_test)
+    # native_render_backend_gl_threads and _tsan_planted: locks written from another thread.
+    add_dependencies(native_thread_tests native_render_backend_gl_test)
+endif()
 
 # The native port's progress metric: compile every Zero Hour game unit from the
 # engine and WWVegas sources with its target's native flags and classify the

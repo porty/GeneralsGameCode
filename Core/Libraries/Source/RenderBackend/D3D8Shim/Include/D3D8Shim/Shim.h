@@ -82,7 +82,8 @@ D3DFORMAT fromRbFormat(rb::Format format);
 rb::DepthFormat toRbDepthFormat(D3DFORMAT format);	// ZFMT_UNKNOWN when not a depth format
 D3DFORMAT fromRbDepthFormat(rb::DepthFormat format);
 /// Bytes of a WIDTH x HEIGHT (x DEPTH) level of FORMAT (whole 4x4 blocks for
-/// DXT), 0 for formats the shim cannot create.
+/// DXT), 0 for formats the shim cannot create, UINT64_MAX when the size does
+/// not fit in 64 bits (computed in 64 bits, never wrapping).
 uint64_t levelBytes(D3DFORMAT format, uint32_t width, uint32_t height, uint32_t depth = 1);
 
 /// D3DCAPS8 from rb::Caps for ADAPTER (D3DDEVTYPE_HAL);

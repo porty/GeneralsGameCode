@@ -78,24 +78,38 @@ rb::DepthFormat toRbDepthFormat(D3DFORMAT format)
 	return rb::ZFMT_UNKNOWN;
 }
 
+namespace
+{
+
+/// A * B, or UINT64_MAX when the product does not fit.
+uint64_t mulSaturated(uint64_t a, uint64_t b)
+{
+	return a != 0 && b > UINT64_MAX / a ? UINT64_MAX : a * b;
+}
+
+} // namespace
+
 uint64_t levelBytes(D3DFORMAT format, uint32_t width, uint32_t height, uint32_t depth)
 {
+	// In 64 bits throughout (the block rounding too: (2^32 - 1 + 3) / 4 in
+	// 32 bits is 0), saturating rather than wrapping: a file's header claiming
+	// 2^31 x 2^31 x 4 bytes must not look like an empty level.
+	uint64_t units = width, rows = height, unitBytes = 0;
 	const rb::Format f = toRbFormat(format);
 	if (f != rb::FMT_UNKNOWN)
 	{
+		unitBytes = rb::formatBytes(f);
 		if (rb::formatIsCompressed(f))
-			return uint64_t((width + 3) / 4) * ((height + 3) / 4) * rb::formatBytes(f) * depth;
-		return uint64_t(width) * height * rb::formatBytes(f) * depth;
+			units = (uint64_t(width) + 3) / 4, rows = (uint64_t(height) + 3) / 4;
 	}
-	switch (format)
-	{
-	case D3DFMT_D16_LOCKABLE: case D3DFMT_D16: case D3DFMT_D15S1:
-		return uint64_t(width) * height * 2 * depth;
-	case D3DFMT_D32: case D3DFMT_D24S8: case D3DFMT_D24X8: case D3DFMT_D24X4S4:
-		return uint64_t(width) * height * 4 * depth;
-	default:
-		return 0;
-	}
+	else
+		switch (format)
+		{
+		case D3DFMT_D16_LOCKABLE: case D3DFMT_D16: case D3DFMT_D15S1: unitBytes = 2; break;
+		case D3DFMT_D32: case D3DFMT_D24S8: case D3DFMT_D24X8: case D3DFMT_D24X4S4: unitBytes = 4; break;
+		default: return 0;
+		}
+	return mulSaturated(mulSaturated(mulSaturated(units, rows), unitBytes), depth);
 }
 
 } // namespace d3d8shim

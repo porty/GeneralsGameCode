@@ -25,15 +25,49 @@
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <new>
 #include <map>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
+
+// Every operator new of the test (and of the shim, linked in) goes through
+// here: a test can refuse single allocations above a limit (std::bad_alloc,
+// as a failed allocation would) and read the largest request made, to show
+// that a file's claimed size is checked before anything is allocated for it.
+namespace
+{
+std::atomic<size_t> g_allocLimit{ SIZE_MAX };
+std::atomic<size_t> g_largestAlloc{ 0 };
+
+void *allocate(size_t n)
+{
+	size_t largest = g_largestAlloc.load(std::memory_order_relaxed);
+	while (n > largest && !g_largestAlloc.compare_exchange_weak(largest, n, std::memory_order_relaxed))
+	{
+	}
+	if (n > g_allocLimit.load(std::memory_order_relaxed))
+		throw std::bad_alloc();
+	if (void *p = std::malloc(n ? n : 1))
+		return p;
+	throw std::bad_alloc();
+}
+} // namespace
+
+void *operator new(size_t n) { return allocate(n); }
+void *operator new[](size_t n) { return allocate(n); }
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete(void *p, size_t) noexcept { std::free(p); }
+void operator delete[](void *p, size_t) noexcept { std::free(p); }
 
 namespace
 {
@@ -1250,6 +1284,176 @@ void testD3dx()
 	d3d->Release();
 }
 
+// --- D3DX: image files ---------------------------------------------------------
+
+/// Files the image tests read, in the test's working directory (ctest's: the
+/// build tree), never /tmp.
+std::string writeFile(const std::string &name, const std::vector<uint8_t> &bytes)
+{
+	std::filesystem::create_directories("d3d8_shim_files");
+	const std::string path = "d3d8_shim_files/" + name;
+	std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+	return path;
+}
+
+void put32(std::vector<uint8_t> &v, size_t at, uint32_t x)
+{
+	for (int i = 0; i < 4; ++i)
+		v[at + size_t(i)] = uint8_t(x >> (8 * i));
+}
+
+/// A DDS header (128 bytes): a FourCC format, or 32-bit A8R8G8B8 masks when
+/// FOURCC is 0; DATA appended.
+std::vector<uint8_t> dds(uint32_t w, uint32_t h, uint32_t mips, uint32_t fourcc, const std::vector<uint8_t> &data = {})
+{
+	std::vector<uint8_t> f(128, 0);
+	std::memcpy(f.data(), "DDS ", 4);
+	put32(f, 4, 124);
+	put32(f, 8, 0x1007 | (mips > 1 ? 0x20000 : 0));
+	put32(f, 12, h);
+	put32(f, 16, w);
+	put32(f, 28, mips);
+	put32(f, 76, 32);
+	if (fourcc)
+	{
+		put32(f, 80, 0x4);
+		put32(f, 84, fourcc);
+	}
+	else
+	{
+		put32(f, 80, 0x41);
+		put32(f, 88, 32);
+		put32(f, 92, 0xff0000);
+		put32(f, 96, 0xff00);
+		put32(f, 100, 0xff);
+		put32(f, 104, 0xff000000u);
+	}
+	f.insert(f.end(), data.begin(), data.end());
+	return f;
+}
+
+/// An 18-byte TGA header: TYPE 2 (true color), 10 (run-length) or 3 (gray).
+std::vector<uint8_t> tga(uint8_t type, uint16_t w, uint16_t h, uint8_t bpp, uint8_t descriptor, const std::vector<uint8_t> &data = {})
+{
+	std::vector<uint8_t> f(18, 0);
+	f[2] = type;
+	f[12] = uint8_t(w);
+	f[13] = uint8_t(w >> 8);
+	f[14] = uint8_t(h);
+	f[15] = uint8_t(h >> 8);
+	f[16] = bpp;
+	f[17] = descriptor;
+	f.insert(f.end(), data.begin(), data.end());
+	return f;
+}
+
+/// D3DXCreateTextureFromFileExA as DX8Wrapper::_Create_DX8_Texture calls it
+/// (D3DX_DEFAULT size, MIPS levels, the file's format, managed, box filters),
+/// with single allocations above LIMIT refused; LARGEST is the largest
+/// requested.
+HRESULT loadFile(IDirect3DDevice8 *dev, const std::string &path, IDirect3DTexture8 **t, size_t limit, size_t &largest,
+	UINT width = D3DX_DEFAULT, UINT height = D3DX_DEFAULT, UINT mips = 0)
+{
+	*t = nullptr;
+	g_largestAlloc = 0;
+	g_allocLimit = limit;
+	const HRESULT hr = D3DXCreateTextureFromFileExA(dev, path.c_str(), width, height, mips, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED,
+		D3DX_FILTER_BOX, D3DX_FILTER_BOX, 0, nullptr, nullptr, t);
+	g_allocLimit = SIZE_MAX;
+	largest = g_largestAlloc;
+	return hr;
+}
+
+void testD3dxFiles()
+{
+	std::printf("-- D3DX: image files (sizes checked before allocation)\n");
+	// Level sizes in 64 bits, checked: no 32-bit block rounding, no wrap.
+	check(d3d8shim::levelBytes(D3DFMT_DXT1, 0xffffffffu, 0xffffffffu) == (uint64_t(1) << 63),
+		"levelBytes: DXT1 at 2^32 - 1 square: 2^30 x 2^30 blocks of 8 bytes = 2^63 (not 0)");
+	check(d3d8shim::levelBytes(D3DFMT_A8R8G8B8, 0x80000000u, 0x80000000u) == UINT64_MAX
+		&& d3d8shim::levelBytes(D3DFMT_A8R8G8B8, 0x10000u, 0x10000u, 0x10000u) == (uint64_t(1) << 50),
+		"levelBytes: 2^31 square A8R8G8B8 (2^64 bytes) saturates instead of wrapping to 0; 2^48 texels x 4 = 2^50");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	const ULONG devRefs = refCount(dev);
+	IDirect3DTexture8 *t = nullptr;
+	size_t largest = 0;
+	const size_t kLimit = size_t(64) << 20;
+	// Files that claim more than they hold: refused before anything is
+	// allocated for the claim (the largest single allocation stays small).
+	const std::string dxtHuge = writeFile("dxt1_uintmax.dds", dds(0xffffffffu, 0xffffffffu, 1, MAKEFOURCC('D', 'X', 'T', '1')));
+	check(loadFile(dev, dxtHuge, &t, kLimit, largest, 1, 1, 1) == D3DXERR_INVALIDDATA && !t && largest < 4096,
+		"a 128-byte DXT1 .dds claiming (2^32 - 1)^2 texels, asked for 1 x 1: D3DXERR_INVALIDDATA, nothing large allocated");
+	const std::string argbHuge = writeFile("argb_2e31.dds", dds(0x80000000u, 0x80000000u, 1, 0, std::vector<uint8_t>(64, 0)));
+	check(loadFile(dev, argbHuge, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < 4096,
+		"a 192-byte A8R8G8B8 .dds claiming 2^31 x 2^31 (its level size wrapped to 0): D3DXERR_INVALIDDATA");
+	const std::string overCaps = writeFile("dxt1_8192.dds", dds(8192, 8192, 1, MAKEFOURCC('D', 'X', 'T', '1'), std::vector<uint8_t>(64, 0)));
+	check(loadFile(dev, overCaps, &t, kLimit, largest) == D3DXERR_INVALIDDATA && largest < 4096,
+		"a .dds larger than the device's maximum texture size: D3DXERR_INVALIDDATA before decoding");
+	const std::string tgaHuge = writeFile("huge.tga", tga(2, 65535, 65535, 32, 8));
+	check(loadFile(dev, tgaHuge, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < 4096,
+		"an 18-byte .tga claiming 65535 x 65535 x 32 bits: D3DXERR_INVALIDDATA, not 17 GB zero-filled first");
+	const std::string rleHuge = writeFile("huge_rle.tga", tga(10, 65535, 65535, 32, 8, { 0xff, 1, 2, 3, 4 }));
+	check(loadFile(dev, rleHuge, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t && largest < 4096,
+		"a 23-byte run-length .tga claiming the same: D3DXERR_INVALIDDATA");
+	check(refCount(dev) == devRefs, "(no texture left behind)");
+	// A .dds's own levels, at their offsets: 8 x 8 DXT1, 4 levels (4, 1, 1, 1
+	// blocks), each block a different solid color (c0 = c1, indices 0).
+	std::vector<uint8_t> blocks;
+	const WORD colors[7] = { 0xf800, 0x07e0, 0x001f, 0xffff, 0x8410, 0xffe0, 0x07ff };
+	for (WORD c : colors)
+	{
+		const uint8_t b[8] = { uint8_t(c), uint8_t(c >> 8), uint8_t(c), uint8_t(c >> 8), 0, 0, 0, 0 };
+		blocks.insert(blocks.end(), b, b + 8);
+	}
+	const std::string levels = writeFile("levels.dds", dds(8, 8, 4, MAKEFOURCC('D', 'X', 'T', '1'), blocks));
+	check(loadFile(dev, levels, &t, kLimit, largest) == D3D_OK && t && t->GetLevelCount() == 4, "an 8 x 8 DXT1 .dds with 4 levels loads");
+	bool same = t != nullptr;
+	for (UINT l = 0; same && l < 4; ++l)
+	{
+		D3DLOCKED_RECT lr;
+		same = SUCCEEDED(t->LockRect(l, &lr, nullptr, D3DLOCK_READONLY));
+		const size_t first = l == 0 ? 0 : 3 + l;	// level 0: blocks 0-3; level l: block 3 + l
+		const size_t count = l == 0 ? 4 : 1;
+		for (size_t b = 0; same && b < count; ++b)
+		{
+			const uint8_t *row = static_cast<const uint8_t *>(lr.pBits) + (b / 2) * size_t(lr.Pitch) + (b % 2) * 8;
+			same = std::memcmp(row, &blocks[(first + b) * 8], 8) == 0;
+		}
+		t->UnlockRect(l);
+	}
+	check(same, "each level holds its own blocks (the file's level offsets: 32, 8, 8, 8 bytes)");
+	if (t)
+		t->Release();
+	// A .tga's rows are bottom-up unless descriptor bit 5 says top-down.
+	const std::vector<uint8_t> px = { 0x10, 0x20, 0x30, 0xff, 0x11, 0x21, 0x31, 0xff,	// file row 0
+		0x40, 0x50, 0x60, 0xff, 0x41, 0x51, 0x61, 0xff };								// file row 1
+	const std::string up = writeFile("bottom_up.tga", tga(2, 2, 2, 32, 8, px));
+	const std::string down = writeFile("top_down.tga", tga(2, 2, 2, 32, 8 | 0x20, px));
+	const HRESULT upHr = loadFile(dev, up, &t, kLimit, largest, D3DX_DEFAULT, D3DX_DEFAULT, 1);
+	check(upHr == D3D_OK && pixelAt(t, 0, 0, 0) == 0xff605040
+		&& pixelAt(t, 0, 1, 1) == 0xff312111, "a bottom-up .tga: the file's last row is the texture's first (B, G, R, A bytes)");
+	if (t)
+		t->Release();
+	check(loadFile(dev, down, &t, kLimit, largest, D3DX_DEFAULT, D3DX_DEFAULT, 1) == D3D_OK && pixelAt(t, 0, 0, 0) == 0xff302010,
+		"a top-down .tga (descriptor bit 5): the file's first row first");
+	if (t)
+		t->Release();
+	// An allocation failing inside D3DX is an HRESULT, never an exception
+	// leaving the function (and nothing it created is left behind).
+	IDirect3DTexture8 *big = nullptr;
+	D3DXCreateTexture(dev, 64, 64, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &big);
+	g_allocLimit = 1024;
+	const HRESULT filterHr = D3DXFilterTexture(big, nullptr, 0, D3DX_FILTER_BOX);
+	g_allocLimit = SIZE_MAX;
+	check(filterHr == E_OUTOFMEMORY, "D3DXFilterTexture when an allocation fails: E_OUTOFMEMORY");
+	big->Release();
+	const std::string small = writeFile("small.dds", dds(4, 4, 1, MAKEFOURCC('D', 'X', 'T', '1'), std::vector<uint8_t>(8, 0)));
+	check(loadFile(dev, small, &t, 2048, largest, 64, 64, 0) == E_OUTOFMEMORY && !t && refCount(dev) == devRefs,
+		"D3DXCreateTextureFromFileExA when an allocation fails: E_OUTOFMEMORY, its texture released");
+	check(dev->Release() == 0 && d3d->Release() == 0, "released");
+}
+
 /// The engine's four run-time pixel shaders (W3DWater.cpp, W3DProfilerFrameCapture.cpp).
 void testAssembler()
 {
@@ -1905,6 +2109,7 @@ int main(int argc, char **argv)
 		testShadersAndDraws();
 		testSwapChain();
 		testD3dx();
+		testD3dxFiles();
 		testAssembler();
 	}
 	else if (mode == "--composite" && !golden.empty())

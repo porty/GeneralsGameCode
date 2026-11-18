@@ -43,6 +43,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <new>
+#include <stdexcept>
 #include <string>
 
 namespace d3d8shim
@@ -293,11 +295,13 @@ HRESULT readSurface(IDirect3DSurface8 *s, Texels &out, uint32_t &w, uint32_t &h)
 	const rb::Format f = toRbFormat(desc.Format);
 	if (f == rb::FMT_UNKNOWN)
 		return D3DERR_INVALIDCALL;
+	// Allocated before the lock: an allocation failure (an exception) leaves
+	// no level locked.
+	w = desc.Width, h = desc.Height;
+	out.resize(size_t(w) * h);
 	D3DLOCKED_RECT lr;
 	if (FAILED(s->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
 		return D3DERR_INVALIDCALL;
-	w = desc.Width, h = desc.Height;
-	out.resize(size_t(w) * h);
 	rb::decodeLevel(f, static_cast<const uint8_t *>(lr.pBits), uint32_t(lr.Pitch), w, h, out.data());
 	s->UnlockRect();
 	return D3D_OK;
@@ -432,9 +436,30 @@ HRESULT checkRequirements(LPDIRECT3DDEVICE8 device, UINT *width, UINT *height, U
 }
 
 /// Filters level L of a 2D or cube texture's FACE from level L - 1.
+/// Releases what it holds when it goes (an exception included).
+template <typename T> struct Held
+{
+	T *p = nullptr;
+	Held() = default;
+	Held(const Held &) = delete;
+	Held &operator=(const Held &) = delete;
+	~Held()
+	{
+		if (p)
+			p->Release();
+	}
+	T *release()
+	{
+		T *q = p;
+		p = nullptr;
+		return q;
+	}
+};
+
 HRESULT filterSurfaceLevel(IDirect3DBaseTexture8 *base, D3DRESOURCETYPE type, UINT face, UINT level, bool point)
 {
-	IDirect3DSurface8 *src = nullptr, *dst = nullptr;
+	Held<IDirect3DSurface8> heldSrc, heldDst;
+	IDirect3DSurface8 *&src = heldSrc.p, *&dst = heldDst.p;
 	HRESULT hr;
 	if (type == D3DRTYPE_TEXTURE)
 	{
@@ -461,10 +486,6 @@ HRESULT filterSurfaceLevel(IDirect3DBaseTexture8 *base, D3DRESOURCETYPE type, UI
 		if (SUCCEEDED(hr))
 			hr = writeSurface(dst, resample(in, sw, sh, dd.Width, dd.Height, point), dd.Width, dd.Height);
 	}
-	if (src)
-		src->Release();
-	if (dst)
-		dst->Release();
 	return hr;
 }
 
@@ -476,19 +497,17 @@ HRESULT filterVolumeLevel(IDirect3DVolumeTexture8 *t, UINT level, bool point)
 	const rb::Format f = toRbFormat(sd.Format);
 	if (!canEncodeFormat(f))
 		return D3DERR_INVALIDCALL;
+	// Every allocation happens while no level is locked: an allocation
+	// failure (an exception) leaves both levels unlocked.
+	std::vector<Texels> slices(sd.Depth, Texels(size_t(sd.Width) * sd.Height));
 	D3DLOCKED_BOX lb;
 	if (FAILED(t->LockBox(level - 1, &lb, nullptr, D3DLOCK_READONLY)))
 		return D3DERR_INVALIDCALL;
-	std::vector<Texels> slices(sd.Depth);
 	for (UINT z = 0; z < sd.Depth; ++z)
-	{
-		slices[z].resize(size_t(sd.Width) * sd.Height);
 		rb::decodeLevel(f, static_cast<const uint8_t *>(lb.pBits) + size_t(z) * lb.SlicePitch, uint32_t(lb.RowPitch),
 			sd.Width, sd.Height, slices[z].data());
-	}
 	t->UnlockBox(level - 1);
-	if (FAILED(t->LockBox(level, &lb, nullptr, 0)))
-		return D3DERR_INVALIDCALL;
+	std::vector<Texels> outs(dd.Depth);
 	for (UINT z = 0; z < dd.Depth; ++z)
 	{
 		// Each destination slice from the source slices it covers.
@@ -505,10 +524,13 @@ HRESULT filterVolumeLevel(IDirect3DVolumeTexture8 *t, UINT level, bool point)
 					acc += slices[zz][i].c[k];
 				merged[i].c[k] = float(acc / double(ze - zs));
 			}
-		const Texels out = resample(merged, sd.Width, sd.Height, dd.Width, dd.Height, point);
-		encodeLevel(f, out.data(), dd.Width, dd.Height, static_cast<uint8_t *>(lb.pBits) + size_t(z) * lb.SlicePitch,
-			uint32_t(lb.RowPitch));
+		outs[z] = resample(merged, sd.Width, sd.Height, dd.Width, dd.Height, point);
 	}
+	if (FAILED(t->LockBox(level, &lb, nullptr, 0)))
+		return D3DERR_INVALIDCALL;
+	for (UINT z = 0; z < dd.Depth; ++z)
+		encodeLevel(f, outs[z].data(), dd.Width, dd.Height, static_cast<uint8_t *>(lb.pBits) + size_t(z) * lb.SlicePitch,
+			uint32_t(lb.RowPitch));
 	t->UnlockBox(level);
 	return D3D_OK;
 }
@@ -526,7 +548,15 @@ struct Image
 uint32_t rd16(const uint8_t *p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8); }
 uint32_t rd32(const uint8_t *p) { return rd16(p) | (rd16(p + 2) << 16); }
 
-bool parseDds(const std::vector<uint8_t> &file, Image &img)
+/// The largest image the loader decodes: the device's maximum texture size
+/// (D3DX scales a larger file down; the shim refuses it, which bounds the
+/// decode: no engine texture is larger than the caps allow).
+struct Extent
+{
+	uint32_t width, height;
+};
+
+bool parseDds(const std::vector<uint8_t> &file, Image &img, Extent max)
 {
 	if (file.size() < 128 || std::memcmp(file.data(), "DDS ", 4) != 0 || rd32(&file[4]) != 124)
 		return false;
@@ -555,14 +585,17 @@ bool parseDds(const std::vector<uint8_t> &file, Image &img)
 		img.format = D3DFMT_A8L8;
 	else if (bits == 8 && (pfFlags & 0x2))
 		img.format = D3DFMT_A8;
-	if (toRbFormat(img.format) == rb::FMT_UNKNOWN || img.width == 0 || img.height == 0)
+	if (toRbFormat(img.format) == rb::FMT_UNKNOWN || img.width == 0 || img.height == 0 || img.width > max.width
+		|| img.height > max.height)
 		return false;
 	size_t offset = 128;
 	uint32_t w = img.width, h2 = img.height;
 	for (uint32_t l = 0; l < std::min(mips, fullChain(img.width, img.height, 1)); ++l)
 	{
+		// The level's size in 64 bits (levelBytes saturates) against what the
+		// file holds past OFFSET: no sum that could wrap.
 		const uint64_t n = levelBytes(img.format, w, h2);
-		if (offset + n > file.size())
+		if (n == 0 || n > file.size() - offset)
 			break;	// a file claiming more levels than it holds: the levels it holds
 		img.levels.emplace_back(file.begin() + std::ptrdiff_t(offset), file.begin() + std::ptrdiff_t(offset + n));
 		offset += size_t(n);
@@ -572,7 +605,7 @@ bool parseDds(const std::vector<uint8_t> &file, Image &img)
 	return !img.levels.empty();
 }
 
-bool parseTga(const std::vector<uint8_t> &file, Image &img)
+bool parseTga(const std::vector<uint8_t> &file, Image &img, Extent max)
 {
 	if (file.size() < 18)
 		return false;
@@ -584,13 +617,21 @@ bool parseTga(const std::vector<uint8_t> &file, Image &img)
 	const bool gray = type == 3 || type == 11;
 	if (gray ? bpp != 8 : (bpp != 16 && bpp != 24 && bpp != 32))
 		return false;
+	if (w > max.width || h > max.height)
+		return false;
 	const unsigned px = bpp / 8;
-	std::vector<uint8_t> raw(size_t(w) * h * px);
 	size_t in = 18 + idLength;
+	if (in > file.size())
+		return false;
+	// What the file can hold, checked before anything is allocated for the
+	// claim: an uncompressed image its bytes, a run-length one at most 128
+	// pixels per packet of at least 1 + PX bytes.
+	const uint64_t pixels = uint64_t(w) * h, available = file.size() - in;
+	if ((type == 2 || type == 3) ? pixels * px > available : pixels > available / (1 + px) * 128)
+		return false;
+	std::vector<uint8_t> raw(size_t(pixels) * px);
 	if (type == 2 || type == 3)
 	{
-		if (in + raw.size() > file.size())
-			return false;
 		std::memcpy(raw.data(), &file[in], raw.size());
 	}
 	else
@@ -640,7 +681,7 @@ Texels decodeImageLevel(const Image &img, uint32_t level, uint32_t w, uint32_t h
 {
 	const rb::Format f = toRbFormat(img.format);
 	Texels t(size_t(w) * h);
-	const uint32_t pitch = rb::formatIsCompressed(f) ? ((w + 3) / 4) * rb::formatBytes(f) : w * rb::formatBytes(f);
+	const uint32_t pitch = rb::formatIsCompressed(f) ? ((w + 3) / 4) * rb::formatBytes(f) : w * rb::formatBytes(f);	// w <= the caps' maximum
 	rb::decodeLevel(f, img.levels[level].data(), pitch, w, h, t.data());
 	return t;
 }
@@ -689,6 +730,47 @@ const char *errorName(HRESULT hr)
 	}
 }
 
+/// Runs a D3DX function's body: an exception (an allocation that failed, a
+/// length a container refuses) becomes an HRESULT, never leaving the API.
+template <typename F> HRESULT guarded(F &&body)
+{
+	try
+	{
+		return body();
+	}
+	catch (const std::bad_alloc &)
+	{
+		return E_OUTOFMEMORY;
+	}
+	catch (const std::length_error &)
+	{
+		return E_OUTOFMEMORY;
+	}
+	catch (const std::exception &)
+	{
+		return D3DERR_INVALIDCALL;
+	}
+}
+
+/// A file's bytes, at most LIMIT of them (false for a larger file).
+bool readWholeFile(const std::string &path, std::vector<uint8_t> &out, uint64_t limit)
+{
+	FILE *f = std::fopen(path.c_str(), "rb");
+	if (!f)
+		return false;
+	bool ok = true;
+	uint8_t buffer[65536];
+	size_t n;
+	while (ok && (n = std::fread(buffer, 1, sizeof(buffer), f)) > 0)
+	{
+		ok = out.size() + n <= limit;
+		if (ok)
+			out.insert(out.end(), buffer, buffer + n);
+	}
+	std::fclose(f);
+	return ok;
+}
+
 } // namespace
 
 } // namespace d3d8shim
@@ -715,224 +797,228 @@ HRESULT WINAPI D3DXGetErrorStringA(HRESULT hr, LPSTR buffer, UINT bufferLen)
 HRESULT WINAPI D3DXCheckTextureRequirements(LPDIRECT3DDEVICE8 device, UINT *width, UINT *height, UINT *numMipLevels,
 	DWORD usage, D3DFORMAT *format, D3DPOOL)
 {
-	return checkRequirements(device, width, height, nullptr, numMipLevels, usage, format, rb::TextureType::Texture2D);
+	return guarded([&]() -> HRESULT {
+		return checkRequirements(device, width, height, nullptr, numMipLevels, usage, format, rb::TextureType::Texture2D);
+	});
 }
 
 HRESULT WINAPI D3DXCreateTexture(LPDIRECT3DDEVICE8 device, UINT width, UINT height, UINT mipLevels, DWORD usage,
 	D3DFORMAT format, D3DPOOL pool, LPDIRECT3DTEXTURE8 *texture)
 {
-	if (!device || !texture)
-		return D3DERR_INVALIDCALL;
-	const HRESULT hr = checkRequirements(device, &width, &height, nullptr, &mipLevels, usage, &format, rb::TextureType::Texture2D);
-	if (FAILED(hr))
-		return hr;
-	return device->CreateTexture(width, height, mipLevels, usage, format, pool, texture);
+	return guarded([&]() -> HRESULT {
+		if (!device || !texture)
+			return D3DERR_INVALIDCALL;
+		const HRESULT hr = checkRequirements(device, &width, &height, nullptr, &mipLevels, usage, &format, rb::TextureType::Texture2D);
+		if (FAILED(hr))
+			return hr;
+		return device->CreateTexture(width, height, mipLevels, usage, format, pool, texture);
+	});
 }
 
 HRESULT WINAPI D3DXCreateCubeTexture(LPDIRECT3DDEVICE8 device, UINT size, UINT mipLevels, DWORD usage, D3DFORMAT format,
 	D3DPOOL pool, LPDIRECT3DCUBETEXTURE8 *cubeTexture)
 {
-	if (!device || !cubeTexture)
-		return D3DERR_INVALIDCALL;
-	if (!shimDevice(device)->caps().cubeMaps)
-		return D3DERR_NOTAVAILABLE;
-	UINT w = size, h = size;
-	const HRESULT hr = checkRequirements(device, &w, &h, nullptr, &mipLevels, usage, &format, rb::TextureType::Cube);
-	if (FAILED(hr))
-		return hr;
-	return device->CreateCubeTexture(w, mipLevels, usage, format, pool, cubeTexture);
+	return guarded([&]() -> HRESULT {
+		if (!device || !cubeTexture)
+			return D3DERR_INVALIDCALL;
+		if (!shimDevice(device)->caps().cubeMaps)
+			return D3DERR_NOTAVAILABLE;
+		UINT w = size, h = size;
+		const HRESULT hr = checkRequirements(device, &w, &h, nullptr, &mipLevels, usage, &format, rb::TextureType::Cube);
+		if (FAILED(hr))
+			return hr;
+		return device->CreateCubeTexture(w, mipLevels, usage, format, pool, cubeTexture);
+	});
 }
 
 HRESULT WINAPI D3DXCreateVolumeTexture(LPDIRECT3DDEVICE8 device, UINT width, UINT height, UINT depth, UINT mipLevels,
 	DWORD usage, D3DFORMAT format, D3DPOOL pool, LPDIRECT3DVOLUMETEXTURE8 *volumeTexture)
 {
-	if (!device || !volumeTexture)
-		return D3DERR_INVALIDCALL;
-	if (!shimDevice(device)->caps().volumeMaps)
-		return D3DERR_NOTAVAILABLE;
-	const HRESULT hr = checkRequirements(device, &width, &height, &depth, &mipLevels, usage, &format, rb::TextureType::Volume);
-	if (FAILED(hr))
-		return hr;
-	return device->CreateVolumeTexture(width, height, depth, mipLevels, usage, format, pool, volumeTexture);
+	return guarded([&]() -> HRESULT {
+		if (!device || !volumeTexture)
+			return D3DERR_INVALIDCALL;
+		if (!shimDevice(device)->caps().volumeMaps)
+			return D3DERR_NOTAVAILABLE;
+		const HRESULT hr = checkRequirements(device, &width, &height, &depth, &mipLevels, usage, &format, rb::TextureType::Volume);
+		if (FAILED(hr))
+			return hr;
+		return device->CreateVolumeTexture(width, height, depth, mipLevels, usage, format, pool, volumeTexture);
+	});
 }
 
 HRESULT WINAPI D3DXFilterTexture(LPDIRECT3DBASETEXTURE8 baseTexture, CONST PALETTEENTRY *, UINT srcLevel, DWORD filter)
 {
-	if (!baseTexture)
-		return D3DERR_INVALIDCALL;
-	if (srcLevel == D3DX_DEFAULT)
-		srcLevel = 0;
-	if (filter == D3DX_DEFAULT)
-		filter = D3DX_FILTER_BOX;
-	const DWORD kind = filter & 0xffff;
-	if (kind < D3DX_FILTER_POINT || kind > D3DX_FILTER_BOX)
-		return D3DERR_INVALIDCALL;	// NONE (nothing to filter with) or unknown
-	const bool point = pointFilter(filter);
-	const D3DRESOURCETYPE type = baseTexture->GetType();
-	const UINT levels = baseTexture->GetLevelCount();
-	if (srcLevel >= levels)
-		return D3DERR_INVALIDCALL;
-	for (UINT l = srcLevel + 1; l < levels; ++l)
-	{
-		HRESULT hr = D3D_OK;
-		if (type == D3DRTYPE_TEXTURE)
-			hr = filterSurfaceLevel(baseTexture, type, 0, l, point);
-		else if (type == D3DRTYPE_CUBETEXTURE)
-			for (UINT f = 0; f < 6 && SUCCEEDED(hr); ++f)
-				hr = filterSurfaceLevel(baseTexture, type, f, l, point);
-		else if (type == D3DRTYPE_VOLUMETEXTURE)
-			hr = filterVolumeLevel(static_cast<IDirect3DVolumeTexture8 *>(baseTexture), l, point);
-		else
-			hr = D3DERR_INVALIDCALL;
-		if (FAILED(hr))
-			return hr;
-	}
-	return D3D_OK;
+	return guarded([&]() -> HRESULT {
+		if (!baseTexture)
+			return D3DERR_INVALIDCALL;
+		if (srcLevel == D3DX_DEFAULT)
+			srcLevel = 0;
+		if (filter == D3DX_DEFAULT)
+			filter = D3DX_FILTER_BOX;
+		const DWORD kind = filter & 0xffff;
+		if (kind < D3DX_FILTER_POINT || kind > D3DX_FILTER_BOX)
+			return D3DERR_INVALIDCALL;	// NONE (nothing to filter with) or unknown
+		const bool point = pointFilter(filter);
+		const D3DRESOURCETYPE type = baseTexture->GetType();
+		const UINT levels = baseTexture->GetLevelCount();
+		if (srcLevel >= levels)
+			return D3DERR_INVALIDCALL;
+		for (UINT l = srcLevel + 1; l < levels; ++l)
+		{
+			HRESULT hr = D3D_OK;
+			if (type == D3DRTYPE_TEXTURE)
+				hr = filterSurfaceLevel(baseTexture, type, 0, l, point);
+			else if (type == D3DRTYPE_CUBETEXTURE)
+				for (UINT f = 0; f < 6 && SUCCEEDED(hr); ++f)
+					hr = filterSurfaceLevel(baseTexture, type, f, l, point);
+			else if (type == D3DRTYPE_VOLUMETEXTURE)
+				hr = filterVolumeLevel(static_cast<IDirect3DVolumeTexture8 *>(baseTexture), l, point);
+			else
+				hr = D3DERR_INVALIDCALL;
+			if (FAILED(hr))
+				return hr;
+		}
+		return D3D_OK;
+	});
 }
 
 HRESULT WINAPI D3DXLoadSurfaceFromSurface(LPDIRECT3DSURFACE8 destSurface, CONST PALETTEENTRY *, CONST RECT *destRect,
 	LPDIRECT3DSURFACE8 srcSurface, CONST PALETTEENTRY *, CONST RECT *srcRect, DWORD filter, D3DCOLOR colorKey)
 {
-	if (!destSurface || !srcSurface)
-		return D3DERR_INVALIDCALL;
-	if (filter == D3DX_DEFAULT)
-		filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
-	const DWORD kind = filter & 0xffff;
-	if (kind < D3DX_FILTER_NONE || kind > D3DX_FILTER_BOX)
-		return D3DERR_INVALIDCALL;
-	Texels src;
-	uint32_t sw = 0, sh = 0;
-	if (FAILED(readSurface(srcSurface, src, sw, sh)))
-		return D3DERR_INVALIDCALL;
-	D3DSURFACE_DESC dd;
-	if (FAILED(destSurface->GetDesc(&dd)))
-		return D3DERR_INVALIDCALL;
-	const RECT s = srcRect ? *srcRect : RECT{ 0, 0, LONG(sw), LONG(sh) };
-	const RECT d = destRect ? *destRect : RECT{ 0, 0, LONG(dd.Width), LONG(dd.Height) };
-	if (s.left < 0 || s.top < 0 || s.left >= s.right || s.top >= s.bottom || s.right > LONG(sw) || s.bottom > LONG(sh)
-		|| d.left < 0 || d.top < 0 || d.left >= d.right || d.top >= d.bottom || d.right > LONG(dd.Width)
-		|| d.bottom > LONG(dd.Height))
-		return D3DERR_INVALIDCALL;
-	const uint32_t cw = uint32_t(s.right - s.left), ch = uint32_t(s.bottom - s.top);
-	const uint32_t dw = uint32_t(d.right - d.left), dh = uint32_t(d.bottom - d.top);
-	Texels crop(size_t(cw) * ch);
-	for (uint32_t y = 0; y < ch; ++y)
-		for (uint32_t x = 0; x < cw; ++x)
-			crop[size_t(y) * cw + x] = src[size_t(s.top + y) * sw + uint32_t(s.left) + x];
-	Texels scaled;
-	if (kind == D3DX_FILTER_NONE)
-	{
-		// No scaling: the overlap is copied, the rest of DESTRECT is transparent black.
-		scaled.assign(size_t(dw) * dh, rb::Texel{ { 0, 0, 0, 0 } });
-		for (uint32_t y = 0; y < std::min(ch, dh); ++y)
-			for (uint32_t x = 0; x < std::min(cw, dw); ++x)
-				scaled[size_t(y) * dw + x] = crop[size_t(y) * cw + x];
-	}
-	else
-		scaled = resample(crop, cw, ch, dw, dh, kind == D3DX_FILTER_POINT);
-	applyColorKey(scaled, colorKey);
-	// The destination's whole level (DXT blocks re-encode whole).
-	Texels whole;
-	uint32_t ww = 0, wh = 0;
-	if (FAILED(readSurface(destSurface, whole, ww, wh)))
-		return D3DERR_INVALIDCALL;
-	for (uint32_t y = 0; y < dh; ++y)
-		for (uint32_t x = 0; x < dw; ++x)
-			whole[size_t(d.top + y) * ww + uint32_t(d.left) + x] = scaled[size_t(y) * dw + x];
-	return writeSurface(destSurface, whole, ww, wh);
+	return guarded([&]() -> HRESULT {
+		if (!destSurface || !srcSurface)
+			return D3DERR_INVALIDCALL;
+		if (filter == D3DX_DEFAULT)
+			filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
+		const DWORD kind = filter & 0xffff;
+		if (kind < D3DX_FILTER_NONE || kind > D3DX_FILTER_BOX)
+			return D3DERR_INVALIDCALL;
+		Texels src;
+		uint32_t sw = 0, sh = 0;
+		if (FAILED(readSurface(srcSurface, src, sw, sh)))
+			return D3DERR_INVALIDCALL;
+		D3DSURFACE_DESC dd;
+		if (FAILED(destSurface->GetDesc(&dd)))
+			return D3DERR_INVALIDCALL;
+		const RECT s = srcRect ? *srcRect : RECT{ 0, 0, LONG(sw), LONG(sh) };
+		const RECT d = destRect ? *destRect : RECT{ 0, 0, LONG(dd.Width), LONG(dd.Height) };
+		if (s.left < 0 || s.top < 0 || s.left >= s.right || s.top >= s.bottom || s.right > LONG(sw) || s.bottom > LONG(sh)
+			|| d.left < 0 || d.top < 0 || d.left >= d.right || d.top >= d.bottom || d.right > LONG(dd.Width)
+			|| d.bottom > LONG(dd.Height))
+			return D3DERR_INVALIDCALL;
+		const uint32_t cw = uint32_t(s.right - s.left), ch = uint32_t(s.bottom - s.top);
+		const uint32_t dw = uint32_t(d.right - d.left), dh = uint32_t(d.bottom - d.top);
+		Texels crop(size_t(cw) * ch);
+		for (uint32_t y = 0; y < ch; ++y)
+			for (uint32_t x = 0; x < cw; ++x)
+				crop[size_t(y) * cw + x] = src[size_t(s.top + y) * sw + uint32_t(s.left) + x];
+		Texels scaled;
+		if (kind == D3DX_FILTER_NONE)
+		{
+			// No scaling: the overlap is copied, the rest of DESTRECT is transparent black.
+			scaled.assign(size_t(dw) * dh, rb::Texel{ { 0, 0, 0, 0 } });
+			for (uint32_t y = 0; y < std::min(ch, dh); ++y)
+				for (uint32_t x = 0; x < std::min(cw, dw); ++x)
+					scaled[size_t(y) * dw + x] = crop[size_t(y) * cw + x];
+		}
+		else
+			scaled = resample(crop, cw, ch, dw, dh, kind == D3DX_FILTER_POINT);
+		applyColorKey(scaled, colorKey);
+		// The destination's whole level (DXT blocks re-encode whole).
+		Texels whole;
+		uint32_t ww = 0, wh = 0;
+		if (FAILED(readSurface(destSurface, whole, ww, wh)))
+			return D3DERR_INVALIDCALL;
+		for (uint32_t y = 0; y < dh; ++y)
+			for (uint32_t x = 0; x < dw; ++x)
+				whole[size_t(d.top + y) * ww + uint32_t(d.left) + x] = scaled[size_t(y) * dw + x];
+		return writeSurface(destSurface, whole, ww, wh);
+	});
 }
 
 HRESULT WINAPI D3DXCreateTextureFromFileExA(LPDIRECT3DDEVICE8 device, LPCSTR srcFile, UINT width, UINT height,
 	UINT mipLevels, DWORD usage, D3DFORMAT format, D3DPOOL pool, DWORD filter, DWORD mipFilter, D3DCOLOR colorKey,
 	D3DXIMAGE_INFO *srcInfo, PALETTEENTRY *, LPDIRECT3DTEXTURE8 *texture)
 {
-	if (!device || !srcFile || !texture)
-		return D3DERR_INVALIDCALL;
-	*texture = nullptr;
-	// The engine's paths use backslashes.
-	std::string path(srcFile);
-	std::replace(path.begin(), path.end(), '\\', '/');
-	std::vector<uint8_t> file;
-	if (FILE *f = std::fopen(path.c_str(), "rb"))
-	{
-		uint8_t buffer[65536];
-		size_t n;
-		while ((n = std::fread(buffer, 1, sizeof(buffer), f)) > 0)
-			file.insert(file.end(), buffer, buffer + n);
-		std::fclose(f);
-	}
-	else
-		return D3DXERR_INVALIDDATA;
-	Image img;
-	if (!parseDds(file, img) && !parseTga(file, img))
-		return D3DXERR_INVALIDDATA;
-	if (srcInfo)
-	{
-		srcInfo->Width = img.width;
-		srcInfo->Height = img.height;
-		srcInfo->Depth = 1;
-		srcInfo->MipLevels = UINT(img.levels.size());
-		srcInfo->Format = img.format;
-		srcInfo->ResourceType = D3DRTYPE_TEXTURE;
-		srcInfo->ImageFileFormat = img.fileFormat;
-	}
-	UINT w = (width == 0 || width == D3DX_DEFAULT) ? img.width : width;
-	UINT h = (height == 0 || height == D3DX_DEFAULT) ? img.height : height;
-	D3DFORMAT fmt = (format == D3DFMT_UNKNOWN || format == D3DFORMAT(D3DX_DEFAULT)) ? img.format : format;
-	HRESULT hr = checkRequirements(device, &w, &h, nullptr, &mipLevels, usage, &fmt, rb::TextureType::Texture2D);
-	if (FAILED(hr))
-		return hr;
-	IDirect3DTexture8 *t = nullptr;
-	hr = device->CreateTexture(w, h, mipLevels, usage, fmt, pool, &t);
-	if (FAILED(hr))
-		return hr;
-	// The file's own levels where they fit unchanged; level 0 converted
-	// otherwise, and the levels the file lacks filtered from the one above.
-	UINT filled = 0;
-	if (fmt == img.format && w == img.width && h == img.height && !colorKey)
-		for (; filled < std::min<UINT>(t->GetLevelCount(), UINT(img.levels.size())); ++filled)
+	return guarded([&]() -> HRESULT {
+		if (!device || !srcFile || !texture)
+			return D3DERR_INVALIDCALL;
+		*texture = nullptr;
+		// The engine's paths use backslashes.
+		std::string path(srcFile);
+		std::replace(path.begin(), path.end(), '\\', '/');
+		// A file larger than any image within the caps could be (a 4096 x 4096
+		// A8R8G8B8 chain is 85 MiB) is not read whole.
+		std::vector<uint8_t> file;
+		if (!readWholeFile(path, file, uint64_t(512) << 20))
+			return D3DXERR_INVALIDDATA;
+		// Images within the device's maximum texture size only: checked, with
+		// what the file holds, before anything is allocated for the image.
+		const rb::Caps &caps = shimDevice(device)->caps();
+		const Extent max = { caps.maxTextureWidth, caps.maxTextureHeight };
+		Image img;
+		if (!parseDds(file, img, max) && !parseTga(file, img, max))
+			return D3DXERR_INVALIDDATA;
+		if (srcInfo)
 		{
-			D3DLOCKED_RECT lr;
-			if (FAILED(t->LockRect(filled, &lr, nullptr, 0)))
-				break;
-			const UINT lw = std::max(1u, w >> filled), lh = std::max(1u, h >> filled);
-			const rb::Format rf = toRbFormat(fmt);
-			const UINT rowBytes = rb::formatIsCompressed(rf) ? ((lw + 3) / 4) * rb::formatBytes(rf) : lw * rb::formatBytes(rf);
-			const UINT rows = rb::formatIsCompressed(rf) ? (lh + 3) / 4 : lh;
-			for (UINT y = 0; y < rows; ++y)
-				std::memcpy(static_cast<uint8_t *>(lr.pBits) + size_t(y) * lr.Pitch, &img.levels[filled][size_t(y) * rowBytes], rowBytes);
-			t->UnlockRect(filled);
+			srcInfo->Width = img.width;
+			srcInfo->Height = img.height;
+			srcInfo->Depth = 1;
+			srcInfo->MipLevels = UINT(img.levels.size());
+			srcInfo->Format = img.format;
+			srcInfo->ResourceType = D3DRTYPE_TEXTURE;
+			srcInfo->ImageFileFormat = img.fileFormat;
 		}
-	if (filled == 0)
-	{
-		Texels top = decodeImageLevel(img, 0, img.width, img.height);
-		if (filter == D3DX_DEFAULT)
-			filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
-		Texels scaled = resample(top, img.width, img.height, w, h, pointFilter(filter));
-		applyColorKey(scaled, colorKey);
-		IDirect3DSurface8 *s = nullptr;
-		hr = t->GetSurfaceLevel(0, &s);
-		if (SUCCEEDED(hr))
-		{
-			hr = writeSurface(s, scaled, w, h);
-			s->Release();
-		}
+		UINT w = (width == 0 || width == D3DX_DEFAULT) ? img.width : width;
+		UINT h = (height == 0 || height == D3DX_DEFAULT) ? img.height : height;
+		D3DFORMAT fmt = (format == D3DFMT_UNKNOWN || format == D3DFORMAT(D3DX_DEFAULT)) ? img.format : format;
+		HRESULT hr = checkRequirements(device, &w, &h, nullptr, &mipLevels, usage, &fmt, rb::TextureType::Texture2D);
 		if (FAILED(hr))
-		{
-			t->Release();
 			return hr;
-		}
-		filled = 1;
-	}
-	if (filled < t->GetLevelCount())
-	{
-		hr = D3DXFilterTexture(t, nullptr, filled - 1, mipFilter);
+		Held<IDirect3DTexture8> held;	// released unless handed out (an exception included)
+		IDirect3DTexture8 *&t = held.p;
+		hr = device->CreateTexture(w, h, mipLevels, usage, fmt, pool, &t);
 		if (FAILED(hr))
-		{
-			t->Release();
 			return hr;
+		// The file's own levels where they fit unchanged; level 0 converted
+		// otherwise, and the levels the file lacks filtered from the one above.
+		UINT filled = 0;
+		if (fmt == img.format && w == img.width && h == img.height && !colorKey)
+			for (; filled < std::min<UINT>(t->GetLevelCount(), UINT(img.levels.size())); ++filled)
+			{
+				D3DLOCKED_RECT lr;
+				if (FAILED(t->LockRect(filled, &lr, nullptr, 0)))
+					break;
+				const UINT lw = std::max(1u, w >> filled), lh = std::max(1u, h >> filled);
+				const rb::Format rf = toRbFormat(fmt);
+				const UINT rowBytes = rb::formatIsCompressed(rf) ? ((lw + 3) / 4) * rb::formatBytes(rf) : lw * rb::formatBytes(rf);
+				const UINT rows = rb::formatIsCompressed(rf) ? (lh + 3) / 4 : lh;
+				for (UINT y = 0; y < rows; ++y)
+					std::memcpy(static_cast<uint8_t *>(lr.pBits) + size_t(y) * lr.Pitch, &img.levels[filled][size_t(y) * rowBytes], rowBytes);
+				t->UnlockRect(filled);
+			}
+		if (filled == 0)
+		{
+			Texels top = decodeImageLevel(img, 0, img.width, img.height);
+			if (filter == D3DX_DEFAULT)
+				filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
+			Texels scaled = resample(top, img.width, img.height, w, h, pointFilter(filter));
+			applyColorKey(scaled, colorKey);
+			Held<IDirect3DSurface8> s;
+			hr = t->GetSurfaceLevel(0, &s.p);
+			if (SUCCEEDED(hr))
+				hr = writeSurface(s.p, scaled, w, h);
+			if (FAILED(hr))
+				return hr;
+			filled = 1;
 		}
-	}
-	*texture = t;
-	return D3D_OK;
+		if (filled < t->GetLevelCount())
+		{
+			hr = D3DXFilterTexture(t, nullptr, filled - 1, mipFilter);
+			if (FAILED(hr))
+				return hr;
+		}
+		*texture = held.release();
+		return D3D_OK;
+	});
 }

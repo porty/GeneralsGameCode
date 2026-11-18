@@ -5,9 +5,10 @@
 #   include(Core/Libraries/Source/RenderBackend/RenderBackend.cmake)
 #
 # defines, with RTS_BUILD_RENDER_BACKEND on, the static library
-# rts_render_backend (standard C++17, no platform or WW3D2 dependency).
+# rts_render_backend (standard C++17, no platform or WW3D2 dependency) and,
+# natively, rts_d3d8_shim (D3D8Shim/D3D8Shim.cmake).
 
-option(RTS_BUILD_RENDER_BACKEND "Native builds: the render backend interface and its offscreen software reference backend" OFF)
+option(RTS_BUILD_RENDER_BACKEND "Native builds: the render backend interface, its offscreen software reference backend and the D3D8 compatibility shim" OFF)
 
 if(RTS_BUILD_RENDER_BACKEND AND NOT TARGET rts_render_backend)
  set(rts_render_backend_root "${CMAKE_CURRENT_LIST_DIR}")
@@ -24,4 +25,7 @@ if(RTS_BUILD_RENDER_BACKEND AND NOT TARGET rts_render_backend)
  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(rts_render_backend PRIVATE -ffp-contract=off)
  endif()
+ # The native Direct3D 8 compatibility shim over rts_render_backend (native
+ # builds only; D3D8Shim/D3D8Shim.cmake).
+ include(${rts_render_backend_root}/D3D8Shim/D3D8Shim.cmake)
 endif()

@@ -1,0 +1,737 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 TheSuperHackers
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// The shim's resources (Objects.h): reference counts, private data, textures,
+// surfaces, volumes, buffers and swap chains over rb::Device.
+//
+// Lock rules, as D3D8 documents them:
+// - Textures in D3DPOOL_DEFAULT are not lockable unless D3DUSAGE_DYNAMIC
+//   (render targets never); render target surfaces only when created
+//   lockable, the back buffer only with D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+//   image surfaces (system memory) always. A refused lock is
+//   D3DERR_INVALIDCALL and leaves *LOCKED untouched.
+// - A level (a surface) is locked once at a time; UnlockRect / UnlockBox of a
+//   level not locked is D3DERR_INVALIDCALL. The pointer stays valid until the
+//   unlock (rb::Device's guarantee: the texture loader fills locked levels on
+//   its own thread across frames).
+// - Depth-stencil surfaces are not locked (D3D8 allows D3DFMT_D16_LOCKABLE;
+//   rb::Device has no depth lock): D3DERR_INVALIDCALL.
+// - Buffer locks nest (each Unlock ends the innermost; rb::Device allows
+//   MAX_BUFFER_LOCKS); an Unlock without a lock is D3DERR_INVALIDCALL (Wine's
+//   d3d8 answers D3D_OK; the documentation lists D3DERR_INVALIDCALL).
+
+#include "Device8.h"
+
+namespace d3d8shim
+{
+
+// --- PrivateData -----------------------------------------------------------
+
+HRESULT PrivateData::set(REFGUID guid, CONST void *data, DWORD size, DWORD flags)
+{
+	if (!data && size)
+		return D3DERR_INVALIDCALL;
+	if ((flags & D3DSPD_IUNKNOWN) && size != sizeof(IUnknown *))
+		return D3DERR_INVALIDCALL;
+	free(guid);
+	Entry e;
+	e.guid = guid;
+	e.object = nullptr;
+	if (flags & D3DSPD_IUNKNOWN)
+	{
+		std::memcpy(&e.object, data, sizeof(IUnknown *));
+		if (e.object)
+			e.object->AddRef();
+	}
+	else
+		e.bytes.assign(static_cast<const BYTE *>(data), static_cast<const BYTE *>(data) + size);
+	m_entries.push_back(std::move(e));
+	return D3D_OK;
+}
+
+HRESULT PrivateData::get(REFGUID guid, void *data, DWORD *size) const
+{
+	if (!size)
+		return D3DERR_INVALIDCALL;
+	for (const Entry &e : m_entries)
+		if (e.guid == guid)
+		{
+			const DWORD needed = e.object ? DWORD(sizeof(IUnknown *)) : DWORD(e.bytes.size());
+			if (!data)
+			{
+				*size = needed;
+				return D3D_OK;
+			}
+			if (*size < needed)
+			{
+				*size = needed;
+				return D3DERR_MOREDATA;
+			}
+			if (e.object)
+			{
+				std::memcpy(data, &e.object, sizeof(IUnknown *));
+				e.object->AddRef();
+			}
+			else if (needed)
+				std::memcpy(data, e.bytes.data(), needed);
+			*size = needed;
+			return D3D_OK;
+		}
+	return D3DERR_NOTFOUND;
+}
+
+HRESULT PrivateData::free(REFGUID guid)
+{
+	for (size_t i = 0; i < m_entries.size(); ++i)
+		if (m_entries[i].guid == guid)
+		{
+			if (m_entries[i].object)
+				m_entries[i].object->Release();
+			m_entries.erase(m_entries.begin() + std::ptrdiff_t(i));
+			return D3D_OK;
+		}
+	return D3DERR_NOTFOUND;
+}
+
+void PrivateData::clear()
+{
+	for (Entry &e : m_entries)
+		if (e.object)
+			e.object->Release();
+	m_entries.clear();
+}
+
+// --- ResourceCore -----------------------------------------------------------
+
+ResourceCore::ResourceCore(Device8 *device, D3DPOOL pool, DWORD usage, bool implicit)
+	: m_device(device), m_pool(pool), m_usage(usage), m_implicit(implicit), m_external(implicit ? 0 : 1)
+{
+	if (!implicit)
+	{
+		device->addResourceReference();
+		if (pool == D3DPOOL_DEFAULT)
+			device->defaultPoolResourceCreated();
+	}
+}
+
+ULONG ResourceCore::addRefCore()
+{
+	const ULONG external = ++m_external;
+	if (external == 1)
+	{
+		m_device->addResourceReference();
+		if (!m_implicit && m_pool == D3DPOOL_DEFAULT)
+			m_device->defaultPoolResourceCreated();
+	}
+	return external + m_binds;
+}
+
+ULONG ResourceCore::releaseCore()
+{
+	if (m_external == 0)
+		return m_binds;	// released more often than referenced: nothing to do
+	const ULONG external = --m_external;
+	const ULONG total = external + m_binds;
+	Device8 *device = m_device;
+	const bool dropDevice = external == 0;
+	if (dropDevice && !m_implicit && m_pool == D3DPOOL_DEFAULT)
+		device->defaultPoolResourceDestroyed();
+	if (total == 0 && !m_implicit)
+		destroy();	// deletes this
+	// Last: the device's reference may be its last, and the device's
+	// destruction releases what it binds (possibly this resource).
+	if (dropDevice)
+		device->releaseResourceReference();
+	return total;
+}
+
+void ResourceCore::bind()
+{
+	++m_binds;
+}
+
+void ResourceCore::unbind()
+{
+	if (m_binds == 0)
+		return;
+	--m_binds;
+	if (m_binds == 0 && m_external == 0 && !m_implicit)
+		destroy();
+}
+
+DWORD ResourceCore::setPriority(DWORD p)
+{
+	// D3D8: priorities apply to managed resources; others keep 0.
+	if (m_pool != D3DPOOL_MANAGED)
+		return 0;
+	const DWORD old = m_priority;
+	m_priority = p;
+	return old;
+}
+
+// --- TextureStorage ---------------------------------------------------------
+
+TextureStorage::TextureStorage(Device8 *device, rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format,
+	D3DPOOL pool, DWORD usage, bool lockable)
+	: m_device(device), m_handle(handle), m_desc(desc), m_format(format), m_pool(pool), m_usage(usage),
+	  m_levels(device->backend().textureLevels(handle)), m_lockable(lockable)
+{
+	m_locked.assign(size_t(faces()) * m_levels, false);
+}
+
+TextureStorage::~TextureStorage()
+{
+	if (m_handle.valid())
+		m_device->backend().destroyTexture(m_handle);
+}
+
+void TextureStorage::replace(rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format)
+{
+	m_handle = handle;
+	m_desc = desc;
+	m_format = format;
+	m_levels = handle.valid() ? m_device->backend().textureLevels(handle) : 0;
+	m_locked.assign(size_t(faces()) * m_levels, false);
+}
+
+rb::Box TextureStorage::extent(UINT level) const
+{
+	return m_device->backend().levelExtent(m_handle, level);
+}
+
+HRESULT TextureStorage::surfaceDesc(UINT level, D3DRESOURCETYPE type, D3DSURFACE_DESC *out) const
+{
+	if (!out || level >= m_levels || m_desc.type == rb::TextureType::Volume)
+		return D3DERR_INVALIDCALL;
+	const rb::Box e = extent(level);
+	std::memset(out, 0, sizeof(*out));
+	out->Format = m_format;
+	out->Type = type;
+	out->Usage = m_usage;
+	out->Pool = m_pool;
+	out->Size = UINT(levelBytes(m_format, e.right, e.bottom));
+	out->MultiSampleType = D3DMULTISAMPLE_NONE;
+	out->Width = e.right;
+	out->Height = e.bottom;
+	return D3D_OK;
+}
+
+HRESULT TextureStorage::volumeDesc(UINT level, D3DVOLUME_DESC *out) const
+{
+	if (!out || level >= m_levels || m_desc.type != rb::TextureType::Volume)
+		return D3DERR_INVALIDCALL;
+	const rb::Box e = extent(level);
+	std::memset(out, 0, sizeof(*out));
+	out->Format = m_format;
+	out->Type = D3DRTYPE_VOLUME;
+	out->Usage = m_usage;
+	out->Pool = m_pool;
+	out->Size = UINT(levelBytes(m_format, e.right, e.bottom, e.back));
+	out->Width = e.right;
+	out->Height = e.bottom;
+	out->Depth = e.back;
+	return D3D_OK;
+}
+
+HRESULT TextureStorage::lock(UINT face, UINT level, const RECT *rect, const D3DBOX *box, DWORD flags, rb::LockedBox &out)
+{
+	if (level >= m_levels || face >= faces() || !m_lockable || isDepth())
+		return D3DERR_INVALIDCALL;
+	const size_t key = size_t(face) * m_levels + level;
+	if (m_locked[key])
+		return D3DERR_INVALIDCALL;
+	rb::Box region;
+	const rb::Box *regionPtr = nullptr;
+	if (rect)
+	{
+		if (rect->left < 0 || rect->top < 0 || rect->left >= rect->right || rect->top >= rect->bottom)
+			return D3DERR_INVALIDCALL;
+		region = rb::Box{ uint32_t(rect->left), uint32_t(rect->top), uint32_t(rect->right), uint32_t(rect->bottom), 0, 1 };
+		regionPtr = &region;
+	}
+	else if (box)
+	{
+		region = rb::Box{ box->Left, box->Top, box->Right, box->Bottom, box->Front, box->Back };
+		regionPtr = &region;
+	}
+	const uint32_t rbFlags = flags & (D3DLOCK_READONLY | D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK | D3DLOCK_NO_DIRTY_UPDATE);
+	const rb::LockedBox locked = m_device->backend().lockTexture(m_handle, level, face, regionPtr, rbFlags);
+	if (!locked.data)
+		return D3DERR_INVALIDCALL;
+	m_locked[key] = true;
+	out = locked;
+	return D3D_OK;
+}
+
+HRESULT TextureStorage::unlock(UINT face, UINT level)
+{
+	if (level >= m_levels || face >= faces())
+		return D3DERR_INVALIDCALL;
+	const size_t key = size_t(face) * m_levels + level;
+	if (!m_locked[key])
+		return D3DERR_INVALIDCALL;
+	m_device->backend().unlockTexture(m_handle, level, face);
+	m_locked[key] = false;
+	return D3D_OK;
+}
+
+// --- TextureCore and the texture interfaces ---------------------------------
+
+namespace
+{
+
+bool textureLockable(D3DPOOL pool, DWORD usage)
+{
+	if (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL))
+		return false;
+	return pool != D3DPOOL_DEFAULT || (usage & D3DUSAGE_DYNAMIC);
+}
+
+} // namespace
+
+TextureCore::TextureCore(Device8 *device, rb::TextureHandle handle, const rb::TextureDesc &desc, D3DFORMAT format,
+	D3DPOOL pool, DWORD usage)
+	: ResourceCore(device, pool, usage, false),
+	  TextureStorage(device, handle, desc, format, pool, usage, textureLockable(pool, usage))
+{
+}
+
+TextureCore::~TextureCore() = default;
+
+DWORD TextureCore::setLod(DWORD lod)
+{
+	// D3D8: managed textures only; the LOD is clamped to the last level.
+	if (pool() != D3DPOOL_MANAGED)
+		return 0;
+	const DWORD old = m_lod;
+	m_lod = levelCount() ? std::min<DWORD>(lod, levelCount() - 1) : 0;
+	device()->backend().setTextureLod(handle(), m_lod);
+	return old;
+}
+
+Surface8 *TextureCore::surface(UINT face, UINT level)
+{
+	if (m_surfaces.empty())
+		m_surfaces.resize(size_t(faces()) * levelCount());
+	std::unique_ptr<Surface8> &s = m_surfaces[size_t(face) * levelCount() + level];
+	if (!s)
+		s.reset(new Surface8(this, face, level));
+	return s.get();
+}
+
+Volume8 *TextureCore::volume(UINT level)
+{
+	if (m_volumes.empty())
+		m_volumes.resize(levelCount());
+	std::unique_ptr<Volume8> &v = m_volumes[level];
+	if (!v)
+		v.reset(new Volume8(this, level));
+	return v.get();
+}
+
+HRESULT Texture8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(static_cast<IDirect3DTexture8 *>(this), riid, object,
+		{ &IID_IDirect3DTexture8, &IID_IDirect3DBaseTexture8, &IID_IDirect3DResource8 });
+}
+
+HRESULT Texture8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = device();
+	device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT Texture8::GetSurfaceLevel(UINT level, IDirect3DSurface8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = nullptr;
+	if (level >= levelCount())
+		return D3DERR_INVALIDCALL;
+	Surface8 *s = surface(0, level);
+	s->AddRef();
+	*out = s;
+	return D3D_OK;
+}
+
+HRESULT Texture8::LockRect(UINT level, D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags)
+{
+	if (!locked)
+		return D3DERR_INVALIDCALL;
+	rb::LockedBox box;
+	const HRESULT hr = lock(0, level, rect, nullptr, flags, box);
+	if (SUCCEEDED(hr))
+	{
+		locked->Pitch = INT(box.pitch);
+		locked->pBits = box.data;
+	}
+	return hr;
+}
+
+HRESULT CubeTexture8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(static_cast<IDirect3DCubeTexture8 *>(this), riid, object,
+		{ &IID_IDirect3DCubeTexture8, &IID_IDirect3DBaseTexture8, &IID_IDirect3DResource8 });
+}
+
+HRESULT CubeTexture8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = device();
+	device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT CubeTexture8::GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT level, IDirect3DSurface8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = nullptr;
+	if (UINT(face) > 5 || level >= levelCount())
+		return D3DERR_INVALIDCALL;
+	Surface8 *s = surface(UINT(face), level);
+	s->AddRef();
+	*out = s;
+	return D3D_OK;
+}
+
+HRESULT CubeTexture8::LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags)
+{
+	if (!locked || UINT(face) > 5)
+		return D3DERR_INVALIDCALL;
+	rb::LockedBox box;
+	const HRESULT hr = lock(UINT(face), level, rect, nullptr, flags, box);
+	if (SUCCEEDED(hr))
+	{
+		locked->Pitch = INT(box.pitch);
+		locked->pBits = box.data;
+	}
+	return hr;
+}
+
+HRESULT CubeTexture8::UnlockRect(D3DCUBEMAP_FACES face, UINT level)
+{
+	if (UINT(face) > 5)
+		return D3DERR_INVALIDCALL;
+	return unlock(UINT(face), level);
+}
+
+HRESULT VolumeTexture8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(static_cast<IDirect3DVolumeTexture8 *>(this), riid, object,
+		{ &IID_IDirect3DVolumeTexture8, &IID_IDirect3DBaseTexture8, &IID_IDirect3DResource8 });
+}
+
+HRESULT VolumeTexture8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = device();
+	device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT VolumeTexture8::GetVolumeLevel(UINT level, IDirect3DVolume8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = nullptr;
+	if (level >= levelCount())
+		return D3DERR_INVALIDCALL;
+	Volume8 *v = volume(level);
+	v->AddRef();
+	*out = v;
+	return D3D_OK;
+}
+
+HRESULT VolumeTexture8::LockBox(UINT level, D3DLOCKED_BOX *locked, CONST D3DBOX *box, DWORD flags)
+{
+	if (!locked)
+		return D3DERR_INVALIDCALL;
+	rb::LockedBox b;
+	const HRESULT hr = lock(0, level, nullptr, box, flags, b);
+	if (SUCCEEDED(hr))
+	{
+		locked->RowPitch = INT(b.pitch);
+		locked->SlicePitch = INT(b.slicePitch);
+		locked->pBits = b.data;
+	}
+	return hr;
+}
+
+// --- Surface8 and Volume8 ---------------------------------------------------
+
+Surface8::Surface8(TextureCore *container, UINT face, UINT level)
+	: ResourceCore(container->device(), container->pool(), container->usage(), true), m_container(container),
+	  m_forward(container), m_storage(container), m_face(face), m_level(level)
+{
+}
+
+Surface8::Surface8(Device8 *device, std::unique_ptr<TextureStorage> own, bool implicit, ResourceCore *forward)
+	: ResourceCore(device, own->pool(), own->usage(), implicit), m_forward(forward), m_storage(own.get()),
+	  m_own(std::move(own))
+{
+}
+
+Surface8::~Surface8() = default;
+
+HRESULT Surface8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(this, riid, object, { &IID_IDirect3DSurface8 });
+}
+
+ULONG Surface8::AddRef()
+{
+	return m_forward ? m_forward->addRefCore() : addRefCore();
+}
+
+ULONG Surface8::Release()
+{
+	return m_forward ? m_forward->releaseCore() : releaseCore();
+}
+
+HRESULT Surface8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = device();
+	device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT Surface8::GetContainer(REFIID riid, void **container)
+{
+	if (!container)
+		return D3DERR_INVALIDCALL;
+	// A texture level's container is its texture; a standalone surface's and
+	// the back buffer's, the device (D3D8).
+	if (m_container)
+		return m_container->baseTexture()->QueryInterface(riid, container);
+	return device()->QueryInterface(riid, container);
+}
+
+HRESULT Surface8::GetDesc(D3DSURFACE_DESC *desc)
+{
+	return m_storage->surfaceDesc(m_level, D3DRTYPE_SURFACE, desc);
+}
+
+HRESULT Surface8::LockRect(D3DLOCKED_RECT *locked, CONST RECT *rect, DWORD flags)
+{
+	if (!locked)
+		return D3DERR_INVALIDCALL;
+	rb::LockedBox box;
+	const HRESULT hr = m_storage->lock(m_face, m_level, rect, nullptr, flags, box);
+	if (SUCCEEDED(hr))
+	{
+		locked->Pitch = INT(box.pitch);
+		locked->pBits = box.data;
+	}
+	return hr;
+}
+
+HRESULT Surface8::UnlockRect()
+{
+	return m_storage->unlock(m_face, m_level);
+}
+
+void Surface8::bindSurface()
+{
+	if (m_forward)
+		m_forward->bind();
+	else if (!implicit())
+		bind();
+}
+
+void Surface8::unbindSurface()
+{
+	if (m_forward)
+		m_forward->unbind();
+	else if (!implicit())
+		unbind();
+}
+
+HRESULT Volume8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(this, riid, object, { &IID_IDirect3DVolume8 });
+}
+
+HRESULT Volume8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = m_texture->device();
+	m_texture->device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT Volume8::GetContainer(REFIID riid, void **container)
+{
+	if (!container)
+		return D3DERR_INVALIDCALL;
+	return m_texture->baseTexture()->QueryInterface(riid, container);
+}
+
+HRESULT Volume8::LockBox(D3DLOCKED_BOX *locked, CONST D3DBOX *box, DWORD flags)
+{
+	if (!locked)
+		return D3DERR_INVALIDCALL;
+	rb::LockedBox b;
+	const HRESULT hr = m_texture->lock(0, m_level, nullptr, box, flags, b);
+	if (SUCCEEDED(hr))
+	{
+		locked->RowPitch = INT(b.pitch);
+		locked->SlicePitch = INT(b.slicePitch);
+		locked->pBits = b.data;
+	}
+	return hr;
+}
+
+// --- Buffers -------------------------------------------------------------------
+
+BufferCore::BufferCore(Device8 *device, rb::BufferHandle handle, const rb::BufferDesc &desc, D3DPOOL pool, DWORD usage)
+	: ResourceCore(device, pool, usage, false), m_handle(handle), m_desc(desc)
+{
+}
+
+BufferCore::~BufferCore()
+{
+	device()->backend().destroyBuffer(m_handle);
+}
+
+HRESULT BufferCore::lock(UINT offset, UINT size, BYTE **data, DWORD flags)
+{
+	if (!data)
+		return D3DERR_INVALIDCALL;
+	// The range lies in the buffer (SIZE 0: to its end).
+	if (offset > m_desc.size || (size && size > m_desc.size - offset) || (size == 0 && offset == m_desc.size))
+		return D3DERR_INVALIDCALL;
+	const uint32_t rbFlags = flags & (D3DLOCK_READONLY | D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE | D3DLOCK_NOSYSLOCK);
+	void *p = device()->backend().lockBuffer(m_handle, offset, size, rbFlags);
+	if (!p)
+		return D3DERR_INVALIDCALL;
+	*data = static_cast<BYTE *>(p);
+	++m_lockDepth;
+	return D3D_OK;
+}
+
+HRESULT BufferCore::unlock()
+{
+	if (m_lockDepth == 0)
+		return D3DERR_INVALIDCALL;
+	device()->backend().unlockBuffer(m_handle);
+	--m_lockDepth;
+	return D3D_OK;
+}
+
+HRESULT VertexBuffer8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(static_cast<IDirect3DVertexBuffer8 *>(this), riid, object,
+		{ &IID_IDirect3DVertexBuffer8, &IID_IDirect3DResource8 });
+}
+
+HRESULT VertexBuffer8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = device();
+	device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT VertexBuffer8::GetDesc(D3DVERTEXBUFFER_DESC *out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	out->Format = D3DFMT_VERTEXDATA;
+	out->Type = D3DRTYPE_VERTEXBUFFER;
+	out->Usage = usage();
+	out->Pool = pool();
+	out->Size = desc().size;
+	out->FVF = desc().fvf;
+	return D3D_OK;
+}
+
+HRESULT IndexBuffer8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(static_cast<IDirect3DIndexBuffer8 *>(this), riid, object,
+		{ &IID_IDirect3DIndexBuffer8, &IID_IDirect3DResource8 });
+}
+
+HRESULT IndexBuffer8::GetDevice(IDirect3DDevice8 **out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	*out = device();
+	device()->AddRef();
+	return D3D_OK;
+}
+
+HRESULT IndexBuffer8::GetDesc(D3DINDEXBUFFER_DESC *out)
+{
+	if (!out)
+		return D3DERR_INVALIDCALL;
+	out->Format = desc().kind == rb::BufferKind::Index32 ? D3DFMT_INDEX32 : D3DFMT_INDEX16;
+	out->Type = D3DRTYPE_INDEXBUFFER;
+	out->Usage = usage();
+	out->Pool = pool();
+	out->Size = desc().size;
+	return D3D_OK;
+}
+
+// --- SwapChain8 ----------------------------------------------------------------
+
+SwapChain8::SwapChain8(Device8 *device, std::unique_ptr<TextureStorage> backBuffer, const D3DPRESENT_PARAMETERS &params)
+	: ResourceCore(device, D3DPOOL_DEFAULT, D3DUSAGE_RENDERTARGET, false),
+	  m_backBuffer(new Surface8(device, std::move(backBuffer), true, this)), m_params(params)
+{
+}
+
+SwapChain8::~SwapChain8()
+{
+	delete m_backBuffer;
+}
+
+HRESULT SwapChain8::QueryInterface(REFIID riid, void **object)
+{
+	return queryInterface(this, riid, object, { &IID_IDirect3DSwapChain8 });
+}
+
+HRESULT SwapChain8::Present(CONST RECT *, CONST RECT *, HWND, CONST RGNDATA *)
+{
+	// An additional swap chain's back buffer is an offscreen render target:
+	// presenting it shows nothing anywhere (no window natively).
+	return D3D_OK;
+}
+
+HRESULT SwapChain8::GetBackBuffer(UINT index, D3DBACKBUFFER_TYPE type, IDirect3DSurface8 **surface)
+{
+	if (!surface)
+		return D3DERR_INVALIDCALL;
+	*surface = nullptr;
+	if (index >= m_params.BackBufferCount || type != D3DBACKBUFFER_TYPE_MONO)
+		return D3DERR_INVALIDCALL;
+	m_backBuffer->AddRef();
+	*surface = m_backBuffer;
+	return D3D_OK;
+}
+
+} // namespace d3d8shim

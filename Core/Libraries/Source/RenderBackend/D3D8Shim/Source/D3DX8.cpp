@@ -568,7 +568,14 @@ bool parseDds(const std::vector<uint8_t> &file, Image &img, Extent max)
 	const uint32_t pfFlags = rd32(pf + 4), fourcc = rd32(pf + 8), bits = rd32(pf + 12);
 	const uint32_t rm = rd32(pf + 16), gm = rd32(pf + 20), bm = rd32(pf + 24), am = rd32(pf + 28);
 	if (pfFlags & 0x4)	// DDPF_FOURCC
-		img.format = D3DFORMAT(fourcc);
+	{
+		// Checked as an integer first: D3DFORMAT's values end at
+		// D3DFMT_FORCE_DWORD (0x7fffffff), and a FourCC at or above 0x80000000
+		// is outside the enumeration's range (no D3DFORMAT is made of it; the
+		// format stays unknown and the file is refused below).
+		if (fourcc <= uint32_t(D3DFMT_FORCE_DWORD))
+			img.format = D3DFORMAT(fourcc);
+	}
 	else if (bits == 32 && rm == 0xff0000 && gm == 0xff00 && bm == 0xff)
 		img.format = (pfFlags & 0x1) && am == 0xff000000u ? D3DFMT_A8R8G8B8 : D3DFMT_X8R8G8B8;
 	else if (bits == 24 && rm == 0xff0000)

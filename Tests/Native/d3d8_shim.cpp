@@ -1882,6 +1882,14 @@ void testD3dxFiles()
 	check(loadFile(dev, tgaClaim, &t, kLimit, largest) == D3DXERR_INVALIDDATA && largest < 4096
 		&& loadFile(dev, rleClaim, &t, kLimit, largest) == D3DXERR_INVALIDDATA && largest < 4096,
 		"18- and 23-byte .tga files claiming 2048 x 2048 x 32 (within the caps): D3DXERR_INVALIDDATA, nothing allocated for the claim");
+	// A FourCC no D3DFORMAT has, at or above 0x80000000 (outside the
+	// enumeration's range: converting it to D3DFORMAT is what UBSan reported):
+	// compared as an integer, refused.
+	const std::string highFourcc = writeFile("fourcc_high.dds", dds(4, 4, 1, 0x80000001u, std::vector<uint8_t>(8, 0)));
+	const std::string maxFourcc = writeFile("fourcc_max.dds", dds(4, 4, 1, 0xffffffffu, std::vector<uint8_t>(8, 0)));
+	check(loadFile(dev, highFourcc, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t
+		&& loadFile(dev, maxFourcc, &t, kLimit, largest) == D3DXERR_INVALIDDATA && !t,
+		"a .dds whose FourCC is 0x80000001 or 0xffffffff: D3DXERR_INVALIDDATA (and no out-of-range D3DFORMAT made)");
 	check(refCount(dev) == devRefs, "(no texture left behind)");
 	// A .dds's own levels, at their offsets: 8 x 8 DXT1, 4 levels (4, 1, 1, 1
 	// blocks), each block a different solid color (c0 = c1, indices 0).

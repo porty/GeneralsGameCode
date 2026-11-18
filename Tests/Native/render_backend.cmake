@@ -74,3 +74,4 @@ if(TARGET rts_render_backend)
  set_tests_properties(native_retail_render_dds_levels PROPERTIES TIMEOUT 60
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/d3d8_shim.cmake)

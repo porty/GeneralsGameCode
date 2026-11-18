@@ -1,0 +1,1635 @@
+// The native Direct3D 8 compatibility shim (Core/Libraries/Source/RenderBackend/
+// D3D8Shim; docs/renderer-backend-design.md, "The D3D8 compatibility shim"):
+//
+//   native_d3d8_shim_test --unit                  every adapter method's return codes,
+//                                                 reference counts and state semantics
+//   native_d3d8_shim_test --composite --golden F  the render backend's composite scene
+//                                                 issued as D3D8 calls through the shim:
+//                                                 image AND command stream equal to the pins
+//   native_d3d8_shim_test --wrapper               DX8Wrapper's D3D8 call sequence (Init,
+//                                                 Enumerate_Devices, Set_Render_Device,
+//                                                 Create_Device, Begin_Scene, Clear, Draw,
+//                                                 End_Scene, Reset_Device, Shutdown) drawing
+//                                                 a triangle whose pixels are worked out by hand
+//
+// The expectations are D3D8's as documented (and Wine's d3d8 where the
+// documentation is silent, said at the check): return codes, the default
+// render and stage states, lock pairing, reference counts. A failed check
+// prints FAIL; the exit status is the number of failures.
+
+#include "D3D8Shim/Shim.h"
+#include "d3d8.h"
+#include "d3dx8.h"
+#include "windows.h"
+
+#include "RenderBackend/Recorder.h"
+#include "RenderBackend/Software.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+int s_failures = 0;
+
+void check(bool ok, const char *what)
+{
+	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	if (!ok)
+		++s_failures;
+}
+
+DWORD bitsOf(float f)
+{
+	DWORD v;
+	std::memcpy(&v, &f, 4);
+	return v;
+}
+
+HWND fakeWindow()
+{
+	static int window;
+	return reinterpret_cast<HWND>(&window);
+}
+
+/// An IUnknown that counts its references: put in a resource's private data
+/// (D3DSPD_IUNKNOWN), it is released when the resource is destroyed.
+struct Tracker : IUnknown
+{
+	ULONG refs = 1;
+	HRESULT QueryInterface(REFIID, void **object) override { *object = nullptr; return E_NOINTERFACE; }
+	ULONG AddRef() override { return ++refs; }
+	ULONG Release() override { return --refs; }
+};
+const GUID kTrackerGuid = { 0x12345678, 0x1234, 0x5678, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+
+ULONG refCount(IUnknown *u)
+{
+	u->AddRef();
+	return u->Release();
+}
+
+D3DPRESENT_PARAMETERS windowed(UINT w, UINT h, D3DFORMAT back = D3DFMT_A8R8G8B8, D3DFORMAT depth = D3DFMT_D24S8)
+{
+	D3DPRESENT_PARAMETERS p;
+	std::memset(&p, 0, sizeof(p));
+	p.BackBufferWidth = w;
+	p.BackBufferHeight = h;
+	p.BackBufferFormat = back;
+	p.BackBufferCount = 1;
+	p.SwapEffect = D3DSWAPEFFECT_DISCARD;
+	p.hDeviceWindow = fakeWindow();
+	p.Windowed = TRUE;
+	p.EnableAutoDepthStencil = depth != D3DFMT_UNKNOWN;
+	p.AutoDepthStencilFormat = depth;
+	return p;
+}
+
+/// The default configuration: software devices, an 800 x 600 adapter.
+void defaultConfig()
+{
+	d3d8shim::setConfig(d3d8shim::Config());
+}
+
+IDirect3DDevice8 *createDevice(IDirect3D8 *d3d, UINT w, UINT h, D3DFORMAT back = D3DFMT_A8R8G8B8, D3DFORMAT depth = D3DFMT_D24S8)
+{
+	D3DPRESENT_PARAMETERS p = windowed(w, h, back, depth);
+	IDirect3DDevice8 *dev = nullptr;
+	if (FAILED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev)))
+		return nullptr;
+	return dev;
+}
+
+// D3D8's default render states after CreateDevice / Reset (with an automatic
+// depth buffer): the SDK documentation's defaults, worked out by hand.
+// Not listed (not pinned): D3DRS_POINTSIZE_MIN (the reference backend's 0;
+// Wine's wined3d starts at 1.0f: unverified) and D3DRS_SOFTWAREVERTEXPROCESSING.
+const std::map<DWORD, DWORD> &defaultRenderStates()
+{
+	static const std::map<DWORD, DWORD> states = {
+		{ D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_FILLMODE, D3DFILL_SOLID }, { D3DRS_SHADEMODE, D3DSHADE_GOURAUD },
+		{ D3DRS_LINEPATTERN, 0 }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_LASTPIXEL, TRUE },
+		{ D3DRS_SRCBLEND, D3DBLEND_ONE }, { D3DRS_DESTBLEND, D3DBLEND_ZERO }, { D3DRS_CULLMODE, D3DCULL_CCW },
+		{ D3DRS_ZFUNC, D3DCMP_LESSEQUAL }, { D3DRS_ALPHAREF, 0 }, { D3DRS_ALPHAFUNC, D3DCMP_ALWAYS },
+		{ D3DRS_DITHERENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_FOGENABLE, FALSE },
+		{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_ZVISIBLE, 0 }, { D3DRS_FOGCOLOR, 0 }, { D3DRS_FOGTABLEMODE, D3DFOG_NONE },
+		{ D3DRS_FOGSTART, bitsOf(0.0f) }, { D3DRS_FOGEND, bitsOf(1.0f) }, { D3DRS_FOGDENSITY, bitsOf(1.0f) },
+		{ D3DRS_EDGEANTIALIAS, FALSE }, { D3DRS_ZBIAS, 0 }, { D3DRS_RANGEFOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+		{ D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP }, { D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP },
+		{ D3DRS_STENCILPASS, D3DSTENCILOP_KEEP }, { D3DRS_STENCILFUNC, D3DCMP_ALWAYS }, { D3DRS_STENCILREF, 0 },
+		{ D3DRS_STENCILMASK, 0xffffffff }, { D3DRS_STENCILWRITEMASK, 0xffffffff }, { D3DRS_TEXTUREFACTOR, 0xffffffff },
+		{ D3DRS_WRAP0, 0 }, { D3DRS_WRAP1, 0 }, { D3DRS_WRAP2, 0 }, { D3DRS_WRAP3, 0 }, { D3DRS_WRAP4, 0 },
+		{ D3DRS_WRAP5, 0 }, { D3DRS_WRAP6, 0 }, { D3DRS_WRAP7, 0 }, { D3DRS_CLIPPING, TRUE }, { D3DRS_LIGHTING, TRUE },
+		{ D3DRS_AMBIENT, 0 }, { D3DRS_FOGVERTEXMODE, D3DFOG_NONE }, { D3DRS_COLORVERTEX, TRUE },
+		{ D3DRS_LOCALVIEWER, TRUE }, { D3DRS_NORMALIZENORMALS, FALSE }, { D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1 },
+		{ D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2 }, { D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL },
+		{ D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_MATERIAL }, { D3DRS_VERTEXBLEND, D3DVBF_DISABLE },
+		{ D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_POINTSIZE, bitsOf(1.0f) }, { D3DRS_POINTSPRITEENABLE, FALSE },
+		{ D3DRS_POINTSCALEENABLE, FALSE }, { D3DRS_POINTSCALE_A, bitsOf(1.0f) }, { D3DRS_POINTSCALE_B, bitsOf(0.0f) },
+		{ D3DRS_POINTSCALE_C, bitsOf(0.0f) }, { D3DRS_MULTISAMPLEANTIALIAS, TRUE }, { D3DRS_MULTISAMPLEMASK, 0xffffffff },
+		{ D3DRS_PATCHEDGESTYLE, D3DPATCHEDGE_DISCRETE }, { D3DRS_PATCHSEGMENTS, bitsOf(1.0f) },
+		{ D3DRS_DEBUGMONITORTOKEN, D3DDMT_ENABLE }, { D3DRS_POINTSIZE_MAX, bitsOf(64.0f) },
+		{ D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xf }, { D3DRS_TWEENFACTOR, bitsOf(0.0f) },
+		{ D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_POSITIONORDER, D3DORDER_CUBIC }, { D3DRS_NORMALORDER, D3DORDER_LINEAR },
+	};
+	return states;
+}
+
+DWORD defaultStageState(DWORD stage, DWORD type)
+{
+	switch (type)
+	{
+	case D3DTSS_COLOROP: return stage == 0 ? D3DTOP_MODULATE : D3DTOP_DISABLE;
+	case D3DTSS_ALPHAOP: return stage == 0 ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE;
+	case D3DTSS_COLORARG1: case D3DTSS_ALPHAARG1: return D3DTA_TEXTURE;
+	case D3DTSS_COLORARG2: case D3DTSS_ALPHAARG2: return D3DTA_CURRENT;
+	case D3DTSS_COLORARG0: case D3DTSS_ALPHAARG0: case D3DTSS_RESULTARG: return D3DTA_CURRENT;
+	case D3DTSS_TEXCOORDINDEX: return stage;
+	case D3DTSS_ADDRESSU: case D3DTSS_ADDRESSV: case D3DTSS_ADDRESSW: return D3DTADDRESS_WRAP;
+	case D3DTSS_MAGFILTER: case D3DTSS_MINFILTER: return D3DTEXF_POINT;
+	case D3DTSS_MIPFILTER: return D3DTEXF_NONE;
+	case D3DTSS_MAXANISOTROPY: return 1;
+	default: return 0;	// bump matrix and offsets, border color, LOD bias, max mip level, transform flags
+	}
+}
+
+bool defaultStatesHold(IDirect3DDevice8 *dev)
+{
+	bool ok = true;
+	for (const auto &s : defaultRenderStates())
+	{
+		DWORD v = 0xdeadbeef;
+		if (FAILED(dev->GetRenderState(D3DRENDERSTATETYPE(s.first), &v)) || v != s.second)
+		{
+			std::printf("     render state %u: %08x, expected %08x\n", s.first, v, s.second);
+			ok = false;
+		}
+	}
+	for (DWORD stage = 0; stage < 8; ++stage)
+		for (DWORD t = 1; t <= 28; ++t)
+		{
+			if (t == 12)
+				continue;
+			DWORD v = 0xdeadbeef;
+			if (FAILED(dev->GetTextureStageState(stage, D3DTEXTURESTAGESTATETYPE(t), &v)) || v != defaultStageState(stage, t))
+			{
+				std::printf("     stage %u state %u: %08x, expected %08x\n", stage, t, v, defaultStageState(stage, t));
+				ok = false;
+			}
+		}
+	D3DMATRIX m;
+	for (DWORD t : { DWORD(D3DTS_VIEW), DWORD(D3DTS_PROJECTION), DWORD(D3DTS_TEXTURE0), DWORD(D3DTS_TEXTURE7), DWORD(256) })
+	{
+		if (FAILED(dev->GetTransform(D3DTRANSFORMSTATETYPE(t), &m)))
+			ok = false;
+		for (int i = 0; i < 4; ++i)
+			for (int j = 0; j < 4; ++j)
+				ok = ok && m.m[i][j] == (i == j ? 1.0f : 0.0f);
+	}
+	D3DMATERIAL8 mat;
+	const D3DMATERIAL8 zero = {};
+	ok = ok && SUCCEEDED(dev->GetMaterial(&mat)) && std::memcmp(&mat, &zero, sizeof(mat)) == 0;
+	D3DLIGHT8 light;
+	ok = ok && dev->GetLight(0, &light) == D3DERR_INVALIDCALL;	// never set
+	return ok;
+}
+
+// --- Unit tests -------------------------------------------------------------------
+
+void testEntryPoints()
+{
+	std::printf("-- entry points\n");
+	check(Direct3DCreate8(100) == nullptr, "Direct3DCreate8 refuses an SDK version other than 8.0's (120) and 8.1's (220)");
+	HMODULE lib = LoadLibrary("D3D8.DLL");
+	check(lib != nullptr, "LoadLibrary(\"D3D8.DLL\") is the shim");
+	typedef IDirect3D8 *(WINAPI * Create)(UINT);
+	const Create create = reinterpret_cast<Create>(GetProcAddress(lib, "Direct3DCreate8"));
+	check(create == &Direct3DCreate8, "GetProcAddress(D3D8.DLL, \"Direct3DCreate8\") is the shim's");
+	check(GetProcAddress(lib, "Direct3DCreate9") == nullptr, "and nothing else");
+	check(LoadLibrary("c:\\windows\\system32\\d3d8.dll") == lib, "with a directory and in lower case too");
+	check(FreeLibrary(lib) == TRUE, "FreeLibrary");
+	IDirect3D8 *d3d = create(D3D_SDK_VERSION);
+	check(d3d && refCount(d3d) == 1, "Direct3DCreate8: one reference");
+	IUnknown *u = nullptr;
+	check(d3d->QueryInterface(IID_IDirect3D8, reinterpret_cast<void **>(&u)) == S_OK && u == d3d && refCount(d3d) == 2,
+		"QueryInterface(IID_IDirect3D8) adds a reference");
+	u->Release();
+	check(d3d->QueryInterface(IID_IDirect3DDevice8, reinterpret_cast<void **>(&u)) == E_NOINTERFACE && !u,
+		"QueryInterface of another interface: E_NOINTERFACE, null");
+	check(d3d->Release() == 0, "the last Release returns 0");
+}
+
+void testAdapter()
+{
+	std::printf("-- IDirect3D8: adapter queries\n");
+	d3d8shim::Config cfg;
+	D3DDISPLAYMODE modes[] = { { 800, 600, 60, D3DFMT_X8R8G8B8 }, { 1024, 768, 60, D3DFMT_X8R8G8B8 }, { 640, 480, 60, D3DFMT_R5G6B5 } };
+	cfg.modes.assign(modes, modes + 3);
+	d3d8shim::setConfig(cfg);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	check(d3d->GetAdapterCount() == 1, "GetAdapterCount: 1");
+	D3DADAPTER_IDENTIFIER8 id;
+	check(d3d->GetAdapterIdentifier(0, D3DENUM_NO_WHQL_LEVEL, &id) == D3D_OK && std::strcmp(id.Driver, "rb_software") == 0
+		&& id.VendorId == 0 && id.DriverVersion.LowPart == 1 && id.DriverVersion.HighPart == 0,
+		"GetAdapterIdentifier: the backend's identity (driver, vendor 0, version)");
+	check(d3d->GetAdapterIdentifier(1, 0, &id) == D3DERR_INVALIDCALL && d3d->GetAdapterIdentifier(0, 0, nullptr) == D3DERR_INVALIDCALL,
+		"GetAdapterIdentifier: adapter 1 or a null pointer: D3DERR_INVALIDCALL");
+	check(d3d->GetAdapterModeCount(0) == 3 && d3d->GetAdapterModeCount(1) == 0, "GetAdapterModeCount: the configured modes; 0 for adapter 1");
+	D3DDISPLAYMODE m;
+	check(d3d->EnumAdapterModes(0, 1, &m) == D3D_OK && m.Width == 1024 && m.Height == 768 && m.Format == D3DFMT_X8R8G8B8,
+		"EnumAdapterModes: mode 1");
+	check(d3d->EnumAdapterModes(0, 3, &m) == D3DERR_INVALIDCALL && d3d->EnumAdapterModes(0, 0, nullptr) == D3DERR_INVALIDCALL,
+		"EnumAdapterModes past the count or into null: D3DERR_INVALIDCALL");
+	check(d3d->GetAdapterDisplayMode(0, &m) == D3D_OK && m.Width == 800 && m.Format == D3DFMT_X8R8G8B8,
+		"GetAdapterDisplayMode: the first mode");
+	check(d3d->CheckDeviceType(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, TRUE) == D3D_OK,
+		"CheckDeviceType: A8R8G8B8 back buffer on the X8R8G8B8 desktop, windowed");
+	check(d3d->CheckDeviceType(0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, TRUE) == D3DERR_NOTAVAILABLE,
+		"CheckDeviceType: windowed on a format other than the desktop's: D3DERR_NOTAVAILABLE");
+	check(d3d->CheckDeviceType(0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE) == D3D_OK,
+		"CheckDeviceType: fullscreen R5G6B5 (a mode has it)");
+	check(d3d->CheckDeviceType(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_R5G6B5, FALSE) == D3DERR_NOTAVAILABLE,
+		"CheckDeviceType: a back buffer format the display format does not allow");
+	check(d3d->CheckDeviceType(0, D3DDEVTYPE_REF, D3DFMT_X8R8G8B8, D3DFMT_X8R8G8B8, TRUE) == D3DERR_NOTAVAILABLE
+		&& d3d->CheckDeviceType(1, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_X8R8G8B8, TRUE) == D3DERR_INVALIDCALL,
+		"CheckDeviceType: no reference rasterizer; adapter 1 invalid");
+	check(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, D3DFMT_DXT5) == D3D_OK
+		&& d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, D3DFMT_X8L8V8U8) == D3D_OK,
+		"CheckDeviceFormat: DXT5 and X8L8V8U8 textures");
+	check(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, D3DFMT_Q8W8V8U8) == D3DERR_NOTAVAILABLE
+		&& d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, D3DFMT_V16U16) == D3DERR_NOTAVAILABLE,
+		"CheckDeviceFormat: formats without an rb::Format (Q8W8V8U8, V16U16): D3DERR_NOTAVAILABLE (the design's policy)");
+	check(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8) == D3D_OK
+		&& d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, D3DFMT_DXT1) == D3DERR_NOTAVAILABLE,
+		"CheckDeviceFormat: A8R8G8B8 render targets yes, DXT1 no");
+	check(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8) == D3D_OK
+		&& d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, D3DFMT_D24S8) == D3DERR_NOTAVAILABLE,
+		"CheckDeviceFormat: D24S8 depth surfaces yes, depth textures no");
+	check(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, 0, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8) == D3DERR_NOTAVAILABLE,
+		"CheckDeviceFormat: an adapter format no mode has (A8R8G8B8 is not a display format)");
+	check(d3d->CheckDeviceMultiSampleType(0, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, TRUE, D3DMULTISAMPLE_NONE) == D3D_OK
+		&& d3d->CheckDeviceMultiSampleType(0, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, TRUE, D3DMULTISAMPLE_4_SAMPLES) == D3DERR_NOTAVAILABLE
+		&& d3d->CheckDeviceMultiSampleType(0, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, TRUE, D3DMULTISAMPLE_TYPE(1)) == D3DERR_INVALIDCALL,
+		"CheckDeviceMultiSampleType: none only; 1 sample is no D3DMULTISAMPLE_TYPE");
+	check(d3d->CheckDepthStencilMatch(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D24S8) == D3D_OK
+		&& d3d->CheckDepthStencilMatch(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_A8R8G8B8) == D3DERR_NOTAVAILABLE,
+		"CheckDepthStencilMatch");
+	D3DCAPS8 caps;
+	const rb::Caps rc = rb::softwareDefaultCaps();
+	check(d3d->GetDeviceCaps(0, D3DDEVTYPE_HAL, &caps) == D3D_OK && caps.DeviceType == D3DDEVTYPE_HAL
+		&& caps.MaxTextureWidth == rc.maxTextureWidth && caps.MaxSimultaneousTextures == rc.maxSimultaneousTextures
+		&& caps.MaxTextureBlendStages == rc.maxTextureBlendStages && caps.TextureOpCaps == rc.textureOpCaps
+		&& caps.TextureFilterCaps == rc.textureFilterCaps && caps.VertexShaderVersion == rc.vertexShaderVersion
+		&& caps.PixelShaderVersion == rc.pixelShaderVersion && caps.MaxStreamStride == rc.maxStreamStride
+		&& caps.MaxActiveLights == rc.maxActiveLights && caps.MaxPrimitiveCount == rc.maxPrimitiveCount,
+		"GetDeviceCaps: D3DCAPS8 from rb::Caps field by field");
+	check(((caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP) != 0) == rc.cubeMaps
+		&& ((caps.TextureCaps & D3DPTEXTURECAPS_VOLUMEMAP) != 0) == rc.volumeMaps
+		&& ((caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) != 0) == rc.colorWriteEnable
+		&& ((caps.RasterCaps & D3DPRASTERCAPS_WFOG) != 0) == rc.wFog
+		&& ((caps.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT) != 0) == rc.hardwareTransformAndLight
+		&& ((caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA) != 0) == rc.fullscreenGamma && !(caps.TextureCaps & D3DPTEXTURECAPS_POW2),
+		"GetDeviceCaps: the flag fields DX8Caps reads, from rb::Caps; no power-of-two restriction");
+	check(d3d->GetDeviceCaps(0, D3DDEVTYPE_REF, &caps) == D3DERR_NOTAVAILABLE && d3d->GetDeviceCaps(0, D3DDEVTYPE_HAL, nullptr) == D3DERR_INVALIDCALL,
+		"GetDeviceCaps: REF not available, null invalid");
+	check(d3d->GetAdapterMonitor(0) == nullptr, "GetAdapterMonitor: no monitor handle natively");
+	check(d3d->RegisterSoftwareDevice(nullptr) == D3DERR_NOTAVAILABLE, "RegisterSoftwareDevice: not available");
+	d3d->Release();
+	defaultConfig();
+}
+
+void testCreateDevice()
+{
+	std::printf("-- IDirect3D8::CreateDevice parameter checks\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = reinterpret_cast<IDirect3DDevice8 *>(1);
+	D3DPRESENT_PARAMETERS p = windowed(64, 48);
+	check(d3d->CreateDevice(1, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev) == D3DERR_INVALIDCALL
+		&& dev == nullptr, "adapter 1: D3DERR_INVALIDCALL, the out pointer nulled");
+	check(d3d->CreateDevice(0, D3DDEVTYPE_REF, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev) == D3DERR_NOTAVAILABLE,
+		"D3DDEVTYPE_REF: D3DERR_NOTAVAILABLE");
+	check(d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), 0, &p, &dev) == D3DERR_INVALIDCALL
+		&& d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(),
+			   D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING, &p, &dev) == D3DERR_INVALIDCALL,
+		"no vertex processing flag, or two: D3DERR_INVALIDCALL");
+	{
+		// Hardware vertex processing needs D3DDEVCAPS_HWTRANSFORMANDLIGHT: a
+		// backend whose caps say no refuses it.
+		d3d8shim::Config cfg;
+		cfg.factory = [](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+			rb::Caps caps = rb::softwareDefaultCaps();
+			caps.hardwareTransformAndLight = false;
+			std::unique_ptr<rb::SoftwareDevice> d = rb::createSoftwareDevice(params.backBufferWidth, params.backBufferHeight, &caps);
+			if (d && params.backBufferFormat != rb::FMT_A8R8G8B8 && !d->reset(params))
+				return nullptr;
+			return std::unique_ptr<rb::Device>(std::move(d));
+		};
+		d3d8shim::setConfig(cfg);
+		IDirect3D8 *noTnl = Direct3DCreate8(D3D_SDK_VERSION);
+		D3DPRESENT_PARAMETERS q = windowed(64, 48);
+		check(noTnl->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_HARDWARE_VERTEXPROCESSING, &q, &dev) == D3DERR_INVALIDCALL
+			&& noTnl->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_MIXED_VERTEXPROCESSING, &q, &dev) == D3DERR_INVALIDCALL,
+			"hardware or mixed vertex processing without D3DDEVCAPS_HWTRANSFORMANDLIGHT: D3DERR_INVALIDCALL");
+		check(noTnl->Release() == 0, "(that IDirect3D8 released)");
+		defaultConfig();
+	}
+	check(d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, nullptr, &dev) == D3DERR_INVALIDCALL
+		&& d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, nullptr) == D3DERR_INVALIDCALL,
+		"null parameters or out pointer: D3DERR_INVALIDCALL");
+	struct Bad { const char *what; void (*edit)(D3DPRESENT_PARAMETERS &); };
+	const Bad bad[] = {
+		{ "BackBufferCount 4", [](D3DPRESENT_PARAMETERS &q) { q.BackBufferCount = 4; } },
+		{ "multisampling", [](D3DPRESENT_PARAMETERS &q) { q.MultiSampleType = D3DMULTISAMPLE_2_SAMPLES; } },
+		{ "swap effect 0", [](D3DPRESENT_PARAMETERS &q) { q.SwapEffect = D3DSWAPEFFECT(0); } },
+		{ "COPY with two back buffers", [](D3DPRESENT_PARAMETERS &q) { q.SwapEffect = D3DSWAPEFFECT_COPY; q.BackBufferCount = 2; } },
+		{ "windowed with a refresh rate", [](D3DPRESENT_PARAMETERS &q) { q.FullScreen_RefreshRateInHz = 60; } },
+		{ "a windowed back buffer on another format", [](D3DPRESENT_PARAMETERS &q) { q.BackBufferFormat = D3DFMT_R5G6B5; } },
+		{ "a depth format that is not one", [](D3DPRESENT_PARAMETERS &q) { q.AutoDepthStencilFormat = D3DFMT_A8R8G8B8; } },
+		{ "an unknown present flag", [](D3DPRESENT_PARAMETERS &q) { q.Flags = 2; } },
+		{ "fullscreen at a size no mode has", [](D3DPRESENT_PARAMETERS &q) { q.Windowed = FALSE; q.BackBufferWidth = 123; } },
+		{ "a zero-size window (no window to measure natively)", [](D3DPRESENT_PARAMETERS &q) { q.BackBufferWidth = 0; } },
+	};
+	for (const Bad &b : bad)
+	{
+		D3DPRESENT_PARAMETERS q = windowed(64, 48);
+		b.edit(q);
+		const HRESULT hr = d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &q, &dev);
+		const std::string what = std::string("present parameters: ") + b.what + ": D3DERR_INVALIDCALL";
+		check(hr == D3DERR_INVALIDCALL && dev == nullptr, what.c_str());
+	}
+	p = windowed(64, 48);
+	p.BackBufferCount = 0;
+	p.BackBufferFormat = D3DFMT_UNKNOWN;
+	check(d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev) == D3D_OK && dev
+		&& p.BackBufferCount == 1 && p.BackBufferFormat == D3DFMT_X8R8G8B8,
+		"a windowed device: BackBufferCount 0 written back as 1, D3DFMT_UNKNOWN as the desktop's format");
+	check(refCount(dev) == 1 && refCount(d3d) == 2, "the device has one reference and holds one on its IDirect3D8");
+	IDirect3D8 *parent = nullptr;
+	check(dev->GetDirect3D(&parent) == D3D_OK && parent == d3d && refCount(d3d) == 3, "GetDirect3D adds a reference");
+	parent->Release();
+	D3DDEVICE_CREATION_PARAMETERS cp;
+	check(dev->GetCreationParameters(&cp) == D3D_OK && cp.AdapterOrdinal == 0 && cp.DeviceType == D3DDEVTYPE_HAL
+		&& cp.hFocusWindow == fakeWindow() && cp.BehaviorFlags == D3DCREATE_SOFTWARE_VERTEXPROCESSING, "GetCreationParameters");
+	D3DSURFACE_DESC sd;
+	IDirect3DSurface8 *bb = nullptr;
+	check(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK && SUCCEEDED(bb->GetDesc(&sd)) && sd.Width == 64
+		&& sd.Height == 48 && sd.Format == D3DFMT_X8R8G8B8 && sd.Usage == D3DUSAGE_RENDERTARGET && sd.Pool == D3DPOOL_DEFAULT,
+		"the back buffer: 64 x 48 X8R8G8B8, a default-pool render target");
+	check(refCount(dev) == 2 && bb->Release() == 0 && refCount(dev) == 1,
+		"a reference on the back buffer holds the device (its last Release returns 0: the device owns it)");
+	check(dev->GetBackBuffer(1, D3DBACKBUFFER_TYPE_MONO, &bb) == D3DERR_INVALIDCALL && !bb, "GetBackBuffer past BackBufferCount");
+	check(dev->Release() == 0 && refCount(d3d) == 1, "the device's last Release releases its IDirect3D8");
+	// Fullscreen at a configured mode.
+	d3d8shim::Config cfg;
+	D3DDISPLAYMODE modes[] = { { 800, 600, 60, D3DFMT_X8R8G8B8 }, { 64, 48, 60, D3DFMT_X8R8G8B8 } };
+	cfg.modes.assign(modes, modes + 2);
+	d3d8shim::setConfig(cfg);
+	IDirect3D8 *d3d2 = Direct3DCreate8(D3D_SDK_VERSION);
+	p = windowed(64, 48);
+	p.Windowed = FALSE;
+	p.FullScreen_RefreshRateInHz = 60;
+	check(d3d2->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev) == D3D_OK,
+		"a fullscreen device at a mode's size and rate");
+	D3DDISPLAYMODE dm;
+	check(dev && dev->GetDisplayMode(&dm) == D3D_OK && dm.Width == 64 && dm.Height == 48, "GetDisplayMode: the fullscreen mode");
+	if (dev)
+		dev->Release();
+	p.hDeviceWindow = nullptr;
+	check(d3d2->CreateDevice(0, D3DDEVTYPE_HAL, nullptr, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev) == D3DERR_INVALIDCALL,
+		"a fullscreen device without a window: D3DERR_INVALIDCALL");
+	d3d2->Release();
+	defaultConfig();
+	d3d->Release();
+}
+
+void testDefaultsAndState()
+{
+	std::printf("-- device state: defaults, setters and getters\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	check(defaultStatesHold(dev), "after CreateDevice: D3D8's default render states (76), stage states (8 x 27), "
+		"transforms (identity), material (zero), no light set");
+	check(dev->SetRenderState(D3DRS_FOGCOLOR, 0x123456) == D3D_OK, "SetRenderState");
+	DWORD v = 0;
+	check(dev->GetRenderState(D3DRS_FOGCOLOR, &v) == D3D_OK && v == 0x123456, "GetRenderState returns it");
+	check(dev->SetRenderState(D3DRENDERSTATETYPE(0), 1) == D3DERR_INVALIDCALL && dev->SetRenderState(D3DRENDERSTATETYPE(11), 1) == D3DERR_INVALIDCALL
+		&& dev->SetRenderState(D3DRENDERSTATETYPE(174), 1) == D3DERR_INVALIDCALL && dev->GetRenderState(D3DRS_ZENABLE, nullptr) == D3DERR_INVALIDCALL,
+		"render states D3D8 does not define (0, 11, 174) and null: D3DERR_INVALIDCALL");
+	check(dev->SetRenderState(D3DRS_POSITIONORDER, D3DORDER_QUINTIC) == D3D_OK && dev->GetRenderState(D3DRS_POSITIONORDER, &v) == D3D_OK
+		&& v == D3DORDER_QUINTIC, "D3DRS_POSITIONORDER set and read back");
+	check(dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_ADD) == D3D_OK && dev->GetTextureStageState(1, D3DTSS_COLOROP, &v) == D3D_OK
+		&& v == D3DTOP_ADD, "SetTextureStageState / GetTextureStageState");
+	check(dev->SetTextureStageState(8, D3DTSS_COLOROP, D3DTOP_ADD) == D3DERR_INVALIDCALL
+		&& dev->SetTextureStageState(0, D3DTEXTURESTAGESTATETYPE(12), 0) == D3DERR_INVALIDCALL
+		&& dev->SetTextureStageState(0, D3DTEXTURESTAGESTATETYPE(29), 0) == D3DERR_INVALIDCALL,
+		"stage 8, stage state 12 (not in D3D8) and 29: D3DERR_INVALIDCALL");
+	D3DMATRIX m = {}, out;
+	for (int i = 0; i < 16; ++i)
+		m.m[i / 4][i % 4] = float(i + 1);
+	check(dev->SetTransform(D3DTS_VIEW, &m) == D3D_OK && dev->GetTransform(D3DTS_VIEW, &out) == D3D_OK
+		&& std::memcmp(&m, &out, sizeof(m)) == 0, "SetTransform / GetTransform (VIEW)");
+	D3DMATRIX two = {};
+	two._11 = two._22 = two._33 = two._44 = 2.0f;
+	check(dev->MultiplyTransform(D3DTS_VIEW, &two) == D3D_OK && dev->GetTransform(D3DTS_VIEW, &out) == D3D_OK && out._11 == 2.0f
+		&& out._44 == 32.0f && out._12 == 4.0f, "MultiplyTransform: MATRIX times the current one (2 I * M = 2 M)");
+	check(dev->SetTransform(D3DTS_WORLDMATRIX(3), &m) == D3D_OK && dev->GetTransform(D3DTS_WORLDMATRIX(3), &out) == D3D_OK
+		&& out._44 == 16.0f, "world matrices 1-255 kept (vertex blending: not drawn with)");
+	check(dev->SetTransform(D3DTRANSFORMSTATETYPE(4), &m) == D3DERR_INVALIDCALL && dev->SetTransform(D3DTS_VIEW, nullptr) == D3DERR_INVALIDCALL
+		&& dev->SetTransform(D3DTRANSFORMSTATETYPE(512), &m) == D3DERR_INVALIDCALL, "transform 4, 512 or null: D3DERR_INVALIDCALL");
+	D3DVIEWPORT8 vp = { 4, 4, 16, 16, 0.25f, 0.75f }, vo;
+	check(dev->SetViewport(&vp) == D3D_OK && dev->GetViewport(&vo) == D3D_OK && std::memcmp(&vp, &vo, sizeof(vp)) == 0, "SetViewport / GetViewport");
+	D3DVIEWPORT8 big = { 20, 0, 16, 32, 0, 1 };
+	check(dev->SetViewport(&big) == D3DERR_INVALIDCALL && dev->GetViewport(&vo) == D3D_OK && vo.X == 4,
+		"a viewport outside the render target: D3DERR_INVALIDCALL, unchanged");
+	D3DMATERIAL8 mat = {}, mo;
+	mat.Diffuse.r = 0.5f;
+	mat.Power = 7.0f;
+	check(dev->SetMaterial(&mat) == D3D_OK && dev->GetMaterial(&mo) == D3D_OK && std::memcmp(&mat, &mo, sizeof(mat)) == 0
+		&& dev->SetMaterial(nullptr) == D3DERR_INVALIDCALL, "SetMaterial / GetMaterial; null invalid");
+	D3DLIGHT8 light = {}, lo;
+	light.Type = D3DLIGHT_POINT;
+	light.Range = 5.0f;
+	BOOL on = TRUE;
+	check(dev->SetLight(2, &light) == D3D_OK && dev->GetLight(2, &lo) == D3D_OK && lo.Range == 5.0f
+		&& dev->GetLightEnable(2, &on) == D3D_OK && on == FALSE, "SetLight / GetLight; a light set is disabled");
+	check(dev->LightEnable(5, TRUE) == D3D_OK && dev->GetLight(5, &lo) == D3D_OK && lo.Type == D3DLIGHT_DIRECTIONAL
+		&& lo.Diffuse.r == 1.0f && lo.Direction.z == 1.0f && dev->GetLightEnable(5, &on) == D3D_OK && on == TRUE,
+		"LightEnable of a light never set: D3D8's default light (white, directional, +z), enabled");
+	light.Type = D3DLIGHTTYPE(4);
+	check(dev->SetLight(0, &light) == D3DERR_INVALIDCALL && dev->SetLight(8, &lo) == D3DERR_INVALIDCALL
+		&& dev->GetLightEnable(0, &on) == D3DERR_INVALIDCALL, "light type 4, index 8, an unset light's enable: D3DERR_INVALIDCALL");
+	const float plane[4] = { 1, 2, 3, 4 };
+	float po[4];
+	check(dev->SetClipPlane(1, plane) == D3D_OK && dev->GetClipPlane(1, po) == D3D_OK && po[3] == 4.0f
+		&& dev->SetClipPlane(6, plane) == D3DERR_INVALIDCALL && dev->SetClipPlane(0, nullptr) == D3DERR_INVALIDCALL,
+		"SetClipPlane / GetClipPlane; plane 6 (MaxUserClipPlanes) or null invalid");
+	D3DCLIPSTATUS8 cs = { 3, 1 }, co;
+	check(dev->SetClipStatus(&cs) == D3D_OK && dev->GetClipStatus(&co) == D3D_OK && co.ClipUnion == 3, "clip status kept");
+	PALETTEENTRY pal[256] = {}, palo[256];
+	pal[7].peRed = 9;
+	UINT current = 0;
+	check(dev->SetCurrentTexturePalette(3) == D3DERR_INVALIDCALL && dev->SetPaletteEntries(3, pal) == D3D_OK
+		&& dev->GetPaletteEntries(3, palo) == D3D_OK && palo[7].peRed == 9 && dev->SetCurrentTexturePalette(3) == D3D_OK
+		&& dev->GetCurrentTexturePalette(&current) == D3D_OK && current == 3, "palettes: set, read, made current (unset: invalid)");
+	D3DGAMMARAMP ramp, ro;
+	dev->GetGammaRamp(&ro);
+	check(ro.red[255] == 0xffff && ro.green[1] == 257, "the gamma ramp starts as identity");
+	for (int i = 0; i < 256; ++i)
+		ramp.red[i] = ramp.green[i] = ramp.blue[i] = WORD(i * 100);
+	dev->SetGammaRamp(D3DSGR_NO_CALIBRATION, &ramp);
+	dev->GetGammaRamp(&ro);
+	check(ro.blue[3] == 300, "SetGammaRamp / GetGammaRamp");
+	DWORD passes = 0;
+	unsigned long passesLong = 0;
+	check(dev->ValidateDevice(&passes) == D3D_OK && passes == 1 && dev->ValidateDevice(&passesLong) == D3D_OK && passesLong == 1
+		&& dev->ValidateDevice(static_cast<DWORD *>(nullptr)) == D3DERR_INVALIDCALL,
+		"ValidateDevice: one pass (DWORD and Windows' unsigned long out pointers)");
+	check(dev->ShowCursor(TRUE) == FALSE && dev->ShowCursor(FALSE) == TRUE, "ShowCursor returns the previous visibility");
+	D3DRASTER_STATUS rs;
+	check(dev->GetRasterStatus(&rs) == D3DERR_INVALIDCALL, "GetRasterStatus: no D3DCAPS_READ_SCANLINE");
+	check(dev->BeginScene() == D3D_OK && dev->BeginScene() == D3DERR_INVALIDCALL && dev->EndScene() == D3D_OK
+		&& dev->EndScene() == D3DERR_INVALIDCALL, "BeginScene / EndScene pair; a second of either: D3DERR_INVALIDCALL");
+	check(dev->CreateStateBlock(D3DSBT_ALL, &v) == D3DERR_INVALIDCALL && dev->DrawTriPatch(1, nullptr, nullptr) == D3DERR_INVALIDCALL
+		&& dev->ProcessVertices(0, 0, 0, nullptr, 0) == D3DERR_INVALIDCALL,
+		"not provided (no caller in the engine): state blocks, patches, ProcessVertices");
+	dev->Release();
+	d3d->Release();
+}
+
+void testResourcesAndReferences()
+{
+	std::printf("-- resources: creation, reference counts, private data\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	IDirect3DTexture8 *tex = nullptr;
+	check(dev->CreateTexture(16, 8, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3D_OK && tex->GetLevelCount() == 5,
+		"CreateTexture 16 x 8, levels 0: the full chain (5)");
+	check(refCount(tex) == 1 && refCount(dev) == 2, "a texture: one reference, and one on its device");
+	D3DSURFACE_DESC sd;
+	check(tex->GetLevelDesc(2, &sd) == D3D_OK && sd.Width == 4 && sd.Height == 2 && sd.Format == D3DFMT_A8R8G8B8
+		&& sd.Type == D3DRTYPE_SURFACE && sd.Pool == D3DPOOL_MANAGED && sd.Size == 32,
+		"GetLevelDesc(2): 4 x 2, 32 bytes");
+	check(tex->GetLevelDesc(5, &sd) == D3DERR_INVALIDCALL, "GetLevelDesc past the levels");
+	IDirect3DSurface8 *s1 = nullptr, *s2 = nullptr;
+	check(tex->GetSurfaceLevel(1, &s1) == D3D_OK && refCount(tex) == 2, "GetSurfaceLevel adds a reference to the texture (its part)");
+	check(tex->GetSurfaceLevel(1, &s2) == D3D_OK && s2 == s1 && refCount(tex) == 3, "the same level is the same surface");
+	IDirect3DTexture8 *container = nullptr;
+	check(s1->GetContainer(IID_IDirect3DTexture8, reinterpret_cast<void **>(&container)) == D3D_OK && container == tex
+		&& refCount(tex) == 4, "GetContainer: the texture, with a reference");
+	container->Release();
+	s2->Release();
+	check(s1->Release() == 1 && refCount(tex) == 1, "a surface's Release is the texture's");
+	Tracker tracker;
+	IUnknown *tp = &tracker;
+	check(tex->SetPrivateData(kTrackerGuid, &tp, sizeof(tp), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2,
+		"SetPrivateData(D3DSPD_IUNKNOWN) holds a reference");
+	DWORD size = 0;
+	check(tex->GetPrivateData(kTrackerGuid, nullptr, &size) == D3D_OK && size == sizeof(IUnknown *), "GetPrivateData: the size");
+	const int bytes[2] = { 7, 9 };
+	int back[2] = {};
+	const GUID g2 = { 2, 0, 0, { 0 } };
+	size = 4;
+	check(tex->SetPrivateData(g2, bytes, sizeof(bytes), 0) == D3D_OK && tex->GetPrivateData(g2, back, &size) == D3DERR_MOREDATA
+		&& size == 8, "GetPrivateData into too small a buffer: D3DERR_MOREDATA and the size");
+	check(tex->GetPrivateData(g2, back, &size) == D3D_OK && back[1] == 9 && tex->FreePrivateData(g2) == D3D_OK
+		&& tex->FreePrivateData(g2) == D3DERR_NOTFOUND, "GetPrivateData; FreePrivateData; again: D3DERR_NOTFOUND");
+	// Bindings hold references; the application's last Release of a bound
+	// texture leaves it alive until it is unbound.
+	check(dev->SetTexture(0, tex) == D3D_OK && refCount(tex) == 2, "SetTexture holds a reference");
+	IDirect3DBaseTexture8 *got = nullptr;
+	check(dev->GetTexture(0, &got) == D3D_OK && got == tex && refCount(tex) == 3, "GetTexture adds one");
+	got->Release();
+	check(tex->Release() == 1 && refCount(dev) == 1 && tracker.refs == 2,
+		"releasing a bound texture: alive (the binding's reference), the device's reference returned");
+	check(dev->SetTexture(0, nullptr) == D3D_OK && tracker.refs == 1, "unbinding it destroys it (its private data released)");
+	check(dev->SetTexture(8, nullptr) == D3DERR_INVALIDCALL && dev->GetTexture(0, &got) == D3D_OK && got == nullptr,
+		"stage 8 invalid; stage 0 now empty");
+	// Creation rules.
+	check(dev->CreateTexture(0, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL && !tex,
+		"a 0-wide texture: D3DERR_INVALIDCALL");
+	check(dev->CreateTexture(16, 16, 6, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL,
+		"more levels than the chain has (16 x 16: 5)");
+	check(dev->CreateTexture(16, 16, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL,
+		"a managed render target");
+	check(dev->CreateTexture(16, 16, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL,
+		"a managed dynamic texture");
+	check(dev->CreateTexture(16, 16, 1, 0, D3DFMT_Q8W8V8U8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL,
+		"a format without an rb::Format (Q8W8V8U8): D3DERR_INVALIDCALL (the design's policy)");
+	check(dev->CreateTexture(8192, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex) == D3DERR_INVALIDCALL,
+		"wider than MaxTextureWidth");
+	IDirect3DCubeTexture8 *cube = nullptr;
+	check(dev->CreateCubeTexture(8, 0, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &cube) == D3D_OK && cube->GetLevelCount() == 4
+		&& cube->GetType() == D3DRTYPE_CUBETEXTURE, "CreateCubeTexture 8, DXT1: 4 levels");
+	IDirect3DSurface8 *face = nullptr, *none = reinterpret_cast<IDirect3DSurface8 *>(1);
+	check(cube->GetCubeMapSurface(D3DCUBEMAP_FACE_NEGATIVE_Z, 3, &face) == D3D_OK && SUCCEEDED(face->GetDesc(&sd)) && sd.Width == 1
+		&& cube->GetCubeMapSurface(D3DCUBEMAP_FACES(6), 0, &none) == D3DERR_INVALIDCALL && none == nullptr,
+		"GetCubeMapSurface: face 5 level 3 is 1 x 1; face 6 invalid (the out pointer nulled)");
+	cube->Release();
+	face->Release();	// the cube's last reference
+	IDirect3DVolumeTexture8 *vol = nullptr;
+	D3DVOLUME_DESC vd;
+	check(dev->CreateVolumeTexture(8, 4, 2, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol) == D3D_OK && vol->GetLevelCount() == 4
+		&& vol->GetLevelDesc(1, &vd) == D3D_OK && vd.Width == 4 && vd.Height == 2 && vd.Depth == 1 && vd.Size == 32,
+		"CreateVolumeTexture 8 x 4 x 2: 4 levels, level 1 4 x 2 x 1");
+	IDirect3DVolume8 *v1 = nullptr;
+	check(vol->GetVolumeLevel(1, &v1) == D3D_OK && refCount(vol) == 2, "GetVolumeLevel adds a reference to the texture");
+	v1->Release();
+	vol->Release();
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	D3DVERTEXBUFFER_DESC vbd;
+	check(dev->CreateVertexBuffer(64, D3DUSAGE_WRITEONLY, D3DFVF_XYZ, D3DPOOL_MANAGED, &vb) == D3D_OK && vb->GetDesc(&vbd) == D3D_OK
+		&& vbd.Size == 64 && vbd.FVF == D3DFVF_XYZ && vbd.Format == D3DFMT_VERTEXDATA && vbd.Type == D3DRTYPE_VERTEXBUFFER,
+		"CreateVertexBuffer and its description");
+	IDirect3DVertexBuffer8 *vb2 = nullptr;
+	check(dev->CreateVertexBuffer(8, 0, D3DFVF_XYZ, D3DPOOL_MANAGED, &vb2) == D3DERR_INVALIDCALL
+		&& dev->CreateVertexBuffer(0, 0, 0, D3DPOOL_MANAGED, &vb2) == D3DERR_INVALIDCALL,
+		"a vertex buffer smaller than one vertex of its FVF, or empty: D3DERR_INVALIDCALL");
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	D3DINDEXBUFFER_DESC ibd;
+	check(dev->CreateIndexBuffer(12, 0, D3DFMT_INDEX32, D3DPOOL_SYSTEMMEM, &ib) == D3D_OK && ib->GetDesc(&ibd) == D3D_OK
+		&& ibd.Format == D3DFMT_INDEX32 && ibd.Pool == D3DPOOL_SYSTEMMEM, "CreateIndexBuffer INDEX32");
+	IDirect3DIndexBuffer8 *ib2 = nullptr;
+	check(dev->CreateIndexBuffer(12, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &ib2) == D3DERR_INVALIDCALL, "an index format that is not one");
+	check(dev->SetStreamSource(0, vb, 12) == D3D_OK && dev->SetIndices(ib, 3) == D3D_OK && refCount(vb) == 2 && refCount(ib) == 2,
+		"SetStreamSource / SetIndices hold references");
+	UINT stride = 0, base = 0;
+	IDirect3DVertexBuffer8 *vbo = nullptr;
+	IDirect3DIndexBuffer8 *ibo = nullptr;
+	check(dev->GetStreamSource(0, &vbo, &stride) == D3D_OK && vbo == vb && stride == 12 && dev->GetIndices(&ibo, &base) == D3D_OK
+		&& ibo == ib && base == 3, "GetStreamSource / GetIndices");
+	vbo->Release();
+	ibo->Release();
+	check(dev->SetStreamSource(1, vb, 12) == D3DERR_INVALIDCALL, "stream 1: beyond MaxStreams (1)");
+	// A device released by the application with resources still bound is
+	// destroyed and releases them.
+	Tracker vbTracker;
+	IUnknown *vtp = &vbTracker;
+	vb->SetPrivateData(kTrackerGuid, &vtp, sizeof(vtp), D3DSPD_IUNKNOWN);
+	vb->Release();
+	ib->Release();
+	check(refCount(dev) == 1, "bound buffers released by the application: the device back to one reference");
+	check(dev->Release() == 0 && vbTracker.refs == 1, "the device's last Release destroys it and the buffers it bound");
+	check(d3d->Release() == 0, "and then its IDirect3D8");
+}
+
+void testLocks()
+{
+	std::printf("-- locks\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	IDirect3DTexture8 *tex = nullptr;
+	dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex);
+	D3DLOCKED_RECT lr = {}, lr2 = {};
+	check(tex->LockRect(0, &lr, nullptr, 0) == D3D_OK && lr.pBits && lr.Pitch == 32, "a managed texture locks (pitch 32)");
+	check(tex->LockRect(0, &lr2, nullptr, 0) == D3DERR_INVALIDCALL && !lr2.pBits, "a second lock of the level: D3DERR_INVALIDCALL");
+	check(tex->UnlockRect(0) == D3D_OK && tex->UnlockRect(0) == D3DERR_INVALIDCALL, "UnlockRect; a second: D3DERR_INVALIDCALL");
+	const RECT r = { 2, 2, 4, 6 }, bad = { 4, 2, 2, 6 }, outside = { 0, 0, 9, 1 };
+	check(tex->LockRect(0, &lr2, &r, 0) == D3D_OK && static_cast<BYTE *>(lr2.pBits) == static_cast<BYTE *>(lr.pBits) + 2 * 32 + 2 * 4,
+		"a sub-rectangle lock points at its first texel");
+	tex->UnlockRect(0);
+	check(tex->LockRect(0, &lr2, &bad, 0) == D3DERR_INVALIDCALL && tex->LockRect(0, &lr2, &outside, 0) == D3DERR_INVALIDCALL
+		&& tex->LockRect(1, &lr2, nullptr, 0) == D3DERR_INVALIDCALL, "inverted, outside, past the levels: D3DERR_INVALIDCALL");
+	check(tex->LockRect(0, &lr2, nullptr, D3DLOCK_DISCARD | D3DLOCK_READONLY) == D3DERR_INVALIDCALL, "DISCARD | READONLY");
+	tex->Release();
+	IDirect3DTexture8 *def = nullptr, *dyn = nullptr;
+	dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &def);
+	dev->CreateTexture(8, 8, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &dyn);
+	check(def->LockRect(0, &lr, nullptr, 0) == D3DERR_INVALIDCALL && dyn->LockRect(0, &lr, nullptr, 0) == D3D_OK,
+		"D3DPOOL_DEFAULT textures are not lockable, unless dynamic");
+	dyn->UnlockRect(0);
+	def->Release();
+	dyn->Release();
+	IDirect3DSurface8 *rt = nullptr, *rtl = nullptr, *img = nullptr, *ds = nullptr, *bb = nullptr;
+	dev->CreateRenderTarget(8, 8, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+	dev->CreateRenderTarget(8, 8, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &rtl);
+	dev->CreateImageSurface(8, 8, D3DFMT_R5G6B5, &img);
+	dev->CreateDepthStencilSurface(8, 8, D3DFMT_D16, D3DMULTISAMPLE_NONE, &ds);
+	dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+	check(rt->LockRect(&lr, nullptr, 0) == D3DERR_INVALIDCALL && rtl->LockRect(&lr, nullptr, 0) == D3D_OK,
+		"render targets lock only when created lockable");
+	rtl->UnlockRect();
+	check(img->LockRect(&lr, nullptr, 0) == D3D_OK && lr.Pitch == 16 && img->UnlockRect() == D3D_OK, "image surfaces lock");
+	check(ds->LockRect(&lr, nullptr, 0) == D3DERR_INVALIDCALL, "depth surfaces do not (rb::Device has no depth lock)");
+	check(bb->LockRect(&lr, nullptr, 0) == D3DERR_INVALIDCALL, "the back buffer without D3DPRESENTFLAG_LOCKABLE_BACKBUFFER");
+	for (IDirect3DSurface8 *s : { rt, rtl, img, ds, bb })
+		s->Release();
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	dev->CreateVertexBuffer(64, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb);
+	BYTE *p = nullptr, *q = nullptr;
+	check(vb->Lock(16, 16, &p, D3DLOCK_DISCARD) == D3D_OK && p && vb->Lock(0, 0, &q, D3DLOCK_NOOVERWRITE) == D3D_OK
+		&& vb->Unlock() == D3D_OK && vb->Unlock() == D3D_OK && vb->Unlock() == D3DERR_INVALIDCALL,
+		"buffer locks nest; each Unlock ends one; one more: D3DERR_INVALIDCALL");
+	check(vb->Lock(60, 8, &p, 0) == D3DERR_INVALIDCALL && vb->Lock(64, 0, &p, 0) == D3DERR_INVALIDCALL && vb->Lock(0, 4, nullptr, 0) == D3DERR_INVALIDCALL,
+		"a range past the end, an empty range at the end, a null pointer: D3DERR_INVALIDCALL");
+	vb->Release();
+	dev->Release();
+	d3d->Release();
+}
+
+void testResetAndRenderTargets()
+{
+	std::printf("-- Reset, render targets, copies, clears\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	IDirect3DTexture8 *managed = nullptr;
+	dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &managed);
+	dev->SetTexture(2, managed);
+	dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	dev->CreateVertexBuffer(64, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb);
+	D3DPRESENT_PARAMETERS p = windowed(48, 40);
+	check(dev->Reset(&p) == D3DERR_INVALIDCALL && dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET
+		&& dev->Present(nullptr, nullptr, nullptr, nullptr) == D3DERR_DEVICELOST,
+		"Reset with a D3DPOOL_DEFAULT buffer alive: D3DERR_INVALIDCALL; the device needs a reset (DEVICENOTRESET, Present DEVICELOST)");
+	vb->Release();
+	check(dev->Reset(&p) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK, "after releasing it Reset succeeds");
+	check(defaultStatesHold(dev), "after Reset: D3D8's defaults again (LIGHTING back to TRUE)");
+	IDirect3DBaseTexture8 *got = nullptr;
+	check(dev->GetTexture(2, &got) == D3D_OK && got == nullptr && refCount(managed) == 1, "Reset unbinds textures (the binding's reference returned)");
+	IDirect3DSurface8 *bb = nullptr;
+	D3DSURFACE_DESC sd;
+	check(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK && SUCCEEDED(bb->GetDesc(&sd)) && sd.Width == 48 && sd.Height == 40,
+		"the back buffer has the new size");
+	IDirect3DSurface8 *ds = nullptr, *cur = nullptr;
+	check(dev->GetDepthStencilSurface(&ds) == D3D_OK && SUCCEEDED(ds->GetDesc(&sd)) && sd.Format == D3DFMT_D24S8, "the automatic depth surface");
+	// Render targets.
+	IDirect3DTexture8 *rtt = nullptr;
+	check(dev->CreateTexture(16, 16, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &rtt) == D3D_OK, "a render target texture");
+	IDirect3DSurface8 *level0 = nullptr;
+	rtt->GetSurfaceLevel(0, &level0);
+	check(dev->SetRenderTarget(level0, nullptr) == D3D_OK && refCount(rtt) == 3, "SetRenderTarget holds a reference (on the texture)");
+	D3DVIEWPORT8 vp;
+	check(dev->GetViewport(&vp) == D3D_OK && vp.Width == 16 && vp.Height == 16, "a new render target resets the viewport to it");
+	check(dev->GetDepthStencilSurface(&cur) == D3DERR_NOTFOUND && cur == nullptr, "no depth surface: D3DERR_NOTFOUND, null (Wine's d3d8)");
+	check(dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.0f, 0) == D3DERR_INVALIDCALL, "clearing a depth buffer that is not bound");
+	check(dev->SetRenderTarget(nullptr, ds) == D3D_OK && dev->GetRenderTarget(&cur) == D3D_OK && cur == level0,
+		"a null render target keeps the current one");
+	cur->Release();
+	check(dev->SetRenderTarget(bb, nullptr) == D3D_OK && refCount(rtt) == 2, "back to the back buffer: the binding's reference returned");
+	IDirect3DSurface8 *smallDs = nullptr;
+	dev->CreateDepthStencilSurface(8, 8, D3DFMT_D16, D3DMULTISAMPLE_NONE, &smallDs);
+	check(dev->SetRenderTarget(level0, smallDs) == D3DERR_INVALIDCALL, "a depth surface smaller than the target: D3DERR_INVALIDCALL");
+	check(dev->SetRenderTarget(smallDs, nullptr) == D3DERR_INVALIDCALL, "a depth surface as the render target");
+	check(dev->SetRenderTarget(bb, ds) == D3D_OK, "the back buffer and its depth surface again");
+	check(dev->Clear(1, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0) == D3DERR_INVALIDCALL && dev->Clear(0, nullptr, 8, 0, 1.0f, 0) == D3DERR_INVALIDCALL
+		&& dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 2.0f, 0) == D3DERR_INVALIDCALL,
+		"Clear: a count without rectangles, an unknown flag, z above 1: D3DERR_INVALIDCALL");
+	// Copies and the front buffer.
+	const D3DRECT strip = { 4, 4, 12, 8 };
+	check(dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0xff102030, 1.0f, 0) == D3D_OK
+		&& dev->Clear(1, &strip, D3DCLEAR_TARGET, 0xffff8000, 1.0f, 0) == D3D_OK, "Clear, then a rectangle");
+	IDirect3DSurface8 *front = nullptr, *tooSmall = nullptr;
+	dev->CreateImageSurface(48, 40, D3DFMT_A8R8G8B8, &front);
+	dev->CreateImageSurface(40, 40, D3DFMT_A8R8G8B8, &tooSmall);
+	check(dev->GetFrontBuffer(front) == D3D_OK && dev->GetFrontBuffer(tooSmall) == D3DERR_INVALIDCALL,
+		"GetFrontBuffer into an A8R8G8B8 image surface; one smaller than the screen: D3DERR_INVALIDCALL");
+	D3DLOCKED_RECT lr;
+	front->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+	const DWORD *px = static_cast<const DWORD *>(lr.pBits);
+	check((px[0] & 0xffffff) == 0x102030 && (px[5 * (lr.Pitch / 4) + 6] & 0xffffff) == 0xff8000,
+		"the front buffer: the clear color, and the rectangle's at (6, 5)");
+	front->UnlockRect();
+	IDirect3DSurface8 *copy = nullptr;
+	dev->CreateImageSurface(16, 16, D3DFMT_A8R8G8B8, &copy);
+	const RECT src = { 4, 4, 8, 6 };
+	const POINT dst = { 1, 1 };
+	check(dev->CopyRects(front, &src, 1, copy, &dst) == D3D_OK, "CopyRects");
+	copy->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+	px = static_cast<const DWORD *>(lr.pBits);
+	check((px[1 * (lr.Pitch / 4) + 1] & 0xffffff) == 0xff8000 && (px[0] & 0xffffff) != 0xff8000, "CopyRects copies the rectangle to the point");
+	copy->UnlockRect();
+	IDirect3DSurface8 *other = nullptr;
+	dev->CreateImageSurface(16, 16, D3DFMT_R5G6B5, &other);
+	check(dev->CopyRects(front, nullptr, 0, other, nullptr) == D3DERR_INVALIDCALL && dev->CopyRects(copy, nullptr, 0, copy, nullptr) == D3DERR_INVALIDCALL,
+		"CopyRects between formats, or onto itself: D3DERR_INVALIDCALL");
+	// UpdateTexture: system memory to default pool.
+	IDirect3DTexture8 *sys = nullptr, *vid = nullptr, *vid2 = nullptr;
+	dev->CreateTexture(8, 8, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys);
+	dev->CreateTexture(4, 4, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &vid);
+	dev->CreateTexture(4, 4, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vid2);
+	check(dev->UpdateTexture(sys, vid) == D3D_OK, "UpdateTexture 8 x 8 (4 levels) into 4 x 4 (3): the top level skipped");
+	check(dev->UpdateTexture(sys, vid2) == D3DERR_INVALIDCALL && dev->UpdateTexture(vid, sys) == D3DERR_INVALIDCALL,
+		"UpdateTexture into a managed texture, or from the default pool: D3DERR_INVALIDCALL");
+	for (IUnknown *u : std::initializer_list<IUnknown *>{ sys, vid, vid2, other, copy, front, tooSmall, smallDs, level0, ds, bb, managed })
+		u->Release();
+	rtt->Release();
+	check(dev->Release() == 0, "everything released: the device goes");
+	d3d->Release();
+}
+
+void testShadersAndDraws()
+{
+	std::printf("-- shaders and draws\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	const DWORD decl[] = { D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT3), D3DVSD_END() };
+	const DWORD fn[] = { D3DVS_VERSION(1, 1), D3DSIO_MOV, 0xc00f0000 /* oPos */, 0x90e40000 /* v0 */, D3DVS_END() };
+	DWORD h1 = 0, h2 = 0;
+	check(dev->CreateVertexShader(decl, fn, &h1, 0) == D3D_OK && dev->CreateVertexShader(decl, fn, &h2, 0) == D3D_OK,
+		"CreateVertexShader (the reference backend stores shaders it does not execute)");
+	check((h1 & D3DFVF_RESERVED0) && (h2 & D3DFVF_RESERVED0) && h1 != h2 && h1 != D3DFVF_XYZ && h1 != D3DFVF_XYZRHW,
+		"vertex shader handles have bit 0 set: never an FVF code (D3DFVF_RESERVED0)");
+	DWORD cur = 0;
+	check(dev->SetVertexShader(h2) == D3D_OK && dev->GetVertexShader(&cur) == D3D_OK && cur == h2, "SetVertexShader(handle)");
+	check(dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE) == D3D_OK && dev->GetVertexShader(&cur) == D3D_OK
+		&& cur == (D3DFVF_XYZ | D3DFVF_DIFFUSE), "SetVertexShader(FVF)");
+	check(dev->SetVertexShader(h2 + 2) == D3DERR_INVALIDCALL, "a handle no shader has: D3DERR_INVALIDCALL");
+	DWORD size = 0;
+	check(dev->GetVertexShaderFunction(h1, nullptr, &size) == D3D_OK && size == sizeof(fn)
+		&& dev->GetVertexShaderDeclaration(h1, nullptr, &size) == D3D_OK && size == sizeof(decl),
+		"the token arrays are measured to their END tokens (D3D8 takes no lengths)");
+	check(dev->DeleteVertexShader(h1) == D3D_OK && dev->DeleteVertexShader(h1) == D3DERR_INVALIDCALL
+		&& dev->SetVertexShader(h1) == D3DERR_INVALIDCALL, "DeleteVertexShader; the handle is gone");
+	const DWORD unterminatedDecl[] = { D3DVSD_STREAM(0), D3DVSD_END() };
+	const DWORD badVersion[] = { D3DPS_VERSION(1, 1), D3DVS_END() };
+	check(dev->CreateVertexShader(unterminatedDecl, badVersion, &h1, 0) == D3DERR_INVALIDCALL
+		&& dev->CreateVertexShader(decl, nullptr, &h1, 0) == D3DERR_INVALIDCALL,
+		"a pixel shader version in a vertex shader, a null function: D3DERR_INVALIDCALL");
+	const DWORD ps[] = { D3DPS_VERSION(1, 1), D3DSIO_TEX, 0xb00f0000 /* t0 */, D3DSIO_MOV, 0x800f0000 /* r0 */, 0xb0e40000, D3DPS_END() };
+	DWORD hp = 0;
+	check(dev->CreatePixelShader(ps, &hp) == D3D_OK && hp != 0 && dev->SetPixelShader(hp) == D3D_OK && dev->GetPixelShader(&cur) == D3D_OK
+		&& cur == hp && dev->SetPixelShader(hp + 100) == D3DERR_INVALIDCALL && dev->DeletePixelShader(hp) == D3D_OK
+		&& dev->GetPixelShader(&cur) == D3D_OK && cur == 0, "pixel shaders: create, set, delete (the bound one unbound)");
+	const float c[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+	float co[8] = {};
+	check(dev->SetVertexShaderConstant(94, c, 2) == D3D_OK && dev->GetVertexShaderConstant(95, co, 1) == D3D_OK && co[0] == 5.0f
+		&& dev->SetVertexShaderConstant(95, c, 2) == D3DERR_INVALIDCALL && dev->SetPixelShaderConstant(7, c, 2) == D3DERR_INVALIDCALL,
+		"shader constants: within 96 vertex / 8 pixel registers");
+	// Draw validation.
+	dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+	struct V { float x, y, z, w; DWORD c; } v[3] = { { 0, 0, 0, 1, 0 }, { 4, 0, 0, 1, 0 }, { 0, 4, 0, 1, 0 } };
+	check(dev->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1) == D3DERR_INVALIDCALL, "DrawPrimitive without a stream: D3DERR_INVALIDCALL");
+	check(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, v, sizeof(V)) == D3D_OK && dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, v, 4) == D3DERR_INVALIDCALL
+		&& dev->DrawPrimitiveUP(D3DPRIMITIVETYPE(7), 1, v, sizeof(V)) == D3DERR_INVALIDCALL
+		&& dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, nullptr, sizeof(V)) == D3DERR_INVALIDCALL
+		&& dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 0, v, sizeof(V)) == D3D_OK,
+		"DrawPrimitiveUP; a stride below the FVF's, an unknown type, null vertices: D3DERR_INVALIDCALL; 0 primitives: D3D_OK");
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	dev->CreateVertexBuffer(3 * sizeof(V), 0, 0, D3DPOOL_MANAGED, &vb);
+	dev->SetStreamSource(0, vb, sizeof(V));
+	check(dev->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1) == D3D_OK && dev->DrawPrimitive(D3DPT_TRIANGLELIST, 1, 1) == D3DERR_INVALIDCALL,
+		"DrawPrimitive within the buffer; one vertex past it: D3DERR_INVALIDCALL");
+	dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, v, sizeof(V));
+	IDirect3DVertexBuffer8 *after = nullptr;
+	UINT stride = 1;
+	check(dev->GetStreamSource(0, &after, &stride) == D3D_OK && !after && stride == 0 && refCount(vb) == 1,
+		"DrawPrimitiveUP unbinds stream 0 (D3D8), the binding's reference returned");
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	dev->CreateIndexBuffer(6, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib);
+	dev->SetStreamSource(0, vb, sizeof(V));
+	dev->SetIndices(ib, 0);
+	check(dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 3, 0, 1) == D3D_OK
+		&& dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 1, 3, 0, 1) == D3DERR_INVALIDCALL
+		&& dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 3, 1, 1) == D3DERR_INVALIDCALL,
+		"DrawIndexedPrimitive; a vertex range or indices past their buffers: D3DERR_INVALIDCALL");
+	check(dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, 3, 1, v, D3DFMT_INDEX16, v, sizeof(V)) == D3DERR_INVALIDCALL,
+		"DrawIndexedPrimitiveUP: not provided");
+	dev->SetStreamSource(0, nullptr, 0);
+	dev->SetIndices(nullptr, 0);
+	vb->Release();
+	ib->Release();
+	check(dev->Release() == 0, "the device goes (its shaders destroyed)");
+	d3d->Release();
+}
+
+void testSwapChain()
+{
+	std::printf("-- additional swap chains\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	D3DPRESENT_PARAMETERS p = windowed(20, 10, D3DFMT_X8R8G8B8, D3DFMT_UNKNOWN);
+	IDirect3DSwapChain8 *chain = nullptr;
+	check(dev->CreateAdditionalSwapChain(&p, &chain) == D3D_OK && refCount(dev) == 2, "CreateAdditionalSwapChain (it holds the device)");
+	IDirect3DSurface8 *bb = nullptr;
+	D3DSURFACE_DESC sd;
+	check(chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK && SUCCEEDED(bb->GetDesc(&sd)) && sd.Width == 20
+		&& refCount(chain) == 2, "its back buffer: 20 wide; a reference on the swap chain");
+	check(chain->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK, "Present on it");
+	D3DPRESENT_PARAMETERS full = windowed(800, 600);
+	full.Windowed = FALSE;
+	IDirect3DSwapChain8 *chain2 = nullptr;
+	check(dev->CreateAdditionalSwapChain(&full, &chain2) == D3DERR_INVALIDCALL, "a fullscreen additional swap chain: D3DERR_INVALIDCALL");
+	D3DPRESENT_PARAMETERS r = windowed(32, 32);
+	check(dev->Reset(&r) == D3DERR_INVALIDCALL, "Reset with a swap chain alive (D3D8: release them first)");
+	chain->Release();
+	check(bb->Release() == 0 && refCount(dev) == 1, "the swap chain goes with its back buffer's last reference");
+	check(dev->Reset(&r) == D3D_OK, "then Reset succeeds");
+	dev->Release();
+	d3d->Release();
+}
+
+// --- D3DX ---------------------------------------------------------------------------
+
+DWORD pixelAt(IDirect3DTexture8 *t, UINT level, UINT x, UINT y)
+{
+	D3DLOCKED_RECT lr;
+	if (FAILED(t->LockRect(level, &lr, nullptr, D3DLOCK_READONLY)))
+		return 0xdeadbeef;
+	const DWORD v = static_cast<const DWORD *>(lr.pBits)[y * (lr.Pitch / 4) + x];
+	t->UnlockRect(level);
+	return v;
+}
+
+void testD3dx()
+{
+	std::printf("-- D3DX\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 32, 32);
+	check(D3DXGetFVFVertexSize(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX2) == 40
+		&& D3DXGetFVFVertexSize(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0)) == 32,
+		"D3DXGetFVFVertexSize: 12 + 12 + 2 * 8 = 40; 16 + 4 + 12 = 32");
+	char text[64];
+	check(D3DXGetErrorStringA(D3DERR_INVALIDCALL, text, sizeof(text)) == D3D_OK && std::strcmp(text, "D3DERR_INVALIDCALL") == 0
+		&& D3DXGetErrorStringA(0x12345678, text, sizeof(text)) == D3D_OK && std::strcmp(text, "Unknown error 0x12345678") == 0,
+		"D3DXGetErrorStringA");
+	IDirect3DTexture8 *t = nullptr;
+	check(D3DXCreateTexture(dev, 6, 3, D3DX_DEFAULT, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t) == D3D_OK && t->GetLevelCount() == 3,
+		"D3DXCreateTexture 6 x 3, D3DX_DEFAULT levels: the full chain (6x3, 3x1, 1x1)");
+	t->Release();
+	check(D3DXCreateTexture(dev, 8, 8, 1, 0, D3DFMT_Q8W8V8U8, D3DPOOL_MANAGED, &t) == D3D_OK, "an unsupported format gets the closest");
+	D3DSURFACE_DESC sd;
+	t->GetLevelDesc(0, &sd);
+	check(sd.Format == D3DFMT_X8L8V8U8, "Q8W8V8U8 falls back to the bump format X8L8V8U8");
+	t->Release();
+	IDirect3DCubeTexture8 *cube = nullptr;
+	IDirect3DVolumeTexture8 *vol = nullptr;
+	check(D3DXCreateCubeTexture(dev, 16, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube) == D3D_OK && cube->GetLevelCount() == 5,
+		"D3DXCreateCubeTexture 16: 5 levels");
+	check(D3DXCreateVolumeTexture(dev, 4, 4, 4, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol) == D3D_OK && vol->GetLevelCount() == 3,
+		"D3DXCreateVolumeTexture 4 x 4 x 4: 3 levels");
+	// D3DXFilterTexture: a 4 x 4 checker of two colors boxes to their mean.
+	D3DXCreateTexture(dev, 4, 4, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t);
+	D3DLOCKED_RECT lr;
+	t->LockRect(0, &lr, nullptr, 0);
+	for (int y = 0; y < 4; ++y)
+		for (int x = 0; x < 4; ++x)
+			static_cast<DWORD *>(lr.pBits)[y * (lr.Pitch / 4) + x] = ((x + y) & 1) ? 0xff000000 : 0xfffefcf8;
+	t->UnlockRect(0);
+	check(D3DXFilterTexture(t, nullptr, 0, D3DX_FILTER_BOX) == D3D_OK, "D3DXFilterTexture (box)");
+	check(pixelAt(t, 1, 0, 0) == 0xff7f7e7c && pixelAt(t, 2, 0, 0) == 0xff7f7e7c,
+		"each 2 x 2 average: (fe, fc, f8) / 2 rounded = (7f, 7e, 7c), then the same");
+	// POINT samples the source texel under the destination's center: level 1
+	// texel (x, y) is level 0's (2x + 1, 2y + 1), where x + y is even: the light color.
+	check(D3DXFilterTexture(t, nullptr, 0, D3DX_FILTER_POINT) == D3D_OK && pixelAt(t, 1, 1, 0) == 0xfffefcf8
+		&& pixelAt(t, 1, 0, 1) == 0xfffefcf8, "D3DX_FILTER_POINT: level 1 texel (x, y) is level 0's (2x + 1, 2y + 1)");
+	check(D3DXFilterTexture(t, nullptr, 3, D3DX_FILTER_BOX) == D3DERR_INVALIDCALL && D3DXFilterTexture(t, nullptr, 0, D3DX_FILTER_NONE) == D3DERR_INVALIDCALL,
+		"a source level past the chain, D3DX_FILTER_NONE: D3DERR_INVALIDCALL");
+	check(D3DXFilterTexture(cube, nullptr, 0, D3DX_DEFAULT) == D3D_OK && D3DXFilterTexture(vol, nullptr, 0, D3DX_DEFAULT) == D3D_OK,
+		"D3DXFilterTexture over a cube and a volume texture");
+	// D3DXLoadSurfaceFromSurface: A8R8G8B8 to R5G6B5 and DXT1.
+	IDirect3DSurface8 *src = nullptr, *dst = nullptr;
+	t->GetSurfaceLevel(0, &src);
+	IDirect3DTexture8 *t565 = nullptr, *tdxt = nullptr;
+	D3DXCreateTexture(dev, 4, 4, 1, 0, D3DFMT_R5G6B5, D3DPOOL_MANAGED, &t565);
+	t565->GetSurfaceLevel(0, &dst);
+	check(D3DXLoadSurfaceFromSurface(dst, nullptr, nullptr, src, nullptr, nullptr, D3DX_FILTER_POINT, 0) == D3D_OK,
+		"D3DXLoadSurfaceFromSurface A8R8G8B8 to R5G6B5");
+	t565->LockRect(0, &lr, nullptr, D3DLOCK_READONLY);
+	const WORD w0 = static_cast<const WORD *>(lr.pBits)[0], w1 = static_cast<const WORD *>(lr.pBits)[1];
+	t565->UnlockRect(0);
+	// (fe, fc, f8): 0xfe * 31 / 255 = 30.88 -> 31; 0xfc * 63 / 255 = 62.26 -> 62; 0xf8 * 31 / 255 = 30.15 -> 30.
+	check(w0 == ((31 << 11) | (62 << 5) | 30) && w1 == 0, "(fe, fc, f8) rounds to 565 (31, 62, 30); black to 0");
+	dst->Release();
+	D3DXCreateTexture(dev, 4, 4, 1, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &tdxt);
+	tdxt->GetSurfaceLevel(0, &dst);
+	const RECT whole = { 0, 0, 4, 4 };
+	check(D3DXLoadSurfaceFromSurface(dst, nullptr, &whole, src, nullptr, &whole, D3DX_FILTER_NONE, 0xff000000) == D3D_OK,
+		"into DXT1 with a color key (black)");
+	tdxt->LockRect(0, &lr, nullptr, D3DLOCK_READONLY);
+	const BYTE *b = static_cast<const BYTE *>(lr.pBits);
+	const DWORD c0 = DWORD(b[0] | (b[1] << 8)), c1 = DWORD(b[2] | (b[3] << 8));
+	const DWORD idx = DWORD(b[4] | (b[5] << 8) | (b[6] << 16) | (DWORD(b[7]) << 24));
+	tdxt->UnlockRect(0);
+	check(c0 <= c1 && ((idx >> 2) & 3) == 3 && (idx & 3) != 3,
+		"DXT1: keyed texels transparent (the three-color mode, index 3), the others opaque");
+	dst->Release();
+	tdxt->Release();
+	src->Release();
+	t565->Release();
+	t->Release();
+	cube->Release();
+	vol->Release();
+	dev->Release();
+	d3d->Release();
+}
+
+/// The engine's four run-time pixel shaders (W3DWater.cpp, W3DProfilerFrameCapture.cpp).
+void testAssembler()
+{
+	std::printf("-- D3DXAssembleShader\n");
+	const char *trapezoid =
+		"ps.1.1\n \
+			tex t0 ;get water texture\n\
+			tex t1 ;get white highlights on black background\n\
+			tex t2 ;get white highlights with more tiling\n\
+			tex t3	; get black shroud \n\
+			mul r0,v0,t0 ; blend vertex color and alpha into base texture. \n\
+			mad r0.rgb, t1, t2, r0	; blend sparkles and noise \n\
+			mul r0.rgb, r0, t3 ; blend in black shroud \n\
+			;\n";
+	ID3DXBuffer *out = nullptr, *errors = nullptr;
+	check(D3DXAssembleShader(trapezoid, UINT(std::strlen(trapezoid)), 0, nullptr, &out, &errors) == D3D_OK && out && !errors,
+		"W3DWater's trapezoid water shader assembles");
+	// Worked out by hand from d3d8types.h's encoding.
+	const DWORD expected[] = {
+		0xffff0101,								// ps.1.1
+		D3DSIO_TEX, 0xb00f0000,					// tex t0
+		D3DSIO_TEX, 0xb00f0001,
+		D3DSIO_TEX, 0xb00f0002,
+		D3DSIO_TEX, 0xb00f0003,
+		D3DSIO_MUL, 0x800f0000, 0x90e40000, 0xb0e40000,			// mul r0, v0, t0
+		D3DSIO_MAD, 0x80070000, 0xb0e40001, 0xb0e40002, 0x80e40000,	// mad r0.rgb, t1, t2, r0
+		D3DSIO_MUL, 0x80070000, 0x80e40000, 0xb0e40003,			// mul r0.rgb, r0, t3
+		0x0000ffff };
+	check(out && out->GetBufferSize() == sizeof(expected) && std::memcmp(out->GetBufferPointer(), expected, sizeof(expected)) == 0,
+		"its tokens: the version, 4 tex, mul, mad and mul with .rgb write masks, END");
+	if (out)
+		out->Release();
+	const char *river =
+		"ps.1.1\n \
+			tex t0 \n\
+			tex t1	\n\
+			tex t2	\n\
+			tex t3\n\
+			mul r0.rgb, v0, t0 ; blend vertex color into t0. \n\
+			mov r0.a, t0 ; keep vertex alpha from fading the base water. \n\
+			mul r1, t1, t2 ; mul\n\
+			add r1.rgb, r1, t3\n\
+			mul r1.rgb, r1, v0.a\n\
+			+mul r0.a, r0, t3\n\
+			add r0.rgb, r0, r1\n";
+	check(D3DXAssembleShader(river, UINT(std::strlen(river)), 0, nullptr, &out, nullptr) == D3D_OK && out, "the river shader assembles");
+	if (out)
+	{
+		const DWORD *tok = static_cast<const DWORD *>(out->GetBufferPointer());
+		const size_t n = out->GetBufferSize() / 4;
+		// mul r1.rgb, r1, v0.a: the replicated alpha swizzle; +mul: co-issued.
+		bool replicate = false, coissue = false;
+		for (size_t i = 0; i + 3 < n; ++i)
+		{
+			replicate = replicate || (tok[i] == D3DSIO_MUL && tok[i + 1] == 0x80070001 && tok[i + 3] == 0x90ff0000);
+			coissue = coissue || tok[i] == (D3DSIO_MUL | D3DSI_COISSUE);
+		}
+		// 1 version + 4 tex (2 tokens) + 7 arithmetic (4 tokens; mov 3) + END:
+		// 1 + 8 + 4 + 3 + 4 * 5 + 1 = 37.
+		std::printf("     river shader: %zu tokens\n", n);
+		check(n == 37 && replicate && coissue && tok[n - 1] == 0xffff, "37 tokens; v0.a replicated (swizzle 0xff); +mul co-issued");
+		out->Release();
+	}
+	const char *bump =
+		"ps.1.1\n \
+			tex t0 \n\
+			tex t1	\n\
+			texbem t2, t1 ; use t1 as env map adjustment on t2.\n\
+			mul r0,v0,t0 ; blend vertex color into t0. \n\
+			mul r1.rgb,t2,c0 ; reduce t2 (environment mapped reflection) by constant\n\
+			add r0.rgb, r0, r1";
+	check(D3DXAssembleShader(bump, UINT(std::strlen(bump)), 0, nullptr, &out, nullptr) == D3D_OK && out
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[5] == D3DSIO_TEXBEM
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[6] == 0xb00f0002
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[7] == 0xb0e40001,
+		"the bump-mapped water shader: texbem t2, t1");
+	if (out)
+		out->Release();
+	const char *swizzle =
+		"ps.1.4\n"
+		"texld r0, t0\n"
+		"mov r1.a, r0.r\n"
+		"mov r2.a, r0.g\n"
+		"mov r3.a, r0.b\n"
+		"mul r0.rgb, r3.a, c0\n"
+		"mad r0.rgb, r2.a, c1, r0\n"
+		"mad r0.rgb, r1.a, c2, r0\n";
+	check(D3DXAssembleShader(swizzle, UINT(std::strlen(swizzle)), 0, nullptr, &out, nullptr) == D3D_OK && out
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[0] == 0xffff0104
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[1] == D3DSIO_TEX
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[2] == 0x800f0000
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[3] == 0xb0e40000
+		&& static_cast<const DWORD *>(out->GetBufferPointer())[6] == 0x80000000,
+		"the frame capture's ps.1.4 swizzle: texld r0, t0; mov r1.a, r0.r (replicated red: swizzle 0)");
+	if (out)
+		out->Release();
+	const char *bad = "ps.1.1\ntexld r0, t0\n";
+	check(D3DXAssembleShader(bad, UINT(std::strlen(bad)), 0, nullptr, &out, &errors) == D3DXERR_INVALIDDATA && !out && errors
+		&& std::strstr(static_cast<const char *>(errors->GetBufferPointer()), "texld"),
+		"texld in ps.1.1: D3DXERR_INVALIDDATA with a message naming it");
+	if (errors)
+		errors->Release();
+	// Assembled shaders go to CreatePixelShader as the engine passes them.
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	DWORD handle = 0;
+	D3DXAssembleShader(trapezoid, UINT(std::strlen(trapezoid)), 0, nullptr, &out, nullptr);
+	check(dev->CreatePixelShader(static_cast<const DWORD *>(out->GetBufferPointer()), &handle) == D3D_OK && handle,
+		"an assembled shader creates a pixel shader");
+	out->Release();
+	dev->Release();
+	d3d->Release();
+}
+
+// --- The composite scene through the shim -------------------------------------------
+
+/// A software device recorded: what the composite test of
+/// native_render_backend draws on (16 x 16, then a reset to the scene's size).
+struct RecordedSoftware
+{
+	std::unique_ptr<rb::SoftwareDevice> device;
+	RecordedSoftware() : device(rb::createSoftwareDevice(16, 16)) {}
+};
+struct OwningRecorder : RecordedSoftware, rb::Recorder
+{
+	OwningRecorder() : RecordedSoftware(), rb::Recorder(*device) {}
+};
+
+std::map<std::string, std::pair<std::string, std::string>> loadGolden(const std::string &path)
+{
+	std::map<std::string, std::pair<std::string, std::string>> out;
+	std::ifstream in(path);
+	std::string line;
+	while (std::getline(in, line))
+	{
+		if (line.empty() || line[0] == '#')
+			continue;
+		std::istringstream ss(line);
+		std::string name, image, stream;
+		if (ss >> name >> image >> stream)
+			out[name] = { image, stream };
+	}
+	return out;
+}
+
+std::string hex(uint64_t v)
+{
+	char b[20];
+	std::snprintf(b, sizeof(b), "%016llx", (unsigned long long)v);
+	return b;
+}
+
+struct LVertex { float x, y, z, nx, ny, nz; float u, v; };
+const DWORD kL = D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1;
+struct CVertex { float x, y, z; DWORD diffuse; };
+const DWORD kC = D3DFVF_XYZ | D3DFVF_DIFFUSE;
+struct TLTVertex { float x, y, z, rhw; DWORD diffuse; float u, v; };
+const DWORD kTLT = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+
+/// render_backend.cpp's composite(), call for call, as D3D8 calls.
+bool compositeThroughShim(IDirect3DDevice8 *d)
+{
+	bool ok = true;
+	auto hr = [&ok](HRESULT h) { ok = ok && SUCCEEDED(h); };
+	hr(d->BeginScene());
+	hr(d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0xff203040, 1.0f, 0));
+	// perspective(1, 1, 1, 50): D3DXMatrixPerspectiveFovLH with tanf(0.5f) as a constant.
+	D3DMATRIX proj = {};
+	const float ys = 1.0f / 0x1.17b4f6p-1f;
+	proj._11 = ys;
+	proj._22 = ys;
+	proj._33 = 50.0f / 49.0f;
+	proj._34 = 1.0f;
+	proj._43 = -1.0f * 50.0f / 49.0f;
+	hr(d->SetTransform(D3DTS_PROJECTION, &proj));
+	D3DMATRIX view = {};
+	view._11 = view._22 = view._33 = view._44 = 1.0f;
+	view._43 = 6.0f;
+	hr(d->SetTransform(D3DTS_VIEW, &view));
+	IDirect3DTexture8 *checker = nullptr;
+	hr(d->CreateTexture(16, 16, 0, 0, D3DFMT_R5G6B5, D3DPOOL_MANAGED, &checker));
+	if (!ok)
+		return false;
+	for (UINT l = 0; l < checker->GetLevelCount(); ++l)
+	{
+		D3DSURFACE_DESC e;
+		checker->GetLevelDesc(l, &e);
+		D3DLOCKED_RECT b;
+		hr(checker->LockRect(l, &b, nullptr, 0));
+		for (UINT y = 0; y < e.Height; ++y)
+			for (UINT x = 0; x < e.Width; ++x)
+			{
+				const bool on = ((x >> (l < 2 ? 2 - l : 0)) ^ (y >> (l < 2 ? 2 - l : 0))) & 1;
+				const WORD c = l >= 2 ? 0x7bef : (on ? 0xffe0 : 0x001f);
+				std::memcpy(static_cast<BYTE *>(b.pBits) + y * b.Pitch + x * 2, &c, 2);
+			}
+		hr(checker->UnlockRect(l));
+	}
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	hr(d->CreateVertexBuffer(4 * sizeof(LVertex), D3DUSAGE_WRITEONLY, kL, D3DPOOL_MANAGED, &vb));
+	const LVertex floorV[4] = { { -4, -1, -2, 0, 1, 0, 0, 0 }, { 4, -1, -2, 0, 1, 0, 4, 0 }, { -4, -1, 12, 0, 1, 0, 0, 8 }, { 4, -1, 12, 0, 1, 0, 4, 8 } };
+	BYTE *p = nullptr;
+	hr(vb->Lock(0, 0, &p, 0));
+	std::memcpy(p, floorV, sizeof(floorV));
+	hr(vb->Unlock());
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	hr(d->CreateIndexBuffer(12, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib));
+	const WORD idx[6] = { 0, 2, 1, 1, 2, 3 };
+	hr(ib->Lock(0, 0, &p, 0));
+	std::memcpy(p, idx, sizeof(idx));
+	hr(ib->Unlock());
+	D3DMATERIAL8 m = {};
+	m.Diffuse = { 1, 1, 1, 1 };
+	m.Ambient = { 1, 1, 1, 1 };
+	hr(d->SetMaterial(&m));
+	hr(d->SetRenderState(D3DRS_AMBIENT, 0xff303030));
+	D3DLIGHT8 sun = {};
+	sun.Type = D3DLIGHT_DIRECTIONAL;
+	sun.Diffuse = { 0.9f, 0.85f, 0.7f, 1 };
+	sun.Direction = { 0.3f, -0.8f, 0.5f };
+	hr(d->SetLight(0, &sun));
+	hr(d->LightEnable(0, TRUE));
+	D3DLIGHT8 lamp = {};
+	lamp.Type = D3DLIGHT_POINT;
+	lamp.Diffuse = { 0.6f, 0.2f, 0.1f, 1 };
+	lamp.Position = { -1.5f, -0.5f, 3.0f };
+	lamp.Range = 6.0f;
+	lamp.Attenuation0 = 0.2f;
+	lamp.Attenuation1 = 0.3f;
+	hr(d->SetLight(1, &lamp));
+	hr(d->LightEnable(1, TRUE));
+	hr(d->SetRenderState(D3DRS_FOGENABLE, 1));
+	hr(d->SetRenderState(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR));
+	hr(d->SetRenderState(D3DRS_FOGCOLOR, 0xff203040));
+	hr(d->SetRenderState(D3DRS_FOGSTART, bitsOf(6.0f)));
+	hr(d->SetRenderState(D3DRS_FOGEND, bitsOf(18.0f)));
+	hr(d->SetTexture(0, checker));
+	hr(d->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_LINEAR));
+	hr(d->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_LINEAR));
+	hr(d->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_LINEAR));
+	hr(d->SetStreamSource(0, vb, sizeof(LVertex)));
+	hr(d->SetIndices(ib, 0));
+	hr(d->SetVertexShader(kL));
+	hr(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 4, 0, 2));
+	hr(d->SetRenderState(D3DRS_FOGENABLE, 0));
+	hr(d->SetRenderState(D3DRS_LIGHTING, 0));
+	hr(d->SetTexture(0, nullptr));
+	hr(d->SetRenderState(D3DRS_STENCILENABLE, 1));
+	hr(d->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE));
+	hr(d->SetRenderState(D3DRS_STENCILREF, 1));
+	hr(d->SetRenderState(D3DRS_COLORWRITEENABLE, 0));
+	hr(d->SetRenderState(D3DRS_ZWRITEENABLE, 0));
+	const CVertex mask[4] = { { -1, -1, 2, 0xffffffff }, { 1, -1, 2, 0xffffffff }, { -1, 1, 2, 0xffffffff }, { 1, 1, 2, 0xffffffff } };
+	hr(d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE));
+	hr(d->SetVertexShader(kC));
+	hr(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, mask, sizeof(CVertex)));
+	hr(d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf));
+	hr(d->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP));
+	hr(d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL));
+	hr(d->SetRenderState(D3DRS_ALPHABLENDENABLE, 1));
+	hr(d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA));
+	hr(d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA));
+	hr(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2));
+	hr(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2));
+	const CVertex tri[3] = { { -2, 1.5f, 3, 0xc0ff4000 }, { 2, 1.0f, 3, 0x6000ff80 }, { 0, -2, 3, 0xa08040ff } };
+	hr(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, tri, sizeof(CVertex)));
+	hr(d->SetRenderState(D3DRS_STENCILENABLE, 0));
+	hr(d->SetRenderState(D3DRS_ALPHABLENDENABLE, 0));
+	std::vector<DWORD> ring(64);
+	for (int y = 0; y < 8; ++y)
+		for (int x = 0; x < 8; ++x)
+		{
+			const int dx = 2 * x - 7, dy = 2 * y - 7, r2 = dx * dx + dy * dy;
+			ring[size_t(y) * 8 + x] = (r2 >= 20 && r2 <= 52 ? 0xff000000u : 0x00000000u) | 0x00ffd040u;
+		}
+	IDirect3DTexture8 *cut = nullptr;
+	hr(d->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cut));
+	D3DLOCKED_RECT box;
+	hr(cut->LockRect(0, &box, nullptr, 0));
+	for (UINT y = 0; y < 8; ++y)
+		std::memcpy(static_cast<BYTE *>(box.pBits) + y * box.Pitch, &ring[size_t(y) * 8], 32);
+	hr(cut->UnlockRect(0));
+	hr(d->SetTexture(0, cut));
+	hr(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE));
+	hr(d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
+	hr(d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE));
+	hr(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1));
+	hr(d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE));
+	hr(d->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT));
+	hr(d->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT));
+	hr(d->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE));
+	hr(d->SetRenderState(D3DRS_ALPHATESTENABLE, 1));
+	hr(d->SetRenderState(D3DRS_ALPHAREF, 0x80));
+	hr(d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL));
+	hr(d->SetRenderState(D3DRS_ZENABLE, 0));
+	const TLTVertex q[4] = { { 60, 4, 0.5f, 1, 0xffffffff, 0, 0 }, { 92, 4, 0.5f, 1, 0xffffffff, 1, 0 },
+		{ 60, 36, 0.5f, 1, 0xffffffff, 0, 1 }, { 92, 36, 0.5f, 1, 0xffffffff, 1, 1 } };
+	hr(d->SetVertexShader(kTLT));
+	hr(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(TLTVertex)));
+	hr(d->SetRenderState(D3DRS_ALPHATESTENABLE, 0));
+	hr(d->SetRenderState(D3DRS_ZENABLE, 1));
+	hr(d->SetRenderState(D3DRS_ZWRITEENABLE, 1));
+	hr(d->EndScene());
+	hr(d->Present(nullptr, nullptr, nullptr, nullptr));
+	hr(d->SetTexture(0, nullptr));
+	// The composite destroys the cutout, the checker, then the buffers; the
+	// shim's last Release of each is that destroy. The index buffer is still
+	// bound (SetIndices): unbinding it first keeps the order.
+	cut->Release();
+	checker->Release();
+	vb->Release();
+	hr(d->SetIndices(nullptr, 0));
+	ib->Release();
+	return ok;
+}
+
+int runComposite(const std::string &goldenPath)
+{
+	std::printf("-- the composite scene through the shim, against native_render_backend's pins\n");
+	OwningRecorder *recorder = nullptr;
+	d3d8shim::Config cfg;
+	cfg.factory = [&recorder](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+		if (params.backBufferWidth != 96)
+			return d3d8shim::softwareBackend(params, uint64_t(256) << 20);	// the adapter's
+		std::unique_ptr<OwningRecorder> r(new OwningRecorder);
+		if (!r->reset(params))
+			return nullptr;
+		recorder = r.get();
+		return std::unique_ptr<rb::Device>(std::move(r));
+	};
+	d3d8shim::setConfig(cfg);
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 96, 96, D3DFMT_A8R8G8B8, D3DFMT_D24S8);
+	check(dev && recorder && d3d8shim::backendOf(dev) == recorder, "a 96 x 96 device over a recorded software device");
+	if (!dev || !recorder)
+		return 1;
+	check(compositeThroughShim(dev), "every D3D8 call of the scene succeeds");
+	// Read back as the composite test does: through the recorder.
+	std::vector<uint8_t> rgba(96 * 96 * 4);
+	check(recorder->readPixels(recorder->renderTarget(), rgba.data(), 96, 96), "the image reads back");
+	const std::string image = hex(rb::imageHash(rgba.data(), 96, 96)), stream = hex(recorder->hash());
+	std::printf("     through the shim: image %s stream %s\n", image.c_str(), stream.c_str());
+	const auto golden = loadGolden(goldenPath);
+	const auto it = golden.find("composite");
+	check(it != golden.end(), "the golden file pins the composite");
+	if (it != golden.end())
+	{
+		check(it->second.first == image, "the image equals native_render_backend's composite pin");
+		// The scene destroys its index buffer while it is bound; in D3D8 a
+		// bound buffer is held by the device (SetIndices adds a reference), so
+		// the D3D8 version unbinds it first: one "setIndices #0" the direct
+		// scene does not issue, right before the buffer's destroy. Without that
+		// line the stream must be the pinned one, line for line: the shim adds
+		// no backend call of its own and drops none.
+		const std::vector<std::string> &lines = recorder->lines();
+		uint64_t all = 0xcbf29ce484222325ull, without = all;
+		int extra = 0;
+		for (size_t i = 0; i < lines.size(); ++i)
+		{
+			all = rb::fnv1a64("\n", 1, rb::fnv1a64(lines[i].data(), lines[i].size(), all));
+			const bool unbind = lines[i] == "setIndices #0 base=0" && i + 1 < lines.size()
+				&& lines[i + 1].rfind("destroyBuffer #", 0) == 0 && i + 3 >= lines.size();
+			if (unbind)
+			{
+				++extra;
+				continue;
+			}
+			without = rb::fnv1a64("\n", 1, rb::fnv1a64(lines[i].data(), lines[i].size(), without));
+		}
+		check(!recorder->truncated() && all == recorder->hash(), "the stream's lines digest to the recorder's hash");
+		std::printf("     stream without the unbind: %s (%zu lines)\n", hex(without).c_str(), lines.size() - size_t(extra));
+		check(extra == 1 && it->second.second == hex(without),
+			"the command stream equals its pin but for that one unbind: the shim adds no backend call of its own");
+	}
+	check(recorder->device->stats().invalidDraws == 0 && recorder->device->stats().unsupportedDraws == 0, "no draw refused or unsupported");
+	dev->Release();
+	d3d->Release();
+	defaultConfig();
+	return s_failures;
+}
+
+// --- DX8Wrapper's call sequence ----------------------------------------------------------
+
+struct TLVertex { float x, y, z, rhw; DWORD diffuse; };
+
+/// The triangle DX8Wrapper::Draw would issue: a dynamic vertex and index
+/// buffer (DynamicVBAccessClass's D3DUSAGE_DYNAMIC | WRITEONLY default-pool
+/// buffers, locked with DISCARD), DrawIndexedPrimitive.
+bool drawTriangle(IDirect3DDevice8 *dev, IDirect3DVertexBuffer8 *vb, IDirect3DIndexBuffer8 *ib)
+{
+	bool ok = true;
+	auto hr = [&ok](HRESULT h) { ok = ok && SUCCEEDED(h); };
+	const TLVertex v[3] = { { 8, 8, 0.5f, 1, 0xffff0000 }, { 56, 8, 0.5f, 1, 0xffff0000 }, { 8, 40, 0.5f, 1, 0xffff0000 } };
+	BYTE *p = nullptr;
+	hr(vb->Lock(0, sizeof(v), &p, D3DLOCK_DISCARD));
+	if (p)
+		std::memcpy(p, v, sizeof(v));
+	hr(vb->Unlock());
+	const WORD idx[3] = { 0, 1, 2 };
+	hr(ib->Lock(0, sizeof(idx), &p, D3DLOCK_DISCARD));
+	if (p)
+		std::memcpy(p, idx, sizeof(idx));
+	hr(ib->Unlock());
+	hr(dev->SetStreamSource(0, vb, sizeof(TLVertex)));
+	hr(dev->SetIndices(ib, 0));
+	hr(dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
+	hr(dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 3, 0, 1));
+	return ok;
+}
+
+/// DX8Wrapper::Clear: the depth surface's format decides the stencil flag.
+bool wrapperClear(IDirect3DDevice8 *dev, D3DCOLOR color)
+{
+	IDirect3DSurface8 *depth = nullptr;
+	bool hasStencil = false;
+	dev->GetDepthStencilSurface(&depth);
+	if (depth)
+	{
+		D3DSURFACE_DESC desc;
+		depth->GetDesc(&desc);
+		hasStencil = desc.Format == D3DFMT_D15S1 || desc.Format == D3DFMT_D24S8 || desc.Format == D3DFMT_D24X4S4;
+		depth->Release();
+	}
+	return SUCCEEDED(dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | (hasStencil ? D3DCLEAR_STENCIL : 0), color, 1.0f, 0));
+}
+
+/// The back buffer's pixels as 0xAARRGGBB (GetFrontBuffer after Present).
+std::vector<DWORD> frontBuffer(IDirect3DDevice8 *dev, UINT w, UINT h)
+{
+	std::vector<DWORD> out;
+	IDirect3DSurface8 *s = nullptr;
+	if (FAILED(dev->CreateImageSurface(w, h, D3DFMT_A8R8G8B8, &s)))
+		return out;
+	if (SUCCEEDED(dev->GetFrontBuffer(s)))
+	{
+		D3DLOCKED_RECT lr;
+		s->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+		for (UINT y = 0; y < h; ++y)
+			for (UINT x = 0; x < w; ++x)
+				out.push_back(static_cast<const DWORD *>(lr.pBits)[y * (lr.Pitch / 4) + x]);
+		s->UnlockRect();
+	}
+	s->Release();
+	return out;
+}
+
+/// The pixels the triangle (8, 8), (56, 8), (8, 40) covers under D3D8's
+/// top-left rule, worked out by hand: rows y = 8 + k (k = 0..31) cover x - 8
+/// in [0, 48 - 1.5 k), i.e. 48 - 1.5 k pixels for even k and 48.5 - 1.5 k for
+/// odd k: 800 in all. Everything else keeps the clear color.
+bool triangleImage(const std::vector<DWORD> &px, UINT w, UINT h, D3DCOLOR clear, unsigned &covered)
+{
+	covered = 0;
+	bool ok = px.size() == size_t(w) * h;
+	for (UINT y = 0; ok && y < h; ++y)
+		for (UINT x = 0; x < w; ++x)
+		{
+			const int k = int(y) - 8;
+			const bool inside = k >= 0 && k < 32 && x >= 8 && double(x) - 8.0 < 48.0 - 1.5 * k;
+			const DWORD want = inside ? 0xffff0000 : clear;
+			covered += inside;
+			if ((px[size_t(y) * w + x] & 0x00ffffff) != (want & 0x00ffffff))
+			{
+				std::printf("     pixel (%u, %u): %08x, expected %08x\n", x, y, px[size_t(y) * w + x], want);
+				return false;
+			}
+		}
+	return ok;
+}
+
+int runWrapperSequence()
+{
+	std::printf("-- DX8Wrapper's D3D8 call sequence through the shim\n");
+	d3d8shim::Config cfg;
+	D3DDISPLAYMODE modes[] = { { 64, 48, 60, D3DFMT_X8R8G8B8 }, { 800, 600, 60, D3DFMT_X8R8G8B8 }, { 800, 600, 60, D3DFMT_R5G6B5 } };
+	cfg.modes.assign(modes, modes + 3);
+	d3d8shim::setConfig(cfg);
+	// DX8Wrapper::Init
+	HMODULE lib = LoadLibrary("D3D8.DLL");
+	typedef IDirect3D8 *(WINAPI * Direct3DCreate8Type)(UINT);
+	Direct3DCreate8Type create = reinterpret_cast<Direct3DCreate8Type>(GetProcAddress(lib, "Direct3DCreate8"));
+	IDirect3D8 *d3d = create ? create(D3D_SDK_VERSION) : nullptr;
+	check(lib && create && d3d, "Init: LoadLibrary(D3D8.DLL), GetProcAddress(Direct3DCreate8), Direct3DCreate8(D3D_SDK_VERSION)");
+	if (!d3d)
+		return 1;
+	// DX8Wrapper::Enumerate_Devices
+	unsigned resolutions = 0;
+	for (UINT adapter = 0; adapter < d3d->GetAdapterCount(); ++adapter)
+	{
+		D3DADAPTER_IDENTIFIER8 id;
+		std::memset(&id, 0, sizeof(id));
+		if (d3d->GetAdapterIdentifier(adapter, D3DENUM_NO_WHQL_LEVEL, &id) != D3D_OK)
+			continue;
+		char buf[64];
+		std::snprintf(buf, sizeof(buf), "%d.%d.%d.%d", HIWORD(id.DriverVersion.HighPart), LOWORD(id.DriverVersion.HighPart),
+			HIWORD(id.DriverVersion.LowPart), LOWORD(id.DriverVersion.LowPart));
+		check(std::strcmp(buf, "0.0.0.1") == 0, "Enumerate_Devices: the driver version through HIWORD / LOWORD");
+		D3DCAPS8 caps;
+		d3d->GetDeviceCaps(adapter, D3DDEVTYPE_HAL, &caps);
+		for (UINT mode = 0; mode < d3d->GetAdapterModeCount(adapter); ++mode)
+		{
+			D3DDISPLAYMODE m;
+			std::memset(&m, 0, sizeof(m));
+			if (d3d->EnumAdapterModes(adapter, mode, &m) == D3D_OK
+				&& (m.Format == D3DFMT_X8R8G8B8 || m.Format == D3DFMT_R5G6B5 || m.Format == D3DFMT_R8G8B8))
+				++resolutions;
+		}
+	}
+	check(resolutions == 3, "Enumerate_Devices: one adapter, three resolutions");
+	// DX8Caps::Check_Texture_Format_Support / Check_Render_To_Texture_Support /
+	// Check_Depth_Stencil_Support over the WW3D formats.
+	unsigned textures = 0, targets = 0, depths = 0;
+	for (uint32_t f = 1; f < rb::FMT_COUNT; ++f)
+	{
+		const D3DFORMAT d = d3d8shim::fromRbFormat(rb::Format(f));
+		textures += d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, d) == D3D_OK;
+		targets += d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, d) == D3D_OK;
+	}
+	for (uint32_t f = 1; f < rb::ZFMT_COUNT; ++f)
+		depths += d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE,
+			d3d8shim::fromRbDepthFormat(rb::DepthFormat(f))) == D3D_OK;
+	std::printf("     DX8Caps: %u of 24 texture formats, %u render target formats, %u of 7 depth formats\n", textures, targets, depths);
+	check(textures == 24 && targets == 7 && depths == 5,
+		"DX8Caps' format checks: every WW3D texture format, the 7 renderable ones, D16_LOCKABLE/D32/D24S8/D16/D24X8");
+	// DX8Wrapper::Set_Render_Device (windowed) and Create_Device.
+	D3DPRESENT_PARAMETERS pp;
+	std::memset(&pp, 0, sizeof(pp));
+	pp.BackBufferWidth = 64;
+	pp.BackBufferHeight = 48;
+	pp.BackBufferCount = 1;
+	pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+	pp.hDeviceWindow = fakeWindow();
+	pp.Windowed = TRUE;
+	pp.EnableAutoDepthStencil = TRUE;
+	pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
+	pp.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+	D3DDISPLAYMODE desktop;
+	std::memset(&desktop, 0, sizeof(desktop));
+	d3d->GetAdapterDisplayMode(0, &desktop);
+	pp.BackBufferFormat = desktop.Format;
+	if (d3d->CheckDeviceType(0, D3DDEVTYPE_HAL, desktop.Format, D3DFMT_A8R8G8B8, TRUE) == D3D_OK)
+		pp.BackBufferFormat = D3DFMT_A8R8G8B8;	// promote 32-bit modes to include destination alpha
+	check(pp.BackBufferFormat == D3DFMT_A8R8G8B8, "Set_Render_Device: X8R8G8B8 desktop, A8R8G8B8 back buffer");
+	// Find_Z_Mode: the first of D24S8, D24X4S4, D32, D16 that both checks accept.
+	const D3DFORMAT zModes[] = { D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D32, D3DFMT_D16 };
+	pp.AutoDepthStencilFormat = D3DFMT_UNKNOWN;
+	for (D3DFORMAT z : zModes)
+		if (SUCCEEDED(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, desktop.Format, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, z))
+			&& SUCCEEDED(d3d->CheckDepthStencilMatch(0, D3DDEVTYPE_HAL, desktop.Format, pp.BackBufferFormat, z)))
+		{
+			pp.AutoDepthStencilFormat = z;
+			break;
+		}
+	check(pp.AutoDepthStencilFormat == D3DFMT_D24S8, "Find_Z_Mode: D24S8");
+	D3DCAPS8 caps;
+	D3DADAPTER_IDENTIFIER8 current;
+	check(d3d->GetDeviceCaps(0, D3DDEVTYPE_HAL, &caps) == D3D_OK && d3d->GetAdapterIdentifier(0, D3DENUM_NO_WHQL_LEVEL, &current) == D3D_OK,
+		"Create_Device: GetDeviceCaps, GetAdapterIdentifier");
+	const DWORD behavior = (caps.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT) ? D3DCREATE_MIXED_VERTEXPROCESSING
+																		   : D3DCREATE_SOFTWARE_VERTEXPROCESSING;
+	IDirect3DDevice8 *dev = nullptr;
+	check(d3d->CreateDevice(0, D3DDEVTYPE_HAL, fakeWindow(), behavior, &pp, &dev) == D3D_OK && dev, "Create_Device: CreateDevice");
+	if (!dev)
+		return 1;
+	// Do_Onetime_Device_Dependent_Inits / Set_Default_Global_Render_States
+	bool ok = true;
+	ok = ok && dev->SetRenderState(D3DRS_RANGEFOGENABLE, (caps.RasterCaps & D3DPRASTERCAPS_FOGRANGE) ? TRUE : FALSE) == D3D_OK;
+	ok = ok && dev->SetRenderState(D3DRS_FOGTABLEMODE, D3DFOG_NONE) == D3D_OK;
+	ok = ok && dev->SetRenderState(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR) == D3D_OK;
+	ok = ok && dev->SetRenderState(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_MATERIAL) == D3D_OK;
+	ok = ok && dev->SetRenderState(D3DRS_COLORVERTEX, TRUE) == D3D_OK;
+	ok = ok && dev->SetRenderState(D3DRS_ZBIAS, 0) == D3D_OK;
+	ok = ok && dev->SetTextureStageState(1, D3DTSS_BUMPENVLSCALE, bitsOf(1.0f)) == D3D_OK;
+	ok = ok && dev->SetTextureStageState(1, D3DTSS_BUMPENVLOFFSET, bitsOf(0.0f)) == D3D_OK;
+	ok = ok && dev->SetTextureStageState(0, D3DTSS_BUMPENVMAT00, bitsOf(1.0f)) == D3D_OK;
+	ok = ok && dev->SetTextureStageState(0, D3DTSS_BUMPENVMAT11, bitsOf(1.0f)) == D3D_OK;
+	for (DWORD s = 0; s < 8; ++s)
+		ok = ok && dev->SetTexture(s, nullptr) == D3D_OK;	// Invalidate_Cached_Render_States
+	check(ok, "Set_Default_Global_Render_States and Invalidate_Cached_Render_States");
+	// The dynamic buffers DynamicVBAccessClass / DynamicIBAccessClass create.
+	IDirect3DVertexBuffer8 *vb = nullptr;
+	IDirect3DIndexBuffer8 *ib = nullptr;
+	check(dev->CreateVertexBuffer(1000 * sizeof(TLVertex), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb) == D3D_OK
+		&& dev->CreateIndexBuffer(3000 * 2, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib) == D3D_OK,
+		"the dynamic vertex and index buffers (default pool, dynamic, write-only)");
+	// A frame: Begin_Scene, Clear, the render states a shader sets, Draw, End_Scene.
+	const D3DCOLOR clear = 0xff000040;
+	ok = dev->BeginScene() == D3D_OK && wrapperClear(dev, clear);
+	ok = ok && dev->SetRenderState(D3DRS_LIGHTING, FALSE) == D3D_OK && dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE) == D3D_OK
+		&& dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL) == D3D_OK && dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2) == D3D_OK
+		&& dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE) == D3D_OK;
+	ok = ok && drawTriangle(dev, vb, ib);
+	ok = ok && dev->EndScene() == D3D_OK && dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK;
+	// End_Scene releases the buffers of the frame.
+	ok = ok && dev->SetStreamSource(0, nullptr, 0) == D3D_OK && dev->SetIndices(nullptr, 0) == D3D_OK;
+	check(ok, "a frame: BeginScene, Clear (with stencil: D24S8), DrawIndexedPrimitive, EndScene, Present");
+	const std::vector<DWORD> before = frontBuffer(dev, 64, 48);
+	unsigned covered = 0;
+	check(triangleImage(before, 64, 48, clear, covered) && covered == 800,
+		"the triangle covers exactly the 800 pixels the top-left rule gives, in red; the rest is the clear color");
+	// Reset_Device: release the default-pool resources first (the dynamic
+	// buffers: DynamicVBAccessClass::_Deinit), TestCooperativeLevel, Reset.
+	D3DPRESENT_PARAMETERS again = pp;
+	check(dev->Reset(&again) == D3DERR_INVALIDCALL, "Reset_Device without releasing the dynamic buffers: D3DERR_INVALIDCALL");
+	vb->Release();
+	ib->Release();
+	check(dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET, "TestCooperativeLevel then says D3DERR_DEVICENOTRESET");
+	check(dev->Reset(&again) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK, "Reset_Device: Reset succeeds once they are released");
+	DWORD lighting = 0;
+	check(dev->GetRenderState(D3DRS_LIGHTING, &lighting) == D3D_OK && lighting == TRUE, "the reset restored D3D8's default states");
+	// The same frame again, the buffers re-created.
+	check(dev->CreateVertexBuffer(1000 * sizeof(TLVertex), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb) == D3D_OK
+		&& dev->CreateIndexBuffer(3000 * 2, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib) == D3D_OK,
+		"the dynamic buffers re-created");
+	ok = dev->BeginScene() == D3D_OK && wrapperClear(dev, clear);
+	ok = ok && dev->SetRenderState(D3DRS_LIGHTING, FALSE) == D3D_OK && dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE) == D3D_OK
+		&& dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2) == D3D_OK
+		&& dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE) == D3D_OK;
+	ok = ok && drawTriangle(dev, vb, ib) && dev->EndScene() == D3D_OK && dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK;
+	check(ok && frontBuffer(dev, 64, 48) == before, "after the reset the same frame gives the same image");
+	// DX8Wrapper::Shutdown / Release_Device
+	ok = true;
+	for (DWORD s = 0; s < 8; ++s)
+		ok = ok && dev->SetTexture(s, nullptr) == D3D_OK;
+	ok = ok && dev->SetStreamSource(0, nullptr, 0) == D3D_OK && dev->SetIndices(nullptr, 0) == D3D_OK;
+	vb->Release();
+	ib->Release();
+	check(ok && dev->Release() == 0, "Release_Device: unbind everything, the device's last Release");
+	check(d3d->Release() == 0 && FreeLibrary(lib) == TRUE, "Shutdown: the IDirect3D8's last Release, FreeLibrary");
+	defaultConfig();
+	return s_failures;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	std::string mode, golden;
+	for (int i = 1; i < argc; ++i)
+	{
+		const std::string a = argv[i];
+		if (a == "--golden" && i + 1 < argc)
+			golden = argv[++i];
+		else
+			mode = a;
+	}
+	if (mode == "--unit")
+	{
+		testEntryPoints();
+		testAdapter();
+		testCreateDevice();
+		testDefaultsAndState();
+		testResourcesAndReferences();
+		testLocks();
+		testResetAndRenderTargets();
+		testShadersAndDraws();
+		testSwapChain();
+		testD3dx();
+		testAssembler();
+	}
+	else if (mode == "--composite" && !golden.empty())
+		runComposite(golden);
+	else if (mode == "--wrapper")
+		runWrapperSequence();
+	else
+	{
+		std::printf("usage: native_d3d8_shim_test --unit | --composite --golden FILE | --wrapper\n");
+		return 2;
+	}
+	std::printf("%s: %d failure(s)\n", s_failures ? "FAIL" : "ok", s_failures);
+	return s_failures ? 1 : 0;
+}

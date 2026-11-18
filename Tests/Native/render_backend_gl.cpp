@@ -41,6 +41,8 @@
 #include "RenderBackend/GL.h"
 #include "RenderBackend/Recorder.h"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -2037,6 +2039,66 @@ void testLockAcrossThreads(Kind k)
 	s_label.clear();
 }
 
+// --- Presenting into a window of the caller's ---------------------------------
+
+/// GLDeviceOptions::window: the device renders into the back buffer and
+/// present() shows it in the window (a blit, flipped, and a swap); read back
+/// from the window's framebuffer, the image is the back buffer's.
+void testPresentToWindow()
+{
+	std::printf("-- present() into an SDL window of the caller's\n");
+	s_label = "gl";
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+	{
+		check(false, std::string("SDL video: ") + SDL_GetError());
+		return;
+	}
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+	SDL_Window *window = SDL_CreateWindow("render_backend_gl", 32, 32, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+	check(window != nullptr, "an SDL_WINDOW_OPENGL window");
+	if (window)
+	{
+		GLDeviceOptions o = glOptions(GL_CLIP_CONTROL);
+		o.window = window;
+		std::string why;
+		std::unique_ptr<GLDevice> d = createGLDevice(32, 32, nullptr, DEFAULT_MEMORY_BUDGET, o, &why);
+		check(d != nullptr, "a device on it: " + why);
+		if (d)
+		{
+			d->setRenderState(RS_LIGHTING, 0);
+			d->clear(CLEAR_TARGET, 0xff000080, 1.0f, 0, nullptr, 0);
+			diffuseOnly(*d);
+			quadTL(*d, -0.5f, -0.5f, 31.5f, 7.5f, 0.5f, 0xffff0000);	// the top rows red
+			for (int frame = 0; frame < 3; ++frame)
+				d->present();
+			// The window's framebuffer: its row 0 is the bottom one.
+			typedef void (*ReadPixels)(int, int, int, int, unsigned, unsigned, void *);
+			typedef void (*BindFramebuffer)(unsigned, unsigned);
+			typedef void (*ReadBuffer)(unsigned);
+			auto bind = reinterpret_cast<BindFramebuffer>(SDL_GL_GetProcAddress("glBindFramebuffer"));
+			auto readBuffer = reinterpret_cast<ReadBuffer>(SDL_GL_GetProcAddress("glReadBuffer"));
+			auto readPixels = reinterpret_cast<ReadPixels>(SDL_GL_GetProcAddress("glReadPixels"));
+			uint8_t top[4] = {}, bottom[4] = {};
+			if (bind && readBuffer && readPixels)
+			{
+				bind(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
+				readBuffer(0x0404 /* GL_FRONT */);
+				readPixels(4, 31, 1, 1, 0x1908 /* GL_RGBA */, 0x1401 /* GL_UNSIGNED_BYTE */, top);
+				readPixels(4, 0, 1, 1, 0x1908, 0x1401, bottom);
+			}
+			std::printf("     window: top %02x%02x%02x, bottom %02x%02x%02x\n", top[0], top[1], top[2], bottom[0], bottom[1], bottom[2]);
+			check(top[0] == 0xff && top[2] == 0 && bottom[0] == 0 && bottom[2] == 0x80, "the window shows the back buffer, top row up");
+			check(d->presentedFrames() == 3 && d->stats().glErrors == 0 && d->stats().debugMessages == 0, "three frames presented, no GL error");
+		}
+		d.reset();
+		SDL_DestroyWindow(window);
+	}
+	SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	s_label.clear();
+}
+
 // --- main ------------------------------------------------------------------------
 
 /// SDL's offscreen driver and Mesa's llvmpipe through EGL, unless the caller
@@ -2145,6 +2207,7 @@ int main(int argc, char **argv)
 	testLockstep(first, seeds, calls);
 	for (Kind k : s_glKinds)
 		testLockAcrossThreads(k);
+	testPresentToWindow();
 
 	std::printf("-- image differences against the software device\n");
 	for (const SceneStats &s : s_sceneStats)

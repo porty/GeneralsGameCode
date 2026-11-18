@@ -9,7 +9,7 @@
 # 77 (skipped) saying why when no GL 3.3 core context can be created.
 if(TARGET rts_render_backend_gl)
  add_executable(native_render_backend_gl_test render_backend_gl.cpp)
- target_link_libraries(native_render_backend_gl_test PRIVATE rts_render_backend_gl Threads::Threads)
+ target_link_libraries(native_render_backend_gl_test PRIVATE rts_render_backend_gl SDL3::SDL3 Threads::Threads)
  # Mesa, LLVM and the GL dispatch libraries keep allocations past exit (not
  # the backend's): suppressed for LeakSanitizer by library.
  set(rts_render_backend_gl_env "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")

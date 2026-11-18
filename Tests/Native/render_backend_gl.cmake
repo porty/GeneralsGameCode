@@ -36,9 +36,20 @@ if(TARGET rts_render_backend_gl)
  set_tests_properties(native_render_backend_gl_threads PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS thread
   ENVIRONMENT "${rts_render_backend_gl_env}"
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ # In a ThreadSanitizer tree: a race planted on purpose (a locked texture's
+ # texels written on another thread while a test-only hook uploads the level,
+ # decoding it in the backend's own code) must be reported under the
+ # suppressions above: they cannot hide the render backend's memory.
+ if(RTS_BUILD_OPTION_TSAN)
+  add_test(NAME native_render_backend_gl_tsan_planted COMMAND native_render_backend_gl_test --planted-race)
+  set_tests_properties(native_render_backend_gl_tsan_planted PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS thread
+   ENVIRONMENT "${rts_render_backend_gl_env}"
+   PASS_REGULAR_EXPRESSION "WARNING: ThreadSanitizer: data race")
+ endif()
  # More of the lockstep comparison (ctest_matrix.sh --long): seeds 13-112 of
- # 3000 calls.
- add_test(NAME native_render_backend_gl_long COMMAND native_render_backend_gl_test --first 13 --seeds 100 --calls 3000)
+ # 3000 calls, and 400 random scenes compared image against image (seeds
+ # 13-412).
+ add_test(NAME native_render_backend_gl_long COMMAND native_render_backend_gl_test --first 13 --seeds 100 --calls 3000 --image-seeds 400)
  set_tests_properties(native_render_backend_gl_long PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS long
   ENVIRONMENT "${rts_render_backend_gl_env}"
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")

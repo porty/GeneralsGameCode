@@ -468,6 +468,16 @@ public:
 		return m_lost ? STATUS_NOT_RESET : STATUS_OK;
 	}
 	void loseContext() override { m_lost = true; }
+	void uploadLockedForTest(TextureHandle h) override
+	{
+		Texture *t = tex(h);
+		if (!t || t->isDepth)
+			return;
+		current();
+		for (uint32_t f = 0; f < t->faces; ++f)
+			for (uint32_t l = 0; l < t->levelCount; ++l)
+				uploadLevel(*t, f, l);
+	}
 	void beginScene() override {}
 	void endScene() override {}
 	void present() override;

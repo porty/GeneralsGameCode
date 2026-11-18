@@ -153,6 +153,10 @@ public:
 	/// As if the driver had reported a reset of the context: status() says
 	/// STATUS_NOT_RESET until reset() has replaced the context.
 	virtual void loseContext() = 0;
+	/// Uploads every level of TEXTURE now, locked or not: the bug the lock
+	/// rule prevents (a lock's texels may be written by another thread), so
+	/// that a ThreadSanitizer test can show the race is reported.
+	virtual void uploadLockedForTest(TextureHandle texture) = 0;
 };
 
 /// A GL device with a back buffer of WIDTH x HEIGHT (A8R8G8B8) and a D24S8

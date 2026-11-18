@@ -1,13 +1,19 @@
-# ThreadSanitizer: Mesa's llvmpipe synchronizes its rasterizer threads with
-# its own atomics, which TSan cannot see in the uninstrumented driver; it
-# then reports pthread_mutex_destroy / pthread_cond_destroy of a fence (from
-# the GL call that waits on it) racing with the worker thread's last use.
-# Ignored inside the driver only: the render backend's own memory (the
-# cross-thread texture lock) is still checked.
+# ThreadSanitizer: Mesa's llvmpipe and LLVM synchronize their threads with
+# their own atomics, which TSan cannot see in the uninstrumented libraries;
+# it then reports interceptors called from inside them: pthread_mutex_destroy
+# / pthread_cond_destroy of llvmpipe's fences racing with the rasterizer
+# threads' last use, LLVM's JIT locks as a lock-order inversion. Those
+# interceptor calls are ignored when made from the driver's own code (and
+# LLVM's lock order). No report is suppressed by library ("race:" patterns
+# matched any frame of either stack, so a race on the render backend's own
+# memory reached through a driver frame was hidden too): a race with a frame
+# of the backend's or the test's code is printed. The driver's copies of the
+# backend's memory (glTexSubImage2D, glBufferData from the CPU storage) are
+# invisible to TSan either way (uninstrumented code, or a libc call from it,
+# ignored here): that the device never hands GL memory a lock may still be
+# writing is checked by its upload counters (render_backend_gl.cpp), and
+# native_render_backend_gl_tsan_planted shows a race on texel storage in the
+# backend's own code is reported under this file.
 called_from_lib:libgallium
-race:libgallium
-# LLVM, which llvmpipe uses to compile shaders, the same way (its JIT's
-# locks, seen as a lock-order inversion).
 called_from_lib:libLLVM
-race:libLLVM
 deadlock:libLLVM

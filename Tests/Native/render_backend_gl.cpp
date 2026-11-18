@@ -2714,25 +2714,219 @@ void testContextLoss(Kind k)
 	s_label.clear();
 }
 
+// --- Random scenes, image against image --------------------------------------------
+
+/// SEED's random scene drawn on a software device and a GL device: mipmapped
+/// 2D, cube and volume textures (levels in distinct colours, a texture often
+/// bound to both stages), per stage the filters, the mip filter, MAXMIPLEVEL,
+/// MIPMAPLODBIAS, the coordinate source (the set, camera-space position,
+/// normal or reflection vector) and the operation; SetLOD; lighting on or off
+/// with a directional light; NORMALIZENORMALS; a world scale; receding and
+/// tilted quads with normals under a perspective projection. The images may
+/// differ by GL's rounding (one or two steps where filtered or lit) and at the
+/// rare pixel whose sample lies on a texel boundary or half a level from the
+/// next: at most 3% of the pixels by more than 8 in a channel. A per-stage
+/// state lost (one texture object's state shared by two stages, an ignored
+/// MAXMIPLEVEL, an unnormalized normal) changes whole regions.
+bool imageFuzz(Kind kind, uint64_t seed, uint32_t &worstOver, std::string &what)
+{
+	Rng r{ seed * 0x9e3779b97f4a7c15ull + 7 };
+	std::unique_ptr<SoftwareDevice> sw = createSoftwareDevice(32, 32);
+	std::unique_ptr<GLDevice> gl = createGLDevice(32, 32, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(kind));
+	if (!gl)
+		return false;
+	Device *dev[2] = { sw.get(), gl.get() };
+	// The scene's choices, made once, then applied to both devices.
+	const TextureType types[3] = { TextureType::Texture2D, TextureType::Cube, TextureType::Volume };
+	struct Tex { TextureType type; uint32_t size, levels, lod; } texs[2];
+	for (Tex &t : texs)
+	{
+		t.type = types[r.below(5) < 3 ? 0 : 1 + r.below(2)];
+		t.size = r.pick({ 8u, 16u, 32u });
+		t.levels = 2 + r.below(4);
+		t.lod = r.below(t.levels);
+	}
+	struct Stage { uint32_t tex, op, mip, minF, magF, maxMip, tci, set; float bias; } st[2];
+	const uint32_t stages = 1 + r.below(2);
+	const bool shared = r.below(2) == 0;
+	for (uint32_t s = 0; s < stages; ++s)
+	{
+		Stage &k = st[s];
+		k.tex = shared ? 0 : s;
+		k.op = s == 0 ? TOP_SELECTARG1 : r.pick({ uint32_t(TOP_ADD), uint32_t(TOP_MODULATE), uint32_t(TOP_SUBTRACT) });
+		k.mip = r.pick({ uint32_t(TEXF_NONE), uint32_t(TEXF_POINT), uint32_t(TEXF_LINEAR) });
+		k.minF = r.pick({ uint32_t(TEXF_POINT), uint32_t(TEXF_LINEAR) });
+		k.magF = r.pick({ uint32_t(TEXF_POINT), uint32_t(TEXF_LINEAR) });
+		k.maxMip = r.below(5);
+		k.tci = r.pick({ 0u, 0u, uint32_t(TCI_CAMERASPACEPOSITION), uint32_t(TCI_CAMERASPACENORMAL), uint32_t(TCI_CAMERASPACEREFLECTIONVECTOR) });
+		k.bias = float(int(r.below(9)) - 4) * 0.25f + 1.0f / 32.0f;	// off the half levels
+	}
+	const bool lighting = r.below(2) == 0, normalize = r.below(2) == 0;
+	const float scale = r.pick({ 1.0f, 0.25f, 2.0f });
+	struct NT { float x, y, z, nx, ny, nz; uint32_t diffuse; float u, v, w; };
+	std::vector<NT> verts;
+	for (int q = 0; q < 2; ++q)
+	{
+		// A quad receding from z0 to z1, tilted; its normals tilted too.
+		const float x0 = float(int(r.below(5)) - 3), x1 = x0 + 1.0f + float(r.below(4)), y = float(int(r.below(3)) - 2) * 0.5f;
+		const float z0 = 1.6f + float(r.below(4)), z1 = z0 + 1.0f + float(r.below(20));
+		const float uMax = float(1 + r.below(4)) + 0.013f, vMax = float(1 + r.below(8)) + 0.029f;
+		// Normals off the ties: no two components of equal size (a cube
+		// direction on a face boundary) and no coordinate a whole number (a
+		// texel boundary) when camera-space normals are the coordinates.
+		const float nx = float(int(r.below(5)) - 2) * 0.31f, nz = -1.07f + float(r.below(3)) * 0.23f;
+		const uint32_t c = 0xff000000u | uint32_t(r.next() & 0x00ffffffu) | 0x00404040u;
+		const NT quad[6] = { { x0, y, z0, nx, 0.93f, nz, c, 0.011f, 0.017f, 0.3f }, { x1, y, z0, nx, 0.93f, nz, c, uMax, 0.017f, 0.3f },
+			{ x0, y + 2.0f, z1, nx, 0.93f, nz, c, 0.011f, vMax, 0.7f }, { x0, y + 2.0f, z1, nx, 0.93f, nz, c, 0.011f, vMax, 0.7f },
+			{ x1, y, z0, nx, 0.93f, nz, c, uMax, 0.017f, 0.3f }, { x1, y + 2.0f, z1, nx, 0.93f, nz, c, uMax, vMax, 0.7f } };
+		verts.insert(verts.end(), quad, quad + 6);
+	}
+	Image img[2];
+	for (int i = 0; i < 2; ++i)
+	{
+		Device &d = *dev[i];
+		d.setRenderState(RS_CULLMODE, CULL_NONE);
+		d.clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+		TextureHandle handles[2];
+		for (int t = 0; t < 2; ++t)
+		{
+			TextureDesc desc = {};
+			desc.type = texs[t].type;
+			desc.width = desc.height = texs[t].size;
+			desc.depth = texs[t].type == TextureType::Volume ? texs[t].size : 1;
+			desc.levels = texs[t].levels;
+			desc.format = FMT_A8R8G8B8;
+			desc.pool = POOL_MANAGED;
+			handles[t] = d.createTexture(desc);
+			for (uint32_t f = 0; f < (desc.type == TextureType::Cube ? 6u : 1u); ++f)
+				for (uint32_t l = 0; l < d.textureLevels(handles[t]); ++l)
+				{
+					const Box e = d.levelExtent(handles[t], l);
+					const LockedBox b = d.lockTexture(handles[t], l, f, nullptr, 0);
+					for (uint32_t z = 0; z < e.back; ++z)
+						for (uint32_t y = 0; y < e.bottom; ++y)
+							for (uint32_t x = 0; x < e.right; ++x)
+							{
+								// The level's colour, a checker of two shades: levels and kernels both show.
+								const uint32_t v = (kMipColors[(l + t * 3) % 7] | 0x00101010u) + (((x ^ y ^ z ^ f) & 1) ? 0x00303030u : 0);
+								std::memcpy(static_cast<uint8_t *>(b.data) + z * b.slicePitch + y * b.pitch + x * 4, &v, 4);
+							}
+					d.unlockTexture(handles[t], l, f);
+				}
+			d.setTextureLod(handles[t], texs[t].lod);
+		}
+		for (uint32_t s = 0; s < stages; ++s)
+		{
+			const Stage &k = st[s];
+			d.setTexture(s, handles[k.tex]);
+			d.setTextureStageState(s, TSS_COLOROP, k.op);
+			d.setTextureStageState(s, TSS_COLORARG1, TA_TEXTURE);
+			d.setTextureStageState(s, TSS_COLORARG2, TA_CURRENT);
+			d.setTextureStageState(s, TSS_ALPHAOP, TOP_SELECTARG1);
+			d.setTextureStageState(s, TSS_ALPHAARG1, TA_DIFFUSE);
+			d.setTextureStageState(s, TSS_MIPFILTER, k.mip);
+			d.setTextureStageState(s, TSS_MINFILTER, k.minF);
+			d.setTextureStageState(s, TSS_MAGFILTER, k.magF);
+			d.setTextureStageState(s, TSS_MAXMIPLEVEL, k.maxMip);
+			d.setTextureStageState(s, TSS_MIPMAPLODBIAS, bitsOf(k.bias));
+			d.setTextureStageState(s, TSS_TEXCOORDINDEX, k.tci);
+		}
+		d.setRenderState(RS_LIGHTING, lighting);
+		d.setRenderState(RS_NORMALIZENORMALS, normalize);
+		Material m = {};
+		m.diffuse = Color4{ 0.9f, 0.8f, 0.7f, 1 };
+		m.ambient = Color4{ 0.3f, 0.3f, 0.3f, 1 };
+		d.setMaterial(m);
+		d.setRenderState(RS_AMBIENT, 0xff404040);
+		Light l = {};
+		l.type = LIGHT_DIRECTIONAL;
+		l.diffuse = Color4{ 1, 1, 1, 1 };
+		l.direction = Vec3{ 0.3f, -0.7f, 0.6f };
+		d.setLight(0, l);
+		d.enableLight(0, true);
+		Matrix4 world = Matrix4::identity();
+		world.m[0][0] = world.m[1][1] = world.m[2][2] = scale;
+		Matrix4 view = Matrix4::identity();	// the inverse scale: the geometry in view whatever SCALE is
+		view.m[0][0] = view.m[1][1] = view.m[2][2] = 1.0f / scale;
+		d.setTransform(TS_WORLD, world);
+		d.setTransform(TS_VIEW, view);
+		d.setTransform(TS_PROJECTION, perspective(1.0f, 1.0f, 1.0f, 50.0f));
+		d.setFvf(FVF_XYZ | FVF_NORMAL | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+		d.drawPrimitiveUP(PT_TRIANGLELIST, 4, verts.data(), sizeof(NT));
+		img[i] = read(d);
+	}
+	const Diff diff = compare(img[0], img[1], 8);
+	worstOver = std::max(worstOver, diff.over);
+	if (diff.over > 1024 * 3 / 100)
+	{
+		// What the scene was, for the failure's reader.
+		for (int i = 0; i < 2; ++i)
+			std::printf("     | texture %d: type %d, %u texels, %u levels, SetLOD %u\n", i, int(texs[i].type), texs[i].size, texs[i].levels, texs[i].lod);
+		for (uint32_t s = 0; s < stages; ++s)
+			std::printf("     | stage %u: texture %u, op %u, mip %u, min %u, mag %u, MAXMIPLEVEL %u, TCI %#x, bias %g\n", s, st[s].tex, st[s].op, st[s].mip,
+				st[s].minF, st[s].magF, st[s].maxMip, st[s].tci, double(st[s].bias));
+	}
+	char buf[200];
+	std::snprintf(buf, sizeof(buf), "seed %llu: %u pixels differ, %u by more than 8 (stages %u, shared %d, lighting %d, normalize %d, scale %g)",
+		(unsigned long long)seed, diff.pixels, diff.over, stages, shared, lighting, normalize, double(scale));
+	what = buf;
+	const GLStats &s = gl->stats();
+	return diff.over <= 1024 * 3 / 100 && s.glErrors == 0 && s.debugMessages == 0 && s.shaderLogs == 0 && s.programFailures == 0;
+}
+
+void testImageFuzz(int first, int seeds)
+{
+	for (Kind k : s_glKinds)
+	{
+		std::printf("-- %s: %d random scenes (per-stage mip state, SetLOD, shared textures, NORMALIZENORMALS), image against image\n", kindName(k), seeds);
+		s_label = kindName(k);
+		uint32_t worst = 0, failed = 0;
+		for (int seed = first; seed < first + seeds; ++seed)
+		{
+			std::string what;
+			if (!imageFuzz(k, uint64_t(seed), worst, what))
+			{
+				++failed;
+				check(false, what);
+			}
+		}
+		char what[160];
+		std::snprintf(what, sizeof(what), "%d scenes within 3%% of pixels beyond 8 of the software device's (worst %u of 1024)", seeds, worst);
+		check(failed == 0, what);
+	}
+	s_label.clear();
+}
+
 // --- A lock written from another thread across frames (Device.h) ---------------------
 
 void testLockAcrossThreads(Kind k)
 {
-	std::printf("-- %s: a texture lock written from another thread while frames are drawn and presented\n", kindName(k));
+	std::printf("-- %s: texture and buffer locks written from another thread while frames are drawn and presented\n", kindName(k));
 	s_label = kindName(k);
 	std::unique_ptr<GLDevice> d = createGLDevice(64, 64, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(k));
 	d->setRenderState(RS_LIGHTING, 0);
 	d->setRenderState(RS_CULLMODE, CULL_NONE);
-	TextureDesc desc = {};
-	desc.type = TextureType::Texture2D;
-	desc.width = desc.height = 64;
-	desc.depth = 1;
-	desc.levels = 1;
-	desc.format = FMT_A8R8G8B8;
-	desc.pool = POOL_MANAGED;
-	const TextureHandle t = d->createTexture(desc);
-	const LockedBox box = d->lockTexture(t, 0, 0, nullptr, 0);
+	// A8R8G8B8 goes to GL as stored (the driver copies it), R5G6B5 decoded
+	// first (the backend's own code reads the texels).
+	TextureHandle tex[2];
+	LockedBox box[2];
+	for (int i = 0; i < 2; ++i)
+	{
+		TextureDesc desc = {};
+		desc.type = TextureType::Texture2D;
+		desc.width = desc.height = 64;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = i ? FMT_R5G6B5 : FMT_A8R8G8B8;
+		desc.pool = POOL_MANAGED;
+		tex[i] = d->createTexture(desc);
+	}
+	diffuseOnly(*d);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff102030, 1.0f, 0, nullptr, 0);
+	for (int i = 0; i < 2; ++i)
+		box[i] = d->lockTexture(tex[i], 0, 0, nullptr, 0);
 	auto pattern = [](uint32_t x, uint32_t y) { return 0xff000000u | (x * 4) << 16 | (y * 4) << 8 | ((x ^ y) * 4); };
+	auto pattern565 = [](uint32_t x, uint32_t y) { return uint16_t((x >> 1) << 11 | y << 5 | ((x ^ y) >> 1)); };
 	std::atomic<uint32_t> rows(0);
 	std::thread writer([&] {
 		for (uint32_t y = 0; y < 64; ++y)
@@ -2740,7 +2934,9 @@ void testLockAcrossThreads(Kind k)
 			for (uint32_t x = 0; x < 64; ++x)
 			{
 				const uint32_t v = pattern(x, y);
-				std::memcpy(static_cast<uint8_t *>(box.data) + y * box.pitch + x * 4, &v, 4);
+				const uint16_t w = pattern565(x, y);
+				std::memcpy(static_cast<uint8_t *>(box[0].data) + y * box[0].pitch + x * 4, &v, 4);
+				std::memcpy(static_cast<uint8_t *>(box[1].data) + y * box[1].pitch + x * 2, &w, 2);
 			}
 			rows.store(y + 1, std::memory_order_release);
 			if (y % 8 == 7)
@@ -2748,31 +2944,119 @@ void testLockAcrossThreads(Kind k)
 		}
 	});
 	uint32_t frames = 0;
-	diffuseOnly(*d);
+	const uint32_t uploads = d->stats().textureUploads;
 	while (rows.load(std::memory_order_acquire) < 64 || frames < 3)
 	{
 		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff102030, 1.0f, 0, nullptr, 0);
-		d->setTexture(0, t);	// bound while locked: GL keeps its old copy until the unlock
+		d->setTexture(0, tex[frames & 1]);	// bound while locked: GL keeps its old copy until the unlock
 		quadTL(*d, 8, 8, 24, 24, 0.5f, 0xffff0000);
 		d->present();
 		++frames;
 	}
 	writer.join();
-	d->unlockTexture(t, 0, 0);
-	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+	char what[200];
+	std::snprintf(what, sizeof(what), "no texture uploaded while its level is locked (%u frames drawn with them bound: %u uploads)", frames,
+		d->stats().textureUploads - uploads);
+	check(d->stats().textureUploads == uploads, what);
+	for (int i = 0; i < 2; ++i)
+		d->unlockTexture(tex[i], 0, 0);
 	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
 	d->setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
-	quadTLT(*d, -0.5f, -0.5f, 63.5f, 63.5f, 0xffffffff);
-	const Image img = read(*d);
 	bool same = true;
-	for (uint32_t y = 0; y < 64; ++y)
-		for (uint32_t x = 0; x < 64; ++x)
-			same = same && img.at(x, y) == pattern(x, y);
-	char what[160];
-	std::snprintf(what, sizeof(what), "the texels written on the other thread over %u presented frames are drawn after the unlock", frames);
+	for (int i = 0; i < 2; ++i)
+	{
+		d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+		d->setTexture(0, tex[i]);
+		quadTLT(*d, -0.5f, -0.5f, 63.5f, 63.5f, 0xffffffff);
+		const Image img = read(*d);
+		for (uint32_t y = 0; y < 64; ++y)
+			for (uint32_t x = 0; x < 64; ++x)
+			{
+				uint32_t want = pattern(x, y);
+				if (i)
+				{
+					const uint16_t w = pattern565(x, y);
+					auto widen = [](uint32_t v, unsigned bits) { uint32_t r = v << (8 - bits); for (unsigned h = bits; h < 8; h += bits) r |= r >> h; return r; };
+					want = 0xff000000u | widen(w >> 11, 5) << 16 | widen((w >> 5) & 63, 6) << 8 | widen(w & 31, 5);
+				}
+				same = same && img.at(x, y) == want;
+			}
+	}
+	std::snprintf(what, sizeof(what), "the texels written on the other thread over %u presented frames are drawn after the unlock (both formats)", frames);
 	check(same && frames >= 3 && d->presentedFrames() == frames, what);
+	// A buffer range written on another thread while a nested DISCARD lock
+	// of another range is written and closed on this one: the inner unlock
+	// uploads nothing (an upload would read the range still being
+	// written); the outer unlock uploads both; the draw shows both.
+	struct V { float x, y, z, rhw; uint32_t c; };
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, 8 * sizeof(V), USAGE_WRITEONLY | USAGE_DYNAMIC, kTL, POOL_DEFAULT });
+	V *a = static_cast<V *>(d->lockBuffer(vb, 0, 4 * sizeof(V), 0));
+	std::atomic<bool> started(false);
+	std::thread buffers([&] {
+		started.store(true, std::memory_order_release);
+		for (int round = 0; round < 2000; ++round)
+			for (int i = 0; i < 4; ++i)
+				a[i] = V{ i & 1 ? 31.5f : -0.5f, i & 2 ? 31.5f : -0.5f, 0.5f, 1, 0xff00ff00 };
+	});
+	while (!started.load(std::memory_order_acquire))
+		std::this_thread::yield();
+	const uint32_t bufferUploads = d->stats().bufferUploads;
+	V *b = static_cast<V *>(d->lockBuffer(vb, 4 * sizeof(V), 4 * sizeof(V), LOCK_DISCARD));
+	for (int i = 0; i < 4; ++i)
+		b[i] = V{ i & 1 ? 63.5f : 31.5f, i & 2 ? 63.5f : 31.5f, 0.5f, 1, 0xff0000ff };
+	d->unlockBuffer(vb);
+	const uint32_t afterInner = d->stats().bufferUploads;
+	buffers.join();
+	d->unlockBuffer(vb);
+	diffuseOnly(*d);
+	d->setTexture(0, TextureHandle{ 0 });
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->setFvf(kTL);
+	d->setStreamSource(0, vb, sizeof(V));
+	d->drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+	d->drawPrimitive(PT_TRIANGLESTRIP, 4, 2);
+	const Image img = read(*d);
+	check(afterInner == bufferUploads && d->stats().bufferUploads > bufferUploads && countPixels(img, 0xff00ff00) == 1024
+			&& countPixels(img, 0xff0000ff) == 1024,
+		"a nested DISCARD unlock while another thread writes the outer range uploads nothing; both ranges drawn after the outer unlock");
 	check(d->stats().glErrors == 0 && d->stats().debugMessages == 0, "no GL error or debug message");
 	s_label.clear();
+}
+
+/// --planted-race (native_render_backend_gl_tsan_planted, ThreadSanitizer
+/// trees): an R5G6B5 texture's locked level written on another thread while
+/// the test-only hook uploads it anyway (decoding it in the backend's own
+/// code): ThreadSanitizer must report the race under the test's
+/// suppressions (Data/render_backend_gl.tsan.supp), which therefore cannot
+/// hide a race on the backend's memory.
+int plantedRace()
+{
+	std::unique_ptr<GLDevice> d = createGLDevice(16, 16, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(GL_CLIP_CONTROL));
+	if (!d)
+		return 77;
+	TextureDesc desc = {};
+	desc.type = TextureType::Texture2D;
+	desc.width = desc.height = 64;
+	desc.depth = 1;
+	desc.levels = 1;
+	desc.format = FMT_R5G6B5;
+	desc.pool = POOL_MANAGED;
+	const TextureHandle t = d->createTexture(desc);
+	const LockedBox box = d->lockTexture(t, 0, 0, nullptr, 0);
+	std::atomic<bool> stop(false);
+	std::thread writer([&] {
+		uint16_t v = 0;
+		while (!stop.load(std::memory_order_relaxed))
+			for (uint32_t y = 0; y < 64; ++y)
+				std::memcpy(static_cast<uint8_t *>(box.data) + y * box.pitch, &++v, 2);
+	});
+	for (int i = 0; i < 50; ++i)
+		d->uploadLockedForTest(t);
+	stop.store(true);
+	writer.join();
+	d->unlockTexture(t, 0, 0);
+	std::printf("planted race: done (a ThreadSanitizer build reports it above)\n");
+	return 0;
 }
 
 // --- Presenting into a window of the caller's ---------------------------------
@@ -2868,8 +3152,8 @@ void softwareContext()
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	bool anyDriver = false, threadsOnly = false;
-	int seeds = 12, calls = 1500, first = 1;
+	bool anyDriver = false, threadsOnly = false, planted = false;
+	int seeds = 12, calls = 1500, first = 1, imageSeeds = 24;
 	for (int i = 1; i < argc; ++i)
 		if (std::strcmp(argv[i], "--any-driver") == 0)
 			anyDriver = true;
@@ -2877,12 +3161,16 @@ int main(int argc, char **argv)
 			threadsOnly = true;
 		else if (std::strcmp(argv[i], "--release-devices") == 0)
 			s_releaseDevices = true;
+		else if (std::strcmp(argv[i], "--planted-race") == 0)
+			planted = true;
 		else if (std::strcmp(argv[i], "--seeds") == 0 && i + 1 < argc)
 			seeds = std::atoi(argv[++i]);
 		else if (std::strcmp(argv[i], "--first") == 0 && i + 1 < argc)
 			first = std::atoi(argv[++i]);
 		else if (std::strcmp(argv[i], "--calls") == 0 && i + 1 < argc)
 			calls = std::atoi(argv[++i]);
+		else if (std::strcmp(argv[i], "--image-seeds") == 0 && i + 1 < argc)
+			imageSeeds = std::atoi(argv[++i]);
 		else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc)
 			s_out = argv[++i];
 	if (!anyDriver)
@@ -2909,6 +3197,8 @@ int main(int argc, char **argv)
 	if (probe->usesClipControl())
 		s_glKinds.push_back(GL_PLAIN);
 	probe.reset();
+	if (planted)
+		return plantedRace();
 	if (threadsOnly)
 	{
 		for (Kind k : s_glKinds)

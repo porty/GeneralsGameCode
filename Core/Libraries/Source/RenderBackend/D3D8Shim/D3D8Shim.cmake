@@ -138,14 +138,6 @@ function(rts_d3d8_shim_attach_device root)
    if(CMAKE_DISABLE_PRECOMPILE_HEADERS)
     target_compile_options(${target} PRIVATE "SHELL:-include ${root}/Include/windows.h")
    endif()
-   # With the OpenGL backend: the native W3D client's own unit (the engine's
-   # factory, WinMain's globals, the application window over the shim's GL
-   # window; Core/GameEngineDevice/Include/W3DNativeDevice/W3DNativeClient.h),
-   # compiled with the library's own flags.
-   if(TARGET rts_d3d8_shim_gl)
-    target_sources(${target} PRIVATE ${root}/../../../../GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp)
-    target_link_libraries(${target} PUBLIC rts_d3d8_shim_gl)
-   endif()
   endif()
  endforeach()
 endfunction()

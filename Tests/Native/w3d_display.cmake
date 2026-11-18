@@ -6,6 +6,16 @@
 # SDL's offscreen driver). Zero Hour; with RTS_BUILD_RENDER_BACKEND_GL and
 # RTS_BUILD_SDL3_DEVICE on. Included by ww3d2_render.cmake.
 if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
+ # The native client's own unit (Core/GameEngineDevice/Source/W3DNativeDevice:
+ # the engine's factory, WinMain's globals, the application window over the
+ # shim's GL window), compiled like the device library (its include
+ # directories, the shim's first, and definitions; the libraries it links but
+ # the one carrying the device's own sources).
+ add_library(native_w3d_device_zh OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp)
+ foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
+  set_property(TARGET native_w3d_device_zh APPEND PROPERTY ${property} $<TARGET_PROPERTY:z_gameenginedevice,${property}>)
+ endforeach()
+ target_link_libraries(native_w3d_device_zh PUBLIC zi_always zi_main corei_gameenginedevice_public z_gameengine rts_d3d8_shim_gl)
  rts_add_platform_devices(native_w3d_platform_zh z_gameengine)
  add_executable(native_w3d_engine Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/main_globals.cpp
   ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
@@ -15,7 +25,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  rts_native_like_gameengine(native_w3d_engine)
  target_compile_definitions(native_w3d_engine PRIVATE RTS_NATIVE_W3D_CLIENT)
  # The device library and the renderer refer to each other: one group.
- target_link_libraries(native_w3d_engine PRIVATE native_w3d_platform_zh
+ target_link_libraries(native_w3d_engine PRIVATE native_w3d_device_zh native_w3d_platform_zh
   "$<LINK_GROUP:RESCAN,z_gameenginedevice,z_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
  # A retail skirmish map drawn by W3DDisplay: the frame written as a PNG in the

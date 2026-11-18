@@ -42,6 +42,7 @@ function(rts_add_headless_device target engine game)
   ${device}/HeadlessFunctionLexicon.cpp
   ${device}/HeadlessTerrain.cpp
   ${device}/HeadlessRendererGlobals.cpp
+  ${device}/HeadlessWW3DGlobals.cpp
   ${device}/HeadlessMinimumRequirements.cpp
   # The device-free audio manager (not in the Windows engine library, which uses
   # MilesAudioManagerDummy) and the standard C++ file system.

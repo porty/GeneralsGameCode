@@ -8,21 +8,13 @@
 
 #include "GameClient/Display.h"
 #include "GameClient/GameWindow.h"
-#include "WW3D2/ww3d.h"
 
 class ProjectedShadowManager;
 class SmudgeManager;
 
-// WW3D2/dx8wrapper.cpp. CommandLine's -headless clears IsWindowed as in
-// production; -FPUPreserve (RTS_DEBUG) sets PreserveFPU.
-bool DX8Wrapper_IsWindowed = true;
-Int DX8Wrapper_PreserveFPU = 0;
-
-// WW3D2/ww3d.cpp: the render clock (WW3D::Sync, never called headless) and the
-// texture reduction the options menu shows (none without textures).
-unsigned int WW3D::SyncTime = 0;
-unsigned int WW3D::PreviousSyncTime = 0;
-int WW3D::Get_Texture_Reduction() { return 0; }
+// The renderer's own globals (dx8wrapper.cpp, ww3d.cpp) are in
+// HeadlessWW3DGlobals.cpp: an archive member of their own, so a link with the
+// real renderer library takes the renderer's.
 
 // W3DDevice: W3DShadow.cpp and W3DSmudge.cpp create these with the W3D display
 // and terrain visual; without them they stay null, as the engine checks.

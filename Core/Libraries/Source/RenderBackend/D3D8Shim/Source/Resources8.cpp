@@ -37,6 +37,8 @@
 
 #include "Device8.h"
 
+#include <new>
+
 namespace d3d8shim
 {
 
@@ -44,33 +46,48 @@ namespace d3d8shim
 
 HRESULT PrivateData::set(REFGUID guid, CONST void *data, DWORD size, DWORD flags)
 {
-	if (!data && size)
+	// D3DSPD_IUNKNOWN: DATA is the IUnknown pointer itself and SIZE the
+	// pointer's size (Wine's d3d8 test_private_data, run on Windows). A failed
+	// call leaves the tag's old data in place.
+	if (flags & D3DSPD_IUNKNOWN)
+	{
+		if (size != sizeof(IUnknown *) || !data)
+			return D3DERR_INVALIDCALL;
+	}
+	else if (!data && size)
 		return D3DERR_INVALIDCALL;
-	if ((flags & D3DSPD_IUNKNOWN) && size != sizeof(IUnknown *))
-		return D3DERR_INVALIDCALL;
-	free(guid);
 	Entry e;
 	e.guid = guid;
 	e.object = nullptr;
+	try
+	{
+		if (!(flags & D3DSPD_IUNKNOWN))
+			e.bytes.assign(static_cast<const BYTE *>(data), static_cast<const BYTE *>(data) + size);
+		m_entries.reserve(m_entries.size() + 1);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return E_OUTOFMEMORY;
+	}
 	if (flags & D3DSPD_IUNKNOWN)
 	{
-		std::memcpy(&e.object, data, sizeof(IUnknown *));
-		if (e.object)
-			e.object->AddRef();
+		// The new object's reference first: replacing an object by itself
+		// must not release its last reference in between.
+		e.object = static_cast<IUnknown *>(const_cast<void *>(data));
+		e.object->AddRef();
 	}
-	else
-		e.bytes.assign(static_cast<const BYTE *>(data), static_cast<const BYTE *>(data) + size);
-	m_entries.push_back(std::move(e));
+	free(guid);
+	m_entries.push_back(std::move(e));	// room reserved above
 	return D3D_OK;
 }
 
 HRESULT PrivateData::get(REFGUID guid, void *data, DWORD *size) const
 {
-	if (!size)
-		return D3DERR_INVALIDCALL;
 	for (const Entry &e : m_entries)
 		if (e.guid == guid)
 		{
+			if (!size)
+				return D3DERR_INVALIDCALL;	// Windows faults here; Wine's tests skip it
 			const DWORD needed = e.object ? DWORD(sizeof(IUnknown *)) : DWORD(e.bytes.size());
 			if (!data)
 			{

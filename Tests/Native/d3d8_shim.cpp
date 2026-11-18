@@ -527,9 +527,10 @@ void testResourcesAndReferences()
 	container->Release();
 	s2->Release();
 	check(s1->Release() == 1 && refCount(tex) == 1, "a surface's Release is the texture's");
+	// D3DSPD_IUNKNOWN: DATA is the interface pointer itself, SIZE the
+	// pointer's (Wine's d3d8 test_private_data; testPrivateData below).
 	Tracker tracker;
-	IUnknown *tp = &tracker;
-	check(tex->SetPrivateData(kTrackerGuid, &tp, sizeof(tp), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2,
+	check(tex->SetPrivateData(kTrackerGuid, &tracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2,
 		"SetPrivateData(D3DSPD_IUNKNOWN) holds a reference");
 	DWORD size = 0;
 	check(tex->GetPrivateData(kTrackerGuid, nullptr, &size) == D3D_OK && size == sizeof(IUnknown *), "GetPrivateData: the size");
@@ -613,13 +614,85 @@ void testResourcesAndReferences()
 	// A device released by the application with resources still bound is
 	// destroyed and releases them.
 	Tracker vbTracker;
-	IUnknown *vtp = &vbTracker;
-	vb->SetPrivateData(kTrackerGuid, &vtp, sizeof(vtp), D3DSPD_IUNKNOWN);
+	vb->SetPrivateData(kTrackerGuid, &vbTracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN);
 	vb->Release();
 	ib->Release();
 	check(refCount(dev) == 1, "bound buffers released by the application: the device back to one reference");
 	check(dev->Release() == 0 && vbTracker.refs == 1, "the device's last Release destroys it and the buffers it bound");
 	check(d3d->Release() == 0, "and then its IDirect3D8");
+}
+
+void testPrivateData()
+{
+	// Wine's d3d8 test_private_data (run on Windows by its test bot), case for
+	// case where the shim can follow it: D3DSPD_IUNKNOWN takes the interface
+	// pointer itself (not its address) and holds a reference until the data is
+	// freed, replaced or the resource destroyed.
+	std::printf("-- private data (Wine's test_private_data)\n");
+	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
+	IDirect3DDevice8 *dev = createDevice(d3d, 16, 16);
+	IDirect3DSurface8 *surface = nullptr;
+	dev->CreateImageSurface(4, 4, D3DFMT_A8R8G8B8, &surface);
+	const GUID guid2 = { 0x2e5afac2, 0x87b5, 0x4c10, { 0x9b, 0x4b, 0x89, 0xd7, 0xd1, 0x12, 0xe7, 0x2b } };
+	check(surface->SetPrivateData(kTrackerGuid, dev, 0, D3DSPD_IUNKNOWN) == D3DERR_INVALIDCALL
+		&& surface->SetPrivateData(kTrackerGuid, dev, 5, D3DSPD_IUNKNOWN) == D3DERR_INVALIDCALL
+		&& surface->SetPrivateData(kTrackerGuid, dev, sizeof(IUnknown *) * 2, D3DSPD_IUNKNOWN) == D3DERR_INVALIDCALL,
+		"D3DSPD_IUNKNOWN with a size other than a pointer's: D3DERR_INVALIDCALL");
+	IUnknown *ptr = nullptr;
+	DWORD size = sizeof(ptr);
+	check(surface->SetPrivateData(kTrackerGuid, dev, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK
+		&& surface->SetPrivateData(kTrackerGuid, dev, sizeof(IUnknown *) * 2, D3DSPD_IUNKNOWN) == D3DERR_INVALIDCALL
+		&& surface->GetPrivateData(kTrackerGuid, &ptr, &size) == D3D_OK && ptr == dev,
+		"a failing SetPrivateData keeps the old data under the tag");
+	if (ptr)
+		ptr->Release();
+	check(surface->FreePrivateData(kTrackerGuid) == D3D_OK, "FreePrivateData");
+	ULONG refs = refCount(dev);
+	check(surface->SetPrivateData(kTrackerGuid, dev, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && refCount(dev) == refs + 1,
+		"SetPrivateData(D3DSPD_IUNKNOWN, the device): one reference on the device");
+	check(surface->FreePrivateData(kTrackerGuid) == D3D_OK && refCount(dev) == refs, "FreePrivateData releases it");
+	check(surface->SetPrivateData(kTrackerGuid, dev, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK
+		&& surface->SetPrivateData(kTrackerGuid, surface, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && refCount(dev) == refs
+		&& refCount(surface) == 2, "replacing the device by the surface itself: the device's reference returned, one on the surface");
+	Tracker tracker;
+	check(surface->SetPrivateData(kTrackerGuid, &tracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2
+		&& surface->SetPrivateData(kTrackerGuid, &tracker, sizeof(IUnknown *), D3DSPD_IUNKNOWN) == D3D_OK && tracker.refs == 2,
+		"setting the same object again: added before the old one is released (2 references, never 1 between)");
+	ptr = reinterpret_cast<IUnknown *>(0x1);
+	size = 2 * sizeof(ptr);
+	check(surface->GetPrivateData(kTrackerGuid, &ptr, &size) == D3D_OK && size == sizeof(IUnknown *) && ptr == &tracker
+		&& tracker.refs == 3, "GetPrivateData returns the pointer with a reference, and the pointer's size");
+	tracker.refs = 2;
+	size = 1;
+	check(surface->GetPrivateData(kTrackerGuid, nullptr, &size) == D3D_OK && size == sizeof(IUnknown *) && tracker.refs == 2,
+		"GetPrivateData into null: the size only");
+	ptr = reinterpret_cast<IUnknown *>(0xdeadbeef);
+	size = 1;
+	check(surface->GetPrivateData(kTrackerGuid, &ptr, &size) == D3DERR_MOREDATA && size == sizeof(IUnknown *)
+		&& ptr == reinterpret_cast<IUnknown *>(0xdeadbeef), "too small: D3DERR_MOREDATA, the size, the buffer untouched");
+	size = 0xdeadbabe;
+	check(surface->GetPrivateData(guid2, nullptr, nullptr) == D3DERR_NOTFOUND
+		&& surface->GetPrivateData(guid2, &ptr, &size) == D3DERR_NOTFOUND && size == 0xdeadbabe,
+		"an unknown tag: D3DERR_NOTFOUND (with a null size too), the size untouched");
+	check(surface->Release() == 0 && tracker.refs == 1, "destroying the surface releases the object it held");
+	// A texture's data is its own, not its levels'.
+	IDirect3DTexture8 *texture = nullptr;
+	IDirect3DSurface8 *level0 = nullptr, *level1 = nullptr;
+	dev->CreateTexture(4, 4, 2, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &texture);
+	texture->GetSurfaceLevel(0, &level0);
+	texture->GetSurfaceLevel(1, &level1);
+	DWORD data[4] = { 1, 2, 3, 4 };
+	size = sizeof(data);
+	check(texture->SetPrivateData(kTrackerGuid, data, sizeof(data), 0) == D3D_OK
+		&& level0->GetPrivateData(kTrackerGuid, data, &size) == D3DERR_NOTFOUND
+		&& level0->SetPrivateData(kTrackerGuid, data, sizeof(data), 0) == D3D_OK
+		&& level1->GetPrivateData(kTrackerGuid, data, &size) == D3DERR_NOTFOUND,
+		"a texture and each of its levels keep their own private data");
+	level0->Release();
+	level1->Release();
+	texture->Release();
+	check(dev->Release() == 0, "the device goes");
+	d3d->Release();
 }
 
 void testLocks()
@@ -1616,6 +1689,7 @@ int main(int argc, char **argv)
 		testCreateDevice();
 		testDefaultsAndState();
 		testResourcesAndReferences();
+		testPrivateData();
 		testLocks();
 		testResetAndRenderTargets();
 		testShadersAndDraws();

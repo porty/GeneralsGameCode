@@ -1001,7 +1001,11 @@ source says which):
   failure leaves no reference, count, lock or backend resource behind.
   `native_d3d8_shim_inject` fails every allocation of 55 such paths in turn
   and checks exactly that (batch 33/34 said this of D3DX only, and it did
-  not hold: Fable 5.2's review of batch 34 found the leaks).
+  not hold: Fable 5.2's review of batch 34 found the leaks). Batch 35's
+  Win32 calls (below), written beside 34b, did not keep the rule; since the
+  merge they do (a null handle or `AVIERR_MEMORY`, nothing left behind; the
+  AVI writer allocates only before a call's first write), and seven more
+  scenarios check them: 62 paths, 703 allocations.
 - **Reference counts.** Objects start at one; `AddRef`/`Release` return the
   application's count, never including bindings (Wine's `test_refcount`:
   `SetTexture`, `SetStreamSource`, `SetIndices` leave it unchanged and the
@@ -1350,7 +1354,12 @@ second frame with WW3D's trilinear filter equals the synthetic image
 exactly in both games. New pins `retail_{zh,generals}_ww3d2_*` hold the
 default-filter frame; the tests check, independently of them, the draws,
 the texture's format, the culling, the silhouette, the texture's colours,
-the light, the clear colour and the trilinear equality.
+the light, the clear colour and the trilinear equality. Since the merge
+of batches 35/35b after 34b the test's device takes the budget the shim's
+own factory gives (`softwareBudgetNow`: batch 34b's share of the available
+memory; before, the 12 GiB ceiling regardless of the host), and
+`native_retail_zh_ww3d2_render_floor` runs it at the policy's 1 GiB floor
+(`RTS_D3D8_SHIM_BUDGET_MIB=1024`), so one run does not depend on the host.
 
 What the first run exposed was not in the shim or the backend but in
 64-bit engine code the headless engine never ran: `ddsfile.h`'s 124-byte
@@ -1538,8 +1547,14 @@ A 64-bit Windows build would compile the originals; none is configured.
 - **The budget is a share of the host, not free:** half the available
   memory, at most 12 GiB of charges (batch 34b): a host short of memory
   holds a subset of the textures at once and relies on the engine's
-  free-and-retry on `D3DERR_OUTOFVIDEOMEMORY`, which no test has driven
-  through the real `DX8Wrapper`; a long game could build caches for every
+  free-and-retry on `D3DERR_OUTOFVIDEOMEMORY`. Driven by hand through the
+  real `DX8Wrapper` (the hydrant test with `RTS_D3D8_SHIM_BUDGET_MIB`, after
+  the merge of batch 35): 4 MiB still renders the pinned frame; at 1 MiB
+  `_Create_DX8_Texture` gets the code, frees unused textures, retries, gets
+  it again and ends in `DX8_ErrorCode`'s assertion (a 64 x 64 texture): the
+  engine's retry only helps when unused textures hold the memory, and a
+  second refusal is fatal in debug builds, as on Windows. No test pins
+  that path; a long game could build caches for every
   texture it samples (up to the archives' 8 GiB). A GPU backend holds textures on the GPU; for the software
   device, charging caches when built rather than at creation is the
   backend's design question (it charges up front so a draw cannot exceed the
@@ -1555,9 +1570,20 @@ layer), measure its link as batch 35 measured WW3D2's, and draw a retail
 map's terrain and objects through `W3DDisplay` against the software
 device. Before the real client: a TrueType rasterizer behind the GDI
 calls, the texture filter from GlobalData. In parallel: review batches 33
-to 35.
+to 35b.
+
+Batch 36, the first real backend (OpenGL 3.3 core, section 5), was written
+on its own side branch (`t3/opengl-render-backend`) in parallel with
+batches 35/35b and is not merged yet; its merge will record itself here.
 
 ## 10. Verified and not verified
+
+The merge of batches 35 and 35b after batch 34b (`headless-milestone.md`,
+"Batches 35 and 35b merged after 34b"): every tree's `--long` matrix, the
+Windows `-E -P` of all 2035 units against 34b's tip, both mutation
+scripts' patterns (`--check`), the real renderer under 34b's budget policy
+(and at its floor). Not rerun: the mutation runs themselves (no shim or
+WW3D2Native source changed in the merge).
 
 Batch 35b (section 9, "Native shadows"; `headless-milestone.md`, batch
 35b): each review finding's fix by a check that fails before it; the

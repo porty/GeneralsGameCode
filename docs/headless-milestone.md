@@ -3357,6 +3357,11 @@ allocation above 16 MiB. Per run: 139,400 draws (46,800 with geometry),
 14,500 triangles, 184,000 pixels, 4,300 shaders created and 16,000 refused,
 2,800 budget refusals, 7,200 bytes read and 3,400 not read checked, 880
 indexed draws naming vertices outside their range, 47 whole-buffer strips.
+[Corrected in batch 32: the test printed 139,399 draws (46,086 with
+geometry), 459,018 triangles rasterized and 3,503,168 pixels written; the
+triangle and pixel figures above were an earlier generator's. Since batch
+32 the design document quotes the default run's summary lines and the test
+checks them (`--doc`).]
 Run time, 200 seeds of 5000 calls: 18 s GCC ASan+UBSan -O1, 14 s Clang
 ASan+UBSan -O1, 5 s GCC -O2 (build/b31-quick; batch 30's was 3 s / 1 s);
 in the matrix trees see below.
@@ -3479,3 +3484,217 @@ in build/b31-quick/mut/.
   device a budget sized for the game's textures.
 - No GPU, no Direct3D 8 reference images, no Windows check of the
   out-of-range index behaviour; arm64 not run.
+
+## Batch 32: the review fixes for batch 31, the renderer backend (2026-11-18)
+
+Fable reviewed batch 31 (cd1cabe6e..06e25d135) and found no memory-safety
+defect, but seven issues, the first that the tests could not fail on the
+errors they were written for. All seven are addressed, each with a check
+that fails on the code before it (the probes: the review's scratch probes
+fz.cpp and batchcmp.cpp were read for the cases, the permanent checks are in
+`native_render_backend` and the fuzz test); changes only in
+`Core/Libraries/Source/RenderBackend/{Include,Source}`, Tests/Native and
+docs; HOME and XDG_* in build/b32-runs/home for every run; the installs were
+only read. Commits a766b5874..22b892ded and this docs commit.
+
+| # | Finding | Fix | Check failing before |
+| --- | --- | --- | --- |
+| 1 (medium) | The tests could not fail on batch-boundary or digest errors: fan vertices shifted by one in every batch after the first, a list skipping a triangle there, odd strip triangles taking the wrong flat-shading vertex, the indexed digest ignoring baseVertex all passed both tests (largeDrawImage coloured one vertex in 7, a fan's one in 97, so a triangle duplicated or dropped at 4095/4096/8999 was black; whole and piecewise draws shared the strip's provoking rule; every indexed draw used base 0) | `large-draws` rewritten: every vertex its own colour (a 24-bit bijection), `SRCALPHA`/`INVSRCALPHA` so the order shows, 4095, 4096, 4097, 8193 and 9000 triangles (a batch's last triangles are what the image shows), from user memory, a vertex buffer and an indexed buffer with base 1, compared (image, pixels written, triangles rasterized and culled) with each triangle drawn alone as a one-triangle list by D3D8's rules, all three vertices its provoking vertex's colour; a flat strip of four triangles (two odd) and a fan of four worked out by hand, with the odd triangles' winding; `indexed-digest` through base 1; the fuzz binds half its indexed draws with a base of 1-3 (its byte flips then check the digest through the base); valid shaders refused for the budget digest nothing (e03b6b7c9). `Tests/Native/tools/render_backend_mutants.py` (35528651f): the table below | each of the review's four mutants fails `native_render_backend` (table) |
+| 2 (low-medium) | Recorder.cpp:442-449: a buffer beyond the copy budget, which the recorder destroys in the target, stayed bound in the recorder's shadow (stream and indices bound to #2 before #2 existed: the device had #0, the record #2) | the shadow's stream and indices cleared as `destroyBuffer` clears them; the recorder destroys nothing else on its own (textures and shaders it only forwards) (25bc21714) | `memory-budget`'s new check (the review's case) on the batch 31 recorder; the fuzz, whose every fifth seed now has a copy budget below the target's: seed 27 fails on it (both at -O2, build/b32-quick/pre2) |
+| 3 (low-medium) | SoftwareDevice.cpp:317-335: reset created the new buffers before destroying the old: a 3840x2160 device (197.8 MiB of 256) could not reset to its own mode | the old buffers' charge credited while the new ones are created; the old ones kept until both new ones exist (a failure changes nothing, consumes no handle number) (30b08f7c3) | `reset-budget` (4K to its own mode twice, to 1080p and back; a 1080p device with 4 KiB to spare to its own mode, refused for 1920x1200 at its depth buffer and 2560x1440 at its colour buffer with the old buffers kept and drawing): both checks fail on batch 31 |
+| 4 (low) | SoftwareDevice.cpp:413: `std::length_error` escaped `createTexture` (budget `UINT64_MAX`, caps without limits, a 0x60000000^2 depth surface: the charge fits, `depth.assign` throws) | textureCharge refuses any array above PTRDIFF_MAX bytes (depth, stencil, a level's storage, its texel cache, where w * h * d may exceed 2^64); every catch in the device and the recorder takes `std::exception` (e1da9569a) | `huge-arrays` (that surface, and a 1-byte volume whose cache would exceed PTRDIFF_MAX: batch 31 tried a 2^59-byte storage allocation) and the fuzz's third, unbounded device (every fourth seed): "no exception leaves createTexture" at seed 4 on batch 31 |
+| 5 (low) | Validation.h:230,235: the function parse was not instruction-aware: ps.1.1 `def c0, 0.9999999, ...` (0x3F7FFFFE) read as a comment of 16,255 tokens refused a valid shader; a float of bits 0x0000FFFF ended the shader early | a `def` (0x51, bit 31 clear) skips its register and four floats (refused when they run past the length); a comment is an instruction token, bit 31 clear (a766b5874) | `shader-def` (the review's shader, a vs.1.1 def holding 0x0000FFFF, a def cut by the length, a parameter token 0x800FFFFE): three failures on batch 31; the fuzz, which now generates defs with such floats against its own reference parse |
+| 6 | Docs: batch 31's per-run fuzz figures (14,500 triangles, 184,000 pixels, 46,800 draws with geometry) were not what the test printed (459,018, 3,503,168, 46,086); the design said 128 checks, the test made 157 (156 under the sanitizers); the recorder's 217 MiB copy for a buffer a 16 MiB target refused was not mentioned | batch 31's figures corrected in place (marked); the design's figures checked by the tests: `native_render_backend --doc` fails unless the design states its number of checks, `native_render_backend_fuzz --doc` unless the design quotes its two summary lines verbatim; a check a build cannot make is printed as `skip` and counted, so the number is the same in every build (171); the recorder's staging within its own budget documented (22b892ded) | the two `--doc` checks fail against the design as batch 31 left it |
+| 7 | The fuzz took 42-43 s in the debug ASan trees | 50 seeds by default; `native_render_backend_fuzz_long` (label `long`, seeds 51-300); `ctest_matrix.sh` leaves `long` out unless `--long` (0cb6c7056, 22b892ded) | `ctest_matrix_test.sh`'s five new label cases (the batch 31 script passed no label options) |
+
+### The mutants
+
+`python3 -I Tests/Native/tools/render_backend_mutants.py [--config
+asan|clang|o2]` copies the library into build/render-backend-mutants-CONFIG,
+applies one change per mutant (a literal replacement, asserted to match
+exactly as often as listed), builds the library and both tests, and runs
+`native_render_backend` (without `--doc`) and the fuzz at its default 50
+seeds. Each mutant names the tests expected to kill it; the script fails
+when one survives, when an expected test does not kill it, when a pattern
+no longer matches, or when the unmutated copy fails. The review's sixteen
+(m01-m17; it had no m12), batch 31's ten fixes reverted alone (the review's
+m17 is one of them) and batch 32's seven, 32 in all; GCC ASan+UBSan -O1
+(build/b32-runs/mutants-asan-first.txt; -O2 in mutants-o2-first.txt, the
+same verdicts but for the two read-past mutants, which there the fuzz's
+reference parse kills and the main test cannot see):
+
+| Mutant | Change | `native_render_backend` | fuzz (50 seeds) |
+| --- | --- | --- | --- |
+| m01-fan-batch-shift | fan vertices shifted by one in every batch after the first | TRIANGLEFANs of 4095 to 9000 triangles (up to three batches; user memory, a vertex ... | passed |
+| m02-list-batch-skip | a list skips one triangle in every batch after the first | ASan heap-buffer-overflow | passed |
+| m03-texture-no-refund | destroyTexture keeps the charge | a 3840x2160 device resets to its own mode twice, to 1920x1080 and back, within the ... | seed 1: the devices and the recorder's copies stay within their budgets, the record ... |
+| m04-reset-consumes-number | a failed reset consumes a handle number | 1920x1080 with 4 KiB to spare: its own mode resets; larger modes fail with the old ... | passed |
+| m05-recorder-leaves-target-buffer | the recorder keeps the target's buffer beyond its copy budget | beyond the recorder's copy budget (smaller than the target's): the target's buffer is ... | seed 7: the draw record's bindings are the device's |
+| m06-indexed-digest-no-base | the indexed digest ignores baseVertex | indexed (baseVertex 1): a vertex it does not read and the padding beyond the FVF's ... | seed 5: a byte the draw does not read changed the geometry digest |
+| m07-decl-const-skip | D3DVSD_CONST data skipped short | constant data and comments are skipped: an END among them is data; the digests cover ... | seed 1: the recorder's shader line digests the tokens up to the END (nothing for a ... |
+| m08-no-version-check | the version token not checked | lengths 0, null arrays, a pixel version in a vertex shader and the reverse are ... | seed 1: a shader token array the reference parse refuses was accepted |
+| m09-no-cache-charge | the texel cache not charged | 4096x4096 A8R8G8B8 with mipmaps, a 4096 DXT1 cube, a 256^3 volume: refused by the ... | passed |
+| m10-texture-slot-not-charged | a texture's handle number not charged | a 3840x2160 device resets to its own mode twice, to 1920x1080 and back, within the ... | passed |
+| m11-shader-refund-short | destroyShader refunds too little | afterwards the device holds its back buffers and 8 bytes per handle issued; the ... | passed |
+| m13-up-digest-short | the UP digest skips the last vertex | composite command stream hash equals the pin | seed 1: a byte of a vertex the draw reads changed, the geometry digest did not |
+| m14-record-never-truncates | the record budget never truncates | a 4 KiB record keeps its beginning and says so; hash() still digests the whole stream | passed |
+| m15-hash-only-kept-lines | hash() covers only the lines kept | a 4 KiB record keeps its beginning and says so; hash() still digests the whole stream | passed |
+| m16-strip-flat-provider | odd strip triangles take the wrong flat-shading vertex | a flat strip: triangle i (even or odd) takes vertex i's colour; the four cover the ... | passed |
+| m17-lock-depth | the device's buffer lock depth unlimited (the recorder's kept) | 16 nested buffer locks are granted, a 17th is refused (device and recorder) | seed 1: both devices grant nested buffer locks alike |
+| b31-function-read-past | the function parse reads one token past the length | ASan heap-buffer-overflow | ASan heap-buffer-overflow |
+| b31-declaration-read-past | the declaration parse reads one token past the length | ASan heap-buffer-overflow | ASan heap-buffer-overflow |
+| b31-digest-refused-shader | the recorder digests a refused pixel shader's tokens (the fuzz needs a valid array refused for the budget: rare) | valid shaders the target's budget refuses: the recorder's lines digest no tokens | passed |
+| b31-range-digest | the indexed digest over the minIndex/vertexCount range | indexed (indices outside minIndex/vertexCount): the digest changes with the vertices ... | seed 1: a byte the draw does not read changed the geometry digest |
+| b31-padding-digest | the non-indexed digest includes the padding | drawPrimitive: a vertex it does not read and the padding beyond the FVF's size leave ... | seed 3: a byte the draw does not read changed the geometry digest |
+| b31-device-buffer-budget | the device's buffer budget | a 4 GiB buffer is refused by the default budget before any allocation; the refusal ... | seed 1: no allocation larger than 16 MiB (an argument-sized one past the budget) |
+| b31-recorder-copy-budget | the recorder's copy budget before forwarding | beyond the recorder's copy budget (smaller than the target's): the target's buffer is ... | seed 1: both devices have the same stats and hold the same memory after the call (op ... |
+| b31-texture-budget | the texture budget | 1920x1080 with 4 KiB to spare: its own mode resets; larger modes fail with the old ... | seed 1: the devices and the recorder's copies stay within their budgets, the record ... |
+| b31-draw-batches | draws transformed whole (no batches) | TRIANGLESTRIPs of 4095 to 9000 triangles (up to three batches; user memory, a vertex ... | seed 45: no allocation larger than 16 MiB (an argument-sized one past the budget) |
+| b32-def-not-skipped | a def's register and floats parsed as instructions | ps.1.1 def c0, 0.9999999 (0x3F7FFFFE), ...: accepted, all 11 tokens digested (not a ... | seed 1: a valid shader token array was refused (not for the budget) |
+| b32-comment-bit31 | a parameter token taken for a comment or a def | a def cut short by the length is refused (its floats are not an END); a parameter ... | seed 1: a valid shader token array was refused (not for the budget) |
+| b32-no-array-limit | arrays beyond PTRDIFF_MAX bytes not refused | budget 2^64 - 1, caps without limits: a 0x60000000^2 depth surface and a volume with a ... | seed 4: a texture whose arrays exceed PTRDIFF_MAX bytes is refused before any ... |
+| b32-catch-bad-alloc-only | only `std::bad_alloc` caught (equivalent: survives, as documented) | passed | passed |
+| b32-reset-no-credit | reset charges the new buffers on top of the old | a 3840x2160 device resets to its own mode twice, to 1920x1080 and back, within the ... | passed |
+| b32-reset-destroy-first | reset destroys the old buffers first (a failed reset leaves none) | the render target reads back | seed 21: the draw record's bindings are the device's |
+| b32-recorder-shadow-keeps | the recorder's shadow keeps a buffer it destroyed in the target | a buffer beyond the copy budget, destroyed again, is unbound in the recorder's shadow ... | seed 7: the draw record's bindings are the device's |
+
+All the review's mutants and every fix's revert are killed by
+`native_render_backend` itself, so none depends on the fuzz's seed count
+(the review found m04 only at seed 187 of the fuzz; the main test's
+`reset-budget` and its earlier reset checks kill it directly). The fuzz
+kills 20 of the 31 at 50 seeds; it has no reference image, so the
+large-draw mutants (m01, m02, m16) are the main test's alone.
+`b32-catch-bad-alloc-only` survives by design: with arrays held below
+PTRDIFF_MAX no standard library call in the device throws anything but
+`std::bad_alloc`, and a replaceable `operator new` may throw only that, so
+no test can inject another exception; it stays in the list so that a
+change making it killable shows up.
+
+### The fuzz test
+
+Seeds 1-50 by default (`native_render_backend_fuzz`), seeds 51-300 under
+the label `long`. Batch 32 adds: `def` instructions with floats that look
+like an END, a comment or a def, and parameter tokens with the low word
+0xFFFE (against the reference parse, rewritten for them independently);
+half the indexed draws through a base vertex; every fifth seed a recorder
+copy budget below the target's (4 KiB to 3 MiB; both sides are recorders
+there, with the same limits, so the lockstep holds, and the draw records
+are still compared with the device); on every fourth seed a third device
+with a budget of 2^64 - 1 given depth surfaces above 2^61 pixels and
+volumes above 2^59 texels. The default run prints (the same lines at -O2,
+GCC and Clang ASan+UBSan, and in the matrix trees; the design document
+quotes them and the test checks the quote):
+
+```
+fuzz: seeds 1..50, 250000 calls: 35341 draws (11211 with geometry, 26074 refused as invalid), 12821 triangles rasterized, 85454 pixels written, 4573 buffer and 649 texture locks granted, 37235 refused, 254 target switches
+fuzz: 979 shaders created, 3912 refused (3912 token arrays invalid); 649 creations refused by the budget; digests exact: 1791 bytes read changed the digest, 844 bytes not read left it (186 indexed draws naming vertices outside minIndex/vertexCount, 134 through a base vertex); 6 draws of a whole large buffer; 507 textures beyond PTRDIFF_MAX refused; 10 seeds with a copy budget below the target's, 492 buffers the recorder destroyed again
+```
+
+Seeds 51-300: 175,144 draws (57,857 with geometry), 307,875 triangles,
+4,415,861 pixels, 2,524 buffers undone, 556 flips through a base vertex.
+Run time of the default run: 1.0 s at -O2, 2.5 s GCC ASan+UBSan -O1,
+2.2 s Clang (build/b32-quick); in the matrix trees 6.1 s GCC debug
+ASan+UBSan, 5.6 s Clang, 1.1 s -O2 (batch 31's 200 seeds: 43 s, 43 s,
+5.6 s); the long run 45 s, 46 s, 6.3 s.
+
+The review's own fuzz (its scratch fz.cpp: lockstep and unlocked modes,
+odd budgets and recorder limits, random allocation failures), 400 seeds of
+3000 calls at -O2: 13 failures on batch 31 (the shadow's stale indices,
+seed 366, among them); on batch 32 two, both its reference shader parse
+accepting or refusing by batch 31's rule; with that parse given the `def`
+rule (a copy, one line changed), 0 failures.
+
+### Pins
+
+None moved: the composite's and the two retail models' image and stream
+digests are batch 31's (no change touched what the pinned scenes draw or
+record).
+
+### Not changed, or changed differently from the review's words
+
+- 1: the comparison is against a per-triangle reference renderer, as the
+  review offered, *and* under an order-sensitive blend with every vertex
+  its own colour; the device's counts (pixels written, triangles
+  rasterized and culled) are compared too, which see a triangle dropped or
+  duplicated anywhere in the draw, not only in the last layers the image
+  shows. The reviewer's other twelve mutants were re-created from their
+  descriptions in its scratch tools (the patterns adjusted where batch 32
+  moved the text: m05, whose line now has the unbinding after it).
+- 2: the odd-budget seeds run both sides as recorders (a bare device would
+  keep the buffers the recorder undoes, and the lockstep compares handles
+  and memory): those seeds check the recorder against its own device, not
+  a bare one.
+- 3: the credit is the old buffers' charge only; their handle numbers stay
+  charged (8 bytes each, never released), so a device filled to its last
+  byte cannot reset forever: each reset issues two numbers.
+- 5: beyond the review's words, a `def` whose data runs past the length is
+  refused (batch 31 accepted the review's case of a def's register
+  followed by an END), and the rule applies to vertex shaders' `def` too.
+- 6: the 217 MiB staging copy is documented, not changed: the recorder
+  wraps any device and a GPU target's `availableTextureMemory()` is an
+  estimate, so the recorder cannot know the target's budget; the design now
+  says to give it the target's.
+- 7: the `long` label already marked the two Windows replay tests (minutes
+  at -O2), which the matrix ran by default until now; it now leaves them out
+  unless `--long`, as for the fuzz's long run. This batch ran it with
+  `--long`.
+- Seen while writing the flat-shading checks, not changed: the depth of a
+  pixel is l0 * z0 + l1 * z1 + l2 * z2, so two triangles of one plane of
+  constant z can differ by one unit where z * 16777215 lies at a rounding
+  tie (z = 0.5: 8388607.5); a second triangle at z = 0.5 failed the default
+  `LESSEQUAL` at 2 of 64 pixels (the test clears the depth buffer between
+  its scenes now). Interpolating z0 + l1 * (z1 - z0) + l2 * (z2 - z0) would
+  make constant planes exact; it would move the image pins, so it is left
+  for a batch of its own, with a check.
+
+### Windows text
+
+Only files of the default-off render backend, Tests/Native and docs
+changed. MinGW i686 `-E -P` of all 2035 units of the debug tree
+(build/b23-mingw) and the release tree (build/b14-mingw-rel), reconfigured
+at 22b892ded (compile_commands.json unchanged), hashed against batch 31's
+hashes of 717c9be37 (the starting HEAD 06e25d135 changed docs only): all
+preprocess, all identical apart from the two WinMain units of each tree
+(same sizes, `__TIME__`).
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh --long` at 22b892ded (the last commit before
+this docs commit) in the batch 31 trees, reconfigured and rebuilt
+(build/b31-{asan,clang,rel,tsan,default}: `linux-amd64-asan`,
+`linux-amd64-clang-asan`, `linux-amd64-release`, `linux-amd64-tsan` with
+`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`; `linux-amd64-experimental` with every
+option off but the foundation tests); HOME and XDG_* in
+build/b32-runs/home, installs named by `RTS_RETAIL_*_DIR`, bwrap on.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan (`linux-amd64-asan`) | 104 of 104 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH (`linux-amd64-clang-asan`) | 104 of 104 | 0 | 0 |
+| GCC -O2 (`linux-amd64-release`) | 107 of 107 | 0 | 0 |
+| TSan (`linux-amd64-tsan`), label `thread` | 6 of 6 | 0 | 0 |
+| Default options (render backend, devices and Generals off) | 83 of 83 | 0 | 0 |
+
+One test more than batch 31 in each tree with the render backend on
+(`native_render_backend_fuzz_long`). With `--long` the counts include the
+`long` tests; without it the matrix now runs 103, 103, 104 and 82 (the
+fuzz's long run left out, and the Windows replays where registered: two in
+the -O2 tree, one in the default tree). The default tree's run took 35
+minutes, nearly all of it its Windows replay test, unoptimized. Inside the passing `native_render_backend` (171 checks in every
+tree), the `address-space` check ran at -O2 and printed `skip` in the two
+sanitizer trees. The pins are the same in the three trees with the option
+on.
+
+Outside ctest: the mutant runs (build/b32-runs/mutants-{asan,o2}-first.txt,
+logs in build/render-backend-mutants-{asan,o2}); the before/after builds of
+each fix in build/b32-quick (base = 06e25d135's library, pre2..pre5 the
+library before each fix with the new tests); the review's fz.cpp above.
+
+### Not done, and what is next
+
+- Not reviewed.
+- The next step is unchanged (the design's section 8).
+- No GPU, no Direct3D 8 reference images, no Windows check of the
+  provoking-vertex rules or the out-of-range index behaviour; arm64 not run.

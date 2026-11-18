@@ -31,6 +31,31 @@
 // pin held, but double rounding can differ), and the software device's own
 // float arithmetic has the same exposure.
 //
+// What the guards below do and do not establish. FLT_EVAL_METHOD is the
+// evaluation precision of the unit being compiled, nothing more:
+// - It does not enforce the rounding mode. The bits assume IEEE
+//   round-to-nearest-even, the C default; nothing here sets or checks it, so
+//   a caller (or a library it loads) that changes it with fesetround, or the
+//   x87 control word, gets other bits, and so does the software device's own
+//   arithmetic.
+// - It does not enforce IEEE subnormals. Flush-to-zero / denormals-are-zero
+//   (the SSE MXCSR bits) change results that pass through subnormals; they
+//   are runtime state of the thread, set by code anywhere in the process:
+//   linking any object built with -ffast-math (or -Ofast) makes GCC add
+//   crtfastmath.o, which sets them at startup. Not checked.
+// - It does not prohibit -ffast-math. Its reassociation, reciprocal
+//   approximations, contraction and finite-math assumptions change these
+//   functions' bits (and the device's) while FLT_EVAL_METHOD stays 0. The
+//   second guard refuses the macros GCC and Clang define for -ffast-math
+//   (__FAST_MATH__) and -ffinite-math-only (__FINITE_MATH_ONLY__) in every
+//   unit including this header (the library's own and its tests); the
+//   individual flags behind them (-fassociative-math, -freciprocal-math,
+//   -fno-signed-zeros, -ffp-contract=fast) define no macro and are not
+//   detected. The library sets its own flags (RenderBackend.cmake:
+//   -ffp-contract=off); a build that adds such flags to it is not supported,
+//   and a downstream unit compiled with them must not expect these bits from
+//   inline code (there is none here: the functions are out of line).
+//
 // Accuracy: log2, exp2, exp and pow are accurate to about 1e-13 relative in
 // double before the final rounding to float (within one float ulp of the
 // true value; not correctly rounded). cos: within half an ulp of cosl over
@@ -43,6 +68,9 @@
 
 #if !defined(FLT_EVAL_METHOD) || FLT_EVAL_METHOD != 0
 #error "RenderBackend needs FLT_EVAL_METHOD 0 (float and double evaluated in their own precision: x86-64, -mfpmath=sse -msse2 on x86, arm64); its pinned bits are not established under x87 extended precision"
+#endif
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)
+#error "RenderBackend's deterministic math must not be compiled with -ffast-math or -ffinite-math-only (see above)"
 #endif
 
 namespace rb

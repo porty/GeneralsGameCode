@@ -114,14 +114,28 @@ uint32_t pixelDiff(const Image &a, const Image &b, uint32_t i)
 	return m;
 }
 
+/// Whether pixel I of A and B differ beyond BOUNDS (R, G, B, A).
+bool beyond(const Image &a, const Image &b, uint32_t i, const uint32_t bounds[4])
+{
+	for (int c = 0; c < 4; ++c)
+		if (uint32_t(std::abs(int(a.rgba[i * 4 + c]) - int(b.rgba[i * 4 + c]))) > bounds[c])
+			return true;
+	return false;
+}
+
 /// A (the software image) against B (GL's), every channel within BOUND but
 /// for the pixels counted in over; with ALTERNATIVES (the software device's
 /// images with the scene's texel-boundary coordinates nudged either way), a
 /// pixel beyond BOUND is a tie when an alternative differs from A there
 /// (the sample lies on a texel boundary) and B is within BOUND of that
 /// alternative: counted in explained, not in over.
-Diff compare(const Image &a, const Image &b, uint32_t bound = 0, const std::vector<Image> *alternatives = nullptr)
+Diff compare(const Image &a, const Image &b, uint32_t bound = 0, const std::vector<Image> *alternatives = nullptr,
+	const uint8_t *channelBounds = nullptr)
 {
+	uint32_t bounds[4] = { bound, bound, bound, bound };
+	if (channelBounds)
+		for (int c = 0; c < 4; ++c)
+			bounds[c] = channelBounds[c];
 	Diff d;
 	if (a.w != b.w || a.h != b.h)
 	{
@@ -136,12 +150,12 @@ Diff compare(const Image &a, const Image &b, uint32_t bound = 0, const std::vect
 		if (m)
 			++d.pixels;
 		d.maxChannel = std::max(d.maxChannel, m);
-		if (m <= bound)
+		if (!beyond(a, b, i, bounds))
 			continue;
 		bool tie = false;
 		if (alternatives)
 			for (const Image &alt : *alternatives)
-				tie = tie || (alt.w == a.w && alt.h == a.h && pixelDiff(alt, a, i) != 0 && pixelDiff(alt, b, i) <= bound);
+				tie = tie || (alt.w == a.w && alt.h == a.h && pixelDiff(alt, a, i) != 0 && !beyond(alt, b, i, bounds));
 		if (tie)
 			++d.explained;
 		else
@@ -162,6 +176,8 @@ struct Tolerance
 {
 	uint32_t maxChannel, maxPixels, ties;
 	const char *why;
+	uint8_t channels[4] = {};	// R, G, B, A bounds instead of MAXCHANNEL when any is set
+	const uint8_t *channelBounds() const { return channels[0] | channels[1] | channels[2] | channels[3] ? channels : nullptr; }
 };
 
 const Tolerance kExact = { 0, 0, 0, "identical" };
@@ -277,7 +293,8 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 		bool same = g.snaps.size() == sw.snaps.size();
 		for (size_t k = 0; same && k < g.snaps.size(); ++k)
 		{
-			const Diff d = compare(sw.snaps[k], g.snaps[k], tol.maxChannel, k < sw.alternatives.size() ? &sw.alternatives[k] : nullptr);
+			const Diff d = compare(sw.snaps[k], g.snaps[k], tol.maxChannel, k < sw.alternatives.size() ? &sw.alternatives[k] : nullptr,
+				tol.channelBounds());
 			worst.explained = std::max(worst.explained, d.explained);
 			if (d.pixels > worst.pixels)
 				worst.pixels = d.pixels, worst.total = d.total;
@@ -1521,7 +1538,9 @@ void renderTargets(Ctx &c, const std::vector<Format> &formats)
 }
 
 void sceneRenderTargets32(Ctx &c) { renderTargets(c, { FMT_A8R8G8B8, FMT_X8R8G8B8 }); }
-void sceneRenderTargets16(Ctx &c) { renderTargets(c, { FMT_R5G6B5, FMT_X1R5G5B5, FMT_A1R5G5B5, FMT_A4R4G4B4, FMT_X4R4G4B4 }); }
+void sceneRenderTarget565(Ctx &c) { renderTargets(c, { FMT_R5G6B5 }); }
+void sceneRenderTarget1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5, FMT_A1R5G5B5 }); }
+void sceneRenderTarget4444(Ctx &c) { renderTargets(c, { FMT_A4R4G4B4, FMT_X4R4G4B4 }); }
 
 /// Bump environment mapping: BUMPENVMAP (U8V8) and BUMPENVMAPLUMINANCE
 /// (X8L8V8U8, L6V5U5) perturbing the next stage's coordinates.
@@ -2769,9 +2788,19 @@ int main(int argc, char **argv)
 		{ 1, 400, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("32-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets32,
 		{ 1, 200, 0, "8-bit blending (llvmpipe) against the software device's float blend" });
-	runScene("16-bit render targets: drawn, read, locked, copied, sampled", sceneRenderTargets16,
-		{ 17, 200, 0, "one step of the target's precision (llvmpipe packs 8-bit results into 5 and 4 bits by truncation, "
-			"GL and the software device round); sampled as n / 31, not bit-replicated" });
+	// 16-bit targets: one step of each channel's own precision (a 5-bit step
+	// is 8 or 9 in 8 bits, 6-bit 4 or 5, 4-bit 17): llvmpipe packs 8-bit
+	// results by truncation, GL and the software device round; sampled as
+	// n / 31, not bit-replicated.
+	Tolerance t565 = { 9, 100, 0, "one step of each channel's precision (R5 9, G6 5, B5 9); llvmpipe truncates when packing" };
+	t565.channels[0] = 9, t565.channels[1] = 5, t565.channels[2] = 9, t565.channels[3] = 0;
+	Tolerance t1555 = { 9, 100, 0, "one step of each channel's precision (5 bits: 9; the 1-bit alpha exact); llvmpipe truncates when packing" };
+	t1555.channels[0] = t1555.channels[1] = t1555.channels[2] = 9, t1555.channels[3] = 0;
+	Tolerance t4444 = { 17, 40, 0, "one step of each channel's precision (4 bits: 17); llvmpipe truncates when packing" };
+	t4444.channels[0] = t4444.channels[1] = t4444.channels[2] = t4444.channels[3] = 17;
+	runScene("R5G6B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget565, t565);
+	runScene("X1R5G5B5, A1R5G5B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget1555, t1555);
+	runScene("A4R4G4B4, X4R4G4B4 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget4444, t4444);
 	runScene("bump environment mapping", sceneBump, kExact);
 	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });
 	runScene("index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", sceneBuffers, { 1, 40, 0, "Gouraud interpolation in single precision" });

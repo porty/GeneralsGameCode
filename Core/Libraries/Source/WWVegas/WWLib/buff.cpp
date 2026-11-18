@@ -174,10 +174,12 @@ Buffer & Buffer::operator = (Buffer const & buffer)
 	if (&buffer != this) {
 		if (IsAllocated) {
 #ifdef _WIN32
+#line 176
 			delete [] BufferPtr;
 #else
 			delete [] static_cast<char *>(BufferPtr);	// the char array the constructor made (deleting a void * is undefined)
 #endif
+#line 177
 		}
 		IsAllocated = false;
 		BufferPtr = buffer.BufferPtr;
@@ -228,10 +230,12 @@ void Buffer::Reset()
 {
 	if (IsAllocated) {
 #ifdef _WIN32
+#line 226
 		delete [] BufferPtr;
 #else
 		delete [] static_cast<char *>(BufferPtr);	// the char array the constructor made (deleting a void * is undefined)
 #endif
+#line 227
 	}
 	BufferPtr = nullptr;
 	Size = 0;

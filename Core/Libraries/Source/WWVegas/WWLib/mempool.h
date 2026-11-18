@@ -288,12 +288,14 @@ T * ObjectPoolClass<T,BLOCK_SIZE>::Allocate_Object_Memory()
 
 		// Link the objects in the block into the free object list
 #ifdef _WIN32
+#line 290
 		FreeListHead = (T*)(BlockListHead + 1);
 #else
 		// The objects follow the link, a pointer: one uint32 is only half of it
 		// on a 64-bit target (the first object would overlap it).
 		FreeListHead = (T*)((char *)BlockListHead + sizeof(uint32 *));
 #endif
+#line 291
 		for ( int i = 0; i < BLOCK_SIZE; i++ ) {
 			*(T**)(&(FreeListHead[i])) = &(FreeListHead[i+1]);	// link up the elements
 		}

@@ -59,7 +59,9 @@
 //   terrain alignment's inputs and transform ("align:" lines, bit patterns).
 //   FRAME is a number >= 0; a playback that ends before it fails the run.
 //   With --skirmish, the "crc: frame N" lines are also written to
-//   RUN_DIRECTORY/crc.txt; --crc-reference PATH (a crc.txt, or a directory:
+//   RUN_DIRECTORY/crc.txt (the summary lines say "crc-file:" and
+//   "crc-reference:": "^crc:" still selects exactly the CRC lines, which
+//   retail_coverage.sh compares between runs); --crc-reference PATH (a crc.txt, or a directory:
 //   the newest crc.txt below it, as the headless skirmish test leaves) fails
 //   the run when any of this run's CRC lines differs from that run's for the
 //   same frame, when a frame of this run is not in it, or when fewer than 3
@@ -1544,7 +1546,7 @@ int finishCrcs()
 		for (size_t i = 0; f && i < s_crcLines.size(); ++i)
 			ok = std::fprintf(f, "crc: frame %u 0x%08X\n", s_crcLines[i].first, s_crcLines[i].second) > 0 && ok;
 		ok = f && std::fclose(f) == 0 && ok;
-		std::printf("crc: %zu line(s) written to %s%s\n", s_crcLines.size(), path.c_str(), ok ? "" : " (FAILED to write)");
+		std::printf("crc-file: %zu line(s) written to %s%s\n", s_crcLines.size(), path.c_str(), ok ? "" : " (FAILED to write)");
 		if (!ok)
 			++failures;
 	}
@@ -1565,22 +1567,22 @@ int finishCrcs()
 		const auto it = reference.find(line.first);
 		if (it == reference.end())
 		{
-			std::printf("crc: FAIL: frame %u (0x%08X) is not in the reference %s\n", line.first, line.second, s_crcReference.c_str());
+			std::printf("crc-reference: FAIL: frame %u (0x%08X) is not in the reference %s\n", line.first, line.second, s_crcReference.c_str());
 			++missing;
 		}
 		else if (it->second != line.second)
 		{
-			std::printf("crc: FAIL: frame %u: 0x%08X, the reference 0x%08X\n", line.first, line.second, it->second);
+			std::printf("crc-reference: FAIL: frame %u: 0x%08X, the reference 0x%08X\n", line.first, line.second, it->second);
 			++differing;
 		}
 		else
 			++compared;
 	}
-	std::printf("crc: %d of %zu line(s) equal the reference's (%zu lines, %s), %d differ, %d missing\n", compared, s_crcLines.size(),
+	std::printf("crc-reference: %d of %zu line(s) equal the reference's (%zu lines, %s), %d differ, %d missing\n", compared, s_crcLines.size(),
 		reference.size(), s_crcReference.c_str(), differing, missing);
 	if (differing != 0 || missing != 0 || compared < 3)
 	{
-		std::printf("crc: FAIL: the logic CRCs are not the reference run's (at least 3 compared, none differing)\n");
+		std::printf("crc-reference: FAIL: the logic CRCs are not the reference run's (at least 3 compared, none differing)\n");
 		++failures;
 	}
 	return failures;

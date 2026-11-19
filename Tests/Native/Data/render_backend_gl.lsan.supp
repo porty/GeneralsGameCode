@@ -12,8 +12,3 @@ leak:libSDL3
 leak:libdbus
 leak:libglapi
 leak:libvulkan
-# UBSan's runtime itself (GCC): a suppressed -fsanitize=vptr report still
-# demangles the type name into a buffer it keeps (W3DGhostObject's
-# disableUVAnimations on the shell map's ghost objects, batch 38: the
-# W3D client tests use this file).
-leak:libubsan

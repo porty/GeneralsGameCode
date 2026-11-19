@@ -27,6 +27,18 @@ bool:LightEnvironmentClass::InputLightStruct::operator=
 #   a list box that has none yet (listData null, length 0): a null source
 #   for a zero-byte copy.
 nonnull-attribute:GadgetListBoxSetListLength
+# GCC ASan tree only (GCC's -fsanitize=undefined includes the vptr check,
+# this Clang's does not), the main menu's shell maps (batch 38,
+# native_retail_{zh,generals}_w3d_menu):
+# - disableUVAnimations (W3DGhostObject.cpp, both games) casts every vertex
+#   material's texture mapper to LinearOffsetTextureMapperClass before it
+#   asks the mapper's ID (a virtual of the base class), so a ghost object of
+#   a model with another mapper (EnvironmentMapperClass seen) is a downcast
+#   to the wrong type and a member call through it; the call reaches the
+#   base's virtual, as on Windows. The pattern is a substring of the dynamic
+#   type's mangled name: every texture mapper class (all end in MapperClass),
+#   since any of them can stand where the cast is made.
+vptr_check:MapperClass
 # Clang ASan tree only (its -fsanitize=undefined includes float-cast-overflow;
 # GCC's does not):
 # - W3DPowerDraw (W3DControlBar.cpp) converts logN(production) to Int; with

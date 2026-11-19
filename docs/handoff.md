@@ -27,7 +27,11 @@ in an SDL3 window, on the side branch `t3/engine-gl-window-render` from
 6f45ee534), written in parallel and both merged into this branch
 afterwards (36c first, then 37 with `git merge --no-ff`; not pushed), and
 batch 37b (the review fixes for batch 37, on the worktree branch
-`t3/w3d-frame-review-fixes` from 09b2adfb3; not pushed, not merged). Read
+`t3/w3d-frame-review-fixes` from 09b2adfb3; not pushed, not merged), and
+batch 38 (an interactive native client: input, the game's cursors, the
+Generals client, the executables and the main menu, on the worktree branch
+`t3/native-interactive-client` from 73e299244, 37b's tip; not pushed, not
+merged, not reviewed). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -411,6 +415,31 @@ engine's WM_CLOSE), joins its threads and outlives its devices; a skip
 without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
 llvmpipe grid. Not reviewed.
 
+Batch 38 (branch `t3/native-interactive-client` from 73e299244,
+2026-11-19; `headless-milestone.md`, batch 38; renderer-backend-design.md,
+section 13): an interactive native client. Input: the platform layer's
+SDL3Window adopts the GL window as the engine's event loop; pushed SDL
+events select a unit, change the command card, deselect, move the camera by
+the radar, the wheel and the keys, type into a text entry (GWM_IME_CHAR),
+resize and focus, checked by state and frame regions in the frame tests.
+The cursor: retail always shows the `.ANI` files of `Data\Cursors` through
+the OS (W3DMouse's RM_WINDOWS); `W3DNativeMouse` decodes them and shows them
+as SDL animated cursors (default) or draws them into the frame (offscreen
+tests, `RTS_NATIVE_CURSOR=drawn`), with W3DMouse's per-frame rule, the
+cursor text and tooltips. Generals' client draws and plays like Zero Hour's
+(its own reference grids, CRCs equal to its headless skirmish). The
+executables `generalszh-native` / `generals-native` (WinMain's role natively,
+the engine's own GameMain) and their launcher
+`Tests/Native/tools/native_client.sh` (the install read-only under bwrap,
+user data in scratch) ran both games on this machine's Wayland display
+(NVIDIA): the main menu over the shell map, a clean exit on the close
+button; OpenAL Soft by `RTS_NATIVE_AUDIO=openal` (run with its null backend
+only). The shell map was off natively (cpudetect's memory figures were 0:
+fixed by a native shadow); still open for the menu: the detail level Low
+(no known chipset), the bitmap font, no movies, no sound by default,
+windowed only. Not verified: real input devices, the OS cursor's look,
+sound through a device. Not reviewed.
+
 Batches 36c and 37 merged (2026-11-19; `headless-milestone.md`, "Batches
 36c and 37 merged"): 36c on this branch, then 37 merged with
 `git merge --no-ff` (e1e80b5f0); only documents conflicted. Batch 37's
@@ -419,6 +448,10 @@ say so (the shim's lost frame reaches neither GL nor the window, the
 engine's recovery and the map frame lose or refuse no draw).
 
 Batches, newest first (details in `headless-milestone.md`):
+
+- 38 (2026-11-19, branch `t3/native-interactive-client`): input end to
+  end, the game's .ANI cursors, the Generals client, the executables and
+  their launcher, the main menu over the shell map (cpudetect's memory).
 
 - 37b (2026-11-19, branch `t3/w3d-frame-review-fixes`): the batch 37
   review fixes (Fable 5.2, Astra): the frame's reference grid, the control
@@ -661,7 +694,12 @@ and Unicode output against the original EA code.
   under SDL's dummy video driver and OpenAL Soft's loopback and null
   backends; no real display, keyboard, mouse, sound card or input method was
   used, the mixed output was never compared with Miles', and no client entry
-  point drives them.
+  point drives them. Since batch 38 the native client (`generalszh-native`,
+  `generals-native`) drives SDL3 input and ran on a real Wayland display
+  (NVIDIA) to the main menu; still unverified there: real input devices
+  and input methods (tests push SDL events), the OS cursor's look, sound
+  through a device (OpenAL only with its null backend), movies, full
+  screen.
 
 ## Open items from reviews
 
@@ -837,7 +875,18 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: batches 36c and 37 are merged into this branch
+0. The native client (batch 38, branch `t3/native-interactive-client`, to
+   be reviewed and merged; renderer-backend-design.md, section 13, "Next
+   step"): TrueType text behind the shim's GDI calls (the options menu's
+   labels overlap with the bitmap font), the adapter's chipset class (the
+   detail level is Low natively), the FFmpeg video player with an OpenAL
+   movie stream, OpenAL as the default audio once heard, full screen and
+   high-density windows, then a skirmish played by hand on the display.
+   Run it: `sh Tests/Native/tools/native_client.sh BUILD_DIR` (see its
+   header; `--generals`, `--audio openal`, `--hidden`). The visible-display
+   tests (`native_retail_*_client_display`, label `display`) run only with
+   `ctest_matrix.sh --display` or `ctest -L display`.
+   Earlier: renderer: batches 36c and 37 are merged into this branch
    (`headless-milestone.md`, "Batches 36c and 37 merged"); the findings of
    Fable 5.2's and Astra's reviews of batch 37 are fixed in batch 37b
    (branch `t3/w3d-frame-review-fixes`, to be reviewed and merged: a

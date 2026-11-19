@@ -2522,6 +2522,9 @@ Fable 5.2's and Astra's reviews of batch 37 (`headless-milestone.md`, batch
 
 ### Next step (recommended)
 
+(Batch 38 did the first part: the event loop, the cursor decision, the
+OpenAL manager by a runtime flag, the native entry point and a first run on
+a display; section 13.)
 `SDL3Window` adopting the GL window (events to the keyboard, mouse and
 `GLWindow::handleEvent`), the OpenAL audio manager in the native engine,
 then a native entry point (WinMain's role: `CreateGameEngine`, the window,
@@ -2529,3 +2532,82 @@ the main loop) and a first run on a display; the cursor decision above;
 the TrueType text; the map frame through the mirror (GL against software)
 at a small resolution; a GL state cache measured on this client's frames (295,832 draws in
 3177 frames, the loading screen's included).
+
+## 13. The interactive native client (batch 38)
+
+Batch 38 took section 12's hidden-window frame to a client a player can
+look at and click on: input, the game's cursors, Generals' client, a real
+executable and the main menu (headless-milestone.md, batch 38, has each
+step's tests and results). Everything is native-only: new files, native
+shadows, native-only platform files, `Tests/Native`, docs.
+
+### The event loop
+
+The platform layer's `SDL3Window` (batch 26: WndProc's cases over SDL's
+events) adopts the shim's GL window (`SDL3Window::adopt`: not owned, its
+video subsystem reference held) and is the client's event loop
+(`W3DNativeGameEngine::serviceWindowsOS`, WinMain's message pump); each
+event is forwarded to `GLWindow::handleEvent` first (sizes, moves, the quit
+count), and the engine's keyboard and mouse are bound at each pump. WM_CLOSE
+is SDL3Window's. One correction to batch 26's text rule: SDL's text input
+is on only while the attached gadget is shown (the engine leaves the IME
+manager attached to the hidden chat entry).
+
+### The cursor decision
+
+Section 12 left open whether the W3D cursors come from a `Win32Mouse` fed
+by SDL or from a W3D cursor over SDL3Mouse. Measured: the retail game
+always runs W3DMouse in RM_WINDOWS (`m_winCursors` is TRUE by default and
+nothing changes the redraw mode), so the retail look is the `.ANI` files of
+`Data\Cursors` shown by the OS, chosen once per drawn frame by W3DMouse.
+Decided: `W3DNativeMouse` (a new native class over SDL3Mouse, created by
+W3DGameClient.h's shadow) decodes the files natively (`AniCursor`) and
+follows W3DMouse's RM_WINDOWS rules (direction, the per-frame change, the
+cursor text and tooltip), showing the image either as SDL animated colour
+cursors (default on a display: drawn by the OS at the display's rate, as on
+Windows; the game renders at 30 frames a second, so an engine-drawn cursor
+would lag) or drawn into the frame by the engine (SDL's offscreen and dummy
+drivers, where tests can see it, and `RTS_NATIVE_CURSOR=drawn`). The other
+redraw modes (W3D model cursors, polygons, DX8 hardware cursors) are
+unreachable in retail and not ported. Not chosen: a `Win32Mouse` fed by SDL
+events (it is the Windows device: Win32 cursors, ClipCursor, WM_ messages;
+compiling it natively would need more shim surface for no gain).
+
+### The executable
+
+`W3DNativeMain.cpp` is WinMain natively and calls the engine's own
+`GameMain()`; `generalszh-native` / `generals-native` are built from the
+same objects as the test driver. `Tests/Native/tools/native_client.sh` is
+the launcher (the install read-only under bwrap, user data in scratch,
+`-setCwd` the install). Run on this machine's Wayland display on NVIDIA:
+both games reach the main menu over the shell map and quit cleanly on the
+window's close request.
+
+### Where the design was wrong or incomplete (found here)
+
+- **The engine starts in its executable's directory** (as on Windows):
+  a launcher must pass `-setCwd` (or `-useCwd`).
+- **Native memory figures were 0** (`CPUDetectClass::Init_Memory`), which
+  silently turned the shell map off and the detail level down
+  (headless-milestone.md, batch 38, step 5); a native shadow fills them.
+- **The adapter reports no known chipset**, so the recommended detail
+  level is Low (not changed).
+- **SDL3Mouse drew no cursor text or tooltip** (W3DMouse::draw does): the
+  native mouse does.
+
+### Not verified
+
+Real input devices and input methods (only pushed SDL events), the OS
+cursor's look on a display (its bookkeeping only), sound through a device
+(OpenAL Soft's null backend only), movies (no Bink natively), full screen,
+high-density back buffers, a screen capture of the display (the compositor
+asks for permission), Windows.
+
+### Next step (recommended)
+
+TrueType text (stb_truetype behind the shim's GDI calls: the options menu's
+labels overlap), the adapter's chipset class (the detail level), the FFmpeg
+video player with an OpenAL movie stream, OpenAL as the client's default
+once heard, full screen and high-density windows, then a skirmish played by
+hand on the display; the map frame through the mirror device and a GL state
+cache remain from section 12.

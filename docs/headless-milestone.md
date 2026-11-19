@@ -6150,3 +6150,325 @@ removed.
   client, a display, input (only quit is taken), sound.
 - Next: the handoff's step 0 (input events and the cursor decision,
   Generals' client, a real display).
+
+## Batch 38: an interactive native client (2026-11-19)
+
+On the worktree branch `t3/native-interactive-client`, from
+`port/64bit-review-fixes` at 73e299244 (batches 36c, 37 and 37b merged).
+The goal: from "the engine draws a retail map in a hidden window" to "a
+native client a player can look at and click on", step by step, each step
+with tests that fail before it. Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 9e1cabcb1 | Step 1: `SDL3Window::adopt` and an event forward; the native engine's event loop through it; `Headless/w3d_input.cpp` (`checkInput`); the hidden-gadget text-input rule |
+| c55512705 | Step 2: the game's .ANI cursors: `AniCursor`, `W3DNativeMouse` (the W3DGameClient.h shadow creates it), `checkCursor`, `native_ani_cursor`, `native_retail_ani_cursors` |
+| 29f682598 | Step 3: the Generals client (`native_w3d_engine_generals`), its frame tests and reference grids |
+| 7b309dd8e | Step 4: the executables `generalszh-native` / `generals-native` (`W3DNativeMain.cpp`), the launcher `Tests/Native/tools/native_client.sh`, OpenAL by a runtime flag |
+| 705a7e1ee | Step 5: cpudetect's memory natively (a shadow; the shell map was off), `checkMenu` and `native_retail_{zh,generals}_w3d_menu`, `client_smoke.sh` and `native_retail_{zh,generals}_client[_display]`, `ctest_matrix.sh --display` |
+| b4cfb7657 | Tests: the double-click hints, W3DMouse's per-draw cursor rule, the tooltip, OpenAL in the client smoke run (checks the hand mutants showed missing) |
+
+### Step 1: input
+
+`SDL3Window` (batch 26's platform-layer window, which already followed
+WinMain's WndProc case by case: keys, buttons, motion, wheel, text as
+GWM_IME_CHAR, focus, enter/leave, resize, close) gained `adopt(SDL_Window*)`
+(a window made elsewhere, not owned: `destroy()` forgets it) and an event
+forward (each pumped event first to a callback). `W3DNativeGameEngine`
+creates one over the shim's GL window in `createAppWindow`, forwards every
+event to `GLWindow::handleEvent` (its sizes, moves, quit count) and pumps
+through it in `serviceWindowsOS`, binding the engine's keyboard and mouse
+(the SDL3 devices of W3DGameClient.h's shadow) at each pump. WM_CLOSE is
+SDL3Window's (`onClose`: MSG_META_DEMO_INSTANT_QUIT in a match, else the
+engine quits); before, the engine's factory turned GLWindow's quit count
+into it.
+
+The test (`checkInput`, in `native_retail_{zh,generals}_w3d_frame{,_300}`
+after the frame check, logic paused) pushes SDL events into the hidden
+window's queue (`SDL_PushEvent`) and checks the engine's state and the
+frames: focus gained makes the engine active; a motion to (400.5, 300.5)
+puts the engine's mouse at (400, 300); a left click on the local dozer
+selects it alone, the dozer drives the control bar's context, the command
+card changes from the command center's 4 buttons to the dozer's 11
+construction buttons, and the frame's command-card region changes (mean
+88.3 per channel) while the terrain at the top does not (0.0); a right click
+on the ground deselects (classic mouse settings); a left click on the radar
+moves the camera to the radar's world point (exactly, (255, 2025)); two
+wheel notches away from the user lower the camera by 20 and one towards
+raises it by 10 (LookAtTranslator's 10 per notch); the right arrow held 10
+frames scrolls right and stops when released; SDL's text input reaches the
+chat's text entry as GWM_IME_CHAR (UTF-8 "gg é": 4 characters), a key typed
+gives one character (SDL's key down goes to the keyboard, its text to the
+entry, which takes characters only from GWM_IME_CHAR) and backspace edits; a
+pixel-size event reaches the application HWND (`GetClientRect`) through
+the forward; focus lost makes the engine inactive and motion is ignored.
+The chat is shown with `ShowInGameChat` (a skirmish has no chat:
+CommandXlat opens it in multiplayer games only).
+
+Found by the test: the engine keeps the IME manager's attachment on the
+in-game chat's entry after `HideInGameChat`; SDL3Window kept SDL's text
+input on, so an input method would compose the player's hot keys. Text
+input is now on only while the attached gadget and its parents are shown
+(characters committed meanwhile still go to the attached gadget, as WM_CHAR's
+do on Windows); `native_sdl3_input` checks it, and `SDL3Window::adopt`.
+
+Retail input semantics, and how they are matched (most were batch 26's,
+now exercised end to end):
+
+| Windows (WinMain's WndProc, Win32Mouse, DirectInputKeyboard) | Native |
+| --- | --- |
+| Keys: DirectInput scan codes, buffered; the engine's own key repeat (`Keyboard::checkKeyRepeat`) and modifier state (`Keyboard::updateKeys`) | SDL scan codes translated to the DirectInput codes (`SDL3Keyboard`); SDL's repeat events dropped (the engine repeats); modifiers from the key events |
+| Text: WM_CHAR through the IME manager as GWM_IME_CHAR (Enter too) | SDL text input (UTF-8 to code points; control characters dropped; Enter as 0x0D), on while a shown gadget holds the attachment |
+| Buttons: WM_xBUTTONDOWN/UP; WM_xBUTTONDBLCLK for the second click within GetDoubleClickTime (500 ms) and SM_CXDOUBLECLK x SM_CYDOUBLECLK (4 x 4 pixels); the window class has CS_DBLCLKS | SDL's click count: even counts are double clicks (down, double, down, double, as Windows); SDL's hints set to 500 ms and radius 2 (default priority: the environment's own setting wins). X1/X2 ignored, as on Windows |
+| Wheel: WHEEL_DELTA (120) per notch, positive away from the user, in the user's direction setting | SDL's value times 120; fractions of a notch accumulate to whole units |
+| Positions: client pixels, absolute | SDL window coordinates times the pixel density, floored |
+| Motion while inactive or outside the window dropped; capture by ClipCursor | the same rules; SDL's window mouse grab |
+
+Not matched or not verified: SDL's own double-click detection applies only
+to device events (pushed events carry their click count), so the timing
+was not exercised by a test, only the hints; a real keyboard, mouse or
+input method was not used (no injected input on the user's desktop).
+
+### Step 2: the cursor (a decision, made and written down)
+
+Retail always runs `W3DMouse` in `RM_WINDOWS`: `GlobalData::m_winCursors`
+is TRUE by default in both games and nothing calls `setRedrawMode`, so
+`Win32Mouse` loads each cursor's `.ANI` file from `Data\Cursors` (a mod's
+first; directional cursors one file per direction) and the OS draws it
+(`SetCursor`, animated by the OS); W3DMouse picks the cursor and its
+direction once per drawn frame (a `setCursor` between frames is only
+recorded, against flicker) and draws the cursor text and the tooltip.
+W3DMouse's RM_W3D, RM_POLYGON and RM_DX8 modes are unreachable in the retail
+game and not ported.
+
+`W3DNativeMouse` (new native files `W3DNativeDevice/W3DNativeMouse.{h,cpp}`
+and `AniCursor.{h,cpp}`; the shadow of W3DGameClient.h creates it instead
+of SDL3Mouse) keeps that: the .ANI files decoded natively (RIFF ACON,
+CUR/ICO frames of 1-32 bits with the AND mask, `rate` and `seq ` chunks,
+every offset checked), W3DMouse's per-frame choice and direction, the
+cursor text and tooltip (SDL3Mouse drew neither), and two ways to show the
+image:
+
+- OS (the default on a display): each cursor and direction an SDL animated
+  colour cursor (`SDL_CreateAnimatedCursor`, the file's frames and timing),
+  set with `SDL_SetCursor`: the OS draws it at the display's rate, as on
+  Windows. Chosen as the default because the retail game renders at 30
+  frames a second: a cursor drawn into the frame lags up to a frame behind
+  the hand, which the OS cursor of the retail game never did.
+- DRAWN: the OS cursor hidden (`SDL_HideCursor`) and the current frame drawn
+  by the engine over the frame at the mouse position minus the hot spot
+  (`TheDisplay->drawImage` with an A8R8G8B8 texture, point sampled). The
+  brief's recommendation; used where SDL can show no cursor (its offscreen
+  and dummy drivers: the tests) and by `RTS_NATIVE_CURSOR=drawn`.
+
+Tests: `checkCursor` (both games' frame tests): the 44 cursor files
+Mouse.ini names decode; over the ground (Arrow), the dozer (Select), the
+ground with the dozer selected (Move) and the control bar (Arrow) the
+cursor drawn is the engine's, its hot spot on the pushed position, 100 % of
+its opaque pixels found in the frame there (0-1 % with the mouse away),
+the images differ; invisible: none drawn; a cursor set between frames shows
+from the next draw; a tooltip is drawn beside the cursor; in the OS display
+SDL's current cursor is that file's SDL cursor, shown, none drawn.
+`native_ani_cursor` (synthetic files of each bit depth, the mask, hot
+spots, sequences and rates, timing, twelve malformed files refused with a
+reason, every truncation of a valid file refused) and
+`native_retail_ani_cursors` (both games ship the same 52 files: 296 frames,
+all 32 x 32, 325 steps, 38 animated, and an FNV-1a digest of every frame's
+hot spot and RGBA equal to an independent Python decoder's, a1cf9a946c6cf868;
+no retail cursor uses an inverting pixel).
+
+### Step 3: Generals
+
+`w3d_display.cmake` builds the client per game; Generals needed no source
+change (g_gameenginedevice, g_ww3d2 and the Generals shadow of
+W3DGameClient.h already built natively). `native_retail_generals_w3d_frame`
+(1500) and `_300` pass against their own llvmpipe grids
+(`Data/w3d_frame_reference_generals_*.txt`, the Zero Hour masks), the
+control bar's wait, the input and cursor checks, and the logic CRCs equal
+to the Generals headless skirmish's (15 of 15 lines). What differs from Zero
+Hour: Generals' own Tournament Desert (the dozer elsewhere, other terrain),
+no special-power shortcut button at the top right, the command card's
+layout; fewer draws (2482 frames presented and 194,988 draws for 300 frames
+and the wait, against Zero Hour's 3177 and 295,832 for 1500), 15 generated
+programs (17), 1360 texture uploads (3553), 270 MiB (328).
+
+### Step 4: a real executable
+
+`Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMain.cpp` is WinMain's
+role natively: the critical sections, the memory manager, the process's
+command line (CommandLine.cpp, as on Windows), the shown GL window (800 x
+600 until W3DDisplay sets the resolution), the version, the single-instance
+lock, the engine's own `GameMain()` (frame pacer, `CreateGameEngine`,
+init, the main loop), the teardown. Built as `generalszh-native` and
+`generals-native` (`native_client_{zh,generals}`, in Tests/Native/
+w3d_display.cmake beside the device objects they share with the test
+driver). Environment hooks: `RTS_NATIVE_AUDIO=openal` (the OpenAL Soft
+manager in a build with `RTS_BUILD_OPENAL_AUDIO`, else the device-free one;
+`-noaudio` keeps the latter), `RTS_NATIVE_CURSOR`, `RTS_NATIVE_HIDDEN_WINDOW`,
+`RTS_NATIVE_CLIENT_FRAMES=N` (a close request after N frames) and
+`RTS_NATIVE_CLIENT_SCREENSHOT=N` (the engine's screenshot at frame N).
+
+`Tests/Native/tools/native_client.sh [options] BUILD_DIR [-- game options]`
+runs one from the install: `-setCwd INSTALL` (the engine otherwise starts
+in its executable's directory, as on Windows; the first attempt without it
+threw at `Data\INI\Default\GameData`), `-win` unless `--fullscreen`, under
+bwrap with the whole file system as it is but the install bound read-only
+over itself and the scratch directory writable, HOME / XDG_* / TMPDIR in
+the scratch directory, Wayland's socket made an absolute WAYLAND_DISPLAY
+(the compositor's socket stays in the real runtime directory), the
+install's listing compared before and after. Options: `--generals`,
+`--install`, `--scratch`, `--audio openal`, `--cursor os|drawn`, `--frames`,
+`--screenshot`, `--hidden`, `--fullscreen`, `--no-sandbox` (refused while
+the install is writable). 77 without a display (unless `--hidden`) or the
+install.
+
+Intro movies: the native video player is `BinkVideoPlayer` over
+`BinkLoader`, which finds no `binkw32.dll` and opens nothing; the intro
+sequence (the EA logo, the sizzle movie) then plays no stream and the
+engine goes on to the shell: the runs below reach the menu in under 600
+frames from the start with the intro on (no `-nologo`). Needed for movies:
+the FFmpeg video player with an audio stream agreed with the OpenAL device
+(the handoff's Bink-handle blocker), not done.
+
+Real display: this machine has a Wayland session (Hyprland, a 3840 x 2160
+monitor at scale 1.5, NVIDIA RTX 3090). `native_client.sh` (default OS
+cursor, no audio) ran both games visibly: the window opened on the
+`wayland` video driver as an 800 x 600 floating window, the GL renderer
+"NVIDIA GeForce RTX 3090/PCIe/SSE2", the intro skipped as above, the main
+menu over the shell map, 30 frames a second (the engine's limit), the
+engine's own screenshot written into the scratch user data, a clean exit 0
+on the close request after 600 frames, the install unchanged. Screenshots
+of the screen itself (grim) were not possible: grim waits for the
+compositor's screen-capture permission (stopped, not pursued). What was not
+done on the display: real mouse and keyboard input (nothing was injected
+into the user's session), the OS cursor's look (only its bookkeeping is
+checked, under the offscreen driver), sound (OpenAL selected only with
+OpenAL Soft's null backend: `RTS_NATIVE_AUDIO=openal` ran 600 frames, the
+client reporting "OpenAL Soft"), full screen.
+
+### Step 5: the main menu natively
+
+The main menu works: the shell map's battle behind it, the menus' windows,
+buttons highlighted under the mouse, SOLO PLAY's group and back, the
+options menu, EXIT GAME. `checkMenu` (`native_retail_{zh,generals}_w3d_menu`,
+the driver's init mode with the shell map on, 300 frames) checks each by
+pushed SDL events and writes `w3d_menu*.png`. With the shell map the menu
+waits hidden for a mouse move of more than 20 pixels or a key
+(`MainMenuInput`, retail behaviour), which the test does first.
+
+What blocked or degrades the main menu natively, by priority, with the
+evidence:
+
+1. **Fixed: the shell map was off.** `CPUDetectClass::Init_Memory` left the
+   memory figures 0 natively (`#warning FIX Init_Memory()`), so
+   `GameLODManager`'s 256 MB check failed and set `m_shellMapOn` FALSE: the
+   menu showed over its static background, game mode GAME_NONE, 0
+   drawables (`checkMenu`'s report before the fix: "shell map off ...
+   memory passed 0 ... RAM 0 bytes"). A native shadow of cpudetect.cpp (one
+   line replaced, `patches/wwlib-cpudetect-memory`, the definition appended,
+   `wwlib-cpudetect.append`) takes them from sysconf, sysinfo and
+   /proc/meminfo; `native_cpu_detect` checks the total against sysconf
+   (failed before). After: GAME_SHELL, 357-386 drawables, the background
+   moving.
+2. **The detail level is Low.** The options menu shows Detail "Low" and
+   `GameLODManager`'s static level is LOW: `W3DShaderManager::getChipset`
+   finds no known chipset through the shim's adapter identifier, and
+   `getGPUPerformanceIndex` assumes the lowest for an unknown one. A player
+   can raise it in the options; the recommendation would need the shim to
+   report a chipset class (or the GL device's capabilities mapped to one).
+   Not changed.
+3. **Text is the shim's bitmap font.** Readable in the menus, but wider
+   than GDI's Arial: in the options menu "Alternate Mouse Setup" runs into
+   "Double Click Guard". A TrueType rasterizer behind the GDI calls
+   (stb_truetype) is the fix (section 12's list). Not done.
+4. **No sound by default.** OpenAL is selectable at run time; not listened
+   to.
+5. **No movies** (above): the intro and the menus' movie windows stay
+   empty.
+6. **"MISSING: 'GUI:CustomMission'"** in SOLO PLAY's group: a string the
+   engine's code asks for that the retail string tables lack; the same
+   with retail data on Windows (not a native gap).
+7. **Windowed only**; on a scaled Wayland output the 800 x 600 window is
+   scaled by the compositor (no high-density back buffer).
+
+The engine's errors on the way to the menu, from the debug sanitizer trees
+(assertions compiled; release builds print none), are the retail data's
+(init's INI warnings, e.g. Generals' `AngleX` / `AngularRateX` fields its
+particle table compiles out) and, on the shell maps, besides the asset
+kinds the skirmish already raised: W3DModelDraw's missing sub-objects (Zero
+Hour: `SubObject bombbike not found (GLAVehicleCombatBike)` 515 times,
+`turretfx01` of `Lazr_AmericaTankCrusader`; Generals: `turret` and
+`turretup01` of `GLARocketBuggyFullDebris`), LaserUpdate's missing
+`WeaponA01` bone of the Chinook (139), Drawable::validatePos's position
+mismatch for `PatriotBinaryDataStream` (112) and StateMachine's
+`checkfortransitionsnum is > 20` (26). The first two are data (added to the
+retail list); the last two are allowed in menu runs only
+(`kShellMapAssertions`, counted and reported: 60-132 a run), since nothing
+here shows whether a Windows debug build raises them too (open). Two
+engine-text sanitizer findings, both reads, the same machine code on
+Windows, suppressed for the client tests by name: GCC's vptr check in
+W3DGhostObject's `disableUVAnimations` (every texture mapper cast to
+`LinearOffsetTextureMapperClass` before its ID is asked; a ghost object with
+an `EnvironmentMapperClass`) and Clang's float-cast-overflow in
+`GadgetVerticalSliderSystem` (the options menu's empty list boxes: 0 / 0
+ticks converted to Int).
+
+### Test strength
+
+Hand mutants of the new code (build/b38-runs/mut/set_b38.py, each applied
+to the source, built at -O2, the tests that should see it run, reverted),
+23, all killed: the event loop (pumped through GLWindow only, which is
+step 1's fail-first: focus and motion never reach the engine; input not
+bound; the GL window's forward dropped; Windows' double-click radius
+replaced by SDL's; text input on for a hidden gadget; an adopted window
+destroyed; the forward skipped in SDL3Window), the cursor (no hot spot; the
+cursor changed between frames; shown while invisible; the texture's R and B
+swapped; the OS cursor not set; the direction ignored; no cursor text or
+tooltip), the cursor files (the mask ignored, rows not flipped, the hot
+spot's x and y swapped, a step boundary off by one, chunk sizes and
+sequence steps unchecked), the entry point (no close request: the client
+smoke test fails at its 300 s limit; RTS_NATIVE_AUDIO ignored) and the
+memory figures (0 again: `native_cpu_detect` and the menu test fail). Two
+survived the first round and got checks: the R/B swap (the cursors the
+engine shows over the map are white and green, alike in R and B: the
+attack cursor's texture is now read back against its file) and the
+direction (no scroll was tested: a right-button drag now checks the scroll
+cursor of its direction); before that round, the tooltip and the per-draw
+rule had no check either (added from reading the mutant list). The
+four mutation scripts' patterns still match (`--check`: render backend 37,
+D3D8 shim 195, WW3D2-native 24, GL 154, 0 wrong); none of the files they
+mutate changed in this batch, so they were not run again.
+
+### Windows text
+
+(Filled in after the run.)
+
+### Configurations run
+
+(Filled in after the run.)
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- What works end to end for a player (on this machine, by hand): starting
+  either game from the launcher, the intro skipped (no movies), the main
+  menu over the live shell map, the menus' buttons, highlights and
+  sub-menus, the options menu, EXIT GAME and the window's close button;
+  in a skirmish started by the test driver: selecting units with the
+  mouse, the command card, the radar, the wheel, the arrow keys, the
+  game's own cursors and tooltips. What does not, or was not tried: a
+  skirmish started from the menus by hand and played with a real mouse
+  and keyboard (only pushed events were used), text typed through an input
+  method, sound (no audio by default; OpenAL only into its null backend),
+  movies, full screen, high-density windows, the detail level (Low), the
+  retail font (the bitmap font's labels overlap in the options menu).
+- Not verified: real input devices, the OS cursor's look (SDL's animated
+  cursor on the display: its bookkeeping only), a screen capture of the
+  display (the compositor's permission), whether a Windows debug build
+  raises the two shell-map assertions in `kShellMapAssertions`, macOS,
+  Windows.
+- Next: renderer-backend-design.md, section 13, "Next step" (TrueType
+  text, the chipset class, FFmpeg movies with OpenAL, OpenAL by default,
+  full screen and high density, a skirmish by hand).

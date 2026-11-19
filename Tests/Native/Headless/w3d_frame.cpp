@@ -622,6 +622,11 @@ void resumeLogic()
 	s_paused = false;
 }
 
+std::vector<std::string> deviceProblems(const w3dnative::DeviceReport &r)
+{
+	return reportProblems(r);
+}
+
 int checkFrame()
 {
 	s_failures = 0;

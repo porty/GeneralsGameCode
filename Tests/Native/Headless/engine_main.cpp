@@ -328,9 +328,11 @@ const char *const kRetailAssertions[] = {
 	// Hour does not) and then updates it: MultiPlayerLoadScreen::processProgress
 	// finds no slot mapping. Windows -headless behaves the same.
 	"was passed in for Player",
-	// A Generals AI team template names the generic script "China Apply Anti Tank
-	// Attack Priority1"; SkirmishScripts.scb defines it without the "1".
+	// Generals AI team templates name the generic scripts "China Apply Anti Tank
+	// Attack Priority0" and "...1"; SkirmishScripts.scb defines it without the
+	// digit (the 0 seen by the W3D client's skirmish from the menus, batch 39).
 	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority1')",
+	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority0')",
 #endif
 };
 // The main menu's shell maps (the driver's init mode with the W3D client,

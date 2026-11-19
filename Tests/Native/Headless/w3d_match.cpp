@@ -179,6 +179,20 @@ void clickAt(int x, int y, Uint8 button = SDL_BUTTON_LEFT)
 	frames(2);
 }
 
+/// Engine frames until WINDOW lies inside the screen (the control bar slides
+/// in from below after a map loads); its centre then.
+ICoord2D onScreenCentre(GameWindow *window)
+{
+	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
+	framesUntilSeconds([&] {
+		Int x = 0, y = 0, w = 0, h = 0;
+		window->winGetScreenPosition(&x, &y);
+		window->winGetSize(&w, &h);
+		return x >= 0 && y >= 0 && x + w <= width && y + h <= height;
+	}, 30.0);
+	return centreOf(window);
+}
+
 /// A left click at the centre of the window NAME (looked up now); whether it
 /// was shown.
 bool clickNamed(const char *name)
@@ -367,7 +381,15 @@ void playSkirmish(int &waited)
 	lookAt(dozer);
 	selectObject(dozer);
 	check(selectedAlone(dozer), fmt("a left click on the dozer selects it (selected: %d)", int(TheInGameUI->getSelectCount())));
-	std::vector<CardButton> card = commandCard();
+	// The control bar switches to the dozer's context on a later frame.
+	std::vector<CardButton> card;
+	framesUntilSeconds([&] {
+		card = commandCard();
+		for (const CardButton &b : card)
+			if (b.command->getCommandType() == GUI_COMMAND_DOZER_CONSTRUCT)
+				return true;
+		return false;
+	}, 10.0);
 	note(fmt("the dozer's command card: %s", cardText(card).c_str()));
 	// The first construction the player can afford, preferring a power plant
 	// or a supply centre (no prerequisites).
@@ -386,7 +408,7 @@ void playSkirmish(int &waited)
 	const ThingTemplate *what = build->command->getThingTemplate();
 	const int structuresBefore = countLocal(KINDOF_STRUCTURE);
 	{
-		const ICoord2D c = centreOf(build->window);
+		const ICoord2D c = onScreenCentre(build->window);
 		note(fmt("click on the command %s (%s) at (%d, %d)", build->command->getName().str(), what->getName().str(), c.x, c.y));
 		clickAt(c.x, c.y);
 	}
@@ -408,7 +430,7 @@ void playSkirmish(int &waited)
 		if (!TheInGameUI->getPendingPlaceType())
 		{
 			selectObject(dozer);
-			const ICoord2D c = centreOf(build->window);
+			const ICoord2D c = onScreenCentre(build->window);
 			clickAt(c.x, c.y);
 		}
 		note(fmt("place %s at (%d, %d)", what->getName().str(), x, y));
@@ -444,7 +466,13 @@ void playSkirmish(int &waited)
 	{
 		lookAt(factory);
 		selectObject(factory);
-		card = commandCard();
+		framesUntilSeconds([&] {
+			card = commandCard();
+			for (const CardButton &b : card)
+				if (b.command->getCommandType() == GUI_COMMAND_UNIT_BUILD)
+					return true;
+			return false;
+		}, 10.0);
 		note(fmt("the command centre's command card: %s", cardText(card).c_str()));
 		const CardButton *unit = nullptr;
 		for (const CardButton &b : card)
@@ -466,7 +494,7 @@ void playSkirmish(int &waited)
 				return n;
 			};
 			const int before = count();
-			const ICoord2D c = centreOf(unit->window);
+			const ICoord2D c = onScreenCentre(unit->window);
 			note(fmt("click on the command %s (%s) at (%d, %d)", unit->command->getName().str(), unitType->getName().str(), c.x, c.y));
 			clickAt(c.x, c.y);
 			const bool trained = framesUntilSeconds([&] { return count() > before; }, 600.0, &waited);
@@ -483,16 +511,32 @@ void playSkirmish(int &waited)
 	{
 		lookAt(dozer);
 		selectObject(dozer);
+		check(selectedAlone(dozer), fmt("a left click on the dozer selects it again (selected: %d)", int(TheInGameUI->getSelectCount())));
 		const Coord3D from = *dozer->getPosition();
-		ICoord2D at = { 0, 0 };
-		screenOf(dozer, at);
-		const int x = at.x < width / 2 ? at.x + 200 : at.x - 200, y = at.y < height / 3 ? at.y + 100 : at.y - 100;
-		note(fmt("move the dozer: a click on the ground at (%d, %d)", x, y));
-		clickAt(x, y);
-		playLogic(150, 120.0);
-		const Coord3D to = *dozer->getPosition();
-		const double moved = std::hypot(double(to.x - from.x), double(to.y - from.y));
-		check(moved > 30.0, fmt("the dozer moves (%.0f world units in 150 logic frames)", moved));
+		// A ground point 150 world units away, in the first of eight
+		// directions that lies well inside the screen with nothing selectable
+		// on it (a click on the new structure would not move the dozer).
+		ICoord2D target = { -1, -1 };
+		for (int k = 0; k < 8 && target.x < 0; ++k)
+		{
+			Coord3D p = from;
+			p.x += Real(150.0 * std::cos(k * 0.785398));
+			p.y += Real(150.0 * std::sin(k * 0.785398));
+			ICoord2D s = { 0, 0 };
+			if (TheTacticalView->worldToScreen(&p, &s) && s.x > 60 && s.x < width - 60 && s.y > 60 && s.y < height * 2 / 3
+				&& TheTacticalView->pickDrawable(&s, FALSE, PICK_TYPE_SELECTABLE) == nullptr)
+				target = s;
+		}
+		check(target.x >= 0, fmt("a ground point near the dozer is on screen (%d, %d)", target.x, target.y));
+		if (target.x >= 0)
+		{
+			note(fmt("move the dozer: a click on the ground at (%d, %d)", target.x, target.y));
+			clickAt(target.x, target.y);
+			playLogic(150, 120.0);
+			const Coord3D to = *dozer->getPosition();
+			const double moved = std::hypot(double(to.x - from.x), double(to.y - from.y));
+			check(moved > 30.0, fmt("the dozer moves (%.0f world units in 150 logic frames)", moved));
+		}
 	}
 }
 
@@ -526,10 +570,18 @@ bool leaveMatch(int &waited)
 	if (!score)
 		return false;
 	frames(10);
-	if (!clickNamed("ScoreScreen.wnd:ButtonContinue"))
-		clickNamed("ScoreScreen.wnd:ButtonOk");
+	// A skirmish's score screen has OK (CONTINUE is multiplayer's): back to
+	// the skirmish setup, whose BACK returns to the main menu.
+	if (!clickNamed("ScoreScreen.wnd:ButtonOk"))
+		clickNamed("ScoreScreen.wnd:ButtonContinue");
+	const bool setup = framesUntilSeconds([] { return shownNamed("SkirmishGameOptionsMenu.wnd:ButtonBack") && settled(); }, 300.0, &waited);
+	check(setup, fmt("the score screen's OK returns to the skirmish setup (%s on top; %d frame(s))", topScreen().c_str(), waited));
+	if (!setup)
+		return false;
+	frames(10);
+	clickNamed("SkirmishGameOptionsMenu.wnd:ButtonBack");
 	const bool main = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonExit") && settled(); }, 300.0, &waited);
-	check(main, fmt("CONTINUE returns to the main menu (%s on top; %d frame(s))", topScreen().c_str(), waited));
+	check(main, fmt("its BACK returns to the main menu (%s on top; %d frame(s))", topScreen().c_str(), waited));
 	return main;
 }
 
@@ -563,7 +615,7 @@ int checkMatch(const char *kind)
 	playSkirmish(waited);
 	// More logic: a few minutes of game time in all (30 logic frames a second).
 	const char *env = std::getenv("RTS_W3D_MATCH_LOGIC_FRAMES");
-	const UnsignedInt total = env ? UnsignedInt(std::strtoul(env, nullptr, 10)) : 3600u;
+	const UnsignedInt total = env ? UnsignedInt(std::strtoul(env, nullptr, 10)) : 5400u;
 	const UnsignedInt played = TheGameLogic->getFrame() - startFrame;
 	if (played < total)
 	{
@@ -579,6 +631,14 @@ int checkMatch(const char *kind)
 	}
 	note(fmt("after %u logic frames: %d structure(s), %d unit(s), money %u", TheGameLogic->getFrame() - startFrame, countLocal(KINDOF_STRUCTURE),
 		countLocal(KINDOF_INFANTRY) + countLocal(KINDOF_VEHICLE), localPlayer() ? localPlayer()->getMoney()->countMoney() : 0));
+	{
+		const w3dnative::DeviceReport r = w3dnative::deviceReport();
+		std::string problems;
+		for (const std::string &p : deviceProblems(r))
+			problems += (problems.empty() ? "" : "; ") + p;
+		check(problems.empty(), fmt("the GL device through the menus and the match: %u frames, %u draws, %u texture uploads, %u GL errors%s%s",
+			r.frames, r.draws, r.textures, r.glErrors, problems.empty() ? "" : ": ", problems.c_str()));
+	}
 	if (!leaveMatch(waited))
 		return s_failures;
 	check(!TheGameEngine->getQuitting(), "the engine is not quitting before EXIT GAME");

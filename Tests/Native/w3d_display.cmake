@@ -128,8 +128,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # From the main menu into a skirmish and out again (batch 39;
   # Headless/w3d_match.cpp, checkMatch): the init mode, then SOLO PLAY,
   # SKIRMISH, START, the map loaded, a structure ordered by the dozer's
-  # command card, placed, built, a unit trained, the dozer moved, 3600 logic
-  # frames in all, the in-game menu's EXIT GAME, the score screen, the main
+  # command card, placed, built, a unit trained, the dozer moved, 5400 logic
+  # frames in all (three minutes of game time), the GL device's report, the in-game menu's EXIT GAME, the score screen, the main
   # menu's EXIT GAME, all by pushed SDL events at the engine's windows.
   add_test(NAME native_retail_${game}_w3d_match
    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>

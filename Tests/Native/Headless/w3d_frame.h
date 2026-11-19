@@ -10,8 +10,18 @@
 
 #include <string>
 
+namespace w3dnative
+{
+struct DeviceReport;
+}
+
 namespace w3dframe
 {
+
+/// What is wrong with a device report of frames drawn whole (checkFrame's
+/// verdict: draws refused, unsupported or lost, GL errors, debug messages,
+/// shader logs, failed programs, device counts); empty: nothing.
+std::vector<std::string> deviceProblems(const w3dnative::DeviceReport &r);
 
 /// The shim's GL window as ApplicationHWnd (hidden; SDL's offscreen driver
 /// and Mesa's llvmpipe through EGL unless RTS_W3D_ANY_DRIVER is set). False
@@ -80,8 +90,9 @@ int checkMenu();
 /// vs. the setup's AI), the map loaded; the dozer selected, a structure
 /// ordered from its command card, placed and built, a unit trained, the
 /// dozer moved; RTS_W3D_MATCH_LOGIC_FRAMES logic frames in all (default
-/// 3600: two minutes of game time); OPTIONS, EXIT GAME, YES, the score
-/// screen's CONTINUE, the main menu's EXIT GAME. Returns the failures.
+/// 5400: three minutes of game time); the GL device's report clean; OPTIONS,
+/// EXIT GAME, YES, the score screen's OK, the skirmish setup's BACK, the
+/// main menu's EXIT GAME. Returns the failures.
 int checkMatch(const char *kind);
 
 /// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the

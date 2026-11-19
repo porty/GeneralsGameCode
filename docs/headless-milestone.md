@@ -5583,6 +5583,10 @@ section 12). Not pushed, not reviewed.
 | 0536bd625 | The native client's unit outside the device library; the device probes count the native exclusions |
 | 71ed02dc9 | `WinPlatform.cpp`'s calls tested (a surviving hand mutant); the tie images must differ |
 | 70eeee500 | The engine's nothrow `operator new` / `delete` (a native shadow append); the W3D client's sanitizer findings; docs drafts |
+| 56fbf2c03 | The W3D client's two Clang float-cast-overflow findings suppressed by function (engine text) |
+| 942c55f3a | Docs: this record, the matrix, Windows text, section 12, the handoff |
+
+(Eight commits; the table had six until batch 37b.)
 
 ### Step 1: the real DX8Wrapper hydrant frame over GL
 
@@ -5864,3 +5868,231 @@ streams, the llvmpipe GL pins) hold in every tree.
   (its patterns are checked); batch 37's hand mutants neither.
 - Next: the review findings of batch 37; then the handoff's step 0 (input
   events and the cursor decision, Generals' client, a real display).
+
+## Batch 37b: the review fixes for batch 37 (2026-11-19)
+
+On a worktree branched from `port/64bit-review-fixes` at 09b2adfb3
+(batches 36c and 37 merged), branch `t3/w3d-frame-review-fixes`. Fable 5.2's
+and Astra's reviews of batch 37 (run against the unmerged branch) found four
+medium and six low findings; each is fixed with a check that fails on the
+old code (a planted negative fixture, the old file, or a hand mutant of the
+fix: build/r37-runs/mut, each applied, built at -O2, run, reverted). Only
+native-only files (the D3D8 shim, the GL device, `W3DNativeDevice`, native
+shadow patches), `Tests/Native` and docs changed. HOME, XDG_* and TMPDIR in
+build/r37-runs/home; the retail installs only read. Not pushed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| d2946c8bf | Native shadows: the particle angle through `Int`, the money counter's `%hs` as `%s`; `ubsan_w3d_client.supp` cleaned, ASan's printf check on |
+| 03a5ac857 | The shim's GL window: position from SDL, quit requests, joinable threads, a device must not outlive its window |
+| 5a406cdc2 | The mirror's getters compared; the hydrant GL test's trilinear and background self-tests |
+| a5692bad9 | The W3D frame test: reference grid, the control bar waited for, CRCs against the headless skirmish, the device report asserted, quit, adapter size, the screenshot thread |
+| a4507e625 | A skip without GL exits 77 (it aborted); hardware drivers inside the isolation |
+| (these docs) | this record, section 12, the handoff, platform status |
+
+### The findings and their fixes
+
+1. **(Fable medium, Astra P2) The frame check passed nearly anything but a
+   flat frame.** `w3d_frame.cpp` now compares the frame with a committed
+   grid of 16 x 12 per-cell means (`Tests/Native/Data/
+   w3d_frame_reference_{1500,300}.txt`, 50 x 50 pixels a cell): every
+   compared cell within 12 per channel on llvmpipe, 24 on any other driver
+   (documented in the file). Masked (a cell more than half masked is not
+   compared): the debug frame counter and wall clock at the top left, the
+   clock at the top right, and the general's star button. The last one is
+   the 984 pixels in rows 400-499 Fable saw differ between two runs: the
+   button blinks once a second of client frames (`ControlBar::getStarImage`
+   adds the frame pacer's update time, which the driver never advances: a
+   fixed 1/30 s a frame), so its phase follows the number of client frames,
+   which the control bar's wait (below) makes depend on real time. With the
+   masks two runs are identical (largest cell difference 0.0), at full speed
+   and slowed (one llvmpipe thread on one core at nice 19). A permanent
+   self-test inside the check rejects nine frames, each with many cells out
+   (300 frames: gradient 192 of 192 cells, R/B swapped 176, inverted 192,
+   mirrored 68, upside down 164, noise 192, the control bar's band replaced
+   by the terrain rows above it 62, the UI missing (the band at the clear
+   colour) 64, and a real frame of the map's loading screen 192: kept by a
+   window-service hook at the 20th loading step,
+   `w3dnative::setServiceHook`). Before: the old check accepted all of these
+   but the loading screen (Fable's and Astra's measurements); hand mutants of
+   the new check (tolerance 1000, every pixel masked) are killed.
+2. **(Fable medium, Astra) The control bar's slide-in raced the frame
+   count.** After its frames the driver pauses logic
+   (`GameLogic::setGamePaused`; the logic frame, and so the CRCs and the
+   units, stay those of the frames: checked) and updates the client until
+   the bar is shown and its `AnimateWindowManager` reports the slide
+   finished, at most 120 s (`RTS_W3D_UI_WAIT_SECONDS`) and 20,000 client
+   frames (`RTS_W3D_UI_WAIT_FRAMES`), then draws one more frame. At 300
+   frames at -O2 the bar is still sliding when the frames end; the wait
+   takes 571 client frames (4.0 s). A second ctest,
+   `native_retail_zh_w3d_frame_300`, runs 300 frames with its own reference;
+   both pass at full speed and slowed (above), and with the bar hidden
+   (`RTS_W3D_FRAME_HIDE_CONTROL_BAR=1`, wait 5 s) the run fails twice: the
+   bar never reported finished, and 149 cells differ (without the bar the 3D
+   view takes the whole height). Mutants killed: no wait (the image check),
+   no pause (logic moved from 299 to 829 while waiting), readiness ignoring
+   the animation.
+3. **(Fable medium) The W3D client's logic CRCs were printed, not
+   compared.** Both drivers write a skirmish's "crc: frame N" lines to
+   `RUN_DIR/crc.txt`; `--crc-reference PATH` (a file, or the newest crc.txt
+   below a directory) makes the engine fail on any line that differs, any
+   frame missing from the reference, or fewer than 3 compared. The frame
+   tests take the headless skirmish's (`native_retail_zh_skirmish`, now also
+   the setup of fixture `retail_zh_skirmish_crcs`): 15 of 15 equal (frames
+   0-1400) and 3 of 3 (0-200). A deliberate render-dependent logic change
+   (W3DDisplay::draw taking one logic random value a frame) fails at frame 0
+   (0xB5979434 against 0x68BCB52F).
+4. **(Fable medium) The particle angle's undefined conversion.**
+   `(uint8)(angle * 255.0f / (2.0f * PI))` with a negative angle is
+   undefined; a native shadow patch (`w3dparticlesys-angle`, Windows file
+   unchanged, its hash recorded in `Data/native_shadow.txt`) converts
+   through `Int`: VC6's `__ftol` and x86's value (angle -pi: 129) on every
+   target. `native_shadow_particle_angle` (every tree) compiles the shadow's
+   and the original's expression with `-fsanitize=float-cast-overflow` over
+   17 angles (negative, zero, positive, whole turns, -4000.5): the shadow
+   gives the x86 / VC6 byte for each with no report; the original is
+   reported (checked: with the shadow equal to the original the test fails).
+   Its suppression is gone from `ubsan_w3d_client.supp`; with the patch
+   reverted the Clang ASan run reports `-1.28275 is outside the range of
+   representable values of type 'unsigned char'` (W3DParticleSys.cpp:274).
+   The other four suppressions were re-verified by removing each: in the
+   Clang tree `GadgetListBoxSetListLength` (null source, GadgetListBox.cpp:
+   2507) and `W3DPowerDraw` (-inf to int, W3DControlBar.cpp:168 and 249)
+   fail without theirs; `TRoadPt` and `LightEnvironmentClass::
+   InputLightStruct` are GCC-only (Clang copies the trivially copyable
+   structs without loading the bools): GCC ASan tree, below. The
+   float-to-integer casts of the 95 native W3D units (`(uint8)`,
+   `(UnsignedByte)`, `(BYTE)`, `(WORD)`, `(UnsignedShort)`, `(UnsignedInt)`
+   of a float expression; 106 casts to narrow or unsigned types looked at):
+   W3DShroud's nine (level 0-255 times a colour over 255: in range),
+   W3DDisplay's two `(UnsignedInt)(seconds * 62500)` (constant positive
+   windows), W3DDisplay.h's `(UnsignedShort)ticks` (an integer, clamped
+   first); only `W3DTreeBuffer::xfer`'s `(UnsignedInt)tree.m_sinkFramesLeft`
+   (a Real that can be negative: a toppled tree's sink count decrements
+   past 0) can be out of range, on the version-1 save path only, where the
+   value is overwritten by the load (no effect; not changed).
+5. **(Fable low, Astra P2) The device report was printed, not asserted.**
+   `reportProblems` is the verdict: every attempted draw issued, none
+   invalid, unsupported or with unsupported states, lost or refused into a
+   locked target, no budget refusal or allocation failure (added to
+   `DeviceReport`), no GL error, debug message, shader log, failed program
+   or refused transfer, one device for the window and Direct3DCreate8's
+   16 x 16. A permanent self-test gives it 15 spoiled reports, one counter
+   each (among them 500 attempted, 0 issued, 500 unsupported): all
+   rejected. Mutants dropping the issued, unsupported-state, budget,
+   allocation or adapter-size test are killed by it.
+6. **(Fable low, Astra P2) The mirror answered getters from GL alone.**
+   `render_mirror.h` compares renderState, textureStageState, transform,
+   viewport, backBuffer, depthBuffer, renderTarget, depthStencil,
+   textureDesc, textureLevels, levelExtent, bufferDesc and status across its
+   devices (a mismatch line with both values); exempt and listed: identity,
+   caps, display modes, formats, available memory, and the primary's own
+   context loss (a secondary reporting a loss the primary does not is a
+   mismatch). `native_render_mirror` (software devices only, every tree with
+   the render backend) has a lying secondary per getter and Astra's case
+   ("renderState(7): primary 1 (0x1), secondary 3735928559 (0xdeadbeef)");
+   against the old header 14 of its checks fail. The hydrant GL tests pass
+   with the comparison (no backend-independent answer differs between GL
+   and software); the message at ww3d2_render.cpp names what is compared.
+7. **(Fable low) The hydrant GL test's promised self-test.** The planted
+   model pixels are planted in the trilinear frame too, a background pixel
+   moved by 1 in either frame must be seen outside the model, and the
+   trilinear frame's ten tie images must each differ from it. Mutants of
+   the outside count (default frame only, trilinear only) are killed.
+8. **(Fable low, Astra P2) ScreenToClient ignored the window's position.**
+   The HWND starts at the SDL window's position and follows its moves
+   (`SDL_EVENT_WINDOW_MOVED`, and what SDL answers at each pump: SDL 3.4
+   sends a hidden window no move event) without calling its listener
+   (`d3d8shim::setWindowPosition`); `ScreenToClient` for a GL window's HWND
+   asks SDL at the call. Before: SDL_SetWindowPosition(window, 123, 45),
+   then SDL's origin converted gave (-357, -315) here (the HWND still at
+   its first position), now (0, 0); `native_d3d8_shim_gl_window` checks it
+   before and after a pump, a point inside, and a pushed move event (the
+   listener not called). Mutants killed: the shim position only, no sync,
+   the move through SetWindowPos.
+9. **(Fable low) Quit dropped.** `GLWindow::handleEvent` counts
+   SDL_EVENT_QUIT and the window's close request (`quitRequests`); the
+   native engine's `serviceWindowsOS` turns a new one into WndProc's
+   WM_CLOSE (MSG_META_DEMO_INSTANT_QUIT in a match, else quitting). Checked
+   in the window test (pushed quit; a close request for the window counts,
+   one for another window does not) and at the end of the frame tests (no
+   request during the run; a pushed quit gives MSG_META_DEMO_INSTANT_QUIT).
+   No other input is wired (the next batch).
+10. **(Fable low) Smaller.**
+    - The GL device keeps a foreign `SDL_Window *` without owning it:
+      GL.h and GLWindow.h say the device goes first, `rb::glDevicesOnWindow`
+      counts holders and `~GLWindow` aborts with a message while one holds
+      it (checked by a forked child; mutants of the count killed).
+    - Direct3DCreate8's adapter device was desktop-sized: the desktop mode is
+      now the configuration's mode list and the adapter device 16 x 16 (the
+      frame tests assert it: references unchanged).
+    - `ubsan_w3d_client.supp`: its own header, only the client's entries;
+      the renderer's vptr entries are read from `ubsan_ww3d2.supp` (the test's
+      file is the two concatenated at configure time).
+    - `ASAN_OPTIONS=check_printf=0` is gone: the money counter's debug log
+      (`CountUpTransition::init`) prints `%s` natively (a shadow patch,
+      `transitions-countup-log`); with the patch reverted ASan warns
+      ("AddressSanitizer: WARNING: unexpected format specifier in printf
+      interceptor: %hs") and the test fails.
+    - `w3dgameclient-devices.new` no longer says SDL3Window feeds the mouse.
+    - CreateThread's threads are joinable: `d3d8shim::joinPlatformThreads`
+      (the native client's window teardown, before the memory manager goes;
+      an atexit handler too), finished ones joined as new ones start. The
+      frame tests take a screenshot before the teardown and require its
+      thread joined and its file written after it; without the join the
+      file was not yet written there (0 found, 1 thread left).
+    - WW3D2's `asset_report.txt` (debug builds, at exit, to the working
+      directory): the link tests run in their scratch directories; the W3D
+      driver's launching process reports nothing (it loads no asset). After
+      the tests no `asset_report.txt` outside the tests' scratch
+      directories.
+    - The batch 37 record's commit table listed six of its eight commits.
+11. **Found while fixing: a skip without GL aborted.** The driver returned
+    77 with the memory manager and WinMain's state still set up; the
+    exit-time destructors aborted (134), so a machine without GL failed the
+    test instead of skipping it. Fixed (WinMain's teardown first);
+    `native_retail_zh_w3d_frame_no_gl` requires 77 under SDL's dummy driver.
+12. **Found: W3DScreenshot's path natively.** The screenshot is written as
+    `<user data>/Screenshots\sshot_<time>.png`, a file name with a
+    backslash (engine text builds the path with `\\`; `CreateDirectory`
+    made nothing). Not changed (engine text, a later step of the platform
+    layer); the test looks for the file by name.
+
+### Drivers
+
+`RTS_W3D_ANY_DRIVER=1 SDL_VIDEO_DRIVER=offscreen` with glvnd's vendor file
+(the -O2 tree): with it the driver's bwrap box now binds the GPU's device
+nodes (`/dev/dri`, NVIDIA's; before, NVIDIA's EGL found no device inside the
+box). Both frame tests pass on NVIDIA (RTX 3090, 615.78.08; largest cell
+difference 0.3 against the llvmpipe grid) and radeonsi (Mesa 26.2.5, the
+Ryzen 9 9950X3D's iGPU; 0.2): within llvmpipe's own 12, far within the
+other drivers' 24. llvmpipe: 0.0.
+
+### Test strength
+
+Hand mutants of the new code (build/r37-runs/mut/set_*.py, each built at -O2
+or in the Clang ASan tree, run, reverted): the GL window 9 (one survived
+until the test pushed a move event), the hydrant self-tests 2, the CRC
+comparison 1, the frame test 10, the native engine 3 (the thread join
+survived until the frame tests took a screenshot), the suppressions and
+shadows 6 (2 equivalent in Clang: GCC-only findings, checked in the GCC
+tree): all killed. The mutation scripts' patterns: `--check` render
+backend 37, D3D8 shim 195, WW3D2-native 24, GL 154, 0 wrong. RESULTS-MUTANTS
+
+### Windows text
+
+RESULTS-WINDOWS
+
+### Configurations run
+
+RESULTS-MATRIX
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- Not verified: the map frame against the software device, Generals'
+  client, a display, input (only quit is taken), sound.
+- Next: the handoff's step 0 (input events and the cursor decision,
+  Generals' client, a real display).

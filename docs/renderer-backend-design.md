@@ -12,7 +12,8 @@ backend, section 11, behind its own default-off option), batch 36b
 (its review fixes and its merge after 35/35b, section 11), batch 36c (the
 review fixes for 36b, section 11) and batch 37 (the engine's rendering path
 on GL in an SDL3 window, section 12), written in parallel from the same
-commit and merged one after the other. The
+commit and merged one after the other, and batch 37b (the review fixes for
+batch 37, section 12). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
@@ -2257,7 +2258,7 @@ model through `WW3DAssetManager`, `WW3D::Begin_Render` / `Render` /
 `End_Render`) with the shim's device a **mirror** (`Tests/Native/
 render_mirror.h`): one set of calls drives a GL device (the primary, whose
 answers the shim gets) and software devices (secondaries, each answer
-compared). A lock hands out the primary's pointer; at the unlock the locked
+compared: since batch 37b every backend-independent getter's too). A lock hands out the primary's pointer; at the unlock the locked
 rows (whole 4x4 blocks for DXT) or bytes are copied into each secondary's
 lock (both backends keep the same CPU storage layout); render targets
 written through a lock would make the images dependent and are counted
@@ -2274,8 +2275,10 @@ shader log or failed transfer; the GL frame and the trilinear second frame
 against the software frames: at most 2600 pixels differ, each by at most 2
 per channel, 0 identified ties allowed, none outside the model (the clear is
 exact), the silhouettes equal; a planted-pixel self-test (seven model
-pixels' red moved by 128 must come out unexplained); each tie image differs
-from the software frame. Where `GL_RENDERER` is llvmpipe the GL frame is
+pixels' red moved by 128 must come out unexplained, in each of the two
+frames since batch 37b, and a background pixel moved by 1 in either frame
+must be seen outside the model); each tie image of each frame differs
+from its software frame. Where `GL_RENDERER` is llvmpipe the GL frame is
 pinned (`retail_{zh,generals}_ww3d2_gl_*`; elsewhere the tolerance alone
 decides).
 
@@ -2323,9 +2326,16 @@ in `lostDraws`) and not presented (the shim's `Present` answers before the
 device; the device's `present()` and back buffer upload refuse too). `WinPlatform.cpp` answers the Win32 calls the shim had
 declared only for the platform layer: `GetAsyncKeyState` (SDL's keyboard
 state), `GetCursorPos` / `ScreenToClient` (SDL's global mouse position, the
-shim's window position), `CreateThread` / `CloseHandle` (detached POSIX
-threads; only handles `CreateThread` made are accepted); `SetCursor` stays
-declared only (its caller, W3DMouse, is not built natively).
+window's position: SDL's at the call for a GL window's HWND since batch
+37b), `CreateThread` / `CloseHandle` (POSIX threads, joinable since batch
+37b: `d3d8shim::joinPlatformThreads`; only handles `CreateThread` made are
+accepted); `SetCursor` stays declared only (its caller, W3DMouse, is not
+built natively). Batch 37b also has the HWND start at the SDL window's
+position and follow its moves without the listener, counts SDL quit and
+close requests (`GLWindow::quitRequests`; the engine's factory turns a new
+one into WM_CLOSE's exit request), and documents and checks that a GL device
+presenting into a window is released before it (`rb::glDevicesOnWindow`;
+the window's destructor aborts with a message otherwise).
 
 Tests: `native_d3d8_shim_gl_window` (hidden window, SDL's offscreen
 driver, llvmpipe): the adapter's device on its own window, its caps the GL
@@ -2386,11 +2396,10 @@ driver, llvmpipe, a debug GL device). `native_retail_zh_w3d_frame` starts a
 skirmish on Tournament Desert (America against the brutal AI, as the
 headless skirmish) and runs 1500 `GameEngine::update` frames; the last
 frame's back buffer is written as `w3d_frame.png` in the run directory and
-checked for structure, not pixels: the GL device made by W3DDisplay drew
-and presented, no GL error, debug message, shader log, failed program,
-refused transfer or invalid draw; at least 1000 colours, under half the
-pixels near black, at least 36 of 48 cells (8 x 6) with 16 or more colours,
-and the control bar's band drawn (6 of the 8 bottom cells). At -O2 the run
+(batch 37b, below) compared with a committed grid of per-cell means. As
+batch 37 checked it (structure, not pixels: colours, darkness, detail per
+cell, the control bar's band) the check passed red/blue swapped, inverted,
+mirrored, noise and gradient frames; it failed only flat ones. At -O2 the run
 takes 15 s: 3177 frames presented (the loading screen draws most of
 them), 295,832 draws, all issued, 17 generated programs, 3553 texture
 uploads, 328 MiB charged; the frame has 79,381 colours, 6.2 % near black,
@@ -2414,9 +2423,12 @@ failures of the whole path, in the order they would matter to a player):
    rasterizer is the next step for text).
 4. No sound: `AudioManagerDummy` (the OpenAL device exists in the platform
    layer but is not created by this engine yet).
-5. The control bar slides in on a timer of real time: after 300 frames
-   (4 s at -O2) it was not drawn yet, after 1500 (15 s) it is; the
-   headless driver runs frames as fast as it can.
+5. The control bar slides in after a delay of real time
+   (`ShowControlBar(FALSE)`: `AnimateWindowManager`, 500 ms, then per
+   client frame), and the general's star button blinks per client frame:
+   after 300 frames at -O2 the bar is still sliding. Since batch 37b the
+   driver pauses logic after its frames and updates the client until the
+   animation reports finished (below).
 6. Caps report no shaders, so the engine takes its fixed-function terrain,
    water and tree paths (section 8's risk for W3DTreeBuffer and W3DWater:
    not looked at in this frame, which has neither water nor trees in
@@ -2443,17 +2455,70 @@ failures of the whole path, in the order they would matter to a player):
   append, `headless-milestone.md`, batch 37).
 - **The adapter's device is a second GL context** (Direct3DCreate8 asks the
   factory for one); harmless, but it holds a hidden window and a context
-  for the process's life.
+  for the process's life. Since batch 37b it is 16 x 16 (the desktop's mode
+  is the configuration's mode list; it was desktop-sized).
 
 ### Not verified
 
 A display (everything ran hidden on SDL's offscreen driver), real input,
 the window resized at run time with its presented image (offscreen driver),
 a real driver reset (simulated with the device's hook), the map frame
-against the software device (the brief asked for structure; the mirror of
-step 1 could carry it, at the cost of a second full set of textures),
-hardware drivers for the map frame, performance (no GL state cache yet),
-Windows.
+against the software device (the mirror of step 1 could carry it, at the
+cost of a second full set of textures; the frame is compared with its own
+llvmpipe reference grid since batch 37b), performance (no GL state cache
+yet), Windows. Hardware drivers for the map frame: run by hand in batch
+37b (NVIDIA, radeonsi: within 0.3 per channel of the llvmpipe grid).
+
+### The review fixes (batch 37b)
+
+Fable 5.2's and Astra's reviews of batch 37 (`headless-milestone.md`, batch
+37b, has each finding, its fix and the check that failed before it):
+
+- **The map frame against a reference.** `Headless/w3d_frame.cpp` compares
+  the frame with a committed grid of 16 x 12 per-cell means
+  (`Tests/Native/Data/w3d_frame_reference_{1500,300}.txt`): every compared
+  cell within 12 per channel on llvmpipe, 24 on any other driver (measured:
+  NVIDIA 0.3, radeonsi 0.2, at most); masked: the debug counters and wall
+  clock at the top left, the clock at the top right and the general's star
+  button (it blinks per client frame). Run to run the masked frame is
+  identical (0.0), at full speed and slowed (one llvmpipe thread on one
+  core at nice 19). A permanent self-test rejects a gradient, R/B swapped,
+  inverted, mirrored, upside down and noise frames, the control bar
+  replaced by terrain rows, the UI missing and a real frame of the map's
+  loading screen (kept by a window-service hook during the load).
+- **UI readiness.** After its frames the driver pauses logic (the logic
+  frame, and so the CRCs and units, stay those of the frames) and updates
+  the client until the control bar's `AnimateWindowManager` reports the
+  slide finished (at most 120 s and 20,000 frames), then draws one more
+  frame. 300 frames pass at full speed (571 client frames, 4 s of waiting)
+  and slowed; a hidden bar fails (`RTS_W3D_FRAME_HIDE_CONTROL_BAR`).
+  `native_retail_zh_w3d_frame_300` runs 300 frames, the main test 1500.
+- **Logic determinism.** Both drivers write a skirmish's "crc: frame N"
+  lines to `RUN_DIR/crc.txt`; the frame tests require the headless
+  skirmish (a CTest fixture) and fail on a CRC line that differs or is
+  missing (`--crc-reference`): frames 0-1400 (1500 frames) and 0-200 (300)
+  equal the headless engine's. A W3DDisplay::draw taking a logic random
+  value fails them.
+- **The device report** is asserted whole: every draw issued, none
+  invalid, unsupported (draws or states), lost or refused into a locked
+  target, no budget refusal or allocation failure, no GL error; one device
+  for the window and Direct3DCreate8's adapter device 16 x 16; each counter
+  with a fixture report the verdict must reject.
+- **The mirror device** compares every backend-independent getter across
+  its devices (render_mirror.h lists them and the exempt ones: identity,
+  caps, modes, formats, memory, the primary's own context loss);
+  `native_render_mirror` tests it with a lying secondary per getter.
+- **The particle angle**: a native shadow of `W3DParticleSys.cpp` converts
+  through `Int` (VC6's and x86's value; a negative float to `uint8`
+  directly is undefined, GCC on arm64 gives 0); its UBSan suppression is
+  gone; `native_shadow_particle_angle` compiles the expression with
+  `-fsanitize=float-cast-overflow`. The other float-to-integer conversions
+  of the device layer's units were looked at (headless-milestone.md).
+- **Smaller**: the money counter's debug log's `%hs` is `%s` natively (a
+  shadow; ASan's printf check is on again for the client), WW3D2's
+  `asset_report.txt` of debug runs stays in the tests' scratch directories,
+  a skip without GL exits 77 (it aborted), and with `RTS_W3D_ANY_DRIVER`
+  the isolation binds the GPU's device nodes.
 
 ### Next step (recommended)
 

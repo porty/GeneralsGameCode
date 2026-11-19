@@ -25,7 +25,9 @@ this one at 6f45ee534), batch 36c (the review fixes for 36b, on a worktree
 from 6f45ee534) and batch 37 (the engine's rendering path on the GL device
 in an SDL3 window, on the side branch `t3/engine-gl-window-render` from
 6f45ee534), written in parallel and both merged into this branch
-afterwards (36c first, then 37 with `git merge --no-ff`; not pushed). Read
+afterwards (36c first, then 37 with `git merge --no-ff`; not pushed), and
+batch 37b (the review fixes for batch 37, on the worktree branch
+`t3/w3d-frame-review-fixes` from 09b2adfb3; not pushed, not merged). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -392,6 +394,23 @@ written as a PNG and checked for structure. Missing for a player: input
 events (nothing feeds the SDL3 devices yet), the W3D cursor, TrueType text,
 sound (dummy audio). Not reviewed (Fable 5.2's and Astra's reviews pending).
 
+Batch 37b (branch `t3/w3d-frame-review-fixes` from 09b2adfb3, 2026-11-19;
+`headless-milestone.md`, batch 37b; renderer-backend-design.md, section 12,
+"The review fixes"): Fable 5.2's and Astra's findings on batch 37 fixed,
+each with a check that fails on the old code. The W3D frame is compared
+with a committed grid of per-cell means (llvmpipe +-12, other drivers +-24;
+HUD clocks and the blinking general's star masked; nine rejected fixtures,
+a real loading-screen frame among them); logic pauses after the frames
+while the client waits for the control bar's slide-in (300 frames pass,
+`native_retail_zh_w3d_frame_300`); the client's logic CRCs must equal the
+headless skirmish's (`--crc-reference`, a fixture); the GL device report is
+asserted with a fixture per counter; the mirror compares its getters; the
+particle angle is a native shadow (`(uint8)(Int)`, its UBSan suppression
+gone); the shim's window follows SDL's position, counts quit requests (the
+engine's WM_CLOSE), joins its threads and outlives its devices; a skip
+without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
+llvmpipe grid. Not reviewed.
+
 Batches 36c and 37 merged (2026-11-19; `headless-milestone.md`, "Batches
 36c and 37 merged"): 36c on this branch, then 37 merged with
 `git merge --no-ff` (e1e80b5f0); only documents conflicted. Batch 37's
@@ -400,6 +419,12 @@ say so (the shim's lost frame reaches neither GL nor the window, the
 engine's recovery and the map frame lose or refuse no draw).
 
 Batches, newest first (details in `headless-milestone.md`):
+
+- 37b (2026-11-19, branch `t3/w3d-frame-review-fixes`): the batch 37
+  review fixes (Fable 5.2, Astra): the frame's reference grid, the control
+  bar's readiness, the CRCs against the headless engine, the device report,
+  the mirror's getters, the particle shadow, the window's position, quit,
+  threads and device lifetime.
 
 - The merge of 36c and 37 (2026-11-19): 36c on this branch, then 37
   merged (`git merge --no-ff`); only documents conflicted.
@@ -623,9 +648,10 @@ and Unicode output against the original EA code.
   a screen or a network peer (the renderer runs natively over the shim's
   software device and, since batch 37, the GL device on llvmpipe in a hidden
   window on SDL's offscreen driver: one retail model compared with the
-  software device, one retail map drawn by W3DDisplay and checked for
-  structure only; NVIDIA and radeonsi run by hand, outside llvmpipe's
-  tolerances by rounding). The SDL3 and OpenAL devices (batch 26) ran only
+  software device, one retail map drawn by W3DDisplay and compared with
+  its own llvmpipe reference grid since batch 37b, not with the software
+  device; NVIDIA and radeonsi run by hand: the model outside llvmpipe's
+  tolerances by rounding, the map within 0.3 of the grid). The SDL3 and OpenAL devices (batch 26) ran only
   under SDL's dummy video driver and OpenAL Soft's loopback and null
   backends; no real display, keyboard, mouse, sound card or input method was
   used, the mixed output was never compared with Miles', and no client entry
@@ -806,11 +832,12 @@ estimates) are still the best starting scope. Reasonable ordering:
 ## Suggested next steps
 
 0. Renderer: batches 36c and 37 are merged into this branch
-   (`headless-milestone.md`, "Batches 36c and 37 merged"). Pending: the
-   findings of Fable 5.2's and Astra's reviews of batch 37 (run against
-   the unmerged branch `t3/engine-gl-window-render`), to be fixed on top
-   of the merge; unreviewed too: batches 32, 34b, 35b, 36b, 36c and the
-   35/35b merge (`git log 336f51e23..` for that merge's own commits). Then,
+   (`headless-milestone.md`, "Batches 36c and 37 merged"); the findings of
+   Fable 5.2's and Astra's reviews of batch 37 are fixed in batch 37b
+   (branch `t3/w3d-frame-review-fixes`, to be reviewed and merged: a
+   fast-forward while this branch has not moved). Unreviewed: batches 32,
+   34b, 35b, 36b, 36c, 37b and the 35/35b merge (`git log 336f51e23..` for
+   that merge's own commits). Then,
    on the client (renderer-backend-design.md, section 12, "Next step"):
    input events: `SDL3Window` adopting the shim's GL window
    (`D3D8Shim/GLWindow.h`) so that its events reach the SDL3 keyboard and
@@ -832,7 +859,12 @@ estimates) are still the best starting scope. Reasonable ordering:
    (llvmpipe through SDL's offscreen driver; a program creating many GL
    devices holds `SDL_GL_LoadLibrary`); the W3D client needs
    `RTS_BUILD_SDL3_DEVICE` too (`native_w3d_engine`,
-   `native_retail_zh_w3d_frame`: its PNG stays in its run directory).
+   `native_retail_zh_w3d_frame` and `_300`: the PNG, the observed grid
+   `w3d_frame_grid.txt` and the loading-screen fixture stay in the run
+   directory; after a deliberate change to the frame, look at the PNG and
+   copy the grid over `Tests/Native/Data/w3d_frame_reference_<frames>.txt`
+   keeping its header; `RTS_W3D_ANY_DRIVER=1` with glvnd's vendor file runs
+   it on a hardware driver).
    After any change, keep the mutation scripts' patterns current (a mutant
    whose pattern no longer matches must be updated, not dropped):
    `python3 -I Tests/Native/tools/render_backend_mutants.py` (the backend),

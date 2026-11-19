@@ -12,7 +12,8 @@
 # left out unless --long is given: -LE '^long$' is added, or joined to the
 # -LE given ('(LABEL)|^long$'); with -L LABEL both apply. Tests labelled
 # "display" (the native client shown on the session's display, batch 38) are
-# left out the same way unless --display is given.
+# left out the same way unless --display is given ('^long$|^display$' by
+# default).
 #
 # Each tree's full output is kept in BUILD_DIR/ctest-matrix.log. A tree counts
 # as failed when a test failed, when ctest itself exited nonzero (whatever the
@@ -34,11 +35,12 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ $# -gt 0 ] || { echo "$usage"; exit 2; }
-if [ $long -eq 0 ]; then
-	exclude=${exclude:+($exclude)|}'^long$'
-fi
-if [ $display -eq 0 ]; then
-	exclude=${exclude:+($exclude)|}'^display$'
+# The labels left out, joined (the -LE given in parentheses when joined).
+left=
+[ $long -eq 1 ] || left='^long$'
+[ $display -eq 1 ] || left=${left:+$left|}'^display$'
+if [ -n "$left" ]; then
+	exclude=${exclude:+($exclude)|}$left
 fi
 # ctest over TREE with the label options (a function: its own positional
 # parameters, so labels with spaces or regex characters stay one word).

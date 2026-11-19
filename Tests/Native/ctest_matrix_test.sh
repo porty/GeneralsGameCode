@@ -56,10 +56,13 @@ labels() {	# labels NAME EXPECTED-ARGS OPTION...
 		echo "ctest_matrix_test: $name: ok"
 	fi
 }
-labels "long tests left out by default" "-LE|^long\$|"
-labels "--long runs them" "" --long
-labels "-LE joined" "-LE|(retail)|^long\$|" -LE retail
-labels "-L beside" "-L|thread|-LE|^long\$|" -L thread
-labels "-LE with --long" "-LE|retail|" -LE retail --long
+labels "long and display tests left out by default" "-LE|^long\$|^display\$|"
+labels "--long runs them" "-LE|^display\$|" --long
+labels "--display runs those" "-LE|^long\$|" --display
+labels "--long --display: none left out" "" --long --display
+labels "-LE joined" "-LE|(retail)|^long\$|^display\$|" -LE retail
+labels "-L beside" "-L|thread|-LE|^long\$|^display\$|" -L thread
+labels "-LE with --long" "-LE|(retail)|^display\$|" -LE retail --long
+labels "-LE with --long --display" "-LE|retail|" -LE retail --long --display
 [ $fail -eq 0 ] && echo "ctest_matrix_test: ok" && rm -rf "$t"
 exit $fail

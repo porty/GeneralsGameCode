@@ -3543,9 +3543,12 @@ bool imageFuzz(Kind kind, uint64_t seed, uint32_t &worstOver, std::string &what)
 	// magnification sampler).
 	// Not on cube maps: textureGrad takes GL's own cube level of detail (the
 	// direction's derivatives projected on the face), where both devices'
-	// own approximate it from the derivatives' x and y.
+	// own approximate it from the derivatives' x and y. Not with a POINT mip
+	// filter: the level is the driver's own on this path, and hardware
+	// rounds one near k + 0.5 otherwise than llvmpipe (NVIDIA and radeonsi:
+	// 49 pixels of seed 9 took the other level).
 	for (uint32_t s = 0; s < stages; ++s)
-		if (r.below(3) == 0 && st[s].minF == TEXF_LINEAR && texs[st[s].tex].type != TextureType::Cube)
+		if (r.below(3) == 0 && st[s].minF == TEXF_LINEAR && st[s].mip != TEXF_POINT && texs[st[s].tex].type != TextureType::Cube)
 			st[s].minF = TEXF_ANISOTROPIC;
 	Image img[2];
 	for (int i = 0; i < 2; ++i)

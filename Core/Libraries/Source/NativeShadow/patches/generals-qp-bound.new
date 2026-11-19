@@ -1,0 +1,1 @@
+	while (*src && i<1023 && c < reinterpret_cast<unsigned char *>(dest) + sizeof(dest) - 1)	// native shadow (batch 39): the buffer's end

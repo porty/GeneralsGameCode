@@ -1,0 +1,103 @@
+
+// native shadow (batch 39): the Unicode forms over UTF-16 units, as Zero Hour's
+// QuotedPrintable.cpp has them since the port (GeneralsMD/.../QuotedPrintable.cpp,
+// commit 731d3146b; the same code, which this shadow repeats). The forms above
+// (renamed, unused) step through the string's memory two bytes per character,
+// right for the 2-byte Windows WideChar only: natively (4-byte WideChar) the
+// encoder wrote every other byte pair of a 4-byte character and the decoder
+// packed two UTF-16 units into one 32-bit character (e.g. "AB" as U+00420041),
+// so the map cache's display names (INIMapCache.cpp) became characters above
+// U+FFFF, and Generals' skirmish menu crashed in the font's Unicode table
+// (FontCharsClass::Get_Char_Data) on its first map name. Now the encoded text
+// and the decoded characters are those of Windows (WideCharWire.h: a character
+// above U+FFFF is a surrogate pair, as Windows holds it), checked against the
+// Windows reference by native_quoted_printable_generals. The decoder stops where
+// its buffer ends (the original wrote past it for long input).
+#include "Common/WideCharWire.h"
+
+#include <vector>
+
+AsciiString UnicodeStringToQuotedPrintable(UnicodeString original)
+{
+	static char dest[1024 + 3];
+	std::vector<unsigned char> units;
+	LegacyUnicode::encodeReplacing(original.str(), original.getLength(), units);
+	units.push_back(0);
+	units.push_back(0);
+	const unsigned char *src = &units[0];
+	int i=0;
+	while ( !(src[0]=='\0' && src[1]=='\0') && i<1021 )
+	{
+		for (int half = 0; half < 2; ++half)
+		{
+			if (!isalnum(*src))
+			{
+				dest[i++] = MAGIC_CHAR;
+				dest[i++] = intToHexDigit((*src)>>4);
+				dest[i++] = intToHexDigit((*src)&0xf);
+			}
+			else
+			{
+				dest[i++] = *src;
+			}
+			src ++;
+		}
+	}
+	dest[i] = '\0';
+
+	return dest;
+}
+
+UnicodeString QuotedPrintableToUnicodeString(AsciiString original)
+{
+	static WideCharWire::Unit dest[1024];
+
+	unsigned char *c = reinterpret_cast<unsigned char *>(dest);
+	// Room for the terminating unit (two bytes) after the last decoded byte.
+	const unsigned char *const end = reinterpret_cast<unsigned char *>(dest) + sizeof(dest) - 2;
+	const unsigned char *src = reinterpret_cast<const unsigned char *>(original.str());
+
+	while (*src && c < end)
+	{
+		if (*src == MAGIC_CHAR)
+		{
+			if (src[1] == '\0')
+			{
+				// string ends with MAGIC_CHAR
+				break;
+			}
+			*c = hexDigitToInt(src[1]);
+			src++;
+			if (src[1] != '\0')
+			{
+				*c = *c<<4;
+				*c = *c | hexDigitToInt(src[1]);
+				src++;
+			}
+		}
+		else
+		{
+			*c = *src;
+		}
+		src++;
+		c++;
+	}
+
+	// Fixup odd-length strings
+	if ((c-(unsigned char *)dest)%2 == 0)
+	{
+		*c = '\0';
+		c++;
+	}
+
+	*c = 0;
+
+	// (After an odd number of bytes the last unit has a 0 high byte and the text
+	// runs on to the next 0 unit in the buffer, as in the original.)
+	Int units = 0;
+	while (units < Int(ARRAY_SIZE(dest)) && dest[units] != 0)
+		++units;
+	std::vector<WideChar> text;
+	WideCharWire::decode(reinterpret_cast<const unsigned char *>(dest), units, text);
+	return UnicodeString(&text[0]);
+}

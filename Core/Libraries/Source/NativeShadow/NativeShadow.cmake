@@ -37,6 +37,8 @@
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
+#   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
+#                       UTF-16 units (Zero Hour's copy has them)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -107,6 +109,18 @@ rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
 # a warning (batch 37b: the W3D client's test no longer turns that check off).
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
+# Generals' QuotedPrintable.cpp (batch 39): its Unicode forms stepped through a
+# 4-byte WideChar two bytes at a time (Zero Hour's copy was ported, this one
+# not): the map cache's display names decoded into characters above U+FFFF and
+# the skirmish menu's font crashed on them. The two forms renamed (unused) and
+# Zero Hour's UTF-16 versions appended.
+rts_shadow_dir(generals_qp "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine/Source/Common/System" "${rts_shadow_root}/generals/GameEngineSystem")
+rts_shadow_patch(generals_qp QuotedPrintable.cpp 1 generals-qp-encode)
+rts_shadow_patch(generals_qp QuotedPrintable.cpp 1 generals-qp-decode)
+# (Its decoders never counted their output: QuotedPrintableToAsciiString wrote
+# past its 1024 bytes for long input. Bounded, as Zero Hour's.)
+rts_shadow_patch(generals_qp QuotedPrintable.cpp 2 generals-qp-bound)
+rts_shadow_append(generals_qp QuotedPrintable.cpp generals-qp)
 # The W3D game client's keyboard and mouse (batch 37): the platform layer's.
 # Its include root, GameEngineDevice/Include, reaches the directory by a path
 # ("W3DDevice/GameClient/W3DGameClient.h"): the shadow root before it.

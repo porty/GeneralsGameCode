@@ -184,6 +184,22 @@ rts_native_engine_test(native_quoted_printable_test)
 add_test(NAME native_quoted_printable
  COMMAND native_quoted_printable_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
 set_tests_properties(native_quoted_printable PROPERTIES TIMEOUT 30)
+# Generals' own copy (Generals/Code/GameEngine/Source/Common/System), the same
+# reference (batch 39: its 4-byte WideChar form decoded the map cache's
+# display names into characters above U+FFFF, and the skirmish menu's font
+# crashed on them; a native shadow carries Zero Hour's UTF-16 units).
+if(TARGET native_engine_generals)
+ add_library(native_headless_startup_generals STATIC Headless/headless_startup.cpp)
+ rts_native_like_gameengine(native_headless_startup_generals g_gameengine)
+ target_include_directories(native_headless_startup_generals PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ target_link_libraries(native_headless_startup_generals PUBLIC native_engine_generals)
+ add_executable(native_quoted_printable_generals_test quoted_printable.cpp)
+ rts_native_like_gameengine(native_quoted_printable_generals_test g_gameengine)
+ target_link_libraries(native_quoted_printable_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
+ add_test(NAME native_quoted_printable_generals
+  COMMAND native_quoted_printable_generals_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
+ set_tests_properties(native_quoted_printable_generals PROPERTIES TIMEOUT 30)
+endif()
 
 
 # The phase 1 platform devices (Core/GameEngineDevice/PlatformDevices.cmake:

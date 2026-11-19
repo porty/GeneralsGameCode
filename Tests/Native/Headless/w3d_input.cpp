@@ -368,12 +368,48 @@ int checkInput()
 		return s_failures;
 	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
 
-	// --- Focus (WM_ACTIVATEAPP / WM_SETFOCUS): the hidden window has none --------
-	const bool activeBefore = TheGameEngine->isActive();
-	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
-	frames(2);
-	check(!activeBefore && TheGameEngine->isActive() && window->hasFocus(),
-		fmt("focus gained: the engine becomes active (before %d, after %d)", int(activeBefore), int(TheGameEngine->isActive())));
+	// --- Focus (WM_ACTIVATEAPP / WM_SETFOCUS) ----------------------------------
+	if (window->hasFocus())
+	{
+		// A window focused from its creation (RTS_W3D_SHOWN_WINDOW: shown, as
+		// the client's): SDL3Window took that focus before the engine existed
+		// and SDL sends no event for it, so the engine must be told when it
+		// is made (WinMain's CreateGameEngine: setIsActive(isWinMainActive)).
+		// Review of batch 38: the engine stayed inactive, and the quit menu
+		// (canOpenQuitMenu) could not open in a match.
+		check(TheGameEngine->isActive(),
+			fmt("a window focused from its creation: the engine is active from the start (focus %d, active %d)", int(window->hasFocus()),
+				int(TheGameEngine->isActive())));
+		// Esc (MSG_META_OPTIONS) opens the quit menu, Esc again closes it.
+		pushKey(SDL_SCANCODE_ESCAPE, true);
+		pushKey(SDL_SCANCODE_ESCAPE, false);
+		frames(4);
+		const bool opened = TheInGameUI->isQuitMenuVisible();
+		const bool openedSettled = framesUntilSeconds([] { return !TheTransitionHandler || TheTransitionHandler->isFinished(); }, 30.0);
+		pushKey(SDL_SCANCODE_ESCAPE, true);
+		pushKey(SDL_SCANCODE_ESCAPE, false);
+		frames(2);
+		const bool closed = !TheInGameUI->isQuitMenuVisible();
+		// (Closing the quit menu resumes a single player game: logic is paused
+		// again at once for the checks that follow, as settleUi paused it;
+		// the menu's closing transition runs on real time.)
+		if (TheGameLogic && !TheGameLogic->isGamePaused())
+			TheGameLogic->setGamePaused(TRUE, FALSE, FALSE);
+		const bool closedSettled = framesUntilSeconds([] { return !TheTransitionHandler || TheTransitionHandler->isFinished(); }, 30.0);
+		check(opened && closed && openedSettled && closedSettled,
+			fmt("Esc opens the in-match quit menu (%d) and closes it again (%d; its transitions finished: %d, %d)", int(opened), int(closed),
+				int(openedSettled), int(closedSettled)));
+		frames(2);
+	}
+	else
+	{
+		// The hidden window has none: the focus gained makes the engine active.
+		const bool activeBefore = TheGameEngine->isActive();
+		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
+		frames(2);
+		check(!activeBefore && TheGameEngine->isActive() && window->hasFocus(),
+			fmt("focus gained: the engine becomes active (before %d, after %d)", int(activeBefore), int(TheGameEngine->isActive())));
+	}
 
 	// --- Double clicks: Windows' rules (500 ms, a 4 x 4 pixel box), as SDL's
 	// hints (SDL counts clicks for device events; pushed ones carry their own).

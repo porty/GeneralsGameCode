@@ -560,7 +560,11 @@ bool createWindow(std::string &why)
 	// Data/render_backend_gl.lsan.supp) can name it.
 	SDL_InitSubSystem(SDL_INIT_VIDEO);
 	SDL_GL_LoadLibrary(nullptr);
-	if (!w3dnative::createAppWindow(800, 600, true, true, &why))
+	// RTS_W3D_SHOWN_WINDOW=1: the window shown (on SDL's offscreen driver
+	// nothing appears on a display; the window has the focus from its
+	// creation, as the client's: checkInput's focused path).
+	const bool shown = std::getenv("RTS_W3D_SHOWN_WINDOW") != nullptr;
+	if (!w3dnative::createAppWindow(800, 600, !shown, true, &why))
 		return false;
 	w3dnative::setServiceHook(serviceHook);
 	return true;

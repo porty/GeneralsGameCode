@@ -175,10 +175,18 @@ rb::GLDevice *currentGLDevice()
 
 } // namespace
 
-// WinMain.cpp's factory, which GameMain calls.
+// WinMain.cpp's factory, which GameMain calls. As WinMain's: the engine may
+// not have existed when the window got the focus (SDL3Window takes the
+// window's focus when it adopts it, before the engine is made, and SDL sends
+// no event for a focus the window already has), so it is told the current
+// focus state (WinMain: engine->setIsActive(isWinMainActive)). Without it
+// the engine stayed inactive and the in-match quit menu could not open
+// (canOpenQuitMenu; the review of batch 38).
 GameEngine *CreateGameEngine()
 {
-	return NEW W3DNativeGameEngine;
+	W3DNativeGameEngine *engine = NEW W3DNativeGameEngine;
+	engine->setIsActive(g_input && g_input->hasFocus());
+	return engine;
 }
 
 namespace w3dnative

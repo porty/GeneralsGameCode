@@ -102,8 +102,13 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_property(TEST native_retail_${game}_skirmish APPEND PROPERTY FIXTURES_SETUP retail_${game}_skirmish_crcs)
   foreach(frames 1500 300)
    set(name native_retail_${game}_w3d_frame)
+   set(shown "")
    if(NOT frames EQUAL 1500)
     set(name native_retail_${game}_w3d_frame_${frames})
+    # The 300-frame run's window is shown (SDL's offscreen driver: nothing on
+    # a display), focused from its creation as the client's: checkInput's
+    # focused path (the engine active from the start, the quit menu).
+    set(shown "RTS_W3D_SHOWN_WINDOW=1;")
    endif()
    add_test(NAME ${name}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
@@ -111,7 +116,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
      --crc-reference ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_skirmish)
    set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
     FIXTURES_REQUIRED retail_${game}_skirmish_crcs
-    ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
+    ENVIRONMENT "${shown}RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
     FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   endforeach()
   # The main menu over the retail data (batch 38; Headless/w3d_input.cpp,

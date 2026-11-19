@@ -12,6 +12,7 @@
 #include "Common/FunctionLexicon.h"
 #include "Common/ModuleFactory.h"
 #include "Common/Radar.h"
+#include "Common/TerrainTypes.h"
 #include "Common/ThingFactory.h"
 #include "GameClient/Display.h"
 #include "GameClient/DisplayStringManager.h"
@@ -115,7 +116,15 @@ public:
 	virtual WorldHeightMap* getLogicHeightMap() override { return m_logicHeightMap; }
 	virtual WorldHeightMap* getClientHeightMap() override { return nullptr; }
 	virtual void getTerrainColorAt( Real x, Real y, RGBColor *pColor ) override { pColor->red = pColor->green = pColor->blue = 0.0f; }
-	virtual TerrainType *getTerrainTile( Real x, Real y ) override { return nullptr; }
+	// As W3DTerrainVisual: the terrain type of the logic height map's tile under
+	// the point. BuildAssistant::isLocationLegalToBuild refuses construction on a
+	// type with RestrictConstruction (the retail INI has none).
+	virtual TerrainType *getTerrainTile( Real x, Real y ) override
+	{
+		if( m_logicHeightMap == nullptr )
+			return nullptr;
+		return TheTerrainTypes->findTerrain( m_logicHeightMap->getTerrainNameAt( x, y ) );
+	}
 	virtual void enableWaterGrid( Bool enable ) override {}
 	virtual void setWaterGridHeightClamps( const WaterHandle *waterTable, Real minZ, Real maxZ ) override {}
 	virtual void setWaterAttenuationFactors( const WaterHandle *waterTable, Real a, Real b, Real c, Real range ) override {}

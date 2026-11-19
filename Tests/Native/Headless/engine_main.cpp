@@ -1467,6 +1467,37 @@ int checkMap()
 		bridgeSection = matched && left == "NVBRIDGE.BRIDGE_LEFT01" && std::fabs(mtx.Get_X_Translation() - 2.0f) < 1e-5f;
 	}
 	check(bridgeSection, "the bridge's left section is found with the prefix growing per match, as W3DBridgeBuffer does");
+
+	// The terrain visual's answers the logic reads (batch 40), as W3DTerrainVisual
+	// gives them: the tile under a point names its terrain type (BuildAssistant's
+	// RestrictConstruction check); the raw heights are the logic height map's,
+	// addressed without the border; setRawMapHeight only lowers; the ground the
+	// terrain logic reports follows (TerrainLogic::flattenTerrain under a new
+	// structure, createCraterInTerrain). Last: the height is put back directly.
+	if (TheTerrainVisual != nullptr && TheTerrainVisual->getLogicHeightMap() != nullptr)
+	{
+		TerrainType *tile = TheTerrainVisual->getTerrainTile(35.0f, 40.0f);
+		std::printf("map: terrain tile at (35, 40): %s\n", tile ? tile->getName().str() : "none");
+		check(tile != nullptr && tile == TheTerrainTypes->findTerrain("NativeGrass"),
+			"the terrain visual names the map's terrain type under a point");
+		const ICoord2D grid = { 3, 4 };
+		const Real gx = grid.x * MAP_XY_FACTOR, gy = grid.y * MAP_XY_FACTOR;
+		const Int sample = mapHeightSample(grid.x + kMapBorder, grid.y + kMapBorder);
+		const Int raw = TheTerrainVisual->getRawMapHeight(&grid);
+		TheTerrainVisual->setRawMapHeight(&grid, sample + 10);
+		const Int raised = TheTerrainVisual->getRawMapHeight(&grid);
+		TheTerrainVisual->setRawMapHeight(&grid, 4);
+		const Int lowered = TheTerrainVisual->getRawMapHeight(&grid);
+		const Real ground = TheTerrainLogic->getGroundHeight(gx, gy);
+		std::printf("map: raw height at grid (%d, %d): %d (expected %d), %d after raising to %d, %d after lowering to 4, "
+			"ground %g\n", grid.x, grid.y, raw, sample, raised, sample + 10, lowered, ground);
+		check(raw == sample, "getRawMapHeight reads the logic height map without the border");
+		check(raised == sample && lowered == 4, "setRawMapHeight lowers a height and never raises one");
+		check(ground == 4 * MAP_HEIGHT_SCALE, "the terrain logic's ground follows a lowered raw height");
+		TheTerrainVisual->getLogicHeightMap()->setRawHeight(grid.x + kMapBorder, grid.y + kMapBorder, sample);
+	}
+	else
+		check(false, "the terrain visual has a logic height map");
 	return failures;
 }
 #endif

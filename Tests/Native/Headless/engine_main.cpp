@@ -58,6 +58,13 @@
 //   "crc: frame FRAME" (Tests/Native/tools/replay_object_check.py), and its
 //   terrain alignment's inputs and transform ("align:" lines, bit patterns).
 //   FRAME is a number >= 0; a playback that ends before it fails the run.
+//   With --skirmish, the "crc: frame N" lines are also written to
+//   RUN_DIRECTORY/crc.txt; --crc-reference PATH (a crc.txt, or a directory:
+//   the newest crc.txt below it, as the headless skirmish test leaves) fails
+//   the run when any of this run's CRC lines differs from that run's for the
+//   same frame, when a frame of this run is not in it, or when fewer than 3
+//   were compared (the W3D client's logic against the headless engine's:
+//   rendering must not change the simulation; batch 37b).
 //   --asset-baseline FILE: with --data, the asset errors the retail data is
 //   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
 //   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
@@ -69,6 +76,7 @@
 #include "Reference/xfer_crc_inputs.h"
 #if defined(RTS_NATIVE_W3D_CLIENT)
 #include "W3DNativeDevice/W3DNativeClient.h"
+#include "WW3D2/assetstatus.h"
 #include "w3d_frame.h"
 #else
 #include "HeadlessDevice/HeadlessW3D.h"
@@ -147,6 +155,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -1509,6 +1518,64 @@ Int s_skirmishSeed = kSkirmishSeed;	///< --seed
 bool s_aiVsAi = false;					///< --ai-vs-ai
 bool s_continueAfterMismatch = false;	///< --continue-after-mismatch
 Int s_dumpObjectsAt = -1;				///< --dump-objects-at FRAME (replays)
+std::string s_crcReference;				///< --crc-reference FILE (resolved by the outer driver)
+std::vector<std::pair<UnsignedInt, UnsignedInt>> s_crcLines;	///< a skirmish's "crc: frame N" lines (frame, CRC)
+
+/// The skirmish's CRC lines as RUN_DIR/crc.txt, and against --crc-reference.
+/// Returns the failures.
+int finishCrcs()
+{
+	int failures = 0;
+	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
+	if (runDir)
+	{
+		const std::string path = std::string(runDir) + "/crc.txt";
+		FILE *f = std::fopen(path.c_str(), "wx");
+		bool ok = f != nullptr;
+		for (size_t i = 0; f && i < s_crcLines.size(); ++i)
+			ok = std::fprintf(f, "crc: frame %u 0x%08X\n", s_crcLines[i].first, s_crcLines[i].second) > 0 && ok;
+		ok = f && std::fclose(f) == 0 && ok;
+		std::printf("crc: %zu line(s) written to %s%s\n", s_crcLines.size(), path.c_str(), ok ? "" : " (FAILED to write)");
+		if (!ok)
+			++failures;
+	}
+	if (s_crcReference.empty())
+		return failures;
+	std::map<UnsignedInt, UnsignedInt> reference;
+	{
+		FILE *f = std::fopen(s_crcReference.c_str(), "r");
+		unsigned frame = 0, crc = 0;
+		while (f && std::fscanf(f, " crc: frame %u 0x%x", &frame, &crc) == 2)
+			reference[frame] = crc;
+		if (f)
+			std::fclose(f);
+	}
+	int compared = 0, differing = 0, missing = 0;
+	for (const auto &line : s_crcLines)
+	{
+		const auto it = reference.find(line.first);
+		if (it == reference.end())
+		{
+			std::printf("crc: FAIL: frame %u (0x%08X) is not in the reference %s\n", line.first, line.second, s_crcReference.c_str());
+			++missing;
+		}
+		else if (it->second != line.second)
+		{
+			std::printf("crc: FAIL: frame %u: 0x%08X, the reference 0x%08X\n", line.first, line.second, it->second);
+			++differing;
+		}
+		else
+			++compared;
+	}
+	std::printf("crc: %d of %zu line(s) equal the reference's (%zu lines, %s), %d differ, %d missing\n", compared, s_crcLines.size(),
+		reference.size(), s_crcReference.c_str(), differing, missing);
+	if (differing != 0 || missing != 0 || compared < 3)
+	{
+		std::printf("crc: FAIL: the logic CRCs are not the reference run's (at least 3 compared, none differing)\n");
+		++failures;
+	}
+	return failures;
+}
 
 // SkirmishGameOptionsMenu's start (skirmish setup, then reallyDoStart) without
 // the menu: two slots (the idle local player and a brutal AI, which attacks it,
@@ -2242,6 +2309,25 @@ CriticalSection critSec1, critSec2, critSec3, critSec4;
 
 } // namespace
 
+/// PATH if it is a file; else the newest crc.txt below the directory PATH
+/// (empty: none).
+std::string newestCrcFile(const std::string &path)
+{
+	std::error_code ec;
+	if (fs::is_regular_file(path, ec))
+		return fs::absolute(path, ec).string();
+	std::string newest;
+	fs::file_time_type when;
+	for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec))
+		if (it->path().filename() == "crc.txt" && it->is_regular_file(ec))
+		{
+			const fs::file_time_type t = it->last_write_time(ec);
+			if (newest.empty() || t > when)
+				newest = fs::absolute(it->path(), ec).string(), when = t;
+		}
+	return newest;
+}
+
 int main(int argc, char **argv)
 {
 	// Line buffered: a crash in the exit-time destructors must not lose the report.
@@ -2300,6 +2386,23 @@ int main(int argc, char **argv)
 			}
 			s_dumpObjectsAt = Int(value), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		}
+		else if (std::strcmp(argv[i], "--crc-reference") == 0 && i + 1 < argc)
+		{
+			// The outer driver resolves it (a directory: its newest crc.txt) to
+			// an absolute file before the engine runs in another directory.
+			if (run)
+				s_crcReference = argv[++i];
+			else
+			{
+				s_crcReference = newestCrcFile(argv[++i]);
+				if (s_crcReference.empty())
+				{
+					std::printf("engine: FAIL: --crc-reference %s: no crc.txt there (did the headless skirmish test run?)\n", argv[i]);
+					return 2;
+				}
+			}
+			extra.push_back("--crc-reference"), extra.push_back(s_crcReference);
+		}
 		else if (std::strcmp(argv[i], "--asset-baseline") == 0 && i + 1 < argc)
 		{
 			// Absolute: the engine process runs in another directory.
@@ -2315,6 +2418,13 @@ int main(int argc, char **argv)
 
 	if (!run)
 	{
+#if defined(RTS_NATIVE_W3D_CLIENT)
+		// The launching process loads no asset: its WW3D2 asset report (debug
+		// builds write asset_report.txt to the working directory at exit,
+		// AssetStatusClass) is off; the engine's process writes its own in
+		// its run directory.
+		AssetStatusClass::Peek_Instance()->Enable_Reporting(false);
+#endif
 		if (s_dumpObjectsAt >= 0 && replay.empty())
 		{
 			std::printf("engine: FAIL: --dump-objects-at needs --replay\n");
@@ -2705,16 +2815,28 @@ int main(int argc, char **argv)
 		// REPLAY_CRC_INTERVAL frames), as the replay records it.
 		if (!skirmish.empty() && TheGameLogic->isInGame() && TheGameLogic->getFrame() > 0
 			&& (TheGameLogic->getFrame() - 1) % REPLAY_CRC_INTERVAL == 0)
+		{
 			std::printf("crc: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
+			if (s_crcLines.empty() || s_crcLines.back().first != TheGameLogic->getFrame() - 1)
+				s_crcLines.emplace_back(TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
+		}
 	}
 	if (engineFrames > 0)
 		std::printf("engine: %d GameEngine::update frame(s) ran\n", engineFrames);
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// The frame the client drew last, in the game (before the skirmish's
-	// checks leave it): written as a PNG into the run directory and checked
-	// for structure (w3d_frame.h), with what the GL device did.
-	const int frameFailures = engineFrames > 0 ? w3dframe::checkFrame() : 0;
+	// checks leave it), once the control bar has slid in (logic paused
+	// meanwhile): written as a PNG into the run directory and checked
+	// against the reference grid (w3d_frame.h), with what the GL device did.
+	int frameFailures = 0;
+	if (engineFrames > 0)
+	{
+		frameFailures += w3dframe::settleUi();
+		frameFailures += w3dframe::checkFrame();
+		w3dframe::resumeLogic();
+	}
 #endif
+	const int crcFailures = skirmish.empty() ? 0 : finishCrcs();
 	int replayFailures = 0;
 	if (!replay.empty())
 		replayFailures = playReplay(AsciiString(replay.c_str()), UnsignedInt(frames));
@@ -2753,6 +2875,15 @@ int main(int argc, char **argv)
 			TheRecorder->getReplayDir().str());
 	}
 
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// Last, the engine still there: a screenshot's saving thread started, and
+	// an SDL quit is WinMain's WM_CLOSE.
+	if (engineFrames > 0)
+	{
+		frameFailures += w3dframe::startScreenshot();
+		frameFailures += w3dframe::checkQuit();
+	}
+#endif
 #if !defined(RTS_NATIVE_W3D_CLIENT)
 	const int frameFailures = 0;
 	if (s_retail && headless::w3d::isInitialized())
@@ -2780,6 +2911,9 @@ int main(int argc, char **argv)
 	TheVersion = nullptr;
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	w3dframe::destroyWindow();
+	// Joined there, before the memory manager goes (the thread allocates).
+	if (engineFrames > 0)
+		frameFailures += w3dframe::checkScreenshotJoined();
 #endif
 	DebugSetCrashHandler(nullptr);
 	// WaterSettings[] is a static array whose strings the water INI filled: release
@@ -2821,6 +2955,11 @@ int main(int argc, char **argv)
 	if (frameFailures != 0)
 	{
 		std::printf("engine: FAIL: %d frame check(s)\n", frameFailures);
+		++failures;
+	}
+	if (crcFailures != 0)
+	{
+		std::printf("engine: FAIL: %d CRC check(s)\n", crcFailures);
 		++failures;
 	}
 	if (s_unexpectedAssertions != 0)

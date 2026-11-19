@@ -39,13 +39,29 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp CONTENT "${rts_ubsan_renderer}${rts_ubsan_client}" @ONLY)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp)
- # A retail skirmish map drawn by W3DDisplay: the frame written as a PNG in the
- # run directory and checked for structure (Headless/w3d_frame.cpp), the GL
- # device without errors. 77 without the install, bwrap or a GL context.
- add_test(NAME native_retail_zh_w3d_frame
-  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
-   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame skirmish ${rts_retail_map} 1500)
- set_tests_properties(native_retail_zh_w3d_frame PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
-  ENVIRONMENT "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
-  FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ # A retail skirmish map drawn by W3DDisplay: Tournament Desert, the frame
+ # after FRAMES engine frames and the control bar's slide-in (logic paused
+ # meanwhile; Headless/w3d_frame.cpp) written as a PNG in the run directory
+ # and checked against a reference grid of per-cell means
+ # (Data/w3d_frame_reference_FRAMES.txt; llvmpipe's tolerance, a looser one
+ # elsewhere), the GL device's report, the logic CRCs against the headless
+ # skirmish's run of the same map and seed (its crc.txt: the fixture), an SDL
+ # quit as WM_CLOSE. 1500 frames: the CRCs of frames 0-1400 compared; 300:
+ # the control bar has not slid in when the frames end at full speed (the
+ # wait decides). 77 without the install, bwrap or a GL context.
+ set_property(TEST native_retail_zh_skirmish APPEND PROPERTY FIXTURES_SETUP retail_zh_skirmish_crcs)
+ foreach(frames 1500 300)
+  set(name native_retail_zh_w3d_frame)
+  if(NOT frames EQUAL 1500)
+   set(name native_retail_zh_w3d_frame_${frames})
+  endif()
+  add_test(NAME ${name}
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame_${frames} skirmish ${rts_retail_map} ${frames}
+    --crc-reference ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_skirmish)
+  set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+   FIXTURES_REQUIRED retail_zh_skirmish_crcs
+   ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference_${frames}.txt;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ endforeach()
 endif()

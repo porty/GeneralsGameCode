@@ -1,6 +1,7 @@
 // The native W3D client's driver (engine_main.cpp built with
-// RTS_NATIVE_W3D_CLIENT, batch 37): the application window before the engine,
-// and the drawn frame checked after its frames. Compiled like the game engine.
+// RTS_NATIVE_W3D_CLIENT, batch 37; review fixes batch 37b): the application
+// window before the engine, and the drawn frame checked after its frames.
+// Compiled like the game engine.
 #pragma once
 
 #include <string>
@@ -10,16 +11,47 @@ namespace w3dframe
 
 /// The shim's GL window as ApplicationHWnd (hidden; SDL's offscreen driver
 /// and Mesa's llvmpipe through EGL unless RTS_W3D_ANY_DRIVER is set). False
-/// (WHY) without a GL window or context: the run skips (77).
+/// (WHY) without a GL window or context: the run skips (77). Also installs
+/// the engine's window-service hook that keeps one frame of the map's
+/// loading screen (a negative fixture of the frame check).
 bool createWindow(std::string &why);
 void destroyWindow();
 
+/// After the game's frames: logic paused (the logic frame, and so the CRCs,
+/// stay those of the frames run), the client updated until the control bar
+/// has slid in (its animation reports finished: AnimateWindowManager), at
+/// most RTS_W3D_UI_WAIT_SECONDS of real time (default 120) and
+/// RTS_W3D_UI_WAIT_FRAMES updates (default 20000), then one more frame.
+/// Returns the failures (the bar never appearing is one).
+/// RTS_W3D_FRAME_HIDE_CONTROL_BAR=1 hides the bar first (a negative run: it
+/// must fail).
+int settleUi();
+/// Logic resumed (after checkFrame).
+void resumeLogic();
+
 /// The back buffer of the last frame W3DDisplay drew: written as
-/// RUN_DIRECTORY/w3d_frame.png (the driver's run directory) and checked for
-/// structure, not pixels: the GL device drew and presented without a GL
-/// error or a refused draw, and the image is a scene (many colours, not
-/// mostly black, detail across the screen, the control bar drawn). Returns
-/// the failures.
+/// RUN_DIRECTORY/w3d_frame.png and checked: what the GL device did (every
+/// draw issued, none refused, unsupported, lost or failed; no GL error;
+/// Direct3DCreate8's adapter device 16 x 16) and the image against a
+/// reference grid of per-cell means (RTS_W3D_FRAME_REFERENCE, a file of
+/// Tests/Native/Data), with the HUD clock masked. Permanent self-tests: the
+/// device-report verdict rejects a fixture per counter, and the image check
+/// rejects transformed frames (gradient, R/B swap, inverted, mirrored,
+/// upside down, noise, the control bar replaced by terrain rows, the UI
+/// missing) and the loading screen's frame. Returns the failures.
 int checkFrame();
+
+/// WinMain's WM_CLOSE through SDL: no quit request so far; then an
+/// SDL_EVENT_QUIT pushed and the engine's serviceWindowsOS run: the engine
+/// asks to quit (MSG_META_DEMO_INSTANT_QUIT, or quitting outside a match).
+/// Returns the failures. Run last (the engine is told to quit).
+int checkQuit();
+
+/// A screenshot taken (W3DScreenshot saves it on a thread of its own, through
+/// the shim's CreateThread) just before the teardown; after destroyWindow:
+/// that thread was joined (none left) and the file written. Each returns the
+/// failures.
+int startScreenshot();
+int checkScreenshotJoined();
 
 } // namespace w3dframe

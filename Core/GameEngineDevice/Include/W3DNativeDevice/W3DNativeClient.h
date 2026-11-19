@@ -34,6 +34,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -52,9 +53,18 @@ bool createAppWindow(int width, int height, bool hidden, bool debugDevice = fals
 /// Forgets ApplicationHWnd and destroys the window (after the engine's
 /// teardown released the device).
 void destroyAppWindow();
-/// SDL's events for the window (WinMain's message loop): resizes followed.
-/// Returns the events taken.
+/// SDL's events for the window (WinMain's message loop): resizes and moves
+/// followed, quit and close requests counted. Returns the events taken.
 int pumpEvents();
+/// SDL_EVENT_QUIT and close requests of the window taken so far; the
+/// engine's serviceWindowsOS turns each new one into WM_CLOSE's exit request.
+uint32_t quitRequests();
+/// Threads the shim's CreateThread started (W3DScreenshot's saving thread)
+/// not joined yet; destroyAppWindow joins them all first.
+uint32_t platformThreads();
+/// Called at the start of every serviceWindowsOS (each engine frame, and
+/// each step of a loading screen: LoadScreen::update); empty: none. Tests.
+void setServiceHook(std::function<void()> hook);
 
 /// The back buffer of the device W3DDisplay made, as 8-bit RGBA rows (top
 /// row first). False when there is no device.
@@ -71,6 +81,10 @@ struct DeviceReport
 	uint32_t programs = 0, programFailures = 0, glErrors = 0, debugMessages = 0, shaderLogs = 0, transferFailures = 0;
 	uint32_t textures = 0;				///< texture uploads
 	uint64_t memoryUsed = 0;
+	uint32_t budgetRefusals = 0, allocationFailures = 0;	///< creations refused for the budget, failed allocations
+	uint32_t windowDevices = 0;			///< GL devices made for the application window
+	uint32_t otherDevices = 0;			///< others (Direct3DCreate8's adapter device)
+	uint32_t otherWidth = 0, otherHeight = 0;	///< the last of those's back buffer
 };
 /// What the GL device did so far.
 DeviceReport deviceReport();

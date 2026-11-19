@@ -5,14 +5,31 @@
 #include "w3d_frame.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 
+#include "Common/GameEngine.h"
+#include "Common/MessageStream.h"
+#include "Common/NameKeyGenerator.h"
+#include "GameClient/AnimateWindowManager.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Display.h"
+#include "GameClient/GUICallbacks.h"
+#include "GameClient/GameWindow.h"
+#include "GameClient/GameWindowManager.h"
+#include "GameLogic/GameLogic.h"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -105,6 +122,422 @@ void check(bool ok, const std::string &what)
 		++s_failures;
 }
 
+std::string fmt(const char *format, ...) __attribute__((format(printf, 1, 2)));
+std::string fmt(const char *format, ...)
+{
+	char buf[1024];
+	va_list args;
+	va_start(args, format);
+	std::vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	return buf;
+}
+
+// --- The loading screen's frame (a negative fixture) ---------------------------
+
+std::vector<uint8_t> s_loadingFrame;
+int s_loadingWidth = 0, s_loadingHeight = 0;
+uint32_t s_loadingSteps = 0;
+
+/// The engine's window service (each frame; each loading-screen step):
+/// keeps the back buffer once the map's loading screen has drawn 20 times
+/// (its progress bar and text well under way).
+void serviceHook()
+{
+	if (!s_loadingFrame.empty() || !TheGameLogic || !TheGameLogic->isLoadingMap())
+		return;
+	if (++s_loadingSteps == 20)
+		w3dnative::readBackBuffer(s_loadingFrame, s_loadingWidth, s_loadingHeight);
+}
+
+// --- The device report's verdict ------------------------------------------------
+
+/// What is wrong with a device report of a frame drawn whole (empty: nothing).
+std::vector<std::string> reportProblems(const w3dnative::DeviceReport &r)
+{
+	std::vector<std::string> p;
+	if (!r.haveDevice)
+		p.push_back("no GL device (W3DDisplay made none for the application window)");
+	if (r.frames == 0 || r.draws == 0)
+		p.push_back("nothing drawn or presented");
+	if (r.drawsIssued != r.draws)
+		p.push_back(fmt("%u of %u draws issued to GL", r.drawsIssued, r.draws));
+	if (r.invalidDraws != 0)
+		p.push_back(fmt("%u draws refused as invalid", r.invalidDraws));
+	if (r.unsupportedDraws != 0 || r.unsupportedStates != 0)
+		p.push_back(fmt("%u draws, %u with states outside the emulated set", r.unsupportedDraws, r.unsupportedStates));
+	if (r.lostDraws != 0 || r.lockedTargetDraws != 0)
+		p.push_back(fmt("%u draws dropped on a lost device, %u refused into a locked target", r.lostDraws, r.lockedTargetDraws));
+	if (r.budgetRefusals != 0 || r.allocationFailures != 0)
+		p.push_back(fmt("%u creations refused for the budget, %u allocations failed", r.budgetRefusals, r.allocationFailures));
+	if (r.glErrors != 0 || r.debugMessages != 0 || r.shaderLogs != 0 || r.programFailures != 0 || r.transferFailures != 0)
+		p.push_back(fmt("GL errors %u, debug messages %u, shader logs %u, failed programs %u, refused transfers %u", r.glErrors,
+			r.debugMessages, r.shaderLogs, r.programFailures, r.transferFailures));
+	if (r.windowDevices != 1)
+		p.push_back(fmt("%u GL devices made for the application window (1 expected)", r.windowDevices));
+	if (r.otherDevices > 1 || (r.otherDevices == 1 && (r.otherWidth != 16 || r.otherHeight != 16)))
+		p.push_back(fmt("%u other GL devices, the last %ux%u (Direct3DCreate8's adapter device: one, 16 x 16)", r.otherDevices, r.otherWidth,
+			r.otherHeight));
+	return p;
+}
+
+/// The verdict rejects a fixture per counter (each alone), and a whole bad
+/// report (500 draws attempted, none issued, all unsupported).
+void selfTestReport()
+{
+	w3dnative::DeviceReport good;
+	good.haveDevice = true;
+	good.frames = 10;
+	good.draws = good.drawsIssued = 500;
+	good.windowDevices = 1;
+	good.otherDevices = 1;
+	good.otherWidth = good.otherHeight = 16;
+	check(reportProblems(good).empty(), "self-test: a good device report passes the verdict");
+	struct Fixture
+	{
+		const char *what;
+		void (*spoil)(w3dnative::DeviceReport &);
+	};
+	const Fixture fixtures[] = {
+		{ "500 attempted, 0 issued, 500 unsupported", [](w3dnative::DeviceReport &r) { r.drawsIssued = 0, r.unsupportedDraws = 500; } },
+		{ "one draw not issued", [](w3dnative::DeviceReport &r) { r.drawsIssued = r.draws - 1; } },
+		{ "an unsupported draw", [](w3dnative::DeviceReport &r) { r.unsupportedDraws = 1; } },
+		{ "an unsupported state", [](w3dnative::DeviceReport &r) { r.unsupportedStates = 1; } },
+		{ "an invalid draw", [](w3dnative::DeviceReport &r) { r.invalidDraws = 1; } },
+		{ "a budget refusal", [](w3dnative::DeviceReport &r) { r.budgetRefusals = 1; } },
+		{ "an allocation failure", [](w3dnative::DeviceReport &r) { r.allocationFailures = 1; } },
+		{ "a draw lost", [](w3dnative::DeviceReport &r) { r.lostDraws = 1; } },
+		{ "a draw into a locked target", [](w3dnative::DeviceReport &r) { r.lockedTargetDraws = 1; } },
+		{ "a GL error", [](w3dnative::DeviceReport &r) { r.glErrors = 1; } },
+		{ "a refused transfer", [](w3dnative::DeviceReport &r) { r.transferFailures = 1; } },
+		{ "no device", [](w3dnative::DeviceReport &r) { r.haveDevice = false; } },
+		{ "nothing presented", [](w3dnative::DeviceReport &r) { r.frames = 0; } },
+		{ "a desktop-sized adapter device", [](w3dnative::DeviceReport &r) { r.otherWidth = 1920, r.otherHeight = 1080; } },
+		{ "two devices for the window", [](w3dnative::DeviceReport &r) { r.windowDevices = 2; } },
+	};
+	int rejected = 0;
+	std::string missed;
+	for (const Fixture &f : fixtures)
+	{
+		w3dnative::DeviceReport r = good;
+		f.spoil(r);
+		if (!reportProblems(r).empty())
+			++rejected;
+		else
+			missed += std::string(missed.empty() ? "" : ", ") + f.what;
+	}
+	const int n = int(sizeof(fixtures) / sizeof(fixtures[0]));
+	check(rejected == n, fmt("self-test: the verdict rejects each of %d spoiled reports (%d)%s%s", n, rejected, missed.empty() ? "" : ": missed ",
+		missed.c_str()));
+}
+
+// --- The image against the reference grid -----------------------------------------
+
+struct Rect
+{
+	int x0, y0, x1, y1;	///< pixels [x0, x1) x [y0, y1)
+};
+
+struct Reference
+{
+	int width = 0, height = 0, cols = 0, rows = 0;
+	double tolLlvmpipe = 0, tolOther = 0;
+	std::vector<Rect> mask;
+	std::vector<double> mean;	///< cols * rows * 3; negative: the cell is masked
+	bool loaded = false;
+	std::string why;
+};
+
+Reference loadReference(const char *path)
+{
+	Reference ref;
+	if (!path)
+	{
+		ref.why = "RTS_W3D_FRAME_REFERENCE is not set";
+		return ref;
+	}
+	std::ifstream in(path);
+	if (!in)
+	{
+		ref.why = std::string("cannot read ") + path;
+		return ref;
+	}
+	std::string line;
+	int cells = 0;
+	while (std::getline(in, line))
+	{
+		if (line.empty() || line[0] == '#')
+			continue;
+		std::istringstream ls(line);
+		std::string key;
+		ls >> key;
+		if (key == "size")
+			ls >> ref.width >> ref.height;
+		else if (key == "grid")
+		{
+			ls >> ref.cols >> ref.rows;
+			ref.mean.assign(size_t(ref.cols) * ref.rows * 3, -1.0);
+		}
+		else if (key == "tolerance")
+		{
+			std::string which;
+			double t = 0;
+			ls >> which >> t;
+			(which == "llvmpipe" ? ref.tolLlvmpipe : ref.tolOther) = t;
+		}
+		else if (key == "mask")
+		{
+			Rect r = {};
+			ls >> r.x0 >> r.y0 >> r.x1 >> r.y1;
+			ref.mask.push_back(r);
+		}
+		else if (key == "cell")
+		{
+			int cx = -1, cy = -1;
+			std::string first;
+			ls >> cx >> cy >> first;
+			if (cx < 0 || cy < 0 || cx >= ref.cols || cy >= ref.rows)
+			{
+				ref.why = "a cell outside the grid: " + line;
+				return ref;
+			}
+			++cells;
+			if (first == "masked")
+				continue;
+			double *m = &ref.mean[(size_t(cy) * ref.cols + cx) * 3];
+			m[0] = std::atof(first.c_str());
+			ls >> m[1] >> m[2];
+		}
+	}
+	if (ref.width <= 0 || ref.height <= 0 || ref.cols <= 0 || ref.rows <= 0 || cells != ref.cols * ref.rows || ref.tolLlvmpipe <= 0
+		|| ref.tolOther <= 0)
+	{
+		ref.why = fmt("incomplete (size %dx%d, grid %dx%d, %d cells, tolerances %g / %g)", ref.width, ref.height, ref.cols, ref.rows, cells,
+			ref.tolLlvmpipe, ref.tolOther);
+		return ref;
+	}
+	ref.loaded = true;
+	return ref;
+}
+
+bool masked(const std::vector<Rect> &mask, int x, int y)
+{
+	for (const Rect &r : mask)
+		if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
+			return true;
+	return false;
+}
+
+/// Per-cell means of RGBA (W x H) over a COLS x ROWS grid, MASK's pixels
+/// left out; a cell more than half masked is masked whole (-1).
+std::vector<double> cellMeans(const std::vector<uint8_t> &rgba, int w, int h, int cols, int rows, const std::vector<Rect> &mask)
+{
+	std::vector<double> mean(size_t(cols) * rows * 3, -1.0);
+	for (int cy = 0; cy < rows; ++cy)
+		for (int cx = 0; cx < cols; ++cx)
+		{
+			const int x0 = cx * w / cols, x1 = (cx + 1) * w / cols, y0 = cy * h / rows, y1 = (cy + 1) * h / rows;
+			double sum[3] = {};
+			long n = 0;
+			for (int y = y0; y < y1; ++y)
+				for (int x = x0; x < x1; ++x)
+				{
+					if (masked(mask, x, y))
+						continue;
+					const uint8_t *p = &rgba[(size_t(y) * w + x) * 4];
+					for (int c = 0; c < 3; ++c)
+						sum[c] += p[c];
+					++n;
+				}
+			if (n * 2 < long(x1 - x0) * (y1 - y0))
+				continue;
+			for (int c = 0; c < 3; ++c)
+				mean[(size_t(cy) * cols + cx) * 3 + c] = sum[c] / double(n);
+		}
+	return mean;
+}
+
+struct GridComparison
+{
+	int compared = 0, outside = 0;	///< cells compared, cells beyond the tolerance
+	double maxDiff = 0;
+	std::string worst;
+};
+
+GridComparison compareGrid(const std::vector<uint8_t> &rgba, int w, int h, const Reference &ref, double tolerance)
+{
+	GridComparison g;
+	if (w != ref.width || h != ref.height || rgba.size() != size_t(w) * h * 4)
+	{
+		g.outside = 1;
+		g.worst = fmt("the frame is %dx%d, the reference %dx%d", w, h, ref.width, ref.height);
+		return g;
+	}
+	const std::vector<double> got = cellMeans(rgba, w, h, ref.cols, ref.rows, ref.mask);
+	for (int i = 0; i < ref.cols * ref.rows; ++i)
+	{
+		const double *want = &ref.mean[size_t(i) * 3], *have = &got[size_t(i) * 3];
+		if (want[0] < 0 || have[0] < 0)
+			continue;
+		++g.compared;
+		double d = 0;
+		for (int c = 0; c < 3; ++c)
+			d = std::max(d, std::fabs(want[c] - have[c]));
+		if (d > tolerance)
+			++g.outside;
+		if (d > g.maxDiff)
+		{
+			g.maxDiff = d;
+			g.worst = fmt("cell (%d, %d): (%.1f %.1f %.1f), the reference (%.1f %.1f %.1f)", i % ref.cols, i / ref.cols, have[0], have[1],
+				have[2], want[0], want[1], want[2]);
+		}
+	}
+	return g;
+}
+
+/// The observed grid in the reference's format (RUN_DIR/w3d_frame_grid.txt):
+/// recording a new reference is copying it over the committed one.
+bool writeGrid(const std::string &path, const std::vector<uint8_t> &rgba, int w, int h, const Reference &ref, const std::string &renderer)
+{
+	FILE *f = std::fopen(path.c_str(), "wx");
+	if (!f)
+		return false;
+	std::fprintf(f, "# The W3D client's frame as per-cell means (Headless/w3d_frame.cpp), recorded on %s.\n", renderer.c_str());
+	std::fprintf(f, "size %d %d\ngrid %d %d\ntolerance llvmpipe %g\ntolerance other %g\n", w, h, ref.cols, ref.rows, ref.tolLlvmpipe,
+		ref.tolOther);
+	for (const Rect &r : ref.mask)
+		std::fprintf(f, "mask %d %d %d %d\n", r.x0, r.y0, r.x1, r.y1);
+	const std::vector<double> m = cellMeans(rgba, w, h, ref.cols, ref.rows, ref.mask);
+	for (int i = 0; i < ref.cols * ref.rows; ++i)
+		if (m[size_t(i) * 3] < 0)
+			std::fprintf(f, "cell %d %d masked\n", i % ref.cols, i / ref.cols);
+		else
+			std::fprintf(f, "cell %d %d %.1f %.1f %.1f\n", i % ref.cols, i / ref.cols, m[size_t(i) * 3], m[size_t(i) * 3 + 1], m[size_t(i) * 3 + 2]);
+	return std::fclose(f) == 0;
+}
+
+/// The control bar's band: from its top at rest (ControlBarParent at y 416
+/// of 600, scaled with the height) to the bottom.
+int barTop(int h)
+{
+	return h * 416 / 600;
+}
+
+/// Transformed frames the check must reject (permanent self-test).
+void selfTestImage(const std::vector<uint8_t> &rgba, int w, int h, const Reference &ref, double tolerance)
+{
+	struct Fixture
+	{
+		std::string what;
+		std::vector<uint8_t> image;
+		int w, h;
+	};
+	std::vector<Fixture> fixtures;
+	auto add = [&](const std::string &what, std::vector<uint8_t> image) { fixtures.push_back({ what, std::move(image), w, h }); };
+	std::vector<uint8_t> f(rgba.size());
+	for (int y = 0; y < h; ++y)
+		for (int x = 0; x < w; ++x)
+		{
+			uint8_t *p = &f[(size_t(y) * w + x) * 4];
+			p[0] = uint8_t(x % 256), p[1] = uint8_t(y % 256), p[2] = 128, p[3] = 255;
+		}
+	add("a gradient (x % 256, y % 256, 128): 65,536 colours, no black, detail everywhere", f);
+	f = rgba;
+	for (size_t i = 0; i < f.size(); i += 4)
+		std::swap(f[i], f[i + 2]);
+	add("red and blue swapped", f);
+	f = rgba;
+	for (size_t i = 0; i < f.size(); i += 4)
+		f[i] = uint8_t(255 - f[i]), f[i + 1] = uint8_t(255 - f[i + 1]), f[i + 2] = uint8_t(255 - f[i + 2]);
+	add("inverted", f);
+	for (int y = 0; y < h; ++y)
+		for (int x = 0; x < w; ++x)
+			std::memcpy(&f[(size_t(y) * w + x) * 4], &rgba[(size_t(y) * w + (w - 1 - x)) * 4], 4);
+	add("mirrored (left to right)", f);
+	for (int y = 0; y < h; ++y)
+		std::memcpy(&f[size_t(y) * w * 4], &rgba[size_t(h - 1 - y) * w * 4], size_t(w) * 4);
+	add("upside down", f);
+	uint32_t seed = 12345;
+	for (size_t i = 0; i < f.size(); ++i)
+	{
+		seed = seed * 1664525u + 1013904223u;
+		f[i] = (i % 4 == 3) ? 255 : uint8_t(seed >> 24);
+	}
+	add("noise", f);
+	// The control bar's band replaced by the terrain rows above it (the bar
+	// not slid in yet).
+	const int top = barTop(h), band = h - top;
+	f = rgba;
+	for (int y = top; y < h; ++y)
+		std::memcpy(&f[size_t(y) * w * 4], &rgba[size_t(y - band) * w * 4], size_t(w) * 4);
+	add("the control bar replaced by the terrain rows above it", f);
+	// The UI missing: the band the 3D view does not draw (the viewport ends
+	// above the bar) left at the clear colour.
+	f = rgba;
+	for (int y = top; y < h; ++y)
+		for (int x = 0; x < w; ++x)
+		{
+			uint8_t *p = &f[(size_t(y) * w + x) * 4];
+			p[0] = p[1] = p[2] = 0, p[3] = 255;
+		}
+	add("the UI missing (the control bar's band at the clear colour)", f);
+	if (!s_loadingFrame.empty())
+		fixtures.push_back({ "the map's loading screen (a stale frame: the 20th loading step)", s_loadingFrame, s_loadingWidth, s_loadingHeight });
+	check(!s_loadingFrame.empty(), fmt("a frame of the map's loading screen was kept as a fixture (%u loading steps seen)", s_loadingSteps));
+	int rejected = 0;
+	for (const Fixture &x : fixtures)
+	{
+		const GridComparison g = compareGrid(x.image, x.w, x.h, ref, tolerance);
+		const bool out = g.outside > 0;
+		rejected += out;
+		std::printf("frame:      %s: %d of %d cells beyond %.0f (max %.1f)\n", x.what.c_str(), g.outside, g.compared, tolerance, g.maxDiff);
+		if (!out)
+			check(false, "self-test: rejected: " + x.what);
+	}
+	check(rejected == int(fixtures.size()) && fixtures.size() == 9,
+		fmt("self-test: the image check rejects each of %zu transformed or stale frames (%d)", fixtures.size(), rejected));
+}
+
+// --- The control bar ------------------------------------------------------------
+
+bool controlBarReady(std::string &state)
+{
+	if (!TheGameLogic || !TheGameLogic->isInGame() || !TheControlBar || !TheWindowManager || !TheNameKeyGenerator)
+	{
+		state = "not in a game";
+		return false;
+	}
+	GameWindow *window = TheWindowManager->winGetWindowFromId(nullptr, (Int)TheNameKeyGenerator->nameToKey("ControlBar.wnd:ControlBarParent"));
+	if (!window)
+	{
+		state = "no ControlBarParent window";
+		return false;
+	}
+	if (window->winIsHidden())
+	{
+		state = "hidden";
+		return false;
+	}
+	AnimateWindowManager *slide = TheControlBar->m_animateWindowManager;
+	if (slide && (!slide->isFinished() || slide->isReversed()))
+	{
+		state = slide->isReversed() ? "sliding out" : "sliding in";
+		return false;
+	}
+	Int x = 0, y = 0;
+	window->winGetPosition(&x, &y);
+	state = fmt("shown at (%d, %d)", x, y);
+	return true;
+}
+
+bool s_paused = false;
+
+double envNumber(const char *name, double fallback)
+{
+	const char *v = std::getenv(name);
+	return v && *v ? std::atof(v) : fallback;
+}
+
 } // namespace
 
 bool createWindow(std::string &why)
@@ -127,12 +560,66 @@ bool createWindow(std::string &why)
 	// Data/render_backend_gl.lsan.supp) can name it.
 	SDL_InitSubSystem(SDL_INIT_VIDEO);
 	SDL_GL_LoadLibrary(nullptr);
-	return w3dnative::createAppWindow(800, 600, true, true, &why);
+	if (!w3dnative::createAppWindow(800, 600, true, true, &why))
+		return false;
+	w3dnative::setServiceHook(serviceHook);
+	return true;
 }
 
 void destroyWindow()
 {
+	w3dnative::setServiceHook(std::function<void()>());
 	w3dnative::destroyAppWindow();
+}
+
+int settleUi()
+{
+	s_failures = 0;
+	if (std::getenv("RTS_W3D_FRAME_HIDE_CONTROL_BAR"))
+	{
+		HideControlBar(TRUE);
+		std::printf("frame: RTS_W3D_FRAME_HIDE_CONTROL_BAR: the control bar hidden (a negative run)\n");
+	}
+	// The logic frame stays the one the frames reached (the CRCs, the units):
+	// only the client runs while the bar slides in (on a timer of real time
+	// and per client frame).
+	if (TheGameLogic && TheGameLogic->isInGame() && !TheGameLogic->isGamePaused())
+	{
+		TheGameLogic->setGamePaused(TRUE, FALSE, FALSE);
+		s_paused = true;
+	}
+	const UnsignedInt logicFrame = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	const double limitSeconds = envNumber("RTS_W3D_UI_WAIT_SECONDS", 120.0);
+	const int limitFrames = int(envNumber("RTS_W3D_UI_WAIT_FRAMES", 20000.0));
+	const auto start = std::chrono::steady_clock::now();
+	std::string state;
+	int frames = 0;
+	double seconds = 0;
+	bool ready = controlBarReady(state);
+	const std::string first = state;
+	while (!ready && frames < limitFrames && seconds < limitSeconds)
+	{
+		TheGameEngine->update();
+		++frames;
+		seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		ready = controlBarReady(state);
+	}
+	std::printf("frame: the control bar after the game's frames: %s; %d client frame(s) (%.2f s) until it reported %s\n", first.c_str(),
+		frames, seconds, state.c_str());
+	check(ready, fmt("the control bar has slid in and stopped (AnimateWindowManager finished) within %.0f s and %d frames", limitSeconds,
+		limitFrames));
+	// One more frame: drawn with the bar at rest.
+	TheGameEngine->update();
+	check(!TheGameLogic || TheGameLogic->getFrame() == logicFrame,
+		fmt("logic stayed at frame %u while the client waited (now %u)", logicFrame, TheGameLogic ? TheGameLogic->getFrame() : 0));
+	return s_failures;
+}
+
+void resumeLogic()
+{
+	if (s_paused && TheGameLogic)
+		TheGameLogic->setGamePaused(FALSE, FALSE, FALSE);
+	s_paused = false;
 }
 
 int checkFrame()
@@ -141,18 +628,20 @@ int checkFrame()
 	const w3dnative::DeviceReport r = w3dnative::deviceReport();
 	std::printf("frame: GL %s: %u frame(s) presented, %u draw(s), %u issued, %u invalid, %u unsupported, %u with unsupported "
 		"states; %u program(s), %u failed; %u texture upload(s), %.1f MiB charged; GL errors %u, debug messages %u, shader logs %u, "
-		"transfer failures %u\n",
+		"transfer failures %u, budget refusals %u, allocation failures %u\n",
 		r.renderer.c_str(), r.frames, r.draws, r.drawsIssued, r.invalidDraws, r.unsupportedDraws, r.unsupportedStates, r.programs,
-		r.programFailures, r.textures, double(r.memoryUsed) / 1048576.0, r.glErrors, r.debugMessages, r.shaderLogs, r.transferFailures);
-	check(r.haveDevice, "W3DDisplay made a GL device (CreateDevice for the application window)");
-	check(r.frames > 0 && r.draws > 0, "frames were drawn and presented");
-	check(r.glErrors == 0 && r.debugMessages == 0 && r.shaderLogs == 0 && r.programFailures == 0 && r.transferFailures == 0,
-		"no GL error, debug message, shader log, failed program or refused transfer");
-	check(r.invalidDraws == 0, "no draw refused as invalid");
-	std::printf("frame: %u draw(s) dropped on a lost device, %u draw(s) or clear(s) refused into a locked target\n", r.lostDraws,
-		r.lockedTargetDraws);
-	check(r.lostDraws == 0 && r.lockedTargetDraws == 0,
-		"no draw dropped on a lost device or refused into a locked render target (GL.h, Device.h: the engine's frame drawn whole)");
+		r.programFailures, r.textures, double(r.memoryUsed) / 1048576.0, r.glErrors, r.debugMessages, r.shaderLogs, r.transferFailures,
+		r.budgetRefusals, r.allocationFailures);
+	std::printf("frame: %u draw(s) dropped on a lost device, %u draw(s) or clear(s) refused into a locked target; GL devices: %u for the "
+		"window, %u other (the last %ux%u)\n", r.lostDraws, r.lockedTargetDraws, r.windowDevices, r.otherDevices, r.otherWidth, r.otherHeight);
+	const std::vector<std::string> problems = reportProblems(r);
+	std::string text;
+	for (const std::string &p : problems)
+		text += "; " + p;
+	check(problems.empty(), "the GL device drew the frames whole: every draw issued, none invalid, unsupported, lost or refused, no "
+		"budget refusal or allocation failure, no GL error; one device for the window, Direct3DCreate8's 16 x 16" + text);
+	selfTestReport();
+
 	std::vector<uint8_t> rgba;
 	int w = 0, h = 0;
 	const bool read = w3dnative::readBackBuffer(rgba, w, h);
@@ -160,45 +649,76 @@ int checkFrame()
 	if (!read || w <= 0 || h <= 0)
 		return s_failures;
 	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
-	const std::string png = std::string(runDir ? runDir : ".") + "/w3d_frame.png";
-	check(writePng(png, rgba, w, h), "the frame is written: " + png);
-	// Structure: colours, darkness, detail in a grid of 8 x 6 cells.
-	std::set<uint32_t> colours;
-	size_t dark = 0;
-	double sum[3] = {};
-	for (size_t i = 0; i < size_t(w) * h; ++i)
+	const std::string dir = runDir ? runDir : ".";
+	check(writePng(dir + "/w3d_frame.png", rgba, w, h), "the frame is written: " + dir + "/w3d_frame.png");
+	if (!s_loadingFrame.empty())
+		writePng(dir + "/w3d_frame_loading.png", s_loadingFrame, s_loadingWidth, s_loadingHeight);
+
+	const Reference ref = loadReference(std::getenv("RTS_W3D_FRAME_REFERENCE"));
+	check(ref.loaded, "the reference grid is read: " + (ref.loaded ? std::string(std::getenv("RTS_W3D_FRAME_REFERENCE")) : ref.why));
+	if (!ref.loaded)
 	{
-		const uint8_t *p = &rgba[i * 4];
-		colours.insert(uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2]);
-		dark += p[0] < 8 && p[1] < 8 && p[2] < 8;
-		for (int c = 0; c < 3; ++c)
-			sum[c] += p[c];
+		// The observed grid all the same (16 x 12, nothing masked): a start
+		// for a new reference.
+		Reference blank;
+		blank.cols = 16, blank.rows = 12, blank.tolLlvmpipe = 12, blank.tolOther = 24;
+		writeGrid(dir + "/w3d_frame_grid.txt", rgba, w, h, blank, r.renderer);
+		return s_failures;
 	}
-	int detailed = 0, bottom = 0;
-	const int cw = w / 8, ch = h / 6;
-	for (int cy = 0; cy < 6; ++cy)
-		for (int cx = 0; cx < 8; ++cx)
-		{
-			std::set<uint32_t> cell;
-			for (int y = cy * ch; y < (cy + 1) * ch; ++y)
-				for (int x = cx * cw; x < (cx + 1) * cw; ++x)
-				{
-					const uint8_t *p = &rgba[(size_t(y) * w + x) * 4];
-					cell.insert(uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2]);
-				}
-			detailed += cell.size() >= 16;
-			bottom += cy == 5 && cell.size() >= 16;
-		}
-	const double n = double(w) * h;
-	std::printf("frame: %dx%d, %zu distinct colours, %.1f%% near black, mean (%.1f %.1f %.1f), %d of 48 cells with detail (%d of the bottom 8)\n",
-		w, h, colours.size(), 100.0 * double(dark) / n, sum[0] / n, sum[1] / n, sum[2] / n, detailed, bottom);
-	check(colours.size() >= 1000, "a scene: at least 1000 distinct colours");
-	check(double(dark) < 0.5 * n, "not mostly black (under half the pixels)");
-	check(detailed >= 36, "detail across the screen: at least 36 of 48 cells with 16 or more colours");
-	// The control bar (the bottom fifth at 800 x 600) slides in on a timer of
-	// real time after the game starts (measured: absent after 300 frames, 4 s
-	// at -O2; drawn after 1500, 15 s): the test runs 1500 frames.
-	check(bottom >= 6, "the control bar's band is drawn: at least 6 of the 8 bottom cells with detail");
+	const bool llvmpipe = r.renderer.find("llvmpipe") != std::string::npos;
+	const double tolerance = llvmpipe ? ref.tolLlvmpipe : ref.tolOther;
+	writeGrid(dir + "/w3d_frame_grid.txt", rgba, w, h, ref, r.renderer);
+	const GridComparison g = compareGrid(rgba, w, h, ref, tolerance);
+	std::printf("frame: %dx%d against the reference grid (%dx%d cells, %zu masked rectangle(s)): %d of %d cells compared beyond %.0f per "
+		"channel; the largest difference %.1f, %s\n", w, h, ref.cols, ref.rows, ref.mask.size(), g.outside, g.compared, tolerance, g.maxDiff,
+		g.worst.c_str());
+	check(g.compared >= ref.cols * ref.rows * 9 / 10 && g.outside == 0,
+		fmt("the frame matches the reference: every cell's mean within %.0f per channel (%s's tolerance; %d cells out)", tolerance,
+			llvmpipe ? "llvmpipe" : "another driver", g.outside));
+	selfTestImage(rgba, w, h, ref, tolerance);
+	return s_failures;
+}
+
+int checkQuit()
+{
+	s_failures = 0;
+	check(w3dnative::quitRequests() == 0 && TheGameEngine && !TheGameEngine->getQuitting(),
+		"no quit request during the run (the engine not quitting)");
+	SDL_Event quit = {};
+	quit.type = SDL_EVENT_QUIT;
+	check(SDL_PushEvent(&quit), "an SDL_EVENT_QUIT pushed");
+	TheGameEngine->serviceWindowsOS();
+	const bool asked = TheGameEngine->getQuitting()
+		|| (TheMessageStream && TheMessageStream->containsMessageOfType(GameMessage::MSG_META_DEMO_INSTANT_QUIT));
+	check(w3dnative::quitRequests() == 1 && asked,
+		fmt("the engine's serviceWindowsOS takes it as WM_CLOSE: %s", TheGameEngine->getQuitting() ? "the engine quits"
+			: asked ? "MSG_META_DEMO_INSTANT_QUIT (the quit menu)" : "nothing"));
+	return s_failures;
+}
+
+int startScreenshot()
+{
+	s_failures = 0;
+	const uint32_t before = w3dnative::platformThreads();
+	TheDisplay->takeScreenShot(SCREENSHOT_PNG);
+	check(w3dnative::platformThreads() == before + 1, fmt("a screenshot started its saving thread (%u thread(s) not joined)",
+		w3dnative::platformThreads()));
+	return s_failures;
+}
+
+int checkScreenshotJoined()
+{
+	s_failures = 0;
+	// The user data directory is the run directory's (the driver's HOME).
+	size_t found = 0;
+	std::error_code ec;
+	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
+	for (std::filesystem::recursive_directory_iterator it(runDir ? runDir : ".", ec), end; !ec && it != end; it.increment(ec))
+		if (it->path().filename().string().find("sshot_") != std::string::npos && it->is_regular_file(ec) && it->file_size(ec) > 0)
+			++found;
+	check(w3dnative::platformThreads() == 0 && found == 1,
+		fmt("after the window's teardown the screenshot thread is joined (%u left) and its file written (%zu found)", w3dnative::platformThreads(),
+			found));
 	return s_failures;
 }
 

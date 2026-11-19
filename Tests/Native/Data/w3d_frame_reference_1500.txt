@@ -1,0 +1,219 @@
+# The native W3D client's frame (native_retail_zh_w3d_frame,
+# Tests/Native/Headless/w3d_frame.cpp; batch 37b): Tournament Desert after 1500
+# engine frames of the skirmish (seed 12345, America against the brutal AI)
+# and the control bar's slide-in (logic paused meanwhile), 800 x 600, as the
+# mean colour of each cell of a 16 x 12 grid (50 x 50 pixels each).
+# Recorded on llvmpipe (Mesa 26.2.5, LLVM 23.1.3) by the GCC -O2 tree; the
+# same within the tolerance in the debug sanitizer trees and slowed runs
+# (headless-milestone.md, batch 37b). A frame passes when every compared
+# cell's mean is within the tolerance in each channel: llvmpipe's (two runs
+# differ by at most 0.6 per channel in a cell, the HUD clock masked; the
+# tolerance leaves room for llvmpipe's rounding across versions), or the
+# looser one on any other driver (NVIDIA, radeonsi: rounding and filtering
+# differ; measured there, batch 37b).
+# Masked: the debug frame counter and wall clock at the top left, the clock
+# at the top right, and the general's star button (ButtonGeneral), which
+# blinks once a second of client frames: the number of client frames the
+# control bar's slide-in takes depends on real time. A cell more than half
+# masked is not compared.
+# To record again after a deliberate change: the run directory's
+# w3d_frame_grid.txt has this format; look at w3d_frame.png first.
+size 800 600
+grid 16 12
+tolerance llvmpipe 12
+tolerance other 24
+mask 0 0 160 12
+mask 700 0 800 12
+mask 718 430 800 464
+cell 0 0 78.5 48.9 18.4
+cell 1 0 78.7 49.2 19.8
+cell 2 0 79.5 49.7 19.8
+cell 3 0 80.8 50.1 17.8
+cell 4 0 101.9 63.9 23.8
+cell 5 0 110.7 68.0 24.9
+cell 6 0 129.4 78.4 29.6
+cell 7 0 114.7 76.4 40.7
+cell 8 0 118.9 77.1 38.2
+cell 9 0 135.9 83.3 33.8
+cell 10 0 126.4 77.8 31.8
+cell 11 0 107.9 66.1 24.9
+cell 12 0 95.1 58.3 21.8
+cell 13 0 81.8 50.8 20.1
+cell 14 0 78.4 48.7 19.0
+cell 15 0 77.8 48.9 20.8
+cell 0 1 81.2 51.1 18.4
+cell 1 1 95.6 59.2 20.4
+cell 2 1 125.0 76.6 27.9
+cell 3 1 153.0 94.5 34.0
+cell 4 1 160.6 100.2 36.5
+cell 5 1 164.0 100.3 36.5
+cell 6 1 161.4 98.4 38.7
+cell 7 1 118.3 83.9 52.7
+cell 8 1 140.4 91.3 46.4
+cell 9 1 160.5 97.9 40.0
+cell 10 1 159.2 96.8 37.9
+cell 11 1 165.7 101.4 40.5
+cell 12 1 162.0 98.7 38.2
+cell 13 1 150.4 91.9 35.7
+cell 14 1 120.8 73.7 27.5
+cell 15 1 92.6 57.0 21.4
+cell 0 2 146.0 89.2 33.6
+cell 1 2 162.8 99.0 37.3
+cell 2 2 163.2 98.8 36.6
+cell 3 2 166.1 101.1 38.4
+cell 4 2 162.6 98.4 36.3
+cell 5 2 148.7 94.3 42.0
+cell 6 2 119.5 83.1 49.0
+cell 7 2 105.1 79.1 55.8
+cell 8 2 106.3 78.7 53.8
+cell 9 2 133.8 89.6 49.7
+cell 10 2 162.9 100.5 42.8
+cell 11 2 163.4 99.6 39.0
+cell 12 2 165.2 100.6 39.1
+cell 13 2 162.6 98.5 36.4
+cell 14 2 167.1 101.9 39.4
+cell 15 2 160.8 98.4 39.4
+cell 0 3 165.9 101.2 39.3
+cell 1 3 164.8 100.5 39.2
+cell 2 3 166.8 101.6 38.8
+cell 3 3 152.9 97.0 44.2
+cell 4 3 125.2 85.9 49.4
+cell 5 3 105.4 83.1 56.1
+cell 6 3 112.7 98.4 64.4
+cell 7 3 94.6 85.1 53.7
+cell 8 3 110.2 99.0 66.5
+cell 9 3 106.4 92.0 57.0
+cell 10 3 100.1 82.0 48.8
+cell 11 3 129.8 85.5 44.7
+cell 12 3 153.5 94.1 38.1
+cell 13 3 160.3 97.5 38.5
+cell 14 3 165.3 101.3 40.6
+cell 15 3 166.3 101.2 38.9
+cell 0 4 163.7 99.5 37.9
+cell 1 4 152.8 95.7 41.4
+cell 2 4 126.1 86.6 50.1
+cell 3 4 99.7 75.2 52.8
+cell 4 4 108.4 82.0 59.1
+cell 5 4 115.8 87.6 62.4
+cell 6 4 109.4 86.8 59.1
+cell 7 4 133.0 109.9 75.9
+cell 8 4 141.2 119.5 77.6
+cell 9 4 124.8 105.4 78.4
+cell 10 4 116.7 91.1 65.4
+cell 11 4 106.2 80.0 56.6
+cell 12 4 108.0 78.6 51.5
+cell 13 4 133.4 86.9 43.6
+cell 14 4 153.3 93.4 37.2
+cell 15 4 160.8 97.8 39.0
+cell 0 5 125.6 85.1 47.1
+cell 1 5 104.9 78.1 53.9
+cell 2 5 117.7 82.6 51.1
+cell 3 5 102.9 77.1 53.4
+cell 4 5 104.2 78.8 56.4
+cell 5 5 113.4 86.7 62.2
+cell 6 5 126.4 95.7 67.0
+cell 7 5 133.3 103.2 70.4
+cell 8 5 125.8 95.5 66.3
+cell 9 5 121.3 96.2 67.3
+cell 10 5 124.6 95.7 68.1
+cell 11 5 104.5 78.4 54.6
+cell 12 5 101.7 76.5 53.7
+cell 13 5 116.1 83.6 55.2
+cell 14 5 102.8 76.7 53.3
+cell 15 5 124.5 83.2 44.5
+cell 0 6 134.7 87.6 45.7
+cell 1 6 161.4 100.0 44.2
+cell 2 6 162.9 99.8 41.9
+cell 3 6 139.2 92.2 50.9
+cell 4 6 100.0 75.5 53.2
+cell 5 6 85.5 66.2 41.9
+cell 6 6 111.4 83.8 59.2
+cell 7 6 116.6 87.7 62.5
+cell 8 6 134.6 101.5 71.2
+cell 9 6 118.4 89.5 63.5
+cell 10 6 99.9 74.9 51.8
+cell 11 6 108.5 80.7 55.6
+cell 12 6 149.4 96.6 49.6
+cell 13 6 163.3 100.6 44.1
+cell 14 6 154.4 96.7 45.8
+cell 15 6 125.9 87.3 53.9
+cell 0 7 163.0 99.8 42.8
+cell 1 7 164.4 101.1 43.4
+cell 2 7 164.5 101.7 44.5
+cell 3 7 165.3 102.0 44.5
+cell 4 7 139.0 92.3 51.9
+cell 5 7 106.0 79.8 56.5
+cell 6 7 100.7 75.7 52.9
+cell 7 7 113.2 85.2 60.5
+cell 8 7 113.9 85.7 60.8
+cell 9 7 98.7 74.1 51.1
+cell 10 7 102.9 77.7 55.5
+cell 11 7 137.5 92.2 52.8
+cell 12 7 164.5 101.6 44.3
+cell 13 7 165.5 102.1 44.7
+cell 14 7 164.0 100.6 43.6
+cell 15 7 138.1 92.7 50.9
+cell 0 8 106.0 88.2 70.6
+cell 1 8 114.9 97.7 79.0
+cell 2 8 112.0 96.2 80.9
+cell 3 8 135.9 96.6 62.8
+cell 4 8 164.6 101.5 44.7
+cell 5 8 144.8 94.0 49.1
+cell 6 8 104.4 82.1 61.9
+cell 7 8 92.6 77.2 61.6
+cell 8 8 93.8 78.9 63.5
+cell 9 8 104.3 83.3 64.3
+cell 10 8 120.8 88.2 61.8
+cell 11 8 161.4 100.2 44.9
+cell 12 8 163.8 103.7 48.5
+cell 13 8 141.4 106.8 73.3
+cell 14 8 156.0 104.7 58.5
+cell 15 8 64.2 71.7 77.4
+cell 0 9 27.7 26.0 20.1
+cell 1 9 56.6 46.0 26.3
+cell 2 9 59.6 48.9 33.7
+cell 3 9 35.0 43.0 48.0
+cell 4 9 103.0 102.7 97.9
+cell 5 9 96.1 89.0 82.8
+cell 6 9 72.5 76.9 79.8
+cell 7 9 70.7 79.6 85.9
+cell 8 9 71.7 80.4 86.1
+cell 9 9 70.4 77.5 82.6
+cell 10 9 85.6 80.7 75.6
+cell 11 9 103.6 105.9 99.5
+cell 12 9 86.0 98.7 102.7
+cell 13 9 82.3 92.1 98.5
+cell 14 9 49.8 57.0 59.7
+cell 15 9 36.4 52.3 55.5
+cell 0 10 26.9 24.7 19.5
+cell 1 10 57.9 47.6 25.8
+cell 2 10 56.2 46.5 26.8
+cell 3 10 26.5 28.5 28.2
+cell 4 10 90.4 91.7 83.0
+cell 5 10 60.8 70.7 73.4
+cell 6 10 11.5 25.1 29.1
+cell 7 10 11.5 25.1 29.1
+cell 8 10 11.7 25.9 28.9
+cell 9 10 14.3 30.2 30.4
+cell 10 10 11.5 25.1 29.1
+cell 11 10 115.7 127.8 116.0
+cell 12 10 92.5 95.7 93.7
+cell 13 10 108.8 104.8 93.5
+cell 14 10 44.6 48.0 46.8
+cell 15 10 12.9 52.1 44.1
+cell 0 11 28.1 28.0 32.1
+cell 1 11 75.2 64.4 42.5
+cell 2 11 65.5 55.4 35.4
+cell 3 11 22.8 24.7 24.7
+cell 4 11 33.3 42.7 39.2
+cell 5 11 16.9 36.9 42.0
+cell 6 11 17.2 37.1 42.3
+cell 7 11 17.1 36.9 42.0
+cell 8 11 22.7 43.4 44.7
+cell 9 11 47.8 63.7 64.0
+cell 10 11 16.9 36.7 41.7
+cell 11 11 103.2 118.4 76.2
+cell 12 11 31.2 41.3 44.9
+cell 13 11 23.3 32.9 39.1
+cell 14 11 13.9 23.6 31.3
+cell 15 11 16.2 51.4 48.0

@@ -37,7 +37,7 @@ SDL3Window::SDL3Window() :
 	m_window(nullptr), m_windowID(0), m_keyboard(nullptr), m_mouse(nullptr), m_forward(nullptr), m_forwardContext(nullptr),
 	m_initialized(FALSE), m_owned(FALSE), m_quit(FALSE),
 	m_closedThisPump(FALSE), m_focus(FALSE), m_minimized(FALSE), m_textInput(FALSE), m_composing(FALSE), m_charactersSent(0),
-	m_width(0), m_height(0), m_resizes(0)
+	m_width(0), m_height(0), m_resizes(0), m_presentedWidth(0), m_presentedHeight(0)
 {
 	for (Int &v : m_textArea)
 		v = -1;
@@ -135,6 +135,14 @@ const char *SDL3Window::getLastError() const
 	return SDL_GetError();
 }
 
+void SDL3Window::setPresentedSize(Int width, Int height)
+{
+	m_presentedWidth = width > 0 && height > 0 ? width : 0;
+	m_presentedHeight = width > 0 && height > 0 ? height : 0;
+	if (m_mouse)
+		m_mouse->setPresentedSize(m_presentedWidth, m_presentedHeight);
+}
+
 void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
 {
 	m_keyboard = keyboard;
@@ -142,6 +150,7 @@ void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
 	if (m_mouse)
 	{
 		m_mouse->setWindow(m_window);
+		m_mouse->setPresentedSize(m_presentedWidth, m_presentedHeight);
 		// A window without the focus: so is the mouse.
 		if (m_window && !m_focus && !m_mouse->hasLostFocus())
 			m_mouse->loseFocus();
@@ -181,10 +190,17 @@ void SDL3Window::updateTextInput()
 	Int x = 0, y = 0, w = 0, h = 0;
 	gadget->winGetScreenPosition(&x, &y);
 	gadget->winGetSize(&w, &h);
-	// The engine's pixels to SDL's window coordinates.
+	// The engine's pixels to SDL's window coordinates (through the window's
+	// pixels when the presented image is stretched over them).
 	const Real density = SDL_GetWindowPixelDensity(m_window);
-	const Real scale = density > 0.0f ? 1.0f / density : 1.0f;
-	const Int area[4] = { Int(x * scale), Int(y * scale), Int(w * scale), Int(h * scale) };
+	Real scaleX = density > 0.0f ? 1.0f / density : 1.0f, scaleY = scaleX;
+	Int pixelsW = 0, pixelsH = 0;
+	if (m_presentedWidth > 0 && SDL_GetWindowSizeInPixels(m_window, &pixelsW, &pixelsH) && pixelsW > 0 && pixelsH > 0)
+	{
+		scaleX *= Real(pixelsW) / Real(m_presentedWidth);
+		scaleY *= Real(pixelsH) / Real(m_presentedHeight);
+	}
+	const Int area[4] = { Int(x * scaleX), Int(y * scaleY), Int(w * scaleX), Int(h * scaleY) };
 	if (memcmp(area, m_textArea, sizeof(area)) == 0)
 		return;
 	const SDL_Rect rect = { area[0], area[1], area[2], area[3] };

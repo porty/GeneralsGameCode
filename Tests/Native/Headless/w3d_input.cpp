@@ -617,6 +617,59 @@ int checkInput()
 			fmt("a pixel size event reaches the application HWND through the event loop (%d x %d, back to %d x %d)", w1, h1, w2, h2));
 	}
 
+	// --- A stretched window (review of batch 38): the GL device presents the
+	// back buffer stretched over the window's pixels (D3D8's windowed rule),
+	// so mouse positions in window pixels are scaled to the back buffer's;
+	// a click where a control shows on the stretched window hits it.
+	{
+		SDL_Window *sdl = window->getWindow();
+		const int bigW = width * 3 / 2, bigH = height * 3 / 2;
+		SDL_SetWindowSize(sdl, bigW, bigH);
+		int cw = 0, ch = 0;
+		const bool resized = framesUntil([&] {
+			SDL_SyncWindow(sdl);
+			SDL_GetWindowSize(sdl, &cw, &ch);
+			return cw == bigW && ch == bigH;
+		}, 30);
+		frames(2);
+		const float fx = float(cw) / float(width), fy = float(ch) / float(height);
+		pushMotion((400.0f + 0.5f) * fx, (300.0f + 0.5f) * fy);
+		frames(2);
+		const ICoord2D pos = TheMouse->getMouseStatus()->pos;
+		check(resized && pos.x == 400 && pos.y == 300,
+			fmt("the window stretched to %d x %d: a motion to (%.1f, %.1f) in its coordinates is the back buffer's (400, 300): (%d, %d)", cw, ch,
+				400.5f * fx, 300.5f * fy, pos.x, pos.y));
+		if (radar && rw > 0 && rh > 0)
+		{
+			const ICoord2D pixel = { rx + rw * 3 / 4, ry + rh * 3 / 4 };
+			Coord3D world = {};
+			const bool onRadar = TheRadar->screenPixelToWorld(&pixel, &world);
+			const Coord3D camBefore = TheTacticalView->getPosition();
+			const float x = (float(pixel.x) + 0.5f) * fx, y = (float(pixel.y) + 0.5f) * fy;
+			pushMotion(x, y);
+			pushButton(SDL_BUTTON_LEFT, true, x, y);
+			pushButton(SDL_BUTTON_LEFT, false, x, y);
+			frames(4);
+			const Coord3D camAfter = TheTacticalView->getPosition();
+			const double off = std::hypot(camAfter.x - world.x, camAfter.y - world.y);
+			check(onRadar && off < 30.0 && std::hypot(camAfter.x - camBefore.x, camAfter.y - camBefore.y) > 50.0,
+				fmt("on the stretched window a click where the radar's point (%d, %d) shows (%.0f, %.0f) moves the camera there: (%.0f, %.0f), "
+					"the radar's world point (%.0f, %.0f)", pixel.x, pixel.y, x, y, camAfter.x, camAfter.y, world.x, world.y));
+		}
+		SDL_SetWindowSize(sdl, width, height);
+		framesUntil([&] {
+			SDL_SyncWindow(sdl);
+			SDL_GetWindowSize(sdl, &cw, &ch);
+			return cw == width && ch == height;
+		}, 30);
+		frames(2);
+		pushMotion(400.5f, 300.5f);
+		frames(2);
+		const ICoord2D back = TheMouse->getMouseStatus()->pos;
+		check(cw == width && ch == height && back.x == 400 && back.y == 300,
+			fmt("the window back at %d x %d: a motion to (400.5, 300.5) is (400, 300) again: (%d, %d)", cw, ch, back.x, back.y));
+	}
+
 	// --- Focus lost: inactive, motion ignored -----------------------------------
 	{
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST);

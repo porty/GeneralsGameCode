@@ -28,7 +28,7 @@
 static_assert(SDL_SYSTEM_CURSOR_COUNT <= 32, "SDL3Mouse::MAX_SYSTEM_CURSORS is too small");
 
 SDL3Mouse::SDL3Mouse() :
-	m_head(0), m_count(0), m_window(nullptr), m_wheelRemainder(0.0), m_lostFocus(FALSE), m_osCursorShown(FALSE),
+	m_head(0), m_count(0), m_window(nullptr), m_presentedWidth(0), m_presentedHeight(0), m_wheelRemainder(0.0), m_lostFocus(FALSE), m_osCursorShown(FALSE),
 	m_osCursor(NONE)
 {
 	for (SDL_Cursor *&c : m_systemCursors)
@@ -166,9 +166,18 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 	io.deltaPos.x = io.deltaPos.y = 0;
 	io.wheelPos = 0;
 	io.time = 0;
-	// SDL reports window coordinates; the engine works in pixels (they differ on high density displays).
+	// SDL reports window coordinates; the engine works in pixels (they differ
+	// on high density displays), and in the presented image's pixels when it
+	// is stretched over the window's (setPresentedSize).
 	const Real density = m_window ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
-	const Real scale = density > 0.0f ? density : 1.0f;
+	Real scaleX = density > 0.0f ? density : 1.0f, scaleY = scaleX;
+	Int pixelsW = 0, pixelsH = 0;
+	if (m_window && m_presentedWidth > 0 && m_presentedHeight > 0 && SDL_GetWindowSizeInPixels(m_window, &pixelsW, &pixelsH) && pixelsW > 0
+		&& pixelsH > 0)
+	{
+		scaleX *= Real(m_presentedWidth) / Real(pixelsW);
+		scaleY *= Real(m_presentedHeight) / Real(pixelsH);
+	}
 	Real x = 0.0f, y = 0.0f;
 	Uint64 timestamp = 0;
 	switch (event.type)
@@ -223,8 +232,8 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 		default:
 			return FALSE;
 	}
-	io.pos.x = Int(std::floor(x * scale));
-	io.pos.y = Int(std::floor(y * scale));
+	io.pos.x = Int(std::floor(x * scaleX));
+	io.pos.y = Int(std::floor(y * scaleY));
 	io.time = UnsignedInt(SDL_NS_TO_MS(timestamp));
 	// Motion is coalesced as Windows coalesces WM_MOUSEMOVE (only the latest
 	// position is posted while one is unread): a motion replaces a motion

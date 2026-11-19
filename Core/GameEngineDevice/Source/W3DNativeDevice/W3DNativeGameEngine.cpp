@@ -303,6 +303,17 @@ int pumpEvents()
 		return 0;
 	if (!g_input)
 		return g_window->pumpEvents();
+	// The back buffer is stretched over the window's pixels when presented
+	// (the GL device's present: D3D8's windowed rule): mouse positions are
+	// scaled to it.
+	IDirect3DDevice8 *d3d = DX8Wrapper::_Get_D3D_Device8();
+	if (rb::Device *device = d3d ? d3d8shim::backendOf(d3d) : nullptr)
+	{
+		const rb::TextureDesc desc = device->textureDesc(device->backBuffer());
+		g_input->setPresentedSize(Int(desc.width), Int(desc.height));
+	}
+	else
+		g_input->setPresentedSize(0, 0);
 	const int n = g_input->pumpEvents();
 	g_window->syncPosition();
 	// IsIconic(ApplicationHWnd) answers the event loop's minimised state.

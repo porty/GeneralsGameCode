@@ -119,6 +119,10 @@ public:
 	/// for the whole level. Compressed formats lock whole 4x4 blocks. A level
 	/// is locked once at a time: a second lock before the unlock fails (D3D8;
 	/// Wine: "already mapped"), as does LOCK_DISCARD | LOCK_READONLY.
+	/// While level 0 of the current render target is locked, draws and
+	/// clears are not done (D3D8 leaves rendering to a locked surface
+	/// undefined; every backend refuses it alike and counts it in its stats'
+	/// lockedTargetDraws): the pixels are the lock's until the unlock.
 	virtual LockedBox lockTexture(TextureHandle texture, uint32_t level, uint32_t face, const Box *region, uint32_t flags) = 0;
 	virtual void unlockTexture(TextureHandle texture, uint32_t level, uint32_t face) = 0;	// UnlockRect / UnlockBox
 	/// CopyRects / UpdateTexture: copies level SRCLEVEL's SRCRECT (null: all)

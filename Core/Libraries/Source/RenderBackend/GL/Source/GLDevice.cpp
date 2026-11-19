@@ -1961,6 +1961,12 @@ void GLDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t stenc
 	Texture *ds = tex(m_depthStencil);
 	if (!renderable(rt) || m_lost)
 		return;
+	if (rt->level(0, 0).locked)
+	{
+		// Device.h: not done while the target is locked (D3D8: undefined).
+		++m_stats.lockedTargetDraws;
+		return;
+	}
 	if (ds && !ds->isDepth)
 		ds = nullptr;
 	int vr[4];
@@ -2026,18 +2032,25 @@ bool GLDeviceImpl::beginDraw(PrimitiveType type, uint32_t count)
 		++m_stats.unsupportedDraws;
 		return false;
 	}
-	m_rt = tex(m_renderTarget);
-	m_ds = tex(m_depthStencil);
-	if (!renderable(m_rt))
-		return false;
-	if (m_ds && !m_ds->isDepth)
-		m_ds = nullptr;
 	if (m_lost)
 	{
 		// D3D8 drops draws on a lost device (no GL call: the objects may be gone).
 		++m_stats.lostDraws;
 		return false;
 	}
+	m_rt = tex(m_renderTarget);
+	m_ds = tex(m_depthStencil);
+	if (!renderable(m_rt))
+		return false;
+	if (m_rt->level(0, 0).locked)
+	{
+		// Device.h: not drawn while the target is locked (the unlock's CPU
+		// pixels would replace what GL drew; the software device agrees).
+		++m_stats.lockedTargetDraws;
+		return false;
+	}
+	if (m_ds && !m_ds->isDepth)
+		m_ds = nullptr;
 	bool unsupported = m_rs[RS_VERTEXBLEND] != 0;
 	for (uint32_t i = 0; i < 8; ++i)
 		unsupported = unsupported || m_rs[RS_WRAP0 + i] != 0;

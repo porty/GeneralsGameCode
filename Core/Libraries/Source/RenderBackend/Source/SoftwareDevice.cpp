@@ -988,6 +988,12 @@ void SoftwareDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t
 	Texture *ds = tex(m_depthStencil);
 	if (!renderable(rt))
 		return;
+	if (rt->level(0, 0).locked)
+	{
+		// Device.h: not done while the target is locked (D3D8: undefined).
+		++m_stats.lockedTargetDraws;
+		return;
+	}
 	if (ds && !ds->isDepth)
 		ds = nullptr;
 	int vr[4];
@@ -1047,6 +1053,11 @@ bool SoftwareDeviceImpl::beginRaster(PrimitiveType type, uint32_t count)
 	m_ds = tex(m_depthStencil);
 	if (!renderable(m_rt))
 		return false;
+	if (m_rt->level(0, 0).locked)
+	{
+		++m_stats.lockedTargetDraws;	// Device.h: not drawn while the target is locked
+		return false;
+	}
 	if (m_ds && !m_ds->isDepth)
 		m_ds = nullptr;
 	prepareDraw();

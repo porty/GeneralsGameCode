@@ -2862,6 +2862,16 @@ void testLockstep(int first, int seeds, int calls)
 	s_label.clear();
 }
 
+/// Draws and clears refused for a locked render target (stats().lockedTargetDraws).
+uint32_t lockedTargetDraws(Device &d)
+{
+	if (GLDevice *g = dynamic_cast<GLDevice *>(&d))
+		return g->stats().lockedTargetDraws;
+	if (SoftwareDevice *s = dynamic_cast<SoftwareDevice *>(&d))
+		return s->stats().lockedTargetDraws;
+	return 0;
+}
+
 /// Locks and what a backend keeps of them (the review's cases): a DISCARD
 /// lock of a region of a render target keeps the rest of it; a draw while
 /// the index buffer is locked (written through the lock, also through a
@@ -3030,6 +3040,26 @@ void sceneLocks(Ctx &c)
 		img = c.snap(d);
 		check(countPixels(img, 0xffff00ff) == 32 && countPixels(img, 0xff0000ff) == 16 && countPixels(img, 0xff00ff00) == 16,
 			"the target's top half written through a lock, then drawn into: the CPU's pixels kept");
+	}
+	{
+		// A draw and a clear into the back buffer while it is locked: not
+		// done on either backend (Device.h; D3D8 leaves it undefined, and GL
+		// would lose the draw at the unlock), counted; the pixel written
+		// through the lock kept; a draw after the unlock done.
+		Device &d = c.make(8, 8);
+		diffuseOnly(d);
+		const TextureHandle back = d.backBuffer();
+		const LockedBox lb = d.lockTexture(back, 0, 0, nullptr, 0);
+		quadTL(d, -0.5f, 3.5f, 7.5f, 7.5f, 0.5f, 0xff0000ff);	// the bottom half blue: refused
+		d.clear(CLEAR_TARGET, 0xffffffff, 1.0f, 0, nullptr, 0);	// refused
+		const uint32_t magenta = 0xffff00ff;
+		if (lb.data)
+			std::memcpy(lb.data, &magenta, 4);
+		d.unlockTexture(back, 0, 0);
+		quadTL(d, 3.5f, -0.5f, 7.5f, 0.5f, 0.5f, 0xff00ff00);	// four green pixels of row 0
+		const Image img = c.snap(d);
+		check(img.at(0, 0) == magenta && countPixels(img, 0xff00ff00) == 4 && countPixels(img, 0xff000000) == 59 && lockedTargetDraws(d) == 2,
+			"a draw and a clear into the locked back buffer: neither done, both counted; the texel written through the lock and a later draw kept");
 	}
 }
 

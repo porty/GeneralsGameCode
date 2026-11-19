@@ -51,6 +51,7 @@ struct SoftwareStats
 	uint32_t allocationFailures;	// allocations that failed (std::bad_alloc or another std::exception, caught):
 									// creations refused, draws and
 									// readPixels abandoned
+	uint32_t lockedTargetDraws;		// draws and clears refused because the render target is locked (Device.h)
 };
 
 /// What is bound for the next draw (tests compare it with a Recorder's

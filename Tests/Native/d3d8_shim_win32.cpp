@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <sys/time.h>
 #include <string>
 #include <vector>
 
@@ -106,10 +107,18 @@ void windows(const char *argv0)
 	check(InterlockedCompareExchangePointer(&slot, &two, &one) == &one && slot == &two, "InterlockedCompareExchangePointer: exchange on a match");
 	// GetLocalTime against the C library's local time read around it (equal
 	// to one of the two readings: a second boundary may pass between them).
+	// Read with gettimeofday, as GetLocalTime reads it: glibc's time() is the
+	// coarse clock, up to a tick behind (batch 37b: a reading taken just
+	// after a second boundary failed this check once).
+	auto seconds = [] {
+		timeval now = {};
+		gettimeofday(&now, nullptr);
+		return std::time_t(now.tv_sec);
+	};
 	SYSTEMTIME st = {};
-	const std::time_t before = std::time(nullptr);
+	const std::time_t before = seconds();
 	GetLocalTime(&st);
-	const std::time_t after = std::time(nullptr);
+	const std::time_t after = seconds();
 	bool sameTime = false;
 	for (std::time_t t : { before, after })
 	{

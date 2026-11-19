@@ -2095,6 +2095,127 @@ const HostileCase kHostile[] = {
 	{ "large-draws", hostileLargeDraws }, { "alloc-failure", hostileAllocationFailure }, { "address-space", hostileAddressSpace },
 };
 
+/// Reference decisions batch 36b made (Wine's D3D8 behaviour) and batch 36c's
+/// locked target, checked here by hand so that a build without the GL
+/// backend pins them too: a cube face clamps whatever ADDRESSU / ADDRESSV
+/// say; specular at a material power of 0 is pow(n.h, 0) = 1; a pixel is
+/// magnified at or below the base level (SetLOD / MAXMIPLEVEL), not level 0;
+/// draws and clears into a locked render target are not done (Device.h).
+void testReferenceDecisions()
+{
+	std::printf("-- cube faces clamp, specular power 0, magnification at the base, a locked target\n");
+	{
+		// A 2x2 face, red left, blue right, bilinear over 4 x 4 pixels: the
+		// left column samples s = 0.125 (a quarter texel past the left
+		// texel's centre towards the edge): red, where WRAP would mix in a
+		// quarter of blue.
+		auto d = device(4, 4);
+		TextureDesc desc = {};
+		desc.type = TextureType::Cube;
+		desc.width = desc.height = 2;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = FMT_A8R8G8B8;
+		desc.pool = POOL_MANAGED;
+		const TextureHandle cube = d->createTexture(desc);
+		for (uint32_t f = 0; f < 6; ++f)
+		{
+			const LockedBox b = d->lockTexture(cube, 0, f, nullptr, 0);
+			const uint32_t row[2] = { 0xffff0000, 0xff0000ff };
+			for (uint32_t y = 0; y < 2; ++y)
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch, row, 8);
+			d->unlockTexture(cube, 0, f);
+		}
+		d->setTexture(0, cube);
+		d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d->setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d->setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d->setTextureStageState(0, TSS_ADDRESSU, TADDRESS_WRAP);
+		d->setTextureStageState(0, TSS_ADDRESSV, TADDRESS_WRAP);
+		struct V3 { float x, y, z, rhw; uint32_t diffuse; float u, v, w; };
+		const V3 q[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffffffff, -1, 0.5f, 1 }, { 3.5f, -0.5f, 0.5f, 1, 0xffffffff, 1, 0.5f, 1 },
+			{ -0.5f, 3.5f, 0.5f, 1, 0xffffffff, -1, -0.5f, 1 }, { 3.5f, 3.5f, 0.5f, 1, 0xffffffff, 1, -0.5f, 1 } };
+		d->setFvf(FVF_XYZRHW | FVF_DIFFUSE | (1u << FVF_TEXCOUNT_SHIFT) | fvfTexCoordSize3(0));
+		d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, q, sizeof(V3));
+		const Image img = read(*d);
+		check(img.at(0, 1) == 0xffff0000 && img.at(3, 1) == 0xff0000ff, "a cube face clamps at its edges under WRAP (left column red, right blue)");
+	}
+	{
+		// A directional light at 37 degrees: n.h = 0.949; specular = material
+		// specular 0.25 * light specular 1 * (n.h)^power: 0x40 at power 0,
+		// 0.25 * 0.949^8 = 0.1647 = 0x2a at power 8.
+		struct NV { float x, y, z, nx, ny, nz; };
+		for (int power = 0; power < 2; ++power)
+		{
+			auto d = device(8, 8);
+			d->setRenderState(RS_LIGHTING, 1);
+			d->setRenderState(RS_SPECULARENABLE, 1);
+			d->setRenderState(RS_LOCALVIEWER, 0);
+			Material mat = {};
+			mat.diffuse = Color4{ 0, 0, 0, 1 };
+			mat.specular = Color4{ 0.25f, 0.25f, 0.25f, 1 };
+			mat.power = power ? 8.0f : 0.0f;
+			d->setMaterial(mat);
+			Light l = {};
+			l.type = LIGHT_DIRECTIONAL;
+			l.specular = Color4{ 1, 1, 1, 1 };
+			l.direction = Vec3{ 0.6f, 0, 0.8f };
+			d->setLight(0, l);
+			d->enableLight(0, true);
+			diffuseOnly(*d);
+			const NV flat[4] = { { -1, 1, 0.5f, 0, 0, -1 }, { 1, 1, 0.5f, 0, 0, -1 }, { -1, -1, 0.5f, 0, 0, -1 }, { 1, -1, 0.5f, 0, 0, -1 } };
+			d->setFvf(FVF_XYZ | FVF_NORMAL);
+			d->drawPrimitiveUP(PT_TRIANGLESTRIP, 2, flat, sizeof(NV));
+			const Image img = read(*d);
+			check(countPixels(img, power ? 0xff2a2a2a : 0xff404040) == 64,
+				power ? "specular, material power 8: 0.25 * (n.h)^8 = 0x2a" : "specular, material power 0: 0.25 * (n.h)^0 = 0x40");
+		}
+	}
+	{
+		// SetLOD(1) with MAGFILTER POINT and MINFILTER LINEAR: the ladder's
+		// texture on a 40-pixel quad (level 0.68 computed) is magnified at
+		// level 1 (a 32x32 checker), point-sampled: pixel (0, 0) samples u =
+		// 1/256 + 1/40 (texel 0), pixel (1, 0) u = 1/256 + 2/40 (texel 1),
+		// pure checker colours where minification would blend them.
+		auto d = device(64, 64);
+		const uint32_t maxMip[1] = { 0 };
+		const TextureHandle t = drawMipLadder(*d, 1, maxMip, 1, TEXF_POINT);
+		const LockedBox b = d->lockTexture(t, 1, 0, nullptr, 0);
+		for (uint32_t y = 0; y < 32; ++y)
+			for (uint32_t x = 0; x < 32; ++x)
+			{
+				const uint32_t v = ((x ^ y) & 1) ? 0xffe0c020 : 0xff2040a0;
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &v, 4);
+			}
+		d->unlockTexture(t, 1, 0);
+		d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+		d->setTextureStageState(0, TSS_MAGFILTER, TEXF_POINT);
+		d->setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		quadTLT(*d, -0.5f, -0.5f, 39.5f, 39.5f, 0xffffffff, 1.0f / 256.0f, 1.0f / 256.0f, 1.0f + 1.0f / 256.0f, 1.0f + 1.0f / 256.0f);
+		const Image img = read(*d);
+		check(img.at(0, 0) == 0xff2040a0 && img.at(1, 0) == 0xffe0c020,
+			"SetLOD(1), a quad at level 0.68: magnified at level 1, point-sampled (pure checker colours)");
+	}
+	{
+		// A draw and a clear into the locked back buffer: neither done, both
+		// counted; the texel written through the lock kept; a later draw done.
+		auto d = device(8, 8);
+		diffuseOnly(*d);
+		const TextureHandle back = d->backBuffer();
+		const LockedBox lb = d->lockTexture(back, 0, 0, nullptr, 0);
+		quadTL(*d, -0.5f, 3.5f, 7.5f, 7.5f, 0.5f, 0xff0000ff);
+		d->clear(CLEAR_TARGET, 0xffffffff, 1.0f, 0, nullptr, 0);
+		const uint32_t magenta = 0xffff00ff;
+		if (lb.data)
+			std::memcpy(lb.data, &magenta, 4);
+		d->unlockTexture(back, 0, 0);
+		quadTL(*d, 3.5f, -0.5f, 7.5f, 0.5f, 0.5f, 0xff00ff00);
+		const Image img = read(*d);
+		check(img.at(0, 0) == magenta && countPixels(img, 0xff00ff00) == 4 && countPixels(img, 0xff000000) == 59 && d->stats().lockedTargetDraws == 2,
+			"a draw and a clear into the locked back buffer: neither done, both counted; the texel written through the lock and a later draw kept");
+	}
+}
+
 void testHostileArguments(const char *only)
 {
 	std::printf("-- hostile arguments\n");
@@ -2512,6 +2633,7 @@ int main(int argc, char **argv)
 	testCullAndClip();
 	testLightingAndFog();
 	testMipmapsAndTransforms();
+	testReferenceDecisions();
 	testHostileArguments(nullptr);
 	testRecorderTargets();
 	testCapsAndShaderCodes();

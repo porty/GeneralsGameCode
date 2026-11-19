@@ -139,6 +139,19 @@ MUTANTS = [
         '\t\tm_target.destroyBuffer(h);\n\t\tif (m_impl->st.stream == h)\n\t\t\tm_impl->st.stream = BufferHandle{ 0 };\n'
         '\t\tif (m_impl->st.indices == h)\n\t\t\tm_impl->st.indices = BufferHandle{ 0 };\n',
         '\t\tm_target.destroyBuffer(h);\n', 1)], {'main', 'fuzz'}, '', 'the recorder\'s shadow keeps a buffer it destroyed in the target'),
+    # --- Batch 36b's reference decisions reverted (pinned by the GL test alone before batch 36c) --
+    ('b36b-cube-faces-wrap', 'batch 36b (cube)', [(SD, 't->desc.type == TextureType::Cube ? uint32_t(TADDRESS_CLAMP) : ts[TSS_ADDRESSU]', 'ts[TSS_ADDRESSU]', 1),
+        (SD, 't->desc.type == TextureType::Cube ? uint32_t(TADDRESS_CLAMP) : ts[TSS_ADDRESSV]', 'ts[TSS_ADDRESSV]', 1)], {'main'}, '',
+     'cube faces wrap by ADDRESSU / ADDRESSV (Wine clamps D3D8 cube maps)'),
+    ('b36b-power0-specular-skipped', 'batch 36b (F7)', [(SD, '\t\t\tif (specular && ndotl > 0.0f)\n', '\t\t\tif (specular && ndotl > 0.0f && m_material.power > 0.0f)\n', 1)],
+     {'main'}, '', 'no specular at a material power of 0'),
+    ('b36b-magnified-at-level-0', 'batch 36b (F1)', [(SD, 'const bool magnify = lod <= float(base);', 'const bool magnify = lod <= 0.0f;', 1)], {'main'}, '',
+     'magnification decided at level 0, not at the base'),
+    # --- Batch 36c --------------------------------------------------------------
+    ('c36-locked-target-drawn', 'batch 36c (E)', [(SD, '\tif (m_rt->level(0, 0).locked)\n', '\tif (false)\n', 1)], {'main'}, '',
+     'a draw into a locked render target'),
+    ('c36-locked-target-cleared', 'batch 36c (E)', [(SD, '\tif (rt->level(0, 0).locked)\n', '\tif (false)\n', 1)], {'main'}, '',
+     'a clear of a locked render target'),
 ]
 
 CONFIGS = {

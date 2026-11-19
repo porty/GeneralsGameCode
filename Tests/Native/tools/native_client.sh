@@ -147,6 +147,11 @@ run() {
 echo "native_client.sh: $exe in $install (read-only), user data in $home"
 run "$exe" "$@"
 status=$?
+# A shell's (and bwrap's) status of a process a signal ended: 128 + the signal.
+if [ $status -gt 128 ] && [ $status -lt 160 ]; then
+	sig=$((status - 128))
+	echo "native_client.sh: the client died of signal $sig (SIG$(kill -l $sig 2>/dev/null || echo '?'))"
+fi
 after=$(listing)
 if [ "$before" != "$after" ]; then
 	echo "native_client.sh: FAIL: the install changed during the run"

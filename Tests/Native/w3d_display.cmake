@@ -52,7 +52,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # own sources).
   add_library(native_w3d_device_${game} OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMouse.cpp
-   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp)
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/FatalSignal.cpp)
   foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
    set_property(TARGET native_w3d_device_${game} APPEND PROPERTY ${property} $<TARGET_PROPERTY:${p}_gameenginedevice,${property}>)
   endforeach()
@@ -91,7 +92,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_client_${game} ${p}_gameengine)
-  set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name})
+  # (Exported symbols: the fatal-signal report's backtrace names functions.)
+  set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
@@ -159,6 +161,22 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # llvmpipe); the _display variant shows the window on the session's
   # display (label display: ctest_matrix.sh runs it only with --display; 77
   # without a display).
+  # The client's fatal-signal report (batch 39; client_signal.sh): the hidden
+  # client raises a signal at frame 200: its report and backtrace on stderr,
+  # the launcher's "died of signal", status 128 + the signal. SIGABRT in every
+  # build; SIGSEGV where no sanitizer reports faults itself.
+  set(signals 6)
+  if(NOT RTS_BUILD_OPTION_ASAN AND NOT RTS_BUILD_OPTION_TSAN)
+   list(APPEND signals 11)
+  endif()
+  foreach(sig ${signals})
+   add_test(NAME native_retail_${game}_client_signal_${sig}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_signal.sh ${game} ${CMAKE_BINARY_DIR}
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_signal_${sig} ${sig})
+   set_tests_properties(native_retail_${game}_client_signal_${sig} PROPERTIES TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe"
+    FAIL_REGULAR_EXPRESSION "client_signal.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+  endforeach()
   foreach(variant hidden display)
    set(name native_retail_${game}_client)
    set(labels retail)

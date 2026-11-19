@@ -43,6 +43,12 @@
 //                             window's close button (tests, smoke runs)
 //   RTS_NATIVE_CLIENT_SCREENSHOT=N  the engine's own screenshot at frame N
 //                             (W3DScreenshot: the user data's Screenshots)
+//   RTS_NATIVE_CLIENT_RAISE=N:SIG  signal SIG raised at frame N (tests of the
+//                             fatal-signal report, FatalSignal.h)
+//
+// A fatal signal (SIGSEGV, SIGABRT, ...) is reported on stderr with a
+// backtrace before the process ends with it (FatalSignal.h; batch 39: a
+// crash used to end the client without a word).
 
 #include "Common/CommandLine.h"
 #include "Common/CriticalSection.h"
@@ -53,8 +59,10 @@
 #include "GameClient/ClientInstance.h"
 #include "GameClient/Display.h"
 #include "GameClient/Water.h"
+#include "W3DNativeDevice/FatalSignal.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -100,6 +108,7 @@ int main(int, char **)
 	// Line-buffered progress lines, also when the output is a pipe (a crash
 	// must not swallow them).
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	w3dnative::installFatalSignalHandlers("client");
 	TheAsciiStringCriticalSection = &critSec1;
 	TheUnicodeStringCriticalSection = &critSec2;
 	TheDmaCriticalSection = &critSec3;
@@ -144,11 +153,25 @@ int main(int, char **)
 	// screenshot at frame N.
 	const long closeAt = envNumber("RTS_NATIVE_CLIENT_FRAMES");
 	const long shotAt = envNumber("RTS_NATIVE_CLIENT_SCREENSHOT");
+	long raiseAt = 0;
+	int raiseSignal = 0;
+	if (const char *r = std::getenv("RTS_NATIVE_CLIENT_RAISE"))
+	{
+		char *end = nullptr;
+		raiseAt = std::strtol(r, &end, 10);
+		if (end && *end == ':')
+			raiseSignal = int(std::strtol(end + 1, nullptr, 10));
+	}
 	{
 		static long s_frames = 0;
 		static bool s_reported = false;
-		w3dnative::setServiceHook([closeAt, shotAt]() {
+		w3dnative::setServiceHook([closeAt, shotAt, raiseAt, raiseSignal]() {
 			++s_frames;
+			if (s_frames == raiseAt && raiseSignal > 0)
+			{
+				std::printf("client: %ld frames: raising signal %d (RTS_NATIVE_CLIENT_RAISE)\n", s_frames, raiseSignal);
+				std::raise(raiseSignal);
+			}
 			if (!s_reported)
 			{
 				const w3dnative::DeviceReport r = w3dnative::deviceReport();

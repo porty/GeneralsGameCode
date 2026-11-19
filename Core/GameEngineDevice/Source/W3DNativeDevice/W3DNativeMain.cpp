@@ -55,6 +55,10 @@
 #include "GameClient/Water.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 
+// The game's version (its build directory's Main: BuildVersion.h, GeneratedVersion.h).
+#include "BuildVersion.h"
+#include "GeneratedVersion.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -129,7 +133,14 @@ int main(int, char **)
 	}
 	std::printf("client: window %s, video driver %s\n", hidden ? "hidden" : "shown", w3dnative::videoDriver());
 
+	// WinMain's version info: the game's (its Main/CMakeLists.txt writes
+	// BuildVersion.h and GeneratedVersion.h; Tests/Native/gameengine.cmake,
+	// rts_native_game_version): Zero Hour 1.4.601, Generals 1.8.601. The
+	// replay header and the executable CRC carry it.
 	TheVersion = NEW Version;
+	TheVersion->setVersion(VERSION_MAJOR, VERSION_MINOR, VERSION_BUILDNUM, VERSION_LOCALBUILDNUM, AsciiString(VERSION_BUILDUSER),
+		AsciiString(VERSION_BUILDLOC), AsciiString(__TIME__), AsciiString(__DATE__));
+	std::printf("client: version %s, number 0x%08X\n", TheVersion->getAsciiVersion().str(), TheVersion->getVersionNumber());
 	if (!rts::ClientInstance::initialize())
 	{
 		std::fprintf(stderr, "client: Generals is already running (the client instance lock)\n");

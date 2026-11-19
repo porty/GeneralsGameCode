@@ -90,6 +90,10 @@
 #include "Common/BuildAssistant.h"
 #include "Common/CommandLine.h"
 #include "Common/CRCDebug.h"
+// The game's version, as its Main/CMakeLists.txt writes it for WinMain (the
+// Main directory of the build: gameengine.cmake, rts_native_game_version).
+#include "BuildVersion.h"
+#include "GeneratedVersion.h"
 #include "Common/CriticalSection.h"
 #include "Common/DamageFX.h"
 #include "Common/DrawModule.h"
@@ -345,6 +349,7 @@ const char *const kShellMapAssertions[] = {
 	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
 	"checkfortransitionsnum is > 20",
 };
+bool s_versionOk = false;	///< TheVersion is the game's (BuildVersion.h)
 bool s_menuRun = false;
 int s_shellMapAssertions = 0;
 
@@ -2781,7 +2786,10 @@ int main(int argc, char **argv)
 	TheMemoryPoolCriticalSection = &critSec4;
 	initMemoryManager();
 	CommandLine::parseCommandLineForStartup();
+	// WinMain's version info: the game's (BuildVersion.h, GeneratedVersion.h).
 	TheVersion = NEW Version;
+	TheVersion->setVersion(VERSION_MAJOR, VERSION_MINOR, VERSION_BUILDNUM, VERSION_LOCALBUILDNUM, AsciiString(VERSION_BUILDUSER),
+		AsciiString(VERSION_BUILDLOC), AsciiString(__TIME__), AsciiString(__DATE__));
 	DebugSetCrashHandler(crashHandler);
 
 #if defined(RTS_NATIVE_W3D_CLIENT)
@@ -2814,6 +2822,12 @@ int main(int argc, char **argv)
 	TheGameEngine->init();
 	s_inInit = false;
 	std::printf("engine: GameEngine::init returned (%d assertion(s))\n", s_assertions);
+	// The version WinMain sets (the game's Main/CMakeLists.txt writes
+	// BuildVersion.h: Zero Hour 1.4.601, Generals 1.8.601 outside VC6): the
+	// replay header and the executable CRC carry it (review of batch 38).
+	s_versionOk = TheVersion && TheVersion->getVersionNumber() == ((UnsignedInt(VERSION_MAJOR) << 16) | UnsignedInt(VERSION_MINOR));
+	std::printf("engine: version %s, number 0x%08X (the game's %d.%d.%d): %s\n", TheVersion ? TheVersion->getAsciiVersion().str() : "none",
+		TheVersion ? TheVersion->getVersionNumber() : 0u, VERSION_MAJOR, VERSION_MINOR, VERSION_BUILDNUM, s_versionOk ? "ok" : "FAIL");
 	if (map)
 	{
 		// What GameEngine::init does for "-file Maps\\NativeTest.map" (a debug-only
@@ -3003,6 +3017,11 @@ int main(int argc, char **argv)
 
 	// The verdict: every subsystem, and exactly the expected assertions.
 	int failures = 0;
+	if (!s_versionOk)
+	{
+		std::printf("engine: FAIL: the version is not the game's (BuildVersion.h)\n");
+		++failures;
+	}
 	if (created != subsystems)
 	{
 		std::printf("engine: FAIL: %d of %d subsystems created\n", created, subsystems);

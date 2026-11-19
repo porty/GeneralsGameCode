@@ -59,6 +59,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_w3d_engine${suffix} ${p}_gameengine)
+  rts_native_game_version(native_w3d_engine${suffix} ${game})
   target_compile_definitions(native_w3d_engine${suffix} PRIVATE RTS_NATIVE_W3D_CLIENT)
   # The device library and the renderer refer to each other: one group.
   target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
@@ -82,6 +83,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_client_${game} ${p}_gameengine)
+  rts_native_game_version(native_client_${game} ${game})
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name})
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})

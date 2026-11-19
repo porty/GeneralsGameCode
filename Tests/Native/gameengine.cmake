@@ -19,6 +19,17 @@ function(rts_native_like_gameengine target)
  target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endfunction()
 
+# The game's version headers for an entry point (WinMain's TheVersion): the
+# BuildVersion.h and GeneratedVersion.h the game's Main/CMakeLists.txt
+# writes into its build directory (Zero Hour: GeneralsMD, Generals: Generals).
+function(rts_native_game_version target game)
+ if(game STREQUAL "zh")
+  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/GeneralsMD/Code/Main)
+ else()
+  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/Generals/Code/Main)
+ endif()
+endfunction()
+
 # The headless device layer (Core/GameEngineDevice/Source/HeadlessDevice), and
 # the globals WinMain defines for the engine (an entry point's own).
 rts_add_headless_device(native_headless_device z_gameengine GeneralsMD)
@@ -63,6 +74,7 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 # headless engine (Headless/engine_main.cpp), over synthetic data.
 add_executable(native_headless_engine Headless/engine_main.cpp)
 rts_native_like_gameengine(native_headless_engine)
+rts_native_game_version(native_headless_engine zh)
 target_link_libraries(native_headless_engine PRIVATE native_engine)
 add_test(NAME native_headless_engine
  COMMAND native_headless_engine --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_root --frames 3)
@@ -257,6 +269,7 @@ if(RTS_BUILD_GENERALS)
  target_link_libraries(native_engine_generals PUBLIC ${rts_native_engine_link_libraries})
  add_executable(native_headless_engine_generals Headless/engine_main.cpp)
  rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
+ rts_native_game_version(native_headless_engine_generals generals)
  target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)
  add_test(NAME native_headless_engine_generals
   COMMAND native_headless_engine_generals --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_generals_root --frames 3)

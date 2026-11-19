@@ -39,6 +39,10 @@ check() {
 [ $status -eq 0 ] && r=ok || r=no; check $r "the client exited 0 (status $status)"
 grep -q '^client: GameMain returned 0$' "$log" && r=ok || r=no; check $r "GameMain returned 0 (the engine quit on the close request)"
 grep -q '^client: 600 frames: a close request$' "$log" && r=ok || r=no; check $r "the close request came after 600 frames"
+# The game's version (WinMain's setVersion: Main/CMakeLists.txt's
+# BuildVersion.h; the replay header and the executable CRC carry it).
+if [ "$game" = generals ]; then want=0x00010008; else want=0x00010004; fi
+grep -q "^client: version .*, number $want\$" "$log" && r=ok || r=no; check $r "the client's version is the game's (number $want)"
 grep -q 'the install is unchanged' "$log" && r=ok || r=no; check $r "the install is unchanged"
 if [ "$audio" = openal ]; then
 	grep -q '^client: GL .*; audio OpenAL Soft$' "$log" && r=ok || r=no; check $r "the OpenAL Soft audio manager was the engine's"

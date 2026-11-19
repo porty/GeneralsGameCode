@@ -541,22 +541,28 @@ int checkInput()
 	// (The focus change dropped the queued keys and released only the
 	// modifiers; LookAtTranslator keeps its own arrow state.)
 	{
+		const Coord3D start = TheTacticalView->getPosition();
 		pushKey(SDL_SCANCODE_RIGHT, true);
 		frames(4);
 		const bool scrolled = TheInGameUI->isScrolling();
+		const Coord3D heldAt = TheTacticalView->getPosition();
+		const double held = std::hypot(heldAt.x - start.x, heldAt.y - start.y);	// in the 4 frames (the first without input)
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST);
 		frames(2);
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
 		frames(4);
+		// (Stopped: what still moves a second later is the scroll's decay, a
+		// small part of what the held key moved in 4 frames (0.02 at -O2,
+		// 0.1-0.4 in a debug tree); latched, the view moves on at the held
+		// speed, more in 10 frames than in those 4.)
+		framesUntilSeconds([] { return false; }, 1.0);
 		const Coord3D a = TheTacticalView->getPosition();
 		frames(10);
 		const Coord3D b = TheTacticalView->getPosition();
 		const double drift = std::hypot(b.x - a.x, b.y - a.y);
-		// (Stopped: what still moves is the scroll's decay, hundredths; held,
-		// the view moves about 14 in 10 frames.)
-		check(scrolled && !TheInGameUI->isScrolling() && drift < 0.5 && TheGameEngine->isActive(),
+		check(scrolled && held > 1.0 && !TheInGameUI->isScrolling() && drift < 0.25 * held && TheGameEngine->isActive(),
 			fmt("an arrow held while the focus goes and comes back (no release seen): released, the view stops (scrolling %d -> %d, "
-				"%.2f moved in 10 frames)", int(scrolled), int(TheInGameUI->isScrolling()), drift));
+				"%.3f moved in 10 frames a second later, %.2f in the 4 frames held)", int(scrolled), int(TheInGameUI->isScrolling()), drift, held));
 		// (A late release is harmless.)
 		pushKey(SDL_SCANCODE_RIGHT, false);
 		frames(2);

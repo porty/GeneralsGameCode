@@ -59,6 +59,8 @@
 #include "BuildVersion.h"
 #include "GeneratedVersion.h"
 
+#include <SDL3/SDL.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -125,6 +127,13 @@ int main(int, char **)
 	// mode is not supported natively yet (the window stays a window).
 	std::string why;
 	const bool hidden = envNumber("RTS_NATIVE_HIDDEN_WINDOW") != 0;
+	// SDL's video subsystem and the GL library held to the process's end
+	// (the window and its device go with the engine): the GL driver's own
+	// allocations still alive at exit stay attributable to its library
+	// (LeakSanitizer's suppressions name the driver by library; unloaded,
+	// its frames are unknown), as the test driver does (w3d_frame.cpp).
+	SDL_InitSubSystem(SDL_INIT_VIDEO);
+	SDL_GL_LoadLibrary(nullptr);
 	if (!w3dnative::createAppWindow(DEFAULT_DISPLAY_WIDTH, DEFAULT_DISPLAY_HEIGHT, hidden, false, &why))
 	{
 		std::fprintf(stderr, "client: no OpenGL window: %s\n", why.c_str());

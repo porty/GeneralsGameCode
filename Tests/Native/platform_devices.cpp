@@ -168,8 +168,10 @@ void testSDL3()
 	window.pumpEvents();
 	probe.update();
 	MouseIO left;
-	check(probe.absolute() && probe.eventsThisFrame() == 3 && probe.readEvent(&left) == MOUSE_NONE,
-		"Mouse::update takes the device's three events, as absolute positions");
+	// (Three motions in one pump are one event, the last position: SDL3Mouse
+	// coalesces motion as Windows coalesces WM_MOUSEMOVE; batch 38b.)
+	check(probe.absolute() && probe.eventsThisFrame() == 1 && probe.readEvent(&left) == MOUSE_NONE,
+		"Mouse::update takes the device's event (three motions coalesced into the last position), as absolute positions");
 	window.setInput(&keyboard, &mouse);
 
 	// The third click of a series is a down again, the fourth a double click (Windows).

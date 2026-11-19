@@ -24,6 +24,9 @@
 #include <windows.h>
 
 #include "Common/AudioManagerDummy.h"
+#if defined(RTS_HAVE_OPENAL_AUDIO)
+#include "OpenALDevice/OpenALAudioManager.h"
+#endif
 #include "Common/BIGFileSystem.h"
 #include "Common/GameEngine.h"
 #include "Common/MessageStream.h"
@@ -50,6 +53,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 
@@ -74,6 +79,7 @@ namespace
 {
 
 std::function<void()> g_serviceHook;
+bool g_openAL = false;
 std::unique_ptr<d3d8shim::GLWindow> g_window;
 // The event loop (WinMain's message loop and WndProc): the platform layer's
 // SDL3Window over the GL window, feeding the engine's keyboard and mouse
@@ -133,9 +139,22 @@ protected:
 	}
 	// No embedded browser natively (W3DWebBrowser is COM/ATL).
 	virtual WebBrowser *createWebBrowser() override { return nullptr; }
-	// The device-free audio manager (the OpenAL device is the platform layer's
-	// next step here).
-	virtual AudioManager *createAudioManager(Bool dummy) override { return NEW AudioManagerDummy; }
+	// The device-free audio manager; with RTS_NATIVE_AUDIO=openal, in a build
+	// with the platform layer's OpenAL Soft device, that one (-noaudio, as
+	// Win32GameEngine's dummy, keeps the device-free one).
+	virtual AudioManager *createAudioManager(Bool dummy) override
+	{
+#if defined(RTS_HAVE_OPENAL_AUDIO)
+		const char *choice = std::getenv("RTS_NATIVE_AUDIO");
+		if (!dummy && choice && std::strcmp(choice, "openal") == 0)
+		{
+			g_openAL = true;
+			return NEW OpenALAudioManager;
+		}
+#endif
+		g_openAL = false;
+		return NEW AudioManagerDummy;
+	}
 	virtual ParticleSystemManager *createParticleSystemManager(Bool dummy) override
 	{
 		if (dummy)
@@ -254,6 +273,28 @@ int pumpEvents()
 SDL3Window *inputWindow()
 {
 	return g_input.get();
+}
+
+bool requestClose()
+{
+	if (!g_window || !g_window->window())
+		return false;
+	SDL_Event e;
+	SDL_zero(e);
+	e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+	e.window.windowID = SDL_GetWindowID(g_window->window());
+	return SDL_PushEvent(&e);
+}
+
+const char *videoDriver()
+{
+	const char *d = SDL_GetCurrentVideoDriver();
+	return d ? d : "";
+}
+
+bool usingOpenAL()
+{
+	return g_openAL;
 }
 
 bool appClientSize(int &width, int &height)

@@ -48,8 +48,11 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
    set_property(TARGET native_w3d_device_${game} APPEND PROPERTY ${property} $<TARGET_PROPERTY:${p}_gameenginedevice,${property}>)
   endforeach()
-  target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl)
   rts_add_platform_devices(native_w3d_platform_${game} ${p}_gameengine)
+  # (The platform devices' definitions too: RTS_HAVE_OPENAL_AUDIO selects the
+  # OpenAL manager at run time, RTS_NATIVE_AUDIO=openal.)
+  target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl
+   native_w3d_platform_${game})
   add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/main_globals.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
@@ -59,6 +62,28 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   target_compile_definitions(native_w3d_engine${suffix} PRIVATE RTS_NATIVE_W3D_CLIENT)
   # The device library and the renderer refer to each other: one group.
   target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
+   "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
+
+  # The playable client (batch 38): WinMain's role natively
+  # (Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMain.cpp: the
+  # window, the engine's own GameMain, the teardown) over the same device
+  # layer: generalszh-native / generals-native. Run it with
+  # Tests/Native/tools/native_client.sh (the install read-only, user data in
+  # a scratch directory).
+  if(game STREQUAL "zh")
+   set(client_name generalszh-native)
+  else()
+   set(client_name generals-native)
+  endif()
+  add_executable(native_client_${game} ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMain.cpp
+   Headless/main_globals.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
+   $<TARGET_OBJECTS:${p}_gameengine>)
+  rts_native_like_gameengine(native_client_${game} ${p}_gameengine)
+  set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name})
+  target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
   # A retail skirmish map drawn by W3DDisplay: Tournament Desert, the frame

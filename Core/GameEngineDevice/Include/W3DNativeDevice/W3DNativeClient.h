@@ -28,8 +28,10 @@
 // the engine's entry point compiles like the game engine.
 //
 // Not natively: the embedded browser (W3DWebBrowser), Miles (MilesAudioManager;
-// OpenAL is the platform layer's), W3DMouse (its base, Win32Mouse, is the
-// Windows device: cursors are SDL3Mouse's), the Win32 devices.
+// the platform layer's OpenAL Soft manager with RTS_NATIVE_AUDIO=openal),
+// W3DMouse (its base, Win32Mouse, is the Windows device: W3DNativeMouse.h
+// keeps its retail cursors), the Win32 devices. The entry point:
+// W3DNativeMain.cpp (WinMain's role).
 
 #pragma once
 
@@ -66,6 +68,15 @@ int pumpEvents();
 SDL3Window *inputWindow();
 /// The application HWND's client size (GetClientRect); false without one.
 bool appClientSize(int &width, int &height);
+/// A close request for the application window queued (SDL_EVENT_WINDOW_CLOSE_
+/// REQUESTED, as the window's close button): the next pump takes it as
+/// WM_CLOSE. False without a window.
+bool requestClose();
+/// SDL's video driver ("wayland", "x11", "offscreen", ...; "" before any).
+const char *videoDriver();
+/// Whether the engine's audio manager is the OpenAL Soft one
+/// (RTS_NATIVE_AUDIO=openal in a build with RTS_BUILD_OPENAL_AUDIO).
+bool usingOpenAL();
 /// SDL_EVENT_QUIT and close requests of the window taken so far; the
 /// engine's serviceWindowsOS turns each new one into WM_CLOSE's exit request.
 uint32_t quitRequests();

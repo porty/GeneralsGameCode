@@ -1,0 +1,182 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 TheSuperHackers
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// The native W3D client's entry point (native builds; batch 38): what
+// WinMain is on Windows (GeneralsMD/Code/Main/WinMain.cpp), in its order:
+// the string and memory pool critical sections, the memory manager, the
+// startup command line (the process's own: -win, -xres, -mod, -nologo, ...,
+// parsed by CommandLine.cpp as on Windows), the application window (the
+// shim's SDL3 / OpenGL window, shown), the version, the single-instance
+// check, then GameMain() (the engine's: the frame pacer, CreateGameEngine,
+// init, the main loop until the engine quits: the window's close request
+// outside a match, the menus' Exit), and the teardown.
+//
+// The engine runs in the working directory (the install's data are read
+// relative to it, as on Windows; -setCwd moves it); user data (Options.ini,
+// saves, replays, screenshots) go to $XDG_DATA_HOME / $HOME. The launcher
+// Tests/Native/tools/native_client.sh runs it from the install with the
+// install read-only (bwrap) and HOME / XDG_* in a scratch directory.
+//
+// Environment (the client's own; the game's options are its command line):
+//   RTS_NATIVE_AUDIO=openal   the OpenAL Soft audio manager (when built with
+//                             RTS_BUILD_OPENAL_AUDIO), else the device-free one
+//   RTS_NATIVE_CURSOR=os|drawn  the cursor display (W3DNativeMouse.h)
+//   RTS_NATIVE_HIDDEN_WINDOW=1  the window never shown (tests: SDL's
+//                             offscreen driver)
+//   RTS_NATIVE_CLIENT_FRAMES=N  after N frames (each engine frame and each
+//                             loading screen step), a close request, as the
+//                             window's close button (tests, smoke runs)
+//   RTS_NATIVE_CLIENT_SCREENSHOT=N  the engine's own screenshot at frame N
+//                             (W3DScreenshot: the user data's Screenshots)
+
+#include "Common/CommandLine.h"
+#include "Common/CriticalSection.h"
+#include "Common/GameEngine.h"
+#include "Common/GameMemory.h"
+#include "Common/GlobalData.h"
+#include "Common/version.h"
+#include "GameClient/ClientInstance.h"
+#include "GameClient/Display.h"
+#include "GameClient/Water.h"
+#include "W3DNativeDevice/W3DNativeClient.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+extern Int GameMain();
+
+namespace
+{
+
+CriticalSection critSec1, critSec2, critSec3, critSec4;
+
+void crashHandler(const char *message)
+{
+	std::fprintf(stderr, "client: crash: %s\n", message ? message : "(no message)");
+	std::fflush(stderr);
+}
+
+long envNumber(const char *name)
+{
+	const char *v = std::getenv(name);
+	return v && *v ? std::strtol(v, nullptr, 10) : 0;
+}
+
+/// The memory manager and critical sections go, last (WinMain's order).
+void shutdownProcess()
+{
+	DebugSetCrashHandler(nullptr);
+	// WaterSettings[] is a static array whose strings the water INI filled:
+	// released while the allocator exists (their destructors run at exit).
+	for (Int i = 0; i < TIME_OF_DAY_COUNT; ++i)
+		WaterSettings[i] = WaterSetting();
+	shutdownMemoryManager();
+	TheAsciiStringCriticalSection = nullptr;
+	TheUnicodeStringCriticalSection = nullptr;
+	TheDmaCriticalSection = nullptr;
+	TheMemoryPoolCriticalSection = nullptr;
+}
+
+} // namespace
+
+int main(int, char **)
+{
+	// Line-buffered progress lines, also when the output is a pipe (a crash
+	// must not swallow them).
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	TheAsciiStringCriticalSection = &critSec1;
+	TheUnicodeStringCriticalSection = &critSec2;
+	TheDmaCriticalSection = &critSec3;
+	TheMemoryPoolCriticalSection = &critSec4;
+	initMemoryManager();
+	// The process's command line (CommandLine.cpp reads it as WinMain's does).
+	CommandLine::parseCommandLineForStartup();
+	DebugSetCrashHandler(crashHandler);
+
+	if (TheGlobalData->m_headless)
+	{
+		std::fprintf(stderr, "client: -headless is the headless driver's (native_headless_engine); this client draws\n");
+		shutdownProcess();
+		return 1;
+	}
+
+	// WinMain's initializeAppWindows: 800 x 600 until W3DDisplay sets the
+	// resolution (Options.ini's, or -xres / -yres). Windowed: a full-screen
+	// mode is not supported natively yet (the window stays a window).
+	std::string why;
+	const bool hidden = envNumber("RTS_NATIVE_HIDDEN_WINDOW") != 0;
+	if (!w3dnative::createAppWindow(DEFAULT_DISPLAY_WIDTH, DEFAULT_DISPLAY_HEIGHT, hidden, false, &why))
+	{
+		std::fprintf(stderr, "client: no OpenGL window: %s\n", why.c_str());
+		shutdownProcess();
+		return 1;
+	}
+	std::printf("client: window %s, video driver %s\n", hidden ? "hidden" : "shown", w3dnative::videoDriver());
+
+	TheVersion = NEW Version;
+	if (!rts::ClientInstance::initialize())
+	{
+		std::fprintf(stderr, "client: Generals is already running (the client instance lock)\n");
+		delete TheVersion;
+		TheVersion = nullptr;
+		w3dnative::destroyAppWindow();
+		shutdownProcess();
+		return 1;
+	}
+
+	// The test and smoke-run hooks: a close request after N frames, a
+	// screenshot at frame N.
+	const long closeAt = envNumber("RTS_NATIVE_CLIENT_FRAMES");
+	const long shotAt = envNumber("RTS_NATIVE_CLIENT_SCREENSHOT");
+	{
+		static long s_frames = 0;
+		static bool s_reported = false;
+		w3dnative::setServiceHook([closeAt, shotAt]() {
+			++s_frames;
+			if (!s_reported)
+			{
+				const w3dnative::DeviceReport r = w3dnative::deviceReport();
+				if (r.haveDevice)
+				{
+					std::printf("client: GL %s; audio %s\n", r.renderer.c_str(), w3dnative::usingOpenAL() ? "OpenAL Soft" : "none (device-free)");
+					s_reported = true;
+				}
+			}
+			if (s_frames == shotAt && TheDisplay)
+				TheDisplay->takeScreenShot(SCREENSHOT_PNG);
+			if (s_frames == closeAt)
+			{
+				std::printf("client: %ld frames: a close request\n", s_frames);
+				w3dnative::requestClose();
+			}
+		});
+	}
+
+	const Int exitcode = GameMain();
+	std::printf("client: GameMain returned %d\n", int(exitcode));
+
+	w3dnative::setServiceHook(std::function<void()>());
+	delete TheVersion;
+	TheVersion = nullptr;
+	// After the engine released its device (WinMain's window goes last).
+	w3dnative::destroyAppWindow();
+	shutdownProcess();
+	std::printf("client: shut down\n");
+	return exitcode;
+}

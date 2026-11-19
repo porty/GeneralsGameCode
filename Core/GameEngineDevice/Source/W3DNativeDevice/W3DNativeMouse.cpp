@@ -258,6 +258,36 @@ Image *W3DNativeMouse::frameImage(Slot &s, Int frame)
 	return image;
 }
 
+Bool W3DNativeMouse::readFrameTexture(MouseCursor cursor, Int direction, Int frame, std::vector<uint8_t> &rgba, Int &width, Int &height)
+{
+	if (cursor < FIRST_CURSOR || cursor >= NUM_MOUSE_CURSORS || direction < 0 || direction >= MAX_2D_CURSOR_DIRECTIONS)
+		return FALSE;
+	Slot &s = slot(cursor, direction);
+	if (!frameImage(s, frame))
+		return FALSE;
+	SurfaceClass *surface = s.textures[frame]->Get_Surface_Level();
+	Int pitch = 0;
+	const uint8_t *bits = surface ? static_cast<const uint8_t *>(surface->Lock(&pitch)) : nullptr;
+	if (!bits)
+	{
+		REF_PTR_RELEASE(surface);
+		return FALSE;
+	}
+	width = s.file.frames[size_t(frame)].width;
+	height = s.file.frames[size_t(frame)].height;
+	rgba.resize(size_t(width) * height * 4);
+	for (Int y = 0; y < height; ++y)
+		for (Int x = 0; x < width; ++x)
+		{
+			const uint8_t *in = bits + size_t(y) * pitch + size_t(x) * 4;	// B, G, R, A
+			uint8_t *out = &rgba[(size_t(y) * width + x) * 4];
+			out[0] = in[2], out[1] = in[1], out[2] = in[0], out[3] = in[3];
+		}
+	surface->Unlock();
+	REF_PTR_RELEASE(surface);
+	return TRUE;
+}
+
 // W3DMouse::setCursorDirection, as it is (the direction count is the
 // current cursor's, the one being replaced).
 void W3DNativeMouse::updateDirection(MouseCursor cursor)

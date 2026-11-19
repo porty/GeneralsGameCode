@@ -52,6 +52,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class Image;
 class TextureClass;
@@ -96,6 +97,9 @@ public:
 	ICoord2D getDrawnAt() const { return m_drawnAt; }
 	/// The SDL cursor of an engine cursor and direction in OS display (null if none).
 	SDL_Cursor *getOSCursor(MouseCursor cursor, Int direction) const;
+	/// DRAWN's texture of a frame (made if needed), read back as RGBA rows:
+	/// what the engine draws. False when there is none.
+	Bool readFrameTexture(MouseCursor cursor, Int direction, Int frame, std::vector<uint8_t> &rgba, Int &width, Int &height);
 
 private:
 	struct Slot

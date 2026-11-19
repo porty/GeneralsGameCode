@@ -25,8 +25,11 @@ set -- --frames 600 --screenshot 500 --scratch "$run"
 [ "$variant" = hidden ] && set -- --hidden "$@"
 [ "$audio" = openal ] && set -- --audio openal "$@"
 log=$run/client.log
-sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
+# A client that never quits fails in 300 s (not at ctest's timeout); bwrap's
+# --die-with-parent takes the client down with the launcher.
+timeout 300 sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
 status=$?
+[ $status -eq 124 ] && echo "client_smoke.sh: FAIL the client did not quit within 300 s"
 cat "$log"
 [ $status -eq 77 ] && { echo "client_smoke.sh: skipped (77)"; exit 77; }
 fail=0

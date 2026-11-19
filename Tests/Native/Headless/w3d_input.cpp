@@ -249,7 +249,8 @@ std::string selectionText()
 }
 
 /// How well the cursor image's opaque pixels appear in a frame at (X0, Y0):
-/// the share of them (inside the screen) within 12 per channel.
+/// the share of them (inside the screen) within 2 per channel (the image is
+/// drawn point sampled, opaque: on llvmpipe exactly).
 double cursorMatch(const std::vector<uint8_t> &frame, int width, int height, const w3dnative::CursorImage &image, int x0, int y0, int *opaque)
 {
 	int n = 0, matched = 0;
@@ -262,7 +263,7 @@ double cursorMatch(const std::vector<uint8_t> &frame, int width, int height, con
 				continue;
 			++n;
 			const uint8_t *f = &frame[(size_t(sy) * width + sx) * 4];
-			if (std::abs(f[0] - c[0]) <= 12 && std::abs(f[1] - c[1]) <= 12 && std::abs(f[2] - c[2]) <= 12)
+			if (std::abs(f[0] - c[0]) <= 2 && std::abs(f[1] - c[1]) <= 2 && std::abs(f[2] - c[2]) <= 2)
 				++matched;
 		}
 	if (opaque)
@@ -568,6 +569,21 @@ int checkCursor()
 			mouse->getFilesFailed()));
 	check(mouse->getDisplay() == W3DNativeMouse::DISPLAY_DRAWN, "SDL's offscreen driver (no OS cursor): the cursor is drawn into the frame");
 
+	// The engine-drawn images are the files' (A8R8G8B8 textures, B, G, R, A
+	// in memory): the attack cursor (red and white, unlike the white and
+	// green ones the probes below show) read back from its texture.
+	{
+		const w3dnative::AniCursor *attack = mouse->getCursorFile(Mouse::ATTACK_OBJECT, 0);
+		std::vector<uint8_t> back;
+		Int w = 0, h = 0;
+		const bool read = attack && mouse->readFrameTexture(Mouse::ATTACK_OBJECT, 0, 0, back, w, h);
+		int redder = 0;
+		for (size_t i = 0; attack && i + 3 < attack->frames[0].rgba.size(); i += 4)
+			redder += attack->frames[0].rgba[i] > attack->frames[0].rgba[i + 2] + 40 ? 1 : 0;
+		check(read && w == attack->frames[0].width && h == attack->frames[0].height && back == attack->frames[0].rgba && redder > 20,
+			fmt("the attack cursor's texture holds its image, channels in order (%d pixels redder than blue)", redder));
+	}
+
 	// The camera back over the base, nothing selected, the window focused.
 	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
 	Object *dozer = localObjectOfKind(KINDOF_DOZER);
@@ -666,6 +682,46 @@ int checkCursor()
 			tipFrames));
 		TheMouse->setCursorTooltip(UnicodeString::TheEmptyString);
 		frames(2);
+	}
+
+	// The scroll cursor's direction (W3DMouse::setCursorDirection): a drag
+	// with the right button scrolls (the classic mouse settings); the cursor
+	// is SCROLL, its file the one for the direction of the scroll (eight,
+	// counted from the right, clockwise on screen).
+	{
+		TheInGameUI->deselectAllDrawables();
+		const float x0 = float(width) * 0.5f, y0 = float(height) * 0.3f;
+		pushMotion(x0, y0);
+		frames(2);
+		pushButton(SDL_BUTTON_RIGHT, true, x0, y0);
+		frames(2);
+		for (int i = 1; i <= 6; ++i)
+		{
+			pushMotion(x0 + 6.0f * i, y0 + 15.0f * i);
+			frames(1);
+		}
+		frames(3);
+		const bool scrolling = TheInGameUI->isScrolling();
+		Coord2D amount = TheInGameUI->getScrollAmount();
+		int expected = -1;
+		if (amount.x || amount.y)
+		{
+			amount.normalize();
+			const double theta = std::fmod(std::atan2(double(amount.y), double(amount.x)) + 2.0 * 3.14159265358979, 2.0 * 3.14159265358979);
+			expected = int(theta / (2.0 * 3.14159265358979 / 8.0) + 0.5) % 8;
+		}
+		const std::vector<uint8_t> frame = grab();
+		const w3dnative::AniCursor *file = mouse->getCursorFile(mouse->getShownCursor(), mouse->getShownDirection());
+		const int f = mouse->getDrawnFrame();
+		const ICoord2D at = mouse->getDrawnAt();
+		int opaque = 0;
+		const double match = file && f >= 0 ? cursorMatch(frame, width, height, file->frames[size_t(f)], at.x, at.y, &opaque) : 0.0;
+		check(scrolling && mouse->getShownCursor() == Mouse::SCROLL && expected > 0 && mouse->getShownDirection() == expected && match >= 0.9,
+			fmt("a right-button drag scrolls with the scroll cursor of its direction (scrolling %d, cursor %s, direction %d of the expected %d, "
+				"%.0f%% of its pixels in the frame)", int(scrolling), cursorName(mouse->getShownCursor()), mouse->getShownDirection(), expected,
+				match * 100.0));
+		pushButton(SDL_BUTTON_RIGHT, false, x0 + 36.0f, y0 + 90.0f);
+		frames(3);
 	}
 
 	// W3DMouse's rule: a cursor set between frames is shown from the next

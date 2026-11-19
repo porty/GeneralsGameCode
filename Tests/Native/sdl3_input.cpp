@@ -14,6 +14,7 @@
 #include "Common/AudioManagerDummy.h"
 #include "Common/GameEngine.h"
 #include "Common/GlobalData.h"
+#include "Common/LegacyUnicode.h"
 #include "Common/MessageStream.h"
 #include "Common/PlayerList.h"
 #include "Common/SubsystemInterface.h"
@@ -780,10 +781,30 @@ void testText(SDL3Window &window)
 	pushKey(SDL_SCANCODE_RETURN, true);
 	pushKey(SDL_SCANCODE_RETURN, false);
 	window.pumpEvents();
-	// (The emoji as Windows' WM_CHAR delivers it: a UTF-16 surrogate pair, two
-	// characters; batch 39: whole, the font's 16-bit Unicode table overflowed.)
-	const std::vector<WideChar> expected = { L'H', WideChar(0xE9), WideChar(0x20AC), WideChar(0xD83D), WideChar(0xDE00), WideChar(0x0D) };
-	check(s_received == expected, "committed text and Enter arrive as GWM_IME_CHAR, the emoji as a surrogate pair (not the tab, not a composition)");
+	// The emoji as one native character (batch 39b): the engine's 32-bit
+	// WideChar holds a code point per character, the form text from a file or
+	// the network decodes to (LegacyUnicode::decode joins a surrogate pair);
+	// on the wire and in files it is Windows' UTF-16 pair again (encode). (Batch
+	// 39 sent the pair, two characters: a typed name then differed from the
+	// same name read back.)
+	const std::vector<WideChar> expected = { L'H', WideChar(0xE9), WideChar(0x20AC), WideChar(0x1F600), WideChar(0x0D) };
+	std::string got;
+	for (WideChar c : s_received)
+		got += (got.empty() ? "" : " ") + std::to_string(unsigned(c));
+	check(s_received == expected, (std::string("committed text and Enter arrive as GWM_IME_CHAR, the emoji as one character (not the tab, not a composition): ") + got).c_str());
+	{
+		// The typed text equals the same text read from Windows' bytes, and
+		// encodes to them (the replay's and the preferences' bytes).
+		const unsigned char windowsBytes[] = { 0x48, 0, 0xE9, 0, 0xAC, 0x20, 0x3D, 0xD8, 0x00, 0xDE };
+		std::vector<WideChar> decoded;
+		LegacyUnicode::decode(windowsBytes, 5, decoded);
+		decoded.pop_back();	// the terminator
+		std::vector<unsigned char> encoded;
+		const bool encodedOk = LegacyUnicode::encode(s_received.data(), unsigned(s_received.size() - 1), encoded);
+		check(std::vector<WideChar>(s_received.begin(), s_received.end() - 1) == decoded && encodedOk
+				&& encoded == std::vector<unsigned char>(windowsBytes, windowsBytes + sizeof(windowsBytes)),
+			"the typed text equals Windows' UTF-16 bytes of it decoded, and encodes to those bytes (48 00 E9 00 AC 20 3D D8 00 DE)");
+	}
 
 	// The input method's candidate window goes by the text gadget: SDL's text
 	// input area is the attached window's rectangle (window coordinates), and

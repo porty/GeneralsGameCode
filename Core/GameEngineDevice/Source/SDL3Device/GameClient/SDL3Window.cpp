@@ -390,10 +390,16 @@ void SDL3Window::handleEvent(const SDL_Event &event)
 					c = (c << 6) | (*p++ & 0x3F);
 				if (more != 0 || c < 32 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF))
 					continue;
-				// Above U+FFFF: a UTF-16 surrogate pair, two characters, as
-				// WM_CHAR delivers it on Windows (the engine's text and font
-				// are 16-bit there).
-				if (c > 0xFFFF)
+				// One character per code point, above U+FFFF too (batch 39b):
+				// the engine's WideChar is 32-bit natively, and text read from
+				// a file or the network decodes a surrogate pair into one
+				// character (LegacyUnicode::decode), so a typed name equals the
+				// same name read back; written out it is Windows' UTF-16 pair
+				// again (LegacyUnicode::encode). (Windows' WM_CHAR delivers the
+				// pair as two 16-bit characters; batch 39 sent those.) The font
+				// draws such a character as U+FFFD (render2dsentence.cpp's
+				// native shadow).
+				if (sizeof(WideChar) < 4 && c > 0xFFFF)
 				{
 					sendCharacter(0xD800 + ((c - 0x10000) >> 10));
 					sendCharacter(0xDC00 + ((c - 0x10000) & 0x3FF));

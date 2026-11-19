@@ -43,6 +43,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -276,11 +277,25 @@ const char *cursorName(Mouse::MouseCursor c)
 	return c >= Mouse::FIRST_CURSOR && c < Mouse::NUM_MOUSE_CURSORS && TheMouse ? TheMouse->m_cursorInfo[c].cursorName.str() : "none";
 }
 
-/// Client frames until COND holds (at most MAX); whether it did.
+/// Client frames until COND holds (at most MAX frames); whether it did.
 template <typename Cond> bool framesUntil(Cond cond, int max, int *taken = nullptr)
 {
 	int n = 0;
 	while (!cond() && n < max)
+		frames(1), ++n;
+	if (taken)
+		*taken = n;
+	return cond();
+}
+
+/// Client frames until COND holds, for at most SECONDS of real time (the
+/// menus' fades and slides run on real time: a fast GPU draws many more
+/// frames meanwhile than llvmpipe); whether it did.
+template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds, int *taken = nullptr)
+{
+	const auto start = std::chrono::steady_clock::now();
+	int n = 0;
+	while (!cond() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds)
 		frames(1), ++n;
 	if (taken)
 		*taken = n;
@@ -784,7 +799,7 @@ int checkMenu()
 	frames(2);
 	pushMotion(float(width) * 0.3f + 60.0f, float(height) * 0.5f + 40.0f);
 	frames(2);
-	const bool ready = framesUntil([&] { return shown(solo) && shown(options) && shown(exitButton) && settled(); },
+	const bool ready = framesUntilSeconds([&] { return shown(solo) && shown(options) && shown(exitButton) && settled(); },
 		3000, &waited);
 	// The shell map behind the menu: its drawables, animated (two frames ten
 	// apart differ in the left half, where no menu window lies).
@@ -832,11 +847,11 @@ int checkMenu()
 		// centre); the highlight fades in over some frames.
 		std::vector<uint8_t> over;
 		double diff = 0;
-		framesUntil([&] {
+		framesUntilSeconds([&] {
 			over = grab();
 			diff = regionDifference(away, over, width, x + 2, y + 2, x + w / 3, y + h - 2);
 			return diff > 3.0;
-		}, 60);
+		}, 10.0);
 		savePng("w3d_menu_hover.png", over, width, height);
 		check(!before && after && diff > 3.0,
 			fmt("the mouse over OPTIONS highlights it (state %d -> %d; its left third's mean difference %.1f per channel)", int(before),
@@ -847,11 +862,11 @@ int checkMenu()
 	{
 		click(options);
 		GameWindow *parent = nullptr, *back = nullptr;
-		const bool opened = framesUntil([&] {
+		const bool opened = framesUntilSeconds([&] {
 			parent = windowNamed("OptionsMenu.wnd:OptionsMenuParent");
 			back = windowNamed("OptionsMenu.wnd:ButtonBack");
 			return shown(parent) && shown(back) && settled();
-		}, 3000, &waited);
+		}, 120.0, &waited);
 		frames(10);
 		savePng("w3d_menu_options.png", grab(), width, height);
 		const ICoord2D backAt = back ? centreOf(back) : ICoord2D{ -1, -1 };
@@ -860,7 +875,7 @@ int checkMenu()
 		{
 			click(back);
 			// (Looked up again: the options layout may be destroyed, not hidden.)
-			const bool returned = framesUntil([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },
+			const bool returned = framesUntilSeconds([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },
 				3000, &waited);
 			check(returned, fmt("its BACK (CANCEL) closes it, the main menu's buttons again (%d frame(s))", waited));
 		}
@@ -870,13 +885,13 @@ int checkMenu()
 		GameWindow *skirmish = windowNamed("MainMenu.wnd:ButtonSkirmish");
 		GameWindow *back = windowNamed("MainMenu.wnd:ButtonSingleBack");
 		click(solo);
-		const bool opened = framesUntil([&] { return shown(skirmish) && shown(back) && settled(); }, 3000, &waited);
+		const bool opened = framesUntilSeconds([&] { return shown(skirmish) && shown(back) && settled(); }, 120.0, &waited);
 		savePng("w3d_menu_solo.png", grab(), width, height);
 		check(opened && !shown(multi), fmt("a click on SOLO PLAY shows its buttons (skirmish, back), the main ones gone (%d frame(s))", waited));
 		if (opened)
 		{
 			click(back);
-			const bool returned = framesUntil([&] { return shown(solo) && shown(multi) && settled(); }, 3000, &waited);
+			const bool returned = framesUntilSeconds([&] { return shown(solo) && shown(multi) && settled(); }, 120.0, &waited);
 			check(returned && !shown(skirmish), fmt("BACK returns to the main buttons (%d frame(s))", waited));
 		}
 	}
@@ -884,7 +899,7 @@ int checkMenu()
 	{
 		check(!TheGameEngine->getQuitting(), "the engine is not quitting before EXIT GAME");
 		click(exitButton);
-		const bool quitting = framesUntil([&] { return TheGameEngine->getQuitting(); }, 3000, &waited);
+		const bool quitting = framesUntilSeconds([&] { return TheGameEngine->getQuitting(); }, 120.0, &waited);
 		check(quitting, fmt("a click on EXIT GAME quits the engine (windowed: no confirmation; %d frame(s))", waited));
 	}
 	return s_failures;

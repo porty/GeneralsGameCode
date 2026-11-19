@@ -1,0 +1,591 @@
+// The native W3D client from the main menu into a match and out again, end
+// to end (w3d_frame.h, checkMatch; batch 39): only synthetic SDL events
+// pushed into the hidden window's queue (SDL_PushEvent) at the positions of
+// the engine's own window objects (GameWindow screen rectangles, the
+// objects' projected positions), as a player's clicks: SOLO PLAY, SKIRMISH,
+// the skirmish setup's START (human vs. the AI), the map loaded, the local
+// dozer selected, a structure ordered from its command card and placed on
+// the ground, built, a unit trained, the dozer moved, logic frames played,
+// then the control bar's OPTIONS, EXIT GAME, the confirmation, the score
+// screen's CONTINUE and the main menu's EXIT GAME. The batch 39 report
+// ("could not get into a game": Generals died of SIGSEGV after the menus) was
+// reproduced by it.
+#include "Utility/compat.h"
+#include "Precompiled/PreRTSPortable.h"
+
+#include "w3d_frame.h"
+#include "W3DNativeDevice/W3DNativeClient.h"
+#include "SDL3Device/GameClient/SDL3Window.h"
+
+#include "Common/GameEngine.h"
+#include "Common/GlobalData.h"
+#include "Common/MapObject.h"
+#include "Common/NameKeyGenerator.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/PlayerTemplate.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Display.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/GadgetPushButton.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/GameWindow.h"
+#include "GameClient/GameWindowManager.h"
+#include "GameClient/GameWindowTransitions.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/MapUtil.h"
+#include "GameClient/Shell.h"
+#include "GameClient/View.h"
+#include "GameClient/WindowLayout.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
+#include "GameNetwork/GameInfo.h"
+
+#include <SDL3/SDL.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace w3dframe
+{
+
+namespace
+{
+
+int s_failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+	std::printf("match: %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+	std::fflush(stdout);
+	if (!ok)
+		++s_failures;
+}
+
+void note(const std::string &what)
+{
+	std::printf("match: %s\n", what.c_str());
+	std::fflush(stdout);
+}
+
+std::string fmt(const char *format, ...) __attribute__((format(printf, 1, 2)));
+std::string fmt(const char *format, ...)
+{
+	char buf[1024];
+	va_list args;
+	va_start(args, format);
+	std::vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	return buf;
+}
+
+SDL_WindowID windowId()
+{
+	SDL3Window *w = w3dnative::inputWindow();
+	return w && w->getWindow() ? SDL_GetWindowID(w->getWindow()) : 0;
+}
+
+void pushFocus()
+{
+	SDL_Event e = {};
+	e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+	e.window.windowID = windowId();
+	SDL_PushEvent(&e);
+}
+
+void pushMotion(float x, float y)
+{
+	SDL_Event e = {};
+	e.type = SDL_EVENT_MOUSE_MOTION;
+	e.motion.windowID = windowId();
+	e.motion.x = x;
+	e.motion.y = y;
+	SDL_PushEvent(&e);
+}
+
+void pushButton(Uint8 button, bool down, float x, float y)
+{
+	SDL_Event e = {};
+	e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+	e.button.windowID = windowId();
+	e.button.button = button;
+	e.button.down = down;
+	e.button.clicks = 1;
+	e.button.x = x;
+	e.button.y = y;
+	SDL_PushEvent(&e);
+}
+
+/// Engine frames (GameEngine::update: the client reads the queued input,
+/// then the pump fills it; logic runs when the game does).
+void frames(int n)
+{
+	for (int i = 0; i < n; ++i)
+		TheGameEngine->update();
+}
+
+template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds, int *taken = nullptr)
+{
+	const auto start = std::chrono::steady_clock::now();
+	int n = 0;
+	while (!cond() && !TheGameEngine->getQuitting()
+		&& std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds)
+		frames(1), ++n;
+	if (taken)
+		*taken = n;
+	return cond();
+}
+
+GameWindow *windowNamed(const char *name)
+{
+	return TheWindowManager->winGetWindowFromId(nullptr, (Int)TheNameKeyGenerator->nameToKey(name));
+}
+
+bool shown(GameWindow *window)
+{
+	if (!window)
+		return false;
+	for (GameWindow *w = window; w; w = w->winGetParent())
+		if (w->winIsHidden())
+			return false;
+	return true;
+}
+
+bool shownNamed(const char *name)
+{
+	return shown(windowNamed(name));
+}
+
+ICoord2D centreOf(GameWindow *window)
+{
+	Int x = 0, y = 0, w = 0, h = 0;
+	window->winGetScreenPosition(&x, &y);
+	window->winGetSize(&w, &h);
+	ICoord2D c = { x + w / 2, y + h / 2 };
+	return c;
+}
+
+void clickAt(int x, int y, Uint8 button = SDL_BUTTON_LEFT)
+{
+	pushMotion(float(x), float(y));
+	frames(2);
+	pushButton(button, true, float(x), float(y));
+	pushButton(button, false, float(x), float(y));
+	frames(2);
+}
+
+/// A left click at the centre of the window NAME (looked up now); whether it
+/// was shown.
+bool clickNamed(const char *name)
+{
+	GameWindow *w = windowNamed(name);
+	if (!shown(w))
+	{
+		note(fmt("(the window %s is not shown: no click)", name));
+		return false;
+	}
+	const ICoord2D c = centreOf(w);
+	note(fmt("click on %s at (%d, %d)", name, c.x, c.y));
+	clickAt(c.x, c.y);
+	return true;
+}
+
+bool settled()
+{
+	return TheShell && TheShell->isAnimFinished() && (!TheTransitionHandler || TheTransitionHandler->isFinished());
+}
+
+std::string topScreen()
+{
+	WindowLayout *top = TheShell ? TheShell->top() : nullptr;
+	return top ? std::string(top->getFilename().str()) : std::string("(none)");
+}
+
+Player *localPlayer()
+{
+	return ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+}
+
+Object *localObject(KindOfType kind, const Object *besides = nullptr)
+{
+	Player *local = localPlayer();
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		if (obj != besides && obj->isKindOf(kind) && obj->getControllingPlayer() == local && obj->getDrawable()
+			&& !obj->isEffectivelyDead())
+			return obj;
+	return nullptr;
+}
+
+int countLocal(KindOfType kind)
+{
+	int n = 0;
+	Player *local = localPlayer();
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		if (obj->isKindOf(kind) && obj->getControllingPlayer() == local && !obj->isEffectivelyDead())
+			++n;
+	return n;
+}
+
+bool screenOf(const Object *obj, ICoord2D &screen)
+{
+	Coord3D p = *obj->getPosition();
+	p.z += obj->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
+	return TheTacticalView->worldToScreen(&p, &screen);
+}
+
+/// The commands of the command card shown now.
+struct CardButton
+{
+	GameWindow *window;
+	const CommandButton *command;
+};
+
+std::vector<CardButton> commandCard()
+{
+	std::vector<CardButton> card;
+	for (int i = 1; i <= MAX_COMMANDS_PER_SET; ++i)
+	{
+		GameWindow *w = windowNamed(fmt("ControlBar.wnd:ButtonCommand%02d", i).c_str());
+		if (!shown(w))
+			continue;
+		const CommandButton *command = static_cast<const CommandButton *>(GadgetButtonGetData(w));
+		if (command)
+			card.push_back({ w, command });
+	}
+	return card;
+}
+
+std::string cardText(const std::vector<CardButton> &card)
+{
+	std::string s;
+	for (const CardButton &b : card)
+		s += std::string(s.empty() ? "" : " ") + b.command->getName().str() + (b.window->winGetEnabled() ? "" : "(off)");
+	return s.empty() ? "(empty)" : s;
+}
+
+void selectObject(const Object *obj)
+{
+	ICoord2D at = { 0, 0 };
+	if (obj && screenOf(obj, at))
+		clickAt(at.x, at.y);
+}
+
+bool selectedAlone(const Object *obj)
+{
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	return obj && TheInGameUI->getSelectCount() == 1 && selected->size() == 1 && selected->front() == obj->getDrawable();
+}
+
+/// The camera's look-at point moved onto OBJ (a radar-free jump: the view's
+/// own lookAt, as a double click on a unit's portrait does).
+void lookAt(const Object *obj)
+{
+	if (obj)
+		TheTacticalView->lookAt(obj->getPosition());
+	frames(2);
+}
+
+/// Logic frames played (the client drawn meanwhile); false when the game
+/// left or the engine quit first.
+bool playLogic(UnsignedInt n, double seconds)
+{
+	const UnsignedInt until = TheGameLogic->getFrame() + n;
+	return framesUntilSeconds([&] { return TheGameLogic->getFrame() >= until || !TheGameLogic->isInGame(); }, seconds)
+		&& TheGameLogic->isInGame();
+}
+
+/// From the main menu into the skirmish setup and START. False on a failure
+/// (reported).
+bool startSkirmish(int &waited)
+{
+	if (!clickNamed("MainMenu.wnd:ButtonSinglePlayer"))
+		return check(false, "SOLO PLAY is shown"), false;
+	const bool solo = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonSkirmish") && settled(); }, 120.0, &waited);
+	check(solo, fmt("SOLO PLAY shows SKIRMISH (%d frame(s))", waited));
+	if (!solo || !clickNamed("MainMenu.wnd:ButtonSkirmish"))
+		return false;
+	const bool setup = framesUntilSeconds([] { return shownNamed("SkirmishGameOptionsMenu.wnd:ButtonStart") && settled(); }, 120.0, &waited);
+	check(setup, fmt("SKIRMISH shows the skirmish setup, %s on top (%d frame(s))", topScreen().c_str(), waited));
+	if (!setup)
+		return false;
+	frames(10);
+	savePng("w3d_match_setup.png", [] {
+		std::vector<uint8_t> rgba;
+		int w = 0, h = 0;
+		w3dnative::readBackBuffer(rgba, w, h);
+		return rgba;
+	}(), TheDisplay->getWidth(), TheDisplay->getHeight());
+	if (TheSkirmishGameInfo)
+	{
+		std::string slots;
+		for (Int i = 0; i < MAX_SLOTS; ++i)
+		{
+			const GameSlot *slot = TheSkirmishGameInfo->getConstSlot(i);
+			if (slot && slot->isOccupied())
+				slots += fmt(" [%d: state %d, template %d, team %d, start %d]", i, int(slot->getState()), slot->getPlayerTemplate(),
+					slot->getTeamNumber(), slot->getStartPos());
+		}
+		note(fmt("the skirmish setup: map \"%s\", %d player(s):%s; %d map(s) in the map cache", TheSkirmishGameInfo->getMap().str(),
+			TheSkirmishGameInfo->getNumPlayers(), slots.c_str(), TheMapCache ? int(TheMapCache->size()) : -1));
+	}
+	if (!clickNamed("SkirmishGameOptionsMenu.wnd:ButtonStart"))
+		return false;
+	const bool loaded = framesUntilSeconds([] {
+		return TheGameLogic->isInGame() && TheGameLogic->getGameMode() == GAME_SKIRMISH && !TheGameLogic->isLoadingMap()
+			&& shownNamed("ControlBar.wnd:ControlBarParent");
+	}, 600.0, &waited);
+	check(loaded, fmt("START loads the map: a skirmish (game mode %d, loading %d), the control bar shown (%d frame(s))",
+		int(TheGameLogic->getGameMode()), int(TheGameLogic->isLoadingMap()), waited));
+	return loaded;
+}
+
+/// In the match: the dozer selected and ordered to build a structure from
+/// its command card, placed on the ground near the base; built; a unit
+/// trained; the dozer moved. All by clicks.
+void playSkirmish(int &waited)
+{
+	Player *local = localPlayer();
+	note(fmt("in the game: local player of %s, logic frame %u, money %u, %d structure(s), %d unit(s)",
+		local && local->getPlayerTemplate() ? local->getPlayerTemplate()->getName().str() : "?",
+		TheGameLogic->getFrame(), local ? local->getMoney()->countMoney() : 0, countLocal(KINDOF_STRUCTURE), countLocal(KINDOF_INFANTRY)
+			+ countLocal(KINDOF_VEHICLE)));
+	pushFocus();
+	frames(2);
+	// Let the control bar slide in.
+	framesUntilSeconds([] { return settled(); }, 30.0);
+	frames(30);
+
+	Object *dozer = localObject(KINDOF_DOZER);
+	check(dozer != nullptr, "the local player has a dozer (or worker)");
+	if (!dozer)
+		return;
+	lookAt(dozer);
+	selectObject(dozer);
+	check(selectedAlone(dozer), fmt("a left click on the dozer selects it (selected: %d)", int(TheInGameUI->getSelectCount())));
+	std::vector<CardButton> card = commandCard();
+	note(fmt("the dozer's command card: %s", cardText(card).c_str()));
+	// The first construction the player can afford, preferring a power plant
+	// or a supply centre (no prerequisites).
+	const CardButton *build = nullptr;
+	for (const CardButton &b : card)
+		if (b.command->getCommandType() == GUI_COMMAND_DOZER_CONSTRUCT && b.window->winGetEnabled() && b.command->getThingTemplate()
+			&& local->canAffordBuild(b.command->getThingTemplate()))
+		{
+			const std::string name = b.command->getThingTemplate()->getName().str();
+			if (!build || name.find("PowerPlant") != std::string::npos || name.find("Reactor") != std::string::npos)
+				build = &b;
+		}
+	check(build != nullptr, "the dozer's command card has an enabled, affordable construction");
+	if (!build)
+		return;
+	const ThingTemplate *what = build->command->getThingTemplate();
+	const int structuresBefore = countLocal(KINDOF_STRUCTURE);
+	{
+		const ICoord2D c = centreOf(build->window);
+		note(fmt("click on the command %s (%s) at (%d, %d)", build->command->getName().str(), what->getName().str(), c.x, c.y));
+		clickAt(c.x, c.y);
+	}
+	check(TheInGameUI->getPendingPlaceType() == what, fmt("the construction button starts its placement (pending %s)",
+		TheInGameUI->getPendingPlaceType() ? TheInGameUI->getPendingPlaceType()->getName().str() : "none"));
+	// Placed on the ground: candidate points around the dozer, on screen,
+	// until the structure exists.
+	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
+	Object *placed = nullptr;
+	ICoord2D dozerAt = { width / 2, height / 3 };
+	screenOf(dozer, dozerAt);
+	const int offsets[][2] = { { 150, 0 }, { -150, 0 }, { 0, 110 }, { 0, -110 }, { 150, 110 }, { -150, -110 }, { 220, -60 }, { -220, 60 },
+		{ 250, 0 }, { -250, 0 } };
+	for (const auto &o : offsets)
+	{
+		const int x = dozerAt.x + o[0], y = dozerAt.y + o[1];
+		if (x < 20 || y < 20 || x > width - 20 || y > height * 3 / 4)
+			continue;
+		if (!TheInGameUI->getPendingPlaceType())
+		{
+			selectObject(dozer);
+			const ICoord2D c = centreOf(build->window);
+			clickAt(c.x, c.y);
+		}
+		note(fmt("place %s at (%d, %d)", what->getName().str(), x, y));
+		clickAt(x, y);
+		frames(4);
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			if (obj->getTemplate()->isEquivalentTo(what) && obj->getControllingPlayer() == local)
+				placed = obj;
+		if (placed)
+			break;
+	}
+	check(placed != nullptr, fmt("a click on the ground places the %s (%d structure(s) before)", what->getName().str(), structuresBefore));
+	savePng("w3d_match_placed.png", [] {
+		std::vector<uint8_t> rgba;
+		int w = 0, h = 0;
+		w3dnative::readBackBuffer(rgba, w, h);
+		return rgba;
+	}(), width, height);
+	if (!placed)
+		return;
+	const ObjectID placedId = placed->getID();
+	// Built: the construction finishes (the dozer walks there first).
+	const bool built = framesUntilSeconds([&] {
+		Object *o = TheGameLogic->findObjectByID(placedId);
+		return o && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
+	}, 600.0, &waited);
+	check(built, fmt("the dozer builds it (%d frame(s), logic frame %u)", waited, TheGameLogic->getFrame()));
+
+	// A unit trained at the command centre (or any factory): its first
+	// enabled, affordable unit button.
+	Object *factory = localObject(KINDOF_COMMANDCENTER);
+	if (factory)
+	{
+		lookAt(factory);
+		selectObject(factory);
+		card = commandCard();
+		note(fmt("the command centre's command card: %s", cardText(card).c_str()));
+		const CardButton *unit = nullptr;
+		for (const CardButton &b : card)
+			if (b.command->getCommandType() == GUI_COMMAND_UNIT_BUILD && b.window->winGetEnabled() && b.command->getThingTemplate()
+				&& local->canAffordBuild(b.command->getThingTemplate()))
+			{
+				unit = &b;
+				break;
+			}
+		check(unit != nullptr, "the command centre's card has an enabled, affordable unit");
+		if (unit)
+		{
+			const ThingTemplate *unitType = unit->command->getThingTemplate();
+			auto count = [&] {
+				int n = 0;
+				for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+					if (obj->getTemplate()->isEquivalentTo(unitType) && obj->getControllingPlayer() == local && !obj->isEffectivelyDead())
+						++n;
+				return n;
+			};
+			const int before = count();
+			const ICoord2D c = centreOf(unit->window);
+			note(fmt("click on the command %s (%s) at (%d, %d)", unit->command->getName().str(), unitType->getName().str(), c.x, c.y));
+			clickAt(c.x, c.y);
+			const bool trained = framesUntilSeconds([&] { return count() > before; }, 600.0, &waited);
+			check(trained, fmt("the command centre trains a %s (%d -> %d; %d frame(s))", unitType->getName().str(), before, count(), waited));
+		}
+	}
+	else
+		check(false, "the local player has a command centre");
+
+	// The dozer moved by a click on the ground (selected; the classic mouse:
+	// a left click on the ground moves).
+	dozer = TheGameLogic->findObjectByID(dozer->getID());
+	if (dozer)
+	{
+		lookAt(dozer);
+		selectObject(dozer);
+		const Coord3D from = *dozer->getPosition();
+		ICoord2D at = { 0, 0 };
+		screenOf(dozer, at);
+		const int x = at.x < width / 2 ? at.x + 200 : at.x - 200, y = at.y < height / 3 ? at.y + 100 : at.y - 100;
+		note(fmt("move the dozer: a click on the ground at (%d, %d)", x, y));
+		clickAt(x, y);
+		playLogic(150, 120.0);
+		const Coord3D to = *dozer->getPosition();
+		const double moved = std::hypot(double(to.x - from.x), double(to.y - from.y));
+		check(moved > 30.0, fmt("the dozer moves (%.0f world units in 150 logic frames)", moved));
+	}
+}
+
+/// Out of the match by the control bar's OPTIONS, EXIT GAME and its
+/// confirmation, the score screen's CONTINUE: the main menu again.
+bool leaveMatch(int &waited)
+{
+	if (!clickNamed("ControlBar.wnd:ButtonOptions"))
+		return check(false, "the control bar's OPTIONS is shown"), false;
+	const bool menu = framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonExit") || shownNamed("QuitNoSave.wnd:ButtonExit"); },
+		60.0, &waited);
+	check(menu, fmt("OPTIONS shows the in-game menu (%d frame(s))", waited));
+	if (!menu)
+		return false;
+	frames(10);
+	if (!clickNamed("QuitMenu.wnd:ButtonExit") && !clickNamed("QuitNoSave.wnd:ButtonExit"))
+		return false;
+	const bool confirm = framesUntilSeconds([] { return shownNamed("QuitMessageBox.wnd:ButtonYes") || shownNamed("MessageBox.wnd:ButtonYes"); },
+		60.0, &waited);
+	check(confirm, fmt("EXIT GAME asks for a confirmation (%d frame(s))", waited));
+	if (!confirm)
+		return false;
+	frames(5);
+	if (!clickNamed("QuitMessageBox.wnd:ButtonYes"))
+		clickNamed("MessageBox.wnd:ButtonYes");
+	const bool score = framesUntilSeconds([] {
+		return (shownNamed("ScoreScreen.wnd:ButtonContinue") || shownNamed("ScoreScreen.wnd:ButtonOk")) && settled();
+	}, 300.0, &waited);
+	check(score, fmt("YES leaves the game: the score screen (%s on top; game mode %d; %d frame(s))", topScreen().c_str(),
+		int(TheGameLogic->getGameMode()), waited));
+	if (!score)
+		return false;
+	frames(10);
+	if (!clickNamed("ScoreScreen.wnd:ButtonContinue"))
+		clickNamed("ScoreScreen.wnd:ButtonOk");
+	const bool main = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonExit") && settled(); }, 300.0, &waited);
+	check(main, fmt("CONTINUE returns to the main menu (%s on top; %d frame(s))", topScreen().c_str(), waited));
+	return main;
+}
+
+} // namespace
+
+int checkMatch(const char *kind)
+{
+	s_failures = 0;
+	int waited = 0;
+	const int width = TheDisplay ? TheDisplay->getWidth() : 0, height = TheDisplay ? TheDisplay->getHeight() : 0;
+	pushFocus();
+	frames(2);
+	// The main menu waits hidden for a mouse move of more than 20 pixels.
+	pushMotion(float(width) * 0.3f, float(height) * 0.5f);
+	frames(2);
+	pushMotion(float(width) * 0.3f + 60.0f, float(height) * 0.5f + 40.0f);
+	frames(2);
+	const bool ready = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonSinglePlayer") && settled(); }, 300.0, &waited);
+	check(ready, fmt("the main menu's buttons are shown (%d frame(s))", waited));
+	if (!ready)
+		return s_failures;
+	const std::string what = kind ? kind : "skirmish";
+	if (what != "skirmish")
+	{
+		check(false, "RTS_W3D_MATCH names a known match kind (skirmish): " + what);
+		return s_failures;
+	}
+	if (!startSkirmish(waited))
+		return s_failures;
+	const UnsignedInt startFrame = TheGameLogic->getFrame();
+	playSkirmish(waited);
+	// More logic: a few minutes of game time in all (30 logic frames a second).
+	const char *env = std::getenv("RTS_W3D_MATCH_LOGIC_FRAMES");
+	const UnsignedInt total = env ? UnsignedInt(std::strtoul(env, nullptr, 10)) : 3600u;
+	const UnsignedInt played = TheGameLogic->getFrame() - startFrame;
+	if (played < total)
+	{
+		const bool more = playLogic(total - played, 1800.0);
+		check(more, fmt("the match plays on to %u logic frames (frame %u; in game %d)", total, TheGameLogic->getFrame() - startFrame,
+			int(TheGameLogic->isInGame())));
+	}
+	{
+		std::vector<uint8_t> rgba;
+		int w = 0, h = 0;
+		w3dnative::readBackBuffer(rgba, w, h);
+		savePng("w3d_match_game.png", rgba, w, h);
+	}
+	note(fmt("after %u logic frames: %d structure(s), %d unit(s), money %u", TheGameLogic->getFrame() - startFrame, countLocal(KINDOF_STRUCTURE),
+		countLocal(KINDOF_INFANTRY) + countLocal(KINDOF_VEHICLE), localPlayer() ? localPlayer()->getMoney()->countMoney() : 0));
+	if (!leaveMatch(waited))
+		return s_failures;
+	check(!TheGameEngine->getQuitting(), "the engine is not quitting before EXIT GAME");
+	clickNamed("MainMenu.wnd:ButtonExit");
+	const bool quitting = framesUntilSeconds([] { return TheGameEngine->getQuitting(); }, 120.0, &waited);
+	check(quitting, fmt("the main menu's EXIT GAME quits the engine (%d frame(s))", waited));
+	return s_failures;
+}
+
+} // namespace w3dframe

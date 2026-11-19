@@ -53,7 +53,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # OpenAL manager at run time, RTS_NATIVE_AUDIO=openal.)
   target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl
    native_w3d_platform_${game})
-  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/main_globals.cpp
+  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
+   Headless/main_globals.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
@@ -124,6 +125,17 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_menu init --frames 300)
   set_tests_properties(native_retail_${game}_w3d_menu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # From the main menu into a skirmish and out again (batch 39;
+  # Headless/w3d_match.cpp, checkMatch): the init mode, then SOLO PLAY,
+  # SKIRMISH, START, the map loaded, a structure ordered by the dozer's
+  # command card, placed, built, a unit trained, the dozer moved, 3600 logic
+  # frames in all, the in-game menu's EXIT GAME, the score screen, the main
+  # menu's EXIT GAME, all by pushed SDL events at the engine's windows.
+  add_test(NAME native_retail_${game}_w3d_match
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match init --frames 300)
+  set_tests_properties(native_retail_${game}_w3d_match PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "RTS_W3D_MATCH=skirmish;${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   # The playable client itself (Tests/Native/tools/native_client.sh): from the
   # install, read-only, user data in a scratch directory below the build
   # tree; 600 frames (the main menu), the engine's screenshot at frame 500,

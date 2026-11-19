@@ -2882,7 +2882,10 @@ int main(int argc, char **argv)
 	int frameFailures = 0;
 	if (engineFrames > 0 && skirmish.empty() && replay.empty())
 	{
-		frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu
+		if (const char *match = std::getenv("RTS_W3D_MATCH"))
+			frameFailures += w3dframe::checkMatch(match);	// init mode: from the main menu into a match
+		else
+			frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu
 		if (s_shellMapAssertions != 0)
 			std::printf("engine: %d assertion(s) of the shell maps' list (kShellMapAssertions; not compared with Windows)\n",
 				s_shellMapAssertions);

@@ -74,6 +74,16 @@ int checkCursor();
 /// quits the engine. Frames written as w3d_menu*.png. Returns the failures.
 int checkMenu();
 
+/// From the main menu into a match and out again (w3d_match.cpp; the
+/// driver's init mode with RTS_W3D_MATCH=skirmish, batch 39), by pushed SDL
+/// events at the engine's window objects: SOLO PLAY, SKIRMISH, START (human
+/// vs. the setup's AI), the map loaded; the dozer selected, a structure
+/// ordered from its command card, placed and built, a unit trained, the
+/// dozer moved; RTS_W3D_MATCH_LOGIC_FRAMES logic frames in all (default
+/// 3600: two minutes of game time); OPTIONS, EXIT GAME, YES, the score
+/// screen's CONTINUE, the main menu's EXIT GAME. Returns the failures.
+int checkMatch(const char *kind);
+
 /// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the
 /// driver's RTS_HEADLESS_RUN_DIR names). False when not written.
 bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);

@@ -5395,6 +5395,7 @@ section 12). Not pushed, not reviewed.
 | d919b1cc5 | Step 3: the device library over the shim, `W3DGameClient.h`'s native shadow, `W3DNativeGameEngine.cpp`, `WinPlatform.cpp`, `native_w3d_engine`, `native_retail_zh_w3d_frame` |
 | 0536bd625 | The native client's unit outside the device library; the device probes count the native exclusions |
 | 71ed02dc9 | `WinPlatform.cpp`'s calls tested (a surviving hand mutant); the tie images must differ |
+| 70eeee500 | The engine's nothrow `operator new` / `delete` (a native shadow append); the W3D client's sanitizer findings; docs drafts |
 
 ### Step 1: the real DX8Wrapper hydrant frame over GL
 
@@ -5449,6 +5450,55 @@ fonts, audio) is the design document's, section 12.
 
 Each `native_retail_zh_w3d_frame` run leaves its `w3d_frame.png` in its
 run directory (build/.../retail_zh_w3d_frame/run-*/); not committed.
+
+### What the sanitizer trees found
+
+The first GCC ASan run failed four tests (the three hydrant GL tests and the
+W3D frame); none of them in -O2:
+
+- **The engine's replaced `operator new` set is incomplete.** In sanitizer
+  builds the engine replaces `operator new` / `delete` with malloc and free
+  (`GameMemoryNull.cpp`), but not the nothrow forms. Mesa's LLVM (loaded in
+  the process by the GL backend) allocates with nothrow `new` and frees with
+  plain `delete`: under ASan the allocation was ASan's own nothrow `new`, the
+  release the engine's `free`, reported as an alloc-dealloc mismatch.
+  (Without a sanitizer libstdc++'s nothrow `new` calls the replaced one, so
+  the -O2 trees never saw it.) Fixed natively: a native shadow appends the
+  four nothrow forms to `GameMemoryNull.cpp` (`patches/gamememorynull.append`;
+  Windows text unchanged); the three hydrant tests pass under ASan with it
+  and failed without.
+- **Mesa unloaded before LeakSanitizer looked**: the W3D client destroys its
+  window with the engine, SDL unloads its GL library, and Mesa's
+  process-lifetime allocations appear from an "unknown module" the
+  suppressions (by library) cannot name: the driver now holds SDL's GL
+  library to the end, as the other GL tests do.
+- **Three engine-text UBSan findings on the W3D paths** (never run before):
+  `TRoadPt`'s implicit copy reading Bool fields `W3DRoadBuffer::addMapObjects`
+  leaves unset (an uninitialized bool, 255), `LightEnvironmentClass::
+  InputLightStruct`'s implicit assignment reading unset `DiffuseRejected` /
+  `m_point` (112, 190), `GadgetListBoxSetListLength`'s `memcpy` from a null
+  list of zero rows. Reads of values, the same machine code on Windows;
+  suppressed by function for that test only
+  (`Tests/Native/Data/ubsan_w3d_client.supp`, each explained), not fixed
+  (engine text).
+- **Two more in the Clang tree** (Clang's `-fsanitize=undefined` includes
+  float-cast-overflow, GCC's does not): `W3DPowerDraw` converts
+  `logN(production)` to `Int` with no power production yet (log 0 = -inf:
+  INT_MIN on x86, as VC6's `__ftol`; no bar drawn), and
+  `W3DParticleSystemManager::doParticles` converts a negative particle angle
+  times 255 / 2 pi to `uint8` (x86 keeps the low byte of the int, as VC6).
+  Suppressed by function in the same file. The particle one is the only
+  finding that could change pixels if a compiler exploited the undefined
+  conversion; none was seen to.
+- **An MSVC `%hs` in a debug log** (`CountUpTransition::init`, the money
+  counter's transition, which only a display runs): ASan's printf
+  interceptor warns once; that check is off for the W3D client test.
+
+The debug run's assertions are the retail data's own, the ones the
+headless skirmish expects (`kRetailAssertions`): "Failed to find thing
+template Tech Center" once a frame (1500) and three "doCommandButton ...
+not implemented"; none from the W3D device layer, the renderer or the
+shim. The debug ASan run of the W3D frame takes 50 s (15 s at -O2).
 
 ### Test strength
 

@@ -47,3 +47,13 @@ bool:LightEnvironmentClass::InputLightStruct::operator=
 #   a list box that has none yet (listData null, length 0): a null source
 #   for a zero-byte copy.
 nonnull-attribute:GadgetListBoxSetListLength
+# Clang only (its -fsanitize=undefined includes float-cast-overflow; GCC's
+# does not):
+# - W3DPowerDraw (W3DControlBar.cpp) converts logN(production) to Int; with
+#   no power production yet that is log(0) = -inf: INT_MIN on x86 (cvttss2si,
+#   as VC6's __ftol), a range below zero, no bar drawn.
+float-cast-overflow:W3DPowerDraw
+# - W3DParticleSystemManager::doParticles converts a particle's angle times
+#   255 / 2 pi to uint8; a negative angle is outside the type: x86 converts
+#   through int and keeps the low byte (as VC6), the wrapped angle.
+float-cast-overflow:W3DParticleSystemManager::doParticles

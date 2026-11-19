@@ -1419,6 +1419,8 @@ newly shadowed earlier on the include path).
 | `WWMath/wwmath.h` | `Is_Valid_Float` / `Is_Valid_Double` read the value's own bytes | 68 WWMath files |
 | `WW3D2/FramGrab.cpp` | `ConvertFrame`: 32-bit pixels, rows 0 to height - 1 | |
 | `<game>/WW3D2/ddsfile.h` | the DDS header's 32-bit `lpSurface` slot (124 bytes asserted) | `ddsfile.cpp` |
+| `<game>/W3DDevice/GameClient/W3DGameClient.h` (batch 37) | the SDL3 keyboard and mouse instead of DirectInput's and W3DMouse (`TheWin32Mouse` declared only) | |
+| `GameEngine/Source/Common/System/GameMemoryNull.cpp` (batch 37) | the nothrow forms of the replaced `operator new` / `delete` (appended) | |
 
 Checks: configure fails when a patch's text does not occur as declared;
 `native_shadow_sources` when a patched original's SHA-256 is not the one
@@ -2340,6 +2342,10 @@ failures of the whole path, in the order they would matter to a player):
   handoff's choice, SDL3Mouse, is what runs).
 - **Offscreen windows do not resize their surfaces** (SDL 3.4's offscreen
   driver, above).
+- **The engine replaces `operator new` without its nothrow forms**: with
+  Mesa's LLVM in the process, an ASan build mixed ASan's nothrow `new` with
+  the engine's `delete` (`GameMemoryNull.cpp`; fixed natively by a shadow
+  append, `headless-milestone.md`, batch 37).
 - **The adapter's device is a second GL context** (Direct3DCreate8 asks the
   factory for one); harmless, but it holds a hidden window and a context
   for the process's life.

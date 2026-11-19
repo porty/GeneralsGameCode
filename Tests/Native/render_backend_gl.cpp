@@ -3116,7 +3116,13 @@ void testProgramNames(Kind k)
 /// GL-only: a lost context (simulated: loseContext, as a driver reset
 /// reported through glGetGraphicsResetStatus) makes status() NOT_RESET;
 /// reset() replaces the context and rebuilds every GL object from the CPU
-/// storage: the same texture and buffer handles draw the same image.
+/// storage: the same texture and buffer handles draw the same image. A
+/// reset with parameters it refuses leaves the device lost; while lost no
+/// draw is issued; a recovery GL refuses any object of (each of the device's
+/// own objects, a texture, a depth surface, a buffer) fails and leaves the
+/// device lost, and the next reset recovers; a render target drawn after its
+/// last read-back holds what the CPU last held; a context without
+/// glGetGraphicsResetStatus claims no reset notification.
 void testContextLoss(Kind k)
 {
 	std::printf("-- %s: a lost context recovered by reset()\n", kindName(k));
@@ -3154,6 +3160,88 @@ void testContextLoss(Kind k)
 	check(compare(before, after).pixels == 0 && countPixels(after, 0xff000000) < 64,
 		"the texture and vertex buffer created before the loss draw the same image after the reset");
 	check(d->stats().glErrors == 0 && d->stats().debugMessages == 0, "no GL error or debug message");
+	// Refused parameters: nothing changes, the device stays lost (no
+	// recovery attempted); draws are dropped and counted, no GL call made.
+	d->loseContext();
+	const PresentParams bad = { 0, 0, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr };
+	check(!d->reset(bad) && d->status() == STATUS_NOT_RESET && d->stats().contextRecoveries == 1,
+		"a lost device, reset() with a 0x0 back buffer: refused, still NOT_RESET, no recovery attempted");
+	auto lostDraw = [&] {
+		const GLStats s0 = d->stats();
+		const Image img = draw();
+		quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffffffff);
+		const GLStats &s1 = d->stats();
+		return s1.drawsIssued == s0.drawsIssued && s1.lostDraws == s0.lostDraws + 2 && s1.glErrors == s0.glErrors && img.w == 8;
+	};
+	check(lostDraw(), "two draws on a lost device: dropped (lostDraws), none issued, no GL error");
+	check(d->reset(p) && d->status() == STATUS_OK && d->stats().contextRecoveries == 2 && compare(before, draw()).pixels == 0,
+		"the next reset() recovers: the same image");
+	// Each object of a recovery refused in turn: reset() fails, the device
+	// stays lost (no draw issued against a missing object), the next reset()
+	// recovers.
+	const struct { const char *function; uint32_t skip; const char *what; } refusals[] = {
+		{ "glGenVertexArrays", 0, "the vertex array" }, { "glGenBuffers", 0, "the user-pointer buffer" },
+		{ "glGenFramebuffers", 0, "the draw framebuffer" }, { "glGenFramebuffers", 1, "the read framebuffer" },
+		{ "glGenSamplers", 0, "the samplers" }, { "glGenSamplers", 1, "the magnification samplers" },
+		{ "glGenTextures", 0, "the packed formats' probe" }, { "glTexImage2D", 3, "a texture's level" },
+		{ "glRenderbufferStorage", 0, "the depth surface" }, { "glGenBuffers", 1, "a vertex buffer's name" },
+		{ "glBufferData", 0, "a vertex buffer's storage" } };
+	uint32_t injected = 0;
+	for (const auto &r : refusals)
+	{
+		d->loseContext();
+		d->injectGLError(r.function, r.skip);
+		const uint32_t errors = d->stats().glErrors;
+		const bool refused = !d->reset(p) && d->status() == STATUS_NOT_RESET && d->stats().glErrors == errors + 1;
+		++injected;
+		const bool dropped = lostDraw();
+		const bool recovered = d->reset(p) && d->status() == STATUS_OK && compare(before, draw()).pixels == 0;
+		char what[200];
+		std::snprintf(what, sizeof(what), "a recovery with %s refused (%s #%u): reset() fails, the device stays lost, draws dropped; the next reset() recovers",
+			r.what, r.function, r.skip + 1);
+		check(refused && dropped && recovered, what);
+	}
+	// A render target drawn after its last read-back: after a recovery it
+	// holds what the CPU last held (D3D8 loses default-pool contents).
+	{
+		TextureDesc desc = {};
+		desc.type = TextureType::Texture2D;
+		desc.width = desc.height = 8;
+		desc.depth = 1;
+		desc.levels = 1;
+		desc.format = FMT_A8R8G8B8;
+		desc.usage = USAGE_RENDERTARGET;
+		desc.pool = POOL_DEFAULT;
+		const TextureHandle rt = d->createTexture(desc);
+		d->setRenderTarget(rt, TextureHandle{ 0 });
+		d->clear(CLEAR_TARGET, 0xff123456, 1.0f, 0, nullptr, 0);
+		const bool held = countPixels(read(*d, rt), 0xff123456) == 64;
+		d->clear(CLEAR_TARGET, 0xff654321, 1.0f, 0, nullptr, 0);	// GL's newer than the CPU's
+		d->loseContext();
+		const bool reset = d->reset(p);
+		check(held && reset && countPixels(read(*d, rt), 0xff123456) == 64,
+			"a render target cleared after its last read-back: after the recovery it reads what the CPU last held");
+		d->destroyTexture(rt);
+	}
+	// A context without glGetGraphicsResetStatus (hidden: the next context's
+	// entry points) claims no reset notification.
+	if (d->usesResetNotification())
+	{
+		d->hideEntryPointForTest("glGetGraphicsResetStatus");
+		d->loseContext();
+		const bool reset = d->reset(p);
+		const bool without = !d->usesResetNotification();
+		d->hideEntryPointForTest(nullptr);
+		d->loseContext();
+		check(reset && without && d->reset(p) && d->usesResetNotification(),
+			"a context without glGetGraphicsResetStatus: no reset notification claimed (the next one with it: claimed)");
+	}
+	char what[120];
+	std::snprintf(what, sizeof(what), "no GL error but the %u injected (%u), no debug message (%u)", injected, d->stats().glErrors, d->stats().debugMessages);
+	check(d->stats().glErrors == injected && d->stats().debugMessages == 0, what);
+	if (d->stats().glErrors != injected || d->stats().debugMessages)
+		for (const std::string &m : d->messages())
+			std::printf("     | %s\n", m.c_str());
 	s_label.clear();
 }
 
@@ -3342,6 +3430,141 @@ void testImageFuzz(int first, int seeds)
 
 // --- A lock written from another thread across frames (Device.h) ---------------------
 
+/// Where BYTES (N of them) occur in the current context's GL buffers and
+/// compressed 2D textures (names 1-4096, read with GL 4.5's named reads, which
+/// bind nothing): the number of objects holding them, -1 when the context is
+/// older than 4.5 (not searchable). The test's own calls raise no GL error.
+int glObjectsHolding(const uint8_t *bytes, size_t n)
+{
+	typedef void (*GetIntegerv)(unsigned, int *);
+	typedef unsigned char (*IsName)(unsigned);
+	typedef void (*NamedParameter)(unsigned, unsigned, int *);
+	typedef void (*LevelParameter)(unsigned, int, unsigned, int *);
+	typedef void (*NamedBufferSubData)(unsigned, intptr_t, intptr_t, void *);
+	typedef void (*CompressedImage)(unsigned, int, int, void *);
+	auto proc = [](const char *name) { return SDL_GL_GetProcAddress(name); };
+	const GetIntegerv getIntegerv = reinterpret_cast<GetIntegerv>(proc("glGetIntegerv"));
+	int major = 0, minor = 0;
+	if (getIntegerv)
+	{
+		getIntegerv(0x821B /* GL_MAJOR_VERSION */, &major);
+		getIntegerv(0x821C /* GL_MINOR_VERSION */, &minor);
+	}
+	const IsName isBuffer = reinterpret_cast<IsName>(proc("glIsBuffer")), isTexture = reinterpret_cast<IsName>(proc("glIsTexture"));
+	const NamedParameter bufferParameter = reinterpret_cast<NamedParameter>(proc("glGetNamedBufferParameteriv"));
+	const NamedParameter textureParameter = reinterpret_cast<NamedParameter>(proc("glGetTextureParameteriv"));
+	const LevelParameter levelParameter = reinterpret_cast<LevelParameter>(proc("glGetTextureLevelParameteriv"));
+	const NamedBufferSubData bufferData = reinterpret_cast<NamedBufferSubData>(proc("glGetNamedBufferSubData"));
+	const CompressedImage compressedImage = reinterpret_cast<CompressedImage>(proc("glGetCompressedTextureImage"));
+	if (major * 10 + minor < 45 || !isBuffer || !isTexture || !bufferParameter || !textureParameter || !levelParameter || !bufferData || !compressedImage)
+		return -1;
+	auto holds = [&](const std::vector<uint8_t> &v) { return std::search(v.begin(), v.end(), bytes, bytes + n) != v.end(); };
+	int found = 0;
+	for (unsigned id = 1; id <= 4096; ++id)
+	{
+		if (isBuffer(id))
+		{
+			int size = 0;
+			bufferParameter(id, 0x8764 /* GL_BUFFER_SIZE */, &size);
+			std::vector<uint8_t> v(size_t(std::max(size, 0)));
+			if (size > 0)
+				bufferData(id, 0, size, v.data());
+			found += holds(v);
+		}
+		if (isTexture(id))
+		{
+			int target = 0, compressed = 0, size = 0;
+			textureParameter(id, 0x1006 /* GL_TEXTURE_TARGET */, &target);
+			if (target != 0x0DE1 /* GL_TEXTURE_2D */)
+				continue;
+			levelParameter(id, 0, 0x86A1 /* GL_TEXTURE_COMPRESSED */, &compressed);
+			if (!compressed)
+				continue;
+			levelParameter(id, 0, 0x86A0 /* GL_TEXTURE_COMPRESSED_IMAGE_SIZE */, &size);
+			std::vector<uint8_t> v(size_t(std::max(size, 0)));
+			if (size > 0)
+				compressedImage(id, 0, size, v.data());
+			found += holds(v);
+		}
+	}
+	return found;
+}
+
+/// A context lost and recovered (reset()) while a buffer range and a DXT1
+/// level (S3TC where the driver has it: the recovery allocates the
+/// compressed level) are locked and written by another thread: the recovery
+/// uploads nothing (no upload counter moves, and no GL buffer or compressed
+/// texture holds the marker written through the locks); after the unlocks
+/// both draw what was written last.
+void testRecoveryAcrossLocks(Kind k)
+{
+	std::unique_ptr<GLDevice> d = createGLDevice(16, 16, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(k, DxtUpload::Auto));
+	TextureDesc desc = {};
+	desc.type = TextureType::Texture2D;
+	desc.width = desc.height = 16;
+	desc.depth = 1;
+	desc.levels = 1;
+	desc.format = FMT_DXT1;
+	desc.pool = POOL_MANAGED;
+	const TextureHandle t = d->createTexture(desc);
+	struct V { float x, y, z, rhw; uint32_t c; float u, v; };
+	const BufferHandle vb = d->createBuffer(BufferDesc{ BufferKind::Vertex, 4 * sizeof(V), USAGE_WRITEONLY, kTLT, POOL_MANAGED });
+	const LockedBox tb = d->lockTexture(t, 0, 0, nullptr, 0);
+	uint8_t *vp = static_cast<uint8_t *>(d->lockBuffer(vb, 0, 0, 0));
+	static const uint8_t kMark[16] = { 'r', 'b', '3', '6', 'c', ' ', 'l', 'o', 'c', 'k', ' ', 'm', 'a', 'r', 'k', '!' };
+	const size_t texBytes = size_t(tb.pitch) * 4, bufBytes = 4 * sizeof(V);	// 16x16 DXT1: 4 rows of 4 blocks
+	std::atomic<bool> stop(false), marked(false);
+	std::thread writer([&] {
+		while (!stop.load(std::memory_order_relaxed))
+		{
+			for (size_t i = 0; i + 16 <= texBytes; i += 16)
+				std::memcpy(static_cast<uint8_t *>(tb.data) + i, kMark, 16);
+			for (size_t i = 0; i + 16 <= bufBytes; i += 16)
+				std::memcpy(vp + i, kMark, 16);
+			marked.store(true, std::memory_order_release);
+		}
+	});
+	while (!marked.load(std::memory_order_acquire))
+		std::this_thread::yield();
+	const uint32_t bufferUploads = d->stats().bufferUploads, textureUploads = d->stats().textureUploads;
+	d->loseContext();
+	const bool reset = d->reset(PresentParams{ 16, 16, FMT_A8R8G8B8, ZFMT_D24S8, true, 0, nullptr });
+	const bool still = d->stats().bufferUploads == bufferUploads && d->stats().textureUploads == textureUploads;
+	const int holding = glObjectsHolding(kMark, sizeof(kMark));
+	stop.store(true);
+	writer.join();
+	// What is written last: solid red blocks (both colours 0xf800, indices 0)
+	// and a quad over the target.
+	for (size_t i = 0; i < texBytes; i += 8)
+	{
+		const uint8_t block[8] = { 0x00, 0xf8, 0x00, 0xf8, 0, 0, 0, 0 };
+		std::memcpy(static_cast<uint8_t *>(tb.data) + i, block, 8);
+	}
+	const V q[4] = { { -0.5f, -0.5f, 0.5f, 1, 0xffffffff, 0, 0 }, { 15.5f, -0.5f, 0.5f, 1, 0xffffffff, 1, 0 },
+		{ -0.5f, 15.5f, 0.5f, 1, 0xffffffff, 0, 1 }, { 15.5f, 15.5f, 0.5f, 1, 0xffffffff, 1, 1 } };
+	std::memcpy(vp, q, sizeof(q));
+	d->unlockTexture(t, 0, 0);
+	d->unlockBuffer(vb);
+	d->setRenderState(RS_LIGHTING, 0);
+	d->setRenderState(RS_CULLMODE, CULL_NONE);
+	d->clear(CLEAR_TARGET | CLEAR_ZBUFFER, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->setTexture(0, t);
+	d->setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+	d->setFvf(kTLT);
+	d->setStreamSource(0, vb, sizeof(V));
+	d->drawPrimitive(PT_TRIANGLESTRIP, 0, 2);
+	const Image img = read(*d);
+	char what[240];
+	std::snprintf(what, sizeof(what), "a reset of a lost device with a buffer and a DXT1 level (%s) locked and written on another thread: "
+		"no upload counted, %s; drawn after the unlocks", d->usesNativeDxt() ? "S3TC" : "decoded",
+		holding < 0 ? "GL's objects not searchable (GL older than 4.5)" : holding == 0 ? "no GL object holds a byte written through the locks"
+																		  : "a GL object holds bytes written through the locks");
+	check(reset && still && holding <= 0 && countPixels(img, 0xffff0000) == 256, what);
+	if (holding < 0)
+		std::printf("     note: the GL objects were not searched (GL older than 4.5)\n");
+	check(d->stats().glErrors == 0 && d->stats().debugMessages == 0, "no GL error or debug message (recovery across locks)");
+}
+
 void testLockAcrossThreads(Kind k)
 {
 	std::printf("-- %s: texture and buffer locks written from another thread while frames are drawn and presented\n", kindName(k));
@@ -3463,6 +3686,8 @@ void testLockAcrossThreads(Kind k)
 			&& countPixels(img, 0xff0000ff) == 1024,
 		"a nested DISCARD unlock while another thread writes the outer range uploads nothing; both ranges drawn after the outer unlock");
 	check(d->stats().glErrors == 0 && d->stats().debugMessages == 0, "no GL error or debug message");
+	d.reset();
+	testRecoveryAcrossLocks(k);
 	s_label.clear();
 }
 

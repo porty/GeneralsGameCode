@@ -381,6 +381,9 @@ struct GLApi
 	/// Loads every entry point through LOOKUP (SDL_GL_GetProcAddress). False,
 	/// with MISSING naming the first, when a required one is absent.
 	bool load(void *(*lookup)(const char *name), const char **missing);
+	/// Test-only (GLDevice::hideEntryPointForTest): the optional entry point
+	/// NAME ("glGetGraphicsResetStatus") as if the driver did not export it.
+	void forget(const char *name);
 	/// Errors pending now (with checking off, the caller polls).
 	void drainErrors(const char *where);
 };

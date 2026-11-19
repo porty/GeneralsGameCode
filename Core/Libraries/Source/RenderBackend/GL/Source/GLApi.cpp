@@ -49,6 +49,15 @@ bool GLApi::load(void *(*lookup)(const char *name), const char **missing)
 	return *missing == nullptr;
 }
 
+void GLApi::forget(const char *name)
+{
+#define RB_GL_FORGET(ret, fname, params, args) \
+	if (std::strcmp(name, "gl" #fname) == 0) \
+		fname.fn = nullptr;
+	RB_GL_OPTIONAL_FUNCTIONS(RB_GL_FORGET)
+#undef RB_GL_FORGET
+}
+
 bool GLApi::injectNow(const char *name)
 {
 	if (std::strcmp(name, injectName) != 0)

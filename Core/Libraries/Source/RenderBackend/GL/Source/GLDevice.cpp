@@ -354,10 +354,17 @@ public:
 	std::string version() const override { return m_version; }
 	bool usesClipControl() const override { return m_clipControl; }
 	bool usesNativeDxt() const override { return m_nativeDxt; }
-	bool usesResetNotification() const override { return m_resetNotification; }
+	/// Granted by the driver and glGetGraphicsResetStatus there to ask with.
+	bool usesResetNotification() const override { return m_resetNotification && m_gl.GetGraphicsResetStatus.loaded(); }
 	size_t programCount() const override { return m_programs.size(); }
 	std::vector<std::string> messages() const override { return std::vector<std::string>(m_messages.begin(), m_messages.end()); }
-	void finish() override { current(); m_gl.Finish(); }
+	void finish() override
+	{
+		if (m_glLost)
+			return;
+		current();
+		m_gl.Finish();
+	}
 	void injectAllocationFailure(uint32_t skip) override { m_allocationFailureIn = int64_t(skip); }
 	/// Test-only (injectAllocationFailure): throws where an allocation of
 	/// program creation could.
@@ -401,14 +408,13 @@ public:
 	// --- Lifetime (SoftwareDevice.cpp's reset, step for step) ---
 	bool reset(const PresentParams &params) override
 	{
-		if (m_lost)
-		{
-			if (!recover())
-				return false;
-			m_lost = false;
-		}
+		// A refused reset changes nothing (Device.h): the parameters first, so
+		// that a lost device stays lost; the device is OK again only when the
+		// whole reset succeeded.
 		if (params.backBufferWidth == 0 || params.backBufferHeight == 0 || !canEncode(params.backBufferFormat)
 			|| (params.depthFormat != ZFMT_UNKNOWN && !supportsDepthFormat(params.depthFormat)))
+			return false;
+		if (m_glLost && !recover())
 			return false;
 		TextureDesc color = {};
 		color.type = TextureType::Texture2D;
@@ -448,6 +454,7 @@ public:
 		m_renderTarget = m_backBuffer;
 		m_depthStencil = m_depthBuffer;
 		setDefaultState();
+		m_lost = false;
 		return true;
 	}
 	/// D3D8's TestCooperativeLevel: a driver reset (reported on a context
@@ -461,17 +468,23 @@ public:
 			current();
 			if (m_gl.GetGraphicsResetStatus() != GL_NO_ERROR)
 			{
-				m_lost = true;
+				m_lost = m_glLost = true;
 				note("the GL context was reset by the driver");
 			}
 		}
 		return m_lost ? STATUS_NOT_RESET : STATUS_OK;
 	}
-	void loseContext() override { m_lost = true; }
+	void loseContext() override { m_lost = m_glLost = true; }
+	void hideEntryPointForTest(const char *function) override { m_hiddenEntryPoint = function ? function : ""; }
+	void betweenIndexReadsForTest(void (*hook)(void *), void *user) override
+	{
+		m_betweenIndexReads = hook;
+		m_betweenIndexReadsUser = user;
+	}
 	void uploadLockedForTest(TextureHandle h) override
 	{
 		Texture *t = tex(h);
-		if (!t || t->isDepth)
+		if (!t || t->isDepth || m_glLost)
 			return;
 		current();
 		for (uint32_t f = 0; f < t->faces; ++f)
@@ -567,7 +580,7 @@ public:
 		if (h.id < m_buffers.size() && m_buffers[h.id])
 		{
 			m_used -= validate::bufferCharge(m_buffers[h.id]->desc);
-			if (m_buffers[h.id]->name)
+			if (m_buffers[h.id]->name && !m_glLost)	// lost: the name dies with the context
 			{
 				current();
 				m_gl.DeleteBuffers(1, &m_buffers[h.id]->name);
@@ -809,7 +822,14 @@ private:
 	std::unordered_map<std::string, Program> m_programs;
 	std::deque<std::string> m_messages;
 	std::string m_injectName;
-	bool m_lost = false, m_resetNotification = false;
+	// m_lost: status() says NOT_RESET until a reset succeeds (draws, clears
+	// and presents are dropped, as D3D8 drops them on a lost device);
+	// m_glLost: the context's objects are gone (no GL call is made) until a
+	// recovery succeeds.
+	bool m_lost = false, m_glLost = false, m_resetNotification = false;
+	std::string m_hiddenEntryPoint;	// test-only (hideEntryPointForTest)
+	void (*m_betweenIndexReads)(void *) = nullptr;	// test-only (betweenIndexReadsForTest)
+	void *m_betweenIndexReadsUser = nullptr;
 	int64_t m_allocationFailureIn = -1;
 
 	std::vector<std::unique_ptr<Texture>> m_textures;
@@ -976,6 +996,8 @@ bool GLDeviceImpl::contextUp(std::string &why)
 		why = std::string("GL entry point missing: ") + (missing ? missing : "?");
 		return false;
 	}
+	if (!m_hiddenEntryPoint.empty())
+		m_gl.forget(m_hiddenEntryPoint.c_str());
 	GLint major = 0, minor = 0;
 	m_gl.GetIntegerv(GL_MAJOR_VERSION, &major);
 	m_gl.GetIntegerv(GL_MINOR_VERSION, &minor);
@@ -1029,6 +1051,11 @@ bool GLDeviceImpl::contextUp(std::string &why)
 		}
 	}
 
+	// The device's own objects: every one is required (a draw needs the
+	// vertex array and the user-pointer buffer, the transfers the
+	// framebuffers, the stages the samplers). Errors counted from here.
+	m_gl.drainErrors("before device setup");
+	const uint32_t errorsKnown = m_gl.errors;
 	m_gl.GenVertexArrays(1, &m_vao);
 	m_gl.BindVertexArray(m_vao);
 	m_gl.GenBuffers(1, &m_upBuffer);
@@ -1036,6 +1063,15 @@ bool GLDeviceImpl::contextUp(std::string &why)
 	m_gl.GenFramebuffers(1, &m_readFbo);
 	m_gl.GenSamplers(MAX_TEXTURE_STAGES, m_samplers);
 	m_gl.GenSamplers(MAX_TEXTURE_STAGES, m_magSamplers);
+	m_gl.drainErrors("device objects");
+	bool named = m_vao && m_upBuffer && m_drawFbo && m_readFbo;
+	for (uint32_t s = 0; s < MAX_TEXTURE_STAGES; ++s)
+		named = named && m_samplers[s] && m_magSamplers[s];
+	if (m_gl.errors != errorsKnown || !named)
+	{
+		why = std::string("device objects: ") + (m_gl.errors != errorsKnown ? m_gl.lastError : "a name not created");
+		return false;
+	}
 	m_gl.ProvokingVertex(GL_FIRST_VERTEX_CONVENTION);	// D3D8 flat shading: a list's or strip's first vertex, a fan's second
 	m_gl.Enable(GL_PROGRAM_POINT_SIZE);
 	m_gl.Disable(GL_DITHER);
@@ -1055,6 +1091,8 @@ bool GLDeviceImpl::contextUp(std::string &why)
 	{
 		GLuint t = 0;
 		m_gl.GenTextures(1, &t);
+		if (!t)
+			break;	// refused: the setup fails below
 		m_gl.ActiveTexture(kScratchUnit);
 		m_gl.BindTexture(GL_TEXTURE_2D, t);
 		m_gl.TexImage2D(GL_TEXTURE_2D, 0, GLint(internal), 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -1068,8 +1106,11 @@ bool GLDeviceImpl::contextUp(std::string &why)
 	}
 	m_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
 	m_gl.drainErrors("device setup");
-	if (m_gl.errors)
-		note("GL errors during setup: %s", m_gl.firstError);
+	if (m_gl.errors != errorsKnown)
+	{
+		why = std::string("device setup: ") + m_gl.lastError;
+		return false;
+	}
 	return true;
 }
 
@@ -1116,37 +1157,49 @@ void GLDeviceImpl::contextDown()
 
 bool GLDeviceImpl::recover()
 {
-	// A new context; every GL object again from the CPU storage (each level
-	// and buffer has one): textures upload when next used, render targets
-	// keep what the CPU last held of them (D3D8 loses default-pool contents
-	// with the device), buffers upload now.
+	// A new context; every GL object again, empty, its contents from the CPU
+	// storage (each level and buffer has one) through the ordinary deferred
+	// paths: textures upload when next used, buffers when no lock is
+	// outstanding or a draw reads them (never here: a lock outstanding may
+	// still be written, perhaps on another thread); render targets keep what
+	// the CPU last held of them (D3D8 loses default-pool contents with the
+	// device). Any object GL refuses fails the recovery: everything made so
+	// far goes with the context and the device stays lost (reset() again).
 	contextDown();
 	std::string why;
-	if (!contextUp(why))
-	{
-		note("context recovery failed: %s", why.c_str());
+	auto fail = [&](const std::string &what) {
+		note("context recovery failed: %s", what.c_str());
+		contextDown();
+		m_glLost = true;
 		return false;
-	}
+	};
+	if (!contextUp(why))
+		return fail(why);
+	m_glLost = false;	// GL calls again (the allocations below)
 	for (auto &t : m_textures)
 		if (t)
 		{
 			if (!allocateGL(*t))
-				return false;
+				return fail("a texture");
 			for (Level &lv : t->levels)
 				lv.gpuDirty = false, lv.cpuDirty = true;
 		}
 	for (auto &b : m_buffers)
 		if (b)
 		{
-			const uint32_t mark = errorMark();
+			const uint32_t errorsKnown = (m_gl.drainErrors("before an allocation"), m_gl.errors);
 			m_gl.GenBuffers(1, &b->name);
-			m_gl.BindBuffer(GL_ARRAY_BUFFER, b->name);
-			m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(b->desc.size), b->bytes.data(), GL_DYNAMIC_DRAW);
-			m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
-			if (!transferDone(mark, "buffer recovery"))
-				return false;
-			b->dirtyBegin = b->dirtyEnd = 0;
-			b->orphan = false;
+			if (b->name)
+			{
+				m_gl.BindBuffer(GL_ARRAY_BUFFER, b->name);
+				m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(b->desc.size), nullptr, GL_DYNAMIC_DRAW);
+				m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+			}
+			if (!m_gl.check)
+				m_gl.drainErrors("buffer allocation");
+			if (m_gl.errors != errorsKnown || !b->name)
+				return fail("a buffer");
+			b->orphan = true;	// the whole storage again, through flushBuffer
 		}
 	++m_stats.contextRecoveries;
 	return true;
@@ -1293,6 +1346,8 @@ void GLDeviceImpl::bindScratch(const Texture &t)
 
 bool GLDeviceImpl::allocateGL(Texture &t)
 {
+	if (m_glLost)
+		return true;	// made by the recovery
 	current();
 	const uint32_t errorsBefore = m_gl.errors;
 	m_gl.drainErrors("before an allocation");
@@ -1303,6 +1358,14 @@ bool GLDeviceImpl::allocateGL(Texture &t)
 		m_gl.GenRenderbuffers(1, &t.name);
 		m_gl.BindRenderbuffer(GL_RENDERBUFFER, t.name);
 		m_gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, GLsizei(t.desc.width), GLsizei(t.desc.height));
+		m_gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
+		if (!m_gl.check)
+			m_gl.drainErrors("allocation");
+		if (m_gl.errors != errorsKnown || !t.name)
+		{
+			note("allocation failed: %s", m_gl.lastError);
+			return false;	// (not cleared: a surface without storage)
+		}
 		// The software device starts a depth surface at 1.0 and stencil 0.
 		m_gl.BindFramebuffer(GL_FRAMEBUFFER, m_readFbo);
 		m_gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.name);
@@ -1334,9 +1397,11 @@ bool GLDeviceImpl::allocateGL(Texture &t)
 			{
 				Level &lv = t.level(f, l);
 				const GLenum image = t.target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + f : t.target;
+				// No data: the level is uploaded when GL next reads it, never
+				// from here (at a recovery a lock may be outstanding).
 				if (t.storage.compressed)
 					m_gl.CompressedTexImage2D(image, GLint(l), t.storage.internal, GLsizei(lv.width), GLsizei(lv.height), 0,
-						GLsizei(lv.slicePitch), lv.bytes.data());
+						GLsizei(lv.slicePitch), nullptr);
 				else if (t.target == GL_TEXTURE_3D)
 					m_gl.TexImage3D(image, GLint(l), GLint(t.storage.internal), GLsizei(lv.width), GLsizei(lv.height), GLsizei(lv.depth),
 						0, t.storage.format, t.storage.type, nullptr);
@@ -1361,6 +1426,11 @@ void GLDeviceImpl::releaseGL(Texture &t)
 {
 	if (!t.name)
 		return;
+	if (m_glLost)
+	{
+		t.name = 0;	// dies with the context
+		return;
+	}
 	current();
 	if (t.isDepth)
 		m_gl.DeleteRenderbuffers(1, &t.name);
@@ -1605,6 +1675,8 @@ bool GLDeviceImpl::syncToGpu(Texture &t)
 {
 	if (t.isDepth)
 		return true;
+	if (m_glLost)
+		return false;
 	bool ok = true;
 	for (uint32_t f = 0; f < t.faces; ++f)
 		for (uint32_t l = 0; l < t.levelCount; ++l)
@@ -1621,6 +1693,13 @@ bool GLDeviceImpl::syncToCpu(Texture &t)
 	Level &lv = t.level(0, 0);
 	if (!lv.gpuDirty)
 		return true;
+	if (m_glLost)
+	{
+		// GL's pixels went with the context: what the CPU last held (as after
+		// the recovery).
+		lv.gpuDirty = false;
+		return true;
+	}
 	current();
 	const uint32_t mark = errorMark();
 	// Bound for reading and drawing: Mesa validates both bindings in
@@ -1709,6 +1788,13 @@ BufferHandle GLDeviceImpl::createBuffer(const BufferDesc &desc)
 		b->desc = desc;
 		b->bytes.assign(desc.size, 0);
 		b->locks = 0;
+		if (m_glLost)
+		{
+			// Made by the recovery.
+			m_buffers.push_back(std::move(b));
+			m_used += charge + kHandleSlot;
+			return BufferHandle{ uint32_t(m_buffers.size() - 1) };
+		}
 		current();
 		const uint32_t errorsKnown = (m_gl.drainErrors("before an allocation"), m_gl.errors);
 		m_gl.GenBuffers(1, &b->name);
@@ -1770,6 +1856,8 @@ bool GLDeviceImpl::flushBuffer(Buffer &b, bool locked)
 	const bool orphan = b.orphan && (locked || b.locks == 0);
 	if (!orphan && begin == end)
 		return true;
+	if (m_glLost)
+		return false;	// the recovery uploads it whole
 	current();
 	const uint32_t mark = errorMark();
 	m_gl.BindBuffer(GL_ARRAY_BUFFER, b.name);
@@ -1814,6 +1902,8 @@ bool GLDeviceImpl::readPixels(TextureHandle h, uint8_t *rgba, uint32_t width, ui
 void GLDeviceImpl::present()
 {
 	++m_frames;
+	if (m_lost)
+		return;	// D3D8: nothing presented until the device is reset
 	current();
 	if (m_options.window)
 	{
@@ -1869,7 +1959,7 @@ void GLDeviceImpl::clear(uint32_t flags, uint32_t color, float z, uint32_t stenc
 {
 	Texture *rt = tex(m_renderTarget);
 	Texture *ds = tex(m_depthStencil);
-	if (!renderable(rt))
+	if (!renderable(rt) || m_lost)
 		return;
 	if (ds && !ds->isDepth)
 		ds = nullptr;
@@ -1942,6 +2032,12 @@ bool GLDeviceImpl::beginDraw(PrimitiveType type, uint32_t count)
 		return false;
 	if (m_ds && !m_ds->isDepth)
 		m_ds = nullptr;
+	if (m_lost)
+	{
+		// D3D8 drops draws on a lost device (no GL call: the objects may be gone).
+		++m_stats.lostDraws;
+		return false;
+	}
 	bool unsupported = m_rs[RS_VERTEXBLEND] != 0;
 	for (uint32_t i = 0; i < 8; ++i)
 		unsupported = unsupported || m_rs[RS_WRAP0 + i] != 0;

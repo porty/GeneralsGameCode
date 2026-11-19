@@ -81,6 +81,8 @@ struct GLStats
 	uint32_t glErrors;				// glGetError reports (checked after every call with GLDeviceOptions::debug)
 	uint32_t debugMessages;			// KHR_debug messages of high or medium severity
 	uint32_t debugMessagesLow;		// of low severity or notifications
+	uint32_t lostDraws;				// draws dropped on a lost device (status() NOT_RESET: D3D8 drops them too)
+	uint32_t lockedTargetDraws;		// draws and clears refused because the render target is locked (Device.h)
 };
 
 /// How DXT textures reach GL.
@@ -129,8 +131,8 @@ public:
 	virtual bool usesClipControl() const = 0;
 	virtual bool usesNativeDxt() const = 0;
 	/// Whether the context reports driver resets (it asked for reset
-	/// notification and the driver granted it): status() can only see a
-	/// reset then.
+	/// notification, the driver granted it and exports
+	/// glGetGraphicsResetStatus): status() can only see a reset then.
 	virtual bool usesResetNotification() const = 0;
 	/// Programs in the cache.
 	virtual size_t programCount() const = 0;
@@ -151,8 +153,20 @@ public:
 	/// would.
 	virtual void injectAllocationFailure(uint32_t skip) = 0;
 	/// As if the driver had reported a reset of the context: status() says
-	/// STATUS_NOT_RESET until reset() has replaced the context.
+	/// STATUS_NOT_RESET until reset() has replaced the context. Meanwhile no
+	/// GL call is made (draws, clears and presents are dropped; draws counted
+	/// in lostDraws); a reset whose recovery GL refuses (an object it cannot
+	/// create) fails and leaves the device lost.
 	virtual void loseContext() = 0;
+	/// The optional GL entry point FUNCTION ("glGetGraphicsResetStatus") is
+	/// treated as not exported from the next context on (the one a reset of
+	/// a lost device creates).
+	virtual void hideEntryPointForTest(const char *function) = 0;
+	/// HOOK(USER) runs in each drawIndexedPrimitive between the read that
+	/// checks the indices and GL's (the upload of the index buffer's
+	/// outstanding locks): a writer on another thread at the worst moment, so
+	/// that a test can show GL draws the checked copy. Null: none.
+	virtual void betweenIndexReadsForTest(void (*hook)(void *), void *user) = 0;
 	/// Uploads every level of TEXTURE now, locked or not: the bug the lock
 	/// rule prevents (a lock's texels may be written by another thread), so
 	/// that a ThreadSanitizer test can show the race is reported.

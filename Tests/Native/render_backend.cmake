@@ -38,6 +38,13 @@ if(TARGET rts_render_backend)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/render_backend_no_libm.sh $<TARGET_FILE:rts_render_backend> ${CMAKE_CXX_COMPILER})
  set_tests_properties(native_render_backend_no_libm PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
   FAIL_REGULAR_EXPRESSION "render_backend_no_libm: FAIL")
+ # The mirror device of the GL tests (render_mirror.h) compares every
+ # backend-independent getter across its devices: a lying secondary for each.
+ add_executable(native_render_mirror_test render_mirror_test.cpp)
+ target_link_libraries(native_render_mirror_test PRIVATE rts_render_backend)
+ add_test(NAME native_render_mirror COMMAND native_render_mirror_test)
+ set_tests_properties(native_render_mirror PROPERTIES TIMEOUT 60
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  add_library(rts_render_backend_libm_probe STATIC render_backend_libm_probe.cpp)
  add_dependencies(native_render_backend_test rts_render_backend_libm_probe)	# built with native_tests
  add_test(NAME native_render_backend_no_libm_self_test

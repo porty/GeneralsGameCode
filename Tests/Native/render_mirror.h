@@ -23,7 +23,19 @@
 // the GL pixel is within the tolerance of it).
 //
 // Answer mismatches (a handle, a lock's success or pitch, a copy, a read, a
-// reset) are counted and their first lines kept: a test requires none.
+// reset, and every getter whose answer does not depend on the backend) are
+// counted and their first lines kept: a test requires none. The getters
+// compared: renderState, textureStageState, transform, viewport,
+// backBuffer, depthBuffer, renderTarget, depthStencil, textureDesc,
+// textureLevels, levelExtent, bufferDesc, status. Exempt, answered by the
+// primary alone (they differ between backends by design): adapterIdentity,
+// caps, displayModeCount / displayMode / currentDisplayMode,
+// supportsFormat / supportsDepthFormat (the driver's identity and caps) and
+// availableTextureMemory (each device's own budget); status where the
+// primary reports a lost or not-reset device and a secondary does not (a
+// context loss is the GL device's own: the software devices have none;
+// ww3d2_render.cpp --window loses GL's on purpose). A secondary reporting a
+// loss the primary does not is a mismatch.
 
 #pragma once
 
@@ -254,6 +266,7 @@ public:
 		return m_lines;
 	}
 
+	// Exempt (the header): the driver's identity, caps, modes and formats.
 	const rb::AdapterIdentity &adapterIdentity() const override { return m_p->adapterIdentity(); }
 	const rb::Caps &caps() const override { return m_p->caps(); }
 	unsigned displayModeCount() const override { return m_p->displayModeCount(); }
@@ -270,14 +283,21 @@ public:
 	}
 	rb::DeviceStatus status() override
 	{
+		const rb::DeviceStatus p = m_p->status();
 		for (auto &s : m_s)
-			s->status();
-		return m_p->status();
+		{
+			const rb::DeviceStatus q = s->status();
+			// The primary's own context loss is exempt (the header).
+			if (q != p && !(p != rb::STATUS_OK && q == rb::STATUS_OK))
+				expect(false, "status", unsigned(p), unsigned(q));
+		}
+		return p;
 	}
 	void beginScene() override { each([](rb::Device &d) { d.beginScene(); }); }
 	void endScene() override { each([](rb::Device &d) { d.endScene(); }); }
 	void present() override { each([](rb::Device &d) { d.present(); }); }
 	void setGammaRamp(const rb::GammaRamp &r) override { each([&](rb::Device &d) { d.setGammaRamp(r); }); }
+	// Exempt (the header): each device's own budget.
 	uint32_t availableTextureMemory() const override { return m_p->availableTextureMemory(); }
 	void evictManagedResources() override { each([](rb::Device &d) { d.evictManagedResources(); }); }
 
@@ -289,9 +309,18 @@ public:
 		return h;
 	}
 	void destroyTexture(rb::TextureHandle h) override { each([&](rb::Device &d) { d.destroyTexture(h); }); }
-	rb::TextureDesc textureDesc(rb::TextureHandle h) const override { return m_p->textureDesc(h); }
-	uint32_t textureLevels(rb::TextureHandle h) const override { return m_p->textureLevels(h); }
-	rb::Box levelExtent(rb::TextureHandle h, uint32_t l) const override { return m_p->levelExtent(h, l); }
+	rb::TextureDesc textureDesc(rb::TextureHandle h) const override
+	{
+		return same(m_p->textureDesc(h), [&](const rb::Device &d) { return d.textureDesc(h); }, "textureDesc");
+	}
+	uint32_t textureLevels(rb::TextureHandle h) const override
+	{
+		return same(m_p->textureLevels(h), [&](const rb::Device &d) { return d.textureLevels(h); }, "textureLevels");
+	}
+	rb::Box levelExtent(rb::TextureHandle h, uint32_t l) const override
+	{
+		return same(m_p->levelExtent(h, l), [&](const rb::Device &d) { return d.levelExtent(h, l); }, "levelExtent");
+	}
 	rb::LockedBox lockTexture(rb::TextureHandle h, uint32_t l, uint32_t f, const rb::Box *r, uint32_t fl) override
 	{
 		TexLock lk;
@@ -361,7 +390,10 @@ public:
 		return h;
 	}
 	void destroyBuffer(rb::BufferHandle h) override { each([&](rb::Device &d) { d.destroyBuffer(h); }); }
-	rb::BufferDesc bufferDesc(rb::BufferHandle h) const override { return m_p->bufferDesc(h); }
+	rb::BufferDesc bufferDesc(rb::BufferHandle h) const override
+	{
+		return same(m_p->bufferDesc(h), [&](const rb::Device &d) { return d.bufferDesc(h); }, "bufferDesc");
+	}
 	void *lockBuffer(rb::BufferHandle h, uint32_t o, uint32_t sz, uint32_t f) override
 	{
 		BufLock lk;
@@ -416,11 +448,23 @@ public:
 		return h;
 	}
 	void destroyShader(rb::ShaderHandle h) override { each([&](rb::Device &d) { d.destroyShader(h); }); }
-	rb::TextureHandle backBuffer() const override { return m_p->backBuffer(); }
-	rb::TextureHandle depthBuffer() const override { return m_p->depthBuffer(); }
+	rb::TextureHandle backBuffer() const override
+	{
+		return same(m_p->backBuffer(), [](const rb::Device &d) { return d.backBuffer(); }, "backBuffer");
+	}
+	rb::TextureHandle depthBuffer() const override
+	{
+		return same(m_p->depthBuffer(), [](const rb::Device &d) { return d.depthBuffer(); }, "depthBuffer");
+	}
 	void setRenderTarget(rb::TextureHandle c, rb::TextureHandle d) override { each([&](rb::Device &x) { x.setRenderTarget(c, d); }); }
-	rb::TextureHandle renderTarget() const override { return m_p->renderTarget(); }
-	rb::TextureHandle depthStencil() const override { return m_p->depthStencil(); }
+	rb::TextureHandle renderTarget() const override
+	{
+		return same(m_p->renderTarget(), [](const rb::Device &d) { return d.renderTarget(); }, "renderTarget");
+	}
+	rb::TextureHandle depthStencil() const override
+	{
+		return same(m_p->depthStencil(), [](const rb::Device &d) { return d.depthStencil(); }, "depthStencil");
+	}
 	bool readPixels(rb::TextureHandle h, uint8_t *rgba, uint32_t w, uint32_t hh) override
 	{
 		// The secondaries read the same (each records it, if recorded) into
@@ -437,18 +481,31 @@ public:
 	/// What secondary I read at the last readPixels.
 	const std::vector<uint8_t> &lastRead(size_t i) const { return m_read.at(i); }
 	void setRenderState(rb::RenderState s, uint32_t v) override { each([&](rb::Device &d) { d.setRenderState(s, v); }); }
-	uint32_t renderState(rb::RenderState s) const override { return m_p->renderState(s); }
+	uint32_t renderState(rb::RenderState s) const override
+	{
+		return same(m_p->renderState(s), [&](const rb::Device &d) { return d.renderState(s); }, "renderState", unsigned(s));
+	}
 	void setTextureStageState(uint32_t st, rb::TextureStageState s, uint32_t v) override { each([&](rb::Device &d) { d.setTextureStageState(st, s, v); }); }
-	uint32_t textureStageState(uint32_t st, rb::TextureStageState s) const override { return m_p->textureStageState(st, s); }
+	uint32_t textureStageState(uint32_t st, rb::TextureStageState s) const override
+	{
+		return same(m_p->textureStageState(st, s), [&](const rb::Device &d) { return d.textureStageState(st, s); }, "textureStageState",
+			st * 1000 + unsigned(s));
+	}
 	void setTexture(uint32_t st, rb::TextureHandle h) override { each([&](rb::Device &d) { d.setTexture(st, h); }); }
 	void setTransform(rb::TransformState s, const rb::Matrix4 &m) override { each([&](rb::Device &d) { d.setTransform(s, m); }); }
-	rb::Matrix4 transform(rb::TransformState s) const override { return m_p->transform(s); }
+	rb::Matrix4 transform(rb::TransformState s) const override
+	{
+		return same(m_p->transform(s), [&](const rb::Device &d) { return d.transform(s); }, "transform", unsigned(s));
+	}
 	void setMaterial(const rb::Material &m) override { each([&](rb::Device &d) { d.setMaterial(m); }); }
 	void setLight(uint32_t i, const rb::Light &l) override { each([&](rb::Device &d) { d.setLight(i, l); }); }
 	void enableLight(uint32_t i, bool e) override { each([&](rb::Device &d) { d.enableLight(i, e); }); }
 	void setClipPlane(uint32_t i, const float p[4]) override { each([&](rb::Device &d) { d.setClipPlane(i, p); }); }
 	void setViewport(const rb::Viewport &v) override { each([&](rb::Device &d) { d.setViewport(v); }); }
-	rb::Viewport viewport() const override { return m_p->viewport(); }
+	rb::Viewport viewport() const override
+	{
+		return same(m_p->viewport(), [](const rb::Device &d) { return d.viewport(); }, "viewport");
+	}
 	void setFvf(uint32_t f) override { each([&](rb::Device &d) { d.setFvf(f); }); }
 	void setVertexShader(rb::ShaderHandle h) override { each([&](rb::Device &d) { d.setVertexShader(h); }); }
 	void setPixelShader(rb::ShaderHandle h) override { each([&](rb::Device &d) { d.setPixelShader(h); }); }
@@ -490,7 +547,7 @@ private:
 		for (auto &s : m_s)
 			f(*s);
 	}
-	void expect(bool ok, const char *what)
+	void expect(bool ok, const char *what) const
 	{
 		if (ok)
 			return;
@@ -498,6 +555,58 @@ private:
 		if (m_lines.size() < 32)
 			m_lines.push_back(what);
 		++m_mismatches;
+	}
+	/// A mismatch line with the primary's and the secondary's values (their
+	/// first 32 bits) and an argument (a state's number).
+	void expect(bool ok, const char *what, unsigned primary, unsigned secondary, long argument = -1) const
+	{
+		if (ok)
+			return;
+		char line[160];
+		if (argument >= 0)
+			std::snprintf(line, sizeof(line), "%s(%ld): primary %u (0x%x), secondary %u (0x%x)", what, argument, primary, primary, secondary,
+				secondary);
+		else
+			std::snprintf(line, sizeof(line), "%s: primary %u (0x%x), secondary %u (0x%x)", what, primary, primary, secondary, secondary);
+		std::lock_guard<std::mutex> g(m_mutex);
+		if (m_lines.size() < 32)
+			m_lines.push_back(line);
+		++m_mismatches;
+	}
+	template <class T> static unsigned first32(const T &v)
+	{
+		unsigned u = 0;
+		std::memcpy(&u, &v, sizeof(v) < sizeof(u) ? sizeof(v) : sizeof(u));
+		return u;
+	}
+	/// VALUE, the primary's answer, compared with each secondary's (ASK);
+	/// the backend-independent answers are plain data: compared bytewise.
+	template <class T, class F> T same(const T &value, F ask, const char *what, long argument = -1) const
+	{
+		for (const auto &s : m_s)
+		{
+			const T q = ask(*s);
+			if (std::memcmp(&q, &value, sizeof(T)) != 0)
+			{
+				unsigned at = 0;	// the first differing 32-bit word
+				for (size_t i = 0; i + 4 <= sizeof(T); i += 4)
+					if (std::memcmp(reinterpret_cast<const char *>(&q) + i, reinterpret_cast<const char *>(&value) + i, 4) != 0)
+					{
+						at = unsigned(i);
+						break;
+					}
+				unsigned a = 0, b = 0;
+				if (sizeof(T) >= 4)
+				{
+					std::memcpy(&a, reinterpret_cast<const char *>(&value) + at, 4);
+					std::memcpy(&b, reinterpret_cast<const char *>(&q) + at, 4);
+				}
+				else
+					a = first32(value), b = first32(q);
+				expect(false, what, a, b, argument);
+			}
+		}
+		return value;
 	}
 	/// The locked region's rows of the primary's storage into each secondary's.
 	void copyRegion(const TexLock &lk)
@@ -531,8 +640,9 @@ private:
 	std::map<std::tuple<uint32_t, uint32_t, uint32_t>, TexLock> m_texLocks;
 	std::map<uint32_t, std::vector<BufLock>> m_bufLocks;
 	std::vector<std::vector<uint8_t>> m_read;
-	uint32_t m_mismatches = 0, m_targetCopies = 0;
-	std::vector<std::string> m_lines;
+	mutable uint32_t m_mismatches = 0;
+	uint32_t m_targetCopies = 0;
+	mutable std::vector<std::string> m_lines;
 };
 
 } // namespace rb_mirror

@@ -1029,8 +1029,10 @@ int main(int argc, char **argv)
 	if (useGL)
 	{
 		note("== " + glKey + ": the same frames on GL (" + glRendererName + ") against the software device");
-		check(s_mirror && s_mirror->mismatches() == 0, fmt("GL and the software devices gave the same answers to every call (%u mismatches)",
-			s_mirror ? s_mirror->mismatches() : 0));
+		check(s_mirror && s_mirror->mismatches() == 0,
+			fmt("GL and the software devices gave the same answers: handles, locks, copies, reads, resets and every backend-independent "
+				"getter (render_mirror.h names the exempt ones: identity, caps, modes, formats, memory, GL's own context loss; %u mismatches)",
+				s_mirror ? s_mirror->mismatches() : 0));
 		if (s_mirror)
 			for (const std::string &l : s_mirror->mismatchLines())
 				note("  mismatch: " + l);
@@ -1074,25 +1076,36 @@ int main(int argc, char **argv)
 			kSize * kSize, a.maxDiff, kChannel, a.ties, a.maxTie, a.unexplained));
 		note(fmt("trilinear filter: %u of %u pixels differ (max %u); beyond %u: %u identified ties (max %u), %u unexplained", b.differ,
 			kSize * kSize, b.maxDiff, kChannel, b.ties, b.maxTie, b.unexplained));
-		uint32_t outside = 0;
-		for (size_t i = 0; i < sb.size() && glRgba.size() == rgba.size(); ++i)
-			outside += !sb[i] && (pixelDiff(glRgba, rgba, i) != 0 || (!glTrilinear.empty() && pixelDiff(glTrilinear, trilinear, i) != 0));
+		// Pixels outside the model where a GL frame differs from its software frame.
+		auto outsideModel = [&](const std::vector<uint8_t> &gl, const std::vector<uint8_t> &glTri) {
+			uint32_t n = 0;
+			for (size_t i = 0; i < sb.size() && gl.size() == rgba.size(); ++i)
+				n += !sb[i] && (pixelDiff(gl, rgba, i) != 0 || (!glTri.empty() && glTri.size() == trilinear.size() && pixelDiff(glTri, trilinear, i) != 0));
+			return n;
+		};
+		const uint32_t outside = outsideModel(glRgba, glTrilinear);
 		check(outside == 0, fmt("outside the model the GL frames equal the software frames (%u pixels differ)", outside));
-		uint32_t altsDiffer = 0;
+		uint32_t altsDiffer = 0, trilinearAltsDiffer = 0;
 		for (const std::vector<uint8_t> &alt : alternatives)
 			altsDiffer += alt != rgba;
-		note(fmt("tie images differing from the software frame: %u of %zu", altsDiffer, alternatives.size()));
-		check(alternatives.size() == 10 && trilinearAlternatives.size() == 10 && altsDiffer == 10,
-			"ten tie images of each frame, each differing from the software frame (the nudges reach the sampling)");
+		for (const std::vector<uint8_t> &alt : trilinearAlternatives)
+			trilinearAltsDiffer += alt != trilinear;
+		note(fmt("tie images differing from the software frame: %u of %zu (default filter), %u of %zu (trilinear)", altsDiffer,
+			alternatives.size(), trilinearAltsDiffer, trilinearAlternatives.size()));
+		check(alternatives.size() == 10 && altsDiffer == 10,
+			"ten tie images of the default-filter frame, each differing from the software frame (the nudges reach the sampling)");
+		check(trilinearAlternatives.size() == 10 && trilinearAltsDiffer == 10,
+			"ten tie images of the trilinear frame, each differing from the software frame (the nudges reach the sampling)");
 		check(glRgba.size() == rgba.size() && a.differ <= kPixels && a.ties <= kTies && a.unexplained == 0,
 			fmt("the GL frame (WW3D's default filter) within the tolerance of the software frame (%u pixels, %u, %u identified ties)", kPixels,
 				kChannel, kTies));
 		check(glTrilinear.size() == trilinear.size() && b.differ <= kPixels && b.ties <= kTies && b.unexplained == 0,
 			fmt("the GL frame (trilinear) within the tolerance of the software frame (%u pixels, %u, %u identified ties)", kPixels, kChannel,
 				kTies));
-		// The comparison can fail: seven model pixels of the GL frame with red
-		// moved by 128 must be rejected as unexplained (no tie image is within
-		// the tolerance of them), and a background pixel moved by 1 must be
+		// The comparison can fail: seven model pixels of each GL frame (the
+		// default filter's, the trilinear one's) with red moved by 128 must be
+		// rejected as unexplained (no tie image is within the tolerance of
+		// them), and a background pixel moved by 1 in either frame must be
 		// seen outside the model.
 		{
 			std::vector<uint8_t> bad = glRgba;
@@ -1103,6 +1116,35 @@ int main(int argc, char **argv)
 			const ImageComparison c = compareImages(bad, rgba, alternatives, int(kChannel));
 			check(planted == 7 && c.unexplained == a.unexplained + 7 && c.ties == a.ties,
 				fmt("self-test: 7 planted model pixels are unexplained (%u more, ties %u more)", c.unexplained - a.unexplained, c.ties - a.ties));
+			// The same in the trilinear frame against its own tie images.
+			std::vector<uint8_t> badTri = glTrilinear;
+			uint32_t plantedTri = 0;
+			for (size_t i = 0; i < sb.size() && plantedTri < 7 && badTri.size() == trilinear.size(); i += 97)
+				if (sb[i])
+					badTri[i * 4] = uint8_t(badTri[i * 4] ^ 0x80), ++plantedTri;
+			const ImageComparison d = compareImages(badTri, trilinear, trilinearAlternatives, int(kChannel));
+			check(plantedTri == 7 && d.unexplained == b.unexplained + 7 && d.ties == b.ties,
+				fmt("self-test: 7 planted model pixels of the trilinear frame are unexplained (%u more, ties %u more)", d.unexplained - b.unexplained,
+					d.ties - b.ties));
+			// One background pixel (outside the model) moved by 1, in each
+			// frame in turn: seen outside the model.
+			size_t background = sb.size();
+			for (size_t i = sb.size() / 2; i < sb.size(); ++i)
+				if (!sb[i])
+				{
+					background = i;
+					break;
+				}
+			std::vector<uint8_t> off = glRgba, offTri = glTrilinear;
+			if (background < sb.size() && off.size() == rgba.size() && offTri.size() == trilinear.size())
+			{
+				off[background * 4 + 1] = uint8_t(off[background * 4 + 1] ^ 1);
+				offTri[background * 4 + 2] = uint8_t(offTri[background * 4 + 2] ^ 1);
+			}
+			const uint32_t seen = outsideModel(off, glTrilinear), seenTri = outsideModel(glRgba, offTri);
+			check(background < sb.size() && seen == outside + 1 && seenTri == outside + 1,
+				fmt("self-test: a background pixel moved by 1 is seen outside the model (default filter %u, trilinear %u more)", seen - outside,
+					seenTri - outside));
 		}
 		// Independently of the software frame: the model is drawn on GL where
 		// the software device draws it.

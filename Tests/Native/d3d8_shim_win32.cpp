@@ -85,8 +85,14 @@ void windows(const char *argv0)
 	c.modes.push_back(mode);
 	d3d8shim::setConfig(c);
 	check(GetSystemMetrics(SM_CYSCREEN) == 720, "the desktop follows the current display mode");
+	// IsIconic answers the platform layer's minimised state (batch 38b: the
+	// native client's event loop sets it from SDL3Window::isMinimized).
+	check(!IsIconic(w) && d3d8shim::setMinimized(w, true) && IsIconic(w) && d3d8shim::setMinimized(w, false) && !IsIconic(w),
+		"IsIconic follows setMinimized (false, minimised, restored)");
+	check(!d3d8shim::setMinimized(reinterpret_cast<HWND>(uintptr_t(0x7)), true) && !IsIconic(reinterpret_cast<HWND>(uintptr_t(0x7))),
+		"setMinimized refuses an unknown window, IsIconic is false for it");
 	check(d3d8shim::destroyWindow(w) && !d3d8shim::destroyWindow(w) && !GetClientRect(w, &r), "destroyWindow forgets the window");
-	check(!IsIconic(GetDesktopWindow()), "IsIconic: no native window is minimized");
+	check(!IsIconic(GetDesktopWindow()) && !IsIconic(w), "IsIconic: false for the desktop and a destroyed window");
 	char exe[4096];
 	const DWORD n = GetModuleFileNameA(nullptr, exe, sizeof(exe));
 	check(n > 0 && n < sizeof(exe) && std::strstr(exe, self) != nullptr && exe[n] == 0,

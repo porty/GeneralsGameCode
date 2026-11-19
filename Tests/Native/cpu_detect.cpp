@@ -92,6 +92,10 @@ void cgroupFixtures()
 		3221225472ull });
 	// Unreadable or absurd: no limit (a directory where the file should be,
 	// garbage, 0, a number with trailing text).
+	// A number the kernel never writes ("+N", " N"): no limit, as anything not a whole number.
+	cases.push_back({ "v2 signed or spaced", fixture("v2s", "0::" + scope + "\n",
+		{ { "/sys/fs/cgroup" + scope + "/memory.max", "+1073741824\n" }, { "/sys/fs/cgroup/user.slice/app.slice/memory.max", " 2147483648\n" } }),
+		host, free });
 	cases.push_back({ "v2 unreadable", fixture("v2x", "0::" + scope + "\n",
 		{ { "/sys/fs/cgroup" + scope + "/memory.max/x", "" }, { "/sys/fs/cgroup/user.slice/app.slice/memory.max", "lots\n" },
 		  { "/sys/fs/cgroup/user.slice/memory.max", "0\n" }, { "/sys/fs/cgroup/memory.max", "123abc\n" } }),

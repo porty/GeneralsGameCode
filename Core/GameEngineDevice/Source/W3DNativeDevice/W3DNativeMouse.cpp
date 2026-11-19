@@ -106,7 +106,6 @@ void W3DNativeMouse::forgetOSCursors()
 			if (s.os)
 				SDL_DestroyCursor(s.os);
 			s.os = nullptr;
-			s.osTried = FALSE;
 			s.osFailed = FALSE;
 		}
 }
@@ -124,7 +123,6 @@ Bool W3DNativeMouse::replaceCursorFile(MouseCursor cursor, Int direction, const 
 		*previous = s.file;
 	s.file = file;
 	s.loaded = TRUE;
-	s.osTried = FALSE;
 	s.osFailed = FALSE;
 	return TRUE;
 }
@@ -220,9 +218,8 @@ SDL_Cursor *W3DNativeMouse::getOSCursor(MouseCursor cursor, Int direction) const
 // drawn by the engine instead (applyCursor); not tried again every frame.
 SDL_Cursor *W3DNativeMouse::osCursor(Slot &s)
 {
-	if (s.os || s.osTried || !s.loaded)
+	if (s.os || s.osFailed || !s.loaded)
 		return s.os;
-	s.osTried = TRUE;
 	++m_osAttempts;
 	const w3dnative::OsCursorPlan plan = w3dnative::planOsCursor(s.file);
 	if (!plan.supported)
@@ -408,9 +405,9 @@ void W3DNativeMouse::applyCursor(MouseCursor cursor)
 	Bool drawn = FALSE;
 	if (!show)
 		SDL_HideCursor();
-	else if (m_display == DISPLAY_OS && !s->osFailed)
+	else if (m_display == DISPLAY_OS)
 	{
-		SDL_Cursor *c = osCursor(*s);
+		SDL_Cursor *c = osCursor(*s);	// (null for a cursor SDL failed on before: not tried again)
 		Bool ok = c != nullptr;
 		if (ok && SDL_GetCursor() != c)
 		{

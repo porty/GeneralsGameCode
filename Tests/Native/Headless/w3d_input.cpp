@@ -952,6 +952,11 @@ int checkCursor()
 			mouse->forgetOSCursors();
 			mouse->injectOSFailure(c.failure);
 			const int before = mouse->getOSCursorAttempts();
+			// Drawn in the very frame SDL failed in (no frame without a cursor).
+			frames(1);
+			const bool sameFrame = mouse->isCursorShown() && mouse->isShownDrawn() && mouse->getDrawnFrame() >= 0;
+			check(sameFrame, fmt("the OS display, %s: the cursor drawn in the frame SDL failed in (shown %d, drawn %d, frame %d)", c.what,
+				int(mouse->isCursorShown()), int(mouse->isShownDrawn()), mouse->getDrawnFrame()));
 			const float x = float(width) * 0.8f, y = float(height) * 0.15f;
 			pushMotion(x, y);
 			frames(6);

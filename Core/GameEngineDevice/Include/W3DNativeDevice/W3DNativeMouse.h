@@ -131,8 +131,7 @@ private:
 		w3dnative::AniCursor file;
 		Bool loaded = FALSE;
 		SDL_Cursor *os = nullptr;
-		Bool osTried = FALSE;	///< creation attempted (made or failed): not again
-		Bool osFailed = FALSE;	///< SDL could not make or set it: drawn instead
+		Bool osFailed = FALSE;	///< SDL could not make or set it: drawn instead, not tried again
 		// DRAWN: one texture and image per frame, made on first use.
 		TextureClass **textures = nullptr;
 		Image **images = nullptr;

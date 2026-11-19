@@ -36,6 +36,12 @@
 
 #include <SDL3/SDL.h>
 
+// SDL_CreateAnimatedCursor (the OS display's animated cursors) is SDL 3.4's;
+// PlatformDevices.cmake requires 3.4 (no fallback for older SDL is kept).
+#if !SDL_VERSION_ATLEAST(3, 4, 0)
+#error "the native W3D client needs SDL 3.4 or later (SDL_CreateAnimatedCursor)"
+#endif
+
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -43,7 +49,8 @@
 
 W3DNativeMouse::W3DNativeMouse() :
 	m_display(DISPLAY_OS), m_directionFrame(0), m_drawing(FALSE), m_shownCursor(NONE), m_shownDirection(0), m_cursorShown(FALSE),
-	m_drawnFrame(-1), m_animationStart(0), m_filesLoaded(0), m_filesFailed(0)
+	m_drawnFrame(-1), m_animationStart(0), m_filesLoaded(0), m_filesFailed(0), m_injected(INJECT_NONE), m_osAttempts(0),
+	m_shownDrawn(FALSE)
 {
 	m_drawnAt.x = m_drawnAt.y = 0;
 	// The environment chooses; else DRAWN where SDL has no OS cursor to show
@@ -86,6 +93,38 @@ void W3DNativeMouse::freeSlot(Slot &s)
 	}
 	s.textures = nullptr;
 	s.images = nullptr;
+}
+
+void W3DNativeMouse::forgetOSCursors()
+{
+	if (SDL_WasInit(SDL_INIT_VIDEO))
+		SDL_SetCursor(SDL_GetDefaultCursor());
+	for (Int c = 0; c < NUM_MOUSE_CURSORS; ++c)
+		for (Int d = 0; d < MAX_2D_CURSOR_DIRECTIONS; ++d)
+		{
+			Slot &s = m_slots[c][d];
+			if (s.os)
+				SDL_DestroyCursor(s.os);
+			s.os = nullptr;
+			s.osFailed = FALSE;
+		}
+}
+
+Bool W3DNativeMouse::replaceCursorFile(MouseCursor cursor, Int direction, const w3dnative::AniCursor &file, w3dnative::AniCursor *previous)
+{
+	if (cursor < FIRST_CURSOR || cursor >= NUM_MOUSE_CURSORS || direction < 0 || direction >= MAX_2D_CURSOR_DIRECTIONS || file.frames.empty()
+		|| file.sequence.empty())
+		return FALSE;
+	Slot &s = slot(cursor, direction);
+	if (s.os && SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetCursor() == s.os)
+		SDL_SetCursor(SDL_GetDefaultCursor());
+	freeSlot(s);	// (the textures of the old file's frames)
+	if (previous)
+		*previous = s.file;
+	s.file = file;
+	s.loaded = TRUE;
+	s.osFailed = FALSE;
+	return TRUE;
 }
 
 // W3DMouse::init: Win32Mouse's (absolute positions), then the arrow.
@@ -170,37 +209,60 @@ SDL_Cursor *W3DNativeMouse::getOSCursor(MouseCursor cursor, Int direction) const
 	return s ? s->os : nullptr;
 }
 
-// The SDL cursor of a decoded file: its frames in sequence order with their
-// times (SDL repeats the animation as Windows does).
+// The SDL cursor of a decoded file (AniCursor.h's planOsCursor): one step
+// is a colour cursor of the frame it names, at that frame's hot spot; an
+// animation SDL's animated cursor of the steps' frames and times (SDL
+// repeats it as Windows does), at their shared hot spot. Made once: when
+// SDL cannot make it (or the file's frames have different hot spots, which
+// one SDL cursor cannot show), the slot is marked failed and the cursor is
+// drawn by the engine instead (applyCursor); not tried again every frame.
 SDL_Cursor *W3DNativeMouse::osCursor(Slot &s)
 {
-	if (s.os || !s.loaded)
+	if (s.os || s.osFailed || !s.loaded)
 		return s.os;
-	const w3dnative::AniCursor &f = s.file;
-	std::vector<SDL_Surface *> surfaces;
-	for (const w3dnative::CursorImage &image : f.frames)
+	++m_osAttempts;
+	const w3dnative::OsCursorPlan plan = w3dnative::planOsCursor(s.file);
+	if (!plan.supported)
 	{
+		s.osFailed = TRUE;
+		DEBUG_LOG(("W3DNativeMouse: no SDL cursor for this file (%s): drawn instead", plan.why.c_str()));
+		return nullptr;
+	}
+	std::vector<SDL_Surface *> surfaces;
+	bool ok = true;
+	for (int frame : plan.frames)
+	{
+		const w3dnative::CursorImage &image = s.file.frames[size_t(frame)];
 		SDL_Surface *surface = SDL_CreateSurfaceFrom(image.width, image.height, SDL_PIXELFORMAT_RGBA32,
 			const_cast<uint8_t *>(image.rgba.data()), image.width * 4);
+		ok = ok && surface != nullptr;
 		surfaces.push_back(surface);
 	}
-	bool ok = true;
-	for (SDL_Surface *surface : surfaces)
-		ok = ok && surface != nullptr;
+	if (ok && m_injected == INJECT_CREATE)
+	{
+		SDL_SetError("W3DNativeMouse: an injected failure (test)");
+		ok = false;
+	}
 	if (ok)
 	{
-		// The hot spot is the first frame's (SDL takes one for all frames;
-		// the retail cursors' frames share theirs).
-		std::vector<SDL_CursorFrameInfo> frames;
-		for (size_t step = 0; step < f.sequence.size(); ++step)
-			frames.push_back(SDL_CursorFrameInfo{ surfaces[size_t(f.sequence[step])], f.animated() ? f.stepMs(step) : 0 });
-		s.os = frames.size() > 1 ? SDL_CreateAnimatedCursor(frames.data(), int(frames.size()), f.frames[0].hotX, f.frames[0].hotY)
-								 : SDL_CreateColorCursor(surfaces[0], f.frames[0].hotX, f.frames[0].hotY);
-		if (!s.os)
-			DEBUG_LOG(("W3DNativeMouse: SDL cursor not made: %s", SDL_GetError()));
+		if (plan.frames.size() > 1)
+		{
+			std::vector<SDL_CursorFrameInfo> frames;
+			for (size_t i = 0; i < plan.frames.size(); ++i)
+				frames.push_back(SDL_CursorFrameInfo{ surfaces[i], plan.ms[i] });
+			s.os = SDL_CreateAnimatedCursor(frames.data(), int(frames.size()), plan.hotX, plan.hotY);
+		}
+		else
+			s.os = SDL_CreateColorCursor(surfaces[0], plan.hotX, plan.hotY);
+	}
+	if (!s.os)
+	{
+		s.osFailed = TRUE;
+		DEBUG_LOG(("W3DNativeMouse: SDL cursor not made (%s): drawn instead", SDL_GetError()));
 	}
 	for (SDL_Surface *surface : surfaces)
-		SDL_DestroySurface(surface);
+		if (surface)
+			SDL_DestroySurface(surface);
 	return s.os;
 }
 
@@ -337,22 +399,40 @@ void W3DNativeMouse::applyCursor(MouseCursor cursor)
 	const Bool show = cursor != NONE && m_visible && s && s->loaded;
 	if (show && (cursor != m_shownCursor || direction != m_shownDirection || !m_cursorShown))
 		m_animationStart = timeGetTime();
+	// DRAWN, or the OS display's fallback: SDL could not make or set this
+	// cursor (recorded in its slot, not tried again), so the engine draws it
+	// and the OS cursor is hidden; the OS cursor is shown only once SDL took it.
+	Bool drawn = FALSE;
 	if (!show)
 		SDL_HideCursor();
 	else if (m_display == DISPLAY_OS)
 	{
-		if (SDL_Cursor *c = osCursor(*s))
+		SDL_Cursor *c = osCursor(*s);	// (null for a cursor SDL failed on before: not tried again)
+		Bool ok = c != nullptr;
+		if (ok && SDL_GetCursor() != c)
 		{
-			if (SDL_GetCursor() != c)
-				SDL_SetCursor(c);
-			SDL_ShowCursor();
+			ok = m_injected != INJECT_SET && SDL_SetCursor(c);
+			if (!ok)
+			{
+				s->osFailed = TRUE;
+				DEBUG_LOG(("W3DNativeMouse: SDL_SetCursor failed (%s): drawn instead", m_injected == INJECT_SET ? "injected" : SDL_GetError()));
+			}
 		}
+		if (ok)
+			SDL_ShowCursor();
 		else
+		{
 			SDL_HideCursor();
+			drawn = TRUE;
+		}
 	}
 	else
+	{
 		SDL_HideCursor();	// drawn by draw()
+		drawn = TRUE;
+	}
 	m_cursorShown = show;
+	m_shownDrawn = show && drawn;
 	m_shownCursor = show ? cursor : NONE;
 	m_shownDirection = show ? direction : 0;
 	m_currentCursor = cursor;
@@ -374,7 +454,7 @@ void W3DNativeMouse::setDisplay(CursorDisplay display)
 void W3DNativeMouse::drawCursor()
 {
 	m_drawnFrame = -1;
-	if (!m_cursorShown || hasLostFocus() || !TheDisplay)
+	if (!m_cursorShown || !m_shownDrawn || hasLostFocus() || !TheDisplay)
 		return;
 	Slot &s = slot(m_shownCursor, m_shownDirection);
 	const size_t step = s.file.stepAt(uint64_t(timeGetTime() - m_animationStart));
@@ -390,7 +470,8 @@ void W3DNativeMouse::drawCursor()
 }
 
 // W3DMouse::draw (RM_WINDOWS): the cursor chosen for this frame, the cursor
-// text and the tooltip; DRAWN: the cursor image over them.
+// text and the tooltip; DRAWN (or the OS display's fallback): the cursor
+// image over them.
 void W3DNativeMouse::draw()
 {
 	m_drawing = TRUE;
@@ -398,7 +479,7 @@ void W3DNativeMouse::draw()
 	drawCursorText();
 	if (m_visible)
 		drawTooltip();
-	if (m_display == DISPLAY_DRAWN)
+	if (m_shownDrawn)
 		drawCursor();
 	else
 		m_drawnFrame = -1;

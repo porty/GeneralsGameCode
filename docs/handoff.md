@@ -31,7 +31,9 @@ batch 37b (the review fixes for batch 37, on the worktree branch
 batch 38 (an interactive native client: input, the game's cursors, the
 Generals client, the executables and the main menu, on the worktree branch
 `t3/native-interactive-client` from 73e299244, 37b's tip; not pushed, not
-merged, not reviewed). Read
+merged; reviewed by Fable 5.2 and Astra), and batch 38b (the review fixes
+for batch 38, on the worktree branch `t3/native-client-review-fixes` from
+11a483d8a, 38's tip; not pushed, not merged, not reviewed). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -415,6 +417,28 @@ engine's WM_CLOSE), joins its threads and outlives its devices; a skip
 without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
 llvmpipe grid. Not reviewed.
 
+Batch 38b (branch `t3/native-client-review-fixes` from 11a483d8a,
+2026-11-19; `headless-milestone.md`, batch 38b; renderer-backend-design.md,
+section 13, "Corrections after the review"): every finding of Fable 5.2's
+and Astra's review of batch 38 fixed, each with a check that failed on the
+old code. The client: the engine told the window's focus when it is made
+(the quit menu opened only after a focus event), motion coalesced as
+WM_MOUSEMOVE, mouse positions in the back buffer's pixels on a stretched
+window, keys held across a focus change released, minimising waits as
+Win32GameEngine does (IsIconic answered natively), the game's version set,
+screenshots in the Screenshots folder, memory within cgroup limits. The
+cursor: the .ANI reader's 32-bit cycle (a division by zero) and RIFF
+layout fixed, the OS cursor's frame and hot spot right, a drawn fallback
+when SDL cannot show a cursor, SDL 3.4 required. The launcher
+(`native_client.sh`): a read-only root with only the scratch directory
+writable, output paths from the environment refused, the scratch directory
+checked before anything is made, no unsandboxed run of a writable install
+(`native_client_launcher`). The tests: the shell maps' assertions pinned to
+their traced causes (retail logic: the Patriot's laser, an immobile
+attacker's state machine loop), two UBSan suppressions replaced by native
+shadows, the cursor's channels checked through the renderer, the hidden
+smoke run on llvmpipe, the menu's waits in seconds. Not reviewed.
+
 Batch 38 (branch `t3/native-interactive-client` from 73e299244,
 2026-11-19; `headless-milestone.md`, batch 38; renderer-backend-design.md,
 section 13): an interactive native client. Input: the platform layer's
@@ -448,6 +472,12 @@ say so (the shim's lost frame reaches neither GL nor the window, the
 engine's recovery and the map frame lose or refuse no draw).
 
 Batches, newest first (details in `headless-milestone.md`):
+
+- 38b (2026-11-19, branch `t3/native-client-review-fixes`): the batch 38
+  review fixes (Fable 5.2, Astra): focus, motion, stretched windows,
+  minimising, held keys, the version, screenshots, cgroups, the .ANI reader
+  and the OS cursor's fallback, the launcher's sandbox, the shell maps'
+  assertions pinned, suppressions replaced by shadows.
 
 - 38 (2026-11-19, branch `t3/native-interactive-client`): input end to
   end, the game's .ANI cursors, the Generals client, the executables and
@@ -596,6 +626,15 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 38b: see `headless-milestone.md`, batch 38b (GCC and Clang
+ASan+UBSan 154 of 154, GCC -O2 157 of 157 with GL and 139 of 139 without,
+TSan `thread` 8 of 8 three times, default options 92 of 92, 0 skipped
+anywhere, with `--long`; the two `display` tests passed on this machine's
+Wayland display); Windows `-E -P` of all 2035 units of both MinGW trees
+identical to 11a483d8a but `__TIME__` in WinMain and the generated
+`gitinfo.cpp`; 41 hand mutants of the new code, 40 killed and 1
+equivalent; the D3D8 shim's mutation script rerun (PASS, 197), the other
+three `--check` clean.
 Tests at batch 38: see `headless-milestone.md`, batch 38 (GCC and Clang
 ASan+UBSan 152 of 152, GCC -O2 155 of 155 with GL and 137 of 137 without,
 TSan `thread` 8 of 8 three times, default options 90 of 90, 0 skipped
@@ -883,15 +922,18 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. The native client (batch 38, branch `t3/native-interactive-client`, to
-   be reviewed and merged; renderer-backend-design.md, section 13, "Next
+0. The native client (batch 38, branch `t3/native-interactive-client`,
+   reviewed; its fixes batch 38b, branch `t3/native-client-review-fixes`,
+   to be reviewed and merged; renderer-backend-design.md, section 13, "Next
    step"): TrueType text behind the shim's GDI calls (the options menu's
    labels overlap with the bitmap font), the adapter's chipset class (the
    detail level is Low natively), the FFmpeg video player with an OpenAL
    movie stream, OpenAL as the default audio once heard, full screen and
    high-density windows, then a skirmish played by hand on the display.
    Run it: `sh Tests/Native/tools/native_client.sh BUILD_DIR` (see its
-   header; `--generals`, `--audio openal`, `--hidden`). The visible-display
+   header; `--generals`, `--audio openal`, `--hidden`; since batch 38b the
+   whole file system but the scratch directory is read-only for the game,
+   and without bwrap only a read-only install runs). The visible-display
    tests (`native_retail_*_client_display`, label `display`) run only with
    `ctest_matrix.sh --display` or `ctest -L display`.
    Earlier: renderer: batches 36c and 37 are merged into this branch

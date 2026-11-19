@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs the native W3D client (generalszh-native / generals-native, batch 38)
-# over a retail install, the install read-only:
+# Runs the native W3D client (generalszh-native / generals-native, batch 38;
+# the sandbox made strict in batch 38b) over a retail install, the install
+# and everything else outside the scratch directory read-only:
 #
 #   native_client.sh [options] BUILD_DIR [-- game options...]
 #
@@ -14,7 +15,8 @@
 #                       $RTS_RETAIL_GENERALS_DIR, else Steam's default library)
 #   --scratch DIR       HOME, XDG_* and TMPDIR of the game (Options.ini, saves,
 #                       replays, screenshots land in DIR/home/...); default
-#                       ./native-client-scratch; created when missing
+#                       ./native-client-scratch; created when missing (never
+#                       inside the install, nor the install inside it)
 #   --audio openal      the OpenAL Soft audio manager (RTS_NATIVE_AUDIO; needs
 #                       a build with RTS_BUILD_OPENAL_AUDIO); default: none
 #   --cursor os|drawn   the cursor shown by the OS (default) or drawn by the
@@ -25,26 +27,52 @@
 #                       needed)
 #   --fullscreen        do not add -win (the default adds it; a full-screen
 #                       mode is not supported natively yet: the window stays)
-#   --no-sandbox        run without bwrap: refused unless the install is not
-#                       writable by this user anyway
+#   --no-sandbox        run without bwrap: refused unless no file or folder of
+#                       the install is writable by this user (find -writable)
 #
 # Game options are the game's command line (-xres 1024 -yres 768, -nologo,
 # -mod, -noshellmap, ...). The working directory is the install (-setCwd,
-# added first; the engine otherwise starts in the executable's directory). Isolation: bwrap with the whole file system as it is, the install
-# bound read-only over itself (any write there fails, EROFS), the scratch
-# directory writable; HOME, XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME,
+# added first; the engine otherwise starts in the executable's directory).
+#
+# Isolation (bwrap): the whole file system bound read-only (--ro-bind / /),
+# a new /dev and /proc, the GPU's device nodes (/dev/dri, /dev/nvidia*), and
+# the scratch directory the only writable place: any write elsewhere fails
+# (EROFS). HOME, XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME,
 # XDG_STATE_HOME, XDG_RUNTIME_DIR and TMPDIR point into the scratch directory.
-# The compositor's socket stays where it is: WAYLAND_DISPLAY is made an
-# absolute path (libwayland accepts one), DISPLAY (X11) is kept. The install
-# is listed (paths, sizes, times) before and after the run and must not change.
+# What stays reachable read-only (connecting to a socket is not a write): the
+# compositor's socket (WAYLAND_DISPLAY made an absolute path), X11's
+# (DISPLAY kept; XAUTHORITY set to the real ~/.Xauthority when unset, since
+# HOME moves), and the sound server's in the real runtime directory
+# (PULSE_SERVER and PIPEWIRE_RUNTIME_DIR set to it when unset and the socket
+# is there). Output paths taken from the environment are refused (the
+# engine's RTS_CRC_DUMP_PREFIX, RTS_REGISTRY_FILE and the test driver's
+# RTS_HEADLESS_RUN_DIR, RTS_ISOLATION_TEST_WRITE, RTS_ASSET_BASELINE_RECORD:
+# exit 2), the libraries' cache and log paths dropped (MESA_SHADER_CACHE_DIR,
+# MESA_GLSL_CACHE_DIR, __GL_SHADER_DISK_CACHE_PATH, ALSOFT_LOGFILE: their
+# defaults lie under XDG_CACHE_HOME / HOME, in the scratch directory), and
+# every other inherited RTS_* variable left out (the launcher sets its own).
+#
+# The scratch directory is resolved (symbolic links of its existing part
+# followed: realpath -m) and checked against the install before anything is
+# created; its home/ folders must not be symbolic links (a link out of the
+# scratch directory would carry the setup's writes out of it), and they are
+# made inside the same sandbox as the game. The install is listed (paths,
+# sizes, times) before and after the run and must not change.
+#
+# Without bwrap (none installed, or --no-sandbox) the client runs only when
+# no file or folder of the install is writable by this user; writes outside
+# the scratch directory are then not prevented.
 #
 # Exit: the client's status; 77 without a display (no WAYLAND_DISPLAY or
 # DISPLAY, and not --hidden) or without the install; 2 on a usage or setup
-# error (no bwrap, the scratch inside the install, ...); 3 if the install
-# changed.
+# error (the scratch directory and the install overlapping, a link in the
+# scratch directory, an output path in the environment, a writable install
+# without bwrap, ...); 3 if the install changed.
+# RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
 set -u
 usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--frames N] [--screenshot N] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
 game=zh install= scratch=./native-client-scratch audio= cursor= frames= shot= hidden=0 windowed=1 sandbox=1
+bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
 while [ $# -gt 0 ]; do
 	case $1 in
 	--generals) game=generals; shift ;;
@@ -73,6 +101,16 @@ for n in "$frames" "$shot"; do
 	case $n in ''|*[!0-9]*) [ -z "$n" ] || { echo "native_client.sh: --frames / --screenshot take a number"; exit 2; } ;; esac
 done
 
+# Output paths from the environment: refused (the game must write only into
+# the scratch directory; under bwrap such a write would fail anyway).
+for v in RTS_CRC_DUMP_PREFIX RTS_REGISTRY_FILE RTS_HEADLESS_RUN_DIR RTS_ISOLATION_TEST_WRITE RTS_ASSET_BASELINE_RECORD; do
+	val=$(printenv "$v" 2> /dev/null) || val=
+	if [ -n "$val" ]; then
+		echo "native_client.sh: $v is set ('$val'): an output path from the environment is refused (unset it)"
+		exit 2
+	fi
+done
+
 if [ $game = zh ]; then exe=$build/Tests/Native/generalszh-native; else exe=$build/Tests/Native/generals-native; fi
 [ -x "$exe" ] || { echo "native_client.sh: no client at $exe (build native_client_$game)"; exit 2; }
 exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")
@@ -92,23 +130,96 @@ if [ $hidden -eq 0 ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; 
 	exit 77
 fi
 
-mkdir -p "$scratch" || exit 2
-scratch=$(cd "$scratch" && pwd -P)
-case $scratch/ in "$install"/*) echo "native_client.sh: the scratch directory lies inside the install"; exit 2 ;; esac
-case $install/ in "$scratch"/*) echo "native_client.sh: the install lies inside the scratch directory"; exit 2 ;; esac
+# The scratch directory, resolved and checked before anything is created.
+command -v realpath > /dev/null 2>&1 || { echo "native_client.sh: needs realpath (coreutils)"; exit 2; }
+scratch=$(realpath -m -- "$scratch") || { echo "native_client.sh: the scratch directory cannot be resolved"; exit 2; }
+case $scratch/ in "$install"/*) echo "native_client.sh: the scratch directory lies inside the install ($scratch)"; exit 2 ;; esac
+case $install/ in "$scratch"/*) echo "native_client.sh: the install lies inside the scratch directory ($scratch)"; exit 2 ;; esac
 home=$scratch/home
-mkdir -p "$home/data" "$home/config" "$home/cache" "$home/state" "$home/runtime" "$home/tmp" || exit 2
-chmod 700 "$home/runtime"
+subdirs="home home/data home/config home/cache home/state home/runtime home/tmp"
+for d in $subdirs; do
+	if [ -L "$scratch/$d" ]; then
+		echo "native_client.sh: $scratch/$d is a symbolic link (refused: the setup's writes would follow it)"
+		exit 2
+	fi
+	if [ -e "$scratch/$d" ] && [ ! -d "$scratch/$d" ]; then
+		echo "native_client.sh: $scratch/$d is not a directory"
+		exit 2
+	fi
+done
 
-# The compositor's socket, absolute, before XDG_RUNTIME_DIR moves.
+# Whether bwrap runs here at all (a missing one, or user namespaces off).
+havebwrap=0
+if [ $sandbox -eq 1 ] && command -v "$bwrap" > /dev/null 2>&1 && "$bwrap" --ro-bind / / -- true > /dev/null 2>&1; then
+	havebwrap=1
+fi
+if [ $havebwrap -eq 0 ]; then
+	# Without a sandbox only an install this user cannot write anywhere.
+	writable=$(find "$install" -writable -print 2> /dev/null | head -n 1)
+	if ! find "$install" > /dev/null 2>&1; then
+		echo "native_client.sh: refused without bwrap: parts of the install cannot be listed (their writability unknown)"
+		exit 2
+	fi
+	if [ -n "$writable" ]; then
+		if [ $sandbox -eq 1 ]; then
+			echo "native_client.sh: no usable bwrap ($bwrap), and the install is writable by this user ($writable): refused"
+		else
+			echo "native_client.sh: --no-sandbox refused: the install is writable by this user ($writable)"
+		fi
+		exit 2
+	fi
+	echo "native_client.sh: no sandbox: the install is read-only for this user; writes elsewhere are not prevented"
+fi
+
+# The scratch directory itself (its parents too); then, in the sandbox, its folders.
+mkdir -p -- "$scratch" || exit 2
+[ "$(cd "$scratch" && pwd -P)" = "$scratch" ] || { echo "native_client.sh: the scratch directory moved while it was made"; exit 2; }
+setup() {
+	cd "$scratch" || exit 2
+	mkdir -p $subdirs || exit 2
+	chmod 700 home/runtime || exit 2
+}
+if [ $havebwrap -eq 1 ]; then
+	"$bwrap" --ro-bind / / --dev /dev --bind "$scratch" "$scratch" --die-with-parent -- \
+		sh -c "cd \"\$1\" && mkdir -p $subdirs && chmod 700 home/runtime" sh "$scratch" \
+		|| { echo "native_client.sh: the scratch directory's folders could not be made in the sandbox"; exit 2; }
+else
+	(setup) || exit 2
+fi
+
+# The compositor's socket, absolute, before XDG_RUNTIME_DIR moves; X11's
+# authority file, before HOME moves; the sound server's socket.
+# The session's runtime directory: $XDG_RUNTIME_DIR, else (or when the
+# socket is not there: a caller may have pointed XDG_RUNTIME_DIR elsewhere,
+# as ctest does for the instance lock) /run/user/UID.
+session=/run/user/$(id -u)
+runtime=${XDG_RUNTIME_DIR:-$session}
 wayland=
+nowayland=0
 if [ $hidden -eq 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	case $WAYLAND_DISPLAY in
 	/*) wayland=$WAYLAND_DISPLAY ;;
-	*) wayland=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$WAYLAND_DISPLAY ;;
+	*) wayland=$runtime/$WAYLAND_DISPLAY
+	   [ -S "$wayland" ] || wayland=$session/$WAYLAND_DISPLAY ;;
 	esac
-	[ -S "$wayland" ] || { echo "native_client.sh: no Wayland socket at $wayland"; wayland=; }
+	if [ ! -S "$wayland" ]; then
+		# A name resolving nowhere is not passed on (SDL would look for it in
+		# the scratch runtime directory): X11, if DISPLAY is set.
+		echo "native_client.sh: no Wayland socket for '$WAYLAND_DISPLAY' (looked in $runtime and $session)"
+		wayland=
+		nowayland=1
+	fi
 fi
+xauthority=${XAUTHORITY:-}
+if [ $hidden -eq 0 ] && [ -n "${DISPLAY:-}" ] && [ -z "$xauthority" ] && [ -r "$HOME/.Xauthority" ]; then
+	xauthority=$HOME/.Xauthority
+fi
+pulse=${PULSE_SERVER:-}
+pipewire=${PIPEWIRE_RUNTIME_DIR:-}
+for r in "$runtime" "$session"; do
+	[ -n "$pulse" ] || { [ -S "$r/pulse/native" ] && pulse=unix:$r/pulse/native; }
+	[ -n "$pipewire" ] || { [ -S "$r/pipewire-0" ] && pipewire=$r; }
+done
 
 listing() {
 	find "$install" -printf '%P\t%s\t%T@\t%y\n' 2>/dev/null | LC_ALL=C sort
@@ -120,32 +231,44 @@ before=$(listing)
 set -- -setCwd "$install" "$@"
 [ $windowed -eq 0 ] || set -- -win "$@"
 
+# Every inherited RTS_* variable, and the libraries' output paths, left out.
+dropped=$(env | sed -n 's/^\(RTS_[A-Za-z0-9_]*\)=.*/\1/p')
+
 run() {
+	set -- "$exe" "$@"
 	# (env -u keeps the variables named out of the game's environment.)
 	if [ $hidden -eq 1 ]; then
 		set -- env -u WAYLAND_DISPLAY -u DISPLAY SDL_VIDEO_DRIVER=offscreen RTS_NATIVE_HIDDEN_WINDOW=1 "$@"
-	elif [ -n "$wayland" ]; then
-		set -- env WAYLAND_DISPLAY="$wayland" "$@"
+	else
+		[ -z "$wayland" ] || set -- env WAYLAND_DISPLAY="$wayland" "$@"
+		[ $nowayland -eq 0 ] || set -- env -u WAYLAND_DISPLAY "$@"
+		[ -z "$xauthority" ] || set -- env XAUTHORITY="$xauthority" "$@"
 	fi
+	[ -z "$pulse" ] || set -- env PULSE_SERVER="$pulse" "$@"
+	[ -z "$pipewire" ] || set -- env PIPEWIRE_RUNTIME_DIR="$pipewire" "$@"
 	[ -z "$audio" ] || set -- env RTS_NATIVE_AUDIO="$audio" "$@"
 	[ -z "$cursor" ] || set -- env RTS_NATIVE_CURSOR="$cursor" "$@"
 	[ -z "$frames" ] || set -- env RTS_NATIVE_CLIENT_FRAMES="$frames" "$@"
 	[ -z "$shot" ] || set -- env RTS_NATIVE_CLIENT_SCREENSHOT="$shot" "$@"
 	set -- env HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
 		XDG_STATE_HOME="$home/state" XDG_RUNTIME_DIR="$home/runtime" TMPDIR="$home/tmp" "$@"
-	if [ $sandbox -eq 1 ]; then
-		command -v bwrap > /dev/null 2>&1 || { echo "native_client.sh: no bwrap (--no-sandbox runs without one if the install is read-only anyway)"; return 2; }
-		bwrap --dev-bind / / --ro-bind "$install" "$install" --bind "$scratch" "$scratch" --chdir "$install" --die-with-parent -- "$@"
+	set -- env -u MESA_SHADER_CACHE_DIR -u MESA_GLSL_CACHE_DIR -u __GL_SHADER_DISK_CACHE_PATH -u ALSOFT_LOGFILE "$@"
+	for v in $dropped; do
+		set -- env -u "$v" "$@"
+	done
+	if [ $havebwrap -eq 1 ]; then
+		set -- --bind "$scratch" "$scratch" --chdir "$install" --die-with-parent -- "$@"
+		for node in /dev/dri /dev/nvidia0 /dev/nvidia1 /dev/nvidia2 /dev/nvidia3 /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm \
+			/dev/nvidia-uvm-tools /dev/nvidia-caps; do
+			[ -e "$node" ] && set -- --dev-bind "$node" "$node" "$@"
+		done
+		"$bwrap" --ro-bind / / --dev /dev --proc /proc "$@"
 	else
-		if [ -w "$install" ] || [ -w "$install/Data" ]; then
-			echo "native_client.sh: --no-sandbox refused: the install is writable by this user"
-			return 2
-		fi
 		(cd "$install" && "$@")
 	fi
 }
 echo "native_client.sh: $exe in $install (read-only), user data in $home"
-run "$exe" "$@"
+run "$@"
 status=$?
 # A shell's (and bwrap's) status of a process a signal ended: 128 + the signal.
 if [ $status -gt 128 ] && [ $status -lt 160 ]; then

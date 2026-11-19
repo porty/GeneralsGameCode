@@ -90,6 +90,10 @@
 #include "Common/BuildAssistant.h"
 #include "Common/CommandLine.h"
 #include "Common/CRCDebug.h"
+// The game's version, as its Main/CMakeLists.txt writes it for WinMain (the
+// Main directory of the build: gameengine.cmake, rts_native_game_version).
+#include "BuildVersion.h"
+#include "GeneratedVersion.h"
 #include "Common/CriticalSection.h"
 #include "Common/DamageFX.h"
 #include "Common/DrawModule.h"
@@ -131,6 +135,9 @@
 #include "GameLogic/CaveSystem.h"
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/UpdateModule.h"
+#include "GameClient/Drawable.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/TerrainLogic.h"
 #include "Common/MapObject.h"
@@ -340,27 +347,155 @@ const char *const kRetailAssertions[] = {
 #endif
 };
 // The main menu's shell maps (the driver's init mode with the W3D client,
-// batch 38; checkMenu) raise these in debug builds besides the data's
-// assertions above. Not established whether a Windows debug build raises
-// them as well (not compared): allowed in menu runs only, counted and
-// reported (headless-milestone.md, batch 38, step 5), so a skirmish run that
-// raises one still fails. Drawable::validatePos's exact comparison for the
-// Patriot's data stream visual (PatriotBinaryDataStream); StateMachine's
-// re-entrancy guard of a state's transitions.
+// batch 38; checkMenu) raise two assertions besides the data's above, both
+// retail engine logic (traced in the review of batch 38; a Windows debug
+// build raises them the same way), and leaving a match for them a third
+// (batch 39), each allowed in menu runs only when the
+// engine's state at the assertion is the one traced (shellMapPin), counted
+// and reported per logic frame; any other occurrence fails the run:
+// - Drawable::validatePos's exact comparison for the Patriot's assisted
+//   targeting laser (PatriotBinaryDataStream): AssistedTargetingUpdate makes
+//   the laser object at the requesting Patriot, LaserUpdate moves its
+//   drawable to the laser's parent, the assisting Patriot. Pinned: a laser
+//   object at one Patriot battery whose drawable stands at another.
+// - StateMachine's re-entrancy guard (checkfortransitionsnum >= 20, which
+//   returns STATE_FAILURE: game logic in every build, the assertion only
+//   reports it): an immobile unit (isMobile() false) attacking a target out
+//   of range loops aim -> chase -> pursue (computePath fails and returns
+//   success for an immobile unit) -> approach (success: canPursue) -> aim.
+//   Pinned: the unit whose update raised it (GameLogic's current update
+//   module) is immobile and attacking; each unit and frame reported.
+// - W3DShroud::init's check (batch 39: leaving a match for the shell map,
+//   checkMatch): after the game's terrain reset the tactical view's update
+//   changes the terrain draw size once more (setTerrainDrawSize: the shroud
+//   reset and initialized again for the old map), and the shell map's load
+//   then initializes it without a reset (its fog buffers of the first
+//   initialization leak: Data/w3d_match.lsan.supp). Shared code, nothing
+//   native in the sequence; not compared with a Windows debug build. Pinned:
+//   raised while a map loads.
 const char *const kShellMapAssertions[] = {
 	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
 	"checkfortransitionsnum is > 20",
-	// Leaving a match for the shell map (batch 39, checkMatch): after the
-	// game's terrain reset the tactical view's update still changes the terrain
-	// draw size once (HeightMapRenderObjClass::setTerrainDrawSize: the shroud
-	// reset and initialized again for the old map), and the shell map's load
-	// then initializes the shroud without a reset (W3DShroud::init's check; its
-	// fog buffers of the first init leak: Data/w3d_match.lsan.supp). Shared
-	// code, nothing native in the sequence; not compared with Windows.
 	"ReAcquire of existing shroud textures",
 };
+#if defined(RTS_NATIVE_W3D_CLIENT)
+// GameLogic::m_curUpdateModule (private: the update module GameLogic::update
+// is running, whose object's state machine raised the assertion), read
+// through an explicit instantiation (which, unlike any other use, may name a
+// private member).
+struct CurUpdateModuleTag
+{
+	typedef UpdateModulePtr GameLogic::*type;
+	friend type curUpdateModuleMember(CurUpdateModuleTag);
+};
+template <typename Tag, typename Tag::type Member> struct PrivateMember
+{
+	friend typename Tag::type curUpdateModuleMember(Tag) { return Member; }
+};
+template struct PrivateMember<CurUpdateModuleTag, &GameLogic::m_curUpdateModule>;
+#endif
 bool s_menuRun = false;
 int s_shellMapAssertions = 0;
+int s_shellMapPatriot = 0, s_shellMapStateMachine = 0, s_shellMapShroud = 0;
+std::map<UnsignedInt, int> s_shellMapFrames;	///< logic frame -> allowed assertions there
+std::map<std::string, int> s_shellMapLoopers;	///< "template id N" -> its state machine loops
+
+#if defined(RTS_NATIVE_W3D_CLIENT)
+bool samePos(const Coord3D &a, const Coord3D &b)
+{
+	return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+/// Whether a shell-map assertion is the traced one (kShellMapAssertions):
+/// the engine's state at the assertion checked, reported either way.
+bool shellMapPin(const char *message)
+{
+	if (!TheGameLogic)
+		return false;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (std::strstr(message, kShellMapAssertions[0]))
+	{
+		// A laser at one Patriot whose drawable stands at another.
+		std::vector<const Object *> patriots, lasers;
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+		{
+			const std::string name = o->getTemplate()->getName().str();
+			if (name == "PatriotBinaryDataStream")
+				lasers.push_back(o);
+			else if (name.find("PatriotBattery") != std::string::npos)
+				patriots.push_back(o);
+		}
+		int traced = 0;
+		for (const Object *laser : lasers)
+		{
+			const Drawable *d = laser->getDrawable();
+			if (!d || samePos(*d->getPosition(), *laser->getPosition()))
+				continue;
+			const Object *at = nullptr, *drawnAt = nullptr;
+			for (const Object *p : patriots)
+			{
+				if (samePos(*p->getPosition(), *laser->getPosition()))
+					at = p;
+				if (samePos(*p->getPosition(), *d->getPosition()))
+					drawnAt = p;
+			}
+			if (at && drawnAt && at != drawnAt)
+				++traced;
+			else
+				std::printf("engine: shell map: frame %u: laser %u at (%.2f, %.2f), drawn at (%.2f, %.2f): not at two Patriots\n", frame,
+					laser->getID(), laser->getPosition()->x, laser->getPosition()->y, d->getPosition()->x, d->getPosition()->y);
+		}
+		if (traced == 0)
+			return false;
+		++s_shellMapPatriot;
+		++s_shellMapFrames[frame];
+		return true;
+	}
+	if (std::strstr(message, kShellMapAssertions[1]))
+	{
+		// The unit whose update raised it: immobile and attacking.
+		// (Its object: the one among whose behaviour modules it is.)
+		UpdateModulePtr current = TheGameLogic->*curUpdateModuleMember(CurUpdateModuleTag());
+		const BehaviorModule *module = current ? dynamic_cast<const BehaviorModule *>(current) : nullptr;
+		const Object *o = nullptr;
+		for (Object *candidate = module ? TheGameLogic->getFirstObject() : nullptr; candidate && !o; candidate = candidate->getNextObject())
+			for (BehaviorModule **b = candidate->getBehaviorModules(); b && *b; ++b)
+				if (*b == module)
+				{
+					o = candidate;
+					break;
+				}
+		const AIUpdateInterface *ai = o ? o->getAI() : nullptr;
+		const bool traced = o && !o->isMobile() && ai && ai->isAttacking();
+		const std::string who = o ? std::string(o->getTemplate()->getName().str()) + " id " + std::to_string(unsigned(o->getID())) : "no unit";
+		if (!traced)
+		{
+			std::printf("engine: shell map: frame %u: a state machine loop not traced: %s (mobile %d, attacking %d)\n", frame, who.c_str(),
+				o ? int(o->isMobile()) : -1, ai ? int(ai->isAttacking()) : -1);
+			return false;
+		}
+		++s_shellMapStateMachine;
+		++s_shellMapFrames[frame];
+		++s_shellMapLoopers[who];
+		return true;
+	}
+	if (std::strstr(message, kShellMapAssertions[2]))
+	{
+		// The shroud initialized twice: only while a map loads (the shell
+		// map's, after a match was left: checkMatch).
+		if (!TheGameLogic->isLoadingMap())
+		{
+			std::printf("engine: shell map: frame %u: the shroud's second initialization outside a map's load\n", frame);
+			return false;
+		}
+		++s_shellMapShroud;
+		return true;
+	}
+	return false;
+}
+#endif
+
+bool s_versionOk = false;	///< TheVersion is the game's (BuildVersion.h)
 
 // Known gaps of the native headless engine (not the data), allowed over retail
 // data but counted and reported, as they make the simulation differ from the
@@ -432,9 +567,10 @@ void crashHandler(const char *message)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
-			for (const char *e : kShellMapAssertions)
-				if (!expected && s_menuRun && std::strstr(message, e) != nullptr)
-					expected = true, ++s_shellMapAssertions;
+#if defined(RTS_NATIVE_W3D_CLIENT)
+			if (!expected && s_menuRun && shellMapPin(message))
+				expected = true, ++s_shellMapAssertions;
+#endif
 			for (int g = 0; g < kNativeGapCount; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
 					++s_nativeGapSeen[g];
@@ -2795,7 +2931,10 @@ int main(int argc, char **argv)
 	TheMemoryPoolCriticalSection = &critSec4;
 	initMemoryManager();
 	CommandLine::parseCommandLineForStartup();
+	// WinMain's version info: the game's (BuildVersion.h, GeneratedVersion.h).
 	TheVersion = NEW Version;
+	TheVersion->setVersion(VERSION_MAJOR, VERSION_MINOR, VERSION_BUILDNUM, VERSION_LOCALBUILDNUM, AsciiString(VERSION_BUILDUSER),
+		AsciiString(VERSION_BUILDLOC), AsciiString(__TIME__), AsciiString(__DATE__));
 	DebugSetCrashHandler(crashHandler);
 
 #if defined(RTS_NATIVE_W3D_CLIENT)
@@ -2828,6 +2967,12 @@ int main(int argc, char **argv)
 	TheGameEngine->init();
 	s_inInit = false;
 	std::printf("engine: GameEngine::init returned (%d assertion(s))\n", s_assertions);
+	// The version WinMain sets (the game's Main/CMakeLists.txt writes
+	// BuildVersion.h: Zero Hour 1.4.601, Generals 1.8.601 outside VC6): the
+	// replay header and the executable CRC carry it (review of batch 38).
+	s_versionOk = TheVersion && TheVersion->getVersionNumber() == ((UnsignedInt(VERSION_MAJOR) << 16) | UnsignedInt(VERSION_MINOR));
+	std::printf("engine: version %s, number 0x%08X (the game's %d.%d.%d): %s\n", TheVersion ? TheVersion->getAsciiVersion().str() : "none",
+		TheVersion ? TheVersion->getVersionNumber() : 0u, VERSION_MAJOR, VERSION_MINOR, VERSION_BUILDNUM, s_versionOk ? "ok" : "FAIL");
 	if (map)
 	{
 		// What GameEngine::init does for "-file Maps\\NativeTest.map" (a debug-only
@@ -2859,9 +3004,19 @@ int main(int argc, char **argv)
 	// The W3D client's init mode: the shell map behind the main menu.
 	s_menuRun = skirmish.empty() && replay.empty() && !map;
 #endif
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// RTS_W3D_MINIMIZE_AT=N: the window minimised at engine frame N of a
+	// skirmish (w3d_frame.h, armMinimize).
+	const int minimizeAt = std::getenv("RTS_W3D_MINIMIZE_AT") ? std::atoi(std::getenv("RTS_W3D_MINIMIZE_AT")) : -1;
+#endif
 	for (int frame = 0; frame < engineFrames; ++frame)
 	{
 		const UnsignedInt logicFrame = TheGameLogic->getFrame();
+#if defined(RTS_NATIVE_W3D_CLIENT)
+		if (frame == minimizeAt && !skirmish.empty())
+			w3dframe::armMinimize();	// the engine update of this frame, the wait inside it
+		else
+#endif
 		TheGameEngine->update();
 		// The brutal AI may win: the game then ends (VictoryConditions) and the
 		// client leaves it; the frames stop there.
@@ -2900,12 +3055,36 @@ int main(int argc, char **argv)
 			frameFailures += w3dframe::checkMatch(match);	// init mode: from the main menu into a match
 		else
 			frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu
+		// The pins' self-test: the state machine's assertion raised outside
+		// any unit's update is not the traced loop, so it is not allowed
+		// (batch 38 allowed the message anywhere). Not counted afterwards.
+		if (kAssertionsCompiled)
+		{
+			const int assertions = s_assertions, unexpected = s_unexpectedAssertions;
+			crashHandler("ASSERTION FAILURE: checkfortransitionsnum is > 20 (the driver's self-test: outside any unit's update)");
+			const bool refused = s_unexpectedAssertions == unexpected + 1;
+			s_assertions = assertions;
+			s_unexpectedAssertions = unexpected;
+			std::printf("engine: %s the shell map pins refuse the state machine's assertion outside any unit's update\n", refused ? "ok   " : "FAIL:");
+			frameFailures += refused ? 0 : 1;
+		}
 		if (s_shellMapAssertions != 0)
-			std::printf("engine: %d assertion(s) of the shell maps' list (kShellMapAssertions; not compared with Windows)\n",
-				s_shellMapAssertions);
+		{
+			std::string frames;
+			for (const auto &f : s_shellMapFrames)
+				frames += " " + std::to_string(f.first) + (f.second > 1 ? "x" + std::to_string(f.second) : "");
+			std::string loopers;
+			for (const auto &l : s_shellMapLoopers)
+				loopers += std::string(loopers.empty() ? "" : ", ") + l.first + " (" + std::to_string(l.second) + ")";
+			std::printf("engine: %d shell map assertion(s), each the traced retail logic (kShellMapAssertions): %d of the Patriot's laser, "
+				"%d of an immobile attacker's state machine (%s), %d of the shroud's second initialization; logic frames:%s\n",
+				s_shellMapAssertions, s_shellMapPatriot, s_shellMapStateMachine, loopers.empty() ? "none" : loopers.c_str(), s_shellMapShroud,
+				frames.c_str());
+		}
 	}
 	else if (engineFrames > 0)
 	{
+		frameFailures += w3dframe::checkMinimize();
 		frameFailures += w3dframe::settleUi();
 		frameFailures += w3dframe::checkFrame();
 		frameFailures += w3dframe::checkInput();
@@ -3009,6 +3188,11 @@ int main(int argc, char **argv)
 
 	// The verdict: every subsystem, and exactly the expected assertions.
 	int failures = 0;
+	if (!s_versionOk)
+	{
+		std::printf("engine: FAIL: the version is not the game's (BuildVersion.h)\n");
+		++failures;
+	}
 	if (created != subsystems)
 	{
 		std::printf("engine: FAIL: %d of %d subsystems created\n", created, subsystems);

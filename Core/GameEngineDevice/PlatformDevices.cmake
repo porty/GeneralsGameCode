@@ -16,7 +16,10 @@ option(RTS_BUILD_SDL3_DEVICE "Native builds: the SDL3 window, keyboard and mouse
 option(RTS_BUILD_OPENAL_AUDIO "Native builds: the OpenAL Soft audio manager (needs OpenAL Soft)" OFF)
 
 if(RTS_BUILD_SDL3_DEVICE)
- find_package(SDL3 REQUIRED CONFIG)
+ # 3.4: the native W3D client's OS cursors are SDL animated cursors
+ # (SDL_CreateAnimatedCursor, new in SDL 3.4.0; W3DNativeMouse.cpp). Required,
+ # not worked around: no static-frame fallback is kept.
+ find_package(SDL3 3.4 REQUIRED CONFIG)
 endif()
 if(RTS_BUILD_OPENAL_AUDIO)
  find_package(OpenAL REQUIRED CONFIG)

@@ -27,33 +27,28 @@ bool:LightEnvironmentClass::InputLightStruct::operator=
 #   a list box that has none yet (listData null, length 0): a null source
 #   for a zero-byte copy.
 nonnull-attribute:GadgetListBoxSetListLength
-# GCC ASan tree only (GCC's -fsanitize=undefined includes the vptr check,
-# this Clang's does not), the main menu's shell maps (batch 38,
-# native_retail_{zh,generals}_w3d_menu):
-# - disableUVAnimations (W3DGhostObject.cpp, both games) casts every vertex
-#   material's texture mapper to LinearOffsetTextureMapperClass before it
-#   asks the mapper's ID (a virtual of the base class), so a ghost object of
-#   a model with another mapper (EnvironmentMapperClass seen) is a downcast
-#   to the wrong type and a member call through it; the call reaches the
-#   base's virtual, as on Windows. The pattern is a substring of the dynamic
-#   type's mangled name: every texture mapper class (all end in MapperClass),
-#   since any of them can stand where the cast is made.
-vptr_check:MapperClass
 # Clang ASan tree only (its -fsanitize=undefined includes float-cast-overflow;
 # GCC's does not):
 # - W3DPowerDraw (W3DControlBar.cpp) converts logN(production) to Int; with
 #   no power production yet that is log(0) = -inf: INT_MIN on x86 (cvttss2si,
 #   as VC6's __ftol), a range below zero, no bar drawn.
 float-cast-overflow:W3DPowerDraw
-# - GadgetVerticalSliderSystem's GSM_SET_SLIDER (GadgetVerticalSlider.cpp)
-#   converts (maxVal - pos) * numTicks to Int; the options menu's combo boxes
-#   reset their list boxes while the list's slider has an empty range, whose
-#   numTicks is 0 / 0 = NaN (the main menu test, batch 38): INT_MIN on x86
-#   (cvttss2si, as VC6's __ftol), then clamped; the empty list is not scrolled.
-float-cast-overflow:GadgetVerticalSliderSystem
 #
-# Not here any more: W3DParticleSystemManager::doParticles' conversion of a
-# negative particle angle to uint8 (undefined; GCC on arm64 gives 0 where x86
-# and VC6 keep the low byte of the int) is fixed natively by a shadow patch
-# (Core/Libraries/Source/NativeShadow, w3dparticlesys-angle; checked by
-# native_shadow_particle_angle).
+# Not here any more, each fixed natively by a shadow patch
+# (Core/Libraries/Source/NativeShadow) instead:
+# - W3DParticleSystemManager::doParticles' conversion of a negative particle
+#   angle to uint8 (undefined; GCC on arm64 gives 0 where x86 and VC6 keep the
+#   low byte of the int): w3dparticlesys-angle (batch 37b; checked by
+#   native_shadow_particle_angle).
+# - GadgetVerticalSliderSystem's six conversions of the slider's ticks to Int
+#   (an empty list box's numTicks is 0 / 0 = NaN in the options menu: INT_MIN
+#   on x86 and VC6, 0 on arm64): slider-ftol-* (batch 38b; checked by
+#   native_shadow_slider_ftol and the Clang ASan menu tests). The batch 38
+#   suppression (float-cast-overflow:GadgetVerticalSliderSystem) covered all
+#   six, two of them unclamped.
+# - disableUVAnimations' cast of every texture mapper to
+#   LinearOffsetTextureMapperClass (W3DGhostObject.cpp, both games; a
+#   downcast to the wrong type for an EnvironmentMapperClass, GCC's vptr
+#   check): w3dghostobject-mapper takes the mapper as its base class (batch
+#   38b; checked by the GCC ASan menu tests). The batch 38 suppression
+#   (vptr_check:MapperClass) hid every mapper type everywhere.

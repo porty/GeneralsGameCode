@@ -43,6 +43,17 @@ int settleUi();
 /// Logic resumed (after checkFrame).
 void resumeLogic();
 
+/// RTS_W3D_MINIMIZE_AT=N (the driver's frames loop, engine frame N of a
+/// skirmish): SDL_EVENT_WINDOW_MINIMIZED pushed and pumped, one engine update run;
+/// the window-service hook pushes SDL_EVENT_WINDOW_RESTORED after 30
+/// service passes in the minimised state. checkMinimize (after the frames):
+/// the passes were seen, the window restored, and logic did not advance
+/// during them (Win32GameEngine::update's wait while iconic, single player).
+/// The skirmish's CRC lines, compared with the headless run's afterwards,
+/// show the simulation unchanged. Returns the failures.
+void armMinimize();
+int checkMinimize();
+
 /// The back buffer of the last frame W3DDisplay drew: written as
 /// RUN_DIRECTORY/w3d_frame.png and checked: what the GL device did (every
 /// draw issued, none refused, unsupported, lost or failed; no GL error;

@@ -37,6 +37,9 @@
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
+#   GameEngineDevice/.../W3DScreenshot.cpp  the Screenshots folder's separator
+#   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
+#   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
 #                       UTF-16 units (Zero Hour's copy has them)
@@ -110,11 +113,42 @@ rts_shadow_append(gamememory GameMemoryNull.cpp gamememorynull)
 # int); through Int it is VC6's and x86's value on every target.
 rts_shadow_dir(w3dparticles "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/core/device/W3DDevice/GameClient")
 rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
+# The screenshot's folder (batch 38b): W3DScreenshot.cpp appends
+# "Screenshots\\" to the user data directory; natively that made a folder
+# named "Screenshots\\" and wrote the file as "Screenshots\\sshot_...png"
+# beside it. The native separator instead (CreateDirectory and the writer's
+# file name both take the path).
+rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
 # CountUpTransition::init's debug log names MSVC's %hs (a narrow string):
 # glibc prints it as %s, but AddressSanitizer's printf check stops at it with
 # a warning (batch 37b: the W3D client's test no longer turns that check off).
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
+# GadgetVerticalSliderSystem's float-to-Int conversions (batch 38b): an empty
+# list box's slider has numTicks 0 / 0 = NaN (the options menu), and six
+# conversions of it (two unclamped) are undefined; VC6's __ftol and x86 give
+# INT_MIN, arm64 0. Through nativeFtol, VC6's value on every target (checked
+# by native_shadow_slider_ftol; no UBSan suppression).
+rts_shadow_dir(gadgets "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI/Gadget" "${rts_shadow_root}/core/GameEngineGadget")
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-helper)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 2 slider-ftol-track)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-drag)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-set)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-clamp)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-range)
+# W3DGhostObject.cpp's disableUVAnimations (batch 38b): every texture mapper
+# cast to LinearOffsetTextureMapperClass before its ID is asked, a downcast to
+# the wrong type for other mappers (UBSan's vptr check); the mapper taken as
+# its base class instead (the same virtual call through its own vtable).
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_ghost "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameLogic")
+ else()
+  set(rts_shadow_ghost "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngineDevice/Source/W3DDevice/GameLogic")
+ endif()
+ rts_shadow_dir(${game}_w3dghost "${rts_shadow_ghost}" "${rts_shadow_root}/${game}/devicesrc/W3DDevice/GameLogic")
+ rts_shadow_patch(${game}_w3dghost W3DGhostObject.cpp 1 w3dghostobject-mapper)
+endforeach()
 # Generals' QuotedPrintable.cpp (batch 39): its Unicode forms stepped through a
 # 4-byte WideChar two bytes at a time (Zero Hour's copy was ported, this one
 # not): the map cache's display names decoded into characters above U+FFFF and

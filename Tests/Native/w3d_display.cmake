@@ -69,6 +69,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_w3d_engine${suffix} ${p}_gameengine)
+  rts_native_game_version(native_w3d_engine${suffix} ${game})
   target_compile_definitions(native_w3d_engine${suffix} PRIVATE RTS_NATIVE_W3D_CLIENT)
   # The device library and the renderer refer to each other: one group.
   target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
@@ -92,6 +93,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_client_${game} ${p}_gameengine)
+  rts_native_game_version(native_client_${game} ${game})
   # (Exported symbols: the fatal-signal report's backtrace names functions.)
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
@@ -113,8 +115,16 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_property(TEST native_retail_${game}_skirmish APPEND PROPERTY FIXTURES_SETUP retail_${game}_skirmish_crcs)
   foreach(frames 1500 300)
    set(name native_retail_${game}_w3d_frame)
+   # The 1500-frame run's window is minimised at engine frame 600 and
+   # restored 30 service passes later (logic must wait meanwhile; the CRCs
+   # after it still equal the headless run's).
+   set(extra_env "RTS_W3D_MINIMIZE_AT=600;")
    if(NOT frames EQUAL 1500)
     set(name native_retail_${game}_w3d_frame_${frames})
+    # The 300-frame run's window is shown (SDL's offscreen driver: nothing on
+    # a display), focused from its creation as the client's: checkInput's
+    # focused path (the engine active from the start, the quit menu).
+    set(extra_env "RTS_W3D_SHOWN_WINDOW=1;")
    endif()
    add_test(NAME ${name}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
@@ -122,7 +132,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
      --crc-reference ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_skirmish)
    set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
     FIXTURES_REQUIRED retail_${game}_skirmish_crcs
-    ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
+    ENVIRONMENT "${extra_env}RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
     FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   endforeach()
   # The main menu over the retail data (batch 38; Headless/w3d_input.cpp,
@@ -161,6 +171,15 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # llvmpipe); the _display variant shows the window on the session's
   # display (label display: ctest_matrix.sh runs it only with --display; 77
   # without a display).
+  # glvnd picks the GPU vendor's EGL (NVIDIA's) even with
+  # LIBGL_ALWAYS_SOFTWARE: the hidden run names Mesa's vendor file so it uses
+  # llvmpipe on any machine (the frame tests' driver does the same itself).
+  set(rts_mesa_egl_vendor "")
+  foreach(vendor /usr/share/glvnd/egl_vendor.d/50_mesa.json /etc/glvnd/egl_vendor.d/50_mesa.json)
+   if(rts_mesa_egl_vendor STREQUAL "" AND EXISTS ${vendor})
+    set(rts_mesa_egl_vendor ";__EGL_VENDOR_LIBRARY_FILENAMES=${vendor}")
+   endif()
+  endforeach()
   # The client's fatal-signal report (batch 39; client_signal.sh): the hidden
   # client raises a signal at frame 200: its report and backtrace on stderr,
   # the launcher's "died of signal", status 128 + the signal. SIGABRT in every
@@ -174,13 +193,13 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_signal.sh ${game} ${CMAKE_BINARY_DIR}
      ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_signal_${sig} ${sig})
    set_tests_properties(native_retail_${game}_client_signal_${sig} PROPERTIES TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS retail
-    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe"
+    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor}"
     FAIL_REGULAR_EXPRESSION "client_signal.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
   endforeach()
   foreach(variant hidden display)
    set(name native_retail_${game}_client)
    set(labels retail)
-   set(env "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
+   set(env "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor}")
    if(variant STREQUAL "display")
     set(name native_retail_${game}_client_display)
     set(labels "retail;display")

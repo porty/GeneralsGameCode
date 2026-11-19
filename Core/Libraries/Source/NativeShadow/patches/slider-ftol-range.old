@@ -1,0 +1,1 @@
+newPos = (Int)((s->maxVal - s->minVal) * s->numTicks);

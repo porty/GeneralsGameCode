@@ -24,6 +24,7 @@
 #include <windows.h>
 
 #include "Common/AudioManagerDummy.h"
+#include "Common/GameAudio.h"
 #if defined(RTS_HAVE_OPENAL_AUDIO)
 #include "OpenALDevice/OpenALAudioManager.h"
 #endif
@@ -33,6 +34,7 @@
 #include "Common/Radar.h"
 #include "GameClient/ParticleSys.h"
 #include "GameLogic/GameLogic.h"
+#include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/NetworkInterface.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 #include "W3DDevice/Common/W3DFunctionLexicon.h"
@@ -49,6 +51,7 @@
 
 #include "D3D8Shim/GLWindow.h"
 #include "D3D8Shim/Shim.h"
+#include "D3D8Shim/Window.h"
 #include "RenderBackend/GL.h"
 
 #include <SDL3/SDL.h>
@@ -106,9 +109,36 @@ public:
 		if (g_input)
 			g_input->setInput(nullptr, nullptr);
 	}
+	/// Win32GameEngine::update: the engine's update, then, while the window
+	/// is minimised (IsIconic: the event loop's state), a wait that keeps
+	/// servicing the window (and the LAN) until it is restored; a single
+	/// player game does not advance meanwhile (Internet and LAN games, and a
+	/// quitting engine, go on). Then the window's events.
 	virtual void update() override
 	{
 		GameEngine::update();
+		if (ApplicationHWnd && ::IsIconic(ApplicationHWnd))
+		{
+			while (ApplicationHWnd && ::IsIconic(ApplicationHWnd))
+			{
+				// Alt-tabbed out: sleep a bit and process the window's events
+				// so that it can be restored.
+				SDL_Delay(5);
+				serviceWindowsOS();
+				if (TheLAN != nullptr)
+				{
+					// Other players' messages are still answered.
+					TheLAN->setIsActive(isActive());
+					TheLAN->update();
+				}
+				if (TheGameEngine->getQuitting() || TheGameLogic->isInInternetGame() || TheGameLogic->isInLanGame())
+					break;	// keep running
+			}
+			// Win32GameEngine's wake-up for Miles after a minimised spell (the
+			// music volume set again); harmless for the native managers.
+			AudioAffect aa = (AudioAffect)0x10;
+			TheAudio->setVolume(TheAudio->getVolume(aa), aa);
+		}
 		serviceWindowsOS();
 	}
 	/// WinMain's message pump: SDL's events for the window, through the
@@ -175,10 +205,18 @@ rb::GLDevice *currentGLDevice()
 
 } // namespace
 
-// WinMain.cpp's factory, which GameMain calls.
+// WinMain.cpp's factory, which GameMain calls. As WinMain's: the engine may
+// not have existed when the window got the focus (SDL3Window takes the
+// window's focus when it adopts it, before the engine is made, and SDL sends
+// no event for a focus the window already has), so it is told the current
+// focus state (WinMain: engine->setIsActive(isWinMainActive)). Without it
+// the engine stayed inactive and the in-match quit menu could not open
+// (canOpenQuitMenu; the review of batch 38).
 GameEngine *CreateGameEngine()
 {
-	return NEW W3DNativeGameEngine;
+	W3DNativeGameEngine *engine = NEW W3DNativeGameEngine;
+	engine->setIsActive(g_input && g_input->hasFocus());
+	return engine;
 }
 
 namespace w3dnative
@@ -265,8 +303,21 @@ int pumpEvents()
 		return 0;
 	if (!g_input)
 		return g_window->pumpEvents();
+	// The back buffer is stretched over the window's pixels when presented
+	// (the GL device's present: D3D8's windowed rule): mouse positions are
+	// scaled to it.
+	IDirect3DDevice8 *d3d = DX8Wrapper::_Get_D3D_Device8();
+	if (rb::Device *device = d3d ? d3d8shim::backendOf(d3d) : nullptr)
+	{
+		const rb::TextureDesc desc = device->textureDesc(device->backBuffer());
+		g_input->setPresentedSize(Int(desc.width), Int(desc.height));
+	}
+	else
+		g_input->setPresentedSize(0, 0);
 	const int n = g_input->pumpEvents();
 	g_window->syncPosition();
+	// IsIconic(ApplicationHWnd) answers the event loop's minimised state.
+	d3d8shim::setMinimized(g_window->hwnd(), g_input->isMinimized());
 	return n;
 }
 

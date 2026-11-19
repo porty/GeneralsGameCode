@@ -4,6 +4,7 @@
 
 #include "w3d_frame.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
+#include "SDL3Device/GameClient/SDL3Window.h"
 
 #include "Common/GameEngine.h"
 #include "Common/MessageStream.h"
@@ -142,8 +143,39 @@ uint32_t s_loadingSteps = 0;
 /// The engine's window service (each frame; each loading-screen step):
 /// keeps the back buffer once the map's loading screen has drawn 20 times
 /// (its progress bar and text well under way).
+// The minimised window (armMinimize): service passes seen while it is
+// minimised, the logic frames they saw, the restore pushed after kMinimizedPasses.
+const int kMinimizedPasses = 30;
+bool s_minimizeArmed = false;
+bool s_restorePushed = false;
+int s_minimizedPasses = 0;
+UnsignedInt s_minimizedFirst = 0, s_minimizedLast = 0, s_minimizeLogicBefore = 0, s_minimizeLogicAfter = 0;
+long s_minimizeUpdates = 0;
+
+void pushOwnWindowEvent(SDL_EventType type)
+{
+	SDL3Window *w = w3dnative::inputWindow();
+	SDL_Event e = {};
+	e.type = type;
+	e.window.windowID = w && w->getWindow() ? SDL_GetWindowID(w->getWindow()) : 0;
+	SDL_PushEvent(&e);
+}
+
 void serviceHook()
 {
+	SDL3Window *input = w3dnative::inputWindow();
+	if (s_minimizeArmed && !s_restorePushed && input && input->isMinimized())
+	{
+		const UnsignedInt logic = TheGameLogic ? TheGameLogic->getFrame() : 0;
+		if (s_minimizedPasses++ == 0)
+			s_minimizedFirst = logic;
+		s_minimizedLast = logic;
+		if (s_minimizedPasses == kMinimizedPasses)
+		{
+			pushOwnWindowEvent(SDL_EVENT_WINDOW_RESTORED);
+			s_restorePushed = true;
+		}
+	}
 	if (!s_loadingFrame.empty() || !TheGameLogic || !TheGameLogic->isLoadingMap())
 		return;
 	if (++s_loadingSteps == 20)
@@ -560,7 +592,11 @@ bool createWindow(std::string &why)
 	// Data/render_backend_gl.lsan.supp) can name it.
 	SDL_InitSubSystem(SDL_INIT_VIDEO);
 	SDL_GL_LoadLibrary(nullptr);
-	if (!w3dnative::createAppWindow(800, 600, true, true, &why))
+	// RTS_W3D_SHOWN_WINDOW=1: the window shown (on SDL's offscreen driver
+	// nothing appears on a display; the window has the focus from its
+	// creation, as the client's: checkInput's focused path).
+	const bool shown = std::getenv("RTS_W3D_SHOWN_WINDOW") != nullptr;
+	if (!w3dnative::createAppWindow(800, 600, !shown, true, &why))
 		return false;
 	w3dnative::setServiceHook(serviceHook);
 	return true;
@@ -570,6 +606,40 @@ void destroyWindow()
 {
 	w3dnative::setServiceHook(std::function<void()>());
 	w3dnative::destroyAppWindow();
+}
+
+void armMinimize()
+{
+	s_minimizeArmed = true;
+	s_minimizeLogicBefore = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	pushOwnWindowEvent(SDL_EVENT_WINDOW_MINIMIZED);
+	// Pumped now (as if it had come in the last frame's pump); the update's
+	// GameEngine::update runs logic once, then (Win32GameEngine's rule) the
+	// engine waits while the window is minimised: one update, as any frame.
+	w3dnative::pumpEvents();
+	TheGameEngine->update();
+	s_minimizeLogicAfter = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	s_minimizeUpdates = 1;
+}
+
+int checkMinimize()
+{
+	s_failures = 0;
+	if (!s_minimizeArmed)
+		return 0;
+	SDL3Window *input = w3dnative::inputWindow();
+	std::printf("frame: minimised at logic frame %u: %d service pass(es) while minimised (logic frames %u to %u), logic frame %u after "
+		"%ld update(s)\n", s_minimizeLogicBefore, s_minimizedPasses, s_minimizedFirst, s_minimizedLast, s_minimizeLogicAfter,
+		s_minimizeUpdates);
+	check(s_restorePushed && s_minimizedPasses == kMinimizedPasses && input && !input->isMinimized(),
+		fmt("SDL_EVENT_WINDOW_MINIMIZED, then RESTORED after %d service passes: seen (%d) and restored", kMinimizedPasses, s_minimizedPasses));
+	// Win32GameEngine::update: a single player game waits while minimised
+	// (IsIconic: the SDL window's state), servicing the window until it is
+	// restored; the logic frame does not move meanwhile.
+	check(s_minimizedFirst == s_minimizedLast && s_minimizeLogicAfter <= s_minimizeLogicBefore + 1,
+		fmt("a single player game pauses while minimised: logic frames %u to %u over %d service passes (before %u, after the update %u)",
+			s_minimizedFirst, s_minimizedLast, s_minimizedPasses, s_minimizeLogicBefore, s_minimizeLogicAfter));
+	return s_failures;
 }
 
 int settleUi()
@@ -721,15 +791,23 @@ int checkScreenshotJoined()
 {
 	s_failures = 0;
 	// The user data directory is the run directory's (the driver's HOME).
-	size_t found = 0;
+	// The file in the user data's Screenshots folder (W3DScreenshot.cpp's
+	// "Screenshots\\" is a path separator: the native shadow's '/'), and
+	// nothing named with a backslash.
+	size_t found = 0, backslashed = 0;
 	std::error_code ec;
 	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
 	for (std::filesystem::recursive_directory_iterator it(runDir ? runDir : ".", ec), end; !ec && it != end; it.increment(ec))
-		if (it->path().filename().string().find("sshot_") != std::string::npos && it->is_regular_file(ec) && it->file_size(ec) > 0)
+	{
+		const std::string name = it->path().filename().string();
+		backslashed += name.find('\\') != std::string::npos ? 1 : 0;
+		if (name.rfind("sshot_", 0) == 0 && it->path().parent_path().filename() == "Screenshots" && it->is_regular_file(ec)
+			&& it->file_size(ec) > 0)
 			++found;
-	check(w3dnative::platformThreads() == 0 && found == 1,
-		fmt("after the window's teardown the screenshot thread is joined (%u left) and its file written (%zu found)", w3dnative::platformThreads(),
-			found));
+	}
+	check(w3dnative::platformThreads() == 0 && found == 1 && backslashed == 0,
+		fmt("after the window's teardown the screenshot thread is joined (%u left) and its file written in the Screenshots folder (%zu found; "
+			"%zu name(s) with a backslash)", w3dnative::platformThreads(), found, backslashed));
 	return s_failures;
 }
 

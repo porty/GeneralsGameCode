@@ -21,6 +21,8 @@
 // fed by SDL3Window's event pump (which, as WinMain's window procedure, drops
 // motion while the window is inactive or the cursor outside it), become the
 // engine's buffered MouseIO events in window pixels; positions are absolute.
+// Motion is coalesced (a motion replaces a motion queued last), as Windows
+// coalesces WM_MOUSEMOVE: a flood of motion cannot crowd buttons out.
 // Double clicks come from SDL's click count (Windows' WM_*BUTTONDBLCLK is the
 // second click of a pair, so even counts are double clicks); a wheel notch is
 // Windows' WHEEL_DELTA (120), positive away from the user in the direction the
@@ -58,6 +60,12 @@ public:
 
 	// The window whose capture (grab) capture() sets; may be null.
 	void setWindow(SDL_Window *window) { m_window = window; }
+	// The size of the image presented over the window's pixels (the native
+	// W3D client's back buffer, which its GL device stretches to the window
+	// as D3D8 stretches a windowed back buffer to the client area): event
+	// positions are scaled from the window's pixels to it. 0 x 0 (the
+	// default): positions in the window's pixels.
+	void setPresentedSize(Int width, Int height) { m_presentedWidth = width, m_presentedHeight = height; }
 	// An SDL mouse event; others are ignored. Returns whether it was queued.
 	Bool addEvent(const SDL_Event &event);
 	// The next buffered event, as Mouse::updateMouseData asks for it (public for tests).
@@ -86,6 +94,8 @@ private:
 	Int m_head;
 	Int m_count;
 	SDL_Window *m_window;
+	Int m_presentedWidth;
+	Int m_presentedHeight;
 	double m_wheelRemainder;	///< wheel movement not sent yet, in WHEEL_DELTA units
 	enum { MAX_SYSTEM_CURSORS = 32 };	///< at least SDL_SYSTEM_CURSOR_COUNT
 	SDL_Cursor *m_systemCursors[MAX_SYSTEM_CURSORS];

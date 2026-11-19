@@ -69,6 +69,14 @@ public:
 	// lock keys' state is SDL's again until the next key event (it may have
 	// changed while another window had the focus).
 	void clearPending();
+	// On losing the focus (SDL3Window, before Keyboard::resetKeys): a key-up
+	// message for every key the engine holds down but the modifiers (which
+	// resetKeys releases itself), as if released: their releases go to the
+	// window that has the focus now, and translators keeping their own key
+	// state (LookAtTranslator's arrow keys: scrolling) would otherwise keep
+	// them down. Windows: DirectInput's keyboard is unacquired with the focus
+	// and its keys read as up once acquired again.
+	void releaseHeldKeys();
 
 protected:
 	virtual void getKey(KeyboardIO *key) override;

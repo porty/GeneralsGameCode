@@ -6544,3 +6544,376 @@ logic: the replay CRCs did not move).
 - Next: renderer-backend-design.md, section 13, "Next step" (TrueType
   text, the chipset class, FFmpeg movies with OpenAL, OpenAL by default,
   full screen and high density, a skirmish by hand).
+
+## Batch 38b: the review fixes for batch 38 (2026-11-19)
+
+On the worktree branch `t3/native-client-review-fixes`, from batch 38's tip
+11a483d8a (`t3/native-interactive-client`). Fable 5.2 and Astra reviewed
+batch 38; every finding is fixed, each with a check that failed on the old
+code first (the failing runs' logs were kept in the run directory while the
+batch was made; the numbers are quoted below). Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 05d7e56b3 | G: `AniCursor`: cycle times summed in 64 bits, the RIFF layout strict (the retail files' length convention kept), `planOsCursor` (the OS cursor's frame and hot spot) |
+| 86e23a97e | B: `SDL3Mouse`: motion coalesced as WM_MOUSEMOVE |
+| 1de22ede5 | G: `W3DNativeMouse`: the drawn cursor when SDL cannot make or set one, recorded once; SDL 3.4 required |
+| fe7dae148 | A: the native `CreateGameEngine` tells the engine the window's focus |
+| d14f07ec6 | J: keys held when the focus goes are released |
+| d50898028 | I: `IsIconic` from the event loop; `Win32GameEngine::update`'s minimised wait ported |
+| bf5076526 | F: mouse positions in the back buffer's pixels on a stretched window |
+| 63fec097e | H: the cpudetect shadow's memory within the process's cgroup limits |
+| 9e0612b1f | E: the game's version in the client and the test driver |
+| 58c98c07f | D: the screenshot's folder (a native shadow of W3DScreenshot.cpp) |
+| 57ca587d0 | C: the launcher: a read-only root, the scratch directory checked first, no output paths from the environment |
+| c9fa3d5ef | K: two UBSan suppressions replaced by native shadows (the slider's float-to-Int, the ghost object's mapper) |
+| bce1d0b18 | K: the shell maps' two assertions pinned to their traced causes |
+| adc0a64ae | K: the cursor's channels through the renderer, the menu's waits in seconds, the hidden client on llvmpipe |
+| 15d67cd82 | I: the shim's IsIconic test, the D3D8 mutation table's IsIconic mutants |
+| 7beb7b9cb | Tests from the hand mutants (the fallback in the frame SDL fails in, one retry guard, a signed cgroup value) |
+| 8063c4229 | Fixes from the first GCC ASan matrix run (a platform test's motion count, the held-arrow decay in debug trees, the client keeps the GL library loaded) |
+| def66d646 | C: the compositor's socket found in the session's runtime directory (the display runs had fallen back to X11) |
+| the next | Docs: this record, design section 13, the handoff, platform status |
+
+### The findings and their fixes
+
+**A. The engine never told it is active (Fable 1).** `SDL3Window::adopt`
+records the window's focus before the engine exists, and SDL sends no event
+for a focus the window already has; WinMain's `CreateGameEngine` calls
+`engine->setIsActive(isWinMainActive)`, the native one did not, so a client
+whose window had the focus from the start stayed inactive and
+`canOpenQuitMenu()` kept the in-match quit menu closed (Fable's gdb run of
+the client: `hasFocus()` 1, `isActive()` 0 at frame 300). Fixed: the
+native `CreateGameEngine` sets it from `g_input->hasFocus()`. Check: the
+300-frame frame tests of both games now run with the window shown
+(`RTS_W3D_SHOWN_WINDOW=1`; SDL's offscreen driver: nothing on a display),
+focused from its creation; `checkInput`'s focused path requires the engine
+active from the start and Esc to open and close the quit menu. Old code:
+"focus 1, active 0", the menu never opened (both games). The 1500-frame
+runs keep the hidden window's path (the focus gained by an event).
+
+**B. Motion floods dropped buttons (Fable 2).** Every motion took one of
+`SDL3Mouse`'s 256 queue slots and a full queue dropped what followed;
+Windows coalesces WM_MOUSEMOVE. Fixed: a motion replaces a motion queued
+last (never passing a button or wheel event). Check (`native_sdl3_input`):
+300 motions, a press, two motions and a release in one pump arrive as 4
+events, the press second and the release fourth (old code: 256 events, no
+press or release). Its older check of `Mouse::update` now expects the three
+motions before a press coalesced (2 events, not 4).
+
+**C. The launcher (Fable 3, 4; Astra 2, 3, 4).** `--dev-bind / /` left
+everything but the install writable; the scratch directory was made
+(`mkdir -p`) before the check that it is not inside the install; links in
+the scratch directory carried the setup's writes out of it; output paths
+from the environment reached the game; `--no-sandbox` tested only the
+install directory and `Data`. Now (`Tests/Native/tools/native_client.sh`):
+`--ro-bind / /` with a new `/dev` and `/proc`, the GPU's nodes (`/dev/dri`,
+`/dev/nvidia*`) and the scratch directory bound writable, nothing else;
+the compositor's socket (absolute `WAYLAND_DISPLAY`), X11's (`DISPLAY`,
+`XAUTHORITY` set to the real `~/.Xauthority` when unset, since `HOME`
+moves) and the sound server's (`PULSE_SERVER`, `PIPEWIRE_RUNTIME_DIR` at
+the real runtime directory) stay reachable read-only (connecting to a
+socket on a read-only mount is allowed); `RTS_CRC_DUMP_PREFIX`,
+`RTS_REGISTRY_FILE` and the driver's `RTS_HEADLESS_RUN_DIR`,
+`RTS_ISOLATION_TEST_WRITE`, `RTS_ASSET_BASELINE_RECORD` refused (exit 2;
+found by reading every `getenv` of the engine, the device layers and the
+driver), the libraries' cache and log paths (`MESA_SHADER_CACHE_DIR`,
+`MESA_GLSL_CACHE_DIR`, `__GL_SHADER_DISK_CACHE_PATH`, `ALSOFT_LOGFILE`)
+and every other inherited `RTS_*` variable left out; the scratch directory
+resolved (`realpath -m`) and checked both ways against the install before
+anything is made, its `home/` folders refused when they are links, and
+made inside the same sandbox; without a usable bwrap (none, or
+`--no-sandbox`) the client runs only when `find INSTALL -writable` finds
+nothing (and every part of the install can be listed).
+`native_client_launcher` (new; a stand-in client script in place of
+`generalszh-native`): 19 checks, among them a write outside the scratch
+directory and into the install fail with EROFS, a client exiting 5 on that
+makes the launcher exit 5, paths with spaces reach the client intact (its
+working directory, `HOME`, `TMPDIR`, its arguments), an install-local
+scratch directory (also through a link) refused with nothing created,
+`scratch/home` and `scratch/home/data` links out of it refused with nothing
+written where they point, `RTS_CRC_DUMP_PREFIX` refused before the client
+runs, an inherited `RTS_*` variable left out, a partly writable install
+refused before the client runs with `--no-sandbox` and without bwrap
+(`RTS_NATIVE_CLIENT_BWRAP` names a missing one), a read-only install run
+both ways. The batch 38 launcher fails 11 of the 19.
+
+**D. Screenshots (Fable 5).** `W3DScreenshot.cpp` appends `"Screenshots\\"`:
+natively a folder `Screenshots\` and a file `Screenshots\sshot_...png` beside
+it. A native shadow patch (`w3dscreenshot-folder`) writes `/` instead (the
+shim's `CreateDirectory` and stb_image_write's file name both take the
+path); the Windows file is unchanged. Checks: `client_smoke.sh` requires
+`Screenshots/sshot_*.png` and no name with a backslash in the user data,
+the driver's screenshot check (frame tests) the file in a folder named
+`Screenshots`; old code: none found, two backslashed names.
+
+**E. The client's version (Fable 6).** `W3DNativeMain.cpp` and the test
+driver made `TheVersion` without WinMain's `setVersion`: 1.0 (number
+0x00010000) for both games. Both now call it with the game's `VERSION_*`
+(the `BuildVersion.h` and `GeneratedVersion.h` the game's
+`Main/CMakeLists.txt` writes into the build tree;
+`rts_native_game_version`): Zero Hour 1.4.601 (0x00010004), Generals 1.8.601
+(0x00010008; a VC6 build of this tree writes 1.7.601). Checks: the driver
+prints and checks the version after init; `client_smoke.sh` the client's
+(both failed on the old code). The replays and pins hold: the version goes
+into the replay header and the executable CRC, not into a logic CRC; the
+-O2 tree's `native_retail_{zh,generals}_windows_replays`, the replay, CRC
+word and baseline tests passed unchanged with it.
+
+**F. Mouse positions on a stretched window (Fable 7).** The GL device
+presents the back buffer stretched over the window's pixels; `SDL3Mouse`
+delivered window pixels. The event loop now gives `SDL3Window` the presented
+size (the GL device's back buffer) at each pump; `SDL3Mouse` scales positions
+to it and the text input area is scaled back the same way (stretched both
+ways, no letterbox). Check (`checkInput`, both window paths, both games):
+the window resized to 1200 x 900 by `SDL_SetWindowSize`: a motion to
+(600.75, 450.75) is the engine's (400, 300), a click where the radar's point
+shows moves the camera to that point exactly; back at 800 x 600, 1:1. Old
+code: (600, 450), the click missed the radar.
+
+**G. The cursor files and the OS cursor (Fable 8; Astra 1, 5, 6, 8).**
+`AniCursor::cycleMs()` summed in 32 bits: Fable's case (256 steps at the
+0xFFFFFF ms clamp and 16 of one jiffy) and Astra's (256 rates of
+UINT32_MAX, one of 15, six of 0) sum to 2^32 and wrapped to 0, a division
+by zero in `stepAt`. Now 64 bits, a zero cycle guarded. The RIFF reader
+clamped a declared length past the data and ignored trailing bytes: now the
+chunks must tile the file exactly (pad bytes included, partial chunk and
+icon headers refused) and the RIFF length must be the standard one (size -
+8) or, as every one of the 52 retail cursors of both games declares it,
+the whole file's size (refusing that would refuse the retail files).
+A one-step sequence naming frame 1 showed frame 0 at frame 0's hot spot in
+the OS display: `planOsCursor` now gives the step's frame and hot spot, and
+refuses an animation whose frames have different hot spots (one SDL cursor
+has one); all 52 retail files plan. `native_ani_cursor`: both 2^32 ms cases
+(their steps found across the wrap), seven RIFF layouts, every truncation
+of a retail-length file, three OS plans (9 failures on the old code).
+When SDL could not make a cursor, `applyCursor` hid the OS cursor, recorded
+the cursor as shown and drew nothing, and tried again every frame;
+`SDL_SetCursor`'s failure was ignored. Now such a cursor is drawn by the
+engine (the OS display's fallback), the failure recorded in its slot, not
+retried. Check (`checkCursor`): creation and `SDL_SetCursor` failures
+injected (`W3DNativeMouse::injectOSFailure`): the cursor drawn (100 % of its
+pixels in the frame), no further attempt in 10 frames, the OS cursor back
+when SDL works (old code: nothing drawn, 6 creations, 10 more in 10 frames).
+SDL 3.4: `find_package(SDL3 3.4 REQUIRED CONFIG)` and a compile-time check
+in `W3DNativeMouse.cpp`; no static-frame fallback is kept (the decision:
+the animated OS cursor is the retail look, and 3.4 is what this machine and
+current distributions ship).
+
+**H. Memory and cgroups (Astra 7).** The cpudetect shadow's figures ignored
+cgroup limits. Now the total is the smaller of the RAM and the smallest
+limit of the process's cgroup and its ancestors (v2 `memory.max`; v1
+`memory.limit_in_bytes` of the memory hierarchy, 2^62 and more being none),
+the available part at most what that cgroup's limit leaves after its use;
+unreadable files, `max`, 0 and non-numbers are no limit.
+`native_cpu_detect`: nine fixture trees (v2 constrained, nested, unlimited,
+a namespace's root, unreadable and absurd values, no cgroup file, v1
+constrained and unlimited, use past the limit), the host's 66,963,169,280
+bytes kept exactly when unlimited; and the process's own figure against
+its limits read independently. The old code failed that under
+`systemd-run --user --scope -p MemoryMax=3G` (and in this machine's agent
+slice, limited to 62,668,201,984 bytes). The detail level stays Low
+natively (the chipset, not the memory).
+
+**I. Minimised (Fable 9).** The shim's `IsIconic` was always FALSE and
+`SDL3Window::isMinimized` had no consumer, so a single player game kept
+running minimised. The event loop sets the HWND's minimised state after
+each pump (`d3d8shim::setMinimized`), `IsIconic` answers it, and
+`W3DNativeGameEngine::update` ports `Win32GameEngine::update`'s wait (the
+LAN serviced; LAN and Internet games and a quitting engine go on; the
+volume set again afterwards). Check: the 1500-frame frame tests of both
+games minimise the window at engine frame 600 by a pushed
+`SDL_EVENT_WINDOW_MINIMIZED` and restore it after 30 service passes
+(`RTS_W3D_MINIMIZE_AT`): logic stays at frame 600 over the passes (old
+code: 600 to 629), and the skirmish's CRC lines still equal the headless
+run's (15 of 15). `native_d3d8_shim_win32` checks `IsIconic` against
+`setMinimized`.
+
+**J. A key held across a focus change (Astra).** `SDL3Window::onFocus`
+dropped the queued key events and `Keyboard::resetKeys` released only the
+modifiers; LookAtTranslator keeps its own arrow state, so an arrow down,
+the focus lost and back without the release kept the view scrolling. Now
+`SDL3Keyboard::releaseHeldKeys` puts a key-up message on the stream for
+every key the engine holds down (the modifiers are `resetKeys`' own) when
+the focus goes. Checks: `checkInput` (both games): the arrow held across
+the focus round trip: the view stops (old: still scrolling, 13.9 moved in
+10 frames); `native_sdl3_input`: the left arrow and W held when the focus
+goes give one key-up each (none on the old code).
+
+**K. The tests (Fable 10).**
+- The shell maps' assertions: `kShellMapAssertions` allowed two messages by
+  substring, any number. Fable traced both to retail logic: the Patriot's
+  assisted-targeting laser (`AssistedTargetingUpdate` makes the laser
+  object at the requesting Patriot; `LaserUpdate` moves its drawable to the
+  laser's parent, the assisting Patriot; `validatePos` compares exactly),
+  and an immobile unit attacking a target out of range (aim -> chase ->
+  pursue, whose `computePath` fails and returns success for an immobile
+  unit -> approach, success since `canPursue` -> aim) until StateMachine's
+  re-entrancy guard returns STATE_FAILURE. That return is game logic in
+  every build (the release build too: only the assertion is compiled out),
+  so the allowance does not change logic; what is pinned is that each
+  occurrence is that logic: a laser object at one Patriot battery whose
+  drawable stands at another; the unit whose update raised the loop
+  (GameLogic's current update module, read through an explicit
+  instantiation, its object found among the objects' behaviour modules)
+  immobile and attacking. Every occurrence is counted by kind, unit and
+  logic frame and reported; a self-test raises the loop's assertion outside
+  any update and must see it refused (the substring rule accepted it).
+  GCC ASan: Zero Hour's shell map 52 to 78 a run (Patriot lasers 40-58;
+  loops by the Humvees 276 and 277 and the Paladin 275, from logic frame
+  391); Generals' shell map raised neither.
+- The hidden client smoke test: glvnd chose NVIDIA's EGL despite
+  `LIBGL_ALWAYS_SOFTWARE` (the runs reported "GL NVIDIA GeForce RTX 3090").
+  The test names Mesa's EGL vendor file; `client_smoke.sh` checks the
+  hidden run's GL is llvmpipe.
+- `checkMenu`'s two real-time waits of 3000 (seconds, beyond ctest's 900 s
+  timeout) are 120 s.
+- The cursor's channel order: the texture check read back with the
+  writer's own swap. A synthetic cursor, left half red and right half blue,
+  put in place of the shown one (`W3DNativeMouse::replaceCursorFile`), must
+  be red | blue in the frame read back (336 of 336 pixels each). A mutant
+  swapping the writer and the reader together is killed by it alone.
+- The suppressions: `vptr_check:MapperClass` (every mapper type,
+  everywhere) and `float-cast-overflow:GadgetVerticalSliderSystem` (six
+  conversions, two unclamped) are gone. Native shadows instead:
+  `w3dghostobject-mapper` (both games' `disableUVAnimations` takes the
+  mapper as `TextureMapperClass`: the same virtual `Mapper_ID` through the
+  object's own vtable, no downcast) and `slider-ftol-*` (the six
+  conversions through `nativeFtol`, VC6's `__ftol` value on every target:
+  INT_MIN for NaN, the infinities and out of range, as on x86; arm64 gave 0).
+  `native_shadow_slider_ftol` (new) compiles the helper and the original
+  conversion with `-fsanitize=float-cast-overflow`: 14 values right without
+  a report, the original's NaN reported. The GCC ASan menu tests pass
+  without the vptr suppression, the Clang ASan ones without the
+  float-cast-overflow one (W3DPowerDraw's stays: not in the review).
+
+### Test strength
+
+Hand mutants of the new code (`build/b38b-runs/mut/set_b38b.py`, each
+applied to the source, built, the tests that should see it run, reverted;
+the -O2 tree, the GCC ASan tree for the sanitizer and assertion ones), 41:
+40 killed, 1 equivalent. By finding: A (the engine's focus not set), B (no
+coalescing; coalescing past a button), C (the launcher: `--dev-bind / /`
+back, the link check gone, an output variable allowed, inherited `RTS_*`
+kept, the install's writability tested at its top only, the scratch
+directory not resolved, the link check and the sandboxed setup both gone),
+D (the backslash back), E (no `setVersion`), F (no scaling; no presented
+size), G (a 32-bit cycle; any RIFF length; partial chunk and icon headers
+skipped; pad bytes unchecked; the OS plan's frame 0 and its hot-spot check;
+no drawn fallback; retries; `SDL_SetCursor`'s failure ignored), H (no
+cgroup limit; v1 ignored; the leaf only; the use ignored; the reader's
+number check), I (`IsIconic` FALSE; the state not set; no wait), J (held
+keys kept; the modifiers released twice), K (the slider's helper
+returning the undefined conversion; both channel swaps together, which only
+the new red | blue frame check sees; the hidden smoke's EGL vendor; the
+ghost object's downcast back, killed by GCC's vptr check; the shell maps'
+allowance by substring, and any unit allowed, both killed by the pins'
+self-test). Three survived the first round and got stronger checks: the
+fallback flag (the check looked six frames late: now the frame SDL fails
+in), the retry guard (a second guard in `applyCursor` made it redundant:
+removed, one rule in one place), the cgroup reader's first-character test
+(a fixture of "+N" and " N" values). The equivalent one: an extra
+unsandboxed `mkdir` of the scratch folders after the sandboxed setup,
+which no link can reach since links are refused before it (two layers of
+one defence; removing both is killed).
+
+The four mutation scripts' patterns match (`--check`: render backend 37,
+D3D8 shim 197, WW3D2-native 24, GL 154, 0 wrong). Only the D3D8 shim's
+mutated files changed (`WinUser.cpp`'s `IsIconic`): its `w07-iconic`
+pattern follows the new code, `w07b` (IsIconic ignores the state) and `w07c`
+(setMinimized stores nothing) are new, and the script was run again in
+full (`--config asan`): PASS, 197 mutants, the three IsIconic ones killed
+by `native_d3d8_shim_win32`'s new check. The render backend's, the GL
+backend's and WW3D2-native's mutated files did not change: `--check` only.
+
+Fail-first evidence for the suppressions, in the trees concerned: the
+ghost object's downcast put back (GCC ASan) fails the Zero Hour menu test
+with UBSan's "downcast of address ... which does not point to an object
+of type LinearOffsetTextureMapperClass"; the slider's helper made to
+convert directly (Clang ASan) fails it with "-nan is outside the range of
+representable values of type 'int'" at the shadow's line.
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code changes are native-only
+files (SDL3Device, W3DNativeDevice, the D3D8 shim), native shadow patches
+(`NativeShadow.cmake` returns on WIN32; the shadowed W3DScreenshot.cpp,
+GadgetVerticalSlider.cpp and both W3DGhostObject.cpp are unchanged),
+`PlatformDevices.cmake`'s SDL3 version (only with `RTS_BUILD_SDL3_DEVICE`),
+`Tests/Native` and docs. Checked as batch 38 did, with one difference: the
+base hashes were taken at 11a483d8a in this worktree before any edit
+(`windows_epp_hash.py` over MinGW i686 debug and release trees configured
+from batch 38's cache settings, then deleted), and the same trees made
+again at the end hashed HEAD (def66d646): no source swap. Debug 2035
+units, release 2035, none failed to preprocess; in each three differ:
+the two WinMain units with equal byte counts (`__TIME__`; neither includes
+any of the 52 files this batch changed outside docs: their `-M` inputs,
+769 and 766, checked against the list) and `resources/gitinfo.cpp`, the
+generated file holding the commit (its SHA, date and revision count: the
+trees were configured at different commits).
+
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three runs)
+in trees made for this batch from the presets with batch 38's options, at
+most two at a time, each deleted after its run (build/b38b-*); builds
+`-j8`; HOME, XDG_* and TMPDIR in build/b38b-runs/home (DISPLAY and
+WAYLAND_DISPLAY unset); the retail installs named by `RTS_RETAIL_*_DIR`
+and only read. The label `display` is left out (run separately, below).
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 8063c4229 | 154 of 154 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | def66d646 | 154 of 154 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 8063c4229 | 157 of 157 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | def66d646 | 139 of 139 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | def66d646 | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | def66d646 | 92 of 92 | 0 | 0 |
+
+Two tests more than batch 38 in each tree with GL
+(`native_client_launcher`, `native_shadow_slider_ftol`), two with GL off
+and in the default tree. Between 8063c4229 and def66d646 only the launcher
+and its test changed: `native_client_launcher` and the four client smoke
+tests passed again in both of those trees at def66d646. The first GCC ASan
+run (at 7beb7b9cb) failed six tests, all from this batch's own changes:
+`native_platform_devices` (it still counted three motions in one pump as
+three events), the four frame tests (the held-arrow check's decay
+tolerance was -O2's) and `native_retail_zh_client` (the hidden run, now
+really on llvmpipe, reported Mesa's allocations at exit with unknown
+frames: the client unloaded Mesa; it now keeps the GL library loaded, as
+the driver does); fixed in 8063c4229. Every pin holds in every tree; the
+-O2 tree's Windows replays and CRC pins pass with the game's version set.
+
+### The display tests
+
+`native_retail_{zh,generals}_client_display` (label `display`) ran on the
+session's Wayland display (Hyprland, NVIDIA RTX 3090) from the -O2 tree:
+the first run passed but its clients came up on SDL's x11 driver
+(Xwayland), where batch 38 had wayland. The cause: ctest gives every test
+its own `XDG_RUNTIME_DIR` (the instance lock), the launcher looked for the
+Wayland socket only there, and passed the relative `WAYLAND_DISPLAY` on,
+which SDL then looked for in the scratch runtime directory (past the 108
+bytes of a socket's name). Fixed in def66d646 (the session's
+`/run/user/UID` searched too, an unresolvable name not passed on; two new
+`native_client_launcher` cases); the second run passed on the wayland
+driver, both games (600 frames, the screenshot, a clean exit, the install
+unchanged). The user was playing the client on the same display around
+the first run (once in the test's window, once from the main checkout's
+own build with its own scratch directory); every check of both runs
+passed.
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- Not verified, as in batch 38: real input devices and input methods (only
+  pushed SDL events), the OS cursor's look on a display, sound through a
+  device, movies, full screen, macOS, Windows. The minimised wait and the
+  focus are checked with pushed SDL window events, not a compositor's.
+- The detail level stays Low natively (no known chipset); the cgroup
+  limits do not change that on this machine.
+- Next: renderer-backend-design.md, section 13, "Next step" (TrueType
+  text, the chipset class, FFmpeg movies with OpenAL, OpenAL by default,
+  full screen and high density, a skirmish by hand).

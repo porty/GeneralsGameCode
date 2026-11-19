@@ -368,12 +368,48 @@ int checkInput()
 		return s_failures;
 	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
 
-	// --- Focus (WM_ACTIVATEAPP / WM_SETFOCUS): the hidden window has none --------
-	const bool activeBefore = TheGameEngine->isActive();
-	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
-	frames(2);
-	check(!activeBefore && TheGameEngine->isActive() && window->hasFocus(),
-		fmt("focus gained: the engine becomes active (before %d, after %d)", int(activeBefore), int(TheGameEngine->isActive())));
+	// --- Focus (WM_ACTIVATEAPP / WM_SETFOCUS) ----------------------------------
+	if (window->hasFocus())
+	{
+		// A window focused from its creation (RTS_W3D_SHOWN_WINDOW: shown, as
+		// the client's): SDL3Window took that focus before the engine existed
+		// and SDL sends no event for it, so the engine must be told when it
+		// is made (WinMain's CreateGameEngine: setIsActive(isWinMainActive)).
+		// Review of batch 38: the engine stayed inactive, and the quit menu
+		// (canOpenQuitMenu) could not open in a match.
+		check(TheGameEngine->isActive(),
+			fmt("a window focused from its creation: the engine is active from the start (focus %d, active %d)", int(window->hasFocus()),
+				int(TheGameEngine->isActive())));
+		// Esc (MSG_META_OPTIONS) opens the quit menu, Esc again closes it.
+		pushKey(SDL_SCANCODE_ESCAPE, true);
+		pushKey(SDL_SCANCODE_ESCAPE, false);
+		frames(4);
+		const bool opened = TheInGameUI->isQuitMenuVisible();
+		const bool openedSettled = framesUntilSeconds([] { return !TheTransitionHandler || TheTransitionHandler->isFinished(); }, 30.0);
+		pushKey(SDL_SCANCODE_ESCAPE, true);
+		pushKey(SDL_SCANCODE_ESCAPE, false);
+		frames(2);
+		const bool closed = !TheInGameUI->isQuitMenuVisible();
+		// (Closing the quit menu resumes a single player game: logic is paused
+		// again at once for the checks that follow, as settleUi paused it;
+		// the menu's closing transition runs on real time.)
+		if (TheGameLogic && !TheGameLogic->isGamePaused())
+			TheGameLogic->setGamePaused(TRUE, FALSE, FALSE);
+		const bool closedSettled = framesUntilSeconds([] { return !TheTransitionHandler || TheTransitionHandler->isFinished(); }, 30.0);
+		check(opened && closed && openedSettled && closedSettled,
+			fmt("Esc opens the in-match quit menu (%d) and closes it again (%d; its transitions finished: %d, %d)", int(opened), int(closed),
+				int(openedSettled), int(closedSettled)));
+		frames(2);
+	}
+	else
+	{
+		// The hidden window has none: the focus gained makes the engine active.
+		const bool activeBefore = TheGameEngine->isActive();
+		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
+		frames(2);
+		check(!activeBefore && TheGameEngine->isActive() && window->hasFocus(),
+			fmt("focus gained: the engine becomes active (before %d, after %d)", int(activeBefore), int(TheGameEngine->isActive())));
+	}
 
 	// --- Double clicks: Windows' rules (500 ms, a 4 x 4 pixel box), as SDL's
 	// hints (SDL counts clicks for device events; pushed ones carry their own).
@@ -499,6 +535,39 @@ int checkInput()
 				camStopped.x, camStopped.y));
 	}
 
+	// --- A key held across a focus change (review of batch 38): the right
+	// arrow down, the focus lost (the key's release goes to another window),
+	// the focus back without the release: the view must not keep scrolling.
+	// (The focus change dropped the queued keys and released only the
+	// modifiers; LookAtTranslator keeps its own arrow state.)
+	{
+		const Coord3D start = TheTacticalView->getPosition();
+		pushKey(SDL_SCANCODE_RIGHT, true);
+		frames(4);
+		const bool scrolled = TheInGameUI->isScrolling();
+		const Coord3D heldAt = TheTacticalView->getPosition();
+		const double held = std::hypot(heldAt.x - start.x, heldAt.y - start.y);	// in the 4 frames (the first without input)
+		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST);
+		frames(2);
+		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
+		frames(4);
+		// (Stopped: what still moves a second later is the scroll's decay, a
+		// small part of what the held key moved in 4 frames (0.02 at -O2,
+		// 0.1-0.4 in a debug tree); latched, the view moves on at the held
+		// speed, more in 10 frames than in those 4.)
+		framesUntilSeconds([] { return false; }, 1.0);
+		const Coord3D a = TheTacticalView->getPosition();
+		frames(10);
+		const Coord3D b = TheTacticalView->getPosition();
+		const double drift = std::hypot(b.x - a.x, b.y - a.y);
+		check(scrolled && held > 1.0 && !TheInGameUI->isScrolling() && drift < 0.25 * held && TheGameEngine->isActive(),
+			fmt("an arrow held while the focus goes and comes back (no release seen): released, the view stops (scrolling %d -> %d, "
+				"%.3f moved in 10 frames a second later, %.2f in the 4 frames held)", int(scrolled), int(TheInGameUI->isScrolling()), drift, held));
+		// (A late release is harmless.)
+		pushKey(SDL_SCANCODE_RIGHT, false);
+		frames(2);
+	}
+
 	// --- Text: SDL's text input reaches a text entry as GWM_IME_CHAR ----------
 	// (A skirmish has no chat: CommandXlat opens it in multiplayer games only;
 	// the in-game chat window is shown directly, as ToggleInGameChat would.)
@@ -552,6 +621,59 @@ int checkInput()
 		w3dnative::appClientSize(w2, h2);
 		check(w1 == 640 && h1 == 480 && w2 == width && h2 == height,
 			fmt("a pixel size event reaches the application HWND through the event loop (%d x %d, back to %d x %d)", w1, h1, w2, h2));
+	}
+
+	// --- A stretched window (review of batch 38): the GL device presents the
+	// back buffer stretched over the window's pixels (D3D8's windowed rule),
+	// so mouse positions in window pixels are scaled to the back buffer's;
+	// a click where a control shows on the stretched window hits it.
+	{
+		SDL_Window *sdl = window->getWindow();
+		const int bigW = width * 3 / 2, bigH = height * 3 / 2;
+		SDL_SetWindowSize(sdl, bigW, bigH);
+		int cw = 0, ch = 0;
+		const bool resized = framesUntil([&] {
+			SDL_SyncWindow(sdl);
+			SDL_GetWindowSize(sdl, &cw, &ch);
+			return cw == bigW && ch == bigH;
+		}, 30);
+		frames(2);
+		const float fx = float(cw) / float(width), fy = float(ch) / float(height);
+		pushMotion((400.0f + 0.5f) * fx, (300.0f + 0.5f) * fy);
+		frames(2);
+		const ICoord2D pos = TheMouse->getMouseStatus()->pos;
+		check(resized && pos.x == 400 && pos.y == 300,
+			fmt("the window stretched to %d x %d: a motion to (%.1f, %.1f) in its coordinates is the back buffer's (400, 300): (%d, %d)", cw, ch,
+				400.5f * fx, 300.5f * fy, pos.x, pos.y));
+		if (radar && rw > 0 && rh > 0)
+		{
+			const ICoord2D pixel = { rx + rw * 3 / 4, ry + rh * 3 / 4 };
+			Coord3D world = {};
+			const bool onRadar = TheRadar->screenPixelToWorld(&pixel, &world);
+			const Coord3D camBefore = TheTacticalView->getPosition();
+			const float x = (float(pixel.x) + 0.5f) * fx, y = (float(pixel.y) + 0.5f) * fy;
+			pushMotion(x, y);
+			pushButton(SDL_BUTTON_LEFT, true, x, y);
+			pushButton(SDL_BUTTON_LEFT, false, x, y);
+			frames(4);
+			const Coord3D camAfter = TheTacticalView->getPosition();
+			const double off = std::hypot(camAfter.x - world.x, camAfter.y - world.y);
+			check(onRadar && off < 30.0 && std::hypot(camAfter.x - camBefore.x, camAfter.y - camBefore.y) > 50.0,
+				fmt("on the stretched window a click where the radar's point (%d, %d) shows (%.0f, %.0f) moves the camera there: (%.0f, %.0f), "
+					"the radar's world point (%.0f, %.0f)", pixel.x, pixel.y, x, y, camAfter.x, camAfter.y, world.x, world.y));
+		}
+		SDL_SetWindowSize(sdl, width, height);
+		framesUntil([&] {
+			SDL_SyncWindow(sdl);
+			SDL_GetWindowSize(sdl, &cw, &ch);
+			return cw == width && ch == height;
+		}, 30);
+		frames(2);
+		pushMotion(400.5f, 300.5f);
+		frames(2);
+		const ICoord2D back = TheMouse->getMouseStatus()->pos;
+		check(cw == width && ch == height && back.x == 400 && back.y == 300,
+			fmt("the window back at %d x %d: a motion to (400.5, 300.5) is (400, 300) again: (%d, %d)", cw, ch, back.x, back.y));
 	}
 
 	// --- Focus lost: inactive, motion ignored -----------------------------------
@@ -742,6 +864,52 @@ int checkCursor()
 		frames(3);
 	}
 
+	// The channel order through the renderer (review of batch 38: the
+	// texture check above reads back with the writer's own swap): a
+	// synthetic cursor, its left half pure red and its right half pure blue,
+	// put in place of the cursor shown over the control bar, must appear red
+	// and blue in the frame read back.
+	{
+		TheInGameUI->deselectAllDrawables();
+		pushMotion(float(width) * 0.5f, float(height) * 0.95f);
+		frames(4);
+		const Mouse::MouseCursor shownNow = mouse->getShownCursor();
+		const Int direction = mouse->getShownDirection();
+		w3dnative::AniCursor synthetic, previous;
+		w3dnative::CursorImage image;
+		image.width = image.height = 32;
+		image.rgba.resize(32 * 32 * 4);
+		for (int y = 0; y < 32; ++y)
+			for (int x = 0; x < 32; ++x)
+			{
+				uint8_t *p = &image.rgba[(size_t(y) * 32 + x) * 4];
+				p[0] = x < 16 ? 255 : 0, p[1] = 0, p[2] = x < 16 ? 0 : 255, p[3] = 255;
+			}
+		synthetic.frames.push_back(image);
+		synthetic.sequence.push_back(0);
+		synthetic.rates.push_back(0);
+		const bool replaced = mouse->replaceCursorFile(shownNow, direction, synthetic, &previous);
+		frames(3);
+		const std::vector<uint8_t> frame = grab();
+		const ICoord2D at = mouse->getDrawnAt();
+		int red = 0, blue = 0, n = 0;
+		for (int y = 2; y < 30; ++y)
+			for (int x = 2; x < 14; ++x, ++n)
+			{
+				const int lx = at.x + x, rxp = at.x + 16 + x, sy = at.y + y;
+				if (lx < 0 || rxp >= width || sy < 0 || sy >= height)
+					continue;
+				const uint8_t *l = &frame[(size_t(sy) * width + lx) * 4], *r = &frame[(size_t(sy) * width + rxp) * 4];
+				red += (l[0] > 200 && l[2] < 50) ? 1 : 0;
+				blue += (r[2] > 200 && r[0] < 50) ? 1 : 0;
+			}
+		check(replaced && mouse->getDrawnFrame() == 0 && n > 0 && red >= n * 9 / 10 && blue >= n * 9 / 10,
+			fmt("a synthetic red | blue cursor (in place of %s) is drawn red | blue in the frame: %d and %d of %d pixels", cursorName(shownNow), red,
+				blue, n));
+		mouse->replaceCursorFile(shownNow, direction, previous);
+		frames(2);
+	}
+
 	// W3DMouse's rule: a cursor set between frames is shown from the next
 	// frame drawn (the OS cursor changes once a frame, against flicker).
 	{
@@ -773,6 +941,53 @@ int checkCursor()
 	check(os != nullptr && SDL_GetCursor() == os && SDL_CursorVisible() && mouse->getDrawnFrame() < 0,
 		fmt("the OS display: SDL's cursor is the %s file's (%p; SDL's %p), shown (%d), none drawn (%d)", cursorName(mouse->getShownCursor()),
 			(void *)os, (void *)SDL_GetCursor(), int(SDL_CursorVisible()), mouse->getDrawnFrame()));
+	// SDL failing to show a cursor in the OS display (review of batch 38: the
+	// OS cursor was hidden and nothing drawn, the creation tried again every
+	// frame): the cursor is drawn by the engine instead, the creation not
+	// tried again; SDL_SetCursor failing the same.
+	{
+		struct Case
+		{
+			W3DNativeMouse::InjectedFailure failure;
+			const char *what;
+		};
+		const Case cases[] = { { W3DNativeMouse::INJECT_CREATE, "SDL's cursor creation fails" },
+			{ W3DNativeMouse::INJECT_SET, "SDL_SetCursor fails" } };
+		for (const Case &c : cases)
+		{
+			mouse->forgetOSCursors();
+			mouse->injectOSFailure(c.failure);
+			const int before = mouse->getOSCursorAttempts();
+			// Drawn in the very frame SDL failed in (no frame without a cursor).
+			frames(1);
+			const bool sameFrame = mouse->isCursorShown() && mouse->isShownDrawn() && mouse->getDrawnFrame() >= 0;
+			check(sameFrame, fmt("the OS display, %s: the cursor drawn in the frame SDL failed in (shown %d, drawn %d, frame %d)", c.what,
+				int(mouse->isCursorShown()), int(mouse->isShownDrawn()), mouse->getDrawnFrame()));
+			const float x = float(width) * 0.8f, y = float(height) * 0.15f;
+			pushMotion(x, y);
+			frames(6);
+			const int attempts = mouse->getOSCursorAttempts() - before;
+			frames(10);
+			const int retried = mouse->getOSCursorAttempts() - before - attempts;
+			const std::vector<uint8_t> frame = grab();
+			const w3dnative::AniCursor *file = mouse->getCursorFile(mouse->getShownCursor(), mouse->getShownDirection());
+			const int f = mouse->getDrawnFrame();
+			const ICoord2D at = mouse->getDrawnAt();
+			int opaque = 0;
+			const double match = file && f >= 0 ? cursorMatch(frame, width, height, file->frames[size_t(f)], at.x, at.y, &opaque) : 0.0;
+			check(mouse->getDisplay() == W3DNativeMouse::DISPLAY_OS && mouse->isCursorShown() && mouse->isShownDrawn() && f >= 0 && match >= 0.9
+					&& !SDL_CursorVisible() && attempts >= 1 && retried == 0,
+				fmt("the OS display, %s: the %s cursor drawn by the engine instead (frame %d, %.0f%% of its pixels in the frame; OS cursor "
+					"visible %d), %d creation(s), %d more in 10 frames", c.what, cursorName(mouse->getShownCursor()), f, match * 100.0,
+					int(SDL_CursorVisible()), attempts, retried));
+		}
+		mouse->injectOSFailure(W3DNativeMouse::INJECT_NONE);
+		mouse->forgetOSCursors();
+		frames(2);
+		SDL_Cursor *again = mouse->getOSCursor(mouse->getShownCursor(), mouse->getShownDirection());
+		check(again != nullptr && SDL_GetCursor() == again && SDL_CursorVisible() && !mouse->isShownDrawn() && mouse->getDrawnFrame() < 0,
+			"SDL working again: the OS cursor shown, none drawn");
+	}
 	mouse->setDisplay(W3DNativeMouse::DISPLAY_DRAWN);
 	frames(2);
 	check(!SDL_CursorVisible() && mouse->getDrawnFrame() >= 0, "drawn again: the OS cursor hidden");
@@ -799,8 +1014,9 @@ int checkMenu()
 	frames(2);
 	pushMotion(float(width) * 0.3f + 60.0f, float(height) * 0.5f + 40.0f);
 	frames(2);
+	// (Seconds of real time: 120, well inside ctest's 900 s; batch 38 had 3000.)
 	const bool ready = framesUntilSeconds([&] { return shown(solo) && shown(options) && shown(exitButton) && settled(); },
-		3000, &waited);
+		120.0, &waited);
 	// The shell map behind the menu: its drawables, animated (two frames ten
 	// apart differ in the left half, where no menu window lies).
 	int drawables = 0;
@@ -876,7 +1092,7 @@ int checkMenu()
 			click(back);
 			// (Looked up again: the options layout may be destroyed, not hidden.)
 			const bool returned = framesUntilSeconds([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },
-				3000, &waited);
+				120.0, &waited);
 			check(returned, fmt("its BACK (CANCEL) closes it, the main menu's buttons again (%d frame(s))", waited));
 		}
 	}

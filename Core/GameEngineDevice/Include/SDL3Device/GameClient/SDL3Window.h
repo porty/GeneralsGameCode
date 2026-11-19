@@ -85,6 +85,11 @@ public:
 	// Where pumped input goes (either may be null); they must outlive the window
 	// or be replaced with null first.
 	void setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse);
+	// The size of the image presented over the window's pixels, stretched to
+	// them (the native W3D client's back buffer; 0 x 0: none, the window's
+	// pixels are the engine's): the mouse's positions are scaled to it, the
+	// text input area from it.
+	void setPresentedSize(Int width, Int height);
 	// Drains SDL's event queue through handleEvent (text input on or off first,
 	// as the IME manager's attachment says); returns the events taken. A pump
 	// is one batch of events: SDL_EVENT_QUIT after our close request in the
@@ -137,4 +142,6 @@ private:
 	Int m_width;
 	Int m_height;
 	Int m_resizes;
+	Int m_presentedWidth;
+	Int m_presentedHeight;
 };

@@ -21,6 +21,8 @@
 
 #include "SDL3Device/GameClient/SDL3Keyboard.h"
 
+#include "Common/MessageStream.h"
+
 #include <SDL3/SDL.h>
 
 namespace {
@@ -182,6 +184,23 @@ void SDL3Keyboard::clearPending()
 	m_count = 0;
 	m_overflowed = FALSE;
 	m_haveModState = FALSE;
+}
+
+void SDL3Keyboard::releaseHeldKeys()
+{
+	if (TheMessageStream == nullptr)
+		return;
+	for (Int key = 0; key < KEY_COUNT; ++key)
+	{
+		if (key == KEY_LCTRL || key == KEY_RCTRL || key == KEY_LSHIFT || key == KEY_RSHIFT || key == KEY_LALT || key == KEY_RALT)
+			continue;	// Keyboard::resetKeys' own (emitModifierKeyUps)
+		if (BitIsSet(m_keyStatus[key].state, KEY_STATE_DOWN))
+		{
+			GameMessage *msg = TheMessageStream->appendMessage(GameMessage::MSG_RAW_KEY_UP);
+			msg->appendIntegerArgument(key);
+			msg->appendIntegerArgument(KEY_STATE_UP);
+		}
+	}
 }
 
 void SDL3Keyboard::getKey(KeyboardIO *key)

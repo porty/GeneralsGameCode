@@ -39,13 +39,27 @@ check() {
 [ $status -eq 0 ] && r=ok || r=no; check $r "the client exited 0 (status $status)"
 grep -q '^client: GameMain returned 0$' "$log" && r=ok || r=no; check $r "GameMain returned 0 (the engine quit on the close request)"
 grep -q '^client: 600 frames: a close request$' "$log" && r=ok || r=no; check $r "the close request came after 600 frames"
+# The game's version (WinMain's setVersion: Main/CMakeLists.txt's
+# BuildVersion.h; the replay header and the executable CRC carry it).
+if [ "$game" = generals ]; then want=0x00010008; else want=0x00010004; fi
+grep -q "^client: version .*, number $want\$" "$log" && r=ok || r=no; check $r "the client's version is the game's (number $want)"
 grep -q 'the install is unchanged' "$log" && r=ok || r=no; check $r "the install is unchanged"
+# The hidden run is llvmpipe's on any machine (the test names Mesa's EGL
+# vendor file; glvnd would pick the GPU vendor's otherwise).
+if [ "$variant" = hidden ]; then
+	grep -q '^client: GL llvmpipe' "$log" && r=ok || r=no; check $r "the hidden run's GL is llvmpipe ($(sed -n 's/^client: GL \([^;]*\);.*/\1/p' "$log" | head -n 1))"
+fi
 if [ "$audio" = openal ]; then
 	grep -q '^client: GL .*; audio OpenAL Soft$' "$log" && r=ok || r=no; check $r "the OpenAL Soft audio manager was the engine's"
 fi
 options=$(find "$run/home" -name Options.ini -type f 2>/dev/null | head -n 1)
 [ -n "$options" ] && r=ok || r=no; check $r "Options.ini written in the scratch user data (${options:-none})"
-shot=$(find "$run/home" -name '*sshot_*.png' -type f -size +10k 2>/dev/null | head -n 1)
-[ -n "$shot" ] && r=ok || r=no; check $r "the engine's screenshot written in the scratch user data (${shot:-none})"
+# In the user data's Screenshots folder (W3DScreenshot names it with a
+# backslash: natively a folder 'Screenshots\' and a file 'Screenshots\sshot_...'
+# before batch 38b), and no file or folder named with a backslash.
+shot=$(find "$run/home" -path '*/Screenshots/sshot_*.png' -type f -size +10k 2>/dev/null | head -n 1)
+[ -n "$shot" ] && r=ok || r=no; check $r "the engine's screenshot written in the scratch user data's Screenshots folder (${shot:-none})"
+odd=$(find "$run/home" -name '*\\*' 2>/dev/null | head -n 1)
+[ -z "$odd" ] && r=ok || r=no; check $r "no file or folder named with a backslash in the user data (${odd:-none})"
 [ $fail -eq 0 ] && echo "client_smoke.sh: PASS" && exit 0
 exit 1

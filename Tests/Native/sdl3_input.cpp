@@ -491,16 +491,50 @@ void testMouseEvents(SDL3Window &window, TestMouse &mouse)
 	window.pumpEvents();
 	check(mouse.readEvent(&c3) == MOUSE_OK && c3.pos.x == 123 && c3.pos.y == 45, "SDL's own motion event (a warp) arrives");
 
+	// A flood of motion (a high-rate mouse between two frames) does not crowd
+	// out the buttons (review of batch 38: each motion took one of the 256
+	// slots and a full queue dropped what followed): as Windows coalesces
+	// WM_MOUSEMOVE, a motion replaces a motion queued last, so 300 motions,
+	// a press and a release in one pump arrive as the last position, the
+	// press and the release, in order.
+	{
+		for (int i = 0; i < 300; ++i)
+			pushMotion(50.0f + float(i % 200), 60.0f + float(i % 100));
+		pushButton(SDL_BUTTON_LEFT, true, 250.0f, 160.0f, 1);
+		pushMotion(251.0f, 161.0f);
+		pushMotion(252.0f, 162.0f);
+		pushButton(SDL_BUTTON_LEFT, false, 252.0f, 162.0f, 1);
+		window.pumpEvents();
+		std::vector<MouseIO> got;
+		MouseIO e;
+		while (got.size() < 400 && mouse.readEvent(&e) == MOUSE_OK)
+			got.push_back(e);
+		int downAt = -1, upAt = -1;
+		for (size_t i = 0; i < got.size(); ++i)
+		{
+			if (got[i].leftState == MBS_Down && downAt < 0)
+				downAt = int(i);
+			if (got[i].leftState == MBS_Up && upAt < 0)
+				upAt = int(i);
+		}
+		std::printf("mouse: 300 motions, a press, 2 motions, a release in one pump: %zu event(s), the press at %d, the release at %d\n", got.size(),
+			downAt, upAt);
+		check(got.size() == 4 && downAt == 1 && upAt == 3 && got[0].pos.x == 50 + 299 % 200 && got[0].pos.y == 60 + 299 % 100
+				&& got[2].pos.x == 252 && got[2].pos.y == 162 && got[1].pos.x == 250 && got[3].pos.x == 252,
+			"300 motions before a press: coalesced into the last position; the press and the release arrive, in order, with the motion between them coalesced");
+	}
+
 	// Mouse::update collects the device's buffered events (Mouse::updateMouseData)
 	// as absolute positions, and createStreamMessages puts them on the stream.
+	// (The three motions are one event, the last position: coalesced.)
 	for (int i = 0; i < 3; ++i)
 		pushMotion(321.0f + i, 123.0f);
 	pushButton(SDL_BUTTON_LEFT, true, 323.0f, 123.0f, 1);
 	window.pumpEvents();
 	mouse.update();
 	MouseIO left;
-	check(mouse.absolute() && mouse.eventsThisFrame() == 4 && mouse.readEvent(&left) == MOUSE_NONE,
-		"Mouse::update takes the device's four events, as absolute positions");
+	check(mouse.absolute() && mouse.eventsThisFrame() == 2 && mouse.readEvent(&left) == MOUSE_NONE,
+		"Mouse::update takes the device's two events (three motions coalesced, the press), as absolute positions");
 	clearStream();
 	mouse.createStreamMessages();
 	// (The position message comes first, with the position before this frame's
@@ -615,6 +649,31 @@ void testFocusInOnePump(SDL3Window &window, TestKeyboard &keyboard)
 	window.pumpEvents();
 	keyboard.update();
 	check(window.hasFocus() && !keyboard.isCtrl(), "focus back, no control key");
+	clearStream();
+	// Keys held when the focus goes are released (review of batch 38): the
+	// left arrow and W down, the focus lost: a key-up message for each (their
+	// releases go to another window; LookAtTranslator's own arrow state would
+	// keep scrolling), and none for a key not held.
+	pushKey(SDL_SCANCODE_LEFT, true);
+	pushKey(SDL_SCANCODE_W, true);
+	window.pumpEvents();
+	keyboard.update();
+	clearStream();
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST, window.getWindowID());
+	window.pumpEvents();
+	int ups = 0, leftUp = 0, wUp = 0;
+	for (GameMessage *m = TheMessageStream->getFirstMessage(); m; m = m->next())
+		if (m->getType() == GameMessage::MSG_RAW_KEY_UP)
+		{
+			++ups;
+			leftUp += m->getArgument(0)->integer == KEY_LEFT ? 1 : 0;
+			wUp += m->getArgument(0)->integer == KEY_W ? 1 : 0;
+		}
+	check(ups == 2 && leftUp == 1 && wUp == 1 && keyboard.statusOf(KEY_LEFT) == 0,
+		"keys held when the focus goes (left arrow, W) are released: one key-up message each, nothing else");
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED, window.getWindowID());
+	window.pumpEvents();
+	keyboard.update();
 	clearStream();
 }
 

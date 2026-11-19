@@ -59,6 +59,7 @@ struct WindowState
 	int width = 0, height = 0;	///< client size
 	DWORD style = 0;
 	bool topmost = false;		///< last placed with HWND_TOPMOST
+	bool minimized = false;		///< the platform layer's window is minimised (IsIconic)
 	uint32_t setWindowPosCalls = 0;
 };
 /// WINDOW's state (false when it is not one createWindow made).
@@ -69,6 +70,12 @@ bool windowState(HWND window, WindowState &out);
 /// state GetClientRect and GetWindowRect answer; no listener is called.
 /// False when WINDOW is not one createWindow made or the size is negative.
 bool setClientSize(HWND window, int width, int height);
+
+/// The platform layer's window behind WINDOW is minimised (or not any more):
+/// IsIconic answers it (the native client's event loop sets it from
+/// SDL3Window::isMinimized after each pump). False when WINDOW is not one
+/// createWindow made.
+bool setMinimized(HWND window, bool minimized);
 
 /// The platform layer's window behind WINDOW moved: its client area's origin
 /// is now (X, Y) on the screen (its creation, a user's move). Changes the

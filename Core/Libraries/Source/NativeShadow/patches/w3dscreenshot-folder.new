@@ -1,0 +1,1 @@
+	strlcat(pathname, "Screenshots/", ARRAY_SIZE(pathname)); // native shadow: the folder separator is the platform's (a backslash made a folder named "Screenshots\" and a file "Screenshots\sshot_...")

@@ -2595,9 +2595,68 @@ window's close request.
 - **SDL3Mouse drew no cursor text or tooltip** (W3DMouse::draw does): the
   native mouse does.
 
+### Corrections after the review (batch 38b)
+
+Fable 5.2 and Astra reviewed batch 38; batch 38b fixed every finding
+(headless-milestone.md, batch 38b, has each one's failing check and
+result). What changed in the design:
+
+- **The engine is told the window's focus when it is made**, as WinMain's
+  CreateGameEngine does (`setIsActive(isWinMainActive)`): SDL3Window takes
+  the window's focus when it adopts it, before the engine exists, and SDL
+  sends no event for a focus the window already has. Without it a client
+  whose window had the focus from the start stayed inactive (no in-match
+  quit menu).
+- **Motion is coalesced** in SDL3Mouse (a motion replaces a motion queued
+  last), as Windows posts only the latest WM_MOUSEMOVE: a high-rate mouse
+  cannot fill the 256-event queue and lose buttons.
+- **Mouse positions are the back buffer's pixels.** The GL device presents
+  the back buffer stretched over the window's pixels (D3D8's windowed
+  rule); the event loop gives SDL3Window the presented size each pump and
+  SDL3Mouse scales positions from window pixels to it (the text input area
+  back the same way). Stretching, not letterboxing, on both sides: what is
+  drawn where the mouse is, is what the engine hit-tests.
+- **Minimised**: the shim's `IsIconic` answers the event loop's
+  minimised state (`d3d8shim::setMinimized` from `SDL3Window::isMinimized`
+  after each pump) and `W3DNativeGameEngine::update` ports
+  `Win32GameEngine::update`'s wait: a single player game does not advance
+  while minimised; LAN and Internet games go on.
+- **Keys held when the focus goes are released** (a key-up message each;
+  `Keyboard::resetKeys` released only the modifiers), as DirectInput's
+  unacquired keyboard reads them up on Windows: LookAtTranslator keeps its
+  own arrow state and latched the scroll otherwise.
+- **The OS cursor falls back to the drawn one** for a cursor SDL cannot
+  make or set (or whose animation's frames have different hot spots, which
+  one SDL cursor cannot have), recorded once per cursor, not retried every
+  frame; a one-step file shows the frame its step names. SDL 3.4 is
+  required (`SDL_CreateAnimatedCursor`): `find_package(SDL3 3.4)` and a
+  compile-time check; no static-frame fallback is kept for older SDL.
+- **The .ANI reader is strict about RIFF layout**: the chunks tile the file
+  exactly (pad bytes included); the RIFF length is the standard one or, as
+  every retail cursor of both games has it, the whole file's size; cycle
+  times are summed in 64 bits.
+- **The launcher's sandbox is a read-only root**: `--ro-bind / /`, a new
+  `/dev` and `/proc`, the GPU's nodes, the scratch directory the only
+  writable place; sockets (compositor, X11, sound server) stay reachable
+  read-only; output paths from the environment are refused; the scratch
+  directory is resolved and checked before anything is made and its
+  folders are made inside the sandbox; without bwrap only an install no
+  file of which is writable runs.
+- **The game's version** (WinMain's `setVersion`, the build's
+  `BuildVersion.h`) in the client and the test driver; **screenshots** in
+  the user data's `Screenshots` folder (a native shadow of the separator);
+  **memory** within the process's cgroup limits (cpudetect's shadow).
+- **The shell maps' two debug assertions are retail logic**, pinned to
+  the traced state (the Patriot's assisted-targeting laser drawn at the
+  other Patriot; an immobile attacker's state machine loop), no longer
+  allowed by message alone; the two UBSan suppressions of batch 38 are
+  replaced by native shadows (the slider's float-to-Int as VC6 converts,
+  the ghost object's mapper as its base class).
+
 ### Not verified
 
-Real input devices and input methods (only pushed SDL events), the OS
+The minimised state and the focus only by pushed SDL window events (batch
+38b), real input devices and input methods (only pushed SDL events), the OS
 cursor's look on a display (its bookkeeping only), sound through a device
 (OpenAL Soft's null backend only), movies (no Bink natively), full screen,
 high-density back buffers, a screen capture of the display (the compositor

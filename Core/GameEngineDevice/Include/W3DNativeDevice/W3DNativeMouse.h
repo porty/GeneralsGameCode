@@ -31,8 +31,12 @@
 // (AniCursor.h) and two ways to show them:
 //
 // - OS (the default): each cursor (and direction) an SDL animated colour
-//   cursor (SDL_CreateAnimatedCursor: the frames and their ANI timing), set
-//   with SDL_SetCursor: the OS draws it at the display's rate, as on Windows.
+//   cursor (SDL_CreateAnimatedCursor, SDL 3.4: the frames and their ANI
+//   timing; one step: a colour cursor of the frame it names), set with
+//   SDL_SetCursor: the OS draws it at the display's rate, as on Windows.
+//   Where SDL cannot make or set a cursor (or a file's frames have
+//   different hot spots, which one SDL cursor cannot have), that cursor is
+//   drawn as in DRAWN instead, the failure recorded once (not retried).
 // - DRAWN: the OS cursor hidden (SDL_HideCursor) and the cursor's current
 //   frame drawn by the engine as a 2-D image over the frame at the mouse
 //   position minus the hot spot (TheDisplay->drawImage), the animation by
@@ -97,6 +101,26 @@ public:
 	ICoord2D getDrawnAt() const { return m_drawnAt; }
 	/// The SDL cursor of an engine cursor and direction in OS display (null if none).
 	SDL_Cursor *getOSCursor(MouseCursor cursor, Int direction) const;
+	/// The OS display's failure paths (tests): SDL's cursor creation or
+	/// SDL_SetCursor made to fail, and the SDL cursors made so far forgotten
+	/// (made again on next use).
+	enum InjectedFailure
+	{
+		INJECT_NONE,
+		INJECT_CREATE,	///< SDL_Create*Cursor fails
+		INJECT_SET,		///< SDL_SetCursor fails
+	};
+	void injectOSFailure(InjectedFailure failure) { m_injected = failure; }
+	void forgetOSCursors();
+	/// SDL cursor creations attempted (each cursor and direction once).
+	Int getOSCursorAttempts() const { return m_osAttempts; }
+	/// The shown cursor is drawn by the engine (DRAWN, or the OS display's
+	/// fallback when SDL could not show it).
+	Bool isShownDrawn() const { return m_shownDrawn; }
+	/// Tests: the file of an engine cursor and direction replaced (its
+	/// textures and SDL cursor made again on next use); PREVIOUS gets the
+	/// old one. False when out of range or FILE has no frames.
+	Bool replaceCursorFile(MouseCursor cursor, Int direction, const w3dnative::AniCursor &file, w3dnative::AniCursor *previous = nullptr);
 	/// DRAWN's texture of a frame (made if needed), read back as RGBA rows:
 	/// what the engine draws. False when there is none.
 	Bool readFrameTexture(MouseCursor cursor, Int direction, Int frame, std::vector<uint8_t> &rgba, Int &width, Int &height);
@@ -107,6 +131,7 @@ private:
 		w3dnative::AniCursor file;
 		Bool loaded = FALSE;
 		SDL_Cursor *os = nullptr;
+		Bool osFailed = FALSE;	///< SDL could not make or set it: drawn instead, not tried again
 		// DRAWN: one texture and image per frame, made on first use.
 		TextureClass **textures = nullptr;
 		Image **images = nullptr;
@@ -133,4 +158,7 @@ private:
 	UnsignedInt m_animationStart;	///< timeGetTime when the shown cursor was set (DRAWN animation)
 	Int m_filesLoaded;
 	Int m_filesFailed;
+	InjectedFailure m_injected;
+	Int m_osAttempts;
+	Bool m_shownDrawn;
 };

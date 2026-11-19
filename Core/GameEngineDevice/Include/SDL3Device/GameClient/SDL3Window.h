@@ -36,8 +36,8 @@
 //   close request with SDL_EVENT_QUIT, which then does nothing more (one click,
 //   one quit message: a second one in a match would self-destruct).
 //
-// - text: what WM_CHAR does through the IME manager on Windows. While a text
-//   gadget holds the (native, null) IME manager's attachment, SDL's text input
+// - text: what WM_CHAR does through the IME manager on Windows. While a shown
+//   text gadget holds the (native, null) IME manager's attachment, SDL's text input
 //   is on, its area is that gadget's rectangle (the input method's candidate
 //   window goes by it), and each committed character of 32 or more, and Enter
 //   (WM_CHAR's VK_RETURN), goes to that window as GWM_IME_CHAR; otherwise text
@@ -70,6 +70,12 @@ public:
 	// event: without it the engine is inactive and the audio muted until the
 	// focus comes (WinMain starts inactive).
 	Bool create(const char *title, Int width, Int height, Bool windowed, Bool shown = TRUE);
+	// A window made elsewhere (the native W3D client's: the D3D8 shim's GL
+	// window) as this object's, without owning it: destroy() forgets it and
+	// leaves it to its maker. SDL's video subsystem is held until then. The
+	// window's focus is applied as create() applies it. False (nothing
+	// changed) when WINDOW is null or this object has a window already.
+	Bool adopt(SDL_Window *window);
 	void destroy();
 	SDL_Window *getWindow() const { return m_window; }
 	UnsignedInt getWindowID() const { return m_windowID; }
@@ -89,6 +95,10 @@ public:
 	Int getCharactersSent() const { return m_charactersSent; }
 	// One event, as the pump handles it (events of other windows are ignored).
 	void handleEvent(const SDL_Event &event);
+	// Called by pumpEvents with every event before handleEvent (the GL
+	// window's own handling of its sizes and moves); null: none.
+	typedef void (*EventForward)(const SDL_Event &event, void *context);
+	void setEventForward(EventForward forward, void *context) { m_forward = forward; m_forwardContext = context; }
 
 	Bool quitRequested() const { return m_quit; }
 	Bool hasFocus() const { return m_focus; }
@@ -101,6 +111,7 @@ public:
 
 private:
 	Bool isOurs(UnsignedInt windowID) const { return windowID == 0 || windowID == m_windowID; }
+	void start();	///< create / adopt: the new window's state
 	void onFocus(Bool gained);
 	void onClose();
 	void refreshCapture();
@@ -111,7 +122,10 @@ private:
 	UnsignedInt m_windowID;
 	SDL3Keyboard *m_keyboard;
 	SDL3Mouse *m_mouse;
+	EventForward m_forward;
+	void *m_forwardContext;
 	Bool m_initialized;
+	Bool m_owned;	///< m_window was made by create (not adopted)
 	Bool m_quit;
 	Bool m_closedThisPump;	///< a close request was handled in this pump
 	Bool m_focus;

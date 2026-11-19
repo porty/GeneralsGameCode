@@ -38,6 +38,8 @@
 #include <string>
 #include <vector>
 
+class SDL3Window;
+
 namespace w3dnative
 {
 
@@ -53,9 +55,17 @@ bool createAppWindow(int width, int height, bool hidden, bool debugDevice = fals
 /// Forgets ApplicationHWnd and destroys the window (after the engine's
 /// teardown released the device).
 void destroyAppWindow();
-/// SDL's events for the window (WinMain's message loop): resizes and moves
-/// followed, quit and close requests counted. Returns the events taken.
+/// SDL's events for the window (WinMain's message loop and WndProc), through
+/// the platform layer's SDL3Window (SDL3Window.h): keys, mouse, text and
+/// focus to the engine's SDL3 keyboard and mouse (bound at each engine
+/// serviceWindowsOS), a quit or close request as WM_CLOSE; each event to the
+/// GL window too (resizes and moves followed, quit and close requests
+/// counted). Returns the events taken.
 int pumpEvents();
+/// The event loop (null without an application window).
+SDL3Window *inputWindow();
+/// The application HWND's client size (GetClientRect); false without one.
+bool appClientSize(int &width, int &height);
 /// SDL_EVENT_QUIT and close requests of the window taken so far; the
 /// engine's serviceWindowsOS turns each new one into WM_CLOSE's exit request.
 uint32_t quitRequests();

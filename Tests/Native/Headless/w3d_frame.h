@@ -41,6 +41,17 @@ void resumeLogic();
 /// missing) and the loading screen's frame. Returns the failures.
 int checkFrame();
 
+/// Input end to end (w3d_input.cpp; run with logic paused, after
+/// checkFrame): synthetic SDL events pushed into the window's queue reach the
+/// engine through its own event loop: focus, motion, a left click on the
+/// local dozer (selected, the command card's construction buttons, the
+/// frame's command card region redrawn), a right click deselecting, a radar
+/// click moving the camera, the wheel zooming, the right arrow scrolling,
+/// SDL's text input reaching the chat's text entry as GWM_IME_CHAR (a key
+/// typed: one character; backspace edits), a
+/// resize reaching the HWND, focus lost ignoring motion. Returns the failures.
+int checkInput();
+
 /// WinMain's WM_CLOSE through SDL: no quit request so far; then an
 /// SDL_EVENT_QUIT pushed and the engine's serviceWindowsOS run: the engine
 /// asks to quit (MSG_META_DEMO_INSTANT_QUIT, or quitting outside a match).

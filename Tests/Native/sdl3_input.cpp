@@ -693,6 +693,15 @@ void testText(SDL3Window &window)
 	TheIMEManager->attach(entry);
 	window.pumpEvents();
 	check(window.isTextInputOn() && SDL_TextInputActive(window.getWindow()), "a text gadget attached: text input on");
+	// Hidden while attached (the in-game chat's entry after HideInGameChat
+	// keeps the attachment): text input off, so that an input method does not
+	// compose hot keys; on again once shown.
+	entry->winHide(TRUE);
+	window.pumpEvents();
+	check(!window.isTextInputOn() && !SDL_TextInputActive(window.getWindow()), "the attached gadget hidden: text input off");
+	entry->winHide(FALSE);
+	window.pumpEvents();
+	check(window.isTextInputOn() && SDL_TextInputActive(window.getWindow()), "shown again: text input on");
 
 	static const char kText[] = "H\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\t";	// H, e acute, euro, an emoji, a tab
 	SDL_Event e;
@@ -850,6 +859,42 @@ int run()
 			TheKeyboard = nullptr;
 			window.destroy();
 		}
+	}
+	{
+		// A window made elsewhere (the native W3D client's GL window), adopted:
+		// its events pumped and forwarded, the window left to its maker.
+		TestKeyboard keyboard;
+		SDL_Window *made = SDL_CreateWindow("native SDL3 input test (adopted)", 320, 200, 0);
+		check(made != nullptr, "a window made outside SDL3Window");
+		SDL3Window adopted;
+		check(!adopted.adopt(nullptr), "adopting no window is refused");
+		check(made && adopted.adopt(made) && adopted.getWindow() == made && adopted.getWindowID() == SDL_GetWindowID(made),
+			"SDL3Window adopts it");
+		check(!adopted.adopt(made), "a second adopt is refused (the object has a window)");
+		struct Forwarded
+		{
+			int events = 0, keys = 0;
+		} forwarded;
+		adopted.setEventForward([](const SDL_Event &event, void *context) {
+			Forwarded *f = static_cast<Forwarded *>(context);
+			++f->events;
+			if (event.type == SDL_EVENT_KEY_DOWN)
+				++f->keys;
+		}, &forwarded);
+		keyboard.init();
+		adopted.setInput(&keyboard, nullptr);
+		s_windowID = adopted.getWindowID();
+		adopted.pumpEvents();
+		forwarded = Forwarded();
+		pushKey(SDL_SCANCODE_A, true);
+		const int pumped = adopted.pumpEvents();
+		check(pumped == 1 && forwarded.events == 1 && forwarded.keys == 1 && keyboard.getQueuedCount() == 1,
+			"a pumped event is forwarded and reaches the keyboard");
+		adopted.setInput(nullptr, nullptr);
+		adopted.destroy();
+		check(made && SDL_GetWindowID(made) != 0 && adopted.getWindow() == nullptr, "destroy() forgets the adopted window, which stays");
+		if (made)
+			SDL_DestroyWindow(made);
 	}
 	{
 		// A window created without the focus (hidden here): the engine inactive

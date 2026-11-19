@@ -38,6 +38,9 @@
 #include "W3DDevice/Common/W3DThingFactory.h"
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameLogic/W3DGameLogic.h"
+#include "SDL3Device/GameClient/SDL3Keyboard.h"
+#include "SDL3Device/GameClient/SDL3Mouse.h"
+#include "SDL3Device/GameClient/SDL3Window.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "WW3D2/dx8wrapper.h"
 
@@ -71,32 +74,47 @@ namespace
 {
 
 std::function<void()> g_serviceHook;
+std::unique_ptr<d3d8shim::GLWindow> g_window;
+// The event loop (WinMain's message loop and WndProc): the platform layer's
+// SDL3Window over the GL window, feeding the engine's keyboard and mouse
+// (the SDL3 devices W3DGameClient's native shadow creates), the focus, the
+// close request and the text input; each event goes to the GL window too
+// (its sizes and moves).
+std::unique_ptr<SDL3Window> g_input;
+
+/// The engine's keyboard and mouse as the event loop's input (null when the
+/// engine has none, or not the SDL3 devices).
+void bindInput()
+{
+	if (g_input)
+		g_input->setInput(dynamic_cast<SDL3Keyboard *>(TheKeyboard), dynamic_cast<SDL3Mouse *>(TheMouse));
+}
 
 /// Win32GameEngine with the native devices.
 class W3DNativeGameEngine : public GameEngine
 {
 public:
+	virtual ~W3DNativeGameEngine() override
+	{
+		// The keyboard and mouse go with the client: the event loop forgets them.
+		if (g_input)
+			g_input->setInput(nullptr, nullptr);
+	}
 	virtual void update() override
 	{
 		GameEngine::update();
 		serviceWindowsOS();
 	}
-	/// WinMain's message pump: SDL's events for the window. A quit or the
-	/// window's close request does what WndProc's WM_CLOSE does: in a match
-	/// the quit menu (MSG_META_DEMO_INSTANT_QUIT), else the engine quits.
+	/// WinMain's message pump: SDL's events for the window, through the
+	/// platform layer's SDL3Window (WndProc's cases: keys, mouse, text, focus;
+	/// a quit or the window's close request does what WM_CLOSE does: in a
+	/// match the quit menu, MSG_META_DEMO_INSTANT_QUIT, else the engine quits).
 	virtual void serviceWindowsOS() override
 	{
 		if (g_serviceHook)
 			g_serviceHook();
-		const uint32_t before = w3dnative::quitRequests();
+		bindInput();
 		w3dnative::pumpEvents();
-		if (w3dnative::quitRequests() != before && !getQuitting())
-		{
-			if (TheMessageStream && TheMessageStream->isReadyForMessages())
-				TheMessageStream->appendMessage(GameMessage::MSG_META_DEMO_INSTANT_QUIT);
-			else
-				setQuitting(TRUE);
-		}
 	}
 
 protected:
@@ -126,7 +144,6 @@ protected:
 	}
 };
 
-std::unique_ptr<d3d8shim::GLWindow> g_window;
 // The devices the factory made (DeviceReport): for the window, and the others
 // (Direct3DCreate8's adapter device) with the last one's size.
 uint32_t g_windowDevices = 0, g_otherDevices = 0, g_otherWidth = 0, g_otherHeight = 0;
@@ -188,6 +205,28 @@ bool createAppWindow(int width, int height, bool hidden, bool debugDevice, std::
 		config.modes.push_back(D3DDISPLAYMODE{ UINT(width), UINT(height), 60, D3DFMT_X8R8G8B8 });
 	d3d8shim::setConfig(config);
 	ApplicationHWnd = g_window->hwnd();
+	// Windows' double click: a second press within GetDoubleClickTime (500 ms
+	// by default) and SM_CXDOUBLECLK x SM_CYDOUBLECLK (4 x 4) pixels centred on
+	// the first; SDL's default radius is 32 pixels. The environment's own
+	// setting of either hint wins (SDL_HINT_DEFAULT priority).
+	SDL_SetHintWithPriority(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME, "500", SDL_HINT_DEFAULT);
+	SDL_SetHintWithPriority(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, "2", SDL_HINT_DEFAULT);
+	g_input.reset(new SDL3Window);
+	if (!g_input->adopt(g_window->window()))
+	{
+		if (why)
+			*why = std::string("SDL3Window cannot take the window: ") + SDL_GetError();
+		g_input.reset();
+		ApplicationHWnd = nullptr;
+		g_window.reset();
+		d3d8shim::setConfig(d3d8shim::Config());
+		return false;
+	}
+	g_input->setEventForward([](const SDL_Event &event, void *) {
+		if (g_window)
+			g_window->handleEvent(event);
+	}, nullptr);
+	bindInput();
 	return true;
 }
 
@@ -196,13 +235,35 @@ void destroyAppWindow()
 	// A screenshot may still be saving on its thread (WinPlatform.cpp).
 	d3d8shim::joinPlatformThreads();
 	ApplicationHWnd = nullptr;
+	g_input.reset();
 	g_window.reset();
 	d3d8shim::setConfig(d3d8shim::Config());
 }
 
 int pumpEvents()
 {
-	return g_window ? g_window->pumpEvents() : 0;
+	if (!g_window)
+		return 0;
+	if (!g_input)
+		return g_window->pumpEvents();
+	const int n = g_input->pumpEvents();
+	g_window->syncPosition();
+	return n;
+}
+
+SDL3Window *inputWindow()
+{
+	return g_input.get();
+}
+
+bool appClientSize(int &width, int &height)
+{
+	RECT rc = {};
+	if (!ApplicationHWnd || !GetClientRect(ApplicationHWnd, &rc))
+		return false;
+	width = int(rc.right - rc.left);
+	height = int(rc.bottom - rc.top);
+	return true;
 }
 
 uint32_t quitRequests()

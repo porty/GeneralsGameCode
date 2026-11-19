@@ -34,7 +34,8 @@
 #include <cstring>
 
 SDL3Window::SDL3Window() :
-	m_window(nullptr), m_windowID(0), m_keyboard(nullptr), m_mouse(nullptr), m_initialized(FALSE), m_quit(FALSE),
+	m_window(nullptr), m_windowID(0), m_keyboard(nullptr), m_mouse(nullptr), m_forward(nullptr), m_forwardContext(nullptr),
+	m_initialized(FALSE), m_owned(FALSE), m_quit(FALSE),
 	m_closedThisPump(FALSE), m_focus(FALSE), m_minimized(FALSE), m_textInput(FALSE), m_composing(FALSE), m_charactersSent(0),
 	m_width(0), m_height(0), m_resizes(0)
 {
@@ -64,6 +65,29 @@ Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed,
 	m_window = SDL_CreateWindow(title, width, height, flags);
 	if (m_window == nullptr)
 		return FALSE;
+	m_owned = TRUE;
+	start();
+	return TRUE;
+}
+
+Bool SDL3Window::adopt(SDL_Window *window)
+{
+	if (m_window || window == nullptr)
+		return FALSE;
+	if (!m_initialized)
+	{
+		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+			return FALSE;
+		m_initialized = TRUE;
+	}
+	m_window = window;
+	m_owned = FALSE;
+	start();
+	return TRUE;
+}
+
+void SDL3Window::start()
+{
 	m_windowID = SDL_GetWindowID(m_window);
 	// WinMain starts inactive and becomes active with the first activation
 	// message. The window's focus as SDL has it now is taken as that message
@@ -79,7 +103,6 @@ Bool SDL3Window::create(const char *title, Int width, Int height, Bool windowed,
 	SDL_GetWindowSizeInPixels(m_window, &m_width, &m_height);
 	if (m_mouse)
 		m_mouse->setWindow(m_window);
-	return TRUE;
 }
 
 void SDL3Window::destroy()
@@ -88,9 +111,11 @@ void SDL3Window::destroy()
 		m_mouse->setWindow(nullptr);
 	if (m_window)
 	{
-		SDL_DestroyWindow(m_window);
+		if (m_owned)
+			SDL_DestroyWindow(m_window);
 		m_window = nullptr;
 		m_windowID = 0;
+		m_owned = FALSE;
 	}
 	if (m_initialized)
 	{
@@ -123,14 +148,27 @@ void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
 	}
 }
 
-// Text input on while a text gadget holds the IME manager's attachment
+// Text input on while a shown text gadget holds the IME manager's attachment
 // (GadgetTextEntry attaches it when it takes the focus), off otherwise; while
 // on, SDL's text input area is that gadget's rectangle, so an input method
 // puts its candidate window by it (the caret's offset in it is not known: 0).
+// Shown: the gadget and every parent not hidden. The engine can leave the
+// attachment on a hidden gadget (the in-game chat's entry after
+// HideInGameChat); with text input on there, an input method would compose
+// the player's hot keys. (Characters committed meanwhile still go to the
+// attached gadget, as WM_CHAR's do on Windows.)
+static Bool isShown(GameWindow *window)
+{
+	for (; window != nullptr; window = window->winGetParent())
+		if (window->winIsHidden())
+			return FALSE;
+	return TRUE;
+}
+
 void SDL3Window::updateTextInput()
 {
 	GameWindow *gadget = (m_window && TheIMEManager) ? TheIMEManager->getWindow() : nullptr;
-	const Bool want = gadget != nullptr;
+	const Bool want = gadget != nullptr && isShown(gadget);
 	if (want != m_textInput && (want ? SDL_StartTextInput(m_window) : SDL_StopTextInput(m_window)))
 	{
 		m_textInput = want;
@@ -173,6 +211,8 @@ Int SDL3Window::pumpEvents()
 	while (SDL_PollEvent(&event))
 	{
 		++count;
+		if (m_forward)
+			m_forward(event, m_forwardContext);
 		handleEvent(event);
 	}
 	return count;

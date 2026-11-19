@@ -40,9 +40,9 @@
 // (WinPlatform.cpp).
 //
 // Quit: SDL_EVENT_QUIT and the window's close request are counted
-// (quitRequests); the engine's factory (W3DNativeGameEngine.cpp) turns a new
-// one into WndProc's WM_CLOSE. No other input is taken here yet (the
-// keyboard and mouse are the platform layer's, a later step).
+// (quitRequests). No other input is taken here: the native W3D client's
+// event loop is the platform layer's SDL3Window (W3DNativeGameEngine.cpp),
+// which hands every event to handleEvent too and does WndProc's WM_CLOSE.
 //
 // Lifetime: a GL device presenting into the window keeps the SDL_Window
 // pointer without owning it: every such device must be released before the
@@ -103,8 +103,12 @@ public:
 	/// request is counted. True when EVENT was one of them.
 	bool handleEvent(const SDL_Event &event);
 	/// Drains SDL's event queue through handleEvent; returns the events taken.
-	/// (A client with its own event loop, SDL3Window, calls handleEvent.)
+	/// (A client with its own event loop, SDL3Window, calls handleEvent for
+	/// each event and syncPosition after its pump.)
 	int pumpEvents();
+	/// The HWND's position from SDL's answer for the window (a hidden window
+	/// moved gets no SDL_EVENT_WINDOW_MOVED); pumpEvents calls it.
+	void syncPosition();
 
 	/// The window's size in pixels as SDL has it now.
 	void pixelSize(int &width, int &height) const;
@@ -128,7 +132,6 @@ public:
 private:
 	GLWindow() = default;
 	void followHwnd(int x, int y, int width, int height);
-	void syncPosition();
 
 	SDL_Window *m_window = nullptr;
 	HWND m_hwnd = nullptr;

@@ -17,7 +17,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  endforeach()
  target_link_libraries(native_w3d_device_zh PUBLIC zi_always zi_main corei_gameenginedevice_public z_gameengine rts_d3d8_shim_gl)
  rts_add_platform_devices(native_w3d_platform_zh z_gameengine)
- add_executable(native_w3d_engine Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/main_globals.cpp
+ add_executable(native_w3d_engine Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/main_globals.cpp
   ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp

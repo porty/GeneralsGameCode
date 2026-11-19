@@ -5894,7 +5894,7 @@ build/r37-runs/home; the retail installs only read. Not pushed.
 | 9dbb5cfa8 | The CRC file's summary lines say `crc-file:` / `crc-reference:` (the first Clang matrix: `retail_coverage.sh` compares the `^crc:` lines of two runs, and one held the run directory) |
 | 3780e8210 | The GetLocalTime check reads the time as GetLocalTime does (failed once in the Clang matrix at a second boundary: glibc's `time()` is the coarse clock) |
 | 280ffe9ea | `native_retail_zh_w3d_frame_no_gl` with the client's UBSan / LSan options (GCC ASan: the renderer's suppressed vptr reports at exit leaked UBSan's demangled names) |
-| (these docs) | this record, section 12, the handoff, platform status |
+| a04611d3e and this commit | Docs: this record's results, section 12, the handoff, platform status |
 
 ### The findings and their fixes
 
@@ -6132,7 +6132,7 @@ Four tests more than the merge with GL on (`native_shadow_particle_angle`,
 with GL off, one in the default tree (`native_shadow_particle_angle`). The
 Clang tree's run at 3780e8210 differs from 280ffe9ea only in `_no_gl`'s
 sanitizer options (it passed there without them: Clang's UBSan has no vptr
-check). The first Clang run (at 3780e8210's parent, 9dbb5cfa8's parent)
+check). The first Clang run (at 9f3cb77f8)
 failed both `native_retail_*_coverage` tests (the `crc:` summary line,
 fixed in 9dbb5cfa8), the second `native_d3d8_shim_win32` once (the
 GetLocalTime flake, fixed in 3780e8210: 20 repeats pass); the first GCC

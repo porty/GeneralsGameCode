@@ -368,7 +368,17 @@ void SDL3Window::handleEvent(const SDL_Event &event)
 					c &= 0x3F >> more;
 				for (; more > 0 && (*p & 0xC0) == 0x80; --more)
 					c = (c << 6) | (*p++ & 0x3F);
-				if (more == 0 && c >= 32 && c <= 0x10FFFF)
+				if (more != 0 || c < 32 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF))
+					continue;
+				// Above U+FFFF: a UTF-16 surrogate pair, two characters, as
+				// WM_CHAR delivers it on Windows (the engine's text and font
+				// are 16-bit there).
+				if (c > 0xFFFF)
+				{
+					sendCharacter(0xD800 + ((c - 0x10000) >> 10));
+					sendCharacter(0xDC00 + ((c - 0x10000) & 0x3FF));
+				}
+				else
 					sendCharacter(c);
 			}
 			break;

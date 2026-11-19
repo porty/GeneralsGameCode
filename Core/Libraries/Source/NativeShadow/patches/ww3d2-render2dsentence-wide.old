@@ -1,0 +1,3 @@
+FontCharsClass::Get_Char_Data (WCHAR ch)
+{
+	const FontCharsClassCharDataStruct *retval = nullptr;

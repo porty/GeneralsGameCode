@@ -29,6 +29,7 @@
 #include "GameClient/Display.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GadgetPushButton.h"
+#include "GameClient/GadgetTextEntry.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
@@ -335,6 +336,64 @@ bool startSkirmish(int &waited)
 	if (!setup)
 		return false;
 	frames(10);
+	// A character above U+FFFF typed into the player's name (SDL's text input:
+	// UTF-8) reaches the entry as Windows' WM_CHAR delivers it, a UTF-16
+	// surrogate pair, and is drawn; one held whole in a native 32-bit
+	// WideChar string (a decoded file's or the network's text) is drawn too.
+	// (Batch 39: the font's Unicode table was indexed with the 32-bit value
+	// and the client crashed: Generals' map names, FontCharsClass::Get_Char_Data.)
+	if (GameWindow *entry = windowNamed("SkirmishGameOptionsMenu.wnd:TextEntryPlayerName"); shown(entry))
+	{
+		const UnicodeString original = GadgetTextEntryGetText(entry);
+		clickNamed("SkirmishGameOptionsMenu.wnd:TextEntryPlayerName");
+		const auto erase = [] {
+			for (int i = 0; i < 24; ++i)
+			{
+				SDL_Event key = {};
+				key.type = SDL_EVENT_KEY_DOWN;
+				key.key.windowID = windowId();
+				key.key.scancode = SDL_SCANCODE_BACKSPACE;
+				key.key.key = SDLK_BACKSPACE;
+				key.key.down = true;
+				SDL_PushEvent(&key);
+				key.type = SDL_EVENT_KEY_UP;
+				key.key.down = false;
+				SDL_PushEvent(&key);
+				frames(1);
+			}
+		};
+		static std::string s_typed;	// SDL's text events point at it until taken
+		const auto type = [](const std::string &utf8) {
+			s_typed = utf8;
+			SDL_Event text = {};
+			text.type = SDL_EVENT_TEXT_INPUT;
+			text.text.windowID = windowId();
+			text.text.text = s_typed.c_str();
+			SDL_PushEvent(&text);
+			frames(4);
+		};
+		erase();
+		type("A\xF0\x9F\x98\x80");	// "A" and U+1F600
+		const UnicodeString typed = GadgetTextEntryGetText(entry);
+		std::string units;
+		for (Int i = 0; i < typed.getLength(); ++i)
+			units += fmt("%s%04X", i ? " " : "", unsigned(typed.getCharAt(i)));
+		check(typed.getLength() == 3 && typed.getCharAt(0) == L'A' && unsigned(typed.getCharAt(1)) == 0xD83D
+			&& unsigned(typed.getCharAt(2)) == 0xDE00,
+			fmt("U+1F600 typed into the player's name arrives as Windows' surrogate pair (the entry holds %s)", units.c_str()));
+		GadgetTextEntrySetText(entry, UnicodeString(L"B\U0001F600"));
+		frames(4);
+		check(!TheGameEngine->getQuitting(), "a name holding U+1F600 whole is drawn (the font did not crash)");
+		// The original name typed again (the entry's edits are what the
+		// setup takes into the player's slot).
+		std::string ascii;
+		for (Int i = 0; i < original.getLength(); ++i)
+			if (original.getCharAt(i) >= 32 && original.getCharAt(i) < 127)
+				ascii += char(original.getCharAt(i));
+		erase();
+		type(ascii.empty() ? std::string("Player") : ascii);
+		check(GadgetTextEntryGetText(entry).getLength() == Int(ascii.empty() ? 6 : ascii.size()), "the player's name typed back");
+	}
 	savePng("w3d_match_setup.png", [] {
 		std::vector<uint8_t> rgba;
 		int w = 0, h = 0;
@@ -518,7 +577,15 @@ void playSkirmish(int &waited)
 	{
 		lookAt(dozer);
 		selectObject(dozer);
-		check(selectedAlone(dozer), fmt("a left click on the dozer selects it again (selected: %d)", int(TheInGameUI->getSelectCount())));
+		// The unit the click selected (a worker just trained may stand on the
+		// dozer and be the one picked: GLA's workers come out where they stand).
+		const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+		Object *picked = TheInGameUI->getSelectCount() == 1 && selected->size() == 1 ? selected->front()->getObject() : nullptr;
+		check(picked && picked->getControllingPlayer() == local && (picked->isKindOf(KINDOF_INFANTRY) || picked->isKindOf(KINDOF_VEHICLE)),
+			fmt("a left click on the dozer selects one of the player's units (%s)", picked ? picked->getTemplate()->getName().str() : "none"));
+		if (!picked)
+			return;
+		dozer = picked;
 		const Coord3D from = *dozer->getPosition();
 		// A ground point 150 world units away, in the first of eight
 		// directions that lies well inside the screen with nothing selectable

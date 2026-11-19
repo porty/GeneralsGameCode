@@ -721,8 +721,10 @@ void testText(SDL3Window &window)
 	pushKey(SDL_SCANCODE_RETURN, true);
 	pushKey(SDL_SCANCODE_RETURN, false);
 	window.pumpEvents();
-	const std::vector<WideChar> expected = { L'H', WideChar(0xE9), WideChar(0x20AC), WideChar(0x1F600), WideChar(0x0D) };
-	check(s_received == expected, "committed text and Enter arrive as GWM_IME_CHAR (not the tab, not a composition)");
+	// (The emoji as Windows' WM_CHAR delivers it: a UTF-16 surrogate pair, two
+	// characters; batch 39: whole, the font's 16-bit Unicode table overflowed.)
+	const std::vector<WideChar> expected = { L'H', WideChar(0xE9), WideChar(0x20AC), WideChar(0xD83D), WideChar(0xDE00), WideChar(0x0D) };
+	check(s_received == expected, "committed text and Enter arrive as GWM_IME_CHAR, the emoji as a surrogate pair (not the tab, not a composition)");
 
 	// The input method's candidate window goes by the text gadget: SDL's text
 	// input area is the attached window's rectangle (window coordinates), and

@@ -32,6 +32,7 @@
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
+#   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR)
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
@@ -89,6 +90,11 @@ rts_shadow_dir(ww3d2 "${rts_wwvegas}/WW3D2" "${rts_shadow_root}/core/WW3D2")
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-image)
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-rows)
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-pixels)
+# FontCharsClass's Unicode table is indexed by 16-bit values (Windows' WCHAR):
+# a native 32-bit character above U+FFFF (U+1F600 in a typed name, a decoded
+# surrogate pair) overflowed it and crashed the client (batch 39). Such a
+# character is drawn as U+FFFD, the replacement character.
+rts_shadow_patch(ww3d2 render2dsentence.cpp 1 ww3d2-render2dsentence-wide)
 rts_shadow_dir(zh_ww3d2 "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/zh/WW3D2")
 rts_shadow_patch(zh_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
 rts_shadow_append(zh_ww3d2 ddsfile.h ww3d2-ddsfile)

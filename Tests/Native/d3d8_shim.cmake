@@ -152,6 +152,22 @@ if(TARGET rts_d3d8_shim)
   ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_win32)
  set_tests_properties(native_d3d8_shim_win32 PROPERTIES TIMEOUT 60
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ # GDI's text metrics (batch 39b): tools/gdi_text_reference.cpp captures them
+ # on Windows (Reference/gdi_text_windows.txt once captured; nothing here is
+ # guessed from memory); built over the shim, it gives the shim's. The
+ # comparer's self-test always; the comparison with Windows' numbers when the
+ # capture is in the tree.
+ add_executable(native_gdi_text_reference tools/gdi_text_reference.cpp)
+ target_link_libraries(native_gdi_text_reference PRIVATE rts_d3d8_shim)
+ add_test(NAME native_gdi_reference_selftest COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gdi_reference.sh $<TARGET_FILE:native_gdi_text_reference>
+  ${Python3_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/gdi_reference_selftest selftest)
+ set_tests_properties(native_gdi_reference_selftest PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Reference/gdi_text_windows.txt)
+  add_test(NAME native_gdi_windows_reference COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gdi_reference.sh $<TARGET_FILE:native_gdi_text_reference>
+   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/gdi_windows_reference windows ${CMAKE_CURRENT_SOURCE_DIR}/Reference/gdi_text_windows.txt)
+  set_tests_properties(native_gdi_windows_reference PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL")
+ endif()
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Reference)
  # The real renderer linked natively over the shim (ww3d2_render.cmake).
  include(${CMAKE_CURRENT_SOURCE_DIR}/ww3d2_render.cmake)
 endif()

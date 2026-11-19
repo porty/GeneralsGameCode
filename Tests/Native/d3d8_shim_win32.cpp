@@ -14,6 +14,7 @@
 #include "D3D8Shim/Shim.h"
 #include "D3D8Shim/Window.h"
 
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -766,6 +767,104 @@ void aviLifetimes(const std::string &dir)
 
 } // namespace
 
+/// The review of batch 39 (39b): fixed-pitch faces, extents a 32-bit LONG
+/// cannot hold, characters of a signed 32-bit wchar_t.
+void gdiLimits()
+{
+	const uint32_t objectsBefore = d3d8shim::gdiObjectCount();
+	const HDC dc = CreateCompatibleDC(nullptr);
+	SIZE ext = {};
+	const auto extent = [&](const wchar_t *text, int count) {
+		ext.cx = ext.cy = -1;
+		return GetTextExtentPoint32W(dc, text, count, &ext);
+	};
+	// Courier and FixedSys (the military captions of W3DDisplay.cpp, the
+	// graph text of GraphDraw.cpp) are fixed-pitch faces: every character
+	// advances 600 thousandths of the em (Courier New's 1229 of 2048), not
+	// Arial's proportional widths; GDI reports a fixed pitch (TMPF_FIXED_PITCH
+	// clear: its inverted sense) and the family FF_MODERN.
+	for (const char *face : { "Courier", "Courier New", "FixedSys", "courier new" })
+	{
+		const HFONT mono = CreateFontA(-1000, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, face);
+		const HGDIOBJ old = SelectObject(dc, mono);
+		int wrong = 0;
+		for (int ch = 0x20; ch < 0x7f; ++ch)
+		{
+			const wchar_t one = wchar_t(ch);
+			wrong += !(extent(&one, 1) && ext.cx == 600);
+		}
+		TEXTMETRICA tm = {};
+		check(wrong == 0 && GetTextMetricsA(dc, &tm) && tm.tmAveCharWidth == 600 && tm.tmMaxCharWidth == 600
+				&& (tm.tmPitchAndFamily & 1) == 0 && (tm.tmPitchAndFamily & 0xF0) == 0x30,
+			std::string(face) + ": every character advances 600 of a 1000-pixel em (" + std::to_string(wrong)
+				+ " wrong), average and widest 600, a fixed pitch, FF_MODERN");
+		SelectObject(dc, old);
+		DeleteObject(mono);
+	}
+	{
+		// The engine's Courier 10 point (a 13-pixel em): 8 pixels a character.
+		const HFONT mono = CreateFontA(-13, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Courier");
+		const HGDIOBJ old = SelectObject(dc, mono);
+		const BOOL got = extent(L"iWm", 3);
+		check(got && ext.cx == 24, "Courier at a 13-pixel em: \"iWm\" 24 pixels, 8 each (" + std::to_string(ext.cx) + ")");
+		SelectObject(dc, old);
+		DeleteObject(mono);
+	}
+	// An extent a LONG cannot hold (Astra's probe: the largest font, a
+	// 4096-pixel average width, 600000 'W' of 3867 pixels): the call fails
+	// (before 39b the sum overflowed an int: undefined, -2147483648 + ...).
+	const HFONT huge = CreateFontA(-2048, 4096, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	const HGDIOBJ oldFont = SelectObject(dc, huge);
+	std::wstring many(600000, L'W');
+	check(!extent(many.data(), int(many.size())), "GetTextExtentPoint32W fails for an extent above 2^31 - 1 pixels (600000 'W')");
+	many.resize(500000);	// 1933500000 pixels: representable, exact
+	const BOOL summed = extent(many.data(), int(many.size()));
+	check(summed && ext.cx == 1933500000,
+		"GetTextExtentPoint32W sums 500000 'W' of 3867 pixels exactly (" + std::to_string(ext.cx) + ")");
+	// Drawing the same into a small bitmap: nothing beyond it is touched or
+	// computed out of range; the first glyph lands.
+	BITMAPINFO info = {};
+	info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	info.bmiHeader.biWidth = 64;
+	info.bmiHeader.biHeight = -32;
+	info.bmiHeader.biPlanes = 1;
+	info.bmiHeader.biBitCount = 24;
+	info.bmiHeader.biCompression = BI_RGB;
+	void *bits = nullptr;
+	const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+	const HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+	SetBkMode(dc, OPAQUE);
+	SetBkColor(dc, RGB(0, 0, 0));
+	SetTextColor(dc, RGB(255, 255, 255));
+	many.resize(600000);
+	const BOOL drew = ExtTextOutW(dc, 0, 0, 0, nullptr, many.data(), UINT(many.size()), nullptr);
+	std::vector<INT> dx(3, INT_MAX);
+	const BOOL drewDx = ExtTextOutW(dc, INT_MAX - 10, 0, 0, nullptr, L"WWW", 3, dx.data());
+	const BOOL drewNegative = ExtTextOutW(dc, INT_MIN + 10, 0, 0, nullptr, L"WWW", 3, nullptr);
+	check(drew && drewDx && drewNegative, "ExtTextOutW draws text far longer than the bitmap, and pens beyond the int range, without failing");
+	SelectObject(dc, oldBitmap);
+	DeleteObject(bitmap);
+	// A signed 32-bit wchar_t's negative values (0xFFFFFFE9 is -23) are
+	// characters above U+FFFF, not glyphs: the box's advance, as U+FFFD
+	// (render2dsentence.cpp's shadow takes the same unsigned view).
+	const HFONT plain = CreateFontA(-1000, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	SelectObject(dc, plain);
+	const wchar_t box = wchar_t(0xFFFD);
+	const LONG boxAdvance = extent(&box, 1) ? ext.cx : -1;
+	int wrongWide = 0;
+	for (const uint32_t v : { 0xFFFFFFE9u, 0x80000041u, 0xFFFFFFFFu, 0x1F600u })
+	{
+		const wchar_t c = wchar_t(v);
+		wrongWide += !(extent(&c, 1) && ext.cx == boxAdvance);
+	}
+	check(boxAdvance == 556 && wrongWide == 0, "0xFFFFFFE9, 0x80000041, 0xFFFFFFFF and U+1F600 advance as U+FFFD, the box (556)");
+	SelectObject(dc, oldFont);
+	DeleteObject(huge);
+	DeleteObject(plain);
+	DeleteDC(dc);
+	check(d3d8shim::gdiObjectCount() == objectsBefore, "gdiLimits leaves no GDI object behind");
+}
+
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -777,6 +876,7 @@ int main(int argc, char **argv)
 	windows(argv[0]);
 	gdi();
 	gdiExact();
+	gdiLimits();
 	avi(argv[1]);
 	aviLifetimes(argv[1]);
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);

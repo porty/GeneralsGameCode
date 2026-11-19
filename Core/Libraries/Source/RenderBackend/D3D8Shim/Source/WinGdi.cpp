@@ -38,12 +38,24 @@
 // returns the object of the same kind it replaces, OPAQUE background mode
 // fills the text's cell box, ETO_OPAQUE the rectangle, ETO_CLIPPED clips to
 // it; everything is clipped to the selected bitmap.
+//
+// Batch 39b (the review of 39): the fixed-pitch faces the engine names
+// (Courier for W3DDisplay's military captions, FixedSys for GraphDraw's
+// text; Courier New, Lucida Console, Consolas, Terminal) advance every
+// character by 600 thousandths of the em (Courier New's 1229 of 2048) and
+// report a fixed pitch, FF_MODERN; extents are summed in 64 bits
+// (GetTextExtentPoint32W fails for one a LONG cannot hold, ExtTextOutW draws
+// nothing out of the int range); a character is the unsigned value of its
+// wchar_t (signed natively: a negative one is above U+FFFF, the box, as the
+// native shadow of render2dsentence.cpp draws it U+FFFD).
 
 #include "D3D8Shim/Window.h"
 
 #include "BitmapFont.h"
 
 #include <algorithm>
+#include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -61,6 +73,29 @@ namespace
 
 enum class Kind { Font, Bitmap, Dc };
 
+/// The character a wchar_t holds, as GDI's 16-bit WCHAR would never be
+/// negative: unsigned (natively wchar_t is a signed 32-bit type).
+uint32_t codePoint(wchar_t c)
+{
+	return uint32_t(static_cast<std::make_unsigned<wchar_t>::type>(c));
+}
+
+/// Courier New's advance (1229 of its 2048 units), in thousandths of the em,
+/// for every character of a fixed-pitch face; its xAvgCharWidth in 2048ths.
+constexpr int FIXED_ADVANCE = 600;
+constexpr int FIXED_AVERAGE_UNITS = 1229;
+
+/// Whether FACE is one of the fixed-pitch faces (case as GDI: ignored).
+bool fixedPitchFace(const char *face)
+{
+	if (!face)
+		return false;
+	std::string f(face);
+	for (char &c : f)
+		c = char(std::tolower(static_cast<unsigned char>(c)));
+	return f.compare(0, 7, "courier") == 0 || f == "fixedsys" || f == "lucida console" || f == "consolas" || f == "terminal";
+}
+
 struct Object
 {
 	explicit Object(Kind k) : kind(k) {}
@@ -74,6 +109,7 @@ struct Font : Object
 	int em = 16;				///< the em in pixels (the character height)
 	double hem = 16.0;			///< the horizontal em: em, or from the average width asked for
 	int bold = 0;				///< 1: bold metrics and the simulated bold
+	bool fixedPitch = false;	///< Courier, FixedSys, ...: FIXED_ADVANCE for every character
 	LONG weight = FW_NORMAL;
 	BYTE italic = 0, charSet = DEFAULT_CHARSET;
 	std::string face;
@@ -82,12 +118,20 @@ struct Font : Object
 	LONG height() const { return LONG(std::lround(double(em) * (font::ASCENT_UNITS + font::DESCENT_UNITS) / font::EM_UNITS)); }
 	LONG descent() const { return LONG(std::lround(double(em) * font::DESCENT_UNITS / font::EM_UNITS)); }
 	LONG ascent() const { return height() - descent(); }
-	LONG advance(uint32_t ch) const { return std::max<LONG>(1, LONG(std::lround(font::advanceUnits(ch, bold != 0) * hem / 1000.0))); }
+	int advanceUnits(uint32_t ch) const { return fixedPitch ? FIXED_ADVANCE : font::advanceUnits(ch, bold != 0); }
+	LONG advance(uint32_t ch) const { return std::max<LONG>(1, LONG(std::lround(advanceUnits(ch) * hem / 1000.0))); }
 	LONG averageWidth() const
 	{
+		if (fixedPitch)
+			return advance(' ');
 		return LONG(std::lround(hem * (bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS) / font::EM_UNITS));
 	}
-	LONG maxWidth() const { return std::max<LONG>(1, LONG(std::lround(font::maxAdvanceUnits(bold != 0) * hem / 1000.0))); }
+	LONG maxWidth() const
+	{
+		if (fixedPitch)
+			return advance(' ');
+		return std::max<LONG>(1, LONG(std::lround(font::maxAdvanceUnits(bold != 0) * hem / 1000.0)));
+	}
 };
 
 struct Bitmap : Object
@@ -337,7 +381,9 @@ HFONT CreateFontA(int height, int width, int, int, int weight, DWORD italic, DWO
 	const long em = height < 0 ? -long(height)
 		: height > 0 ? std::lround(double(height) * font::EM_UNITS / (font::ASCENT_UNITS + font::DESCENT_UNITS)) : 16;
 	f->em = int(std::min(2048L, std::max(1L, em)));
-	f->hem = width > 0 ? double(width) * font::EM_UNITS / (f->bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS) : double(f->em);
+	f->fixedPitch = fixedPitchFace(faceName);
+	const int averageUnits = f->fixedPitch ? FIXED_AVERAGE_UNITS : f->bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS;
+	f->hem = width > 0 ? double(width) * font::EM_UNITS / averageUnits : double(f->em);
 	f->hem = std::min(4096.0, std::max(1.0, f->hem));
 	f->italic = italic ? 1 : 0;
 	f->charSet = BYTE(charSet);
@@ -471,7 +517,9 @@ BOOL GetTextMetricsA(HDC dc, LPTEXTMETRICA tm)
 	tm->tmDefaultChar = 0x7f;	// the box
 	tm->tmBreakChar = 0x20;
 	tm->tmItalic = f.italic;
-	tm->tmPitchAndFamily = 0x01 | 0x20;	// variable pitch (TMPF_FIXED_PITCH set: GDI's inverted sense), FF_SWISS
+	// Variable pitch (TMPF_FIXED_PITCH set: GDI's inverted sense), FF_SWISS;
+	// a fixed-pitch face: the bit clear, FF_MODERN.
+	tm->tmPitchAndFamily = f.fixedPitch ? 0x30 : 0x01 | 0x20;
 	tm->tmCharSet = f.charSet;
 	return TRUE;
 }
@@ -564,20 +612,27 @@ BOOL ExtTextOutW(HDC dc, int x, int y, UINT options, CONST RECT *rect, const wch
 	const RECT *clip = (options & ETO_CLIPPED) && rect ? rect : nullptr;
 	if ((options & ETO_OPAQUE) && rect)
 		fill(b, *rect, d->bkColor, nullptr);
-	int width = 0;
+	// In 64 bits: a long string (or large dx values) can pass the int range;
+	// nothing beyond the bitmap is drawn, and nothing out of the int range
+	// is computed.
+	const auto clampInt = [](int64_t v) { return int(std::max<int64_t>(INT_MIN, std::min<int64_t>(INT_MAX, v))); };
+	int64_t width = 0;
 	for (UINT i = 0; i < count; ++i)
-		width += dx ? dx[i] : f.advance(uint32_t(string[i]));
+		width += dx ? int64_t(dx[i]) : int64_t(f.advance(codePoint(string[i])));
 	if (d->bkMode == OPAQUE && count > 0)
 	{
-		const RECT box = { x, y, x + width, y + f.height() };
+		const RECT box = { x, y, clampInt(int64_t(x) + width), clampInt(int64_t(y) + f.height()) };
 		fill(b, box, d->bkColor, clip);
 	}
-	int pen = x;
+	int64_t pen = x;
+	// A glyph reaches at most its advance and a bold pixel past its pen.
+	const int64_t reach = int64_t(f.maxWidth()) + f.em;
 	for (UINT i = 0; i < count; ++i)
 	{
-		if (!drawGlyph(b, f, uint32_t(string[i]), pen, y, d->textColor, clip))
+		const uint32_t ch = codePoint(string[i]);
+		if (pen > -reach && pen < int64_t(b.width) + reach && !drawGlyph(b, f, ch, int(pen), y, d->textColor, clip))
 			return FALSE;
-		pen += dx ? dx[i] : f.advance(uint32_t(string[i]));
+		pen += dx ? int64_t(dx[i]) : int64_t(f.advance(ch));
 	}
 	return TRUE;
 }
@@ -588,10 +643,13 @@ BOOL GetTextExtentPoint32W(HDC dc, const wchar_t *string, int count, LPSIZE size
 	const Dc *d = find<Dc>(dc, Kind::Dc);
 	if (!d || !size || count < 0 || (count > 0 && !string))
 		return FALSE;
-	LONG width = 0;
+	// In 64 bits; an extent a LONG cannot hold fails the call.
+	int64_t width = 0;
 	for (int i = 0; i < count; ++i)
-		width += d->font->advance(uint32_t(string[i]));
-	size->cx = width;
+		width += d->font->advance(codePoint(string[i]));
+	if (width > INT32_MAX)
+		return FALSE;
+	size->cx = LONG(width);
 	size->cy = d->font->height();
 	return TRUE;
 }

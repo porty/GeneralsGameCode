@@ -138,8 +138,30 @@ public:
 	virtual void removeBibHighlighting() override {}
 	virtual void removeTreesAndPropsForConstruction( const Coord3D* pos, const GeometryInfo& geom, Real angle ) override {}
 	virtual void addProp(const ThingTemplate *tt, const Coord3D *pos, Real angle) override {}
-	virtual void setRawMapHeight(const ICoord2D *gridPos, Int height) override {}
-	virtual Int getRawMapHeight(const ICoord2D *gridPos) override { return 0; }
+	// As W3DTerrainVisual: the logic height map is the one the terrain logic
+	// reads ground heights from (TerrainLogic::flattenTerrain under a new
+	// structure, createCraterInTerrain), so these change the simulation. A
+	// height is only ever lowered; the grid position is without the border.
+	virtual void setRawMapHeight(const ICoord2D *gridPos, Int height) override
+	{
+		if( m_logicHeightMap )
+		{
+			Int x = gridPos->x + m_logicHeightMap->getBorderSizeInline();
+			Int y = gridPos->y + m_logicHeightMap->getBorderSizeInline();
+			if( m_logicHeightMap->getHeight( x, y ) > height )
+				m_logicHeightMap->setRawHeight( x, y, height );
+		}
+	}
+	virtual Int getRawMapHeight(const ICoord2D *gridPos) override
+	{
+		if( m_logicHeightMap )
+		{
+			Int x = gridPos->x + m_logicHeightMap->getBorderSizeInline();
+			Int y = gridPos->y + m_logicHeightMap->getBorderSizeInline();
+			return m_logicHeightMap->getHeight( x, y );
+		}
+		return 0;
+	}
 	virtual void replaceSkyboxTextures(const AsciiString *oldTexName[NumSkyboxTextures], const AsciiString *newTexName[NumSkyboxTextures]) override {}
 #ifdef DO_SEISMIC_SIMULATIONS
 	virtual void updateSeismicSimulations() override {}

@@ -1,0 +1,19 @@
+/* The native client's exported symbols (batch 39b; the review of batch 39).
+   ENABLE_EXPORTS (-rdynamic) put every global symbol of the executable into
+   its dynamic symbol table (68,101): the fatal-signal report's backtrace
+   names frames from it (dladdr), but the executable's symbols also preempt
+   the shared libraries' of the same name. GameSpy's MD5Init / MD5Update /
+   MD5Final (libmd's, libbsd's), the engine's C functions (zlib, the
+   compression libraries' copies) would have served any library loaded
+   later (the GL driver's, SDL's, OpenAL's). Exported now: the C++ names
+   only (mangled "_Z...": the engine's functions, which the backtrace names;
+   a library's C++ names live in its own namespace), and glibc's
+   _IO_stdin_used. client_exports.py checks that no exported symbol is
+   defined strongly by a library the client loads. */
+{
+  global:
+    _Z*;
+    _IO_stdin_used;
+  local:
+    *;
+};

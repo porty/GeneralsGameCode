@@ -1,0 +1,421 @@
+// The native client's fatal-signal report (W3DNativeDevice/FatalSignal.h;
+// batch 39b, the review of batch 39), each case in a child process of its
+// own:
+//
+//   native_fatal_signal_test BLOCK_LIBRARY
+//
+// - abort: raise(SIGABRT): the report (signal, si_code SI_TKILL, the raw
+//   return addresses, the backtrace), the marker file, death by SIGABRT.
+// - segv, fpe, ill: a null write, an integer division by zero, an illegal
+//   instruction (real faults): the si_code and address; gpf: a load from a
+//   non-canonical address (x86-64): SI_KERNEL, no address (39 printed
+//   "at address 0x0").
+// - refault: the null write under ptrace: the SIGSEGV that ends the child
+//   is the kernel's second fault (SEGV_MAPERR) after the handler returned,
+//   not a raise from the handler (SI_TKILL): a core holds the fault's siginfo.
+// - stack-main, stack-shim, stack-scope: a stack overflow on the main
+//   thread, on a thread of the D3D8 shim's CreateThread, on a std::thread
+//   with the native thread hooks (Utility/native_thread_hooks.h): reported
+//   on each (39: a created thread had no alternate stack, no report).
+// - pipe-closed: stderr a pipe whose reader is gone: death by SIGABRT, not
+//   SIGPIPE (39 died of SIGPIPE).
+// - pipe-full: stderr a full pipe nobody reads: death by SIGABRT within the
+//   watchdog's time (39 blocked forever).
+// - malloc-held: another thread holds the C library's main malloc arena
+//   (malloc_stats writing to a stream that blocks): the report completes, no
+//   deadlock (the handler allocates nothing).
+// - loader-held: another thread inside dlopen, in a constructor that never
+//   returns (the loader's lock held): the raw return addresses are written,
+//   the symbol names block, the watchdog ends the process with SIGABRT
+//   (39 blocked forever).
+// Sanitizer builds handle SIGABRT only (the sanitizers report faults
+// themselves): the fault and stack cases, and malloc-held under
+// AddressSanitizer (its own allocator), are not run there.
+#include "W3DNativeDevice/FatalSignal.h"
+#include "Utility/native_thread_hooks.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <malloc.h>
+#include <poll.h>
+#include <string>
+#include <sys/ptrace.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define SANITIZED 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define ADDRESS_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define ADDRESS_SANITIZED 1
+#endif
+#endif
+
+namespace
+{
+
+int s_failures = 0;
+std::string s_marker;
+const char *s_blockLibrary = nullptr;
+const unsigned kWatchdog = 2;
+
+void check(bool ok, const std::string &what)
+{
+	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+	std::fflush(stdout);
+	if (!ok)
+		++s_failures;
+}
+
+volatile int s_zero = 0, s_seven = 7;	// (not 1 / x: GCC turns that into a comparison)
+int *volatile s_null = nullptr;
+
+__attribute__((noinline)) int overflow(int depth)
+{
+	volatile char frame[4096];
+	frame[0] = char(depth);
+	return overflow(depth + 1) + frame[0];
+}
+
+DWORD WINAPI overflowThread(LPVOID)
+{
+	return DWORD(overflow(0));
+}
+
+void waitForever()
+{
+	for (;;)
+		sleep(1000);
+}
+
+// malloc-held: a stream whose writes block, standing in for stderr while
+// malloc_stats holds the main arena's lock and writes to it.
+int s_heldFd = -1;
+ssize_t blockingWrite(void *, const char *, size_t)
+{
+	const char c = '1';
+	const ssize_t w = write(s_heldFd, &c, 1);
+	(void)w;
+	waitForever();
+	return 0;
+}
+
+void waitByte(int fd)
+{
+	char c = 0;
+	const ssize_t r = read(fd, &c, 1);
+	(void)r;
+}
+
+/// The child's part of MODE; it never returns.
+[[noreturn]] void child(const std::string &mode)
+{
+	rlimit none = { 0, 0 };
+	setrlimit(RLIMIT_CORE, &none);
+	if (mode == "pipe-closed")
+	{
+		int p[2];
+		if (pipe(p) == 0)
+		{
+			close(p[0]);
+			dup2(p[1], STDERR_FILENO);
+			close(p[1]);
+		}
+	}
+	else if (mode == "pipe-full")
+	{
+		int p[2];
+		if (pipe(p) == 0)
+		{
+			fcntl(p[1], F_SETFL, O_NONBLOCK);
+			char block[4096];
+			std::memset(block, 'x', sizeof(block));
+			while (write(p[1], block, sizeof(block)) > 0)
+				;
+			while (write(p[1], block, 1) > 0)
+				;
+			fcntl(p[1], F_SETFL, 0);
+			dup2(p[1], STDERR_FILENO);
+			close(p[1]);	// p[0] stays open, never read
+		}
+	}
+	w3dnative::installFatalSignalHandlers("probe", s_marker.c_str(), kWatchdog);
+	if (mode == "abort" || mode == "pipe-closed" || mode == "pipe-full")
+		raise(SIGABRT);
+	else if (mode == "segv" || mode == "refault")
+		*s_null = 1;
+	else if (mode == "fpe")
+		std::printf("%d\n", s_seven / s_zero);
+	else if (mode == "ill")
+		__builtin_trap();
+	else if (mode == "gpf")
+	{
+#if defined(__x86_64__)
+		std::printf("%d\n", *reinterpret_cast<volatile int *>(uintptr_t(0x8000000000000000ull)));
+#endif
+	}
+	else if (mode == "stack-main")
+		overflow(0);
+	else if (mode == "stack-shim")
+	{
+		if (CreateThread(nullptr, 0, overflowThread, nullptr, 0, nullptr))
+			waitForever();
+	}
+	else if (mode == "stack-scope")
+	{
+		std::thread t([] {
+			const rts::NativeThreadScope hooks;
+			overflow(0);
+		});
+		t.join();
+	}
+	else if (mode == "malloc-held")
+	{
+		int p[2];
+		if (pipe(p) == 0)
+		{
+			s_heldFd = p[1];
+			cookie_io_functions_t io = {};
+			io.write = blockingWrite;
+			FILE *held = fopencookie(nullptr, "w", io);
+			setvbuf(held, nullptr, _IONBF, 0);
+			stderr = held;	// malloc_stats writes here, holding the arena's lock
+			std::thread t([] { malloc_stats(); });
+			t.detach();
+			waitByte(p[0]);
+			raise(SIGABRT);
+		}
+	}
+	else if (mode == "loader-held")
+	{
+		int p[2];
+		if (pipe(p) == 0)
+		{
+			setenv("RTS_FATAL_SIGNAL_BLOCK_FD", std::to_string(p[1]).c_str(), 1);
+			std::thread t([] { dlopen(s_blockLibrary, RTLD_NOW); });
+			t.detach();
+			waitByte(p[0]);
+			raise(SIGABRT);
+		}
+	}
+	_exit(100);	// the case did not end the process
+}
+
+struct Outcome
+{
+	bool exited = false, signaled = false, hung = false;
+	int code = 0, sig = 0;
+	double seconds = 0;
+	std::string output;
+	std::string marker;
+	int lastSegvCode = 0, segvDeliveries = 0;	// refault (ptrace)
+};
+
+std::string readFile(const std::string &path)
+{
+	std::string data;
+	if (FILE *f = std::fopen(path.c_str(), "rb"))
+	{
+		char b[256];
+		size_t n;
+		while ((n = std::fread(b, 1, sizeof(b), f)) > 0)
+			data.append(b, n);
+		std::fclose(f);
+	}
+	return data;
+}
+
+Outcome run(const std::string &mode, bool traced = false)
+{
+	Outcome o;
+	unlink(s_marker.c_str());
+	int out[2];
+	if (pipe(out) != 0)
+		return o;
+	const auto start = std::chrono::steady_clock::now();
+	const pid_t pid = fork();
+	if (pid == 0)
+	{
+		close(out[0]);
+		dup2(out[1], STDERR_FILENO);
+		dup2(out[1], STDOUT_FILENO);
+		close(out[1]);
+		if (traced)
+		{
+			ptrace(PTRACE_TRACEME, 0, nullptr, nullptr);
+			raise(SIGSTOP);
+		}
+		child(mode);
+	}
+	close(out[1]);
+	fcntl(out[0], F_SETFL, O_NONBLOCK);
+	int status = 0;
+	bool done = false;
+	for (;;)
+	{
+		char b[4096];
+		ssize_t n;
+		while ((n = read(out[0], b, sizeof(b))) > 0)
+			o.output.append(b, size_t(n));
+		const pid_t w = waitpid(pid, &status, WNOHANG | (traced ? __WALL : 0));
+		if (w == pid)
+		{
+			if (traced && WIFSTOPPED(status))
+			{
+				const int sig = WSTOPSIG(status);
+				int deliver = sig;
+				if (sig == SIGSTOP)
+					deliver = 0;
+				else if (sig == SIGSEGV)
+				{
+					siginfo_t info = {};
+					ptrace(PTRACE_GETSIGINFO, pid, nullptr, &info);
+					o.lastSegvCode = info.si_code;
+					++o.segvDeliveries;
+				}
+				ptrace(PTRACE_CONT, pid, nullptr, reinterpret_cast<void *>(intptr_t(deliver)));
+				continue;
+			}
+			done = true;
+			break;
+		}
+		if (std::chrono::steady_clock::now() - start > std::chrono::seconds(30))
+		{
+			kill(pid, SIGKILL);
+			waitpid(pid, &status, 0);
+			o.hung = true;
+			break;
+		}
+		pollfd p = { out[0], POLLIN, 0 };
+		poll(&p, 1, 20);
+	}
+	char b[4096];
+	ssize_t n;
+	while ((n = read(out[0], b, sizeof(b))) > 0)
+		o.output.append(b, size_t(n));
+	close(out[0]);
+	o.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	if (done)
+	{
+		o.exited = WIFEXITED(status);
+		o.code = o.exited ? WEXITSTATUS(status) : 0;
+		o.signaled = WIFSIGNALED(status);
+		o.sig = o.signaled ? WTERMSIG(status) : 0;
+	}
+	o.marker = readFile(s_marker);
+	std::printf("--- %s: %s, %.1f s; output:\n%s---\n", mode.c_str(),
+		o.hung ? "hung (killed after 30 s)" : o.signaled ? ("signal " + std::to_string(o.sig)).c_str() : ("exit " + std::to_string(o.code)).c_str(),
+		o.seconds, o.output.c_str());
+	return o;
+}
+
+bool has(const Outcome &o, const char *text)
+{
+	return o.output.find(text) != std::string::npos;
+}
+
+std::string died(const Outcome &o)
+{
+	return o.hung ? "hung" : o.signaled ? "signal " + std::to_string(o.sig) : "exit " + std::to_string(o.code);
+}
+
+void reported(const std::string &mode, int sig, const char *line)
+{
+	const Outcome o = run(mode);
+	check(o.signaled && o.sig == sig, mode + ": the process ends with signal " + std::to_string(sig) + " (" + died(o) + ")");
+	check(has(o, line), mode + ": the report says \"" + line + "\"");
+	check(has(o, "probe: return addresses (") && has(o, "probe: backtrace ("), mode + ": the raw return addresses and the backtrace follow");
+	check(o.marker == "SIGNAL " + std::to_string(sig) + " " + w3dnative::signalName(sig) + "\n", mode + ": the marker file says the signal ("
+		+ o.marker + ")");
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	if (argc != 2)
+	{
+		std::printf("usage: native_fatal_signal_test BLOCK_LIBRARY\n");
+		return 2;
+	}
+	s_blockLibrary = argv[1];
+	char cwd[4096];
+	s_marker = std::string(getcwd(cwd, sizeof(cwd)) ? cwd : ".") + "/fatal-signal-marker";
+
+	reported("abort", SIGABRT, "probe: fatal signal 6 (SIGABRT), si_code -6 (SI_TKILL), raised by the process itself");
+	{
+		const Outcome o = run("pipe-closed");
+		check(o.signaled && o.sig == SIGABRT, "pipe-closed: stderr's reader gone, the process still ends with SIGABRT, not SIGPIPE (" + died(o) + ")");
+	}
+	{
+		const Outcome o = run("pipe-full");
+		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog + 8,
+			"pipe-full: stderr full and never read, the process ends with SIGABRT within the watchdog's time (" + died(o) + ")");
+	}
+	{
+		const Outcome o = run("loader-held");
+		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog + 8,
+			"loader-held: the loader's lock held, the process ends with SIGABRT by the watchdog (" + died(o) + ")");
+		check(has(o, "probe: return addresses (") && has(o, "did not finish in time (the watchdog)"),
+			"loader-held: the raw return addresses were written, then the watchdog's line");
+	}
+#if !defined(ADDRESS_SANITIZED)
+	{
+		const Outcome o = run("malloc-held");
+		check(o.signaled && o.sig == SIGABRT && has(o, "probe: backtrace (") && !has(o, "did not finish in time"),
+			"malloc-held: another thread holds the main malloc arena, the report completes without the watchdog (" + died(o) + ")");
+	}
+#else
+	std::printf("(malloc-held: not under AddressSanitizer, whose allocator is not the C library's)\n");
+#endif
+#if !defined(SANITIZED)
+	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 1 (SEGV_MAPERR) at address 0x0,");
+	reported("fpe", SIGFPE, "si_code 1 (FPE_INTDIV) at address 0x");
+	reported("ill", SIGILL, "probe: fatal signal 4 (SIGILL), si_code ");
+#if defined(__x86_64__)
+	{
+		const Outcome o = run("gpf");
+		check(o.signaled && o.sig == SIGSEGV && has(o, "si_code 128 (SI_KERNEL): no address") && !has(o, "at address 0x0"),
+			"gpf: a non-canonical address: SI_KERNEL and no address, not \"at address 0x0\" (" + died(o) + ")");
+	}
+#endif
+	{
+		const Outcome o = run("refault", true);
+		check(o.signaled && o.sig == SIGSEGV && o.segvDeliveries == 2 && o.lastSegvCode == SEGV_MAPERR,
+			"refault: the handler returns and the fault repeats: the final SIGSEGV is the kernel's (si_code " + std::to_string(o.lastSegvCode)
+				+ ", " + std::to_string(o.segvDeliveries) + " deliveries; " + died(o) + ")");
+	}
+	for (const char *mode : { "stack-main", "stack-shim", "stack-scope" })
+	{
+		const Outcome o = run(mode);
+		check(o.signaled && o.sig == SIGSEGV && has(o, "probe: fatal signal 11 (SIGSEGV)") && has(o, "probe: backtrace ("),
+			std::string(mode) + ": a stack overflow on that thread is reported (" + died(o) + ")");
+	}
+#else
+	std::printf("(the fault and stack cases: not in sanitizer builds, which report faults themselves)\n");
+#endif
+	unlink(s_marker.c_str());
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}

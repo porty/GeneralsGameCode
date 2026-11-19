@@ -39,6 +39,7 @@
 #include <new>
 #include <system_error>
 #include <unordered_map>
+#include "Utility/native_thread_hooks.h"
 
 namespace
 {
@@ -333,6 +334,9 @@ void* ThreadClass::Native_Thread_Start(void* argument) noexcept
 	const NativeEntry entry = launch->entry;
 	launch->~NativeLaunch();
 	std::free(launch);
+	// The native thread hooks (batch 39b: the client's alternate signal
+	// stack for this thread, W3DNativeDevice/FatalSignal.h).
+	const rts::NativeThreadScope hooks;
 	Native_Thread_Function(tc, std::move(ctl), entry);
 	return nullptr;
 }

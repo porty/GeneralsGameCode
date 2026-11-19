@@ -43,8 +43,16 @@
 //                             window's close button (tests, smoke runs)
 //   RTS_NATIVE_CLIENT_SCREENSHOT=N  the engine's own screenshot at frame N
 //                             (W3DScreenshot: the user data's Screenshots)
-//   RTS_NATIVE_CLIENT_RAISE=N:SIG  signal SIG raised at frame N (tests of the
-//                             fatal-signal report, FatalSignal.h)
+//   RTS_NATIVE_CLIENT_RAISE=N:WHAT  at frame N (tests of the fatal-signal
+//                             report, FatalSignal.h): a number, that signal
+//                             raised; segv, a write through a null pointer;
+//                             fpe, an integer division by zero; ill, an
+//                             illegal instruction; stack-thread, a stack
+//                             overflow on a thread of the shim's CreateThread;
+//                             exit=S, _Exit(S) (no signal: the launcher must
+//                             not call it one)
+//   RTS_NATIVE_CLIENT_SIGNAL_FILE=PATH  the fatal-signal report's marker
+//                             (the launcher's evidence of a signal)
 //
 // A fatal signal (SIGSEGV, SIGABRT, ...) is reported on stderr with a
 // backtrace before the process ends with it (FatalSignal.h; batch 39: a
@@ -71,7 +79,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
+#include <windows.h>
 
 extern Int GameMain();
 
@@ -84,6 +94,48 @@ void crashHandler(const char *message)
 {
 	std::fprintf(stderr, "client: crash: %s\n", message ? message : "(no message)");
 	std::fflush(stderr);
+}
+
+// The fault triggers of RTS_NATIVE_CLIENT_RAISE (tests of FatalSignal.h):
+// real faults the kernel raises, not raise().
+volatile int s_zero = 0, s_seven = 7;	// (not 1 / x: GCC turns that into a comparison)
+int *volatile s_null = nullptr;
+
+__attribute__((noinline)) int overflowStack(int depth)
+{
+	volatile char frame[4096];
+	frame[0] = char(depth);
+	return overflowStack(depth + 1) + frame[0];
+}
+
+DWORD WINAPI overflowThread(LPVOID)
+{
+	return DWORD(overflowStack(0));
+}
+
+void trigger(const std::string &what)
+{
+	if (what == "segv")
+		*s_null = 1;
+	else if (what == "fpe")
+		std::printf("client: %d\n", s_seven / s_zero);
+	else if (what == "ill")
+		__builtin_trap();
+	else if (what == "stack-thread")
+	{
+		// A thread of the shim's CreateThread (W3DScreenshot's kind): its own
+		// alternate signal stack from the thread hooks.
+		if (HANDLE thread = CreateThread(nullptr, 0, overflowThread, nullptr, 0, nullptr))
+			for (;;)
+				SDL_Delay(1000);
+	}
+	else if (what.compare(0, 5, "exit=") == 0)
+	{
+		std::fflush(stdout);
+		std::_Exit(std::atoi(what.c_str() + 5));	// (exit() would run the static destructors under the live engine)
+	}
+	else
+		std::raise(std::atoi(what.c_str()));
 }
 
 long envNumber(const char *name)
@@ -114,7 +166,7 @@ int main(int, char **)
 	// Line-buffered progress lines, also when the output is a pipe (a crash
 	// must not swallow them).
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	w3dnative::installFatalSignalHandlers("client");
+	w3dnative::installFatalSignalHandlers("client", std::getenv("RTS_NATIVE_CLIENT_SIGNAL_FILE"));
 	TheAsciiStringCriticalSection = &critSec1;
 	TheUnicodeStringCriticalSection = &critSec2;
 	TheDmaCriticalSection = &critSec3;
@@ -174,23 +226,24 @@ int main(int, char **)
 	const long closeAt = envNumber("RTS_NATIVE_CLIENT_FRAMES");
 	const long shotAt = envNumber("RTS_NATIVE_CLIENT_SCREENSHOT");
 	long raiseAt = 0;
-	int raiseSignal = 0;
+	std::string raiseWhat;
 	if (const char *r = std::getenv("RTS_NATIVE_CLIENT_RAISE"))
 	{
 		char *end = nullptr;
 		raiseAt = std::strtol(r, &end, 10);
 		if (end && *end == ':')
-			raiseSignal = int(std::strtol(end + 1, nullptr, 10));
+			raiseWhat = end + 1;
 	}
 	{
 		static long s_frames = 0;
 		static bool s_reported = false;
-		w3dnative::setServiceHook([closeAt, shotAt, raiseAt, raiseSignal]() {
+		w3dnative::setServiceHook([closeAt, shotAt, raiseAt, raiseWhat]() {
 			++s_frames;
-			if (s_frames == raiseAt && raiseSignal > 0)
+			if (s_frames == raiseAt && !raiseWhat.empty())
 			{
-				std::printf("client: %ld frames: raising signal %d (RTS_NATIVE_CLIENT_RAISE)\n", s_frames, raiseSignal);
-				std::raise(raiseSignal);
+				std::printf("client: %ld frames: raising %s %s (RTS_NATIVE_CLIENT_RAISE)\n", s_frames,
+					raiseWhat.find_first_not_of("0123456789") == std::string::npos ? "signal" : "the fault", raiseWhat.c_str());
+				trigger(raiseWhat);
 			}
 			if (!s_reported)
 			{

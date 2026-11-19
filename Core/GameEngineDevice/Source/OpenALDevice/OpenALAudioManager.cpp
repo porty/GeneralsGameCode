@@ -52,6 +52,8 @@
 #include <mutex>
 #include <thread>
 
+#include "Utility/native_thread_hooks.h"
+
 //-------------------------------------------------------------------------------------------------
 enum OpenALPlayingType
 {
@@ -255,7 +257,10 @@ struct OpenALStreamPump
 		if (m_thread.joinable())
 			return;
 		m_stop = FALSE;
-		m_thread = std::thread([this] { run(); });
+		m_thread = std::thread([this] {
+			const rts::NativeThreadScope hooks;	// (the client's alternate signal stack for this thread, batch 39b)
+			run();
+		});
 	}
 
 	void stop()

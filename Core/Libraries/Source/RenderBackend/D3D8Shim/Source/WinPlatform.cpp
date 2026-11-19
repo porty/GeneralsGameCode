@@ -50,6 +50,7 @@
 #include <SDL3/SDL.h>
 
 #include "D3D8Shim/GLWindow.h"
+#include "Utility/native_thread_hooks.h"
 
 #include <atomic>
 #include <climits>
@@ -108,6 +109,9 @@ bool g_atexitSet = false;
 void *threadMain(void *argument)
 {
 	Thread *t = static_cast<Thread *>(argument);
+	// The native thread hooks (batch 39b: the client's alternate signal
+	// stack for this thread, FatalSignal.h).
+	const rts::NativeThreadScope hooks;
 	t->start(t->parameter);
 	t->done.store(true);
 	return nullptr;

@@ -23,8 +23,10 @@
 #                       engine into the frame (RTS_NATIVE_CURSOR)
 #   --frames N          close the window after N frames (a smoke run)
 #   --screenshot N      the engine's screenshot at frame N (DIR/home/.../Screenshots)
-#   --raise N:SIG       the client raises signal SIG at frame N (a test of its
-#                       fatal-signal report, RTS_NATIVE_CLIENT_RAISE)
+#   --raise N:WHAT      at frame N the client raises signal WHAT (a number) or
+#                       the fault WHAT (segv, fpe, ill, stack-thread), or
+#                       exits with exit=S (tests of its fatal-signal report
+#                       and of this script's status line, RTS_NATIVE_CLIENT_RAISE)
 #   --hidden            no visible window (SDL's offscreen driver; no display
 #                       needed)
 #   --fullscreen        do not add -win (the default adds it; a full-screen
@@ -72,7 +74,7 @@
 # without bwrap, ...); 3 if the install changed.
 # RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
 set -u
-usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--frames N] [--screenshot N] [--raise N:SIG] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
+usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
 game=zh install= scratch=./native-client-scratch audio= cursor= frames= shot= raise= hidden=0 windowed=1 sandbox=1
 bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
 while [ $# -gt 0 ]; do
@@ -254,6 +256,7 @@ run() {
 	[ -z "$frames" ] || set -- env RTS_NATIVE_CLIENT_FRAMES="$frames" "$@"
 	[ -z "$shot" ] || set -- env RTS_NATIVE_CLIENT_SCREENSHOT="$shot" "$@"
 	[ -z "$raise" ] || set -- env RTS_NATIVE_CLIENT_RAISE="$raise" "$@"
+	set -- env RTS_NATIVE_CLIENT_SIGNAL_FILE="$marker" "$@"
 	set -- env HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
 		XDG_STATE_HOME="$home/state" XDG_RUNTIME_DIR="$home/runtime" TMPDIR="$home/tmp" "$@"
 	set -- env -u MESA_SHADER_CACHE_DIR -u MESA_GLSL_CACHE_DIR -u __GL_SHADER_DISK_CACHE_PATH -u ALSOFT_LOGFILE "$@"
@@ -271,13 +274,30 @@ run() {
 		(cd "$install" && "$@")
 	fi
 }
+# The client's fatal-signal report writes "SIGNAL N NAME" here (FatalSignal.h):
+# the evidence that a signal ended it. A shell's (and bwrap's) status of a
+# process a signal ended is 128 + the signal, which an exit(128 + N) gives too.
+marker=$home/fatal-signal
+if [ -L "$marker" ] || { [ -e "$marker" ] && [ ! -f "$marker" ]; }; then
+	echo "native_client.sh: $marker is not a regular file (refused)"
+	exit 2
+fi
+rm -f -- "$marker"
 echo "native_client.sh: $exe in $install (read-only), user data in $home"
 run "$@"
 status=$?
-# A shell's (and bwrap's) status of a process a signal ended: 128 + the signal.
 if [ $status -gt 128 ] && [ $status -lt 160 ]; then
 	sig=$((status - 128))
-	echo "native_client.sh: the client died of signal $sig (SIG$(kill -l $sig 2>/dev/null || echo '?'))"
+	name=SIG$(kill -l $sig 2>/dev/null || echo '?')
+	reported=
+	[ -f "$marker" ] && [ ! -L "$marker" ] && reported=$(sed -n 's/^SIGNAL \([0-9]*\) .*/\1/p' "$marker" | head -n 1)
+	if [ "$reported" = "$sig" ]; then
+		echo "native_client.sh: the client was killed by signal $sig ($name; its fatal-signal report says so); exit status $status"
+	else
+		echo "native_client.sh: the client ended with exit status $status (128 + $sig: $name if a signal ended it; the client's fatal-signal report recorded none: an exit($status), or a signal it cannot report such as SIGKILL)"
+	fi
+elif [ $status -ne 0 ]; then
+	echo "native_client.sh: the client ended with exit status $status"
 fi
 after=$(listing)
 if [ "$before" != "$after" ]; then

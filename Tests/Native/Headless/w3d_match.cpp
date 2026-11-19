@@ -31,6 +31,7 @@
 #include "GameClient/GadgetPushButton.h"
 #include "GameClient/GadgetTextEntry.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/GameFont.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GameWindowTransitions.h"
@@ -766,6 +767,16 @@ int checkMatch(const char *kind)
 			problems += (problems.empty() ? "" : "; ") + p;
 		check(problems.empty(), fmt("the GL device through the menus and the match: %u frames, %u draws, %u texture uploads, %u GL errors%s%s",
 			r.frames, r.draws, r.textures, r.glErrors, problems.empty() ? "" : ": ", problems.c_str()));
+	}
+	// The fonts the menus and the match loaded (the shim's GDI text: their
+	// pixel heights are the cells of Arial's metrics).
+	if (TheFontLibrary)
+	{
+		std::string fonts;
+		int count = 0;
+		for (GameFont *f = TheFontLibrary->firstFont(); f; f = TheFontLibrary->nextFont(f), ++count)
+			fonts += fmt("%s%s %d%s (%d px)", fonts.empty() ? "" : ", ", f->nameString.str(), f->pointSize, f->bold ? " bold" : "", f->height);
+		note(fmt("%d font(s) loaded: %s", count, fonts.c_str()));
 	}
 	if (!leaveMatch(waited))
 		return s_failures;

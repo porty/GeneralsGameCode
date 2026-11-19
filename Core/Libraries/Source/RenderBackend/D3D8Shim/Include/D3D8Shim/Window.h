@@ -102,6 +102,10 @@ void deviceGammaRamp(uint16_t out[3][256], uint32_t *setCount = nullptr);
 /// CreateDIBSection, CreateCompatibleDC and GetDC, not yet deleted or
 /// released): a test's leak check.
 uint32_t gdiObjectCount();
+/// Whether the built-in font's glyph of CH sets the pixel at COL (0-4), ROW
+/// (0-8) (tests: the glyph table against a reference; the drawn glyph is
+/// area-scaled into Arial's advance, batch 39).
+bool glyphPixel(uint32_t ch, int col, int row);
 
 /// The largest AVI file AVIStreamWrite makes (4 GiB - 1, RIFF's 32-bit
 /// sizes, and never more): a test lowers it to check the refusal without

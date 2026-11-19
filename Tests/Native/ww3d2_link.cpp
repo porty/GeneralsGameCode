@@ -171,9 +171,6 @@ void registry(const std::string &dir)
 	}
 }
 
-/// The rows of 'A' in the shim's font (BitmapFont.cpp).
-const char *const kA[7] = { ".###.", "#...#", "#...#", "#...#", "#####", "#...#", "#...#" };
-
 void fonts()
 {
 	const uint32_t objects = d3d8shim::gdiObjectCount();
@@ -181,32 +178,44 @@ void fonts()
 		// Reference counted (the asset manager hands fonts out): released, not destroyed.
 		FontCharsClass *made = NEW_REF(FontCharsClass, ());
 		FontCharsClass &font = *made;
-		// 9 points at 96 dpi: a 12-pixel character height, scale 1 (BitmapFont).
+		// 9 points at 96 dpi: a 12-pixel em (the shim's GDI: Arial's metrics,
+		// batch 39): cell 13, 'A' advances 667 / 1000 x 12 = 8.
 		check(font.Initialize_GDI_Font("Arial", 9, false), "FontCharsClass::Initialize_GDI_Font over the shim's GDI");
-		check(font.Get_Char_Height() == 10, "the character height is the font's cell (tmHeight)");
-		check(font.Get_Char_Width(L'A') == 7 && font.Get_Char_Spacing(L'A') == 6,
-			"'A': the advance and FontCharsClass's overlap column (12 / 8 = 1), spacing 6");
-		std::vector<uint16_t> texels(16 * 12, 0x1234);
+		check(font.Get_Char_Height() == 13, "the character height is the font's cell (tmHeight: Arial's 12-pixel em, 13)");
+		check(font.Get_Char_Width(L'A') == 9 && font.Get_Char_Spacing(L'A') == 8,
+			"'A': the advance 8 and FontCharsClass's overlap column (12 / 8 = 1), spacing 8");
+		std::vector<uint16_t> texels(16 * 16, 0x1234);
 		font.Blit_Char(L'A', texels.data(), 16 * 2, 2, 1);
-		bool exact = true;
-		for (int y = 0; y < 10; ++y)
-			for (int x = 0; x < 7; ++x)
+		// The glyph's coverage as A4R4G4B4: white where covered, alpha the
+		// coverage's top four bits (opaque inside, partial at the edges).
+		int opaque = 0, partial = 0, wrong = 0;
+		for (int y = 0; y < 13; ++y)
+			for (int x = 0; x < 9; ++x)
 			{
-				const bool on = y >= 1 && y <= 7 && x < 5 && kA[y - 1][x] == '#';
-				// The overlap column (x < PixelOverlap, 1 here) is ORed into what is there.
-				const uint16_t off = x < 1 ? 0x1234 : 0x0000;
-				exact = exact && texels[(1 + y) * 16 + 2 + x] == (on ? 0xffff : off);
+				const uint16_t t = texels[(1 + y) * 16 + 2 + x];
+				if (x < 1)
+					continue;	// the overlap column, ORed into what is there
+				opaque += t == 0xffff;
+				partial += (t & 0x0fff) == 0x0fff && (t >> 12) > 0 && (t >> 12) < 15;
+				wrong += t != 0 && (t & 0x0fff) != 0x0fff;
 			}
-		if (!exact)
-			for (int y = 0; y < 12; ++y)
+		std::string shown;
+		for (int y = 0; y < 15; ++y)
+		{
+			for (int x = 0; x < 16; ++x)
 			{
-				std::string row;
-				for (int x = 0; x < 16; ++x)
-					row += texels[y * 16 + x] == 0xffff ? '#' : texels[y * 16 + x] == 0 ? '.' : texels[y * 16 + x] == 0x1234 ? ' ' : '?';
-				std::printf("     |%s|\n", row.c_str());
+				const uint16_t t = texels[y * 16 + x];
+				shown += t == 0x1234 ? ' ' : t == 0 ? '.' : (t >> 12) >= 12 ? '#' : '+';
 			}
-		check(exact, "Blit_Char: the glyph's coverage as A4R4G4B4 (white, opaque) where the font set it, the overlap column ORed");
-		check(texels[0] == 0x1234 && texels[1 * 16 + 1] == 0x1234 && texels[1 * 16 + 9] == 0x1234, "nothing outside the glyph's cell");
+			shown += '|';
+		}
+		// 'A''s bar (glyph row 4) at pixel rows 6-7 crosses the middle (x 4),
+		// the row above it (5) has only the sides.
+		const auto at = [&](int x, int y) { return texels[(1 + y) * 16 + 2 + x]; };
+		check(opaque >= 6 && partial >= 4 && wrong == 0 && at(4, 6) != 0 && at(4, 5) == 0 && at(1, 9) != 0,
+			"Blit_Char: the glyph's coverage as A4R4G4B4 (white; opaque inside, partial alpha at the edges), the bar across the middle: "
+				+ shown);
+		check(texels[0] == 0x1234 && texels[1 * 16 + 1] == 0x1234 && texels[1 * 16 + 11] == 0x1234, "nothing outside the glyph's cell");
 		made->Release_Ref();
 	}
 	check(d3d8shim::gdiObjectCount() == objects, "Free_GDI_Font releases every GDI object");

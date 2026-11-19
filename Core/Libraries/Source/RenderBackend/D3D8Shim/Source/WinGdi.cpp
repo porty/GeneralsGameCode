@@ -20,12 +20,20 @@
 // (render2dsentence.cpp) does to rasterize glyphs (a memory DC, a font, a
 // top-down 24-bit DIB section, ExtTextOutW / GetTextExtentPoint32W /
 // GetTextMetrics) and the gamma code's SetDeviceGammaRamp on the desktop's
-// DC. Text is drawn with the built-in bitmap font (BitmapFont.h): a glyph's
-// 5 x 9 cell scaled by whole pixels (vertically from the height asked for,
-// horizontally from the width asked for or the same), one row of internal
-// leading above it, binary coverage, one more column for bold weights
-// (GDI's simulated bold). Deterministic: no font file, no platform font
-// engine. Windows' rules where the documentation states them: invalid
+// DC. Text is drawn with the built-in bitmap font (BitmapFont.h) laid out
+// with Arial's metrics (batch 39; before, every character advanced by six
+// whole-pixel-scaled columns, wider than Arial's text and, for the engine's
+// narrow "Generals" fonts, touching): the em from the height asked for
+// (negative: the em; positive: the cell, ascent plus descent), GDI's
+// ascent, descent and internal leading from Arial's Windows metrics, each
+// character's advance Arial's (Helvetica's widths, regular or bold), the
+// horizontal em from the average width asked for. A glyph's set pixels are
+// area-sampled into its advance (each column 82 % of a fifth of it, at
+// least a pixel, the ink centred; the cap height Arial's, the descender
+// rows within the descent): grey coverage at the edges, as GDI's ANTIALIASED_QUALITY gives
+// (FontCharsClass keeps the coverage as the glyph's alpha); bold widens each
+// pixel to the right (GDI's simulated bold). Deterministic: no font file, no
+// platform font engine. Windows' rules where the documentation states them: invalid
 // handles fail, an object selected into a DC is not deleted, SelectObject
 // returns the object of the same kind it replaces, OPAQUE background mode
 // fills the text's cell box, ETO_OPAQUE the rectangle, ETO_CLIPPED clips to
@@ -36,6 +44,7 @@
 #include "BitmapFont.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -44,6 +53,8 @@
 #include <vector>
 
 bool d3d8shimIsDcWindow(HWND window);	// WinUser.cpp
+
+namespace font = d3d8shim::font;
 
 namespace
 {
@@ -60,14 +71,23 @@ struct Object
 struct Font : Object
 {
 	Font() : Object(Kind::Font) {}
-	int scaleY = 2, scaleX = 2, bold = 0;	///< pixels a font row / column covers, extra bold column
+	int em = 16;				///< the em in pixels (the character height)
+	double hem = 16.0;			///< the horizontal em: em, or from the average width asked for
+	int bold = 0;				///< 1: bold metrics and the simulated bold
 	LONG weight = FW_NORMAL;
 	BYTE italic = 0, charSet = DEFAULT_CHARSET;
 	std::string face;
 
-	LONG height() const { return 10 * scaleY; }		// 1 row of leading + 9 glyph rows
-	LONG ascent() const { return 8 * scaleY; }
-	LONG advance() const { return 6 * scaleX + bold; }	// 5 columns and a gap
+	/// GDI's cell: the ascent and descent of Arial's em, rounded as a whole and the descent apart.
+	LONG height() const { return LONG(std::lround(double(em) * (font::ASCENT_UNITS + font::DESCENT_UNITS) / font::EM_UNITS)); }
+	LONG descent() const { return LONG(std::lround(double(em) * font::DESCENT_UNITS / font::EM_UNITS)); }
+	LONG ascent() const { return height() - descent(); }
+	LONG advance(uint32_t ch) const { return std::max<LONG>(1, LONG(std::lround(font::advanceUnits(ch, bold != 0) * hem / 1000.0))); }
+	LONG averageWidth() const
+	{
+		return LONG(std::lround(hem * (bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS) / font::EM_UNITS));
+	}
+	LONG maxWidth() const { return std::max<LONG>(1, LONG(std::lround(font::maxAdvanceUnits(bold != 0) * hem / 1000.0))); }
 };
 
 struct Bitmap : Object
@@ -173,8 +193,14 @@ bool selectedAnywhere(const Object *o)
 	return false;
 }
 
-/// Writes COLOR at (X, Y) of B (clipped to it and to CLIP when given).
-void plot(Bitmap &b, int x, int y, COLORREF color, const RECT *clip)
+uint8_t mix(uint8_t from, uint8_t to, double coverage)
+{
+	return uint8_t(std::lround(from + (to - from) * coverage));
+}
+
+/// COLOR over (X, Y) of B with COVERAGE (0-1) of it, clipped to B and to
+/// CLIP when given (1: COLOR written).
+void blend(Bitmap &b, int x, int y, COLORREF color, double coverage, const RECT *clip)
 {
 	if (b.bits.empty() || x < 0 || y < 0 || x >= b.width || y >= b.height)
 		return;
@@ -182,11 +208,17 @@ void plot(Bitmap &b, int x, int y, COLORREF color, const RECT *clip)
 		return;
 	const int row = b.topDown ? y : b.height - 1 - y;
 	uint8_t *p = b.bits.data() + size_t(row) * b.stride() + size_t(x) * size_t(b.bitCount / 8);
-	p[0] = uint8_t(color >> 16);	// blue
-	p[1] = uint8_t(color >> 8);	// green
-	p[2] = uint8_t(color);			// red
+	p[0] = mix(p[0], uint8_t(color >> 16), coverage);	// blue
+	p[1] = mix(p[1], uint8_t(color >> 8), coverage);	// green
+	p[2] = mix(p[2], uint8_t(color), coverage);			// red
 	if (b.bitCount == 32)
 		p[3] = 0;
+}
+
+/// Writes COLOR at (X, Y) of B (clipped as blend).
+void plot(Bitmap &b, int x, int y, COLORREF color, const RECT *clip)
+{
+	blend(b, x, y, color, 1.0, clip);
 }
 
 void fill(Bitmap &b, const RECT &r, COLORREF color, const RECT *clip)
@@ -198,22 +230,69 @@ void fill(Bitmap &b, const RECT &r, COLORREF color, const RECT *clip)
 			plot(b, x, y, color, clip);
 }
 
-void drawGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLORREF color, const RECT *clip)
+/// CH's glyph in its advance from (X, Y), the top of the cell: each set
+/// pixel of the 5 x 9 glyph is a rectangle (the ink's columns spread over
+/// 82 % of the advance, centred; seven rows over Arial's cap height above the
+/// baseline, two below), and each target pixel takes the area of them it
+/// covers (at most whole). False when its coverage could not be allocated.
+bool drawGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLORREF color, const RECT *clip)
 {
-	const uint8_t *g = d3d8shim::font::glyph(ch);
-	for (int row = 0; row < d3d8shim::font::GLYPH_ROWS; ++row)
-		for (int col = 0; col < d3d8shim::font::GLYPH_WIDTH; ++col)
-			if (g[row] & (0x10 >> col))
-				for (int dy = 0; dy < f.scaleY; ++dy)
-					for (int dx = 0; dx < f.scaleX + f.bold; ++dx)
-						plot(b, x + col * f.scaleX + dx, y + (1 + row) * f.scaleY + dy, color, clip);
-}
-
-/// Rounds A / B (both positive) to the nearest whole number, at least 1.
-int roundedScale(long a, long b)
-{
-	const long s = (a + b / 2) / b;
-	return s < 1 ? 1 : s > 64 ? 64 : int(s);
+	int first = 0, last = 0;
+	if (!font::inkColumns(ch, first, last))
+		return true;
+	const uint8_t *g = font::glyph(ch);
+	const double advance = double(f.advance(ch));
+	const int columns = last - first + 1;
+	// A column 82 % of a fifth of the advance (at least a pixel), the ink
+	// centred on a whole pixel; seven rows over the cap height, the two
+	// descender rows within the descent.
+	double columnWidth = std::max(1.0, advance * 0.82 / font::GLYPH_WIDTH);
+	const double ink = std::min(advance, columnWidth * columns);
+	columnWidth = ink / columns;
+	const double left = x + std::floor((advance - ink) / 2.0 + 0.5);
+	const double rowHeight = double(f.em) * font::CAP_UNITS / font::EM_UNITS / (font::ASCENT_ROWS);
+	const double descentRow = std::min(rowHeight, double(f.descent()) / (font::GLYPH_ROWS - font::ASCENT_ROWS));
+	const double baseline = double(y + f.ascent());
+	const double boldWidth = f.bold ? std::max(1.0, f.em / 16.0) : 0.0;
+	// The coverage of the box the glyph can touch.
+	const int x0 = int(std::floor(left)), y0 = int(std::floor(baseline - font::ASCENT_ROWS * rowHeight));
+	const int x1 = int(std::ceil(left + ink + boldWidth)), y1 = int(std::ceil(baseline + (font::GLYPH_ROWS - font::ASCENT_ROWS) * descentRow));
+	const int w = std::max(0, x1 - x0), h = std::max(0, y1 - y0);
+	std::vector<double> coverage;
+	try
+	{
+		coverage.assign(size_t(w) * size_t(h), 0.0);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return false;
+	}
+	for (int row = 0; row < font::GLYPH_ROWS; ++row)
+		for (int col = first; col <= last; ++col)
+		{
+			if (!(g[row] & (0x10 >> col)))
+				continue;
+			const double cx0 = left + (col - first) * columnWidth, cx1 = cx0 + columnWidth + boldWidth;
+			const double cy0 = row < font::ASCENT_ROWS ? baseline - (font::ASCENT_ROWS - row) * rowHeight
+				: baseline + (row - font::ASCENT_ROWS) * descentRow;
+			const double cy1 = cy0 + (row < font::ASCENT_ROWS ? rowHeight : descentRow);
+			for (int py = int(std::floor(cy0)); py < int(std::ceil(cy1)); ++py)
+				for (int px = int(std::floor(cx0)); px < int(std::ceil(cx1)); ++px)
+				{
+					const double ox = std::min(cx1, px + 1.0) - std::max(cx0, double(px));
+					const double oy = std::min(cy1, py + 1.0) - std::max(cy0, double(py));
+					if (ox > 0 && oy > 0 && px >= x0 && px < x1 && py >= y0 && py < y1)
+						coverage[size_t(py - y0) * size_t(w) + size_t(px - x0)] += ox * oy;
+				}
+		}
+	for (int py = 0; py < h; ++py)
+		for (int px = 0; px < w; ++px)
+		{
+			const double c = std::min(1.0, coverage[size_t(py) * size_t(w) + size_t(px)]);
+			if (c > 0.0)
+				blend(b, x0 + px, y0 + py, color, c, clip);
+		}
+	return true;
 }
 
 } // namespace
@@ -230,6 +309,11 @@ void deviceGammaRamp(uint16_t out[3][256], uint32_t *setCount)
 		*setCount = g_gammaSets;
 }
 
+bool glyphPixel(uint32_t ch, int col, int row)
+{
+	return col >= 0 && col < font::GLYPH_WIDTH && row >= 0 && row < font::GLYPH_ROWS && (font::glyph(ch)[row] & (0x10 >> col)) != 0;
+}
+
 uint32_t gdiObjectCount()
 {
 	std::lock_guard<std::mutex> lock(g_gdiMutex);
@@ -244,12 +328,17 @@ HFONT CreateFontA(int height, int width, int, int, int weight, DWORD italic, DWO
 	Font *f = new (std::nothrow) Font;
 	if (!f)
 		return nullptr;
-	// Negative: the character (em) height, 9 font rows; positive: the cell
-	// height, 10 rows; 0: the default (20 pixels a cell).
-	f->scaleY = height < 0 ? roundedScale(-long(height), 9) : height > 0 ? roundedScale(height, 10) : 2;
-	f->scaleX = width > 0 ? roundedScale(width, 6) : f->scaleY;
+	// Negative: the character (em) height; positive: the cell height (the
+	// em's ascent and descent); 0: the default (16 pixels, 12 points). A
+	// width is the average character width (tmAveCharWidth): the horizontal
+	// em from it.
 	f->weight = weight > 0 ? weight : FW_NORMAL;
 	f->bold = f->weight >= FW_SEMIBOLD ? 1 : 0;
+	const long em = height < 0 ? -long(height)
+		: height > 0 ? std::lround(double(height) * font::EM_UNITS / (font::ASCENT_UNITS + font::DESCENT_UNITS)) : 16;
+	f->em = int(std::min(2048L, std::max(1L, em)));
+	f->hem = width > 0 ? double(width) * font::EM_UNITS / (f->bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS) : double(f->em);
+	f->hem = std::min(4096.0, std::max(1.0, f->hem));
 	f->italic = italic ? 1 : 0;
 	f->charSet = BYTE(charSet);
 	try
@@ -368,11 +457,11 @@ BOOL GetTextMetricsA(HDC dc, LPTEXTMETRICA tm)
 	std::memset(tm, 0, sizeof(*tm));
 	tm->tmHeight = f.height();
 	tm->tmAscent = f.ascent();
-	tm->tmDescent = f.height() - f.ascent();
-	tm->tmInternalLeading = f.scaleY;
+	tm->tmDescent = f.descent();
+	tm->tmInternalLeading = std::max<LONG>(0, f.height() - f.em);
 	tm->tmExternalLeading = 0;
-	tm->tmAveCharWidth = f.advance();
-	tm->tmMaxCharWidth = f.advance();
+	tm->tmAveCharWidth = f.averageWidth();
+	tm->tmMaxCharWidth = f.maxWidth();
 	tm->tmWeight = f.weight;
 	tm->tmOverhang = 0;
 	tm->tmDigitizedAspectX = 96;
@@ -382,7 +471,7 @@ BOOL GetTextMetricsA(HDC dc, LPTEXTMETRICA tm)
 	tm->tmDefaultChar = 0x7f;	// the box
 	tm->tmBreakChar = 0x20;
 	tm->tmItalic = f.italic;
-	tm->tmPitchAndFamily = 0;	// fixed pitch (the TMPF_FIXED_PITCH bit clear)
+	tm->tmPitchAndFamily = 0x01 | 0x20;	// variable pitch (TMPF_FIXED_PITCH set: GDI's inverted sense), FF_SWISS
 	tm->tmCharSet = f.charSet;
 	return TRUE;
 }
@@ -477,7 +566,7 @@ BOOL ExtTextOutW(HDC dc, int x, int y, UINT options, CONST RECT *rect, const wch
 		fill(b, *rect, d->bkColor, nullptr);
 	int width = 0;
 	for (UINT i = 0; i < count; ++i)
-		width += dx ? dx[i] : f.advance();
+		width += dx ? dx[i] : f.advance(uint32_t(string[i]));
 	if (d->bkMode == OPAQUE && count > 0)
 	{
 		const RECT box = { x, y, x + width, y + f.height() };
@@ -486,8 +575,9 @@ BOOL ExtTextOutW(HDC dc, int x, int y, UINT options, CONST RECT *rect, const wch
 	int pen = x;
 	for (UINT i = 0; i < count; ++i)
 	{
-		drawGlyph(b, f, uint32_t(string[i]), pen, y, d->textColor, clip);
-		pen += dx ? dx[i] : f.advance();
+		if (!drawGlyph(b, f, uint32_t(string[i]), pen, y, d->textColor, clip))
+			return FALSE;
+		pen += dx ? dx[i] : f.advance(uint32_t(string[i]));
 	}
 	return TRUE;
 }
@@ -498,7 +588,10 @@ BOOL GetTextExtentPoint32W(HDC dc, const wchar_t *string, int count, LPSIZE size
 	const Dc *d = find<Dc>(dc, Kind::Dc);
 	if (!d || !size || count < 0 || (count > 0 && !string))
 		return FALSE;
-	size->cx = LONG(count) * d->font->advance();
+	LONG width = 0;
+	for (int i = 0; i < count; ++i)
+		width += d->font->advance(uint32_t(string[i]));
+	size->cx = width;
 	size->cy = d->font->height();
 	return TRUE;
 }

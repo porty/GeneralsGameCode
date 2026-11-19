@@ -15,7 +15,9 @@
 #include "D3D8Shim/Window.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <ctime>
 #include <sys/time.h>
 #include <string>
@@ -264,102 +266,198 @@ Dib makeDib(int width, int height, int bitCount)
 	return d;
 }
 
-/// The batch 35 review's surviving GDI mutants: every glyph pixel against
-/// the reference table, the bold column, bottom-up sections, the 32-bit
-/// alpha byte, positive heights, the OPAQUE box.
+/// The text the shim draws (batch 39: Arial's metrics; before, a fixed
+/// six-column advance scaled by whole pixels): GDI's metrics and extents
+/// pinned to Arial's numbers, each glyph inside its advance and cell, its
+/// shape where its rows fall, grey coverage at the edges, bold heavier,
+/// bottom-up sections, the 32-bit alpha byte, positive heights, the OPAQUE
+/// box (the batch 35 review's GDI mutants' checks, on the new layout).
 void gdiExact()
 {
 	const uint32_t objectsBefore = d3d8shim::gdiObjectCount();
 	const HDC dc = CreateCompatibleDC(nullptr);
-	const HFONT font = CreateFontA(-9, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
-	// A 32-bit top-down section larger than a cell (8 x 12): OPAQUE fills
-	// the cell box only (advance 6 x height 10), white text on black.
-	Dib d = makeDib(8, -12, 32);
-	const HGDIOBJ oldBitmap = SelectObject(dc, d.bitmap);
+	// The engine's 12-point Arial at 96 dpi: a 16-pixel em.
+	const HFONT font = CreateFontA(-16, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	const HFONT bold = CreateFontA(-16, 0, 0, 0, FW_BOLD, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	const HFONT cell = CreateFontA(18, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	// FontCharsClass's "Generals" font: Arial, the average width 0.4 em.
+	const HFONT narrow = CreateFontA(-16, 6, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Generals");
+	TEXTMETRICA tm = {};
 	const HGDIOBJ oldFont = SelectObject(dc, font);
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 18 && tm.tmAscent == 15 && tm.tmDescent == 3 && tm.tmInternalLeading == 2
+		&& tm.tmAveCharWidth == 7 && tm.tmMaxCharWidth == 16 && (tm.tmPitchAndFamily & 1) != 0,
+		"Arial at a 16-pixel em: cell 18 (ascent 15, descent 3, leading 2), average width 7, widest 16 ('@'), variable pitch");
+	SIZE ext = {};
+	const auto extent = [&](const wchar_t *text) {
+		ext.cx = ext.cy = -1;
+		GetTextExtentPoint32W(dc, text, int(std::wcslen(text)), &ext);
+		return int(ext.cx);
+	};
+	// Arial's advances (thousandths of the em) times 16, each rounded:
+	// H 722 -> 12, e 556 -> 9, l 222 -> 4, o 556 -> 9; i 222 -> 4, m 833 -> 13, W 944 -> 15.
+	check(extent(L"Hello") == 38 && ext.cy == 18 && extent(L"i") == 4 && extent(L"m") == 13 && extent(L"W") == 15,
+		"advances are Arial's: \"Hello\" 38 pixels, i 4, m 13, W 15 (were 60, 12, 12, 12)");
+	// The options menu's label that ran into the next column (batch 38).
+	check(extent(L"Alternate Mouse Setup") == 162, "\"Alternate Mouse Setup\" 162 pixels at 12 points (was 252: 12 for each character)");
+	// Every advance at a 1000-pixel em is the table's: Helvetica's widths
+	// (Adobe's Core 14 AFM files, Arial's widths), written out here apart
+	// from the shim's table.
+	{
+		static const char *const kWidths[2] = {
+			"278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 "
+			"1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 "
+			"333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584",
+			"278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 "
+			"975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 "
+			"333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584",
+		};
+		int wrongWidths = 0;
+		std::string firstWrong;
+		for (int b = 0; b < 2; ++b)
+		{
+			const HFONT big = CreateFontA(-1000, 0, 0, 0, b ? FW_BOLD : FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+			SelectObject(dc, big);
+			const char *w = kWidths[b];
+			for (int ch = 0x20; ch < 0x7f; ++ch)
+			{
+				char *end = nullptr;
+				const long want = std::strtol(w, &end, 10);
+				w = end;
+				const wchar_t one[2] = { wchar_t(ch), 0 };
+				if (extent(one) != want && !wrongWidths++)
+					firstWrong = std::string(b ? "bold " : "") + "'" + char(ch) + "' " + std::to_string(ext.cx) + " not " + std::to_string(want);
+			}
+			SelectObject(dc, font);
+			DeleteObject(big);
+		}
+		check(wrongWidths == 0, "every advance ' ' to '~', regular and bold, is Arial's (Helvetica's AFM widths) at a 1000-pixel em" +
+			(wrongWidths ? ": first wrong " + firstWrong : std::string()));
+	}
+	SelectObject(dc, bold);
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 18 && tm.tmAveCharWidth == 8 && tm.tmMaxCharWidth == 16 && tm.tmWeight == FW_BOLD,
+		"bold: the same cell, average width 8");
+	// Bold: H 722 -> 12, e 556 -> 9, l 278 -> 4, o 611 -> 10.
+	check(extent(L"Hello") == 39, "bold advances are Arial Bold's: \"Hello\" 39");
+	SelectObject(dc, cell);
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 18 && tm.tmAscent == 15, "a positive height is the cell's: 18 is the 16-pixel em's");
+	SelectObject(dc, narrow);
+	// The horizontal em 6 x 2048 / 904 = 13.6: H 722 -> 10.
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 18 && tm.tmAveCharWidth == 6 && extent(L"H") == 10,
+		"a width asked for is the average character width: 6, H 10 at the same height");
+
+	// Drawing: each character white on black into a sentinel-filled 32-bit
+	// top-down section, OPAQUE: inside its box (the advance by the cell)
+	// only; its rows where the glyph's fall.
+	SelectObject(dc, font);
+	Dib d = makeDib(24, -22, 32);
+	const HGDIOBJ oldBitmap = SelectObject(dc, d.bitmap);
 	SetBkColor(dc, RGB(0, 0, 0));
 	SetTextColor(dc, RGB(255, 255, 255));
-	int wrong = 0, wrongAlpha = 0, wrongBox = 0;
+	const auto pixel = [&](const Dib &dib, int x, int y) { return dib.bits + y * dib.stride + x * 4; };
+	int outside = 0, alpha = 0, empty = 0, faint = 0, grey = 0;
 	std::string first;
 	for (int ch = 0x20; ch < 0x7f; ++ch)
 	{
-		std::memset(d.bits, 0x55, size_t(d.stride) * 12);
+		std::memset(d.bits, 0x55, size_t(d.stride) * 22);
 		const wchar_t c = wchar_t(ch);
 		ExtTextOutW(dc, 0, 0, 0, nullptr, &c, 1, nullptr);
-		for (int y = 0; y < 12; ++y)
-			for (int x = 0; x < 8; ++x)
+		const wchar_t one[2] = { c, 0 };
+		const int advance = extent(one);
+		int full = 0, inked = 0;
+		for (int y = 0; y < 22; ++y)
+			for (int x = 0; x < 24; ++x)
 			{
-				const uint8_t *p = d.bits + y * d.stride + x * 4;
-				if (x >= 6 || y >= 10)
+				const uint8_t *p = pixel(d, x, y);
+				if (x >= advance || y >= 18)
 				{
-					wrongBox += p[0] != 0x55 || p[1] != 0x55 || p[2] != 0x55 || p[3] != 0x55;
+					if (p[0] != 0x55 || p[1] != 0x55 || p[2] != 0x55 || p[3] != 0x55)
+						if (!outside++)
+							first = std::string("'") + char(ch) + "' at (" + std::to_string(x) + ", " + std::to_string(y) + ")";
 					continue;
 				}
-				const uint8_t v = fontPixel(ch, x, y - 1) ? 255 : 0;
-				if (p[0] != v || p[1] != v || p[2] != v)
-				{
-					if (!wrong++)
-						first = std::string("'") + char(ch) + "' at (" + std::to_string(x) + ", " + std::to_string(y) + ")";
-				}
-				wrongAlpha += p[3] != 0;
+				alpha += p[3] != 0;
+				full += p[0] >= 192;
+				inked += p[0] != 0;
+				grey += p[0] > 0 && p[0] < 255 && p[0] == p[1] && p[1] == p[2];
 			}
-	}
-	check(wrong == 0, "every glyph ' ' to '~' pixel for pixel against the reference table" + (wrong ? ": first wrong " + first : std::string()));
-	check(wrongAlpha == 0, "a 32-bit section's fourth byte is 0 where text or background is drawn");
-	check(wrongBox == 0, "OPAQUE fills the cell box only (one advance by the cell height), nothing beyond it");
-	// Bold: each set column also covers the next (GDI's simulated bold), advance 7.
-	const HFONT bold = CreateFontA(-9, 0, 0, 0, FW_BOLD, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
-	SelectObject(dc, bold);
-	std::memset(d.bits, 0x55, size_t(d.stride) * 12);
-	const wchar_t B = L'B';
-	ExtTextOutW(dc, 0, 0, 0, nullptr, &B, 1, nullptr);
-	bool boldOk = true;
-	for (int y = 0; y < 10; ++y)
-		for (int x = 0; x < 8; ++x)
+		if (ch != ' ')
 		{
-			const uint8_t *p = d.bits + y * d.stride + x * 4;
-			const uint8_t v = fontPixel('B', x, y - 1) || fontPixel('B', x - 1, y - 1) ? 255 : 0;
-			boldOk = boldOk && (x < 7 ? p[0] == v && p[1] == v && p[2] == v : p[0] == 0x55);
+			empty += inked == 0;
+			faint += full == 0;
 		}
-	check(boldOk, "bold 'B': every set pixel also covers the column to its right; the box 7 wide");
-	// Heights: positive is the cell (10 rows), negative the character (9).
-	TEXTMETRICA tm = {};
-	const HFONT cell14 = CreateFontA(14, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
-	const HFONT char14 = CreateFontA(-14, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
-	SelectObject(dc, cell14);
-	const bool cell = GetTextMetricsA(dc, &tm) && tm.tmHeight == 10;
-	SelectObject(dc, char14);
-	check(cell && GetTextMetricsA(dc, &tm) && tm.tmHeight == 20,
-		"a positive height is the cell's (14 / 10 rows: scale 1), a negative one the character's (14 / 9 rows: scale 2)");
-	// A bottom-up 24-bit section: the first row in memory is the bottom one.
+	}
+	int tableWrong = 0;
+	for (int ch = 0x20; ch < 0x7f; ++ch)
+		for (int row = 0; row < 9; ++row)
+			for (int col = 0; col < 5; ++col)
+				tableWrong += d3d8shim::glyphPixel(uint32_t(ch), col, row) != fontPixel(ch, col, row);
+	check(tableWrong == 0, "every glyph ' ' to '~' pixel for pixel against the reference table (" + std::to_string(tableWrong) + " wrong)");
+	check(outside == 0, "every glyph ' ' to '~' stays in its box, the advance by the cell (OPAQUE fills just that)" +
+		(outside ? ": first outside " + first : std::string()));
+	check(alpha == 0, "a 32-bit section's fourth byte is 0 where text or background is drawn");
+	check(empty == 0 && faint == 0, "every glyph but the space is drawn, each with pixels at three quarters' coverage or more");
+	check(grey > 0, "edges are grey (area coverage, as ANTIALIASED_QUALITY): white text's partial pixels are equal in B, G and R");
+	// 'A' (".###. #...# #...# #...# ##### #...# #...#"): the baseline at 15,
+	// rows of 16 x 1467 / 2048 / 7 = 1.64 pixels from 15 - 7 x 1.64 = 3.5;
+	// its five columns over 0.82 x 11 = 9 pixels from 1. The bar (glyph row 4,
+	// pixels 10.1-11.7, most of 10) crosses the middle (x 5), the row above
+	// (8.4-10.1) does not; the top (row 0, 3.5-5.1) has the middle, not the
+	// sides.
+	const wchar_t A = L'A';
+	std::memset(d.bits, 0x55, size_t(d.stride) * 22);
+	ExtTextOutW(dc, 0, 0, 0, nullptr, &A, 1, nullptr);
+	std::string rows;
+	for (int y = 0; y < 18; ++y)
+	{
+		for (int x = 0; x < 11; ++x)
+			rows += pixel(d, x, y)[0] >= 192 ? '#' : pixel(d, x, y)[0] > 0 ? '+' : '.';
+		rows += ' ';
+	}
+	const bool shape = pixel(d, 5, 10)[0] >= 192 && pixel(d, 5, 9)[0] == 0 && pixel(d, 5, 4)[0] >= 192 && pixel(d, 1, 4)[0] < 64
+		&& pixel(d, 1, 12)[0] >= 192 && pixel(d, 9, 12)[0] >= 128 && pixel(d, 5, 2)[0] == 0 && pixel(d, 5, 16)[0] == 0;
+	check(shape, "'A' where its rows fall: the bar across the middle, the gap above it, the apex, the legs, nothing above or below: " + rows);
+	// Bold covers more than regular ('B', the same advance in both).
+	const wchar_t B = L'B';
+	const auto ink = [&](HFONT f) {
+		SelectObject(dc, f);
+		std::memset(d.bits, 0x55, size_t(d.stride) * 22);
+		ExtTextOutW(dc, 0, 0, 0, nullptr, &B, 1, nullptr);
+		long sum = 0;
+		for (int y = 0; y < 18; ++y)
+			for (int x = 0; x < 24; ++x)
+				sum += pixel(d, x, y)[0] == 0x55 ? 0 : pixel(d, x, y)[0];
+		return sum;
+	};
+	const long regularInk = ink(font), boldInk = ink(bold);
+	check(boldInk > regularInk * 5 / 4, "bold 'B' is heavier (simulated bold): " + std::to_string(boldInk) + " vs " + std::to_string(regularInk));
+	// A bottom-up 24-bit section holds the same rows, the first in memory the bottom one.
 	SelectObject(dc, font);
-	Dib up = makeDib(6, 10, 24);
+	std::memset(d.bits, 0x55, size_t(d.stride) * 22);
+	ExtTextOutW(dc, 0, 0, 0, nullptr, &B, 1, nullptr);
+	Dib up = makeDib(24, 22, 24);
 	SelectObject(dc, up.bitmap);
-	std::memset(up.bits, 0x55, size_t(up.stride) * 10);
+	std::memset(up.bits, 0x55, size_t(up.stride) * 22);
 	ExtTextOutW(dc, 0, 0, 0, nullptr, &B, 1, nullptr);
 	bool upOk = true;
-	for (int y = 0; y < 10; ++y)
-		for (int x = 0; x < 6; ++x)
+	for (int y = 0; y < 22; ++y)
+		for (int x = 0; x < 24; ++x)
 		{
-			const uint8_t *p = up.bits + (9 - y) * up.stride + x * 3;
-			const uint8_t v = fontPixel('B', x, y - 1) ? 255 : 0;
-			upOk = upOk && p[0] == v && p[1] == v && p[2] == v;
+			const uint8_t *q = up.bits + (21 - y) * up.stride + x * 3;
+			upOk = upOk && q[0] == pixel(d, x, y)[0] && q[1] == pixel(d, x, y)[1] && q[2] == pixel(d, x, y)[2];
 		}
-	check(upOk, "a bottom-up section: glyph row y at memory row height - 1 - y");
+	check(upOk, "a bottom-up section: row y at memory row height - 1 - y, the same pixels as top-down");
 	SelectObject(dc, oldBitmap);
 	SelectObject(dc, oldFont);
 	DeleteObject(d.bitmap);
 	DeleteObject(up.bitmap);
 	DeleteObject(font);
 	DeleteObject(bold);
-	DeleteObject(cell14);
-	DeleteObject(char14);
+	DeleteObject(cell);
+	DeleteObject(narrow);
 	DeleteDC(dc);
 	check(d3d8shim::gdiObjectCount() == objectsBefore, "gdiExact frees what it made");
 }
 
-/// The glyph rows of 'A' (BitmapFont.cpp) as the DIB shows them at scale 1.
-const char *const kA[9] = { ".###.", "#...#", "#...#", "#...#", "#####", "#...#", "#...#", ".....", "....." };
 
 void gdi()
 {
@@ -367,7 +465,7 @@ void gdi()
 	const HDC screen = GetDC(nullptr);
 	check(screen != nullptr, "GetDC(null): the screen");
 	check(GetDC(reinterpret_cast<HWND>(uintptr_t(0x7))) == nullptr, "GetDC of an unknown window fails");
-	// FontCharsClass::Create_GDI_Font's sequence, at a 9-pixel character height (scale 1).
+	// FontCharsClass::Create_GDI_Font's sequence, at a 9-pixel character height.
 	const HFONT font = CreateFontA(-9, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
 		ANTIALIASED_QUALITY, VARIABLE_PITCH, "Arial");
 	const HDC dc = CreateCompatibleDC(screen);
@@ -376,8 +474,8 @@ void gdi()
 	check(oldFont != nullptr, "SelectObject returns the DC's stock font");
 	TEXTMETRICA tm = {};
 	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 10 && tm.tmAscent == 8 && tm.tmDescent == 2 && tm.tmInternalLeading == 1
-		&& tm.tmMaxCharWidth == 6 && tm.tmAveCharWidth == 6 && tm.tmOverhang == 0 && tm.tmWeight == FW_NORMAL,
-		"metrics at scale 1: cell 10 rows (1 leading + 9), ascent 8, advance 6");
+		&& tm.tmMaxCharWidth == 9 && tm.tmAveCharWidth == 4 && tm.tmOverhang == 0 && tm.tmWeight == FW_NORMAL,
+		"Arial's metrics at a 9-pixel em: cell 10 (ascent 8, descent 2, leading 1), average width 4, widest 9");
 	BITMAPINFOHEADER bi = {};
 	bi.biSize = sizeof(bi);
 	bi.biWidth = 13;	// a 39-byte row padded to 40
@@ -399,21 +497,31 @@ void gdi()
 	const RECT all = { 0, 0, 13, 10 };
 	const wchar_t A = L'A';
 	check(ExtTextOutW(dc, 1, 0, ETO_OPAQUE, &all, &A, 1, nullptr), "ExtTextOutW");
-	bool exact = true;
+	// 'A' advances 667 / 1000 x 9 = 6 pixels: drawn in columns 1-6 only.
+	int inside = 0, outsideAdvance = 0;
 	for (int y = 0; y < 10; ++y)
 		for (int x = 0; x < 13; ++x)
 		{
-			// Row 0 is the leading; glyph row r at y = 1 + r; columns 1..5.
-			const bool on = y >= 1 && x >= 1 && x <= 5 && kA[y - 1][x - 1] == '#';
 			const uint8_t *p = bits + y * 40 + x * 3;
-			exact = exact && p[0] == (on ? 255 : 0) && p[1] == (on ? 255 : 0) && p[2] == (on ? 255 : 0);
+			if (x >= 1 && x < 7)
+				inside += p[0] >= 192 && p[0] == p[1] && p[1] == p[2];
+			else
+				outsideAdvance += p[0] != 0 || p[1] != 0 || p[2] != 0;
 		}
-	check(exact, "'A' is drawn pixel for pixel, white on the opaque black background, row padding untouched");
+	std::string drawn;
+	for (int y = 0; y < 10; ++y)
+	{
+		for (int x = 0; x < 13; ++x)
+			drawn += bits[y * 40 + x * 3] >= 192 ? '#' : bits[y * 40 + x * 3] > 0 ? '+' : '.';
+		drawn += ' ';
+	}
+	check(inside >= 8 && outsideAdvance == 0, "'A' is drawn white in its advance (columns 1-6) on the opaque black background, nothing beside it: "
+		+ drawn);
 	check(bits[39] == 0x77, "the row's padding byte is not written");
 	SIZE ext = {};
 	check(GetTextExtentPoint32W(dc, &A, 1, &ext) && ext.cx == 6 && ext.cy == 10, "GetTextExtentPoint32W: one advance, the cell height");
 	const wchar_t two[2] = { L'i', 0x263a };
-	check(GetTextExtentPoint32W(dc, two, 2, &ext) && ext.cx == 12, "a character outside the font has the same advance (the box)");
+	check(GetTextExtentPoint32W(dc, two, 2, &ext) && ext.cx == 7, "i advances 2, a character outside the font a digit's 5 (the box)");
 	// Colours: text red on blue, transparent background, clipped to a rectangle.
 	std::memset(bits, 0, 40 * 10);
 	SetTextColor(dc, RGB(255, 0, 0));
@@ -422,22 +530,25 @@ void gdi()
 	const RECT clip = { 0, 0, 3, 10 };
 	check(ExtTextOutW(dc, 0, 0, ETO_CLIPPED, &clip, &A, 1, nullptr), "ExtTextOutW, clipped and transparent");
 	bool clipped = true;
+	int red = 0;
 	for (int y = 0; y < 10; ++y)
 		for (int x = 0; x < 13; ++x)
 		{
-			const bool on = y >= 1 && x < 3 && kA[y - 1][x] == '#';
 			const uint8_t *p = bits + y * 40 + x * 3;
-			clipped = clipped && p[0] == 0 && p[1] == 0 && p[2] == (on ? 255 : 0);	// BGR: red is the third byte
+			// BGR: red is the third byte; the background (0) stays where no text is.
+			clipped = clipped && p[0] == 0 && p[1] == 0 && (x < 3 || p[2] == 0);
+			red += p[2] != 0;
 		}
+	clipped = clipped && red > 0;
 	check(clipped, "TRANSPARENT leaves the background, ETO_CLIPPED clips, colours land as BGR");
 	// Scale and bold: a 20-pixel cell (scale 2) at bold weight.
 	const HFONT bold = CreateFontA(20, 0, 0, 0, FW_BOLD, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
 	SelectObject(dc, bold);
-	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 20 && tm.tmAscent == 16 && tm.tmMaxCharWidth == 13 && tm.tmWeight == FW_BOLD,
-		"a 20-pixel bold font: scale 2, advance 12 + 1 for the bold column");
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 20 && tm.tmAscent == 16 && tm.tmMaxCharWidth == 18 && tm.tmWeight == FW_BOLD,
+		"a 20-pixel bold cell: the 18-pixel em (ascent 16), Arial Bold's widest 975 / 1000 x 18");
 	const HFONT narrow = CreateFontA(-18, 6, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Generals");
 	SelectObject(dc, narrow);
-	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 20 && tm.tmAveCharWidth == 6, "a width asked for scales the columns on their own");
+	check(GetTextMetricsA(dc, &tm) && tm.tmHeight == 20 && tm.tmAveCharWidth == 6, "a width asked for is the average width, the height apart");
 	// Lifetimes.
 	check(!DeleteObject(narrow), "a font selected into a DC is not deleted");
 	check(SelectObject(dc, oldFont) == reinterpret_cast<HGDIOBJ>(narrow) && DeleteObject(narrow) && DeleteObject(bold), "deleted once deselected");

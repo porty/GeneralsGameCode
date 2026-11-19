@@ -173,6 +173,62 @@ bool hasGlyph(uint32_t ch)
 	return ch >= 0x20 && ch <= 0x7e;
 }
 
+bool inkColumns(uint32_t ch, int &first, int &last)
+{
+	const uint8_t *g = glyph(ch);
+	uint8_t any = 0;
+	for (int row = 0; row < GLYPH_ROWS; ++row)
+		any |= g[row];
+	if (any == 0)
+		return false;
+	first = 0;
+	while (!(any & (0x10 >> first)))
+		++first;
+	last = GLYPH_WIDTH - 1;
+	while (!(any & (0x10 >> last)))
+		--last;
+	return true;
+}
+
+namespace
+{
+
+// ' ' (0x20) to '~' (0x7e): Helvetica's and Helvetica-Bold's advance widths
+// (the Adobe Core 14 AFM files), which Arial's are.
+const short kAdvance[2][95] = {
+	{
+		278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,	// ' ' to '/'
+		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,	// '0' to '?'
+		1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,	// '@' to 'O'
+		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,	// 'P' to '_'
+		333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,	// '`' to 'o'
+		556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,		// 'p' to '~'
+	},
+	{
+		278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+		975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+		333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+		611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+	},
+};
+
+} // namespace
+
+int advanceUnits(uint32_t ch, bool bold)
+{
+	return hasGlyph(ch) ? kAdvance[bold ? 1 : 0][ch - 0x20] : 556;
+}
+
+int maxAdvanceUnits(bool bold)
+{
+	int m = 0;
+	for (short a : kAdvance[bold ? 1 : 0])
+		m = a > m ? a : m;
+	return m;
+}
+
 const uint8_t *glyph(uint32_t ch)
 {
 	return table().glyphs[hasGlyph(ch) ? ch - 0x20 : 95];

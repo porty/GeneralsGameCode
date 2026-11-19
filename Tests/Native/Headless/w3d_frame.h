@@ -4,6 +4,10 @@
 // Compiled like the game engine.
 #pragma once
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 #include <string>
 
 namespace w3dframe
@@ -51,6 +55,20 @@ int checkFrame();
 /// typed: one character; backspace edits), a
 /// resize reaching the HWND, focus lost ignoring motion. Returns the failures.
 int checkInput();
+
+/// The cursor (w3d_input.cpp; after checkInput): the native W3D mouse
+/// decoded every .ANI file Mouse.ini names; on SDL's offscreen driver it
+/// draws the cursor into the frame: over the ground, a unit, the ground with
+/// the dozer selected and the control bar, the engine's cursor (NORMAL /
+/// ARROW, SELECTING, MOVETO, ARROW) is drawn with its hot spot on the pushed
+/// mouse position, its opaque pixels found in the frame there (not with the
+/// mouse away); hidden when invisible; in the OS display SDL's cursor is that
+/// file's. Returns the failures.
+int checkCursor();
+
+/// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the
+/// driver's RTS_HEADLESS_RUN_DIR names). False when not written.
+bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);
 
 /// WinMain's WM_CLOSE through SDL: no quit request so far; then an
 /// SDL_EVENT_QUIT pushed and the engine's serviceWindowsOS run: the engine

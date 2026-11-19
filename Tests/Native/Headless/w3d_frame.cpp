@@ -679,6 +679,12 @@ int checkFrame()
 	return s_failures;
 }
 
+bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h)
+{
+	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
+	return writePng(std::string(runDir ? runDir : ".") + "/" + name, rgba, w, h);
+}
+
 int checkQuit()
 {
 	s_failures = 0;

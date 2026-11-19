@@ -11,7 +11,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  # shim's GL window), compiled like the device library (its include
  # directories, the shim's first, and definitions; the libraries it links but
  # the one carrying the device's own sources).
- add_library(native_w3d_device_zh OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp)
+ add_library(native_w3d_device_zh OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp
+  ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMouse.cpp
+  ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp)
  foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
   set_property(TARGET native_w3d_device_zh APPEND PROPERTY ${property} $<TARGET_PROPERTY:z_gameenginedevice,${property}>)
  endforeach()

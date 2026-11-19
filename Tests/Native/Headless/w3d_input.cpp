@@ -11,6 +11,7 @@
 #include "w3d_frame.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "SDL3Device/GameClient/SDL3Window.h"
+#include "W3DNativeDevice/W3DNativeMouse.h"
 
 #include "Common/GameEngine.h"
 #include "Common/NameKeyGenerator.h"
@@ -240,6 +241,33 @@ std::string selectionText()
 	return s.empty() ? "nothing" : s;
 }
 
+/// How well the cursor image's opaque pixels appear in a frame at (X0, Y0):
+/// the share of them (inside the screen) within 12 per channel.
+double cursorMatch(const std::vector<uint8_t> &frame, int width, int height, const w3dnative::CursorImage &image, int x0, int y0, int *opaque)
+{
+	int n = 0, matched = 0;
+	for (int y = 0; y < image.height; ++y)
+		for (int x = 0; x < image.width; ++x)
+		{
+			const uint8_t *c = &image.rgba[(size_t(y) * image.width + x) * 4];
+			const int sx = x0 + x, sy = y0 + y;
+			if (c[3] != 255 || sx < 0 || sy < 0 || sx >= width || sy >= height)
+				continue;
+			++n;
+			const uint8_t *f = &frame[(size_t(sy) * width + sx) * 4];
+			if (std::abs(f[0] - c[0]) <= 12 && std::abs(f[1] - c[1]) <= 12 && std::abs(f[2] - c[2]) <= 12)
+				++matched;
+		}
+	if (opaque)
+		*opaque = n;
+	return n ? double(matched) / n : 0.0;
+}
+
+const char *cursorName(Mouse::MouseCursor c)
+{
+	return c >= Mouse::FIRST_CURSOR && c < Mouse::NUM_MOUSE_CURSORS && TheMouse ? TheMouse->m_cursorInfo[c].cursorName.str() : "none";
+}
+
 } // namespace
 
 int checkInput()
@@ -440,6 +468,125 @@ int checkInput()
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
 		frames(2);
 	}
+	return s_failures;
+}
+
+int checkCursor()
+{
+	s_failures = 0;
+	W3DNativeMouse *mouse = dynamic_cast<W3DNativeMouse *>(TheMouse);
+	check(mouse != nullptr, "the engine's mouse is the native W3D mouse (W3DGameClient.h's shadow)");
+	if (!mouse || !TheTacticalView || !TheInGameUI)
+		return s_failures;
+	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
+	int expected = 0;
+	for (int c = Mouse::FIRST_CURSOR; c < Mouse::NUM_MOUSE_CURSORS; ++c)
+		if (!mouse->m_cursorInfo[c].textureName.isEmpty())
+			expected += mouse->m_cursorInfo[c].numDirections > 1 ? mouse->m_cursorInfo[c].numDirections : 1;
+	check(expected > 30 && mouse->getFilesLoaded() == expected && mouse->getFilesFailed() == 0,
+		fmt("every cursor file Mouse.ini names decodes (Data\\Cursors, .ANI): %d of %d, %d failed", mouse->getFilesLoaded(), expected,
+			mouse->getFilesFailed()));
+	check(mouse->getDisplay() == W3DNativeMouse::DISPLAY_DRAWN, "SDL's offscreen driver (no OS cursor): the cursor is drawn into the frame");
+
+	// The camera back over the base, nothing selected, the window focused.
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
+	Object *dozer = localObjectOfKind(KINDOF_DOZER);
+	Object *base = localObjectOfKind(KINDOF_COMMANDCENTER);
+	if (base)
+		TheTacticalView->lookAt(base->getPosition());
+	TheInGameUI->deselectAllDrawables();
+	frames(3);
+	ICoord2D dozerAt = { 0, 0 };
+	const bool dozerOnScreen = dozer && screenOf(dozer, dozerAt);
+	check(dozerOnScreen && TheMouse->getVisibility(), fmt("the dozer on screen again (%d, %d), the mouse visible", dozerAt.x, dozerAt.y));
+	if (!dozerOnScreen)
+		return s_failures;
+
+	struct Probe
+	{
+		const char *where;
+		float x, y;
+		bool selectDozer;
+	};
+	const Probe probes[] = {
+		{ "the ground, nothing selected", float(width) * 0.8f, float(height) * 0.15f, false },
+		{ "the dozer, nothing selected", float(dozerAt.x), float(dozerAt.y), false },
+		{ "the ground, the dozer selected", float(width) * 0.8f, float(height) * 0.15f, true },
+		{ "the control bar, the dozer selected", float(width) * 0.5f, float(height) * 0.95f, true },
+	};
+	std::vector<Mouse::MouseCursor> seen;
+	const w3dnative::CursorImage *firstImage = nullptr;
+	bool imagesDiffer = false;
+	for (const Probe &p : probes)
+	{
+		if (p.selectDozer && TheInGameUI->getSelectCount() == 0)
+		{
+			pushMotion(float(dozerAt.x), float(dozerAt.y));
+			pushButton(SDL_BUTTON_LEFT, true, float(dozerAt.x), float(dozerAt.y));
+			pushButton(SDL_BUTTON_LEFT, false, float(dozerAt.x), float(dozerAt.y));
+			frames(3);
+		}
+		// The frame without the cursor there (the mouse elsewhere), then with it.
+		const float awayX = p.x < width / 2 ? p.x + 200.0f : p.x - 200.0f;
+		pushMotion(awayX, p.y);
+		frames(3);
+		const std::vector<uint8_t> away = grab();
+		// (The engine's mouse-over hint, which picks the cursor over a unit,
+		// comes a few frames after the mouse stopped.)
+		pushMotion(p.x, p.y);
+		frames(8);
+		const std::vector<uint8_t> here = grab();
+		const Mouse::MouseCursor engineCursor = TheMouse->getMouseCursor();
+		const Mouse::MouseCursor shown = mouse->getShownCursor();
+		const w3dnative::AniCursor *file = mouse->getCursorFile(shown, mouse->getShownDirection());
+		const int frame = mouse->getDrawnFrame();
+		const w3dnative::CursorImage *image = file && frame >= 0 && size_t(frame) < file->frames.size() ? &file->frames[size_t(frame)] : nullptr;
+		const ICoord2D at = mouse->getDrawnAt();
+		int opaque = 0, opaqueAway = 0;
+		const double match = image ? cursorMatch(here, width, height, *image, at.x, at.y, &opaque) : 0.0;
+		const double matchAway = image ? cursorMatch(away, width, height, *image, at.x, at.y, &opaqueAway) : 1.0;
+		std::printf("input: cursor over %s: the engine's %s, shown %s (direction %d, frame %d) at (%d, %d), hot spot (%d, %d)\n", p.where,
+			cursorName(engineCursor), cursorName(shown), mouse->getShownDirection(), frame, at.x, at.y, image ? image->hotX : -1,
+			image ? image->hotY : -1);
+		check(shown == engineCursor && image != nullptr && at.x == int(p.x) - image->hotX && at.y == int(p.y) - image->hotY,
+			fmt("over %s the cursor drawn is the engine's (%s), its hot spot on the mouse", p.where, cursorName(engineCursor)));
+		check(match >= 0.9 && matchAway < 0.5 && opaque > 20,
+			fmt("over %s the frame shows the cursor's image there: %.0f%% of its %d opaque pixels (%.0f%% with the mouse away)", p.where,
+				match * 100.0, opaque, matchAway * 100.0));
+		savePng(fmt("w3d_cursor_%zu.png", seen.size()), here, width, height);
+		seen.push_back(engineCursor);
+		if (image && !firstImage)
+			firstImage = image;
+		else if (image && firstImage && image->rgba != firstImage->rgba)
+			imagesDiffer = true;
+	}
+	check(seen.size() == 4 && seen[0] != seen[1] && seen[1] == Mouse::SELECTING && seen[2] == Mouse::MOVETO && seen[3] == Mouse::ARROW
+			&& imagesDiffer,
+		fmt("the cursor changes with what is under it: ground %s, a unit %s, ground with the dozer selected %s, the control bar %s "
+			"(different images)", cursorName(seen.size() > 0 ? seen[0] : Mouse::NONE), cursorName(seen.size() > 1 ? seen[1] : Mouse::NONE),
+			cursorName(seen.size() > 2 ? seen[2] : Mouse::NONE), cursorName(seen.size() > 3 ? seen[3] : Mouse::NONE)));
+
+	// Hidden (the engine's setVisibility): not drawn; shown again.
+	TheMouse->setVisibility(FALSE);
+	frames(2);
+	check(!mouse->isCursorShown() && mouse->getDrawnFrame() < 0, "the mouse made invisible: no cursor drawn");
+	TheMouse->setVisibility(TRUE);
+	frames(2);
+	check(mouse->isCursorShown() && mouse->getDrawnFrame() >= 0, "visible again: drawn");
+
+	// The OS display: the shown cursor is SDL's animated colour cursor of the
+	// same file, nothing drawn into the frame.
+	mouse->setDisplay(W3DNativeMouse::DISPLAY_OS);
+	frames(2);
+	SDL_Cursor *os = mouse->getOSCursor(mouse->getShownCursor(), mouse->getShownDirection());
+	check(os != nullptr && SDL_GetCursor() == os && SDL_CursorVisible() && mouse->getDrawnFrame() < 0,
+		fmt("the OS display: SDL's cursor is the %s file's (%p; SDL's %p), shown (%d), none drawn (%d)", cursorName(mouse->getShownCursor()),
+			(void *)os, (void *)SDL_GetCursor(), int(SDL_CursorVisible()), mouse->getDrawnFrame()));
+	mouse->setDisplay(W3DNativeMouse::DISPLAY_DRAWN);
+	frames(2);
+	check(!SDL_CursorVisible() && mouse->getDrawnFrame() >= 0, "drawn again: the OS cursor hidden");
+	TheInGameUI->deselectAllDrawables();
+	frames(2);
 	return s_failures;
 }
 

@@ -2855,6 +2855,7 @@ int main(int argc, char **argv)
 		frameFailures += w3dframe::settleUi();
 		frameFailures += w3dframe::checkFrame();
 		frameFailures += w3dframe::checkInput();
+		frameFailures += w3dframe::checkCursor();
 		w3dframe::resumeLogic();
 	}
 #endif

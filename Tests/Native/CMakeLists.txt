@@ -10,6 +10,17 @@ add_test(NAME native_abi COMMAND native_abi_test)
 add_executable(native_endian_test endian.cpp)
 target_link_libraries(native_endian_test PRIVATE deps_utility)
 add_test(NAME native_endian COMMAND native_endian_test)
+# The native W3D client's cursor files (Core/GameEngineDevice/Source/
+# W3DNativeDevice/AniCursor.cpp, batch 38): synthetic .ANI / .CUR files
+# decoded exactly, malformed ones and every truncation refused; and every
+# cursor of both retail games against an independent decoder's digest
+# (label retail, 77 without the installs).
+add_executable(native_ani_cursor_test ani_cursor.cpp ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp)
+target_include_directories(native_ani_cursor_test PRIVATE ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Include)
+add_test(NAME native_ani_cursor COMMAND native_ani_cursor_test)
+set_tests_properties(native_ani_cursor PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL")
+add_test(NAME native_retail_ani_cursors COMMAND native_ani_cursor_test --retail)
+set_tests_properties(native_retail_ani_cursors PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "FAIL")
 # The CRC oracle (tools/crc_oracle.c; docs/headless-milestone.md, batch 25) on a
 # synthetic stream; native_retail_zh_crc_words runs it on a retail replay.
 add_executable(native_crc_oracle tools/crc_oracle.c)

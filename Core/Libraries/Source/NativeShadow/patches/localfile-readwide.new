@@ -1,0 +1,2 @@
+Int LocalFile::readWideChar()
+{ Int rtsNativeReadWideChar(LocalFile &file); return rtsNativeReadWideChar(*this);	// native shadow (batch 39b): a UTF-16 unit, Windows' bytes

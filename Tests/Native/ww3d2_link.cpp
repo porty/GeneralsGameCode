@@ -48,6 +48,13 @@ void check(bool ok, const std::string &what)
 		++s_failures;
 }
 
+std::string hexWord(uint32_t v)
+{
+	char b[16];
+	std::snprintf(b, sizeof(b), "%08X", unsigned(v));
+	return b;
+}
+
 void wwmath()
 {
 	Matrix4x4 m;
@@ -216,6 +223,21 @@ void fonts()
 			"Blit_Char: the glyph's coverage as A4R4G4B4 (white; opaque inside, partial alpha at the edges), the bar across the middle: "
 				+ shown);
 		check(texels[0] == 0x1234 && texels[1 * 16 + 1] == 0x1234 && texels[1 * 16 + 11] == 0x1234, "nothing outside the glyph's cell");
+		// Characters a 16-bit WCHAR cannot hold (batch 39 and 39b; the native
+		// shadow of render2dsentence.cpp): above U+FFFF, and the values a
+		// signed 32-bit WCHAR holds as negative numbers (0xFFFFFFE9 is -23,
+		// 0x80000041 the smallest int plus 0x41), are drawn as U+FFFD. Before
+		// 39b the shadow compared `ch > 0xFFFF`, false for a negative value:
+		// the font's tables were indexed at -23 (AddressSanitizer) and far
+		// below the table (SIGSEGV).
+		const WCHAR replacement = WCHAR(0xFFFD);
+		const int spacing = font.Get_Char_Spacing(replacement), width = font.Get_Char_Width(replacement);
+		for (const uint32_t value : { 0x1F600u, 0x10FFFFu, 0xFFFFFFE9u, 0x80000041u, 0xFFFFFFFFu })
+		{
+			const WCHAR ch = WCHAR(value);
+			check(font.Get_Char_Spacing(ch) == spacing && font.Get_Char_Width(ch) == width,
+				"the character 0x" + hexWord(value) + " has U+FFFD's spacing and width");
+		}
 		made->Release_Ref();
 	}
 	check(d3d8shim::gdiObjectCount() == objects, "Free_GDI_Font releases every GDI object");

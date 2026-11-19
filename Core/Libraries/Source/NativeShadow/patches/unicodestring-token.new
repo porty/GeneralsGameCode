@@ -1,0 +1,1 @@
+		memcpy(tmp, start, len*sizeof(*tmp));	// native shadow (batch 39b): len characters of a 4-byte WideChar, not len * 2 bytes

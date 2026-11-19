@@ -151,6 +151,14 @@ add_test(NAME native_wide_char_wire
  COMMAND native_wide_char_wire_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/wide_wire_windows.txt)
 set_tests_properties(native_wide_char_wire PROPERTIES TIMEOUT 30)
 
+# Wide text over a 4-byte wchar_t (batch 39b): UnicodeString::nextToken's
+# copy and LocalFile's wide-character reads and writes against Windows' bytes
+# (native shadows of UnicodeString.cpp and LocalFile.cpp).
+add_executable(native_wide_text_test wide_text.cpp)
+rts_native_engine_test(native_wide_text_test)
+add_test(NAME native_wide_text COMMAND native_wide_text_test)
+set_tests_properties(native_wide_text PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "FAIL")
+
 # The player block over synthetic side and team dictionaries and INI player templates.
 add_executable(native_players_test players.cpp)
 rts_native_engine_test(native_players_test)

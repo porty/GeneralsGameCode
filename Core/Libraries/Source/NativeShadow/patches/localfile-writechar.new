@@ -1,0 +1,3 @@
+Int LocalFile::writeChar( const WideChar* character )
+{ Int rtsNativeWriteWide(LocalFile &file, const WideChar *text, Int length);	// native shadow (batch 39b): the character as UTF-16 units
+	if ( character && rtsNativeWriteWide(*this, character, 1) > 0 ) {

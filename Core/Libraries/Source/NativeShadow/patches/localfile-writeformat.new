@@ -1,0 +1,1 @@
+	Int rtsNativeWriteWide(LocalFile &file, const WideChar *text, Int length); return rtsNativeWriteWide(*this, buffer, length);	// native shadow (batch 39b): UTF-16 units

@@ -1,0 +1,3 @@
+Int LocalFile::writeChar( const WideChar* character )
+{
+	if ( write( character, sizeof(WideChar) ) == sizeof(WideChar) ) {

@@ -1,0 +1,76 @@
+
+// Native shadow (batch 39b; Core/Libraries/Source/NativeShadow): a wide
+// format written for MSVC's wide printf, rewritten for the C library's.
+// MSVC's wide printf takes %s and %c as a wide string and character, %S and
+// %C (and %hs, %hc) as narrow ones; the C standard's (glibc's) takes %s and
+// %c as narrow and wants %ls and %lc for wide. The engine's formats, its
+// own and the string tables' (CSF), are MSVC's: natively a wide argument of
+// %s printed only its first character (its UTF-32 bytes read as a narrow
+// string), a narrow one of %S was read as wide. Rewritten per conversion:
+// s, c -> ls, lc; S, C, hs, hc -> s, c; ws, wc (MSVC) -> ls, lc; I64 -> ll,
+// I32 -> nothing, I -> z. Everything else as written. The result lives in a
+// per-thread buffer until the thread's next call.
+#include <string>
+
+const WideChar *rtsNativeWideFormat(const WideChar *format)
+{
+	thread_local std::wstring out;
+	out.clear();
+	if (!format)
+		return format;
+	for (const WideChar *p = format; *p;)
+	{
+		if (*p != L'%')
+		{
+			out += *p++;
+			continue;
+		}
+		out += *p++;
+		if (*p == L'%')
+		{
+			out += *p++;
+			continue;
+		}
+		// Flags, width, precision.
+		while (*p && std::wcschr(L"-+ #0'", *p))
+			out += *p++;
+		while (*p == L'*' || (*p >= L'0' && *p <= L'9'))
+			out += *p++;
+		if (*p == L'.')
+		{
+			out += *p++;
+			while (*p == L'*' || (*p >= L'0' && *p <= L'9'))
+				out += *p++;
+		}
+		// The length modifier, then the conversion.
+		std::wstring length;
+		if (p[0] == L'I' && p[1] == L'6' && p[2] == L'4')
+			length = L"ll", p += 3;
+		else if (p[0] == L'I' && p[1] == L'3' && p[2] == L'2')
+			p += 3;
+		else if (p[0] == L'I')
+			length = L"z", p += 1;
+		else
+			while (*p && std::wcschr(L"hlLqjztw", *p))
+				length += *p++;
+		const WideChar conversion = *p;
+		if (conversion == 0)
+		{
+			out += length;
+			break;
+		}
+		++p;
+		if (conversion == L's' || conversion == L'c')
+		{
+			if (length == L"h")
+				out += conversion;						// narrow
+			else
+				out += std::wstring(L"l") + conversion;	// wide: none, l or w
+		}
+		else if (conversion == L'S' || conversion == L'C')
+			out += WideChar(conversion == L'S' ? L's' : L'c');	// narrow
+		else
+			out += length + conversion;
+	}
+	return out.c_str();
+}

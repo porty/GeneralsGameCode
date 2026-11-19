@@ -32,7 +32,10 @@
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
-#   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR)
+#   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR, signed)
+#   GameEngine/.../UnicodeString.cpp  nextToken's copy of len characters; the
+#                       wide formats' MSVC conversions (also <game>/.../InGameUI.cpp)
+#   GameEngine/.../LocalFile.cpp  wide-character reads and writes as UTF-16 units
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
@@ -96,7 +99,9 @@ rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-pixels)
 # FontCharsClass's Unicode table is indexed by 16-bit values (Windows' WCHAR):
 # a native 32-bit character above U+FFFF (U+1F600 in a typed name, a decoded
 # surrogate pair) overflowed it and crashed the client (batch 39). Such a
-# character is drawn as U+FFFD, the replacement character.
+# character is drawn as U+FFFD, the replacement character. Compared unsigned
+# (batch 39b): WCHAR is a signed wchar_t, and a negative value indexed the
+# table below its start.
 rts_shadow_patch(ww3d2 render2dsentence.cpp 1 ww3d2-render2dsentence-wide)
 rts_shadow_dir(zh_ww3d2 "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/zh/WW3D2")
 rts_shadow_patch(zh_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
@@ -108,6 +113,36 @@ rts_shadow_append(generals_ww3d2 ddsfile.h ww3d2-ddsfile)
 # 37: sanitizer builds with the GL backend in the process).
 rts_shadow_dir(gamememory "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/System" "${rts_shadow_root}/core/GameEngineSystem")
 rts_shadow_append(gamememory GameMemoryNull.cpp gamememorynull)
+# UnicodeString::nextToken (batch 39b) copied a token as len * 2 bytes: half of
+# each token's characters natively (the language filter's words, the chat's
+# commands); len characters instead. LocalFile's generic wide-character
+# reads and writes (readWideChar, writeChar, writeFormat of a WideChar
+# format) moved native 4-byte characters; UTF-16 units instead, Windows'
+# bytes (native_wide_text).
+rts_shadow_patch(gamememory UnicodeString.cpp 1 unicodestring-token)
+# UnicodeString::format_va and InGameUI's messages (batch 39b) hand formats
+# written for MSVC's wide printf (%s a wide string, %S a narrow one; the
+# string tables' formats are such too) to the C library's vswprintf, which
+# reads %s as narrow: a wide argument printed its first character only (the
+# superweapon timers, the replay list's dates, the version's build time).
+# Rewritten for the C library first (rtsNativeWideFormat, appended to
+# UnicodeString.cpp).
+rts_shadow_patch(gamememory UnicodeString.cpp 1 unicodestring-format)
+rts_shadow_append(gamememory UnicodeString.cpp unicodestring)
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_ingameui "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Source/GameClient")
+ else()
+  set(rts_shadow_ingameui "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine/Source/GameClient")
+ endif()
+ rts_shadow_dir(${game}_ingameui "${rts_shadow_ingameui}" "${rts_shadow_root}/${game}/GameEngineClient")
+ rts_shadow_patch(${game}_ingameui InGameUI.cpp 1 ingameui-format-label)
+ rts_shadow_patch(${game}_ingameui InGameUI.cpp 2 ingameui-format)
+endforeach()
+rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-readwide)
+rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-writeformat)
+rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-writechar)
+rts_shadow_append(gamememory LocalFile.cpp localfile)
 # The point-sprite angle of a particle (batch 37b): a negative float converted
 # to uint8 directly is undefined (GCC on arm64 gives 0, x86 the low byte of the
 # int); through Int it is VC6's and x86's value on every target.

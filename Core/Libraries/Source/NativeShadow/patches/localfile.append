@@ -1,0 +1,42 @@
+
+// Native shadow (batch 39b; Core/Libraries/Source/NativeShadow): LocalFile's
+// generic wide-character transfers in Windows' bytes. The engine text moved
+// sizeof(WideChar) bytes per character: UTF-16 units on Windows, 4-byte
+// characters natively (the Windows bytes of "AB" read as one 0x00420041). A
+// character is a UTF-16 unit in the file, a surrogate pair one native
+// character (as LegacyUnicode::decode at the engine's other boundaries).
+#include "Common/LegacyUnicode.h"
+
+Int rtsNativeReadWideChar(LocalFile &file)
+{
+	unsigned char unit[2];
+	if (file.read(unit, 2) != 2)
+		return WEOF;
+	Int c = unit[0] | (unit[1] << 8);
+	if (c >= 0xD800 && c <= 0xDBFF)
+	{
+		unsigned char next[2];
+		const Int got = file.read(next, 2);
+		const Int low = got == 2 ? (next[0] | (next[1] << 8)) : -1;
+		if (low >= 0xDC00 && low <= 0xDFFF)
+			return 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+		if (got > 0)
+			file.seek(-got, File::CURRENT);	// a lone high surrogate: the unit alone
+	}
+	return c;
+}
+
+/// LENGTH characters of TEXT as UTF-16 units (a character above U+FFFF a
+/// surrogate pair; one no UTF-16 can hold U+FFFD): the bytes written, -1 when
+/// fewer were (or LENGTH is negative: vswprintf's failure).
+Int rtsNativeWriteWide(LocalFile &file, const WideChar *text, Int length)
+{
+	if (length < 0 || (length > 0 && !text))
+		return -1;
+	std::vector<unsigned char> bytes;
+	LegacyUnicode::encodeReplacing(text, unsigned(length), bytes);
+	if (bytes.empty())
+		return 0;
+	const Int written = file.write(&bytes[0], Int(bytes.size()));
+	return written == Int(bytes.size()) ? written : -1;
+}

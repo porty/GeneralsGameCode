@@ -1,3 +1,3 @@
 FontCharsClass::Get_Char_Data (WCHAR ch)
 {
-	const FontCharsClassCharDataStruct *retval = nullptr; if ( ch > 0xFFFF ) ch = 0xFFFD;	// native shadow (batch 39): a 32-bit WCHAR above the 16-bit Unicode table
+	const FontCharsClassCharDataStruct *retval = nullptr; if ( (unsigned long)ch > 0xFFFF ) ch = 0xFFFD;	// native shadow (batches 39, 39b): a 32-bit WCHAR above the 16-bit Unicode table, compared unsigned (WCHAR is signed: a negative value is above it too)

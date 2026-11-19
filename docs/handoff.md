@@ -20,8 +20,9 @@ fixes, same branch); batches 35 and 35b were merged into this branch after
 34b (2026-11-19), batch 36 (the OpenGL 3.3 core backend, phase 3c, on
 the side branch `t3/opengl-render-backend` from 195da1226, written in
 parallel with 35/35b) and batch 36b (that branch: this branch's tip at
-c897d0933 merged into it, then the batch 36 review fixes; not merged into
-this one yet). Read
+c897d0933 merged into it, then the batch 36 review fixes), and batch 36c
+(the review fixes for 36b, on a worktree from 6f45ee534, where this
+branch holds 36b; not pushed). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -344,9 +345,33 @@ composite's ties identified (a self-test), the cross-thread lock checked
 by upload counters with TSan's suppressions narrowed and a planted race,
 an image fuzz (random scenes image against image), a non-debug run, and
 `Tests/Native/tools/gl_backend_mutants.py` (137 mutants: 128 killed, 9
-equivalent; before the new scenes 33 survived). Not reviewed.
+equivalent; before the new scenes 33 survived).
+
+Batch 36c (2026-11-19; `headless-milestone.md`, batch 36c): the findings
+of Fable 5.2's and Astra's reviews of 36b fixed, each with a check that
+fails with the fix reverted. A recovery that GL refuses any object of fails
+and leaves the device lost (it had answered OK with buffer 0 as the
+user-pointer buffer, and crashed the next draw under ASan); a refused reset
+leaves a lost device lost, nothing reaches GL while lost (`lostDraws`); a
+refused user-pointer upload abandons its draw; the recovery makes empty
+objects and uploads through the deferred paths (it read outstanding locks:
+checked by searching GL's objects for a marker written through them);
+anisotropic stages magnify through the magnification sampler (a positive
+`MIPMAPLODBIAS` took a level too small); draws and clears into a locked
+render target are refused on both backends (`lockedTargetDraws`); the
+software device's 36b decisions checked without GL; the review's seven
+surviving mutants killed (the 'checked copy' one through a between-reads
+test hook). Mutants: GL 154, 146 killed, 8 equivalent (18 survived 36b's
+tests); software 37, all but 1 equivalent killed (5 survived before).
+Drivers: llvmpipe 915 of 915, NVIDIA 34 and radeonsi 16 failing (as 36b,
+rounding). Not reviewed.
 
 Batches, newest first (details in `headless-milestone.md`):
+
+- 36c (2026-11-19, worktree from 6f45ee534): the batch 36b review fixes
+  (Fable 5.2, Astra): recovery and lost-device rules, refused uploads, the
+  anisotropic magnification, locked targets, software-only reference
+  checks, the surviving mutants.
 
 - 36b (2026-11-19, side branch `t3/opengl-render-backend`): this branch
   (35/35b merged after 34b) merged into the GL branch; the batch 36 review
@@ -730,7 +755,9 @@ estimates) are still the best starting scope. Reasonable ordering:
 0. Renderer: merge the OpenGL branch (`t3/opengl-render-backend`,
    batches 36 and 36b; this branch's tip c897d0933 is already merged into it,
    so the merge back is a fast-forward while this branch has not moved)
-   once 36b is reviewed. Review batches 32, 34b, 35b, 36b and the 35/35b merge
+   once 36b is reviewed; then batch 36c (the 36b review fixes, a worktree
+   from 6f45ee534: its GLDevice.cpp commits are small for the merge with
+   batch 37's SDL3 window work). Review batches 32, 34b, 35b, 36c and the 35/35b merge
    (`git log 336f51e23..` for that merge's own commits). Then an SDL3
    window and the GL backend under the real W3DDisplay (the shim's factory,
    `D3D8Shim/Shim.h` `setConfig`, returning `createGLDevice` on the platform

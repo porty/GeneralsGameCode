@@ -5374,3 +5374,189 @@ the image, stream and hydrant pins hold in every tree
   W3DDisplay (the shim's factory returning a GL device), after section 9's
   link groups; the merge of this branch back into `port/64bit-review-fixes`
   once 36b is reviewed.
+
+## Batch 36c: the review fixes for batch 36b (2026-11-19)
+
+On a worktree branched from `port/64bit-review-fixes` at 6f45ee534 (the
+OpenGL backend after batch 36b). Fable 5.2's and Astra's reviews of the 36b
+fix round found one medium error, five low ones and test gaps; each is fixed
+with a check that fails with the fix reverted (gl_backend_mutants.py and
+render_backend_mutants.py carry each revert). Only `RenderBackend/`,
+`Tests/Native/` and docs changed. Not pushed; written while batch 37 (the
+SDL3 window over GL) went on in another worktree, so the GLDevice.cpp
+changes are in small commits.
+
+### The findings and their fixes
+
+- **A (Astra P1; Fable 3 and 7): a recovery that failed looked like one
+  that succeeded.** `contextUp()` logged a GL error in its own objects and
+  returned true: with `glGenBuffers` refused, `reset()` answered true and
+  `status()` OK with the user-pointer buffer 0, and the next
+  `drawPrimitiveUP` crashed in llvmpipe under ASan (`glGenVertexArrays`
+  likewise). Every device object is required now (errors counted from the
+  setup's start: the old cumulative count also re-reported an earlier
+  error), and a texture, depth surface or buffer GL refuses fails the
+  recovery too; a failed recovery deletes what it made and leaves the device
+  lost. `reset()` checks its parameters first (a 0x0 reset of a lost device
+  had left `status()` OK) and clears the loss only when the whole reset
+  succeeded. While lost no GL call is made: draws (counted in the new
+  `GLStats::lostDraws`), clears and presents are dropped, creations keep
+  their CPU storage, locks and read-backs see what the CPU last held (a draw
+  after a failed recovery had been "issued" against a buffer without
+  storage). `usesResetNotification()` requires `glGetGraphicsResetStatus`.
+  Checks: testContextLoss refuses each of eleven recovery objects in turn
+  (reset fails, the device stays lost, two draws dropped with no GL error,
+  the next reset draws the first image), the 0x0 reset, a context with
+  `glGetGraphicsResetStatus` hidden (test-only `hideEntryPointForTest`).
+- **B (Astra P2): a refused user-pointer upload redrew the previous
+  vertices.** `drawPrimitiveUP` checks its `glBufferData` as a transfer:
+  refused, the draw is abandoned and counted in `transferFailures`, the
+  upload not counted. testTransfers, with debug checking on and off
+  (`native_render_backend_gl_release`).
+- **C (Astra P2, Fable 2): the recovery read outstanding locks.** It handed
+  GL every buffer's bytes and every S3TC level's, locked ones included.
+  Objects are now made empty (`glBufferData` / `glCompressedTexImage2D`
+  with null data; S3TC levels at creation too) and their contents go up
+  through the deferred paths (buffers marked for a whole upload through
+  `flushBuffer`). The upload counters could not see the old read (it was
+  never counted), so the check also searches the context's buffers and
+  compressed textures for a marker written through the locks (GL 4.5's
+  named reads, which bind nothing): testRecoveryAcrossLocks, part of the
+  cross-thread test (`_threads`, TSan), with a buffer range and a DXT1 level
+  locked and written by another thread across the reset: no counter moves,
+  no GL object holds the marker (both found before), drawn after the
+  unlocks.
+- **D (Fable 1, medium): anisotropic stages took a level too small for
+  magnified pixels with a positive `MIPMAPLODBIAS`.** Their magnified branch
+  sampled `textureLod(u_tex, c, u_base)` through the minification sampler,
+  which carries the bias for `textureGrad`, and GL adds a sampler's bias to
+  an explicit level too (ff404000 for the software device's ff800000 on
+  llvmpipe and NVIDIA). `FILTER_ANISOTROPIC` now always comes with
+  `FILTER_MAG_SPLIT` (Fable's proposal, verified): magnified pixels go
+  through the magnification sampler. `sceneAnisotropicLadder` (exact, both
+  conventions): the review's ladder cases (bias +1, 0, -1 under
+  `MAXMIPLEVEL` and `SetLOD`), a 2x magnification with mip LINEAR and bias
+  0.5 for MAGFILTER LINEAR and ANISOTROPIC, and a 3-level texture with
+  `MAXMIPLEVEL` 2 on a quad squashed 8:1 (the driver's anisotropic level
+  clamped to the base). The image fuzz picks `ANISOTROPIC` minification on
+  a third of its linear 2D and volume stages with a mip filter other than
+  POINT, at `MAXANISOTROPY` 1 (an isotropic footprint, so the software
+  device's LINEAR stays the reference); its biases were already non-zero.
+  The random draw comes after the scene's other choices, so the other
+  scenes are unchanged; 400 scenes on llvmpipe: worst 15 of 1024 pixels
+  beyond 8, as before. Not on cube maps (`textureGrad`'s level is GL's own
+  projection of the direction's derivatives: seed 10 failed) nor with a
+  POINT mip filter (the hardware drivers round a level near k + 0.5
+  otherwise: default seed 9 failed on NVIDIA and radeonsi).
+- **E (Fable 4): a draw into a locked render target** was kept by the
+  software device and lost on GL at the unlock. D3D8 leaves it undefined;
+  both backends now refuse a draw or a clear while level 0 of the current
+  target is locked and count it (`lockedTargetDraws`, appended to both
+  stats structs); Device.h says so at `lockTexture`. `sceneLocks` (both
+  backends, exact) and the software test.
+- **F (Fable 5): the software device's 36b decisions were pinned only by
+  the GL test** (off by default). `native_render_backend`'s
+  testReferenceDecisions checks the cube-face clamp, specular at power 0
+  (0x40; 0x2a at power 8), magnification at the base (SetLOD(1), a 40-pixel
+  quad: level 1's checker point-sampled) and the locked target by hand; 184
+  checks.
+- **G (Fable 6, Astra): seven review mutants survived.** Killed now: x01,
+  x02 (the anisotropic scene), x03 (a render target drawn after its last
+  read-back reads what the CPU last held after a recovery), x08 (a refused
+  upload of the indices' checked copy), x22 (a rectangle clear after its
+  target's upload was refused), x13 (`MAXMIPLEVEL` 9 on a 3-level texture
+  minified past its last level, `sceneMipKernels`; only the long run's image
+  seeds killed it before). The 'draw the checked copy' mutant, listed as
+  equivalent in 36b, is timing-dependent: the test-only
+  `betweenIndexReadsForTest` hook rewrites the locked indices between the
+  check's read and GL's, and GL must draw the checked copy.
+- **H (Fable 7): documents.** The design document's check count (now 915),
+  the tie self-test (it moves red by 128), the `ProgramKey`'s filter bits;
+  the code fix of `usesResetNotification()` is under A.
+
+### Test strength
+
+Mutation runs (ASan, llvmpipe, 4 at a time). The same tables against the
+batch 36b test files (`before`) and this batch's (`after`):
+
+| Script | Mutants | Before (6f45ee534's tests) | After |
+| --- | --- | --- | --- |
+| `gl_backend_mutants.py` | 154 (137 of 36b, the review's six survivors as `r36b-*`, 11 reverts of 36c's fixes as `c36-*`) | 128 killed, 18 survived (the six, `b36b-f5-snapshot-not-drawn`, the eleven), 8 equivalent | 146 killed, 0 survived, 8 equivalent |
+| `render_backend_mutants.py` | 37 (5 new: the three 36b reference decisions, the locked target drawn and cleared) | 31 killed, 5 survived (the five), 1 equivalent | 36 killed, 1 equivalent |
+
+The eight GL equivalents are 36b's nine less the reclassified snapshot
+mutant; the software one is batch 32's `b32-catch-bad-alloc-only`. Fable's
+`x27` (the anisotropic-only magnified branch) has no pattern any more: the
+generator lost that branch; `c36-d-aniso-magnified-through-minification`
+restores 36b's code instead.
+
+### Drivers
+
+`native_render_backend_gl --any-driver` (915 checks) through SDL's
+offscreen driver from the Clang ASan tree (leak detection off): llvmpipe
+915 of 915; NVIDIA (RTX 3090, 615.78.08) 34 failed and radeonsi (Mesa
+26.2.5) 16, as in batch 36b, the same checks (rounding: the lights' and
+fog's hand-worked values, one 8-bit step on more pixels than llvmpipe's
+tolerances, one 4-bit step on the 4444 targets on NVIDIA, two S3TC palette
+pixels); no new class: none of the new checks (context loss, recovery
+across locks, transfers, the anisotropic ladder, the locked target) fails
+on either. Before the POINT-mip exclusion above, both failed 4 more (fuzz
+seed 9). The 400-scene fuzz on the hardware drivers (not part of 36b's
+report): with 36b's test NVIDIA fails seed 59 (a cube map, POINT mips, no
+anisotropy), radeonsi none; with 36c's NVIDIA also 149 and 190, radeonsi
+149 and 190: anisotropic stages with LINEAR mips, where the driver's own
+level of detail on the `textureGrad` path differs from llvmpipe's (the
+tolerances are llvmpipe's; anisotropic filtering is the driver's).
+
+### Windows text
+
+Only `Core/Libraries/Source/RenderBackend/`, `Tests/Native/` and `docs/`
+differ from 6f45ee534 (`git diff --stat 6f45ee534 HEAD` outside them:
+empty); the GL CMake file refuses Windows and the software device is a
+native-only library. `Tests/Native/tools/windows_epp_hash.py` over a MinGW
+i686 debug and a release tree configured in this worktree with the main
+checkout's cache settings (generated files made once: `check_git
+core_browserdispatchwin core_browserenginewin`), at HEAD and with
+6f45ee534's `RenderBackend/` and `Tests/Native/` checked out in the same
+tree (then restored): debug 2035 units, release 2035, none failed to
+preprocess; in each only the two WinMain units differ, with equal byte
+counts (`__TIME__`). The trees were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`) in trees made
+for this batch, two at a time, each deleted after its run (build/b36c-*),
+with the 36b options (`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON`, GL on unless said); builds `-j8`; HOME,
+XDG_* and TMPDIR in build/b36c-runs/home; the retail installs only read.
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 54b4663fe (GL tests again at 60fad0e60: 5 of 5) | 135 of 135 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 54b4663fe (GL tests again at 60fad0e60: 5 of 5) | 135 of 135 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 60fad0e60 | 138 of 138 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 60fad0e60 | 133 of 133 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 60fad0e60 | 8 of 8 | 0 | 0 |
+| Default options (`linux-amd64-experimental`, foundation tests on) | 60fad0e60 | 87 of 87 | 0 | 0 |
+
+54b4663fe to 60fad0e60 changes only render_backend_gl.cpp (the image fuzz's
+POINT-mip exclusion). Test counts are 36b's: no ctest was added. Also:
+`native_render_backend_gl_threads` 10 of 10 clean under TSan (it now
+includes the recovery across locks); the planted race reported; the GL test
+915 checks (5 s at -O2), its long run 1091 (13 s at -O2);
+`native_render_backend` 184.
+
+### Not done, and what is next
+
+- Not reviewed: batch 36c.
+- Not verified: a display, a Windows or Direct3D 8 run, a real driver
+  reset (simulated by `loseContext`), the hardware drivers' images within
+  the llvmpipe tolerances (rounding, and the anisotropic fuzz scenes'
+  levels on NVIDIA and radeonsi: above), performance.
+- Not done: whole-buffer uploads for non-managed buffers (36b); the
+  software device's index-snapshot mutant (`locked index buffer drawn live`)
+  remains equivalent on one thread there (the between-reads hook is the GL
+  device's only).
+- Next: the merge with batch 37 (the SDL3 window over GL, another worktree:
+  GLDevice.cpp is touched by both); then as batch 36b said.

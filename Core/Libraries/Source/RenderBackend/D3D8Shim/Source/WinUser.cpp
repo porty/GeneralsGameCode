@@ -107,6 +107,16 @@ bool setClientSize(HWND window, int width, int height)
 	return true;
 }
 
+bool setMinimized(HWND window, bool minimized)
+{
+	std::lock_guard<std::mutex> lock(g_windowMutex);
+	const auto it = g_windows.find(window);
+	if (it == g_windows.end())
+		return false;
+	it->second.state.minimized = minimized;
+	return true;
+}
+
 bool setWindowPosition(HWND window, int x, int y)
 {
 	std::lock_guard<std::mutex> lock(g_windowMutex);
@@ -300,8 +310,10 @@ int GetSystemMetrics(int index)
 	}
 }
 
-BOOL IsIconic(HWND)
+BOOL IsIconic(HWND window)
 {
-	// No native window here is minimized (the platform layer's would say).
-	return FALSE;
+	// The platform layer's window behind it, as its event loop last said
+	// (d3d8shim::setMinimized); FALSE for any other.
+	d3d8shim::WindowState s;
+	return d3d8shim::windowState(window, s) && s.minimized ? TRUE : FALSE;
 }

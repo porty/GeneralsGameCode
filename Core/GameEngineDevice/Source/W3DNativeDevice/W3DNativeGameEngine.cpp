@@ -24,6 +24,7 @@
 #include <windows.h>
 
 #include "Common/AudioManagerDummy.h"
+#include "Common/GameAudio.h"
 #if defined(RTS_HAVE_OPENAL_AUDIO)
 #include "OpenALDevice/OpenALAudioManager.h"
 #endif
@@ -33,6 +34,7 @@
 #include "Common/Radar.h"
 #include "GameClient/ParticleSys.h"
 #include "GameLogic/GameLogic.h"
+#include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/NetworkInterface.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 #include "W3DDevice/Common/W3DFunctionLexicon.h"
@@ -49,6 +51,7 @@
 
 #include "D3D8Shim/GLWindow.h"
 #include "D3D8Shim/Shim.h"
+#include "D3D8Shim/Window.h"
 #include "RenderBackend/GL.h"
 
 #include <SDL3/SDL.h>
@@ -106,9 +109,36 @@ public:
 		if (g_input)
 			g_input->setInput(nullptr, nullptr);
 	}
+	/// Win32GameEngine::update: the engine's update, then, while the window
+	/// is minimised (IsIconic: the event loop's state), a wait that keeps
+	/// servicing the window (and the LAN) until it is restored; a single
+	/// player game does not advance meanwhile (Internet and LAN games, and a
+	/// quitting engine, go on). Then the window's events.
 	virtual void update() override
 	{
 		GameEngine::update();
+		if (ApplicationHWnd && ::IsIconic(ApplicationHWnd))
+		{
+			while (ApplicationHWnd && ::IsIconic(ApplicationHWnd))
+			{
+				// Alt-tabbed out: sleep a bit and process the window's events
+				// so that it can be restored.
+				SDL_Delay(5);
+				serviceWindowsOS();
+				if (TheLAN != nullptr)
+				{
+					// Other players' messages are still answered.
+					TheLAN->setIsActive(isActive());
+					TheLAN->update();
+				}
+				if (TheGameEngine->getQuitting() || TheGameLogic->isInInternetGame() || TheGameLogic->isInLanGame())
+					break;	// keep running
+			}
+			// Win32GameEngine's wake-up for Miles after a minimised spell (the
+			// music volume set again); harmless for the native managers.
+			AudioAffect aa = (AudioAffect)0x10;
+			TheAudio->setVolume(TheAudio->getVolume(aa), aa);
+		}
 		serviceWindowsOS();
 	}
 	/// WinMain's message pump: SDL's events for the window, through the
@@ -275,6 +305,8 @@ int pumpEvents()
 		return g_window->pumpEvents();
 	const int n = g_input->pumpEvents();
 	g_window->syncPosition();
+	// IsIconic(ApplicationHWnd) answers the event loop's minimised state.
+	d3d8shim::setMinimized(g_window->hwnd(), g_input->isMinimized());
 	return n;
 }
 

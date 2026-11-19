@@ -2845,9 +2845,19 @@ int main(int argc, char **argv)
 	// The W3D client's init mode: the shell map behind the main menu.
 	s_menuRun = skirmish.empty() && replay.empty() && !map;
 #endif
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// RTS_W3D_MINIMIZE_AT=N: the window minimised at engine frame N of a
+	// skirmish (w3d_frame.h, armMinimize).
+	const int minimizeAt = std::getenv("RTS_W3D_MINIMIZE_AT") ? std::atoi(std::getenv("RTS_W3D_MINIMIZE_AT")) : -1;
+#endif
 	for (int frame = 0; frame < engineFrames; ++frame)
 	{
 		const UnsignedInt logicFrame = TheGameLogic->getFrame();
+#if defined(RTS_NATIVE_W3D_CLIENT)
+		if (frame == minimizeAt && !skirmish.empty())
+			w3dframe::armMinimize();	// the engine update of this frame, the wait inside it
+		else
+#endif
 		TheGameEngine->update();
 		// The brutal AI may win: the game then ends (VictoryConditions) and the
 		// client leaves it; the frames stop there.
@@ -2889,6 +2899,7 @@ int main(int argc, char **argv)
 	}
 	else if (engineFrames > 0)
 	{
+		frameFailures += w3dframe::checkMinimize();
 		frameFailures += w3dframe::settleUi();
 		frameFailures += w3dframe::checkFrame();
 		frameFailures += w3dframe::checkInput();

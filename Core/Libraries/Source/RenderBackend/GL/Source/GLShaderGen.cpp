@@ -469,12 +469,9 @@ std::string fragmentProgram(const ProgramKey &k)
 			const std::string minified = (st.filter & FILTER_ANISOTROPIC)
 				? "textureGrad(u_tex" + ss + ", " + c + ", dcx." + g + ", dcy." + g + ")"
 				: "textureLod(u_tex" + ss + ", " + c + ", max(lod, u_base[" + ss + "]))";
-			if (st.filter & (FILTER_MAG_SPLIT | FILTER_ANISOTROPIC))
-			{
-				const std::string mag = (st.filter & FILTER_MAG_SPLIT) ? "u_texM" + ss : "u_tex" + ss;
-				o.line("  vec4 texel = lod <= u_base[%u] ? textureLod(%s, %s, u_base[%u]) : %s;", s, mag.c_str(), c.c_str(), s,
+			if (st.filter & FILTER_MAG_SPLIT)	// (set for every anisotropic stage: the minification sampler carries the bias)
+				o.line("  vec4 texel = lod <= u_base[%u] ? textureLod(u_texM%u, %s, u_base[%u]) : %s;", s, s, c.c_str(), s,
 					minified.c_str());
-			}
 			else
 				o.line("  vec4 texel = %s;", minified.c_str());
 		}

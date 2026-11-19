@@ -1284,6 +1284,78 @@ void sceneAnisotropic(Ctx &c)
 	c.snap(d);
 }
 
+/// MIN ANISOTROPIC on the mip ladder with MIPMAPLODBIAS above, at and below
+/// 0, under MAXMIPLEVEL and SetLOD (the review's scene, batch 36b): the levels
+/// are flat colours, so the driver's footprint cannot matter and both devices
+/// agree exactly. Magnified pixels take the base level whatever the bias (GL:
+/// through the magnification sampler; the minification sampler carries the
+/// bias for textureGrad, and GL adds a sampler's bias to an explicit level
+/// too). Then a texture magnified 2x with a mip filter and a bias of 0.5:
+/// level 0, for MAGFILTER LINEAR and ANISOTROPIC. Then a 64x64 texture of 3
+/// levels, MAXMIPLEVEL 2 (its last), on a quad squashed 8:1 (level 3
+/// computed): the software device takes level 2 (the base, the last); GL's
+/// anisotropic level (log2(8 / 8) = 0) is clamped to the base too.
+void sceneAnisotropicLadder(Ctx &c)
+{
+	struct Case { uint32_t lod, maxMip, mip; float bias; int level[4]; };
+	const Case cases[] = { { 0, 0, TEXF_POINT, 0.0f, { 0, 1, 2, 3 } }, { 1, 2, TEXF_LINEAR, 0.0f, { 2, 2, 2, 3 } },
+		{ 0, 2, TEXF_POINT, 1.0f, { 2, 2, 3, 4 } }, { 0, 0, TEXF_POINT, 1.0f, { 1, 2, 3, 4 } }, { 0, 2, TEXF_POINT, -1.0f, { 2, 2, 2, 2 } } };
+	for (const Case &k : cases)
+	{
+		Device &d = c.make(128, 64);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_ANISOTROPIC);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAXANISOTROPY, 4);
+		d.setTextureStageState(0, TSS_MIPMAPLODBIAS, bitsOf(k.bias));
+		const uint32_t maxMip[1] = { k.maxMip };
+		drawMipLadder(d, k.lod, maxMip, 1, k.mip);
+		const Image img = c.snap(d);
+		bool ok = true;
+		for (int q = 0; q < 4; ++q)
+			ok = ok && img.at(kMipLadderX[q] + 1, 1) == kMipColors[k.level[q]];
+		char what[160];
+		std::snprintf(what, sizeof(what), "anisotropic ladder, SetLOD(%u), MAXMIPLEVEL %u, mip filter %u, bias %+.0f: levels %d, %d, %d, %d", k.lod, k.maxMip,
+			k.mip, double(k.bias), k.level[0], k.level[1], k.level[2], k.level[3]);
+		check(ok, what);
+	}
+	for (uint32_t mag : { uint32_t(TEXF_LINEAR), uint32_t(TEXF_ANISOTROPIC) })
+	{
+		Device &d = c.make(128, 128);
+		std::vector<uint32_t> level0(64 * 64, kMipColors[0]);
+		const TextureHandle t = makeTexture(d, 64, 64, level0, 0);
+		for (uint32_t l = 1; l < 7; ++l)
+			fillLevel(d, t, l, kMipColors[l]);
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_ANISOTROPIC);
+		d.setTextureStageState(0, TSS_MAGFILTER, mag);
+		d.setTextureStageState(0, TSS_MIPFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MAXANISOTROPY, 4);
+		d.setTextureStageState(0, TSS_MIPMAPLODBIAS, bitsOf(0.5f));
+		quadTLT(d, -0.5f, -0.5f, 127.5f, 127.5f, 0xffffffff);	// level -1 computed, -0.5 with the bias: magnified
+		const Image img = c.snap(d);
+		check(countPixels(img, kMipColors[0]) == 128 * 128, mag == TEXF_LINEAR ? "magnified 2x, MIN ANISOTROPIC, MAG LINEAR, mip LINEAR, bias 0.5: level 0"
+																				: "magnified 2x, MIN and MAG ANISOTROPIC, mip LINEAR, bias 0.5: level 0");
+	}
+	{
+		Device &d = c.make(128, 64);
+		std::vector<uint32_t> level0(64 * 64, kMipColors[0]);
+		const TextureHandle t = makeTexture(d, 64, 64, level0, 3);
+		fillLevel(d, t, 1, kMipColors[1]);
+		fillLevel(d, t, 2, kMipColors[2]);
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_ANISOTROPIC);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MIPFILTER, TEXF_POINT);
+		d.setTextureStageState(0, TSS_MAXANISOTROPY, 16);
+		d.setTextureStageState(0, TSS_MAXMIPLEVEL, 2);
+		quadTLT(d, -0.5f, -0.5f, 63.5f, 7.5f, 0xffffffff);	// 64 x 64 texels on 64 x 8 pixels
+		const Image img = c.snap(d);
+		check(countPixels(img, kMipColors[2]) == 64 * 8, "a quad squashed 8:1, MIN ANISOTROPIC, MAXMIPLEVEL 2 (the last level): level 2");
+	}
+}
+
 /// The address modes (point and linear) and the border colour.
 void sceneAddressing(Ctx &c)
 {
@@ -3342,7 +3414,8 @@ void testContextLoss(Kind k)
 
 /// SEED's random scene drawn on a software device and a GL device: mipmapped
 /// 2D, cube and volume textures (levels in distinct colours, a texture often
-/// bound to both stages), per stage the filters, the mip filter, MAXMIPLEVEL,
+/// bound to both stages), per stage the filters (ANISOTROPIC minification
+/// with MAXANISOTROPY 1 among them), the mip filter, MAXMIPLEVEL,
 /// MIPMAPLODBIAS, the coordinate source (the set, camera-space position,
 /// normal or reflection vector) and the operation; SetLOD; lighting on or off
 /// with a directional light; NORMALIZENORMALS; a world scale; receding and
@@ -3405,6 +3478,18 @@ bool imageFuzz(Kind kind, uint64_t seed, uint32_t &worstOver, std::string &what)
 			{ x1, y, z0, nx, 0.93f, nz, c, uMax, 0.017f, 0.3f }, { x1, y + 2.0f, z1, nx, 0.93f, nz, c, uMax, vMax, 0.7f } };
 		verts.insert(verts.end(), quad, quad + 6);
 	}
+	// MINFILTER ANISOTROPIC on some LINEAR stages (drawn last, so that the
+	// scenes before it are unchanged), with MAXANISOTROPY 1: the driver's
+	// footprint is then isotropic and the software device's LINEAR its
+	// reference, while GL takes the anisotropic path (textureGrad, the bias
+	// in the sampler, the base as its MIN_LOD, magnified pixels through the
+	// magnification sampler).
+	// Not on cube maps: textureGrad takes GL's own cube level of detail (the
+	// direction's derivatives projected on the face), where both devices'
+	// own approximate it from the derivatives' x and y.
+	for (uint32_t s = 0; s < stages; ++s)
+		if (r.below(3) == 0 && st[s].minF == TEXF_LINEAR && texs[st[s].tex].type != TextureType::Cube)
+			st[s].minF = TEXF_ANISOTROPIC;
 	Image img[2];
 	for (int i = 0; i < 2; ++i)
 	{
@@ -3450,6 +3535,7 @@ bool imageFuzz(Kind kind, uint64_t seed, uint32_t &worstOver, std::string &what)
 			d.setTextureStageState(s, TSS_ALPHAARG1, TA_DIFFUSE);
 			d.setTextureStageState(s, TSS_MIPFILTER, k.mip);
 			d.setTextureStageState(s, TSS_MINFILTER, k.minF);
+			d.setTextureStageState(s, TSS_MAXANISOTROPY, 1);
 			d.setTextureStageState(s, TSS_MAGFILTER, k.magF);
 			d.setTextureStageState(s, TSS_MAXMIPLEVEL, k.maxMip);
 			d.setTextureStageState(s, TSS_MIPMAPLODBIAS, bitsOf(k.bias));
@@ -3990,6 +4076,7 @@ int main(int argc, char **argv)
 	runScene("anisotropic minification (GL: the driver's footprint)", sceneAnisotropic,
 		{ 160, 1000, 0, "by design: GL takes the driver's anisotropic footprint (textureGrad, analytic gradients), "
 			"the software device filters ANISOTROPIC as LINEAR; llvmpipe's measured" });
+	runScene("anisotropic minification on the mip ladder: bias, MAXMIPLEVEL, SetLOD, magnified pixels", sceneAnisotropicLadder, kExact);
 	runScene("address modes and the border colour", sceneAddressing, { 1, 60, 0, "llvmpipe's fixed-point bilinear weights: a quantization step" });
 	runScene("trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", sceneMipFiltering, { 2, 450, 0, "trilinear: llvmpipe's fixed-point filter and level weights" });
 	runScene("NORMALIZENORMALS lit and unlit, specular power 0", sceneNormalizeAndPower, kExact);

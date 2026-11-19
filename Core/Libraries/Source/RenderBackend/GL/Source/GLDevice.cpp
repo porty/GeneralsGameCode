@@ -2129,8 +2129,11 @@ void GLDeviceImpl::buildKey(PrimitiveType type, glsl::ProgramKey &k)
 			auto linear = [](uint32_t f) { return f >= TEXF_LINEAR; };
 			if (linear(ts[TSS_MAGFILTER]) != linear(ts[TSS_MINFILTER]))
 				st.filter |= glsl::FILTER_MAG_SPLIT;
+			// Anisotropic stages magnify through the magnification sampler
+			// too: GL adds the minification sampler's LOD bias (MIPMAPLODBIAS,
+			// for textureGrad) to an explicit textureLod level as well.
 			if (m_anisotropy && ts[TSS_MINFILTER] == TEXF_ANISOTROPIC)
-				st.filter |= glsl::FILTER_ANISOTROPIC;
+				st.filter |= glsl::FILTER_ANISOTROPIC | glsl::FILTER_MAG_SPLIT;
 		}
 	}
 }

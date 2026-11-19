@@ -55,8 +55,8 @@ struct StageKey
 
 enum : uint8_t
 {
-	FILTER_MAG_SPLIT = 1,	// the magnification and minification kernels differ: magnified pixels sample u_texM<stage>
-	FILTER_ANISOTROPIC = 2	// minified pixels through textureGrad (the driver's anisotropic footprint)
+	FILTER_MAG_SPLIT = 1,	// magnified pixels sample u_texM<stage>: the kernels differ, or the stage is anisotropic
+	FILTER_ANISOTROPIC = 2	// minified pixels through textureGrad (the driver's anisotropic footprint); always with FILTER_MAG_SPLIT
 };
 
 /// The texture unit of stage S's magnification sampler (FILTER_MAG_SPLIT).

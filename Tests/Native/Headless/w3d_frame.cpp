@@ -786,15 +786,23 @@ int checkScreenshotJoined()
 {
 	s_failures = 0;
 	// The user data directory is the run directory's (the driver's HOME).
-	size_t found = 0;
+	// The file in the user data's Screenshots folder (W3DScreenshot.cpp's
+	// "Screenshots\\" is a path separator: the native shadow's '/'), and
+	// nothing named with a backslash.
+	size_t found = 0, backslashed = 0;
 	std::error_code ec;
 	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
 	for (std::filesystem::recursive_directory_iterator it(runDir ? runDir : ".", ec), end; !ec && it != end; it.increment(ec))
-		if (it->path().filename().string().find("sshot_") != std::string::npos && it->is_regular_file(ec) && it->file_size(ec) > 0)
+	{
+		const std::string name = it->path().filename().string();
+		backslashed += name.find('\\') != std::string::npos ? 1 : 0;
+		if (name.rfind("sshot_", 0) == 0 && it->path().parent_path().filename() == "Screenshots" && it->is_regular_file(ec)
+			&& it->file_size(ec) > 0)
 			++found;
-	check(w3dnative::platformThreads() == 0 && found == 1,
-		fmt("after the window's teardown the screenshot thread is joined (%u left) and its file written (%zu found)", w3dnative::platformThreads(),
-			found));
+	}
+	check(w3dnative::platformThreads() == 0 && found == 1 && backslashed == 0,
+		fmt("after the window's teardown the screenshot thread is joined (%u left) and its file written in the Screenshots folder (%zu found; "
+			"%zu name(s) with a backslash)", w3dnative::platformThreads(), found, backslashed));
 	return s_failures;
 }
 

@@ -49,7 +49,12 @@ if [ "$audio" = openal ]; then
 fi
 options=$(find "$run/home" -name Options.ini -type f 2>/dev/null | head -n 1)
 [ -n "$options" ] && r=ok || r=no; check $r "Options.ini written in the scratch user data (${options:-none})"
-shot=$(find "$run/home" -name '*sshot_*.png' -type f -size +10k 2>/dev/null | head -n 1)
-[ -n "$shot" ] && r=ok || r=no; check $r "the engine's screenshot written in the scratch user data (${shot:-none})"
+# In the user data's Screenshots folder (W3DScreenshot names it with a
+# backslash: natively a folder 'Screenshots\' and a file 'Screenshots\sshot_...'
+# before batch 38b), and no file or folder named with a backslash.
+shot=$(find "$run/home" -path '*/Screenshots/sshot_*.png' -type f -size +10k 2>/dev/null | head -n 1)
+[ -n "$shot" ] && r=ok || r=no; check $r "the engine's screenshot written in the scratch user data's Screenshots folder (${shot:-none})"
+odd=$(find "$run/home" -name '*\\*' 2>/dev/null | head -n 1)
+[ -z "$odd" ] && r=ok || r=no; check $r "no file or folder named with a backslash in the user data (${odd:-none})"
 [ $fail -eq 0 ] && echo "client_smoke.sh: PASS" && exit 0
 exit 1

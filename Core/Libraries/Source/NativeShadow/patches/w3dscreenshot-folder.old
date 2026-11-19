@@ -1,0 +1,1 @@
+	strlcat(pathname, "Screenshots\\", ARRAY_SIZE(pathname));

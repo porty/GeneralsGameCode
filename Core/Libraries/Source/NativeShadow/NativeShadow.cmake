@@ -36,6 +36,7 @@
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
+#   GameEngineDevice/.../W3DScreenshot.cpp  the Screenshots folder's separator
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
@@ -102,6 +103,12 @@ rts_shadow_append(gamememory GameMemoryNull.cpp gamememorynull)
 # int); through Int it is VC6's and x86's value on every target.
 rts_shadow_dir(w3dparticles "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/core/device/W3DDevice/GameClient")
 rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
+# The screenshot's folder (batch 38b): W3DScreenshot.cpp appends
+# "Screenshots\\" to the user data directory; natively that made a folder
+# named "Screenshots\\" and wrote the file as "Screenshots\\sshot_...png"
+# beside it. The native separator instead (CreateDirectory and the writer's
+# file name both take the path).
+rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
 # CountUpTransition::init's debug log names MSVC's %hs (a narrow string):
 # glibc prints it as %s, but AddressSanitizer's printf check stops at it with
 # a warning (batch 37b: the W3D client's test no longer turns that check off).

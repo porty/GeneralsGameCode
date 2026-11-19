@@ -1,0 +1,1 @@
+	{ extern void Native_Init_Memory(unsigned long long &, unsigned long long &, unsigned long long &, unsigned long long &, unsigned long long &, unsigned long long &); Native_Init_Memory(TotalPhysicalMemory, AvailablePhysicalMemory, TotalPageMemory, AvailablePageMemory, TotalVirtualMemory, AvailableVirtualMemory); } // native shadow: the system's memory (wwlib-cpudetect.append)

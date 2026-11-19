@@ -114,6 +114,39 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
     FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   endforeach()
+  # The main menu over the retail data (batch 38; Headless/w3d_input.cpp,
+  # checkMenu): the driver's init mode (the shell map on), 300 frames, then
+  # the shell map's battle behind the menu, a button highlighted under the
+  # mouse, SOLO PLAY's group and back, the options menu and back, EXIT GAME
+  # quitting the engine, all by pushed SDL events.
+  add_test(NAME native_retail_${game}_w3d_menu
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_menu init --frames 300)
+  set_tests_properties(native_retail_${game}_w3d_menu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # The playable client itself (Tests/Native/tools/native_client.sh): from the
+  # install, read-only, user data in a scratch directory below the build
+  # tree; 600 frames (the main menu), the engine's screenshot at frame 500,
+  # then a close request: exit 0, the install unchanged, Options.ini and the
+  # screenshot in the scratch user data. Hidden (SDL's offscreen driver,
+  # llvmpipe); the _display variant shows the window on the session's
+  # display (label display: ctest_matrix.sh runs it only with --display; 77
+  # without a display).
+  foreach(variant hidden display)
+   set(name native_retail_${game}_client)
+   set(labels retail)
+   set(env "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
+   if(variant STREQUAL "display")
+    set(name native_retail_${game}_client_display)
+    set(labels "retail;display")
+    set(env "${rts_w3d_client_env}")
+   endif()
+   add_test(NAME ${name}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_smoke.sh ${game} ${variant} ${CMAKE_BINARY_DIR}
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_${variant})
+   set_tests_properties(${name} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "${labels}" ENVIRONMENT "${env}"
+    FAIL_REGULAR_EXPRESSION "client_smoke.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+  endforeach()
  endforeach()
  # Without a GL window (SDL's dummy video driver) the client skips cleanly:
  # exit 77, not an abort in the exit-time destructors (134 before batch 37b).

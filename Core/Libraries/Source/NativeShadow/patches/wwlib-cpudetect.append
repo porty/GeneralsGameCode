@@ -1,0 +1,55 @@
+
+// native shadow (batch 38): CPUDetectClass::Init_Memory's figures from the
+// system, as GlobalMemoryStatusEx gives them on Windows (natively they were
+// 0: GameLOD's memory check, 256 MB, failed, which set a low detail level and
+// turned the shell map off). Physical: the RAM and what is free of it (Linux:
+// MemAvailable, the kernel's estimate of what can be used without swapping;
+// elsewhere free pages). Page file: RAM plus swap, total and free (Windows'
+// commit limit, approximately). Virtual: the process's address space, the
+// RLIMIT_AS limit when one is set, else 128 TiB (x86_64's user half, what a
+// 64-bit Windows process reports).
+#include <cstdio>
+#include <cstring>
+#include <sys/resource.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <sys/sysinfo.h>
+#endif
+
+void Native_Init_Memory(unsigned long long &totalPhysical, unsigned long long &availablePhysical, unsigned long long &totalPage,
+	unsigned long long &availablePage, unsigned long long &totalVirtual, unsigned long long &availableVirtual)
+{
+	const long pages = sysconf(_SC_PHYS_PAGES), pageSize = sysconf(_SC_PAGESIZE);
+	totalPhysical = pages > 0 && pageSize > 0 ? (unsigned long long)pages * (unsigned long long)pageSize : 0;
+	availablePhysical = totalPhysical;
+	totalPage = availablePage = totalPhysical;
+#if defined(__linux__)
+	struct sysinfo si;
+	if (sysinfo(&si) == 0)
+	{
+		const unsigned long long unit = si.mem_unit ? si.mem_unit : 1;
+		availablePhysical = (unsigned long long)si.freeram * unit;
+		totalPage = totalPhysical + (unsigned long long)si.totalswap * unit;
+		availablePage = availablePhysical + (unsigned long long)si.freeswap * unit;
+	}
+	if (FILE *meminfo = std::fopen("/proc/meminfo", "r"))
+	{
+		char line[256];
+		unsigned long long kb = 0;
+		while (std::fgets(line, sizeof(line), meminfo))
+			if (std::sscanf(line, "MemAvailable: %llu kB", &kb) == 1)
+			{
+				availablePhysical = kb * 1024ull;
+				break;
+			}
+		std::fclose(meminfo);
+	}
+#endif
+	if (availablePhysical > totalPhysical)
+		availablePhysical = totalPhysical;
+	totalVirtual = 1ull << 47;
+	struct rlimit limit;
+	if (getrlimit(RLIMIT_AS, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && (unsigned long long)limit.rlim_cur < totalVirtual)
+		totalVirtual = (unsigned long long)limit.rlim_cur;
+	availableVirtual = totalVirtual;
+}

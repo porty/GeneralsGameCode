@@ -1,0 +1,42 @@
+#!/bin/sh
+# A smoke run of the playable native client (batch 38) through its launcher,
+# Tests/Native/tools/native_client.sh:
+#
+#   client_smoke.sh zh|generals hidden|display BUILD_DIR ROOT
+#
+# In a new ROOT/run-XXXXXX (the launcher's scratch directory: the game's
+# HOME, XDG_* and TMPDIR): 600 frames from the start (the intro, then the
+# main menu over the shell map), the engine's own screenshot at frame 500,
+# then a close request (the window's close button). Passes when the client
+# exits 0 after GameMain returned, the install is unchanged (the launcher's
+# listing), and the user data folder in the scratch directory holds
+# Options.ini and the screenshot. "hidden": SDL's offscreen driver (no
+# display needed); "display": the window shown on the session's display, 77
+# when there is none (no WAYLAND_DISPLAY or DISPLAY). 77 without the install.
+set -u
+game=$1 variant=$2 build=$3 root=$4
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$root" || exit 2
+run=$(mktemp -d "$root/run-XXXXXX") || exit 2
+set -- --frames 600 --screenshot 500 --scratch "$run"
+[ "$game" = generals ] && set -- --generals "$@"
+[ "$variant" = hidden ] && set -- --hidden "$@"
+log=$run/client.log
+sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
+status=$?
+cat "$log"
+[ $status -eq 77 ] && { echo "client_smoke.sh: skipped (77)"; exit 77; }
+fail=0
+check() {
+	if [ "$1" = ok ]; then echo "client_smoke.sh: ok   $2"; else echo "client_smoke.sh: FAIL $2"; fail=1; fi
+}
+[ $status -eq 0 ] && r=ok || r=no; check $r "the client exited 0 (status $status)"
+grep -q '^client: GameMain returned 0$' "$log" && r=ok || r=no; check $r "GameMain returned 0 (the engine quit on the close request)"
+grep -q '^client: 600 frames: a close request$' "$log" && r=ok || r=no; check $r "the close request came after 600 frames"
+grep -q 'the install is unchanged' "$log" && r=ok || r=no; check $r "the install is unchanged"
+options=$(find "$run/home" -name Options.ini -type f 2>/dev/null | head -n 1)
+[ -n "$options" ] && r=ok || r=no; check $r "Options.ini written in the scratch user data (${options:-none})"
+shot=$(find "$run/home" -name '*sshot_*.png' -type f -size +10k 2>/dev/null | head -n 1)
+[ -n "$shot" ] && r=ok || r=no; check $r "the engine's screenshot written in the scratch user data (${shot:-none})"
+[ $fail -eq 0 ] && echo "client_smoke.sh: PASS" && exit 0
+exit 1

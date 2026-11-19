@@ -14,6 +14,9 @@
 #include "W3DNativeDevice/W3DNativeMouse.h"
 
 #include "Common/GameEngine.h"
+#include "Common/GameLOD.h"
+#include "Common/GlobalData.h"
+#include "WWLib/cpudetect.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -24,12 +27,16 @@
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/GadgetPushButton.h"
 #include "GameClient/GadgetTextEntry.h"
+#include "GameClient/GameClient.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/GameWindowTransitions.h"
 #include "GameClient/IMEManager.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/Mouse.h"
+#include "GameClient/Shell.h"
+#include "GameClient/WindowLayout.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
@@ -266,6 +273,71 @@ double cursorMatch(const std::vector<uint8_t> &frame, int width, int height, con
 const char *cursorName(Mouse::MouseCursor c)
 {
 	return c >= Mouse::FIRST_CURSOR && c < Mouse::NUM_MOUSE_CURSORS && TheMouse ? TheMouse->m_cursorInfo[c].cursorName.str() : "none";
+}
+
+/// Client frames until COND holds (at most MAX); whether it did.
+template <typename Cond> bool framesUntil(Cond cond, int max, int *taken = nullptr)
+{
+	int n = 0;
+	while (!cond() && n < max)
+		frames(1), ++n;
+	if (taken)
+		*taken = n;
+	return cond();
+}
+
+/// WINDOW and every parent shown.
+bool shown(GameWindow *window)
+{
+	if (!window)
+		return false;
+	for (GameWindow *w = window; w; w = w->winGetParent())
+		if (w->winIsHidden())
+			return false;
+	return true;
+}
+
+/// The window's centre on screen.
+ICoord2D centreOf(GameWindow *window)
+{
+	Int x = 0, y = 0, w = 0, h = 0;
+	window->winGetScreenPosition(&x, &y);
+	window->winGetSize(&w, &h);
+	ICoord2D c = { x + w / 2, y + h / 2 };
+	return c;
+}
+
+void click(GameWindow *window)
+{
+	const ICoord2D c = centreOf(window);
+	pushMotion(float(c.x), float(c.y));
+	frames(2);
+	pushButton(SDL_BUTTON_LEFT, true, float(c.x), float(c.y));
+	pushButton(SDL_BUTTON_LEFT, false, float(c.x), float(c.y));
+	frames(2);
+}
+
+/// The shell's screen animations and the menus' transitions finished (a
+/// click during one is ignored by the menus: dontAllowTransitions).
+bool settled()
+{
+	return TheShell && TheShell->isAnimFinished() && (!TheTransitionHandler || TheTransitionHandler->isFinished());
+}
+
+std::string topScreen()
+{
+	WindowLayout *top = TheShell ? TheShell->top() : nullptr;
+	return top ? std::string(top->getFilename().str()) : std::string("(none)");
+}
+
+bool topIs(const char *name)
+{
+	std::string t = topScreen(), n = name;
+	for (char &c : t)
+		c = char(std::tolower((unsigned char)c));
+	for (char &c : n)
+		c = char(std::tolower((unsigned char)c));
+	return t.find(n) != std::string::npos;
 }
 
 } // namespace
@@ -587,6 +659,130 @@ int checkCursor()
 	check(!SDL_CursorVisible() && mouse->getDrawnFrame() >= 0, "drawn again: the OS cursor hidden");
 	TheInGameUI->deselectAllDrawables();
 	frames(2);
+	return s_failures;
+}
+
+int checkMenu()
+{
+	s_failures = 0;
+	const int width = TheDisplay ? TheDisplay->getWidth() : 0, height = TheDisplay ? TheDisplay->getHeight() : 0;
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
+	frames(2);
+	GameWindow *solo = windowNamed("MainMenu.wnd:ButtonSinglePlayer");
+	GameWindow *options = windowNamed("MainMenu.wnd:ButtonOptions");
+	GameWindow *exitButton = windowNamed("MainMenu.wnd:ButtonExit");
+	GameWindow *multi = windowNamed("MainMenu.wnd:ButtonMultiplayer");
+	int waited = 0;
+	// With the shell map the menu waits, hidden, for the mouse to move more
+	// than 20 pixels (or a key: MainMenuInput); without it, it shows at once.
+	const bool hiddenFirst = !shown(solo);
+	pushMotion(float(width) * 0.3f, float(height) * 0.5f);
+	frames(2);
+	pushMotion(float(width) * 0.3f + 60.0f, float(height) * 0.5f + 40.0f);
+	frames(2);
+	const bool ready = framesUntil([&] { return shown(solo) && shown(options) && shown(exitButton) && settled(); },
+		3000, &waited);
+	// The shell map behind the menu: its drawables, animated (two frames ten
+	// apart differ in the left half, where no menu window lies).
+	int drawables = 0;
+	for (Drawable *d = TheGameClient ? TheGameClient->firstDrawable() : nullptr; d; d = d->getNextDrawable())
+		++drawables;
+	const std::vector<uint8_t> first = grab();
+	frames(10);
+	const std::vector<uint8_t> later = grab();
+	const double motion = regionDifference(first, later, width, 60, 120, width / 2, height - 60);
+	std::printf("input: menu: the top screen %s, game mode %d, %d drawable(s), %d frame(s) waited for the buttons, the background's "
+		"mean change over 10 frames %.1f\n", topScreen().c_str(), TheGameLogic ? int(TheGameLogic->getGameMode()) : -1, drawables, waited,
+		motion);
+	std::printf("input: menu: shell map %s (%s), static LOD %d, memory passed %d, CPU %d MHz (really low: %d), RAM %llu bytes\n",
+		TheGlobalData->m_shellMapOn ? "on" : "off", TheGlobalData->m_shellMapName.str(),
+		TheGameLODManager ? int(TheGameLODManager->getStaticLODLevel()) : -1, TheGameLODManager ? int(TheGameLODManager->didMemPass()) : -1,
+		int(CPUDetectClass::Get_Processor_Speed()), TheGameLODManager ? int(TheGameLODManager->isReallyLowMHz()) : -1,
+		(unsigned long long)CPUDetectClass::Get_Total_Physical_Memory());
+	check(TheShell && TheShell->isShellActive() && topIs("MainMenu.wnd") && drawables > 50 && motion > 1.0,
+		"the shell is active with the main menu on top, the shell map's battle drawn and moving behind it");
+	check(!TheGlobalData->m_shellMapOn || hiddenFirst, "with the shell map the main menu's buttons wait hidden for the mouse");
+	check(ready && shown(multi), fmt("the main menu's buttons are shown (solo play, multiplayer, options, exit) and its animation finished "
+		"(shown: %d %d %d %d; shell animation finished %d, transitions finished %d)", int(shown(solo)), int(shown(multi)), int(shown(options)),
+		int(shown(exitButton)), int(TheShell && TheShell->isAnimFinished()), int(!TheTransitionHandler || TheTransitionHandler->isFinished())));
+	const std::vector<uint8_t> menu = grab();
+	savePng("w3d_menu.png", menu, width, height);
+	if (!ready || !TheMouse)
+		return s_failures;
+
+	// Hovering a button highlights it (the window manager's mouse-over
+	// state, drawn with the button's highlight images).
+	{
+		const ICoord2D c = centreOf(options);
+		pushMotion(float(width) * 0.25f, float(height) * 0.9f);
+		frames(3);
+		const bool before = BitIsSet(options->winGetInstanceData()->getState(), WIN_STATE_HILITED);
+		const std::vector<uint8_t> away = grab();
+		pushMotion(float(c.x), float(c.y));
+		frames(3);
+		const bool after = BitIsSet(options->winGetInstanceData()->getState(), WIN_STATE_HILITED);
+		Int x = 0, y = 0, w = 0, h = 0;
+		options->winGetScreenPosition(&x, &y);
+		options->winGetSize(&w, &h);
+		// The button's left part (the cursor, drawn into the frame, is at its
+		// centre); the highlight fades in over some frames.
+		std::vector<uint8_t> over;
+		double diff = 0;
+		framesUntil([&] {
+			over = grab();
+			diff = regionDifference(away, over, width, x + 2, y + 2, x + w / 3, y + h - 2);
+			return diff > 3.0;
+		}, 60);
+		savePng("w3d_menu_hover.png", over, width, height);
+		check(!before && after && diff > 3.0,
+			fmt("the mouse over OPTIONS highlights it (state %d -> %d; its left third's mean difference %.1f per channel)", int(before),
+				int(after), diff));
+	}
+	// OPTIONS shows the options layout over the main menu (the shell's own,
+	// TheShell->getOptionsLayout), its BACK hides it.
+	{
+		click(options);
+		GameWindow *parent = nullptr, *back = nullptr;
+		const bool opened = framesUntil([&] {
+			parent = windowNamed("OptionsMenu.wnd:OptionsMenuParent");
+			back = windowNamed("OptionsMenu.wnd:ButtonBack");
+			return shown(parent) && shown(back) && settled();
+		}, 3000, &waited);
+		frames(10);
+		savePng("w3d_menu_options.png", grab(), width, height);
+		const ICoord2D backAt = back ? centreOf(back) : ICoord2D{ -1, -1 };
+		check(opened, fmt("a click on OPTIONS shows the options menu (%d frame(s)); its BACK at (%d, %d)", waited, backAt.x, backAt.y));
+		if (opened)
+		{
+			click(back);
+			// (Looked up again: the options layout may be destroyed, not hidden.)
+			const bool returned = framesUntil([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },
+				3000, &waited);
+			check(returned, fmt("its BACK (CANCEL) closes it, the main menu's buttons again (%d frame(s))", waited));
+		}
+	}
+	// SOLO PLAY opens its group (campaign, challenge, skirmish), BACK returns.
+	{
+		GameWindow *skirmish = windowNamed("MainMenu.wnd:ButtonSkirmish");
+		GameWindow *back = windowNamed("MainMenu.wnd:ButtonSingleBack");
+		click(solo);
+		const bool opened = framesUntil([&] { return shown(skirmish) && shown(back) && settled(); }, 3000, &waited);
+		savePng("w3d_menu_solo.png", grab(), width, height);
+		check(opened && !shown(multi), fmt("a click on SOLO PLAY shows its buttons (skirmish, back), the main ones gone (%d frame(s))", waited));
+		if (opened)
+		{
+			click(back);
+			const bool returned = framesUntil([&] { return shown(solo) && shown(multi) && settled(); }, 3000, &waited);
+			check(returned && !shown(skirmish), fmt("BACK returns to the main buttons (%d frame(s))", waited));
+		}
+	}
+	// EXIT GAME (windowed: no confirmation) quits the engine.
+	{
+		check(!TheGameEngine->getQuitting(), "the engine is not quitting before EXIT GAME");
+		click(exitButton);
+		const bool quitting = framesUntil([&] { return TheGameEngine->getQuitting(); }, 3000, &waited);
+		check(quitting, fmt("a click on EXIT GAME quits the engine (windowed: no confirmation; %d frame(s))", waited));
+	}
 	return s_failures;
 }
 

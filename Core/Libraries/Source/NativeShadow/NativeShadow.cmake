@@ -28,6 +28,7 @@
 # What is shadowed (the reasons in the patches' text):
 #   WWLib/mempool.h     ObjectPoolClass's objects after the block's link pointer
 #   WWLib/buff.cpp      Buffer deletes the char array, not a void *
+#   WWLib/cpudetect.cpp Init_Memory's figures from the system (were 0)
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
@@ -71,6 +72,8 @@ endmacro()
 set(rts_wwvegas "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas")
 rts_shadow_dir(wwlib "${rts_wwvegas}/WWLib" "${rts_shadow_root}/core/WWLib")
 rts_shadow_patch(wwlib mempool.h 1 wwlib-mempool)
+rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-memory)
+rts_shadow_append(wwlib cpudetect.cpp wwlib-cpudetect)
 rts_shadow_patch(wwlib buff.cpp 2 wwlib-buff)
 rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-footer)
 rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-keycolor)

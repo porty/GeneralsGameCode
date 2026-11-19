@@ -66,6 +66,14 @@ int checkInput();
 /// file's. Returns the failures.
 int checkCursor();
 
+/// The main menu (w3d_input.cpp; the driver's init mode: the shell map
+/// on): after the frames, the shell active with MainMenu.wnd on top and the
+/// shell map's game behind it, its buttons shown; the mouse over OPTIONS
+/// highlights it (state and pixels); SOLO PLAY shows its group and BACK
+/// returns; OPTIONS pushes the options screen and its BACK pops it; EXIT GAME
+/// quits the engine. Frames written as w3d_menu*.png. Returns the failures.
+int checkMenu();
+
 /// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the
 /// driver's RTS_HEADLESS_RUN_DIR names). False when not written.
 bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);

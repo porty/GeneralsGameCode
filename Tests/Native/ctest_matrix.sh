@@ -5,12 +5,14 @@
 # 0 tests failed out of N" counts a skipped test as not failed, so "N of N"
 # alone can hide skips.
 #
-#   ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] BUILD_DIR...
+#   ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] [--display] BUILD_DIR...
 #
 # Tests labelled "long" (native_retail_*_windows_replays: minutes at -O2,
 # hours unoptimized; native_render_backend_fuzz_long: minutes under ASan) are
 # left out unless --long is given: -LE '^long$' is added, or joined to the
-# -LE given ('(LABEL)|^long$'); with -L LABEL both apply.
+# -LE given ('(LABEL)|^long$'); with -L LABEL both apply. Tests labelled
+# "display" (the native client shown on the session's display, batch 38) are
+# left out the same way unless --display is given.
 #
 # Each tree's full output is kept in BUILD_DIR/ctest-matrix.log. A tree counts
 # as failed when a test failed, when ctest itself exited nonzero (whatever the
@@ -18,14 +20,15 @@
 # do not add up to the "K/N" total ctest announced (a test missing from the
 # parsed lines). Exit 1 if any tree failed, 2 on a usage error.
 set -u
-usage="usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] BUILD_DIR..."
-jobs=8 include= exclude= long=0
+usage="usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] [--display] BUILD_DIR..."
+jobs=8 include= exclude= long=0 display=0
 while [ $# -gt 0 ]; do
 	case $1 in
 	-j) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; jobs=$2; shift 2 ;;
 	-L) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; include=$2; shift 2 ;;
 	-LE) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; exclude=$2; shift 2 ;;
 	--long) long=1; shift ;;
+	--display) display=1; shift ;;
 	-*) echo "$usage"; exit 2 ;;
 	*) break ;;
 	esac
@@ -33,6 +36,9 @@ done
 [ $# -gt 0 ] || { echo "$usage"; exit 2; }
 if [ $long -eq 0 ]; then
 	exclude=${exclude:+($exclude)|}'^long$'
+fi
+if [ $display -eq 0 ]; then
+	exclude=${exclude:+($exclude)|}'^display$'
 fi
 # ctest over TREE with the label options (a function: its own positional
 # parameters, so labels with spaces or regex characters stay one word).

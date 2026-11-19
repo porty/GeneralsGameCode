@@ -2850,7 +2850,9 @@ int main(int argc, char **argv)
 	// meanwhile): written as a PNG into the run directory and checked
 	// against the reference grid (w3d_frame.h), with what the GL device did.
 	int frameFailures = 0;
-	if (engineFrames > 0)
+	if (engineFrames > 0 && skirmish.empty() && replay.empty())
+		frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu
+	else if (engineFrames > 0)
 	{
 		frameFailures += w3dframe::settleUi();
 		frameFailures += w3dframe::checkFrame();
@@ -2901,7 +2903,7 @@ int main(int argc, char **argv)
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// Last, the engine still there: a screenshot's saving thread started, and
 	// an SDL quit is WinMain's WM_CLOSE.
-	if (engineFrames > 0)
+	if (engineFrames > 0 && !skirmish.empty())
 	{
 		frameFailures += w3dframe::startScreenshot();
 		frameFailures += w3dframe::checkQuit();
@@ -2935,7 +2937,7 @@ int main(int argc, char **argv)
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	w3dframe::destroyWindow();
 	// Joined there, before the memory manager goes (the thread allocates).
-	if (engineFrames > 0)
+	if (engineFrames > 0 && !skirmish.empty())
 		frameFailures += w3dframe::checkScreenshotJoined();
 #endif
 	DebugSetCrashHandler(nullptr);

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <unistd.h>
 
 // WWLib's debug-new overloads (StringClass); the engine allocator is not linked.
 void* operator new[](size_t size, const char*, int) { return ::operator new[](size); }
@@ -46,5 +47,14 @@ int main()
 	const double measured = double(tick1 - tick0) * CPUDetectClass::Get_Inv_Processor_Ticks_Per_Second();
 	std::printf("100 ms sleep: wall %.3f s, counter %.3f s\n", wall, measured);
 	check(measured > wall * 0.5 && measured < wall * 2.0);
+	// The system's memory (batch 38: natively 0 before, which failed GameLOD's
+	// 256 MB check and turned the shell map off): the total is the system's
+	// physical memory, the available part at most that.
+	const unsigned long long total = (unsigned long long)sysconf(_SC_PHYS_PAGES) * (unsigned long long)sysconf(_SC_PAGESIZE);
+	std::printf("physical memory %llu bytes (system %llu), available %llu\n", (unsigned long long)CPUDetectClass::Get_Total_Physical_Memory(),
+		total, (unsigned long long)CPUDetectClass::Get_Available_Physical_Memory());
+	check(CPUDetectClass::Get_Total_Physical_Memory() == total);
+	check(CPUDetectClass::Get_Available_Physical_Memory() > 0 && CPUDetectClass::Get_Available_Physical_Memory() <= total);
+	check(CPUDetectClass::Get_Total_Virtual_Memory() >= CPUDetectClass::Get_Total_Physical_Memory());
 	return 0;
 }

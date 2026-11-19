@@ -6169,6 +6169,13 @@ with tests that fail before it. Not pushed, not reviewed.
 | 7b309dd8e | Step 4: the executables `generalszh-native` / `generals-native` (`W3DNativeMain.cpp`), the launcher `Tests/Native/tools/native_client.sh`, OpenAL by a runtime flag |
 | 705a7e1ee | Step 5: cpudetect's memory natively (a shadow; the shell map was off), `checkMenu` and `native_retail_{zh,generals}_w3d_menu`, `client_smoke.sh` and `native_retail_{zh,generals}_client[_display]`, `ctest_matrix.sh --display` |
 | b4cfb7657 | Tests: the double-click hints, W3DMouse's per-draw cursor rule, the tooltip, OpenAL in the client smoke run (checks the hand mutants showed missing) |
+| a428e8a5f | Tests: the scroll cursor's direction and the cursor texture's channel order (the two surviving hand mutants); a hung client fails in 300 s |
+| 4e5360dc9 | Fixes from the first GCC ASan run: no draw outside a frame, the arrow-key stop for debug speed, the matrix script's own test |
+| 3f3271635 | The shell maps' debug assertions (the retail list; `kShellMapAssertions` for menu runs) |
+| cdde26168 | `disableUVAnimations`' mapper cast suppressed (GCC vptr); a leak suppression found unneeded and removed |
+| 4c1a15ad1 | The menu test waits by real time (NVIDIA) |
+| f5c222fe9 | `GadgetVerticalSliderSystem`'s NaN conversion suppressed (Clang float-cast-overflow) |
+| 9b7e5124d and the next | Docs: this record, design section 13, the handoff, platform status |
 
 ### Step 1: input
 
@@ -6443,11 +6450,76 @@ mutate changed in this batch, so they were not run again.
 
 ### Windows text
 
-(Filled in after the run.)
+Changed for Windows: nothing. New native-only files
+(`W3DNativeDevice/AniCursor`, `W3DNativeMouse`, `W3DNativeMain`), native-only
+platform files (`SDL3Window`, `W3DNativeGameEngine.cpp`, the shim's
+`GLWindow.h`), native shadow patches and `NativeShadow.cmake` (the
+cpudetect.cpp shadow: cpudetect.cpp itself unchanged), `Tests/Native`,
+docs. `Tests/Native/tools/windows_epp_hash.py` over a MinGW i686 debug and a
+release tree (Generals on), configured in this worktree from batch 37b's
+cache settings (`build/b38-runs/b38-mingw*-init.cmake`, the toolchain path
+changed; the generated files made once), at f5c222fe9 and with 73e299244's
+versions of the 19 modified code files checked out in the same trees (then
+restored; the new files left in place, which no Windows unit names), one
+tree at a time with no other build or test running
+(`build/b38-runs/epp.sh`): debug 2035 units, release 2035, none failed to
+preprocess; in each only the two WinMain units differ, with equal byte
+counts (`__TIME__`: the release z_generals WinMain preprocessed twice
+differs, twice with `__TIME__` fixed is identical). The trees were deleted
+afterwards.
+
+### Drivers
+
+`RTS_W3D_ANY_DRIVER=1 SDL_VIDEO_DRIVER=offscreen` with glvnd's vendor file,
+the -O2 tree: `native_retail_{zh,generals}_w3d_frame_300` (the frame, input
+and cursor checks) pass on NVIDIA (RTX 3090, 615.78.08; the largest cell
+difference from the llvmpipe grid 0.3) and radeonsi (Mesa 26.2.5; 0.2);
+`native_retail_{zh,generals}_w3d_menu` pass on both after the menu's waits
+became real-time bounded (NVIDIA drew 3000 frames before the menu's fades
+ended: 4c1a15ad1). `native_retail_{zh,generals}_client_display` (label
+`display`) pass on the session's Wayland display (NVIDIA).
 
 ### Configurations run
 
-(Filled in after the run.)
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three runs)
+in trees made for this batch from the presets, at most two at a time, each
+deleted after its run (build/b38-*), with batch 37's options
+(`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON -DRTS_BUILD_RENDER_BACKEND_GL=ON`); the -O2
+tree again with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j8`
+(`-j6` beside another build); HOME, XDG_* and TMPDIR in
+build/b38-runs/home; the retail installs named by `RTS_RETAIL_*_DIR` and
+only read. The label `display` is left out by the script unless
+`--display` (above).
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | cdde26168 | 152 of 152 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | f5c222fe9 | 152 of 152 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 4c1a15ad1 | 155 of 155 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 4c1a15ad1 | 137 of 137 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | f5c222fe9 | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 9b7e5124d | 90 of 90 | 0 | 0 |
+
+Eight tests more than batch 37b with GL on (`native_ani_cursor`,
+`native_retail_ani_cursors`, `native_retail_generals_w3d_frame` and `_300`,
+`native_retail_{zh,generals}_w3d_menu`, `native_retail_{zh,generals}_client`;
+the two `_client_display` tests are labelled `display`), two with GL off and
+in the default tree (the cursor-file tests). Between the commits: cdde26168
+to f5c222fe9 changes the menu test's waits (4c1a15ad1; the GCC ASan tree's
+two menu tests passed again at it) and a UBSan suppression GCC does not use
+(f5c222fe9); the -O2 trees have no assertions or sanitizers, so the
+assertion lists and suppressions after 4c1a15ad1 do not reach them. The
+first GCC ASan run (at 4e5360dc9) failed seven tests: the matrix script's
+own test (the `display` label, fixed), the four frame tests (a check that
+drew outside a frame: 32 assertions; an arrow-key stop too tight for a
+debug build), the two menu tests (the shell maps' assertions, the vptr
+finding); the first Clang run failed the two menu tests (the
+float-cast-overflow finding). Every pin holds in every tree; the -O2
+tree's Windows replays and CRC pins pass (the cpudetect shadow touches no
+logic: the replay CRCs did not move).
 
 ### Not done, and what is next
 

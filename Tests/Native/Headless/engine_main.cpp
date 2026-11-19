@@ -1065,6 +1065,8 @@ private:
 // The synthetic map. Heights rise 2 per vertex along x (10 + 2x), so the
 // ground height is exact anywhere inside: (10 + 2 * (x / MAP_XY_FACTOR + border)) *
 // MAP_HEIGHT_SCALE. Cell (8, 8) of the bordered grid is flagged as a cliff.
+// The terrain is NativeGrass but for a NativeCliff patch (bordered x 10-13,
+// y 2-4: not symmetric, so swapped coordinates find grass).
 const int kMapSize = 16;
 const int kMapBorder = 2;
 const int kCliffCell = 8;
@@ -1089,18 +1091,24 @@ std::string syntheticMap()
 
 	w.openChunk("BlendTileData", K_BLEND_TILE_VERSION_8);
 	w.i32(dataSize);
+	std::vector<int16_t> tiles(dataSize, 0);
+	for (int y = 2; y <= 4; ++y)
+		for (int x = 10; x <= 13; ++x)
+			tiles[y * kMapSize + x] = 1 << 2; // tile 1 (four grid cells to a tile): NativeCliff's
+	w.bytes(tiles.data(), tiles.size() * sizeof(int16_t));
 	const std::vector<int16_t> zeros(dataSize, 0);
-	for (int array = 0; array < 4; ++array) // tiles, blends, extra blends, cliff info
+	for (int array = 0; array < 3; ++array) // blends, extra blends, cliff info
 		w.bytes(zeros.data(), zeros.size() * sizeof(int16_t));
 	const int flipStateWidth = (kMapSize + 7) / 8;
 	std::vector<uint8_t> cliffs(kMapSize * flipStateWidth, 0);
 	cliffs[kCliffCell * flipStateWidth + (kCliffCell >> 3)] |= uint8_t(1 << (kCliffCell & 7));
 	w.bytes(cliffs.data(), cliffs.size());
-	w.i32(1); // bitmap tiles
+	w.i32(2); // bitmap tiles
 	w.i32(1); // blended tiles (the implied transparent one)
 	w.i32(1); // cliff infos (the default one)
-	w.i32(1); // texture classes
+	w.i32(2); // texture classes: first tile, tiles, width, legacy, name
 	w.i32(0); w.i32(1); w.i32(1); w.i32(0); w.string("NativeGrass");
+	w.i32(1); w.i32(1); w.i32(1); w.i32(0); w.string("NativeCliff");
 	w.i32(0); // edge tiles
 	w.i32(0); // edge texture classes
 	w.closeChunk();
@@ -1477,8 +1485,13 @@ int checkMap()
 	if (TheTerrainVisual != nullptr && TheTerrainVisual->getLogicHeightMap() != nullptr)
 	{
 		TerrainType *tile = TheTerrainVisual->getTerrainTile(35.0f, 40.0f);
-		std::printf("map: terrain tile at (35, 40): %s\n", tile ? tile->getName().str() : "none");
-		check(tile != nullptr && tile == TheTerrainTypes->findTerrain("NativeGrass"),
+		TerrainType *patch = TheTerrainVisual->getTerrainTile(95.0f, 15.0f);
+		TerrainType *mirror = TheTerrainVisual->getTerrainTile(15.0f, 95.0f);
+		auto tileName = [](TerrainType *t) { return t ? t->getName().str() : "none"; };
+		std::printf("map: terrain tiles at (35, 40): %s, (95, 15): %s, (15, 95): %s\n", tileName(tile),
+			tileName(patch), tileName(mirror));
+		check(tile != nullptr && tile == TheTerrainTypes->findTerrain("NativeGrass")
+			&& patch != nullptr && patch == TheTerrainTypes->findTerrain("NativeCliff") && mirror == tile,
 			"the terrain visual names the map's terrain type under a point");
 		const ICoord2D grid = { 3, 4 };
 		const Real gx = grid.x * MAP_XY_FACTOR, gy = grid.y * MAP_XY_FACTOR;

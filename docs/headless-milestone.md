@@ -5763,3 +5763,104 @@ llvmpipe GL pins with the same hash at -O2 and under both sanitizers.
   cursor decision, TrueType text, the map frame through the mirror, a GL
   state cache); the merge of this branch into `port/64bit-review-fixes`
   once reviewed.
+
+## Batches 36c and 37 merged (2026-11-19)
+
+Batch 36c (the 36b review fixes) and batch 37 (the engine's rendering path
+on GL in an SDL3 window) were written in parallel, both from 6f45ee534 (the
+OpenGL backend after 36b, merged into this branch there). 36c was put on
+this branch first (55142472d); batch 37's branch `t3/engine-gl-window-render`
+(eight commits, 964e58d04..942c55f3a) was merged after it with
+`git merge --no-ff`. The numbers stay as they were: 36c, then 37, then
+this merge. HOME, XDG_* and TMPDIR in build/m37-runs/home; the retail
+installs only read. Not pushed. Fable 5.2's and Astra's reviews of
+batch 37 ran against the unmerged branch; their findings are fixed on top
+of this merge, later.
+
+| Commit | What |
+| --- | --- |
+| e1e80b5f0 | the merge |
+| 0e447eb01 | batch 36c's lost-device and locked-target rules checked on batch 37's paths |
+| (this commit) | docs |
+
+### The merge
+
+No code file was changed by both sides: 36c changed `RenderBackend/` (the
+GL and software devices, `Device.h`, `GL.h`), the GL and software tests and
+the two mutant scripts; 37 the D3D8 shim (`GLWindow`, `WinPlatform.cpp`,
+`Window.h`), `NativeShadow`, `W3DNativeDevice`, `GL.cmake` and its own
+tests. Only documents conflicted: these records (36c, then 37, kept whole;
+37's opening line says it ran in parallel with 36c), the handoff (its
+header, the batch list, step 0, now "batches 36c and 37 merged" with the
+open items after them) and platform-status.md (the OpenGL backend row is
+36c's; batch 37's row, which had folded both together, is now the engine
+on a GL window). renderer-backend-design.md merged without a conflict
+(sections 10, 11 with 36c's changes, 12); its status line and section 10
+now name both batches and this merge.
+
+### The interactions, checked
+
+36c changed what a lost GL device does: nothing reaches GL until a reset
+recovers it (draws dropped and counted in `lostDraws`, clears and presents
+dropped, uploads refused), a reset checks its parameters before it
+recovers, and a recovery GL refuses leaves the device lost. Draws and
+clears into a locked render target are refused on both devices
+(`lockedTargetDraws`). Batch 37's paths against those rules:
+
+| Where the two sides meet | Found | Done |
+| --- | --- | --- |
+| The shim's `Present` / `TestCooperativeLevel` / `Reset` over a lost GL device (`GLWindow`, `native_d3d8_shim_gl_window`) | agrees: `Present` answers `D3DERR_DEVICELOST` before the device, `Reset` checks its parameters before the device's `reset()`; the test's lost frame was drawn but nothing checked where it went | the test requires the lost frame's draw counted in `lostDraws` and the window still showing the frame before the loss (the back buffer made to differ first, so that a present would show). Reverting the device's draw drop fails it; the present is gated three times (the shim's `Present`, the device's `present()`, its refused back buffer upload) and only with all three removed does the window check fail |
+| The engine's own recovery (`WW3D::Begin_Render` -> `Reset_Device`, `native_retail_zh_ww3d2_render_window`) through the mirror device | agrees: the engine asks `TestCooperativeLevel` before it draws, so it draws nothing on the lost device; the mirror's software devices reset with the GL one | the test requires `lostDraws` and `lockedTargetDraws` 0 after the recovery |
+| The W3D client's frame (`native_retail_zh_w3d_frame`) under the locked-target refusal | the engine locks no render target while it draws Tournament Desert (0 refused) | `w3dnative::DeviceReport` carries `lostDraws` and `lockedTargetDraws`; the frame requires both 0 |
+| `GL.h`'s new test hooks (`hideEntryPointForTest`, `betweenIndexReadsForTest`) against batch 37's devices | no batch 37 class derives from `rb::GLDevice` (the mirror is an `rb::Device`) | nothing |
+| Test and target names, mutant scripts | none collide; `gl_backend_mutants.py --check` 154 mutants, `render_backend_mutants.py --check` 37, `d3d8_shim_mutants.py --check` 195, `ww3d2_native_mutants.py --check` 24: 0 patterns wrong | nothing |
+
+### Windows text
+
+Changed for Windows: nothing (36c: `RenderBackend/`, `Tests/Native/`;
+37: native-only files; the merge's fix: `W3DNativeDevice`, native only,
+and `Tests/Native`). `Tests/Native/tools/windows_epp_hash.py` over a MinGW
+i686 debug and a release tree (Generals on) configured in this worktree
+with batch 36c's cache settings (generated files made once: `check_git
+core_browserdispatchwin core_browserenginewin`), at 0e447eb01 and with
+55142472d's versions of the 13 code files that differ from it checked out
+in the same trees (then restored; batch 37's 18 new files left in place,
+which no base unit names): debug 2035 units, release 2035, none failed to
+preprocess; in each only the two WinMain units differ, with equal byte
+counts (`__TIME__`: the same unit preprocessed twice two seconds apart
+differs in that one line). The trees were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three runs)
+at 0e447eb01 in trees made for the merge from the presets, at most two at
+a time, each deleted after its run (build/m37-*), with batch 37's options
+(`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON -DRTS_BUILD_RENDER_BACKEND_GL=ON`); the -O2
+tree again with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j8`.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 140 of 140 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 140 of 140 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 143 of 143 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 133 of 133 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 87 of 87 | 0 | 0 |
+
+Batch 37's counts: 36c added no ctest. The -O2 tree's Windows replays and
+CRC pins pass (Zero Hour 342 s, Generals 130 s; the default tree's Zero
+Hour replays 2434 s); the pins (images,
+streams, the llvmpipe GL pins) hold in every tree.
+
+### Not done, and what is next
+
+- Not reviewed: batch 36c, this merge; batch 37's reviews (Fable 5.2,
+  Astra) are pending, their findings to be fixed on top of this merge.
+- The GL mutation run (`gl_backend_mutants.py`, about 15 minutes) was not
+  repeated on the merged code: no file it mutates changed in the merge
+  (its patterns are checked); batch 37's hand mutants neither.
+- Next: the review findings of batch 37; then the handoff's step 0 (input
+  events and the cursor decision, Generals' client, a real display).

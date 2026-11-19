@@ -390,7 +390,14 @@ WinMain's globals; `native_w3d_engine` (the headless driver built with
 frame (terrain, roads, base, units, shroud, control bar, radar, money) is
 written as a PNG and checked for structure. Missing for a player: input
 events (nothing feeds the SDL3 devices yet), the W3D cursor, TrueType text,
-sound (dummy audio). Not reviewed.
+sound (dummy audio). Not reviewed (Fable 5.2's and Astra's reviews pending).
+
+Batches 36c and 37 merged (2026-11-19; `headless-milestone.md`, "Batches
+36c and 37 merged"): 36c on this branch, then 37 merged with
+`git merge --no-ff` (e1e80b5f0); only documents conflicted. Batch 37's
+paths follow 36c's lost-device and locked-target rules; their tests now
+say so (the shim's lost frame reaches neither GL nor the window, the
+engine's recovery and the map frame lose or refuse no draw).
 
 Batches, newest first (details in `headless-milestone.md`):
 
@@ -531,6 +538,10 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at the merge of 36c and 37 (0e447eb01): see `headless-milestone.md`,
+"Batches 36c and 37 merged": the same counts as batch 37 (below), 0
+skipped, with `--long`; Windows `-E -P` of all 2035 units of both MinGW trees identical to 55142472d but
+`__TIME__` in WinMain.
 Tests at batch 37: see `headless-milestone.md`, batch 37 (GCC and Clang
 ASan+UBSan 140 of 140, GCC -O2 143 of 143 with GL and 133 of 133 without,
 TSan `thread` 8 of 8, default options 87 of 87, 0 skipped anywhere,

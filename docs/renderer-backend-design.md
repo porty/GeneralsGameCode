@@ -8,8 +8,11 @@ batch 33, section 9), batch 34b (the review fixes for batch 34, section
 9), batch 35 (phase 3b stage 2: the renderer linked natively and the real
 `DX8Wrapper` run over the shim, section 9), batch 35b (the review fixes
 for batch 35, section 9), batch 36 (phase 3c: the OpenGL 3.3 core
-backend, section 11, behind its own default-off option) and batch 36b
-(its review fixes and its merge after 35/35b, section 11). The
+backend, section 11, behind its own default-off option), batch 36b
+(its review fixes and its merge after 35/35b, section 11), batch 36c (the
+review fixes for 36b, section 11) and batch 37 (the engine's rendering path
+on GL in an SDL3 window, section 12), written in parallel from the same
+commit and merged one after the other. The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
@@ -1584,6 +1587,14 @@ batches 35/35b and merged after them (batch 36b); it is section 11.
 
 ## 10. Verified and not verified
 
+The merge of batches 36c and 37 (`headless-milestone.md`, "Batches 36c and
+37 merged"): only documents conflicted; batch 37's paths checked against
+36c's rules (nothing reaches GL on a lost device, draws and clears into a
+locked target refused): the shim's GL window test requires the frame drawn
+on a lost device to reach neither GL nor the window, the WW3D2 window test
+and the map frame no draw lost or refused into a locked target; the matrix
+and the Windows `-E -P` on the merged code (that record).
+
 Batch 37 (section 12; `headless-milestone.md`, batch 37): the real
 DX8Wrapper frame on GL against the software device through a mirror (the
 software pins unchanged, the stream equal, the image within a measured
@@ -2306,7 +2317,10 @@ reset through `status()`, the shim's `TestCooperativeLevel` answers
 `D3DERR_DEVICENOTRESET` and `Present` `D3DERR_DEVICELOST`, and the engine's
 own recovery (`WW3D::Begin_Render` or `DX8Wrapper::End_Scene` ->
 `Reset_Device` -> `Reset`) replaces the context and rebuilds every resource
-from its CPU copy. `WinPlatform.cpp` answers the Win32 calls the shim had
+from its CPU copy. Since the merge with batch 36c nothing reaches GL
+meanwhile: a frame drawn on the lost device is dropped (its draws counted
+in `lostDraws`) and not presented (the shim's `Present` answers before the
+device; the device's `present()` and back buffer upload refuse too). `WinPlatform.cpp` answers the Win32 calls the shim had
 declared only for the platform layer: `GetAsyncKeyState` (SDL's keyboard
 state), `GetCursorPos` / `ScreenToClient` (SDL's global mouse position, the
 shim's window position), `CreateThread` / `CloseHandle` (detached POSIX

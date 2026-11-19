@@ -7092,9 +7092,11 @@ N. With the handler off they failed (status 134, no report, no line).
 
 What the engine asks for: `FontCharsClass::Create_GDI_Font` calls
 `CreateFont(-MulDiv(points, 96, 72), width, ...)` for the faces the windows
-name (Arial at 8-35 points, "Generals" at 15-50, which it maps to Arial
-with `width = 0.4 x height`, Times New Roman, Courier, Tahoma, FixedSys:
-30 fonts in a skirmish at 2560 x 1440), lays text out by
+name (at 800 x 600, a Zero Hour skirmish loads 22: Arial 8, 10, 12 and
+14 points regular and bold, "Generals" 15 and 20, which it maps to Arial
+with `width = 0.4 x height`, Times New Roman 10-14, Courier 10, Tahoma 8,
+FixedSys 8; Generals adds Placard MT Condensed 14 and 20; the sizes grow
+with the resolution), lays text out by
 `GetTextExtentPoint32W` per character (`Get_Char_Spacing` is the extent:
 the `PixelOverlap` columns it adds are only copied, for overhangs) and
 keeps the rasterized coverage as the glyph's alpha (A4R4G4B4).
@@ -7154,3 +7156,97 @@ SKIRMISH, typing, START, the command card, placement, a move, the in-game
 menu, EXIT GAME and the main menu's EXIT GAME all work by clicks (after the
 merge of 38b's fix; 300 logic frames).
 
+### Test strength
+
+Each fix failed first (logs in the worktree's build/b39-runs/proof): the
+Generals skirmish (SIGSEGV in `Get_Char_Data` before the shadow),
+`native_quoted_printable_generals` (Generals' copy against the Windows
+reference), the typed U+1F600 (a heap-buffer-overflow in Zero Hour before
+SDL3Window's pairs and the font's shadow), the signal tests (with the
+handler off: status 134, no report, no launcher line), the stretched
+window (batch 38b's own test is its fail-first; here it runs end to end
+after the merge). The shim's GDI tests were rewritten for Arial's metrics
+(metrics and extents pinned to Arial's numbers, every advance against an
+independent copy of the widths, every glyph inside its box and drawn, the
+'A''s rows, grey edges, bold heavier, bottom-up sections, the 32-bit alpha
+byte, the glyph table against the reference); the D3D8 shim's mutation
+table carries the batch 35 GDI mutants moved to the new code and six new
+ones (`--check`: 203, 0 wrong), and its 24 GDI and font mutants were run
+(`--config o2 --only g*,f*`): PASS, all killed. The other three mutation
+scripts' files did not change.
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code is in native-only files
+(W3DNativeDevice, SDL3Device, the D3D8 shim), native shadow patches and
+NativeShadow.cmake (Generals' QuotedPrintable.cpp and render2dsentence.cpp
+themselves unchanged), Tests/Native and docs. Checked with
+`Tests/Native/tools/windows_epp_hash.py` in MinGW i686 debug and release
+trees configured in this worktree from batch 38b's cache settings (the
+generated files made once): HEAD hashed, then every modified code file
+since 11a483d8a (38b's and this batch's) checked out at 11a483d8a in the
+same trees (new files left in place: no Windows unit names them), hashed
+again, restored (build/b39-runs/epp-swap.sh). Debug 2035 units, release
+2035, none failed to preprocess; in each only the two WinMain units differ,
+with equal byte counts: `__TIME__` (the release Zero Hour WinMain
+preprocessed twice two seconds apart differs; twice with `__TIME__` fixed
+is identical). (Batch 38b's base hashes could not be reused: the
+preprocessed text holds the worktree's path through `__FILE__`.) The trees
+were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets at 4dc14a745 (the GCC ASan tree) and
+6437ab67a (the others: the same code, its first docs commit), at most two
+at a time,
+each deleted after its run, with batch 37's options; the -O2 tree again
+with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j8`
+(`-j6` beside another build); HOME, XDG_* and TMPDIR in build/b39-runs/home;
+the retail installs named by `RTS_RETAIL_*_DIR` and only read. The label
+`display` is left out (no display test changed).
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 162 of 162 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 162 of 162 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 167 of 167 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 140 of 140 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 92 of 92 | 0 | 0 |
+
+Eight tests more than batch 38b in the sanitizer trees
+(`native_retail_{zh,generals}_w3d_match`, `_w3d_campaign`,
+`native_retail_zh_w3d_match_stretched`,
+`native_retail_{zh,generals}_client_signal_6`,
+`native_quoted_printable_generals`), ten in the -O2 GL tree (also
+`_client_signal_11`), one with GL off, none in the default tree (Generals
+and the client are off there: 92 as in 38b). The match and campaign tests take
+4-5 minutes each under ASan (5400 and 1800 logic frames), 2-3 at -O2. Every
+pin holds; the -O2 tree's Windows replays and CRC pins pass (nothing here
+touches logic: the QuotedPrintable shadow changes map display names only).
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- What works end to end for a player now (both games; by pushed SDL
+  events, hidden, llvmpipe): the main menu, SOLO PLAY, the skirmish setup
+  (typing a name, START), a skirmish against the AI (selecting, the command
+  card, placing and building a structure, training a unit, moving units,
+  three minutes of play, the in-game menu, EXIT GAME, the score screen,
+  back to the main menu), the USA campaign's first mission from SOLO PLAY
+  (its opening, ESC, out), a stored resolution larger than the window, a
+  crash reported. What was not done: a match played by hand on the display
+  after the fix (the user's run is the next check), Generals' and Zero
+  Hour's other menus (multiplayer, LAN, load game, challenge, the
+  campaign's later missions and briefings), a match to its end (victory or
+  defeat screens), movies (none natively), sound (device-free by default),
+  the detail level (Low), full screen.
+- Two engine leaks are suppressed for the match tests, not fixed
+  (`AIStateMachine::clear`'s goal squad, the shroud's second
+  initialization; all platforms). Fixing them touches logic (the squad) or
+  the shell map's load order (the shroud): a decision for upstream code.
+- The glyphs are still the 5 x 9 bitmap font's (scaled): TrueType with the
+  Liberation fonts is the next step for the look (above, "Fonts").
+- Next: renderer-backend-design.md, section 13, "Next step".

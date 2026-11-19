@@ -657,6 +657,13 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 39: see `headless-milestone.md`, batch 39 (GCC and Clang
+ASan+UBSan 162 of 162, GCC -O2 167 of 167 with GL and 140 of 140 without,
+TSan `thread` 8 of 8 three times, default options 92 of 92, 0 skipped
+anywhere, with `--long`); Windows `-E -P` of all 2035 units of both MinGW
+trees identical to 11a483d8a but `__TIME__` in WinMain (a base swap in
+this worktree); the D3D8 shim's 24 GDI and font mutants killed (`--check`:
+203, 0 wrong).
 Tests at batch 38b: see `headless-milestone.md`, batch 38b (GCC and Clang
 ASan+UBSan 154 of 154, GCC -O2 157 of 157 with GL and 139 of 139 without,
 TSan `thread` 8 of 8 three times, default options 92 of 92, 0 skipped

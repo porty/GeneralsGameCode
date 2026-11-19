@@ -21,6 +21,15 @@ add_test(NAME native_ani_cursor COMMAND native_ani_cursor_test)
 set_tests_properties(native_ani_cursor PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL")
 add_test(NAME native_retail_ani_cursors COMMAND native_ani_cursor_test --retail)
 set_tests_properties(native_retail_ani_cursors PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "FAIL")
+# The native client's launcher (tools/native_client.sh; batch 38b) with a
+# stand-in client: the sandbox (writes outside the scratch directory fail,
+# EROFS), the scratch directory's checks (inside the install, links out of
+# it), output paths from the environment refused, the no-sandbox rules, paths
+# with spaces. Its bwrap cases are skipped without a working bwrap.
+add_test(NAME native_client_launcher
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/native_client_launcher_test.sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/native_client.sh
+  ${CMAKE_CURRENT_BINARY_DIR}/native_client_launcher)
+set_tests_properties(native_client_launcher PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "launcher_test: FAIL")
 # The CRC oracle (tools/crc_oracle.c; docs/headless-milestone.md, batch 25) on a
 # synthetic stream; native_retail_zh_crc_words runs it on a retail replay.
 add_executable(native_crc_oracle tools/crc_oracle.c)

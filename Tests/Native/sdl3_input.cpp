@@ -650,6 +650,31 @@ void testFocusInOnePump(SDL3Window &window, TestKeyboard &keyboard)
 	keyboard.update();
 	check(window.hasFocus() && !keyboard.isCtrl(), "focus back, no control key");
 	clearStream();
+	// Keys held when the focus goes are released (review of batch 38): the
+	// left arrow and W down, the focus lost: a key-up message for each (their
+	// releases go to another window; LookAtTranslator's own arrow state would
+	// keep scrolling), and none for a key not held.
+	pushKey(SDL_SCANCODE_LEFT, true);
+	pushKey(SDL_SCANCODE_W, true);
+	window.pumpEvents();
+	keyboard.update();
+	clearStream();
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST, window.getWindowID());
+	window.pumpEvents();
+	int ups = 0, leftUp = 0, wUp = 0;
+	for (GameMessage *m = TheMessageStream->getFirstMessage(); m; m = m->next())
+		if (m->getType() == GameMessage::MSG_RAW_KEY_UP)
+		{
+			++ups;
+			leftUp += m->getArgument(0)->integer == KEY_LEFT ? 1 : 0;
+			wUp += m->getArgument(0)->integer == KEY_W ? 1 : 0;
+		}
+	check(ups == 2 && leftUp == 1 && wUp == 1 && keyboard.statusOf(KEY_LEFT) == 0,
+		"keys held when the focus goes (left arrow, W) are released: one key-up message each, nothing else");
+	pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED, window.getWindowID());
+	window.pumpEvents();
+	keyboard.update();
+	clearStream();
 }
 
 // WndProc's WM_CLOSE once per close: SDL sends SDL_EVENT_WINDOW_CLOSE_REQUESTED

@@ -233,10 +233,14 @@ void SDL3Window::onFocus(Bool gained)
 	m_focus = gained;
 	// The keys changed while nobody listened: what is still queued is dropped
 	// (it would be replayed after the reset), the lock keys read again, the
-	// engine's key states reset.
+	// engine's key states reset. On losing the focus every key still held is
+	// released first (its release goes to another window): a translator's own
+	// key state (LookAtTranslator's arrows) would keep it down otherwise.
 	if (m_keyboard)
 	{
 		m_keyboard->clearPending();
+		if (!gained)
+			m_keyboard->releaseHeldKeys();
 		m_keyboard->resetKeys();
 	}
 	if (m_mouse)

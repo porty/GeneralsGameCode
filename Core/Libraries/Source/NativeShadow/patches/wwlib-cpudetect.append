@@ -4,17 +4,132 @@
 // 0: GameLOD's memory check, 256 MB, failed, which set a low detail level and
 // turned the shell map off). Physical: the RAM and what is free of it (Linux:
 // MemAvailable, the kernel's estimate of what can be used without swapping;
-// elsewhere free pages). Page file: RAM plus swap, total and free (Windows'
-// commit limit, approximately). Virtual: the process's address space, the
+// elsewhere free pages), both within the process's cgroup memory limit
+// (batch 38b: a container's or a slice's MemoryMax, v2 and v1). Page file:
+// RAM plus swap, total and free (Windows' commit limit, approximately). Virtual: the process's address space, the
 // RLIMIT_AS limit when one is set, else 128 TiB (x86_64's user half, what a
 // 64-bit Windows process reports).
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <sys/resource.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/sysinfo.h>
 #endif
+
+// The memory limit of this process's cgroups (Linux), for a process in a
+// container, a systemd slice or scope with MemoryMax: the smallest limit of
+// its cgroup and every ancestor up to the (namespace's) root. cgroup v2: the
+// "0::PATH" line of /proc/self/cgroup, memory.max in /sys/fs/cgroup/PATH and
+// each parent ("max": none). cgroup v1: the memory controller's line
+// ("N:...memory...:PATH"), memory.limit_in_bytes in
+// /sys/fs/cgroup/memory/PATH and each parent (values of 2^62 and more mean
+// none: the kernel reports its page-rounded LONG_MAX). Unreadable files,
+// "max", 0 and anything that is not a whole number are no limit. Returns the
+// limit (0: none) and, in USAGE, that cgroup's current use (memory.current
+// / memory.usage_in_bytes; 0 if unreadable). ROOT prefixes every path ("":
+// the system's; the test's fixtures give a directory).
+unsigned long long Native_Cgroup_Memory_Limit(const char *root, unsigned long long *usage)
+{
+	const std::string base = root ? root : "";
+	if (usage)
+		*usage = 0;
+	auto readNumber = [](const std::string &path, unsigned long long &value) {
+		value = 0;
+		FILE *f = std::fopen(path.c_str(), "r");
+		if (!f)
+			return false;
+		char text[64] = {};
+		const bool got = std::fgets(text, sizeof(text), f) != nullptr;
+		std::fclose(f);
+		if (!got)
+			return false;
+		char *end = nullptr;
+		if (text[0] < '0' || text[0] > '9')
+			return false;	// "max", empty, anything else
+		const unsigned long long v = std::strtoull(text, &end, 10);
+		while (end && (*end == '\n' || *end == '\r' || *end == ' '))
+			++end;
+		if (!end || *end != 0)
+			return false;
+		value = v;
+		return true;
+	};
+	std::string v2, v1;
+	bool haveV2 = false, haveV1 = false;
+	if (FILE *f = std::fopen((base + "/proc/self/cgroup").c_str(), "r"))
+	{
+		char line[4096];
+		while (std::fgets(line, sizeof(line), f))
+		{
+			std::string l = line;
+			while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+				l.pop_back();
+			const size_t a = l.find(':'), b = a == std::string::npos ? a : l.find(':', a + 1);
+			if (b == std::string::npos)
+				continue;
+			const std::string id = l.substr(0, a), controllers = l.substr(a + 1, b - a - 1), path = l.substr(b + 1);
+			if (id == "0" && controllers.empty())
+				v2 = path, haveV2 = true;
+			else
+			{
+				// A v1 hierarchy's controllers are comma separated: "memory" among them.
+				const std::string list = "," + controllers + ",";
+				if (list.find(",memory,") != std::string::npos)
+					v1 = path, haveV1 = true;
+			}
+		}
+		std::fclose(f);
+	}
+	unsigned long long limit = 0;
+	auto walk = [&](std::string path, const std::string &dir, const char *limitFile, const char *usageFile) {
+		if (path.empty() || path[0] != '/')
+			return;
+		while (true)
+		{
+			const std::string at = dir + (path == "/" ? std::string() : path);
+			unsigned long long v = 0;
+			if (readNumber(at + "/" + limitFile, v) && v > 0 && v < (1ull << 62) && (limit == 0 || v < limit))
+			{
+				limit = v;
+				unsigned long long used = 0;
+				if (usage)
+					*usage = readNumber(at + "/" + usageFile, used) ? used : 0;
+			}
+			if (path == "/")
+				break;
+			const size_t slash = path.find_last_of('/');
+			path = slash == 0 ? std::string("/") : path.substr(0, slash);
+		}
+	};
+	if (haveV2)
+		walk(v2, base + "/sys/fs/cgroup", "memory.max", "memory.current");
+	if (haveV1)
+		walk(v1, base + "/sys/fs/cgroup/memory", "memory.limit_in_bytes", "memory.usage_in_bytes");
+	return limit;
+}
+
+// The physical figures for a host of HOST bytes with AVAILABLE free, in the
+// cgroups under ROOT: the total is the smaller of the host's RAM and the
+// cgroup limit, the available part at most what the limit leaves.
+void Native_Effective_Memory(const char *root, unsigned long long host, unsigned long long &total, unsigned long long &available)
+{
+	unsigned long long usage = 0;
+	const unsigned long long limit = Native_Cgroup_Memory_Limit(root, &usage);
+	total = host;
+	if (limit != 0 && limit < total)
+		total = limit;
+	if (limit != 0)
+	{
+		const unsigned long long left = usage < limit ? limit - usage : 0;
+		if (left < available)
+			available = left;
+	}
+	if (available > total)
+		available = total;
+}
 
 void Native_Init_Memory(unsigned long long &totalPhysical, unsigned long long &availablePhysical, unsigned long long &totalPage,
 	unsigned long long &availablePage, unsigned long long &totalVirtual, unsigned long long &availableVirtual)
@@ -44,6 +159,9 @@ void Native_Init_Memory(unsigned long long &totalPhysical, unsigned long long &a
 			}
 		std::fclose(meminfo);
 	}
+	// A cgroup's limit (a container, a slice or scope with MemoryMax) is what
+	// this process can have: GameLOD's checks see it, not the host's RAM.
+	Native_Effective_Memory("", totalPhysical, totalPhysical, availablePhysical);
 #endif
 	if (availablePhysical > totalPhysical)
 		availablePhysical = totalPhysical;

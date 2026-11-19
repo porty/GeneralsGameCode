@@ -370,8 +370,11 @@ int main(int argc, char **argv)
 	}
 	{
 		const Outcome o = run("pipe-full");
-		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog + 8,
-			"pipe-full: stderr full and never read, the process ends with SIGABRT within the watchdog's time (" + died(o) + ")");
+		// The writes give up at half the watchdog's time (poll): the process
+		// ends before the watchdog would fire.
+		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog - 0.2,
+			"pipe-full: stderr full and never read, the process ends with SIGABRT before the watchdog's time (" + died(o) + ", "
+				+ std::to_string(o.seconds) + " s)");
 	}
 	{
 		const Outcome o = run("loader-held");

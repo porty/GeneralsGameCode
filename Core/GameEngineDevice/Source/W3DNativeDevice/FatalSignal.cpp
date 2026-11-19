@@ -226,9 +226,11 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 		}
 		endWith(sig);
 	}
-	// The report's limits: SIGPIPE ignored (a closed pipe answers EPIPE, and
-	// a pending SIGPIPE is discarded), the watchdog armed and SIGALRM
-	// deliverable to this thread, the writes' deadline a second before it.
+	// The report's limits: SIGPIPE ignored (a reader gone between poll and
+	// write answers EPIPE, and a pending SIGPIPE is discarded), the watchdog
+	// armed and SIGALRM deliverable to this thread, the writes' deadline at
+	// half its time (a blocked stderr ends the output first; the watchdog is
+	// for what else blocks).
 	struct sigaction ignore;
 	std::memset(&ignore, 0, sizeof(ignore));
 	ignore.sa_handler = SIG_IGN;
@@ -245,7 +247,11 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 	sigaddset(&alarmSet, SIGALRM);
 	sigprocmask(SIG_UNBLOCK, &alarmSet, nullptr);
 	clock_gettime(CLOCK_MONOTONIC, &s_deadline);
-	s_deadline.tv_sec += time_t(s_watchdogSeconds > 1 ? s_watchdogSeconds - 1 : 1);
+	const long halfMs = long(s_watchdogSeconds) * 500;
+	s_deadline.tv_sec += time_t(halfMs / 1000);
+	s_deadline.tv_nsec += (halfMs % 1000) * 1000000;
+	if (s_deadline.tv_nsec >= 1000000000)
+		s_deadline.tv_sec += 1, s_deadline.tv_nsec -= 1000000000;
 	alarm(s_watchdogSeconds);
 
 	writeMarker(sig);

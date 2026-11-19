@@ -39,8 +39,7 @@
 #include <new>
 #include <system_error>
 #include <unordered_map>
-#include "Utility/native_thread_hooks.h"
-
+#include "Utility/native_thread_hooks.h"	// (batch 39b; on the blank line: every line of the file where it was, as __LINE__ sees it)
 namespace
 {
 // The native bookkeeping (control blocks, the held-object table, a worker's start
@@ -334,10 +333,7 @@ void* ThreadClass::Native_Thread_Start(void* argument) noexcept
 	const NativeEntry entry = launch->entry;
 	launch->~NativeLaunch();
 	std::free(launch);
-	// The native thread hooks (batch 39b: the client's alternate signal
-	// stack for this thread, W3DNativeDevice/FatalSignal.h).
-	const rts::NativeThreadScope hooks;
-	Native_Thread_Function(tc, std::move(ctl), entry);
+	const rts::NativeThreadScope hooks; Native_Thread_Function(tc, std::move(ctl), entry);	// the native thread hooks (batch 39b: the client's alternate signal stack, FatalSignal.h)
 	return nullptr;
 }
 

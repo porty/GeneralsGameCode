@@ -156,6 +156,16 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match init --frames 300)
   set_tests_properties(native_retail_${game}_w3d_match PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "RTS_W3D_MATCH=skirmish;${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # The match's own recording played by the headless engine (batch 40): the
+  # same simulation without a renderer, so no CRC mismatch (before batch 40
+  # the headless engine kept the ground the W3D engine flattens under a new
+  # structure: two of three such Zero Hour recordings mismatched).
+  add_test(NAME native_retail_${game}_w3d_match_replay
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_headless_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match)
+  set_tests_properties(native_retail_${game}_w3d_match PROPERTIES FIXTURES_SETUP retail_${game}_w3d_match_replay)
+  set_tests_properties(native_retail_${game}_w3d_match_replay PROPERTIES FIXTURES_REQUIRED retail_${game}_w3d_match_replay
+   TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   # The same with a stored resolution larger than the window (batch 39: the
   # user's 2560 x 1440 in Options.ini, the window 800 x 600: the back buffer
   # stretched over it, the clicks scaled by SDL3Mouse, batch 38b): into the

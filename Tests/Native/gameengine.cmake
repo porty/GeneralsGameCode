@@ -195,6 +195,23 @@ set_tests_properties(native_retail_zh_skirmish PROPERTIES FIXTURES_SETUP retail_
 set_tests_properties(native_retail_zh_replay PROPERTIES FIXTURES_REQUIRED retail_zh_replay)
 set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_retail_zh_replay PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+# Two Zero Hour skirmishes recorded by the W3D client (batch 39's match test),
+# played by the headless engine with the recorder's CRC check (batch 40). A
+# structure placed by a dozer flattens the ground under it
+# (TerrainLogic::flattenTerrain through TheTerrainVisual->setRawMapHeight);
+# the headless terrain visual ignored that until batch 40, and these replays
+# mismatched at logic frames 2202 and 3802 (the AI's buildings on uneven
+# ground). The W3D engine plays them clean. Each is its recording without the
+# per-frame MSG_SET_REPLAY_CAMERA messages (the logic hands those to the
+# camera only; the CRCs are the full recording's), the last one kept so the
+# playback runs to frame 5406: commands and native CRCs, no asset data.
+foreach(frame 2202 3802)
+ add_test(NAME native_retail_zh_flatten_replay_${frame}
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_flatten_replay_${frame} replay-file ${CMAKE_CURRENT_SOURCE_DIR}/Data/zh_flatten_replay_${frame}.rep)
+ set_tests_properties(native_retail_zh_flatten_replay_${frame} PROPERTIES
+  TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+endforeach()
 # Several maps (snow and night among them) and seeds, an AI against AI game,
 # run-to-run determinism and each recording played back
 # (Tests/Native/retail_coverage.sh; its .crc files serve retail_crc_compare.sh

@@ -149,6 +149,10 @@ int checkFrame()
 	check(r.glErrors == 0 && r.debugMessages == 0 && r.shaderLogs == 0 && r.programFailures == 0 && r.transferFailures == 0,
 		"no GL error, debug message, shader log, failed program or refused transfer");
 	check(r.invalidDraws == 0, "no draw refused as invalid");
+	std::printf("frame: %u draw(s) dropped on a lost device, %u draw(s) or clear(s) refused into a locked target\n", r.lostDraws,
+		r.lockedTargetDraws);
+	check(r.lostDraws == 0 && r.lockedTargetDraws == 0,
+		"no draw dropped on a lost device or refused into a locked render target (GL.h, Device.h: the engine's frame drawn whole)");
 	std::vector<uint8_t> rgba;
 	int w = 0, h = 0;
 	const bool read = w3dnative::readBackBuffer(rgba, w, h);

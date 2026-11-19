@@ -1131,6 +1131,9 @@ int main(int argc, char **argv)
 		check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0 && st.programFailures == 0 && st.transferFailures == 0
 				&& st.invalidDraws == 0 && st.unsupportedDraws == 0 && s_mirror->mismatches() == 0,
 			"no GL error, message, shader log or refused draw after the recovery; GL and software still answer alike");
+		check(st.lostDraws == 0 && st.lockedTargetDraws == 0,
+			fmt("the engine drew nothing on the lost device (it reset first) and nothing into a locked target (%u lost, %u locked)",
+				st.lostDraws, st.lockedTargetDraws));
 	}
 #endif
 

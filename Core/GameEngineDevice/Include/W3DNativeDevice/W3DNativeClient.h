@@ -66,6 +66,8 @@ struct DeviceReport
 	std::string renderer;				///< GL_RENDERER
 	uint32_t frames = 0;				///< presented
 	uint32_t draws = 0, drawsIssued = 0, invalidDraws = 0, unsupportedDraws = 0, unsupportedStates = 0;
+	uint32_t lostDraws = 0;				///< dropped on a lost device (GL.h)
+	uint32_t lockedTargetDraws = 0;		///< draws and clears refused into a locked render target (Device.h)
 	uint32_t programs = 0, programFailures = 0, glErrors = 0, debugMessages = 0, shaderLogs = 0, transferFailures = 0;
 	uint32_t textures = 0;				///< texture uploads
 	uint64_t memoryUsed = 0;

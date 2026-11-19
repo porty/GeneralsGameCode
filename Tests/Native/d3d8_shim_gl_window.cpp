@@ -310,9 +310,23 @@ int main(int argc, char **argv)
 			tex->UnlockRect(0);
 		}
 	}
+	// The back buffer made to differ from the window (a clear, not presented),
+	// so that a present while lost would show.
+	const std::vector<uint8_t> beforeLoss = front;
+	const uint32_t lostDrawsBefore = gl->stats().lostDraws;
+	check(dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff400040, 1.0f, 0) == D3D_OK && backBuffer(dev, 64, 48) != beforeLoss,
+		"a clear not presented: the back buffer differs from the window");
 	gl->loseContext();
 	check(dev->TestCooperativeLevel() == D3DERR_DEVICENOTRESET, "after a driver reset: TestCooperativeLevel answers D3DERR_DEVICENOTRESET");
 	check(drawFrame(dev, 64, 48, 0xff004000, present) && present == D3DERR_DEVICELOST, "and Present D3DERR_DEVICELOST (DX8Wrapper::End_Scene's cue)");
+	// GL.h (batch 36c): while lost no GL call is made; the frame's clear and
+	// draw are dropped (the draw counted in lostDraws) and nothing is
+	// presented (the shim's Present answers D3DERR_DEVICELOST before the
+	// device, whose present() and back buffer upload refuse too), so the
+	// window still shows the frame before the loss.
+	read = window->readFront(front, fw, fh);
+	check(gl->stats().lostDraws == lostDrawsBefore + 1 && read && front == beforeLoss,
+		fmt("the lost frame reaches neither GL nor the window (%u draw(s) dropped)", gl->stats().lostDraws - lostDrawsBefore));
 	check(dev->Reset(&pp) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK && gl->stats().contextRecoveries == 1,
 		"Reset replaces the context (one recovery), the device is usable");
 	// The texture's texels came back from its CPU copy: drawn over the whole target.

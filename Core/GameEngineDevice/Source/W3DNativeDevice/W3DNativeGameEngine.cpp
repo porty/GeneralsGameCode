@@ -197,6 +197,8 @@ DeviceReport deviceReport()
 	r.invalidDraws = s.invalidDraws;
 	r.unsupportedDraws = s.unsupportedDraws;
 	r.unsupportedStates = s.unsupportedStates;
+	r.lostDraws = s.lostDraws;
+	r.lockedTargetDraws = s.lockedTargetDraws;
 	r.programs = s.programsLinked;
 	r.programFailures = s.programFailures;
 	r.glErrors = s.glErrors;

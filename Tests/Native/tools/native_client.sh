@@ -23,6 +23,8 @@
 #                       engine into the frame (RTS_NATIVE_CURSOR)
 #   --frames N          close the window after N frames (a smoke run)
 #   --screenshot N      the engine's screenshot at frame N (DIR/home/.../Screenshots)
+#   --raise N:SIG       the client raises signal SIG at frame N (a test of its
+#                       fatal-signal report, RTS_NATIVE_CLIENT_RAISE)
 #   --hidden            no visible window (SDL's offscreen driver; no display
 #                       needed)
 #   --fullscreen        do not add -win (the default adds it; a full-screen
@@ -70,8 +72,8 @@
 # without bwrap, ...); 3 if the install changed.
 # RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
 set -u
-usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--frames N] [--screenshot N] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
-game=zh install= scratch=./native-client-scratch audio= cursor= frames= shot= hidden=0 windowed=1 sandbox=1
+usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--frames N] [--screenshot N] [--raise N:SIG] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
+game=zh install= scratch=./native-client-scratch audio= cursor= frames= shot= raise= hidden=0 windowed=1 sandbox=1
 bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -82,6 +84,7 @@ while [ $# -gt 0 ]; do
 	--cursor) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; cursor=$2; shift 2 ;;
 	--frames) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; frames=$2; shift 2 ;;
 	--screenshot) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; shot=$2; shift 2 ;;
+	--raise) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; raise=$2; shift 2 ;;
 	--hidden) hidden=1; shift ;;
 	--fullscreen) windowed=0; shift ;;
 	--no-sandbox) sandbox=0; shift ;;
@@ -250,6 +253,7 @@ run() {
 	[ -z "$cursor" ] || set -- env RTS_NATIVE_CURSOR="$cursor" "$@"
 	[ -z "$frames" ] || set -- env RTS_NATIVE_CLIENT_FRAMES="$frames" "$@"
 	[ -z "$shot" ] || set -- env RTS_NATIVE_CLIENT_SCREENSHOT="$shot" "$@"
+	[ -z "$raise" ] || set -- env RTS_NATIVE_CLIENT_RAISE="$raise" "$@"
 	set -- env HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
 		XDG_STATE_HOME="$home/state" XDG_RUNTIME_DIR="$home/runtime" TMPDIR="$home/tmp" "$@"
 	set -- env -u MESA_SHADER_CACHE_DIR -u MESA_GLSL_CACHE_DIR -u __GL_SHADER_DISK_CACHE_PATH -u ALSOFT_LOGFILE "$@"

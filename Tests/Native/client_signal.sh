@@ -4,7 +4,8 @@
 #   client_signal.sh zh|generals BUILD_DIR ROOT SIGNAL
 #
 # The hidden client (SDL's offscreen driver) raises SIGNAL (a number) at
-# frame 200 (RTS_NATIVE_CLIENT_RAISE, the main menu's startup); passes when
+# frame 200 (the launcher's --raise: RTS_NATIVE_CLIENT_RAISE, the main
+# menu's startup); passes when
 # the client wrote "client: fatal signal N (SIGNAME)" and a backtrace naming
 # the client's own functions to stderr, the launcher reported "the client
 # died of signal N" and returned 128 + N, the install unchanged. Before
@@ -15,10 +16,10 @@ game=$1 build=$2 root=$3 sig=$4
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$root" || exit 2
 run=$(mktemp -d "$root/run-XXXXXX") || exit 2
-set -- --hidden --frames 100000 --scratch "$run"
+set -- --hidden --frames 1000 --raise "200:$sig" --scratch "$run"
 [ "$game" = generals ] && set -- --generals "$@"
 log=$run/client.log
-RTS_NATIVE_CLIENT_RAISE=200:$sig timeout 300 sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
+timeout 300 sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
 status=$?
 cat "$log"
 [ $status -eq 77 ] && { echo "client_signal.sh: skipped (77)"; exit 77; }

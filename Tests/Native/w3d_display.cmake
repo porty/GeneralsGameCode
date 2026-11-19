@@ -141,9 +141,16 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     set(labels "retail;display")
     set(env "${rts_w3d_client_env}")
    endif()
+   # Zero Hour's hidden run with the OpenAL Soft manager (its null backend)
+   # where the build has it.
+   set(audio "")
+   if(game STREQUAL "zh" AND variant STREQUAL "hidden" AND RTS_BUILD_OPENAL_AUDIO)
+    set(audio openal)
+    set(env "${env};ALSOFT_DRIVERS=null")
+   endif()
    add_test(NAME ${name}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_smoke.sh ${game} ${variant} ${CMAKE_BINARY_DIR}
-     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_${variant})
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_${variant} ${audio})
    set_tests_properties(${name} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "${labels}" ENVIRONMENT "${env}"
     FAIL_REGULAR_EXPRESSION "client_smoke.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
   endforeach()

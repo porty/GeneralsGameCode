@@ -2,7 +2,7 @@
 # A smoke run of the playable native client (batch 38) through its launcher,
 # Tests/Native/tools/native_client.sh:
 #
-#   client_smoke.sh zh|generals hidden|display BUILD_DIR ROOT
+#   client_smoke.sh zh|generals hidden|display BUILD_DIR ROOT [openal]
 #
 # In a new ROOT/run-XXXXXX (the launcher's scratch directory: the game's
 # HOME, XDG_* and TMPDIR): 600 frames from the start (the intro, then the
@@ -13,14 +13,17 @@
 # Options.ini and the screenshot. "hidden": SDL's offscreen driver (no
 # display needed); "display": the window shown on the session's display, 77
 # when there is none (no WAYLAND_DISPLAY or DISPLAY). 77 without the install.
+# "openal": the OpenAL Soft audio manager selected (--audio openal; the test
+# sets ALSOFT_DRIVERS=null: no sound reaches a device) and reported.
 set -u
-game=$1 variant=$2 build=$3 root=$4
+game=$1 variant=$2 build=$3 root=$4 audio=${5:-}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$root" || exit 2
 run=$(mktemp -d "$root/run-XXXXXX") || exit 2
 set -- --frames 600 --screenshot 500 --scratch "$run"
 [ "$game" = generals ] && set -- --generals "$@"
 [ "$variant" = hidden ] && set -- --hidden "$@"
+[ "$audio" = openal ] && set -- --audio openal "$@"
 log=$run/client.log
 sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
 status=$?
@@ -34,6 +37,9 @@ check() {
 grep -q '^client: GameMain returned 0$' "$log" && r=ok || r=no; check $r "GameMain returned 0 (the engine quit on the close request)"
 grep -q '^client: 600 frames: a close request$' "$log" && r=ok || r=no; check $r "the close request came after 600 frames"
 grep -q 'the install is unchanged' "$log" && r=ok || r=no; check $r "the install is unchanged"
+if [ "$audio" = openal ]; then
+	grep -q '^client: GL .*; audio OpenAL Soft$' "$log" && r=ok || r=no; check $r "the OpenAL Soft audio manager was the engine's"
+fi
 options=$(find "$run/home" -name Options.ini -type f 2>/dev/null | head -n 1)
 [ -n "$options" ] && r=ok || r=no; check $r "Options.ini written in the scratch user data (${options:-none})"
 shot=$(find "$run/home" -name '*sshot_*.png' -type f -size +10k 2>/dev/null | head -n 1)

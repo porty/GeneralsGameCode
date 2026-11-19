@@ -359,6 +359,14 @@ int checkInput()
 	check(!activeBefore && TheGameEngine->isActive() && window->hasFocus(),
 		fmt("focus gained: the engine becomes active (before %d, after %d)", int(activeBefore), int(TheGameEngine->isActive())));
 
+	// --- Double clicks: Windows' rules (500 ms, a 4 x 4 pixel box), as SDL's
+	// hints (SDL counts clicks for device events; pushed ones carry their own).
+	{
+		const char *time = SDL_GetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME), *radius = SDL_GetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS);
+		check(time && radius && std::string(time) == "500" && std::string(radius) == "2",
+			fmt("SDL's double click time and radius are Windows' defaults (%s ms, %s pixels)", time ? time : "unset", radius ? radius : "unset"));
+	}
+
 	// --- The mouse: motion reaches the engine's mouse ----------------------------
 	pushMotion(400.5f, 300.5f);
 	frames(2);
@@ -637,6 +645,42 @@ int checkCursor()
 		fmt("the cursor changes with what is under it: ground %s, a unit %s, ground with the dozer selected %s, the control bar %s "
 			"(different images)", cursorName(seen.size() > 0 ? seen[0] : Mouse::NONE), cursorName(seen.size() > 1 ? seen[1] : Mouse::NONE),
 			cursorName(seen.size() > 2 ? seen[2] : Mouse::NONE), cursorName(seen.size() > 3 ? seen[3] : Mouse::NONE)));
+
+	// The tooltip (drawn by the mouse after the cursor, as W3DMouse::draw;
+	// SDL3Mouse drew none): the mouse resting on the control bar, a tooltip
+	// set without delay is drawn to the right of the cursor.
+	{
+		const int x = width / 2, y = height - 30;
+		pushMotion(float(x), float(y));
+		frames(3);
+		const std::vector<uint8_t> before = grab();
+		TheMouse->setCursorTooltip(UnicodeString(L"Native tooltip"), 0);
+		int tipFrames = 0;
+		double tipDiff = 0;
+		framesUntil([&] {
+			tipDiff = regionDifference(before, grab(), width, x + 20, y - 25, std::min(width, x + 140), std::min(height, y + 25));
+			return tipDiff > 6.0;
+		}, 60, &tipFrames);
+		savePng("w3d_cursor_tooltip.png", grab(), width, height);
+		check(tipDiff > 6.0, fmt("a tooltip is drawn beside the cursor (the region right of it changes by %.1f after %d frame(s))", tipDiff,
+			tipFrames));
+		TheMouse->setCursorTooltip(UnicodeString::TheEmptyString);
+		frames(2);
+	}
+
+	// W3DMouse's rule: a cursor set between frames is shown from the next
+	// frame drawn (the OS cursor changes once a frame, against flicker).
+	{
+		const Mouse::MouseCursor before = mouse->getShownCursor();
+		const Mouse::MouseCursor other = before == Mouse::CROSS ? Mouse::ARROW : Mouse::CROSS;
+		TheMouse->setCursor(other);
+		const Mouse::MouseCursor right = mouse->getShownCursor();
+		TheMouse->draw();
+		const Mouse::MouseCursor drawn = mouse->getShownCursor();
+		check(right == before && drawn == other, fmt("a cursor set between frames (%s) is shown from the next draw on (before %s, at the draw %s)",
+			cursorName(other), cursorName(right), cursorName(drawn)));
+		frames(3);
+	}
 
 	// Hidden (the engine's setVisibility): not drawn; shown again.
 	TheMouse->setVisibility(FALSE);

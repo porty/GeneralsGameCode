@@ -21,6 +21,8 @@
 // fed by SDL3Window's event pump (which, as WinMain's window procedure, drops
 // motion while the window is inactive or the cursor outside it), become the
 // engine's buffered MouseIO events in window pixels; positions are absolute.
+// Motion is coalesced (a motion replaces a motion queued last), as Windows
+// coalesces WM_MOUSEMOVE: a flood of motion cannot crowd buttons out.
 // Double clicks come from SDL's click count (Windows' WM_*BUTTONDBLCLK is the
 // second click of a pair, so even counts are double clicks); a wheel notch is
 // Windows' WHEEL_DELTA (120), positive away from the user in the direction the

@@ -226,6 +226,21 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 	io.pos.x = Int(std::floor(x * scale));
 	io.pos.y = Int(std::floor(y * scale));
 	io.time = UnsignedInt(SDL_NS_TO_MS(timestamp));
+	// Motion is coalesced as Windows coalesces WM_MOUSEMOVE (only the latest
+	// position is posted while one is unread): a motion replaces a motion
+	// queued last, so a flood of motion between two frames (a high-rate
+	// mouse) cannot fill the queue and lose the buttons that follow. Motion
+	// does not pass a button or wheel event (their order is kept).
+	const Bool motion = event.type == SDL_EVENT_MOUSE_MOTION;
+	if (motion && m_count > 0)
+	{
+		MouseIO &last = m_queue[(m_head + m_count - 1) % QUEUE_SIZE];
+		if (last.leftState == MBS_None && last.middleState == MBS_None && last.rightState == MBS_None && last.wheelPos == 0)
+		{
+			last = io;
+			return TRUE;
+		}
+	}
 	if (m_count == QUEUE_SIZE)
 		return FALSE;	// as Win32Mouse::addWin32Event: a full buffer loses the event
 	m_queue[(m_head + m_count) % QUEUE_SIZE] = io;

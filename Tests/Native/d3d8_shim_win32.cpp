@@ -838,10 +838,24 @@ void gdiLimits()
 	SetTextColor(dc, RGB(255, 255, 255));
 	many.resize(600000);
 	const BOOL drew = ExtTextOutW(dc, 0, 0, 0, nullptr, many.data(), UINT(many.size()), nullptr);
+	// Pens beyond the int range (a pen summed in an int wraps around onto
+	// the bitmap): nothing drawn.
+	std::memset(bits, 0, size_t(64 * 3 + 0) * 32);
+	SetBkMode(dc, TRANSPARENT);
+	// (A 16-pixel em: a glyph a wrapped pen put at the left edge would show.)
+	const HFONT small = CreateFontA(-16, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	SelectObject(dc, small);
 	std::vector<INT> dx(3, INT_MAX);
 	const BOOL drewDx = ExtTextOutW(dc, INT_MAX - 10, 0, 0, nullptr, L"WWW", 3, dx.data());
 	const BOOL drewNegative = ExtTextOutW(dc, INT_MIN + 10, 0, 0, nullptr, L"WWW", 3, nullptr);
-	check(drew && drewDx && drewNegative, "ExtTextOutW draws text far longer than the bitmap, and pens beyond the int range, without failing");
+	int touched = 0;
+	for (size_t i = 0; i < size_t(64 * 3) * 32; ++i)
+		touched += static_cast<const uint8_t *>(bits)[i] != 0;
+	check(drew && drewDx && drewNegative && touched == 0,
+		"ExtTextOutW draws text far longer than the bitmap without failing, and nothing from pens beyond the int range (" + std::to_string(touched)
+			+ " bytes touched)");
+	SelectObject(dc, huge);
+	DeleteObject(small);
 	SelectObject(dc, oldBitmap);
 	DeleteObject(bitmap);
 	// A signed 32-bit wchar_t's negative values (0xFFFFFFE9 is -23) are

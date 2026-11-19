@@ -54,7 +54,6 @@
 #include "BitmapFont.h"
 
 #include <algorithm>
-#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -62,6 +61,7 @@
 #include <new>
 #include <set>
 #include <string>
+#include <strings.h>
 #include <vector>
 
 bool d3d8shimIsDcWindow(HWND window);	// WinUser.cpp
@@ -85,15 +85,12 @@ uint32_t codePoint(wchar_t c)
 constexpr int FIXED_ADVANCE = 600;
 constexpr int FIXED_AVERAGE_UNITS = 1229;
 
-/// Whether FACE is one of the fixed-pitch faces (case as GDI: ignored).
+/// Whether FACE is one of the fixed-pitch faces (case as GDI: ignored; no
+/// allocation: a GDI call lets no exception out).
 bool fixedPitchFace(const char *face)
 {
-	if (!face)
-		return false;
-	std::string f(face);
-	for (char &c : f)
-		c = char(std::tolower(static_cast<unsigned char>(c)));
-	return f.compare(0, 7, "courier") == 0 || f == "fixedsys" || f == "lucida console" || f == "consolas" || f == "terminal";
+	return face && (strncasecmp(face, "courier", 7) == 0 || strcasecmp(face, "fixedsys") == 0 || strcasecmp(face, "lucida console") == 0
+		|| strcasecmp(face, "consolas") == 0 || strcasecmp(face, "terminal") == 0);
 }
 
 struct Object

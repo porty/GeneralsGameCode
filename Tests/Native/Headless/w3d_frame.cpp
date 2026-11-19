@@ -5,6 +5,8 @@
 #include "w3d_frame.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -119,6 +121,12 @@ bool createWindow(std::string &why)
 				break;
 			}
 	}
+	// SDL's video subsystem and GL library held to the process's end (the
+	// window and its device go with the engine): Mesa stays loaded, so
+	// LeakSanitizer's suppressions for its allocations (by library,
+	// Data/render_backend_gl.lsan.supp) can name it.
+	SDL_InitSubSystem(SDL_INIT_VIDEO);
+	SDL_GL_LoadLibrary(nullptr);
 	return w3dnative::createAppWindow(800, 600, true, true, &why);
 }
 

@@ -20,8 +20,10 @@ fixes, same branch); batches 35 and 35b were merged into this branch after
 34b (2026-11-19), batch 36 (the OpenGL 3.3 core backend, phase 3c, on
 the side branch `t3/opengl-render-backend` from 195da1226, written in
 parallel with 35/35b) and batch 36b (that branch: this branch's tip at
-c897d0933 merged into it, then the batch 36 review fixes; not merged into
-this one yet). Read
+c897d0933 merged into it, then the batch 36 review fixes; merged into
+this one at 6f45ee534) and batch 37 (the engine's rendering path on the GL
+device in an SDL3 window, on the side branch `t3/engine-gl-window-render`
+from 6f45ee534; not merged yet). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -346,7 +348,34 @@ an image fuzz (random scenes image against image), a non-debug run, and
 `Tests/Native/tools/gl_backend_mutants.py` (137 mutants: 128 killed, 9
 equivalent; before the new scenes 33 survived). Not reviewed.
 
+Batch 37 (side branch `t3/engine-gl-window-render` from 6f45ee534,
+2026-11-19; `headless-milestone.md`, batch 37; renderer-backend-design.md,
+section 12): **the real engine draws a retail map through W3DDisplay on the
+GL device in an SDL3 window** (hidden, SDL's offscreen driver, llvmpipe).
+(1) The hydrant frame of batch 35 runs through a mirror device
+(`Tests/Native/render_mirror.h`) on GL and the software device at once:
+the software pins hold, GL's stream equals software's, the GL frames within
+2600 pixels / 2 per channel / 0 ties of the software frames, the llvmpipe
+frame pinned. (2) The shim's SDL3 / OpenGL window (`D3D8Shim/GLWindow.h`):
+`CreateDevice` for its HWND gives a GL device presenting into it, sizes
+follow both ways, a lost context is recovered by the engine's own
+`Reset_Device`; the shim's declared-only Win32 input and thread calls
+answered (`WinPlatform.cpp`). (3) `z_gameenginedevice` builds natively over
+the shim (95 of 103 units; the Win32, Miles, COM units and W3DMouse out),
+`W3DGameClient.h`'s native shadow creates the SDL3 keyboard and mouse,
+`Core/GameEngineDevice/Source/W3DNativeDevice` is the engine's factory and
+WinMain's globals; `native_w3d_engine` (the headless driver built with
+`RTS_NATIVE_W3D_CLIENT`) plays Tournament Desert for 1500 frames and the
+frame (terrain, roads, base, units, shroud, control bar, radar, money) is
+written as a PNG and checked for structure. Missing for a player: input
+events (nothing feeds the SDL3 devices yet), the W3D cursor, TrueType text,
+sound (dummy audio). Not reviewed.
+
 Batches, newest first (details in `headless-milestone.md`):
+
+- 37 (2026-11-19, side branch `t3/engine-gl-window-render`): the hydrant
+  over GL through a mirror device, the shim's SDL3 / GL window, the W3D
+  device layer natively and a retail map drawn by W3DDisplay on GL.
 
 - 36b (2026-11-19, side branch `t3/opengl-render-backend`): this branch
   (35/35b merged after 34b) merged into the GL branch; the batch 36 review
@@ -727,26 +756,31 @@ estimates) are still the best starting scope. Reasonable ordering:
 
 ## Suggested next steps
 
-0. Renderer: merge the OpenGL branch (`t3/opengl-render-backend`,
-   batches 36 and 36b; this branch's tip c897d0933 is already merged into it,
-   so the merge back is a fast-forward while this branch has not moved)
-   once 36b is reviewed. Review batches 32, 34b, 35b, 36b and the 35/35b merge
-   (`git log 336f51e23..` for that merge's own commits). Then an SDL3
-   window and the GL backend under the real W3DDisplay (the shim's factory,
-   `D3D8Shim/Shim.h` `setConfig`, returning `createGLDevice` on the platform
-   layer's `SDL_WINDOW_OPENGL` window), together with the W3D device layer
-   natively over the shim and the linked renderer
-   (renderer-backend-design.md section 9, "Next step": the browser out, a
-   native `W3DGameClient` creating the SDL3 keyboard and mouse, the
-   declared-only input / cursor / thread calls answered by the platform
-   layer; measure its link, then draw a retail map through `W3DDisplay`);
-   before a real client, a TrueType rasterizer behind the GDI calls
-   (stb_truetype) and the texture filter from GlobalData. A test of the
-   engine's free-and-retry on `D3DERR_OUTOFVIDEOMEMORY` through the real
-   `DX8Wrapper` is missing (driven by hand only: a second refusal asserts).
+0. Renderer: review batch 37 (side branch `t3/engine-gl-window-render`,
+   five commits on 6f45ee534: `git log 6f45ee534..`), then merge it into
+   this branch (a fast-forward while this branch has not moved). Also
+   unreviewed: batches 32, 34b, 35b, 36b and the 35/35b merge
+   (`git log 336f51e23..` for that merge's own commits). Next on the
+   client (renderer-backend-design.md, section 12, "Next step"):
+   `SDL3Window` adopting the shim's GL window (`D3D8Shim/GLWindow.h`) so
+   that its events reach the SDL3 keyboard and mouse the native
+   `W3DGameClient` creates (today only the window's size events are
+   pumped); the OpenAL audio manager in `W3DNativeGameEngine.cpp`; a native
+   entry point (WinMain's role: the window, `CreateGameEngine`, the main
+   loop) and a first run on a display; the W3D cursor (W3DMouse derives
+   from `Win32Mouse`: decide between a `Win32Mouse` fed by SDL events and a
+   W3D cursor over SDL3Mouse, section 12); a TrueType rasterizer behind the
+   GDI calls (stb_truetype); the texture filter from GlobalData; the map
+   frame through the mirror device (GL against software) at a small
+   resolution; a GL state cache measured on the client's frames. A test of
+   the engine's free-and-retry on `D3DERR_OUTOFVIDEOMEMORY` through the
+   real `DX8Wrapper` is still missing (driven by hand only: a second
+   refusal asserts).
    Tests with the GL option: configure with `-DRTS_BUILD_RENDER_BACKEND_GL=ON`
    (llvmpipe through SDL's offscreen driver; a program creating many GL
-   devices holds `SDL_GL_LoadLibrary`).
+   devices holds `SDL_GL_LoadLibrary`); the W3D client needs
+   `RTS_BUILD_SDL3_DEVICE` too (`native_w3d_engine`,
+   `native_retail_zh_w3d_frame`: its PNG stays in its run directory).
    After any change, keep the mutation scripts' patterns current (a mutant
    whose pattern no longer matches must be updated, not dropped):
    `python3 -I Tests/Native/tools/render_backend_mutants.py` (the backend),

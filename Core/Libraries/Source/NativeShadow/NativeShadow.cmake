@@ -33,6 +33,7 @@
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
+#   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -87,6 +88,10 @@ rts_shadow_append(zh_ww3d2 ddsfile.h ww3d2-ddsfile)
 rts_shadow_dir(generals_ww3d2 "${PROJECT_SOURCE_DIR}/Generals/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/generals/WW3D2")
 rts_shadow_patch(generals_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
 rts_shadow_append(generals_ww3d2 ddsfile.h ww3d2-ddsfile)
+# The engine's replaced allocation functions with their nothrow forms (batch
+# 37: sanitizer builds with the GL backend in the process).
+rts_shadow_dir(gamememory "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/System" "${rts_shadow_root}/core/GameEngineSystem")
+rts_shadow_append(gamememory GameMemoryNull.cpp gamememorynull)
 # The W3D game client's keyboard and mouse (batch 37): the platform layer's.
 # Its include root, GameEngineDevice/Include, reaches the directory by a path
 # ("W3DDevice/GameClient/W3DGameClient.h"): the shadow root before it.

@@ -5374,3 +5374,106 @@ the image, stream and hydrant pins hold in every tree
   W3DDisplay (the shim's factory returning a GL device), after section 9's
   link groups; the merge of this branch back into `port/64bit-review-fixes`
   once 36b is reviewed.
+
+## Batch 37: the engine's rendering path on GL in an SDL3 window (2026-11-19)
+
+On the side branch `t3/engine-gl-window-render`, from
+`port/64bit-review-fixes` at 6f45ee534 (batch 36b merged). The goal: from
+"the GL device passes its own tests" to "the real engine's rendering path
+drives a GL device in an SDL3 window", step by step, each step with tests
+that fail before it. All three steps were done; no design decision blocked
+one (the one taken, the SDL3 keyboard and mouse in `W3DGameClient`, was the
+handoff's; its alternative is written up in renderer-backend-design.md,
+section 12). Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 964e58d04 | Step 1: `render_mirror.h`, `ww3d2_render.cpp --gl`, `native_retail_{zh,generals}_ww3d2_render_gl`, the llvmpipe pins |
+| 01441623f | Step 2: `D3D8Shim/GLWindow.h`, `Window.h`'s listener and client size, `native_d3d8_shim_gl_window`, `--window` and `native_retail_zh_ww3d2_render_window` |
+| d919b1cc5 | Step 3: the device library over the shim, `W3DGameClient.h`'s native shadow, `W3DNativeGameEngine.cpp`, `WinPlatform.cpp`, `native_w3d_engine`, `native_retail_zh_w3d_frame` |
+| 0536bd625 | The native client's unit outside the device library; the device probes count the native exclusions |
+| 71ed02dc9 | `WinPlatform.cpp`'s calls tested (a surviving hand mutant); the tie images must differ |
+
+### Step 1: the real DX8Wrapper hydrant frame over GL
+
+`native_retail_{zh,generals}_ww3d2_render_gl`: the hydrant test of batch
+35 with the shim's device a mirror (a GL device, the software device under
+its own recorder, ten nudged software devices). The software side still
+gives both software pins (image and stream) and every batch 35 check; the
+GL stream equals it but for `readPixels`' digests; the GL frames are within
+2600 pixels, 2 per channel, 0 ties of the software frames (measured: Zero
+Hour 2244 and 2341 of the model's 4599 pixels, Generals 1686 and 1841, at
+most 2; nothing outside the model); a planted-pixel self-test; the llvmpipe
+frame pinned (`retail_zh_ww3d2_gl_PMFireHydrt` 4b74370c991d52c8,
+`retail_generals_ww3d2_gl_PMFireHydrt2` 38f4c829ab81b135; the same hash in
+the -O2 and ASan trees). Before: the test had no `--gl` (the pins and
+checks did not exist; the first run failed on the missing pin, then on a
+1-step tolerance it did not meet: the measured differences set it, with
+the why per pixel class in the design document's table). Hardware drivers
+(not in ctest): NVIDIA 2646 pixels, at most 4, 9 unexplained; radeonsi six
+level-boundary pixels up to 54, identified with a 1/256 level-of-detail
+nudge; both outside the llvmpipe tolerance, no GL error
+(renderer-backend-design.md, section 12).
+
+### Step 2: the shim's SDL3 / OpenGL window
+
+`GLWindow` and `glDeviceFactory` (`rts_d3d8_shim_gl`), the window listener
+and client size in the shim's `Window.h`, `WinPlatform.cpp` (the
+declared-only Win32 input, cursor-position and thread calls over SDL3 and
+POSIX threads). `native_d3d8_shim_gl_window` (44 checks): presenting into
+the window, resizes both ways, a reset to the new size, the stretched
+windowed present, a lost context recovered, the Win32 calls.
+`native_retail_zh_ww3d2_render_window`: the hydrant by WW3D2 into the
+window, shown exactly; a lost context recovered by `WW3D::Begin_Render`'s
+own `Reset_Device`, the next frame equal to the one before. Found: SDL
+3.4's offscreen driver keeps a window's EGL pbuffer at its creation size
+(the image of a window resized at run time cannot be checked there).
+
+### Step 3: the W3D device layer natively, a retail map drawn
+
+`z_gameenginedevice` builds natively (95 of 103 units; 8 excluded); its
+link with the engine, the renderer, the shim and GL lacked 25 symbols in
+six groups, all closed (the design document's table). `native_w3d_engine`,
+the headless driver built with `RTS_NATIVE_W3D_CLIENT` (`-win -nologo`,
+the GL window before `CreateGameEngine`), and `native_retail_zh_w3d_frame`:
+Tournament Desert, 1500 frames, the last frame as a PNG in the run
+directory and checked for structure. The first runs found: the frame after
+the skirmish's checks is the post-game screen (the capture moved before
+them); with the intro on, The Super Hackers' screen is drawn over the
+first frames (`-nologo`, as `-headless` implies); after 300 frames (4 s at
+-O2) the control bar has not slid in (a timer of real time), after 1500
+(15 s) it has. The full list of what the frame lacks (input, cursor,
+fonts, audio) is the design document's, section 12.
+
+Each `native_retail_zh_w3d_frame` run leaves its `w3d_frame.png` in its
+run directory (build/.../retail_zh_w3d_frame/run-*/); not committed.
+
+### Test strength
+
+Ten hand mutants of the new code, each applied to the source, built
+(-O2) and run against the window and hydrant tests, then reverted
+(build/s37-runs/mut/run.sh): the window listener not called, the client
+size not set, the factory without the window, the mirror's texture copy
+and buffer copy dropped, the nudge ignored, the SDL window not resized,
+`CloseHandle` accepting any handle, `ScreenToClient` not subtracting, the
+thread routine's parameter lost. All killed; `CloseHandle`'s survived the
+first round (nothing called `WinPlatform.cpp`), which 71ed02dc9's checks
+kill. The four mutation scripts' patterns still match (`--check`: shim
+195, GL 137, WW3D2-native 24, backend unchanged).
+
+### Windows text
+
+Changed for Windows: nothing. Native-only files (the shim, `NativeShadow`,
+new files under `Core/GameEngineDevice/{Include,Source}/W3DNativeDevice`),
+`Tests/Native` and docs. MinGW i686 `-E -P` of all 2035 units of a debug
+and a release tree (Generals on), configured in this worktree with the
+main checkout's cache options (equal, checked), the generated headers made
+and the base trees' `gitinfo.cpp` copied in, against the main checkout's
+build/b23-mingw and build/b14-mingw-rel at 6f45ee534 (only read), each
+unit's text with its source and build directories replaced by placeholders
+(batch 36's compare.py, absolute paths for both trees): debug 2035 units,
+0 differ; release 2035, 0 failed, the two WinMain units differing by
+`__TIME__` only (preprocessed again: identical). The worktree's MinGW trees
+were deleted afterwards.

@@ -1,0 +1,37 @@
+
+// native shadow (batch 37): the nothrow forms of the replaced allocation
+// functions. A library that allocates with nothrow new and frees with plain
+// delete (Mesa's LLVM, loaded by the OpenGL backend) then stays within this
+// set: under AddressSanitizer, which supplies every form the program does
+// not, its nothrow new was ASan's and its delete the free above (reported as
+// an alloc-dealloc mismatch). Without a sanitizer libstdc++'s nothrow new
+// already calls the replaced operator new.
+#if defined(DISABLE_GAMEMEMORY) && !defined(DISABLE_GAMEMEMORY_NEW_OPERATORS)
+#include <new>
+
+void *operator new(size_t size, const std::nothrow_t &) noexcept
+{
+	void *p = malloc(size);
+	if (p != nullptr)
+		memset(p, 0, size);
+	return p;
+}
+
+void *operator new[](size_t size, const std::nothrow_t &) noexcept
+{
+	void *p = malloc(size);
+	if (p != nullptr)
+		memset(p, 0, size);
+	return p;
+}
+
+void operator delete(void *p, const std::nothrow_t &) noexcept
+{
+	free(p);
+}
+
+void operator delete[](void *p, const std::nothrow_t &) noexcept
+{
+	free(p);
+}
+#endif

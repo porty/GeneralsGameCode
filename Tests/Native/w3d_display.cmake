@@ -28,6 +28,12 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  target_link_libraries(native_w3d_engine PRIVATE native_w3d_device_zh native_w3d_platform_zh
   "$<LINK_GROUP:RESCAN,z_gameenginedevice,z_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
+ # The engine's UBSan findings on the W3D paths are suppressed by function,
+ # each explained (Data/ubsan_w3d_client.supp). ASan's printf interceptor
+ # (check_printf) is off: the money counter's transition logs an MSVC "%hs"
+ # (GameWindowTransitionsStyles.cpp, CountUpTransition::init's DEBUG_LOG),
+ # which the interceptor warns about ("unexpected format specifier") on the
+ # first call; glibc prints it as %s (headless-milestone.md, batch 37).
  # A retail skirmish map drawn by W3DDisplay: the frame written as a PNG in the
  # run directory and checked for structure (Headless/w3d_frame.cpp), the GL
  # device without errors. 77 without the install, bwrap or a GL context.
@@ -35,6 +41,6 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame skirmish ${rts_retail_map} 1500)
  set_tests_properties(native_retail_zh_w3d_frame PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
-  ENVIRONMENT "${rts_ww3d2_ubsan};LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+  ENVIRONMENT "ASAN_OPTIONS=check_printf=0;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 endif()

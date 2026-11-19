@@ -117,6 +117,10 @@ public:
 	/// The shown cursor is drawn by the engine (DRAWN, or the OS display's
 	/// fallback when SDL could not show it).
 	Bool isShownDrawn() const { return m_shownDrawn; }
+	/// Tests: the file of an engine cursor and direction replaced (its
+	/// textures and SDL cursor made again on next use); PREVIOUS gets the
+	/// old one. False when out of range or FILE has no frames.
+	Bool replaceCursorFile(MouseCursor cursor, Int direction, const w3dnative::AniCursor &file, w3dnative::AniCursor *previous = nullptr);
 	/// DRAWN's texture of a frame (made if needed), read back as RGBA rows:
 	/// what the engine draws. False when there is none.
 	Bool readFrameTexture(MouseCursor cursor, Int direction, Int frame, std::vector<uint8_t> &rgba, Int &width, Int &height);

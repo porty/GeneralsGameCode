@@ -111,6 +111,24 @@ void W3DNativeMouse::forgetOSCursors()
 		}
 }
 
+Bool W3DNativeMouse::replaceCursorFile(MouseCursor cursor, Int direction, const w3dnative::AniCursor &file, w3dnative::AniCursor *previous)
+{
+	if (cursor < FIRST_CURSOR || cursor >= NUM_MOUSE_CURSORS || direction < 0 || direction >= MAX_2D_CURSOR_DIRECTIONS || file.frames.empty()
+		|| file.sequence.empty())
+		return FALSE;
+	Slot &s = slot(cursor, direction);
+	if (s.os && SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetCursor() == s.os)
+		SDL_SetCursor(SDL_GetDefaultCursor());
+	freeSlot(s);	// (the textures of the old file's frames)
+	if (previous)
+		*previous = s.file;
+	s.file = file;
+	s.loaded = TRUE;
+	s.osTried = FALSE;
+	s.osFailed = FALSE;
+	return TRUE;
+}
+
 // W3DMouse::init: Win32Mouse's (absolute positions), then the arrow.
 void W3DNativeMouse::init()
 {

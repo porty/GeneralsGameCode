@@ -858,6 +858,52 @@ int checkCursor()
 		frames(3);
 	}
 
+	// The channel order through the renderer (review of batch 38: the
+	// texture check above reads back with the writer's own swap): a
+	// synthetic cursor, its left half pure red and its right half pure blue,
+	// put in place of the cursor shown over the control bar, must appear red
+	// and blue in the frame read back.
+	{
+		TheInGameUI->deselectAllDrawables();
+		pushMotion(float(width) * 0.5f, float(height) * 0.95f);
+		frames(4);
+		const Mouse::MouseCursor shownNow = mouse->getShownCursor();
+		const Int direction = mouse->getShownDirection();
+		w3dnative::AniCursor synthetic, previous;
+		w3dnative::CursorImage image;
+		image.width = image.height = 32;
+		image.rgba.resize(32 * 32 * 4);
+		for (int y = 0; y < 32; ++y)
+			for (int x = 0; x < 32; ++x)
+			{
+				uint8_t *p = &image.rgba[(size_t(y) * 32 + x) * 4];
+				p[0] = x < 16 ? 255 : 0, p[1] = 0, p[2] = x < 16 ? 0 : 255, p[3] = 255;
+			}
+		synthetic.frames.push_back(image);
+		synthetic.sequence.push_back(0);
+		synthetic.rates.push_back(0);
+		const bool replaced = mouse->replaceCursorFile(shownNow, direction, synthetic, &previous);
+		frames(3);
+		const std::vector<uint8_t> frame = grab();
+		const ICoord2D at = mouse->getDrawnAt();
+		int red = 0, blue = 0, n = 0;
+		for (int y = 2; y < 30; ++y)
+			for (int x = 2; x < 14; ++x, ++n)
+			{
+				const int lx = at.x + x, rxp = at.x + 16 + x, sy = at.y + y;
+				if (lx < 0 || rxp >= width || sy < 0 || sy >= height)
+					continue;
+				const uint8_t *l = &frame[(size_t(sy) * width + lx) * 4], *r = &frame[(size_t(sy) * width + rxp) * 4];
+				red += (l[0] > 200 && l[2] < 50) ? 1 : 0;
+				blue += (r[2] > 200 && r[0] < 50) ? 1 : 0;
+			}
+		check(replaced && mouse->getDrawnFrame() == 0 && n > 0 && red >= n * 9 / 10 && blue >= n * 9 / 10,
+			fmt("a synthetic red | blue cursor (in place of %s) is drawn red | blue in the frame: %d and %d of %d pixels", cursorName(shownNow), red,
+				blue, n));
+		mouse->replaceCursorFile(shownNow, direction, previous);
+		frames(2);
+	}
+
 	// W3DMouse's rule: a cursor set between frames is shown from the next
 	// frame drawn (the OS cursor changes once a frame, against flicker).
 	{
@@ -957,8 +1003,9 @@ int checkMenu()
 	frames(2);
 	pushMotion(float(width) * 0.3f + 60.0f, float(height) * 0.5f + 40.0f);
 	frames(2);
+	// (Seconds of real time: 120, well inside ctest's 900 s; batch 38 had 3000.)
 	const bool ready = framesUntilSeconds([&] { return shown(solo) && shown(options) && shown(exitButton) && settled(); },
-		3000, &waited);
+		120.0, &waited);
 	// The shell map behind the menu: its drawables, animated (two frames ten
 	// apart differ in the left half, where no menu window lies).
 	int drawables = 0;
@@ -1034,7 +1081,7 @@ int checkMenu()
 			click(back);
 			// (Looked up again: the options layout may be destroyed, not hidden.)
 			const bool returned = framesUntilSeconds([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },
-				3000, &waited);
+				120.0, &waited);
 			check(returned, fmt("its BACK (CANCEL) closes it, the main menu's buttons again (%d frame(s))", waited));
 		}
 	}

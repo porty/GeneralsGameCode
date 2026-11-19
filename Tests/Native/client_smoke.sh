@@ -44,6 +44,11 @@ grep -q '^client: 600 frames: a close request$' "$log" && r=ok || r=no; check $r
 if [ "$game" = generals ]; then want=0x00010008; else want=0x00010004; fi
 grep -q "^client: version .*, number $want\$" "$log" && r=ok || r=no; check $r "the client's version is the game's (number $want)"
 grep -q 'the install is unchanged' "$log" && r=ok || r=no; check $r "the install is unchanged"
+# The hidden run is llvmpipe's on any machine (the test names Mesa's EGL
+# vendor file; glvnd would pick the GPU vendor's otherwise).
+if [ "$variant" = hidden ]; then
+	grep -q '^client: GL llvmpipe' "$log" && r=ok || r=no; check $r "the hidden run's GL is llvmpipe ($(sed -n 's/^client: GL \([^;]*\);.*/\1/p' "$log" | head -n 1))"
+fi
 if [ "$audio" = openal ]; then
 	grep -q '^client: GL .*; audio OpenAL Soft$' "$log" && r=ok || r=no; check $r "the OpenAL Soft audio manager was the engine's"
 fi

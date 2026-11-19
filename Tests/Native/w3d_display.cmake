@@ -142,10 +142,19 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # llvmpipe); the _display variant shows the window on the session's
   # display (label display: ctest_matrix.sh runs it only with --display; 77
   # without a display).
+  # glvnd picks the GPU vendor's EGL (NVIDIA's) even with
+  # LIBGL_ALWAYS_SOFTWARE: the hidden run names Mesa's vendor file so it uses
+  # llvmpipe on any machine (the frame tests' driver does the same itself).
+  set(rts_mesa_egl_vendor "")
+  foreach(vendor /usr/share/glvnd/egl_vendor.d/50_mesa.json /etc/glvnd/egl_vendor.d/50_mesa.json)
+   if(rts_mesa_egl_vendor STREQUAL "" AND EXISTS ${vendor})
+    set(rts_mesa_egl_vendor ";__EGL_VENDOR_LIBRARY_FILENAMES=${vendor}")
+   endif()
+  endforeach()
   foreach(variant hidden display)
    set(name native_retail_${game}_client)
    set(labels retail)
-   set(env "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
+   set(env "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor}")
    if(variant STREQUAL "display")
     set(name native_retail_${game}_client_display)
     set(labels "retail;display")

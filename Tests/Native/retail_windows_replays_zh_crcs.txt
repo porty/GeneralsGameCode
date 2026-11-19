@@ -10,6 +10,10 @@
 # TSan debug, GCC -O2 and Clang -O2 builds. A change meant to alter the
 # simulation changes these: check the new values agree in those builds, then
 # copy crc_pins_observed.txt from the test's output directory over this file.
+# Batch 40 (2026-11-20) changed frames 100 and 200 of 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep:
+# the headless terrain visual now lowers the ground under a structure placed
+# before frame 100 (TerrainLogic::flattenTerrain), as the W3D engine does;
+# native_w3d_engine gives these values too. The first mismatch is unchanged.
 # Format: FRAME CRC FILE NAME.
 0 0xB9805CBB 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
 100 0xEEE4775F 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
@@ -30,8 +34,8 @@
 100 0x7B70054D 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
 200 0x0AB559D1 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
 0 0x76B93B12 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
-100 0xDFF456EB 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
-200 0xD852DB37 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+100 0x93513B91 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+200 0x916139DD 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
 0 0xA649C902 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
 100 0x77637EAB 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
 200 0x1363E24B 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep

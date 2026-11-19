@@ -64,4 +64,12 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference_${frames}.txt;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
    FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
  endforeach()
+ # Without a GL window (SDL's dummy video driver) the client skips cleanly:
+ # exit 77, not an abort in the exit-time destructors (134 before batch 37b).
+ add_test(NAME native_retail_zh_w3d_frame_no_gl
+  COMMAND sh -c "\"$@\"; status=$?; echo \"w3d_frame_no_gl: exit $status\"; test $status -eq 77" sh
+   sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame_no_gl skirmish ${rts_retail_map} 1)
+ set_tests_properties(native_retail_zh_w3d_frame_no_gl PROPERTIES TIMEOUT 300 LABELS retail
+  ENVIRONMENT "RTS_W3D_ANY_DRIVER=1;SDL_VIDEO_DRIVER=dummy" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 endif()

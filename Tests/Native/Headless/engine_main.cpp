@@ -1418,6 +1418,15 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 	{
 		prefix = { bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", writable, writable,
 			"--die-with-parent", "--unshare-net", "--" };
+#if defined(RTS_NATIVE_W3D_CLIENT)
+		// A hardware GL driver (RTS_W3D_ANY_DRIVER; w3d_frame.h) needs the GPU's
+		// device nodes in the box's minimal /dev (the DRM render nodes, NVIDIA's).
+		if (std::getenv("RTS_W3D_ANY_DRIVER"))
+			for (const char *node : { "/dev/dri", "/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia1", "/dev/nvidia-modeset", "/dev/nvidia-uvm",
+					"/dev/nvidia-uvm-tools", "/dev/nvidia-caps" })
+				if (access(node, F_OK) == 0)
+					prefix.insert(prefix.end() - 3, { "--dev-bind", node, node });
+#endif
 		// Exit 73 only when every probe is read-only and WRITABLE is writable.
 		std::vector<std::string> check = prefix;
 		for (const char *a : { "/bin/sh", "-c",
@@ -2756,6 +2765,16 @@ int main(int argc, char **argv)
 		if (!w3dframe::createWindow(why))
 		{
 			std::printf("engine: SKIP: no GL window: %s\n", why.c_str());
+			// WinMain's teardown of what was set up so far (without it the
+			// exit-time destructors abort: the skip became a failure, 134).
+			delete TheVersion;
+			TheVersion = nullptr;
+			DebugSetCrashHandler(nullptr);
+			shutdownMemoryManager();
+			TheAsciiStringCriticalSection = nullptr;
+			TheUnicodeStringCriticalSection = nullptr;
+			TheDmaCriticalSection = nullptr;
+			TheMemoryPoolCriticalSection = nullptr;
 			return 77;
 		}
 	}

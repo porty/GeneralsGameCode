@@ -130,9 +130,10 @@ MUTANTS = [
      'a DISCARD lock of a region skips the read-back'),
     ('b36b-f5-locked-ranges-not-drawn', '36b F5', [(GD, 'if (!flushBuffer(*vb, true) || !flushBuffer(*ib, true))', 'if (!flushBuffer(*vb, false) || !flushBuffer(*ib, false))', 1)], '',
      'an indexed draw with locks outstanding draws GL\'s stale copy'),
-    ('b36b-f5-snapshot-not-drawn', '36b F5', [(GD, '\t\tif (!snapshot.empty())\n\t\t{\n\t\t\t// GL draws', '\t\tif (false)\n\t\t{\n\t\t\t// GL draws', 1)], 'none',
-     'the checked copy of the indices not given to GL: GL then draws the locked range uploaded from the same bytes a moment later; '
-     'only a writer on another thread between the two reads (a race no deterministic test makes) tells them apart'),
+    ('b36b-f5-snapshot-not-drawn', '36b F5', [(GD, '\t\tif (!snapshot.empty())\n\t\t{\n\t\t\t// GL draws', '\t\tif (false)\n\t\t{\n\t\t\t// GL draws', 1)], '',
+     'the checked copy of the indices not given to GL: GL then draws the locked range uploaded from the same bytes a moment later '
+     '(timing-dependent: only a writer between the two reads tells them apart; batch 36b listed it as equivalent; killed since 36c by '
+     'the test-only betweenIndexReadsForTest hook, which rewrites the locked indices there)'),
     ('b36b-a1-upload-under-lock', '36b A1', [(GD, '\tif (b->locks == 0)\n\t\tflushBuffer(*b, false);', '\tflushBuffer(*b, false);', 1)], '',
      'an unlock uploads while another lock is outstanding'),
     ('b36b-a4-upload-failure-forgotten', '36b A4', [(GD, '\tif (!transferDone(mark, "texture upload"))\n\t\treturn false;', '\ttransferDone(mark, "texture upload");', 1)], '',
@@ -152,9 +153,57 @@ MUTANTS = [
     ('b36b-cube-wraps', '36b cube', [(GD, 'cube ? GL_CLAMP_TO_EDGE :', 'false ? GL_CLAMP_TO_EDGE :', 3)], 'none',
      'cube faces wrapped by ADDRESSU / ADDRESSV (Wine clamps D3D8 cube maps): llvmpipe clamps a non-seamless cube face whatever the '
      'wrap modes (the software device\'s WRAP was the difference the clamp check found)'),
-    ('b36b-recover-no-rebuild', '36b F9', [(GD, '\t\t\tif (!allocateGL(*t))\n\t\t\t\treturn false;\n\t\t\tfor (Level &lv : t->levels)', '\t\t\tfor (Level &lv : t->levels)', 1)], '',
+    ('b36b-recover-no-rebuild', '36b F9', [(GD, '\t\t\tif (!allocateGL(*t))\n\t\t\t\treturn fail("a texture");\n\t\t\tfor (Level &lv : t->levels)', '\t\t\tfor (Level &lv : t->levels)', 1)], '',
      'a recovered context without the textures\' GL objects'),
     ('b36b-status-ok-when-lost', '36b F9', [(GD, 'return m_lost ? STATUS_NOT_RESET : STATUS_OK;', 'return STATUS_OK;', 1)], '', 'status() OK on a lost context'),
+    # --- The review of batch 36b (Fable 5.2, Astra): its surviving mutants ----
+    ('r36b-x01-aniso-minlod-base', 'review 36b', [(GD, 'minLod = std::max(minLod, float(base));', '(void)0;', 1)], '',
+     'an anisotropic stage\'s textureGrad level not clamped to MAXMIPLEVEL / SetLOD'),
+    ('r36b-x02-aniso-bias-zero', 'review 36b', [(GD, 'aniso ? asFloat(ts[TSS_MIPMAPLODBIAS]) : 0.0f', '0.0f', 1)], '',
+     'MIPMAPLODBIAS ignored on an anisotropic stage'),
+    ('r36b-x03-recover-gpudirty-kept', 'review 36b', [(GD, 'lv.gpuDirty = false, lv.cpuDirty = true;', 'lv.cpuDirty = true;', 1)], '',
+     'a recovery keeps a render target\'s GL-newer flag (reads back the new, empty GL texture)'),
+    ('r36b-x08-index-upload-failure-forgotten', 'review 36b', [(GD, '\t\t\tif (!transferDone(mark, "index upload"))\n\t\t\t\treturn;',
+        '\t\t\ttransferDone(mark, "index upload");', 1)], '', 'a refused upload of the indices\' checked copy drawn anyway'),
+    ('r36b-x13-base-not-clamped-to-last', 'review 36b', [(GD, ': std::min(last, std::max(t.lod, m_tss[s][TSS_MAXMIPLEVEL]));',
+        ': std::max(t.lod, m_tss[s][TSS_MAXMIPLEVEL]);', 1)], '', 'MAXMIPLEVEL beyond the last level not clamped'),
+    ('r36b-x22-unsynced-clear', 'review 36b', [(GD, '\t\tif (!syncToGpu(*rt))\n\t\t\treturn;', '\t\tsyncToGpu(*rt);', 1)], '',
+     'a clear done after its target\'s upload was refused'),
+    # --- The batch 36c fixes, each reverted alone --------------------------------
+    ('c36-a-setup-objects-unchecked', '36c A', [(GD, '\tif (m_gl.errors != errorsKnown || !named)\n\t{\n\t\twhy = std::string("device objects: ")',
+        '\tif (false)\n\t{\n\t\twhy = std::string("device objects: ")', 1)], '',
+     'a context whose own objects GL refused taken as recovered (Astra P1: a draw then used buffer 0)'),
+    ('c36-a-recovery-before-parameters', '36c A', [(GD,
+        '\t\tif (params.backBufferWidth == 0 || params.backBufferHeight == 0 || !canEncode(params.backBufferFormat)\n'
+        '\t\t\t|| (params.depthFormat != ZFMT_UNKNOWN && !supportsDepthFormat(params.depthFormat)))\n\t\t\treturn false;\n'
+        '\t\tif (m_glLost && !recover())\n\t\t\treturn false;\n',
+        '\t\tif (m_glLost && !recover())\n\t\t\treturn false;\n\t\tm_lost = false;\n'
+        '\t\tif (params.backBufferWidth == 0 || params.backBufferHeight == 0 || !canEncode(params.backBufferFormat)\n'
+        '\t\t\t|| (params.depthFormat != ZFMT_UNKNOWN && !supportsDepthFormat(params.depthFormat)))\n\t\t\treturn false;\n', 1)], '',
+     'a lost device recovered before the parameters are checked: a refused reset leaves it OK (Fable 3a)'),
+    ('c36-a-lost-draws-issued', '36c A', [(GD, '\tif (m_lost)\n\t{\n\t\t// D3D8 drops draws', '\tif (false)\n\t{\n\t\t// D3D8 drops draws', 1)], '',
+     'draws issued on a lost device (Fable 3b: against objects a failed recovery did not make)'),
+    ('c36-a-failed-recovery-not-lost', '36c A', [(GD, '\t\tcontextDown();\n\t\tm_glLost = true;\n\t\treturn false;', '\t\tcontextDown();\n\t\treturn false;', 1)], '',
+     'a recovery that failed after the context was made leaves the device taken as having GL objects'),
+    ('c36-b-up-upload-unchecked', '36c B', [(GD, '\t\tif (!transferDone(mark, "vertex upload"))\n\t\t\treturn;', '\t\ttransferDone(mark, "vertex upload");', 1)], '',
+     'a refused user-pointer upload drawn anyway (the previous draw\'s vertices: Astra P2)'),
+    ('c36-c-recovery-buffer-bytes', '36c C', [(GD, 'GLsizeiptr(b->desc.size), nullptr, GL_DYNAMIC_DRAW);', 'GLsizeiptr(b->desc.size), b->bytes.data(), GL_DYNAMIC_DRAW);', 1)], '',
+     'a recovery hands GL a buffer\'s bytes, an outstanding lock\'s too (Fable 2)'),
+    ('c36-c-recovery-dxt-bytes', '36c C', [(GD, 'GLsizei(lv.slicePitch), nullptr);', 'GLsizei(lv.slicePitch), lv.bytes.data());', 1)], '',
+     'an S3TC level allocated with its bytes (at a recovery, a locked one\'s: Fable 2)'),
+    ('c36-d-aniso-magnified-through-minification', '36c D', [(GD, 'st.filter |= glsl::FILTER_ANISOTROPIC | glsl::FILTER_MAG_SPLIT;', 'st.filter |= glsl::FILTER_ANISOTROPIC;', 1),
+        (SG, 'if (st.filter & FILTER_MAG_SPLIT)\t// (set for every anisotropic stage: the minification sampler carries the bias)\n'
+             '\t\t\t\to.line("  vec4 texel = lod <= u_base[%u] ? textureLod(u_texM%u, %s, u_base[%u]) : %s;", s, s, c.c_str(), s,',
+         'if (st.filter & (FILTER_MAG_SPLIT | FILTER_ANISOTROPIC))\n'
+             '\t\t\t\to.line("  vec4 texel = lod <= u_base[%u] ? textureLod(%s%u, %s, u_base[%u]) : %s;", s, '
+             '(st.filter & FILTER_MAG_SPLIT) ? "u_texM" : "u_tex", s, c.c_str(), s,', 1)], '',
+     'magnified pixels of an anisotropic stage through the minification sampler, which carries MIPMAPLODBIAS (Fable 1: batch 36b\'s code)'),
+    ('c36-e-locked-target-drawn', '36c E', [(GD, '\tif (m_rt->level(0, 0).locked)\n', '\tif (false)\n', 1)], '',
+     'a draw into a locked render target (lost at the unlock on GL: Fable 4)'),
+    ('c36-e-locked-target-cleared', '36c E', [(GD, '\tif (rt->level(0, 0).locked)\n', '\tif (false)\n', 1)], '',
+     'a clear of a locked render target'),
+    ('c36-h-reset-status-unchecked', '36c H', [(GD, 'return m_resetNotification && m_gl.GetGraphicsResetStatus.loaded();', 'return m_resetNotification;', 1)], '',
+     'reset notification claimed without glGetGraphicsResetStatus (Fable 7)'),
     # --- The generator's and the device's other decisions -----------------------
     ('g-blend-srcalpha', 'gl', [(GD, 'case BLEND_SRCALPHA: return GL_SRC_ALPHA;', 'case BLEND_SRCALPHA: return GL_DST_ALPHA;', 1)], '', 'SRCALPHA as DESTALPHA'),
     ('g-blend-both-swapped', 'gl', [(GD, 'case BLEND_BOTHSRCALPHA: return source ? GL_SRC_ALPHA : GL_ONE_MINUS_SRC_ALPHA;',

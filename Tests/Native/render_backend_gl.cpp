@@ -1515,6 +1515,33 @@ void sceneMipKernels(Ctx &c)
 		quadTLT(d, 63.5f, -0.5f, 87.5f, 23.5f, 0xffffffff, 1.0f / 256.0f, 1.0f / 256.0f, 1.0f + 1.0f / 256.0f, 1.0f + 1.0f / 256.0f);
 		c.snap(d);
 	}
+	// MAXMIPLEVEL beyond the last level (9 on a texture of 3 levels): the
+	// base is the last level, 2 (a 16x16 checker); a quad minified past it
+	// (64 texels on 8 pixels: level 3) takes the minification kernel
+	// (LINEAR: the checker's two colours blended), not the magnification one.
+	{
+		Device &d = c.make(16, 16);
+		const TextureHandle t = makeTexture(d, 64, 64, std::vector<uint32_t>(64 * 64, kMipColors[0]), 3);
+		fillLevel(d, t, 1, kMipColors[1]);
+		const LockedBox b = d.lockTexture(t, 2, 0, nullptr, 0);
+		for (uint32_t y = 0; y < 16; ++y)
+			for (uint32_t x = 0; x < 16; ++x)
+			{
+				const uint32_t v = ((x ^ y) & 1) ? 0xffe0c020 : 0xff2040a0;
+				std::memcpy(static_cast<uint8_t *>(b.data) + y * b.pitch + x * 4, &v, 4);
+			}
+		d.unlockTexture(t, 2, 0);
+		d.setTexture(0, t);
+		d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
+		d.setTextureStageState(0, TSS_MAGFILTER, TEXF_POINT);
+		d.setTextureStageState(0, TSS_MINFILTER, TEXF_LINEAR);
+		d.setTextureStageState(0, TSS_MIPFILTER, TEXF_POINT);
+		d.setTextureStageState(0, TSS_MAXMIPLEVEL, 9);
+		quadTLT(d, -0.5f, -0.5f, 7.5f, 7.5f, 0xffffffff, 1.0f / 256.0f, 1.0f / 256.0f, 1.0f + 1.0f / 256.0f, 1.0f + 1.0f / 256.0f);
+		const Image img = c.snap(d);
+		check(countPixels(img, 0xffe0c020) == 0 && countPixels(img, 0xff2040a0) == 0,
+			"MAXMIPLEVEL 9 on 3 levels, minified past the last: the last level through the minification kernel (no texel of the checker unblended)");
+	}
 }
 
 /// MAXMIPLEVEL and SetLOD as a clamp of the computed level, per stage (the

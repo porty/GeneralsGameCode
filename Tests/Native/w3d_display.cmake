@@ -1,35 +1,14 @@
-# The native W3D client (batch 37; docs/renderer-backend-design.md, section
-# 12): the headless driver (Headless/engine_main.cpp) built a second time with
-# RTS_NATIVE_W3D_CLIENT over the W3D device layer (z_gameenginedevice, built
-# natively with the D3D8 shim attached), the linked renderer (z_ww3d2), the
-# shim and the OpenGL backend, in the shim's SDL3 / OpenGL window (hidden, on
-# SDL's offscreen driver). Zero Hour; with RTS_BUILD_RENDER_BACKEND_GL and
-# RTS_BUILD_SDL3_DEVICE on. Included by ww3d2_render.cmake.
+# The native W3D client (batch 37; docs/renderer-backend-design.md, sections
+# 12 and 13): the headless driver (Headless/engine_main.cpp) built a second
+# time with RTS_NATIVE_W3D_CLIENT over the W3D device layer
+# (z_gameenginedevice / g_gameenginedevice, built natively with the D3D8 shim
+# attached), the linked renderer (z_ww3d2 / g_ww3d2), the shim and the OpenGL
+# backend, in the shim's SDL3 / OpenGL window (hidden, on SDL's offscreen
+# driver). Zero Hour (native_w3d_engine) and, with RTS_BUILD_GENERALS,
+# Generals (native_w3d_engine_generals, batch 38); with
+# RTS_BUILD_RENDER_BACKEND_GL and RTS_BUILD_SDL3_DEVICE on. Included by
+# ww3d2_render.cmake.
 if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
- # The native client's own unit (Core/GameEngineDevice/Source/W3DNativeDevice:
- # the engine's factory, WinMain's globals, the application window over the
- # shim's GL window), compiled like the device library (its include
- # directories, the shim's first, and definitions; the libraries it links but
- # the one carrying the device's own sources).
- add_library(native_w3d_device_zh OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp
-  ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMouse.cpp
-  ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp)
- foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
-  set_property(TARGET native_w3d_device_zh APPEND PROPERTY ${property} $<TARGET_PROPERTY:z_gameenginedevice,${property}>)
- endforeach()
- target_link_libraries(native_w3d_device_zh PUBLIC zi_always zi_main corei_gameenginedevice_public z_gameengine rts_d3d8_shim_gl)
- rts_add_platform_devices(native_w3d_platform_zh z_gameengine)
- add_executable(native_w3d_engine Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/main_globals.cpp
-  ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
-  ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
-  ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
-  $<TARGET_OBJECTS:z_gameengine>)
- rts_native_like_gameengine(native_w3d_engine)
- target_compile_definitions(native_w3d_engine PRIVATE RTS_NATIVE_W3D_CLIENT)
- # The device library and the renderer refer to each other: one group.
- target_link_libraries(native_w3d_engine PRIVATE native_w3d_device_zh native_w3d_platform_zh
-  "$<LINK_GROUP:RESCAN,z_gameenginedevice,z_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
-
  # The engine's UBSan findings on the W3D paths are suppressed by function,
  # each explained (Data/ubsan_w3d_client.supp); UBSan reads one file, so the
  # test's is the renderer's (Data/ubsan_ww3d2.supp) followed by the client's,
@@ -41,30 +20,75 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp CONTENT "${rts_ubsan_renderer}${rts_ubsan_client}" @ONLY)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp)
- # A retail skirmish map drawn by W3DDisplay: Tournament Desert, the frame
- # after FRAMES engine frames and the control bar's slide-in (logic paused
- # meanwhile; Headless/w3d_frame.cpp) written as a PNG in the run directory
- # and checked against a reference grid of per-cell means
- # (Data/w3d_frame_reference_FRAMES.txt; llvmpipe's tolerance, a looser one
- # elsewhere), the GL device's report, the logic CRCs against the headless
- # skirmish's run of the same map and seed (its crc.txt: the fixture), an SDL
- # quit as WM_CLOSE. 1500 frames: the CRCs of frames 0-1400 compared; 300:
- # the control bar has not slid in when the frames end at full speed (the
- # wait decides). 77 without the install, bwrap or a GL context.
- set_property(TEST native_retail_zh_skirmish APPEND PROPERTY FIXTURES_SETUP retail_zh_skirmish_crcs)
- foreach(frames 1500 300)
-  set(name native_retail_zh_w3d_frame)
-  if(NOT frames EQUAL 1500)
-   set(name native_retail_zh_w3d_frame_${frames})
+ set(rts_w3d_client_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
+
+ set(rts_w3d_games zh)
+ if(RTS_BUILD_GENERALS)
+  list(APPEND rts_w3d_games generals)
+ endif()
+ foreach(game ${rts_w3d_games})
+  if(game STREQUAL "zh")
+   set(p z)
+   set(i zi)
+   set(suffix "")
+  else()
+   set(p g)
+   set(i gi)
+   set(suffix "_generals")
   endif()
-  add_test(NAME ${name}
-   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
-    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame_${frames} skirmish ${rts_retail_map} ${frames}
-    --crc-reference ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_skirmish)
-  set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
-   FIXTURES_REQUIRED retail_zh_skirmish_crcs
-   ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference_${frames}.txt;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
-   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # The native client's own units (Core/GameEngineDevice/Source/W3DNativeDevice:
+  # the engine's factory, WinMain's globals, the application window over the
+  # shim's GL window, the mouse and its cursor files), compiled like the
+  # device library (its include directories, the shim's first, and
+  # definitions; the libraries it links but the one carrying the device's
+  # own sources).
+  add_library(native_w3d_device_${game} OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMouse.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp)
+  foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
+   set_property(TARGET native_w3d_device_${game} APPEND PROPERTY ${property} $<TARGET_PROPERTY:${p}_gameenginedevice,${property}>)
+  endforeach()
+  target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl)
+  rts_add_platform_devices(native_w3d_platform_${game} ${p}_gameengine)
+  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/main_globals.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
+   $<TARGET_OBJECTS:${p}_gameengine>)
+  rts_native_like_gameengine(native_w3d_engine${suffix} ${p}_gameengine)
+  target_compile_definitions(native_w3d_engine${suffix} PRIVATE RTS_NATIVE_W3D_CLIENT)
+  # The device library and the renderer refer to each other: one group.
+  target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
+   "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
+
+  # A retail skirmish map drawn by W3DDisplay: Tournament Desert, the frame
+  # after FRAMES engine frames and the control bar's slide-in (logic paused
+  # meanwhile; Headless/w3d_frame.cpp) written as a PNG in the run directory
+  # and checked against a reference grid of per-cell means
+  # (Data/w3d_frame_reference[_generals]_FRAMES.txt; llvmpipe's tolerance, a
+  # looser one elsewhere), the GL device's report, the logic CRCs against the
+  # headless skirmish's run of the same map and seed (its crc.txt: the
+  # fixture); then, logic still paused, input pushed as SDL events
+  # (Headless/w3d_input.cpp: clicks, the radar, wheel, keys, text, focus) and
+  # the cursor drawn into the frame; an SDL quit as WM_CLOSE. 1500 frames:
+  # the CRCs of frames 0-1400 compared; 300: the control bar has not slid in
+  # when the frames end at full speed (the wait decides). 77 without the
+  # install, bwrap or a GL context.
+  set_property(TEST native_retail_${game}_skirmish APPEND PROPERTY FIXTURES_SETUP retail_${game}_skirmish_crcs)
+  foreach(frames 1500 300)
+   set(name native_retail_${game}_w3d_frame)
+   if(NOT frames EQUAL 1500)
+    set(name native_retail_${game}_w3d_frame_${frames})
+   endif()
+   add_test(NAME ${name}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_frame_${frames} skirmish ${rts_retail_map} ${frames}
+     --crc-reference ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_skirmish)
+   set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+    FIXTURES_REQUIRED retail_${game}_skirmish_crcs
+    ENVIRONMENT "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
+    FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  endforeach()
  endforeach()
  # Without a GL window (SDL's dummy video driver) the client skips cleanly:
  # exit 77, not an abort in the exit-time destructors (134 before batch 37b).
@@ -73,6 +97,6 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame_no_gl skirmish ${rts_retail_map} 1)
  set_tests_properties(native_retail_zh_w3d_frame_no_gl PROPERTIES TIMEOUT 300 LABELS retail
-  ENVIRONMENT "RTS_W3D_ANY_DRIVER=1;SDL_VIDEO_DRIVER=dummy;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+  ENVIRONMENT "RTS_W3D_ANY_DRIVER=1;SDL_VIDEO_DRIVER=dummy;${rts_w3d_client_env}"
   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 endif()

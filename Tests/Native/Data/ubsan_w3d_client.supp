@@ -45,6 +45,12 @@ vptr_check:MapperClass
 #   no power production yet that is log(0) = -inf: INT_MIN on x86 (cvttss2si,
 #   as VC6's __ftol), a range below zero, no bar drawn.
 float-cast-overflow:W3DPowerDraw
+# - GadgetVerticalSliderSystem's GSM_SET_SLIDER (GadgetVerticalSlider.cpp)
+#   converts (maxVal - pos) * numTicks to Int; the options menu's combo boxes
+#   reset their list boxes while the list's slider has an empty range, whose
+#   numTicks is 0 / 0 = NaN (the main menu test, batch 38): INT_MIN on x86
+#   (cvttss2si, as VC6's __ftol), then clamped; the empty list is not scrolled.
+float-cast-overflow:GadgetVerticalSliderSystem
 #
 # Not here any more: W3DParticleSystemManager::doParticles' conversion of a
 # negative particle angle to uint8 (undefined; GCC on arm64 gives 0 where x86

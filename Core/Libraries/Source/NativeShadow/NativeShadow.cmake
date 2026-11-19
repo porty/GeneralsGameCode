@@ -37,6 +37,8 @@
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
 #   GameEngineDevice/.../W3DScreenshot.cpp  the Screenshots folder's separator
+#   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
+#   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
@@ -114,6 +116,31 @@ rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
 # a warning (batch 37b: the W3D client's test no longer turns that check off).
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
+# GadgetVerticalSliderSystem's float-to-Int conversions (batch 38b): an empty
+# list box's slider has numTicks 0 / 0 = NaN (the options menu), and six
+# conversions of it (two unclamped) are undefined; VC6's __ftol and x86 give
+# INT_MIN, arm64 0. Through nativeFtol, VC6's value on every target (checked
+# by native_shadow_slider_ftol; no UBSan suppression).
+rts_shadow_dir(gadgets "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI/Gadget" "${rts_shadow_root}/core/GameEngineGadget")
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-helper)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 2 slider-ftol-track)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-drag)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-set)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-clamp)
+rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-range)
+# W3DGhostObject.cpp's disableUVAnimations (batch 38b): every texture mapper
+# cast to LinearOffsetTextureMapperClass before its ID is asked, a downcast to
+# the wrong type for other mappers (UBSan's vptr check); the mapper taken as
+# its base class instead (the same virtual call through its own vtable).
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_ghost "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameLogic")
+ else()
+  set(rts_shadow_ghost "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngineDevice/Source/W3DDevice/GameLogic")
+ endif()
+ rts_shadow_dir(${game}_w3dghost "${rts_shadow_ghost}" "${rts_shadow_root}/${game}/devicesrc/W3DDevice/GameLogic")
+ rts_shadow_patch(${game}_w3dghost W3DGhostObject.cpp 1 w3dghostobject-mapper)
+endforeach()
 # The W3D game client's keyboard and mouse (batch 37): the platform layer's.
 # Its include root, GameEngineDevice/Include, reaches the directory by a path
 # ("W3DDevice/GameClient/W3DGameClient.h"): the shadow root before it.

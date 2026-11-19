@@ -1,0 +1,1 @@
+static inline Int nativeFtol(Real value) { return value >= -2147483648.0f && value < 2147483648.0f ? Int(value) : (-2147483647 - 1); } // native shadow (batch 38b): a float to Int as VC6 (__ftol) and x86 (cvttss2si) convert it, on every target: NaN and out of range give INT_MIN (undefined in C++; arm64 gives 0 or saturates)

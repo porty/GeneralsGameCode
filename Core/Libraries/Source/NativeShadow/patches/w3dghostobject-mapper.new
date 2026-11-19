@@ -1,0 +1,1 @@
+TextureMapperClass *mapper = vmaterial->Peek_Mapper(); // native shadow (batch 38b): the mapper as its base class (Mapper_ID is the base's virtual, called through the object's own vtable, as on Windows); a downcast to LinearOffsetTextureMapperClass of another mapper is undefined (UBSan's vptr check)

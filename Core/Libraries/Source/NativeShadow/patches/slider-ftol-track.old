@@ -1,0 +1,1 @@
+child->winSetPosition( 0, (Int)((s->maxVal - s->position) * s->numTicks) );

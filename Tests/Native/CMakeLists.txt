@@ -159,6 +159,11 @@ set_tests_properties(native_shadow_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CO
 add_test(NAME native_shadow_particle_angle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/shadow_particle_angle.py
  ${CMAKE_BINARY_DIR} ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_BINARY_DIR}/shadow_particle_angle)
 set_tests_properties(native_shadow_particle_angle PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL")
+# The vertical slider's shadow (batch 38b): VC6's float-to-Int value (INT_MIN
+# for NaN and out of range) at all six conversions, none undefined.
+add_test(NAME native_shadow_slider_ftol COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/shadow_slider_ftol.py
+ ${CMAKE_BINARY_DIR} ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_BINARY_DIR}/shadow_slider_ftol)
+set_tests_properties(native_shadow_slider_ftol PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL")
 # Every native unit compiled with -fno-strict-aliasing (cmake/compilers.cmake).
 add_test(NAME native_strict_aliasing_flags COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/strict_aliasing_flags.py
  ${CMAKE_BINARY_DIR})

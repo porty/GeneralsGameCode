@@ -50,6 +50,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -100,8 +101,32 @@ void pushFocus()
 	SDL_PushEvent(&e);
 }
 
+/// The engine's pixel (X, Y) (the back buffer's) in the window's coordinates:
+/// the GL device stretches the back buffer over the window's pixels (a
+/// stored resolution larger than the window), SDL's coordinates are those
+/// pixels over the display's density. The pixel's centre, so that the
+/// engine's mouse (SDL3Mouse: floored) lands on it.
+void toWindow(float &x, float &y)
+{
+	SDL3Window *w = w3dnative::inputWindow();
+	if (!w || !w->getWindow() || !TheDisplay)
+		return;
+	int pw = 0, ph = 0;
+	SDL_GetWindowSizeInPixels(w->getWindow(), &pw, &ph);
+	const float density = SDL_GetWindowPixelDensity(w->getWindow());
+	const float bw = float(TheDisplay->getWidth()), bh = float(TheDisplay->getHeight());
+	if (pw > 0 && ph > 0 && bw > 0 && bh > 0)
+	{
+		x = (std::floor(x) + 0.5f) * float(pw) / bw;
+		y = (std::floor(y) + 0.5f) * float(ph) / bh;
+	}
+	if (density > 0.0f)
+		x /= density, y /= density;
+}
+
 void pushMotion(float x, float y)
 {
+	toWindow(x, y);
 	SDL_Event e = {};
 	e.type = SDL_EVENT_MOUSE_MOTION;
 	e.motion.windowID = windowId();
@@ -112,6 +137,7 @@ void pushMotion(float x, float y)
 
 void pushButton(Uint8 button, bool down, float x, float y)
 {
+	toWindow(x, y);
 	SDL_Event e = {};
 	e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
 	e.button.windowID = windowId();
@@ -183,16 +209,20 @@ void clickAt(int x, int y, Uint8 button = SDL_BUTTON_LEFT)
 
 bool settled();
 
-/// Engine frames until WINDOW lies inside the screen (the control bar slides
-/// in from below after a map loads); its centre then.
+/// Engine frames until WINDOW lies inside the screen and has stopped moving
+/// (the control bar slides in from below after a map loads); its centre
+/// then.
 ICoord2D onScreenCentre(GameWindow *window)
 {
 	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
+	Int lastX = -1, lastY = -1, still = 0;
 	framesUntilSeconds([&] {
 		Int x = 0, y = 0, w = 0, h = 0;
 		window->winGetScreenPosition(&x, &y);
 		window->winGetSize(&w, &h);
-		return x >= 0 && y >= 0 && x + w <= width && y + h <= height;
+		still = x == lastX && y == lastY ? still + 1 : 0;
+		lastX = x, lastY = y;
+		return x >= 0 && y >= 0 && x + w <= width && y + h <= height && still >= 5;
 	}, 30.0);
 	return centreOf(window);
 }
@@ -491,7 +521,8 @@ void playSkirmish(int &waited)
 		{ 250, 0 }, { -250, 0 } };
 	for (const auto &o : offsets)
 	{
-		const int x = dozerAt.x + o[0], y = dozerAt.y + o[1];
+		// (Offsets of an 800 x 600 screen, scaled to the resolution.)
+		const int x = dozerAt.x + o[0] * width / 800, y = dozerAt.y + o[1] * height / 600;
 		if (x < 20 || y < 20 || x > width - 20 || y > height * 3 / 4)
 			continue;
 		if (!TheInGameUI->getPendingPlaceType())
@@ -719,6 +750,33 @@ int checkMatch(const char *kind)
 	s_failures = 0;
 	int waited = 0;
 	const int width = TheDisplay ? TheDisplay->getWidth() : 0, height = TheDisplay ? TheDisplay->getHeight() : 0;
+	// RTS_W3D_MATCH_WINDOW=WxH: the window made that size (a stored
+	// resolution larger than the window: the back buffer stretched over it).
+	SDL3Window *sdlWindow = w3dnative::inputWindow();
+	if (const char *size = std::getenv("RTS_W3D_MATCH_WINDOW"); size && sdlWindow && sdlWindow->getWindow())
+	{
+		int ww = 0, wh = 0;
+		if (std::sscanf(size, "%dx%d", &ww, &wh) == 2 && ww > 0 && wh > 0)
+		{
+			SDL_SetWindowSize(sdlWindow->getWindow(), ww, wh);
+			framesUntilSeconds([&] {
+				int cw = 0, ch = 0;
+				SDL_SyncWindow(sdlWindow->getWindow());
+				SDL_GetWindowSize(sdlWindow->getWindow(), &cw, &ch);
+				return cw == ww && ch == wh;
+			}, 30.0);
+			frames(2);
+		}
+	}
+	if (sdlWindow && sdlWindow->getWindow())
+	{
+		int pw = 0, ph = 0;
+		SDL_GetWindowSizeInPixels(sdlWindow->getWindow(), &pw, &ph);
+		note(fmt("the engine's resolution %d x %d (the back buffer), the window %d x %d pixels", width, height, pw, ph));
+		if (const char *size = std::getenv("RTS_W3D_MATCH_WINDOW"))
+			check(fmt("%dx%d", pw, ph) == size && (pw != width || ph != height),
+				fmt("the back buffer is stretched over a window of another size (%s)", size));
+	}
 	pushFocus();
 	frames(2);
 	// The main menu waits hidden for a mouse move of more than 20 pixels.

@@ -156,6 +156,18 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match init --frames 300)
   set_tests_properties(native_retail_${game}_w3d_match PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "RTS_W3D_MATCH=skirmish;${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # The same with a stored resolution larger than the window (batch 39: the
+  # user's 2560 x 1440 in Options.ini, the window 800 x 600: the back buffer
+  # stretched over it, the clicks scaled by SDL3Mouse, batch 38b): into the
+  # skirmish and out, 300 logic frames. Zero Hour only (the same device code).
+  if(game STREQUAL "zh")
+   add_test(NAME native_retail_${game}_w3d_match_stretched
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_stretched init --frames 300)
+   set_tests_properties(native_retail_${game}_w3d_match_stretched PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "RTS_W3D_MATCH=skirmish;RTS_W3D_MATCH_LOGIC_FRAMES=300;RTS_W3D_MATCH_WINDOW=800x600;RTS_W3D_OPTIONS_INI=Resolution = 2560 1440;${rts_w3d_match_env}"
+    FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  endif()
   # The same into the USA campaign's first mission (SOLO PLAY, USA, MEDIUM;
   # no briefing movie natively), 1800 logic frames of its opening, then out.
   add_test(NAME native_retail_${game}_w3d_campaign

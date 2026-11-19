@@ -2790,6 +2790,17 @@ int main(int argc, char **argv)
 					if (ec)
 						std::printf("engine: FAIL: cannot copy the maps in %s: %s\n", maps.c_str(), ec.message().c_str());
 				}
+				// RTS_W3D_OPTIONS_INI: the text of the user's Options.ini before the
+				// run (batch 39: a stored resolution larger than the window).
+				if (const char *options = std::getenv("RTS_W3D_OPTIONS_INI"))
+				{
+					std::error_code ec;
+					fs::create_directories(home / kUserDataLeaf, ec);
+					std::ofstream out(home / kUserDataLeaf / "Options.ini", std::ios::binary);
+					out << options;
+					if (!out)
+						std::printf("engine: FAIL: cannot write Options.ini in %s\n", (home / kUserDataLeaf).c_str());
+				}
 				extra.push_back("--retail");
 				if (!skirmish.empty() || !replay.empty())
 					extra.push_back("-noshellmap");

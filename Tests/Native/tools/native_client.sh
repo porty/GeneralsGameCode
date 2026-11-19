@@ -189,23 +189,37 @@ fi
 
 # The compositor's socket, absolute, before XDG_RUNTIME_DIR moves; X11's
 # authority file, before HOME moves; the sound server's socket.
-runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+# The session's runtime directory: $XDG_RUNTIME_DIR, else (or when the
+# socket is not there: a caller may have pointed XDG_RUNTIME_DIR elsewhere,
+# as ctest does for the instance lock) /run/user/UID.
+session=/run/user/$(id -u)
+runtime=${XDG_RUNTIME_DIR:-$session}
 wayland=
+nowayland=0
 if [ $hidden -eq 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	case $WAYLAND_DISPLAY in
 	/*) wayland=$WAYLAND_DISPLAY ;;
-	*) wayland=$runtime/$WAYLAND_DISPLAY ;;
+	*) wayland=$runtime/$WAYLAND_DISPLAY
+	   [ -S "$wayland" ] || wayland=$session/$WAYLAND_DISPLAY ;;
 	esac
-	[ -S "$wayland" ] || { echo "native_client.sh: no Wayland socket at $wayland"; wayland=; }
+	if [ ! -S "$wayland" ]; then
+		# A name resolving nowhere is not passed on (SDL would look for it in
+		# the scratch runtime directory): X11, if DISPLAY is set.
+		echo "native_client.sh: no Wayland socket for '$WAYLAND_DISPLAY' (looked in $runtime and $session)"
+		wayland=
+		nowayland=1
+	fi
 fi
 xauthority=${XAUTHORITY:-}
 if [ $hidden -eq 0 ] && [ -n "${DISPLAY:-}" ] && [ -z "$xauthority" ] && [ -r "$HOME/.Xauthority" ]; then
 	xauthority=$HOME/.Xauthority
 fi
 pulse=${PULSE_SERVER:-}
-[ -n "$pulse" ] || { [ -S "$runtime/pulse/native" ] && pulse=unix:$runtime/pulse/native; }
 pipewire=${PIPEWIRE_RUNTIME_DIR:-}
-[ -n "$pipewire" ] || { [ -S "$runtime/pipewire-0" ] && pipewire=$runtime; }
+for r in "$runtime" "$session"; do
+	[ -n "$pulse" ] || { [ -S "$r/pulse/native" ] && pulse=unix:$r/pulse/native; }
+	[ -n "$pipewire" ] || { [ -S "$r/pipewire-0" ] && pipewire=$r; }
+done
 
 listing() {
 	find "$install" -printf '%P\t%s\t%T@\t%y\n' 2>/dev/null | LC_ALL=C sort
@@ -227,6 +241,7 @@ run() {
 		set -- env -u WAYLAND_DISPLAY -u DISPLAY SDL_VIDEO_DRIVER=offscreen RTS_NATIVE_HIDDEN_WINDOW=1 "$@"
 	else
 		[ -z "$wayland" ] || set -- env WAYLAND_DISPLAY="$wayland" "$@"
+		[ $nowayland -eq 0 ] || set -- env -u WAYLAND_DISPLAY "$@"
 		[ -z "$xauthority" ] || set -- env XAUTHORITY="$xauthority" "$@"
 	fi
 	[ -z "$pulse" ] || set -- env PULSE_SERVER="$pulse" "$@"

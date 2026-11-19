@@ -47,6 +47,7 @@ fi
 	echo "tmpdir=$TMPDIR"
 	for a in "$@"; do echo "arg=$a"; done
 	env | grep '^RTS_' | sed 's/^/env=/'
+	echo "wayland=${WAYLAND_DISPLAY:-unset}"
 	if { echo x > "$STANDIN_OUTSIDE/x"; } 2> "$HOME/e1"; then echo "outside=written"; else echo "outside=$(cat "$HOME/e1")"; fi
 	if { echo x > "$PWD/Data/new"; } 2> "$HOME/e2"; then echo "install=written"; else echo "install=$(cat "$HOME/e2")"; fi
 	if { echo x > "$HOME/data/mine"; } 2> "$HOME/e3"; then echo "scratch=written"; else echo "scratch=$(cat "$HOME/e3")"; fi
@@ -127,6 +128,33 @@ if [ $bwrap_ok -eq 1 ]; then
 	[ $status -eq 2 ] && [ ! -e "$mark/deeplink" ] && nothing_in "$outside" && r=ok || r=no
 	check $r "scratch/home/data a link out of it: refused, nothing made where it points (status $status)"
 	find "$outside" -mindepth 1 2> /dev/null | sed 's/^/launcher_test: found outside: /'
+
+	# 5. The compositor's socket (a window shown: no window is made by the
+	# stand-in): a name found in XDG_RUNTIME_DIR passed as an absolute path;
+	# a name found nowhere not passed on (ctest gives each test its own
+	# XDG_RUNTIME_DIR: batch 38b's display runs fell back to X11 so).
+	sock="$work/rt"
+	mkdir -p "$sock"
+	# (bound from inside its folder: a socket's name is at most 108 bytes)
+	if (cd "$sock" && python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("wl-test")') 2> /dev/null; then
+		(
+			export XDG_RUNTIME_DIR="$sock" WAYLAND_DISPLAY=wl-test STANDIN_MARK="$mark/wl"
+			unset DISPLAY
+			exec sh "$launcher" --install "$install" --scratch "$work/scratch eleven" "$build"
+		) > "$work/wl.log" 2>&1
+		status=$?
+		grep -qx "wayland=$sock/wl-test" "$work/scratch eleven/home/report.txt" 2> /dev/null && [ $status -eq 0 ] && r=ok || r=no
+		check $r "a Wayland socket in XDG_RUNTIME_DIR reaches the client as an absolute path (status $status)"
+		(
+			export XDG_RUNTIME_DIR="$sock" WAYLAND_DISPLAY=wl-missing DISPLAY=:99 STANDIN_MARK="$mark/wl2"
+			exec sh "$launcher" --install "$install" --scratch "$work/scratch twelve" "$build"
+		) > "$work/wl2.log" 2>&1
+		status=$?
+		grep -qx "wayland=unset" "$work/scratch twelve/home/report.txt" 2> /dev/null && [ $status -eq 0 ] && r=ok || r=no
+		check $r "a Wayland name found nowhere is not passed on (X11 then) (status $status)"
+	else
+		check no "a Unix socket could be made for the Wayland cases"
+	fi
 fi
 
 # 5. A scratch directory inside the install: refused, nothing created (also

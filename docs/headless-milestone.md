@@ -5560,3 +5560,206 @@ includes the recovery across locks); the planted race reported; the GL test
   device's only).
 - Next: the merge with batch 37 (the SDL3 window over GL, another worktree:
   GLDevice.cpp is touched by both); then as batch 36b said.
+
+## Batch 37: the engine's rendering path on GL in an SDL3 window (2026-11-19)
+
+On the side branch `t3/engine-gl-window-render`, from
+`port/64bit-review-fixes` at 6f45ee534 (batch 36b merged), in parallel
+with batch 36c (above, the same base); merged after it (below). The goal: from
+"the GL device passes its own tests" to "the real engine's rendering path
+drives a GL device in an SDL3 window", step by step, each step with tests
+that fail before it. All three steps were done; no design decision blocked
+one (the one taken, the SDL3 keyboard and mouse in `W3DGameClient`, was the
+handoff's; its alternative is written up in renderer-backend-design.md,
+section 12). Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 964e58d04 | Step 1: `render_mirror.h`, `ww3d2_render.cpp --gl`, `native_retail_{zh,generals}_ww3d2_render_gl`, the llvmpipe pins |
+| 01441623f | Step 2: `D3D8Shim/GLWindow.h`, `Window.h`'s listener and client size, `native_d3d8_shim_gl_window`, `--window` and `native_retail_zh_ww3d2_render_window` |
+| d919b1cc5 | Step 3: the device library over the shim, `W3DGameClient.h`'s native shadow, `W3DNativeGameEngine.cpp`, `WinPlatform.cpp`, `native_w3d_engine`, `native_retail_zh_w3d_frame` |
+| 0536bd625 | The native client's unit outside the device library; the device probes count the native exclusions |
+| 71ed02dc9 | `WinPlatform.cpp`'s calls tested (a surviving hand mutant); the tie images must differ |
+| 70eeee500 | The engine's nothrow `operator new` / `delete` (a native shadow append); the W3D client's sanitizer findings; docs drafts |
+
+### Step 1: the real DX8Wrapper hydrant frame over GL
+
+`native_retail_{zh,generals}_ww3d2_render_gl`: the hydrant test of batch
+35 with the shim's device a mirror (a GL device, the software device under
+its own recorder, ten nudged software devices). The software side still
+gives both software pins (image and stream) and every batch 35 check; the
+GL stream equals it but for `readPixels`' digests; the GL frames are within
+2600 pixels, 2 per channel, 0 ties of the software frames (measured: Zero
+Hour 2244 and 2341 of the model's 4599 pixels, Generals 1686 and 1841, at
+most 2; nothing outside the model); a planted-pixel self-test; the llvmpipe
+frame pinned (`retail_zh_ww3d2_gl_PMFireHydrt` 4b74370c991d52c8,
+`retail_generals_ww3d2_gl_PMFireHydrt2` 38f4c829ab81b135; the same hash in
+the -O2 and ASan trees). Before: the test had no `--gl` (the pins and
+checks did not exist; the first run failed on the missing pin, then on a
+1-step tolerance it did not meet: the measured differences set it, with
+the why per pixel class in the design document's table). Hardware drivers
+(not in ctest): NVIDIA 2646 pixels, at most 4, 9 unexplained; radeonsi six
+level-boundary pixels up to 54, identified with a 1/256 level-of-detail
+nudge; both outside the llvmpipe tolerance, no GL error
+(renderer-backend-design.md, section 12).
+
+### Step 2: the shim's SDL3 / OpenGL window
+
+`GLWindow` and `glDeviceFactory` (`rts_d3d8_shim_gl`), the window listener
+and client size in the shim's `Window.h`, `WinPlatform.cpp` (the
+declared-only Win32 input, cursor-position and thread calls over SDL3 and
+POSIX threads). `native_d3d8_shim_gl_window` (44 checks): presenting into
+the window, resizes both ways, a reset to the new size, the stretched
+windowed present, a lost context recovered, the Win32 calls.
+`native_retail_zh_ww3d2_render_window`: the hydrant by WW3D2 into the
+window, shown exactly; a lost context recovered by `WW3D::Begin_Render`'s
+own `Reset_Device`, the next frame equal to the one before. Found: SDL
+3.4's offscreen driver keeps a window's EGL pbuffer at its creation size
+(the image of a window resized at run time cannot be checked there).
+
+### Step 3: the W3D device layer natively, a retail map drawn
+
+`z_gameenginedevice` builds natively (95 of 103 units; 8 excluded); its
+link with the engine, the renderer, the shim and GL lacked 25 symbols in
+six groups, all closed (the design document's table). `native_w3d_engine`,
+the headless driver built with `RTS_NATIVE_W3D_CLIENT` (`-win -nologo`,
+the GL window before `CreateGameEngine`), and `native_retail_zh_w3d_frame`:
+Tournament Desert, 1500 frames, the last frame as a PNG in the run
+directory and checked for structure. The first runs found: the frame after
+the skirmish's checks is the post-game screen (the capture moved before
+them); with the intro on, The Super Hackers' screen is drawn over the
+first frames (`-nologo`, as `-headless` implies); after 300 frames (4 s at
+-O2) the control bar has not slid in (a timer of real time), after 1500
+(15 s) it has. The full list of what the frame lacks (input, cursor,
+fonts, audio) is the design document's, section 12.
+
+Each `native_retail_zh_w3d_frame` run leaves its `w3d_frame.png` in its
+run directory (build/.../retail_zh_w3d_frame/run-*/); not committed.
+
+### What the sanitizer trees found
+
+The first GCC ASan run failed four tests (the three hydrant GL tests and the
+W3D frame); none of them in -O2:
+
+- **The engine's replaced `operator new` set is incomplete.** In sanitizer
+  builds the engine replaces `operator new` / `delete` with malloc and free
+  (`GameMemoryNull.cpp`), but not the nothrow forms. Mesa's LLVM (loaded in
+  the process by the GL backend) allocates with nothrow `new` and frees with
+  plain `delete`: under ASan the allocation was ASan's own nothrow `new`, the
+  release the engine's `free`, reported as an alloc-dealloc mismatch.
+  (Without a sanitizer libstdc++'s nothrow `new` calls the replaced one, so
+  the -O2 trees never saw it.) Fixed natively: a native shadow appends the
+  four nothrow forms to `GameMemoryNull.cpp` (`patches/gamememorynull.append`;
+  Windows text unchanged); the three hydrant tests pass under ASan with it
+  and failed without.
+- **Mesa unloaded before LeakSanitizer looked**: the W3D client destroys its
+  window with the engine, SDL unloads its GL library, and Mesa's
+  process-lifetime allocations appear from an "unknown module" the
+  suppressions (by library) cannot name: the driver now holds SDL's GL
+  library to the end, as the other GL tests do.
+- **Three engine-text UBSan findings on the W3D paths** (never run before):
+  `TRoadPt`'s implicit copy reading Bool fields `W3DRoadBuffer::addMapObjects`
+  leaves unset (an uninitialized bool, 255), `LightEnvironmentClass::
+  InputLightStruct`'s implicit assignment reading unset `DiffuseRejected` /
+  `m_point` (112, 190), `GadgetListBoxSetListLength`'s `memcpy` from a null
+  list of zero rows. Reads of values, the same machine code on Windows;
+  suppressed by function for that test only
+  (`Tests/Native/Data/ubsan_w3d_client.supp`, each explained), not fixed
+  (engine text).
+- **Two more in the Clang tree** (Clang's `-fsanitize=undefined` includes
+  float-cast-overflow, GCC's does not): `W3DPowerDraw` converts
+  `logN(production)` to `Int` with no power production yet (log 0 = -inf:
+  INT_MIN on x86, as VC6's `__ftol`; no bar drawn), and
+  `W3DParticleSystemManager::doParticles` converts a negative particle angle
+  times 255 / 2 pi to `uint8` (x86 keeps the low byte of the int, as VC6).
+  Suppressed by function in the same file. The particle one is the only
+  finding that could change pixels if a compiler exploited the undefined
+  conversion; none was seen to.
+- **An MSVC `%hs` in a debug log** (`CountUpTransition::init`, the money
+  counter's transition, which only a display runs): ASan's printf
+  interceptor warns once; that check is off for the W3D client test.
+
+The debug run's assertions are the retail data's own, the ones the
+headless skirmish expects (`kRetailAssertions`): "Failed to find thing
+template Tech Center" once a frame (1500) and three "doCommandButton ...
+not implemented"; none from the W3D device layer, the renderer or the
+shim. The debug ASan run of the W3D frame takes 50 s (15 s at -O2).
+
+### Test strength
+
+Ten hand mutants of the new code, each applied to the source, built
+(-O2) and run against the window and hydrant tests, then reverted
+(build/s37-runs/mut/run.sh): the window listener not called, the client
+size not set, the factory without the window, the mirror's texture copy
+and buffer copy dropped, the nudge ignored, the SDL window not resized,
+`CloseHandle` accepting any handle, `ScreenToClient` not subtracting, the
+thread routine's parameter lost. All killed; `CloseHandle`'s survived the
+first round (nothing called `WinPlatform.cpp`), which 71ed02dc9's checks
+kill. The four mutation scripts' patterns still match (`--check`: shim
+195, GL 137, WW3D2-native 24, backend unchanged).
+
+### Windows text
+
+Changed for Windows: nothing. Native-only files (the shim, `NativeShadow`,
+new files under `Core/GameEngineDevice/{Include,Source}/W3DNativeDevice`),
+`Tests/Native` and docs. MinGW i686 `-E -P` of all 2035 units of a debug
+and a release tree (Generals on), configured in this worktree with the
+main checkout's cache options (equal, checked), the generated headers made
+and the base trees' `gitinfo.cpp` copied in, against the main checkout's
+build/b23-mingw and build/b14-mingw-rel at 6f45ee534 (only read), each
+unit's text with its source and build directories replaced by placeholders
+(batch 36's compare.py, absolute paths for both trees): debug 2035 units,
+0 differ; release 2035, 0 failed, the two WinMain units differing by
+`__TIME__` only (preprocessed again: identical). The worktree's MinGW trees
+were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three runs)
+in trees made for this batch from the presets, at most two at a time, each
+deleted after its run (build/b37-*): `linux-amd64-asan`, `-clang-asan`,
+`-release` and `-tsan` with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON
+-DRTS_BUILD_RENDER_BACKEND_GL=ON`; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests only). Builds `-j8`
+(one -O2 rebuild `-j6` after a compiler was killed for memory while an ASan
+run was going); HOME, XDG_* and TMPDIR in build/s37-runs/home; the retail
+installs named by `RTS_RETAIL_*_DIR` and only read.
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 70eeee500 | 140 of 140 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 56fbf2c03 | 140 of 140 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 70eeee500 | 143 of 143 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 56fbf2c03 | 133 of 133 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 56fbf2c03 | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 56fbf2c03 | 87 of 87 | 0 | 0 |
+
+Five tests more than batch 36b with GL on
+(`native_retail_{zh,generals}_ww3d2_render_gl`,
+`native_retail_zh_ww3d2_render_window`, `native_d3d8_shim_gl_window`,
+`native_retail_zh_w3d_frame`), none with GL off or in the TSan and default
+trees. The first GCC ASan run (at 71ed02dc9) failed four of them (the
+nothrow `new` and the sanitizer findings above); the first Clang run (at
+70eeee500) failed `native_retail_zh_w3d_frame` alone (the two
+float-cast-overflow findings); 70eeee500 to 56fbf2c03 changes only that
+test's suppression file and docs. The -O2 tree's Windows replays and CRC
+pins pass (part of its 143); every pin holds in every tree, the new
+llvmpipe GL pins with the same hash at -O2 and under both sanitizers.
+
+### Not done, and what is next
+
+- Not reviewed: batch 37.
+- Not verified: a display (everything hidden on SDL's offscreen driver),
+  input, sound, a resized window's presented image (the offscreen driver),
+  the map frame against the software device or Windows, Generals' client,
+  a real driver reset, performance.
+- Next: renderer-backend-design.md, section 12, "Next step" (SDL3Window
+  adopting the GL window, OpenAL in the client, a native entry point, the
+  cursor decision, TrueType text, the map frame through the mirror, a GL
+  state cache); the merge of this branch into `port/64bit-review-fixes`
+  once reviewed.

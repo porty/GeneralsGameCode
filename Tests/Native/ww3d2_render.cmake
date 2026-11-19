@@ -79,6 +79,35 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
   set_tests_properties(native_retail_${game}_ww3d2_render_floor PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_ww3d2_ubsan};RTS_D3D8_SHIM_BUDGET_MIB=1024" FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
  endif()
+ # With the OpenGL backend: the same calls drive a GL device (llvmpipe through
+ # SDL's offscreen driver) and the software device below a mirror
+ # (render_mirror.h); the software checks and pins hold, the GL frames are
+ # compared with the software frames under the tolerance rule of
+ # renderer-backend-design.md section 11, and the llvmpipe frame is pinned
+ # (retail_<game>_ww3d2_gl_<model>). 77 without a GL context.
+ if(TARGET rts_render_backend_gl)
+  target_compile_definitions(${exe} PRIVATE RTS_WW3D2_RENDER_GL)
+  target_link_libraries(${exe} PRIVATE rts_d3d8_shim_gl rts_render_backend_gl SDL3::SDL3)
+  add_test(NAME native_retail_${game}_ww3d2_render_gl
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${model_game} $<TARGET_FILE:${exe}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_gl ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_gl_out --gl)
+  set_tests_properties(native_retail_${game}_ww3d2_render_gl PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_ww3d2_ubsan};LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+   FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+  # The same in the shim's SDL3 / OpenGL window (hidden): the window shows the
+  # presented frame, and a lost context is recovered by WW3D::Begin_Render's
+  # own reset. Zero Hour only (the path is the same code in both games).
+  if(game STREQUAL "zh")
+   add_test(NAME native_retail_${game}_ww3d2_render_window
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_render.sh ${model_game} $<TARGET_FILE:${exe}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_window ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_golden.txt
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_ww3d2_render_window_out --window)
+   set_tests_properties(native_retail_${game}_ww3d2_render_window PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_ww3d2_ubsan};LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+    FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
+  endif()
+ endif()
 endfunction()
 
 # The native RegistryClass (WW3D2Native/Registry.cpp) compiled into a program
@@ -108,3 +137,7 @@ endif()
 if(RTS_BUILD_GENERALS)
  rts_add_ww3d2_render(generals g_ww3d2 g_gameengine native_engine_generals Generals)
 endif()
+
+
+# The native W3D client over the GL window (batch 37).
+include(${CMAKE_CURRENT_LIST_DIR}/w3d_display.cmake)

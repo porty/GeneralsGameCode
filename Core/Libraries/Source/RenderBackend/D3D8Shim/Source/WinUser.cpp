@@ -38,6 +38,7 @@ namespace
 struct NativeWindow
 {
 	d3d8shim::WindowState state;
+	d3d8shim::WindowListener listener;
 };
 
 std::mutex g_windowMutex;
@@ -90,6 +91,36 @@ bool windowState(HWND window, WindowState &out)
 	if (it == g_windows.end())
 		return false;
 	out = it->second.state;
+	return true;
+}
+
+bool setClientSize(HWND window, int width, int height)
+{
+	if (width < 0 || height < 0)
+		return false;
+	std::lock_guard<std::mutex> lock(g_windowMutex);
+	const auto it = g_windows.find(window);
+	if (it == g_windows.end())
+		return false;
+	it->second.state.width = width;
+	it->second.state.height = height;
+	return true;
+}
+
+bool setWindowListener(HWND window, WindowListener listener)
+{
+	std::lock_guard<std::mutex> lock(g_windowMutex);
+	const auto it = g_windows.find(window);
+	if (it == g_windows.end())
+		return false;
+	try
+	{
+		it->second.listener = std::move(listener);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return false;
+	}
 	return true;
 }
 
@@ -175,19 +206,42 @@ LONG GetWindowLongA(HWND window, int index)
 
 BOOL SetWindowPos(HWND window, HWND insertAfter, int x, int y, int cx, int cy, UINT flags)
 {
-	std::lock_guard<std::mutex> lock(g_windowMutex);
-	const auto it = g_windows.find(window);
-	if (it == g_windows.end())
-		return FALSE;
-	d3d8shim::WindowState &s = it->second.state;
-	if (!(flags & SWP_NOMOVE))
-		s.x = x, s.y = y;
-	// Windows clamps a negative size to 0 (a window of no area is valid).
-	if (!(flags & SWP_NOSIZE))
-		s.width = cx > 0 ? cx : 0, s.height = cy > 0 ? cy : 0;
-	if (!(flags & SWP_NOZORDER))
-		s.topmost = insertAfter == HWND_TOPMOST ? true : insertAfter == HWND_NOTOPMOST ? false : s.topmost;
-	++s.setWindowPosCalls;
+	d3d8shim::WindowListener listener;
+	d3d8shim::WindowState after;
+	bool changed = false;
+	{
+		std::lock_guard<std::mutex> lock(g_windowMutex);
+		const auto it = g_windows.find(window);
+		if (it == g_windows.end())
+			return FALSE;
+		d3d8shim::WindowState &s = it->second.state;
+		const d3d8shim::WindowState before = s;
+		if (!(flags & SWP_NOMOVE))
+			s.x = x, s.y = y;
+		// Windows clamps a negative size to 0 (a window of no area is valid).
+		if (!(flags & SWP_NOSIZE))
+			s.width = cx > 0 ? cx : 0, s.height = cy > 0 ? cy : 0;
+		if (!(flags & SWP_NOZORDER))
+			s.topmost = insertAfter == HWND_TOPMOST ? true : insertAfter == HWND_NOTOPMOST ? false : s.topmost;
+		++s.setWindowPosCalls;
+		changed = s.x != before.x || s.y != before.y || s.width != before.width || s.height != before.height;
+		after = s;
+		if (changed && it->second.listener)
+		{
+			try
+			{
+				listener = it->second.listener;
+			}
+			catch (const std::bad_alloc &)
+			{
+				// The state changed; the platform window is not told (no
+				// exception leaves the shim).
+			}
+		}
+	}
+	// Outside the lock: the listener may ask the shim about the window.
+	if (listener)
+		listener(window, after);
 	return TRUE;
 }
 

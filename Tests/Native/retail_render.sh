@@ -11,16 +11,27 @@
 # golden file is writable too; it must be a plain file with one name. With
 # --texture-footprint BUDGET the test measures the archives' textures against
 # BUDGET bytes instead of rendering (retail_render.cpp), isolated the same way.
+# --gl, --window and --any-driver are passed on to the test (ww3d2_render.cpp:
+# the frame on a GL device as well, in the shim's SDL3 / OpenGL window).
 #
-#   retail_render.sh zh|generals EXE ROOT GOLDEN OUT [--update | --texture-footprint BUDGET]
+#   retail_render.sh zh|generals EXE ROOT GOLDEN OUT [--update | --texture-footprint BUDGET] [--gl | --window] [--any-driver]
 set -u
 game=$1 exe=$2 root=$3 golden=$4 out=$5
-update=${6:-}
+shift 5
+update=
 budget=
-if [ "$update" = --texture-footprint ]; then
-	budget=${7:?retail_render: --texture-footprint needs a budget}
-	update=
-fi
+extra=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--update) update=--update ;;
+	--texture-footprint)
+		budget=${2:?retail_render: --texture-footprint needs a budget}
+		shift ;;
+	--gl | --window | --any-driver) extra="$extra $1" ;;
+	*) echo "retail_render: unknown argument $1"; exit 2 ;;
+	esac
+	shift
+done
 case $game in
 zh) model=PMFireHydrt ;;
 generals) model=PMFireHydrt2 ;;
@@ -74,7 +85,7 @@ if [ -n "$budget" ]; then
 		--texture-footprint "$budget"
 else
 	HOME="$run/home" XDG_DATA_HOME="$run/home" TMPDIR="$run/tmp" isolate "$exe" --data "$data" --run "$run" --model "$model" \
-		--golden "$golden" --key "retail_${game}_$model" --out "$outrun" $update
+		--golden "$golden" --key "retail_${game}_$model" --out "$outrun" $update $extra
 fi
 status=$?
 # Keep the newest outputs only (rm does not follow a link named run.*).

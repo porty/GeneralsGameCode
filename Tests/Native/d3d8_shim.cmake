@@ -34,6 +34,16 @@ if(TARGET rts_d3d8_shim)
   set_tests_properties(native_d3d8_shim_composite_gl PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
    ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The shim's SDL3 / OpenGL window (D3D8Shim/GLWindow.h): CreateDevice for
+  # its HWND presents into it, resizes both ways, a reset to the new size, a
+  # lost context recovered through TestCooperativeLevel / Reset; hidden, on
+  # SDL's offscreen driver. 77 without a GL context.
+  add_executable(native_d3d8_shim_gl_window_test d3d8_shim_gl_window.cpp)
+  target_link_libraries(native_d3d8_shim_gl_window_test PRIVATE rts_d3d8_shim_gl)
+  add_test(NAME native_d3d8_shim_gl_window COMMAND native_d3d8_shim_gl_window_test)
+  set_tests_properties(native_d3d8_shim_gl_window PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+   ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  endif()
 
  # The retail shaders: every compiled .pso / .vso of the archives passes the
@@ -106,8 +116,9 @@ if(TARGET rts_d3d8_shim)
   set_tests_properties(native_d3d8_shim_${renderer} PROPERTIES TIMEOUT 600
    PASS_REGULAR_EXPRESSION "d3d8_shim_ww3d2: ${renderer}: .* as expected" FAIL_REGULAR_EXPRESSION "d3d8_shim_ww3d2: FAIL")
  endforeach()
- # The W3D device library measured against the shim (not built natively):
- # every unit compiles but those listed in Data/w3d_device_expected.txt.
+ # The W3D device library measured against the shim (built natively since
+ # batch 37, the units D3D8Shim.cmake excludes left out): every other unit
+ # compiles but those listed in Data/w3d_device_expected.txt.
  set(rts_d3d8_shim_devices)
  if(RTS_BUILD_ZEROHOUR)
   list(APPEND rts_d3d8_shim_devices z_gameenginedevice)
@@ -115,12 +126,13 @@ if(TARGET rts_d3d8_shim)
  if(RTS_BUILD_GENERALS)
   list(APPEND rts_d3d8_shim_devices g_gameenginedevice)
  endif()
+ string(REPLACE ";" "," rts_d3d8_shim_device_excluded "${RTS_D3D8_SHIM_DEVICE_EXCLUDED}")
  foreach(device ${rts_d3d8_shim_devices})
   add_test(NAME native_d3d8_shim_${device}
    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/d3d8_stub_probe.py ${CMAKE_BINARY_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_${device} --target ${device} --jobs 8
     --shim ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Include
-    --expect ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_device_expected.txt)
+    --expect ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_device_expected.txt --excluded "${rts_d3d8_shim_device_excluded}")
   set_tests_properties(native_d3d8_shim_${device} PROPERTIES TIMEOUT 900
    PASS_REGULAR_EXPRESSION "d3d8_shim_ww3d2: ${device}: .* as expected" FAIL_REGULAR_EXPRESSION "d3d8_shim_ww3d2: FAIL")
  endforeach()

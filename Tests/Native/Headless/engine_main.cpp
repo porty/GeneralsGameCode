@@ -67,7 +67,12 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "Reference/xfer_crc_inputs.h"
+#if defined(RTS_NATIVE_W3D_CLIENT)
+#include "W3DNativeDevice/W3DNativeClient.h"
+#include "w3d_frame.h"
+#else
 #include "HeadlessDevice/HeadlessW3D.h"
+#endif
 #include "WW3D2/hanim.h"
 
 #include "Common/ActionManager.h"
@@ -975,6 +980,15 @@ std::string syntheticMap()
 	return w.file();
 }
 
+#if defined(RTS_NATIVE_W3D_CLIENT)
+// The W3D client's driver runs retail data only (the synthetic map's checks
+// read the headless model bones).
+int checkMap()
+{
+	std::printf("map: FAIL: --map is the headless driver's\n");
+	return 1;
+}
+#else
 // After the frames of a --map run: the started game against the file.
 int checkMap()
 {
@@ -1268,6 +1282,7 @@ int checkMap()
 	check(bridgeSection, "the bridge's left section is found with the prefix growing per match, as W3DBridgeBuffer does");
 	return failures;
 }
+#endif
 
 // The environment variables the engine (or its libraries) take paths from:
 // the user data (GlobalData: HOME, XDG_DATA_HOME), the instance lock
@@ -1427,6 +1442,14 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 	return prefix;
 }
 
+// The engine's mode, the first option after --run: headless, or (the native
+// W3D client, batch 37) windowed in the shim's GL window.
+#if defined(RTS_NATIVE_W3D_CLIENT)
+const char kModeFlag[] = "-win";
+#else
+const char kModeFlag[] = "-headless";
+#endif
+
 int launch(const char *self, const std::string &runDir, const std::string &cwd, const std::string &home,
 	const std::vector<std::string> &extra, const std::filesystem::path &writableRoot, const std::filesystem::path &install)
 {
@@ -1441,7 +1464,12 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 			selfPath = exe.string();
 	}
 #endif
-	std::vector<std::string> args = { selfPath, "--run", "-headless", "-setCwd", cwd };
+	std::vector<std::string> args = { selfPath, "--run", kModeFlag, "-setCwd", cwd };
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// No intro (the logo movie, The Super Hackers' screen, which -headless
+	// skips too): the frames drawn are the game's.
+	args.push_back("-nologo");
+#endif
 	args.insert(args.end(), extra.begin(), extra.end());
 	const std::string runtime = runDir + "/runtime", tmp = runDir + "/tmp";
 	std::error_code ec;
@@ -2513,9 +2541,9 @@ int main(int argc, char **argv)
 		}
 		else if (runPath.filename().string().rfind("run-", 0) != 0 || !fs::is_directory(runPath))
 			problem = "the run directory is not a driver run directory (run-XXXXXX)";
-		else if (argc < 5 || std::strcmp(argv[2], "-headless") != 0 || std::strcmp(argv[3], "-setCwd") != 0 ||
+		else if (argc < 5 || std::strcmp(argv[2], kModeFlag) != 0 || std::strcmp(argv[3], "-setCwd") != 0 ||
 				std::strcmp(argv[4], cwdEnv) != 0)
-			problem = "the command line does not start with the driver's -headless -setCwd";
+			problem = "the command line does not start with the driver's mode flag and -setCwd";
 		else if (!pathWithin(cwdPath, runPath))
 			problem = "the working directory is not in the run directory";
 #if defined(__linux__)
@@ -2609,6 +2637,19 @@ int main(int argc, char **argv)
 	TheVersion = NEW Version;
 	DebugSetCrashHandler(crashHandler);
 
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// WinMain's initializeAppWindows: the application window, the shim's SDL3
+	// / OpenGL window, hidden, on SDL's offscreen driver with Mesa's llvmpipe
+	// through EGL unless the environment chose (w3d_frame.h).
+	{
+		std::string why;
+		if (!w3dframe::createWindow(why))
+		{
+			std::printf("engine: SKIP: no GL window: %s\n", why.c_str());
+			return 77;
+		}
+	}
+#endif
 	// GameMain: the frame pacer, CreateGameEngine (the headless engine), init.
 	TheFramePacer = new FramePacer();
 	TheGameEngine = CreateGameEngine();
@@ -2668,6 +2709,12 @@ int main(int argc, char **argv)
 	}
 	if (engineFrames > 0)
 		std::printf("engine: %d GameEngine::update frame(s) ran\n", engineFrames);
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// The frame the client drew last, in the game (before the skirmish's
+	// checks leave it): written as a PNG into the run directory and checked
+	// for structure (w3d_frame.h), with what the GL device did.
+	const int frameFailures = engineFrames > 0 ? w3dframe::checkFrame() : 0;
+#endif
 	int replayFailures = 0;
 	if (!replay.empty())
 		replayFailures = playReplay(AsciiString(replay.c_str()), UnsignedInt(frames));
@@ -2706,6 +2753,8 @@ int main(int argc, char **argv)
 			TheRecorder->getReplayDir().str());
 	}
 
+#if !defined(RTS_NATIVE_W3D_CLIENT)
+	const int frameFailures = 0;
 	if (s_retail && headless::w3d::isInitialized())
 	{
 		// The model data the headless W3DModelDraw loaded for logic's bone queries.
@@ -2720,6 +2769,7 @@ int main(int argc, char **argv)
 		for (const std::string &name : w3d.missingNames)
 			recordAssetError("model name without a prototype: " + name);
 	}
+#endif
 
 	// GameMain and WinMain teardown.
 	delete TheFramePacer;
@@ -2728,6 +2778,9 @@ int main(int argc, char **argv)
 	TheGameEngine = nullptr;
 	delete TheVersion;
 	TheVersion = nullptr;
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	w3dframe::destroyWindow();
+#endif
 	DebugSetCrashHandler(nullptr);
 	// WaterSettings[] is a static array whose strings the water INI filled: release
 	// them while the allocator exists (their destructors run at exit, after
@@ -2763,6 +2816,11 @@ int main(int argc, char **argv)
 	if (mapFailures != 0)
 	{
 		std::printf("engine: FAIL: %d map check(s)\n", mapFailures);
+		++failures;
+	}
+	if (frameFailures != 0)
+	{
+		std::printf("engine: FAIL: %d frame check(s)\n", frameFailures);
 		++failures;
 	}
 	if (s_unexpectedAssertions != 0)

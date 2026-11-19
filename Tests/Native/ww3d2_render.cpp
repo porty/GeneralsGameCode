@@ -23,6 +23,32 @@
 // colours, and the back buffer stays the clear colour outside it. DIR gets
 // both images, both streams and the comparison (KEY.diff.txt).
 // docs/renderer-backend-design.md, section 9.
+//
+// With --gl (built when RTS_BUILD_RENDER_BACKEND_GL is on) the shim's device
+// is a mirror (render_mirror.h): the same calls drive a GL device (llvmpipe
+// through SDL's offscreen driver, unless --any-driver keeps the
+// environment's choice), whose answers the shim gets, and the software
+// device, which must still give every check above and both software pins
+// (its own stream, recorded below the mirror, is the software run's); ten
+// more software devices with the texture coordinates nudged by 1/1024 (u, v)
+// or the level of detail by 1/1024 give the tie images. The GL frame is then
+// compared with the software frame under section 11's rule: at most N pixels
+// differ, each by at most C per channel, unless it is an identified tie (a
+// nudged software image changes there and the GL pixel is within C of it);
+// the GL command stream equals the software one but for readPixels' digests;
+// no GL error, debug message, shader log or refused draw. Where GL_RENDERER
+// is llvmpipe the GL frame's image is pinned too (retail_<game>_ww3d2_gl_NAME;
+// --update with --gl rewrites only that pin), elsewhere the tolerance alone
+// decides. 77 without a GL 3.3 core context.
+//
+// With --window (implies --gl) the engine's window is the shim's SDL3 /
+// OpenGL window (D3D8Shim/GLWindow.h, hidden): WW3D::Init gets its HWND, the
+// GL device presents into it (End_Render's Present is a blit and
+// SDL_GL_SwapWindow), the window must show the GL frame exactly, and a lost
+// context (the GL device's test hook, as a driver reset reports it) is
+// recovered by the engine's own path: WW3D::Begin_Render sees
+// D3DERR_DEVICENOTRESET and calls DX8Wrapper::Reset_Device, after which the
+// same frame is drawn again, equal to the frame before the loss.
 
 #include <windows.h>
 
@@ -46,6 +72,13 @@
 #include "D3D8Shim/Window.h"
 #include "RenderBackend/Recorder.h"
 #include "RenderBackend/Software.h"
+#if defined(RTS_WW3D2_RENDER_GL)
+#include "D3D8Shim/GLWindow.h"
+#include "RenderBackend/GL.h"
+#include "render_mirror.h"
+#include <SDL3/SDL.h>
+#include <unistd.h>
+#endif
 
 #include "retail_render.h"
 #include "ww3d2_render_engine.h"
@@ -126,6 +159,93 @@ public:
 
 OwningRecorder *s_recorder = nullptr;	// the device CreateDevice made (the last one the factory made)
 int s_devicesMade = 0;
+
+#if defined(RTS_WW3D2_RENDER_GL)
+// --gl: the device CreateDevice made is a recorder over a mirror whose
+// primary is GL; secondary 0 is a recorder over the software device, 1-10 the
+// nudged software devices.
+rb_mirror::MirrorDevice *s_mirror = nullptr;
+OwningRecorder *s_swRecorder = nullptr;
+rb::GLDevice *s_gl = nullptr;
+
+/// The nudges of the tie images: (du, dv) in texels' coordinate units of
+/// -1/1024, 0, +1/1024 (not both 0), then the level of detail by -1/1024 and
+/// +1/1024.
+struct Nudge { float du, dv, bias; };
+std::vector<Nudge> nudges()
+{
+	std::vector<Nudge> out;
+	const float n[3] = { -1.0f / 1024.0f, 0.0f, 1.0f / 1024.0f };
+	for (int u = 0; u < 3; ++u)
+		for (int v = 0; v < 3; ++v)
+			if (u != 1 || v != 1)
+				out.push_back({ n[u], n[v], 0.0f });
+	const float lodNudge = 1.0f / 1024.0f;
+	out.push_back({ 0.0f, 0.0f, -lodNudge });
+	out.push_back({ 0.0f, 0.0f, lodNudge });
+	return out;
+}
+
+/// A GL device presenting PARAMS' buffers within BUDGET (as softwareBackend:
+/// a reset only for buffers createGLDevice does not make, so that handle
+/// numbers stay the software device's).
+std::unique_ptr<rb::GLDevice> glBackend(const rb::PresentParams &params, uint64_t budget, std::string *why)
+{
+	rb::GLDeviceOptions options;
+	options.debug = true;
+	// CreateDevice for the shim's GL window (--window) presents into it.
+	options.window = d3d8shim::glWindowFor(static_cast<HWND>(params.window));
+	std::unique_ptr<rb::GLDevice> device = rb::createGLDevice(params.backBufferWidth, params.backBufferHeight, nullptr, budget, options, why);
+	if (!device)
+		return nullptr;
+	if (params.backBufferFormat != rb::FMT_A8R8G8B8 || params.depthFormat != rb::ZFMT_D24S8 || !params.windowed || params.swapInterval != 0)
+		if (!device->reset(params))
+			return nullptr;
+	return device;
+}
+
+/// The largest channel difference of pixel I (RGBA).
+int pixelDiff(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, size_t i)
+{
+	int m = 0;
+	for (int c = 0; c < 4; ++c)
+		m = std::max(m, std::abs(int(a[i * 4 + c]) - int(b[i * 4 + c])));
+	return m;
+}
+
+struct ImageComparison
+{
+	uint32_t differ = 0, maxDiff = 0, beyond = 0, ties = 0, unexplained = 0;
+	uint32_t maxTie = 0;
+};
+
+/// GL against software: pixels differing, the largest difference, and those
+/// beyond C sorted into identified ties (an alternative software image
+/// differs from the software one there and GL is within C of it) and the
+/// rest.
+ImageComparison compareImages(const std::vector<uint8_t> &gl, const std::vector<uint8_t> &sw,
+	const std::vector<std::vector<uint8_t>> &alts, int c)
+{
+	ImageComparison r;
+	for (size_t i = 0; i < sw.size() / 4 && gl.size() == sw.size(); ++i)
+	{
+		const int m = pixelDiff(gl, sw, i);
+		r.differ += m != 0;
+		r.maxDiff = std::max<uint32_t>(r.maxDiff, uint32_t(m));
+		if (m <= c)
+			continue;
+		++r.beyond;
+		bool tie = false;
+		for (const std::vector<uint8_t> &alt : alts)
+			tie = tie || (alt.size() == sw.size() && pixelDiff(alt, sw, i) != 0 && pixelDiff(alt, gl, i) <= c);
+		r.ties += tie;
+		r.unexplained += !tie;
+		if (tie)
+			r.maxTie = std::max<uint32_t>(r.maxTie, uint32_t(m));
+	}
+	return r;
+}
+#endif
 
 // --- Comparison helpers ----------------------------------------------------------
 
@@ -327,12 +447,18 @@ int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
 	std::string data, run, model, golden, key, out;
-	bool update = false;
+	bool update = false, useGL = false, anyDriver = false, useWindow = false;
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string a = argv[i];
 		if (a == "--update")
 			update = true;
+		else if (a == "--gl")
+			useGL = true;
+		else if (a == "--any-driver")
+			anyDriver = true;
+		else if (a == "--window")
+			useGL = useWindow = true;
 		else if (i + 1 < argc)
 		{
 			if (a == "--data") data = argv[++i];
@@ -350,9 +476,52 @@ int main(int argc, char **argv)
 		key = key.substr(0, key.find('_', 7) + 1) + "ww3d2_" + key.substr(key.find('_', 7) + 1);
 	if (data.empty() || run.empty() || model.empty() || golden.empty() || key.empty() || out.empty() || key == synKeyArg)
 	{
-		std::printf("usage: native_ww3d2_render_test --data INSTALL --run RUNDIR --model NAME --golden FILE --key KEY --out DIR [--update]\n");
+		std::printf("usage: native_ww3d2_render_test --data INSTALL --run RUNDIR --model NAME --golden FILE --key KEY --out DIR [--update] [--gl [--any-driver]]\n");
 		return 2;
 	}
+#if defined(RTS_WW3D2_RENDER_GL)
+	// The GL frame's pin: retail_<game>_ww3d2_gl_NAME.
+	const std::string glKey = key.substr(0, key.find("ww3d2_") + 6) + "gl_" + key.substr(key.find("ww3d2_") + 6);
+	std::string glRendererName;
+	if (useGL)
+	{
+		if (!anyDriver)
+		{
+			// llvmpipe through SDL's offscreen driver (render_backend_gl.cpp's
+			// choice) unless the environment chose already.
+			setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
+			setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+			setenv("GALLIUM_DRIVER", "llvmpipe", 0);
+			for (const char *vendor : { "/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json" })
+				if (access(vendor, R_OK) == 0)
+				{
+					setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 0);
+					break;
+				}
+		}
+		// SDL's video subsystem and GL library held to the end of the process
+		// (the adapter's device and CreateDevice's are made in turn; Mesa stays
+		// loaded for LeakSanitizer's suppressions by library).
+		SDL_InitSubSystem(SDL_INIT_VIDEO);
+		SDL_GL_LoadLibrary(nullptr);
+		std::string why;
+		rb::GLDeviceOptions options;
+		std::unique_ptr<rb::GLDevice> probe = rb::createGLDevice(16, 16, nullptr, rb::DEFAULT_MEMORY_BUDGET, options, &why);
+		if (!probe)
+		{
+			std::printf("SKIP: no OpenGL 3.3 core context: %s\n", why.c_str());
+			return 77;
+		}
+		glRendererName = probe->renderer();
+		std::printf("GL: %s, %s\n", glRendererName.c_str(), probe->version().c_str());
+	}
+#else
+	if (useGL)
+	{
+		std::printf("FAIL: --gl needs RTS_BUILD_RENDER_BACKEND_GL\n");
+		return 2;
+	}
+#endif
 	std::error_code ec;
 	const fs::path install = fs::canonical(data, ec);
 	const fs::path runDir = fs::canonical(run, ec);
@@ -418,7 +587,43 @@ int main(int argc, char **argv)
 			std::string("the software budget is RTS_D3D8_SHIM_BUDGET_MIB's ") + env + " MiB");
 	config.adapterWidth = kSize;
 	config.adapterHeight = kSize;
-	config.factory = [budget](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+	config.factory = [budget, useGL](const rb::PresentParams &params) -> std::unique_ptr<rb::Device> {
+#if defined(RTS_WW3D2_RENDER_GL)
+		if (useGL)
+		{
+			std::string why;
+			std::unique_ptr<rb::GLDevice> gl = glBackend(params, budget, &why);
+			if (!gl)
+			{
+				std::printf("     the GL device for %ux%u: %s\n", params.backBufferWidth, params.backBufferHeight, why.c_str());
+				return nullptr;
+			}
+			rb::GLDevice *glRaw = gl.get();
+			std::vector<std::unique_ptr<rb::Device>> secondaries;
+			std::unique_ptr<rb::Device> sw = d3d8shim::softwareBackend(params, budget);
+			if (!sw)
+				return nullptr;
+			std::unique_ptr<OwningRecorder> swRec(new OwningRecorder(std::move(sw)));
+			OwningRecorder *swRaw = swRec.get();
+			secondaries.push_back(std::move(swRec));
+			for (const Nudge &n : nudges())
+			{
+				std::unique_ptr<rb::Device> alt = d3d8shim::softwareBackend(params, budget);
+				if (!alt)
+					return nullptr;
+				secondaries.push_back(std::unique_ptr<rb::Device>(new rb_mirror::NudgedDevice(std::move(alt), n.du, n.dv, n.bias)));
+			}
+			std::unique_ptr<rb_mirror::MirrorDevice> mirror(new rb_mirror::MirrorDevice(std::move(gl), std::move(secondaries)));
+			rb_mirror::MirrorDevice *mirrorRaw = mirror.get();
+			std::unique_ptr<OwningRecorder> r(new OwningRecorder(std::move(mirror)));
+			s_recorder = r.get();
+			s_mirror = mirrorRaw;
+			s_swRecorder = swRaw;
+			s_gl = glRaw;
+			++s_devicesMade;
+			return r;
+		}
+#endif
 		std::unique_ptr<rb::Device> sw = d3d8shim::softwareBackend(params, budget);
 		if (!sw)
 			return nullptr;
@@ -429,7 +634,22 @@ int main(int argc, char **argv)
 	};
 	d3d8shim::setConfig(config);
 
+#if defined(RTS_WW3D2_RENDER_GL)
+	std::unique_ptr<d3d8shim::GLWindow> glWindow;
+	if (useWindow)
+	{
+		d3d8shim::GLWindowOptions wo;
+		wo.title = "ww3d2_render";
+		wo.width = wo.height = int(kSize);
+		wo.hidden = true;
+		std::string why;
+		glWindow = d3d8shim::GLWindow::create(wo, &why);
+		check(glWindow != nullptr, "the shim's SDL3 / OpenGL window, hidden: " + why);
+	}
+	const HWND window = glWindow ? glWindow->hwnd() : d3d8shim::createWindow(int(kSize), int(kSize));
+#else
 	const HWND window = d3d8shim::createWindow(int(kSize), int(kSize));
+#endif
 	check(window != nullptr, "a native window of the frame's size");
 	check(WW3D::Init(window) == WW3D_ERROR_OK, "WW3D::Init (DX8Wrapper::Init: D3D8.DLL, Direct3DCreate8, the adapter)");
 	// W3DDisplay::init's settings.
@@ -511,26 +731,73 @@ int main(int argc, char **argv)
 	}
 
 	OwningRecorder *rec = s_recorder;
-	std::vector<uint8_t> rgba(size_t(kSize) * kSize * 4);
+	// With --gl, REC records the mirror (GL's answers) and SWREC the software
+	// device below it: RGBA, the stream, the draws and the statistics checked
+	// below are the software device's, as without --gl; GLRGBA is GL's frame.
+	OwningRecorder *swRec = rec;
+	std::vector<uint8_t> rgba(size_t(kSize) * kSize * 4), glRgba;
 	bool readOk = false;
+#if defined(RTS_WW3D2_RENDER_GL)
+	if (useGL)
+	{
+		swRec = s_swRecorder;
+		glRgba.resize(rgba.size());
+		if (rec && s_mirror && swRec)
+		{
+			readOk = rec->readPixels(rec->renderTarget(), glRgba.data(), kSize, kSize);
+			rgba = s_mirror->lastRead(0);
+		}
+		if (glWindow)
+		{
+			std::vector<uint8_t> front;
+			int fw = 0, fh = 0;
+			const bool read = glWindow->readFront(front, fw, fh);
+			check(read && fw == int(kSize) && fh == int(kSize) && front == glRgba,
+				"the window shows the GL frame End_Render presented, exactly (Present: a blit and SDL_GL_SwapWindow)");
+		}
+	}
+	else
+#endif
 	if (rec)
 		readOk = rec->readPixels(rec->renderTarget(), rgba.data(), kSize, kSize);
 	check(readOk, "the frame reads back from the render target");
 	const uint64_t imageHash = rb::imageHash(rgba.data(), kSize, kSize);
-	const uint64_t streamHash = rec ? rec->hash() : 0;
-	const std::vector<std::string> lines = rec ? rec->lines() : std::vector<std::string>();
-	const std::vector<rb::DrawRecord> draws = rec ? rec->draws() : std::vector<rb::DrawRecord>();
-	const rb::SoftwareStats stats = rec && rec->software() ? rec->software()->stats() : rb::SoftwareStats{};
+	const uint64_t streamHash = swRec ? swRec->hash() : 0;
+	const std::vector<std::string> lines = swRec ? swRec->lines() : std::vector<std::string>();
+	const std::vector<rb::DrawRecord> draws = swRec ? swRec->draws() : std::vector<rb::DrawRecord>();
+	const rb::SoftwareStats stats = swRec && swRec->software() ? swRec->software()->stats() : rb::SoftwareStats{};
+#if defined(RTS_WW3D2_RENDER_GL)
+	// The frame on GL and its tie images, read with it.
+	std::vector<std::vector<uint8_t>> alternatives;
+	const std::vector<std::string> glLines = useGL && rec ? rec->lines() : std::vector<std::string>();
+	if (useGL && s_mirror)
+		for (size_t i = 1; i < s_mirror->secondaryCount(); ++i)
+			alternatives.push_back(s_mirror->lastRead(i));
+#endif
 
 	// A second frame, not pinned: the same scene with WW3D's trilinear filter
 	// (W3DDisplay sets the filter from GlobalData; this harness keeps WW3D's
 	// default for the pinned frame), to attribute the residual to sampling.
-	std::vector<uint8_t> trilinear(rgba.size());
+	std::vector<uint8_t> trilinear(rgba.size()), glTrilinear;
+	std::vector<std::vector<uint8_t>> trilinearAlternatives;
 	bool trilinearOk = false;
 	WW3D::Set_Texture_Filter(TextureFilterClass::TEXTURE_FILTER_TRILINEAR);
 	if (rec && WW3D::Begin_Render(true, true, Vector3(48.0f / 255.0f, 64.0f / 255.0f, 80.0f / 255.0f)) == WW3D_ERROR_OK
 		&& WW3D::Render(scene, camera) == WW3D_ERROR_OK && WW3D::End_Render(true) == WW3D_ERROR_OK)
+	{
+#if defined(RTS_WW3D2_RENDER_GL)
+		if (useGL && s_mirror)
+		{
+			glTrilinear.resize(trilinear.size());
+			trilinearOk = rec->readPixels(rec->renderTarget(), glTrilinear.data(), kSize, kSize);
+			trilinear = s_mirror->lastRead(0);
+			for (size_t i = 1; i < s_mirror->secondaryCount(); ++i)
+				trilinearAlternatives.push_back(s_mirror->lastRead(i));
+		}
+		else
+#endif
 		trilinearOk = rec->readPixels(rec->renderTarget(), trilinear.data(), kSize, kSize);
+	}
 	check(trilinearOk, "a second frame with WW3D's trilinear texture filter renders");
 
 	// --- 3. The comparison ---------------------------------------------------------
@@ -757,6 +1024,116 @@ int main(int argc, char **argv)
 		check(stateDiffs == want, "the 6 render and 7 stage states that differ at the draw are batch 35's, with their values: " + got);
 	}
 
+#if defined(RTS_WW3D2_RENDER_GL)
+	// --- 4b. The frame on GL against the same frame on the software device ------------
+	if (useGL)
+	{
+		note("== " + glKey + ": the same frames on GL (" + glRendererName + ") against the software device");
+		check(s_mirror && s_mirror->mismatches() == 0, fmt("GL and the software devices gave the same answers to every call (%u mismatches)",
+			s_mirror ? s_mirror->mismatches() : 0));
+		if (s_mirror)
+			for (const std::string &l : s_mirror->mismatchLines())
+				note("  mismatch: " + l);
+		check(s_mirror && s_mirror->renderTargetCopies() == 0, "no render target was written through a lock (the software images stay independent)");
+		auto masked = [](std::vector<std::string> v) {
+			for (std::string &l : v)
+				if (l.rfind("readPixels ", 0) == 0)
+					l = l.substr(0, l.find(" -> "));
+			return v;
+		};
+		check(!glLines.empty() && masked(glLines) == masked(lines),
+			fmt("the GL device's command stream equals the software device's, readPixels' digests aside (%zu lines)", glLines.size()));
+		const rb::GLStats st = s_gl ? s_gl->stats() : rb::GLStats{};
+		note(fmt("GL stats: %u draw(s), %u issued, invalid %u, unsupported draws %u, unsupported states %u, programs %u, texture uploads %u, "
+			"buffer uploads %u, read-backs %u, GL errors %u, debug messages %u (low %u), shader logs %u, failed programs %u, transfer failures %u",
+			st.draws, st.drawsIssued, st.invalidDraws, st.unsupportedDraws, st.unsupportedStates, st.programsLinked, st.textureUploads,
+			st.bufferUploads, st.readbacks, st.glErrors, st.debugMessages, st.debugMessagesLow, st.shaderLogs, st.programFailures,
+			st.transferFailures));
+		check(s_gl && st.draws == 2 * stats.draws && st.drawsIssued == st.draws && st.invalidDraws == 0 && st.unsupportedDraws == 0
+				&& st.unsupportedStates == 0 && st.budgetRefusals == 0 && st.allocationFailures == 0,
+			fmt("every draw of both frames reaches GL (%u of %u), nothing refused or outside the emulated set", st.drawsIssued, st.draws));
+		check(s_gl && st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0 && st.programFailures == 0 && st.transferFailures == 0,
+			"no GL error, debug message of medium or high severity, shader log, failed program or refused transfer");
+		if (s_gl)
+			for (const std::string &m : s_gl->messages())
+				note("  GL message: " + m);
+		// Section 11's rule. The tolerance (measured on llvmpipe, Mesa 26.2.5;
+		// headless-milestone.md, batch 37): at most kPixels pixels differ, each
+		// by at most kChannel in any channel, but for at most kTies identified
+		// ties; and only pixels of the model (the clear is exact). Measured:
+		// 2244 (default filter) and 2341 (trilinear) of the model's 4599
+		// pixels, nearly all by 1 (per-vertex lighting in GLSL, Gouraud
+		// interpolation, llvmpipe's fixed-point filter weights: the lights and
+		// trilinear scenes of render_backend_gl), 11 and 7 by 2 where the
+		// S3TC palette's truncation adds its step (with the texture decoded on
+		// the CPU instead, 1922 by at most 1 and 2035 by at most 2); no tie.
+		const uint32_t kPixels = 2600, kChannel = 2, kTies = 0;
+		const ImageComparison a = compareImages(glRgba, rgba, alternatives, int(kChannel));
+		const ImageComparison b = compareImages(glTrilinear, trilinear, trilinearAlternatives, int(kChannel));
+		note(fmt("default filter: %u of %u pixels differ (max %u); beyond %u: %u identified ties (max %u), %u unexplained", a.differ,
+			kSize * kSize, a.maxDiff, kChannel, a.ties, a.maxTie, a.unexplained));
+		note(fmt("trilinear filter: %u of %u pixels differ (max %u); beyond %u: %u identified ties (max %u), %u unexplained", b.differ,
+			kSize * kSize, b.maxDiff, kChannel, b.ties, b.maxTie, b.unexplained));
+		uint32_t outside = 0;
+		for (size_t i = 0; i < sb.size() && glRgba.size() == rgba.size(); ++i)
+			outside += !sb[i] && (pixelDiff(glRgba, rgba, i) != 0 || (!glTrilinear.empty() && pixelDiff(glTrilinear, trilinear, i) != 0));
+		check(outside == 0, fmt("outside the model the GL frames equal the software frames (%u pixels differ)", outside));
+		uint32_t altsDiffer = 0;
+		for (const std::vector<uint8_t> &alt : alternatives)
+			altsDiffer += alt != rgba;
+		note(fmt("tie images differing from the software frame: %u of %zu", altsDiffer, alternatives.size()));
+		check(alternatives.size() == 10 && trilinearAlternatives.size() == 10 && altsDiffer == 10,
+			"ten tie images of each frame, each differing from the software frame (the nudges reach the sampling)");
+		check(glRgba.size() == rgba.size() && a.differ <= kPixels && a.ties <= kTies && a.unexplained == 0,
+			fmt("the GL frame (WW3D's default filter) within the tolerance of the software frame (%u pixels, %u, %u identified ties)", kPixels,
+				kChannel, kTies));
+		check(glTrilinear.size() == trilinear.size() && b.differ <= kPixels && b.ties <= kTies && b.unexplained == 0,
+			fmt("the GL frame (trilinear) within the tolerance of the software frame (%u pixels, %u, %u identified ties)", kPixels, kChannel,
+				kTies));
+		// The comparison can fail: seven model pixels of the GL frame with red
+		// moved by 128 must be rejected as unexplained (no tie image is within
+		// the tolerance of them), and a background pixel moved by 1 must be
+		// seen outside the model.
+		{
+			std::vector<uint8_t> bad = glRgba;
+			uint32_t planted = 0;
+			for (size_t i = 0; i < sb.size() && planted < 7 && bad.size() == rgba.size(); i += 97)
+				if (sb[i])
+					bad[i * 4] = uint8_t(bad[i * 4] ^ 0x80), ++planted;
+			const ImageComparison c = compareImages(bad, rgba, alternatives, int(kChannel));
+			check(planted == 7 && c.unexplained == a.unexplained + 7 && c.ties == a.ties,
+				fmt("self-test: 7 planted model pixels are unexplained (%u more, ties %u more)", c.unexplained - a.unexplained, c.ties - a.ties));
+		}
+		// Independently of the software frame: the model is drawn on GL where
+		// the software device draws it.
+		const std::vector<bool> sg = silhouette(glRgba, realClear);
+		uint32_t gBoth = 0, gEither = 0;
+		for (size_t i = 0; i < sg.size() && sg.size() == sb.size(); ++i)
+			gBoth += sg[i] && sb[i], gEither += sg[i] || sb[i];
+		check(gEither && gBoth == gEither, fmt("the GL frame's silhouette is the software frame's (%u of %u pixels)", gBoth, gEither));
+	}
+	// --- 4c. A lost context, recovered by the engine's own path (--window) ---------
+	if (useWindow && s_gl && s_mirror && rec)
+	{
+		s_gl->loseContext();
+		const WW3DErrorType lost = WW3D::Begin_Render(true, true, Vector3(48.0f / 255.0f, 64.0f / 255.0f, 80.0f / 255.0f));
+		check(lost == WW3D_ERROR_GENERIC && s_gl->status() == rb::STATUS_OK && s_gl->stats().contextRecoveries == 1,
+			"after a driver reset WW3D::Begin_Render resets the device (DX8Wrapper::Reset_Device) and skips the frame; the context is replaced");
+		std::vector<uint8_t> again(rgba.size()), front;
+		bool drawn = WW3D::Begin_Render(true, true, Vector3(48.0f / 255.0f, 64.0f / 255.0f, 80.0f / 255.0f)) == WW3D_ERROR_OK
+			&& WW3D::Render(scene, camera) == WW3D_ERROR_OK && WW3D::End_Render(true) == WW3D_ERROR_OK
+			&& rec->readPixels(rec->renderTarget(), again.data(), kSize, kSize);
+		int fw = 0, fh = 0;
+		drawn = drawn && glWindow && glWindow->readFront(front, fw, fh);
+		check(drawn && again == glTrilinear && s_mirror->lastRead(0) == trilinear && front == again,
+			"the next frame is drawn and presented again: equal to the frame before the loss (GL and software), the window shows it");
+		const rb::GLStats st = s_gl->stats();
+		check(st.glErrors == 0 && st.debugMessages == 0 && st.shaderLogs == 0 && st.programFailures == 0 && st.transferFailures == 0
+				&& st.invalidDraws == 0 && st.unsupportedDraws == 0 && s_mirror->mismatches() == 0,
+			"no GL error, message, shader log or refused draw after the recovery; GL and software still answer alike");
+	}
+#endif
+
 	// --- 5. Outputs and pins ------------------------------------------------------------
 	fs::create_directories(out, ec);
 	const std::string synKey = "retail_" + game + "_" + model;
@@ -770,12 +1147,39 @@ int main(int argc, char **argv)
 	}
 	const std::string image = hex(imageHash), stream = hex(streamHash);
 	std::printf("     %s: image %s stream %s\n", key.c_str(), image.c_str(), stream.c_str());
+#if defined(RTS_WW3D2_RENDER_GL)
+	if (useGL)
+	{
+		// The GL frame: written, and pinned on llvmpipe (its image; its stream
+		// is the software one's, checked above).
+		const bool llvmpipe = glRendererName.find("llvmpipe") != std::string::npos;
+		check(rb::writePpm((out + "/" + glKey + ".ppm").c_str(), glRgba.data(), kSize, kSize), "the GL image is written");
+		const std::string glImage = hex(rb::imageHash(glRgba.data(), kSize, kSize));
+		std::printf("     %s: image %s (%s)\n", glKey.c_str(), glImage.c_str(), glRendererName.c_str());
+		if (update)
+		{
+			check(llvmpipe, "the GL pin is updated on llvmpipe only");
+			if (llvmpipe)
+				check(updatePin(golden, glKey, glImage, stream), "the GL pin is updated");
+		}
+		else if (llvmpipe)
+		{
+			std::string pinnedImage, pinnedStream;
+			pinValue(golden, glKey, pinnedImage, pinnedStream);
+			check(!pinnedImage.empty() && pinnedImage == glImage, "the GL frame's image hash equals its llvmpipe pin " + glKey);
+		}
+		else
+			note("not llvmpipe: the GL image is not pinned; the tolerance above decides");
+	}
+	if (update && !useGL)
+#else
 	if (update)
+#endif
 	{
 		check(updatePin(golden, key, image, stream), "the pin is updated");
 		std::printf("     updated %s\n", golden.c_str());
 	}
-	else
+	else if (!update)
 	{
 		std::string pinnedImage, pinnedStream;
 		pinValue(golden, key, pinnedImage, pinnedStream);
@@ -833,6 +1237,14 @@ int main(int argc, char **argv)
 	assets->Free_Assets();
 	delete assets;
 	check(WW3D::Shutdown() == WW3D_ERROR_OK, "WW3D::Shutdown");
+#if defined(RTS_WW3D2_RENDER_GL)
+	if (glWindow)
+	{
+		glWindow.reset();
+		check(d3d8shim::glWindowFor(window) == nullptr, "the GL window is destroyed");
+	}
+	else
+#endif
 	check(d3d8shim::destroyWindow(window), "the window is destroyed");
 	ww3d2_render::engineShutdown();
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);

@@ -1419,6 +1419,8 @@ newly shadowed earlier on the include path).
 | `WWMath/wwmath.h` | `Is_Valid_Float` / `Is_Valid_Double` read the value's own bytes | 68 WWMath files |
 | `WW3D2/FramGrab.cpp` | `ConvertFrame`: 32-bit pixels, rows 0 to height - 1 | |
 | `<game>/WW3D2/ddsfile.h` | the DDS header's 32-bit `lpSurface` slot (124 bytes asserted) | `ddsfile.cpp` |
+| `<game>/W3DDevice/GameClient/W3DGameClient.h` (batch 37) | the SDL3 keyboard and mouse instead of DirectInput's and W3DMouse (`TheWin32Mouse` declared only) | |
+| `GameEngine/Source/Common/System/GameMemoryNull.cpp` (batch 37) | the nothrow forms of the replaced `operator new` / `delete` (appended) | |
 
 Checks: configure fails when a patch's text does not occur as declared;
 `native_shadow_sources` when a patched original's SHA-256 is not the one
@@ -1581,6 +1583,17 @@ on its own side branch (`t3/opengl-render-backend`) in parallel with
 batches 35/35b and merged after them (batch 36b); it is section 11.
 
 ## 10. Verified and not verified
+
+Batch 37 (section 12; `headless-milestone.md`, batch 37): the real
+DX8Wrapper frame on GL against the software device through a mirror (the
+software pins unchanged, the stream equal, the image within a measured
+tolerance, llvmpipe pinned); the shim's SDL3 / GL window (present, resizes
+both ways, reset, a lost context recovered by the engine's own path); the
+W3D device layer natively and a retail map drawn by W3DDisplay, checked for
+structure; ten hand mutants of the new code killed; the matrix and the
+Windows `-E -P` (batch 37's record). Not verified: a display, input, the
+map frame against the software device or Windows, a resized window's image
+on a real display, a real driver reset.
 
 Batch 36b (section 11, "Review fixes"; `headless-milestone.md`, batch 36b):
 the merge of 35/35b into the GL branch built and tested before any change;
@@ -2205,7 +2218,8 @@ engine's fixed-function fallbacks for W3DTreeBuffer and W3DWater (section
 
 ### Next step (recommended)
 
-Wire an SDL3 window and this backend under the real W3DDisplay: the
+Done in batch 37 (section 12). It was: wire an SDL3 window and this
+backend under the real W3DDisplay: the
 platform layer's `SDL3Window` creates an `SDL_WINDOW_OPENGL` window, the
 D3D8 shim's factory (`D3D8Shim/Shim.h`, `setConfig`) returns
 `createGLDevice(..., options.window = that window)` instead of a software
@@ -2214,3 +2228,225 @@ section 9's link groups (window management, GDI text) are answered. Before
 that, cheaply: run the shim's composite and wrapper tests over a GL device
 (their images against the software pins within this section's tolerances),
 and add a GL state cache once a real frame's call counts are known.
+
+## 12. The engine's rendering path on GL, in an SDL3 window (batch 37)
+
+Batch 37 took the GL backend from "passes its own tests" to "the real
+engine draws a retail map through `W3DDisplay` on a GL device in an SDL3
+window", in three steps, each with tests that fail before it. Everything is
+native-only: new files, the D3D8 shim and the native shadow mechanism
+(native builds only), `Tests/Native`, docs; no Windows unit changed
+(`headless-milestone.md`, batch 37, "Windows text").
+
+### Step 1: the real DX8Wrapper frame on GL
+
+`native_retail_{zh,generals}_ww3d2_render_gl` run section 9's hydrant test
+(`ww3d2_render.cpp --gl`: `WW3D::Init`, `Set_Render_Device`, the retail
+model through `WW3DAssetManager`, `WW3D::Begin_Render` / `Render` /
+`End_Render`) with the shim's device a **mirror** (`Tests/Native/
+render_mirror.h`): one set of calls drives a GL device (the primary, whose
+answers the shim gets) and software devices (secondaries, each answer
+compared). A lock hands out the primary's pointer; at the unlock the locked
+rows (whole 4x4 blocks for DXT) or bytes are copied into each secondary's
+lock (both backends keep the same CPU storage layout); render targets
+written through a lock would make the images dependent and are counted
+(none here). Secondary 0 is the software device under its own recorder: its
+stream and image must still equal the software pins
+(`retail_{zh,generals}_ww3d2_*`), so the mirror is shown to drive it exactly
+as the software-only run does. Ten more software devices are **nudged**
+(`NudgedDevice`: around each draw, every stage reading a 2-D set without a
+texture transform gets a translation of -1/1024, 0 or +1/1024 in u and v,
+and the level of detail a bias of +-1/1024): the tie images of section 11's
+rule. Checked: GL's stream equals the software one but for `readPixels`'
+digests; every draw reaches GL, none refused, no GL error, debug message,
+shader log or failed transfer; the GL frame and the trilinear second frame
+against the software frames: at most 2600 pixels differ, each by at most 2
+per channel, 0 identified ties allowed, none outside the model (the clear is
+exact), the silhouettes equal; a planted-pixel self-test (seven model
+pixels' red moved by 128 must come out unexplained); each tie image differs
+from the software frame. Where `GL_RENDERER` is llvmpipe the GL frame is
+pinned (`retail_{zh,generals}_ww3d2_gl_*`; elsewhere the tolerance alone
+decides).
+
+| Frame (llvmpipe, Mesa 26.2.5) | Pixels differing | Max | Beyond 2 | Why |
+| --- | ---: | ---: | ---: | --- |
+| Zero Hour, WW3D's default filter | 2244 of 16384 (model 4599) | 2 | 0 | per-vertex lighting in GLSL and Gouraud (1), llvmpipe's fixed-point filter weights (1), 11 pixels where the S3TC palette's truncation adds its step (2) |
+| Zero Hour, trilinear | 2341 | 2 | 0 | as above |
+| Zero Hour, texture decoded on the CPU (`DxtUpload::Decode`, measured once) | 1922 / 2035 | 1 / 2 | 0 | without the S3TC palette |
+| Generals | 1686 / 1841 | 2 | 0 | as Zero Hour |
+
+On the hardware drivers (`--gl --any-driver`, not in ctest): NVIDIA (RTX
+3090, 615.78.08) 2646 pixels differ, at most 4, 44 beyond 2 (35 identified
+ties, 9 not: rounding, as section 11's NVIDIA results); radeonsi (Mesa
+26.2.5) with WW3D's default filter (`MIPFILTER POINT`) 1560 pixels, 6 beyond
+2 up to 54, all six level-boundary pixels: identified with a level-of-detail
+nudge of 1/256 (radeonsi's level of detail has 8 fractional bits), 3 of them
+with 1/1024; trilinear 1508 pixels, at most 1. Both fail the llvmpipe
+tolerance (as section 11's scenes do on those drivers); no GL error on
+either.
+
+### Step 2: the shim's SDL3 / OpenGL window
+
+`D3D8Shim/GLWindow.h` (library `rts_d3d8_shim_gl`, with the GL option):
+`GLWindow::create` makes an `SDL_WINDOW_OPENGL` window (GL 3.3 core
+attributes set first: EGL and GLX choose the framebuffer configuration at
+window creation) and an HWND the shim's Win32 window calls answer for;
+`glDeviceFactory` (a `Config::factory`) gives `CreateDevice` for that HWND
+(`hDeviceWindow`) a GL device presenting into the window (Present: the
+back buffer blitted to the window's pixels, stretched as D3D8 stretches a
+windowed back buffer, then `SDL_GL_SwapWindow`), and every other request
+(Direct3DCreate8's adapter device) a device on a hidden window of its own.
+Sizes follow both ways: `Window.h` gained `setWindowListener` (called after
+`SetWindowPos` changed a window: `DX8Wrapper::Set_Render_Device` sizing the
+window to the resolution resizes the SDL window) and `setClientSize` (the
+SDL window's pixel-size events, through `GLWindow::handleEvent`, set the
+HWND's client size); the back buffer keeps its size until the engine resets
+the device. Context loss needs no new path: the GL device reports a driver
+reset through `status()`, the shim's `TestCooperativeLevel` answers
+`D3DERR_DEVICENOTRESET` and `Present` `D3DERR_DEVICELOST`, and the engine's
+own recovery (`WW3D::Begin_Render` or `DX8Wrapper::End_Scene` ->
+`Reset_Device` -> `Reset`) replaces the context and rebuilds every resource
+from its CPU copy. `WinPlatform.cpp` answers the Win32 calls the shim had
+declared only for the platform layer: `GetAsyncKeyState` (SDL's keyboard
+state), `GetCursorPos` / `ScreenToClient` (SDL's global mouse position, the
+shim's window position), `CreateThread` / `CloseHandle` (detached POSIX
+threads; only handles `CreateThread` made are accepted); `SetCursor` stays
+declared only (its caller, W3DMouse, is not built natively).
+
+Tests: `native_d3d8_shim_gl_window` (hidden window, SDL's offscreen
+driver, llvmpipe): the adapter's device on its own window, its caps the GL
+device's; `CreateDevice` for the HWND presents into the window (the
+window's front buffer equals the back buffer); `SetWindowPos` resizes the
+SDL window and the resize event leaves the HWND as set; an SDL resize sets
+the HWND's client size; `Reset` to the new size; back to the first size
+the way `Set_Render_Device` does it; a managed texture survives a lost
+context (`TestCooperativeLevel`, `Present`, `Reset`, one recovery); a
+64 x 48 back buffer stretched over a 128 x 96 window; the Win32 calls
+above. `native_retail_zh_ww3d2_render_window` (`ww3d2_render.cpp
+--window`): the hydrant by WW3D2 into the window, which shows the GL frame
+exactly, and a lost context recovered by `WW3D::Begin_Render`'s own reset
+(the frame skipped, the next one equal to the frame before the loss on GL
+and on the software device). Ten hand mutants of the new code (the
+listener, the client size, the factory's window, the mirror's texture and
+buffer copies, the nudge, the SDL resize, `CloseHandle`'s check,
+`ScreenToClient`, the thread's parameter) are all killed
+(`headless-milestone.md`, batch 37).
+
+Measured limit: SDL 3.4's offscreen driver keeps a window's EGL pbuffer at
+its creation size when the window is resized (of an 80 x 60 window resized
+from 64 x 48 only the 64 x 48 the pbuffer has show the frame;
+`eglQuerySurface` nevertheless answers 80 x 60), so the presented image of
+a window resized at run time is checked on other video drivers only; the
+stretch is checked with a window made larger than its back buffer.
+
+### Step 3: the W3D device layer natively and a retail map drawn
+
+The device libraries (`z_gameenginedevice`, `g_gameenginedevice`) get the
+shim attached natively as the renderer libraries do
+(`D3D8Shim.cmake`, `rts_d3d8_shim_attach_device`), with eight units left
+out (`RTS_D3D8_SHIM_DEVICE_EXCLUDED`): the seven that need Win32 messages,
+DirectInput, COM/ATL or Miles (section 9) and W3DMouse, which compiles but
+derives from `Win32Mouse`, the Windows device. 95 of 103 units build (the
+probes `native_d3d8_shim_{z,g}_gameenginedevice` count the eight as
+excluded). Linked with the engine (`z_gameengine`'s objects), the renderer
+(`z_ww3d2`, one link group with the device library: they refer to each
+other), the shim and the GL backend, 25 symbols were missing, in six groups:
+
+| Group | Closed by |
+| --- | --- |
+| `W3DGameClient::createKeyboard` / `createMouse` (inline in `W3DGameClient.h`: `DirectInputKeyboard`, `W3DMouse` over `Win32Mouse`, `TheWin32Mouse`; 17 symbols) | a native shadow of `<game>/W3DDevice/GameClient/W3DGameClient.h` (three patches, line for line): the SDL3 keyboard and mouse of the platform layer, as the handoff decided; `TheWin32Mouse` declared only |
+| `CreateGameEngine` (WinMain's factory) | `Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp`: `Win32GameEngine`'s factories with the native devices (`StdLocalFileSystem`, `BIGFileSystem`, `AudioManagerDummy`, no web browser), `update` pumping the window's events |
+| `ApplicationHWnd` (WinMain's global) | the same file: the shim GL window's HWND (`w3dnative::createAppWindow`, WinMain's `initializeAppWindows`) |
+| `OSDisplaySetBusyState` (Win32OSDisplay) | the same file: SDL's screen saver off while busy |
+| `GetAsyncKeyState`, `GetCursorPos`, `ScreenToClient` (W3DWaterTracks' debug editing) | `D3D8Shim/Source/WinPlatform.cpp` (above) |
+| `CreateThread`, `CloseHandle` (W3DScreenshot's saving thread) | the same |
+
+The client (`native_w3d_engine`) is the headless driver
+(`Tests/Native/Headless/engine_main.cpp`) built a second time with
+`RTS_NATIVE_W3D_CLIENT`: the same isolation (bwrap, the install's overlay,
+user data in the run directory), the engine started with `-win -nologo`
+instead of `-headless` (so `GameClient::init` creates `W3DDisplay`, the W3D
+fonts, window manager and mouse), the application window created before
+`CreateGameEngine` (`Headless/w3d_frame.cpp`: hidden, SDL's offscreen
+driver, llvmpipe, a debug GL device). `native_retail_zh_w3d_frame` starts a
+skirmish on Tournament Desert (America against the brutal AI, as the
+headless skirmish) and runs 1500 `GameEngine::update` frames; the last
+frame's back buffer is written as `w3d_frame.png` in the run directory and
+checked for structure, not pixels: the GL device made by W3DDisplay drew
+and presented, no GL error, debug message, shader log, failed program,
+refused transfer or invalid draw; at least 1000 colours, under half the
+pixels near black, at least 36 of 48 cells (8 x 6) with 16 or more colours,
+and the control bar's band drawn (6 of the 8 bottom cells). At -O2 the run
+takes 15 s: 3177 frames presented (the loading screen draws most of
+them), 295,832 draws, all issued, 17 generated programs, 3553 texture
+uploads, 328 MiB charged; the frame has 79,381 colours, 6.2 % near black,
+48 of 48 cells with detail. It shows the terrain with its blend tiles and
+roads, the American command center and its dozer, the shroud at the edges,
+the control bar with the radar (map and shroud), the money counter, the
+command buttons and the selected-object portrait, the debug frame counter
+in the corners, the text in the shim's 5 x 9 bitmap font.
+
+What the frame does not have, or what is not native yet (the first
+failures of the whole path, in the order they would matter to a player):
+
+1. Input reaches no subsystem: the window pumps only its size events. The
+   SDL3 keyboard and mouse are created (the shadow), but no event loop
+   feeds them (`SDL3Window` makes its own window; it has to adopt the GL
+   window and hand its events to `GLWindow::handleEvent`).
+2. No cursor is drawn: W3DMouse (polygon, model and animated texture
+   cursors) is out with `Win32Mouse`; SDL3Mouse shows SDL system cursors
+   only.
+3. Text is the shim's bitmap font, not GDI's Arial (section 9: a TrueType
+   rasterizer is the next step for text).
+4. No sound: `AudioManagerDummy` (the OpenAL device exists in the platform
+   layer but is not created by this engine yet).
+5. The control bar slides in on a timer of real time: after 300 frames
+   (4 s at -O2) it was not drawn yet, after 1500 (15 s) it is; the
+   headless driver runs frames as fast as it can.
+6. Caps report no shaders, so the engine takes its fixed-function terrain,
+   water and tree paths (section 8's risk for W3DTreeBuffer and W3DWater:
+   not looked at in this frame, which has neither water nor trees in
+   view).
+7. Not run: Generals (the client is Zero Hour's; `g_gameenginedevice`
+   builds the same way), a debug build's assertions beyond the matrix's
+   (`headless-milestone.md`, batch 37), the shell map and menus, a display.
+
+### Where the design was wrong or incomplete (found here)
+
+- **`W3DGameClient.h` decides the input devices inline**: a native
+  `W3DGameClient` could not be a subclass (the inline definitions are
+  emitted with the class's vtable in `W3DGameClient.cpp` and name the
+  Windows devices); a native shadow of the header is the least text.
+- **W3DMouse is a Win32Mouse**: the W3D-drawn cursors come with the
+  Windows mouse device. Natively they need either a `Win32Mouse` fed by
+  SDL events or a W3D cursor drawn over SDL3Mouse (not decided; the
+  handoff's choice, SDL3Mouse, is what runs).
+- **Offscreen windows do not resize their surfaces** (SDL 3.4's offscreen
+  driver, above).
+- **The engine replaces `operator new` without its nothrow forms**: with
+  Mesa's LLVM in the process, an ASan build mixed ASan's nothrow `new` with
+  the engine's `delete` (`GameMemoryNull.cpp`; fixed natively by a shadow
+  append, `headless-milestone.md`, batch 37).
+- **The adapter's device is a second GL context** (Direct3DCreate8 asks the
+  factory for one); harmless, but it holds a hidden window and a context
+  for the process's life.
+
+### Not verified
+
+A display (everything ran hidden on SDL's offscreen driver), real input,
+the window resized at run time with its presented image (offscreen driver),
+a real driver reset (simulated with the device's hook), the map frame
+against the software device (the brief asked for structure; the mirror of
+step 1 could carry it, at the cost of a second full set of textures),
+hardware drivers for the map frame, performance (no GL state cache yet),
+Windows.
+
+### Next step (recommended)
+
+`SDL3Window` adopting the GL window (events to the keyboard, mouse and
+`GLWindow::handleEvent`), the OpenAL audio manager in the native engine,
+then a native entry point (WinMain's role: `CreateGameEngine`, the window,
+the main loop) and a first run on a display; the cursor decision above;
+the TrueType text; the map frame through the mirror (GL against software)
+at a small resolution; a GL state cache measured on this client's frames (295,832 draws in
+3177 frames, the loading screen's included).

@@ -1,0 +1,4 @@
+#include "Win32Device/GameClient/Win32DIKeyboard.h"
+#include "Win32Device/GameClient/Win32DIMouse.h"
+#include "Win32Device/GameClient/Win32Mouse.h"
+#include "W3DDevice/GameClient/W3DMouse.h"

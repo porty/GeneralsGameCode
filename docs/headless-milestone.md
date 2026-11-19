@@ -5890,6 +5890,10 @@ build/r37-runs/home; the retail installs only read. Not pushed.
 | 5a406cdc2 | The mirror's getters compared; the hydrant GL test's trilinear and background self-tests |
 | a5692bad9 | The W3D frame test: reference grid, the control bar waited for, CRCs against the headless skirmish, the device report asserted, quit, adapter size, the screenshot thread |
 | a4507e625 | A skip without GL exits 77 (it aborted); hardware drivers inside the isolation |
+| 9f3cb77f8 | Docs drafts |
+| 9dbb5cfa8 | The CRC file's summary lines say `crc-file:` / `crc-reference:` (the first Clang matrix: `retail_coverage.sh` compares the `^crc:` lines of two runs, and one held the run directory) |
+| 3780e8210 | The GetLocalTime check reads the time as GetLocalTime does (failed once in the Clang matrix at a second boundary: glibc's `time()` is the coarse clock) |
+| 280ffe9ea | `native_retail_zh_w3d_frame_no_gl` with the client's UBSan / LSan options (GCC ASan: the renderer's suppressed vptr reports at exit leaked UBSan's demangled names) |
 | (these docs) | this record, section 12, the handoff, platform status |
 
 ### The findings and their fixes
@@ -6079,15 +6083,65 @@ comparison 1, the frame test 10, the native engine 3 (the thread join
 survived until the frame tests took a screenshot), the suppressions and
 shadows 6 (2 equivalent in Clang: GCC-only findings, checked in the GCC
 tree): all killed. The mutation scripts' patterns: `--check` render
-backend 37, D3D8 shim 195, WW3D2-native 24, GL 154, 0 wrong. RESULTS-MUTANTS
+backend 37, D3D8 shim 195, WW3D2-native 24, GL 154, 0 wrong. Two files the
+scripts mutate changed (`WinUser.cpp`, a new function; `GLDevice.cpp`, the
+window-holder count), so both were run again (GCC ASan): D3D8 shim 195
+mutants, PASS (every one killed by its expected modes, the documented
+equivalents surviving); GL 154 mutants, 146 killed, 8 equivalent survived
+as documented, PASS. The WW3D2-native script's files did not change.
 
 ### Windows text
 
-RESULTS-WINDOWS
+Changed for Windows: nothing (the D3D8 shim, the GL device,
+`W3DNativeDevice`, native shadow patches and `NativeShadow.cmake`, all
+native-only; `Tests/Native`; docs). `Tests/Native/tools/windows_epp_hash.py`
+over a MinGW i686 debug and a release tree (Generals on) configured in this
+worktree with the merge's cache settings (`build/r37-runs/r37-mingw*-init.cmake`,
+the toolchain path changed; generated files made once: `check_git
+core_browserdispatchwin core_browserenginewin`), at 280ffe9ea and with
+09b2adfb3's versions of the 25 code files that differ from it checked out in
+the same trees (then restored; the 8 new files left in place, which no
+Windows unit names), one tree at a time after the matrix: debug 2035 units,
+release 2035, none failed to preprocess; in each only the two WinMain units
+differ, with equal byte counts (`__TIME__`: the release z_generals WinMain
+preprocessed twice with `__TIME__` fixed gives the same text). The trees
+were deleted afterwards.
 
 ### Configurations run
 
-RESULTS-MATRIX
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three runs)
+in trees made for this batch from the presets, at most two at a time, each
+deleted after its run (build/r37-*), with batch 37's options
+(`-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON
+-DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
+-DRTS_BUILD_RENDER_BACKEND=ON -DRTS_BUILD_RENDER_BACKEND_GL=ON`); the -O2
+tree again with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j8`.
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 280ffe9ea | 144 of 144 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 3780e8210 | 144 of 144 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 280ffe9ea | 147 of 147 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 280ffe9ea | 135 of 135 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 280ffe9ea | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 280ffe9ea | 88 of 88 | 0 | 0 |
+
+Four tests more than the merge with GL on (`native_shadow_particle_angle`,
+`native_render_mirror`, `native_retail_zh_w3d_frame_300`, `_no_gl`), two
+with GL off, one in the default tree (`native_shadow_particle_angle`). The
+Clang tree's run at 3780e8210 differs from 280ffe9ea only in `_no_gl`'s
+sanitizer options (it passed there without them: Clang's UBSan has no vptr
+check). The first Clang run (at 3780e8210's parent, 9dbb5cfa8's parent)
+failed both `native_retail_*_coverage` tests (the `crc:` summary line,
+fixed in 9dbb5cfa8), the second `native_d3d8_shim_win32` once (the
+GetLocalTime flake, fixed in 3780e8210: 20 repeats pass); the first GCC
+ASan run of `_no_gl` leaked (fixed in 280ffe9ea). The -O2 tree's Windows
+replays and CRC pins pass; every pin holds in every tree. After the runs
+no `asset_report.txt` lies outside the tests' scratch directories (the link
+tests' own directories hold theirs); the mutation scripts leave Python
+caches (`Tests/Native/__pycache__`, `tools/__pycache__`, ignored by git),
+removed.
 
 ### Not done, and what is next
 

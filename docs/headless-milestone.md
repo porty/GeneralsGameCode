@@ -5527,3 +5527,52 @@ unit's text with its source and build directories replaced by placeholders
 0 differ; release 2035, 0 failed, the two WinMain units differing by
 `__TIME__` only (preprocessed again: identical). The worktree's MinGW trees
 were deleted afterwards.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three runs)
+in trees made for this batch from the presets, at most two at a time, each
+deleted after its run (build/b37-*): `linux-amd64-asan`, `-clang-asan`,
+`-release` and `-tsan` with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON
+-DRTS_BUILD_RENDER_BACKEND_GL=ON`; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests only). Builds `-j8`
+(one -O2 rebuild `-j6` after a compiler was killed for memory while an ASan
+run was going); HOME, XDG_* and TMPDIR in build/s37-runs/home; the retail
+installs named by `RTS_RETAIL_*_DIR` and only read.
+
+| Configuration | Commit | Passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 70eeee500 | 140 of 140 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 56fbf2c03 | 140 of 140 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 70eeee500 | 143 of 143 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 56fbf2c03 | 133 of 133 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 56fbf2c03 | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 56fbf2c03 | 87 of 87 | 0 | 0 |
+
+Five tests more than batch 36b with GL on
+(`native_retail_{zh,generals}_ww3d2_render_gl`,
+`native_retail_zh_ww3d2_render_window`, `native_d3d8_shim_gl_window`,
+`native_retail_zh_w3d_frame`), none with GL off or in the TSan and default
+trees. The first GCC ASan run (at 71ed02dc9) failed four of them (the
+nothrow `new` and the sanitizer findings above); the first Clang run (at
+70eeee500) failed `native_retail_zh_w3d_frame` alone (the two
+float-cast-overflow findings); 70eeee500 to 56fbf2c03 changes only that
+test's suppression file and docs. The -O2 tree's Windows replays and CRC
+pins pass (part of its 143); every pin holds in every tree, the new
+llvmpipe GL pins with the same hash at -O2 and under both sanitizers.
+
+### Not done, and what is next
+
+- Not reviewed: batch 37.
+- Not verified: a display (everything hidden on SDL's offscreen driver),
+  input, sound, a resized window's presented image (the offscreen driver),
+  the map frame against the software device or Windows, Generals' client,
+  a real driver reset, performance.
+- Next: renderer-backend-design.md, section 12, "Next step" (SDL3Window
+  adopting the GL window, OpenAL in the client, a native entry point, the
+  cursor decision, TrueType text, the map frame through the mirror, a GL
+  state cache); the merge of this branch into `port/64bit-review-fixes`
+  once reviewed.

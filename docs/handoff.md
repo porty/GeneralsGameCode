@@ -502,6 +502,11 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 37: see `headless-milestone.md`, batch 37 (GCC and Clang
+ASan+UBSan 140 of 140, GCC -O2 143 of 143 with GL and 133 of 133 without,
+TSan `thread` 8 of 8, default options 87 of 87, 0 skipped anywhere,
+with `--long`); Windows `-E -P` of all 2035 units of both MinGW trees
+identical to 6f45ee534 but `__TIME__` in WinMain.
 Tests at batch 36: see `headless-milestone.md`, batch 36 (GCC and Clang
 ASan+UBSan 120 of 120, GCC -O2 123 of 123, TSan `thread` 7 of 7, default
 options 83 of 83, 0 skipped anywhere, with `--long`; four more tests with
@@ -575,8 +580,12 @@ and Unicode output against the original EA code.
   msvcrt.dll exists on this machine (Wine's builtin only). The x87 reference
   is GCC under Wine, not VC6.
 - Anything that needs a GPU, a real audio device, real input, a window on
-  a screen or a network peer (the renderer runs natively only over the
-  shim's software device, offscreen: one retail model, no map). The SDL3 and OpenAL devices (batch 26) ran only
+  a screen or a network peer (the renderer runs natively over the shim's
+  software device and, since batch 37, the GL device on llvmpipe in a hidden
+  window on SDL's offscreen driver: one retail model compared with the
+  software device, one retail map drawn by W3DDisplay and checked for
+  structure only; NVIDIA and radeonsi run by hand, outside llvmpipe's
+  tolerances by rounding). The SDL3 and OpenAL devices (batch 26) ran only
   under SDL's dummy video driver and OpenAL Soft's loopback and null
   backends; no real display, keyboard, mouse, sound card or input method was
   used, the mixed output was never compared with Miles', and no client entry

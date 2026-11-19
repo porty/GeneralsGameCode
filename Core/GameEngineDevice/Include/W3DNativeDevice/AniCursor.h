@@ -55,13 +55,27 @@ struct AniCursor
 	std::vector<int> sequence;			///< per step, its frame (the "seq " chunk, else 0, 1, ...)
 	std::vector<uint32_t> rates;		///< per step, its time in jiffies (1/60 s; "rate", else the header's)
 	bool animated() const { return sequence.size() > 1; }
-	/// One cycle's time in milliseconds (the steps' jiffies * 1000 / 60).
-	uint32_t cycleMs() const;
+	/// One cycle's time in milliseconds (the steps' times summed in 64 bits:
+	/// 4096 steps of up to 0xFFFFFF ms exceed 32 bits; never 0 with steps).
+	uint64_t cycleMs() const;
 	/// The step shown MS milliseconds after the animation started (cycling).
 	size_t stepAt(uint64_t ms) const;
 	/// A step's time in milliseconds (jiffies * 1000 / 60, rounded down, at least 1).
 	uint32_t stepMs(size_t step) const;
 };
+
+/// How the OS display shows a cursor file as one SDL cursor
+/// (W3DNativeMouse): a colour cursor of one frame, or an animated cursor of
+/// the steps' frames and times, at one hot spot.
+struct OsCursorPlan
+{
+	bool supported = false;
+	std::vector<int> frames;		///< per SDL frame, the file's frame
+	std::vector<uint32_t> ms;		///< per SDL frame, its time (0: static)
+	int hotX = 0, hotY = 0;
+	std::string why;				///< when not supported
+};
+OsCursorPlan planOsCursor(const AniCursor &cursor);
 
 /// Decodes one .CUR or .ICO file (its first image).
 bool decodeCursorImage(const uint8_t *data, size_t size, CursorImage &out, std::string *why = nullptr);

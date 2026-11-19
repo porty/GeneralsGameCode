@@ -177,17 +177,29 @@ bool decodeAniCursor(const uint8_t *data, size_t size, AniCursor &out, std::stri
 	}
 	if (std::memcmp(data + 8, "ACON", 4) != 0)
 		return fail(why, "a RIFF file that is not an animated cursor (ACON)");
-	const size_t end = std::min<size_t>(size, size_t(le32(data + 4)) + 8);
+	// The RIFF's length: the file's size less its 8-byte header (the
+	// standard), or the whole file's size, which every retail cursor of both
+	// games declares (an authoring tool's count; Windows loads them). Any
+	// other length is refused, as is anything the chunks do not cover: they
+	// tile the file exactly, each odd chunk with its pad byte.
+	const size_t declared = le32(data + 4);
+	if (declared != size - 8 && declared != size)
+		return fail(why, "the RIFF length disagrees with the file's size");
+	const size_t end = size;
 	uint32_t steps = 0, frames = 0, headerRate = 0, flags = 0;
 	bool haveHeader = false;
 	std::vector<uint32_t> rates, sequence;
-	for (size_t at = 12; at + 8 <= end;)
+	for (size_t at = 12; at < end;)
 	{
+		if (end - at < 8)
+			return fail(why, "a chunk header is cut short");
 		const uint8_t *id = data + at;
 		const uint32_t chunk = le32(data + at + 4);
 		const size_t body = at + 8;
 		if (chunk > end - body)
 			return fail(why, "a chunk runs past the file");
+		if ((chunk & 1) && chunk + size_t(1) > end - body)
+			return fail(why, "an odd chunk's pad byte is missing");
 		if (std::memcmp(id, "anih", 4) == 0)
 		{
 			if (chunk < 36)
@@ -207,11 +219,16 @@ bool decodeAniCursor(const uint8_t *data, size_t size, AniCursor &out, std::stri
 		}
 		else if (std::memcmp(id, "LIST", 4) == 0 && chunk >= 4 && std::memcmp(data + body, "fram", 4) == 0)
 		{
-			for (size_t f = body + 4; f + 8 <= body + chunk;)
+			const size_t listEnd = body + chunk;
+			for (size_t f = body + 4; f < listEnd;)
 			{
+				if (listEnd - f < 8)
+					return fail(why, "an icon chunk's header is cut short");
 				const uint32_t iconSize = le32(data + f + 4);
-				if (iconSize > body + chunk - (f + 8))
+				if (iconSize > listEnd - (f + 8))
 					return fail(why, "an icon chunk runs past its list");
+				if ((iconSize & 1) && iconSize + size_t(1) > listEnd - (f + 8))
+					return fail(why, "an odd icon chunk's pad byte is missing");
 				if (std::memcmp(data + f, "icon", 4) == 0)
 				{
 					CursorImage image;
@@ -267,9 +284,12 @@ uint32_t AniCursor::stepMs(size_t step) const
 	return ms == 0 ? 1 : uint32_t(ms > 0xFFFFFFu ? 0xFFFFFFu : ms);
 }
 
-uint32_t AniCursor::cycleMs() const
+uint64_t AniCursor::cycleMs() const
 {
-	uint32_t total = 0;
+	// 64 bits: up to 4096 steps of at most 0xFFFFFF ms each (2^36), never 0
+	// for a sequence (each step at least 1 ms). In 32 bits the sum could
+	// wrap to 0 (a division by zero in stepAt: the review of batch 38).
+	uint64_t total = 0;
 	for (size_t i = 0; i < sequence.size(); ++i)
 		total += stepMs(i);
 	return total;
@@ -277,9 +297,10 @@ uint32_t AniCursor::cycleMs() const
 
 size_t AniCursor::stepAt(uint64_t ms) const
 {
-	if (sequence.size() <= 1)
+	const uint64_t cycle = cycleMs();
+	if (sequence.size() <= 1 || cycle == 0)
 		return 0;
-	uint64_t t = ms % cycleMs();
+	uint64_t t = ms % cycle;
 	for (size_t i = 0; i < sequence.size(); ++i)
 	{
 		const uint32_t d = stepMs(i);
@@ -288,6 +309,44 @@ size_t AniCursor::stepAt(uint64_t ms) const
 		t -= d;
 	}
 	return sequence.size() - 1;
+}
+
+// One SDL cursor per file: a single step is a colour cursor of the frame
+// that step names (not frame 0), at that frame's hot spot; an animation
+// is SDL's animated cursor, which takes one hot spot for all its frames:
+// the steps' frames must share theirs (the retail cursors' do), otherwise
+// the file is not made an SDL cursor (W3DNativeMouse draws it instead,
+// where each frame has its own).
+OsCursorPlan planOsCursor(const AniCursor &f)
+{
+	OsCursorPlan plan;
+	if (f.frames.empty() || f.sequence.empty())
+	{
+		plan.why = "no frames";
+		return plan;
+	}
+	for (size_t step = 0; step < f.sequence.size(); ++step)
+	{
+		const int frame = f.sequence[step];
+		if (frame < 0 || size_t(frame) >= f.frames.size())
+		{
+			plan.why = "a step names a frame that does not exist";
+			return plan;
+		}
+		const CursorImage &image = f.frames[size_t(frame)];
+		if (step == 0)
+			plan.hotX = image.hotX, plan.hotY = image.hotY;
+		else if (image.hotX != plan.hotX || image.hotY != plan.hotY)
+		{
+			plan = OsCursorPlan();
+			plan.why = "the animation's frames have different hot spots (an SDL animated cursor has one)";
+			return plan;
+		}
+		plan.frames.push_back(frame);
+		plan.ms.push_back(f.animated() ? f.stepMs(step) : 0);
+	}
+	plan.supported = true;
+	return plan;
 }
 
 } // namespace w3dnative

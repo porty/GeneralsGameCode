@@ -37,7 +37,13 @@ for batch 38, on the worktree branch `t3/native-client-review-fixes` from
 and batch 39 (from the menus into a match: the Generals skirmish crash, the
 fatal-signal report, Arial's metrics for the shim's text, on the worktree
 branch `t3/native-skirmish-crash-fixes` from 11a483d8a with this branch at
-7ec345836 merged in; not pushed, not merged, not reviewed). Read
+7ec345836 merged in; merged into this branch at 9e42c4218; reviewed by
+Fable 5.2, Astra's review running, its fixes not yet made),
+and batch 40 (the headless engine against the W3D engine: the ground
+flattened under a new structure, debris animations and the logic's random
+numbers, every Windows replay's CRCs equal in both engines; on the worktree
+branch `t3/headless-terrain-height-sync` from 9e42c4218; not pushed, not
+merged, not reviewed). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -119,7 +125,15 @@ reads on the logic paths of two replays to frame 112 (a Clang
 MemorySanitizer run, local), heap misuse there (ASan), VC6 for-scope, hash_map
 order, sort ties, the port's own diff against upstream (by `-E -P`, not a
 token-level review), and audio lengths and music completion before the first
-check. See `headless-milestone.md`, batches 15-25.
+check. See `headless-milestone.md`, batches 15-25. Batch 40 excluded the
+headless device layer: `native_w3d_engine` (the real W3D device: terrain
+visual and heights, model bones, draw modules) computes exactly the
+headless engine's CRCs for all 16 replays, from frame 0 to each replay's
+end (7975 CRCs), first mismatch included, after two headless differences
+were fixed (the ground under a new structure was not flattened; a debris
+animation pick drew one logic random number fewer). The fixes changed the
+frame-100/200 pins of two replays, not any first mismatch
+(`headless-milestone.md`, batch 40).
 
 Safety around the retail installs (read-only, never written): on Linux the
 driver runs the engine under bwrap with the file system read-only except
@@ -421,6 +435,26 @@ engine's WM_CLOSE), joins its threads and outlives its devices; a skip
 without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
 llvmpipe grid. Not reviewed.
 
+Batch 40 (branch `t3/headless-terrain-height-sync` from 9e42c4218,
+2026-11-20; `headless-milestone.md`, batch 40): from finding 3 of Fable
+5.2's review of batch 39 (match replays recorded by the W3D client
+mismatched in the headless engine at logic frames 2202 and 3802). The
+headless terrain visual ignored `setRawMapHeight` (TerrainLogic::
+flattenTerrain lowers the ground under every structure a dozer or worker
+places) and answered no terrain tile; it now does what W3DTerrainVisual
+does. The headless stand-in for W3DDebrisDraw was no
+`DebrisDrawInterface`, so an animated debris (a terrorist thrown off a
+combat bike) drew one logic random number fewer than the W3D engine and
+Windows. Both fixed (native-only files); the native recordings play clean
+headless, and every Windows replay gives the same CRCs in both engines to
+its end, which rules out the device layer as the Windows desync's cause
+(every first mismatch unchanged; two replays' frame-100/200 pins changed).
+Tests: two committed W3D-recorded replays (1.6 KB each), each match test's
+recording played headless, two Windows replays compared across the
+engines (`retail_engines_agree.sh`, label `long`). Still different: a map
+with a water grid (`WaveGuide1`), and a headless save does not keep the
+flattened heights. Not reviewed.
+
 Batch 39 (branch `t3/native-skirmish-crash-fixes` from 11a483d8a, 38b
 merged in, 2026-11-20; `headless-milestone.md`, batch 39;
 renderer-backend-design.md, section 13, "From the menus into a match"):
@@ -657,6 +691,14 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 40: see `headless-milestone.md`, batch 40 (GCC and Clang
+ASan+UBSan 166 of 166, GCC -O2 173 of 173 with GL and 142 of 142 without,
+TSan `thread` 8 of 8 three times, default options 94 of 94, 0 skipped
+anywhere, with `--long`; three first runs repeated whole: a load-paced
+arrow-key check, a coverage test killed from outside, a session time
+limit); Windows `-E -P` of all 2035 units of both MinGW trees identical to
+9e42c4218 (a base snapshot); 10 hand mutants of the new code, 8 killed and
+2 equivalent.
 Tests at batch 39: see `headless-milestone.md`, batch 39 (GCC and Clang
 ASan+UBSan 162 of 162, GCC -O2 167 of 167 with GL and 140 of 140 without,
 TSan `thread` 8 of 8 three times, default options 92 of 92, 0 skipped
@@ -1027,8 +1069,9 @@ estimates) are still the best starting scope. Reasonable ordering:
    did not cover it (the comparison script's sandbox and verdicts, the CRC
    pins).
 2. The Windows replay desync. With native and the x87 reference agreeing
-   through frame 111 on two replays, the cause lies in what both GCC builds
-   share: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one
+   through frame 111 on two replays, and (batch 40) the W3D engine and the
+   headless engine agreeing on every CRC of all 16 replays, the cause lies
+   in what both GCC builds share and the device layer does not decide: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one
    replay, which would name the first differing frame and object; without
    one, test the remaining shared candidates one at a time in the reference:
    VC6's code generation for the logic's float expressions (register

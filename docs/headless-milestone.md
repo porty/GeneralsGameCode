@@ -7250,3 +7250,233 @@ touches logic: the QuotedPrintable shadow changes map display names only).
 - The glyphs are still the 5 x 9 bitmap font's (scaled): TrueType with the
   Liberation fonts is the next step for the look (above, "Fonts").
 - Next: renderer-backend-design.md, section 13, "Next step".
+
+## Batch 40: the headless engine against the W3D engine (2026-11-20)
+
+On the worktree branch `t3/headless-terrain-height-sync`, from 9e42c4218
+(batch 39 merged into `port/64bit-review-fixes`). Prompted by finding 3 of
+Fable 5.2's review of batch 39: match replays recorded by the W3D client
+did not play back in the headless engine (`retail.sh zh
+native_headless_engine ROOT replay-file REP`: "first CRC mismatch seen at
+logic frame 2202" in one Zero Hour match, 3802 in another, a third clean),
+while the W3D engine played them clean; at frame 2200 every object
+position was equal and only the ground under the newest structure
+(`Demo_GLAArmsDealer`) differed. The question for this batch: is the
+long-standing Windows replay desync (the first check of all 16
+`GeneralsReplays` replays) the same defect class? Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 4dd6c7192 | The headless terrain visual's `setRawMapHeight` / `getRawMapHeight` on the logic height map, as `W3DTerrainVisual` |
+| 4abcfffe9 | Its `getTerrainTile` from the logic height map; `native_headless_map` checks the terrain visual |
+| 81e6efb8c | `native_retail_zh_flatten_replay_{2202,3802}` (two W3D-recorded matches, 1.6 KB each), `native_retail_{zh,generals}_w3d_match_replay` (each match test's own recording played headless) |
+| 75d827c62 | The Windows replay CRC pins: frames 100 and 200 of two replays |
+| 4f3300d98 | The headless stand-in for `W3DDebrisDraw` is a `DebrisDrawInterface`, as `W3DDebrisDraw` |
+| b90aec21c | `native_retail_{zh,generals}_engines_agree` (`retail_engines_agree.sh`): a Windows replay to its end in both engines, every CRC equal |
+| aa0b85cc7 | A `NativeCliff` patch in the synthetic map (the tile check at a non-symmetric point) |
+| (docs) | This record, the handoff, platform status |
+
+### The ground under a new structure
+
+`TerrainLogic::flattenTerrain` (Core, shared) runs when a dozer or worker
+places a structure (`DozerAIUpdate::construct`, `WorkerAIUpdate`; in Zero
+Hour also a structure an object creation list makes): it averages the
+ground under the footprint and lowers each grid height there (a 3 x 3
+stamp per sample) through `TheTerrainVisual->setRawMapHeight`;
+`createCraterInTerrain` (a script action) reads and lowers through
+`getRawMapHeight` / `setRawMapHeight`. `W3DTerrainVisual::setRawMapHeight`
+writes the logic height map (only lowering: "prevent scissoring with
+roads"), which is the map `TerrainLogic::getGroundHeight` reads in the W3D
+device (`BaseHeightMapRenderObjClass` holds the same map: without
+`DO_SEISMIC_SIMULATIONS`, which nothing defines, there is no separate
+client map). The headless `NullTerrainVisual` (HeadlessGameEngine.cpp,
+native-only) ignored the call and answered 0: the headless engine kept the
+unflattened ground, and every later ground height, normal and terrain
+alignment on that footprint differed from the W3D engine's (and Windows').
+Now it does what `W3DTerrainVisual` does (the border offset, lower only).
+
+The audit of the other `TerrainVisual` virtuals the logic reaches: 
+`getTerrainTile` (BuildAssistant's `RestrictConstruction` check, which the
+AI's placement and the construct order use) answered no tile; now the
+logic height map's tile class as `W3DTerrainVisual` (the retail INI has no
+terrain type with `RestrictConstruction = Yes`, so no retail CRC changes).
+`getWaterGridHeight` answers no grid: the W3D device's grid comes from its
+water render object, which animates the grid in the client's update; a map
+enables it with a waypoint named `WaveGuide1` (TerrainLogic::loadMap).
+Not ported (no replay here uses one; the retail maps are compressed inside
+the BIG files, so which ones do was not checked): the headless engine and
+the W3D engine differ on such a map. The rest (water transforms and
+clamps, bibs, props, shoreline and track detail, skybox) only feed the
+renderer. A save written by the headless engine does not hold the heights
+(`W3DTerrainVisual::xfer`'s version 2 block; the headless one is the base
+class's): flattened ground is lost by a headless save and load (save games
+are a later item, handoff "Suggested next steps").
+
+### The second difference: debris animations and the logic's random numbers
+
+With the ground fixed, every Windows replay played to its end in both
+engines (`native_w3d_engine` took about as long as the headless engine, a
+minute or two per replay at -O2) gave the same CRCs, except Zero Hour's
+`15-07-24_2v2v2_Emkill...`: equal through frame 5700, different from 5800
+on. Object dumps (`--dump-objects-at`) in both engines, frame by frame:
+equal at 5789; at 5790 only the yaw of `GenericDebris` 481 differed
+(1.563 rad headless, -1.323 W3D), the debris of a terrorist thrown off a
+combat bike (`OCL_TerroristFlyingOffBikeDeathStart`: `CreateDebris` with an
+`AnimationSet`, `RANDOM_FORCE INHERIT_VELOCITY`, `OrientInForceDirection`).
+`GenericObjectCreationNugget::doStuffToObj` picks the animation set with
+`GameLogicRandomValue` only when the debris' draw module is a
+`DebrisDrawInterface`. `W3DDebrisDraw` is one; the headless stand-in under
+that name (HeadlessDrawModules.cpp) was not, so the headless engine drew
+one random number fewer than the W3D engine (and Windows) per such debris,
+and the random force, hence the yaw, came from the next number; everything
+after it parted. Now the stand-in is a `DebrisDrawInterface` (the model and
+animation names are dropped). The other draw-module interfaces the logic
+asks for: `LaserDrawInterface` (already answered: the template width),
+`RopeDrawInterface` (parameters handed to the client only, no logic
+state).
+
+### The replays now
+
+| Replays | Before (9e42c4218) | After |
+| --- | --- | --- |
+| Native, recorded by the W3D client (Fable's five: three Zero Hour matches, one Generals match, the stretched-window run) | Zero Hour: first mismatch at frames 2202 and 3802 in two matches; the rest clean | All five play clean in the headless engine (5406 / 5406 frames, 55 CRCs; the stretched run 1085 frames) |
+| Windows, `GeneralsReplays` (14 Zero Hour 1.04 mismatching at 112, the Golden replay at 113; Generals 1.08 at 112 and the 1v1v1v1v1v1 at 166) | First mismatch at the first recorded check; the headless and the W3D engine equal at frames 0 and 100 for 14 of the 16, different at 100 for `15-07-24_2v2v2_Emkill` and Generals' `10-54-36_2v4` | First mismatch unchanged for all 16 (same frame, same native CRC as the W3D engine's); every CRC of every replay to its end equal in both engines (7975 CRCs: 5628 Zero Hour, 2347 Generals) |
+
+So the terrain lead is not the Windows cause. Evidence at the first check
+(`--dump-objects-at 100`, every `object:` and `align:` line):
+
+- `00-31-22_2v2_Derky` (1736 lines): the fix changes 2 lines, the normals
+  under two `Tank_ChinaBarracks` the AI placed before frame 100 (their
+  ground heights and every position the same), and the frame-100 CRC stays
+  0xD9C721A5, the pinned value; the fixed headless dump equals the W3D
+  engine's line for line. The recorded Windows CRC of that check differs
+  from both.
+- `15-07-24_2v2v2_Emkill` (350 lines): the fix changes 4 lines, the ground
+  heights and normals of four barracks (`SupW_AmericaBarracks` x2,
+  `Slth_GLABarracks`, `Infa_ChinaBarracks`), and the frame-100 CRC
+  (0xDFF456EB -> 0x93513B91); fixed headless equals W3D, line for line; the
+  Windows recording mismatches at frame 112 either way.
+
+What this rules out for the Windows desync: the headless device layer as a
+whole for these replays. `native_w3d_engine` runs the real W3D device
+(W3DTerrainVisual, W3DTerrainLogic's heights through
+`BaseHeightMapRenderObjClass`, W3DModelDraw with real bones, the W3D draw
+modules, the water and bridge buffers), and it computes, for all 16
+replays, exactly the CRCs the headless engine computes, from frame 0 to
+each replay's end, first mismatch included. What remains is what both
+native engines share: the engine code as compiled by GCC/Clang with
+libstdc++ and glibc (the handoff's list: VC6 code generation, the CRT's
+transcendental functions, STLport behaviour, map-load items), not the
+device layer. The pins at frames 0/100/200 cannot be extended to later
+frames as a match: no replay passes its first check.
+
+### Tests
+
+- `native_headless_map` (every tree): the terrain visual names the tile
+  under a point (the synthetic map now has a `NativeCliff` patch; the
+  mirrored point is grass), `getRawMapHeight` reads the logic map without
+  the border, `setRawMapHeight` lowers and never raises, the terrain
+  logic's ground follows. At 9e42c4218: 4 checks fail; at 4dd6c7192 the
+  tile check.
+- `native_retail_zh_flatten_replay_2202`, `_3802` (every tree with the
+  retail data; about 20 s under ASan): the two diverging matches as
+  committed fixtures, `Tests/Native/Data/zh_flatten_replay_*.rep`,
+  1.6 KB each: the recordings without their 5406 per-frame
+  `MSG_SET_REPLAY_CAMERA` messages (the logic hands those to the camera;
+  the last one kept so the playback runs to frame 5406), commands and
+  native CRCs, no asset data; the stripped and the full recording give the
+  same 55 CRCs in both engines. At 9e42c4218 (ASan tree): "first CRC
+  mismatch seen at logic frame 2202" / "3802".
+- `native_retail_{zh,generals}_w3d_match_replay` (trees with the W3D
+  client): the newest replay under the match test's root (its fixture)
+  played by the headless engine, no mismatch. The match's faction and start
+  position are random, so on its own this is not a fail-first test (two of
+  Fable's three Zero Hour recordings failed at 9e42c4218); it guards the
+  next difference of this kind.
+- `native_retail_{zh,generals}_engines_agree` (label `long`; W3D trees
+  without ASan, as the Windows replay tests): `retail_engines_agree.sh`
+  plays Zero Hour's `15-07-24_2v2v2_Emkill` / Generals' `10-54-36_2v4` to
+  their ends in both engines and requires every CRC equal (856 and 567;
+  about 2.5 and 2 minutes at -O2). With the headless device at 9e42c4218
+  both differ from frame 100 on; without the debris interface Zero Hour's
+  from frame 5800 on.
+- The Windows replay pins (`retail_windows_replays_{zh,generals}_crcs.txt`):
+  frames 100 and 200 of `15-07-24_2v2v2_Emkill` (0x93513B91, 0x916139DD)
+  and `10-54-36_2v4` (0xE1F684E6, 0x5EA7E503) changed, the W3D engine's
+  values; the other 14 replays keep every pin. The new values held in the
+  -O2 trees (GL on and off, both games) and in the default tree's debug
+  build (Zero Hour; Generals is off there); the ASan trees do not run the
+  Windows replays, so Clang did not check them.
+
+Hand mutants (judged by `native_headless_map`, ASan tree): the comparison
+`>` as `!=` (raises), the border left out of the set (x and y), the set
+doing nothing, the get answering 0, the border left out of the get's y,
+no tile, x and y swapped in the tile lookup (survived until the
+`NativeCliff` patch): 7 killed. `>=` for `>` survives: equivalent (an
+equal height is a no-op). The debris interface: answered by no module
+(the pre-fix code) killed by `native_retail_zh_engines_agree`; answered by
+every null draw module survives: equivalent with retail data (`CreateDebris`
+always makes `GenericDebris`, whose only draw module is `W3DDebrisDraw`).
+
+### Windows text
+
+Changed for Windows: nothing. The code is in native-only files
+(HeadlessGameEngine.cpp and HeadlessDrawModules.cpp of the headless
+device layer, which only Tests/Native's cmake builds), Tests/Native and
+docs; none of the changed files is a unit or include of either MinGW tree.
+Checked with the snapshot method (handoff, "Windows text"): every unit of
+the main checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel`
+release; their compile commands, response files and rewritten PCH
+headers), preprocessed (`-E -P`, `__TIME__` and `__DATE__` fixed) once with
+the source root swapped for a `git archive` of 9e42c4218 and once for this
+worktree at aa0b85cc7, the roots replaced before hashing: debug 2035 units,
+release 2035, none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three
+runs) at aa0b85cc7 in trees made from the presets with batch 37's options,
+at most two at a time, each deleted after its run; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j8`;
+HOME, XDG_* and TMPDIR in build/b40-runs/home; the retail installs named by
+`RTS_RETAIL_*_DIR` and only read. The label `display` is left out.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 166 of 166 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 166 of 166 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 173 of 173 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 142 of 142 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 94 of 94 | 0 | 0 |
+
+Four tests more than batch 39 in the sanitizer trees (the two flatten
+replays, the two match replays), six in the -O2 GL tree (also the two
+engines-agree tests), two with GL off and in the default tree (the
+flatten replays). Three runs needed a second go, the reruns whole: the GCC
+ASan tree's first run (beside the -O2 tree's matrix and the 4-job Windows
+text check) failed `native_retail_generals_w3d_frame_300`'s arrow-key
+check (the camera still moving 5 frames after the release: the scroll is
+paced by the wall clock; the test alone passed three times, the whole
+matrix again 166 of 166); the default tree's first run was stopped by
+the session's 30-minute limit for a background command (92 tests passed,
+none failed; rerun whole); the GL-off tree's first run had
+`native_retail_generals_coverage` killed by a signal from outside between
+two maps (every map before it passed; no core, nothing in the test's
+output; the rerun 142 of 142). Neither test runs code this batch changed.
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- The Windows desync stays where it was: the first check of every
+  `GeneralsReplays` replay. With the device layer excluded, the next step
+  is the handoff's item 2 (a VC6 build's per-frame CRC or word dump of one
+  replay, or the remaining shared candidates one at a time in the x87
+  reference).
+- A map with a water grid (`WaveGuide1`) still differs between the engines
+  (the headless engine has no grid water); the heights are not in a
+  headless save. `native_retail_*_w3d_match_replay` and the engines-agree
+  tests would see the next difference of this kind on the maps they play.

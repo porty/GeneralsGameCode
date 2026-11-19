@@ -110,9 +110,21 @@ BuildMultiIniFieldProc fieldParseFor(const char *name)
 	return isLaserDraw(name) ? NullDrawModuleData::buildLaserFieldParse : NullDrawModuleData::buildFieldParse;
 }
 
+Bool isDebrisDraw(const char *name)
+{
+	return strcmp(name, "W3DDebrisDraw") == 0;
+}
+
 // A draw module that draws nothing; its name key is the W3D module's name. As
-// W3DLaserDraw it answers LaserUpdate's getLaserTemplateWidth.
-class NullDraw : public DrawModule, public LaserDrawInterface
+// W3DLaserDraw it answers LaserUpdate's getLaserTemplateWidth. As
+// W3DDebrisDraw it is a DebrisDrawInterface, as W3DDebrisDraw is: an object
+// creation list's CreateDebris with an AnimationSet picks the animation with
+// the logic's random generator only when the debris' draw module is one
+// (GenericObjectCreationNugget::doStuffToObj), so without it the headless
+// engine drew one random number fewer than the W3D engine per such debris
+// (a terrorist thrown off a combat bike: batch 40). The model and the
+// animations are only kept by a renderer; here they are dropped.
+class NullDraw : public DrawModule, public LaserDrawInterface, public DebrisDrawInterface
 {
 	// The W3D draw modules' pool sizes (GameMemoryInitPools) apply; W3DDefaultDraw's
 	// pool name is free natively, as the W3D class is not linked (W3DModelDraw's
@@ -151,6 +163,11 @@ public:
 	virtual void reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPos, Real oldAngle) override {}
 	virtual void reactToGeometryChange() override {}
 
+	virtual DebrisDrawInterface* getDebrisDrawInterface() override { return isDebris() ? this : nullptr; }
+	virtual const DebrisDrawInterface* getDebrisDrawInterface() const override { return isDebris() ? this : nullptr; }
+	virtual void setModelName(AsciiString name, Color color, ShadowType t) override {}
+	virtual void setAnimNames(AsciiString initial, AsciiString flying, AsciiString finalAnim, const FXList* finalFX) override {}
+
 	virtual LaserDrawInterface* getLaserDrawInterface() override { return isLaser() ? this : nullptr; }
 	virtual const LaserDrawInterface* getLaserDrawInterface() const override { return isLaser() ? this : nullptr; }
 	// W3DLaserDraw::getLaserTemplateWidth.
@@ -163,6 +180,10 @@ protected:
 	Bool isLaser() const
 	{
 		return isLaserDraw(kW3DDrawModuleNames[static_cast<const NullDrawModuleData *>(getModuleData())->m_nameIndex]);
+	}
+	Bool isDebris() const
+	{
+		return isDebrisDraw(kW3DDrawModuleNames[static_cast<const NullDrawModuleData *>(getModuleData())->m_nameIndex]);
 	}
 	virtual void crc( Xfer *xfer ) override { DrawModule::crc( xfer ); }
 	// As the W3D draw modules: a version, then the base module.

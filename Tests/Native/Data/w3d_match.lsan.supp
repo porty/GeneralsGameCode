@@ -1,0 +1,14 @@
+# LeakSanitizer: engine leaks the native client's menu-to-match runs reach
+# (native_retail_*_w3d_match / _w3d_campaign, batch 39), appended to
+# render_backend_gl.lsan.supp for those tests only. Both are in code shared by
+# both games and every platform (Windows' memory pools hide them); neither is
+# native or 64-bit specific.
+#
+# AIStateMachine::clear sets m_goalSquad to null without deleteInstance (both
+# games' AIStates.cpp): a squad made by setGoalTeam (a script's attack on a
+# team, the campaign's AI) leaks when the machine is cleared.
+leak:AIStateMachine::setGoalTeam
+# W3DShroud::init called a second time without W3DShroud::reset (leaving a
+# match for the shell map: engine_main.cpp's kShellMapAssertions, "ReAcquire
+# of existing shroud textures") overwrites its fog buffers.
+leak:W3DShroud::init

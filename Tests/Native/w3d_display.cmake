@@ -20,6 +20,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp CONTENT "${rts_ubsan_renderer}${rts_ubsan_client}" @ONLY)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp)
+ # The menu-to-match runs' leak suppressions: the GL stack's and two engine
+ # leaks (Data/w3d_match.lsan.supp), one file (LeakSanitizer reads one).
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp rts_lsan_gl)
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp rts_lsan_match)
+ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp CONTENT "${rts_lsan_gl}${rts_lsan_match}" @ONLY)
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp
+  ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
+ set(rts_w3d_match_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp:print_suppressions=0")
  set(rts_w3d_client_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
 
  set(rts_w3d_games zh)
@@ -135,7 +143,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match init --frames 300)
   set_tests_properties(native_retail_${game}_w3d_match PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
-   ENVIRONMENT "RTS_W3D_MATCH=skirmish;${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   ENVIRONMENT "RTS_W3D_MATCH=skirmish;${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # The same into the USA campaign's first mission (SOLO PLAY, USA, MEDIUM;
+  # no briefing movie natively), 1800 logic frames of its opening, then out.
+  add_test(NAME native_retail_${game}_w3d_campaign
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_campaign init --frames 300)
+  set_tests_properties(native_retail_${game}_w3d_campaign PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "RTS_W3D_MATCH=campaign;${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   # The playable client itself (Tests/Native/tools/native_client.sh): from the
   # install, read-only, user data in a scratch directory below the build
   # tree; 600 frames (the main menu), the engine's screenshot at frame 500,

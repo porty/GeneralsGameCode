@@ -333,6 +333,10 @@ const char *const kRetailAssertions[] = {
 	// digit (the 0 seen by the W3D client's skirmish from the menus, batch 39).
 	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority1')",
 	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority0')",
+	// AudioManager::shouldPlayLocally: Speech.ini's CameraRadioChatter (played by
+	// the USA campaign's first mission) has "Type = ui" and no player
+	// restriction (batch 39, the W3D client's campaign start).
+	"No player restrictions specified for 'CameraRadioChatter'",
 #endif
 };
 // The main menu's shell maps (the driver's init mode with the W3D client,
@@ -346,6 +350,14 @@ const char *const kRetailAssertions[] = {
 const char *const kShellMapAssertions[] = {
 	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
 	"checkfortransitionsnum is > 20",
+	// Leaving a match for the shell map (batch 39, checkMatch): after the
+	// game's terrain reset the tactical view's update still changes the terrain
+	// draw size once (HeightMapRenderObjClass::setTerrainDrawSize: the shroud
+	// reset and initialized again for the old map), and the shell map's load
+	// then initializes the shroud without a reset (W3DShroud::init's check; its
+	// fog buffers of the first init leak: Data/w3d_match.lsan.supp). Shared
+	// code, nothing native in the sequence; not compared with Windows.
+	"ReAcquire of existing shroud textures",
 };
 bool s_menuRun = false;
 int s_shellMapAssertions = 0;

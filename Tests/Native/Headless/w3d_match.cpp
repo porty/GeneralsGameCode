@@ -179,6 +179,8 @@ void clickAt(int x, int y, Uint8 button = SDL_BUTTON_LEFT)
 	frames(2);
 }
 
+bool settled();
+
 /// Engine frames until WINDOW lies inside the screen (the control bar slides
 /// in from below after a map loads); its centre then.
 ICoord2D onScreenCentre(GameWindow *window)
@@ -205,6 +207,11 @@ bool clickNamed(const char *name)
 	}
 	const ICoord2D c = centreOf(w);
 	note(fmt("click on %s at (%d, %d)", name, c.x, c.y));
+	// Hovered first until the menus' transitions end (hovering a faction
+	// button starts its logo's; a click meanwhile is ignored, as for a player).
+	pushMotion(float(c.x), float(c.y));
+	frames(2);
+	framesUntilSeconds([] { return settled(); }, 5.0);
 	clickAt(c.x, c.y);
 	return true;
 }
@@ -540,12 +547,32 @@ void playSkirmish(int &waited)
 	}
 }
 
-/// Out of the match by the control bar's OPTIONS, EXIT GAME and its
-/// confirmation, the score screen's CONTINUE: the main menu again.
+void pushKey(SDL_Scancode scancode, bool down)
+{
+	SDL_Event e = {};
+	e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+	e.key.windowID = windowId();
+	e.key.scancode = scancode;
+	e.key.key = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
+	e.key.down = down;
+	SDL_PushEvent(&e);
+}
+
+/// Out of the match by the control bar's OPTIONS (or ESC while the bar is
+/// hidden: a mission's opening cinematic), EXIT GAME and its confirmation;
+/// then the score screen's OK (a skirmish's: back to the skirmish setup,
+/// whose BACK returns to the main menu) or the main menu directly.
 bool leaveMatch(int &waited)
 {
-	if (!clickNamed("ControlBar.wnd:ButtonOptions"))
-		return check(false, "the control bar's OPTIONS is shown"), false;
+	if (shownNamed("ControlBar.wnd:ButtonOptions"))
+		clickNamed("ControlBar.wnd:ButtonOptions");
+	else
+	{
+		note("the control bar is hidden: ESC");
+		pushKey(SDL_SCANCODE_ESCAPE, true);
+		frames(2);
+		pushKey(SDL_SCANCODE_ESCAPE, false);
+	}
 	const bool menu = framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonExit") || shownNamed("QuitNoSave.wnd:ButtonExit"); },
 		60.0, &waited);
 	check(menu, fmt("OPTIONS shows the in-game menu (%d frame(s))", waited));
@@ -562,27 +589,59 @@ bool leaveMatch(int &waited)
 	frames(5);
 	if (!clickNamed("QuitMessageBox.wnd:ButtonYes"))
 		clickNamed("MessageBox.wnd:ButtonYes");
-	const bool score = framesUntilSeconds([] {
-		return (shownNamed("ScoreScreen.wnd:ButtonContinue") || shownNamed("ScoreScreen.wnd:ButtonOk")) && settled();
-	}, 300.0, &waited);
-	check(score, fmt("YES leaves the game: the score screen (%s on top; game mode %d; %d frame(s))", topScreen().c_str(),
+	const auto mainMenu = [] { return shownNamed("MainMenu.wnd:ButtonExit") && settled(); };
+	const auto scoreScreen = [] { return (shownNamed("ScoreScreen.wnd:ButtonContinue") || shownNamed("ScoreScreen.wnd:ButtonOk")) && settled(); };
+	const bool left = framesUntilSeconds([&] { return scoreScreen() || mainMenu(); }, 300.0, &waited);
+	check(left, fmt("YES leaves the game: the score screen or the main menu (%s on top; game mode %d; %d frame(s))", topScreen().c_str(),
 		int(TheGameLogic->getGameMode()), waited));
-	if (!score)
+	if (!left)
 		return false;
-	frames(10);
-	// A skirmish's score screen has OK (CONTINUE is multiplayer's): back to
-	// the skirmish setup, whose BACK returns to the main menu.
-	if (!clickNamed("ScoreScreen.wnd:ButtonOk"))
-		clickNamed("ScoreScreen.wnd:ButtonContinue");
-	const bool setup = framesUntilSeconds([] { return shownNamed("SkirmishGameOptionsMenu.wnd:ButtonBack") && settled(); }, 300.0, &waited);
-	check(setup, fmt("the score screen's OK returns to the skirmish setup (%s on top; %d frame(s))", topScreen().c_str(), waited));
-	if (!setup)
-		return false;
-	frames(10);
-	clickNamed("SkirmishGameOptionsMenu.wnd:ButtonBack");
-	const bool main = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonExit") && settled(); }, 300.0, &waited);
-	check(main, fmt("its BACK returns to the main menu (%s on top; %d frame(s))", topScreen().c_str(), waited));
+	if (scoreScreen())
+	{
+		frames(10);
+		if (!clickNamed("ScoreScreen.wnd:ButtonOk"))
+			clickNamed("ScoreScreen.wnd:ButtonContinue");
+		const auto setup = [] { return shownNamed("SkirmishGameOptionsMenu.wnd:ButtonBack") && settled(); };
+		const bool next = framesUntilSeconds([&] { return setup() || mainMenu(); }, 300.0, &waited);
+		check(next, fmt("the score screen's OK returns to the skirmish setup or the main menu (%s on top; %d frame(s))", topScreen().c_str(),
+			waited));
+		if (!next)
+			return false;
+		if (setup())
+		{
+			frames(10);
+			clickNamed("SkirmishGameOptionsMenu.wnd:ButtonBack");
+		}
+	}
+	const bool main = framesUntilSeconds(mainMenu, 300.0, &waited);
+	check(main, fmt("the main menu again (%s on top; %d frame(s))", topScreen().c_str(), waited));
 	return main;
+}
+
+/// From the main menu into the USA campaign's first mission at the medium
+/// difficulty: SOLO PLAY, USA, MEDIUM. (No briefing movie natively: no Bink.)
+bool startCampaign(int &waited)
+{
+	if (!clickNamed("MainMenu.wnd:ButtonSinglePlayer"))
+		return check(false, "SOLO PLAY is shown"), false;
+	const bool solo = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonUSA") && settled(); }, 120.0, &waited);
+	check(solo, fmt("SOLO PLAY shows the USA campaign (%d frame(s))", waited));
+	if (!solo || !clickNamed("MainMenu.wnd:ButtonUSA"))
+		return false;
+	// (Not "settled": the group's type-text transition of "Select Difficulty"
+	// reports finished only for a text of 30 characters or more, so the
+	// handler never finishes here; the buttons take clicks meanwhile.)
+	const bool difficulty = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonMedium"); }, 120.0, &waited);
+	check(difficulty, fmt("USA shows the difficulty buttons (%d frame(s))", waited));
+	if (!difficulty || !clickNamed("MainMenu.wnd:ButtonMedium"))
+		return false;
+	const bool loaded = framesUntilSeconds([] {
+		return TheGameLogic->isInGame() && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && !TheGameLogic->isLoadingMap()
+			&& TheGameLogic->getFrame() > 0;
+	}, 900.0, &waited);
+	check(loaded, fmt("MEDIUM loads the campaign's first mission \"%s\" (game mode %d, loading %d; %d frame(s))",
+		TheGlobalData->m_mapName.str(), int(TheGameLogic->getGameMode()), int(TheGameLogic->isLoadingMap()), waited));
+	return loaded;
 }
 
 } // namespace
@@ -604,18 +663,20 @@ int checkMatch(const char *kind)
 	if (!ready)
 		return s_failures;
 	const std::string what = kind ? kind : "skirmish";
-	if (what != "skirmish")
+	if (what != "skirmish" && what != "campaign")
 	{
-		check(false, "RTS_W3D_MATCH names a known match kind (skirmish): " + what);
+		check(false, "RTS_W3D_MATCH names a known match kind (skirmish, campaign): " + what);
 		return s_failures;
 	}
-	if (!startSkirmish(waited))
+	if (!(what == "skirmish" ? startSkirmish(waited) : startCampaign(waited)))
 		return s_failures;
 	const UnsignedInt startFrame = TheGameLogic->getFrame();
-	playSkirmish(waited);
-	// More logic: a few minutes of game time in all (30 logic frames a second).
+	if (what == "skirmish")
+		playSkirmish(waited);
+	// More logic: a few minutes of game time in all (30 logic frames a second;
+	// a mission: its opening).
 	const char *env = std::getenv("RTS_W3D_MATCH_LOGIC_FRAMES");
-	const UnsignedInt total = env ? UnsignedInt(std::strtoul(env, nullptr, 10)) : 5400u;
+	const UnsignedInt total = env ? UnsignedInt(std::strtoul(env, nullptr, 10)) : what == "skirmish" ? 5400u : 1800u;
 	const UnsignedInt played = TheGameLogic->getFrame() - startFrame;
 	if (played < total)
 	{

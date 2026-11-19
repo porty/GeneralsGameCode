@@ -1,0 +1,9 @@
+# The Generals USA campaign's first mission from the menus (native_retail_generals_w3d_campaign,
+# lsan_expect.py; batch 39b): the engine leaks LeakSanitizer reports under each suppression of
+# w3d_match.lsan.supp, exactly ("TEMPLATE COUNT BYTES"; GCC ASan, x86-64).
+# 18 squads (AIStateMachine::clear drops m_goalSquad without deleteInstance) and the vector of
+# each: 36 records.
+AIStateMachine::setGoalTeam 36 1440
+# The shroud's fog buffer of W3DShroud::init's first initialization, overwritten by its second
+# (leaving the mission for the shell map).
+W3DShroud::init 1 15000

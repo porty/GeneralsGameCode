@@ -1,0 +1,4 @@
+# The Zero Hour USA campaign's first mission from the menus (native_retail_zh_w3d_campaign,
+# lsan_expect.py; batch 39b): neither engine leak of w3d_match.lsan.supp occurs (the shroud is
+# not initialized twice when Zero Hour leaves the mission, no squad is dropped in its first
+# 1800 logic frames). Any use of those suppressions fails the test.

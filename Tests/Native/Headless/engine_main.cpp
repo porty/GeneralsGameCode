@@ -367,12 +367,17 @@ const char *const kRetailAssertions[] = {
 //   module) is immobile and attacking; each unit and frame reported.
 // - W3DShroud::init's check (batch 39: leaving a match for the shell map,
 //   checkMatch): after the game's terrain reset the tactical view's update
-//   changes the terrain draw size once more (setTerrainDrawSize: the shroud
-//   reset and initialized again for the old map), and the shell map's load
-//   then initializes it without a reset (its fog buffers of the first
+//   changes the terrain draw size once more (W3DView::updateTerrain calling
+//   setTerrainDrawSize, an upstream tweak of 31/12/2025, "Increases visible
+//   terrain area when lowering the camera pitch": the shroud reset and
+//   initialized again for the old map), and the shell map's load then
+//   initializes it without a reset (its fog buffers of the first
 //   initialization leak: Data/w3d_match.lsan.supp). Shared code, nothing
-//   native in the sequence; not compared with a Windows debug build. Pinned:
-//   raised while a map loads.
+//   native in the sequence; not compared with a Windows debug build. Pinned
+//   (batch 39b, after the review): the message of W3DShroud.cpp's init
+//   exactly (its ReAcquireResources' "ReAcquire of existing shroud texture"
+//   is another site and not allowed), raised while the shell map loads (game
+//   mode GAME_SHELL), at most once for each match checkMatch left.
 const char *const kShellMapAssertions[] = {
 	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
 	"checkfortransitionsnum is > 20",
@@ -481,11 +486,18 @@ bool shellMapPin(const char *message)
 	}
 	if (std::strstr(message, kShellMapAssertions[2]))
 	{
-		// The shroud initialized twice: only while a map loads (the shell
-		// map's, after a match was left: checkMatch).
-		if (!TheGameLogic->isLoadingMap())
+		// The shroud initialized twice: W3DShroud::init's message exactly, only
+		// while the shell map loads after a match was left (checkMatch), once
+		// per match left.
+		const char *text = std::strstr(message, "ASSERTION FAILURE: ");
+		text = text ? text + std::strlen("ASSERTION FAILURE: ") : message;
+		const int left = w3dframe::matchesLeft();
+		if (std::strcmp(text, kShellMapAssertions[2]) != 0 || !TheGameLogic->isLoadingMap()
+			|| TheGameLogic->getGameMode() != GAME_SHELL || s_shellMapShroud >= left)
 		{
-			std::printf("engine: shell map: frame %u: the shroud's second initialization outside a map's load\n", frame);
+			std::printf("engine: shell map: frame %u: the shroud assertion not traced: \"%s\" (loading a map %d, game mode %d, "
+				"%d allowed before for %d match(es) left)\n", frame, text, int(TheGameLogic->isLoadingMap()),
+				int(TheGameLogic->getGameMode()), s_shellMapShroud, left);
 			return false;
 		}
 		++s_shellMapShroud;
@@ -3122,6 +3134,20 @@ int main(int argc, char **argv)
 			s_unexpectedAssertions = unexpected;
 			std::printf("engine: %s the shell map pins refuse the state machine's assertion outside any unit's update\n", refused ? "ok   " : "FAIL:");
 			frameFailures += refused ? 0 : 1;
+			// The shroud's pin (batch 39b): W3DShroud.cpp's other site, and the
+			// init's own message outside the shell map's load, are refused.
+			for (const char *other : { "ASSERTION FAILURE: ReAcquire of existing shroud texture",
+					 "ASSERTION FAILURE: ReAcquire of existing shroud textures" })
+			{
+				const int before = s_unexpectedAssertions, shroud = s_shellMapShroud;
+				crashHandler(other);
+				const bool no = s_unexpectedAssertions == before + 1 && s_shellMapShroud == shroud;
+				s_assertions = assertions;
+				s_unexpectedAssertions = unexpected;
+				std::printf("engine: %s the shell map pins refuse \"%s\" (the driver's self-test: outside the shell map's load)\n",
+					no ? "ok   " : "FAIL:", other);
+				frameFailures += no ? 0 : 1;
+			}
 		}
 		if (s_shellMapAssertions != 0)
 		{

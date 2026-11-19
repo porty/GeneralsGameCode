@@ -27,8 +27,35 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp CONTENT "${rts_lsan_gl}${rts_lsan_match}" @ONLY)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
- set(rts_w3d_match_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp:print_suppressions=0")
+ set(rts_w3d_match_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp:print_suppressions=1")
  set(rts_w3d_client_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
+ # Every variable the W3D engine's tests read (checkMatch's, the frame and
+ # menu tests'), pinned per test (batch 39b, Fable's review: an ambient
+ # RTS_W3D_MATCH_LOGIC_FRAMES or RTS_W3D_MATCH changed the tests): the ones a
+ # test names set, every other one unset (ENVIRONMENT_MODIFICATION, applied
+ # after ENVIRONMENT).
+ set(rts_w3d_test_vars RTS_W3D_MATCH RTS_W3D_MATCH_LOGIC_FRAMES RTS_W3D_MATCH_FACTIONS RTS_W3D_MATCH_STARTS RTS_W3D_MATCH_SEED
+  RTS_W3D_MATCH_DROP RTS_W3D_MATCH_STOP_ON_FAILURE RTS_W3D_MATCH_LOCKSTEP RTS_W3D_MATCH_CLIENT_FRAMES RTS_W3D_MATCH_FIRST_FRAME
+  RTS_W3D_MATCH_CRC_FILE RTS_W3D_MATCH_WINDOW RTS_W3D_OPTIONS_INI RTS_W3D_SHOWN_WINDOW RTS_W3D_MINIMIZE_AT RTS_W3D_FRAME_REFERENCE
+  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES)
+ function(rts_w3d_test_env test)
+  set(mods)
+  foreach(var ${rts_w3d_test_vars})
+   set(found FALSE)
+   foreach(arg ${ARGN})
+    if(arg MATCHES "^${var}=(.*)$")
+     set(found TRUE)
+     set(value "${CMAKE_MATCH_1}")
+    endif()
+   endforeach()
+   if(found)
+    list(APPEND mods "${var}=set:${value}")
+   else()
+    list(APPEND mods "${var}=unset:")
+   endif()
+  endforeach()
+  set_property(TEST ${test} PROPERTY ENVIRONMENT_MODIFICATION ${mods})
+ endfunction()
 
  set(rts_w3d_games zh)
  if(RTS_BUILD_GENERALS)
@@ -94,8 +121,36 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_client_${game} ${p}_gameengine)
   rts_native_game_version(native_client_${game} ${game})
-  # (Exported symbols: the fatal-signal report's backtrace names functions.)
+  # (Exported symbols: the fatal-signal report's backtrace names functions.
+  # Only the C++ ones, batch 39b: client_exports.map.)
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)
+  target_link_options(native_client_${game} PRIVATE
+   "-Wl,--version-script=${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map")
+  set_property(TARGET native_client_${game} APPEND PROPERTY LINK_DEPENDS
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map)
+  if(game STREQUAL "zh")
+   # The fatal-signal report itself (batch 39b; fatal_signal.cpp): each case
+   # in a child process: the signals' and faults' reports, the re-fault for
+   # the core's siginfo (ptrace), stack overflows on the main thread, on a
+   # thread of the shim's CreateThread and on one with the native thread
+   # hooks, a closed and a full stderr pipe, the malloc arena and the
+   # dynamic loader's lock held by another thread (the watchdog).
+   add_library(native_fatal_signal_block MODULE fatal_signal_block.cpp)
+   add_executable(native_fatal_signal_test fatal_signal.cpp
+    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/FatalSignal.cpp)
+   target_include_directories(native_fatal_signal_test PRIVATE ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Include
+    ${PROJECT_SOURCE_DIR}/Dependencies/Utility)
+   target_link_libraries(native_fatal_signal_test PRIVATE rts_d3d8_shim_gl ${CMAKE_DL_LIBS})
+   add_dependencies(native_fatal_signal_test native_fatal_signal_block)
+   add_test(NAME native_fatal_signal COMMAND native_fatal_signal_test $<TARGET_FILE:native_fatal_signal_block>
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+   set_tests_properties(native_fatal_signal PROPERTIES TIMEOUT 600 FAIL_REGULAR_EXPRESSION "^FAIL|\nFAIL")
+  endif()
+  # No exported symbol of the client clashes with a library's (batch 39b:
+  # GameSpy's MD5Init and the like preempted libmd's; client_exports.py).
+  add_test(NAME native_client_${game}_exports COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/client_exports.py
+   $<TARGET_FILE:native_client_${game}>)
+  set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL")
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
@@ -118,13 +173,13 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    # The 1500-frame run's window is minimised at engine frame 600 and
    # restored 30 service passes later (logic must wait meanwhile; the CRCs
    # after it still equal the headless run's).
-   set(extra_env "RTS_W3D_MINIMIZE_AT=600;")
+   set(extra_env "RTS_W3D_MINIMIZE_AT=600")
    if(NOT frames EQUAL 1500)
     set(name native_retail_${game}_w3d_frame_${frames})
     # The 300-frame run's window is shown (SDL's offscreen driver: nothing on
     # a display), focused from its creation as the client's: checkInput's
     # focused path (the engine active from the start, the quit menu).
-    set(extra_env "RTS_W3D_SHOWN_WINDOW=1;")
+    set(extra_env "RTS_W3D_SHOWN_WINDOW=1")
    endif()
    add_test(NAME ${name}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
@@ -132,8 +187,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
      --crc-reference ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_skirmish)
    set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
     FIXTURES_REQUIRED retail_${game}_skirmish_crcs
-    ENVIRONMENT "${extra_env}RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt;${rts_w3d_client_env}"
-    FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   rts_w3d_test_env(${name} ${extra_env} "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference${suffix}_${frames}.txt")
   endforeach()
   # The main menu over the retail data (batch 38; Headless/w3d_input.cpp,
   # checkMenu): the driver's init mode (the shell map on), 300 frames, then
@@ -145,25 +200,87 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_menu init --frames 300)
   set_tests_properties(native_retail_${game}_w3d_menu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  rts_w3d_test_env(native_retail_${game}_w3d_menu)
   # From the main menu into a skirmish and out again (batch 39;
   # Headless/w3d_match.cpp, checkMatch): the init mode, then SOLO PLAY,
-  # SKIRMISH, START, the map loaded, a structure ordered by the dozer's
-  # command card, placed, built, a unit trained, the dozer moved, 5400 logic
-  # frames in all (three minutes of game time), the GL device's report, the in-game menu's EXIT GAME, the score screen, the main
-  # menu's EXIT GAME, all by pushed SDL events at the engine's windows.
-  add_test(NAME native_retail_${game}_w3d_match
-   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
-    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match init --frames 300)
-  set_tests_properties(native_retail_${game}_w3d_match PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
-   ENVIRONMENT "RTS_W3D_MATCH=skirmish;${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  # SKIRMISH, the setup's factions, start positions and seed (batch 39b: one
+  # test per faction of the human, each against a fixed AI faction, so a run
+  # is the same every time), START, the map loaded, a structure ordered by
+  # the dozer's command card, placed, built, a unit trained, the dozer moved
+  # (each proved by the new objects' IDs, builder and producer, and the unit's
+  # approach to the clicked point), logic frames played (5400, three minutes,
+  # for the first; 1800 for the others), the GL device's report, the
+  # in-game menu's EXIT GAME, the score screen, the main menu's EXIT GAME,
+  # all by pushed SDL events at the engine's windows. The leaks are the GL
+  # stack's only (render_backend_gl.lsan.supp; the engine's two are the
+  # campaign's).
+  foreach(variant usa china gla)
+   if(variant STREQUAL "usa")
+    set(match_env "RTS_W3D_MATCH_FACTIONS=USA,China" "RTS_W3D_MATCH_STARTS=0,1" "RTS_W3D_MATCH_SEED=1001" "RTS_W3D_MATCH_LOGIC_FRAMES=5400")
+   elseif(variant STREQUAL "china")
+    set(match_env "RTS_W3D_MATCH_FACTIONS=China,GLA" "RTS_W3D_MATCH_STARTS=1,0" "RTS_W3D_MATCH_SEED=1002" "RTS_W3D_MATCH_LOGIC_FRAMES=1800")
+   else()
+    set(match_env "RTS_W3D_MATCH_FACTIONS=GLA,USA" "RTS_W3D_MATCH_STARTS=0,1" "RTS_W3D_MATCH_SEED=1003" "RTS_W3D_MATCH_LOGIC_FRAMES=1800")
+   endif()
+   add_test(NAME native_retail_${game}_w3d_match_${variant}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_${variant} init --frames 300)
+   set_tests_properties(native_retail_${game}_w3d_match_${variant} PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   rts_w3d_test_env(native_retail_${game}_w3d_match_${variant} RTS_W3D_MATCH=skirmish ${match_env})
+  endforeach()
+  if(game STREQUAL "zh")
+   # The setup's own random factions, start positions and seed (a smoke run:
+   # every check holds for any of them), 900 logic frames.
+   add_test(NAME native_retail_zh_w3d_match_random
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_match_random init --frames 300)
+   set_tests_properties(native_retail_zh_w3d_match_random PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   rts_w3d_test_env(native_retail_zh_w3d_match_random RTS_W3D_MATCH=skirmish RTS_W3D_MATCH_LOGIC_FRAMES=900)
+   # The click-dropping mutants (batch 39b, Astra's review): the USA match
+   # with one click left out must fail that action's check (the test passes
+   # when it names the check's failure): the dozer's selection, the
+   # structure's placement, the unit's training, the move.
+   foreach(drop select place train move)
+    if(drop STREQUAL "select")
+     set(killed "match: FAIL a left click on the dozer selects it alone")
+    elseif(drop STREQUAL "place")
+     set(killed "match: FAIL a click on the ground places a new")
+    elseif(drop STREQUAL "train")
+     set(killed "match: FAIL the click queues a")
+    else()
+     set(killed "match: FAIL the dozer moves toward the clicked point and reaches it")
+    endif()
+    add_test(NAME native_retail_zh_w3d_match_drop_${drop}
+     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
+      ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_match_drop_${drop} init --frames 300)
+    set_tests_properties(native_retail_zh_w3d_match_drop_${drop} PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+     ENVIRONMENT "${rts_w3d_client_env}" PASS_REGULAR_EXPRESSION "${killed}")
+    rts_w3d_test_env(native_retail_zh_w3d_match_drop_${drop} RTS_W3D_MATCH=skirmish RTS_W3D_MATCH_FACTIONS=USA,China
+     RTS_W3D_MATCH_STARTS=0,1 RTS_W3D_MATCH_SEED=1001 RTS_W3D_MATCH_DROP=${drop} RTS_W3D_MATCH_STOP_ON_FAILURE=1)
+   endforeach()
+   # Determinism (batch 39b, Astra's review; w3d_match_det.sh): the USA match
+   # in lockstep (every click with logic paused, at a logic frame the
+   # simulation decides), run three times: twice hidden as above, once shown,
+   # in a 1024 x 768 window, with three client frames more per logic frame;
+   # the logic CRCs and the commands' frames equal in all three.
+   add_test(NAME native_retail_zh_w3d_match_deterministic
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/w3d_match_det.sh zh $<TARGET_FILE:native_w3d_engine>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_match_deterministic)
+   set_tests_properties(native_retail_zh_w3d_match_deterministic PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|w3d_match_det.sh: FAIL")
+   rts_w3d_test_env(native_retail_zh_w3d_match_deterministic RTS_W3D_MATCH=skirmish RTS_W3D_MATCH_FACTIONS=USA,China
+    RTS_W3D_MATCH_STARTS=0,1 RTS_W3D_MATCH_SEED=1001 RTS_W3D_MATCH_LOGIC_FRAMES=1200 RTS_W3D_MATCH_LOCKSTEP=1)
+  endif()
   # The match's own recording played by the headless engine (batch 40): the
   # same simulation without a renderer, so no CRC mismatch (before batch 40
   # the headless engine kept the ground the W3D engine flattens under a new
   # structure: two of three such Zero Hour recordings mismatched).
   add_test(NAME native_retail_${game}_w3d_match_replay
    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_headless_engine${suffix}>
-    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match)
-  set_tests_properties(native_retail_${game}_w3d_match PROPERTIES FIXTURES_SETUP retail_${game}_w3d_match_replay)
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_usa)
+  set_tests_properties(native_retail_${game}_w3d_match_usa PROPERTIES FIXTURES_SETUP retail_${game}_w3d_match_replay)
   set_tests_properties(native_retail_${game}_w3d_match_replay PROPERTIES FIXTURES_REQUIRED retail_${game}_w3d_match_replay
    TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   # Windows-recorded replays played to their ends by both engines, every logic
@@ -187,6 +304,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
      $<TARGET_FILE:native_w3d_engine${suffix}> ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_engines_agree ${rts_agree_dir} ${rts_agree_replays})
    set_tests_properties(native_retail_${game}_engines_agree PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "retail;long"
     ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "retail_engines_agree.sh: FAIL")
+   rts_w3d_test_env(native_retail_${game}_engines_agree)
   endif()
   # The same with a stored resolution larger than the window (batch 39: the
   # user's 2560 x 1440 in Options.ini, the window 800 x 600: the back buffer
@@ -197,16 +315,32 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
      ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_stretched init --frames 300)
    set_tests_properties(native_retail_${game}_w3d_match_stretched PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
-    ENVIRONMENT "RTS_W3D_MATCH=skirmish;RTS_W3D_MATCH_LOGIC_FRAMES=300;RTS_W3D_MATCH_WINDOW=800x600;RTS_W3D_OPTIONS_INI=Resolution = 2560 1440;${rts_w3d_match_env}"
-    FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   rts_w3d_test_env(native_retail_${game}_w3d_match_stretched RTS_W3D_MATCH=skirmish RTS_W3D_MATCH_LOGIC_FRAMES=300
+    RTS_W3D_MATCH_WINDOW=800x600 "RTS_W3D_OPTIONS_INI=Resolution = 2560 1440" RTS_W3D_MATCH_FACTIONS=China,USA RTS_W3D_MATCH_STARTS=1,0
+    RTS_W3D_MATCH_SEED=1004)
   endif()
   # The same into the USA campaign's first mission (SOLO PLAY, USA, MEDIUM;
   # no briefing movie natively), 1800 logic frames of its opening, then out.
+  # The two engine leaks (Data/w3d_match.lsan.supp) are suppressed for these
+  # tests only, and each expected exactly (lsan_expect.py with
+  # Data/w3d_campaign_${game}.lsan.expect: the count and bytes LeakSanitizer
+  # reports for each suppression; batch 39b, the review: a further leak of
+  # the same kind cannot hide behind them). Builds without LeakSanitizer
+  # report nothing and expect nothing.
+  set(rts_lsan_expect_args "")
+  if(RTS_BUILD_OPTION_ASAN)
+   set(rts_lsan_expect_args ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_campaign_${game}.lsan.expect ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
+  else()
+   set(rts_lsan_expect_args none none)
+  endif()
   add_test(NAME native_retail_${game}_w3d_campaign
-   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+   COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lsan_expect.py ${rts_lsan_expect_args} --
+    sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_campaign init --frames 300)
   set_tests_properties(native_retail_${game}_w3d_campaign PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
-   ENVIRONMENT "RTS_W3D_MATCH=campaign;${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   ENVIRONMENT "${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|lsan_expect.py: FAIL")
+  rts_w3d_test_env(native_retail_${game}_w3d_campaign RTS_W3D_MATCH=campaign)
   # The playable client itself (Tests/Native/tools/native_client.sh): from the
   # install, read-only, user data in a scratch directory below the build
   # tree; 600 frames (the main menu), the engine's screenshot at frame 500,
@@ -224,19 +358,31 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     set(rts_mesa_egl_vendor ";__EGL_VENDOR_LIBRARY_FILENAMES=${vendor}")
    endif()
   endforeach()
-  # The client's fatal-signal report (batch 39; client_signal.sh): the hidden
-  # client raises a signal at frame 200: its report and backtrace on stderr,
-  # the launcher's "died of signal", status 128 + the signal. SIGABRT in every
-  # build; SIGSEGV where no sanitizer reports faults itself.
+  # The client's fatal-signal report (batch 39, 39b; client_signal.sh): the
+  # hidden client raises a signal or faults at frame 200: its report (the
+  # si_code, raw return addresses, a backtrace) on stderr, the launcher's
+  # "killed by signal" from the report's marker, status 128 + the signal;
+  # exit=139 is an exit status, not a signal. SIGABRT and exit=139 in every
+  # build; SIGSEGV raised, and (Zero Hour) a null write, an integer division
+  # by zero, an illegal instruction and a stack overflow on a CreateThread
+  # thread where no sanitizer handles faults itself.
   set(signals 6)
+  if(game STREQUAL "zh")
+   list(APPEND signals exit=139)
+  endif()
   if(NOT RTS_BUILD_OPTION_ASAN AND NOT RTS_BUILD_OPTION_TSAN)
    list(APPEND signals 11)
+   if(game STREQUAL "zh")
+    list(APPEND signals segv fpe ill stack-thread)
+   endif()
   endif()
-  foreach(sig ${signals})
-   add_test(NAME native_retail_${game}_client_signal_${sig}
+  foreach(what ${signals})
+   string(REPLACE "=" "" tag "${what}")
+   string(REPLACE "-" "_" tag "${tag}")
+   add_test(NAME native_retail_${game}_client_signal_${tag}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_signal.sh ${game} ${CMAKE_BINARY_DIR}
-     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_signal_${sig} ${sig})
-   set_tests_properties(native_retail_${game}_client_signal_${sig} PROPERTIES TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS retail
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_signal_${tag} ${what})
+   set_tests_properties(native_retail_${game}_client_signal_${tag} PROPERTIES TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS retail
     ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor}"
     FAIL_REGULAR_EXPRESSION "client_signal.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
   endforeach()
@@ -272,4 +418,5 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  set_tests_properties(native_retail_zh_w3d_frame_no_gl PROPERTIES TIMEOUT 300 LABELS retail
   ENVIRONMENT "RTS_W3D_ANY_DRIVER=1;SDL_VIDEO_DRIVER=dummy;${rts_w3d_client_env}"
   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ rts_w3d_test_env(native_retail_zh_w3d_frame_no_gl)
 endif()

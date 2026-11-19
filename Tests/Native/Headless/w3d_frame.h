@@ -106,6 +106,10 @@ int checkMenu();
 /// main menu's EXIT GAME. Returns the failures.
 int checkMatch(const char *kind);
 
+/// The matches checkMatch left by the in-game menu's EXIT GAME so far (the
+/// shell map's shroud assertion is allowed once for each: engine_main.cpp).
+int matchesLeft();
+
 /// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the
 /// driver's RTS_HEADLESS_RUN_DIR names). False when not written.
 bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);

@@ -24,6 +24,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -232,6 +233,7 @@ int main(int argc, char **argv)
 	check(gl && made.size() == 2 && made[1].onWindow && made[1].device == gl, "its backend is a GL device presenting into the window");
 	if (!gl)
 		return 1;
+	check(rb::glDevicesOnWindow(window->window()) == 1, "one GL device holds the window (GLWindow.h, \"Lifetime\")");
 
 	// --- A frame, presented: the window shows the back buffer -------------------
 	HRESULT present = E_FAIL;
@@ -363,6 +365,7 @@ int main(int argc, char **argv)
 
 	// --- A window larger than the back buffer: D3D8's windowed Present stretches
 	check(dev->Release() == 0, "the device released");
+	check(rb::glDevicesOnWindow(window->window()) == 0, "no GL device holds the window any more");
 	{
 		d3d8shim::GLWindowOptions bo = wo;
 		bo.width = 128;
@@ -384,6 +387,105 @@ int main(int argc, char **argv)
 			check(stretched, fmt("the 64 x 48 back buffer is stretched over the 128 x 96 window (%u pixels compared)", compared));
 			check(small->Release() == 0, "that device released");
 		}
+	}
+
+	// --- The window destroyed before its device: refused (an abort, not a dangling window)
+	{
+		std::unique_ptr<d3d8shim::GLWindow> early = d3d8shim::GLWindow::create(wo, &why);
+		rb::GLDeviceOptions eo;
+		eo.window = early ? early->window() : nullptr;
+		std::unique_ptr<rb::GLDevice> held = early ? rb::createGLDevice(16, 16, nullptr, rb::DEFAULT_MEMORY_BUDGET, eo, &why) : nullptr;
+		check(early && held && rb::glDevicesOnWindow(early->window()) == 1, "a window with a GL device on it");
+		if (early && held)
+		{
+			int err[2] = { -1, -1 };
+			const bool piped = pipe(err) == 0;
+			std::fflush(stdout);
+			const pid_t child = piped ? fork() : -1;
+			if (child == 0)
+			{
+				// The child destroys the window first: the destructor aborts
+				// before it touches SDL.
+				dup2(err[1], 2);
+				early.reset();
+				_exit(0);
+			}
+			std::string text;
+			int status = 0;
+			if (child > 0)
+			{
+				close(err[1]);
+				char buf[512];
+				ssize_t n;
+				while ((n = ::read(err[0], buf, sizeof(buf))) > 0)
+					text.append(buf, size_t(n));
+				close(err[0]);
+				waitpid(child, &status, 0);
+			}
+			check(child > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT
+					&& text.find("destroyed while 1 GL device(s) still present into it") != std::string::npos,
+				"destroying a window a GL device still presents into aborts with a message: " + text.substr(0, text.find('\n')));
+			held.reset();
+			check(rb::glDevicesOnWindow(early->window()) == 0, "the device released first, the window goes");
+		}
+		early.reset();
+	}
+
+	// --- The window's position follows SDL's (ScreenToClient), quit requests --------
+	{
+		int sx = -1, sy = -1;
+		RECT wr = {};
+		check(SDL_GetWindowPosition(window->window(), &sx, &sy) && GetWindowRect(hwnd, &wr) && wr.left == sx && wr.top == sy,
+			fmt("the HWND starts at the SDL window's position (%d, %d)", sx, sy));
+		d3d8shim::WindowState before;
+		d3d8shim::windowState(hwnd, before);
+		const uint32_t resizes = window->sdlResizes();
+		SDL_SetWindowPosition(window->window(), 123, 45);
+		SDL_SyncWindow(window->window());
+		check(SDL_GetWindowPosition(window->window(), &sx, &sy) && sx == 123 && sy == 45,
+			fmt("SDL moves the window to (123, 45) (it reports %d, %d)", sx, sy));
+		POINT origin = { sx, sy };
+		bool converted = ScreenToClient(hwnd, &origin) == TRUE;
+		check(converted && origin.x == 0 && origin.y == 0,
+			fmt("before any event is pumped, the window's SDL origin is the client's (0, 0) (got %ld, %ld)", (long)origin.x, (long)origin.y));
+		window->pumpEvents();
+		d3d8shim::WindowState after;
+		d3d8shim::windowState(hwnd, after);
+		check(GetWindowRect(hwnd, &wr) && wr.left == 123 && wr.top == 45,
+			fmt("after the pump the HWND is at (123, 45) too (GetWindowRect: %ld, %ld)", (long)wr.left, (long)wr.top));
+		check(after.setWindowPosCalls == before.setWindowPosCalls && window->sdlResizes() == resizes,
+			"the move reached the HWND without SetWindowPos or the listener");
+		origin = { 123 + 5, 45 + 7 };
+		converted = ScreenToClient(hwnd, &origin) == TRUE;
+		check(converted && origin.x == 5 && origin.y == 7, fmt("a point inside it converts to (5, 7) (got %ld, %ld)", (long)origin.x, (long)origin.y));
+		// A shown window's moves come as SDL_EVENT_WINDOW_MOVED (a hidden one
+		// on the offscreen driver gets none): handled, the HWND moves and
+		// the SDL window is not moved back through the listener.
+		SDL_Event moved = {};
+		moved.type = SDL_EVENT_WINDOW_MOVED;
+		moved.window.windowID = SDL_GetWindowID(window->window());
+		moved.window.data1 = 200;
+		moved.window.data2 = 100;
+		const bool handled = window->handleEvent(moved);
+		d3d8shim::windowState(hwnd, after);
+		check(handled && after.x == 200 && after.y == 100 && after.setWindowPosCalls == before.setWindowPosCalls
+				&& SDL_GetWindowPosition(window->window(), &sx, &sy) && sx == 123 && sy == 45,
+			fmt("SDL_EVENT_WINDOW_MOVED to (200, 100) moves the HWND (%d, %d), not the SDL window back (%d, %d)", after.x, after.y, sx, sy));
+		window->pumpEvents();
+		check(window->quitRequests() == 0, "no quit requested by the events so far");
+		SDL_Event quit = {};
+		quit.type = SDL_EVENT_QUIT;
+		check(SDL_PushEvent(&quit), "an SDL_EVENT_QUIT pushed");
+		window->pumpEvents();
+		check(window->quitRequests() == 1, "it is taken as a quit request");
+		SDL_Event close = {};
+		close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+		close.window.windowID = SDL_GetWindowID(window->window());
+		SDL_Event other = close;
+		other.window.windowID = close.window.windowID + 1000;
+		check(SDL_PushEvent(&close) && SDL_PushEvent(&other), "a close request for the window and one for another window pushed");
+		window->pumpEvents();
+		check(window->quitRequests() == 2, "the window's close request counts, the other window's does not");
 	}
 
 	// --- The Win32 calls the shim leaves to the platform layer (WinPlatform.cpp) ---
@@ -411,6 +513,23 @@ int main(int argc, char **argv)
 		check(CreateThread(nullptr, 0, nullptr, nullptr, 0, nullptr) == nullptr
 				&& CreateThread(nullptr, 0, Routine::run, &seven, 4 /* CREATE_SUSPENDED */, nullptr) == nullptr,
 			"no routine, or a suspended thread (not supported): no thread");
+		// A thread still running when its handle is closed (W3DScreenshot's
+		// saving thread at shutdown) is joined by the entry point's teardown.
+		static std::atomic<int> late(0);
+		struct Slow
+		{
+			static DWORD run(LPVOID)
+			{
+				SDL_Delay(300);
+				late.store(1);
+				return 0;
+			}
+		};
+		const HANDLE slow = CreateThread(nullptr, 0, Slow::run, nullptr, 0, nullptr);
+		check(slow != nullptr && CloseHandle(slow) == TRUE && late.load() == 0 && d3d8shim::platformThreads() >= 1,
+			fmt("a slow thread, its handle closed while it runs (%u thread(s) not joined)", d3d8shim::platformThreads()));
+		d3d8shim::joinPlatformThreads();
+		check(late.load() == 1 && d3d8shim::platformThreads() == 0, "joinPlatformThreads waits for it: it finished, none left");
 		check(GetAsyncKeyState(VK_F12) == 0 && GetAsyncKeyState('Q') == 0 && GetAsyncKeyState(0x07) == 0, "GetAsyncKeyState: no key is down");
 		POINT pt = { 100, 50 };
 		const bool moved = SetWindowPos(hwnd, nullptr, 30, 20, 0, 0, SWP_NOZORDER | SWP_NOSIZE) == TRUE;

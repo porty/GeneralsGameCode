@@ -24,6 +24,8 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <new>
@@ -100,6 +102,8 @@ std::unique_ptr<GLWindow> GLWindow::create(const GLWindowOptions &options, std::
 		options.hidden ? DWORD(WS_POPUP) : DWORD(WS_POPUP | WS_VISIBLE));
 	if (!w->m_hwnd)
 		return fail("the shim's window");
+	// The HWND's screen position is the SDL window's (GetWindowRect).
+	w->syncPosition();
 	GLWindow *raw = w.get();
 	if (!setWindowListener(w->m_hwnd, [raw](HWND, const WindowState &s) { raw->followHwnd(s.x, s.y, s.width, s.height); }))
 		return fail("the shim's window listener");
@@ -117,6 +121,13 @@ std::unique_ptr<GLWindow> GLWindow::create(const GLWindowOptions &options, std::
 
 GLWindow::~GLWindow()
 {
+	// A GL device presenting here keeps this SDL_Window (GLWindow.h, "Lifetime").
+	if (m_window && rb::glDevicesOnWindow(m_window) != 0)
+	{
+		std::fprintf(stderr, "d3d8shim::GLWindow: destroyed while %u GL device(s) still present into it (release the device first)\n",
+			rb::glDevicesOnWindow(m_window));
+		std::abort();
+	}
 	if (m_hwnd)
 	{
 		{
@@ -155,8 +166,28 @@ void GLWindow::followHwnd(int x, int y, int width, int height)
 
 bool GLWindow::handleEvent(const SDL_Event &event)
 {
-	if (!m_window || event.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.window.windowID != SDL_GetWindowID(m_window))
+	if (!m_window)
 		return false;
+	if (event.type == SDL_EVENT_QUIT)
+	{
+		++m_quitRequests;
+		return true;
+	}
+	if ((event.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && event.type != SDL_EVENT_WINDOW_MOVED
+			&& event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+		|| event.window.windowID != SDL_GetWindowID(m_window))
+		return false;
+	if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+	{
+		++m_quitRequests;
+		return true;
+	}
+	if (event.type == SDL_EVENT_WINDOW_MOVED)
+	{
+		// The listener is not called: the HWND follows the window.
+		setWindowPosition(m_hwnd, event.window.data1, event.window.data2);
+		return true;
+	}
 	WindowState s;
 	if (windowState(m_hwnd, s) && (s.width != event.window.data1 || s.height != event.window.data2))
 	{
@@ -175,7 +206,19 @@ int GLWindow::pumpEvents()
 		handleEvent(e);
 		++n;
 	}
+	// A hidden window moved gets no SDL_EVENT_WINDOW_MOVED (SDL 3.4 keeps
+	// its position pending until it is shown) but answers it: the HWND
+	// follows what SDL answers too.
+	syncPosition();
 	return n;
+}
+
+void GLWindow::syncPosition()
+{
+	int x = 0, y = 0;
+	WindowState s;
+	if (m_window && SDL_GetWindowPosition(m_window, &x, &y) && windowState(m_hwnd, s) && (s.x != x || s.y != y))
+		setWindowPosition(m_hwnd, x, y);
 }
 
 void GLWindow::pixelSize(int &width, int &height) const

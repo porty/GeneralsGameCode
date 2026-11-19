@@ -107,6 +107,17 @@ bool setClientSize(HWND window, int width, int height)
 	return true;
 }
 
+bool setWindowPosition(HWND window, int x, int y)
+{
+	std::lock_guard<std::mutex> lock(g_windowMutex);
+	const auto it = g_windows.find(window);
+	if (it == g_windows.end())
+		return false;
+	it->second.state.x = x;
+	it->second.state.y = y;
+	return true;
+}
+
 bool setWindowListener(HWND window, WindowListener listener)
 {
 	std::lock_guard<std::mutex> lock(g_windowMutex);

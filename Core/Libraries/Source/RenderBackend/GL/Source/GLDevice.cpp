@@ -59,6 +59,7 @@
 #include <deque>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <new>
 #include <string>
 #include <unordered_map>
@@ -887,10 +888,32 @@ void GLDeviceImpl::note(const char *fmt, ...)
 	}
 }
 
+// The devices holding each caller's window (glDevicesOnWindow).
+std::mutex g_windowUsersMutex;
+std::map<const void *, uint32_t> g_windowUsers;
+
+void addWindowUser(const void *window, int delta)
+{
+	std::lock_guard<std::mutex> lock(g_windowUsersMutex);
+	try
+	{
+		uint32_t &n = g_windowUsers[window];
+		n = uint32_t(int(n) + delta);
+		if (n == 0)
+			g_windowUsers.erase(window);
+	}
+	catch (const std::bad_alloc &)
+	{
+	}
+}
+
 bool GLDeviceImpl::create(uint32_t width, uint32_t height, const Caps *caps, std::string &why)
 {
 	if (m_options.window)
+	{
 		m_window = static_cast<SDL_Window *>(m_options.window);
+		addWindowUser(m_window, 1);
+	}
 	else
 	{
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
@@ -1210,6 +1233,8 @@ GLDeviceImpl::~GLDeviceImpl()
 	contextDown();
 	if (m_ownWindow && m_window)
 		SDL_DestroyWindow(m_window);
+	else if (m_window)
+		addWindowUser(m_window, -1);
 	if (m_videoInit)
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
@@ -2764,6 +2789,13 @@ void GLDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, const voi
 }
 
 } // namespace
+
+uint32_t glDevicesOnWindow(const void *window)
+{
+	std::lock_guard<std::mutex> lock(g_windowUsersMutex);
+	const auto it = g_windowUsers.find(window);
+	return it == g_windowUsers.end() ? 0 : it->second;
+}
 
 std::unique_ptr<GLDevice> createGLDevice(uint32_t width, uint32_t height, const Caps *caps, uint64_t memoryBudget,
 	const GLDeviceOptions &options, std::string *why)

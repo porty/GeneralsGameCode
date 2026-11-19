@@ -70,6 +70,12 @@ bool windowState(HWND window, WindowState &out);
 /// False when WINDOW is not one createWindow made or the size is negative.
 bool setClientSize(HWND window, int width, int height);
 
+/// The platform layer's window behind WINDOW moved: its client area's origin
+/// is now (X, Y) on the screen (its creation, a user's move). Changes the
+/// state GetWindowRect and ScreenToClient answer; no listener is called.
+/// False when WINDOW is not one createWindow made.
+bool setWindowPosition(HWND window, int x, int y);
+
 /// Called after SetWindowPos changed WINDOW's position or size (the engine
 /// sizing its window to the resolution: DX8Wrapper::Set_Render_Device), with
 /// the new state, outside the shim's lock: the platform layer moves and

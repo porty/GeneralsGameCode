@@ -32,6 +32,23 @@
 // to handleEvent, change the HWND's client size (GetClientRect). The back
 // buffer keeps its size until the engine resets the device with another one
 // (D3D8: a windowed back buffer is stretched to the client area).
+// Position: the HWND starts at the SDL window's position, and the SDL
+// window's moves (SDL_EVENT_WINDOW_MOVED, fed to handleEvent; and what SDL
+// answers at each pumpEvents: a hidden window gets no event) move the HWND
+// without calling its listener (GetWindowRect follows). ScreenToClient for
+// a GLWindow's HWND asks SDL for the window's position at the call
+// (WinPlatform.cpp).
+//
+// Quit: SDL_EVENT_QUIT and the window's close request are counted
+// (quitRequests); the engine's factory (W3DNativeGameEngine.cpp) turns a new
+// one into WndProc's WM_CLOSE. No other input is taken here yet (the
+// keyboard and mouse are the platform layer's, a later step).
+//
+// Lifetime: a GL device presenting into the window keeps the SDL_Window
+// pointer without owning it: every such device must be released before the
+// GLWindow is destroyed (the engine's teardown releases its device before
+// WinMain's window goes). The destructor checks it (rb::glDevicesOnWindow)
+// and aborts with a message rather than leave a device with a dangling window.
 //
 // Context loss: the GL device asks for reset notification (GL.h); after a
 // driver reset the shim's TestCooperativeLevel answers D3DERR_DEVICENOTRESET
@@ -82,7 +99,8 @@ public:
 	SDL_Window *window() const { return m_window; }
 
 	/// An SDL event: this window's pixel size changes set the HWND's client
-	/// size (true when EVENT was one of them).
+	/// size, its moves the HWND's position; a quit or this window's close
+	/// request is counted. True when EVENT was one of them.
 	bool handleEvent(const SDL_Event &event);
 	/// Drains SDL's event queue through handleEvent; returns the events taken.
 	/// (A client with its own event loop, SDL3Window, calls handleEvent.)
@@ -94,6 +112,10 @@ public:
 	/// (SetWindowPos), HWND resized for the SDL window (handleEvent).
 	uint32_t sdlResizes() const { return m_sdlResizes; }
 	uint32_t hwndResizes() const { return m_hwndResizes; }
+	/// SDL_EVENT_QUIT and this window's SDL_EVENT_WINDOW_CLOSE_REQUESTED
+	/// taken by handleEvent so far (SDL follows the last window's close
+	/// request with a quit: one request may count twice).
+	uint32_t quitRequests() const { return m_quitRequests; }
 
 	/// Test helper: the window's front buffer (the frame last presented) as
 	/// 8-bit RGBA rows, top row first, of the window's pixel size. (SDL 3.4's
@@ -106,15 +128,24 @@ public:
 private:
 	GLWindow() = default;
 	void followHwnd(int x, int y, int width, int height);
+	void syncPosition();
 
 	SDL_Window *m_window = nullptr;
 	HWND m_hwnd = nullptr;
 	bool m_videoInit = false;
-	uint32_t m_sdlResizes = 0, m_hwndResizes = 0;
+	uint32_t m_sdlResizes = 0, m_hwndResizes = 0, m_quitRequests = 0;
 };
 
 /// The SDL window of the GLWindow whose HWND is WINDOW (null when none).
 SDL_Window *glWindowFor(HWND window);
+
+/// The threads CreateThread started (Source/WinPlatform.cpp; W3DScreenshot's
+/// saving thread) not joined yet, finished or not.
+uint32_t platformThreads();
+/// Waits for every thread CreateThread started and joins it. An entry point
+/// calls it at its teardown, before the engine's allocator goes (a thread
+/// may still be writing a screenshot); an atexit handler calls it too.
+void joinPlatformThreads();
 
 struct GLFactoryOptions
 {

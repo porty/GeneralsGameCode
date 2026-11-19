@@ -104,6 +104,9 @@ struct GLDeviceOptions
 	/// device again, which Mesa 26.2.5 with SDL 3.4.18 refused after 188
 	/// cycles (measured): a program creating many devices in turn holds the
 	/// library (SDL_GL_LoadLibrary) meanwhile, as render_backend_gl.cpp does.
+	/// The device keeps the pointer and does not own the window: release
+	/// the device before the window is destroyed (glDevicesOnWindow counts
+	/// the devices holding a window; D3D8Shim/GLWindow.h checks it).
 	void *window = nullptr;
 	/// A debug context: KHR_debug messages counted, glGetError after every
 	/// call, shader logs kept.
@@ -181,5 +184,9 @@ public:
 /// a missing entry point) or the back buffer cannot be created.
 std::unique_ptr<GLDevice> createGLDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr,
 	uint64_t memoryBudget = DEFAULT_MEMORY_BUDGET, const GLDeviceOptions &options = GLDeviceOptions(), std::string *why = nullptr);
+
+/// The GL devices alive that render into WINDOW (an SDL_Window given as
+/// GLDeviceOptions::window), whether or not their creation succeeded yet.
+uint32_t glDevicesOnWindow(const void *window);
 
 } // namespace rb

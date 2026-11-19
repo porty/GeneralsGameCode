@@ -773,6 +773,48 @@ int checkCursor()
 	check(os != nullptr && SDL_GetCursor() == os && SDL_CursorVisible() && mouse->getDrawnFrame() < 0,
 		fmt("the OS display: SDL's cursor is the %s file's (%p; SDL's %p), shown (%d), none drawn (%d)", cursorName(mouse->getShownCursor()),
 			(void *)os, (void *)SDL_GetCursor(), int(SDL_CursorVisible()), mouse->getDrawnFrame()));
+	// SDL failing to show a cursor in the OS display (review of batch 38: the
+	// OS cursor was hidden and nothing drawn, the creation tried again every
+	// frame): the cursor is drawn by the engine instead, the creation not
+	// tried again; SDL_SetCursor failing the same.
+	{
+		struct Case
+		{
+			W3DNativeMouse::InjectedFailure failure;
+			const char *what;
+		};
+		const Case cases[] = { { W3DNativeMouse::INJECT_CREATE, "SDL's cursor creation fails" },
+			{ W3DNativeMouse::INJECT_SET, "SDL_SetCursor fails" } };
+		for (const Case &c : cases)
+		{
+			mouse->forgetOSCursors();
+			mouse->injectOSFailure(c.failure);
+			const int before = mouse->getOSCursorAttempts();
+			const float x = float(width) * 0.8f, y = float(height) * 0.15f;
+			pushMotion(x, y);
+			frames(6);
+			const int attempts = mouse->getOSCursorAttempts() - before;
+			frames(10);
+			const int retried = mouse->getOSCursorAttempts() - before - attempts;
+			const std::vector<uint8_t> frame = grab();
+			const w3dnative::AniCursor *file = mouse->getCursorFile(mouse->getShownCursor(), mouse->getShownDirection());
+			const int f = mouse->getDrawnFrame();
+			const ICoord2D at = mouse->getDrawnAt();
+			int opaque = 0;
+			const double match = file && f >= 0 ? cursorMatch(frame, width, height, file->frames[size_t(f)], at.x, at.y, &opaque) : 0.0;
+			check(mouse->getDisplay() == W3DNativeMouse::DISPLAY_OS && mouse->isCursorShown() && mouse->isShownDrawn() && f >= 0 && match >= 0.9
+					&& !SDL_CursorVisible() && attempts >= 1 && retried == 0,
+				fmt("the OS display, %s: the %s cursor drawn by the engine instead (frame %d, %.0f%% of its pixels in the frame; OS cursor "
+					"visible %d), %d creation(s), %d more in 10 frames", c.what, cursorName(mouse->getShownCursor()), f, match * 100.0,
+					int(SDL_CursorVisible()), attempts, retried));
+		}
+		mouse->injectOSFailure(W3DNativeMouse::INJECT_NONE);
+		mouse->forgetOSCursors();
+		frames(2);
+		SDL_Cursor *again = mouse->getOSCursor(mouse->getShownCursor(), mouse->getShownDirection());
+		check(again != nullptr && SDL_GetCursor() == again && SDL_CursorVisible() && !mouse->isShownDrawn() && mouse->getDrawnFrame() < 0,
+			"SDL working again: the OS cursor shown, none drawn");
+	}
 	mouse->setDisplay(W3DNativeMouse::DISPLAY_DRAWN);
 	frames(2);
 	check(!SDL_CursorVisible() && mouse->getDrawnFrame() >= 0, "drawn again: the OS cursor hidden");

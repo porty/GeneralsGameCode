@@ -2677,6 +2677,9 @@ void GLDeviceImpl::drawIndexedPrimitive(PrimitiveType type, uint32_t minIndex, u
 	{
 		if (!beginDraw(type, count))
 			return;
+		// Test-only: a writer between the check's read and GL's.
+		if (m_betweenIndexReads)
+			m_betweenIndexReads(m_betweenIndexReadsUser);
 		if (!flushBuffer(*vb, true) || !flushBuffer(*ib, true))
 			return;
 		if (!snapshot.empty())
@@ -2728,8 +2731,13 @@ void GLDeviceImpl::drawPrimitiveUP(PrimitiveType type, uint32_t count, const voi
 		current();
 		// The caller's (n - 1) * stride + the FVF's size bytes, orphaning the
 		// previous draw's.
+		// A refused upload abandons the draw (GL's buffer may hold the
+		// previous draw's vertices, or none).
+		const uint32_t mark = errorMark();
 		m_gl.BindBuffer(GL_ARRAY_BUFFER, m_upBuffer);
 		m_gl.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(size), vertices, GL_STREAM_DRAW);
+		if (!transferDone(mark, "vertex upload"))
+			return;
 		++m_stats.bufferUploads;
 		issue(type, m_upBuffer, 0, stride, [&] { m_gl.DrawArrays(glPrimitive(type), 0, GLsizei(n)); });
 	}

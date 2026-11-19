@@ -3036,7 +3036,100 @@ void testTransfers(Kind k)
 		d->unlockTexture(d->backBuffer(), 0, 0);
 	check(afterWhole == readbacks && d->stats().readbacks == readbacks + 1,
 		"a DISCARD lock of the whole target reads nothing back, of a region the rest");
-	check(d->stats().glErrors == 4 && d->stats().debugMessages == 0, "no GL error but the four injected");
+	// A user-pointer draw whose upload GL refuses: abandoned (GL's buffer
+	// holds the previous draw's vertices: drawn again, they would show on the
+	// cleared target); the next draw uploads.
+	d->setTexture(0, TextureHandle{ 0 });
+	diffuseOnly(*d);
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xffff0000);
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	{
+		const GLStats before = d->stats();
+		d->injectGLError("glBufferData", 0);
+		quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xff00ff00);
+		img = read(*d);
+		const GLStats &after = d->stats();
+		check(after.drawsIssued == before.drawsIssued && after.transferFailures == before.transferFailures + 1
+				&& after.bufferUploads == before.bufferUploads && countPixels(img, 0xff000000) == 64,
+			"a refused user-pointer upload: the draw is abandoned, the upload not counted (the previous draw's vertices not drawn again)");
+		quadTL(*d, -0.5f, -0.5f, 7.5f, 7.5f, 0.5f, 0xff00ff00);
+		img = read(*d);
+		check(countPixels(img, 0xff00ff00) == 64, "the next user-pointer draw uploads: drawn");
+	}
+	// An indexed draw with the index buffer locked whose copy of the indices
+	// GL refuses: abandoned (GL's buffer holds the locked range uploaded a
+	// moment before, not the checked copy); the next draw is done.
+	struct V2 { float x, y, z, rhw; uint32_t c; };
+	const V2 two[8] = { { -0.5f, -0.5f, 0.5f, 1, 0xffff0000 }, { 7.5f, -0.5f, 0.5f, 1, 0xffff0000 }, { -0.5f, 7.5f, 0.5f, 1, 0xffff0000 },
+		{ 7.5f, 7.5f, 0.5f, 1, 0xffff0000 }, { -0.5f, -0.5f, 0.5f, 1, 0xff00ff00 }, { 7.5f, -0.5f, 0.5f, 1, 0xff00ff00 },
+		{ -0.5f, 7.5f, 0.5f, 1, 0xff00ff00 }, { 7.5f, 7.5f, 0.5f, 1, 0xff00ff00 } };
+	const BufferHandle vb8 = d->createBuffer(BufferDesc{ BufferKind::Vertex, sizeof(two), USAGE_WRITEONLY, kTL, POOL_MANAGED });
+	std::memcpy(d->lockBuffer(vb8, 0, 0, 0), two, sizeof(two));
+	d->unlockBuffer(vb8);
+	const BufferHandle ib = d->createBuffer(BufferDesc{ BufferKind::Index16, 12, USAGE_WRITEONLY, 0, POOL_MANAGED });
+	const uint16_t red[6] = { 0, 1, 2, 2, 1, 3 }, green[6] = { 4, 5, 6, 6, 5, 7 };
+	std::memcpy(d->lockBuffer(ib, 0, 0, 0), red, sizeof(red));
+	d->unlockBuffer(ib);
+	d->setFvf(kTL);
+	d->setStreamSource(0, vb8, sizeof(V2));
+	d->setIndices(ib, 0);
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	uint16_t *locked = static_cast<uint16_t *>(d->lockBuffer(ib, 0, 0, 0));
+	std::memcpy(locked, green, sizeof(green));
+	{
+		const GLStats before = d->stats();
+		d->injectGLError("glBufferSubData", 1);	// the locked range's upload done, the copy's refused
+		d->drawIndexedPrimitive(PT_TRIANGLELIST, 0, 8, 0, 2);
+		img = read(*d);
+		const GLStats &after = d->stats();
+		check(after.drawsIssued == before.drawsIssued && after.transferFailures == before.transferFailures + 1 && countPixels(img, 0xff000000) == 64,
+			"an indexed draw with the index buffer locked, the copy of its indices refused: abandoned");
+	}
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 0, 8, 0, 2);
+	img = read(*d);
+	check(countPixels(img, 0xff00ff00) == 64, "the next draw (the lock still outstanding): the indices as written");
+	// The indices GL draws are the checked copy even when the locked bytes
+	// change between the check's read and GL's (another thread writing at
+	// the worst moment: the test-only hook rewrites them there).
+	struct Rewrite { uint16_t *to; const uint16_t *from; } rewrite = { locked, red };
+	d->betweenIndexReadsForTest([](void *u) { const Rewrite *r = static_cast<const Rewrite *>(u); std::memcpy(r->to, r->from, 12); }, &rewrite);
+	std::memcpy(locked, green, sizeof(green));
+	d->clear(CLEAR_TARGET, 0xff000000, 1.0f, 0, nullptr, 0);
+	d->drawIndexedPrimitive(PT_TRIANGLELIST, 0, 8, 0, 2);
+	d->betweenIndexReadsForTest(nullptr, nullptr);
+	img = read(*d);
+	check(countPixels(img, 0xff00ff00) == 64 && locked[0] == 0,
+		"indices rewritten between the check's read and GL's (the test hook): GL draws the checked copy (green), not the rewritten bytes (red)");
+	d->unlockBuffer(ib);
+	// A clear (of a rectangle: the rest of the target kept) whose target's
+	// CPU pixels GL refuses: not done (GL's pixels around the rectangle would
+	// be stale); counted; the CPU's pixels kept.
+	d->setIndices(BufferHandle{ 0 }, 0);
+	const TextureHandle back = d->backBuffer();
+	const LockedBox top = d->lockTexture(back, 0, 0, nullptr, 0);
+	for (uint32_t y = 0; y < 8; ++y)
+		for (uint32_t x = 0; x < 8; ++x)
+		{
+			const uint32_t v = y < 4 ? 0xffff00ff : 0xff000000;
+			std::memcpy(static_cast<uint8_t *>(top.data) + y * top.pitch + x * 4, &v, 4);
+		}
+	d->unlockTexture(back, 0, 0);
+	{
+		const uint32_t failures = d->stats().transferFailures;
+		d->injectGLError("glTexSubImage2D", 0);
+		const Rect bottom = { 0, 4, 8, 8 };
+		d->clear(CLEAR_TARGET, 0xff0000ff, 1.0f, 0, &bottom, 1);
+		img = read(*d);
+		check(d->stats().transferFailures == failures + 1 && countPixels(img, 0xffff00ff) == 32 && countPixels(img, 0xff0000ff) == 0,
+			"a rectangle clear whose target upload GL refused: not done, the CPU's pixels kept");
+	}
+	char what[120];
+	std::snprintf(what, sizeof(what), "no GL error but the seven injected (%u), no debug message (%u)", d->stats().glErrors, d->stats().debugMessages);
+	check(d->stats().glErrors == 7 && d->stats().debugMessages == 0, what);
+	if (d->stats().glErrors != 7 || d->stats().debugMessages)
+		for (const std::string &m : d->messages())
+			std::printf("     | %s\n", m.c_str());
 	s_label.clear();
 }
 

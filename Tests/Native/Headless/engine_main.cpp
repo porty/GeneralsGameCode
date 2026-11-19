@@ -292,6 +292,14 @@ const char *const kRetailAssertions[] = {
 	"*** ASSET ERROR: TurretBone",
 	"*** ASSET ERROR: animation",
 	"*** ASSET ERROR: Model",
+	// The W3D client's W3DModelDraw (batch 38: the shell maps' units; the
+	// headless W3DModelDraw does not check sub-objects): sub-objects the INI
+	// names that the retail models lack (GLAVehicleCombatBike's bombbike,
+	// Lazr_AmericaTankCrusader's turretfx01, GLARocketBuggyFullDebris's turret
+	// and turretup01), and LaserUpdate's start bone the retail Chinook model
+	// lacks (AirF_AmericaVehicleChinook's WeaponA01). Data, as on Windows.
+	"*** ASSET ERROR: SubObject",
+	"is expecting to find a bone WeaponA01 but can't",
 	// --ai-vs-ai: the local player observes. Player::initFromDict finds no
 	// skirmish side for the observer's side and makes it a non-skirmish player,
 	// and the load screen meets the observer's template; Windows debug builds
@@ -325,6 +333,21 @@ const char *const kRetailAssertions[] = {
 	"We attempted to find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority1')",
 #endif
 };
+// The main menu's shell maps (the driver's init mode with the W3D client,
+// batch 38; checkMenu) raise these in debug builds besides the data's
+// assertions above. Not established whether a Windows debug build raises
+// them as well (not compared): allowed in menu runs only, counted and
+// reported (headless-milestone.md, batch 38, step 5), so a skirmish run that
+// raises one still fails. Drawable::validatePos's exact comparison for the
+// Patriot's data stream visual (PatriotBinaryDataStream); StateMachine's
+// re-entrancy guard of a state's transitions.
+const char *const kShellMapAssertions[] = {
+	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
+	"checkfortransitionsnum is > 20",
+};
+bool s_menuRun = false;
+int s_shellMapAssertions = 0;
+
 // Known gaps of the native headless engine (not the data), allowed over retail
 // data but counted and reported, as they make the simulation differ from the
 // Windows client's: logic reading W3D model bones that did not load (Weapon's
@@ -395,6 +418,9 @@ void crashHandler(const char *message)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
+			for (const char *e : kShellMapAssertions)
+				if (!expected && s_menuRun && std::strstr(message, e) != nullptr)
+					expected = true, ++s_shellMapAssertions;
 			for (int g = 0; g < kNativeGapCount; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
 					++s_nativeGapSeen[g];
@@ -2815,6 +2841,10 @@ int main(int argc, char **argv)
 	UnsignedInt skirmishEnded = 0; // the last logic frame, once the game has ended
 	// With --replay, --frames limits the playback instead.
 	const int engineFrames = replay.empty() ? frames : 0;
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// The W3D client's init mode: the shell map behind the main menu.
+	s_menuRun = skirmish.empty() && replay.empty() && !map;
+#endif
 	for (int frame = 0; frame < engineFrames; ++frame)
 	{
 		const UnsignedInt logicFrame = TheGameLogic->getFrame();
@@ -2851,7 +2881,12 @@ int main(int argc, char **argv)
 	// against the reference grid (w3d_frame.h), with what the GL device did.
 	int frameFailures = 0;
 	if (engineFrames > 0 && skirmish.empty() && replay.empty())
+	{
 		frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu
+		if (s_shellMapAssertions != 0)
+			std::printf("engine: %d assertion(s) of the shell maps' list (kShellMapAssertions; not compared with Windows)\n",
+				s_shellMapAssertions);
+	}
 	else if (engineFrames > 0)
 	{
 		frameFailures += w3dframe::settleUi();

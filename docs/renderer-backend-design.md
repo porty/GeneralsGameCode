@@ -2653,6 +2653,39 @@ result). What changed in the design:
   replaced by native shadows (the slider's float-to-Int as VC6 converts,
   the ghost object's mapper as its base class).
 
+### From the menus into a match (batch 39)
+
+A player's report (Generals "could not get into a game": status 139,
+nothing printed) led to a test that plays both games from the main menu
+into a skirmish and the first USA mission and out again by pushed clicks at
+the engine's own window and object positions (`checkMatch`,
+headless-milestone.md, batch 39). What it found, and what changed in the
+design:
+
+- **Generals' QuotedPrintable.cpp was never ported** to the 4-byte
+  `WideChar` (Zero Hour's was): its map names decoded into characters above
+  U+FFFF and the skirmish setup crashed in the font. A native shadow
+  carries Zero Hour's UTF-16 forms. The lesson for the remaining Generals
+  copies: Zero Hour's ported files (`WideCharWire`, `LegacyUnicode`) were
+  checked against their Generals counterparts (Recorder.cpp and DataChunk.cpp
+  had theirs; QuotedPrintable.cpp was the only one without).
+- **Characters above U+FFFF**: the font's Unicode table is 16-bit
+  (Windows' `WCHAR`). Natively such a character is typed as a surrogate
+  pair (SDL3Window, as WM_CHAR) and drawn as U+FFFD (a native shadow of
+  render2dsentence.cpp).
+- **The shim's GDI text has Arial's metrics** (cell, ascent, leading,
+  every advance, the average width asked for), the bitmap glyphs
+  area-sampled into Arial's advances with grey edges: layout as on Windows
+  within rounding; the glyph shapes stay the bitmap's. TrueType
+  (stb_truetype with the metric-compatible Liberation fonts) is the next
+  step for the look, not for the layout.
+- **A fatal signal is reported** (the signal, the address, a backtrace)
+  before the client ends with it, and the launcher says which signal ended
+  it.
+- A stored resolution larger than the window (the back buffer stretched
+  over it) gives clickable menus with batch 38b's mouse scaling, checked
+  end to end at 2560 x 1440 in 800 x 600.
+
 ### Not verified
 
 The minimised state and the focus only by pushed SDL window events (batch
@@ -2664,9 +2697,10 @@ asks for permission), Windows.
 
 ### Next step (recommended)
 
-TrueType text (stb_truetype behind the shim's GDI calls: the options menu's
-labels overlap), the adapter's chipset class (the detail level), the FFmpeg
-video player with an OpenAL movie stream, OpenAL as the client's default
-once heard, full screen and high-density windows, then a skirmish played by
-hand on the display; the map frame through the mirror device and a GL state
-cache remain from section 12.
+A skirmish played by hand on the display (the scripted one runs, batch
+39), TrueType glyphs (stb_truetype with the Liberation fonts behind the
+shim's GDI calls; the layout is already Arial's, batch 39), the adapter's
+chipset class (the detail level), the FFmpeg video player with an OpenAL
+movie stream, OpenAL as the client's default once heard, full screen and
+high-density windows; the map frame through the mirror device and a GL
+state cache remain from section 12.

@@ -6917,3 +6917,240 @@ passed.
 - Next: renderer-backend-design.md, section 13, "Next step" (TrueType
   text, the chipset class, FFmpeg movies with OpenAL, OpenAL by default,
   full screen and high density, a skirmish by hand).
+
+## Batch 39: from the menus into a match (2026-11-20)
+
+On the worktree branch `t3/native-skirmish-crash-fixes`, from 11a483d8a
+(batch 38's tip), with `port/64bit-review-fixes` at 7ec345836 (batch 38b)
+merged in at 0de385474. Prompted by a hands-on run of the client on a real
+Wayland display (the install read-only through the launcher, a scratch
+HOME): (1) vanilla Generals "could not get into a game": the process ended
+with status 139 (SIGSEGV) and printed nothing, after the menus; (2) Zero
+Hour's text looked squished, the options menu's labels overlapped (the
+shim's bitmap font); (3) a resolution chosen in the options menu
+(Options.ini's `Resolution = 2560 1440`, the window still 800 x 600) left
+the menus unclickable on the next start (batch 38b's stretched-window fix;
+verified here, not repeated). Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| edcb9d0f8 | `checkMatch` (Headless/w3d_match.cpp): from the main menu into a skirmish and out by pushed SDL events; `native_retail_{zh,generals}_w3d_match` (reproduced the crash) |
+| bf772c677 | Native shadow of Generals' QuotedPrintable.cpp (the crash's cause); `native_quoted_printable_generals` |
+| 4864aa4a3 | The match test waits for the control bar and the command card, leaves by the score screen's OK and the setup's BACK, checks the GL device's report; a Generals AI data assertion listed |
+| 8ed7c0048 | `native_retail_{zh,generals}_w3d_campaign` (the USA campaign's first mission); a data assertion, the shroud's pinned, two engine leaks suppressed for these tests |
+| c5c9cc277 | The fatal-signal report (FatalSignal.{h,cpp}), the launcher's "died of signal N"; `native_retail_{zh,generals}_client_signal_{6,11}` |
+| ad57b42e3 | Characters above U+FFFF: typed as surrogate pairs (SDL3Window), drawn as U+FFFD (a native shadow of render2dsentence.cpp) |
+| 0de385474 | Merge of `port/64bit-review-fixes` (batch 38b) |
+| 037fb2029 | The shim's GDI text with Arial's metrics, glyphs area-sampled into each advance |
+| 66d43fb07 | `native_client.sh --raise` (38b's launcher drops inherited RTS_* variables) |
+| 4dc14a745 | `native_retail_zh_w3d_match_stretched`: a stored 2560 x 1440 resolution in an 800 x 600 window |
+| (docs) | This record, design section 13, the handoff, platform status |
+
+### Reproducing the crash without a person
+
+`checkMatch` (w3d_frame.h; the driver's init mode with
+`RTS_W3D_MATCH=skirmish|campaign`) drives the engine only through SDL
+events pushed into the hidden window's queue, at positions taken from the
+engine's own objects: a button's centre from its `GameWindow` screen
+rectangle, a unit's from its projected position, a ground point from a
+world position 150 units from the unit (with nothing selectable on it).
+A click is a motion, a hover until the menus' transitions end (a click
+during one is ignored, as for a player: hovering a faction button starts
+its logo's), then the button down and up. The skirmish: SOLO PLAY,
+SKIRMISH, the setup's START (the human against the setup's default AI on
+its default map, Alpine Assault; the factions random, by the setup's tick
+count seed), the map loaded; the local dozer (or worker) selected, the
+first enabled, affordable construction on its command card clicked (a
+power plant where there is one), placed by clicks on the ground near it,
+built; a unit trained at the command centre; a unit moved; 5400 logic
+frames (three minutes of game time) in all; the GL device's report clean;
+the control bar's OPTIONS, EXIT GAME, YES, the score screen's OK (back to
+the skirmish setup, as on Windows), its BACK, the main menu's EXIT GAME.
+The campaign: SOLO PLAY, USA, MEDIUM, the first mission loaded, 1800 logic
+frames of its opening cinematic, out by ESC (the control bar is hidden
+then), YES, the score screen, the main menu. On the skirmish setup the
+test also types into the player's name (below).
+
+The first run of the Generals skirmish reproduced the report: a SIGSEGV
+when SKIRMISH opened the setup (GCC ASan):
+
+    #0 FontCharsClass::Get_Char_Data(wchar_t)          render2dsentence.cpp:1301
+    #1 FontCharsClass::Get_Char_Data(wchar_t)          (the alternate Unicode font)
+    #2 FontCharsClass::Get_Char_Spacing(wchar_t)
+    #3 Render2DSentenceClass::Allocate_New_Surface
+    ...
+    #9 GadgetStaticTextSystem / GadgetStaticTextSetText
+    #12 SkirmishGameOptionsMenuInit                    SkirmishGameOptionsMenu.cpp:1261 (the map's display name)
+
+### The failures found, and their fixes
+
+1. **Generals' map names (the user's crash).** The map cache's display
+   names come from MapCache.ini through `QuotedPrintableToUnicodeString`.
+   Zero Hour's QuotedPrintable.cpp carries its Unicode forms as UTF-16
+   units since the port (731d3146b); Generals' own copy was never ported:
+   its decoder writes the decoded bytes into a `WideChar` buffer two bytes
+   per character, which natively (4-byte `wchar_t`) packs two UTF-16
+   units into one character ("Al" as U+006C0041). Those characters, above
+   U+FFFF, reached `FontCharsClass::Get_Char_Data`, whose Unicode table is
+   indexed by 16-bit values (`Grow_Unicode_Array` truncates the character
+   to `uint16`; the index `ch - FirstUnicodeChar` then runs far past the
+   table). Zero Hour and Windows never see such characters. Fixed by a
+   native shadow of Generals' QuotedPrintable.cpp (Windows text unchanged):
+   the two Unicode forms renamed and unused, Zero Hour's appended, and the
+   decoders bounded (`QuotedPrintableToAsciiString` wrote past its 1024
+   bytes for long input: a bug on every platform, fixed in Zero Hour's
+   copy). `native_quoted_printable_generals` runs Generals' copy against the
+   Windows reference Zero Hour's test uses: failed before ("0048" for
+   "004800E9006C...", then the long input's overflow), passes. Not found
+   by any earlier test: the headless drivers start skirmishes without the
+   setup menu, the menu tests stopped at SOLO PLAY.
+2. **Any character above U+FFFF crashed the font (both games).** The same
+   overflow from any source: SDL's text input delivered an emoji typed
+   into a text entry (the player's name, the chat) as one code point, and
+   `LegacyUnicode::decode` turns a file's or the network's surrogate pair
+   into one. `checkMatch` types U+1F600 into the skirmish setup's name
+   entry: a heap-buffer-overflow in `Get_Char_Data` in Zero Hour before.
+   Fixed twice: `SDL3Window` sends a character above U+FFFF as a UTF-16
+   surrogate pair (two GWM_IME_CHAR, as WM_CHAR delivers it on Windows;
+   `native_sdl3_input` pins the pair), and a native shadow of
+   render2dsentence.cpp draws a character above U+FFFF as U+FFFD (one
+   comparison, always false for Windows' 16-bit `WCHAR`: a 64-bit bug in
+   shared code, fixed natively by the shadow as the brief prefers). The
+   test also sets a name holding U+1F600 whole and draws it.
+3. **The test's own first attempts** (not engine failures): the command
+   card read before the control bar switched context, a command button
+   clicked while the bar was still sliding in (at y 1131 of 600), a click
+   on USA during its logo's transition, a wait for "all transitions
+   finished" that never came after USA (the difficulty group's type-text
+   transition of "Select Difficulty" reports finished only for a text of
+   30 characters or more: the engine's, the buttons take clicks
+   meanwhile), the score screen's OK returning to the skirmish setup (the
+   retail flow), a move target on the structure just built, GLA's new
+   worker standing on the old one, placement offsets at 2560 x 1440.
+4. **Debug assertions met on the way** (counted, each traced):
+   `China Apply Anti Tank Attack Priority0` (Generals' AI data, as the
+   listed `...1`); `No player restrictions specified for
+   'CameraRadioChatter'` (Generals' Speech.ini: `Type = ui` only; the
+   USA campaign's first mission plays it); `ReAcquire of existing shroud
+   textures` (leaving a match for the shell map: after the game's terrain
+   reset the tactical view's update changes the terrain draw size once
+   more, `setTerrainDrawSize` resets and initializes the shroud for the old
+   map, and the shell map's load initializes it again without a reset;
+   shared code, nothing native; pinned to a map's load, beside batch 38b's
+   two shell-map pins). The first two are in the retail list, the third in
+   `kShellMapAssertions`.
+5. **Two engine leaks** (LeakSanitizer, both games' shared logic, every
+   platform; Windows' memory pools hide them): `AIStateMachine::clear`
+   sets `m_goalSquad` to null without `deleteInstance` (the squads
+   `setGoalTeam` makes for a script's team attack, the campaign's AI), and
+   the shroud's second initialization above overwrites its fog buffers.
+   Not fixed (logic code; a leak, not a crash): suppressed for the
+   menu-to-match tests only (`Data/w3d_match.lsan.supp`, appended to the
+   GL stack's suppressions).
+
+After these, both games run the skirmish and the campaign start to their
+end with no crash, no GL error, no sanitizer report beyond the documented
+suppressions (GCC ASan+UBSan; the matrix below).
+
+### Bink, audio and strings
+
+Nothing stops a match natively. The campaign's load screen asks
+`TheVideoPlayer` for the mission's movie; the native player opens nothing
+(no `binkw32.dll`), and `SinglePlayerLoadScreen::init` then hides its
+progress bar and loads the map without a movie, the path a missing movie
+takes on Windows (the mission's own opening is an in-engine cinematic and
+plays). Audio is the device-free manager by default (the OpenAL one by the
+launcher's `--audio openal`); "Unknown Audio name" lines are the retail
+data's. Strings: the setup's colour boxes show "???" (`GUI:???`, the retail
+string for a random colour) and the score screen logs `MISSING:` for its
+labels' default texts ("Units Built", ...), the engine looking up window
+texts the string tables do not hold; neither is native.
+
+### The exit without a word
+
+`W3DNativeDevice/FatalSignal.{h,cpp}` (native only; installed first thing
+in the client's `main`): SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT write
+`client: fatal signal N (SIGNAME)` with the faulting address (or the
+sender), then glibc's backtrace (the client exports its symbols:
+`ENABLE_EXPORTS`, so frames name `GameMain`, `GameEngine::execute`, ...;
+`addr2line` gives the rest), on an alternate stack with only
+async-signal-safe calls, then restore the default action and raise the
+signal again (the status and a core dump stay as they were). Under
+AddressSanitizer or ThreadSanitizer only SIGABRT's handler is installed
+(the sanitizers report faults better). `native_client.sh` prints
+`native_client.sh: the client died of signal N (SIGNAME)` for statuses
+129-159 (bwrap passes 128 + N on). `native_retail_{zh,generals}_client_signal_6`
+(every build) and `_11` (builds without ASan/TSan) run the hidden client
+through the launcher with `--raise 200:SIG` (`RTS_NATIVE_CLIENT_RAISE`:
+the signal raised at frame 200): the report, a backtrace naming
+`GameMain` and `GameEngine::execute`, the launcher's line and status 128 +
+N. With the handler off they failed (status 134, no report, no line).
+
+### Fonts
+
+What the engine asks for: `FontCharsClass::Create_GDI_Font` calls
+`CreateFont(-MulDiv(points, 96, 72), width, ...)` for the faces the windows
+name (Arial at 8-35 points, "Generals" at 15-50, which it maps to Arial
+with `width = 0.4 x height`, Times New Roman, Courier, Tahoma, FixedSys:
+30 fonts in a skirmish at 2560 x 1440), lays text out by
+`GetTextExtentPoint32W` per character (`Get_Char_Spacing` is the extent:
+the `PixelOverlap` columns it adds are only copied, for overhangs) and
+keeps the rasterized coverage as the glyph's alpha (A4R4G4B4).
+
+How the shim's font differed: every character advanced by six columns of
+its 5 x 9 bitmap, scaled by whole pixels (`round(height / 9)`
+vertically, `round(width / 6)` or the same horizontally). At the menus' 12
+points (a 16-pixel em) that is a 20-pixel cell and 12 pixels a character,
+where Arial's cell is 18 and its average advance 7 (`i` 4, `m` 13): the
+options menu's "Alternate Mouse Setup" took 252 pixels where Windows takes
+about 162, and ran into "Double Click Guard". The "Generals" fonts asked
+for an average width of 0.4 em got a horizontal scale of 1 under a
+vertical one of 2: five-pixel glyphs at a six-pixel pitch under
+twice-tall rows, the "squished" look.
+
+The cheap, correct part, done (037fb2029; the shim only): GDI's metrics
+and extents are Arial's. The em from the height (negative: the em;
+positive: the cell); the cell, ascent, descent and internal leading from
+Arial's Windows metrics (usWinAscent 1854, usWinDescent 434 of 2048: an
+18-pixel cell, ascent 15, at 12 points, as GDI gives); each advance
+Arial's, regular or bold, which are Helvetica's widths (Adobe's Core 14
+AFM files; Liberation Sans has the same); a width asked for is the
+average character width (tmAveCharWidth), the horizontal em from it. The
+5 x 9 glyphs are area-sampled into their advance: each column 82 % of a
+fifth of the advance (at least a pixel), the ink centred on a whole
+pixel, seven rows over Arial's cap height, the descender rows within the
+descent; grey coverage at the edges (as `ANTIALIASED_QUALITY`), bold
+widened by a pixel per column. The options menu's labels no longer
+overlap; text runs as long as on Windows within rounding (GDI's hinted
+advances can differ by a pixel per character at small sizes). The glyph
+shapes stay the bitmap font's.
+
+TrueType, next (not done: the cheap fix was possible): stb_truetype (one
+public-domain header) behind the same `CreateFontA` / `ExtTextOutW`, with
+the Liberation fonts (SIL OFL 1.1, metric-compatible: Sans for Arial and
+"Generals", Serif for Times New Roman, Mono for Courier and FixedSys; Tahoma
+by DejaVu Sans, not metric-compatible). What it needs: the font files
+(found through fontconfig's paths or shipped beside the client; the
+install has none), a face map, the glyph cache per font and size,
+GDI's rounding of advances (TrueType hinting, which stb_truetype does not
+do: unhinted text at 8-10 points is softer than Windows'), the alternate
+Unicode font ("Arial Unicode MS" for characters outside Latin-1: a CJK
+face), and tests pinning metrics against Windows' numbers for a few sizes.
+The metric layer written here stays (the widths would come from the
+files). Roughly a batch.
+
+### The stored resolution larger than the window
+
+`native_retail_zh_w3d_match_stretched`: the driver writes
+`RTS_W3D_OPTIONS_INI` ("Resolution = 2560 1440") into the run's user data
+before the engine starts, the test makes the window 800 x 600
+(`RTS_W3D_MATCH_WINDOW`), and `checkMatch` pushes its clicks in window
+coordinates (the engine's pixel times the window's pixels over the back
+buffer's, over the display's density). The engine runs at 2560 x 1440
+(the back buffer) in the 800 x 600 window; the main menu, SOLO PLAY,
+SKIRMISH, typing, START, the command card, placement, a move, the in-game
+menu, EXIT GAME and the main menu's EXIT GAME all work by clicks (after the
+merge of 38b's fix; 300 logic frames).
+

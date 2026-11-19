@@ -33,7 +33,11 @@ Generals client, the executables and the main menu, on the worktree branch
 `t3/native-interactive-client` from 73e299244, 37b's tip; not pushed, not
 merged; reviewed by Fable 5.2 and Astra), and batch 38b (the review fixes
 for batch 38, on the worktree branch `t3/native-client-review-fixes` from
-11a483d8a, 38's tip; not pushed, not merged, not reviewed). Read
+11a483d8a, 38's tip; merged into this branch at 7ec345836, not reviewed),
+and batch 39 (from the menus into a match: the Generals skirmish crash, the
+fatal-signal report, Arial's metrics for the shim's text, on the worktree
+branch `t3/native-skirmish-crash-fixes` from 11a483d8a with this branch at
+7ec345836 merged in; not pushed, not merged, not reviewed). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -417,6 +421,29 @@ engine's WM_CLOSE), joins its threads and outlives its devices; a skip
 without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
 llvmpipe grid. Not reviewed.
 
+Batch 39 (branch `t3/native-skirmish-crash-fixes` from 11a483d8a, 38b
+merged in, 2026-11-20; `headless-milestone.md`, batch 39;
+renderer-backend-design.md, section 13, "From the menus into a match"):
+from a player's report on a real display. A test now plays both games from
+the main menu into a skirmish (the dozer builds, a unit trains, a unit
+moves, three minutes of logic, the in-game menu's EXIT GAME, the score
+screen, back to the main menu) and into the USA campaign's first mission,
+by pushed SDL clicks at the engine's own window and object positions
+(`checkMatch`; `native_retail_{zh,generals}_w3d_match`, `_w3d_campaign`).
+It reproduced the report (Generals: SIGSEGV when SKIRMISH opens): Generals'
+QuotedPrintable.cpp had never been ported to the 4-byte `WideChar` (Zero
+Hour's was), its map names decoded into characters above U+FFFF and the
+font's 16-bit Unicode table overflowed; a native shadow carries Zero Hour's
+forms. Any character above U+FFFF (an emoji typed into a name) crashed
+both games the same way: typed as a surrogate pair now, drawn as U+FFFD (a
+shadow). The client reports a fatal signal with a backtrace and the
+launcher says which signal ended it (it said nothing). The shim's GDI text
+has Arial's metrics and advances (the options menu's labels overlapped);
+the glyphs stay the bitmap font's. A stored 2560 x 1440 resolution in an
+800 x 600 window gives clickable menus (38b's fix, checked end to end).
+Two engine leaks (all platforms) and three debug assertions (data and
+shared code) met on the way are documented. Not reviewed.
+
 Batch 38b (branch `t3/native-client-review-fixes` from 11a483d8a,
 2026-11-19; `headless-milestone.md`, batch 38b; renderer-backend-design.md,
 section 13, "Corrections after the review"): every finding of Fable 5.2's
@@ -473,6 +500,10 @@ engine's recovery and the map frame lose or refuse no draw).
 
 Batches, newest first (details in `headless-milestone.md`):
 
+- 39 (2026-11-20, branch `t3/native-skirmish-crash-fixes`): menus to a
+  match by pushed clicks; Generals' QuotedPrintable shadow (the skirmish
+  crash), characters above U+FFFF, the fatal-signal report, Arial's metrics
+  for the shim's text, a stored resolution larger than the window.
 - 38b (2026-11-19, branch `t3/native-client-review-fixes`): the batch 38
   review fixes (Fable 5.2, Astra): focus, motion, stretched windows,
   minimising, held keys, the version, screenshots, cgroups, the .ANI reader
@@ -923,13 +954,18 @@ estimates) are still the best starting scope. Reasonable ordering:
 ## Suggested next steps
 
 0. The native client (batch 38, branch `t3/native-interactive-client`,
-   reviewed; its fixes batch 38b, branch `t3/native-client-review-fixes`,
-   to be reviewed and merged; renderer-backend-design.md, section 13, "Next
-   step"): TrueType text behind the shim's GDI calls (the options menu's
-   labels overlap with the bitmap font), the adapter's chipset class (the
-   detail level is Low natively), the FFmpeg video player with an OpenAL
-   movie stream, OpenAL as the default audio once heard, full screen and
-   high-density windows, then a skirmish played by hand on the display.
+   reviewed; its fixes batch 38b, merged; batch 39, branch
+   `t3/native-skirmish-crash-fixes`, to be reviewed and merged;
+   renderer-backend-design.md, section 13, "Next step"): a skirmish played
+   by hand on the display (the scripted one runs both games through the
+   menus into a match and out), TrueType glyphs behind the shim's GDI calls
+   (stb_truetype with the Liberation fonts; the layout is Arial's since
+   batch 39, the glyphs still the bitmap font's), the adapter's chipset
+   class (the detail level is Low natively), the FFmpeg video player with
+   an OpenAL movie stream, OpenAL as the default audio once heard, full
+   screen and high-density windows. A crash of the client now prints the
+   signal and a backtrace (stderr), and the launcher says which signal
+   ended it.
    Run it: `sh Tests/Native/tools/native_client.sh BUILD_DIR` (see its
    header; `--generals`, `--audio openal`, `--hidden`; since batch 38b the
    whole file system but the scratch directory is read-only for the game,

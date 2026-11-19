@@ -1,8 +1,8 @@
 inline Keyboard *W3DGameClient::createKeyboard() { return NEW SDL3Keyboard; } // native shadow: SDL3's (above)
 inline Mouse *W3DGameClient::createMouse()
 {
-	// native shadow: SDL3Mouse (above). The platform layer's window (SDL3Window)
+	// native shadow: SDL3Mouse (above). No event loop feeds it yet (input is
 	Mouse * mouse = NEW SDL3Mouse;
-	// feeds it events, as the WndProc fed TheWin32Mouse.
+	// a later step; the WndProc fed TheWin32Mouse): it has no events natively.
 	return mouse;
 }

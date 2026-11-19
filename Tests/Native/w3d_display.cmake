@@ -29,11 +29,16 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   "$<LINK_GROUP:RESCAN,z_gameenginedevice,z_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
  # The engine's UBSan findings on the W3D paths are suppressed by function,
- # each explained (Data/ubsan_w3d_client.supp). ASan's printf interceptor
- # (check_printf) is off: the money counter's transition logs an MSVC "%hs"
- # (GameWindowTransitionsStyles.cpp, CountUpTransition::init's DEBUG_LOG),
- # which the interceptor warns about ("unexpected format specifier") on the
- # first call; glibc prints it as %s (headless-milestone.md, batch 37).
+ # each explained (Data/ubsan_w3d_client.supp); UBSan reads one file, so the
+ # test's is the renderer's (Data/ubsan_ww3d2.supp) followed by the client's,
+ # generated here. (ASan's printf check stays on: the money counter's debug
+ # log's MSVC "%hs", which it stopped at, is "%s" natively, a shadow patch;
+ # headless-milestone.md, batch 37b.)
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp rts_ubsan_renderer)
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp rts_ubsan_client)
+ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp CONTENT "${rts_ubsan_renderer}${rts_ubsan_client}" @ONLY)
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp
+  ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp)
  # A retail skirmish map drawn by W3DDisplay: the frame written as a PNG in the
  # run directory and checked for structure (Headless/w3d_frame.cpp), the GL
  # device without errors. 77 without the install, bwrap or a GL context.
@@ -41,6 +46,6 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame skirmish ${rts_retail_map} 1500)
  set_tests_properties(native_retail_zh_w3d_frame PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
-  ENVIRONMENT "ASAN_OPTIONS=check_printf=0;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+  ENVIRONMENT "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 endif()

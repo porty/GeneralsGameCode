@@ -1,0 +1,1 @@
+			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));

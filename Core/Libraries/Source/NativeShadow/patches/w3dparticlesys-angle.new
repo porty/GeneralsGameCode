@@ -1,0 +1,1 @@
+			angleArray[pointCount] = (uint8)(Int)(p->getAngle() * 255.0f / (2.0f * PI)); // native shadow: through Int, as VC6 (__ftol) and x86 convert; a negative float to uint8 directly is undefined (GCC on arm64 gives 0)

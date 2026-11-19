@@ -134,6 +134,11 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME native_shadow_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/native_shadow_sources.py
  ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Data/native_shadow.txt)
 set_tests_properties(native_shadow_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL")
+# The particle angle's shadow (batch 37b): the x86 / VC6 byte for every
+# angle, no undefined conversion (the original's is reported).
+add_test(NAME native_shadow_particle_angle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/shadow_particle_angle.py
+ ${CMAKE_BINARY_DIR} ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_BINARY_DIR}/shadow_particle_angle)
+set_tests_properties(native_shadow_particle_angle PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL")
 # Every native unit compiled with -fno-strict-aliasing (cmake/compilers.cmake).
 add_test(NAME native_strict_aliasing_flags COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/strict_aliasing_flags.py
  ${CMAKE_BINARY_DIR})

@@ -34,6 +34,8 @@
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
+#   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
+#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -92,6 +94,16 @@ rts_shadow_append(generals_ww3d2 ddsfile.h ww3d2-ddsfile)
 # 37: sanitizer builds with the GL backend in the process).
 rts_shadow_dir(gamememory "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/System" "${rts_shadow_root}/core/GameEngineSystem")
 rts_shadow_append(gamememory GameMemoryNull.cpp gamememorynull)
+# The point-sprite angle of a particle (batch 37b): a negative float converted
+# to uint8 directly is undefined (GCC on arm64 gives 0, x86 the low byte of the
+# int); through Int it is VC6's and x86's value on every target.
+rts_shadow_dir(w3dparticles "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/core/device/W3DDevice/GameClient")
+rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
+# CountUpTransition::init's debug log names MSVC's %hs (a narrow string):
+# glibc prints it as %s, but AddressSanitizer's printf check stops at it with
+# a warning (batch 37b: the W3D client's test no longer turns that check off).
+rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
+rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
 # The W3D game client's keyboard and mouse (batch 37): the platform layer's.
 # Its include root, GameEngineDevice/Include, reaches the directory by a path
 # ("W3DDevice/GameClient/W3DGameClient.h"): the shadow root before it.

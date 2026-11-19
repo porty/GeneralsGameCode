@@ -1,42 +1,22 @@
-# UBSan suppressions for the tests that run the real renderer natively
-# (native_ww3d2_link_*, native_retail_*_ww3d2_render, native_ww3d2_registry;
-# ww3d2_render.cmake sets UBSAN_OPTIONS=suppressions=this file). Each entry is
-# engine text (Windows builds compile it; not edited) whose undefined
-# behaviour the -fsanitize=vptr check reports, recorded in
-# docs/headless-milestone.md, batches 35 and 35b.
+# UBSan suppressions for the native W3D client (native_retail_zh_w3d_frame,
+# batch 37; Tests/Native/w3d_display.cmake). UBSan reads one suppressions
+# file: the test's is generated at configure time as ubsan_ww3d2.supp (the
+# renderer's entries, which the client runs too) followed by this file
+# (BUILD/Tests/Native/ubsan_w3d_client_all.supp); the renderer's entries are
+# kept there only.
 #
-# GCC only: this Clang's -fsanitize=undefined does not include the vptr check
-# (a downcast of a base object to a derived type passes unreported), so the
-# Clang trees report none of these; each entry is needed in the GCC ASan tree
-# (removing any one fails native_ww3d2_link_*, native_retail_*_ww3d2_render).
+# Engine text whose undefined behaviour shows on the W3D device paths the
+# headless engine never ran (Windows builds compile it; not edited). Each is
+# a read or conversion of a value, not a write through a bad pointer, and
+# the same machine code does the same on Windows. Each entry is needed:
+# removing it fails native_retail_zh_w3d_frame in the tree named
+# (headless-milestone.md, batches 37 and 37b).
 #
-# A vptr_check pattern is matched as a substring of the mangled name of the
-# object's dynamic type (as UBSan reports it), so each entry is the whole
-# mangled class name with its length prefix: "Node" would also match every
-# *Node* class, "VectorClass" every DynamicVectorClass<...>.
-#
-# WWLib's intrusive List<T> (LISTNODE.h) casts its sentinel nodes, plain
-# GenericNodes, to T in First() / Next() before testing Is_Valid(): every walk
-# of a list reaches the end through such a cast (INIClass's sections and
-# entries: WW3D2's INI files, RegistryClass's Save_Registry / Load_Registry).
-vptr_check:11GenericNode
-# DX8MeshRendererClass's destructor (TheDX8MeshRenderer, a file-scope object of
-# dx8renderer.cpp) calls Shutdown() during static destruction, after the
-# file-scope MultiListClass and DynamicVectorClass<Vector3> objects it empties
-# were destroyed (static destruction order; their dynamic types are then the
-# base classes; nothing is used after the process returns from main otherwise).
-vptr_check:21GenericMultiListClass
-vptr_check:11VectorClassI7Vector3E
-#
-# The native W3D client (native_retail_zh_w3d_frame, batch 37; it uses this
-# file with the entries above), engine text whose undefined behaviour shows
-# on the W3D device paths the headless engine never ran. Each is a read of
-# a value, not a write through a bad pointer, and the same machine code
-# does the same on Windows (VC6 copies the byte as it is):
+# GCC and Clang ASan trees:
 # - TRoadPt's implicit copy constructor (W3DRoadBuffer.h) copies Bool
 #   fields (last, multi) W3DRoadBuffer::addMapObjects leaves unset for a
 #   road's points (it sets isAngled and isJoin; updateCounts sets count and
-#   last later): an uninitialized bool loaded (255).
+#   last later): an uninitialized bool loaded (255; VC6 copies the byte).
 bool:TRoadPt::TRoadPt
 # - LightEnvironmentClass::InputLightStruct's implicit assignment copies
 #   DiffuseRejected / m_point of input lights Init_From_* did not set
@@ -47,13 +27,15 @@ bool:LightEnvironmentClass::InputLightStruct::operator=
 #   a list box that has none yet (listData null, length 0): a null source
 #   for a zero-byte copy.
 nonnull-attribute:GadgetListBoxSetListLength
-# Clang only (its -fsanitize=undefined includes float-cast-overflow; GCC's
-# does not):
+# Clang ASan tree only (its -fsanitize=undefined includes float-cast-overflow;
+# GCC's does not):
 # - W3DPowerDraw (W3DControlBar.cpp) converts logN(production) to Int; with
 #   no power production yet that is log(0) = -inf: INT_MIN on x86 (cvttss2si,
 #   as VC6's __ftol), a range below zero, no bar drawn.
 float-cast-overflow:W3DPowerDraw
-# - W3DParticleSystemManager::doParticles converts a particle's angle times
-#   255 / 2 pi to uint8; a negative angle is outside the type: x86 converts
-#   through int and keeps the low byte (as VC6), the wrapped angle.
-float-cast-overflow:W3DParticleSystemManager::doParticles
+#
+# Not here any more: W3DParticleSystemManager::doParticles' conversion of a
+# negative particle angle to uint8 (undefined; GCC on arm64 gives 0 where x86
+# and VC6 keep the low byte of the int) is fixed natively by a shadow patch
+# (Core/Libraries/Source/NativeShadow, w3dparticlesys-angle; checked by
+# native_shadow_particle_angle).

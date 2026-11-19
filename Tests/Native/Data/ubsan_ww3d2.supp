@@ -1,6 +1,8 @@
 # UBSan suppressions for the tests that run the real renderer natively
 # (native_ww3d2_link_*, native_retail_*_ww3d2_render, native_ww3d2_registry;
-# ww3d2_render.cmake sets UBSAN_OPTIONS=suppressions=this file). Each entry is
+# ww3d2_render.cmake sets UBSAN_OPTIONS=suppressions=this file; the native W3D
+# client's test, native_retail_zh_w3d_frame, reads them too: w3d_display.cmake
+# puts this file before Data/ubsan_w3d_client.supp). Each entry is
 # engine text (Windows builds compile it; not edited) whose undefined
 # behaviour the -fsanitize=vptr check reports, recorded in
 # docs/headless-milestone.md, batches 35 and 35b.

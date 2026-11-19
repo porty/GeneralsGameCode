@@ -1,0 +1,1 @@
+	DEBUG_LOG(("CountUpTransition::init %s %s %d", m_fullText.str(), tempStr.str(), m_intValue)); // native shadow: %s, not MSVC's %hs (the same narrow string; glibc prints %hs as %s, ASan's printf check stops at it)

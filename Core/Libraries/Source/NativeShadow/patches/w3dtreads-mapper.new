@@ -1,0 +1,1 @@
+						LinearOffsetTextureMapperClass *mapper=vmaterial->Peek_Mapper() && vmaterial->Peek_Mapper()->Mapper_ID() == TextureMapperClass::MAPPER_ID_LINEAR_OFFSET ? (LinearOffsetTextureMapperClass *)vmaterial->Peek_Mapper() : nullptr;	// native shadow (batch 39b): downcast only a linear offset mapper (UBSan's vptr check)

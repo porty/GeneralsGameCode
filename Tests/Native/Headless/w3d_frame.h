@@ -103,7 +103,10 @@ int checkMenu();
 /// dozer moved; RTS_W3D_MATCH_LOGIC_FRAMES logic frames in all (default
 /// 5400: three minutes of game time); the GL device's report clean; OPTIONS,
 /// EXIT GAME, YES, the score screen's OK, the skirmish setup's BACK, the
-/// main menu's EXIT GAME. Returns the failures.
+/// main menu's EXIT GAME. Batch 39b: the setup's factions, start positions
+/// and seed from RTS_W3D_MATCH_FACTIONS / _STARTS / _SEED, each action proved
+/// by the objects it made, a lockstep mode for deterministic logic
+/// (w3d_match.cpp's header lists the variables). Returns the failures.
 int checkMatch(const char *kind);
 
 /// The matches checkMatch left by the in-game menu's EXIT GAME so far (the

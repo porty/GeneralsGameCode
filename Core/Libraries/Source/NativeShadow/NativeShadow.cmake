@@ -33,6 +33,8 @@
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
 #   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR, signed)
+#   WW3D2/dx8renderer.cpp, .../Draw/W3DTank(Truck)Draw.cpp  the texture mapper
+#                       downcast only when it is a linear offset mapper
 #   GameEngine/.../UnicodeString.cpp  nextToken's copy of len characters; the
 #                       wide formats' MSVC conversions (also <game>/.../InGameUI.cpp)
 #   GameEngine/.../LocalFile.cpp  wide-character reads and writes as UTF-16 units
@@ -103,6 +105,12 @@ rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-pixels)
 # (batch 39b): WCHAR is a signed wchar_t, and a negative value indexed the
 # table below its start.
 rts_shadow_patch(ww3d2 render2dsentence.cpp 1 ww3d2-render2dsentence-wide)
+# DX8TextureCategoryClass::Render (batch 39b) cast every vertex material's
+# texture mapper to LinearOffsetTextureMapperClass before asking its ID: a
+# downcast to the wrong type for any other mapper (UBSan's vptr check, met
+# by the GLA match tests). Downcast only a linear offset mapper; the same for
+# the tank treads' (W3DTankDraw.cpp, W3DTankTruckDraw.cpp).
+rts_shadow_patch(ww3d2 dx8renderer.cpp 1 ww3d2-dx8renderer-mapper)
 rts_shadow_dir(zh_ww3d2 "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2" "${rts_shadow_root}/zh/WW3D2")
 rts_shadow_patch(zh_ww3d2 ddsfile.h 1 ww3d2-ddsfile)
 rts_shadow_append(zh_ww3d2 ddsfile.h ww3d2-ddsfile)
@@ -154,6 +162,9 @@ rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
 # beside it. The native separator instead (CreateDirectory and the writer's
 # file name both take the path).
 rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
+rts_shadow_dir(w3ddraw "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw" "${rts_shadow_root}/core/device/W3DDevice/GameClient/Drawable/Draw")
+rts_shadow_patch(w3ddraw W3DTankDraw.cpp 1 w3dtreads-mapper)
+rts_shadow_patch(w3ddraw W3DTankTruckDraw.cpp 1 w3dtreads-mapper)
 # CountUpTransition::init's debug log names MSVC's %hs (a narrow string):
 # glibc prints it as %s, but AddressSanitizer's printf check stops at it with
 # a warning (batch 37b: the W3D client's test no longer turns that check off).

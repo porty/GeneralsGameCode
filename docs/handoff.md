@@ -42,8 +42,13 @@ Fable 5.2, Astra's review running, its fixes not yet made),
 and batch 40 (the headless engine against the W3D engine: the ground
 flattened under a new structure, debris animations and the logic's random
 numbers, every Windows replay's CRCs equal in both engines; on the worktree
-branch `t3/headless-terrain-height-sync` from 9e42c4218; not pushed, not
-merged, not reviewed). Read
+branch `t3/headless-terrain-height-sync` from 9e42c4218; merged into this
+branch at ed36269be), and batch 39b (the review fixes for batch 39, Fable
+5.2's and Astra's findings: the match test deterministic and proving its
+actions, the fatal-signal report, the shim's GDI limits, wide-character
+width fixes as native shadows; on the worktree branch
+`t3/fix-headless-match-reviews` from ed36269be; not pushed, not merged, not
+reviewed). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -952,6 +957,18 @@ them, and batch 27 compares all 2035. Check that the trees'
 compile_commands.json did not change (a reconfigure after a CMake change):
 a unit added or dropped on Windows is a difference too.
 
+From a worktree (batches 39-39b), the preprocessed text holds the source
+path (`__FILE__`), so hashes of another checkout cannot be reused: take
+the main checkout's MinGW trees' compile commands (with their response
+files and rewritten PCH headers), swap the source root once for a `git
+archive` snapshot of the base commit and once for the worktree, preprocess
+both with `__TIME__` / `__DATE__` fixed and replace the roots before
+hashing (the batch's scratch `epp_all.py`; about 7 minutes for both trees
+at 3-4 jobs). A native-only edit inside `#ifndef _WIN32` still changes the
+Windows text when it adds lines: `__LINE__` after it moves (batch 39b's
+WWLib/thread.cpp: same size, another hash in the debug tree); put such an
+edit on lines that already exist.
+
 Standalone suites: `Tests/Memory`, `Tests/Unicode`, `Tests/LZHL`. Wine
 references: `sh Tests/Native/Reference/reference.sh <scratch-dir>` (needs
 MinGW i686 and Wine). The x87 reference: configure a MinGW i686 tree with
@@ -1013,8 +1030,15 @@ estimates) are still the best starting scope. Reasonable ordering:
    class (the detail level is Low natively), the FFmpeg video player with
    an OpenAL movie stream, OpenAL as the default audio once heard, full
    screen and high-density windows. A crash of the client now prints the
-   signal and a backtrace (stderr), and the launcher says which signal
-   ended it.
+   signal, its si_code and a backtrace (stderr) and still ends with that
+   signal (batch 39b: a watchdog, bounded writes, per-thread alternate
+   stacks), and the launcher says a signal ended it only when the client's
+   report recorded one. The Windows capture of GDI's text metrics
+   (`Tests/Native/tools/gdi_text_reference.cpp`) is waiting for a Windows
+   machine: commit its output as `Tests/Native/Reference/gdi_text_windows.txt`
+   and `native_gdi_windows_reference` compares the shim with it. Two engine
+   leaks and the shroud's double initialization are recorded for an
+   upstream report (`headless-milestone.md`, batch 39b, finding 9).
    Run it: `sh Tests/Native/tools/native_client.sh BUILD_DIR` (see its
    header; `--generals`, `--audio openal`, `--hidden`; since batch 38b the
    whole file system but the scratch directory is read-only for the game,

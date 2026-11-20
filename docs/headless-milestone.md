@@ -7480,3 +7480,343 @@ output; the rerun 142 of 142). Neither test runs code this batch changed.
   (the headless engine has no grid water); the heights are not in a
   headless save. `native_retail_*_w3d_match_replay` and the engines-agree
   tests would see the next difference of this kind on the maps they play.
+
+## Batch 39b: the review fixes for batch 39 (2026-11-20)
+
+On the worktree branch `t3/fix-headless-match-reviews`, from ed36269be
+(`port/64bit-review-fixes` with batches 39 and 40 merged). Fable 5.2 and
+Astra reviewed batch 39 (the menu-to-match test, Generals' QuotedPrintable
+shadow, characters above U+FFFF, the fatal-signal report, the shim's Arial
+metrics, the assertion allowances, the LeakSanitizer suppressions); every
+finding is fixed here, each with a check that failed on the old code
+(logs in the worktree's build/b39b-runs/proof). Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| e513be129 | Native shadows: a WCHAR above U+FFFF compared unsigned; `UnicodeString::nextToken`'s copy; LocalFile's wide reads and writes as UTF-16; MSVC's wide formats rewritten (`rtsNativeWideFormat`); `native_wide_text` |
+| 062706aea | Shim GDI: fixed-pitch faces, 64-bit extents, the unsigned view of `wchar_t`; `tools/gdi_text_reference.cpp` (the Windows capture), `native_gdi_reference_selftest` |
+| 86016f407 | SDL3Window: a typed character above U+FFFF is one native character |
+| d3ab5c36e | The fatal-signal report reworked (watchdog, SIGPIPE, bounded writes, per-thread alternate stacks, si_code, re-fault, marker); the client's exports restricted; `native_fatal_signal`, `native_client_*_exports`, the client's fault kinds |
+| d7da87305 | Shim GDI: the fixed-pitch check allocates nothing (found by the allocation injection); five GDI mutants |
+| 90404136d | thread.cpp's hook on the blank line it replaced (Windows' `__LINE__`); the report's writes stop at half the watchdog |
+| a61e4ec28 | `checkMatch` reworked; drop mutants; lockstep determinism; the environment pinned; exact campaign leaks; the shroud pin narrowed |
+| 51aca06a8 | Native shadows: the texture mapper downcast only when it is a linear offset mapper (dx8renderer.cpp, the tank treads) |
+| (docs) | This record, design section 13, the handoff, platform status |
+
+### The findings and their fixes
+
+1. **The match test was random and its training check vacuous (Fable 1;
+   Astra 4-6).** The faction and the start position came from the setup's
+   tick-count seed; with GLA the first affordable construction was the
+   supply stash, whose free worker made "trains a unit" pass in 0 frames and
+   then stood on the worker the move click selected (Fable: the Generals
+   test failed 7 of 7 at -O2; with the train click removed and GLA forced it
+   still passed). Now the setup is chosen (`RTS_W3D_MATCH_FACTIONS`,
+   `_STARTS`, `_SEED`): each slot's faction by its faction box's own
+   selection (`GadgetComboBoxSetSelectedPos`, which sends the menu
+   `GCM_SELECTED` as a pick in the list does), the start positions by clicks
+   on the map's start buttons, the seed set; one test per faction of the
+   human (`native_retail_{zh,generals}_w3d_match_{usa,china,gla}`: USA vs
+   China from positions 0/1, China vs GLA 1/0, GLA vs USA 0/1; 5400 logic
+   frames for USA, 1800 for the others) and `native_retail_zh_w3d_match_random`
+   (the setup's own random choices, 900 frames). Every action is proved by
+   what it made: the construction is a NEW object (an ID absent before the
+   click) of the template ordered, under construction, its builder the
+   dozer, and its construction completes; the training is queued at the
+   command centre (`ProductionUpdateInterface::countUnitTypeInQueue` grows)
+   and comes out as a new object whose producer is the command centre; the
+   move starts from a dozer that stood still 15 logic frames, which is on
+   its way within 150 frames and within 40 world units of the clicked ground
+   point (the click's own `screenToTerrain` point) within 900 more (Generals'
+   China dozer bends around its power plant: closer by only 17 units at 150
+   frames). Before a click on a unit, `pickDrawable` at the point must
+   return that unit (else other points around it; none: a failure); objects
+   are held by ID and looked up again after the simulation advanced; one
+   that disappears fails. The old "dozer = picked" continuation is gone: a
+   failed selection returns a failure.
+2. **Click-dropping mutants (Astra 5).** `RTS_W3D_MATCH_DROP=select|place|
+   train|move` leaves that click out; `native_retail_zh_w3d_match_drop_*`
+   pass only when the matching check fails (`PASS_REGULAR_EXPRESSION`):
+   "selects it alone", "places a new", "queues a", "moves toward the clicked
+   point and reaches it". All four killed.
+3. **Determinism (Astra 6).** `RTS_W3D_MATCH_LOCKSTEP=1`: every click
+   happens with logic paused (`setGamePaused`, as settleUi does), at a logic
+   frame the simulation alone decides (the first at frame 60, the others
+   where the previous action completed: waits end at the first logic frame
+   their condition holds and are bounded in logic frames), so the commands
+   reach logic at the same frames whatever the client draws.
+   `native_retail_zh_w3d_match_deterministic` (`w3d_match_det.sh`) runs the
+   USA match so three times: twice hidden, once shown in a 1024 x 768
+   window (the back buffer stretched) with three client frames more after
+   every logic frame; the CRC file (`RTS_W3D_MATCH_CRC_FILE`: the logic CRC
+   of every 100th frame of the skirmish, and each command's frame) must be
+   equal: 13 CRCs and 6 commands (frames 60, 60, 751, 751, 961, 961), equal
+   in all three. Without lockstep the same script fails (the commands land
+   at wall-clock frames; build/b39b-runs/proof/det-nolockstep.log). Found on
+   the way: the extra client frames paused the shell map's logic every frame
+   and the main menu never settled (lockstep acts in the skirmish only), and
+   the CRCs logged while leaving depend on the in-game menu's timing (the
+   file stops at the leave).
+4. **Refusals and the environment (Fable 8, 10).** `clickNamed` on a window
+   not shown is a failure (alternatives through `clickEither`, a failure
+   when neither is shown), and a step that returns false without a failed
+   check is reported as one (`failedStep`). Every variable the W3D engine's
+   tests read (`RTS_W3D_MATCH*`, `RTS_W3D_OPTIONS_INI`,
+   `RTS_W3D_SHOWN_WINDOW`, `RTS_W3D_MINIMIZE_AT`, `RTS_W3D_FRAME_*`,
+   `RTS_W3D_UI_WAIT_*`) is set or unset per test (`rts_w3d_test_env`:
+   `ENVIRONMENT_MODIFICATION`); with `RTS_W3D_MATCH=skirmish` and
+   `RTS_W3D_MATCH_LOGIC_FRAMES=10` exported, `native_retail_zh_w3d_menu` now
+   runs its menu check (before: the ambient values reached the engine).
+5. **Signed WCHAR (Fable 2).** The batch 39 shadow compared `ch > 0xFFFF`,
+   false for a negative 32-bit `wchar_t`: 0xFFFFFFE9 indexed the font's
+   table at -23 (ASan heap-buffer-overflow), 0x80000041 far below it
+   (SIGSEGV). Now `(unsigned long)ch > 0xFFFF` gives U+FFFD;
+   `native_ww3d2_link_{zh,generals}` check U+1F600, U+10FFFF, 0xFFFFFFE9,
+   0x80000041 and 0xFFFFFFFF against U+FFFD's spacing and width (ASan report
+   on the old shadow). The shim's GDI takes the same unsigned view
+   (`codePoint`); it already converted to `uint32_t`, so its check passed
+   before too.
+6. **Arial's cell heights (Fable 4a).** Not guessed: no Arial on this
+   machine. `Tests/Native/tools/gdi_text_reference.cpp` is a Win32 program
+   (MinGW or MSVC; build and run lines in its header) that does what
+   `FontCharsClass::Create_GDI_Font` does for Arial, "Generals", Times New
+   Roman, Courier, Courier New, Tahoma, FixedSys and Placard MT Condensed,
+   6-40 points, regular and bold, and prints `GetTextMetrics`, every ASCII
+   advance and a few strings' extents. Captured on Windows and committed as
+   `Tests/Native/Reference/gdi_text_windows.txt`, it registers
+   `native_gdi_windows_reference` (77 when the file is absent; not
+   registered without it, so the matrix has no skip), which compares the
+   shim's numbers line by line. The same source built over the shim gives
+   the shim's numbers: `native_gdi_reference_selftest` checks the comparer
+   (no difference against itself, exactly one in a copy with one advance
+   changed). It builds with i686-w64-mingw32-g++ and runs under Wine (Wine's
+   substitute font: 12 / 15 / 17 / 21 pixel cells at 8 / 10 / 12 / 14
+   points, not a reference).
+7. **Fixed-pitch faces and extents (Fable 4b-c, Astra 8).** Courier,
+   Courier New, FixedSys (and Lucida Console, Consolas, Terminal) advance
+   every character by 600 thousandths of the em (Courier New's 1229/2048),
+   report a fixed pitch and FF_MODERN (W3DDisplay's military captions,
+   GraphDraw's text). `GetTextExtentPoint32W` sums in 64 bits and fails for
+   an extent a LONG cannot hold; `ExtTextOutW` sums in 64 bits and draws
+   only pens near the bitmap (the old code computed 600000 glyph coverages
+   of 4096 x 2048 pixels for Astra's probe: stopped after 60 s).
+   `native_d3d8_shim_win32`'s `gdiLimits`: old code: 6 failures and UBSan
+   "2147480445 + 3867 cannot be represented in type 'int'". The allocation
+   injection then found the fixed-pitch check allocating (a `std::string`
+   for the face's case): `strcasecmp` instead.
+8. **The fatal-signal report (Fable 5, Astra 1-3, 9).** (a) SIGPIPE is
+   ignored for the report, each write waits for `poll` until a deadline
+   (half the watchdog's time) and an `alarm` watchdog (5 s) ends the process
+   with the original signal (`endWith`: default action, unblocked, raised;
+   `_exit(128 + N)` if that returned). (b) The handler calls write, poll,
+   open, close, sigaction, sigprocmask, alarm, clock_gettime, nanosleep,
+   raise, _exit; then glibc's `backtrace` (libgcc's unwinder: not listed as
+   async-signal-safe; primed at installation, its frame lookup lock-free
+   with glibc 2.35+ and libgcc 12+, `_dl_find_object`) for the raw return
+   addresses, written with the executable's load address (for addr2line)
+   before `backtrace_symbols_fd` names them (`dladdr` takes the loader's
+   lock). Chosen over walking frame pointers (the -O2 builds omit them) and
+   a forked helper (not async-signal-safe either); the risk, a fault inside
+   the loader or the unwinder, is bounded by the watchdog. (c) Threads the
+   engine creates get their own alternate stack (`Utility/native_thread_hooks.h`:
+   a start and an end hook, set by `installFatalSignalHandlers`, run by the
+   shim's `CreateThread`, WWLib's `ThreadClass` and the OpenAL refill
+   thread; SDL's, the GL driver's and OpenAL Soft's threads cannot be
+   reached); errors of `sigaltstack` and `sigaction` are reported; sanitizer
+   builds install no alternate stack (theirs stay). (d) The si_code is
+   printed with its name; `SI_KERNEL` (a general protection fault) prints
+   "no address". (e) A fault the kernel raised returns to the faulting
+   instruction with the default action: the process ends with the kernel's
+   siginfo (a core shows the fault). (f) `native_fatal_signal` runs each
+   case in a child: raise, a null write, an integer division by zero (`7 /
+   x`: GCC turns `1 / x` into a comparison), an illegal instruction, a
+   non-canonical address, the re-fault under ptrace (the final SIGSEGV is
+   `SEGV_MAPERR`, delivered twice), stack overflows on the main thread, on a
+   shim `CreateThread` thread and on a `std::thread` with the hooks, a
+   closed and a full stderr pipe, the main malloc arena held by another
+   thread (`malloc_stats` writing to a stream that blocks), the loader's
+   lock held by another thread (`dlopen` of `native_fatal_signal_block`,
+   whose constructor never returns); the client's `--raise 200:segv|fpe|ill|
+   stack-thread` run the same faults in the real client
+   (`native_retail_zh_client_signal_*`). On the batch 39 code: 21 failures
+   (SIGPIPE death, two hangs, no report on a created thread, `SI_TKILL` as
+   the final siginfo, "at address 0x0"). Hand mutants (each alone): no
+   watchdog, no thread stack, always raise, the kernel's address, no marker,
+   no poll: killed; SIGPIPE not ignored survives (equivalent: `poll` reports
+   a pipe without readers as POLLERR before any write; the ignore covers a
+   reader gone between the two). (g) The client exports its C++ names only
+   (`client_exports.map`, a version script): 65,020 instead of 68,130, no
+   C names; `native_client_{zh,generals}_exports` (nm, readelf, ldd): no
+   exported symbol is defined strongly by a library the client loads or may
+   load (COPY-relocated library data and the engine's replaced operator new
+   and delete are not the executable's own); on the old link: 3075 C names
+   exported, MD5Init / MD5Update / MD5Final clashing with libbsd's and
+   libmd's. (h) The client writes "SIGNAL N NAME" into a marker file
+   (`RTS_NATIVE_CLIENT_SIGNAL_FILE`, which the launcher sets); the launcher
+   says "killed by signal N" only with it and "ended with exit status S
+   (128 + N: SIGNAME if a signal ended it; ... recorded none)" otherwise
+   (old launcher on `--raise 200:exit=139`: "died of signal 11").
+9. **The shroud pin and the leaks (Fable 6, Astra 7).** The allowance is
+   now W3DShroud::init's message exactly (`ReAcquireResources`' "...shroud
+   texture" is another site; the two never matched each other, the pin was
+   a substring), raised while the shell map loads (`GAME_SHELL`), at most
+   once per match `checkMatch` left; self-tests refuse the other site and
+   the message outside a load. The sequence starts in an upstream tweak:
+   `W3DView::updateTerrain` (TheSuperHackers @tweak xezon 31/12/2025,
+   "Increases visible terrain area when lowering the camera pitch") calls
+   `setTerrainDrawSize` from the tactical view's update, which resets and
+   initializes the shroud for the old map after the game's terrain reset;
+   the shell map's load then initializes it without a reset (for an
+   upstream report). The two engine leaks are suppressed for the campaign
+   tests only and expected exactly (`lsan_expect.py`, `print_suppressions=1`,
+   `Data/w3d_campaign_{zh,generals}.lsan.expect`): Generals 36 records,
+   1440 bytes (18 squads and their vectors) and 1 record, 15000 bytes (the
+   shroud); Zero Hour none (equal in two runs each). The skirmish tests run
+   with the GL stack's suppressions only. Not fixed (shared logic, Windows
+   text identical), for an upstream report:
+   - `AIStateMachine::clear` (both games' AIStates.cpp: `m_goalSquad =
+     nullptr;`, Generals line 1023, Zero Hour 1028) drops the squad that
+     `setGoalTeam` / `setGoalSquad` / `setGoalAIGroup` allocate with
+     `newInstance( Squad )` (lines 1066/1076/1086) without
+     `deleteInstance`; the destructor's `deleteInstance(m_goalSquad)` never
+     sees it.
+   - `W3DShroud::init` (both games' W3DShroud.cpp, `m_shroudData = new
+     UnsignedShort[srcWidth*srcHeight];`, line 155) when called a second
+     time without `reset()`: the first buffer is lost (7500 cells of 2 bytes:
+     15000 bytes for the mission's map).
+10. **Typed text above U+FFFF (Fable 9).** One form at the boundary: natively
+    `WideChar` is 32-bit, so SDL3Window delivers a code point as one
+    character (a UTF-16 pair only where `WideChar` is 16-bit), the form
+    `LegacyUnicode::decode` gives text read from a file or the network;
+    files and the wire carry Windows' UTF-16 pair (`encode`).
+    `native_sdl3_input` checks the typed "Hé€😀" against Windows' bytes
+    decoded and encoded (old SDL3Window: 55357 56832, two values);
+    `checkMatch` checks the name typed into the setup the same way.
+11. **Wide-character width (Astra, pre-existing).** Native shadows (Windows
+    text unchanged): `UnicodeString::nextToken` copies `len *
+    sizeof(*tmp)` (was `len * 2`: half a token; "ABCD" came out as "AB" and
+    two uninitialized characters); LocalFile's `readWideChar` reads a
+    UTF-16 unit (a pair one character; a lone high surrogate the unit
+    alone), `writeChar` and `writeFormat` (WideChar) write UTF-16 units (were
+    4-byte characters: "AB" read as 0x00420041). `native_wide_text` checks
+    each against Windows' bytes (6 failures on the old code). The audit for
+    other 2-byte assumptions (an Explore pass over the engine) found one
+    more class in reach, fixed: formats written for MSVC's wide printf
+    (`%s` a wide string, `%S` a narrow one; the engine's and the string
+    tables' formats) handed to the C library's `vswprintf`, which reads `%s`
+    as narrow: a wide argument printed one character (the superweapon
+    timers, the replay list's dates, `getUnicodeBuildTime` in the replay
+    header, save descriptions, tooltips) and `%S` read narrow text as wide
+    (over-read). `UnicodeString::format_va` and InGameUI's three
+    `vswprintf` calls now go through `rtsNativeWideFormat` (s, c -> ls, lc;
+    S, C, hs, hc -> s, c; ws, wc -> ls, lc; I64 -> ll; I32 dropped; I -> z),
+    shadows of UnicodeString.cpp and both InGameUI.cpp. On the old code
+    `format` failed outright for the test's format (vswprintf -1, the
+    DEBUG_CRASH). Listed, not fixed (latent or not native):
+    WWLib/chunkio.h's `*_WIDESTRING_*` macros (`(len + 1) * 2` bytes; no
+    engine user), WWLib/readline.cpp's `unichar` overload (no caller),
+    WWLib/registry.cpp (Windows-only), WideCharWire.h's `maxUnits` cut,
+    which can split a surrogate pair (DataChunk's 0xFFFF units), and
+    LanguageFilter's unit-by-unit read (no pair joining; the retail filter
+    file is BMP only).
+
+12. **Found by the fixed factions (not a review finding).** With GLA fixed,
+    the ASan matrix's GLA matches met a UBSan report in
+    `DX8TextureCategoryClass::Render` (dx8renderer.cpp:1887): every vertex
+    material's texture mapper cast to `LinearOffsetTextureMapperClass`
+    before its ID is asked, undefined for another mapper (the vptr check;
+    batch 38b fixed the same cast in W3DGhostObject.cpp). Native shadows
+    downcast only a linear offset mapper there and in W3DTankDraw.cpp /
+    W3DTankTruckDraw.cpp (the treads' identical cast); the behaviour is the
+    same. `native_retail_{zh,generals}_w3d_match_gla` under ASan+UBSan:
+    failed before (the report, then LeakSanitizer on the report's own
+    demangling buffer), pass after.
+
+### Test strength
+
+Each new check failed on the old code first (proof logs: wide-text-base,
+d3d8_shim_win32-oldgdi, fatal_signal-old, exports-old, sdl3-input-old,
+wide-text-oldformat, launcher-old-exit139, det-nolockstep; the match
+tests' old failures are Fable's: 7 of 7, and the training check passing
+without its click). Old-code builds were scratch executables: the test's
+link with the old unit's object (`build/b39b-runs/mutant.sh`).
+`d3d8_shim_mutants.py --check`: 208 mutants, 0 wrong (four patterns moved
+with the code, five new: g22-g26); its 29 GDI and font mutants (asan): all
+killed. The other three mutation scripts' files did not change (--check:
+0 wrong). Hand mutants: FatalSignal (above), the four drop mutants
+(registered tests), the wide-text shadows against `native_wide_text` (7,
+all killed: `%s` left narrow, `%S` kept, `%I64d` kept, the token copy of
+`len * 2`, no pair joining, no seek back after a lone high surrogate,
+native 4-byte writes), the determinism check without lockstep (the same
+script fails: run a's commands at frames 33, 233, 927, ..., not equal in
+the other runs). Not killed by a test: the shroud pin's game-mode and
+count conditions (no run raises the assertion otherwise; the Generals
+campaign raises it once, allowed).
+
+### Windows text
+
+Changed for Windows: nothing. The code is in native-only files (the D3D8
+shim, W3DNativeDevice, SDL3Device, the OpenAL device, a new
+Utility/native_thread_hooks.h), native shadow patches (render2dsentence.cpp,
+UnicodeString.cpp, LocalFile.cpp, both InGameUI.cpp, dx8renderer.cpp,
+W3DTankDraw.cpp, W3DTankTruckDraw.cpp: the originals unchanged), the native branch of WWLib's thread.cpp, Tests/Native and docs.
+Checked with the snapshot method (handoff, "Windows text check"): every unit
+of the main checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel`
+release), preprocessed (`-E -P`, `__TIME__` and `__DATE__` fixed) once with
+the source root swapped for a `git archive` of ed36269be and once for this
+worktree at 51aca06a8 (the final source), the roots replaced before
+hashing: debug 2035 units, release 2035, none failed, none differs. The
+first run found one: thread.cpp in the debug
+tree, the same size (the three lines added in its native branch moved
+`__LINE__` for the Windows code below them); the hook now sits on the blank
+line it replaced and the call's line, and the second run found none.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options at 51aca06a8,
+at most two at a time, each deleted after its run; the -O2 tree again
+with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j4` to
+`-j8`; HOME, XDG_* and TMPDIR in build/b39b-runs/home; the retail installs
+named by `RTS_RETAIL_*_DIR` and only read. The label `display` is left out.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 182 of 182 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 182 of 182 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 193 of 193 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 144 of 144 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 95 of 95 | 0 | 0 |
+
+Sixteen tests more than batch 40 in the sanitizer trees
+(`native_wide_text`, `native_gdi_reference_selftest`, `native_fatal_signal`,
+`native_client_{zh,generals}_exports`, `native_retail_zh_client_signal_exit139`,
+and the match tests: two became six (`_usa`, `_china`, `_gla` per game) plus
+`_random`, four `_drop_*` and `_deterministic`), twenty in the -O2 GL tree
+(also `native_retail_zh_client_signal_{segv,fpe,ill,stack_thread}`), two
+with GL off (`native_wide_text`, `native_gdi_reference_selftest`), one in
+the default tree (`native_wide_text`). Every match test was also run ten
+times at -O2 (`ctest --repeat until-fail:10`, the nine match tests:
+90 of 90; before the dx8renderer shadow, which changes nothing at -O2).
+Runs that needed a second go: the GCC ASan tree's first two matrices (the
+first before the GLA finding 12, which it found; the second failed only
+`native_retail_generals_w3d_frame`'s arrow-key scroll check, the wall-clock
+paced scroll still moving after the release, as in batch 40, with the -O2
+tree building beside it and two orphaned engine processes of a debugging
+run of this batch spinning at 500 % CPU each; that test alone passed three
+times, the whole matrix again 182 of 182 once the orphans were stopped).
+The match tests take 2-4 minutes each under ASan, the deterministic one
+three runs (about 6 minutes).
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- The Windows capture of GDI's text metrics (tools/gdi_text_reference.cpp)
+  is to be run on a Windows machine; until then the shim's cell heights
+  stay computed from Arial's usWinAscent / usWinDescent.
+- The two engine leaks and the shroud's double initialization are for an
+  upstream report (above); `AIStateMachine::clear` is logic code.

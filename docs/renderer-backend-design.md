@@ -2686,6 +2686,38 @@ design:
   over it) gives clickable menus with batch 38b's mouse scaling, checked
   end to end at 2560 x 1440 in 800 x 600.
 
+### Corrections after the review of batch 39 (batch 39b)
+
+- **Text above U+FFFF has one native form.** Natively `WideChar` is 32-bit:
+  a typed character above U+FFFF is one character (SDL3Window), the form
+  a file's or the network's text decodes to (`LegacyUnicode::decode`);
+  files and the wire carry Windows' UTF-16 pair. The font draws it as
+  U+FFFD, the comparison unsigned (a negative `wchar_t` is above U+FFFF).
+  Formats written for MSVC's wide printf are rewritten before the C
+  library's `vswprintf` (`%s` is a wide string there; native shadows of
+  UnicodeString.cpp and InGameUI.cpp), and the generic wide file I/O moves
+  UTF-16 units.
+- **The shim's GDI**: fixed-pitch faces (Courier, FixedSys) advance 600/1000
+  of the em; extents are 64-bit and fail beyond a LONG. Arial's cell
+  heights are not changed without Windows' numbers: a capture tool
+  (`Tests/Native/tools/gdi_text_reference.cpp`) records them on Windows
+  and a test compares the shim with them once the capture is committed.
+- **The fatal-signal report ends with the original signal in every case**:
+  SIGPIPE ignored, writes bounded by poll and a deadline, a watchdog alarm
+  that re-raises the original signal; kernel faults return to the faulting
+  instruction (the core keeps the fault's siginfo); every engine-created
+  thread has an alternate stack (`Utility/native_thread_hooks.h`); raw
+  return addresses before the symbol names (the loader's lock). The client
+  exports its C++ names only (a version script: C names such as GameSpy's
+  MD5Init preempted libmd's), and writes a marker the launcher needs before
+  it calls a status 128 + N a signal.
+- **The match test is deterministic and proves its actions**: the setup's
+  factions, start positions and seed are chosen; each action is proved by
+  the objects it created (IDs, builder, producer) or the unit's approach to
+  the clicked point; in lockstep (clicks with logic paused) the logic CRCs
+  do not depend on how the client draws (hidden or shown, window size,
+  client frames per logic frame).
+
 ### Not verified
 
 The minimised state and the focus only by pushed SDL window events (batch

@@ -522,56 +522,92 @@ int checkInput()
 	}
 
 	// --- The keyboard: the right arrow scrolls the view right -------------------
+	// (Batch 41: counted in frames, not compared as distances. The scroll a
+	// frame makes is the frame's time over the engine's base frame time
+	// (LookAtTranslator, FramePacer's ratio), and the camera settles its
+	// height and pivot by time after a scroll: distances in a fixed number of
+	// frames follow the machine's load, and the old distance checks failed
+	// twice under load (batches 39b, 40). What the key does is counted in
+	// frames: held, the scroll state on and its amount rightward until the
+	// old centre moved; released, the state off and the amount zero within
+	// three frames (the key's way from SDL's queue through the keyboard and
+	// the message stream to LookAtTranslator: 3 in every run, any load), and
+	// staying so.)
 	{
+		const auto scrollingRight = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return TheInGameUI->isScrolling() && a.x > 0.0f && a.y == 0.0f;
+		};
+		const auto stopped = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return !TheInGameUI->isScrolling() && a.x == 0.0f && a.y == 0.0f;
+		};
 		const Coord3D camBefore = TheTacticalView->getPosition();
 		ICoord2D centerBefore = { 0, 0 }, centerAfter = { 0, 0 };
 		TheTacticalView->worldToScreen(&camBefore, &centerBefore);
 		pushKey(SDL_SCANCODE_RIGHT, true);
-		frames(10);
+		int heldFrames = 0, rightFrames = 0;
+		const bool moved = framesUntil([&] {
+			rightFrames += scrollingRight() ? 1 : 0;
+			ICoord2D c = { 0, 0 };
+			TheTacticalView->worldToScreen(&camBefore, &c);
+			return c.x < centerBefore.x - 40;
+		}, 600, &heldFrames);
+		const bool stillHeld = scrollingRight();
 		pushKey(SDL_SCANCODE_RIGHT, false);
-		frames(4);
+		int releasedIn = 0;
+		const bool released = framesUntil(stopped, 30, &releasedIn);
+		int scrollFrames = 0;
+		for (int i = 0; i < 10; ++i)
+		{
+			frames(1);
+			scrollFrames += stopped() ? 0 : 1;
+		}
 		TheTacticalView->worldToScreen(&camBefore, &centerAfter);
-		const Coord3D camAfter = TheTacticalView->getPosition();
-		frames(5);
-		const Coord3D camStopped = TheTacticalView->getPosition();
-		// (Stopped: what moves after the release, the scroll's decay over a
-		// few frames, is a small part of what moved while it was held.)
-		const double held = std::hypot(camAfter.x - camBefore.x, camAfter.y - camBefore.y);
-		check(centerAfter.x < centerBefore.x - 5 && std::abs(centerAfter.y - centerBefore.y) < 10
-				&& std::hypot(camStopped.x - camAfter.x, camStopped.y - camAfter.y) < 0.05 * held,
-			fmt("the right arrow held for 10 frames scrolls right, and stops when released: the old centre (%.0f, %.0f) moved on screen from (%d, %d) to (%d, %d) (camera now "
-				"(%.3f, %.3f), 5 frames later (%.3f, %.3f))", camBefore.x, camBefore.y, centerBefore.x, centerBefore.y, centerAfter.x, centerAfter.y, camAfter.x, camAfter.y,
-				camStopped.x, camStopped.y));
+		check(moved && stillHeld && rightFrames + 1 >= heldFrames && std::abs(centerAfter.y - centerBefore.y) < 10 && released && releasedIn <= 3
+				&& scrollFrames == 0,
+			fmt("the right arrow held scrolls right (the old centre (%.0f, %.0f) 40 pixels left on screen in %d frame(s), from (%d, %d) to (%d, %d); "
+				"scrolling right in %d of them), and released stops the scroll within 3 frames (%d) for good (%d of 10 frames after "
+				"still scrolling)", camBefore.x, camBefore.y, heldFrames, centerBefore.x, centerBefore.y, centerAfter.x, centerAfter.y, rightFrames,
+				releasedIn, scrollFrames));
 	}
 
 	// --- A key held across a focus change (review of batch 38): the right
 	// arrow down, the focus lost (the key's release goes to another window),
 	// the focus back without the release: the view must not keep scrolling.
 	// (The focus change dropped the queued keys and released only the
-	// modifiers; LookAtTranslator keeps its own arrow state.)
+	// modifiers; LookAtTranslator keeps its own arrow state.) Counted in
+	// frames (batch 41, as above): latched, the scroll state stays on and
+	// its amount rightward every frame.
 	{
-		const Coord3D start = TheTacticalView->getPosition();
+		const auto scrollingRight = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return TheInGameUI->isScrolling() && a.x > 0.0f;
+		};
+		const auto stopped = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return !TheInGameUI->isScrolling() && a.x == 0.0f && a.y == 0.0f;
+		};
 		pushKey(SDL_SCANCODE_RIGHT, true);
-		frames(4);
-		const bool scrolled = TheInGameUI->isScrolling();
-		const Coord3D heldAt = TheTacticalView->getPosition();
-		const double held = std::hypot(heldAt.x - start.x, heldAt.y - start.y);	// in the 4 frames (the first without input)
+		int heldIn = 0;
+		const bool scrolled = framesUntil(scrollingRight, 30, &heldIn);
+		frames(2);
+		const bool stillScrolling = scrollingRight();
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST);
 		frames(2);
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
-		frames(4);
-		// (Stopped: what still moves a second later is the scroll's decay, a
-		// small part of what the held key moved in 4 frames (0.02 at -O2,
-		// 0.1-0.4 in a debug tree); latched, the view moves on at the held
-		// speed, more in 10 frames than in those 4.)
-		framesUntilSeconds([] { return false; }, 1.0);
-		const Coord3D a = TheTacticalView->getPosition();
-		frames(10);
-		const Coord3D b = TheTacticalView->getPosition();
-		const double drift = std::hypot(b.x - a.x, b.y - a.y);
-		check(scrolled && held > 1.0 && !TheInGameUI->isScrolling() && drift < 0.25 * held && TheGameEngine->isActive(),
-			fmt("an arrow held while the focus goes and comes back (no release seen): released, the view stops (scrolling %d -> %d, "
-				"%.3f moved in 10 frames a second later, %.2f in the 4 frames held)", int(scrolled), int(TheInGameUI->isScrolling()), drift, held));
+		int stoppedIn = 0;
+		const bool released = framesUntil(stopped, 30, &stoppedIn);
+		int scrollFrames = 0;
+		for (int i = 0; i < 30; ++i)
+		{
+			frames(1);
+			scrollFrames += stopped() ? 0 : 1;
+		}
+		check(scrolled && stillScrolling && released && scrollFrames == 0 && TheGameEngine->isActive(),
+			fmt("an arrow held while the focus goes and comes back (no release seen): released, the scroll stops (scrolling right after %d "
+				"frame(s) held; stopped %d frame(s) after the focus came back; %d of the 30 frames after still scrolling)", heldIn, stoppedIn,
+				scrollFrames));
 		// (A late release is harmless.)
 		pushKey(SDL_SCANCODE_RIGHT, false);
 		frames(2);

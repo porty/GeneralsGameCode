@@ -1,23 +1,45 @@
 
-// Native shadow (batch 39b; Core/Libraries/Source/NativeShadow): a wide
-// format written for MSVC's wide printf, rewritten for the C library's.
+// Native shadow (batches 39b, 39c; Core/Libraries/Source/NativeShadow): a wide
+// format written for MSVC's wide printf, formatted as MSVC's does.
 // MSVC's wide printf takes %s and %c as a wide string and character, %S and
-// %C (and %hs, %hc) as narrow ones; the C standard's (glibc's) takes %s and
-// %c as narrow and wants %ls and %lc for wide. The engine's formats, its
-// own and the string tables' (CSF), are MSVC's: natively a wide argument of
-// %s printed only its first character (its UTF-32 bytes read as a narrow
-// string), a narrow one of %S was read as wide. Rewritten per conversion:
-// s, c -> ls, lc; S, C, hs, hc -> s, c; ws, wc (MSVC) -> ls, lc; I64 -> ll,
-// I32 -> nothing, I -> z. Everything else as written. The result lives in a
-// per-thread buffer until the thread's next call.
+// %C (and %hs, %hc, %hS, %hC) as narrow ones, %ls / %ws / %lS / %wS (and the
+// c / C forms) as wide; the C standard's (glibc's) takes %s and %c as narrow
+// and wants %ls and %lc for wide. The engine's formats, its own and the
+// string tables' (CSF), are MSVC's: natively a wide argument of %s printed
+// only its first character (its UTF-32 bytes read as a narrow string), a
+// narrow one of %S was read as wide.
+//
+// Batch 39b rewrote the format for glibc (%S -> %s and so on); the review of
+// 39b found the narrow conversions still wrong: glibc converts a narrow
+// argument with mbrtowc in the C locale (the engine never calls setlocale),
+// which refuses every byte from 0x80, so format(L"%hs", "caf\xE9.map")
+// failed (-1, the string left as it was) where Windows gives "café.map";
+// and %lS / %wS were made narrow. Now every string and character conversion
+// is formatted here: a narrow one byte by byte as MSVC's C locale converts
+// it (mbtowc there zero-extends a byte: ISO 8859-1, U+0000-U+00FF; the C
+// locale does not use the ANSI code page, so 0x80-0x9F are U+0080-U+009F
+// as on Windows, not cp1252's euro sign and quotes), a NULL string as
+// MSVC's "(null)" (also under a precision below 6, where glibc prints
+// nothing), the '0' flag padding with zeros as MSVC's does. Numbers,
+// pointers and %n go to the C library one conversion at a time, the length
+// modifiers MSVC's: I64 -> ll, I32 -> none, I -> z (pointer-sized).
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cwchar>
 #include <string>
+#include <vector>
 
-const WideChar *rtsNativeWideFormat(const WideChar *format)
+/// MSVC's vswprintf (the C standard's form: SIZE characters of BUF, the
+/// terminating NUL included) for FORMAT, an MSVC wide format: the characters
+/// written without the NUL, -1 when they did not fit (BUF holds what did) or
+/// FORMAT is null.
+int rtsNativeVswprintf(WideChar *buf, size_t size, const WideChar *format, va_list args)
 {
-	thread_local std::wstring out;
-	out.clear();
 	if (!format)
-		return format;
+		return -1;
+	std::wstring out;
 	for (const WideChar *p = format; *p;)
 	{
 		if (*p != L'%')
@@ -25,52 +47,215 @@ const WideChar *rtsNativeWideFormat(const WideChar *format)
 			out += *p++;
 			continue;
 		}
-		out += *p++;
+		const WideChar *spec = p++;
 		if (*p == L'%')
 		{
 			out += *p++;
 			continue;
 		}
-		// Flags, width, precision.
-		while (*p && std::wcschr(L"-+ #0'", *p))
-			out += *p++;
-		while (*p == L'*' || (*p >= L'0' && *p <= L'9'))
-			out += *p++;
+		bool left = false, plus = false, space = false, alt = false, zero = false;
+		for (;; ++p)
+		{
+			if (*p == L'-')
+				left = true;
+			else if (*p == L'+')
+				plus = true;
+			else if (*p == L' ')
+				space = true;
+			else if (*p == L'#')
+				alt = true;
+			else if (*p == L'0')
+				zero = true;
+			else
+				break;
+		}
+		long width = -1, precision = -1;
+		if (*p == L'*')
+		{
+			width = va_arg(args, int);
+			if (width < 0)
+				left = true, width = -width;	// (a negative width: left-justified)
+			++p;
+		}
+		else if (*p >= L'0' && *p <= L'9')
+			for (width = 0; *p >= L'0' && *p <= L'9'; ++p)
+				width = width < 100000 ? width * 10 + (*p - L'0') : width;
 		if (*p == L'.')
 		{
-			out += *p++;
-			while (*p == L'*' || (*p >= L'0' && *p <= L'9'))
-				out += *p++;
+			++p;
+			precision = 0;
+			if (*p == L'*')
+			{
+				precision = va_arg(args, int);
+				if (precision < 0)
+					precision = -1;	// (a negative precision: none)
+				++p;
+			}
+			else
+				for (; *p >= L'0' && *p <= L'9'; ++p)
+					precision = precision < 100000 ? precision * 10 + (*p - L'0') : precision;
 		}
-		// The length modifier, then the conversion.
-		std::wstring length;
+		enum Length { kNone, kHH, kH, kL, kLL, kBigL, kJ, kZ, kT, kW } length = kNone;
 		if (p[0] == L'I' && p[1] == L'6' && p[2] == L'4')
-			length = L"ll", p += 3;
+			length = kLL, p += 3;
 		else if (p[0] == L'I' && p[1] == L'3' && p[2] == L'2')
 			p += 3;
 		else if (p[0] == L'I')
-			length = L"z", p += 1;
-		else
-			while (*p && std::wcschr(L"hlLqjztw", *p))
-				length += *p++;
+			length = kZ, p += 1;
+		else if (p[0] == L'h' && p[1] == L'h')
+			length = kHH, p += 2;
+		else if (p[0] == L'l' && p[1] == L'l')
+			length = kLL, p += 2;
+		else if (*p == L'h')
+			length = kH, ++p;
+		else if (*p == L'l')
+			length = kL, ++p;
+		else if (*p == L'L')
+			length = kBigL, ++p;
+		else if (*p == L'q')
+			length = kLL, ++p;
+		else if (*p == L'j')
+			length = kJ, ++p;
+		else if (*p == L'z')
+			length = kZ, ++p;
+		else if (*p == L't')
+			length = kT, ++p;
+		else if (*p == L'w')
+			length = kW, ++p;
 		const WideChar conversion = *p;
 		if (conversion == 0)
 		{
-			out += length;
+			out.append(spec, p);	// an incomplete conversion: as written
 			break;
 		}
 		++p;
-		if (conversion == L's' || conversion == L'c')
-		{
-			if (length == L"h")
-				out += conversion;						// narrow
+		// The text of a string or character conversion, padded to the width.
+		const auto padded = [&](const std::wstring &text) {
+			const size_t pad = width > long(text.size()) ? size_t(width) - text.size() : 0;
+			if (left)
+				out += text, out.append(pad, L' ');
 			else
-				out += std::wstring(L"l") + conversion;	// wide: none, l or w
+				out.append(pad, zero ? L'0' : L' '), out += text;
+		};
+		switch (conversion)
+		{
+		case L's':
+		case L'S':
+		{
+			// %s: wide unless h; %S: narrow unless l or w.
+			const bool wide = conversion == L's' ? length != kH : (length == kL || length == kW);
+			std::wstring text;
+			if (wide)
+			{
+				const WideChar *w = va_arg(args, const WideChar *);
+				if (!w)
+					w = L"(null)";
+				size_t n = 0;
+				while ((precision < 0 || long(n) < precision) && w[n])
+					++n;
+				text.assign(w, n);
+			}
+			else
+			{
+				const char *c = va_arg(args, const char *);
+				if (!c)
+					c = "(null)";
+				for (size_t n = 0; (precision < 0 || long(n) < precision) && c[n]; ++n)
+					text += WideChar((unsigned char)c[n]);
+			}
+			padded(text);
+			break;
 		}
-		else if (conversion == L'S' || conversion == L'C')
-			out += WideChar(conversion == L'S' ? L's' : L'c');	// narrow
-		else
-			out += length + conversion;
+		case L'c':
+		case L'C':
+		{
+			const bool wide = conversion == L'c' ? length != kH : (length == kL || length == kW);
+			const unsigned v = va_arg(args, unsigned);	// (a char or wchar_t: promoted)
+			padded(std::wstring(1, wide ? WideChar(v) : WideChar((unsigned char)v)));
+			break;
+		}
+		case L'd': case L'i': case L'u': case L'o': case L'x': case L'X':
+		case L'f': case L'F': case L'e': case L'E': case L'g': case L'G': case L'a': case L'A':
+		case L'p': case L'n':
+		{
+			if (conversion == L'n')
+			{
+				void *at = va_arg(args, void *);
+				const long long count = (long long)out.size();
+				if (at)
+					switch (length)
+					{
+					case kHH: *static_cast<signed char *>(at) = (signed char)count; break;
+					case kH: *static_cast<short *>(at) = (short)count; break;
+					case kL: *static_cast<long *>(at) = (long)count; break;
+					case kLL: *static_cast<long long *>(at) = count; break;
+					case kZ: *static_cast<size_t *>(at) = (size_t)count; break;
+					default: *static_cast<int *>(at) = (int)count; break;
+					}
+				break;
+			}
+			// One conversion for the C library: the flags, the width and
+			// precision as numbers, its length modifier.
+			std::string c("%");
+			if (left) c += '-';
+			if (plus) c += '+';
+			if (space) c += ' ';
+			if (alt) c += '#';
+			if (zero) c += '0';
+			if (width >= 0) c += std::to_string(width);
+			if (precision >= 0) c += "." + std::to_string(precision);
+			const bool isFloat = std::wcschr(L"fFeEgGaA", conversion) != nullptr;
+			const bool isSigned = conversion == L'd' || conversion == L'i';
+			if (!isFloat && conversion != L'p')
+				c += length == kHH ? "hh" : length == kH ? "h" : length == kL ? "l" : (length == kLL || length == kBigL) ? "ll"
+					: length == kJ ? "j" : length == kZ ? "z" : length == kT ? "t" : "";
+			if (isFloat && length == kBigL)
+				c += 'L';
+			c += char(conversion);
+			// The argument taken once, by its type; its text measured, then made.
+			bool failed = false;
+			const auto emit = [&](auto value) {
+				const int n = std::snprintf(nullptr, 0, c.c_str(), value);
+				if (n < 0)
+				{
+					failed = true;
+					return;
+				}
+				std::vector<char> text(size_t(n) + 1);
+				std::snprintf(text.data(), text.size(), c.c_str(), value);
+				for (int k = 0; k < n; ++k)
+					out += WideChar((unsigned char)text[size_t(k)]);
+			};
+			if (conversion == L'p')
+				emit(va_arg(args, void *));
+			else if (isFloat && length == kBigL)
+				emit(va_arg(args, long double));
+			else if (isFloat)
+				emit(va_arg(args, double));
+			else if (length == kL)
+				isSigned ? emit(va_arg(args, long)) : emit(va_arg(args, unsigned long));
+			else if (length == kLL || length == kBigL)
+				isSigned ? emit(va_arg(args, long long)) : emit(va_arg(args, unsigned long long));
+			else if (length == kJ)
+				isSigned ? emit(va_arg(args, intmax_t)) : emit(va_arg(args, uintmax_t));
+			else if (length == kZ || length == kT)
+				isSigned ? emit(va_arg(args, ptrdiff_t)) : emit(va_arg(args, size_t));
+			else
+				isSigned ? emit(va_arg(args, int)) : emit(va_arg(args, unsigned));
+			if (failed)
+				return -1;
+			break;
+		}
+		default:
+			out.append(spec, p);	// a conversion MSVC's printf does not know: as written, no argument
+			break;
+		}
 	}
-	return out.c_str();
+	if (size == 0 || !buf)
+		return -1;
+	const size_t n = out.size() < size ? out.size() : size - 1;
+	if (n > 0)
+		std::wmemcpy(buf, out.data(), n);
+	buf[n] = 0;
+	return out.size() < size ? int(out.size()) : -1;
 }

@@ -1,1 +1,1 @@
-	const WideChar *rtsNativeWideFormat(const WideChar *format); const int result = vswprintf(buf, sizeof(buf)/sizeof(WideChar), rtsNativeWideFormat(format), args);	// native shadow (batch 39b): MSVC's %s / %S / %c / %C
+	int rtsNativeVswprintf(WideChar *buf, size_t size, const WideChar *format, va_list args); const int result = rtsNativeVswprintf(buf, sizeof(buf)/sizeof(WideChar), format, args);	// native shadow (batches 39b, 39c): MSVC's wide printf

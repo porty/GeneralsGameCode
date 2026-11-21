@@ -1,0 +1,1 @@
+	int rtsNativeVswprintf(WideChar *buf, size_t size, const WideChar *format, va_list args); Int length = rtsNativeVswprintf(buffer, sizeof(buffer) / sizeof(WideChar), format, args);	// native shadow (batch 39c): MSVC's wide printf

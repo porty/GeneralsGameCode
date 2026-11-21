@@ -13,7 +13,13 @@
 //   code point.
 // - UnicodeString::format (and InGameUI's messages) handed formats written for
 //   MSVC's wide printf to the C library's: %s of a wide argument printed one
-//   character. A native shadow rewrites the conversions first.
+//   character. A native shadow rewrote the conversions first (39b); since
+//   batch 39c (its review) it formats them as MSVC's does (rtsNativeVswprintf):
+//   a narrow argument's bytes from 0x80 as MSVC's C locale converts them
+//   (zero-extended: glibc refused them, format(L"%hs", "caf\xE9.map") left
+//   the string as it was), %lS / %wS wide (39b made them narrow), a NULL
+//   string "(null)" as MSVC's, also for LocalFile::writeFormat of a WideChar
+//   format (39b wrote 2 bytes for writeFormat(L"%s", L"Hello"), Windows 10).
 //
 // Every expectation is Windows' bytes or Windows' tokens.
 #include "Headless/headless_startup.h"
@@ -103,6 +109,57 @@ void formats()
 	check(timer == UnicodeString(L"Particle Cannon 2:05"), "a timer label %s %d:%02d (" + units(timer) + ")");
 }
 
+/// MSVC's wide printf for every string and character conversion and length
+/// (batch 39c; MSVC's C locale: a narrow byte zero-extended, U+0000-U+00FF),
+/// NULL strings, widths and precisions, and numbers among them. Each
+/// expectation is the units Windows' format gives.
+void narrowFormats()
+{
+	const auto expect = [](const UnicodeString &got, const std::wstring &want, const std::string &what) {
+		check(std::wstring(got.str()) == want, what + " (" + units(got) + ", Windows " + units(UnicodeString(want.c_str())) + ")");
+	};
+	{
+		// LANAPI.cpp / LANAPICallbacks.cpp's map name, GameState.cpp's save label.
+		UnicodeString s(L"unchanged");
+		s.format(L"%hs", "caf\xE9.map");
+		expect(s, L"caf\u00E9.map", "%hs of a byte from 0x80 (the map's leaf name): the Latin-1 character, not a failed format");
+		UnicodeString label(L"unchanged");
+		label.format(L"%S", "\x80\x9F\xA0\xFF");
+		expect(label, L"\u0080\u009F\u00A0\u00FF", "%S of bytes 80 9F A0 FF: U+0080 U+009F U+00A0 U+00FF (the C locale's, not cp1252's)");
+	}
+	{
+		UnicodeString s;
+		s.format(L"%s|%ls|%ws|%hs|%S|%hS|%lS|%wS", L"w\u00E9", L"l\u00E9", L"W\u00E9", "h\xE9", "S\xE9", "hS\xE9", L"lS\u00E9", L"wS\u00E9");
+		expect(s, L"w\u00E9|l\u00E9|W\u00E9|h\u00E9|S\u00E9|hS\u00E9|lS\u00E9|wS\u00E9",
+			"%s %ls %ws wide, %hs %S %hS narrow, %lS %wS wide (39b: 'w' and 'l' for the last two)");
+	}
+	{
+		UnicodeString s;
+		s.format(L"%c|%lc|%wc|%hc|%C|%hC|%lC|%wC", L'\u263A', L'\u263A', L'\u263A', 0xE9, 0xE9, 0xE9, L'\u263A', L'\u263A');
+		expect(s, L"\u263A|\u263A|\u263A|\u00E9|\u00E9|\u00E9|\u263A|\u263A", "%c %lc %wc %lC %wC wide, %hc %C %hC narrow (a byte from 0x80)");
+	}
+	{
+		UnicodeString s;
+		s.format(L"%s|%hs|%S|%ls|%.3s|%.3hs|%8S|", static_cast<const WideChar *>(nullptr), static_cast<const char *>(nullptr),
+			static_cast<const char *>(nullptr), static_cast<const WideChar *>(nullptr), static_cast<const WideChar *>(nullptr),
+			static_cast<const char *>(nullptr), static_cast<const char *>(nullptr));
+		expect(s, L"(null)|(null)|(null)|(null)|(nu|(nu|  (null)|", "a NULL string is MSVC's \"(null)\", cut by a precision, padded by a width");
+	}
+	{
+		UnicodeString s;
+		s.format(L"[%5hs|%-5S|%05s|%.2hs|%*s|%-*hs|%.*S]", "\xE9", "ab", L"ab", "\xE9\xE8\xE7", 4, L"x", 3, "y", 1, "\xFFz");
+		expect(s, L"[    \u00E9|ab   |000ab|\u00E9\u00E8|   x|y  |\u00FF]",
+			"widths, precisions (bytes of a narrow string), '*', and MSVC's zero padding of a string");
+	}
+	{
+		UnicodeString s;
+		s.format(L"%d %hs %5d|%-4u|%05d|%x %X %o|%+d|% d|%#x|%.2f|%I64d %hs %I64u|%hd|%c%%", -42, "m\xE9", 7, 3u, -12, 255u, 255u, 8u, 5, 5,
+			255u, 3.14159, -((long long)1 << 40), "\xB0", (unsigned long long)1 << 63, 70000, L'\u00E9');
+		expect(s, L"-42 m\u00E9     7|3   |-0012|ff FF 10|+5| 5|0xff|3.14|-1099511627776 \u00B0 9223372036854775808|4464|\u00E9%",
+			"numbers among narrow and wide strings (%d %u %x %X %o, flags, %.2f, %I64d / %I64u, %hd)");
+	}
+}
+
 std::string readBytes(const char *path)
 {
 	std::string data;
@@ -166,6 +223,21 @@ void localFile()
 		check(bytes == std::string("\x41\x00\x3D\xD8\x00\xDE\x4E\x00\x34\x00\x32\x00\x5A\x00", 14),
 			"writeChar and writeFormat write Windows' bytes: 41 00, 3D D8 00 DE, then \"N42Z\" as UTF-16 (" + hex(bytes) + ")");
 	}
+	// writeFormat of MSVC's wide formats (batch 39c: the format went to the
+	// C library unconverted; "%s" of L"Hello" wrote 2 bytes, Windows 10).
+	File *formats = TheLocalFileSystem->openFile("./wide_formats.txt", File::WRITE | File::CREATE | File::BINARY);
+	check(formats != nullptr, "a file opens for writing (formats)");
+	if (formats)
+	{
+		const Int r1 = formats->writeFormat(L"%s", L"Hello");
+		const Int r2 = formats->writeFormat(L"%ls|%c|%d|%hs|%S|%lS", L"\u00E9", L'\U0001F600', -7, "\xE9", "n", L"w");
+		formats->close();
+		const std::string bytes = readBytes("wide_formats.txt");
+		check(r1 == 10, "writeFormat(L\"%s\", L\"Hello\") writes 10 bytes, as Windows (" + std::to_string(r1) + ")");
+		check(r2 == 26, "writeFormat(L\"%ls|%c|%d|%hs|%S|%lS\", ...) writes 13 UTF-16 units, 26 bytes (" + std::to_string(r2) + ")");
+		check(bytes == std::string("H\0e\0l\0l\0o\0" "\xE9\0|\0\x3D\xD8\x00\xDE|\0-\0" "7\0|\0\xE9\0|\0n\0|\0w\0", 36),
+			"their bytes: \"Hello\", then e-acute | U+1F600 (a pair) | -7 | e-acute | n | w as UTF-16 (" + hex(bytes) + ")");
+	}
 }
 
 } // namespace
@@ -179,6 +251,7 @@ int main()
 		startup.initFileSystems();
 		tokens();
 		formats();
+		narrowFormats();
 		localFile();
 	}
 	std::printf("%s: %d failure(s)\n", s_failures ? "FAIL" : "PASS", s_failures);

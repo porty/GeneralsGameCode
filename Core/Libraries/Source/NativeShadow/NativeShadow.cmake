@@ -36,7 +36,8 @@
 #   WW3D2/dx8renderer.cpp, .../Draw/W3DTank(Truck)Draw.cpp  the texture mapper
 #                       downcast only when it is a linear offset mapper
 #   GameEngine/.../UnicodeString.cpp  nextToken's copy of len characters; the
-#                       wide formats' MSVC conversions (also <game>/.../InGameUI.cpp)
+#                       wide formats formatted as MSVC's (also <game>/.../InGameUI.cpp,
+#                       LocalFile.cpp's writeFormat)
 #   GameEngine/.../LocalFile.cpp  wide-character reads and writes as UTF-16 units
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse
@@ -133,8 +134,10 @@ rts_shadow_patch(gamememory UnicodeString.cpp 1 unicodestring-token)
 # string tables' formats are such too) to the C library's vswprintf, which
 # reads %s as narrow: a wide argument printed its first character only (the
 # superweapon timers, the replay list's dates, the version's build time).
-# Rewritten for the C library first (rtsNativeWideFormat, appended to
-# UnicodeString.cpp).
+# Formatted as MSVC's wide printf instead (rtsNativeVswprintf, appended to
+# UnicodeString.cpp; batch 39c: a narrow argument's bytes from 0x80 as
+# MSVC's C locale converts them, %lS / %wS wide, also LocalFile's
+# writeFormat of a WideChar format).
 rts_shadow_patch(gamememory UnicodeString.cpp 1 unicodestring-format)
 rts_shadow_append(gamememory UnicodeString.cpp unicodestring)
 foreach(game zh generals)
@@ -148,6 +151,7 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_ingameui InGameUI.cpp 2 ingameui-format)
 endforeach()
 rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-readwide)
+rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-writeformat-va)
 rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-writeformat)
 rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-writechar)
 rts_shadow_append(gamememory LocalFile.cpp localfile)

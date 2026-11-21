@@ -40,8 +40,9 @@
 // it; everything is clipped to the selected bitmap.
 //
 // Batch 39b (the review of 39): the fixed-pitch faces the engine names
-// (Courier for W3DDisplay's military captions, FixedSys for GraphDraw's
-// text; Courier New, Lucida Console, Consolas, Terminal) advance every
+// (Courier for InGameUI's military captions and GraphDraw's text, FixedSys
+// for W3DDisplay's debug and benchmark text; Courier New, Lucida Console,
+// Consolas, Terminal) advance every
 // character by 600 thousandths of the em (Courier New's 1229 of 2048) and
 // report a fixed pitch, FF_MODERN; extents are summed in 64 bits
 // (GetTextExtentPoint32W fails for one a LONG cannot hold, ExtTextOutW draws

@@ -7597,8 +7597,8 @@ finding is fixed here, each with a check that failed on the old code
 7. **Fixed-pitch faces and extents (Fable 4b-c, Astra 8).** Courier,
    Courier New, FixedSys (and Lucida Console, Consolas, Terminal) advance
    every character by 600 thousandths of the em (Courier New's 1229/2048),
-   report a fixed pitch and FF_MODERN (W3DDisplay's military captions,
-   GraphDraw's text). `GetTextExtentPoint32W` sums in 64 bits and fails for
+   report a fixed pitch and FF_MODERN (Courier: InGameUI's military captions,
+   GraphDraw's text; FixedSys: W3DDisplay's debug text). `GetTextExtentPoint32W` sums in 64 bits and fails for
    an extent a LONG cannot hold; `ExtTextOutW` sums in 64 bits and draws
    only pens near the bitmap (the old code computed 600000 glyph coverages
    of 4096 x 2048 pixels for Astra's probe: stopped after 60 s).

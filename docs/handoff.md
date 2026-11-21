@@ -47,8 +47,9 @@ branch at ed36269be), and batch 39b (the review fixes for batch 39, Fable
 5.2's and Astra's findings: the match test deterministic and proving its
 actions, the fatal-signal report, the shim's GDI limits, wide-character
 width fixes as native shadows; on the worktree branch
-`t3/fix-headless-match-reviews` from ed36269be; not pushed, not merged, not
-reviewed). Read
+`t3/fix-headless-match-reviews` from ed36269be; merged into this branch at
+74ae16ceb, pushed to the remote `me`; reviewed by Fable 5.2 and Astra, whose
+findings batch 39c fixes on `t3/fix-39b-reviews`). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch

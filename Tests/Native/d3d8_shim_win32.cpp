@@ -778,8 +778,9 @@ void gdiLimits()
 		ext.cx = ext.cy = -1;
 		return GetTextExtentPoint32W(dc, text, count, &ext);
 	};
-	// Courier and FixedSys (the military captions of W3DDisplay.cpp, the
-	// graph text of GraphDraw.cpp) are fixed-pitch faces: every character
+	// Courier and FixedSys (Courier: InGameUI.cpp's military captions and
+	// GraphDraw.cpp's graph text; FixedSys: W3DDisplay.cpp's debug and
+	// benchmark text) are fixed-pitch faces: every character
 	// advances 600 thousandths of the em (Courier New's 1229 of 2048), not
 	// Arial's proportional widths; GDI reports a fixed pitch (TMPF_FIXED_PITCH
 	// clear: its inverted sense) and the family FF_MODERN.

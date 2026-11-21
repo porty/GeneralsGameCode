@@ -1,6 +1,6 @@
 /* The native client's exported symbols (batch 39b; the review of batch 39).
    ENABLE_EXPORTS (-rdynamic) put every global symbol of the executable into
-   its dynamic symbol table (68,101): the fatal-signal report's backtrace
+   its dynamic symbol table (68,130, GCC ASan): the fatal-signal report's backtrace
    names frames from it (dladdr), but the executable's symbols also preempt
    the shared libraries' of the same name. GameSpy's MD5Init / MD5Update /
    MD5Final (libmd's, libbsd's), the engine's C functions (zlib, the

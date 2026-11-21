@@ -46,6 +46,7 @@
 #include "RenderBackend/Software.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -331,6 +332,46 @@ void runWin32()
 		}, HFONT(nullptr));
 		return gdiLeft(before, f && !DeleteObject(f) ? "DeleteObject of the font failed" : "");
 	});
+	// The font search of batch 41 (TrueTypeFont.cpp) under injection: a
+	// search started afresh inside the call (the directories listed, the
+	// files' names matched, faces picked; the files were mapped by the
+	// warm-up and are kept), each allocation failed in turn: no exception,
+	// nothing left (a failed search is forgotten, the font falls back to the
+	// bitmap font). Over RTS_NATIVE_FONT_DIR (ctest: the Liberation fonts),
+	// else an empty directory (the machine's directories would make the
+	// search tens of thousands of allocations).
+	{
+		std::string fonts;
+		if (const char *dir = std::getenv("RTS_NATIVE_FONT_DIR"))
+			fonts = dir;
+		else
+		{
+			std::error_code ec;
+			const std::filesystem::path empty = std::filesystem::temp_directory_path(ec) / "rts-d3d8-shim-inject-fonts";
+			std::filesystem::create_directories(empty, ec);
+			fonts = empty.string();
+		}
+		const std::string oldDir = std::getenv("RTS_NATIVE_FONT_DIR") ? std::getenv("RTS_NATIVE_FONT_DIR") : "";
+		const bool hadDir = std::getenv("RTS_NATIVE_FONT_DIR") != nullptr;
+		setenv("RTS_NATIVE_FONT_DIR", fonts.c_str(), 1);
+		for (const int weight : { FW_NORMAL, FW_BOLD })
+			run(weight == FW_BOLD ? "CreateFontA with a new font search, bold" : "CreateFontA with a new font search", [weight](Injector &inj) {
+				const uint32_t before = d3d8shim::gdiObjectCount();
+				d3d8shim::gdiFontSearchReset();
+				const HFONT f = inj.call([weight] {
+					return CreateFontA(-16, 0, 0, 0, weight, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+				}, HFONT(nullptr));
+				const std::string why = f && !DeleteObject(f) ? "DeleteObject of the font failed" : "";
+				// (The search's lists freed again: each run starts and ends without them.)
+				d3d8shim::gdiFontSearchReset();
+				return gdiLeft(before, why);
+			});
+		if (hadDir)
+			setenv("RTS_NATIVE_FONT_DIR", oldDir.c_str(), 1);
+		else
+			unsetenv("RTS_NATIVE_FONT_DIR");
+		d3d8shim::gdiFontSearchReset();
+	}
 	run("CreateCompatibleDC", [](Injector &inj) {
 		const uint32_t before = d3d8shim::gdiObjectCount();
 		const HDC dc = inj.call([] { return CreateCompatibleDC(nullptr); }, HDC(nullptr));

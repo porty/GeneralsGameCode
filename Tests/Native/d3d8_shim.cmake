@@ -184,6 +184,8 @@ if(TARGET rts_d3d8_shim)
  else()
   set(rts_native_font_env "RTS_NATIVE_FONT=bitmap")
  endif()
+ # The injection test's font search scenario over the same fonts.
+ set_tests_properties(native_d3d8_shim_inject PROPERTIES ENVIRONMENT "${rts_native_font_env}")
  # GDI's text metrics (batch 39b): tools/gdi_text_reference.cpp captures them
  # on Windows (Reference/gdi_text_windows.txt once captured; nothing here is
  # guessed from memory); built over the shim, it gives the shim's. The

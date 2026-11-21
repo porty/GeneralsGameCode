@@ -386,6 +386,8 @@ MUTANTS += [
      "llvmpipe's renderer taken for a GPU (the detail level's chipset class)"),
     ('t30-any-driver-hardware', B41, [(D3, 'if (!driver || !description || std::strcmp(driver, "rb_gl") != 0 || ', 'if (!driver || !description || ', 1)],
      {U}, '', 'any driver (the software device too) taken for the GL device'),
+    ('t31-search-bad-alloc-escapes', B41, [(TT, '\t\ts = Search();\n\t\treturn nullptr;\n', '\t\tthrow;\n', 1)], {I}, '',
+     "an allocation failure in the font search leaves CreateFontA (std::bad_alloc out of a GDI call)"),
     ('t28-fixed-pitch-from-name', B41, [(WG, '\t\tf->fixedPitch = tt->fixedPitch;\n', '', 1)], set(), 'none',
      "the fixed pitch from the face's name, not the file's post table: equivalent with the Liberation files (Liberation Mono is "
      'fixed-pitch, the others are not, as their names say); kept for a substitute that is not'),

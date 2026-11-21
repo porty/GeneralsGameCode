@@ -2643,7 +2643,8 @@ int main(int argc, char **argv)
 		{
 			const int failures = shroudPinSelfTest();
 			std::printf("engine: %s the shroud pin's self-test (%d failure(s))\n", failures ? "FAIL:" : "PASS", failures);
-			return failures ? 1 : 0;
+			std::fflush(stdout);
+			std::_Exit(failures ? 1 : 0);	// (no engine was made: not its static destructors)
 		}
 #endif
 		if (std::strcmp(argv[i], "--run") == 0)

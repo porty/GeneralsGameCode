@@ -443,7 +443,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    set(suffix "_generals")
   endif()
   add_test(NAME native_${game}_w3d_engine_pin_selftest COMMAND native_w3d_engine${suffix} --pin-self-test)
-  set_tests_properties(native_${game}_w3d_engine_pin_selftest PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "engine: FAIL"
+  set_tests_properties(native_${game}_w3d_engine_pin_selftest PROPERTIES TIMEOUT 60
+   FAIL_REGULAR_EXPRESSION "engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer"
    PASS_REGULAR_EXPRESSION "engine: PASS the shroud pin's self-test")
   rts_w3d_test_env(native_${game}_w3d_engine_pin_selftest)
  endforeach()

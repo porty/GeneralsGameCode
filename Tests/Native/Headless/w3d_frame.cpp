@@ -574,18 +574,25 @@ double envNumber(const char *name, double fallback)
 
 bool createWindow(std::string &why)
 {
-	if (!std::getenv("RTS_W3D_ANY_DRIVER"))
+	// Unless RTS_W3D_ANY_DRIVER: SDL's offscreen driver and Mesa's llvmpipe,
+	// whatever the environment says (batch 39c, the review of 39b: an
+	// exported SDL_VIDEO_DRIVER or GALLIUM_DRIVER chose a real display or the
+	// GPU; the tests pin RTS_W3D_ANY_DRIVER, w3d_display.cmake).
+	const bool anyDriver = std::getenv("RTS_W3D_ANY_DRIVER") != nullptr;
+	if (!anyDriver)
 	{
-		setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
-		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
-		setenv("GALLIUM_DRIVER", "llvmpipe", 0);
+		setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
+		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+		setenv("GALLIUM_DRIVER", "llvmpipe", 1);
 		for (const char *vendor : { "/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json" })
 			if (access(vendor, R_OK) == 0)
 			{
-				setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 0);
+				setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 1);
 				break;
 			}
 	}
+	else
+		std::printf("frame: RTS_W3D_ANY_DRIVER set: the environment's video and GL drivers\n");
 	// SDL's video subsystem and GL library held to the process's end (the
 	// window and its device go with the engine): Mesa stays loaded, so
 	// LeakSanitizer's suppressions for its allocations (by library,
@@ -598,6 +605,7 @@ bool createWindow(std::string &why)
 	const bool shown = std::getenv("RTS_W3D_SHOWN_WINDOW") != nullptr;
 	if (!w3dnative::createAppWindow(800, 600, !shown, true, &why))
 		return false;
+	std::printf("frame: video driver %s\n", w3dnative::videoDriver());
 	w3dnative::setServiceHook(serviceHook);
 	return true;
 }

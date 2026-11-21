@@ -37,7 +37,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  set(rts_w3d_test_vars RTS_W3D_MATCH RTS_W3D_MATCH_LOGIC_FRAMES RTS_W3D_MATCH_FACTIONS RTS_W3D_MATCH_STARTS RTS_W3D_MATCH_SEED
   RTS_W3D_MATCH_DROP RTS_W3D_MATCH_STOP_ON_FAILURE RTS_W3D_MATCH_LOCKSTEP RTS_W3D_MATCH_CLIENT_FRAMES RTS_W3D_MATCH_FIRST_FRAME
   RTS_W3D_MATCH_CRC_FILE RTS_W3D_MATCH_WINDOW RTS_W3D_OPTIONS_INI RTS_W3D_SHOWN_WINDOW RTS_W3D_MINIMIZE_AT RTS_W3D_FRAME_REFERENCE
-  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES)
+  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES
+  # (batch 39c, the review of 39b) The GL driver's choice (w3d_frame.cpp's
+  # createWindow: set, the environment's video driver), and what else the
+  # engine, the device layer and the driver read (tools/w3d_env_pinned.py
+  # finds the names and checks every W3D engine test against this list).
+  RTS_W3D_ANY_DRIVER RTS_ASSET_BASELINE_RECORD RTS_ISOLATION_TEST_WRITE RTS_ASSERT_BACKTRACE RTS_ASSERT_POLICY
+  RTS_CRC_DUMP_FRAME RTS_CRC_DUMP_PREFIX RTS_REPLAY_CRC_LOG RTS_PRINT_LAUNCH_BONES RTS_NATIVE_AUDIO RTS_NATIVE_CURSOR
+  RTS_D3D8_SHIM_BUDGET_MIB RTS_REGISTRY_FILE)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -419,7 +426,23 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_w3d_engine>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_frame_no_gl skirmish ${rts_retail_map} 1)
  set_tests_properties(native_retail_zh_w3d_frame_no_gl PROPERTIES TIMEOUT 300 LABELS retail
-  ENVIRONMENT "RTS_W3D_ANY_DRIVER=1;SDL_VIDEO_DRIVER=dummy;${rts_w3d_client_env}"
+  ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;${rts_w3d_client_env}"
   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
- rts_w3d_test_env(native_retail_zh_w3d_frame_no_gl)
+ rts_w3d_test_env(native_retail_zh_w3d_frame_no_gl RTS_W3D_ANY_DRIVER=1)
+ # The pinning itself (batch 39c, the review of 39b): every variable the W3D
+ # engine can read pinned by every test that runs it (tools/w3d_env_pinned.py
+ # over the sources and ctest's test list), and a run with RTS_W3D_ANY_DRIVER,
+ # SDL_VIDEO_DRIVER=dummy and GALLIUM_DRIVER=softpipe exported as from a
+ # shell still on SDL's offscreen driver and llvmpipe (w3d_env_pinned.sh).
+ add_test(NAME native_w3d_env_pinned COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/w3d_env_pinned.py
+  ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR} ${CMAKE_CTEST_COMMAND})
+ set_tests_properties(native_w3d_env_pinned PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "w3d_env_pinned.py: FAIL")
+ add_test(NAME native_retail_zh_w3d_env_pinned
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/w3d_env_pinned.sh zh $<TARGET_FILE:native_w3d_engine>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_w3d_env_pinned)
+ set_tests_properties(native_retail_zh_w3d_env_pinned PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+  ENVIRONMENT "RTS_W3D_ANY_DRIVER=1;SDL_VIDEO_DRIVER=dummy;GALLIUM_DRIVER=softpipe;${rts_w3d_client_env}"
+  FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|w3d_env_pinned.sh: FAIL")
+ rts_w3d_test_env(native_retail_zh_w3d_env_pinned RTS_W3D_SHOWN_WINDOW=1
+  "RTS_W3D_FRAME_REFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_frame_reference_300.txt")
 endif()

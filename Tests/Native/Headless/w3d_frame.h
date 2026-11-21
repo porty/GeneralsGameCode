@@ -24,7 +24,8 @@ namespace w3dframe
 std::vector<std::string> deviceProblems(const w3dnative::DeviceReport &r);
 
 /// The shim's GL window as ApplicationHWnd (hidden; SDL's offscreen driver
-/// and Mesa's llvmpipe through EGL unless RTS_W3D_ANY_DRIVER is set). False
+/// and Mesa's llvmpipe through EGL, over the environment's, unless
+/// RTS_W3D_ANY_DRIVER is set; "frame: video driver NAME" printed). False
 /// (WHY) without a GL window or context: the run skips (77). Also installs
 /// the engine's window-service hook that keeps one frame of the map's
 /// loading screen (a negative fixture of the frame check).

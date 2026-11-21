@@ -722,6 +722,14 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 41: see `headless-milestone.md`, batch 41 (GCC and Clang
+ASan+UBSan 183 of 183, GCC -O2 194 of 194 with GL and 145 of 145 without,
+TSan `thread` 8 of 8 three times, default options 95 of 95, 0 skipped
+anywhere, with `--long`; the first -O2 run found the ww3d2 link tests
+reading the bitmap glyphs, fixed, the whole -O2 matrix again); Windows
+`-E -P` of all 2035 units of both MinGW trees identical to 74ae16ceb (a
+base snapshot); d3d8_shim_mutants.py's 31 TrueType mutants (29 killed, 2
+equivalent) and its 29 bitmap GDI and font mutants (all killed) at -O2.
 Tests at batch 40: see `headless-milestone.md`, batch 40 (GCC and Clang
 ASan+UBSan 166 of 166, GCC -O2 173 of 173 with GL and 142 of 142 without,
 TSan `thread` 8 of 8 three times, default options 94 of 94, 0 skipped

@@ -7840,7 +7840,10 @@ section 14.
 | 4f5d3b5ff | The native detail level: a native shadow of W3DShaderManager.cpp's testMinimumRequirements (a GPU's GL renderer and an unclassified CPU mapped to GameLOD's presets); the shim's `hardwareRenderer`; checkMenu's detail check |
 | c4c47a5b9 | The arrow-key scroll checks counted in frames of the scroll state, not compared as distances |
 | 239868284 | `hardwareRenderer`'s driver check tested (mutant t30) |
-| (docs) | This record, design section 14, the handoff, platform status |
+| 3ece2f25a | `native_d3d8_shim_inject`: the font search under allocation failure (a fresh search per run, regular and bold); mutant t31 |
+| 5560d9b89 | Debian's Microsoft core font names (`Arial_Bold.ttf`, ...); docs (first draft) |
+| 3d665234a | `native_ww3d2_link_*` pinned to the bitmap font (their Blit_Char checks read its 'A'; found by the first -O2 matrix) |
+| (docs) | This record completed, design section 14, the handoff, platform status |
 
 ### TrueType text
 
@@ -7921,8 +7924,9 @@ build/b41-runs/proof/arrow-old-failures.txt).
 
 ### Test strength
 
-- `native_d3d8_shim_truetype` (new, 66 checks): every face's file, the
-  search's order (Windows' name before Liberation, the first directory,
+- `native_d3d8_shim_truetype` (new, 61 checks): every face's file, the
+  search's order (Windows' name before Liberation, Debian's
+  `Arial_Bold.ttf`, the first directory,
   subdirectories, the built-in XDG directories with a scratch HOME), the
   override and the bitmap fallback, seven damaged files refused, the
   metrics at 16 and 19 pixels and every ASCII advance against
@@ -7937,8 +7941,14 @@ build/b41-runs/proof/arrow-old-failures.txt).
   12-pixel pitch (a scratch engine) it fails: "Alternate Mouse Setup" to x
   480 over "Double Click Guard" from 411. The detail level against the
   renderer.
-- `d3d8_shim_mutants.py`: a 'ttf' mode and 30 batch 41 mutants (t01-t30;
-  the patterns `--check`ed: 238 mutants, 0 wrong); run at -O2: 28 killed,
+- `native_d3d8_shim_inject`: two scenarios start the font search afresh
+  inside the injected call (42 allocations each over the Liberation
+  directory, each failed in turn: no exception, nothing left; a failed
+  search is forgotten and the font is the bitmap's). Without them mutant
+  t31 (std::bad_alloc out of CreateFontA) survives: the old scenario's
+  warm-up had already cached the search.
+- `d3d8_shim_mutants.py`: a 'ttf' mode and 31 batch 41 mutants (t01-t31;
+  the patterns `--check`ed: 239 mutants, 0 wrong); run at -O2: 29 killed,
   2 equivalent and documented (t15: values above U+10FFFF find no glyph in
   cmap formats 4 and 12 either way; t28: the fixed pitch from the face name
   or the post table agree for the Liberation files); the first run's t30
@@ -7947,3 +7957,63 @@ build/b41-runs/proof/arrow-old-failures.txt).
   test pinned to the bitmap font.
 - The existing GDI tests (`native_d3d8_shim_win32`, the inject test's
   CreateFontA scenario, `native_gdi_reference_selftest`) pass unchanged.
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code is in the D3D8 shim
+(native only), a native shadow patch of W3DShaderManager.cpp (the original
+unchanged), Tests/Native, test CMake files and docs. Checked with the
+snapshot method (handoff, "Windows text check"; build/b41-runs/epp/epp_all.py):
+every unit of the main checkout's MinGW i686 trees (`b23-mingw` debug,
+`b14-mingw-rel` release; the main checkout at 74ae16ceb, the base),
+preprocessed once with the source root swapped for a `git archive` of
+74ae16ceb and once for this worktree at 3ece2f25a (the final code but for
+5560d9b89's font file names and 3d665234a's test environment, neither in a
+Windows unit), `__TIME__` and `__DATE__` fixed: debug 2035 units, release
+2035, none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 4 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options at 3d665234a,
+at most two at a time, each deleted after its run; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j4` to
+`-j6`; HOME, XDG_* and TMPDIR in build/b41-runs/home; the retail installs
+named by `RTS_RETAIL_*_DIR` and only read; the fonts the configured
+/usr/share/fonts/liberation (Liberation 2.1.5). The label `display` is
+left out.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 183 of 183 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 183 of 183 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 194 of 194 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 145 of 145 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 95 of 95 | 0 | 0 |
+
+One test more than batch 39b in each tree with the render backend
+(`native_d3d8_shim_truetype`). The first -O2 run (at 239868284) failed
+`native_ww3d2_link_{zh,generals}`: their Blit_Char checks read the bitmap
+font's 'A' and got Liberation's (fixed in 3d665234a by pinning them to the
+bitmap font; then the whole -O2 matrix again). Also run:
+`native_d3d8_shim_truetype` under TSan (its two-thread case: no report),
+the arrow-key frame tests under a load of about 40, the menu test on the
+RTX 3090 by hand (`RTS_W3D_ANY_DRIVER=1`).
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- Not verified: Windows' GDI numbers for Arial (batch 39b's capture tool
+  still waits for a Windows machine), macOS (its font directories and
+  Arial.ttf by inspection), fonts other than Liberation 2.1.5, CJK text
+  (the alternate Unicode font maps to Liberation Sans: .notdef boxes), the
+  look on a display by a person (screenshots of hidden runs only), small
+  text's softness against Windows' hinted glyphs. The other 179 mutants of
+  `d3d8_shim_mutants.py` (D3D8, D3DX, window, AVI) were not rerun: their
+  files did not change but Direct3D8.cpp's new function (`--check` clean).
+- The 'MISSING: GUI:CustomMission' button in SOLO PLAY is retail data
+  (PatchWindow.big's MainMenu.wnd names a string the table lacks): left as
+  it is.
+- Next: renderer-backend-design.md, section 14, "Next step".

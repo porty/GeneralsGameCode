@@ -438,9 +438,16 @@ void damaged()
 		return at;
 	};
 	{
+		// The segment of U+20AC (not that of 'a', which a file must map).
 		std::vector<uint8_t> f = file;
 		const size_t at = moved(f);
-		put16(f, at + 16 + 6 * segments, 0xFFF0);	// segment 0's idRangeOffset
+		size_t euro = segments;
+		for (size_t i = 0; i < segments; ++i)
+			if (u16(sub + 16 + 2 * segments + 2 * i) <= 0x20AC && 0x20AC <= u16(sub + 14 + 2 * i))
+				euro = i;
+		check(euro < segments && !(u16(sub + 16 + 2 * segments + 2 * euro) <= 'a' && 'a' <= u16(sub + 14 + 2 * euro)),
+			"format 4 has a segment for U+20AC, not 'a''s");
+		put16(f, at + 16 + 6 * segments + 2 * (euro < segments ? euro : 0), 0xFFF0);	// its idRangeOffset: the array past the end
 		cases.push_back({ "a format 4 glyph-index array past the file's end", f });
 	}
 	// A format 12 subtable at the file's end for the (3, 1) record (renamed
@@ -532,14 +539,17 @@ void damaged()
 			"a character mapped past the font's glyphs is drawn as .notdef (" + fileOf(past) + ")");
 		DeleteObject(past);
 	}
-	// .notdef's own outline damaged (glyph 0's instructions past its end):
+	// .notdef's own outline damaged (glyph 0 made a composite of itself):
 	// a character the font lacks draws nothing, the others as before.
 	{
 		std::vector<uint8_t> f = file;
 		const size_t loca = u32(tableEntry("loca") + 8), glyf = u32(tableEntry("glyf") + 8);
 		const size_t notdef = glyf + (u16(u32(tableEntry("head") + 8) + 50) ? u32(loca) : 2 * size_t(u16(loca)));
 		const unsigned contours = u16(notdef);
-		put16(f, notdef + 10 + 2 * contours, 0xFFFF);
+		put16(f, notdef, 0xFFFF);			// numberOfContours -1: a composite
+		put16(f, notdef + 10, 0x0002);		// ARGS_ARE_XY_VALUES, byte offsets, no more components
+		put16(f, notdef + 12, 0);			// of glyph 0
+		put16(f, notdef + 14, 0);
 		install("notdef", f);
 		const HFONT n = font(-16, 0, FW_NORMAL, "Arial");
 		const std::vector<uint8_t> missing = pixels(n, wchar_t(0x4E00));
@@ -813,10 +823,11 @@ void windows()
 		searchIn(s_scratch + "/" + face.dir);
 		long wrong = 0, compared = 0;
 		std::string first;
-		// (92 pixels: 'H''s box top is row -64 there, a multiple of the
-		// rasterizer's tiles: the grid's rows must start above it, not at the
-		// baseline.)
-		for (const int px : { 16, 19, 40, 92 })
+		// (88 and 91 pixels: Liberation Sans' 'j' and 'Q' have their box tops
+		// at row -64 there, a multiple of the rasterizer's tiles, and rows
+		// below the baseline: the grid's rows must not start at the baseline,
+		// where stb_truetype would not clamp the edges above.)
+		for (const int px : { 16, 19, 40, 88, 91 })
 		{
 			const HFONT f = font(-px, 0, face.weight, face.face);
 			const HDC probe = CreateCompatibleDC(nullptr);
@@ -825,7 +836,7 @@ void windows()
 			SelectObject(probe, old);
 			DeleteDC(probe);
 			const int pad = 12, w = int(tm.tmMaxCharWidth) + 2 * pad, h = int(tm.tmHeight);
-			for (const wchar_t *p = px == 92 ? L"Hg" : chars; *p; ++p)
+			for (const wchar_t *p = px == 88 ? L"j" : px == 91 ? L"Q" : chars; *p; ++p)
 			{
 				Canvas whole(f, w, h + 2 * pad);
 				const RECT all = { 0, 0, whole.w, whole.h };

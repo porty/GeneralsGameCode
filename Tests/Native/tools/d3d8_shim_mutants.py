@@ -14,7 +14,10 @@ references), with their patterns brought up to the current source,
 Win32 additions (window, GDI, bitmap font, AVIFile: 'batch 35 ...' and
 'batch 35b ...'), and (6) batch 41's TrueType text (TrueTypeFont.cpp and
 WinGdi.cpp's TrueType paths: 'batch 41', killed by the 'ttf' mode, the
-program of d3d8_shim_truetype.cpp over the Liberation fonts). Not covered:
+program of d3d8_shim_truetype.cpp over the Liberation fonts), and (7) batch
+41b's checks of damaged fonts, the rasterizer's tiles and the failures of
+stb_truetype's allocations ('batch 41b'; the 'ttf' and 'inject' modes, the
+latter over the Liberation fonts too). Not covered:
 generated operator mutants (every comparison, every constant), the backend
 (render_backend_mutants.py), D3DX's filters' arithmetic beyond the
 hand-worked values. The render backend is built once, unmutated; for every
@@ -346,7 +349,8 @@ MUTANTS += [
      'RTS_NATIVE_FONT_DIR ignored'),
     ('t10-bitmap-mode-ignored', B41, [(TT, 's.bitmapOnly = mode && strcasecmp(mode, "bitmap") == 0;', 's.bitmapOnly = mode && false;', 1)], {T}, '',
      'RTS_NATIVE_FONT=bitmap ignored'),
-    ('t11-bold-file-unused', B41, [(TT, 'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, bold);', 'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, false);', 1)],
+    ('t11-bold-file-unused', B41, [(TT, 'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, bold, transient);',
+        'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, false, transient);', 1)],
      {T}, '', 'bold never takes the bold file (always simulated)'),
     ('t12-table-bounds-unchecked', B41, [(TT, '\t\treturn uint64_t(offset) + length <= size;', '\t\treturn true;', 1)], {T}, '',
      'a table past the end of the file accepted'),
@@ -362,13 +366,15 @@ MUTANTS += [
         '\t\t\treturn LONG(std::floor(double(tt->winAscent + tt->winDescent) * sy));', 1)], {T}, '', "the cell floored (17, not GDI's 18, at 16 pixels)"),
     ('t17-no-external-leading', B41, [(WG, '\t\treturn std::max<LONG>(0, LONG(std::lround(double(gap) * sy)));', '\t\treturn 0;', 1)], {T}, '',
      "tmExternalLeading 0 (hhea's line gap ignored)"),
-    ('t18-window-origin-x', B41, [(WG, '\tconst int wx = int(left - x), wy = int(top - baseline);', '\tconst int wx = 0, wy = int(top - baseline);', 1)], {T}, '',
+    ('t18-window-origin-x', B41, [(WG, '\tconst int wx = int(left - x), wy = int(top - baseline), cw = w + extra;',
+        '\tconst int wx = 0, wy = int(top - baseline), cw = w + extra;', 1)], {T}, '',
      "the glyph's left side bearing ignored (drawn from the pen)"),
-    ('t19-window-origin-y', B41, [(WG, '\tconst int wx = int(left - x), wy = int(top - baseline);', '\tconst int wx = int(left - x), wy = int(top - y);', 1)], {T}, '',
+    ('t19-window-origin-y', B41, [(WG, '\tconst int wx = int(left - x), wy = int(top - baseline), cw = w + extra;',
+        '\tconst int wx = int(left - x), wy = int(top - y), cw = w + extra;', 1)], {T}, '',
      'the glyph placed from the cell\'s top, not the baseline'),
-    ('t20-simbold-not-drawn', B41, [(WG, '\tif (extra)\n\t\tf.tt->rasterize(g, f.sx, f.sy, wx - 1, wy, w, h, shifted.data());\n', '', 1)], {T}, '',
+    ('t20-simbold-not-drawn', B41, [(WG, 'const uint8_t c = extra ? std::max(row[px + 1], row[px]) : row[px];', 'const uint8_t c = extra ? row[px + 1] : row[px];', 1)], {T}, '',
      'a simulated bold drawn as the regular glyph'),
-    ('t21-tahoma-no-fallback', B41, [(TT, 'if (!face && family == Family::Tahoma && !s.bitmapOnly)', 'if (false)', 1)], {T}, '',
+    ('t21-tahoma-no-fallback', B41, [(TT, 'if (!face && !transient && family == Family::Tahoma && !s.bitmapOnly)', 'if (false)', 1)], {T}, '',
      'Tahoma without its own file gets the bitmap font, not Sans'),
     ('t22-family-not-truetype', B41, [(WG, " : 0x21) | 0x02 | 0x04);", ' : 0x21));', 1)], {T}, '', 'TrueType faces report neither TMPF_VECTOR nor TMPF_TRUETYPE'),
     ('t23-coverage-binary', B41, [(WG, 'blend(b, int(left) + px, int(top) + py, color, c / 255.0, clip);', 'blend(b, int(left) + px, int(top) + py, color, c >= 128 ? 1.0 : 0.0, clip);', 1)],
@@ -391,6 +397,70 @@ MUTANTS += [
     ('t28-fixed-pitch-from-name', B41, [(WG, '\t\tf->fixedPitch = tt->fixedPitch;\n', '', 1)], set(), 'none',
      "the fixed pitch from the face's name, not the file's post table: equivalent with the Liberation files (Liberation Mono is "
      'fixed-pitch, the others are not, as their names say); kept for a substitute that is not'),
+]
+
+# Batch 41b (the review of batch 41): damaged fonts, the rasterizer's tiles,
+# stb_truetype's allocations, transient failures; killed by the 'ttf' mode
+# (d3d8_shim_truetype.cpp's damaged files, fuzz, windows and descriptors) and
+# the 'inject' one (the fresh-process search, ExtTextOutW).
+B41B = 'batch 41b'
+MUTANTS += [
+    ('u01-cmap-records-unchecked', B41B, [(TT, '\tif (4 + 8 * uint64_t(records) > cmapLen)\n\t\treturn false;\n', '', 1)], {T}, '',
+     'encoding records past the cmap table read'),
+    ('u02-cmap-subtable-unchecked', B41B, [(TT, '\tif (at == 0 || at + 4 > size)\n', '\tif (at == 0)\n', 1)], {T}, '',
+     'a cmap subtable offset past the file accepted'),
+    ('u03-format4-header-unchecked', B41B, [(TT, "\t\tif (segments == 0 || (u16(data + at + 8) >> 1) != range || u16(data + at + 10) != selector || (u16(data + at + 12) >> 1) != segments - range\n",
+        '\t\tif (segments == 0\n', 1)], {T}, '', "format 4's searchRange / entrySelector / rangeShift not checked"),
+    ('u04-format4-glyph-array-unchecked', B41B, [(TT, '\t\t\tif (offset != 0 && start <= last && rangeAt + offset + 2 * uint64_t(last - start) + 2 > size)\n',
+        '\t\t\tif (false)\n', 1)], {T}, '', "format 4's glyph-index arrays past the file accepted"),
+    ('u05-format12-unchecked', B41B, [(TT, '\t\treturn at + 16 <= size && at + 16 + 12 * uint64_t(u32(data + at + 12)) <= size;', '\t\treturn at + 16 <= size;', 1)],
+     {T}, '', "format 12's groups past the file accepted"),
+    ('u06-unknown-format-accepted', B41B, [(TT, '\tdefault:\n\t\treturn false;\n\t}\n}', '\tdefault:\n\t\treturn true;\n\t}\n}', 1)], {T}, '',
+     'a cmap format stb_truetype cannot read accepted (format 2: it asserts)'),
+    ('u07-cycle-unseen', B41B, [(TT, '\t\tif (f.state == Visiting || depth > MAX_COMPONENT_DEPTH)', '\t\tif (depth > MAX_COMPONENT_DEPTH)', 1)], set(), 'none',
+     'a composite cycle not seen as one: equivalent (the depth limit refuses it too, eight levels later); kept: the check says what a cycle is'),
+    ('u08-depth-unbounded', B41B, [(TT, 'constexpr int MAX_COMPONENT_DEPTH = 8;', 'constexpr int MAX_COMPONENT_DEPTH = 64;', 1)], {T}, '',
+     'composites eleven levels deep accepted'),
+    ('u09-point-matching-accepted', B41B, [(TT, '\t\t\tif (!(flags & 2))\n\t\t\t\treturn false;', '\t\t\tif (false)\n\t\t\t\treturn false;', 1)], {T}, '',
+     'a component placed by matching points handed to stb_truetype (it asserts; misreads without asserts)'),
+    ('u10-placement-unbounded', B41B, [(TT, '\t\t\t\t\tif (!(std::fabs(px) <= MAX_COORDINATE && std::fabs(py) <= MAX_COORDINATE))\n\t\t\t\t\t\treturn false;\n', '', 1)],
+     {T}, '', "a component placed past stb_truetype's 16-bit vertices accepted"),
+    ('u11-lookahead-unchecked', B41B, [(TT, '\t\t\t\tif (i + 1 >= points)\n\t\t\t\t\treturn false;\n', '', 1)], {T}, '',
+     "a contour of one off-curve point last accepted (stb_truetype reads past its vertices)"),
+    ('u12-simple-unchecked', B41B, [(TT, '(int16_t(u16(m_data + start)) >= 0 ? simple(f, start, end) : composite(f, start, end, depth))',
+        '(int16_t(u16(m_data + start)) >= 0 ? true : composite(f, start, end, depth))', 1)], {T}, '', "a simple glyph's outline not checked"),
+    ('u13-bad-glyph-kept', B41B, [(TT, '\treturn g > 0 && g < numGlyphs && usable[g] ? g : 0;', '\treturn g > 0 && g < numGlyphs ? g : 0;', 1)], {T}, '',
+     'a damaged glyph kept (not replaced by .notdef)'),
+    ('u14-glyph-past-maxp', B41B, [(TT, '\treturn g > 0 && g < numGlyphs && usable[g] ? g : 0;', '\treturn g > 0 && (g >= numGlyphs || usable[g]) ? g : 0;', 1)],
+     {T}, '', "a glyph the cmap names past maxp's count kept"),
+    ('u15-box-unchecked', B41B, [(TT, '\tif (glyph < 0 || glyph >= numGlyphs || !usable[glyph])\n\t\treturn false;\n', '', 1)], {T}, '',
+     ".notdef drawn although its own outline is damaged"),
+    ('u16-grid-at-row-zero', B41B, [(TT, 'const int64_t gridTop = by0 % TILE == 0 ? int64_t(by0) - 1 : int64_t(by0);', 'const int64_t gridTop = by0;', 1)],
+     {T}, '', "the tiles' rows from the box's top even when that is a multiple of 64 (a tile at row 0: stb_truetype's unclamped edges)"),
+    ('u17-grid-from-window', B41B, [(TT, 'const int64_t gridTop = by0 % TILE == 0 ? int64_t(by0) - 1 : int64_t(by0);', 'const int64_t gridTop = top;', 1),
+        (TT, 'for (int64_t ty = gridTop + floorDiv(top - gridTop, TILE) * TILE; ok && ty < bottom; ty += TILE)', 'for (int64_t ty = top; ok && ty < bottom; ty += TILE)', 1)],
+     {T}, '', "the tiles' rows from the part asked for (batch 41's window origin: the baseline row a window's top)"),
+    ('u18-tiles-wider', B41B, [(TT, 'constexpr int TILE = 64;', 'constexpr int TILE = 128;', 1)], {I}, '',
+     "tiles wider than stb_truetype's stack scanline (its malloc'd one unchecked)"),
+    ('u19-stb-shape-failure-ignored', B41B, [(TT, '\t\treturn !stbmem::t_failed;\n', '\t\treturn true;\n', 1)], {I}, '',
+     "stb_truetype's failure to build an outline taken for an empty glyph (ExtTextOutW TRUE, the glyph blank)"),
+    ('u20-stb-raster-failure-ignored', B41B, [(TT, '\t\t\tif (stbmem::t_failed)\n\t\t\t{\n\t\t\t\tok = false;', '\t\t\tif (false)\n\t\t\t{\n\t\t\t\tok = false;', 1)],
+     {I}, '', "stb_truetype's failure to rasterize a tile ignored"),
+    ('u21-stb-malloc-unrouted', B41B, [(TT, '#define STBTT_malloc(x, u) ((void)(u), d3d8shim::ttf::stbmem::allocate(x))', '#define STBTT_malloc(x, u) ((void)(u), std::malloc(x))', 1),
+        (TT, '#define STBTT_free(x, u) ((void)(u), d3d8shim::ttf::stbmem::release(x))', '#define STBTT_free(x, u) ((void)(u), std::free(x))', 1)], {I}, '',
+     "stb_truetype's allocations through malloc (their failures unseen: not counted, not noted)"),
+    ('u22-rasterize-failure-ignored', B41B, [(WG, '\tif (!f.tt->rasterize(g, f.sx, f.sy, wx - extra, wy, cw, h, coverage.data()))\n\t\treturn false;\n',
+        '\tf.tt->rasterize(g, f.sx, f.sy, wx - extra, wy, cw, h, coverage.data());\n', 1)], {I}, '', "ExtTextOutW TRUE although a glyph's coverage failed"),
+    ('u23-transient-kept', B41B, [(TT, '\t\t\tif (transient)\n\t\t\t\treturn nullptr;\n\t\t\ts.picked[f][b] = face;', '\t\t\ts.picked[f][b] = face;', 1)], {T, I}, '',
+     "a file that could not be read for now kept as the family's answer"),
+    ('u24-open-errors-refuse', B41B, [(TT, '\tif (fd < 0)\n\t\treturn transientErrno(errno) ? LoadResult::Transient : LoadResult::Refused;', '\tif (fd < 0)\n\t\treturn LoadResult::Refused;', 1)],
+     {T}, '', 'descriptors running out refuse the file (the next name, or none, kept)'),
+    ('u25-scan-errors-ignored', B41B, [(TT, '\t\tif (transientErrno(errno))\n\t\t\ts.transient = true;\n', '', 1)], {T}, '',
+     'a directory that cannot be listed for now taken as empty (the search kept)'),
+    ('u26-search-on-heap', B41B, [(TT, '\tstatic Search *s = new (storage) Search;', '\tstatic Search *s = new Search;', 1)], {I}, '',
+     "the search's state allocated by the first search (std::bad_alloc out of CreateFontA)"),
+    ('u27-load-alloc-refuses', B41B, [(TT, '\t\tcatch (const std::bad_alloc &)\n\t\t{\n\t\t\ttransient = true;\n\t\t}', '\t\tcatch (const std::bad_alloc &)\n\t\t{\n\t\t\tok = false;\n\t\t}', 1)],
+     {I}, '', 'an allocation failure while checking a file refuses it (the next name, or the bitmap font, kept)'),
 ]
 
 
@@ -688,7 +758,8 @@ def build_and_run(name, edits, config, out, backend, test=TEST):
     for mode, args in ((U, ['--unit']), (C, ['--composite', '--golden', GOLDEN]), (R, ['--wrapper']), (I, ['--inject'])):
         log = os.path.join(d, mode + '.log')
         start = time.time()
-        rc = rbm.run([exe] + args, log, 600, cwd=d)
+        # (The injection's font scenarios over the Liberation fonts, as ctest runs them.)
+        rc = rbm.run((['env', 'RTS_NATIVE_FONT_DIR=' + FONTS] if mode == I else []) + [exe] + args, log, 600, cwd=d)
         why = rbm.first_failure(log)
         result[mode] = {'killed': rc != 0 or bool(why), 'rc': rc, 'why': why or ('exit %s' % rc), 'seconds': time.time() - start}
     return result

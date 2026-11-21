@@ -579,7 +579,7 @@ LoadResult load(const std::string &path, const char *name, Family family, Loaded
 		l->face.numGlyphs = numGlyphs;
 		l->face.usable = l->usable.data();
 		l->face.info = &l->info;
-		ok = stbtt_InitFont(&l->info, data, 0) != 0 && l->face.glyph('a') != 0;
+		ok = ok && stbtt_InitFont(&l->info, data, 0) != 0 && l->face.glyph('a') != 0;
 	}
 	if (!ok || transient)
 	{

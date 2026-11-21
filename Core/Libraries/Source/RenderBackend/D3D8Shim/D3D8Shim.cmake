@@ -31,12 +31,18 @@ add_library(rts_d3d8_shim STATIC
  ${rts_d3d8_shim_root}/Source/WinUser.cpp
  ${rts_d3d8_shim_root}/Source/WinGdi.cpp
  ${rts_d3d8_shim_root}/Source/BitmapFont.cpp
+ # TrueType glyphs through stb_truetype (batch 41; the font files are found
+ # at run time: TrueTypeFont.h).
+ ${rts_d3d8_shim_root}/Source/TrueTypeFont.cpp
  ${rts_d3d8_shim_root}/Source/Vfw.cpp)
 target_include_directories(rts_d3d8_shim BEFORE PUBLIC ${rts_d3d8_shim_root}/Include)
 # Validation.h's shader token parse: the shim measures the engine's token
 # arrays to their END tokens with the backend's own rules.
 target_include_directories(rts_d3d8_shim PRIVATE ${rts_render_backend_root}/Source)
 target_link_libraries(rts_d3d8_shim PUBLIC rts_render_backend deps_utility ${CMAKE_DL_LIBS})
+# stb_truetype.h from the repository's stb dependency (cmake/stb.cmake: a
+# pinned commit of TheSuperHackers/stb, public domain / MIT).
+target_link_libraries(rts_d3d8_shim PRIVATE stb)
 target_compile_features(rts_d3d8_shim PUBLIC cxx_std_17)
 
 # The renderer's units against the shim: its include directory first (before

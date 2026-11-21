@@ -37,12 +37,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  set(rts_w3d_test_vars RTS_W3D_MATCH RTS_W3D_MATCH_LOGIC_FRAMES RTS_W3D_MATCH_FACTIONS RTS_W3D_MATCH_STARTS RTS_W3D_MATCH_SEED
   RTS_W3D_MATCH_DROP RTS_W3D_MATCH_STOP_ON_FAILURE RTS_W3D_MATCH_LOCKSTEP RTS_W3D_MATCH_CLIENT_FRAMES RTS_W3D_MATCH_FIRST_FRAME
   RTS_W3D_MATCH_CRC_FILE RTS_W3D_MATCH_WINDOW RTS_W3D_OPTIONS_INI RTS_W3D_SHOWN_WINDOW RTS_W3D_MINIMIZE_AT RTS_W3D_FRAME_REFERENCE
-  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES)
+  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES RTS_NATIVE_FONT_DIR RTS_NATIVE_FONT)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
    set(found FALSE)
-   foreach(arg ${ARGN})
+   # The fonts (batch 41): the configured Liberation directory, or the
+   # bitmap font without one (d3d8_shim.cmake), unless the test names its own.
+   foreach(arg ${rts_native_font_env} ${ARGN})
     if(arg MATCHES "^${var}=(.*)$")
      set(found TRUE)
      set(value "${CMAKE_MATCH_1}")

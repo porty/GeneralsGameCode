@@ -21,6 +21,14 @@
 #                       a build with RTS_BUILD_OPENAL_AUDIO); default: none
 #   --cursor os|drawn   the cursor shown by the OS (default) or drawn by the
 #                       engine into the frame (RTS_NATIVE_CURSOR)
+#   --font-dir DIR      the directories (':'-separated) searched for the text's
+#                       TrueType files instead of the built-in list
+#                       (RTS_NATIVE_FONT_DIR; batch 41: Arial / Times New
+#                       Roman / Courier New, else the Liberation fonts; the
+#                       built-in list under the launcher is the scratch
+#                       HOME's fonts, then $XDG_DATA_DIRS' (/usr/share/fonts))
+#   --font bitmap       the shim's built-in bitmap font for all text
+#                       (RTS_NATIVE_FONT)
 #   --frames N          close the window after N frames (a smoke run)
 #   --screenshot N      the engine's screenshot at frame N (DIR/home/.../Screenshots)
 #   --raise N:WHAT      at frame N the client raises signal WHAT (a number) or
@@ -74,8 +82,8 @@
 # without bwrap, ...); 3 if the install changed.
 # RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
 set -u
-usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
-game=zh install= scratch=./native-client-scratch audio= cursor= frames= shot= raise= hidden=0 windowed=1 sandbox=1
+usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--font-dir DIR] [--font bitmap] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
+game=zh install= scratch=./native-client-scratch audio= cursor= fontdir= font= frames= shot= raise= hidden=0 windowed=1 sandbox=1
 bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -84,6 +92,8 @@ while [ $# -gt 0 ]; do
 	--scratch) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; scratch=$2; shift 2 ;;
 	--audio) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; audio=$2; shift 2 ;;
 	--cursor) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; cursor=$2; shift 2 ;;
+	--font-dir) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; fontdir=$2; shift 2 ;;
+	--font) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; font=$2; shift 2 ;;
 	--frames) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; frames=$2; shift 2 ;;
 	--screenshot) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; shot=$2; shift 2 ;;
 	--raise) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; raise=$2; shift 2 ;;
@@ -102,6 +112,7 @@ shift
 
 case $audio in ''|openal) ;; *) echo "native_client.sh: --audio takes openal"; exit 2 ;; esac
 case $cursor in ''|os|drawn) ;; *) echo "native_client.sh: --cursor takes os or drawn"; exit 2 ;; esac
+case $font in ''|bitmap) ;; *) echo "native_client.sh: --font takes bitmap"; exit 2 ;; esac
 for n in "$frames" "$shot"; do
 	case $n in ''|*[!0-9]*) [ -z "$n" ] || { echo "native_client.sh: --frames / --screenshot take a number"; exit 2; } ;; esac
 done
@@ -253,6 +264,8 @@ run() {
 	[ -z "$pipewire" ] || set -- env PIPEWIRE_RUNTIME_DIR="$pipewire" "$@"
 	[ -z "$audio" ] || set -- env RTS_NATIVE_AUDIO="$audio" "$@"
 	[ -z "$cursor" ] || set -- env RTS_NATIVE_CURSOR="$cursor" "$@"
+	[ -z "$fontdir" ] || set -- env RTS_NATIVE_FONT_DIR="$fontdir" "$@"
+	[ -z "$font" ] || set -- env RTS_NATIVE_FONT="$font" "$@"
 	[ -z "$frames" ] || set -- env RTS_NATIVE_CLIENT_FRAMES="$frames" "$@"
 	[ -z "$shot" ] || set -- env RTS_NATIVE_CLIENT_SCREENSHOT="$shot" "$@"
 	[ -z "$raise" ] || set -- env RTS_NATIVE_CLIENT_RAISE="$raise" "$@"

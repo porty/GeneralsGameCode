@@ -4,7 +4,9 @@
 // relies on, glyph pixels and metrics of the built-in font as FontCharsClass
 // reads them (a top-down 24-bit DIB section, white on black), object lifetimes,
 // the gamma ramp, the AVI file's RIFF layout, and the AVI writer's lifetimes,
-// names (links, existing files) and 4 GiB limit (batch 35b).
+// names (links, existing files) and 4 GiB limit (batch 35b). The text is the
+// bitmap font's (RTS_NATIVE_FONT=bitmap: the fallback when no TrueType file
+// is found; batch 41's TrueType text: d3d8_shim_truetype.cpp).
 //
 //   native_d3d8_shim_win32_test DIR   (DIR: a new directory for the AVI file)
 
@@ -888,6 +890,11 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	windows(argv[0]);
+	// The GDI checks here are the bitmap font's (the fallback, and what
+	// every font was before batch 41); TrueType text has its own test
+	// (d3d8_shim_truetype.cpp).
+	setenv("RTS_NATIVE_FONT", "bitmap", 1);
+	d3d8shim::gdiFontSearchReset();
 	gdi();
 	gdiExact();
 	gdiLimits();

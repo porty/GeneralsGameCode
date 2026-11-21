@@ -12,7 +12,9 @@ independent mutants of batch 34 (the review's mymut.py and mymut2.py, once in /v
 references), with their patterns brought up to the current source,
 (4) each batch 34b fix reverted alone ('batch 34b ...'), and (5) the batch 35
 Win32 additions (window, GDI, bitmap font, AVIFile: 'batch 35 ...' and
-'batch 35b ...'). Not covered:
+'batch 35b ...'), and (6) batch 41's TrueType text (TrueTypeFont.cpp and
+WinGdi.cpp's TrueType paths: 'batch 41', killed by the 'ttf' mode, the
+program of d3d8_shim_truetype.cpp over the Liberation fonts). Not covered:
 generated operator mutants (every comparison, every constant), the backend
 (render_backend_mutants.py), D3DX's filters' arithmetic beyond the
 hand-worked values. The render backend is built once, unmutated; for every
@@ -20,7 +22,10 @@ mutant the shim's units and native_d3d8_shim_test (d3d8_shim.cpp,
 d3d8_shim_inject.cpp, alloc_inject.cpp) are built in a scratch directory and
 the test runs in its four modes (--unit, --composite, --wrapper, --inject),
 and native_d3d8_shim_win32's program (d3d8_shim_win32.cpp, batch 35: the
-'win32' mode) runs too; a mutant is killed when a mode fails (a FAIL line, a
+'win32' mode) and native_d3d8_shim_truetype's (d3d8_shim_truetype.cpp,
+batch 41: the 'ttf' mode; it needs stb_truetype.h, from a build tree's
+_deps/stb-src or --stb, and the Liberation fonts, --fonts or the usual
+directories) run too; a mutant is killed when a mode fails (a FAIL line, a
 sanitizer report, a nonzero exit, a crash or a timeout).
 The table names the modes expected to kill each one; the run fails when a
 mutant survives, when an expected mode does not kill it, or when the unmutated
@@ -28,7 +33,7 @@ copy does not pass. Mutants marked 'none' are equivalent (no test can tell
 them apart: the table says why) and are expected to survive.
 
     python3 -I Tests/Native/tools/d3d8_shim_mutants.py [--config asan|clang|o2] [--out DIR] [-j N]
-        [--only NAME[,NAME...]] [--list] [--check] [--test FILE]
+        [--only NAME[,NAME...]] [--list] [--check] [--test FILE] [--stb DIR] [--fonts DIR]
 
 --check only verifies that every mutant's pattern occurs as often as the
 table says in the current source (no build).
@@ -42,6 +47,7 @@ caller's: set them to scratch directories before running.
 
 import argparse
 import concurrent.futures
+import glob
 import importlib.util
 import os
 import shutil
@@ -59,8 +65,12 @@ SHIM = os.path.join(rbm.LIB, 'D3D8Shim')
 TEST = os.path.join(rbm.TESTS, 'd3d8_shim.cpp')
 TEST_EXTRA = [os.path.join(rbm.TESTS, 'd3d8_shim_inject.cpp'), os.path.join(rbm.TESTS, 'alloc_inject.cpp')]
 GOLDEN = rbm.GOLDEN
-UNITS = ['Direct3D8', 'Device8', 'Resources8', 'Formats', 'D3DX8', 'D3DXAssemble', 'Win32', 'WinUser', 'WinGdi', 'BitmapFont', 'Vfw']
+UNITS = ['Direct3D8', 'Device8', 'Resources8', 'Formats', 'D3DX8', 'D3DXAssemble', 'Win32', 'WinUser', 'WinGdi', 'BitmapFont', 'TrueTypeFont',
+         'Vfw']
 WIN32_TEST = os.path.join(rbm.TESTS, 'd3d8_shim_win32.cpp')
+TTF_TEST = os.path.join(rbm.TESTS, 'd3d8_shim_truetype.cpp')
+FONT_DIRS = ['/usr/share/fonts/liberation', '/usr/share/fonts/liberation2', '/usr/share/fonts/truetype/liberation2',
+             '/usr/share/fonts/truetype/liberation', '/usr/share/fonts/liberation-sans', '/usr/share/fonts/TTF']
 BUDGET = '12884901888ull'	# RTS_D3D8_SHIM_DEFAULT_BUDGET (Tests/Native/render_backend.cmake)
 
 DV = 'Source/Device8.cpp'
@@ -76,11 +86,12 @@ OB = 'Source/Objects.h'
 WU = 'Source/WinUser.cpp'
 WG = 'Source/WinGdi.cpp'
 BF = 'Source/BitmapFont.cpp'
+TT = 'Source/TrueTypeFont.cpp'
 VF = 'Source/Vfw.cpp'
 W32 = 'Source/Win32.cpp'
 
-U, C, R, I, W = 'unit', 'composite', 'wrapper', 'inject', 'win32'
-MODES = (U, C, R, I, W)
+U, C, R, I, W, T = 'unit', 'composite', 'wrapper', 'inject', 'win32', 'ttf'
+MODES = (U, C, R, I, W, T)
 
 # name: (origin, [(file, old, new, count)], killers, needs, why)
 #   as render_backend_mutants.py: count is how often OLD occurs (all are
@@ -246,8 +257,8 @@ MUTANTS = [
      'red written as blue'),
     ('g06-delete-selected', 'batch 35', [(WG, '\tif (selectedAnywhere(o))\n\t\treturn FALSE;\n', '', 1)], {W}, '', 'a selected object is deleted'),
     ('g07-bold-no-column', 'batch 35', [(WG, 'f->bold = f->weight >= FW_SEMIBOLD ? 1 : 0;', 'f->bold = 0;', 1)], {W}, '', 'bold adds no column'),
-    ('g08-no-leading', 'batch 39', [(WG, 'LONG height() const { return LONG(std::lround(double(em) * (font::ASCENT_UNITS + font::DESCENT_UNITS) / font::EM_UNITS)); }',
-        'LONG height() const { return em; }', 1)], {W}, '', 'the cell is the em (no internal leading)'),
+    ('g08-no-leading', 'batch 39', [(WG, '\t\treturn LONG(std::lround(double(em) * (font::ASCENT_UNITS + font::DESCENT_UNITS) / font::EM_UNITS));',
+        '\t\treturn LONG(em);', 1)], {W}, '', 'the cell is the em (no internal leading; batch 41: the bitmap branch of height())'),
     ('g09-gamma-not-kept', 'batch 35', [(WG, '\tstd::memcpy(g_gamma, ramp, sizeof(g_gamma));\n', '', 1)], {W}, '', 'SetDeviceGammaRamp keeps nothing'),
     ('g10-extent-ascent', 'batch 35', [(WG, 'size->cy = d->font->height();', 'size->cy = d->font->ascent();', 1)], {W}, '', 'the extent is the ascent'),
     ('g11-width-ignored', 'batch 39', [(WG, 'f->hem = width > 0 ? double(width) * font::EM_UNITS / averageUnits : double(f->em);',
@@ -309,6 +320,71 @@ MUTANTS = [
         '\tPVOID old = *destination;\n\t*destination = exchange;\n\treturn old;', 1)], {W}, '', 'InterlockedCompareExchangePointer always exchanges'),
     ('b03-module-name-length', 'batch 35', [(W32, '\t\treturn size;\n', '\t\treturn DWORD(length);\n', 1)], {W}, '',
      'GetModuleFileName returns the full length when truncated'),
+]
+
+# Batch 41: the TrueType text (TrueTypeFont.cpp; WinGdi.cpp's TrueType paths),
+# killed by the 'ttf' mode.
+B41 = 'batch 41'
+MUTANTS += [
+    ('t01-advance-truncated', B41, [(WG, 'return LONG(std::lround(double(tt->advanceUnits(tt->glyph(ch))) * sx)) + (simBold ? 1 : 0);',
+        'return LONG(double(tt->advanceUnits(tt->glyph(ch))) * sx) + (simBold ? 1 : 0);', 1)], {T}, '',
+     'advances truncated, not rounded to the nearest pixel'),
+    ('t02-simbold-no-pixel', B41, [(WG, 'return LONG(std::lround(double(tt->advanceUnits(tt->glyph(ch))) * sx)) + (simBold ? 1 : 0);',
+        'return LONG(std::lround(double(tt->advanceUnits(tt->glyph(ch))) * sx));', 1)], {T}, '', 'a simulated bold advances no wider'),
+    ('t03-positive-height-as-em', B41, [(WG, 'f->sy = height > 0 ? double(height) / double(tt->winAscent + tt->winDescent)',
+        'f->sy = height > 0 ? double(height) / units', 1)], {T}, '', 'a positive height taken as the em, not the cell'),
+    ('t04-width-ignored', B41, [(WG, 'f->sx = width > 0 ? double(width) / double(tt->averageUnits) : f->sy;', 'f->sx = f->sy;', 1)], {T}, '',
+     'the width asked for (the "Generals" fonts) ignored'),
+    ('t05-liberation-average', B41, [(TT, "if ((family == Family::Sans || family == Family::Tahoma) && !arialFile(name) && std::strncmp(name, \"tahoma\", 6) != 0)",
+        'if (false)', 1)], {T}, '', "Liberation Sans' own xAvgCharWidth (1187), not Arial's 904: the \"Generals\" text a quarter narrower"),
+    ('t06-liberation-before-arial', B41, [(TT, '{ "arial.ttf", "liberationsans-regular.ttf", "arimo-regular.ttf", nullptr }',
+        '{ "liberationsans-regular.ttf", "arial.ttf", "arimo-regular.ttf", nullptr }', 1)], {T}, '', "Windows' Arial no longer the first choice"),
+    ('t07-last-directory-wins', B41, [(TT, 'if (s.found[i].empty() && strcasecmp(e->d_name, s.names[i]) == 0)', 'if (strcasecmp(e->d_name, s.names[i]) == 0)', 1)],
+     {T}, '', 'a name found again in a later directory replaces the first'),
+    ('t08-no-subdirectories', B41, [(TT, '\t\t\t\tif (depth > 0)\n\t\t\t\t\tsubdirs.push_back(path);\n', '', 1)], {T}, '', 'subdirectories not searched'),
+    ('t09-override-ignored', B41, [(TT, 'if (const char *env = std::getenv("RTS_NATIVE_FONT_DIR"))', 'if (const char *env = nullptr)', 1)], {T}, '',
+     'RTS_NATIVE_FONT_DIR ignored'),
+    ('t10-bitmap-mode-ignored', B41, [(TT, 's.bitmapOnly = mode && strcasecmp(mode, "bitmap") == 0;', 's.bitmapOnly = mode && false;', 1)], {T}, '',
+     'RTS_NATIVE_FONT=bitmap ignored'),
+    ('t11-bold-file-unused', B41, [(TT, 'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, bold);', 'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, false);', 1)],
+     {T}, '', 'bold never takes the bold file (always simulated)'),
+    ('t12-table-bounds-unchecked', B41, [(TT, '\t\treturn uint64_t(offset) + length <= size;', '\t\treturn true;', 1)], {T}, '',
+     'a table past the end of the file accepted'),
+    ('t13-loca-unchecked', B41, [(TT, '\t\t\tok = at <= glyfLen && next >= at;', '\t\t\tok = true;', 1)], {T}, '',
+     'glyph locations outside glyf (or out of order) accepted'),
+    ('t14-hmtx-unchecked', B41, [(TT, ' && numMetrics <= numGlyphs && unitsPerEm >= 16', ' && unitsPerEm >= 16', 1),
+        (TT, '\t\t\t&& uint64_t(numMetrics) * 4 + uint64_t(numGlyphs - numMetrics) * 2 <= hmtxLen && (locaFormat == 0 || locaFormat == 1)',
+         '\t\t\t&& (locaFormat == 0 || locaFormat == 1)', 1)], {T}, '', 'more horizontal metrics than glyphs (or than hmtx holds) accepted'),
+    ('t15-codepoint-unbounded', B41, [(TT, '\tif (cp > 0x10FFFF)\n\t\treturn 0;\n', '', 1)], set(), 'none',
+     'values above U+10FFFF passed to stb_truetype: equivalent for these fonts (cmap formats 4 and 12 find no glyph for them: '
+     '.notdef either way); kept so that a font with a format stb_truetype reads differently is thought about'),
+    ('t16-cell-floored', B41, [(WG, '\t\t\treturn LONG(std::lround(double(tt->winAscent + tt->winDescent) * sy));',
+        '\t\t\treturn LONG(std::floor(double(tt->winAscent + tt->winDescent) * sy));', 1)], {T}, '', "the cell floored (17, not GDI's 18, at 16 pixels)"),
+    ('t17-no-external-leading', B41, [(WG, '\t\treturn std::max<LONG>(0, LONG(std::lround(double(gap) * sy)));', '\t\treturn 0;', 1)], {T}, '',
+     "tmExternalLeading 0 (hhea's line gap ignored)"),
+    ('t18-window-origin-x', B41, [(WG, '\tconst int wx = int(left - x), wy = int(top - baseline);', '\tconst int wx = 0, wy = int(top - baseline);', 1)], {T}, '',
+     "the glyph's left side bearing ignored (drawn from the pen)"),
+    ('t19-window-origin-y', B41, [(WG, '\tconst int wx = int(left - x), wy = int(top - baseline);', '\tconst int wx = int(left - x), wy = int(top - y);', 1)], {T}, '',
+     'the glyph placed from the cell\'s top, not the baseline'),
+    ('t20-simbold-not-drawn', B41, [(WG, '\tif (extra)\n\t\tf.tt->rasterize(g, f.sx, f.sy, wx - 1, wy, w, h, shifted.data());\n', '', 1)], {T}, '',
+     'a simulated bold drawn as the regular glyph'),
+    ('t21-tahoma-no-fallback', B41, [(TT, 'if (!face && family == Family::Tahoma && !s.bitmapOnly)', 'if (false)', 1)], {T}, '',
+     'Tahoma without its own file gets the bitmap font, not Sans'),
+    ('t22-family-not-truetype', B41, [(WG, " : 0x21) | 0x02 | 0x04);", ' : 0x21));', 1)], {T}, '', 'TrueType faces report neither TMPF_VECTOR nor TMPF_TRUETYPE'),
+    ('t23-coverage-binary', B41, [(WG, 'blend(b, int(left) + px, int(top) + py, color, c / 255.0, clip);', 'blend(b, int(left) + px, int(top) + py, color, c >= 128 ? 1.0 : 0.0, clip);', 1)],
+     {T}, '', 'coverage thresholded (no antialiasing)'),
+    ('t24-average-vertical', B41, [(WG, '\t\t\treturn LONG(std::lround(double(tt->averageUnits) * sx));', '\t\t\treturn LONG(std::lround(double(tt->averageUnits) * sy));', 1)],
+     {T}, '', 'tmAveCharWidth from the vertical scale (a width asked for not reported back)'),
+    ('t25-widest-halved', B41, [(WG, 'std::lround(double(tt->advanceWidthMax) * sx)', 'std::lround(double(tt->advanceWidthMax) * sx / 2)', 1)], {T}, '',
+     "tmMaxCharWidth half hhea's advanceWidthMax"),
+    ('t26-reset-ignored', B41, [(TT, '\tstd::lock_guard<std::mutex> lock(g_mutex);\n\tsearch() = Search();\n', '\tstd::lock_guard<std::mutex> lock(g_mutex);\n', 1)],
+     {T}, '', 'resetSearch keeps the old lookups (the environment read once)'),
+    ('t27-notdef-dropped', B41, [(WG, '\tif (!f.tt->box(g, f.sx, f.sy, gx0, gy0, gx1, gy1))\n\t\treturn true;',
+        '\tif (g == 0 || !f.tt->box(g, f.sx, f.sy, gx0, gy0, gx1, gy1))\n\t\treturn true;', 1)], {T}, '',
+     'a character the font lacks draws nothing (not the .notdef box)'),
+    ('t28-fixed-pitch-from-name', B41, [(WG, '\t\tf->fixedPitch = tt->fixedPitch;\n', '', 1)], set(), 'none',
+     "the fixed pitch from the face's name, not the file's post table: equivalent with the Liberation files (Liberation Mono is "
+     'fixed-pitch, the others are not, as their names say); kept for a substitute that is not'),
 ]
 
 
@@ -532,10 +608,30 @@ def build_backend(config, out):
     return lib, None
 
 
+STB = None	# stb_truetype.h's directory (main())
+FONTS = None	# the Liberation fonts' directory (main())
+
+
 def shim_flags(config, d):
     return rbm.CONFIGS[config] + ['-std=c++20', '-ffp-contract=off', '-D_UNIX', '-DRTS_D3D8_SHIM_DEFAULT_BUDGET=' + BUDGET,
                                    '-I' + os.path.join(d, 'Include'), '-I' + os.path.join(rbm.LIB, 'Source'),
-                                   '-I' + os.path.join(rbm.LIB, 'Include'), '-I' + os.path.join(REPO, 'Dependencies', 'Utility')]
+                                   '-I' + os.path.join(rbm.LIB, 'Include'), '-I' + os.path.join(REPO, 'Dependencies', 'Utility'),
+                                   '-I' + STB]
+
+
+def find_stb(given):
+    if given:
+        return given if os.path.exists(os.path.join(given, 'stb_truetype.h')) else None
+    found = sorted(glob.glob(os.path.join(REPO, 'build', '*', '_deps', 'stb-src', 'stb_truetype.h')))
+    return os.path.dirname(found[0]) if found else None
+
+
+def find_fonts(given):
+    for d in ([given] if given else FONT_DIRS):
+        if all(os.path.exists(os.path.join(d, f)) for f in ('LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf',
+                                                            'LiberationSerif-Regular.ttf', 'LiberationMono-Regular.ttf')):
+            return d
+    return None
 
 
 def build_and_run(name, edits, config, out, backend, test=TEST):
@@ -564,6 +660,9 @@ def build_and_run(name, edits, config, out, backend, test=TEST):
     win32 = os.path.join(d, 't_win32')
     if rbm.run(cc + [WIN32_TEST] + objs + [backend, '-ldl', '-o', win32], os.path.join(d, 'build-win32.log'), 900) != 0:
         return {'error': 'the Win32 test does not build (see %s)' % d}
+    ttf = os.path.join(d, 't_ttf')
+    if rbm.run(cc + [TTF_TEST] + objs + [backend, '-ldl', '-o', ttf], os.path.join(d, 'build-ttf.log'), 900) != 0:
+        return {'error': 'the TrueType test does not build (see %s)' % d}
     avi = os.path.join(d, 'win32-files')
     os.makedirs(avi, exist_ok=True)
     result = {}
@@ -572,6 +671,14 @@ def build_and_run(name, edits, config, out, backend, test=TEST):
     rc = rbm.run([win32, avi], log, 600, cwd=d)
     why = rbm.first_failure(log)
     result[W] = {'killed': rc != 0 or bool(why), 'rc': rc, 'why': why or ('exit %s' % rc), 'seconds': time.time() - start}
+    scratch = os.path.join(d, 'ttf-files')
+    shutil.rmtree(scratch, ignore_errors=True)
+    os.makedirs(scratch)
+    log = os.path.join(d, T + '.log')
+    start = time.time()
+    rc = rbm.run([ttf, FONTS, scratch], log, 600, cwd=d)
+    why = rbm.first_failure(log)
+    result[T] = {'killed': rc != 0 or bool(why), 'rc': rc, 'why': why or ('exit %s' % rc), 'seconds': time.time() - start}
     for mode, args in ((U, ['--unit']), (C, ['--composite', '--golden', GOLDEN]), (R, ['--wrapper']), (I, ['--inject'])):
         log = os.path.join(d, mode + '.log')
         start = time.time()
@@ -590,6 +697,8 @@ def main():
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--test', default=TEST, help='the test source to build (default: Tests/Native/d3d8_shim.cpp)')
+    ap.add_argument('--stb', help="stb_truetype.h's directory (default: a build tree's _deps/stb-src)")
+    ap.add_argument('--fonts', help='the Liberation fonts (default: the usual directories)')
     a = ap.parse_args()
     if a.list:
         for name, origin, _, killers, needs, why in MUTANTS:
@@ -615,6 +724,11 @@ def main():
         print('d3d8_shim_mutants: --out must lie under build/ or /var/tmp (scratch)')
         return 2
     os.makedirs(out, exist_ok=True)
+    global STB, FONTS
+    STB, FONTS = find_stb(a.stb), find_fonts(a.fonts)
+    if not STB or not FONTS:
+        print('d3d8_shim_mutants: FAIL: no %s (--stb / --fonts)' % ('stb_truetype.h' if not STB else 'Liberation fonts'))
+        return 1
     backend, err = build_backend(a.config, out)
     if err:
         print('d3d8_shim_mutants: FAIL: ' + err)
@@ -625,12 +739,12 @@ def main():
         results = dict(zip([j[0] for j in jobs], pool.map(lambda j: build_and_run(j[0], j[1], a.config, out, backend, os.path.abspath(a.test)), jobs)))
     modes = MODES
     status = 0
-    print('| Mutant | Expected | unit | composite | wrapper | inject | win32 | Verdict |')
-    print('| --- | --- | --- | --- | --- | --- | --- | --- |')
+    print('| Mutant | Expected | unit | composite | wrapper | inject | win32 | ttf | Verdict |')
+    print('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
     for name, _, killers, needs, why in jobs:
         r = results[name]
         if 'error' in r:
-            print('| %s | | | | | | | ERROR: %s |' % (name, r['error']))
+            print('| %s | | | | | | | | ERROR: %s |' % (name, r['error']))
             status = 1
             continue
         cell = lambda t: ('killed: %s' % r[t]['why'][:70]) if r[t]['killed'] else 'passed'
@@ -649,8 +763,8 @@ def main():
             verdict = 'ok'
         if verdict.startswith('FAIL'):
             status = 1
-        print('| %s | %s | %s | %s | %s | %s | %s | %s |' % (name, '+'.join(sorted(killers)) or ('survives' if name != 'base' else 'passes'),
-                                                            cell(U), cell(C), cell(R), cell(I), cell(W), verdict))
+        print('| %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (name, '+'.join(sorted(killers)) or ('survives' if name != 'base' else 'passes'),
+                                                                 cell(U), cell(C), cell(R), cell(I), cell(W), cell(T), verdict))
     print('d3d8_shim_mutants: %s (%s, %d mutants, logs in %s)' % ('PASS' if status == 0 else 'FAIL', a.config, len(chosen), out))
     return status
 

@@ -48,10 +48,26 @@
 // nothing out of the int range); a character is the unsigned value of its
 // wchar_t (signed natively: a negative one is above U+FFFF, the box, as the
 // native shadow of render2dsentence.cpp draws it U+FFFD).
+//
+// Batch 41: TrueType. CreateFontA maps the face to a font file
+// (TrueTypeFont.h: Windows' own Arial, Times New Roman and Courier New where
+// they are installed, else the metric-compatible Liberation fonts, found at
+// run time) and takes every metric from it as GDI does: the scales from
+// the height (negative: the em; positive: usWinAscent + usWinDescent) and
+// the width (the average character width; Arial's xAvgCharWidth for its
+// substitutes), the cell from the Windows metrics, each advance the file's
+// hmtx advance scaled and rounded to the nearest pixel (no kerning: GDI's
+// ExtTextOut does not kern), tmExternalLeading from hhea's line gap; bold
+// takes the bold file (simulated, a pixel wider, without one); a character
+// the font lacks is its .notdef box. Glyphs are stb_truetype's coverage,
+// unhinted and antialiased (FontCharsClass asks for ANTIALIASED_QUALITY and
+// keeps the coverage as the glyph's alpha). Without a file (or with
+// RTS_NATIVE_FONT=bitmap) the bitmap font and Arial's metrics above.
 
 #include "D3D8Shim/Window.h"
 
 #include "BitmapFont.h"
+#include "TrueTypeFont.h"
 
 #include <algorithm>
 #include <climits>
@@ -67,6 +83,7 @@
 bool d3d8shimIsDcWindow(HWND window);	// WinUser.cpp
 
 namespace font = d3d8shim::font;
+namespace ttf = d3d8shim::ttf;
 
 namespace
 {
@@ -110,24 +127,62 @@ struct Font : Object
 	LONG weight = FW_NORMAL;
 	BYTE italic = 0, charSet = DEFAULT_CHARSET;
 	std::string face;
+	/// The TrueType face (batch 41; null: the bitmap font) and its scales,
+	/// pixels per font unit; simBold: bold asked for, only a regular file.
+	const ttf::Face *tt = nullptr;
+	double sx = 0.0, sy = 0.0;
+	bool simBold = false;
 
-	/// GDI's cell: the ascent and descent of Arial's em, rounded as a whole and the descent apart.
-	LONG height() const { return LONG(std::lround(double(em) * (font::ASCENT_UNITS + font::DESCENT_UNITS) / font::EM_UNITS)); }
-	LONG descent() const { return LONG(std::lround(double(em) * font::DESCENT_UNITS / font::EM_UNITS)); }
+	/// GDI's cell: the ascent and descent of the em (the Windows metrics:
+	/// usWinAscent and usWinDescent), rounded as a whole and the descent apart.
+	LONG height() const
+	{
+		if (tt)
+			return LONG(std::lround(double(tt->winAscent + tt->winDescent) * sy));
+		return LONG(std::lround(double(em) * (font::ASCENT_UNITS + font::DESCENT_UNITS) / font::EM_UNITS));
+	}
+	LONG descent() const
+	{
+		if (tt)
+			return LONG(std::lround(double(tt->winDescent) * sy));
+		return LONG(std::lround(double(em) * font::DESCENT_UNITS / font::EM_UNITS));
+	}
 	LONG ascent() const { return height() - descent(); }
 	int advanceUnits(uint32_t ch) const { return fixedPitch ? FIXED_ADVANCE : font::advanceUnits(ch, bold != 0); }
-	LONG advance(uint32_t ch) const { return std::max<LONG>(1, LONG(std::lround(advanceUnits(ch) * hem / 1000.0))); }
+	/// A character's advance: TrueType's hmtx advance scaled and rounded to
+	/// the nearest pixel (GDI's advances are whole pixels; without hinting
+	/// the nearest one is what Windows' hinted Arial gives at the engine's
+	/// sizes, within a pixel), one more for a simulated bold.
+	LONG advance(uint32_t ch) const
+	{
+		if (tt)
+			return LONG(std::lround(double(tt->advanceUnits(tt->glyph(ch))) * sx)) + (simBold ? 1 : 0);
+		return std::max<LONG>(1, LONG(std::lround(advanceUnits(ch) * hem / 1000.0)));
+	}
 	LONG averageWidth() const
 	{
+		if (tt)
+			return LONG(std::lround(double(tt->averageUnits) * sx));
 		if (fixedPitch)
 			return advance(' ');
 		return LONG(std::lround(hem * (bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS) / font::EM_UNITS));
 	}
 	LONG maxWidth() const
 	{
+		if (tt)
+			return std::max<LONG>(1, LONG(std::lround(double(tt->advanceWidthMax) * sx)) + (simBold ? 1 : 0));
 		if (fixedPitch)
 			return advance(' ');
 		return std::max<LONG>(1, LONG(std::lround(font::maxAdvanceUnits(bold != 0) * hem / 1000.0)));
+	}
+	/// GDI's tmExternalLeading: the line gap hhea adds beyond the Windows
+	/// metrics (the OS/2 specification's usWinAscent notes); 0 for the bitmap.
+	LONG externalLeading() const
+	{
+		if (!tt)
+			return 0;
+		const int gap = tt->hheaLineGap - ((tt->winAscent + tt->winDescent) - (tt->hheaAscent - tt->hheaDescent));
+		return std::max<LONG>(0, LONG(std::lround(double(gap) * sy)));
 	}
 };
 
@@ -336,6 +391,62 @@ bool drawGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLORREF col
 	return true;
 }
 
+/// CH's TrueType glyph with its pen at X and the cell's top at Y: the
+/// coverage stb_truetype computes (unhinted, antialiased: grey edges, as
+/// ANTIALIASED_QUALITY gives) blended in, the part inside B and CLIP only;
+/// a simulated bold draws it again a pixel to the right (the larger
+/// coverage of the two). False when its coverage could not be allocated.
+bool drawTrueTypeGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLORREF color, const RECT *clip)
+{
+	const int g = f.tt->glyph(ch);
+	int gx0 = 0, gy0 = 0, gx1 = 0, gy1 = 0;
+	if (!f.tt->box(g, f.sx, f.sy, gx0, gy0, gx1, gy1))
+		return true;
+	const int64_t baseline = int64_t(y) + f.ascent();
+	const int extra = f.simBold ? 1 : 0;
+	// The glyph's box in the bitmap, cut to it and to CLIP.
+	int64_t left = int64_t(x) + gx0, top = baseline + gy0, right = int64_t(x) + gx1 + extra, bottom = baseline + gy1;
+	left = std::max<int64_t>(left, 0);
+	top = std::max<int64_t>(top, 0);
+	right = std::min<int64_t>(right, b.width);
+	bottom = std::min<int64_t>(bottom, b.height);
+	if (clip)
+	{
+		left = std::max<int64_t>(left, clip->left);
+		top = std::max<int64_t>(top, clip->top);
+		right = std::min<int64_t>(right, clip->right);
+		bottom = std::min<int64_t>(bottom, clip->bottom);
+	}
+	if (left >= right || top >= bottom)
+		return true;
+	const int w = int(right - left), h = int(bottom - top);
+	std::vector<uint8_t> coverage, shifted;
+	try
+	{
+		coverage.assign(size_t(w) * size_t(h), 0);
+		if (extra)
+			shifted.assign(size_t(w) * size_t(h), 0);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return false;
+	}
+	// The window in the glyph's own coordinates (the pen at 0, the baseline at 0).
+	const int wx = int(left - x), wy = int(top - baseline);
+	f.tt->rasterize(g, f.sx, f.sy, wx, wy, w, h, coverage.data());
+	if (extra)
+		f.tt->rasterize(g, f.sx, f.sy, wx - 1, wy, w, h, shifted.data());
+	for (int py = 0; py < h; ++py)
+		for (int px = 0; px < w; ++px)
+		{
+			const size_t i = size_t(py) * size_t(w) + size_t(px);
+			const uint8_t c = extra ? std::max(coverage[i], shifted[i]) : coverage[i];
+			if (c)
+				blend(b, int(left) + px, int(top) + py, color, c / 255.0, clip);
+		}
+	return true;
+}
+
 } // namespace
 
 namespace d3d8shim
@@ -361,6 +472,18 @@ uint32_t gdiObjectCount()
 	return uint32_t(g_objects.size());
 }
 
+const char *gdiFontFile(void *font)
+{
+	std::lock_guard<std::mutex> lock(g_gdiMutex);
+	const Font *f = find<Font>(font, Kind::Font);
+	return f && f->tt ? f->tt->path : nullptr;
+}
+
+void gdiFontSearchReset()
+{
+	ttf::resetSearch();
+}
+
 } // namespace d3d8shim
 
 HFONT CreateFontA(int height, int width, int, int, int weight, DWORD italic, DWORD, DWORD, DWORD charSet, DWORD, DWORD, DWORD,
@@ -382,6 +505,23 @@ HFONT CreateFontA(int height, int width, int, int, int weight, DWORD italic, DWO
 	const int averageUnits = f->fixedPitch ? FIXED_AVERAGE_UNITS : f->bold ? font::AVERAGE_BOLD_UNITS : font::AVERAGE_UNITS;
 	f->hem = width > 0 ? double(width) * font::EM_UNITS / averageUnits : double(f->em);
 	f->hem = std::min(4096.0, std::max(1.0, f->hem));
+	// The TrueType face (batch 41): the scales from its own metrics, as GDI
+	// takes them (a negative height the em, a positive one the Windows
+	// ascent plus descent, a width the average character width); the
+	// bitmap font when no file was found.
+	if (const ttf::Face *tt = ttf::find(ttf::familyOf(faceName), f->bold != 0))
+	{
+		f->tt = tt;
+		f->simBold = f->bold && !tt->boldFile;
+		const double units = double(tt->unitsPerEm);
+		f->sy = height > 0 ? double(height) / double(tt->winAscent + tt->winDescent) : double(height < 0 ? -long(height) : 16) / units;
+		f->sy = std::min(2048.0 / units, std::max(1.0 / units, f->sy));
+		f->em = int(std::lround(f->sy * units));
+		f->sx = width > 0 ? double(width) / double(tt->averageUnits) : f->sy;
+		f->sx = std::min(4096.0 / units, std::max(1.0 / units, f->sx));
+		f->hem = f->sx * units;
+		f->fixedPitch = tt->fixedPitch;
+	}
 	f->italic = italic ? 1 : 0;
 	f->charSet = BYTE(charSet);
 	try
@@ -502,7 +642,7 @@ BOOL GetTextMetricsA(HDC dc, LPTEXTMETRICA tm)
 	tm->tmAscent = f.ascent();
 	tm->tmDescent = f.descent();
 	tm->tmInternalLeading = std::max<LONG>(0, f.height() - f.em);
-	tm->tmExternalLeading = 0;
+	tm->tmExternalLeading = f.externalLeading();
 	tm->tmAveCharWidth = f.averageWidth();
 	tm->tmMaxCharWidth = f.maxWidth();
 	tm->tmWeight = f.weight;
@@ -517,6 +657,10 @@ BOOL GetTextMetricsA(HDC dc, LPTEXTMETRICA tm)
 	// Variable pitch (TMPF_FIXED_PITCH set: GDI's inverted sense), FF_SWISS;
 	// a fixed-pitch face: the bit clear, FF_MODERN.
 	tm->tmPitchAndFamily = f.fixedPitch ? 0x30 : 0x01 | 0x20;
+	// TrueType: TMPF_VECTOR | TMPF_TRUETYPE, the family's bits (FF_ROMAN for
+	// the serif faces).
+	if (f.tt)
+		tm->tmPitchAndFamily = BYTE((f.fixedPitch ? 0x30 : f.tt->family == ttf::Family::Serif ? 0x11 : 0x21) | 0x02 | 0x04);
 	tm->tmCharSet = f.charSet;
 	return TRUE;
 }
@@ -627,7 +771,8 @@ BOOL ExtTextOutW(HDC dc, int x, int y, UINT options, CONST RECT *rect, const wch
 	for (UINT i = 0; i < count; ++i)
 	{
 		const uint32_t ch = codePoint(string[i]);
-		if (pen > -reach && pen < int64_t(b.width) + reach && !drawGlyph(b, f, ch, int(pen), y, d->textColor, clip))
+		if (pen > -reach && pen < int64_t(b.width) + reach
+			&& !(f.tt ? drawTrueTypeGlyph(b, f, ch, int(pen), y, d->textColor, clip) : drawGlyph(b, f, ch, int(pen), y, d->textColor, clip)))
 			return FALSE;
 		pen += dx ? int64_t(dx[i]) : int64_t(f.advance(ch));
 	}

@@ -305,6 +305,7 @@ void testAdapter()
 			{ "rb_gl", "Render backend OpenGL ()", false },
 			{ "rb_gl", "OpenGL (NVIDIA GeForce RTX 4090)", false },
 			{ "rb_software", "Render backend software reference device", false },
+			{ "rb_software", "Render backend OpenGL (NVIDIA GeForce RTX 4090/PCIe/SSE2)", false },
 			{ id.Driver, id.Description, false },
 			{ nullptr, "Render backend OpenGL (NVIDIA)", false },
 			{ "rb_gl", nullptr, false },

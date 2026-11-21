@@ -15,8 +15,9 @@
 # refused before the client runs, other inherited RTS_* variables are left
 # out; without the sandbox (--no-sandbox, or no usable bwrap) a partly
 # writable install is refused before the client runs and a read-only one
-# runs. The bwrap cases are skipped without a working bwrap (77 if nothing
-# ran).
+# runs; --font-dir's relative directories made absolute, an empty one warned
+# about (batch 41b). The bwrap cases are skipped without a working bwrap (77
+# if nothing ran).
 set -u
 launcher=$1 work=$2
 fail=0 ran=0
@@ -155,6 +156,24 @@ if [ $bwrap_ok -eq 1 ]; then
 	else
 		check no "a Unix socket could be made for the Wayland cases"
 	fi
+
+	# 6. --font-dir relative to the current directory (batch 41b, the review:
+	# the client runs in the install, so it named the install's directories):
+	# made absolute before the client starts; a directory without a .ttf file
+	# warned about.
+	mkdir -p "$work/fonts here/sub" "$work/no fonts"
+	echo x > "$work/fonts here/sub/Arial.TTF"
+	(
+		cd "$work" || exit 2
+		export STANDIN_MARK="$mark/fontdir"
+		exec sh "$launcher" --hidden --font-dir "fonts here:no fonts" --install "$install" --scratch "$work/scratch thirteen" "$build"
+	) > "$work/fontdir.log" 2>&1
+	status=$?
+	rep="$work/scratch thirteen/home/report.txt"
+	[ $status -eq 0 ] && grep -qx "env=RTS_NATIVE_FONT_DIR=$work/fonts here:$work/no fonts" "$rep" 2> /dev/null && r=ok || r=no
+	check $r "--font-dir's relative directories reach the client absolute: $(grep '^env=RTS_NATIVE_FONT_DIR' "$rep" 2> /dev/null)"
+	grep -q "warning: --font-dir no fonts .* holds no .ttf file" "$work/fontdir.log" && ! grep -q "warning: --font-dir fonts here" "$work/fontdir.log" && r=ok || r=no
+	check $r "--font-dir: a directory without a .ttf file is warned about, one with a font (any case, in a subdirectory) is not"
 fi
 
 # 5. A scratch directory inside the install: refused, nothing created (also

@@ -152,6 +152,44 @@ if(TARGET rts_d3d8_shim)
   ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_win32)
  set_tests_properties(native_d3d8_shim_win32 PROPERTIES TIMEOUT 60
   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ # TrueType text (batch 41; D3D8Shim/Source/TrueTypeFont.h): the tests use
+ # the Liberation fonts (SIL OFL 1.1; no font is shipped in the repository),
+ # found here once: a directory holding Liberation Sans regular and bold,
+ # Liberation Serif and Liberation Mono (Arch's ttf-liberation, Debian's
+ # fonts-liberation2, Fedora's liberation-fonts). The engine's tests are
+ # pinned to it (RTS_NATIVE_FONT_DIR; w3d_display.cmake), or to the bitmap
+ # font without it.
+ find_path(RTS_NATIVE_TEST_FONT_DIR LiberationSans-Regular.ttf
+  PATHS /usr/share/fonts /usr/local/share/fonts /opt/homebrew/share/fonts
+  PATH_SUFFIXES liberation2 truetype/liberation2 liberation liberation-fonts liberation-sans truetype/liberation TTF truetype
+  NO_DEFAULT_PATH DOC "a directory of the Liberation 2.x fonts for the native TrueType tests")
+ # (Liberation 2's directories first: Debian installs 1.x as fonts-liberation
+ # in truetype/liberation and 2.x as fonts-liberation2 in truetype/liberation2.
+ # The test checks the version itself: anything but 2.x exits 77, skipped
+ # with a message, since its numbers are 2.1.5's; batch 41b.)
+ if(RTS_NATIVE_TEST_FONT_DIR AND NOT (EXISTS ${RTS_NATIVE_TEST_FONT_DIR}/LiberationSans-Bold.ttf
+   AND EXISTS ${RTS_NATIVE_TEST_FONT_DIR}/LiberationSerif-Regular.ttf AND EXISTS ${RTS_NATIVE_TEST_FONT_DIR}/LiberationMono-Regular.ttf))
+  message(STATUS "Native TrueType tests: ${RTS_NATIVE_TEST_FONT_DIR} lacks Liberation Sans Bold, Serif or Mono; not registered")
+  set(rts_native_test_fonts "")
+ elseif(RTS_NATIVE_TEST_FONT_DIR)
+  set(rts_native_test_fonts ${RTS_NATIVE_TEST_FONT_DIR})
+ else()
+  message(STATUS "Native TrueType tests: no Liberation fonts found (install ttf-liberation / fonts-liberation2); not registered")
+  set(rts_native_test_fonts "")
+ endif()
+ if(rts_native_test_fonts)
+  add_executable(native_d3d8_shim_truetype_test d3d8_shim_truetype.cpp)
+  target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim)
+  add_test(NAME native_d3d8_shim_truetype COMMAND sh -c "rm -rf \"$2\" && mkdir -p \"$2\" && exec \"$0\" \"$1\" \"$2\""
+   $<TARGET_FILE:native_d3d8_shim_truetype_test> ${rts_native_test_fonts} ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_truetype)
+  set_tests_properties(native_d3d8_shim_truetype PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+   FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  set(rts_native_font_env "RTS_NATIVE_FONT_DIR=${rts_native_test_fonts}")
+ else()
+  set(rts_native_font_env "RTS_NATIVE_FONT=bitmap")
+ endif()
+ # The injection test's font search scenario over the same fonts.
+ set_tests_properties(native_d3d8_shim_inject PROPERTIES ENVIRONMENT "${rts_native_font_env}")
  # GDI's text metrics (batch 39b): tools/gdi_text_reference.cpp captures them
  # on Windows (Reference/gdi_text_windows.txt once captured; nothing here is
  # guessed from memory); built over the shim, it gives the shim's. The
@@ -161,11 +199,13 @@ if(TARGET rts_d3d8_shim)
  target_link_libraries(native_gdi_text_reference PRIVATE rts_d3d8_shim)
  add_test(NAME native_gdi_reference_selftest COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gdi_reference.sh $<TARGET_FILE:native_gdi_text_reference>
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/gdi_reference_selftest selftest)
- set_tests_properties(native_gdi_reference_selftest PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+ set_tests_properties(native_gdi_reference_selftest PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer"
+  ENVIRONMENT "${rts_native_font_env}")
  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Reference/gdi_text_windows.txt)
   add_test(NAME native_gdi_windows_reference COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gdi_reference.sh $<TARGET_FILE:native_gdi_text_reference>
    ${Python3_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/gdi_windows_reference windows ${CMAKE_CURRENT_SOURCE_DIR}/Reference/gdi_text_windows.txt)
-  set_tests_properties(native_gdi_windows_reference PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL")
+  set_tests_properties(native_gdi_windows_reference PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL"
+   ENVIRONMENT "${rts_native_font_env}")
  endif()
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Reference)
  # The real renderer linked natively over the shim (ww3d2_render.cmake).

@@ -1,0 +1,1 @@
+DEBUG_ASSERTCRASH(m_robj != nullptr,("updateVolumes : hlod is null!"));	// native shadow (batch 41b): the caster itself, as the static cast it replaces was null only for a null caster

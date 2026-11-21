@@ -24,7 +24,9 @@
 
 #include "RenderBackend/Software.h"
 
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <mutex>
 #include <new>
@@ -37,6 +39,11 @@ namespace
 
 std::mutex g_configMutex;
 Config g_config;
+
+/// setTestAdapterRenderer's renderer (empty: none). A fixed buffer: the
+/// adapter's identifier is made without allocating.
+std::mutex g_testRendererMutex;
+char g_testRenderer[200] = {};
 
 /// What a display mode's format is: D3D8 display (adapter) formats have no
 /// alpha; a backend answering A8R8G8B8 / A1R5G5B5 for its screen shows
@@ -263,6 +270,12 @@ HRESULT Direct3D8::GetAdapterIdentifier(UINT adapter, DWORD flags, D3DADAPTER_ID
 	const rb::AdapterIdentity &id = m_adapter->adapterIdentity();
 	std::snprintf(identifier->Driver, sizeof(identifier->Driver), "%s", id.driver);
 	std::snprintf(identifier->Description, sizeof(identifier->Description), "%s", id.description);
+	{
+		// A test's renderer in place of the OpenGL device's (batch 41b).
+		std::lock_guard<std::mutex> lock(g_testRendererMutex);
+		if (g_testRenderer[0] && std::strcmp(id.driver, "rb_gl") == 0)
+			std::snprintf(identifier->Description, sizeof(identifier->Description), "Render backend OpenGL (%s)", g_testRenderer);
+	}
 	identifier->DriverVersion.LowPart = unsigned(id.driverVersion & 0xffffffffu);
 	identifier->DriverVersion.HighPart = int(uint32_t(id.driverVersion >> 32));
 	identifier->VendorId = id.vendorId;
@@ -534,6 +547,36 @@ HRESULT Direct3D8::CreateDevice(UINT adapter, D3DDEVTYPE type, HWND focusWindow,
 		return E_OUTOFMEMORY;
 	}
 	return D3D_OK;
+}
+
+void setTestAdapterRenderer(const char *renderer)
+{
+	std::lock_guard<std::mutex> lock(g_testRendererMutex);
+	std::snprintf(g_testRenderer, sizeof(g_testRenderer), "%s", renderer ? renderer : "");
+}
+
+bool hardwareRenderer(const char *driver, const char *description)
+{
+	static const char kPrefix[] = "Render backend OpenGL (";
+	if (!driver || !description || std::strcmp(driver, "rb_gl") != 0 || std::strncmp(description, kPrefix, sizeof(kPrefix) - 1) != 0)
+		return false;
+	const char *renderer = description + sizeof(kPrefix) - 1;
+	if (*renderer == '\0' || *renderer == ')')
+		return false;
+	// Mesa's llvmpipe, softpipe and swrast, Mesa's Vulkan lavapipe (through
+	// Zink), Google's SwiftShader, Windows' and Apple's software renderers.
+	static const char *const kSoftware[] = { "llvmpipe", "softpipe", "swrast", "software rasterizer", "lavapipe", "swiftshader",
+		"basic render", "apple software renderer" };
+	for (const char *s : kSoftware)
+		for (const char *p = renderer; *p; ++p)
+		{
+			size_t i = 0;
+			while (s[i] && p[i] && std::tolower(static_cast<unsigned char>(p[i])) == s[i])
+				++i;
+			if (!s[i])
+				return false;
+		}
+	return true;
 }
 
 } // namespace d3d8shim

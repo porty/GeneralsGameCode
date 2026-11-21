@@ -106,6 +106,12 @@ uint32_t gdiObjectCount();
 /// (0-8) (tests: the glyph table against a reference; the drawn glyph is
 /// area-scaled into Arial's advance, batch 39).
 bool glyphPixel(uint32_t ch, int col, int row);
+/// The TrueType file FONT (an HFONT) draws with, null for the bitmap font
+/// or a handle that is no font (batch 41; tests and reports).
+const char *gdiFontFile(void *font);
+/// Forgets the font files found (RTS_NATIVE_FONT_DIR and RTS_NATIVE_FONT are
+/// read again by the next CreateFont); fonts made before keep theirs. Tests.
+void gdiFontSearchReset();
 
 /// The largest AVI file AVIStreamWrite makes (4 GiB - 1, RIFF's 32-bit
 /// sizes, and never more): a test lowers it to check the refusal without

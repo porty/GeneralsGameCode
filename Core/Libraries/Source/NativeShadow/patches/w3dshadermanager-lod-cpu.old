@@ -1,0 +1,2 @@
+	if (cpuFreq)
+		*cpuFreq=CPUDetectClass::Get_Processor_Speed();

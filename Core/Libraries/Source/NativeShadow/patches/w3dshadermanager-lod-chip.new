@@ -1,0 +1,2 @@
+	if (videoChipType)
+		{ extern ChipsetType rtsNativeLodChipset(ChipsetType); *videoChipType = rtsNativeLodChipset(getChipset()); } // native shadow: an unknown chipset classed by the GL renderer, for the detail level only (w3dshadermanager-lod.append)

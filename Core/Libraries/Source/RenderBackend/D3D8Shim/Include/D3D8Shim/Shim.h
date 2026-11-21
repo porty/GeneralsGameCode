@@ -122,4 +122,20 @@ uint64_t levelBytes(D3DFORMAT format, uint32_t width, uint32_t height, uint32_t 
 /// Source/Direct3D8.cpp says which field comes from what.
 void fillCaps(const rb::Caps &caps, UINT adapter, D3DCAPS8 &out);
 
+/// Whether an adapter identifier's DRIVER and DESCRIPTION (D3DADAPTER_IDENTIFIER8)
+/// name the OpenGL device on a GPU: the GL backend's ("rb_gl", "Render backend
+/// OpenGL (RENDERER)") with a renderer string that is no software
+/// rasterizer's (llvmpipe, softpipe, swrast, lavapipe, SwiftShader, ...).
+/// False for the software device and anything else. Batch 41: the detail
+/// level's chipset class (the native shadow of W3DShaderManager.cpp).
+bool hardwareRenderer(const char *driver, const char *description);
+
+/// For tests only (batch 41b: the W3D test driver's RTS_W3D_TEST_GPU_RENDERER,
+/// so that the native detail level's High branch runs on llvmpipe): the
+/// OpenGL device's GetAdapterIdentifier names RENDERER ("Render backend
+/// OpenGL (RENDERER)", at most 199 bytes of it) in place of its own; null or
+/// empty: its own again. Other devices are not affected. Nothing in the
+/// client calls it.
+void setTestAdapterRenderer(const char *renderer);
+
 } // namespace d3d8shim

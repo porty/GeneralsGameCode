@@ -1,0 +1,1 @@
+DEBUG_ASSERTCRASH(hlod != nullptr,("updateVolumes : hlod is null!"));

@@ -23,6 +23,8 @@
 #include "Common/Radar.h"
 #include "Common/ThingTemplate.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/DisplayString.h"
+#include "GameClient/Gadget.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/GadgetPushButton.h"
@@ -43,12 +45,21 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
+
+namespace d3d8shim
+{
+bool hardwareRenderer(const char *driver, const char *description);	// D3D8Shim/Shim.h
+void setTestAdapterRenderer(const char *renderer);					// D3D8Shim/Shim.h
+}
+void rtsNativeLodTestClock(Int mhz);	// the W3DShaderManager.cpp shadow (NativeShadow: w3dshadermanager-lod.append)
 
 namespace w3dframe
 {
@@ -513,56 +524,92 @@ int checkInput()
 	}
 
 	// --- The keyboard: the right arrow scrolls the view right -------------------
+	// (Batch 41: counted in frames, not compared as distances. The scroll a
+	// frame makes is the frame's time over the engine's base frame time
+	// (LookAtTranslator, FramePacer's ratio), and the camera settles its
+	// height and pivot by time after a scroll: distances in a fixed number of
+	// frames follow the machine's load, and the old distance checks failed
+	// twice under load (batches 39b, 40). What the key does is counted in
+	// frames: held, the scroll state on and its amount rightward until the
+	// old centre moved; released, the state off and the amount zero within
+	// three frames (the key's way from SDL's queue through the keyboard and
+	// the message stream to LookAtTranslator: 3 in every run, any load), and
+	// staying so.)
 	{
+		const auto scrollingRight = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return TheInGameUI->isScrolling() && a.x > 0.0f && a.y == 0.0f;
+		};
+		const auto stopped = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return !TheInGameUI->isScrolling() && a.x == 0.0f && a.y == 0.0f;
+		};
 		const Coord3D camBefore = TheTacticalView->getPosition();
 		ICoord2D centerBefore = { 0, 0 }, centerAfter = { 0, 0 };
 		TheTacticalView->worldToScreen(&camBefore, &centerBefore);
 		pushKey(SDL_SCANCODE_RIGHT, true);
-		frames(10);
+		int heldFrames = 0, rightFrames = 0;
+		const bool moved = framesUntil([&] {
+			rightFrames += scrollingRight() ? 1 : 0;
+			ICoord2D c = { 0, 0 };
+			TheTacticalView->worldToScreen(&camBefore, &c);
+			return c.x < centerBefore.x - 40;
+		}, 600, &heldFrames);
+		const bool stillHeld = scrollingRight();
 		pushKey(SDL_SCANCODE_RIGHT, false);
-		frames(4);
+		int releasedIn = 0;
+		const bool released = framesUntil(stopped, 30, &releasedIn);
+		int scrollFrames = 0;
+		for (int i = 0; i < 10; ++i)
+		{
+			frames(1);
+			scrollFrames += stopped() ? 0 : 1;
+		}
 		TheTacticalView->worldToScreen(&camBefore, &centerAfter);
-		const Coord3D camAfter = TheTacticalView->getPosition();
-		frames(5);
-		const Coord3D camStopped = TheTacticalView->getPosition();
-		// (Stopped: what moves after the release, the scroll's decay over a
-		// few frames, is a small part of what moved while it was held.)
-		const double held = std::hypot(camAfter.x - camBefore.x, camAfter.y - camBefore.y);
-		check(centerAfter.x < centerBefore.x - 5 && std::abs(centerAfter.y - centerBefore.y) < 10
-				&& std::hypot(camStopped.x - camAfter.x, camStopped.y - camAfter.y) < 0.05 * held,
-			fmt("the right arrow held for 10 frames scrolls right, and stops when released: the old centre (%.0f, %.0f) moved on screen from (%d, %d) to (%d, %d) (camera now "
-				"(%.3f, %.3f), 5 frames later (%.3f, %.3f))", camBefore.x, camBefore.y, centerBefore.x, centerBefore.y, centerAfter.x, centerAfter.y, camAfter.x, camAfter.y,
-				camStopped.x, camStopped.y));
+		check(moved && stillHeld && rightFrames + 1 >= heldFrames && std::abs(centerAfter.y - centerBefore.y) < 10 && released && releasedIn <= 3
+				&& scrollFrames == 0,
+			fmt("the right arrow held scrolls right (the old centre (%.0f, %.0f) 40 pixels left on screen in %d frame(s), from (%d, %d) to (%d, %d); "
+				"scrolling right in %d of them), and released stops the scroll within 3 frames (%d) for good (%d of 10 frames after "
+				"still scrolling)", camBefore.x, camBefore.y, heldFrames, centerBefore.x, centerBefore.y, centerAfter.x, centerAfter.y, rightFrames,
+				releasedIn, scrollFrames));
 	}
 
 	// --- A key held across a focus change (review of batch 38): the right
 	// arrow down, the focus lost (the key's release goes to another window),
 	// the focus back without the release: the view must not keep scrolling.
 	// (The focus change dropped the queued keys and released only the
-	// modifiers; LookAtTranslator keeps its own arrow state.)
+	// modifiers; LookAtTranslator keeps its own arrow state.) Counted in
+	// frames (batch 41, as above): latched, the scroll state stays on and
+	// its amount rightward every frame.
 	{
-		const Coord3D start = TheTacticalView->getPosition();
+		const auto scrollingRight = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return TheInGameUI->isScrolling() && a.x > 0.0f;
+		};
+		const auto stopped = [] {
+			const Coord2D a = TheInGameUI->getScrollAmount();
+			return !TheInGameUI->isScrolling() && a.x == 0.0f && a.y == 0.0f;
+		};
 		pushKey(SDL_SCANCODE_RIGHT, true);
-		frames(4);
-		const bool scrolled = TheInGameUI->isScrolling();
-		const Coord3D heldAt = TheTacticalView->getPosition();
-		const double held = std::hypot(heldAt.x - start.x, heldAt.y - start.y);	// in the 4 frames (the first without input)
+		int heldIn = 0;
+		const bool scrolled = framesUntil(scrollingRight, 30, &heldIn);
+		frames(2);
+		const bool stillScrolling = scrollingRight();
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_LOST);
 		frames(2);
 		pushWindowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED);
-		frames(4);
-		// (Stopped: what still moves a second later is the scroll's decay, a
-		// small part of what the held key moved in 4 frames (0.02 at -O2,
-		// 0.1-0.4 in a debug tree); latched, the view moves on at the held
-		// speed, more in 10 frames than in those 4.)
-		framesUntilSeconds([] { return false; }, 1.0);
-		const Coord3D a = TheTacticalView->getPosition();
-		frames(10);
-		const Coord3D b = TheTacticalView->getPosition();
-		const double drift = std::hypot(b.x - a.x, b.y - a.y);
-		check(scrolled && held > 1.0 && !TheInGameUI->isScrolling() && drift < 0.25 * held && TheGameEngine->isActive(),
-			fmt("an arrow held while the focus goes and comes back (no release seen): released, the view stops (scrolling %d -> %d, "
-				"%.3f moved in 10 frames a second later, %.2f in the 4 frames held)", int(scrolled), int(TheInGameUI->isScrolling()), drift, held));
+		int stoppedIn = 0;
+		const bool released = framesUntil(stopped, 30, &stoppedIn);
+		int scrollFrames = 0;
+		for (int i = 0; i < 30; ++i)
+		{
+			frames(1);
+			scrollFrames += stopped() ? 0 : 1;
+		}
+		check(scrolled && stillScrolling && released && scrollFrames == 0 && TheGameEngine->isActive(),
+			fmt("an arrow held while the focus goes and comes back (no release seen): released, the scroll stops (scrolling right after %d "
+				"frame(s) held; stopped %d frame(s) after the focus came back; %d of the 30 frames after still scrolling)", heldIn, stoppedIn,
+				scrollFrames));
 		// (A late release is harmless.)
 		pushKey(SDL_SCANCODE_RIGHT, false);
 		frames(2);
@@ -996,6 +1043,111 @@ int checkCursor()
 	return s_failures;
 }
 
+/// Where a gadget's text is drawn (batch 41): its DisplayString's size
+/// (after the menu's draw set its word wrap) placed as the gadget's draw
+/// function places it (W3DCheckBox.cpp: the box's height right of the left
+/// edge, centred vertically; W3DPushButton.cpp / W3DRadioButton.cpp:
+/// centred, a shortcut button's at the top left; W3DStaticText.cpp: centred
+/// or after the margins, clipped to the window). False for a window without
+/// text or of another kind.
+struct TextBox
+{
+	std::string name, text;
+	Int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+bool textBox(GameWindow *w, TextBox &box)
+{
+	const UnsignedInt style = w->winGetStyle();
+	DisplayString *text = nullptr;
+	const TextData *data = nullptr;
+	if (style & GWS_STATIC_TEXT)
+	{
+		data = static_cast<const TextData *>(w->winGetUserData());
+		text = data ? data->text : nullptr;
+	}
+	else if (style & (GWS_CHECK_BOX | GWS_PUSH_BUTTON | GWS_RADIO_BUTTON))
+		text = w->winGetInstanceData()->getTextDisplayString();
+	if (!text || text->getTextLength() == 0)
+		return false;
+	Int x = 0, y = 0, sx = 0, sy = 0, tw = 0, th = 0;
+	w->winGetScreenPosition(&x, &y);
+	w->winGetSize(&sx, &sy);
+	text->getSize(&tw, &th);
+	if (style & GWS_CHECK_BOX)
+	{
+		box.x0 = x + sy;
+		box.y0 = y + sy / 2 - th / 2;
+	}
+	else if (style & GWS_STATIC_TEXT)
+	{
+		box.x0 = data->centered ? x + sx / 2 - tw / 2 : x + data->leftMargin;
+		box.y0 = data->centeredVertically ? y + sy / 2 - th / 2 : y + data->topMargin;
+	}
+	else if ((style & GWS_PUSH_BUTTON) && BitIsSet(w->winGetStatus(), WIN_STATUS_SHORTCUT_BUTTON))
+	{
+		box.x0 = x + 2;
+		box.y0 = y;
+	}
+	else
+	{
+		box.x0 = x + sx / 2 - tw / 2;
+		box.y0 = y + sy / 2 - th / 2;
+	}
+	box.x1 = box.x0 + tw;
+	box.y1 = box.y0 + th;
+	if (style & GWS_STATIC_TEXT)
+	{
+		box.x0 = std::max(box.x0, x), box.y0 = std::max(box.y0, y);
+		box.x1 = std::min(box.x1, x + sx), box.y1 = std::min(box.y1, y + sy);
+	}
+	AsciiString narrow;
+	narrow.translate(text->getText());
+	box.text = narrow.str();
+	const AsciiString name = TheNameKeyGenerator->keyToName(NameKeyType(w->winGetWindowId()));
+	box.name = name.isEmpty() ? "(unnamed)" : name.str();
+	return box.x1 > box.x0 && box.y1 > box.y0;
+}
+
+/// Every pair of sibling gadgets below PARENT (shown ones) whose texts'
+/// boxes overlap, as "a | b" lines; COUNT counts the boxes looked at.
+void textOverlaps(GameWindow *parent, std::vector<std::string> &out, int &count)
+{
+	std::vector<TextBox> boxes;
+	for (GameWindow *c = parent->winGetChild(); c; c = c->winGetNext())
+	{
+		if (!shown(c))
+			continue;
+		TextBox b;
+		if (textBox(c, b))
+			boxes.push_back(b);
+		textOverlaps(c, out, count);
+	}
+	count += int(boxes.size());
+	for (size_t i = 0; i < boxes.size(); ++i)
+		for (size_t j = i + 1; j < boxes.size(); ++j)
+		{
+			const TextBox &a = boxes[i], &b = boxes[j];
+			if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+				out.push_back(fmt("%s \"%s\" (%d, %d)-(%d, %d) | %s \"%s\" (%d, %d)-(%d, %d)", a.name.c_str(), a.text.c_str(), a.x0, a.y0,
+					a.x1, a.y1, b.name.c_str(), b.text.c_str(), b.x0, b.y0, b.x1, b.y1));
+		}
+}
+
+void applyDetailHooks()
+{
+	if (const char *gpu = std::getenv("RTS_W3D_TEST_GPU_RENDERER"); gpu && *gpu)
+	{
+		d3d8shim::setTestAdapterRenderer(gpu);
+		std::printf("input: detail hook: the adapter named \"Render backend OpenGL (%s)\" (RTS_W3D_TEST_GPU_RENDERER)\n", gpu);
+	}
+	if (const char *mhz = std::getenv("RTS_W3D_TEST_CPU_MHZ"); mhz && *mhz)
+	{
+		rtsNativeLodTestClock(Int(std::atoi(mhz)));
+		std::printf("input: detail hook: the CPU clock measured as %d MHz (RTS_W3D_TEST_CPU_MHZ)\n", std::atoi(mhz));
+	}
+}
+
 int checkMenu()
 {
 	s_failures = 0;
@@ -1034,6 +1186,36 @@ int checkMenu()
 		TheGameLODManager ? int(TheGameLODManager->getStaticLODLevel()) : -1, TheGameLODManager ? int(TheGameLODManager->didMemPass()) : -1,
 		int(CPUDetectClass::Get_Processor_Speed()), TheGameLODManager ? int(TheGameLODManager->isReallyLowMHz()) : -1,
 		(unsigned long long)CPUDetectClass::Get_Total_Physical_Memory());
+	// The detail level a new install is given (batch 41: the native shadow of
+	// W3DShaderManager.cpp's testMinimumRequirements): High on a GPU's GL
+	// renderer, Low on a software rasterizer (the tests' llvmpipe); the run's
+	// Options.ini is new, so the level set is the recommended one. Batch 41b
+	// (the review: every test ran on llvmpipe, the High branch never): the
+	// renderer the adapter names may be the test's (RTS_W3D_TEST_GPU_RENDERER,
+	// applyDetailHooks: a GPU's), and the clock measured (RTS_W3D_TEST_CPU_MHZ:
+	// 0 as on arm64, 1200 as a low base clock); GameLOD's clock is never
+	// "really low" natively (the shell map would be turned off).
+	{
+		const w3dnative::DeviceReport report = w3dnative::deviceReport();
+		const char *hook = std::getenv("RTS_W3D_TEST_GPU_RENDERER");
+		const std::string renderer = hook && *hook ? hook : report.renderer;
+		const std::string description = "Render backend OpenGL (" + renderer + ")";
+		const bool hardware = d3d8shim::hardwareRenderer("rb_gl", description.c_str());
+		const Int recommended = TheGameLODManager ? Int(TheGameLODManager->getRecommendedStaticLODLevel()) : -2;
+		const Int level = TheGameLODManager ? Int(TheGameLODManager->getStaticLODLevel()) : -2;
+		const bool expectHigh = hardware && !std::getenv("RTS_W3D_OPTIONS_INI");
+		const std::string whose = hook && *hook ? " (the test's; the device's \"" + report.renderer + "\")" : std::string();
+		std::printf("input: menu: detail: renderer \"%s\"%s (%s), recommended %d, static %d\n", renderer.c_str(), whose.c_str(),
+			hardware ? "hardware" : "software", int(recommended), int(level));
+		check(recommended == (expectHigh ? STATIC_GAME_LOD_HIGH : STATIC_GAME_LOD_LOW) && level == recommended,
+			fmt("the detail level is %s on %s's renderer, %s (recommended %d, set %d)", expectHigh ? "High" : "Low",
+				hardware ? "a GPU" : "a software rasterizer", std::getenv("RTS_W3D_OPTIONS_INI") ? "as the Options.ini given names it" : "a new install",
+				int(recommended), int(level)));
+		check(TheGameLODManager && !TheGameLODManager->isReallyLowMHz(), fmt("GameLOD's CPU clock is not \"really low\" (cpudetect's %d MHz%s)",
+			int(CPUDetectClass::Get_Processor_Speed()), std::getenv("RTS_W3D_TEST_CPU_MHZ") ? ", the test's clock in its place" : ""));
+		if (hook && *hook)
+			check(hardware, "the test's renderer (RTS_W3D_TEST_GPU_RENDERER) is a GPU's: the High branch is what runs");
+	}
 	check(TheShell && TheShell->isShellActive() && topIs("MainMenu.wnd") && drawables > 50 && motion > 1.0,
 		"the shell is active with the main menu on top, the shell map's battle drawn and moving behind it");
 	check(!TheGlobalData->m_shellMapOn || hiddenFirst, "with the shell map the main menu's buttons wait hidden for the mouse");
@@ -1089,6 +1271,25 @@ int checkMenu()
 		check(opened, fmt("a click on OPTIONS shows the options menu (%d frame(s)); its BACK at (%d, %d)", waited, backAt.x, backAt.y));
 		if (opened)
 		{
+			// No two sibling gadgets' texts overlap (batch 41: with the
+			// bitmap font's old advances "Alternate Mouse Setup" ran into
+			// "Double Click Guard"; the shim's font file named).
+			std::vector<std::string> overlaps;
+			int boxes = 0;
+			textOverlaps(parent, overlaps, boxes);
+			TextBox alternate, guard;
+			GameWindow *alternateBox = windowNamed("OptionsMenu.wnd:CheckAlternateMouse");
+			GameWindow *guardBox = windowNamed("OptionsMenu.wnd:CheckDoubleClickAttackMove");
+			const bool both = alternateBox && guardBox && textBox(alternateBox, alternate) && textBox(guardBox, guard);
+			const char *fontFile = std::getenv("RTS_NATIVE_FONT_DIR");
+			std::printf("input: menu: options: %d text box(es), %d overlap(s); font directory %s; \"%s\" (%d, %d)-(%d, %d), \"%s\" (%d, %d)-(%d, %d)\n",
+				boxes, int(overlaps.size()), fontFile ? fontFile : "(default search)", alternate.text.c_str(), alternate.x0, alternate.y0,
+				alternate.x1, alternate.y1, guard.text.c_str(), guard.x0, guard.y0, guard.x1, guard.y1);
+			for (const std::string &o : overlaps)
+				std::printf("input: menu: options: overlap: %s\n", o.c_str());
+			check(boxes >= 10 && overlaps.empty(),
+				fmt("the options menu's %d gadget texts: no two siblings' overlap (%d do)%s", boxes, int(overlaps.size()),
+					both ? fmt("; \"%s\" ends at x %d, \"%s\" starts at %d", alternate.text.c_str(), alternate.x1, guard.text.c_str(), guard.x0).c_str() : ""));
 			click(back);
 			// (Looked up again: the options layout may be destroyed, not hidden.)
 			const bool returned = framesUntilSeconds([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },

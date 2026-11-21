@@ -121,6 +121,16 @@ struct Driver
 	}
 };
 
+bool injectOnce(size_t n, const std::function<void(Injector &)> &body)
+{
+	Injector inj;
+	Driver::start(inj, n);
+	body(inj);
+	const bool fired = inj.fired();
+	Driver::stop();
+	return fired;
+}
+
 Outcome injectEach(const std::function<std::string(Injector &)> &scenario, size_t maxPoints)
 {
 	Outcome out;

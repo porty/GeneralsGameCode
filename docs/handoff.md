@@ -49,7 +49,13 @@ actions, the fatal-signal report, the shim's GDI limits, wide-character
 width fixes as native shadows; on the worktree branch
 `t3/fix-headless-match-reviews` from ed36269be; merged into this branch at
 74ae16ceb, pushed to the remote `me`; reviewed by Fable 5.2 and Astra, whose
-findings batch 39c fixes on `t3/fix-39b-reviews`). Read
+findings batch 39c fixed on `t3/fix-39b-reviews`, merged at 21d6da6d3), and
+batch 41 (TrueType text behind the shim's GDI calls with Arial or the
+Liberation fonts found at run time, the native detail level, the arrow-key
+check made load-independent; on the worktree branch
+`t3/truetype-font-rasterization` from 74ae16ceb), with batch 41b (its review
+fixes by Fable 5.2 and Astra, on `t3/fix-41-reviews`), merged into this
+branch. Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -538,8 +544,30 @@ paths follow 36c's lost-device and locked-target rules; their tests now
 say so (the shim's lost frame reaches neither GL nor the window, the
 engine's recovery and the map frame lose or refuse no draw).
 
+Batch 41 (branch `t3/truetype-font-rasterization` from 74ae16ceb,
+2026-11-21; `headless-milestone.md`, batch 41; renderer-backend-design.md,
+section 14): from a hands-on run (the menu text squished, "Alternate Mouse
+Setup" running into "Double Click Guard"). The shim's GDI text is TrueType
+now: stb_truetype (the repository's stb dependency) over Windows' own
+Arial / Times New Roman / Courier New where installed (macOS) or the
+metric-compatible Liberation fonts (Linux), found at run time in
+`RTS_NATIVE_FONT_DIR` or the macOS and XDG font directories, no font
+shipped; metrics as GDI takes them from the file, advances rounded to
+whole pixels, no kerning, unhinted antialiased glyphs, .notdef for missing
+characters; the bitmap font (batch 39's Arial metrics) when no file is
+found or with `RTS_NATIVE_FONT=bitmap`. The options menu's labels are
+checked not to overlap in both games. A new native install's detail level
+is High on a GPU (Low on llvmpipe; an Options.ini's level kept): a native
+shadow maps the GL renderer and an unclassified CPU to GameLOD's presets
+for the recommendation only. The arrow-key scroll checks count frames of
+the scroll state instead of comparing distances (load-independent).
+`native_client.sh --font-dir DIR / --font bitmap`. Not reviewed.
+
 Batches, newest first (details in `headless-milestone.md`):
 
+- 41 (2026-11-21, branch `t3/truetype-font-rasterization`): TrueType text
+  (stb_truetype, Arial or Liberation at run time, the bitmap fallback),
+  the native detail level, the arrow-key check in frames.
 - 39 (2026-11-20, branch `t3/native-skirmish-crash-fixes`): menus to a
   match by pushed clicks; Generals' QuotedPrintable shadow (the skirmish
   crash), characters above U+FFFF, the fatal-signal report, Arial's metrics
@@ -697,6 +725,14 @@ Compile coverage (Zero Hour): 692 of 801 units compile natively; the 109
 failures are all `z_ww3d2` stopping at `<d3d8.h>` (batch 12; the device layers
 and WinMain counted separately).
 
+Tests at batch 41: see `headless-milestone.md`, batch 41 (GCC and Clang
+ASan+UBSan 183 of 183, GCC -O2 194 of 194 with GL and 145 of 145 without,
+TSan `thread` 8 of 8 three times, default options 95 of 95, 0 skipped
+anywhere, with `--long`; the first -O2 run found the ww3d2 link tests
+reading the bitmap glyphs, fixed, the whole -O2 matrix again); Windows
+`-E -P` of all 2035 units of both MinGW trees identical to 74ae16ceb (a
+base snapshot); d3d8_shim_mutants.py's 31 TrueType mutants (29 killed, 2
+equivalent) and its 29 bitmap GDI and font mutants (all killed) at -O2.
 Tests at batch 40: see `headless-milestone.md`, batch 40 (GCC and Clang
 ASan+UBSan 166 of 166, GCC -O2 173 of 173 with GL and 142 of 142 without,
 TSan `thread` 8 of 8 three times, default options 94 of 94, 0 skipped
@@ -1030,7 +1066,10 @@ estimates) are still the best starting scope. Reasonable ordering:
    batch 39, the glyphs still the bitmap font's), the adapter's chipset
    class (the detail level is Low natively), the FFmpeg video player with
    an OpenAL movie stream, OpenAL as the default audio once heard, full
-   screen and high-density windows. A crash of the client now prints the
+   screen and high-density windows (batch 41 did the TrueType glyphs and
+   the chipset class: renderer-backend-design.md, section 14; still open
+   there: hinting, a CJK face for the alternate Unicode font, Windows'
+   GDI numbers). A crash of the client now prints the
    signal, its si_code and a backtrace (stderr) and still ends with that
    signal (batch 39b: a watchdog, bounded writes, per-thread alternate
    stacks), and the launcher says a signal ended it only when the client's

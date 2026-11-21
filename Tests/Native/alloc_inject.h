@@ -112,4 +112,11 @@ struct Outcome
 /// everything it made, setup included).
 Outcome injectEach(const std::function<std::string(Injector &)> &scenario, size_t maxPoints = 200000);
 
+/// Runs BODY once with the Nth allocation inside its call()s failing (no
+/// warm-up, no reference run): for a scenario that must run in a fresh
+/// process, one N per process (batch 41b: the shim's first font search,
+/// whose one-time state a warm-up would make). Returns whether the failure
+/// happened (false: the calls made fewer than N allocations).
+bool injectOnce(size_t n, const std::function<void(Injector &)> &body);
+
 } // namespace alloc_inject

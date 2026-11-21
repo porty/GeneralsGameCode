@@ -21,6 +21,12 @@
 //   SIGPIPE (39 died of SIGPIPE).
 // - pipe-full: stderr a full pipe nobody reads: death by SIGABRT within the
 //   watchdog's time (39 blocked forever).
+// - pipe-race: stderr a pipe that has room whenever poll() looks and is full
+//   when the write comes (the test's poll wrapper, -Wl,--wrap=poll: before
+//   the real poll it empties the pipe, after a ready answer it fills it
+//   through another description, as another writer would): death by
+//   SIGABRT before the watchdog's time (39b: poll reserved nothing, the
+//   blocking write and then the watchdog's own write waited forever).
 // - malloc-held: another thread holds the C library's main malloc arena
 //   (malloc_stats writing to a stream that blocks): the report completes, no
 //   deadlock (the handler allocates nothing).
@@ -120,6 +126,37 @@ ssize_t blockingWrite(void *, const char *, size_t)
 	return 0;
 }
 
+// pipe-race: the pipe's read end and a non-blocking description of its
+// write end (the "other writer"); -1 when not armed.
+int s_raceRead = -1, s_raceFill = -1;
+
+} // namespace
+
+extern "C" int __real_poll(pollfd *fds, nfds_t n, int timeout);
+
+/// Every poll() of this executable (FatalSignal.cpp's included: -Wl,--wrap=poll).
+extern "C" int __wrap_poll(pollfd *fds, nfds_t n, int timeout)
+{
+	if (s_raceRead < 0)
+		return __real_poll(fds, n, timeout);
+	char b[4096];
+	while (read(s_raceRead, b, sizeof(b)) > 0)
+		;
+	const int ready = __real_poll(fds, n, timeout);
+	if (ready > 0)
+	{
+		std::memset(b, 'x', sizeof(b));
+		while (write(s_raceFill, b, sizeof(b)) > 0)
+			;
+		while (write(s_raceFill, b, 1) > 0)
+			;
+	}
+	return ready;
+}
+
+namespace
+{
+
 void waitByte(int fd)
 {
 	char c = 0;
@@ -159,8 +196,24 @@ void waitByte(int fd)
 			close(p[1]);	// p[0] stays open, never read
 		}
 	}
+	else if (mode == "pipe-race")
+	{
+		int p[2];
+		if (pipe(p) == 0)
+		{
+			const std::string self = "/proc/self/fd/" + std::to_string(p[1]);
+			const int fill = open(self.c_str(), O_WRONLY | O_NONBLOCK);
+			fcntl(p[0], F_SETFL, O_NONBLOCK);
+			dup2(p[1], STDERR_FILENO);	// stderr's own description stays blocking
+			close(p[1]);
+			if (fill < 0)
+				_exit(101);
+			s_raceRead = p[0];
+			s_raceFill = fill;
+		}
+	}
 	w3dnative::installFatalSignalHandlers("probe", s_marker.c_str(), kWatchdog);
-	if (mode == "abort" || mode == "pipe-closed" || mode == "pipe-full")
+	if (mode == "abort" || mode == "pipe-closed" || mode == "pipe-full" || mode == "pipe-race")
 		raise(SIGABRT);
 	else if (mode == "segv" || mode == "refault")
 		*s_null = 1;
@@ -375,6 +428,12 @@ int main(int argc, char **argv)
 		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog - 0.2,
 			"pipe-full: stderr full and never read, the process ends with SIGABRT before the watchdog's time (" + died(o) + ", "
 				+ std::to_string(o.seconds) + " s)");
+	}
+	{
+		const Outcome o = run("pipe-race");
+		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog - 0.2,
+			"pipe-race: stderr filled by another writer after each ready poll, the process ends with SIGABRT before the watchdog's time ("
+				+ died(o) + ", " + std::to_string(o.seconds) + " s)");
 	}
 	{
 		const Outcome o = run("loader-held");

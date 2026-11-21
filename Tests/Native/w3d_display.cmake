@@ -133,7 +133,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    # in a child process: the signals' and faults' reports, the re-fault for
    # the core's siginfo (ptrace), stack overflows on the main thread, on a
    # thread of the shim's CreateThread and on one with the native thread
-   # hooks, a closed and a full stderr pipe, the malloc arena and the
+   # hooks, a closed and a full stderr pipe, one another writer fills after
+   # each ready poll (batch 39c), the malloc arena and the
    # dynamic loader's lock held by another thread (the watchdog).
    add_library(native_fatal_signal_block MODULE fatal_signal_block.cpp)
    add_executable(native_fatal_signal_test fatal_signal.cpp
@@ -141,6 +142,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    target_include_directories(native_fatal_signal_test PRIVATE ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Include
     ${PROJECT_SOURCE_DIR}/Dependencies/Utility)
    target_link_libraries(native_fatal_signal_test PRIVATE rts_d3d8_shim_gl ${CMAKE_DL_LIBS})
+   # pipe-race's poll wrapper (batch 39c): every poll of the test, the report's included.
+   target_link_options(native_fatal_signal_test PRIVATE "-Wl,--wrap=poll")
    add_dependencies(native_fatal_signal_test native_fatal_signal_block)
    add_test(NAME native_fatal_signal COMMAND native_fatal_signal_test $<TARGET_FILE:native_fatal_signal_block>
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})

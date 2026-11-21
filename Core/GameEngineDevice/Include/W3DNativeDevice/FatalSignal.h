@@ -25,11 +25,14 @@
 // original signal:
 //
 // - The report cannot keep the process alive: SIGPIPE is ignored while it is
-//   written (a closed stderr pipe gives EPIPE, not a SIGPIPE death), every
-//   write waits at most until a deadline (a full pipe nobody reads), and a
+//   written (a closed stderr pipe gives EPIPE, not a SIGPIPE death), no write
+//   blocks (a pipe, FIFO or terminal is written through an O_NONBLOCK open
+//   file description of the report's own, /proc/self/fd/2, a socket with
+//   MSG_DONTWAIT; batch 39c), every write waits at most until a deadline (a
+//   full pipe nobody reads, or one another writer keeps full), and a
 //   watchdog (alarm) ends the process with the original signal when the
 //   report has not finished in time (a lock the backtrace needs held by the
-//   faulting code).
+//   faulting code); the watchdog writes only where that cannot block.
 // - A fault the kernel raised (SIGSEGV, SIGBUS, SIGILL, SIGFPE with a
 //   positive si_code) returns to the faulting instruction with the default
 //   action restored: it faults again and the process ends with the kernel's
@@ -42,15 +45,16 @@
 //   alternate stack is installed (the sanitizers report faults themselves,
 //   on stacks of their own).
 //
-// What the handler calls (docs/headless-milestone.md, batch 39b): write,
-// poll, open, close, sigaction, sigprocmask, alarm, clock_gettime, raise,
-// _exit (async-signal-safe), then glibc's backtrace (libgcc's unwinder: not
-// listed as async-signal-safe; primed at installation, its frame lookup
-// lock-free with glibc 2.35+ and libgcc 12+) for the raw return addresses,
-// written before backtrace_symbols_fd names them (dladdr: takes the dynamic
-// loader's lock). A fault inside the loader or the unwinder can therefore
-// block the symbol names; the raw addresses (with the executable's base
-// address for addr2line) are out by then and the watchdog ends the process.
+// What the handler calls (docs/headless-milestone.md, batches 39b and 39c):
+// write, send, poll, open, fstat, close, sigaction, sigprocmask, alarm,
+// clock_gettime, raise, _exit (async-signal-safe), then glibc's backtrace
+// (libgcc's unwinder: not listed as async-signal-safe; primed at
+// installation, its frame lookup lock-free with glibc 2.35+ and libgcc 12+)
+// for the raw return addresses, written before dladdr names them (in
+// backtrace_symbols_fd's format; dladdr takes the dynamic loader's lock). A
+// fault inside the loader or the unwinder can therefore block the symbol
+// names; the raw addresses (with the executable's base address for
+// addr2line) are out by then and the watchdog ends the process.
 
 #pragma once
 

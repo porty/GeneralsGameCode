@@ -33,6 +33,8 @@
 #include <ctime>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #if defined(__GLIBC__)
@@ -75,16 +77,112 @@ long remainingMs()
 	return ms > 0 ? ms : 0;
 }
 
-/// N bytes of S to stderr: chunks of at most 512 bytes (a pipe takes one
-/// whole once poll says it has room), each after poll() says the descriptor
-/// can take it, until the report's deadline. A failed or timed-out write
-/// ends the output for good (the rest of the report is not written).
+/// Where the report's bytes go (chosen by openOutput when the report starts).
+/// None of the three blocks: a write that cannot go now answers EAGAIN, and
+/// putBytes waits for it with poll until the deadline.
+enum OutputKind
+{
+	kOutputNone,		///< no stderr, or its reader is gone
+	kOutputOwn,			///< a pipe, FIFO or character device (a terminal): an open file description of the report's own, O_NONBLOCK
+	kOutputSocket,		///< a socket: send() with MSG_DONTWAIT on stderr itself
+	kOutputFile,		///< a regular file or block device: write() on stderr (storage does not wait for a reader)
+	kOutputBlocking		///< none of those could be had (no /proc): write() on stderr, bounded by the watchdog only
+};
+std::atomic<int> s_outputKind{ kOutputNone };
+std::atomic<int> s_outputFd{ -1 };
+
+/// The report's output (batch 39c, the review of 39b: a poll() saying a pipe
+/// has room reserves nothing; another writer can fill it before the write,
+/// and a blocking write then waits forever, the watchdog's own write too).
+/// O_NONBLOCK is a flag of the open file description, which stderr shares
+/// with the processes that inherited it (the shell, the launcher): setting it
+/// there would make their writes fail with EAGAIN. Opening /proc/self/fd/2
+/// gives a pipe, FIFO or terminal a description of the report's own (open is
+/// async-signal-safe), O_NONBLOCK on it alone; a pipe or FIFO without a
+/// reader refuses the open (ENXIO): no output, no SIGPIPE. A socket cannot be
+/// opened so: send() takes MSG_DONTWAIT per call. A regular file keeps
+/// stderr's own description (its offset: a description of its own would
+/// write over what is there).
+void openOutput()
+{
+	struct stat st;
+	if (fstat(STDERR_FILENO, &st) != 0)
+	{
+		s_outputKind.store(kOutputNone);
+		return;
+	}
+	if (S_ISREG(st.st_mode) || S_ISBLK(st.st_mode))
+	{
+		s_outputFd.store(STDERR_FILENO);
+		s_outputKind.store(kOutputFile);
+		return;
+	}
+	if (S_ISSOCK(st.st_mode))
+	{
+		s_outputFd.store(STDERR_FILENO);
+		s_outputKind.store(kOutputSocket);
+		return;
+	}
+	const int fd = open("/proc/self/fd/2", O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	if (fd >= 0)
+	{
+		s_outputFd.store(fd);
+		s_outputKind.store(kOutputOwn);
+		return;
+	}
+	if (errno == ENXIO)
+	{
+		s_outputKind.store(kOutputNone);	// a pipe or FIFO nobody reads
+		return;
+	}
+	s_outputFd.store(STDERR_FILENO);
+	s_outputKind.store(kOutputBlocking);
+}
+
+void closeOutput()
+{
+	const int fd = s_outputFd.exchange(-1);
+	if (s_outputKind.exchange(kOutputNone) == kOutputOwn && fd >= 0)
+		close(fd);
+}
+
+/// One attempt to write N bytes of S that does not wait (kOutputBlocking:
+/// poll first, which narrows but does not close the window).
+ssize_t writeOnce(const char *s, size_t n)
+{
+	const int fd = s_outputFd.load();
+	switch (s_outputKind.load())
+	{
+	case kOutputOwn:
+	case kOutputFile:
+	case kOutputBlocking:
+		return write(fd, s, n);
+	case kOutputSocket:
+		return send(fd, s, n, MSG_DONTWAIT | MSG_NOSIGNAL);
+	default:
+		errno = EBADF;
+		return -1;
+	}
+}
+
+/// N bytes of S to the report's output: chunks of at most 512 bytes (one
+/// pipe write of at most PIPE_BUF bytes goes whole or not at all), each when
+/// poll() says the descriptor can take it, until the report's deadline. A
+/// failed write, or the deadline passed (checked on every turn: a ready poll
+/// followed by EAGAIN repeats), ends the output for good (the rest of the
+/// report is not written).
 void putBytes(const char *s, size_t n)
 {
 	while (n > 0 && !s_outputDead.load())
 	{
-		pollfd p = { STDERR_FILENO, POLLOUT, 0 };
-		const int ready = poll(&p, 1, int(remainingMs()));
+		const long left = remainingMs();
+		if (left <= 0)
+		{
+			s_outputDead.store(true);
+			return;
+		}
+		pollfd p = { s_outputFd.load(), POLLOUT, 0 };
+		const int ready = poll(&p, 1, int(left));
 		if (ready < 0 && errno == EINTR)
 			continue;
 		if (ready <= 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
@@ -92,8 +190,8 @@ void putBytes(const char *s, size_t n)
 			s_outputDead.store(true);
 			return;
 		}
-		const ssize_t w = write(STDERR_FILENO, s, n < 512 ? n : 512);
-		if (w < 0 && (errno == EINTR || errno == EAGAIN))
+		const ssize_t w = writeOnce(s, n < 512 ? n : 512);
+		if (w < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
 			continue;
 		if (w <= 0)
 		{
@@ -167,18 +265,19 @@ void onWatchdog(int)
 	const int sig = s_reportingSignal.load();
 	if (sig == 0)
 		return;
-	if (!s_outputDead.load())
+	// One attempt that does not wait (the report's output may be what is
+	// slow), and none on a descriptor whose write can block.
+	const int kind = s_outputKind.load();
+	if (!s_outputDead.load() && kind != kOutputBlocking && kind != kOutputNone)
 	{
-		// One attempt, not waiting: the report's output may be what blocked.
-		pollfd p = { STDERR_FILENO, POLLOUT, 0 };
-		if (poll(&p, 1, 0) == 1 && (p.revents & POLLOUT) != 0)
-		{
-			static const char line[] = ": the report did not finish in time (the watchdog); ending with the signal\n";
-			const ssize_t a = write(STDERR_FILENO, s_tag, std::strlen(s_tag));
-			const ssize_t b = write(STDERR_FILENO, line, sizeof(line) - 1);
-			(void)a;
-			(void)b;
-		}
+		static const char line[] = ": the report did not finish in time (the watchdog); ending with the signal\n";
+		char buf[sizeof(line) + 64];
+		size_t n = 0;
+		for (const char *t = s_tag; *t && n < 64; ++t)
+			buf[n++] = *t;
+		std::memcpy(buf + n, line, sizeof(line) - 1);
+		const ssize_t w = writeOnce(buf, n + sizeof(line) - 1);
+		(void)w;
 	}
 	endWith(sig);
 }
@@ -187,7 +286,7 @@ void writeMarker(int sig)
 {
 	if (s_marker[0] == '\0')
 		return;
-	const int fd = open(s_marker, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+	const int fd = open(s_marker, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);	// (a FIFO: no wait for a reader)
 	if (fd < 0)
 		return;
 	char buf[96];
@@ -206,6 +305,38 @@ void writeMarker(int sig)
 	(void)w;
 	close(fd);
 }
+
+#if defined(RTS_FATAL_SIGNAL_BACKTRACE)
+/// backtrace_symbols_fd's lines ("FILE(SYMBOL+0xOFFSET) [0xADDRESS]", or
+/// "FILE(+0xOFFSET)" from the object's base without a symbol), written with
+/// putBytes: backtrace_symbols_fd writes to a descriptor itself, without the
+/// deadline. dladdr takes the dynamic loader's lock (the watchdog).
+void putSymbols(void *const *frames, int count)
+{
+	for (int i = 0; i < count && !s_outputDead.load(); ++i)
+	{
+		Dl_info info;
+		if (dladdr(frames[i], &info) != 0 && info.dli_fname != nullptr && info.dli_fname[0] != '\0')
+		{
+			put(info.dli_fname);
+			const uintptr_t at = uintptr_t(frames[i]);
+			const uintptr_t from = uintptr_t(info.dli_sname != nullptr ? info.dli_saddr : info.dli_fbase);
+			if (info.dli_sname != nullptr || from != 0)
+			{
+				put("(");
+				put(info.dli_sname);
+				put(at >= from ? "+" : "-");
+				putHex((unsigned long long)(at >= from ? at - from : from - at));
+				put(")");
+			}
+			put(" ");
+		}
+		put("[");
+		putHex((unsigned long long)uintptr_t(frames[i]));
+		put("]\n");
+	}
+}
+#endif
 
 bool kernelFault(int sig, const siginfo_t *info)
 {
@@ -253,6 +384,7 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 	if (s_deadline.tv_nsec >= 1000000000)
 		s_deadline.tv_sec += 1, s_deadline.tv_nsec -= 1000000000;
 	alarm(s_watchdogSeconds);
+	openOutput();
 
 	writeMarker(sig);
 	put(s_tag);
@@ -336,10 +468,10 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 	put(": backtrace (");
 	putNumber((unsigned long long)count, 10);
 	put(" frames; addr2line -C -f -e EXECUTABLE OFFSET for lines):\n");
-	if (!s_outputDead.load())
-		backtrace_symbols_fd(frames, count, STDERR_FILENO);
+	putSymbols(frames, count);
 #endif
 	alarm(0);
+	closeOutput();
 	// A fault the kernel raised: back to the faulting instruction with the
 	// default action, which faults again and ends the process with the
 	// kernel's siginfo (the core dump's). Anything else: raised again.

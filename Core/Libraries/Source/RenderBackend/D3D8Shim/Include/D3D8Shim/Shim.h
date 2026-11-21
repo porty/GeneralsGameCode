@@ -122,4 +122,12 @@ uint64_t levelBytes(D3DFORMAT format, uint32_t width, uint32_t height, uint32_t 
 /// Source/Direct3D8.cpp says which field comes from what.
 void fillCaps(const rb::Caps &caps, UINT adapter, D3DCAPS8 &out);
 
+/// Whether an adapter identifier's DRIVER and DESCRIPTION (D3DADAPTER_IDENTIFIER8)
+/// name the OpenGL device on a GPU: the GL backend's ("rb_gl", "Render backend
+/// OpenGL (RENDERER)") with a renderer string that is no software
+/// rasterizer's (llvmpipe, softpipe, swrast, lavapipe, SwiftShader, ...).
+/// False for the software device and anything else. Batch 41: the detail
+/// level's chipset class (the native shadow of W3DShaderManager.cpp).
+bool hardwareRenderer(const char *driver, const char *description);
+
 } // namespace d3d8shim

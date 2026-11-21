@@ -382,6 +382,10 @@ MUTANTS += [
     ('t27-notdef-dropped', B41, [(WG, '\tif (!f.tt->box(g, f.sx, f.sy, gx0, gy0, gx1, gy1))\n\t\treturn true;',
         '\tif (g == 0 || !f.tt->box(g, f.sx, f.sy, gx0, gy0, gx1, gy1))\n\t\treturn true;', 1)], {T}, '',
      'a character the font lacks draws nothing (not the .notdef box)'),
+    ('t29-llvmpipe-as-hardware', B41, [(D3, '{ "llvmpipe", "softpipe", "swrast",', '{ "softpipe", "swrast",', 1)], {U}, '',
+     "llvmpipe's renderer taken for a GPU (the detail level's chipset class)"),
+    ('t30-any-driver-hardware', B41, [(D3, 'if (!driver || !description || std::strcmp(driver, "rb_gl") != 0 || ', 'if (!driver || !description || ', 1)],
+     {U}, '', 'any driver (the software device too) taken for the GL device'),
     ('t28-fixed-pitch-from-name', B41, [(WG, '\t\tf->fixedPitch = tt->fixedPitch;\n', '', 1)], set(), 'none',
      "the fixed pitch from the face's name, not the file's post table: equivalent with the Liberation files (Liberation Mono is "
      'fixed-pitch, the others are not, as their names say); kept for a substitute that is not'),

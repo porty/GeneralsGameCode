@@ -1,0 +1,39 @@
+
+// native shadow (batch 41): the detail level a new install is given
+// (GameLODManager::getRecommendedStaticLODLevel, when Options.ini names no
+// IdealStaticGameLOD; one that does keeps its level). GameLOD.ini's presets
+// ask for a GeForce3 or 4 class chipset and a Pentium III / 4 or Athlon
+// class CPU; natively getChipset knows no chipset (the D3D8 shim reports no
+// vendor id, and pixel shader version 0 so that the terrain, road and water
+// keep their fixed-function paths), and cpudetect classes no CPU made since
+// the Athlon 64 (AMD's family 0xF and later), so every native install got
+// Low. For the detail level only (getChipset itself, which picks the
+// rendering paths, is unchanged): an unknown chipset on the OpenGL device of
+// a GPU (D3D8Shim's hardwareRenderer: its renderer string not a software
+// rasterizer's) is DC_GENERIC_PIXEL_SHADER_2_0, above every preset's
+// GeForce4; llvmpipe and the software device stay unknown (TNT2 to
+// GameLOD: Low). A CPU cpudetect does not class (XX, which would send
+// GameLOD to its benchmark, whose results upstream fixed at 10 and which
+// then picks a 1 GHz Athlon) is the presets' fastest kind, a Pentium 4, at
+// its measured clock: every CPU a 64-bit build runs on outruns the presets'
+// P4 2.5 GHz.
+namespace d3d8shim
+{
+bool hardwareRenderer(const char *driver, const char *description);
+}
+ChipsetType rtsNativeLodChipset(ChipsetType chip)
+{
+	if (chip != DC_UNKNOWN)
+		return chip;
+	IDirect3D8 *d3d = DX8Wrapper::_Get_D3D8();
+	D3DADAPTER_IDENTIFIER8 id;
+	::ZeroMemory(&id, sizeof(id));
+	if (!d3d || FAILED(d3d->GetAdapterIdentifier(0, D3DENUM_NO_WHQL_LEVEL, &id)))
+		return chip;
+	return d3d8shim::hardwareRenderer(id.Driver, id.Description) ? DC_GENERIC_PIXEL_SHADER_2_0 : chip;
+}
+void rtsNativeLodCpu(CpuType *cpuType)
+{
+	if (*cpuType == XX)
+		*cpuType = P4;
+}

@@ -1,0 +1,2 @@
+	if (cpuType) { extern void rtsNativeLodCpu(CpuType *); rtsNativeLodCpu(cpuType); } if (cpuFreq) // native shadow: a CPU cpudetect does not class is the presets' P4 (w3dshadermanager-lod.append)
+		*cpuFreq=CPUDetectClass::Get_Processor_Speed();

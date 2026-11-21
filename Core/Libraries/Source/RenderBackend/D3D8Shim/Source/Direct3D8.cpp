@@ -24,7 +24,9 @@
 
 #include "RenderBackend/Software.h"
 
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <mutex>
 #include <new>
@@ -534,6 +536,30 @@ HRESULT Direct3D8::CreateDevice(UINT adapter, D3DDEVTYPE type, HWND focusWindow,
 		return E_OUTOFMEMORY;
 	}
 	return D3D_OK;
+}
+
+bool hardwareRenderer(const char *driver, const char *description)
+{
+	static const char kPrefix[] = "Render backend OpenGL (";
+	if (!driver || !description || std::strcmp(driver, "rb_gl") != 0 || std::strncmp(description, kPrefix, sizeof(kPrefix) - 1) != 0)
+		return false;
+	const char *renderer = description + sizeof(kPrefix) - 1;
+	if (*renderer == '\0' || *renderer == ')')
+		return false;
+	// Mesa's llvmpipe, softpipe and swrast, Mesa's Vulkan lavapipe (through
+	// Zink), Google's SwiftShader, Windows' and Apple's software renderers.
+	static const char *const kSoftware[] = { "llvmpipe", "softpipe", "swrast", "software rasterizer", "lavapipe", "swiftshader",
+		"basic render", "apple software renderer" };
+	for (const char *s : kSoftware)
+		for (const char *p = renderer; *p; ++p)
+		{
+			size_t i = 0;
+			while (s[i] && p[i] && std::tolower(static_cast<unsigned char>(p[i])) == s[i])
+				++i;
+			if (!s[i])
+				return false;
+		}
+	return true;
 }
 
 } // namespace d3d8shim

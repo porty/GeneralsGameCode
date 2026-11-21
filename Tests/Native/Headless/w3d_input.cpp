@@ -23,6 +23,8 @@
 #include "Common/Radar.h"
 #include "Common/ThingTemplate.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/DisplayString.h"
+#include "GameClient/Gadget.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/GadgetPushButton.h"
@@ -43,12 +45,19 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
+
+namespace d3d8shim
+{
+bool hardwareRenderer(const char *driver, const char *description);	// D3D8Shim/Shim.h
+}
 
 namespace w3dframe
 {
@@ -996,6 +1005,97 @@ int checkCursor()
 	return s_failures;
 }
 
+/// Where a gadget's text is drawn (batch 41): its DisplayString's size
+/// (after the menu's draw set its word wrap) placed as the gadget's draw
+/// function places it (W3DCheckBox.cpp: the box's height right of the left
+/// edge, centred vertically; W3DPushButton.cpp / W3DRadioButton.cpp:
+/// centred, a shortcut button's at the top left; W3DStaticText.cpp: centred
+/// or after the margins, clipped to the window). False for a window without
+/// text or of another kind.
+struct TextBox
+{
+	std::string name, text;
+	Int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+bool textBox(GameWindow *w, TextBox &box)
+{
+	const UnsignedInt style = w->winGetStyle();
+	DisplayString *text = nullptr;
+	const TextData *data = nullptr;
+	if (style & GWS_STATIC_TEXT)
+	{
+		data = static_cast<const TextData *>(w->winGetUserData());
+		text = data ? data->text : nullptr;
+	}
+	else if (style & (GWS_CHECK_BOX | GWS_PUSH_BUTTON | GWS_RADIO_BUTTON))
+		text = w->winGetInstanceData()->getTextDisplayString();
+	if (!text || text->getTextLength() == 0)
+		return false;
+	Int x = 0, y = 0, sx = 0, sy = 0, tw = 0, th = 0;
+	w->winGetScreenPosition(&x, &y);
+	w->winGetSize(&sx, &sy);
+	text->getSize(&tw, &th);
+	if (style & GWS_CHECK_BOX)
+	{
+		box.x0 = x + sy;
+		box.y0 = y + sy / 2 - th / 2;
+	}
+	else if (style & GWS_STATIC_TEXT)
+	{
+		box.x0 = data->centered ? x + sx / 2 - tw / 2 : x + data->leftMargin;
+		box.y0 = data->centeredVertically ? y + sy / 2 - th / 2 : y + data->topMargin;
+	}
+	else if ((style & GWS_PUSH_BUTTON) && BitIsSet(w->winGetStatus(), WIN_STATUS_SHORTCUT_BUTTON))
+	{
+		box.x0 = x + 2;
+		box.y0 = y;
+	}
+	else
+	{
+		box.x0 = x + sx / 2 - tw / 2;
+		box.y0 = y + sy / 2 - th / 2;
+	}
+	box.x1 = box.x0 + tw;
+	box.y1 = box.y0 + th;
+	if (style & GWS_STATIC_TEXT)
+	{
+		box.x0 = std::max(box.x0, x), box.y0 = std::max(box.y0, y);
+		box.x1 = std::min(box.x1, x + sx), box.y1 = std::min(box.y1, y + sy);
+	}
+	AsciiString narrow;
+	narrow.translate(text->getText());
+	box.text = narrow.str();
+	const AsciiString name = TheNameKeyGenerator->keyToName(NameKeyType(w->winGetWindowId()));
+	box.name = name.isEmpty() ? "(unnamed)" : name.str();
+	return box.x1 > box.x0 && box.y1 > box.y0;
+}
+
+/// Every pair of sibling gadgets below PARENT (shown ones) whose texts'
+/// boxes overlap, as "a | b" lines; COUNT counts the boxes looked at.
+void textOverlaps(GameWindow *parent, std::vector<std::string> &out, int &count)
+{
+	std::vector<TextBox> boxes;
+	for (GameWindow *c = parent->winGetChild(); c; c = c->winGetNext())
+	{
+		if (!shown(c))
+			continue;
+		TextBox b;
+		if (textBox(c, b))
+			boxes.push_back(b);
+		textOverlaps(c, out, count);
+	}
+	count += int(boxes.size());
+	for (size_t i = 0; i < boxes.size(); ++i)
+		for (size_t j = i + 1; j < boxes.size(); ++j)
+		{
+			const TextBox &a = boxes[i], &b = boxes[j];
+			if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+				out.push_back(fmt("%s \"%s\" (%d, %d)-(%d, %d) | %s \"%s\" (%d, %d)-(%d, %d)", a.name.c_str(), a.text.c_str(), a.x0, a.y0,
+					a.x1, a.y1, b.name.c_str(), b.text.c_str(), b.x0, b.y0, b.x1, b.y1));
+		}
+}
+
 int checkMenu()
 {
 	s_failures = 0;
@@ -1034,6 +1134,24 @@ int checkMenu()
 		TheGameLODManager ? int(TheGameLODManager->getStaticLODLevel()) : -1, TheGameLODManager ? int(TheGameLODManager->didMemPass()) : -1,
 		int(CPUDetectClass::Get_Processor_Speed()), TheGameLODManager ? int(TheGameLODManager->isReallyLowMHz()) : -1,
 		(unsigned long long)CPUDetectClass::Get_Total_Physical_Memory());
+	// The detail level a new install is given (batch 41: the native shadow of
+	// W3DShaderManager.cpp's testMinimumRequirements): High on a GPU's GL
+	// renderer, Low on a software rasterizer (the tests' llvmpipe); the run's
+	// Options.ini is new, so the level set is the recommended one.
+	{
+		const w3dnative::DeviceReport report = w3dnative::deviceReport();
+		const std::string description = "Render backend OpenGL (" + report.renderer + ")";
+		const bool hardware = d3d8shim::hardwareRenderer("rb_gl", description.c_str());
+		const Int recommended = TheGameLODManager ? Int(TheGameLODManager->getRecommendedStaticLODLevel()) : -2;
+		const Int level = TheGameLODManager ? Int(TheGameLODManager->getStaticLODLevel()) : -2;
+		const bool expectHigh = hardware && !std::getenv("RTS_W3D_OPTIONS_INI");
+		std::printf("input: menu: detail: renderer \"%s\" (%s), recommended %d, static %d\n", report.renderer.c_str(),
+			hardware ? "hardware" : "software", int(recommended), int(level));
+		check(recommended == (expectHigh ? STATIC_GAME_LOD_HIGH : STATIC_GAME_LOD_LOW) && level == recommended,
+			fmt("the detail level is %s on %s's renderer, %s (recommended %d, set %d)", expectHigh ? "High" : "Low",
+				hardware ? "a GPU" : "a software rasterizer", std::getenv("RTS_W3D_OPTIONS_INI") ? "as the Options.ini given names it" : "a new install",
+				int(recommended), int(level)));
+	}
 	check(TheShell && TheShell->isShellActive() && topIs("MainMenu.wnd") && drawables > 50 && motion > 1.0,
 		"the shell is active with the main menu on top, the shell map's battle drawn and moving behind it");
 	check(!TheGlobalData->m_shellMapOn || hiddenFirst, "with the shell map the main menu's buttons wait hidden for the mouse");
@@ -1089,6 +1207,25 @@ int checkMenu()
 		check(opened, fmt("a click on OPTIONS shows the options menu (%d frame(s)); its BACK at (%d, %d)", waited, backAt.x, backAt.y));
 		if (opened)
 		{
+			// No two sibling gadgets' texts overlap (batch 41: with the
+			// bitmap font's old advances "Alternate Mouse Setup" ran into
+			// "Double Click Guard"; the shim's font file named).
+			std::vector<std::string> overlaps;
+			int boxes = 0;
+			textOverlaps(parent, overlaps, boxes);
+			TextBox alternate, guard;
+			GameWindow *alternateBox = windowNamed("OptionsMenu.wnd:CheckAlternateMouse");
+			GameWindow *guardBox = windowNamed("OptionsMenu.wnd:CheckDoubleClickAttackMove");
+			const bool both = alternateBox && guardBox && textBox(alternateBox, alternate) && textBox(guardBox, guard);
+			const char *fontFile = std::getenv("RTS_NATIVE_FONT_DIR");
+			std::printf("input: menu: options: %d text box(es), %d overlap(s); font directory %s; \"%s\" (%d, %d)-(%d, %d), \"%s\" (%d, %d)-(%d, %d)\n",
+				boxes, int(overlaps.size()), fontFile ? fontFile : "(default search)", alternate.text.c_str(), alternate.x0, alternate.y0,
+				alternate.x1, alternate.y1, guard.text.c_str(), guard.x0, guard.y0, guard.x1, guard.y1);
+			for (const std::string &o : overlaps)
+				std::printf("input: menu: options: overlap: %s\n", o.c_str());
+			check(boxes >= 10 && overlaps.empty(),
+				fmt("the options menu's %d gadget texts: no two siblings' overlap (%d do)%s", boxes, int(overlaps.size()),
+					both ? fmt("; \"%s\" ends at x %d, \"%s\" starts at %d", alternate.text.c_str(), alternate.x1, guard.text.c_str(), guard.x0).c_str() : ""));
 			click(back);
 			// (Looked up again: the options layout may be destroyed, not hidden.)
 			const bool returned = framesUntilSeconds([&] { return !shown(windowNamed("OptionsMenu.wnd:OptionsMenuParent")) && shown(options) && settled(); },

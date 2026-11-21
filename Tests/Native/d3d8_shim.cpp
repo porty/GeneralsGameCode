@@ -283,6 +283,41 @@ void testAdapter()
 		"GetAdapterIdentifier: the backend's identity (driver, vendor 0, version)");
 	check(d3d->GetAdapterIdentifier(1, 0, &id) == D3DERR_INVALIDCALL && d3d->GetAdapterIdentifier(0, 0, nullptr) == D3DERR_INVALIDCALL,
 		"GetAdapterIdentifier: adapter 1 or a null pointer: D3DERR_INVALIDCALL");
+	// The detail level's chipset class (batch 41): the GL device on a GPU is
+	// hardware, the GL device on a software rasterizer and the software
+	// device are not (renderer strings as the drivers here report them).
+	{
+		struct Case
+		{
+			const char *driver, *description;
+			bool hardware;
+		};
+		const Case cases[] = {
+			{ "rb_gl", "Render backend OpenGL (NVIDIA GeForce RTX 4090/PCIe/SSE2)", true },
+			{ "rb_gl", "Render backend OpenGL (AMD Radeon RX 7900 XTX (radeonsi, navi31, LLVM 19.1.7, DRM 3.61, 6.12.1))", true },
+			{ "rb_gl", "Render backend OpenGL (Mesa Intel(R) Graphics (RPL-S))", true },
+			{ "rb_gl", "Render backend OpenGL (Apple M2)", true },
+			{ "rb_gl", "Render backend OpenGL (llvmpipe (LLVM 19.1.7, 256 bits))", false },
+			{ "rb_gl", "Render backend OpenGL (LLVMPIPE (LLVM 15.0.0, 128 bits))", false },
+			{ "rb_gl", "Render backend OpenGL (softpipe)", false },
+			{ "rb_gl", "Render backend OpenGL (Software Rasterizer)", false },
+			{ "rb_gl", "Render backend OpenGL (zink Vulkan 1.3(llvmpipe (LLVM 19.1.7, 256 bits) (MESA_LLVMPIPE)))", false },
+			{ "rb_gl", "Render backend OpenGL ()", false },
+			{ "rb_gl", "OpenGL (NVIDIA GeForce RTX 4090)", false },
+			{ "rb_software", "Render backend software reference device", false },
+			{ id.Driver, id.Description, false },
+			{ nullptr, "Render backend OpenGL (NVIDIA)", false },
+			{ "rb_gl", nullptr, false },
+		};
+		int wrong = 0;
+		std::string first;
+		for (const Case &c : cases)
+			if (d3d8shim::hardwareRenderer(c.driver, c.description) != c.hardware && !wrong++)
+				first = std::string(c.description ? c.description : "(null)");
+		const std::string what = "hardwareRenderer: GPUs' GL renderers hardware, llvmpipe / softpipe / swrast / zink-on-llvmpipe and the software "
+			"device not (" + std::to_string(wrong) + " wrong" + (wrong ? ", first " + first : std::string()) + ")";
+		check(wrong == 0, what.c_str());
+	}
 	check(d3d->GetAdapterModeCount(0) == 3 && d3d->GetAdapterModeCount(1) == 0, "GetAdapterModeCount: the configured modes; 0 for adapter 1");
 	D3DDISPLAYMODE m;
 	check(d3d->EnumAdapterModes(0, 1, &m) == D3D_OK && m.Width == 1024 && m.Height == 768 && m.Format == D3DFMT_X8R8G8B8,

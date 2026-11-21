@@ -204,6 +204,22 @@ foreach(game zh generals)
  rts_shadow_dir(${game}_w3dghost "${rts_shadow_ghost}" "${rts_shadow_root}/${game}/devicesrc/W3DDevice/GameLogic")
  rts_shadow_patch(${game}_w3dghost W3DGhostObject.cpp 1 w3dghostobject-mapper)
 endforeach()
+# W3DVolumetricShadow.cpp (batch 41b, the review of batch 41): the shadow
+# volumes (High detail and up) cast every caster to HLodClass, a mesh one
+# too (a downcast to the wrong type: UBSan's vptr check, in RenderVolume and
+# updateVolumes, and the debug build's getRenderCost); the cast made only
+# for an HLOD (dynamic_cast; null otherwise, where it is never used), the
+# debug assertion on the caster itself.
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_volumes "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Shadow")
+ else()
+  set(rts_shadow_volumes "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngineDevice/Source/W3DDevice/GameClient/Shadow")
+ endif()
+ rts_shadow_dir(${game}_w3dvolumes "${rts_shadow_volumes}" "${rts_shadow_root}/${game}/devicesrc/W3DDevice/GameClient/Shadow")
+ rts_shadow_patch(${game}_w3dvolumes W3DVolumetricShadow.cpp 3 w3dvolumetricshadow-hlod)
+ rts_shadow_patch(${game}_w3dvolumes W3DVolumetricShadow.cpp 1 w3dvolumetricshadow-hlod-assert)
+endforeach()
 # Generals' QuotedPrintable.cpp (batch 39): its Unicode forms stepped through a
 # 4-byte WideChar two bytes at a time (Zero Hour's copy was ported, this one
 # not): the map cache's display names decoded into characters above U+FFFF and

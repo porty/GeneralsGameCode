@@ -1,0 +1,1 @@
+HLodClass *hlod=dynamic_cast<HLodClass *>(m_robj);	// native shadow (batch 41b): an HLOD only, else null (a static downcast of a mesh caster is undefined: UBSan's vptr check); hlod is used only for geometry made from an HLOD (m_meshRobjIndex >= 0)

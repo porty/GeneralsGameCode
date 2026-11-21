@@ -45,7 +45,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # finds the names and checks every W3D engine test against this list).
   RTS_W3D_ANY_DRIVER RTS_ASSET_BASELINE_RECORD RTS_ISOLATION_TEST_WRITE RTS_ASSERT_BACKTRACE RTS_ASSERT_POLICY
   RTS_CRC_DUMP_FRAME RTS_CRC_DUMP_PREFIX RTS_REPLAY_CRC_LOG RTS_PRINT_LAUNCH_BONES RTS_NATIVE_AUDIO RTS_NATIVE_CURSOR
-  RTS_D3D8_SHIM_BUDGET_MIB RTS_REGISTRY_FILE)
+  RTS_D3D8_SHIM_BUDGET_MIB RTS_REGISTRY_FILE
+  # (batch 41) The font search's built-in directory list reads it (TrueTypeFont.cpp); RTS_NATIVE_FONT_DIR replaces the list.
+  XDG_DATA_DIRS)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})

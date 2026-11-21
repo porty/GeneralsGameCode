@@ -416,6 +416,14 @@ void damaged()
 		put16(f, cmap + 2, 0xFFFF);	// 65535 encoding records: 512 KiB past the cmap table (and the file)
 		cases.push_back({ "cmap encoding records past the table", f });
 	}
+	{
+		// The table's length cut to its header and two records: the third
+		// ((3, 1), the one stb_truetype would use) lies past the table, in
+		// the file (refused without reading anything outside the file).
+		std::vector<uint8_t> f = file;
+		put32(f, tableEntry("cmap") + 12, 4 + 8 * 2);
+		cases.push_back({ "a cmap encoding record past the table's length", f });
+	}
 	const size_t sub = cmap + u32(cmap + 4 + 8 * 2 + 4);	// the (3, 1) record's format 4 subtable
 	{
 		std::vector<uint8_t> f = file;

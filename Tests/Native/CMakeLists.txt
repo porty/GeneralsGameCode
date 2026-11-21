@@ -164,6 +164,11 @@ set_tests_properties(native_shadow_particle_angle PROPERTIES TIMEOUT 120 FAIL_RE
 add_test(NAME native_shadow_slider_ftol COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/shadow_slider_ftol.py
  ${CMAKE_BINARY_DIR} ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_BINARY_DIR}/shadow_slider_ftol)
 set_tests_properties(native_shadow_slider_ftol PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL")
+# lsan_expect.py (the campaign tests' exact leak counts) against synthetic
+# output: a skip stays 77, the tables of several processes summed (batch 39c).
+add_test(NAME native_lsan_expect_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lsan_expect_selftest.py
+ ${CMAKE_CURRENT_SOURCE_DIR}/lsan_expect.py ${CMAKE_CURRENT_BINARY_DIR}/lsan_expect_selftest)
+set_tests_properties(native_lsan_expect_selftest PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "^FAIL|\nFAIL|selftest.py: FAIL")
 # Every native unit compiled with -fno-strict-aliasing (cmake/compilers.cmake).
 add_test(NAME native_strict_aliasing_flags COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/strict_aliasing_flags.py
  ${CMAKE_BINARY_DIR})

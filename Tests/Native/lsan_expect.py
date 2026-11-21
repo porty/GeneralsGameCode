@@ -13,8 +13,9 @@ suppressions used at exit, each with its count and bytes). EXPECT holds
 says, and one EXPECT does not list must not be used. Other suppressions
 (the GL stack's, appended to the same file) vary with the driver and are
 not judged. EXPECT and SUPPRESSIONS "none": a build without LeakSanitizer,
-nothing judged. The command's status is returned; a mismatch prints
-"lsan_expect.py: FAIL ..." and returns 1.
+nothing judged. The command's status is returned (77, a skip, before any
+judging); a mismatch prints "lsan_expect.py: FAIL ..." and returns 1. Its
+own test: lsan_expect_selftest.py.
 """
 import re
 import subprocess
@@ -35,6 +36,12 @@ for raw in proc.stdout:
 status = proc.wait()
 if expect_path == 'none':
     sys.exit(status)
+# A skip (77: no retail data, no bwrap, no GL) ran nothing to judge: the
+# status stays the skip (batch 39c, the review of 39b: the missing leak
+# report turned it into a failure, defeating the test's SKIP_RETURN_CODE).
+if status == 77:
+    print('lsan_expect.py: the command skipped (77); nothing to judge')
+    sys.exit(77)
 
 judged = []
 with open(supp_path) as f:
@@ -51,7 +58,10 @@ with open(expect_path) as f:
             expected[template] = (int(count), int(size))
 
 # LeakSanitizer's table: "Suppressions used:", "  count      bytes template",
-# then "COUNT BYTES TEMPLATE" lines up to a line of dashes.
+# then "COUNT BYTES TEMPLATE" lines up to a line of dashes. One per process
+# that LeakSanitizer checked at its exit (the driver's and the engine's own,
+# a child's): the tables are summed per template (batch 39c: a second table
+# replaced the first).
 used = {}
 in_table = False
 for line in lines:
@@ -61,7 +71,8 @@ for line in lines:
     if in_table:
         m = re.match(r'^\s*(\d+)\s+(\d+)\s+(\S+)\s*$', line)
         if m:
-            used[m.group(3)] = (int(m.group(1)), int(m.group(2)))
+            count, size = used.get(m.group(3), (0, 0))
+            used[m.group(3)] = (count + int(m.group(1)), size + int(m.group(2)))
         elif line.strip().startswith('count'):
             continue
         else:

@@ -8017,3 +8017,253 @@ RTX 3090 by hand (`RTS_W3D_ANY_DRIVER=1`).
   (PatchWindow.big's MainMenu.wnd names a string the table lacks): left as
   it is.
 - Next: renderer-backend-design.md, section 14, "Next step".
+
+## Batch 41b: the review fixes for batch 41 (2026-11-21)
+
+On the worktree branch `t3/fix-41-reviews`, from a0803e096 (batch 41's
+tip, `t3/truetype-font-rasterization`). The findings of two reviews of
+batch 41 (Fable 5.2's, reproduced; Astra's items 4 and 5 in part). Not
+pushed, not merged, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 6429462cb | TrueType: damaged fonts checked (the cmap stb_truetype reads, every glyph's outline), tiles on a fixed grid, stb_truetype's allocations checked, transient failures retried, the first search allocation-free; the tests; `Tests/Native/tools/ttf_metrics.py`; Liberation 2.x checked |
+| 17fe177de | `native_client.sh --font-dir`: relative directories made absolute, a directory without a font warned about |
+| 994eade14 | `d3d8_shim_mutants.py`: batch 41b's mutants u01-u27, batch 41's patterns moved; four tests the run showed weak strengthened |
+| 759bcdab2 | Native shadows: W3DVolumetricShadow.cpp's HLOD casts (both games); the detail level's clock |
+| 09e112457 | The detail level's test hooks (a GPU's renderer, a clock), the GPU menu and High match tests, `ww3d2_native_mutants.py --engine` |
+| c81922613 | A cmap record past the table's length (mutant u01 survived at -O2) |
+| (docs) | This record, the handoff's line, design section 14's sentence on the clock |
+
+### The findings and their fixes
+
+1. **No test ran above Low.** Every ctest runs on llvmpipe, so checkMenu's
+   High branch never ran. A test hook makes the shim's GL adapter name a
+   GPU's renderer: `d3d8shim::setTestAdapterRenderer` (Shim.h; a fixed
+   buffer, no allocation in GetAdapterIdentifier; the software device is
+   not affected), called only by the W3D test driver
+   (`w3dframe::applyDetailHooks`, from `RTS_W3D_TEST_GPU_RENDERER`; the
+   client never reads it). checkMenu takes its expectation from the
+   renderer the adapter names and checks that a hook given is a GPU's.
+   New tests: `native_retail_{zh,generals}_w3d_menu_gpu` (an RTX 3090's
+   renderer string; High, the shell map on). The High match the review
+   ran exited 1 in the ASan tree from two UBSan reports, "downcast of
+   address ... which does not point to an object of type 'HLodClass'" at
+   W3DVolumetricShadow.cpp:1315 (RenderVolume) and :1855 (updateVolumes;
+   Generals 1207 and 1747): the shadow volumes, drawn from High up, cast
+   every caster to HLodClass, a mesh one too. A native shadow of the file
+   in both games (`w3dvolumetricshadow-hlod`, three occurrences each, the
+   debug build's getRenderCost too) casts with `dynamic_cast` (null for a
+   mesh caster: `hlod` is only used for geometry made from an HLOD,
+   `m_meshRobjIndex >= 0`), and `w3dvolumetricshadow-hlod-assert` asserts
+   on the caster itself (what the static cast's null test meant). The
+   LeakSanitizer report after them is 16 bytes `__cxa_demangle` allocates
+   inside libubsan's report path (`__ubsan_handle_dynamic_type_cache_miss`,
+   seen in the mutants' runs): the sanitizer's own allocation, made only
+   while it reports; with nothing reported it does not happen, so no
+   suppression was added. New tests: `native_retail_{zh,generals}_w3d_match_high`
+   (the USA match, 1800 logic frames, High from the GPU hook,
+   `RTS_W3D_MATCH_DETAIL=High` checked by checkMatch: shadow volumes and
+   decals on); both pass in the sanitizer trees.
+2. **High on a GPU failed with a low or zero clock.** The batch 41 shadow
+   mapped only the CPU's class; GameLOD still compares the measured clock
+   with the preset's (within 0.94; the retail presets' lowest High P4 is
+   1500 MHz, the fastest asks 2500): on arm64 cpudetect measures 0 (its
+   counter's rate is not the CPU's) and Low followed, on x86 any base
+   clock (the TSC's rate) under 1410 MHz too. The shadow's
+   `rtsNativeLodClock` gives a CPU cpudetect does not class, or an
+   unmeasured clock, at least 3000 MHz (`RTS_NATIVE_LOD_CLOCK_FLOOR`, above
+   2500 / 0.94). Why that is right natively: the clock stood for a 2003
+   CPU class's speed, every CPU a 64-bit build runs on outruns those (a
+   1.1 GHz laptop part outruns a 3 GHz Pentium 4 per core), and the TSC
+   gives the nominal clock, not the boost one; a CPU cpudetect classes (a
+   real Pentium 4, the only one of its classes that runs 64-bit code) keeps
+   its measured clock. The floor also keeps GameLOD's "really low MHz"
+   (ReallyLowMHz 600: setStaticLODLevel turns the shell map off) from
+   catching a clock of 0. Batch 41's comment ("every CPU ... outruns the
+   presets' P4 2.5 GHz", with the measured clock kept) and design section
+   14's sentence corrected. Tested through a second hook,
+   `rtsNativeLodTestClock` (`RTS_W3D_TEST_CPU_MHZ`): Zero Hour's GPU menu
+   test measures 0, Generals' 1200; checkMenu checks the clock is not
+   "really low".
+3. **A glyph window at the baseline row.** stb_truetype clamps edges that
+   end above its window only when the window's origin is not row 0; the
+   window `rasterize` passed started at the part asked for, so
+   `ExtTextOutW(dc, 0, -tmAscent, ...)` with 'g' asserted (`z->ey >=
+   scan_y_top`, trees with asserts) or drew pixels wrong (the -O2 tree:
+   453 to 567 per face in the new test, first at 'g' at (6, -15)). Now a
+   glyph is rasterized in tiles of 64 x 64 on a grid fixed by its box,
+   only those the part asked for meets: each pixel comes from the same call
+   whatever part is asked (an edge crossing a window's top is started at
+   that top, so a window of the part's own rounds differently), no tile is
+   wider than the scanline stb_truetype keeps on its stack, and no tile
+   starts at row 0 (the grid's rows start a row above the box when its top
+   is a multiple of 64). Test: every glyph of "gjpqyQ_W@|Hf" and U+00C5 at
+   16, 19 and 40 pixels, 'j' at 88 and 'Q' at 91 (box tops at -64, rows
+   below the baseline), every face and the simulated bold, drawn with the
+   cell's top at every row from one below the bitmap's top to a whole cell
+   above, and with the pen at every column across the left edge, against
+   the glyph drawn whole: 0 of about 45 million pixels differ.
+4. **Damaged fonts crashed.** `load()` now checks what stb_truetype reads
+   besides the tables: the character map it picks (the encoding records
+   inside the cmap table; the subtable of the last Microsoft Unicode BMP /
+   full or Unicode-platform record, as stbtt_InitFont picks it; formats 0,
+   6, 12 and 13 inside the file; format 4's searchRange / entrySelector /
+   rangeShift as the specification derives them from the segment count,
+   which keeps stb_truetype's binary search inside the arrays, its arrays
+   and every segment's glyph-index entries inside the file; another format
+   refuses the file: stb_truetype asserts on format 2) and every glyph's
+   outline (`GlyphCheck`, mirroring stbtt__GetGlyphShapeTT's reads inside
+   the glyph's loca range: a simple glyph's endpoints, instructions,
+   flags with their repeats and coordinates, a contour whose off-curve
+   first point is the last point refused, since stb_truetype reads the
+   point after it; a composite's records, offsets required (matching
+   points: stb_truetype asserts), at most 8 levels without a cycle, the
+   components' placements inside stb_truetype's 16-bit vertices, at most
+   2^20 vertices). A glyph that fails is drawn as .notdef (and a glyph the
+   cmap names past maxp's count); a file whose 'a' fails is refused.
+   Tests: refused files (every cmap subtable offset past the end, the
+   records past the table, format 4's header, format 2, a format 4
+   glyph-index array past the end, a format 12 group count past the end),
+   a format 12 map read, damaged glyphs drawn as .notdef with the rest of
+   the file used (U+00C1 a composite of itself, a cycle of two, a chain of
+   eleven, a component placed by matching points, one moved past 16 bits,
+   'b' one off-curve point, 'b''s outline past its glyph, a character
+   mapped past maxp, .notdef itself a composite of itself: missing
+   characters draw nothing), and a seeded fuzz of 240 files (one to eight
+   byte changes in Liberation Sans' cmap, glyf, loca or hmtx, mostly their
+   first 64 bytes) drawn at 16, 40 and 100 pixels: about two thirds used,
+   one third refused, no crash; 9000 more files with three other seeds by
+   hand (`RTS_TTF_FUZZ_SEED`, `RTS_TTF_FUZZ_FILES`) in the GCC ASan tree:
+   no crash, no report. The old code: a SIGSEGV in `ttUSHORT` inside
+   CreateFontA at the first cmap case and in the fuzz.
+5. **A failed allocation was kept as 'no font'.** `load()` now answers
+   Loaded, Refused or Transient: an allocation failure, and open, fstat or
+   mmap failing with EMFILE, ENFILE, ENOMEM, EINTR, EAGAIN or ENOBUFS, are
+   no answer: `find()` keeps nothing for that family and weight (nor tries
+   the chain's next names in its place), the font gets the bitmap font and
+   the next CreateFont asks again; a directory that cannot be listed for
+   such a reason forgets the whole search. Other open errors (no such file,
+   no permission) refuse the file as before. The search's state and the
+   loaded-file list live in static storage (placement new), so the first
+   search allocates nothing outside the try: its "new Search" had thrown
+   out of CreateFontA. Tests: descriptors running out (RLIMIT_NOFILE
+   lowered, /dev/null opened until EMFILE) during the search and during
+   the bold file's load: the bitmap font meanwhile, the files afterwards;
+   the inject test's search scenarios check that the next CreateFontA gets
+   the file; a fresh-process scenario (`alloc_inject::injectOnce`; the
+   test runs itself again, `native_d3d8_shim_test --inject-fresh-font N`,
+   for N = 1 .. 68) fails each allocation of a process's first two
+   CreateFontA calls in turn. The old code: allocation 2 escaped
+   CreateFontA (`std::bad_alloc`), allocations 45, 46, 50 and 51 left
+   regular Arial the bitmap's or bold Arial the regular file.
+6. **stb_truetype's own allocations were unchecked.** `STBTT_malloc` is
+   `operator new(std::nothrow)` (the injection harness sees it) and a
+   failure is noted for the thread; `rasterize` answers false when the
+   outline or a tile could not be made, and ExtTextOutW answers FALSE (it
+   answered TRUE with the glyph blank). The tiles make the scanline malloc
+   for windows wider than 64 pixels unreachable (it was dereferenced
+   unchecked). New inject scenarios: ExtTextOutW of "WgÅH" at 16 and
+   100 pixels (W's 93 columns), each allocation failed in turn (27 and 41,
+   at least 12 required: stb_truetype's own among them): TRUE only with
+   every pixel of the run with nothing failing. The old code with only the
+   allocator routed: "TRUE, but the pixels are not those drawn with
+   nothing failing" and a SIGSEGV at address 0 (the scanline). Not
+   changed: FontCharsClass ignores ExtTextOutW's answer (render2dsentence.cpp,
+   as on Windows), so the engine still keeps the blank glyph after such a
+   failure; not caching it would need a change of the engine's glyph cache,
+   which Windows does not have either.
+7. **`native_client.sh --font-dir` relative to the install.** The
+   directories are made absolute (realpath -m) before the client starts in
+   the install; one with no `*.ttf` (any case, seven levels deep) is warned
+   about. `native_client_launcher` checks both (the old script: the
+   relative list reached the client unchanged, no warning).
+8. **`ttf_metrics.py` was not in the repository.** Committed
+   (`Tests/Native/tools/ttf_metrics.py`: what it reads, the GDI rules it
+   applies, which numbers of the test it printed; `--dump` lists a file's
+   tables, cmap records and composites). The test reads head's
+   fontRevision and exits 77 with a message for anything but Liberation 2.x
+   (`SKIP_RETURN_CODE 77`); configure looks in Liberation 2's directories
+   first (Debian installs 1.x in truetype/liberation, 2.x in
+   truetype/liberation2).
+
+### Test strength
+
+- `d3d8_shim_mutants.py` (GCC ASan): batch 41b's 27 mutants (u01-u27) and
+  batch 41's 31 with their patterns moved: 55 killed as expected, 3
+  equivalent and documented (t15, t28 and u07: a cycle not seen as one is
+  refused by the depth limit eight levels later). The first run showed
+  four weak tests (u04: the format 4 damage sat in 'a''s segment, refused
+  for 'a' anyway; u15: a damaged .notdef drew nothing either way; u16:
+  'H' at 92 pixels has no rows below the baseline; u27: a refusal in the
+  catch was overwritten by the next assignment, `ok && InitFont` now);
+  after the fixes all four killed.
+- `ww3d2_native_mutants.py --engine` (new: the engine's shadow units
+  against their retail ctests, with the ctest's own command and
+  environment): the detail shadow deleted, each half deleted, the clock
+  floor removed, the floor for unmeasured clocks only (Generals' 1200 MHz),
+  the HLOD cast restored in either game: 7 killed in the GCC ASan tree (the
+  last two by the UBSan reports above; they need a sanitizer tree).
+- Fail-first, besides the mutants: the old TrueType units linked into the
+  new tests (`build/b41b-runs/mutantn.sh`, scratch): the damaged, fuzz,
+  windows and transient sections fail or crash (above); the old launcher
+  fails both new checks.
+- Not mutated: `setTestAdapterRenderer` (the GL-window test checks it; a
+  broken hook fails the GPU menu tests, whose recommendation is then Low).
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code is in the D3D8 shim (native
+only), native shadow patches (NativeShadow.cmake returns on WIN32; the
+originals unchanged), Tests/Native, test CMake files and docs. Checked with
+the snapshot method (handoff, "Windows text check";
+build/b41b-runs/epp/epp_all.py, scratch): every unit of the main
+checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel` release;
+their compile commands of 2026-11-19), preprocessed once with the source
+root swapped for a `git archive` of a0803e096 (batch 41's tip) and once for
+this worktree at 09e112457 (the code final; c81922613 changes a test only),
+`__TIME__` and `__DATE__` fixed: debug 2035 units, release 2035, none
+failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options at 09e112457
+(the default tree at c81922613), at most two at a time, each deleted after
+its run; the -O2 tree again with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the
+default tree (`linux-amd64-experimental` with the foundation tests on).
+Builds `-j3` to `-j6`; HOME, XDG_* and TMPDIR in build/b41b-runs/home; the
+retail installs named by `RTS_RETAIL_*_DIR` and only read; the fonts the
+configured /usr/share/fonts/liberation (Liberation 2.1.5). The label
+`display` is left out.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 187 of 187 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 187 of 187 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 198 of 198 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 145 of 145 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 95 of 95 | 0 | 0 |
+
+Four tests more than batch 41 in each tree with GL
+(`native_retail_{zh,generals}_w3d_menu_gpu` and `_w3d_match_high`). Also
+run: `native_d3d8_shim_truetype` under TSan (no report), 3000 more fuzzed
+fonts in the Clang ASan tree (its UBSan checks float-to-integer
+conversions too; no report), the batch 41b shim mutants at -O2 (26 of 27
+killed, u07 equivalent: u01 survived at first, reading 65535 records past
+the file did not fault without ASan; a record past the table's length but
+inside the file added, then killed in both configurations), the engine
+mutants in the GCC ASan tree (above).
+
+### Not done, and what is next
+
+- Not changed: the engine caching a blank glyph after ExtTextOutW fails
+  (finding 6, above). Not verified: Liberation 1.x (the skip path ran only
+  by reading), a real GPU after these changes (the hooks stand in), arm64
+  (the zero clock is the hook's), macOS.
+- Seen, not changed (not this batch's): the W3D engine writes an empty
+  file named `Native\StatisticsDump.txt` beside the executable's directory
+  (a Windows separator in its path; also in batch 41's trees).

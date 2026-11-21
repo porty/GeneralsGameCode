@@ -52,7 +52,7 @@ reviewed), and batch 41 (TrueType text behind the shim's GDI calls with
 Arial or the Liberation fonts found at run time, the native detail level,
 the arrow-key check made load-independent; on the worktree branch
 `t3/truetype-font-rasterization` from 74ae16ceb; not pushed, not merged,
-not reviewed). Read
+reviewed by Fable 5.2 and Astra), and batch 41b (its review fixes, on `t3/fix-41-reviews` from a0803e096; not pushed, not merged). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch

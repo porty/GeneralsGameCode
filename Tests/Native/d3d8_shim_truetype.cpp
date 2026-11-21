@@ -32,7 +32,10 @@
 //   native_d3d8_shim_truetype_test FONTDIR SCRATCH
 //
 // FONTDIR holds LiberationSans-{Regular,Bold}.ttf, LiberationSerif-Regular.ttf
-// and LiberationMono-Regular.ttf (Liberation 2.x; configure finds it).
+// and LiberationMono-Regular.ttf (Liberation 2.x; configure finds it; another
+// version: exit 77, skipped, with a message). Batch 41b (the review): the
+// character maps and glyphs of damaged files, a seeded fuzz of a real
+// font's tables, descriptors running out, any part of a glyph.
 
 #include <windows.h>
 
@@ -52,6 +55,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -395,6 +399,75 @@ void damaged()
 		f[hhea + 34] = 0xFF, f[hhea + 35] = 0xFF;	// more metrics than glyphs
 		cases.push_back({ "more horizontal metrics than glyphs", f });
 	}
+	// The character map (batch 41b, the review: a subtable offset past the
+	// end crashed inside CreateFontA). Liberation Sans 2.1.5's cmap: three
+	// encoding records, (0, 3) and (3, 1) naming one format 4 subtable at
+	// cmap + 28 (the one stb_truetype reads: the last Unicode record).
+	const size_t cmap = u32(tableEntry("cmap") + 8);
+	const auto put16 = [](std::vector<uint8_t> &f, size_t at, unsigned v) { f[at] = uint8_t(v >> 8), f[at + 1] = uint8_t(v); };
+	{
+		std::vector<uint8_t> f = file;
+		for (unsigned i = 0; i < u16(cmap + 2); ++i)
+			put32(f, cmap + 4 + 8 * i + 4, 0x7FFFFFF0u);
+		cases.push_back({ "every cmap subtable offset past the file's end", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		put16(f, cmap + 2, 0xFFFF);	// 65535 encoding records: 512 KiB past the cmap table (and the file)
+		cases.push_back({ "cmap encoding records past the table", f });
+	}
+	const size_t sub = cmap + u32(cmap + 4 + 8 * 2 + 4);	// the (3, 1) record's format 4 subtable
+	{
+		std::vector<uint8_t> f = file;
+		put16(f, sub + 10, 15);	// entrySelector: stb_truetype's binary search steps 15 times from it
+		cases.push_back({ "format 4's search header not the specification's (entrySelector 15)", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		put16(f, sub, 2);	// format 2 (stb_truetype asserts: high-byte mapping unsupported)
+		cases.push_back({ "a cmap format stb_truetype cannot read (2)", f });
+	}
+	// The format 4 subtable copied to the file's end (the records pointed at
+	// the copy), its first segment's glyph-index array beyond the end.
+	const size_t subLength = u16(sub + 2), segments = u16(sub + 6) / 2;
+	const auto moved = [&](std::vector<uint8_t> &f) {
+		const size_t at = f.size();
+		f.insert(f.end(), file.begin() + long(sub), file.begin() + long(sub + subLength));
+		for (unsigned i = 0; i < u16(cmap + 2); ++i)
+			put32(f, cmap + 4 + 8 * i + 4, uint32_t(at - cmap));
+		return at;
+	};
+	{
+		std::vector<uint8_t> f = file;
+		const size_t at = moved(f);
+		put16(f, at + 16 + 6 * segments, 0xFFF0);	// segment 0's idRangeOffset
+		cases.push_back({ "a format 4 glyph-index array past the file's end", f });
+	}
+	// A format 12 subtable at the file's end for the (3, 1) record (renamed
+	// (3, 10)): GROUPS (first, last, first glyph), by default ' ' to '~' as
+	// glyphs 3 to 97 (Liberation's order); COUNT the group count it states.
+	struct Group
+	{
+		uint32_t first, last, glyph;
+	};
+	const auto format12 = [&](uint32_t count, std::vector<Group> groups = { { 0x20, 0x7E, 3 } }) {
+		std::vector<uint8_t> f = file;
+		const size_t at = f.size();
+		f.resize(at + 16 + 12 * groups.size(), 0);
+		put16(f, at, 12);
+		put32(f, at + 4, uint32_t(16 + 12 * groups.size()));
+		put32(f, at + 12, count);
+		for (size_t i = 0; i < groups.size(); ++i)
+		{
+			put32(f, at + 16 + 12 * i, groups[i].first);
+			put32(f, at + 20 + 12 * i, groups[i].last);
+			put32(f, at + 24 + 12 * i, groups[i].glyph);
+		}
+		put16(f, cmap + 4 + 8 * 2 + 2, 10);
+		put32(f, cmap + 4 + 8 * 2 + 4, uint32_t(at - cmap));
+		return f;
+	};
+	cases.push_back({ "a format 12 subtable's groups past the file's end", format12(0x10000000u) });
 	int index = 0;
 	for (const Damage &c : cases)
 	{
@@ -419,7 +492,372 @@ void damaged()
 	const HFONT f = font(-16, 0, FW_NORMAL, "Arial");
 	check(fileOf(f) == "(bitmap)", "only a damaged file: the bitmap font (" + fileOf(f) + ")");
 	DeleteObject(f);
+
+	// What a file's glyphs draw (16 pixels, a 40 x 20 bitmap at pen 4): the
+	// pixels and ExtTextOutW's answer.
+	const auto pixels = [](HFONT font_, wchar_t ch, bool *answered = nullptr) {
+		Canvas c(font_, 40, 20);
+		const RECT all = { 0, 0, c.w, c.h };
+		const BOOL ok = ExtTextOutW(c.dc, 4, 0, ETO_OPAQUE, &all, &ch, 1, nullptr);
+		if (answered)
+			*answered = ok != FALSE;
+		return c.blue();
+	};
+	const auto install = [&](const std::string &name, const std::vector<uint8_t> &bytes) {
+		const std::string d = dir + "/" + name;
+		::mkdir(d.c_str(), 0700);
+		FILE *out = std::fopen((d + "/arial.ttf").c_str(), "wb");
+		if (out)
+		{
+			std::fwrite(bytes.data(), 1, bytes.size(), out);
+			std::fclose(out);
+		}
+		searchIn(d + ":" + lib);
+	};
+	// A format 12 character map read as format 4's ('A' the same pixels).
 	searchIn(lib);
+	const HFONT reference = font(-16, 0, FW_NORMAL, "Arial");
+	const std::vector<uint8_t> refA = pixels(reference, L'A'), refNotdef = pixels(reference, wchar_t(0x4E00));
+	{
+		install("format12", format12(1));
+		const HFONT f12 = font(-16, 0, FW_NORMAL, "Arial");
+		check(fileOf(f12) == "arial.ttf" && pixels(f12, L'A') == refA && pixels(f12, L'Á') == refNotdef,
+			"a format 12 character map is read: 'A' as format 4 gives it, U+00C1 (not in it) .notdef (" + fileOf(f12) + ")");
+		DeleteObject(f12);
+		// A character mapped to a glyph the font does not have ('A' to
+		// 0xF000, past maxp's 2620): .notdef.
+		install("format12-past", format12(3, { { 0x20, 0x40, 3 }, { 0x41, 0x41, 0xF000 }, { 0x42, 0x7E, 37 } }));
+		const HFONT past = font(-16, 0, FW_NORMAL, "Arial");
+		check(fileOf(past) == "arial.ttf" && pixels(past, L'A') == refNotdef,
+			"a character mapped past the font's glyphs is drawn as .notdef (" + fileOf(past) + ")");
+		DeleteObject(past);
+	}
+	// .notdef's own outline damaged (glyph 0's instructions past its end):
+	// a character the font lacks draws nothing, the others as before.
+	{
+		std::vector<uint8_t> f = file;
+		const size_t loca = u32(tableEntry("loca") + 8), glyf = u32(tableEntry("glyf") + 8);
+		const size_t notdef = glyf + (u16(u32(tableEntry("head") + 8) + 50) ? u32(loca) : 2 * size_t(u16(loca)));
+		const unsigned contours = u16(notdef);
+		put16(f, notdef + 10 + 2 * contours, 0xFFFF);
+		install("notdef", f);
+		const HFONT n = font(-16, 0, FW_NORMAL, "Arial");
+		const std::vector<uint8_t> missing = pixels(n, wchar_t(0x4E00));
+		long ink = 0;
+		for (uint8_t v : missing)
+			ink += v;
+		check(contours > 0 && contours < 100 && fileOf(n) == "arial.ttf" && ink == 0 && pixels(n, L'A') == refA,
+			".notdef's outline damaged: the file used, a missing character draws nothing, 'A' as before (" + fileOf(n) + ", ink " + std::to_string(ink) + ")");
+		DeleteObject(n);
+	}
+	// Damaged glyphs of a file that is otherwise fine (batch 41b, the review:
+	// a composite of itself recursed without end in stb_truetype): the file
+	// is used, each such glyph drawn as .notdef (its box, its advance), the
+	// others as before. Liberation Sans 2.1.5: U+00C1 (glyph 131) is 'A'
+	// (36) and an acute (2335), records at the glyph's start + 10 and + 16;
+	// U+00C2 (132) likewise; 'b' (glyph 69) a simple glyph of 204 bytes.
+	const auto glyphAt = [&](unsigned g) {
+		const size_t loca = u32(tableEntry("loca") + 8), glyf = u32(tableEntry("glyf") + 8);
+		return glyf + (u16(u32(tableEntry("head") + 8) + 50) ? u32(loca + 4 * g) : 2 * size_t(u16(loca + 2 * g)));
+	};
+	struct GlyphDamage
+	{
+		const char *what;
+		std::vector<uint8_t> bytes;
+		wchar_t ch;
+	};
+	std::vector<GlyphDamage> glyphCases;
+	const size_t aacute = glyphAt(131), acirc = glyphAt(132), b = glyphAt(69);
+	const bool layout = u16(aacute + 10 + 2) == 36 && u16(aacute + 16 + 2) == 2335 && u16(acirc + 10 + 2) == 36 && int16_t(u16(b)) == 2;
+	check(layout, "Liberation Sans 2.1.5's glyphs where this test expects them (U+00C1, U+00C2 composites of 'A'; 'b' simple)");
+	if (layout)
+	{
+		{
+			std::vector<uint8_t> f = file;
+			put16(f, aacute + 10 + 2, 131);
+			glyphCases.push_back({ "U+00C1 a composite of itself", f, L'Á' });
+		}
+		{
+			std::vector<uint8_t> f = file;
+			put16(f, aacute + 10 + 2, 132);
+			put16(f, acirc + 10 + 2, 131);
+			glyphCases.push_back({ "U+00C1 and U+00C2 composites of each other", f, L'Â' });
+		}
+		{
+			// Eleven composites (U+00C1-U+00C5, U+00C7-U+00CC) in a chain,
+			// each the next's first component.
+			std::vector<uint8_t> f = file;
+			const unsigned chain[] = { 131, 132, 133, 134, 135, 137, 138, 139, 140, 141, 142 };
+			for (size_t i = 0; i + 1 < sizeof(chain) / sizeof(chain[0]); ++i)
+				put16(f, glyphAt(chain[i]) + 10 + 2, chain[i + 1]);
+			glyphCases.push_back({ "U+00C1 at the head of a chain of eleven composites", f, L'Á' });
+		}
+		{
+			std::vector<uint8_t> f = file;
+			put16(f, aacute + 16, u16(aacute + 16) & ~2u);	// the acute placed by matching points (stb_truetype asserts)
+			glyphCases.push_back({ "U+00C1's acute placed by matching points", f, L'Á' });
+		}
+		{
+			std::vector<uint8_t> f = file;
+			put16(f, aacute + 16 + 4, 0x7FFF);	// the acute 32767 units right: past stb_truetype's 16-bit vertices
+			glyphCases.push_back({ "U+00C1's acute moved past the 16-bit coordinates", f, L'Á' });
+		}
+		{
+			// 'b' one contour of one off-curve point (stb_truetype reads the
+			// point after it, past its array).
+			std::vector<uint8_t> f = file;
+			const uint8_t one[] = { 0, 1, 0, 0, 0, 0, 0, 100, 0, 100, 0, 0, 0, 0, 0x00, 0, 50, 0, 50 };
+			std::memcpy(&f[b], one, sizeof(one));
+			glyphCases.push_back({ "'b' a single off-curve point", f, L'b' });
+		}
+		{
+			std::vector<uint8_t> f = file;
+			put16(f, b + 10 + 2 * 2, 0xFFFF);	// instructionLength: the points past the glyph's 204 bytes
+			glyphCases.push_back({ "'b''s outline past the glyph's end", f, L'b' });
+		}
+	}
+	for (const GlyphDamage &c : glyphCases)
+	{
+		install(std::to_string(index++), c.bytes);
+		const HFONT g = font(-16, 0, FW_NORMAL, "Arial");
+		bool answered = false;
+		const std::vector<uint8_t> drawn = pixels(g, c.ch, &answered);
+		const wchar_t one[2] = { c.ch, 0 };
+		HDC dc = CreateCompatibleDC(nullptr);
+		const HGDIOBJ old = SelectObject(dc, g);
+		const int advance = extent(dc, one);
+		SelectObject(dc, old);
+		DeleteDC(dc);
+		check(fileOf(g) == "arial.ttf" && answered && drawn == refNotdef && advance == 12 && pixels(g, L'A') == refA,
+			std::string("a damaged glyph (") + c.what + "): the file used, the character drawn as .notdef (advance " + std::to_string(advance)
+				+ "), 'A' as before (" + fileOf(g) + ")");
+		DeleteObject(g);
+	}
+	DeleteObject(reference);
+	searchIn(lib);
+}
+
+/// Seeded byte changes over a real font's cmap, glyf, loca and hmtx (batch
+/// 41b, the review): every file is either refused or drawn; nothing crashes
+/// (the sanitizer trees: nothing read outside the file, no undefined
+/// behaviour), and ExtTextOutW answers TRUE (nothing here fails to allocate).
+void fuzz()
+{
+	std::vector<uint8_t> file;
+	{
+		FILE *in = std::fopen((s_fonts + "/LiberationSans-Regular.ttf").c_str(), "rb");
+		if (in)
+		{
+			uint8_t buf[65536];
+			size_t n;
+			while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0)
+				file.insert(file.end(), buf, buf + n);
+			std::fclose(in);
+		}
+	}
+	if (file.size() < 1000)
+	{
+		check(false, "the fuzz's font read");
+		return;
+	}
+	const auto u16 = [&](size_t at) { return unsigned(file[at] << 8 | file[at + 1]); };
+	const auto u32 = [&](size_t at) { return uint32_t(file[at]) << 24 | uint32_t(file[at + 1]) << 16 | uint32_t(file[at + 2]) << 8 | file[at + 3]; };
+	struct Region
+	{
+		const char *tag;
+		size_t at, length;
+	};
+	std::vector<Region> regions;
+	for (const char *tag : { "cmap", "glyf", "loca", "hmtx" })
+		for (unsigned i = 0; i < u16(4); ++i)
+			if (std::memcmp(&file[12 + 16 * i], tag, 4) == 0)
+				regions.push_back({ tag, u32(12 + 16 * i + 8), u32(12 + 16 * i + 12) });
+	const std::string lib = fontDir("lib", {});
+	const std::string dir = s_scratch + "/fuzz";
+	::mkdir(dir.c_str(), 0700);
+	// Fixed: the same files every run. (By hand: RTS_TTF_FUZZ_SEED and
+	// RTS_TTF_FUZZ_FILES for other and more files.)
+	uint64_t state = 0x41b0000000000001ull;
+	if (const char *seed = std::getenv("RTS_TTF_FUZZ_SEED"))
+		state = std::strtoull(seed, nullptr, 0) * 2 + 1;
+	const auto next = [&state]() {
+		state = state * 6364136223846793005ull + 1442695040888963407ull;
+		return uint32_t(state >> 33);
+	};
+	const char *files = std::getenv("RTS_TTF_FUZZ_FILES");
+	const int kFiles = files ? std::max(1, std::atoi(files)) : 240;
+	int accepted = 0, refused = 0, answeredFalse = 0;
+	std::wstring text;
+	for (wchar_t c = 0x20; c < 0x7F; ++c)
+		text += c;
+	text += L"ÁÂÅéüŁ€一";
+	for (int i = 0; i < kFiles; ++i)
+	{
+		std::vector<uint8_t> f = file;
+		const Region &r = regions[next() % regions.size()];
+		// Mostly the region's first bytes (headers, the first records), else anywhere in it.
+		const size_t span = (next() & 1) ? std::min<size_t>(r.length, 64) : r.length;
+		const int flips = 1 + int(next() % 8);
+		for (int k = 0; k < flips && span; ++k)
+			f[r.at + next() % span] = uint8_t(next());
+		const std::string sub = dir + "/" + std::to_string(i);
+		::mkdir(sub.c_str(), 0700);
+		FILE *out = std::fopen((sub + "/arial.ttf").c_str(), "wb");
+		if (!out)
+			continue;
+		std::fwrite(f.data(), 1, f.size(), out);
+		std::fclose(out);
+		searchIn(sub);
+		for (const int px : { -16, -40, -100 })
+		{
+			const HFONT h = font(px, 0, FW_NORMAL, "Arial");
+			if (px == -16)
+				(fileOf(h) == "arial.ttf" ? accepted : refused) += 1;
+			{
+				Canvas c(h, 240, 120);
+				const RECT all = { 0, 0, c.w, c.h };
+				if (!ExtTextOutW(c.dc, 2, 0, ETO_OPAQUE, &all, text.data(), UINT(text.size()), nullptr))
+					++answeredFalse;
+				// The same at a pen left of the bitmap and above it.
+				ExtTextOutW(c.dc, -37, -11, 0, nullptr, text.data(), UINT(text.size()), nullptr);
+				SIZE s = {};
+				GetTextExtentPoint32W(c.dc, text.data(), int(text.size()), &s);
+				TEXTMETRICA tm = {};
+				GetTextMetricsA(c.dc, &tm);
+			}
+			DeleteObject(h);
+		}
+		::unlink((sub + "/arial.ttf").c_str());
+	}
+	check(accepted > 0 && refused > 0 && answeredFalse == 0, "fuzz: " + std::to_string(kFiles) + " damaged copies of Liberation Sans drawn at 16, 40 and 100 "
+		"pixels without a crash: " + std::to_string(accepted) + " used, " + std::to_string(refused) + " refused; ExtTextOutW answered FALSE "
+		+ std::to_string(answeredFalse) + " time(s)");
+	searchIn(lib);
+}
+
+/// Descriptors running out is no answer about a font (batch 41b, the
+/// review: a failure to open, like one to allocate, was kept as 'no font'
+/// for the rest of the process): the bitmap font meanwhile, the files once
+/// descriptors are back.
+void transient()
+{
+	const std::string lib = fontDir("lib", {});
+	// Links of their own (files are loaded once per path: the "lib" ones are already).
+	const std::string own = fontDir("transient", { { "LiberationSans-Regular.ttf", "LiberationSans-Regular.ttf" },
+		{ "LiberationSans-Bold.ttf", "LiberationSans-Bold.ttf" } });
+	struct rlimit old = {};
+	if (::getrlimit(RLIMIT_NOFILE, &old) != 0)
+	{
+		check(false, "getrlimit");
+		return;
+	}
+	std::vector<int> held;
+	const auto exhaust = [&]() {
+		struct rlimit low = old;
+		low.rlim_cur = std::min<rlim_t>(old.rlim_cur, 256);
+		::setrlimit(RLIMIT_NOFILE, &low);
+		for (int fd; held.size() < 4096 && (fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0;)
+			held.push_back(fd);
+	};
+	const auto release = [&]() {
+		for (int fd : held)
+			::close(fd);
+		held.clear();
+		::setrlimit(RLIMIT_NOFILE, &old);
+	};
+	// The directories cannot be listed: no answer yet.
+	searchIn(own);
+	exhaust();
+	const HFONT during = font(-16, 0, FW_NORMAL, "Arial");
+	const std::string duringFile = fileOf(during);
+	release();
+	const HFONT after = font(-16, 0, FW_NORMAL, "Arial");
+	check(duringFile == "(bitmap)" && fileOf(after) == "LiberationSans-Regular.ttf",
+		"no descriptor for the search: the bitmap font meanwhile, Liberation Sans once descriptors are back (" + duringFile + ", " + fileOf(after) + ")");
+	// The directories listed, the bold file not yet opened: the same.
+	exhaust();
+	const HFONT boldDuring = font(-16, 0, FW_BOLD, "Arial");
+	const std::string boldDuringFile = fileOf(boldDuring);
+	release();
+	const HFONT boldAfter = font(-16, 0, FW_BOLD, "Arial");
+	check(boldDuringFile == "(bitmap)" && fileOf(boldAfter) == "LiberationSans-Bold.ttf",
+		"no descriptor for the bold file: the bitmap font meanwhile (not the regular file simulated), Liberation Sans Bold afterwards ("
+			+ boldDuringFile + ", " + fileOf(boldAfter) + ")");
+	for (HFONT h : { during, after, boldDuring, boldAfter })
+		DeleteObject(h);
+	searchIn(lib);
+}
+
+/// Any part of a glyph is the same pixels as the whole glyph's (batch 41b,
+/// the review: a glyph window starting at the baseline row gave stb_truetype
+/// a window origin of 0, where it does not clamp edges above the window: an
+/// assertion in builds with asserts, 8 pixels wrong without), for every face
+/// and the simulated bold: each glyph drawn with its cell's top at every row
+/// from one below the bitmap's top to a whole cell above it, and with its
+/// pen at every column from a little right of the bitmap's left edge to its
+/// whole width left of it, against the glyph drawn whole.
+void windows()
+{
+	const std::string regularOnly = fontDir("regular-only", { { "LiberationSans-Regular.ttf", "LiberationSans-Regular.ttf" } });
+	struct Face
+	{
+		const char *label, *dir, *face;
+		int weight;
+	};
+	const Face faces[] = { { "Arial", "lib", "Arial", FW_NORMAL }, { "Arial bold", "lib", "Arial", FW_BOLD },
+		{ "Times New Roman", "lib", "Times New Roman", FW_NORMAL }, { "Courier New", "lib", "Courier New", FW_NORMAL },
+		{ "Arial bold simulated", "regular-only", "Arial", FW_BOLD } };
+	const wchar_t chars[] = L"gjpqyQ_W@|HfÅ";
+	for (const Face &face : faces)
+	{
+		searchIn(s_scratch + "/" + face.dir);
+		long wrong = 0, compared = 0;
+		std::string first;
+		// (92 pixels: 'H''s box top is row -64 there, a multiple of the
+		// rasterizer's tiles: the grid's rows must start above it, not at the
+		// baseline.)
+		for (const int px : { 16, 19, 40, 92 })
+		{
+			const HFONT f = font(-px, 0, face.weight, face.face);
+			const HDC probe = CreateCompatibleDC(nullptr);
+			const HGDIOBJ old = SelectObject(probe, f);
+			const TEXTMETRICA tm = metricsOf(probe);
+			SelectObject(probe, old);
+			DeleteDC(probe);
+			const int pad = 12, w = int(tm.tmMaxCharWidth) + 2 * pad, h = int(tm.tmHeight);
+			for (const wchar_t *p = px == 92 ? L"Hg" : chars; *p; ++p)
+			{
+				Canvas whole(f, w, h + 2 * pad);
+				const RECT all = { 0, 0, whole.w, whole.h };
+				ExtTextOutW(whole.dc, pad, pad, ETO_OPAQUE, &all, p, 1, nullptr);
+				Canvas part(f, w, h);
+				const auto compare = [&](int x, int y) {
+					const RECT r = { 0, 0, part.w, part.h };
+					ExtTextOutW(part.dc, x, y, ETO_OPAQUE, &r, p, 1, nullptr);
+					for (int py = 0; py < part.h; ++py)
+						for (int px2 = 0; px2 < part.w; ++px2)
+						{
+							const int wx = px2 - x + pad, wy = py - y + pad;
+							const uint8_t expect = wx >= 0 && wx < whole.w && wy >= 0 && wy < whole.h ? whole.at(wx, wy) : 0;
+							++compared;
+							if (part.at(px2, py) != expect && !wrong++)
+								first = face.label + std::string(" ") + std::to_string(px) + " px U+" + std::to_string(unsigned(*p)) + " at (" + std::to_string(x)
+									+ ", " + std::to_string(y) + ")";
+						}
+				};
+				for (int y = 1; y >= -h; --y)
+					compare(pad / 2, y);
+				for (int x = pad; x >= -w; --x)
+					compare(x, 0);
+				compare(-3, -int(tm.tmAscent));
+			}
+			DeleteObject(f);
+		}
+		check(wrong == 0 && compared > 0, std::string(face.label) + ": every part of a glyph (cell tops at and above the bitmap's, the baseline at its "
+			"top row included; pens left of it) is the whole glyph's pixels (" + std::to_string(wrong) + " of " + std::to_string(compared) + " differ"
+			+ (wrong ? "; first: " + first : "") + ")");
+	}
+	searchIn(s_scratch + "/lib");
 }
 
 /// Metrics and advances against the files' tables (ttf_metrics.py).
@@ -832,9 +1270,9 @@ void threads()
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	if (argc != 3)
+	if (argc < 3)
 	{
-		std::printf("usage: native_d3d8_shim_truetype_test FONTDIR SCRATCH\n");
+		std::printf("usage: native_d3d8_shim_truetype_test FONTDIR SCRATCH [SECTION...]\n");
 		return 2;
 	}
 	s_fonts = argv[1];
@@ -845,13 +1283,56 @@ int main(int argc, char **argv)
 		std::printf("FAIL no LiberationSans-Regular.ttf in %s\n", s_fonts.c_str());
 		return 1;
 	}
+	// The numbers below are Liberation 2.x's (Tests/Native/tools/ttf_metrics.py
+	// printed them from 2.1.5): head's fontRevision 2.0 or later. Liberation
+	// 1.x (Debian's fonts-liberation, which some systems install where
+	// configure looks too) is skipped with this message, not failed.
+	{
+		FILE *in = std::fopen((s_fonts + "/LiberationSans-Regular.ttf").c_str(), "rb");
+		uint8_t head[12 + 16 * 64] = {};
+		const size_t got = in ? std::fread(head, 1, sizeof(head), in) : 0;
+		uint32_t revision = 0;
+		const unsigned tables = got >= 12 ? unsigned(head[4] << 8 | head[5]) : 0;
+		for (unsigned i = 0; i < tables && 12 + 16 * (i + 1) <= got; ++i)
+			if (std::memcmp(head + 12 + 16 * i, "head", 4) == 0 && in)
+			{
+				const uint8_t *e = head + 12 + 16 * i;
+				uint8_t rev[4] = {};
+				if (std::fseek(in, long(uint32_t(e[8]) << 24 | uint32_t(e[9]) << 16 | uint32_t(e[10]) << 8 | e[11]) + 4, SEEK_SET) == 0
+					&& std::fread(rev, 1, 4, in) == 4)
+					revision = uint32_t(rev[0]) << 24 | uint32_t(rev[1]) << 16 | uint32_t(rev[2]) << 8 | rev[3];
+			}
+		if (in)
+			std::fclose(in);
+		if (revision < 0x00020000u)
+		{
+			std::printf("SKIP %s/LiberationSans-Regular.ttf is not Liberation 2.x (head fontRevision %u.%03u): this test's numbers are "
+				"Liberation 2.1.5's (tools/ttf_metrics.py); point RTS_NATIVE_TEST_FONT_DIR at a Liberation 2 directory "
+				"(fonts-liberation2, ttf-liberation)\n", s_fonts.c_str(), unsigned(revision >> 16), unsigned((revision & 0xFFFF) * 1000 / 65536));
+			return 77;
+		}
+	}
 	const uint32_t objectsBefore = d3d8shim::gdiObjectCount();
+	// SECTION...: only those (by hand; ctest runs all). The font directory
+	// "lib" every section searches is made by faces().
+	const auto wanted = [&](const char *name) {
+		if (argc == 3)
+			return true;
+		for (int i = 3; i < argc; ++i)
+			if (std::strcmp(argv[i], name) == 0)
+				return true;
+		return false;
+	};
 	faces();
-	damaged();
-	metrics();
-	glyphs();
-	limits();
-	threads();
+	const struct
+	{
+		const char *name;
+		void (*run)();
+	} sections[] = { { "damaged", damaged }, { "fuzz", fuzz }, { "transient", transient }, { "metrics", metrics }, { "glyphs", glyphs },
+		{ "windows", windows }, { "limits", limits }, { "threads", threads } };
+	for (const auto &section : sections)
+		if (wanted(section.name))
+			section.run();
 	check(d3d8shim::gdiObjectCount() == objectsBefore, "every GDI object made is gone");
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

@@ -54,6 +54,7 @@
 // allocated for it; --inject (d3d8_shim_inject.cpp) fails each allocation of
 // every creation path in turn.
 int runInjection();
+int runFreshFontInjection(size_t n);
 
 namespace
 {
@@ -3484,6 +3485,9 @@ int main(int argc, char **argv)
 {
 	if (argc == 3 && (std::string(argv[1]) == "--assemble" || std::string(argv[1]) == "--validate"))
 		return shaderTool(argv[1], argv[2]);
+	// One run of the injection's fresh-process font scenario (d3d8_shim_inject.cpp).
+	if (argc == 3 && std::string(argv[1]) == "--inject-fresh-font")
+		return runFreshFontInjection(size_t(std::strtoull(argv[2], nullptr, 10)));
 	std::string mode, golden;
 	for (int i = 1; i < argc; ++i)
 	{

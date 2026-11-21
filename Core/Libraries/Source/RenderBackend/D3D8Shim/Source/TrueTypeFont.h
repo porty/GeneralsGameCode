@@ -50,11 +50,28 @@
 // Font files are mapped read-only once and stay mapped for the process's
 // lifetime; faces are immutable once loaded. Lookups take a mutex of their
 // own: safe from any thread (the engine builds glyphs on its main thread).
-// stb_truetype checks no offsets itself: a file's table directory, its
-// metrics tables and its glyph locations are checked against the file's
-// size before stb_truetype reads it, and only files in the directories above
-// are read (fonts the system or the user installed: trusted, as by every
-// font engine; the character map is not checked further).
+// stb_truetype checks no offsets itself, so everything it reads is checked
+// against the file's size before it is handed the file: the table
+// directory, the metrics tables, the glyph locations, the character map it
+// picks (batch 41b: its subtable and the structures stbtt_FindGlyphIndex
+// walks, formats 0, 4, 6, 12 and 13, format 4's search header as the
+// specification derives it; another format refuses the file) and every
+// glyph's outline (batch 41b: a simple glyph's points and contours as
+// stb_truetype walks them, a composite's records, at most 8 levels of
+// components without a cycle, their vertices inside stb_truetype's 16 bits,
+// at most 2^20 vertices). A refused file is passed over for the chain's next
+// name; a damaged glyph of a file otherwise fine is drawn as .notdef. Only
+// files in the directories above are read (fonts the system or the user
+// installed; one bad file in ~/.fonts must not stop the client: it is
+// refused or its bad glyphs replaced, never trusted).
+//
+// A file that cannot be read for now (memory, descriptors or a mapping
+// running out: EMFILE, ENFILE, ENOMEM, EINTR, EAGAIN, ENOBUFS), like a
+// directory that cannot be listed for now, is no answer: that font gets the
+// bitmap font and nothing is kept, the next font asks again (batch 41b,
+// the review). Other open errors (no such file, no permission) refuse the
+// file. The search's own state is in static storage (made without
+// allocating), so an allocation failure never escapes CreateFontA.
 
 #pragma once
 
@@ -84,9 +101,12 @@ struct Face
 	bool fixedPitch = false;			///< post.isFixedPitch
 	Family family = Family::Sans;
 	const void *info = nullptr;			///< stb_truetype's stbtt_fontinfo
+	int numGlyphs = 0;					///< maxp
+	const uint8_t *usable = nullptr;	///< per glyph: 1 when its outline passed the checks above
 
 	/// CP's glyph: 0 (the font's .notdef, a box in these fonts) for a
-	/// character the font lacks or a value above U+10FFFF.
+	/// character the font lacks, a value above U+10FFFF, a glyph the font
+	/// does not have or one whose outline failed the checks.
 	int glyph(uint32_t cp) const;
 	/// GLYPH's advance in font units.
 	int advanceUnits(int glyph) const;
@@ -95,14 +115,16 @@ struct Face
 	bool box(int glyph, double sx, double sy, int &x0, int &y0, int &x1, int &y1) const;
 	/// The part of GLYPH's coverage (8 bits a pixel) from (X0, Y0) to
 	/// (X0 + W, Y0 + H), in the box's coordinates, into OUT (W x H, zeroed by
-	/// the caller): stb_truetype's antialiased rasterizer, unhinted, the
-	/// same pixels whatever part is asked for.
-	void rasterize(int glyph, double sx, double sy, int x0, int y0, int w, int h, uint8_t *out) const;
+	/// the caller): stb_truetype's antialiased rasterizer, unhinted, in
+	/// tiles on a grid fixed by the glyph's box (batch 41b), so the same
+	/// pixels whatever part is asked for. False when stb_truetype's memory
+	/// could not be had (OUT then incomplete).
+	bool rasterize(int glyph, double sx, double sy, int x0, int y0, int w, int h, uint8_t *out) const;
 };
 
 /// The face for FAMILY, regular or bold; null when none was found (the
-/// bitmap font) or memory for the search could not be had (asked again next
-/// time). BOLD with only a regular file answers the regular face
+/// bitmap font) or when memory or a descriptor for the search could not be
+/// had (nothing kept: asked again next time). BOLD with only a regular file answers the regular face
 /// (Face::boldFile false: the caller simulates the weight).
 const Face *find(Family family, bool bold);
 

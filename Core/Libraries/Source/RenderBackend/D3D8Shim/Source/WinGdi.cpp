@@ -395,7 +395,9 @@ bool drawGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLORREF col
 /// coverage stb_truetype computes (unhinted, antialiased: grey edges, as
 /// ANTIALIASED_QUALITY gives) blended in, the part inside B and CLIP only;
 /// a simulated bold draws it again a pixel to the right (the larger
-/// coverage of the two). False when its coverage could not be allocated.
+/// coverage of the two). False when its coverage could not be allocated,
+/// here or in stb_truetype (batch 41b: then ExtTextOutW answers FALSE, not
+/// TRUE with the glyph left blank).
 bool drawTrueTypeGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLORREF color, const RECT *clip)
 {
 	const int g = f.tt->glyph(ch);
@@ -420,27 +422,26 @@ bool drawTrueTypeGlyph(Bitmap &b, const Font &f, uint32_t ch, int x, int y, COLO
 	if (left >= right || top >= bottom)
 		return true;
 	const int w = int(right - left), h = int(bottom - top);
-	std::vector<uint8_t> coverage, shifted;
+	// The window in the glyph's own coordinates (the pen at 0, the baseline
+	// at 0); a simulated bold's a column wider to the left (the glyph a
+	// pixel to the right: column px takes the larger of px and px - 1).
+	const int wx = int(left - x), wy = int(top - baseline), cw = w + extra;
+	std::vector<uint8_t> coverage;
 	try
 	{
-		coverage.assign(size_t(w) * size_t(h), 0);
-		if (extra)
-			shifted.assign(size_t(w) * size_t(h), 0);
+		coverage.assign(size_t(cw) * size_t(h), 0);
 	}
 	catch (const std::bad_alloc &)
 	{
 		return false;
 	}
-	// The window in the glyph's own coordinates (the pen at 0, the baseline at 0).
-	const int wx = int(left - x), wy = int(top - baseline);
-	f.tt->rasterize(g, f.sx, f.sy, wx, wy, w, h, coverage.data());
-	if (extra)
-		f.tt->rasterize(g, f.sx, f.sy, wx - 1, wy, w, h, shifted.data());
+	if (!f.tt->rasterize(g, f.sx, f.sy, wx - extra, wy, cw, h, coverage.data()))
+		return false;
 	for (int py = 0; py < h; ++py)
 		for (int px = 0; px < w; ++px)
 		{
-			const size_t i = size_t(py) * size_t(w) + size_t(px);
-			const uint8_t c = extra ? std::max(coverage[i], shifted[i]) : coverage[i];
+			const uint8_t *row = coverage.data() + size_t(py) * size_t(cw);
+			const uint8_t c = extra ? std::max(row[px + 1], row[px]) : row[px];
 			if (c)
 				blend(b, int(left) + px, int(top) + py, color, c / 255.0, clip);
 		}

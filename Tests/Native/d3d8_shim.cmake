@@ -161,8 +161,12 @@ if(TARGET rts_d3d8_shim)
  # font without it.
  find_path(RTS_NATIVE_TEST_FONT_DIR LiberationSans-Regular.ttf
   PATHS /usr/share/fonts /usr/local/share/fonts /opt/homebrew/share/fonts
-  PATH_SUFFIXES liberation liberation2 liberation-fonts liberation-sans truetype/liberation truetype/liberation2 TTF truetype
+  PATH_SUFFIXES liberation2 truetype/liberation2 liberation liberation-fonts liberation-sans truetype/liberation TTF truetype
   NO_DEFAULT_PATH DOC "a directory of the Liberation 2.x fonts for the native TrueType tests")
+ # (Liberation 2's directories first: Debian installs 1.x as fonts-liberation
+ # in truetype/liberation and 2.x as fonts-liberation2 in truetype/liberation2.
+ # The test checks the version itself: anything but 2.x exits 77, skipped
+ # with a message, since its numbers are 2.1.5's; batch 41b.)
  if(RTS_NATIVE_TEST_FONT_DIR AND NOT (EXISTS ${RTS_NATIVE_TEST_FONT_DIR}/LiberationSans-Bold.ttf
    AND EXISTS ${RTS_NATIVE_TEST_FONT_DIR}/LiberationSerif-Regular.ttf AND EXISTS ${RTS_NATIVE_TEST_FONT_DIR}/LiberationMono-Regular.ttf))
   message(STATUS "Native TrueType tests: ${RTS_NATIVE_TEST_FONT_DIR} lacks Liberation Sans Bold, Serif or Mono; not registered")
@@ -178,7 +182,7 @@ if(TARGET rts_d3d8_shim)
   target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim)
   add_test(NAME native_d3d8_shim_truetype COMMAND sh -c "rm -rf \"$2\" && mkdir -p \"$2\" && exec \"$0\" \"$1\" \"$2\""
    $<TARGET_FILE:native_d3d8_shim_truetype_test> ${rts_native_test_fonts} ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_truetype)
-  set_tests_properties(native_d3d8_shim_truetype PROPERTIES TIMEOUT 120
+  set_tests_properties(native_d3d8_shim_truetype PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
   set(rts_native_font_env "RTS_NATIVE_FONT_DIR=${rts_native_test_fonts}")
  else()

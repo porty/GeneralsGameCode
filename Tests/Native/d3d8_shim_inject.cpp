@@ -49,12 +49,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+
+#include <spawn.h>
+#include <sys/wait.h>
 #include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
 
 int runInjection();
+int runFreshFontInjection(size_t n);
+
+extern char **environ;
 
 namespace
 {
@@ -214,16 +220,20 @@ struct DeviceRun
 
 using Scenario = std::function<std::string(Injector &)>;
 
-void run(const std::string &name, const Scenario &scenario)
+/// MINPOINTS: the fewest allocations the scenario's calls must make (fewer:
+/// what it means to fail is not reached).
+void run(const std::string &name, const Scenario &scenario, size_t minPoints = 1)
 {
 	const alloc_inject::Outcome o = alloc_inject::injectEach([&](Injector &inj) {
 		s_inj = &inj;
 		return scenario(inj);
 	});
-	const bool ok = o.failedRuns == 0 && o.points > 0;
+	const bool ok = o.failedRuns == 0 && o.points >= minPoints;
 	std::string line = name + ": " + std::to_string(o.points) + " allocation(s), each failed in turn";
 	if (o.points == 0)
 		line += ": FAIL: no allocation to fail (the scenario tests nothing)";
+	else if (o.points < minPoints)
+		line += ": FAIL: fewer than " + std::to_string(minPoints) + " (the allocations meant are not reached)";
 	if (o.failedRuns)
 		line += ": " + std::to_string(o.failedRuns) + " run(s) broke, first with allocation " + std::to_string(o.first)
 			+ " failing: " + o.why;
@@ -354,18 +364,120 @@ void runWin32()
 		const std::string oldDir = std::getenv("RTS_NATIVE_FONT_DIR") ? std::getenv("RTS_NATIVE_FONT_DIR") : "";
 		const bool hadDir = std::getenv("RTS_NATIVE_FONT_DIR") != nullptr;
 		setenv("RTS_NATIVE_FONT_DIR", fonts.c_str(), 1);
+		// (With fonts: the file a font of that weight gets with nothing failing.)
+		const bool haveFonts = std::getenv("RTS_NATIVE_FONT_DIR") && std::filesystem::exists(fonts + "/LiberationSans-Regular.ttf");
 		for (const int weight : { FW_NORMAL, FW_BOLD })
-			run(weight == FW_BOLD ? "CreateFontA with a new font search, bold" : "CreateFontA with a new font search", [weight](Injector &inj) {
+			run(weight == FW_BOLD ? "CreateFontA with a new font search, bold" : "CreateFontA with a new font search", [weight, haveFonts](Injector &inj) {
 				const uint32_t before = d3d8shim::gdiObjectCount();
 				d3d8shim::gdiFontSearchReset();
 				const HFONT f = inj.call([weight] {
 					return CreateFontA(-16, 0, 0, 0, weight, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
 				}, HFONT(nullptr));
-				const std::string why = f && !DeleteObject(f) ? "DeleteObject of the font failed" : "";
+				std::string why = f && !DeleteObject(f) ? "DeleteObject of the font failed" : "";
+				// The next font (nothing failing) gets the file: a failed
+				// search is not kept as "no font" (batch 41b, the review).
+				const HFONT again = CreateFontA(-16, 0, 0, 0, weight, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+				if (why.empty() && haveFonts && !d3d8shim::gdiFontFile(again))
+					why = "the next CreateFontA gets the bitmap font: the failed search was kept";
+				if (again)
+					DeleteObject(again);
 				// (The search's lists freed again: each run starts and ends without them.)
 				d3d8shim::gdiFontSearchReset();
 				return gdiLeft(before, why);
 			});
+		// The first search of a fresh process (batch 41b, the review: an
+		// allocation failure there escaped CreateFontA, and a failed file
+		// load kept the family the bitmap font's; the scenarios above reset
+		// a search already made, past its one-time state): the test run again
+		// for each allocation N, the Nth inside its first two CreateFontA
+		// calls (regular, bold) failing (runFreshFontInjection).
+		{
+			size_t points = 0, broke = 0, firstBroke = 0;
+			std::string firstWhy;
+			const bool spawnable = std::filesystem::exists("/proc/self/exe");
+			for (size_t n = 1; spawnable && n <= 4000; ++n)
+			{
+				const std::string arg = std::to_string(n);
+				char *argv[] = { const_cast<char *>("native_d3d8_shim_test"), const_cast<char *>("--inject-fresh-font"), const_cast<char *>(arg.c_str()),
+					nullptr };
+				pid_t pid = -1;
+				int status = -1;
+				if (posix_spawn(&pid, "/proc/self/exe", nullptr, nullptr, argv, environ) != 0 || waitpid(pid, &status, 0) != pid)
+				{
+					firstWhy = "the test could not be run again";
+					++broke;
+					break;
+				}
+				if (WIFEXITED(status) && WEXITSTATUS(status) == 3)
+				{
+					points = n - 1;
+					break;
+				}
+				if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0) && broke++ == 0)
+				{
+					firstBroke = n;
+					firstWhy = WIFSIGNALED(status) ? "killed by signal " + std::to_string(WTERMSIG(status)) : "exit " + std::to_string(WEXITSTATUS(status));
+				}
+			}
+			const bool ok = spawnable && broke == 0 && points > 0;
+			std::printf("%s CreateFontA's first font search in a fresh process: %zu allocation(s), each failed in turn%s\n", ok ? "ok  " : "FAIL", points,
+				!spawnable ? ": no /proc/self/exe" : broke ? (": " + std::to_string(broke) + " run(s) broke, first with allocation " + std::to_string(firstBroke)
+					+ " failing: " + firstWhy).c_str() : points == 0 ? ": no allocation to fail" : "");
+			if (!ok)
+				++s_failed;
+		}
+		// ExtTextOutW's TrueType glyphs (batch 41b, the review: a glyph
+		// stb_truetype could not build for want of memory was drawn blank and
+		// TRUE answered; the scanline of a window wider than 64 pixels was an
+		// unchecked malloc): each allocation failed in turn, the answer TRUE
+		// only with every pixel the call draws with nothing failing (16 and
+		// 100 pixels: glyphs of one tile and of several), FALSE only when an
+		// allocation failed.
+		d3d8shim::gdiFontSearchReset();
+		for (const int px : { 16, 100 })
+		{
+			const HFONT f = CreateFontA(-px, 0, 0, 0, FW_NORMAL, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial");
+			const std::string name = "ExtTextOutW of TrueType glyphs, " + std::to_string(px) + " pixels";
+			if (!d3d8shim::gdiFontFile(f))
+				std::printf("ok   %s: not run (no TrueType file: RTS_NATIVE_FONT_DIR names none)\n", name.c_str());
+			else
+			{
+				const HDC dc = CreateCompatibleDC(nullptr);
+				BITMAPINFOHEADER bi = {};
+				bi.biSize = sizeof(bi);
+				bi.biWidth = 160;
+				bi.biHeight = -120;
+				bi.biPlanes = 1;
+				bi.biBitCount = 24;
+				uint8_t *bits = nullptr;
+				const HBITMAP bm = CreateDIBSection(dc, reinterpret_cast<const BITMAPINFO *>(&bi), DIB_RGB_COLORS, reinterpret_cast<void **>(&bits), nullptr, 0);
+				const HGDIOBJ oldBm = SelectObject(dc, bm), oldFont = SelectObject(dc, f);
+				SetTextColor(dc, RGB(255, 255, 255));
+				SetBkColor(dc, RGB(0, 0, 0));
+				const size_t bytes = size_t(160 * 3) * 120;
+				const RECT all = { 0, 0, 160, 120 };
+				const wchar_t text[] = L"Wg\u00C5H";	// (W first: at 100 pixels its 93 columns, more than 64, all in the bitmap)
+				std::memset(bits, 0, bytes);
+				ExtTextOutW(dc, 2, 0, ETO_OPAQUE, &all, text, 4, nullptr);
+				const std::vector<uint8_t> reference(bits, bits + bytes);
+				run(name, [&](Injector &inj) {
+					std::memset(bits, 0, bytes);
+					const BOOL drew = inj.call([&] { return ExtTextOutW(dc, 2, 0, ETO_OPAQUE, &all, text, 4, nullptr); }, BOOL(-1));
+					if (drew == BOOL(-1))
+						return std::string();
+					if (!drew && !s_inj->fired())
+						return std::string("FALSE with no allocation failing");
+					if (drew && std::memcmp(bits, reference.data(), bytes) != 0)
+						return std::string("TRUE, but the pixels are not those drawn with nothing failing (a glyph left out)");
+					return std::string();
+				}, 12);	// stb_truetype's own allocations among them (3 or more a glyph: its outline, its flattened curves, its edges)
+				SelectObject(dc, oldFont);
+				SelectObject(dc, oldBm);
+				DeleteObject(bm);
+				DeleteDC(dc);
+			}
+			DeleteObject(f);
+		}
 		if (hadDir)
 			setenv("RTS_NATIVE_FONT_DIR", oldDir.c_str(), 1);
 		else
@@ -455,6 +567,44 @@ void runWin32()
 			}
 			return why;
 		});
+}
+
+/// One run of the fresh-process scenario (runWin32; native_d3d8_shim_test
+/// --inject-fresh-font N): this process's first two CreateFontA calls with
+/// their Nth allocation failing, then two more with nothing failing, which
+/// must get the font files (when RTS_NATIVE_FONT_DIR holds Liberation
+/// Sans). Exit 0: held; 3: the calls made fewer than N allocations; 1: broke.
+int runFreshFontInjection(size_t n)
+{
+	// (Unbuffered: LeakSanitizer ends a leaking process without flushing stdio.)
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	const char *dir = std::getenv("RTS_NATIVE_FONT_DIR");
+	const bool fonts = dir && std::filesystem::exists(std::string(dir) + "/LiberationSans-Regular.ttf")
+		&& std::filesystem::exists(std::string(dir) + "/LiberationSans-Bold.ttf");
+	const auto make = [](int weight) {
+		return CreateFontA(-16, 0, 0, 0, weight, 0, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+	};
+	HFONT regular = nullptr, bold = nullptr;
+	bool escaped = false;
+	const bool fired = alloc_inject::injectOnce(n, [&](Injector &inj) {
+		regular = inj.call([&] { return make(FW_NORMAL); }, HFONT(nullptr));
+		bold = inj.call([&] { return make(FW_BOLD); }, HFONT(nullptr));
+		escaped = inj.escaped();
+	});
+	std::string why = escaped ? "an exception left CreateFontA" : "";
+	const HFONT regular2 = make(FW_NORMAL), bold2 = make(FW_BOLD);
+	const auto file = [](HFONT f) {
+		const char *p = d3d8shim::gdiFontFile(f);
+		return std::string(p ? std::filesystem::path(p).filename().string() : "(bitmap)");
+	};
+	if (why.empty() && fonts && (file(regular2) != "LiberationSans-Regular.ttf" || file(bold2) != "LiberationSans-Bold.ttf"))
+		why = "the next fonts get " + file(regular2) + " and " + file(bold2) + ": the failure was kept";
+	for (HFONT f : { regular, bold, regular2, bold2 })
+		if (f)
+			DeleteObject(f);
+	if (!why.empty())
+		std::printf("FAIL the first font search, allocation %zu failing: %s\n", n, why.c_str());
+	return !why.empty() ? 1 : fired ? 0 : 3;
 }
 
 int runInjection()

@@ -95,6 +95,13 @@ int checkCursor();
 /// quits the engine. Frames written as w3d_menu*.png. Returns the failures.
 int checkMenu();
 
+/// The detail level's test hooks (batch 41b; before the engine's init): with
+/// RTS_W3D_TEST_GPU_RENDERER the shim's adapter names that renderer (a GPU's:
+/// the native detail level's High branch runs on llvmpipe), with
+/// RTS_W3D_TEST_CPU_MHZ that clock replaces the one cpudetect measured.
+/// Neither is read by the client: the hooks are the test driver's.
+void applyDetailHooks();
+
 /// From the main menu into a match and out again (w3d_match.cpp; the
 /// driver's init mode with RTS_W3D_MATCH=skirmish, batch 39), by pushed SDL
 /// events at the engine's window objects: SOLO PLAY, SKIRMISH, START (human

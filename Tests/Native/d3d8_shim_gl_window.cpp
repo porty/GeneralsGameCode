@@ -216,6 +216,20 @@ int main(int argc, char **argv)
 	d3d8shim::setConfig(cfg);
 	IDirect3D8 *d3d = Direct3DCreate8(D3D_SDK_VERSION);
 	check(d3d != nullptr && made.size() == 1 && !made[0].onWindow, "Direct3DCreate8: the adapter's GL device, on a hidden window of its own");
+	// The detail level's test hook (batch 41b): the GL adapter names the
+	// test's renderer, hardwareRenderer takes it for a GPU; reset, its own.
+	if (d3d)
+	{
+		D3DADAPTER_IDENTIFIER8 own, hooked, back;
+		d3d->GetAdapterIdentifier(0, 0, &own);
+		d3d8shim::setTestAdapterRenderer("NVIDIA GeForce RTX 3090/PCIe/SSE2");
+		d3d->GetAdapterIdentifier(0, 0, &hooked);
+		d3d8shim::setTestAdapterRenderer("");
+		d3d->GetAdapterIdentifier(0, 0, &back);
+		check(std::strcmp(hooked.Description, "Render backend OpenGL (NVIDIA GeForce RTX 3090/PCIe/SSE2)") == 0
+				&& d3d8shim::hardwareRenderer(hooked.Driver, hooked.Description) && std::strcmp(back.Description, own.Description) == 0,
+			fmt("setTestAdapterRenderer: the GL adapter named \"%s\", then its own \"%s\" again", hooked.Description, back.Description));
+	}
 	if (!d3d)
 		return 1;
 	D3DCAPS8 caps = {};

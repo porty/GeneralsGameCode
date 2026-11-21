@@ -3026,6 +3026,8 @@ int main(int argc, char **argv)
 			return 77;
 		}
 	}
+	// The detail level's test hooks (batch 41b; w3d_frame.h).
+	w3dframe::applyDetailHooks();
 #endif
 	// GameMain: the frame pacer, CreateGameEngine (the headless engine), init.
 	TheFramePacer = new FramePacer();

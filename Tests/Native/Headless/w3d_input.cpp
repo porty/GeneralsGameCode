@@ -57,7 +57,9 @@
 namespace d3d8shim
 {
 bool hardwareRenderer(const char *driver, const char *description);	// D3D8Shim/Shim.h
+void setTestAdapterRenderer(const char *renderer);					// D3D8Shim/Shim.h
 }
+void rtsNativeLodTestClock(Int mhz);	// the W3DShaderManager.cpp shadow (NativeShadow: w3dshadermanager-lod.append)
 
 namespace w3dframe
 {
@@ -1132,6 +1134,20 @@ void textOverlaps(GameWindow *parent, std::vector<std::string> &out, int &count)
 		}
 }
 
+void applyDetailHooks()
+{
+	if (const char *gpu = std::getenv("RTS_W3D_TEST_GPU_RENDERER"); gpu && *gpu)
+	{
+		d3d8shim::setTestAdapterRenderer(gpu);
+		std::printf("input: detail hook: the adapter named \"Render backend OpenGL (%s)\" (RTS_W3D_TEST_GPU_RENDERER)\n", gpu);
+	}
+	if (const char *mhz = std::getenv("RTS_W3D_TEST_CPU_MHZ"); mhz && *mhz)
+	{
+		rtsNativeLodTestClock(Int(std::atoi(mhz)));
+		std::printf("input: detail hook: the CPU clock measured as %d MHz (RTS_W3D_TEST_CPU_MHZ)\n", std::atoi(mhz));
+	}
+}
+
 int checkMenu()
 {
 	s_failures = 0;
@@ -1173,20 +1189,32 @@ int checkMenu()
 	// The detail level a new install is given (batch 41: the native shadow of
 	// W3DShaderManager.cpp's testMinimumRequirements): High on a GPU's GL
 	// renderer, Low on a software rasterizer (the tests' llvmpipe); the run's
-	// Options.ini is new, so the level set is the recommended one.
+	// Options.ini is new, so the level set is the recommended one. Batch 41b
+	// (the review: every test ran on llvmpipe, the High branch never): the
+	// renderer the adapter names may be the test's (RTS_W3D_TEST_GPU_RENDERER,
+	// applyDetailHooks: a GPU's), and the clock measured (RTS_W3D_TEST_CPU_MHZ:
+	// 0 as on arm64, 1200 as a low base clock); GameLOD's clock is never
+	// "really low" natively (the shell map would be turned off).
 	{
 		const w3dnative::DeviceReport report = w3dnative::deviceReport();
-		const std::string description = "Render backend OpenGL (" + report.renderer + ")";
+		const char *hook = std::getenv("RTS_W3D_TEST_GPU_RENDERER");
+		const std::string renderer = hook && *hook ? hook : report.renderer;
+		const std::string description = "Render backend OpenGL (" + renderer + ")";
 		const bool hardware = d3d8shim::hardwareRenderer("rb_gl", description.c_str());
 		const Int recommended = TheGameLODManager ? Int(TheGameLODManager->getRecommendedStaticLODLevel()) : -2;
 		const Int level = TheGameLODManager ? Int(TheGameLODManager->getStaticLODLevel()) : -2;
 		const bool expectHigh = hardware && !std::getenv("RTS_W3D_OPTIONS_INI");
-		std::printf("input: menu: detail: renderer \"%s\" (%s), recommended %d, static %d\n", report.renderer.c_str(),
+		const std::string whose = hook && *hook ? " (the test's; the device's \"" + report.renderer + "\")" : std::string();
+		std::printf("input: menu: detail: renderer \"%s\"%s (%s), recommended %d, static %d\n", renderer.c_str(), whose.c_str(),
 			hardware ? "hardware" : "software", int(recommended), int(level));
 		check(recommended == (expectHigh ? STATIC_GAME_LOD_HIGH : STATIC_GAME_LOD_LOW) && level == recommended,
 			fmt("the detail level is %s on %s's renderer, %s (recommended %d, set %d)", expectHigh ? "High" : "Low",
 				hardware ? "a GPU" : "a software rasterizer", std::getenv("RTS_W3D_OPTIONS_INI") ? "as the Options.ini given names it" : "a new install",
 				int(recommended), int(level)));
+		check(TheGameLODManager && !TheGameLODManager->isReallyLowMHz(), fmt("GameLOD's CPU clock is not \"really low\" (cpudetect's %d MHz%s)",
+			int(CPUDetectClass::Get_Processor_Speed()), std::getenv("RTS_W3D_TEST_CPU_MHZ") ? ", the test's clock in its place" : ""));
+		if (hook && *hook)
+			check(hardware, "the test's renderer (RTS_W3D_TEST_GPU_RENDERER) is a GPU's: the High branch is what runs");
 	}
 	check(TheShell && TheShell->isShellActive() && topIs("MainMenu.wnd") && drawables > 50 && motion > 1.0,
 		"the shell is active with the main menu on top, the shell map's battle drawn and moving behind it");

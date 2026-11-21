@@ -319,6 +319,13 @@ void testAdapter()
 		const std::string what = "hardwareRenderer: GPUs' GL renderers hardware, llvmpipe / softpipe / swrast / zink-on-llvmpipe and the software "
 			"device not (" + std::to_string(wrong) + " wrong" + (wrong ? ", first " + first : std::string()) + ")";
 		check(wrong == 0, what.c_str());
+		// The test renderer (batch 41b) names the OpenGL device's renderer
+		// only: the software device's identifier is unchanged.
+		d3d8shim::setTestAdapterRenderer("NVIDIA GeForce RTX 3090/PCIe/SSE2");
+		D3DADAPTER_IDENTIFIER8 hooked;
+		const bool same = d3d->GetAdapterIdentifier(0, 0, &hooked) == D3D_OK && std::strcmp(hooked.Description, id.Description) == 0;
+		d3d8shim::setTestAdapterRenderer(nullptr);
+		check(same, "setTestAdapterRenderer leaves the software device's description");
 	}
 	check(d3d->GetAdapterModeCount(0) == 3 && d3d->GetAdapterModeCount(1) == 0, "GetAdapterModeCount: the configured modes; 0 for adapter 1");
 	D3DDISPLAYMODE m;

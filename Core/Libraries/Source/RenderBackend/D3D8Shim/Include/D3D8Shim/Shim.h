@@ -130,4 +130,12 @@ void fillCaps(const rb::Caps &caps, UINT adapter, D3DCAPS8 &out);
 /// level's chipset class (the native shadow of W3DShaderManager.cpp).
 bool hardwareRenderer(const char *driver, const char *description);
 
+/// For tests only (batch 41b: the W3D test driver's RTS_W3D_TEST_GPU_RENDERER,
+/// so that the native detail level's High branch runs on llvmpipe): the
+/// OpenGL device's GetAdapterIdentifier names RENDERER ("Render backend
+/// OpenGL (RENDERER)", at most 199 bytes of it) in place of its own; null or
+/// empty: its own again. Other devices are not affected. Nothing in the
+/// client calls it.
+void setTestAdapterRenderer(const char *renderer);
+
 } // namespace d3d8shim

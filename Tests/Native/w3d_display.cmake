@@ -37,7 +37,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  set(rts_w3d_test_vars RTS_W3D_MATCH RTS_W3D_MATCH_LOGIC_FRAMES RTS_W3D_MATCH_FACTIONS RTS_W3D_MATCH_STARTS RTS_W3D_MATCH_SEED
   RTS_W3D_MATCH_DROP RTS_W3D_MATCH_STOP_ON_FAILURE RTS_W3D_MATCH_LOCKSTEP RTS_W3D_MATCH_CLIENT_FRAMES RTS_W3D_MATCH_FIRST_FRAME
   RTS_W3D_MATCH_CRC_FILE RTS_W3D_MATCH_WINDOW RTS_W3D_OPTIONS_INI RTS_W3D_SHOWN_WINDOW RTS_W3D_MINIMIZE_AT RTS_W3D_FRAME_REFERENCE
-  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES RTS_NATIVE_FONT_DIR RTS_NATIVE_FONT)
+  RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES RTS_NATIVE_FONT_DIR RTS_NATIVE_FONT
+  RTS_W3D_TEST_GPU_RENDERER RTS_W3D_TEST_CPU_MHZ RTS_W3D_MATCH_DETAIL)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -203,6 +204,26 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_tests_properties(native_retail_${game}_w3d_menu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   rts_w3d_test_env(native_retail_${game}_w3d_menu)
+  # The same as a new install on a GPU (batch 41b, the review of batch 41:
+  # every test runs on llvmpipe, so the native detail level's High branch
+  # never ran): the shim's adapter names an NVIDIA GPU's renderer
+  # (RTS_W3D_TEST_GPU_RENDERER, a hook of the test driver's only) and the CPU
+  # clock is measured as 0 (Zero Hour: what cpudetect gives on arm64) or
+  # 1200 MHz (Generals: a low base clock, under every High preset's); the
+  # level must be High, the shell map on (checkMenu), the whole menu run at
+  # High on llvmpipe.
+  if(game STREQUAL "zh")
+   set(rts_test_clock 0)
+  else()
+   set(rts_test_clock 1200)
+  endif()
+  set(rts_test_gpu "RTS_W3D_TEST_GPU_RENDERER=NVIDIA GeForce RTX 3090/PCIe/SSE2")
+  add_test(NAME native_retail_${game}_w3d_menu_gpu
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_menu_gpu init --frames 300)
+  set_tests_properties(native_retail_${game}_w3d_menu_gpu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  rts_w3d_test_env(native_retail_${game}_w3d_menu_gpu "${rts_test_gpu}" RTS_W3D_TEST_CPU_MHZ=${rts_test_clock})
   # From the main menu into a skirmish and out again (batch 39;
   # Headless/w3d_match.cpp, checkMatch): the init mode, then SOLO PLAY,
   # SKIRMISH, the setup's factions, start positions and seed (batch 39b: one
@@ -231,6 +252,19 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
    rts_w3d_test_env(native_retail_${game}_w3d_match_${variant} RTS_W3D_MATCH=skirmish ${match_env})
   endforeach()
+  # A skirmish at High detail (batch 41b, the review: the shadow volumes,
+  # drawn from High up, cast every caster to HLodClass, two downcasts UBSan
+  # reports; W3DVolumetricShadow.cpp's native shadow fixes them): the USA
+  # match of 1800 logic frames, High as a new install on a GPU gets it (the
+  # hooks above), the level checked (RTS_W3D_MATCH_DETAIL); clean under the
+  # sanitizers like the others.
+  add_test(NAME native_retail_${game}_w3d_match_high
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_match_high init --frames 300)
+  set_tests_properties(native_retail_${game}_w3d_match_high PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  rts_w3d_test_env(native_retail_${game}_w3d_match_high RTS_W3D_MATCH=skirmish RTS_W3D_MATCH_FACTIONS=USA,China RTS_W3D_MATCH_STARTS=0,1
+   RTS_W3D_MATCH_SEED=1001 RTS_W3D_MATCH_LOGIC_FRAMES=1800 "${rts_test_gpu}" RTS_W3D_MATCH_DETAIL=High)
   if(game STREQUAL "zh")
    # The setup's own random factions, start positions and seed (a smoke run:
    # every check holds for any of them), 900 logic frames.

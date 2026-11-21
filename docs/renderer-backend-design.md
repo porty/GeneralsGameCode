@@ -2857,7 +2857,7 @@ shadow of `testMinimumRequirements` (W3DShaderManager.cpp; the
 recommendation's only input) maps an unknown chipset on a GPU's GL device
 (the shim's `hardwareRenderer`: the renderer string no software
 rasterizer's) to DC_GENERIC_PIXEL_SHADER_2_0 and an unclassified CPU to the
-presets' Pentium 4 at its measured clock; `getChipset` itself is
+presets' Pentium 4, its clock at least 3000 MHz when unclassified or unmeasured (batch 41b: the measured one failed the presets below 1410 MHz and on arm64's 0); `getChipset` itself is
 unchanged. On this machine's RTX 3090: High (both halves are needed: with
 the chipset alone, Low); on llvmpipe: Low; an Options.ini naming a level
 keeps it (the engine's rule: the recommendation is written only when the

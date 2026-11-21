@@ -46,6 +46,9 @@
 //                               and the commands' logic frames written there
 //   RTS_W3D_MATCH_WINDOW=WxH    the window made that size (the back buffer
 //                               stretched over it)
+//   RTS_W3D_MATCH_DETAIL=NAME   the static detail level the run must have
+//                               (batch 41b: High; with the driver's detail
+//                               hooks, w3d_frame.h applyDetailHooks)
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -55,6 +58,7 @@
 
 #include "Common/CRCDebug.h"
 #include "Common/GameEngine.h"
+#include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/LegacyUnicode.h"
 #include "Common/MapObject.h"
@@ -1219,6 +1223,17 @@ int checkMatchBody(const char *kind)
 		if (const char *size = std::getenv("RTS_W3D_MATCH_WINDOW"))
 			check(fmt("%dx%d", pw, ph) == size && (pw != width || ph != height),
 				fmt("the back buffer is stretched over a window of another size (%s)", size));
+	}
+	// RTS_W3D_MATCH_DETAIL=NAME (batch 41b): the static detail level the run
+	// has (GameLOD's name: Low, Medium, High, VeryHigh): the High match a new
+	// install on a GPU gets (the shadow volumes and the rest of High's work).
+	if (const std::string detail = envString("RTS_W3D_MATCH_DETAIL"); !detail.empty())
+	{
+		const StaticGameLODLevel level = TheGameLODManager ? TheGameLODManager->getStaticLODLevel() : STATIC_GAME_LOD_UNKNOWN;
+		const std::string name = TheGameLODManager && level >= STATIC_GAME_LOD_FIRST && level <= STATIC_GAME_LOD_LAST
+			? TheGameLODManager->getStaticGameLODLevelName(level) : "none";
+		check(name == detail, fmt("the static detail level is %s (%s; shadow volumes %d, shadow decals %d)", detail.c_str(), name.c_str(),
+			int(TheGlobalData->m_useShadowVolumes), int(TheGlobalData->m_useShadowDecals)));
 	}
 	pushFocus();
 	frames(2);

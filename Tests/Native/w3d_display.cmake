@@ -429,6 +429,20 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;${rts_w3d_client_env}"
   FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
  rts_w3d_test_env(native_retail_zh_w3d_frame_no_gl RTS_W3D_ANY_DRIVER=1)
+ # The shroud pin's conditions (engine_main.cpp, shroudPinAllows; batch 39c,
+ # the review of 39b: no run raises its message in the states it must
+ # refuse), each changed alone; no data, every build type.
+ foreach(game ${rts_w3d_games})
+  if(game STREQUAL "zh")
+   set(suffix "")
+  else()
+   set(suffix "_generals")
+  endif()
+  add_test(NAME native_${game}_w3d_engine_pin_selftest COMMAND native_w3d_engine${suffix} --pin-self-test)
+  set_tests_properties(native_${game}_w3d_engine_pin_selftest PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "engine: FAIL"
+   PASS_REGULAR_EXPRESSION "engine: PASS the shroud pin's self-test")
+  rts_w3d_test_env(native_${game}_w3d_engine_pin_selftest)
+ endforeach()
  # The pinning itself (batch 39c, the review of 39b): every variable the W3D
  # engine can read pinned by every test that runs it (tools/w3d_env_pinned.py
  # over the sources and ctest's test list), and a run with RTS_W3D_ANY_DRIVER,

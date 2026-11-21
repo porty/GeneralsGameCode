@@ -406,6 +406,57 @@ std::map<UnsignedInt, int> s_shellMapFrames;	///< logic frame -> allowed asserti
 std::map<std::string, int> s_shellMapLoopers;	///< "template id N" -> its state machine loops
 
 #if defined(RTS_NATIVE_W3D_CLIENT)
+/// The shroud pin's decision (batch 39b's conditions, a function since 39c
+/// so that each is tested, shroudPinSelfTest): MESSAGE (the assertion's,
+/// "ASSERTION FAILURE: " stripped when present) is W3DShroud::init's exactly,
+/// raised while a map loads (LOADING) in game mode GAME_SHELL, with fewer
+/// than LEFT (the matches checkMatch left) allowed before (ALLOWED).
+bool shroudPinAllows(const char *message, bool loading, GameMode mode, int allowed, int left)
+{
+	const char *text = std::strstr(message, "ASSERTION FAILURE: ");
+	text = text ? text + std::strlen("ASSERTION FAILURE: ") : message;
+	return std::strcmp(text, kShellMapAssertions[2]) == 0 && loading && mode == GAME_SHELL && allowed < left;
+}
+
+/// shroudPinAllows against the states it must allow and refuse, one
+/// condition changed at a time (batch 39c, the review of 39b: the self-tests
+/// of 39b refused only what the batch 39 pin refused too, so none failed on
+/// it; no run raises the message in the other states). Failures counted.
+int shroudPinSelfTest()
+{
+	struct Case
+	{
+		const char *message;
+		bool loading;
+		GameMode mode;
+		int allowed, left;
+		bool allow;
+		const char *what;
+	};
+	const std::string exact = std::string("ASSERTION FAILURE: ") + kShellMapAssertions[2];
+	const std::string longer = exact + " (and more)";
+	const Case cases[] = {
+		{ exact.c_str(), true, GAME_SHELL, 0, 1, true, "W3DShroud::init's message, the shell map loading, the first of one match left" },
+		{ kShellMapAssertions[2], true, GAME_SHELL, 1, 2, true, "the message without the prefix, the second of two matches left" },
+		{ longer.c_str(), true, GAME_SHELL, 0, 1, false, "the message with more after it (the pin is exact, not a substring)" },
+		{ "ASSERTION FAILURE: ReAcquire of existing shroud texture", true, GAME_SHELL, 0, 1, false,
+			"ReAcquireResources' message (another site)" },
+		{ exact.c_str(), false, GAME_SHELL, 0, 1, false, "outside a map's load" },
+		{ exact.c_str(), true, GAME_SKIRMISH, 0, 1, false, "a skirmish's map loading, not the shell map's" },
+		{ exact.c_str(), true, GAME_SINGLE_PLAYER, 0, 1, false, "a mission's map loading" },
+		{ exact.c_str(), true, GAME_SHELL, 1, 1, false, "a second one for one match left" },
+		{ exact.c_str(), true, GAME_SHELL, 0, 0, false, "no match left" },
+	};
+	int failures = 0;
+	for (const Case &c : cases)
+	{
+		const bool got = shroudPinAllows(c.message, c.loading, c.mode, c.allowed, c.left);
+		std::printf("engine: %s the shroud pin %s: %s\n", got == c.allow ? "ok   " : "FAIL:", c.allow ? "allows" : "refuses", c.what);
+		failures += got == c.allow ? 0 : 1;
+	}
+	return failures;
+}
+
 bool samePos(const Coord3D &a, const Coord3D &b)
 {
 	return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -492,8 +543,7 @@ bool shellMapPin(const char *message)
 		const char *text = std::strstr(message, "ASSERTION FAILURE: ");
 		text = text ? text + std::strlen("ASSERTION FAILURE: ") : message;
 		const int left = w3dframe::matchesLeft();
-		if (std::strcmp(text, kShellMapAssertions[2]) != 0 || !TheGameLogic->isLoadingMap()
-			|| TheGameLogic->getGameMode() != GAME_SHELL || s_shellMapShroud >= left)
+		if (!shroudPinAllows(message, TheGameLogic->isLoadingMap(), TheGameLogic->getGameMode(), s_shellMapShroud, left))
 		{
 			std::printf("engine: shell map: frame %u: the shroud assertion not traced: \"%s\" (loading a map %d, game mode %d, "
 				"%d allowed before for %d match(es) left)\n", frame, text, int(TheGameLogic->isLoadingMap()),
@@ -2586,6 +2636,16 @@ int main(int argc, char **argv)
 	std::vector<std::string> extra;
 	for (int i = 1; i < argc; ++i)
 	{
+#if defined(RTS_NATIVE_W3D_CLIENT)
+		// --pin-self-test: the shroud pin's conditions alone (no engine, no
+		// data; release builds too), batch 39c.
+		if (std::strcmp(argv[i], "--pin-self-test") == 0)
+		{
+			const int failures = shroudPinSelfTest();
+			std::printf("engine: %s the shroud pin's self-test (%d failure(s))\n", failures ? "FAIL:" : "PASS", failures);
+			return failures ? 1 : 0;
+		}
+#endif
 		if (std::strcmp(argv[i], "--run") == 0)
 			run = true;
 		else if (std::strcmp(argv[i], "--map") == 0)
@@ -3135,7 +3195,9 @@ int main(int argc, char **argv)
 			std::printf("engine: %s the shell map pins refuse the state machine's assertion outside any unit's update\n", refused ? "ok   " : "FAIL:");
 			frameFailures += refused ? 0 : 1;
 			// The shroud's pin (batch 39b): W3DShroud.cpp's other site, and the
-			// init's own message outside the shell map's load, are refused.
+			// init's own message outside the shell map's load, are refused
+			// through the handler; each condition alone: shroudPinSelfTest
+			// (--pin-self-test, native_w3d_engine_pin_selftest).
 			for (const char *other : { "ASSERTION FAILURE: ReAcquire of existing shroud texture",
 					 "ASSERTION FAILURE: ReAcquire of existing shroud textures" })
 			{

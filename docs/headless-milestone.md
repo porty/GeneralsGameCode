@@ -7736,7 +7736,7 @@ finding is fixed here, each with a check that failed on the old code
 
 ### Test strength
 
-Each new check failed on the old code first (proof logs: wide-text-base,
+Each new check failed on the old code first but the shroud pin's self-tests (they passed on batch 39 too; batch 39c) (proof logs: wide-text-base,
 d3d8_shim_win32-oldgdi, fatal_signal-old, exports-old, sdl3-input-old,
 wide-text-oldformat, launcher-old-exit139, det-nolockstep; the match
 tests' old failures are Fable's: 7 of 7, and the training check passing
@@ -7820,3 +7820,257 @@ three runs (about 6 minutes).
   stay computed from Arial's usWinAscent / usWinDescent.
 - The two engine leaks and the shroud's double initialization are for an
   upstream report (above); `AIStateMachine::clear` is logic code.
+
+## Batch 39c: the review fixes for batch 39b (2026-11-21)
+
+On the worktree branch `t3/fix-39b-reviews`, from 74ae16ceb
+(`port/64bit-review-fixes` with batch 39b merged). Fable 5.2 and Astra
+reviewed batch 39b; each finding below was reproduced by its reviewer and
+is fixed here with a check that fails on the old code (logs in the
+worktree's build/b39c-runs/proof). Written beside a TrueType font batch in
+another worktree: this section is the batch's only documentation (with
+one-line fixes in the 39b record and the handoff). Not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 589dfa6e7 | lsan_expect.py: a skip stays 77; the tables of several processes summed; `native_lsan_expect_selftest` |
+| 07f1a07b6 | FatalSignal: no report write can block; `native_fatal_signal`'s pipe-race |
+| e88b0347c | gdi_reference_compare.py: whole keys, every line compared; the self-test perturbs spaced faces |
+| 51ac02fa4 | Native shadows: MSVC's wide printf formatted natively (`rtsNativeVswprintf`), LocalFile's writeFormat through it |
+| 00244f0e2 | W3D tests: `RTS_W3D_ANY_DRIVER` and the engine's other variables pinned; offscreen and llvmpipe over the environment's; `native_w3d_env_pinned`, `native_retail_zh_w3d_env_pinned` |
+| 6b701d808, d3f8b355f | The shroud pin's decision a function, each condition tested (`--pin-self-test`) |
+| 5522a6b6c | checkMatch: stillness in logic frames; the factions checked in the running game; `_drop_faction` |
+| 166602777 | Comments and counts (the fixed-pitch faces' users, the export count), the handoff |
+| (docs) | This record |
+
+### The findings and their fixes
+
+1. **The fatal-signal watchdog could hang.** `poll(POLLOUT)` on a pipe
+   reserves nothing: another writer can fill it between the answer and the
+   write, and the blocking write then waits for ever; the watchdog's own
+   message went the same way (poll, then a blocking write), so its one
+   alarm ended nothing. O_NONBLOCK is a flag of the open file description,
+   which stderr shares with the shell and the launcher (setting it on fd 2
+   would make their writes fail with EAGAIN), so the report opens one of
+   its own: `open("/proc/self/fd/2", O_WRONLY | O_NONBLOCK | O_NOCTTY)` for
+   a pipe, FIFO or character device (a pipe or FIFO without a reader
+   refuses with ENXIO: no output, no SIGPIPE); a socket (which cannot be
+   opened so) is written with `send(MSG_DONTWAIT | MSG_NOSIGNAL)`; a regular
+   file keeps fd 2 (its own description would write over the file from
+   offset 0; storage does not wait for a reader). `open`, `fstat`, `send`,
+   `close` are async-signal-safe, so this adds nothing outside POSIX's
+   list; re-arming the alarm was not chosen because SIGALRM is
+   process-directed (any thread may take it, so it need not interrupt the
+   reporting thread's write) and a timer aimed at a thread needs
+   `timer_create`, not on the list. Every write is one attempt (EAGAIN:
+   wait with poll), the deadline checked on every turn (a ready poll
+   followed by EAGAIN repeats until it); the watchdog writes one
+   non-waiting attempt, and none where only the shared blocking descriptor
+   is left (no /proc: then the writes are bounded by the watchdog alone,
+   which no longer writes there). The symbol names, which
+   `backtrace_symbols_fd` wrote to fd 2 itself, are written by the same
+   bounded writer (dladdr per frame, its format: "FILE(SYMBOL+0xN)
+   [0xADDRESS]"; client_signal.sh's GameMain checks unchanged). The marker
+   file opens with O_NONBLOCK (a FIFO there does not wait for a reader).
+   `native_fatal_signal`'s pipe-race: the test links with
+   `-Wl,--wrap=poll`; its wrapper, armed in the case's child, empties the
+   pipe before the real `poll` and fills it through another (non-blocking)
+   description after a ready answer, as another writer would. Old code:
+   hung (killed after 30 s); now SIGABRT after 1.0 s (the writes' deadline,
+   half the watchdog's 2 s). Hand mutants: no deadline check per turn, and
+   fd 2 itself instead of the own description: killed (both end at 2.0 s,
+   by the watchdog: it no longer hangs either).
+2. **The GDI comparer collapsed spaced faces.** Keys such as "Times New
+   Roman|12|0|0" were split on whitespace: of 5040 metric lines 3228 were
+   compared, and a changed Courier New 12-point advance passed. Lines are
+   parsed as `KIND FACE|POINTS|BOLD|GENERALS VALUES` (gdi_text_reference.cpp's
+   `"%s|%d|%d|%d"`; a face never holds '|'); a line of a compared kind that
+   does not parse, or a key seen twice, fails; without `--faces` the
+   compared count must equal the reference's line count. The self-test
+   needs all 5040 compared, then changes Arial 12's and Courier New 12's
+   'A' advance and a Times New Roman 12 bold string's width: exactly three
+   differences, and without `--expect-diff` the comparison must fail
+   naming the three lines. The old comparer: 3228 compared, the
+   Courier-only change passed (proof/gdi-courier-only.log).
+3. **"Stationary for 15 frames" counted engine frames.** The logic is
+   paced apart from the client (FramePacer: an engine frame without a logic
+   frame), so 15 observations could fall within fewer logic frames.
+   `StillCount` counts a logic frame only when the frame number moved and
+   the position did not; checkMatch's self-test feeds it 40 observations of
+   one logic frame (0 still), a unit moving every logic frame seen 20 times
+   each (never still) and 16 logic frames at one point (15). Hand mutant
+   (the engine-frame count): the three self-test checks fail, and in the
+   USA match it declared the dozer still after 14 logic frames (frames 1016
+   to 1030, proof/run-enginecount.log); now 15 (977 to 992 in the GLA
+   match).
+4. **lsan_expect.py turned a skip into a failure and kept one table.**
+   A command's 77 is returned before any judging; the "Suppressions used"
+   tables of several processes (the driver's and the engine's) are summed
+   per template. `native_lsan_expect_selftest` runs it over synthetic
+   output: a skip, two tables summed (and either alone failing), exact,
+   other, unused and unexpected counts, a command failing with 3. Old
+   script: 4 of 9 cases failed (skip gave 1, the sum's expectation failed,
+   either table alone passed).
+5. **LocalFile::writeFormat (wide) left the format to glibc.**
+   `writeFormat(L"%s", L"Hello")` wrote 2 bytes (Windows 10). Its
+   `vswprintf` goes through `rtsNativeVswprintf` (shadow
+   localfile-writeformat-va); `native_wide_text` writes "%s" of L"Hello"
+   (10 bytes) and "%ls|%c|%d|%hs|%S|%lS" (U+1F600 as a pair: 26 bytes),
+   compared byte for byte (old: 2 bytes, then -1).
+6. **Narrow arguments of a wide format.** glibc converts the argument of
+   `%s` (MSVC's `%hs` / `%S`, rewritten in 39b) with mbrtowc in the C
+   locale (the engine never calls setlocale), which refuses every byte from
+   0x80: `format(L"%hs", "caf\xE9.map")` failed and left the string as it
+   was (LANAPI.cpp:784 and LANAPICallbacks.cpp:170's map name, both games'
+   GameState.cpp:1315 save label). Windows' CRT is in the C locale too,
+   where mbtowc zero-extends a byte (ISO 8859-1: U+0000-U+00FF; the C
+   locale does not use the ANSI code page, so 0x80-0x9F are U+0080-U+009F
+   on Windows as here, not cp1252's euro sign and quotes). The 39b rewriter
+   is replaced by `rtsNativeVswprintf` (appended to UnicodeString.cpp; used
+   by `format_va`, InGameUI's two calls and LocalFile): it formats every
+   string and character conversion itself as MSVC's printf does (`%s`
+   wide unless `h`; `%S` narrow unless `l` or `w`, 39b made `%lS` / `%wS`
+   narrow and printed 'w' for L"wide"; the same for `c` / `C`; a NULL
+   string "(null)", cut by a precision where glibc prints nothing below 6;
+   a narrow precision counts bytes; the '0' flag pads a string with zeros,
+   as MSVC's output.c does), and hands each number, pointer and `%n` to
+   the C library alone with MSVC's length modifiers translated (I64 -> ll,
+   I32 -> none, I -> z). `native_wide_text`: every specifier and length
+   (`%s %ls %ws %hs %S %hS %lS %wS`, the `c` / `C` forms), bytes 80 9F A0 FF
+   and E9, NULL strings, widths, precisions, '*', zero padding, and
+   numbers among them (old shadow: 7 of the 7 new format checks fail).
+   Hand mutants: a narrow byte sign-extended, `%lS` narrow, glibc's NULL
+   rule, no zero padding: all killed. Not verified against a Windows run:
+   the expectations are MSVC's documented / VC6 CRT behaviour (the zero
+   padding of a string is VC6 output.c's).
+7. **The shroud pin's self-tests killed nothing.** They refused what the
+   batch 39 pin refused too (the other site's message, the message outside
+   a load), so neither the exact match nor the game mode nor the count was
+   tested, contrary to the 39b record (corrected there). The decision is
+   `shroudPinAllows(message, loading, mode, allowed, left)`;
+   `native_w3d_engine --pin-self-test` (and `_generals`; no engine, no
+   data, release builds too: `native_{zh,generals}_w3d_engine_pin_selftest`)
+   checks nine states, one condition changed at a time. Mutants: batch 39's
+   condition (5 cases fail), a substring match (1), no game mode (2), no
+   count (2), no load (1): all killed. The in-run self-tests stay.
+8. **RTS_W3D_ANY_DRIVER was not pinned.** Exported in the shell it gave
+   the W3D tests the environment's video driver. The pinned list
+   (`rts_w3d_test_vars`) now holds it and every other variable the W3D
+   engine can read (`RTS_ASSET_BASELINE_RECORD`, `RTS_ISOLATION_TEST_WRITE`,
+   `RTS_ASSERT_POLICY`, `RTS_ASSERT_BACKTRACE`, `RTS_CRC_DUMP_*`,
+   `RTS_REPLAY_CRC_LOG`, `RTS_PRINT_LAUNCH_BONES`, `RTS_NATIVE_AUDIO`,
+   `RTS_NATIVE_CURSOR`, `RTS_D3D8_SHIM_BUDGET_MIB`, `RTS_REGISTRY_FILE`);
+   not pinned, with the reason in tools/w3d_env_pinned.py: HOME, XDG_*,
+   TMPDIR (the driver points them into the run directory), PATH, USER,
+   the install's `RTS_RETAIL_*_DIR`, `RTS_HEADLESS_ISOLATION` (retail.sh's
+   switch), the driver's own `RTS_HEADLESS_RUN_DIR`, SDL_VIDEO_DRIVER and
+   the EGL vendor file (createWindow's). createWindow now sets
+   SDL_VIDEO_DRIVER=offscreen, LIBGL_ALWAYS_SOFTWARE, GALLIUM_DRIVER=llvmpipe
+   and the Mesa EGL vendor over the environment's unless
+   `RTS_W3D_ANY_DRIVER` (39b: only where unset), and prints the video
+   driver. `native_w3d_env_pinned` takes the names from the sources the
+   W3D engine is built from (every literal getenv / envString / envNumber;
+   the client's own main excluded) and checks every test whose command runs
+   a W3D engine (`ctest --show-only=json-v1`: 26 in the ASan tree, 28 at
+   -O2) pins each; on 74ae16ceb's configuration it fails 25 tests.
+   `native_retail_zh_w3d_env_pinned` exports `RTS_W3D_ANY_DRIVER=1`,
+   `SDL_VIDEO_DRIVER=dummy` and `GALLIUM_DRIVER=softpipe` (the test's
+   ENVIRONMENT, as a shell would) and runs w3d_frame_300's skirmish: it must
+   run on the offscreen driver and llvmpipe and pass its frame check.
+   Without the pinning: "the engine saw RTS_W3D_ANY_DRIVER", the dummy
+   driver, no GL window; with 39b's createWindow (`setenv(..., 0)`): the
+   dummy driver again.
+9. **The faction was checked before START only.** playSkirmish checks the
+   running game: the local player's template is the requested one, and the
+   one computer player of a playable side (the map's civilians are a
+   computer player too) plays the AI's. The mutant `RTS_W3D_MATCH_DROP=
+   faction` picks another faction in the human's box after the setup's
+   check; `native_retail_zh_w3d_match_drop_faction` passes only when the
+   check fails ("plays USA (FactionAmerica; its template FactionChina)").
+   39b's checkMatch with the same perturbation passed the whole match
+   (proof/run-39b-faction.log, exit 0).
+10. **Nits.** The comments of WinGdi.cpp and d3d8_shim_win32.cpp (and the
+    39b record) named the fixed-pitch faces' users wrongly: Courier is
+    InGameUI's military captions and GraphDraw's text, FixedSys
+    W3DDisplay's debug and benchmark text. The exported-symbol count before
+    the version script: 68,130 (39b's proof log, the GCC ASan tree;
+    client_exports.map said 68,101); today's ASan tree 68,167 before and
+    65,090 after, the -O2 tree 37,432 and 35,496. The handoff said 39b was
+    not pushed or merged: it is merged (74ae16ceb) and pushed to `me`.
+
+### Test strength
+
+Every fix's new check failed on the old code (or, for the scripts, on the
+old script) before the fix: pipe-race hung (fatal-old-rel.log); the old
+comparer compared 3228 lines and passed a Courier New change
+(gdi-old.log, gdi-courier-only.log); the old lsan_expect.py failed 4 of 9
+cases (lsan-old.log); the 39b shadows failed 10 checks of native_wide_text
+(wide-old-us.log; wide-old-lf.log: LocalFile's 3); the checker failed 25
+tests of 74ae16ceb's configuration (env-pinned-old.log) and the run with
+the variables exported failed without the pinning and with 39b's
+createWindow (envpin-unpinned.log, envpin-overwrite0.log); batch 39's pin
+failed 5 of the 9 pin cases (pin-b39.log); the engine-frame stillness
+count failed its self-test and passed 14 logic frames in the match
+(run-enginecount.log); 39b's checkMatch passed a game started as China
+(run-39b-faction.log). Old-code and mutant executables were scratch links
+(build/b39c-runs/mutant.sh). Hand mutants, all killed: FatalSignal 2,
+rtsNativeVswprintf 4, the pin's conditions 4, stillness 1, the faction
+mutant (a registered test). The four mutation scripts' patterns: `--check`
+0 wrong (d3d8_shim 208, gl_backend 154, render_backend 37, ww3d2_native
+24; WinGdi.cpp's comment moved lines only).
+
+### Windows text
+
+Changed for Windows: nothing. The code is in native-only files
+(W3DNativeDevice's FatalSignal and client_exports.map, the D3D8 shim's
+WinGdi.cpp comment), native shadow patches (UnicodeString.cpp,
+LocalFile.cpp, both InGameUI.cpp: the originals unchanged), Tests/Native
+and docs. Checked with the snapshot method: every unit of the main
+checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel` release),
+preprocessed (`-E -P`, `__TIME__` and `__DATE__` fixed) with the source
+root swapped once for a `git archive` of 74ae16ceb and once for this
+worktree at d3f8b355f (the final source), the roots replaced before
+hashing: debug 2035 units, release 2035, none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three runs)
+in trees made from the presets with batch 37's options at d3f8b355f, at
+most two at a time, each deleted after its run; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j6`;
+HOME, XDG_* and TMPDIR in build/b39c-runs/home; the retail installs named
+by `RTS_RETAIL_*_DIR` and only read. The label `display` is left out.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 188 of 188 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 188 of 188 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 199 of 199 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 145 of 145 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 96 of 96 | 0 | 0 |
+
+Six tests more than 39b in the sanitizer trees and the -O2 GL tree
+(`native_lsan_expect_selftest`, `native_w3d_env_pinned`,
+`native_retail_zh_w3d_env_pinned`, `native_{zh,generals}_w3d_engine_pin_selftest`,
+`native_retail_zh_w3d_match_drop_faction`); one more with GL off and in
+the default tree (`native_lsan_expect_selftest`). The -O2 tree's first
+matrix, run beside the ASan tree's, failed
+`native_retail_generals_w3d_frame`'s arrow-key scroll check once (the
+wall-clock paced scroll still moving after the release, as in batches 40
+and 39b); that test then passed three times alone and the whole matrix
+199 of 199 run alone.
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- Not verified on Windows: MSVC's wide printf behaviour the new formatter
+  copies (zero-extension of narrow bytes in the C locale, "(null)" under a
+  precision, zero-padded strings) is taken from the VC6 CRT's documented
+  and source behaviour, not a Windows run; tools/gdi_text_reference.cpp's
+  capture is still to be made on Windows (39b).
+- The report's writes on a platform without /proc (none of the targets
+  so far) fall back to fd 2 itself, bounded by the watchdog only.

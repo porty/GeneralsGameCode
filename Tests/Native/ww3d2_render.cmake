@@ -40,7 +40,10 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
  # (AssetStatusClass, at exit) to the working directory.
  add_test(NAME native_ww3d2_link_${game} COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && cd \"$1\" && exec \"$0\" \"$1\""
   $<TARGET_FILE:native_ww3d2_link_${game}_test> ${CMAKE_CURRENT_BINARY_DIR}/ww3d2_link_${game})
- set_tests_properties(native_ww3d2_link_${game} PROPERTIES TIMEOUT 60 ENVIRONMENT "${rts_ww3d2_ubsan}"
+ # FontCharsClass's Blit_Char checks read the bitmap font's 'A' (its bar
+ # across the middle): the bitmap font pinned (batch 41; the TrueType glyphs
+ # are d3d8_shim_truetype.cpp's and the menu tests').
+ set_tests_properties(native_ww3d2_link_${game} PROPERTIES TIMEOUT 60 ENVIRONMENT "${rts_ww3d2_ubsan};RTS_NATIVE_FONT=bitmap"
   FAIL_REGULAR_EXPRESSION "${rts_ww3d2_fail}")
 
  set(engine_lib native_ww3d2_render_engine_${game})

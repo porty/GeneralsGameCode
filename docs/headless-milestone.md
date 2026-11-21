@@ -7820,3 +7820,130 @@ three runs (about 6 minutes).
   stay computed from Arial's usWinAscent / usWinDescent.
 - The two engine leaks and the shroud's double initialization are for an
   upstream report (above); `AIStateMachine::clear` is logic code.
+
+## Batch 41: TrueType text, the native detail level, the arrow-key check (2026-11-21)
+
+On the worktree branch `t3/truetype-font-rasterization`, from 74ae16ceb
+(`port/64bit-review-fixes` with batch 39b's record). Prompted by a hands-on
+run of the native client: the menu text looked squished and in the options
+menu "Alternate Mouse Setup" ran into "Double Click Guard" (the shim's
+bitmap glyphs). Also: the detail level a new install gets (Low natively),
+and the arrow-key scroll check that failed twice under load (batches 39b,
+40). Not pushed, not merged, not reviewed. Design: renderer-backend-design.md,
+section 14.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 6c0d19065 | Shim GDI: TrueType text through stb_truetype (D3D8Shim/Source/TrueTypeFont.{h,cpp}; Arial / Liberation found at run time, the bitmap font as fallback); `native_d3d8_shim_truetype`; the win32 test pinned to the bitmap font; the engine tests pinned to the configured fonts; checkMenu's sibling text check; mutants; `native_client.sh --font-dir / --font bitmap` |
+| 4f5d3b5ff | The native detail level: a native shadow of W3DShaderManager.cpp's testMinimumRequirements (a GPU's GL renderer and an unclassified CPU mapped to GameLOD's presets); the shim's `hardwareRenderer`; checkMenu's detail check |
+| c4c47a5b9 | The arrow-key scroll checks counted in frames of the scroll state, not compared as distances |
+| 239868284 | `hardwareRenderer`'s driver check tested (mutant t30) |
+| (docs) | This record, design section 14, the handoff, platform status |
+
+### TrueType text
+
+What the engine does (render2dsentence.cpp, `FontCharsClass`): CreateFont
+with `-MulDiv(points, 96, 72)` (the "Generals" fonts as Arial with an
+average width of 0.4 em), GetTextMetrics (tmHeight is the glyph cell,
+tmMaxCharWidth sizes the scratch bitmap), then per character ExtTextOutW
+white on black into a top-down 24-bit DIB section (ETO_OPAQUE) and
+GetTextExtentPoint32W; it copies the advance plus `PixelOverlap` (em / 8)
+columns of the blue byte as the glyph's coverage (A4R4G4B4's alpha).
+Nothing else in the engine draws GDI text natively. The entry points stay
+the shim's; only the glyph source and the metrics behind them change
+(design section 14 says what is emulated and why):
+
+- The face is mapped to a file found at run time (Windows' own Arial /
+  Times New Roman / Courier New first, then Liberation Sans / Serif / Mono,
+  then Arimo / Tinos / Cousine) in `RTS_NATIVE_FONT_DIR` or the built-in
+  macOS and XDG directories; no font file, or `RTS_NATIVE_FONT=bitmap`: the
+  bitmap font with batch 39's Arial metrics. No font is shipped.
+- stb_truetype (v1.26) comes from the repository's stb dependency
+  (cmake/stb.cmake, public domain / MIT): no new third-party code.
+- Metrics from the file as GDI takes them; advances rounded to the
+  nearest pixel, no kerning; Arial's xAvgCharWidth for its substitutes;
+  the bold file, or a simulated bold; .notdef for a missing character;
+  unhinted antialiased coverage, the part of a glyph inside the bitmap
+  only.
+- Files mapped read-only once; their tables checked against their size
+  before stb_truetype reads them (it checks nothing itself).
+
+The options menu at 800 x 600 (WindowZH.big's Window\Menus\OptionsMenu.wnd,
+extracted with a scratch BIG reader: the two checkboxes at x 160-352 and
+387-633, header template MinorTitle: Arial 14 points, 19 pixels; a
+checkbox's text starts its height right of its edge): "Alternate Mouse
+Setup" 197 pixels at 184-381 (the DisplayString's box 184-383), "Double
+Click Guard" 168 at 411.
+
+Screenshots (not committed; /var/tmp/batch41-shots/): the main menu, SOLO
+PLAY and the options menu of both games from the hidden W3D engine
+(`*-truetype.png`), Zero Hour's main and options menus with
+`RTS_NATIVE_FONT=bitmap` (`zh-*-bitmap-fallback.png`), and the hidden
+client's own screenshot at frame 600 (`zh-client-hidden-frame600.png`,
+`native_client.sh --hidden --screenshot 600`: the shell map; its menu waits
+for a mouse movement, which the launcher cannot give).
+
+### The detail level
+
+Design section 14, "The detail level": `getGPUPerformanceIndex` is never
+called; GameLOD.ini's presets need a GeForce3/4-class chipset and a P3 / P4
+/ K7 CPU class. A native shadow of `testMinimumRequirements` maps an
+unknown chipset on a GPU's GL device to DC_GENERIC_PIXEL_SHADER_2_0 and an
+unclassified CPU (`XX`: every AMD since the Athlon 64) to a P4 at its
+clock, for the recommendation only (`getChipset` unchanged). Measured by
+hand on this machine (Ryzen 9 9950X3D, RTX 3090, `RTS_W3D_ANY_DRIVER=1`):
+a new install High; an Options.ini with `IdealStaticGameLOD = Low` /
+`StaticGameLOD = Low` keeps Low and is not rewritten; on llvmpipe (the
+tests) Low. Fail-first by scratch executables (build/b41-runs/proof):
+the original W3DShaderManager.cpp on the RTX 3090: Low; the chipset half
+alone: Low (the CPU half is needed on AMD hosts).
+
+### The arrow-key check
+
+The scroll a frame makes is the frame's time over the engine's base frame
+time (LookAtTranslator through FramePacer), and the camera settles its
+pivot and height by time after a scroll; the old checks compared
+distances moved in a fixed number of frames, which follow the load (batch
+40's ASan failure: 191 units scrolled in 10 held frames, 18.7 units of
+settling in the 5 frames after the release, against a limit of 5 %). Now
+the right arrow is held until the old centre moved 40 pixels (at most 600
+frames), the scroll state on and its amount rightward meanwhile; after the
+release the state is off and the amount zero within 3 frames (3 in every
+run: the key's way from SDL's queue to LookAtTranslator) and stays so for
+10 frames; the focus case the same over 30 frames. Run under a load of
+about 40 (24 busy loops beside the machine's other work): passed, the
+release 3 frames in all four frame tests. The old checks passed three
+runs under the same load (their failure needs a slow frame right after
+fast held ones), so the fail-first evidence is batch 40's log (copied to
+build/b41-runs/proof/arrow-old-failures.txt).
+
+### Test strength
+
+- `native_d3d8_shim_truetype` (new, 66 checks): every face's file, the
+  search's order (Windows' name before Liberation, the first directory,
+  subdirectories, the built-in XDG directories with a scratch HOME), the
+  override and the bitmap fallback, seven damaged files refused, the
+  metrics at 16 and 19 pixels and every ASCII advance against
+  independently parsed hmtx values (a scratch Python TTF reader), no
+  kerning, .notdef for four kinds of missing character, the glyphs (drawn,
+  antialiased, the stems where the side bearings put them, inside
+  FontCharsClass's columns, deterministic three times, a string equal to
+  its characters at their pens), bold and simulated bold, clipping and
+  colours, 600000 huge glyphs bounded, two threads from a fresh search.
+- `checkMenu` (both games): no two sibling gadgets' text boxes overlap in
+  the options menu (23 boxes in Zero Hour, 21 in Generals); with batch 38's
+  12-pixel pitch (a scratch engine) it fails: "Alternate Mouse Setup" to x
+  480 over "Double Click Guard" from 411. The detail level against the
+  renderer.
+- `d3d8_shim_mutants.py`: a 'ttf' mode and 30 batch 41 mutants (t01-t30;
+  the patterns `--check`ed: 238 mutants, 0 wrong); run at -O2: 28 killed,
+  2 equivalent and documented (t15: values above U+10FFFF find no glyph in
+  cmap formats 4 and 12 either way; t28: the fixed pitch from the face name
+  or the post table agree for the Liberation files); the first run's t30
+  survived (no test case of a GL description from another driver: added).
+  The bitmap GDI mutants (g01-g26, f01-f03) still killed with the win32
+  test pinned to the bitmap font.
+- The existing GDI tests (`native_d3d8_shim_win32`, the inject test's
+  CreateFontA scenario, `native_gdi_reference_selftest`) pass unchanged.

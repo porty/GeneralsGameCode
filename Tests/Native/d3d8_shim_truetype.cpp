@@ -218,7 +218,7 @@ void faces()
 	// earlier one; its own OS/2 average width (Liberation's 1187, as the
 	// copy is Liberation's) where Liberation under its own name reports
 	// Arial's 904.
-	const std::string windows = fontDir("windows", { { "Arial.ttf", "LiberationSans-Regular.ttf" } });
+	const std::string windows = fontDir("windows", { { "Arial.ttf", "LiberationSans-Regular.ttf" }, { "Arial_Bold.ttf", "LiberationSans-Bold.ttf" } });
 	searchIn(lib + ":" + windows);
 	{
 		const HFONT f = font(-16, 0, FW_NORMAL, "Arial");
@@ -232,6 +232,13 @@ void faces()
 		SelectObject(dc, old);
 		DeleteObject(f);
 		DeleteDC(dc);
+	}
+	// Debian's ttf-mscorefonts-installer names: Arial_Bold.ttf for bold.
+	{
+		const HFONT f = font(-16, 0, FW_BOLD, "Arial");
+		const std::string p = d3d8shim::gdiFontFile(f) ? d3d8shim::gdiFontFile(f) : "";
+		check(endsWith(p, "/windows/Arial_Bold.ttf"), "bold Arial: Debian's Arial_Bold.ttf before Liberation Sans Bold (" + p + ")");
+		DeleteObject(f);
 	}
 	// The same name in two directories: the earlier directory's.
 	const std::string second = fontDir("second", { { "LiberationSans-Regular.ttf", "LiberationSerif-Regular.ttf" } });

@@ -13,7 +13,9 @@ backend, section 11, behind its own default-off option), batch 36b
 review fixes for 36b, section 11) and batch 37 (the engine's rendering path
 on GL in an SDL3 window, section 12), written in parallel from the same
 commit and merged one after the other, and batch 37b (the review fixes for
-batch 37, section 12). The
+batch 37, section 12), batches 38-39b (the interactive native client,
+section 13) and batch 41 (TrueType text behind the shim's GDI calls and
+the native detail level, section 14). The
 interface (`rb::Device`) and an offscreen software reference backend exist
 as a library behind the default-off CMake option `RTS_BUILD_RENDER_BACKEND`;
 with it, native builds also get the D3D8 shim over them, and the renderer
@@ -2729,10 +2731,167 @@ asks for permission), Windows.
 
 ### Next step (recommended)
 
+Superseded by section 14 (batch 41: TrueType text and the detail level).
+
+## 14. TrueType text and the detail level (batch 41)
+
+A hands-on run of the client found the menu text squished and the options
+menu's "Alternate Mouse Setup" running into "Double Click Guard" (the
+report batch 39 answered with Arial's metrics over the bitmap glyphs).
+Batch 41 puts real glyphs behind the shim's GDI calls.
+
+### The font source (a decision, made and written down)
+
+No font is shipped in the repository. The shim finds the files at run time
+(`D3D8Shim/Source/TrueTypeFont.{h,cpp}`):
+
+- **Per face, Windows' own file first**, then the metric-compatible
+  Liberation file, then Chrome OS's Arimo / Tinos / Cousine (the same
+  designs). Arial (`arial.ttf`, `arialbd.ttf`; macOS's `Arial.ttf`,
+  `Arial Bold.ttf` in /System/Library/Fonts/Supplemental; Debian's
+  `Arial_Bold.ttf`), Times New Roman and Courier New are
+  on every Mac and wherever Microsoft's core fonts are installed; Liberation
+  Sans, Serif and Mono (SIL OFL 1.1; Arial's, Times New Roman's and Courier
+  New's advances and Windows metrics) are packaged by every Linux
+  distribution (Arch `ttf-liberation`, Debian `fonts-liberation2`, Fedora
+  `liberation-fonts`) and installed on this machine (2.1.5).
+- **The directories**: `RTS_NATIVE_FONT_DIR` (a ':'-separated list) instead
+  of the built-in list when set; built in: macOS's four font directories,
+  then `$XDG_DATA_HOME/fonts` (or `~/.local/share/fonts`), `~/.fonts`, and
+  the fonts directory of each `$XDG_DATA_DIRS` entry (default
+  /usr/local/share and /usr/share), six levels deep, no fontconfig. A name
+  found in an earlier directory wins; the files' names compare without
+  case. `RTS_NATIVE_FONT=bitmap` keeps the bitmap font for all text.
+- **Faces** (the retail data names Arial, Times New Roman, "Generals",
+  Placard MT Condensed, Abadi MT Bold, Courier and Courier New in its
+  windows and INI files; Language.ini adds Arial Unicode MS and FixedSys):
+  Sans (Arial; "Generals", which FontCharsClass turns into Arial itself;
+  Helvetica, Verdana, Placard MT Condensed, Abadi MT Bold, MS Sans Serif,
+  Arial Unicode MS and any face not listed: GDI's substitute is Arial), Serif
+  (Times New Roman, Times), Mono (Courier, Courier New, FixedSys, Lucida
+  Console, Consolas, Terminal), Tahoma (its own file, else Sans's).
+- **The fallback**: a family with no file found keeps batch 39's bitmap
+  font with Arial's metrics; the client always starts.
+
+Why not ship the fonts: the Liberation files are 300-415 KB each (six for
+regular and bold of three families, 2.2 MB of binary in the repository),
+the OFL forbids a subset under the reserved name "Liberation" (a subset
+would need renaming), the files are a standard package on Linux and the
+originals are on every Mac; the tests pin a directory found at configure
+time (`RTS_NATIVE_TEST_FONT_DIR`). Shipping them (or a FetchContent of
+the release tarball, the repository's convention for third-party code)
+stays possible if a target system without them matters.
+
+stb_truetype comes from the repository's existing stb dependency
+(`cmake/stb.cmake`: a pinned commit of TheSuperHackers/stb, v1.26, public
+domain / MIT, already used for the screenshots' PNG writer), compiled in one
+unit with `STBTT_STATIC`.
+
+### What GDI does that is emulated
+
+- **CreateFont**: the scales from the file's own metrics as GDI takes them:
+  a negative height is the em (`-MulDiv(points, 96, 72)` from
+  FontCharsClass), a positive one usWinAscent + usWinDescent, 0 a 16-pixel
+  em; a width asked for is the average character width (tmAveCharWidth:
+  the "Generals" fonts ask for 0.4 em), the horizontal scale from it. For
+  Arial's substitutes the average is Arial's xAvgCharWidth (904, bold 983),
+  not theirs: Liberation Sans' OS/2 table (version 3) averages every glyph
+  (1187), which would draw the "Generals" text a quarter narrower than
+  Windows. Weight 600 and above takes the bold file; without one the
+  regular glyphs are drawn twice a pixel apart and each advance is a pixel
+  wider (GDI's simulated bold).
+- **GetTextMetrics**: tmHeight = round((winAscent + winDescent) x scale),
+  tmDescent = round(winDescent x scale), tmAscent the difference (Arial at
+  12 points: 18, 15, 3, as GDI), internal leading the cell minus the em,
+  tmExternalLeading GDI's formula (hhea's line gap beyond the Windows
+  metrics: 1 at 16 pixels), tmMaxCharWidth hhea's advanceWidthMax, the
+  pitch and family with TMPF_VECTOR | TMPF_TRUETYPE.
+- **Advances**: each the file's hmtx advance times the scale, **rounded to
+  the nearest whole pixel**, no kerning (GDI's ExtTextOut and
+  GetTextExtentPoint32 do not kern; the files' kern pairs are ignored).
+  Why the nearest pixel: GDI's advances are whole pixels from the hinted
+  outlines (or the hdmx table); without hinting, rounding is the unbiased
+  estimate of them (a truncation or ceiling would shift every string by
+  half a pixel per character), and Liberation's widths equal Arial's
+  design widths, so the result equals Windows' wherever hinting does not
+  move an advance (at most a pixel per character where it does).
+  Measured: "Alternate Mouse Setup" at the options menu's Arial 14 points
+  (19 pixels) is 197 pixels and ends at x 381 (its checkbox's text starts
+  at 184), left of the next checkbox at 387; "Double Click Guard" 168.
+- **Glyphs**: stb_truetype's antialiased coverage, unhinted, 8 bits; the
+  engine asks for ANTIALIASED_QUALITY into a 24-bit DIB, white on black,
+  and keeps the blue byte as the glyph's coverage (A4R4G4B4's alpha). Each
+  glyph is drawn from a whole-pixel pen at the baseline (the cell's top
+  plus tmAscent), only the part inside the bitmap and the clip rectangle
+  rasterized (a glyph of a 2048-pixel em into a 64 x 32 bitmap costs that
+  much); FontCharsClass copies the advance plus `PixelOverlap` (em / 8)
+  columns, and no ASCII glyph of Liberation Sans at 16 pixels inks past
+  that. Not emulated: hinting (small text is softer than Windows':
+  a one-pixel stem between two columns is two greys), and the gasp table's
+  bilevel range (Windows draws Arial's 9-16 pixel ems without greys even
+  when antialiasing is asked for).
+- **Characters**: the unsigned value of the native `wchar_t` (the engine's
+  UTF-16 code units up to U+FFFF; the render2dsentence shadow draws a
+  character above it as U+FFFD); a character the file lacks, a lone
+  surrogate or a value above U+10FFFF draws the font's .notdef glyph (a
+  box) with its advance, as GDI. The alternate Unicode font ("Arial Unicode
+  MS", for characters above 255 in Asian languages) maps to Sans: no CJK
+  glyphs (a CJK face is a later step).
+- **Files and threads**: each file mapped read-only once (64 MiB at most)
+  and kept for the process; faces are immutable; the search has its own
+  mutex, GDI calls the GDI mutex. stb_truetype checks no offsets: before it
+  reads a file, the table directory, head / hhea / maxp / hmtx / loca /
+  glyf and every glyph location are checked against the file (damaged
+  files are refused and the next name taken); the character map is not
+  checked further (installed fonts are trusted, as by every font engine).
+
+### The detail level
+
+`W3DShaderManager::getChipset` classes no chipset natively (the shim
+reports vendor 0 and pixel shader version 0, which keeps the terrain, road
+and water on their fixed-function paths: the backend does not execute
+pixel shaders), and cpudetect classes no CPU since the Athlon 64 (AMD's
+family 0xF and later: `XX`), which sends GameLOD to the benchmark upstream
+fixed at 10 (a 1 GHz Athlon): every native install got Low. A native
+shadow of `testMinimumRequirements` (W3DShaderManager.cpp; the
+recommendation's only input) maps an unknown chipset on a GPU's GL device
+(the shim's `hardwareRenderer`: the renderer string no software
+rasterizer's) to DC_GENERIC_PIXEL_SHADER_2_0 and an unclassified CPU to the
+presets' Pentium 4 at its measured clock; `getChipset` itself is
+unchanged. On this machine's RTX 3090: High (both halves are needed: with
+the chipset alone, Low); on llvmpipe: Low; an Options.ini naming a level
+keeps it (the engine's rule: the recommendation is written only when the
+file names none).
+
+### Where the design was wrong or incomplete (found here)
+
+- **The batch 39 metrics were right; the look was the glyphs.** With
+  Arial's advances the options menu no longer overlapped (checked now:
+  no two sibling gadgets' text boxes overlap in either game's options
+  menu, and the check fails with batch 38's 12-pixel pitch).
+- **getGPUPerformanceIndex is never called**: the detail level comes from
+  GameLOD.ini's presets, which need both a chipset and a CPU class.
+- **The arrow-key scroll check measured distances**, which follow the
+  frame time: the camera scrolls by the frame's time and settles its pivot
+  by time after a scroll (batch 40's failure: 191 units held, 18.7 of
+  settling). It now counts frames of the scroll state.
+
+### Not verified
+
+Windows' numbers for Arial at the engine's sizes (the capture tool of batch
+39b still waits for a Windows machine; the advances are Arial's design
+widths rounded, the cell heights from usWinAscent / usWinDescent), macOS
+(its font directories and Arial.ttf by inspection only), a font other than
+Liberation 2.1.5 (Liberation 1.x, Arimo, Microsoft's Arial: the code reads
+their tables the same way; not run), CJK text, the look on a display by a
+person (screenshots of the hidden client only).
+
+### Next step (recommended)
+
 A skirmish played by hand on the display (the scripted one runs, batch
-39), TrueType glyphs (stb_truetype with the Liberation fonts behind the
-shim's GDI calls; the layout is already Arial's, batch 39), the adapter's
-chipset class (the detail level), the FFmpeg video player with an OpenAL
-movie stream, OpenAL as the client's default once heard, full screen and
+39), the capture of Windows' GDI numbers (batch 39b's tool), a CJK face
+for the alternate Unicode font, light hinting or stem snapping if the
+small text is too soft, the FFmpeg video player with an OpenAL movie
+stream, OpenAL as the client's default once heard, full screen and
 high-density windows; the map frame through the mirror device and a GL
 state cache remain from section 12.

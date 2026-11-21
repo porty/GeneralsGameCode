@@ -77,13 +77,19 @@ namespace
 constexpr int ARIAL_AVERAGE = 904, ARIAL_BOLD_AVERAGE = 983;
 
 /// The file names tried for a family and weight, best first (lower case).
-/// "arial.ttf" etc. are Windows' own files (and macOS's, as "Arial.ttf").
+/// "arial.ttf" etc. are Windows' own files (and macOS's, as "Arial.ttf",
+/// "Arial Bold.ttf"; Debian's ttf-mscorefonts-installer names them
+/// "Arial_Bold.ttf", "Times_New_Roman.ttf", ...).
 const char *const kSansRegular[] = { "arial.ttf", "liberationsans-regular.ttf", "arimo-regular.ttf", nullptr };
-const char *const kSansBold[] = { "arialbd.ttf", "arial bold.ttf", "liberationsans-bold.ttf", "arimo-bold.ttf", nullptr };
-const char *const kSerifRegular[] = { "times.ttf", "times new roman.ttf", "liberationserif-regular.ttf", "tinos-regular.ttf", nullptr };
-const char *const kSerifBold[] = { "timesbd.ttf", "times new roman bold.ttf", "liberationserif-bold.ttf", "tinos-bold.ttf", nullptr };
-const char *const kMonoRegular[] = { "cour.ttf", "courier new.ttf", "liberationmono-regular.ttf", "cousine-regular.ttf", nullptr };
-const char *const kMonoBold[] = { "courbd.ttf", "courier new bold.ttf", "liberationmono-bold.ttf", "cousine-bold.ttf", nullptr };
+const char *const kSansBold[] = { "arialbd.ttf", "arial bold.ttf", "arial_bold.ttf", "liberationsans-bold.ttf", "arimo-bold.ttf", nullptr };
+const char *const kSerifRegular[] = { "times.ttf", "times new roman.ttf", "times_new_roman.ttf", "liberationserif-regular.ttf", "tinos-regular.ttf",
+	nullptr };
+const char *const kSerifBold[] = { "timesbd.ttf", "times new roman bold.ttf", "times_new_roman_bold.ttf", "liberationserif-bold.ttf",
+	"tinos-bold.ttf", nullptr };
+const char *const kMonoRegular[] = { "cour.ttf", "courier new.ttf", "courier_new.ttf", "liberationmono-regular.ttf", "cousine-regular.ttf",
+	nullptr };
+const char *const kMonoBold[] = { "courbd.ttf", "courier new bold.ttf", "courier_new_bold.ttf", "liberationmono-bold.ttf", "cousine-bold.ttf",
+	nullptr };
 const char *const kTahomaRegular[] = { "tahoma.ttf", nullptr };
 const char *const kTahomaBold[] = { "tahomabd.ttf", "tahoma bold.ttf", nullptr };
 
@@ -101,7 +107,8 @@ const char *const *chain(Family family, bool bold)
 /// Whether NAME (a chain entry) is one of Windows' own Arial files.
 bool arialFile(const char *name)
 {
-	return std::strcmp(name, "arial.ttf") == 0 || std::strcmp(name, "arialbd.ttf") == 0 || std::strcmp(name, "arial bold.ttf") == 0;
+	return std::strcmp(name, "arial.ttf") == 0 || std::strcmp(name, "arialbd.ttf") == 0 || std::strcmp(name, "arial bold.ttf") == 0
+		|| std::strcmp(name, "arial_bold.ttf") == 0;
 }
 
 /// Every name of every chain, once (the search looks for these).

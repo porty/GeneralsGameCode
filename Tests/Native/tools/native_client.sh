@@ -26,7 +26,10 @@
 #                       (RTS_NATIVE_FONT_DIR; batch 41: Arial / Times New
 #                       Roman / Courier New, else the Liberation fonts; the
 #                       built-in list under the launcher is the scratch
-#                       HOME's fonts, then $XDG_DATA_DIRS' (/usr/share/fonts))
+#                       HOME's fonts, then $XDG_DATA_DIRS' (/usr/share/fonts));
+#                       relative ones from the current directory (made
+#                       absolute before the client starts in the install), a
+#                       warning for one without a .ttf file
 #   --font bitmap       the shim's built-in bitmap font for all text
 #                       (RTS_NATIVE_FONT)
 #   --frames N          close the window after N frames (a smoke run)
@@ -116,6 +119,30 @@ case $font in ''|bitmap) ;; *) echo "native_client.sh: --font takes bitmap"; exi
 for n in "$frames" "$shot"; do
 	case $n in ''|*[!0-9]*) [ -z "$n" ] || { echo "native_client.sh: --frames / --screenshot take a number"; exit 2; } ;; esac
 done
+# --font-dir's directories made absolute here (batch 41b, the review: the
+# client runs in the install, -setCwd and bwrap's --chdir, so a relative one
+# named a directory of the install), each warned about when it holds no font
+# file the client could use (*.ttf, any case, six directories deep as the
+# search goes).
+if [ -n "$fontdir" ]; then
+	command -v realpath > /dev/null 2>&1 || { echo "native_client.sh: needs realpath (coreutils)"; exit 2; }
+	resolved=
+	rest=$fontdir:
+	while [ -n "$rest" ]; do
+		d=${rest%%:*}
+		rest=${rest#*:}
+		[ -n "$d" ] || continue
+		a=$(realpath -m -- "$d") || { echo "native_client.sh: --font-dir: $d cannot be resolved"; exit 2; }
+		if [ ! -d "$a" ]; then
+			echo "native_client.sh: warning: --font-dir $d ($a) is no directory: no font from it"
+		elif [ -z "$(find "$a" -maxdepth 7 -iname '*.ttf' -print 2> /dev/null | head -n 1)" ]; then
+			echo "native_client.sh: warning: --font-dir $d ($a) holds no .ttf file: no font from it"
+		fi
+		resolved=${resolved:+$resolved:}$a
+	done
+	fontdir=$resolved
+	[ -n "$fontdir" ] || { echo "native_client.sh: --font-dir names no directory"; exit 2; }
+fi
 
 # Output paths from the environment: refused (the game must write only into
 # the scratch directory; under bwrap such a write would fail anyway).

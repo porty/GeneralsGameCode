@@ -32,7 +32,9 @@
 //   RTS_W3D_MATCH_DROP=select|place|train|move  that click not pushed (a
 //                               mutant the test must fail; with
 //                               RTS_W3D_MATCH_STOP_ON_FAILURE=1 the check
-//                               stops at the first failure)
+//                               stops at the first failure); faction: the
+//                               human's faction box picks another faction
+//                               after the setup's check (batch 39c)
 //   RTS_W3D_MATCH_LOCKSTEP=1    every click with logic paused, at a logic
 //                               frame the simulation alone decides (the
 //                               first at RTS_W3D_MATCH_FIRST_FRAME, default
@@ -662,6 +664,26 @@ bool chooseSetup()
 				return false;
 		}
 	}
+	if (s_drop == "faction" && !factions.empty())
+	{
+		// The mutant: after the slot's check, the human's faction box picks
+		// another faction (the game must not start as the requested one).
+		GameWindow *combo = windowNamed("SkirmishGameOptionsMenu.wnd:ComboBoxPlayerTemplate0");
+		const std::string wanted = factionTemplate(splitComma(factions)[0]);
+		for (Int i = 0; combo && i < GadgetComboBoxGetLength(combo); ++i)
+		{
+			const Int data = Int(intptr_t(GadgetComboBoxGetItemData(combo, i)));
+			const PlayerTemplate *pt = data >= 0 ? ThePlayerTemplateStore->getNthPlayerTemplate(data) : nullptr;
+			const std::string name = pt ? pt->getName().str() : "";
+			if (name != wanted && (name == "FactionAmerica" || name == "FactionChina" || name == "FactionGLA"))
+			{
+				note(fmt("RTS_W3D_MATCH_DROP=faction: slot 0's faction box picks %s instead (a mutant)", name.c_str()));
+				GadgetComboBoxSetSelectedPos(combo, i);
+				frames(4);
+				break;
+			}
+		}
+	}
 	const std::string starts = envString("RTS_W3D_MATCH_STARTS");
 	if (!starts.empty())
 	{
@@ -833,24 +855,71 @@ const CardButton *chooseConstruction(const std::vector<CardButton> &card, Player
 	return build;
 }
 
+/// The logic frames an object has stood still for, from observations made
+/// after every engine frame: an engine frame without a logic frame adds
+/// nothing (batch 39c, the review of 39b: the count was of engine frames,
+/// and the logic is paced apart from the client's frames, FramePacer, so 15
+/// engine frames could pass within one logic frame and a moving unit count
+/// as standing still).
+struct StillCount
+{
+	UnsignedInt frame = ~0u;
+	Real x = 0, y = 0;
+	int still = 0;
+
+	void observe(UnsignedInt logicFrame, Real px, Real py)
+	{
+		const bool same = frame != ~0u && px == x && py == y;
+		if (!same)
+			still = 0;
+		else if (logicFrame != frame)
+			++still;
+		frame = logicFrame, x = px, y = py;
+	}
+};
+
+/// StillCount against observations it must refuse or accept (no engine; a
+/// count of engine frames fails the first two).
+void checkStillCount()
+{
+	StillCount one;
+	for (int i = 0; i < 40; ++i)
+		one.observe(100, 5, 5);
+	check(one.still == 0, fmt("the stillness count: 40 engine frames within one logic frame count no logic frame (%d)", one.still));
+	StillCount moving;
+	int most = 0;
+	for (UnsignedInt f = 100; f < 160; ++f)
+		for (int i = 0; i < 20; ++i)
+		{
+			moving.observe(f, Real(f), 5);
+			most = moving.still > most ? moving.still : most;
+		}
+	check(most == 0, fmt("the stillness count: a unit moving every logic frame, 20 engine frames each, is never still (%d at most)", most));
+	StillCount standing;
+	for (UnsignedInt f = 100; f <= 115; ++f)
+		for (int i = 0; i < 3; ++i)
+			standing.observe(f, 5, 5);
+	check(standing.still == 15, fmt("the stillness count: 16 logic frames at one point are 15 still (%d)", standing.still));
+}
+
 /// Whether OBJ stays where it is for 15 logic frames.
 bool stationary(ObjectID id)
 {
 	Object *obj = byId(id);
 	if (!obj)
 		return false;
-	Coord3D last = *obj->getPosition();
-	int still = 0;
+	StillCount count;
+	count.observe(TheGameLogic->getFrame(), obj->getPosition()->x, obj->getPosition()->y);
+	const UnsignedInt start = TheGameLogic->getFrame();
 	logicUntil([&] {
 		Object *o = byId(id);
 		if (!o)
 			return true;
-		const Coord3D now = *o->getPosition();
-		still = now.x == last.x && now.y == last.y ? still + 1 : 0;
-		last = now;
-		return still >= 15;
+		count.observe(TheGameLogic->getFrame(), o->getPosition()->x, o->getPosition()->y);
+		return count.still >= 15;
 	}, 600, 120.0);
-	return byId(id) && still >= 15;
+	note(fmt("stationary: %d logic frame(s) still at logic frame %u (from %u)", count.still, TheGameLogic->getFrame(), start));
+	return byId(id) && count.still >= 15;
 }
 
 /// In the match: the dozer selected and ordered to build a structure from
@@ -864,6 +933,43 @@ bool playSkirmish(int &waited)
 		local && local->getPlayerTemplate() ? local->getPlayerTemplate()->getName().str() : "?",
 		TheGameLogic->getFrame(), local ? local->getMoney()->countMoney() : 0, countLocal(KINDOF_STRUCTURE), countLocal(KINDOF_INFANTRY)
 			+ countLocal(KINDOF_VEHICLE)));
+	// The factions requested are the ones playing (batch 39c, the review of
+	// 39b: the slots were checked before START only): the local player's
+	// template and the computer player's.
+	const std::string factions = envString("RTS_W3D_MATCH_FACTIONS");
+	if (!factions.empty())
+	{
+		const std::vector<std::string> names = splitComma(factions);
+		const std::string wanted = factionTemplate(names[0]);
+		const std::string playing = local && local->getPlayerTemplate() ? local->getPlayerTemplate()->getName().str() : "?";
+		check(playing == wanted, fmt("the game's local player plays %s (%s; its template %s)", names[0].c_str(), wanted.c_str(), playing.c_str()));
+		if (playing != wanted)
+			return false;
+		if (names.size() > 1)
+		{
+			const std::string aiWanted = factionTemplate(names[1]);
+			// (The computer players of a playable side: the map's civilians are
+			// a computer player too.)
+			std::string ai, all;
+			int computers = 0;
+			for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+			{
+				Player *p = ThePlayerList->getNthPlayer(i);
+				const PlayerTemplate *pt = p ? p->getPlayerTemplate() : nullptr;
+				if (p && p != local && p->getPlayerType() == PLAYER_COMPUTER && pt)
+				{
+					all += std::string(all.empty() ? "" : ", ") + pt->getName().str() + (pt->isPlayableSide() ? "" : " (not playable)");
+					if (pt->isPlayableSide())
+						ai = pt->getName().str(), ++computers;
+				}
+			}
+			check(computers == 1 && ai == aiWanted, fmt("the game's computer player plays %s (%d of a playable side; the computer players: %s)",
+				names[1].c_str(), computers, all.c_str()));
+			if (computers != 1 || ai != aiWanted)
+				return false;
+		}
+	}
+	checkStillCount();
 	pushFocus();
 	frames(2);
 	// Let the control bar slide in.

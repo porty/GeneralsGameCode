@@ -251,9 +251,13 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    # The click-dropping mutants (batch 39b, Astra's review): the USA match
    # with one click left out must fail that action's check (the test passes
    # when it names the check's failure): the dozer's selection, the
-   # structure's placement, the unit's training, the move.
-   foreach(drop select place train move)
-    if(drop STREQUAL "select")
+   # structure's placement, the unit's training, the move; and (batch 39c)
+   # the human's faction changed after the setup's check: the game must be
+   # seen to start as another faction.
+   foreach(drop select place train move faction)
+    if(drop STREQUAL "faction")
+     set(killed "match: FAIL the game's local player plays USA")
+    elseif(drop STREQUAL "select")
      set(killed "match: FAIL a left click on the dozer selects it alone")
     elseif(drop STREQUAL "place")
      set(killed "match: FAIL a click on the ground places a new")

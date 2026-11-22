@@ -219,6 +219,10 @@ if(TARGET native_openal_audio_test)
     # native_openal_audio_threads: the OpenAL streams' refill thread.
     add_dependencies(native_thread_tests native_openal_audio_test)
 endif()
+if(TARGET native_movie_playback_test)
+    # native_retail_movie_threads: the movies' decoder thread (batch 42).
+    add_dependencies(native_thread_tests native_movie_playback_test)
+endif()
 if(TARGET native_render_backend_gl_test)
     # native_render_backend_gl_threads and _tsan_planted: locks written from another thread.
     add_dependencies(native_thread_tests native_render_backend_gl_test)

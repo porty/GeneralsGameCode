@@ -215,6 +215,8 @@ endif()
 # hardware: SDL's dummy video driver and OpenAL Soft's null backend.
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/PlatformDevices.cmake)
 rts_add_platform_devices(native_platform_devices z_gameengine)
+# The movies' engine-free tests (batch 42).
+include(${CMAKE_CURRENT_SOURCE_DIR}/movie_tests.cmake)
 if(TARGET native_platform_devices)
  add_executable(native_platform_devices_test platform_devices.cpp $<TARGET_OBJECTS:native_platform_devices>)
  rts_native_engine_test(native_platform_devices_test)

@@ -9118,7 +9118,8 @@ Generals' USACampaign1, 26.7 s) in real time.
   tests' stereo loopback either way; it differs with HRTF or other layouts),
   m13 (the push's generation check: the decoder waits for room in run()
   before reading a packet, so only a restart during one packet's decode
-  reaches it; frameGoto back with the queue full is tested).
+  reaches it; frameGoto back with the queue full is tested). [Batch 42b:
+  m13 is not equivalent; frameGoto at random moments of the decoding kills it.]
 - The first mutant run (before the fixes in c27b26f36) left m05, m13, m15
   and a01 alive and failed the unmutated copy once: it found that a cut
   movie's last frame was held to the header's time (a frozen picture; fixed,
@@ -9673,3 +9674,255 @@ dd162106c (the later change is in the W3D driver only, compiled out there).
   setting after a refusal is not retried automatically.
 - Pre-existing, not changed: Options.ini's whole-file write
   (UserPreferences.cpp).
+
+## Batch 42b: the review fixes for batch 42 (2026-11-22)
+
+On the worktree branch `t3/fix-42-reviews`, from dbb0dce4d
+(`port/64bit-review-fixes` with batches 41c, 42 and 43b merged): the seven
+findings of Fable 5.2's review of batch 42 (each reproduced by the review's
+probes; the mutants below revert each fix to batch 42's behaviour and are
+killed). Astra's review of batch 42 was still running: its findings are not
+in this batch. Not pushed, not merged, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 64e7ed557 | MoviePlayback: `Stepping::Exact` and its hold, the restart's flush and pause under the queue's lock, the sound gated after a restart, the close's flush, revision k, BinkGoto's numbering; NativeVideoPlayer: the stepping chosen at open, the frame observer; the OpenAL channel's paused FIFO |
+| c75da8a6b | The engine-free tests (`loadscreens`, `restarts`, the faults' additions) and the OpenAL loopback ones (close, wrap, restarts) |
+| 49d17baf4 | The W3D campaign test watches the loading screen's movie from inside its loop |
+| 107201648 | The OpenAL restarts probe deterministic (a 2 ms slower flush in front of the real channel) |
+| 3cded5eb5 | `movie_mutants.py`: m17-m25, a07, p04; m13 expected killed |
+| (docs) | This record; one-line corrections in batch 42's record (m13) and the handoff |
+
+### The findings and what was done
+
+1. **Late frames skipped frame numbers the loading screens act on.**
+   `frameNext()` moved to the frame the clock had reached; LoadScreen.cpp
+   fires on exact frame numbers (Generals' `SinglePlayerLoadScreen::
+   moveWindows`: 251 the location, 255 the briefing voice, 356 the
+   objectives, the cameos at 434 / 459, 464 / 492, 497 / 524 and one
+   objective character a frame from 357 to 730; Zero Hour's
+   `ChallengeLoadScreen::activatePieces`: 20, 24, 35 the portrait movies,
+   50, 52, 63, 74, 75, 80, 81, 98 the VS movie and the announcer, 140 the
+   opponent's voice). Windows' `BinkNextFrame` moves one frame a call.
+   The design, by play mode:
+   - `rtsmovie::Stepping::Exact` (MoviePlayback.h): `frameNext()` moves one
+     frame, always; a late frame is due at once, so the engine's loop
+     (`Sleep(1)` when no frame is ready) catches up as fast as it runs.
+     Bounded: when the frame shown is more than `kMaxLagMicros` (250 ms)
+     behind the clock, the clock is held (the channel paused; on the wall
+     clock, stopped) until the pictures reach it (the current frame no
+     longer due), then goes on from there. So every frame number is given,
+     in order, once a pass; picture and sound are never more than 250 ms
+     and one loop pass apart; when the engine cannot keep the movie's pace
+     the movie (picture and sound) takes longer in real time, its sound
+     paused in pieces (at 40 ms passes, 18 holds over USA01's 26.6 s, which
+     then takes 32.0 s); after a stall of the caller (3 s) the sound, which
+     plays on to what the decoder had queued (0.76 s), is held until the
+     pictures catch up: never permanently out of step. 250 ms: a sound
+     ahead of its picture is noticed from about 45 ms (ITU-R BT.1359), but
+     the loading screens' movies carry music and effects, not speech in
+     sync (the briefing voice is the engine's own event), and a larger
+     bound means fewer, longer pauses for the same slowdown.
+   - `Stepping::Clock` (batch 42's rule, kept): the intro (`Display::
+     update`: only the last frame matters), window movies (`WindowVideo
+     Manager`: only the wrap), script movies, the score screen's
+     `PlayMovieAndBlock` (only the last frame). There the engine runs at
+     its own frame rate (the shell's 30 fps against 30 fps movies): one
+     frame a call could never catch up after a slow frame.
+   - Which: `NativeVideoPlayer` picks Exact for a movie opened while
+     `TheGlobalData->m_loadScreenRender` is set (GameLogic::startNewGame
+     sets it before the load screen's init: the campaign's movie, the
+     Challenge's background, portraits and VS); the score screen opens its
+     movie before it sets the flag (Clock). The video log's open line names
+     the stepping, the close line the holds; `NativeVideoRecord::exact`.
+   The data-ended rule (a cut file jumps to its last index) is unchanged:
+   no frame of it exists.
+2. **A restart could lose the start of its sound.** `restart()` bumped the
+   generation under the queue's lock and flushed the channel after
+   releasing it: the woken decoder could queue the new generation's first
+   sound (its first packet, 0.76 s) before the flush, and the channel
+   refused it. Now the channel is paused and flushed inside the same lock
+   hold (the decoder reads the generation under that lock before decoding
+   anything of it); lock order ours, then the channel's (MoviePlayback.cpp's
+   header). In the process a second defect showed in the OpenAL channel:
+   paused right after the flush stopped its source, its refill service
+   queued the FIFO onto the stopped source, whose whole queue OpenAL Soft
+   counts as processed: the restarted movie's sound was taken off as heard
+   (lost). `OpenALMovieChannel::service` now leaves the samples in the FIFO
+   while paused with the source not playing (OpenALAudioManager.cpp).
+3. **A closed movie's sound played on until `TheAudio->update()`** (ESC in
+   Zero Hour's campaign loading screen closes the stream; the load calls no
+   update). The playback's destructor, after joining its decoder, flushes
+   the channel (the source stops at once; it is deleted at the next update
+   as before).
+4. **After the wrap a paused movie replayed its opening's sound.** A
+   restart (the wrap, frameGoto) pauses the channel until the engine asks
+   for a frame again (`isFrameReady`): a window paused on its last frame
+   (WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME) is silent; a looping one plays on at
+   its next update.
+5. **Mutant m13 was not equivalent.** The restarts test's 300 frameGoto(1)
+   at random moments of the decoding kills it (423 wrong frames of 600);
+   batch 42's record corrected.
+6. **Revision 'k' was refused.** The signature check takes "BIK" and b, f,
+   g, h, i, k: FFmpeg's bink demuxer probe's letters (the faults test
+   compares the two for every revision byte with `av_probe_input_format3`:
+   equal). Bink 2 ("KB2", which the demuxer also takes) is still refused:
+   no decoder. No retail movie is 'k' (all 103 are 'i'); a 'k' header made
+   from the EA logo's (bink.c's extra header field after the sound track
+   count inserted, the size and frame index moved by 4) opens, its sound
+   decodes as the 'i' file's sample for sample, its pictures do not (an 'i'
+   bitstream read as 'k': 83 decode errors, 13 frames), and both loops play
+   through it. Decoding of a real 'k' movie is not verified (none here).
+7. **frameGoto numbered frames from 0.** `BinkGoto` numbers from 1
+   (`BinkVideoStream::frameIndex` is `FrameNum - 1`): `frameGoto(n)` is now
+   index n - 1; 0 and below index 0 (what BinkGoto does with them is not
+   known), `frameCount()` and past the last frame. The engine calls only
+   `frameGoto(frameCount())` (the minimum-spec loading screens), which was
+   and is the last frame.
+
+### Tests
+
+New (each failing against batch 42's behaviour: the mutants):
+
+- `native_retail_movie_loadscreens` (engine free): LoadScreen.cpp's two
+  loops over Generals' `USA01_Final_00s.bik` (800 frames, `moveWindows`
+  before `frameNext`) and Zero Hour's `GC_Background.bik` (180 frames,
+  `activatePieces` after it), the sound on a channel that plays by the test
+  clock, loop passes of 16.7, 33, 40 and 50 ms and 16.7 ms with a 3 s stall:
+  every frame number once in order, every trigger frame (the lists above,
+  with their sources, in the test), no skip, the sound at most 250 ms + a
+  pass + a frame ahead (after the stall: from 100 passes on), in step at the
+  end; no hold under a frame's time, holds over it. The probe's own check:
+  Clock stepping at 50 ms misses 130 of the 383 Generals frames and 7 of the
+  12 Challenge frames.
+- `native_retail_movie_restarts` (label thread): 300 frameGoto(1) at random
+  moments of the decoding, each followed by frames 0 and 1 as decoded in
+  order; 300 restarts against a channel whose flush takes 2 ms, none of the
+  new generation's sound refused, each from the sound's first sample.
+- `native_retail_movie_faults` gains: the closed movie's channel flushed;
+  frameGoto's numbering (1, 2, 60, 0, -5, INT_MIN, count - 1, count, count +
+  1, INT_MAX) and frameGoto(2) showing index 1; Exact stepping (one frame
+  when late, the sound held 1.27 s ahead, frames 2-40 due at once and as
+  decoded, released at 41) and the wall clock's hold after a 2 s stall; the
+  wrap's paused channel until `isFrameReady`; the signature against the
+  demuxer's probe; Bink 2 refused; the 'k' header.
+- `native_retail_movie_audio_sync` (OpenAL loopback, label thread) gains:
+  a movie closed at 1 s with 0.8 s queued: nothing mixed after it but the
+  dither (batch 42: 13099 peak); after the wrap 1.5 s mixed silent with the
+  opening queued (batch 42's order: 23520 peak), then sound when asked; 300
+  restarts mid-play with the real channel behind a 2 ms slower flush: no
+  start lost (batch 42's order: 300 lost). Without the slower flush the
+  race did not show here (0 of 300 for m21 even with the test and four busy
+  loops on one CPU); the review's 219-229 of 300 were at load 50-80.
+- `native_retail_{zh,generals}_w3d_campaign` (the real engine): the native
+  player's frame observer (`NativeVideoStream::setFrameObserver`) from the
+  MEDIUM click to the mission loaded: the mission's movie (MD_USA01, 1919
+  frames; USACampaign1, 800) steps every frame, nine 150 ms slow passes on
+  the frames before Generals' triggers, every frame number given once in
+  order, the stream closed at its last frame; Generals: the location shown
+  at 252, the objectives at 357, each cameo shown and hidden at its frames,
+  the objectives typed whole by 731 (one character a frame).
+
+### Test strength
+
+`Tests/Native/tools/movie_mutants.py` in the GCC ASan tree: 37 mutants
+(batch 42's 26 and 11 new), the unmutated copies passing first; 36 killed,
+1 equivalent (a01, as in batch 42). The non-engine 32 at 49d17baf4 (the
+player's code final; the OpenAL test's slower flush, 107201648, came after:
+m21 was already killed by the restarts test, and m21 was then run against
+the new OpenAL test by hand: 300 of 300 lost); the engine's 5 (`--engine
+--only`, one at a time) at the final code. New, each killed:
+
+| Mutant | Reverts | Killed by (first failure) |
+| --- | --- | --- |
+| m13 (batch 42: "equivalent") | the push's generation check | restarts: 423 wrong frames of 600 |
+| m17-exact-skips | Exact skips late frames as Clock | loadscreens: 40 ms, 667 of 799 frame numbers, 251 missing |
+| m18-no-hold | the hold never engages | loadscreens: 40 ms, the sound beyond the bound |
+| m19-no-release | a held clock never goes on | loadscreens: timeout |
+| m20-hold-sound-plays | the clock held, the sound not paused | loadscreens: 40 ms, the sound beyond the bound |
+| m21-flush-after-lock | batch 42's restart order | restarts: 300 of 300 lost (slow flush); audio_sync: 300 of 300 lost |
+| m22-no-close-flush | the close's flush | faults (0 flushes); audio_sync: 13099 peak after the close |
+| m23-no-gate | the restart's pause until the next frame | faults; audio_sync: 23520 peak after the wrap |
+| m24-no-revision-k | the signature without 'k' | faults: ours "bfghi", the probe's "bfghik" |
+| m25-goto-zero-based | frameGoto from 0 | faults |
+| a07-paused-stopped-queued | the OpenAL channel's paused FIFO | audio_sync: the restarted movie's sound lost |
+| p04-load-by-clock | Clock stepping at the loading screen | zh_w3d_campaign |
+
+The Generals engine was checked by hand (`mutant_one.py`, scratch: one
+mutant linked into one program, one ctest run with its own runtime and
+run directories): p04 fails the Generals campaign test (the movie not
+stepping every frame), and m17 linked into the Generals engine (Exact,
+but skipping) fails it with 21 frame numbers skipped by the slow passes
+and the moveWindows checks (1 of 9 check frames reached).
+
+### Windows text
+
+Changed for Windows: nothing. Every changed file is native-only
+(NativeVideoDevice, the OpenAL device, Tests/Native; no CMake change but
+two test registrations in Tests/Native). Checked with the snapshot method
+(handoff, "Windows text check"; build/b42b-runs/epp/epp_all.py, scratch):
+every unit of the main checkout's MinGW i686 trees (`b23-mingw` debug,
+`b14-mingw-rel` release; the main checkout at dbb0dce4d, the base)
+preprocessed once with the source root swapped for a `git archive` of
+dbb0dce4d and once for this worktree at 3cded5eb5 (the code final),
+`__TIME__` and `__DATE__` fixed: debug 2035 units, release 2035, none
+failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with `-DRTS_BUILD_GENERALS=ON
+-DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+-DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON
+-DRTS_BUILD_RENDER_BACKEND_GL=ON -DRTS_BUILD_FFMPEG_VIDEO=ON` (FFmpeg
+n9.0.2), at most two trees at a time, each deleted after its run; the -O2
+tree again with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on: the render
+backend, GL, devices, Generals and movies off). Builds `-j6`; HOME, XDG_*
+and TMPDIR in build/b42b-runs/home; the retail installs named by
+`RTS_RETAIL_*_DIR` and only read; the label `display` left out. All at the
+final code (107201648 / 3cded5eb5: the later commits are the mutant script
+and docs).
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 232 of 232 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 232 of 232 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 243 of 243 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 157 of 157 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 11 of 11 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices, Generals, movies off) | 96 of 96 | 0 | 0 |
+
+New in each tree with the movie option: `native_retail_movie_restarts`
+(also TSan's) and `native_retail_movie_loadscreens`; the campaign tests,
+faults and audio_sync check more. (Batch 43b's record counts trees
+without the movie option; batch 42's, trees without 41c and 43b.)
+
+### Not done, and what is next
+
+- Astra's review of batch 42: not in this batch (still running when it
+  was written).
+- Not verified: Bink's own behaviour when the caller is slow (binkw32 was
+  not run: whether it holds its sound, skips, or drifts is not known; the
+  250 ms hold is this port's rule), sound on real speakers and a real
+  display (the loopback and null backends, hidden runs), a real 'k' movie
+  (none in the retail data; only a crafted header), what BinkGoto does with
+  0 or a negative frame, the Generals Challenge's loading screen in the
+  real engine (its trigger frames are checked by the engine-free probe over
+  GC_Background.bik with the loop's call order; the W3D test covers the
+  campaign's SinglePlayerLoadScreen in both games), the score screen's and
+  scripts' movies in a running match (Clock stepping, as batch 42), the
+  briefing voice at frame 255 itself (the frame is given; the audio event
+  it plays is not looked at).
+- The restart race on the real OpenAL channel without the slowed flush:
+  not reproduced here (0 of 300 for batch 42's order at this machine's
+  load, also pinned to one CPU with four busy loops); the review's 219-229
+  of 300 were at load 50-80. The handshake is shown by the two slowed-flush
+  probes (300 of 300 lost with batch 42's order, 0 with the fix).
+- Pre-existing, not changed: a cut file's data-ended jump to the last
+  index (no frames exist there; it skips frame numbers of a damaged file),
+  the stall rule (two seconds without the sound advancing) and
+  `attachAudio` of a new channel after a restart (its generation starts at
+  0; the engine attaches before start only).

@@ -188,7 +188,7 @@ equal, none missing). The native headless layer still answers 0 for lengths
 devices yet. The video phase's blocker (getHandleForBink null) is gone: batch
 42's native video player (`RTS_BUILD_FFMPEG_VIDEO`, branch `t3/native-movies`)
 plays the retail Bink movies with their sound on OpenAL channels
-(`headless-milestone.md`, batch 42). Known in Windows code, not changed: MilesAudioManager's sample
+(`headless-milestone.md`, batch 42; its review fixes, batch 42b on `t3/fix-42-reviews`, not merged). Known in Windows code, not changed: MilesAudioManager's sample
 cache reads AudioEventInfo pointers that reset() can have deleted (fixed in
 the OpenAL device).
 

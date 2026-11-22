@@ -141,6 +141,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # (Exported symbols: the fatal-signal report's backtrace names functions.
   # Only the C++ ones, batch 39b: client_exports.map.)
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)
+  # (The launcher's --font-dir check runs the client's font search: font_probe.cpp.)
+  add_dependencies(native_client_${game} native_font_probe)
   target_link_options(native_client_${game} PRIVATE
    "-Wl,--version-script=${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map")
   set_property(TARGET native_client_${game} APPEND PROPERTY LINK_DEPENDS

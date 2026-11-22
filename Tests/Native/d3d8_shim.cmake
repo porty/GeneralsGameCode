@@ -198,7 +198,15 @@ if(TARGET rts_d3d8_shim)
   message(STATUS "Native TrueType tests: no Liberation fonts found (install ttf-liberation / fonts-liberation2); not registered")
   set(rts_native_test_fonts "")
  endif()
+ # The client's font search as a program (batch 41c, the review of 41b):
+ # tools/native_client.sh runs it to warn about a --font-dir the client takes
+ # nothing from (font_probe.cpp); the launcher's test runs it over crafted
+ # directories (native_client_launcher, its environment below).
+ add_executable(native_font_probe font_probe.cpp)
+ target_link_libraries(native_font_probe PRIVATE rts_d3d8_shim)
+ set_property(TEST native_client_launcher APPEND PROPERTY ENVIRONMENT "RTS_LAUNCHER_TEST_FONT_PROBE=$<TARGET_FILE:native_font_probe>")
  if(rts_native_test_fonts)
+  set_property(TEST native_client_launcher APPEND PROPERTY ENVIRONMENT "RTS_LAUNCHER_TEST_FONTS=${rts_native_test_fonts}")
   add_executable(native_d3d8_shim_truetype_test d3d8_shim_truetype.cpp)
   target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim stb)
   add_test(NAME native_d3d8_shim_truetype COMMAND sh -c "rm -rf \"$2\" && mkdir -p \"$2\" && exec \"$0\" \"$1\" \"$2\""

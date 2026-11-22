@@ -15,9 +15,10 @@
 # refused before the client runs, other inherited RTS_* variables are left
 # out; without the sandbox (--no-sandbox, or no usable bwrap) a partly
 # writable install is refused before the client runs and a read-only one
-# runs; --font-dir's relative directories made absolute, an empty one warned
-# about (batch 41b). The bwrap cases are skipped without a working bwrap (77
-# if nothing ran).
+# runs; --font-dir's relative directories made absolute (batch 41b), and
+# warned about as the client's own search sees them (batch 41c,
+# RTS_LAUNCHER_TEST_FONT_PROBE and RTS_LAUNCHER_TEST_FONTS). The bwrap cases
+# are skipped without a working bwrap (77 if nothing ran).
 set -u
 launcher=$1 work=$2
 fail=0 ran=0
@@ -159,8 +160,7 @@ if [ $bwrap_ok -eq 1 ]; then
 
 	# 6. --font-dir relative to the current directory (batch 41b, the review:
 	# the client runs in the install, so it named the install's directories):
-	# made absolute before the client starts; a directory without a .ttf file
-	# warned about.
+	# made absolute before the client starts (what is warned about: 7).
 	mkdir -p "$work/fonts here/sub" "$work/no fonts"
 	echo x > "$work/fonts here/sub/Arial.TTF"
 	(
@@ -172,8 +172,6 @@ if [ $bwrap_ok -eq 1 ]; then
 	rep="$work/scratch thirteen/home/report.txt"
 	[ $status -eq 0 ] && grep -qx "env=RTS_NATIVE_FONT_DIR=$work/fonts here:$work/no fonts" "$rep" 2> /dev/null && r=ok || r=no
 	check $r "--font-dir's relative directories reach the client absolute: $(grep '^env=RTS_NATIVE_FONT_DIR' "$rep" 2> /dev/null)"
-	grep -q "warning: --font-dir no fonts .* holds no .ttf file" "$work/fontdir.log" && ! grep -q "warning: --font-dir fonts here" "$work/fontdir.log" && r=ok || r=no
-	check $r "--font-dir: a directory without a .ttf file is warned about, one with a font (any case, in a subdirectory) is not"
 	# 4b. Full screen (batch 43): --fullscreen gives -fullscreen instead of
 	# -win, --exclusive that and RTS_NATIVE_FULLSCREEN=exclusive (an
 	# inherited one is left out like any RTS_* variable).
@@ -187,6 +185,47 @@ if [ $bwrap_ok -eq 1 ]; then
 	args=$(grep '^arg=' "$rep" 2> /dev/null | tr '\n' '|')
 	[ $status -eq 0 ] && [ "$args" = "arg=-fullscreen|arg=-setCwd|arg=$install|" ] && grep -qx 'env=RTS_NATIVE_FULLSCREEN=exclusive' "$rep" && r=ok || r=no
 	check $r "--exclusive: -fullscreen and RTS_NATIVE_FULLSCREEN=exclusive: $args"
+fi
+
+# 7. What --font-dir is warned about (batch 41c, the review of 41b: the
+# script's own find followed no links, went into hidden directories and took
+# any .ttf, while the client's search does the opposite): the client's own
+# search answers (BUILD_DIR's native_font_probe; the test's environment names
+# the build's and the Liberation directory). Fonts in a linked subdirectory
+# or under a name the search knows (in any case, two levels down): no
+# warning; a font only in a hidden directory, a .ttf under another name, an
+# empty directory: warned about; the face the whole list gives printed. (No
+# bwrap: the launcher refuses the writable install afterwards, exit 2; the
+# check comes first.)
+probe=${RTS_LAUNCHER_TEST_FONT_PROBE:-} fonts=${RTS_LAUNCHER_TEST_FONTS:-}
+if [ -x "$probe" ] && [ -f "$fonts/LiberationSans-Regular.ttf" ]; then
+	ran=1
+	ln -s "$probe" "$build/Tests/Native/native_font_probe"
+	f="$work/font dirs"
+	mkdir -p "$f/real/sub" "$f/linked" "$f/hidden/.cache" "$f/named" "$f/plain/a/b" "$f/empty"
+	cp "$fonts/LiberationSans-Regular.ttf" "$f/real/sub/LiberationSans-Regular.ttf"
+	ln -s "$f/real/sub" "$f/linked/sub"
+	cp "$fonts/LiberationSans-Regular.ttf" "$f/hidden/.cache/LiberationSans-Regular.ttf"
+	cp "$fonts/LiberationSans-Regular.ttf" "$f/named/MyFont.ttf"
+	cp "$fonts/LiberationSans-Regular.ttf" "$f/plain/a/b/LIBERATIONSANS-REGULAR.TTF"
+	launch fontcheck RTS_NATIVE_CLIENT_BWRAP=/nonexistent/bwrap -- --font-dir "$f/linked:$f/hidden:$f/named:$f/plain:$f/empty" --install "$install" \
+		--scratch "$work/scratch sixteen" "$build"
+	log="$work/fontcheck.log"
+	for d in linked plain; do
+		! grep -q "warning: --font-dir $f/$d " "$log" && r=ok || r=no
+		check $r "--font-dir: $d (a font the client loads) is not warned about"
+	done
+	for d in hidden named empty; do
+		grep -q "warning: --font-dir $f/$d .* holds no font the client uses" "$log" && r=ok || r=no
+		check $r "--font-dir: $d (no font the client loads) is warned about"
+	done
+	grep -qx "native_client.sh: --font-dir: Arial 400: $f/linked/sub/LiberationSans-Regular.ttf" "$log" && r=ok || r=no
+	check $r "--font-dir: the face the client's search gives Arial is printed: $(grep 'font-dir: Arial 400' "$log")"
+	launch fontnone RTS_NATIVE_CLIENT_BWRAP=/nonexistent/bwrap -- --font-dir "$f/named" --install "$install" --scratch "$work/scratch seventeen" "$build"
+	grep -q "warning: --font-dir gives Arial no file: the client's text in the bitmap font" "$work/fontnone.log" && r=ok || r=no
+	check $r "--font-dir with no font the client loads: the bitmap font warned about"
+else
+	echo "launcher_test: (no native_font_probe or Liberation directory in the environment: the --font-dir warning cases not run)"
 fi
 
 # 5. A scratch directory inside the install: refused, nothing created (also

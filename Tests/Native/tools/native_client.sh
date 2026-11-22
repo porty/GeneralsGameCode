@@ -40,8 +40,14 @@
 #                       and of this script's status line, RTS_NATIVE_CLIENT_RAISE)
 #   --hidden            no visible window (SDL's offscreen driver; no display
 #                       needed)
-#   --fullscreen        do not add -win (the default adds it; a full-screen
-#                       mode is not supported natively yet: the window stays)
+#   --fullscreen        full screen: -fullscreen instead of -win (the
+#                       default adds -win); a borderless window over the
+#                       display at the desktop's mode, the game's resolution
+#                       stretched over it (batch 43)
+#   --exclusive         full screen with the display switched to the game's
+#                       resolution when the display has that mode, else as
+#                       --fullscreen (RTS_NATIVE_FULLSCREEN=exclusive; on
+#                       Wayland SDL emulates the mode by scaling)
 #   --no-sandbox        run without bwrap: refused unless no file or folder of
 #                       the install is writable by this user (find -writable)
 #
@@ -85,8 +91,8 @@
 # without bwrap, ...); 3 if the install changed.
 # RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
 set -u
-usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--font-dir DIR] [--font bitmap] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--no-sandbox] BUILD_DIR [-- game options]"
-game=zh install= scratch=./native-client-scratch audio= cursor= fontdir= font= frames= shot= raise= hidden=0 windowed=1 sandbox=1
+usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--font-dir DIR] [--font bitmap] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--exclusive] [--no-sandbox] BUILD_DIR [-- game options]"
+game=zh install= scratch=./native-client-scratch audio= cursor= fontdir= font= frames= shot= raise= hidden=0 windowed=1 exclusive=0 sandbox=1
 bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -102,6 +108,7 @@ while [ $# -gt 0 ]; do
 	--raise) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; raise=$2; shift 2 ;;
 	--hidden) hidden=1; shift ;;
 	--fullscreen) windowed=0; shift ;;
+	--exclusive) windowed=0; exclusive=1; shift ;;
 	--no-sandbox) sandbox=0; shift ;;
 	-h|--help) echo "$usage"; exit 0 ;;
 	-*) echo "$usage"; exit 2 ;;
@@ -272,7 +279,7 @@ before=$(listing)
 # The engine starts in its executable's directory unless told otherwise (as
 # on Windows): -setCwd the install.
 set -- -setCwd "$install" "$@"
-[ $windowed -eq 0 ] || set -- -win "$@"
+if [ $windowed -eq 1 ]; then set -- -win "$@"; else set -- -fullscreen "$@"; fi
 
 # Every inherited RTS_* variable, and the libraries' output paths, left out.
 dropped=$(env | sed -n 's/^\(RTS_[A-Za-z0-9_]*\)=.*/\1/p')
@@ -291,6 +298,7 @@ run() {
 	[ -z "$pipewire" ] || set -- env PIPEWIRE_RUNTIME_DIR="$pipewire" "$@"
 	[ -z "$audio" ] || set -- env RTS_NATIVE_AUDIO="$audio" "$@"
 	[ -z "$cursor" ] || set -- env RTS_NATIVE_CURSOR="$cursor" "$@"
+	[ $exclusive -eq 0 ] || set -- env RTS_NATIVE_FULLSCREEN=exclusive "$@"
 	[ -z "$fontdir" ] || set -- env RTS_NATIVE_FONT_DIR="$fontdir" "$@"
 	[ -z "$font" ] || set -- env RTS_NATIVE_FONT="$font" "$@"
 	[ -z "$frames" ] || set -- env RTS_NATIVE_CLIENT_FRAMES="$frames" "$@"

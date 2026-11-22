@@ -38,6 +38,11 @@ Display *rtsNativeCreateDisplay()
 	return NEW W3DNativeDisplay;
 }
 
+W3DNativeDisplay::~W3DNativeDisplay()
+{
+	w3dnative::setDisplayListener(nullptr);
+}
+
 void W3DNativeDisplay::init()
 {
 	// The stored resolution against the display's modes (W3DDisplay::init
@@ -46,16 +51,38 @@ void W3DNativeDisplay::init()
 	{
 		int w = 0, h = 0;
 		std::string why;
-		if (w3dnative::replaceResolution(TheGlobalData->m_xResolution, TheGlobalData->m_yResolution, TheGlobalData->m_windowed != FALSE, w, h,
-				&why))
+		const bool windowed = TheGlobalData->m_windowed != FALSE;
+		if (w3dnative::replaceResolution(TheGlobalData->m_xResolution, TheGlobalData->m_yResolution, windowed, w, h, &why))
 		{
-			w3dnative::displayLog(why);
+			w3dnative::displayLog("the stored resolution " + why);
 			TheWritableGlobalData->m_xResolution = w;
 			TheWritableGlobalData->m_yResolution = h;
 		}
+		if (!windowed)
+			w3dnative::allowFullscreenSize(int(TheGlobalData->m_xResolution), int(TheGlobalData->m_yResolution));
+		W3DNativeDisplay *self = this;
+		w3dnative::setDisplayListener([self]() { self->followState(); });
 	}
 	W3DDisplay::init();
-	followRefusal();
+	followState();
+}
+
+Int W3DNativeDisplay::getDisplayModeCount()
+{
+	return w3dnative::engineModeCount();
+}
+
+void W3DNativeDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, Int *bitDepth)
+{
+	int w = 0, h = 0, bits = 0;
+	if (!w3dnative::engineMode(int(modeIndex), w, h, bits))
+		return;	// (as W3DDisplay's: nothing written out of range)
+	if (xres)
+		*xres = w;
+	if (yres)
+		*yres = h;
+	if (bitDepth)
+		*bitDepth = bits;
 }
 
 Bool W3DNativeDisplay::setDisplayMode(UnsignedInt xres, UnsignedInt yres, UnsignedInt bitdepth, Bool windowed)
@@ -70,11 +97,19 @@ Bool W3DNativeDisplay::setDisplayMode(UnsignedInt xres, UnsignedInt yres, Unsign
 	std::string why;
 	if (w3dnative::replaceResolution((long long)(Int)xres, (long long)(Int)yres, windowed != FALSE, w, h, &why))
 	{
-		w3dnative::displayLog("setDisplayMode refused: " + why.substr(0, why.find(':')));
+		w3dnative::displayLog(std::string("setDisplayMode refused (") + (windowed ? "windowed" : "full screen") + "): "
+			+ why.substr(0, why.find(':')));
 		return FALSE;
 	}
+	if (!windowed)
+		w3dnative::allowFullscreenSize(int(xres), int(yres));
+	// What the device presents now (DX8Wrapper's state: the display's flag
+	// follows the window, which may differ: a refused full screen).
+	int dw = 0, dh = 0, db = 0;
+	bool deviceWindowed = getWindowed() != FALSE;
+	WW3D::Get_Device_Resolution(dw, dh, db, deviceWindowed);
 	Bool ok = FALSE;
-	if ((windowed != FALSE) == (getWindowed() != FALSE))
+	if ((windowed != FALSE) == deviceWindowed)
 		ok = W3DDisplay::setDisplayMode(xres, yres, UnsignedInt(bits), windowed);
 	else
 	{
@@ -83,17 +118,12 @@ Bool W3DNativeDisplay::setDisplayMode(UnsignedInt xres, UnsignedInt yres, Unsign
 		// window sized, assets restored) takes it. The rest as
 		// W3DDisplay::setDisplayMode.
 		const UnsignedInt oldWidth = getWidth(), oldHeight = getHeight(), oldBitDepth = getBitDepth();
-		const Bool oldWindowed = getWindowed();
+		const Bool oldWindowed = deviceWindowed ? TRUE : FALSE;
 		if (WW3D::Set_Render_Device(-1, Int(xres), Int(yres), bits, windowed ? 1 : 0, true, true, true) == WW3D_ERROR_OK)
 		{
 			Render2DClass::Set_Screen_Resolution(RectClass(0, 0, Real(xres), Real(yres)));
 			Display::setDisplayMode(xres, yres, UnsignedInt(bits), windowed);
 			WW3DAssetManager::Get_Instance()->Free_All_FontChars_Glyph_Caches();
-			// (Display::setDisplayMode keeps the windowed flag: set here.) The
-			// cursor capture's rules depend on it (Mouse::canCapture).
-			setWindowed(windowed);
-			if (TheMouse)
-				TheMouse->refreshCursorCapture();
 			ok = TRUE;
 		}
 		else
@@ -104,18 +134,23 @@ Bool W3DNativeDisplay::setDisplayMode(UnsignedInt xres, UnsignedInt yres, Unsign
 			Display::setDisplayMode(oldWidth, oldHeight, oldBitDepth, oldWindowed);
 		}
 	}
-	followRefusal();
+	// (Display::setDisplayMode keeps the windowed flag: the window's real
+	// state sets it, the capture rules follow.)
+	followState();
 	return ok;
 }
 
-void W3DNativeDisplay::followRefusal()
+void W3DNativeDisplay::followState()
 {
 	const w3dnative::DisplayState d = w3dnative::displayState();
-	if (d.haveWindow && d.refused && !getWindowed())
-	{
-		w3dnative::displayLog("the video driver refused full screen: the game runs windowed (the engine's display told)");
-		setWindowed(TRUE);
-		if (TheMouse)
-			TheMouse->refreshCursorCapture();
-	}
+	if (!d.haveWindow)
+		return;
+	const Bool windowedNow = d.fullscreen ? FALSE : TRUE;
+	if (windowedNow == getWindowed())
+		return;
+	w3dnative::displayLog(std::string("the window is ") + d.state + (d.refused ? " (full screen refused by the video driver)" : "")
+		+ ": the engine's display follows (" + (windowedNow ? "windowed" : "full screen") + " capture rules)");
+	setWindowed(windowedNow);
+	if (TheMouse)
+		TheMouse->refreshCursorCapture();
 }

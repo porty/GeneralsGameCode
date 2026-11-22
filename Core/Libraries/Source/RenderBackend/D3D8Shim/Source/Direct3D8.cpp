@@ -24,6 +24,7 @@
 
 #include "RenderBackend/Software.h"
 
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -40,6 +41,10 @@ namespace
 
 std::mutex g_configMutex;
 Config g_config;
+/// setDisplayModes' changes (under g_configMutex).
+uint64_t g_modesGeneration = 0;
+/// setTestFailResets' count left.
+std::atomic<unsigned> g_testFailResets{ 0 };
 
 /// setTestAdapterRenderer's renderer (empty: none). A fixed buffer: the
 /// adapter's identifier is made without allocating.
@@ -123,6 +128,28 @@ void setConfig(const Config &config)
 {
 	std::lock_guard<std::mutex> lock(g_configMutex);
 	g_config = config;
+}
+
+void setDisplayModes(const std::vector<D3DDISPLAYMODE> &modes, const D3DDISPLAYMODE &currentMode)
+{
+	std::lock_guard<std::mutex> lock(g_configMutex);
+	g_config.modes = modes;
+	g_config.currentMode = currentMode;
+	++g_modesGeneration;
+}
+
+void setTestFailResets(unsigned count)
+{
+	g_testFailResets = count;
+}
+
+bool takeTestFailedReset()
+{
+	unsigned n = g_testFailResets.load();
+	while (n > 0)
+		if (g_testFailResets.compare_exchange_weak(n, n - 1))
+			return true;
+	return false;
 }
 
 Config config()
@@ -227,15 +254,57 @@ void fillCaps(const rb::Caps &c, UINT adapter, D3DCAPS8 &out)
 Direct3D8::Direct3D8(const Config &config, std::unique_ptr<rb::Device> adapter)
 	: m_config(config), m_adapter(std::move(adapter))
 {
+	m_currentMode = m_config.currentMode;
 	if (!m_config.modes.empty())
-		m_modes = m_config.modes;
+	{
+		m_modesFromConfig = true;
+		{
+			std::lock_guard<std::mutex> lock(g_configMutex);
+			m_modesGeneration = g_modesGeneration;
+		}
+		takeModes(m_config.modes);
+	}
 	else
+	{
+		std::vector<D3DDISPLAYMODE> modes;
 		for (unsigned i = 0; i < m_adapter->displayModeCount(); ++i)
 		{
 			const rb::DisplayMode m = m_adapter->displayMode(i);
 			D3DDISPLAYMODE d = { m.width, m.height, m.refreshRate, displayFormatOf(m.format) };
-			m_modes.push_back(d);
+			modes.push_back(d);
 		}
+		takeModes(modes);
+	}
+}
+
+void Direct3D8::takeModes(const std::vector<D3DDISPLAYMODE> &modes) const
+{
+	// (Batch 43b) No back buffer can be wider or higher than the adapter's
+	// largest texture: such a mode is not offered.
+	const rb::Caps &c = m_adapter->caps();
+	m_modes.clear();
+	for (const D3DDISPLAYMODE &m : modes)
+		if (m.Width <= c.maxTextureWidth && m.Height <= c.maxTextureHeight)
+			m_modes.push_back(m);
+}
+
+void Direct3D8::syncModes() const
+{
+	if (!m_modesFromConfig)
+		return;
+	Config c;
+	{
+		std::lock_guard<std::mutex> lock(g_configMutex);
+		if (g_modesGeneration == m_modesGeneration)
+			return;
+		m_modesGeneration = g_modesGeneration;
+		c.modes = g_config.modes;
+		c.currentMode = g_config.currentMode;
+	}
+	if (c.modes.empty())
+		return;	// (an IDirect3D8 keeps a list)
+	takeModes(c.modes);
+	m_currentMode = c.currentMode;
 }
 
 HRESULT Direct3D8::QueryInterface(REFIID riid, void **object)
@@ -292,14 +361,14 @@ HRESULT Direct3D8::GetAdapterIdentifier(UINT adapter, DWORD flags, D3DADAPTER_ID
 
 UINT Direct3D8::GetAdapterModeCount(UINT adapter)
 {
-	return adapter == 0 ? UINT(m_modes.size()) : 0;
+	return adapter == 0 ? UINT(modes().size()) : 0;
 }
 
 HRESULT Direct3D8::EnumAdapterModes(UINT adapter, UINT mode, D3DDISPLAYMODE *displayMode)
 {
-	if (adapter != 0 || !displayMode || mode >= m_modes.size())
+	if (adapter != 0 || !displayMode || mode >= modes().size())
 		return D3DERR_INVALIDCALL;
-	*displayMode = m_modes[mode];
+	*displayMode = modes()[mode];
 	return D3D_OK;
 }
 
@@ -312,9 +381,10 @@ HRESULT Direct3D8::GetAdapterDisplayMode(UINT adapter, D3DDISPLAYMODE *displayMo
 
 bool Direct3D8::currentMode(D3DDISPLAYMODE &out) const
 {
-	if (m_config.currentMode.Width > 0 && m_config.currentMode.Height > 0)
+	syncModes();
+	if (m_currentMode.Width > 0 && m_currentMode.Height > 0)
 	{
-		out = m_config.currentMode;
+		out = m_currentMode;
 		return true;
 	}
 	if (m_modes.empty())
@@ -339,7 +409,7 @@ void Direct3D8::notifyPresented(const rb::PresentParams &params) const
 
 bool Direct3D8::isDisplayFormat(D3DFORMAT format) const
 {
-	for (const D3DDISPLAYMODE &m : m_modes)
+	for (const D3DDISPLAYMODE &m : modes())
 		if (m.Format == format)
 			return true;
 	return false;
@@ -484,7 +554,7 @@ HRESULT Direct3D8::checkPresentParams(D3DPRESENT_PARAMETERS &p, rb::PresentParam
 	else
 	{
 		bool found = false;
-		for (const D3DDISPLAYMODE &m : m_modes)
+		for (const D3DDISPLAYMODE &m : modes())
 			if (m.Width == p.BackBufferWidth && m.Height == p.BackBufferHeight
 				&& backBufferMatches(m.Format, p.BackBufferFormat)
 				&& (p.FullScreen_RefreshRateInHz == 0 || p.FullScreen_RefreshRateInHz == m.RefreshRate))
@@ -562,6 +632,10 @@ HRESULT Direct3D8::CreateDevice(UINT adapter, D3DDEVTYPE type, HWND focusWindow,
 	const HRESULT hr = checkPresentParams(p, rp);
 	if (FAILED(hr))
 		return hr;
+	// D3D8: without a device window the focus window is the one presented
+	// into (and the one Config::presented is told about; batch 43b).
+	if (!rp.window)
+		rp.window = focusWindow;
 	std::unique_ptr<rb::Device> backend = createBackend(rp);
 	if (!backend)
 		return D3DERR_OUTOFVIDEOMEMORY;

@@ -171,6 +171,15 @@ int checkAgainstGrid(const char *referencePath, const std::string &name, const s
 /// file's header lists the kinds and variables. Returns the failures.
 int checkDisplay(const char *kind);
 
+/// The next COUNT assertions whose message contains TEXT are expected (a
+/// test's deliberate failure the engine asserts on in assertion builds:
+/// batch 43b, a refused device reset's DX8Wrapper::Log_DX8_ErrorCode);
+/// allowedAssertionsSeen counts those taken since. engine_main.cpp.
+void allowAssertion(const char *text, int count);
+int allowedAssertionsSeen();
+/// Whether DEBUG_CRASH assertions are compiled in (DEBUG_CRASHING).
+bool assertionsCompiled();
+
 /// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the
 /// driver's RTS_HEADLESS_RUN_DIR names). False when not written.
 bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);

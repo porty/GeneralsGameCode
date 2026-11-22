@@ -90,6 +90,9 @@ public:
 	// pixels are the engine's): the mouse's positions are scaled to it, the
 	// text input area from it.
 	void setPresentedSize(Int width, Int height);
+	// The same with where the image lies on the window's pixels
+	// (SDL3Mouse::setPresentedArea; AREA_W or AREA_H 0: the whole window).
+	void setPresentedArea(Int width, Int height, Int areaX, Int areaY, Int areaW, Int areaH);
 	// Drains SDL's event queue through handleEvent (text input on or off first,
 	// as the IME manager's attachment says); returns the events taken. A pump
 	// is one batch of events: SDL_EVENT_QUIT after our close request in the
@@ -144,4 +147,5 @@ private:
 	Int m_resizes;
 	Int m_presentedWidth;
 	Int m_presentedHeight;
+	Int m_areaX = 0, m_areaY = 0, m_areaW = 0, m_areaH = 0;	///< setPresentedArea's (0 x 0: the whole window)
 };

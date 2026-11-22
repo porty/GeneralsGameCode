@@ -8624,7 +8624,7 @@ batch 42 (movies, `t3/native-movies`).
   side outside 320..16384; full screen, not one of the display's modes) is
   replaced before W3DDisplay::init by the first listed mode of at least
   800 x 600, with a line (the engine's own third attempt reaches the same
-  mode, but silently and only after two device creations were refused:
+  mode [batch 43b: not always, it filters by width first; fixed there], but silently and only after two device creations were refused:
   without the replacement, mutant d01, a stored 0 x 0 and -5 x -5 both
   end at 800 x 600 with no word); setDisplayMode takes a bit depth other
   than 16, 24 or 32 as 32 and refuses an unusable size (a line each), and
@@ -8636,7 +8636,7 @@ batch 42 (movies, `t3/native-movies`).
   main menu's EXIT GAME still asks as in full screen).
 - **High density.** The window is made with SDL_WINDOW_HIGH_PIXEL_DENSITY:
   its drawable is the display's pixels (a scaled Wayland output, a Retina
-  display), so a windowed back buffer is shown pixel for pixel (as a
+  display), so a windowed back buffer is shown pixel for pixel [batch 43b: not at a fractional density, 1024 at 1.5 was 1025; fixed there] (as a
   PerMonitorV2 Windows build) and full screen at the display's pixel size
   (3840 x 2160 here) is 1:1 when the stored resolution says so; the UI is
   laid out in the engine's resolution as always. The shim's sizes and
@@ -8801,7 +8801,7 @@ before it.
   still running would read as refused and the window be made windowed
   (not seen; unverified). Exclusive full screen switches the display's mode
   without a Space. The user can leave a Space's full screen from the OS
-  (the green button, ctrl-cmd-F), as a Wayland compositor's key can; SDL
+  (the green button, ctrl-cmd-F [unconfirmed: not run on macOS]), as a Wayland compositor's key can; SDL
   then sends the window's leave-full-screen and size events: the HWND's
   size follows (GLWindow::handleEvent) and the mouse stays mapped, but the
   engine's display still says full screen (the capture rules lag) until
@@ -9463,3 +9463,213 @@ backend alone (the inject pair).
 - The detail level's Benchmark.txt line (`-forceBenchmark`) prints the
   floored clock, not cpudetect's; nothing reads that line but a person.
 
+
+## Batch 43b: the review fixes for batch 43 (2026-11-22)
+
+On the worktree branch `t3/fix-43-reviews`, from f9c3ee9bb (batch 43's tip
+on `port/64bit-review-fixes`): the findings of Fable 5.2's and Astra's
+reviews of batch 43, each reproduced first (by the reviews; the mutants
+below revert each fix to batch 43's behaviour and are killed). Not pushed,
+not merged, not reviewed. Written in parallel with batches 42 (movies) and
+41c.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 57ba7b41f | The rules and the shim: the device's limit, scaled modes, desktop full-screen sizes kept, the engine's fallback, `presentArea` and the GL device's bars, exact window sizes, the presenter following the platform, the shim's live list, the focus window, `setTestFailResets` |
+| 4207c0877 | The client: `W3DNativeDisplay::followState`, the engine's list from the client, the list rebuilt on display events, the mouse through the image's area; the engine tests |
+| dd162106c | `display_modes_mutants.py`: every test of a mutant, its killers; 69 mutants |
+| 9a5d4e650 | The W3D driver's `allowAssertion`: the refused reset's DX8Wrapper assertion expected in assertion builds |
+| (docs) | This record; three one-line corrections in batch 43's |
+
+### The findings and what was done
+
+1. **Sizes the device cannot make (4097 .. 16384 a side).** One limit:
+   `rb::SOFTWARE_MAX_TEXTURE_SIDE` (4096: `softwareDefaultCaps`, which the
+   GL device lowers to its driver's `GL_MAX_TEXTURE_SIZE`) is
+   `ModeList::maxSide`'s default, and the client asks the device it will use
+   (`IDirect3D8::GetDeviceCaps` of a probe at `createAppWindow`, the probe's
+   adapter device not counted). The list, the stored resolution's check and
+   the shim all use it: a display mode beyond it is listed scaled down with
+   its aspect kept (5120 x 1440: 4096 x 1152, a 7680 x 4320 desktop: 4096 x
+   2304), marked as no display mode (exclusive full screen cannot switch to
+   it; desktop full screen shows it over the display), with a note; a
+   display whose only mode is wider than the limit therefore still has one
+   usable mode (no `ERROR_INVALID_D3D`); a stored or asked-for side beyond
+   it is replaced with a `display:` line ("the stored resolution 4097 x 600
+   has a side outside 320..4096 (the device's largest back buffer): 800 x
+   600 instead"); the shim's `Direct3D8` leaves out any mode its adapter
+   device cannot make (EnumAdapterModes, the full-screen check). The options
+   menu offers only the engine's list (below), so it never offers such a
+   size. A side beyond 16384 stays a bogus report (left out).
+2. **The engine's windowed flag follows the window.** The presenter's state
+   is the window's real one: what the platform did after each request, and
+   SDL's full-screen events for changes it made by itself (a compositor's
+   key, the OS's green button: `WindowPresenter::platformState`, from SDL's
+   flag, not the event's kind); every change is counted. The client calls
+   the display's listener after the events when the count moved, and
+   `W3DNativeDisplay::followState` runs after `init`, after every
+   `setDisplayMode` and from that listener: `setWindowed` and
+   `refreshCursorCapture` when the window's state differs (a line).
+   `setDisplayMode` decides a change of the windowed state against the
+   device's state (`WW3D::Get_Device_Resolution`, DX8Wrapper's), not the
+   display's flag, so after a refusal the menu's windowed request resets the
+   device windowed (batch 43: it kept the full-screen parameters and the
+   next reset went full screen with the windowed capture rules, Fable's
+   reproduction); a refused leave leaves the engine's display full screen
+   (Astra's: batch 43 reported a windowed change). TheGlobalData's
+   `m_windowed`, the user's setting, is still kept (EXIT GAME's quit box).
+3. **Desktop full screen keeps the game's resolution.** `chooseResolution`
+   takes the full-screen kind: desktop full screen keeps any size within
+   320 .. the limit (this machine's X11 list made 800 x 600, 1024 x 768,
+   1280 x 720 and 2560 x 1440 all 960 x 600 before); only exclusive full
+   screen needs a display mode. Because the engine's full-screen device
+   needs its size among the adapter's modes (DX8Wrapper::Find_Color_Mode,
+   D3D8's rule), the client lists such a size for the shim while it is used
+   (`allowFullscreenSize`, `d3d8shim::setDisplayModes`, a line). **Aspect:**
+   full screen keeps the image's aspect by default (`PresentFit::Aspect`:
+   as large as the display allows, centred, black bars; 1000 x 700 on 1024
+   x 768 is 1024 x 717 at 0, 25, 1280 x 1024 is 960 x 768 at 32, 0);
+   `RTS_NATIVE_FULLSCREEN_SCALE=stretch` stretches over the display as batch
+   43 did (a mistyped value is logged). The GL device's present, the mouse
+   (`SDL3Mouse::setPresentedArea`: from the area's pixels, a motion on a bar
+   at the image's edge) and the text input area use the same
+   `presentArea`. Windowed stays D3D8's rule (stretched over a window of
+   another size: a user's or compositor's resize).
+4. **The fallback with the engine's filters.** `engineModes` is
+   W3DDisplay::getDisplayModeCount's filter (24 bits or more, 800 or more
+   wide) and `engineFallback` its init's third attempt over it (the first of
+   at least 800 x 600 pixels, else the last, else 800 x 600). The native
+   display answers the engine's list from it (`getDisplayModeCount` /
+   `getDisplayModeDescription` overridden), so the claim of batch 43's record
+   (the engine's own third attempt reaches the same mode) now holds: 720 x
+   1280 listed before 800 x 600 gives 800 x 600, 200 x 2400 is never chosen,
+   an exclusive 1000 x 700 with a 600 x 800 mode gives 1024 x 768.
+5. **Fractional densities.** The presenter sizes the windowed window itself
+   (`sizeWindow`; the backend answers the density, sets units, reports
+   pixels): the nearest units, then one unit towards the pixels for a side
+   that is not exact, else the smallest not short of them. At 1.25, 1366 is
+   exact (1093 units); at 1.5, 1024 cannot be (683 units are 1025 pixels,
+   682 are 1023: Wayland's `lround`), nor at 1.75 1280 (1279 or 1281). Then
+   the image is shown 1:1 at the top left (`PresentFit::Exact`: the window at
+   most `EXACT_SLACK` = 2 pixels larger each way), the rest black, the HWND's
+   client the back buffer's size, the mouse unscaled; a repeated request
+   asks nothing again. Tested over a fake density with Wayland's rounding
+   (1.5: 1024, 1366, 1600, 2560, 800; 1.75: 1280 x 720; 1.25; 2): every case
+   asserts the requests, the window's pixels, a 1:1 area and the HWND's
+   client. Batch 43's g06 (density ignored) is p06 now and killed.
+6. **Tests and mutants.** The mutant script runs every test of a mutant and
+   names each killer. New engine tests (Zero Hour): `..._display_stored_4097`,
+   `_stored_16384`, `_stored_wide` (a 5120 x 1440 mode listed as 4096 x 1152,
+   the box offering exactly the engine's list), `_fullscreen_wide` (a
+   one-mode 5120 x 1440 desktop: full screen at 4096 x 1152),
+   `_fullscreen_stretch`, `_transitions` (below); `_fullscreen` now keeps
+   1000 x 700 and checks the bars and the mouse's mapping pixel by pixel;
+   the windowed kind checks a bit depth of 7 through the device (its depth
+   32 after a change of the windowed state: Display::setDisplayMode never
+   stores a depth, so batch 43's `getBitDepth() == 32` could not fail) and a
+   refused 4097 x 768; `w3d_match.cpp`'s display changes check the size, the
+   back buffer, full screen or not, the engine's flag and the device after
+   each change, not only the answer. The windowed-change branch whose reset
+   fails is tested (`setTestFailResets`).
+7. **Nits.** The run-time refusal no longer says "the stored resolution"
+   (`setDisplayMode refused (windowed): 0 x 0 has a side ...`); a mistyped
+   `RTS_NATIVE_FULLSCREEN` (or `_SCALE`) is logged; the current mode's
+   refresh rate is the desktop's own; without a device window the shim
+   presents into the focus window and tells the hook so (CreateDevice and
+   Reset: D3D8's rule); the mode list is rebuilt on SDL's display events
+   (the window's display or scale changed, a display's modes) and the
+   shim's live `IDirect3D8` answers the new list (`setDisplayModes`); the
+   macOS note's ctrl-cmd-F is marked unconfirmed.
+
+### `native_retail_zh_w3d_display_transitions`
+
+`-fullscreen`, the first full-screen request refused
+(`RTS_W3D_TEST_REFUSE_FULLSCREEN=once`; also `leave`): windowed at 800 x 600,
+the engine's display windowed; the menu's 1024 x 768 (windowed, the device
+too); full screen accepted; leaving refused (full screen, the engine's
+display too, captured, a click landing) then accepted; full screen, then
+left from outside (`SDL_SetWindowFullscreen(false)` behind the presenter's
+back: the engine's display windowed at the next events, the cursor free);
+the menu's 800 x 600 (the device windowed); a windowed change whose reset
+fails (FALSE, the old mode, noted, the menus usable); a display event with
+a new test list (the modes read again, the engine's list and the box
+changed, a new mode chosen). After each step the window, the device and the
+engine's flag agree and the cursor capture is the state's rule.
+
+### Test strength
+
+`Tests/Native/tools/display_modes_mutants.py --tree build/b43b-rel -j 3`
+(GCC -O2, GL on; 958 s): 69 mutants, 65 killed, 4 equivalent, 0
+unexpected; the unmutated copies of the nine units pass. Each fix reverted
+to batch 43's behaviour is killed (the fail-first evidence; the new tests do
+not build against f9c3ee9bb, their interfaces are new): m11 (the 16384
+limit: `native_display_modes`, `_stored_4097`, `_stored_wide`,
+`_fullscreen_wide`), m12 / m13 (wide modes unscaled / dropped), m14 (the
+area-only fallback), m15 (desktop full screen needing a mode:
+`_fullscreen`), a01 (stretched full screen: also the offscreen front
+buffer), a03 / p07 / p11 (the inexact window, the 1025-pixel HWND), p08 /
+p09 / g08 / e06 (the platform's own change not followed), d03 / d04
+(batch 43's followRefusal), d08 (the toggle decided by the display's
+flag: `_refused`, `_transitions`), d07 (the toggle's depth), d09, d10, e05,
+e07, u01, s06 .. s08, r01, g09, g10. Equivalent: g05 and g07 (as in batch
+43: the drivers list no full-screen mode and always reach the state asked),
+d06 (as in batch 43), e04 (the device's limit not asked: llvmpipe's 16384
+leaves the default 4096 either way).
+
+### Windows text
+
+Changed for Windows: nothing (no shared engine file, no shadow patch, no
+CMake option; none of the changed files is in the MinGW trees' 2035 units).
+Checked with the snapshot method (handoff, "Windows text check";
+build/b43b-runs/epp/epp_all.py, scratch): every unit of the main checkout's
+MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel` release), preprocessed
+once with the source root swapped for a `git archive` of f9c3ee9bb and once
+for this worktree at dd162106c (the engine and client code final; 9a5d4e650 changed only the native test driver), `__TIME__` and `__DATE__`
+fixed: debug 2035 units, release 2035, none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options and the GL
+backend on, at most two at a time, each deleted after its run; the -O2
+tree again with `RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j6`;
+HOME, XDG_* and TMPDIR in build/b43b-runs/home; the retail installs named by
+`RTS_RETAIL_*_DIR` and only read. Code final at 9a5d4e650 (the GCC ASan run
+at dd162106c failed once: the transitions kind's deliberately failed reset
+trips DX8Wrapper's own debug assertion, Log_DX8_ErrorCode; the driver now
+expects exactly that one in assertion builds, `w3dframe::allowAssertion`;
+GCC ASan and -O2 GL on were run again at 9a5d4e650).
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 210 of 210 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 210 of 210 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 221 of 221 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 147 of 147 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 96 of 96 | 0 | 0 |
+
+New in each tree with GL: `native_retail_zh_w3d_display_{fullscreen_stretch,
+transitions,stored_4097,stored_16384,stored_wide,fullscreen_wide}` (six;
+the GL-off and default trees unchanged in count). The -O2 GL-off run is at
+dd162106c (the later change is in the W3D driver only, compiled out there).
+
+### Not done
+
+- Exclusive full screen at a real display mode, a real fractional
+  density, the compositor's own full-screen key, a moved window's display
+  change and a real 5120-wide display: not run (SDL's offscreen and dummy
+  drivers only; the densities through the presenter's fake backend, the
+  display change through a pushed SDL event, the wide display through
+  `RTS_W3D_TEST_DESKTOP_MODE`). Hands-on on this machine's Wayland and X11
+  output is still the next check.
+- A full-screen device left windowed from outside keeps its full-screen
+  parameters until the next mode change (the image is shown in the window,
+  the engine's display and capture rules are windowed); the next
+  `setDisplayMode` resets it windowed. Re-entering full screen by the user's
+  setting after a refusal is not retried automatically.
+- Pre-existing, not changed: Options.ini's whole-file write
+  (UserPreferences.cpp).

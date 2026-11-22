@@ -2325,7 +2325,7 @@ void SoftwareDeviceImpl::shadePixel(int px, int py, const double l[3], const Scr
 Caps softwareDefaultCaps()
 {
 	Caps c = {};
-	c.maxTextureWidth = c.maxTextureHeight = 4096;
+	c.maxTextureWidth = c.maxTextureHeight = SOFTWARE_MAX_TEXTURE_SIDE;
 	c.maxVolumeExtent = 256;
 	c.maxSimultaneousTextures = 4;
 	c.maxTextureBlendStages = 8;

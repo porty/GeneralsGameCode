@@ -67,16 +67,25 @@ struct AppWindowOptions
 	/// Full screen's kind: "exclusive" (the display switched to the
 	/// resolution's mode when it has one), anything else or null: desktop
 	/// full screen (borderless over the display). The client's and the test
-	/// driver's RTS_NATIVE_FULLSCREEN.
+	/// driver's RTS_NATIVE_FULLSCREEN (a mistyped value is logged).
 	const char *fullscreen = nullptr;
+	/// How full screen shows the back buffer: "stretch" over the display,
+	/// anything else or null: its aspect kept (black bars; batch 43b). The
+	/// client's and the test driver's RTS_NATIVE_FULLSCREEN_SCALE.
+	const char *fullscreenScale = nullptr;
 	/// Tests only (the W3D test driver's RTS_W3D_TEST_DISPLAY_MODES): the
 	/// display's full-screen modes as "WxH[@DENSITY][:BITS],..." in place of
 	/// SDL's (SDL's offscreen and dummy drivers have none); the desktop's
 	/// mode stays SDL's. Empty: SDL's.
 	std::string testModes;
+	/// Tests only (RTS_W3D_TEST_DESKTOP_MODE, batch 43b): the desktop's mode
+	/// as "WxH[@DENSITY][:BITS]" in place of SDL's. Empty: SDL's.
+	std::string testDesktop;
 	/// Tests only (RTS_W3D_TEST_REFUSE_FULLSCREEN): the window's platform
-	/// refuses full screen, as a video driver without it.
-	bool testRefuseFullscreen = false;
+	/// refuses full screen, as a video driver without it: "" none, "once"
+	/// the first request, "leave" leaving full screen, anything else every
+	/// request (setTestFullscreenRefusal).
+	std::string testRefuseFullscreen;
 };
 /// createAppWindow with OPTIONS: the shim's modes are the display's
 /// (EnumAdapterModes: its full-screen modes and the desktop's, in pixels,
@@ -94,6 +103,13 @@ struct DisplayState
 	bool exclusive = false;
 	bool refused = false;			///< the last full-screen request was refused: windowed
 	bool sdlFullscreen = false;		///< SDL's own flag
+	int areaX = 0, areaY = 0, areaWidth = 0, areaHeight = 0;	///< where the back buffer is shown on the window's pixels
+	std::string fit;				///< "stretched", "aspect kept", "1:1" (DisplayModes.h, presentArea)
+	uint32_t changes = 0, outsideChanges = 0;	///< the presenter's state changes, those the platform made by itself
+	uint32_t displayChanges = 0, modeRebuilds = 0;	///< SDL's display events taken, mode lists rebuilt for them
+	int maxSide = 0;				///< the device's largest back buffer side
+	bool deviceWindowed = false;	///< what the device presents (DX8Wrapper's state)
+	int deviceBits = 0;				///< DX8Wrapper's bit depth
 	bool mouseGrabbed = false;		///< SDL's mouse grab of the window (the engine's cursor capture)
 	int pixelWidth = 0, pixelHeight = 0;	///< the window's drawable
 	int width = 0, height = 0;		///< the window's size in SDL's units
@@ -102,13 +118,37 @@ struct DisplayState
 	std::string state;				///< "windowed", "desktop full screen", "exclusive full screen"
 };
 DisplayState displayState();
-/// The modes the shim answers (EnumAdapterModes) and its current (desktop)
-/// mode, as built at createAppWindow.
+/// The display's modes (the shim answers them, EnumAdapterModes, with the
+/// desktop full-screen sizes in use) and its current (desktop) mode, as built
+/// at createAppWindow or rebuilt when the display changed.
 void displayModes(std::vector<std::pair<int, int>> &modes, int &desktopWidth, int &desktopHeight);
-/// A stored or asked-for resolution against the display's modes
-/// (DisplayModes.h, chooseResolution): true when it is replaced, by
-/// OUTWIDTH x OUTHEIGHT, WHY saying why.
+/// A stored or asked-for resolution against the display's modes and the
+/// device's limit (DisplayModes.h, chooseResolution, with the full-screen
+/// kind): true when it is replaced, by OUTWIDTH x OUTHEIGHT, WHY saying why
+/// ("W x H has a side outside ...: ... instead").
 bool replaceResolution(long long width, long long height, bool windowed, int &outWidth, int &outHeight, std::string *why);
+/// A desktop full-screen back buffer of WIDTH x HEIGHT about to be made
+/// (W3DNativeDisplay, batch 43b): when it is no display mode, the shim lists
+/// it too (the engine's full-screen device needs its size among the modes:
+/// DX8Wrapper::Find_Color_Mode, D3D8's rule), with a line.
+void allowFullscreenSize(int width, int height);
+/// The engine's resolution list (W3DDisplay::getDisplayModeCount's filter
+/// over the display's modes; W3DNativeDisplay answers it): its count and
+/// entry INDEX (false out of range).
+int engineModeCount();
+bool engineMode(int index, int &width, int &height, int &bits);
+/// Called after the events whenever the window's state changed (full
+/// screen entered or left, by a request or by the platform itself;
+/// W3DNativeDisplay's: the engine's windowed flag follows). Empty: none.
+void setDisplayListener(std::function<void()> listener);
+/// Tests only: the display's full-screen modes used at the next rebuild of
+/// the list (a display change), as AppWindowOptions::testModes.
+void setTestDisplayModes(const std::string &modes);
+/// Tests only: the platform's refusals from now (AppWindowOptions::
+/// testRefuseFullscreen's values).
+void setTestFullscreenRefusal(const std::string &refusal);
+/// Tests only: the next COUNT device resets fail (d3d8shim::setTestFailResets).
+void setTestFailResets(unsigned count);
 /// The bit depth asked for, 32 when it is not 16, 24 or 32 (WHY says so then).
 int chooseBitDepth(long long bits, std::string *why);
 /// "display: TEXT" on stdout (line-buffered) and in the engine's debug log.

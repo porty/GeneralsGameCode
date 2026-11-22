@@ -51,6 +51,7 @@
 
 #include "RenderBackend/Software.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -116,6 +117,14 @@ struct GLDeviceOptions
 	/// driver has it; else (or when false) the generated vertex programs map
 	/// depth to GL's -w..w themselves. The y flip is the programs' either way.
 	bool clipControl = true;
+	/// Where present() shows the back buffer of IMAGE_W x IMAGE_H pixels on a
+	/// window of WINDOW_W x WINDOW_H pixels: AREA = { x, y, width, height }
+	/// in window pixels from the top left (the rest of the window black);
+	/// false or empty: over the whole window (stretched, D3D8's windowed rule).
+	/// Batch 43b: the native client's window (D3D8Shim/DisplayModes.h,
+	/// presentArea: the aspect kept in full screen, 1:1 at a fractional
+	/// density). Called on the presenting thread.
+	std::function<bool(uint32_t imageWidth, uint32_t imageHeight, int windowWidth, int windowHeight, int area[4])> presentArea;
 };
 
 class GLDevice : public Device

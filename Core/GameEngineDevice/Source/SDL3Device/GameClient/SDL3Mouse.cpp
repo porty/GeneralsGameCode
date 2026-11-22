@@ -232,8 +232,21 @@ Bool SDL3Mouse::addEvent(const SDL_Event &event)
 		default:
 			return FALSE;
 	}
-	io.pos.x = Int(std::floor(x * scaleX));
-	io.pos.y = Int(std::floor(y * scaleY));
+	if (m_areaW > 0 && m_areaH > 0 && m_presentedWidth > 0 && m_presentedHeight > 0)
+	{
+		// The image on a part of the window (setPresentedArea): from that
+		// part's pixels, within the image.
+		const Real px = x * (density > 0.0f ? density : 1.0f) - Real(m_areaX), py = y * (density > 0.0f ? density : 1.0f) - Real(m_areaY);
+		const Int ix = Int(std::floor(px * Real(m_presentedWidth) / Real(m_areaW)));
+		const Int iy = Int(std::floor(py * Real(m_presentedHeight) / Real(m_areaH)));
+		io.pos.x = ix < 0 ? 0 : (ix >= m_presentedWidth ? m_presentedWidth - 1 : ix);
+		io.pos.y = iy < 0 ? 0 : (iy >= m_presentedHeight ? m_presentedHeight - 1 : iy);
+	}
+	else
+	{
+		io.pos.x = Int(std::floor(x * scaleX));
+		io.pos.y = Int(std::floor(y * scaleY));
+	}
 	io.time = UnsignedInt(SDL_NS_TO_MS(timestamp));
 	// Motion is coalesced as Windows coalesces WM_MOUSEMOVE (only the latest
 	// position is posted while one is unread): a motion replaces a motion

@@ -77,7 +77,9 @@ struct Config
 	uint64_t maxResourceBytes = DEFAULT_MAX_RESOURCE_BYTES;
 	/// The adapter's display modes (EnumAdapterModes; the first is the
 	/// current one, GetAdapterDisplayMode, unless currentMode is given).
-	/// Empty: the adapter device's own (rb::Device::displayMode).
+	/// Empty: the adapter device's own (rb::Device::displayMode). A mode with
+	/// a side beyond the adapter device's largest texture (rb::Caps) is not
+	/// listed: no back buffer of that size can be made (batch 43b).
 	std::vector<D3DDISPLAYMODE> modes;
 	/// The current (desktop) mode when it is not modes' first (batch 43: the
 	/// native client lists the display's modes in ascending order, as a
@@ -98,6 +100,21 @@ struct Config
 /// (objects already created keep theirs).
 void setConfig(const Config &config);
 Config config();
+
+/// The adapter's modes and current mode replaced while devices exist (batch
+/// 43b: the native client's list rebuilt when its window moves to another
+/// display, a desktop full-screen size added): Config::modes and
+/// Config::currentMode, and every IDirect3D8 made from a configuration with
+/// modes answers them from its next call (EnumAdapterModes,
+/// GetAdapterDisplayMode, CreateDevice and Reset's checks).
+void setDisplayModes(const std::vector<D3DDISPLAYMODE> &modes, const D3DDISPLAYMODE &currentMode);
+
+/// For tests only (batch 43b: the W3D test driver's failing windowed
+/// change): the next COUNT IDirect3DDevice8::Reset calls answer
+/// D3DERR_INVALIDCALL before anything is reset (as a driver refusing the
+/// parameters: the device then needs a reset that succeeds). Nothing in the
+/// client calls it.
+void setTestFailResets(unsigned count);
 
 /// The default backend (Config::factory null): a software device presenting
 /// PARAMS' buffers within BUDGET bytes; null when it cannot.

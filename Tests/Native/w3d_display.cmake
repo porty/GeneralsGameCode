@@ -51,6 +51,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # (batch 43) Display modes: full screen's kind, the driver's display checks and its test hooks.
   RTS_NATIVE_FULLSCREEN RTS_W3D_DISPLAY RTS_W3D_DISPLAY_GRID RTS_W3D_DISPLAY_EXPECT RTS_W3D_DISPLAY_EXPECT_LOG RTS_W3D_TEST_DISPLAY_MODES
   RTS_W3D_TEST_REFUSE_FULLSCREEN RTS_W3D_MATCH_DISPLAY_CHANGES
+  # (batch 43b) Full screen's fit, the test's desktop mode, the expected engine list.
+  RTS_NATIVE_FULLSCREEN_SCALE RTS_W3D_TEST_DESKTOP_MODE RTS_W3D_DISPLAY_EXPECT_MODES
   # (batch 42) The movies: the driver's intro and movie modes, the player's choice and log.
   RTS_W3D_INTRO RTS_W3D_MOVIE RTS_W3D_MOVIE_GRID RTS_NATIVE_VIDEO RTS_NATIVE_VIDEO_LOG)
  function(rts_w3d_test_env test)
@@ -438,31 +440,61 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # Data/w3d_display[_generals]_1024x768.txt), Options.ini, a declined
   # change, full screen and back, bad requests. Zero Hour only (the same
   # device code): full screen from the start (a stored size that is no mode
-  # replaced), a platform refusing full screen, unusable stored resolutions.
+  # kept in desktop full screen, its aspect kept or, _stretch, stretched), a
+  # platform refusing full screen, unusable stored resolutions (batch 43b:
+  # beyond the device's 4096 too, a display wider than it), the windowed
+  # state's transitions (batch 43b: refused once, a refused leave, a leave
+  # from outside, a failing reset, a display change).
   set(rts_display_env RTS_W3D_SHOWN_WINDOW=1 RTS_W3D_TEST_DISPLAY_MODES=800x600,1280x1024,1600x1200)
   set(rts_display_kinds windowed)
   if(game STREQUAL "zh")
-   list(APPEND rts_display_kinds fullscreen refused stored_zero stored_huge stored_negative)
+   list(APPEND rts_display_kinds fullscreen fullscreen_stretch refused transitions stored_zero stored_huge stored_negative stored_4097
+    stored_16384 stored_wide fullscreen_wide)
   endif()
+  set(rts_side_note "has a side outside 320..4096 (the device's largest back buffer)")
   foreach(kind ${rts_display_kinds})
    set(kind_env RTS_W3D_DISPLAY=${kind})
    if(kind STREQUAL "windowed")
     list(APPEND kind_env RTS_W3D_DISPLAY_GRID=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_display${suffix}_1024x768.txt)
    elseif(kind STREQUAL "fullscreen")
     list(APPEND kind_env "RTS_W3D_OPTIONS_INI=Resolution = 1000 700")
+   elseif(kind STREQUAL "fullscreen_stretch")
+    set(kind_env RTS_W3D_DISPLAY=fullscreen "RTS_W3D_OPTIONS_INI=Resolution = 1000 700" RTS_NATIVE_FULLSCREEN_SCALE=stretch)
    elseif(kind STREQUAL "refused")
     list(APPEND kind_env RTS_W3D_TEST_REFUSE_FULLSCREEN=1 RTS_NATIVE_FULLSCREEN=exclusive)
+   elseif(kind STREQUAL "transitions")
+    list(APPEND kind_env RTS_W3D_TEST_REFUSE_FULLSCREEN=once)
+   elseif(kind STREQUAL "stored_wide")
+    # A 5120 x 1440 display mode: listed at 4096 x 1152; the stored 5120 x
+    # 1440 (windowed) replaced.
+    set(kind_env RTS_W3D_DISPLAY=stored "RTS_W3D_OPTIONS_INI=Resolution = 5120 1440" RTS_W3D_DISPLAY_EXPECT=800x600
+     RTS_W3D_TEST_DISPLAY_MODES=800x600,1280x1024,5120x1440
+     "RTS_W3D_DISPLAY_EXPECT_LOG=the stored resolution 5120 x 1440 ${rts_side_note}: 800 x 600 instead"
+     RTS_W3D_DISPLAY_EXPECT_MODES=800x600x32,1024x768x32,1280x1024x32,4096x1152x32)
+   elseif(kind STREQUAL "fullscreen_wide")
+    # A display whose only mode is wider than the device's limit (the desktop
+    # 5120 x 1440, no full-screen mode), full screen with the stored 5120 x
+    # 1440: its 4096 x 1152 (the engine's fallback over that list), never no
+    # usable mode (W3DDisplay::init's ERROR_INVALID_D3D).
+    set(kind_env RTS_W3D_DISPLAY=stored_fullscreen "RTS_W3D_OPTIONS_INI=Resolution = 5120 1440" RTS_W3D_DISPLAY_EXPECT=4096x1152
+     RTS_W3D_TEST_DISPLAY_MODES= RTS_W3D_TEST_DESKTOP_MODE=5120x1440
+     "RTS_W3D_DISPLAY_EXPECT_LOG=the stored resolution 5120 x 1440 ${rts_side_note}: 4096 x 1152 instead"
+     RTS_W3D_DISPLAY_EXPECT_MODES=4096x1152x32)
    else()
     if(kind STREQUAL "stored_zero")
      set(stored "0 0")
     elseif(kind STREQUAL "stored_huge")
      set(stored "99999 99999")
+    elseif(kind STREQUAL "stored_4097")
+     set(stored "4097 600")
+    elseif(kind STREQUAL "stored_16384")
+     set(stored "16384 16384")
     else()
      set(stored "-5 -5")
     endif()
     string(REPLACE " " " x " stored_x "${stored}")
     set(kind_env RTS_W3D_DISPLAY=stored "RTS_W3D_OPTIONS_INI=Resolution = ${stored}" RTS_W3D_DISPLAY_EXPECT=800x600
-     "RTS_W3D_DISPLAY_EXPECT_LOG=the stored resolution ${stored_x} has a side outside 320..16384: 800 x 600 instead")
+     "RTS_W3D_DISPLAY_EXPECT_LOG=the stored resolution ${stored_x} ${rts_side_note}: 800 x 600 instead")
    endif()
    add_test(NAME native_retail_${game}_w3d_display_${kind}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>

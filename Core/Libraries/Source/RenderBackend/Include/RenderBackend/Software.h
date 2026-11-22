@@ -121,6 +121,13 @@ public:
 std::unique_ptr<SoftwareDevice> createSoftwareDevice(uint32_t width, uint32_t height, const Caps *caps = nullptr,
 	uint64_t memoryBudget = DEFAULT_MEMORY_BUDGET);
 
+/// The largest texture side of the software device's default capabilities
+/// (softwareDefaultCaps; the OpenGL device takes those and lowers them to its
+/// driver's limits): a back buffer is a render target texture, so no back
+/// buffer is wider or higher (batch 43b: the native client's display modes and
+/// stored resolutions are limited by it, D3D8Shim/DisplayModes.h).
+constexpr unsigned SOFTWARE_MAX_TEXTURE_SIDE = 4096;
+
 /// The software device's default capabilities.
 Caps softwareDefaultCaps();
 

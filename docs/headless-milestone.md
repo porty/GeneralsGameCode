@@ -8276,8 +8276,12 @@ RTX 3090 by hand (`RTS_W3D_ANY_DRIVER=1`).
 
 On the worktree branch `t3/fix-41-reviews`, from a0803e096 (batch 41's
 tip, `t3/truetype-font-rasterization`). The findings of two reviews of
-batch 41 (Fable 5.2's, reproduced; Astra's items 4 and 5 in part). Not
-pushed, not merged, not reviewed.
+batch 41 (Fable 5.2's, reproduced; Astra's items 4 and 5 in part).
+Merged with batch 41 into `port/64bit-review-fixes` at 2e8ff24f8
+(1c14554b6 then pinned XDG_DATA_DIRS for the W3D tests: batch 39c's
+checker caught the merge); not pushed. Reviewed by Fable 5.2 and Astra:
+their findings are batch 41c's (below). The runs recorded here are the
+branch's, before the merge.
 
 ### Commits
 
@@ -8332,9 +8336,10 @@ pushed, not merged, not reviewed.
    2500 / 0.94). Why that is right natively: the clock stood for a 2003
    CPU class's speed, every CPU a 64-bit build runs on outruns those (a
    1.1 GHz laptop part outruns a 3 GHz Pentium 4 per core), and the TSC
-   gives the nominal clock, not the boost one; a CPU cpudetect classes (a
-   real Pentium 4, the only one of its classes that runs 64-bit code) keeps
-   its measured clock. The floor also keeps GameLOD's "really low MHz"
+   gives the nominal clock, not the boost one; a CPU cpudetect classes
+   keeps its measured clock (wrong, batch 41c: cpudetect reads only the
+   low model nibble, so Sandy Bridge to Meteor Lake class as Pentium IIIs
+   and kept a low clock; the floor now holds for every CPU). The floor also keeps GameLOD's "really low MHz"
    (ReallyLowMHz 600: setStaticLODLevel turns the shell map off) from
    catching a clock of 0. Batch 41's comment ("every CPU ... outruns the
    presets' P4 2.5 GHz", with the measured clock kept) and design section
@@ -8838,3 +8843,237 @@ before it.
 - A hands-on run on this machine's display (the launcher's `--fullscreen`
   and `--exclusive`, a resolution change from the options menu, the
   scaled output) is the next check.
+
+## Batch 41c: the review fixes for batch 41b (2026-11-22)
+
+On the worktree branch `t3/fix-41b-reviews`, from f9c3ee9bb
+(`port/64bit-review-fixes` with batch 43's record; batch 41b merged there
+at 2e8ff24f8). The findings of Fable 5.2's (reproduced by simulation and
+probes) and Astra's reviews of batch 41b. Not pushed, not merged, not
+reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 274e9a56e | The detail level: the clock floor for every CPU; cpudetect's test signature (`wwlib-cpudetect-testcpuid`, `-reclassify`, the append); `checkDetailSweep`, `native_retail_{zh,generals}_w3d_detail_cpus`; engine mutants l06, l07, c01-c03 (l04, l05 repointed); NativeShadow.cmake's list |
+| a404aef8d | TrueType: composites walked with a stack of their own (levels and outlines counted whatever a component holds), the table directory's checks (offset 0, inside the directory, empty glyf, CFF / CFF2), columns from the box's top; the composites, tables, directory fuzz and reference tests; `gdiFontScale`; shim mutants x01-x10 |
+| 607a508fe | `native_d3d8_shim_inject`: the fresh-process scenario without /proc/self/exe (`_NSGetExecutablePath`, argv[0], else a skip, exit 77); `--inject-fresh`; `native_d3d8_shim_inject_fresh_{argv0,skip}` |
+| fba3f3d97 | `native_font_probe`; `native_client.sh --font-dir` checked by it; the launcher test's font cases |
+| 86b2364bd | The tests that the first mutant run showed weak: maxp at offset 0 in a font the other checks pass; glyphs clipped at their middle row against stb_truetype |
+| (docs) | This record; 41b's record corrected (its merged state, its clock claim); one line each in the handoff and design section 14 |
+
+### The findings and their fixes
+
+1. **A Pentium III's clock.** 41b floored the clock only for CPUs
+   cpudetect does not class, keeping a classified CPU's measured clock (its
+   record said: "a real Pentium 4, the only one of its classes that runs
+   64-bit code"). But cpudetect keeps only the low model nibble
+   (cpudetect.cpp, Init_Intel_Processor_Type): Intel family 6 models ending
+   in 7, A or B are Pentium IIIs (Sandy Bridge 0x206A7, Ivy Bridge 0x306A9,
+   Ice Lake-SP 0x606A6, Alder Lake-S 0x90672, Raptor Lake 0xB0671 and
+   0xB06A2, Meteor Lake 0xA06A4, ...), base family 0xF a Pentium 4, so
+   such a host with a TSC rate under 1316 MHz (the P3 High preset's 1400 x
+   0.94) got Low on a GPU. Now the clock GameLOD gets is at least 3000 MHz
+   for every CPU (`rtsNativeLodClock`; the native build is 64-bit only, a
+   static_assert says so in the shadow); a higher one is kept. What it
+   influences (the shadow's comment): the presets' comparison, isReallyLowMHz
+   (the shell map off below ReallyLowMHz: never natively) and
+   `-forceBenchmark`'s Benchmark.txt line, which prints the floored clock
+   (the benchmark then replaces class and clock anyway); cpudetect's own
+   value and log are unchanged. Test: a CPU signature for tests in
+   cpudetect.cpp's shadow (`rtsNativeCpuTestSignature`: CPUDetectClass::CPUID
+   answers leaves 0 and 1 with the test's vendor and signature, the CPU
+   classed again; off unless the W3D test driver calls it, nothing in the
+   client does) and `native_retail_{zh,generals}_w3d_detail_cpus`
+   (`RTS_W3D_DETAIL_SWEEP`, Headless/w3d_input.cpp's checkDetailSweep): 17
+   signatures (the seven above as P3, 0xF43 as P4, Haswell, Skylake, Coffee
+   Lake, Tiger Lake, 0xB06F2, 0xC0662, Zen 3 and Zen 5 unclassified, an
+   Athlon 0x681 as K7), each checked to class as expected, then for clocks
+   0, 400, 800, 1200, 1315, 2400 MHz and the measured one, on a GPU's
+   renderer and on llvmpipe, a new GameLODManager's own init over the
+   retail INI files and its recommendation for a new install: High on the
+   GPU (238 runs per game), Low on llvmpipe (the retail unknown-chipset
+   path), the clock at least 3000 and never "really low". Fail-first: 41b's
+   rule as engine mutant l06: 90 of the 238 runs wrong (the P3 and P4
+   signatures below 1316 MHz: Low, at 400 MHz also "really low"); the GPU
+   menu tests do not see it on this host (a Zen 5: unclassified).
+2. **Composites without vertices.** A component that expanded to no
+   vertices added no level, and a child checked before its parent (lower
+   glyph index) was not walked again: chains of composites ending in an
+   empty glyph passed at any depth. GlyphCheck now walks composites with a
+   stack of its own (no recursion: a 65535-glyph chain is a vector) and
+   keeps each glyph's facts once, whatever path reached it: its levels
+   (each component one, whatever it holds; at most 8), the outlines
+   stb_truetype expands for it (one stbtt_GetGlyphShape call each, repeats
+   counted; at most 4096), its vertices (at most 2^20) and their box. Test
+   (`composites`, crafted from Liberation Sans: new glyf, long loca, hmtx,
+   maxp and a format 12 map naming the root after its chain): chains of 9,
+   100, 30000 and 62914 composites to an empty glyph, a 24-level binary
+   chain, 3 levels of 16 components (4369 outlines) and a chain of 9 with
+   the parents first: refused (.notdef, each well under 0.1 s); 8 levels and
+   3 levels of 15 (3616 outlines): accepted (drawn empty with their own
+   advance). Fail-first (the old unit linked into the new test): 9 and 100
+   levels drawn empty (accepted), then 30000 levels an ASan stack overflow
+   in stbtt__GetGlyphShapeTT.
+3. **A glyf at offset 0.** `table()` accepted any offset inside the file;
+   stb_truetype takes offset 0 for "no glyf" and reads the CFF outlines,
+   which nothing had checked. Now a table must lie after the directory, glyf
+   must not be empty, and a file with a 'CFF ' or 'CFF2' table is refused
+   (the client reads glyf outlines only). TrueTypeFont.h says what the shim
+   has stb_truetype read and that each of it is checked (InitFont,
+   FindGlyphIndex, GetGlyphHMetrics, GetGlyphBitmapBox, GetGlyphShape,
+   Rasterize; never its kerning, CFF or SVG code), and the composite limits
+   as they now are. Test (`tables`): glyf at 0 with an all-zero loca and a
+   'CFF ' table (post's bytes), the same without CFF, a CFF and a CFF2 table
+   besides glyf, an empty glyf, hhea inside the directory: refused,
+   Liberation taken. The fuzz changes the table directory in a quarter of its
+   files (an entry's offset 0, another table's, anywhere, past the end; its
+   length; its tag another table's, CFF and CFF2 among them). Fail-first:
+   the old unit asserted in stbtt__cff_get_index inside CreateFontA at the
+   first case (the review's -O2 run: a SIGSEGV in stbtt__buf_get8).
+4. **Tiles against stb_truetype.** No test compared the tiles with anything
+   but themselves (two scratch mutants shifting every tile beyond the first
+   row or column by 3 pixels passed), and 41b's tiles were not
+   stb_truetype's single pass (one coverage level off at some pixels).
+   Decision: the rows are no longer tiled (a column is rasterized from the
+   box's top down to the part's bottom, cut every 4096 rows only, so a
+   crafted giant glyph stays bounded), so a glyph at most 64 pixels wide is
+   exactly stbtt_MakeGlyphBitmapSubpixel's; columns stay 64 wide, and a
+   wider glyph may be one level off next to a column's left edge
+   (stb_truetype keeps edge positions relative to the window's left edge in
+   floats: another origin rounds differently). Not removed: a single pass
+   over more than 64 columns takes stb_truetype's heap scanline, an
+   allocation it dereferences unchecked (41b's finding 6), and no text the
+   engine draws has glyphs that wide. A box whose top is the baseline row is
+   rasterized from a row above (stb_truetype clamps no edge at window row 0;
+   mutant x10, equivalent for these files). Test (`reference`): every glyph
+   the BMP reaches in Liberation Sans, Sans Bold, Serif and Mono at 16, 41,
+   88 and 140 pixels (36928 glyphs, 97.9 million pixels: the box and a pixel
+   around it) drawn by ExtTextOutW against the test's own copy of
+   stb_truetype's single pass at the shim's scales (`gdiFontScale`, a test
+   accessor): no pixel off by more than one level; every glyph at most 64
+   pixels wide (box not at the baseline row) exact; 1386 pixels of 817 of
+   the 6100 wider glyphs one level off. Fail-first: 41b's tiles: 56 pixels
+   of glyphs at most 64 wide off (first: Liberation Sans 88 px U+0209, 50 x
+   78), 1865 in all. Mutants x07 (every column but the first 3 pixels off)
+   and x08 (rows cut every 64 again) and x09 (rows from the part asked for)
+   are killed.
+5. **The launcher's font warning.** native_client.sh's find followed no
+   symbolic links, went into hidden directories and took any .ttf; the
+   client's search follows links, skips hidden directories and knows only
+   its chains' names. Now the client's own search answers:
+   `native_font_probe` (Tests/Native/font_probe.cpp: the shim's CreateFontA
+   for Arial, Times New Roman and Courier New, regular and bold; built with
+   the client) run over each --font-dir directory alone (a warning when the
+   client takes no font from it) and over the whole list (the faces
+   printed, Arial without a file warned about). Test
+   (`native_client_launcher`, the build's probe and the Liberation
+   directory in its environment): a linked subdirectory and a known name
+   two levels down in another case not warned about; a font only in a
+   hidden directory, one under another name, an empty directory warned
+   about; Arial's file printed; no usable font: the bitmap font warned
+   about. Fail-first: the old script warned about the linked directory and
+   not about the hidden or misnamed one (6 of the 7 new checks failed).
+6. **Docs.** NativeShadow.cmake's list names W3DVolumetricShadow.cpp (and
+   cpudetect's test signature); 41b's record says that it was merged
+   (2e8ff24f8, with 1c14554b6) and reviewed, and its clock claim is
+   corrected in place. 41b's runs were the branch's before the merge; the
+   merged state was first run as a whole by batch 43's matrix (its branch
+   from 1c14554b6, its own changes on top; 204 / 215 / 147 tests, 0
+   skipped), and by this batch's (below).
+7. **The fresh process without /proc/self/exe.** The inject test's
+   fresh-process scenario ran /proc/self/exe and failed where there is
+   none (macOS). Now the test finds itself as /proc/self/exe, else
+   `_NSGetExecutablePath` (Apple), else argv[0] when it names a path (made
+   absolute at start); with none it prints a SKIP line and exits 77 when
+   nothing else failed (`native_d3d8_shim_inject` has SKIP_RETURN_CODE 77:
+   counted as skipped, not passed). `--inject-fresh` runs the scenario
+   alone; `RTS_INJECT_TEST_NO_PROC_EXE` (this test's hook) passes over
+   /proc/self/exe: `native_d3d8_shim_inject_fresh_argv0` runs again through
+   argv[0] (70 allocations), `native_d3d8_shim_inject_fresh_skip` (the
+   program found through PATH, argv[0] a bare name) must skip.
+   Fail-first: in a bwrap box without /proc (`--tmpfs /proc`, -O2 scratch
+   executables), the old test: "FAIL CreateFontA's first font search in a
+   fresh process: ... no /proc/self/exe"; the new one runs itself again
+   through argv[0] (70 allocations) and passes, `--inject` whole too.
+
+### Test strength
+
+- `ww3d2_native_mutants.py --engine` (GCC ASan tree): l01-l07 and c01-c03,
+  10 killed (l06 by 90 wrong sweep runs, l07 by 170, c01-c03 by the class
+  checks of 9 signatures: no Intel class without the hook, the
+  reclassification or the vendor's register order).
+- `d3d8_shim_mutants.py` (GCC ASan), every TrueType mutant (t, u, x: 65):
+  60 killed as expected, 3 equivalent and documented (t15, t28, x10), 2
+  survived the first run: x05 (the directory-offset check removed: every
+  offset-0 case was refused by another check too) and x09 (rows from the
+  part asked for: no test compared a clipped glyph with stb_truetype);
+  86b2364bd added a maxp at offset 0 in a 72-table font with one long
+  metric (stb_truetype then sees no maxp and 65535 glyphs, the check reads
+  the header as maxp: 72 glyphs, accepted without the offset check) and
+  every glyph at 41 and 140 pixels clipped at its middle row; both killed
+  then. 41b's u07 (a cycle not seen) is retired (the walk would now grow
+  without end, not a test's business), u16 and u17 (the tile rows) are
+  replaced by x08-x10. The batch 43 mutant w06-desktop-ignores-modes's
+  pattern no longer matches WinUser.cpp (batch 43's code; not this batch's,
+  left).
+- Fuzz: 3000 more files with seeds 7 and 8 in the GCC ASan tree and 1500
+  with seed 9 in the Clang ASan tree (a quarter of each in the table
+  directory): no crash, no report.
+- `native_d3d8_shim_truetype` under TSan (its two-thread case): no report.
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code is in native shadow patches
+(NativeShadow.cmake returns on WIN32; the originals unchanged), the D3D8
+shim (native only), Tests/Native, test CMake files and docs. Checked with
+the snapshot method (build/b41c-runs/epp/epp_all.py, scratch): every unit of
+the main checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel`
+release), preprocessed once with the source root swapped for a `git
+archive` of f9c3ee9bb (the base) and once for this worktree at fba3f3d97
+(86b2364bd changes a test only), `__TIME__` and `__DATE__` fixed: debug
+2035 units, release 2035, none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options, at most two
+at a time, each deleted after its run; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j6`;
+HOME, XDG_* and TMPDIR in build/b41c-runs/home; the retail installs named by
+`RTS_RETAIL_*_DIR` and only read; the fonts the configured
+/usr/share/fonts/liberation (Liberation 2.1.5). The label `display` is
+left out. The two ASan trees ran at fba3f3d97; the one test 86b2364bd
+changed (`native_d3d8_shim_truetype`) was rebuilt and run again in both at
+86b2364bd (passed); the other trees ran at 86b2364bd.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 208 of 208 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 208 of 208 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 219 of 219 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 149 of 149 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 96 of 96 | 0 | 0 |
+
+Four tests more than batch 43 in each tree with GL
+(`native_retail_{zh,generals}_w3d_detail_cpus`,
+`native_d3d8_shim_inject_fresh_{argv0,skip}`), two more with the render
+backend alone (the inject pair).
+
+### Not done, and what is next
+
+- Not verified: macOS (`_NSGetExecutablePath` compiled by inspection only;
+  the re-exec through argv[0] and the skip are tested on Linux by the
+  hook and by a box without /proc), arm64 (the zero clock and the CPUID
+  hook's non-x86 path: `cpuid` there is intrin_compat's zero stub, so the
+  hook answers leaves 0 and 1 itself), a real GPU or a real Intel CPU
+  (the signatures are simulated; this host is a Zen 5), Liberation 1.x,
+  fonts other than Liberation 2.1.5 for the reference test.
+- Kept as decided: wider glyphs than 64 pixels may be one coverage level
+  off stb_truetype's single pass next to a column's edge (finding 4).
+- The detail level's Benchmark.txt line (`-forceBenchmark`) prints the
+  floored clock, not cpudetect's; nothing reads that line but a person.
+

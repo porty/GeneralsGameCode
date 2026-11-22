@@ -94,6 +94,12 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object.h"
 #include "GameNetwork/GameInfo.h"
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+#include "GameClient/CampaignManager.h"
+#include "GameClient/GadgetStaticText.h"
+#include "GameClient/GameText.h"
+#include "NativeVideoDevice/NativeVideoPlayer.h"
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -105,6 +111,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace w3dframe
@@ -1316,6 +1323,140 @@ bool leaveMatch(int &waited)
 	return main;
 }
 
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+// (batch 42b) The campaign's loading screen (LoadScreen.cpp's
+// SinglePlayerLoadScreen::init: its blocking loop over the mission's movie)
+// watched from inside the loop: the native player's frame observer runs
+// after every frameNext() of the movie. A few passes are made slow (150 ms:
+// the frame before each of Generals' moveWindows triggers), so a player that
+// skips late frames (batch 42's) would skip a trigger; every frame number is
+// checked, and in Generals the windows moveWindows shows and hides at its
+// frames (251 the location, 356 the objectives, 434 / 459, 464 / 492, 497 /
+// 524 the cameos, one objective character a frame from 357 to 730).
+struct LoadMovieWatch
+{
+	bool active = false;
+	std::string title;			///< the first stream stepping every frame
+	std::vector<int> indices;	///< frameIndex() after each frameNext
+	int slowPasses = 0;
+	std::vector<std::string> problems;
+	int windowChecks = 0;
+};
+LoadMovieWatch s_loadWatch;
+
+const int kSlowBefore[] = { 250, 254, 355, 433, 458, 463, 491, 496, 523 };
+
+bool loadWindowShown(const char *name)
+{
+	GameWindow *w = windowNamed(name);
+	return w && !w->winIsHidden();
+}
+
+void watchLoadMovie(NativeVideoStream &stream, Int index, void *)
+{
+	LoadMovieWatch &w = s_loadWatch;
+	if (!w.active)
+		return;
+	if (w.title.empty())
+	{
+		const std::vector<NativeVideoRecord> &h = NativeVideoPlayer::history();
+		if (h.empty() || !h.back().exact)
+			return;
+		w.title = stream.title().str();
+	}
+	if (w.title != stream.title().str())
+		return;
+	w.indices.push_back(index);
+	for (int k : kSlowBefore)
+		if (index == k)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(150));
+			++w.slowPasses;
+		}
+#if RTS_GENERALS
+	// The state after moveWindows(index - 1).
+	struct Expect
+	{
+		int at;
+		const char *window;
+		bool shown;
+	};
+	static const Expect expects[] = {
+		{ 252, "SinglePlayerLoadScreen.wnd:StaticTextCameoText3", true }, { 357, "SinglePlayerLoadScreen.wnd:ObjectivesWin", true },
+		{ 435, "SinglePlayerLoadScreen.wnd:StaticTextCameoText0", true }, { 460, "SinglePlayerLoadScreen.wnd:StaticTextCameoText0", false },
+		{ 465, "SinglePlayerLoadScreen.wnd:StaticTextCameoText1", true }, { 493, "SinglePlayerLoadScreen.wnd:StaticTextCameoText1", false },
+		{ 498, "SinglePlayerLoadScreen.wnd:StaticTextCameoText2", true }, { 525, "SinglePlayerLoadScreen.wnd:StaticTextCameoText2", false },
+	};
+	for (const Expect &e : expects)
+		if (index == e.at)
+		{
+			++w.windowChecks;
+			if (loadWindowShown(e.window) != e.shown)
+				w.problems.push_back(fmt("at frame %d %s is %s", index, e.window, e.shown ? "hidden" : "shown"));
+		}
+	if (index == 731)
+	{
+		// One character a frame from 357 to 730: min(the objectives' length, 374).
+		const Mission *mission = TheCampaignManager ? TheCampaignManager->getCurrentMission() : nullptr;
+		int total = 0, typed = 0;
+		for (int i = 0; mission && i < MAX_OBJECTIVE_LINES; ++i)
+		{
+			const UnicodeString line = mission->m_missionObjectivesLabel[i].isNotEmpty() ? TheGameText->fetch(mission->m_missionObjectivesLabel[i])
+																						  : UnicodeString::TheEmptyString;
+			if (line.isEmpty())
+				break;
+			total += line.getLength();
+		}
+		for (int i = 0; i < MAX_OBJECTIVE_LINES; ++i)
+		{
+			GameWindow *lineWindow = windowNamed(fmt("SinglePlayerLoadScreen.wnd:StaticTextLine%d", i).c_str());
+			if (lineWindow)
+				typed += GadgetStaticTextGetText(lineWindow).getLength();
+		}
+		++w.windowChecks;
+		if (total == 0 || typed != std::min(total, 374))
+			w.problems.push_back(fmt("at frame 731 %d objective characters typed, %d expected (of %d)", typed, std::min(total, 374), total));
+	}
+#endif
+}
+
+void startLoadWatch()
+{
+	s_loadWatch = LoadMovieWatch();
+	s_loadWatch.active = true;
+	NativeVideoStream::setFrameObserver(watchLoadMovie, nullptr);
+}
+
+void checkLoadWatch()
+{
+	NativeVideoStream::setFrameObserver(nullptr, nullptr);
+	LoadMovieWatch &w = s_loadWatch;
+	w.active = false;
+	const NativeVideoRecord *record = nullptr;
+	for (const NativeVideoRecord &r : NativeVideoPlayer::history())
+		if (r.opened && r.title == w.title)
+			record = &r;
+	check(record != nullptr && record->exact, fmt("the campaign's loading movie (%s) steps every frame (opened during the loading screen)",
+		w.title.empty() ? "none seen" : w.title.c_str()));
+	if (!record)
+		return;
+	bool every = int(w.indices.size()) == record->frameCount - 1;
+	for (size_t i = 0; every && i < w.indices.size(); ++i)
+		every = w.indices[i] == int(i) + 1;
+	check(every && record->closed && record->stats.skipped == 0 && w.slowPasses == int(sizeof(kSlowBefore) / sizeof(kSlowBefore[0])),
+		fmt("the loading screen's loop was given every frame number of %s once, in order, with %d slow passes (%zu of %d; closed %d at %d, "
+			"%d skipped, %d sound hold(s))", w.title.c_str(), w.slowPasses, w.indices.size(), record->frameCount - 1, int(record->closed),
+			record->lastIndex, record->stats.skipped, record->stats.holds));
+#if RTS_GENERALS
+	std::string problems;
+	for (const std::string &p : w.problems)
+		problems += "; " + p;
+	check(w.problems.empty() && w.windowChecks == 9, fmt("moveWindows showed and hid its windows at their frames (location 251, objectives 356, "
+		"the cameos 434-459, 464-492, 497-524, the objectives typed whole by 730; %d checks)%s", w.windowChecks, problems.c_str()));
+#endif
+}
+#endif
+
 /// From the main menu into the USA campaign's first mission at the medium
 /// difficulty: SOLO PLAY, USA, MEDIUM. (No briefing movie natively: no Bink.)
 bool startCampaign(int &waited)
@@ -1331,6 +1472,9 @@ bool startCampaign(int &waited)
 	// handler never finishes here; the buttons take clicks meanwhile.)
 	const bool difficulty = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonMedium"); }, 120.0, &waited);
 	check(difficulty, fmt("USA shows the difficulty buttons (%d frame(s))", waited));
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+	startLoadWatch();
+#endif
 	if (!difficulty || !clickNamed("MainMenu.wnd:ButtonMedium"))
 		return false;
 	const bool loaded = framesUntilSeconds([] {
@@ -1339,6 +1483,9 @@ bool startCampaign(int &waited)
 	}, 900.0, &waited);
 	check(loaded, fmt("MEDIUM loads the campaign's first mission \"%s\" (game mode %d, loading %d; %d frame(s))",
 		TheGlobalData->m_mapName.str(), int(TheGameLogic->getGameMode()), int(TheGameLogic->isLoadingMap()), waited));
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+	checkLoadWatch();
+#endif
 	return loaded;
 }
 

@@ -190,7 +190,8 @@ def build_program(tree, target, unit_text, base, d):
                 if member in members:
                     copy = os.path.join(d, os.path.basename(path))
                     shutil.copy(os.path.join(tree, path), copy)
-                    shutil.copy(obj, os.path.join(d, member))
+                    if os.path.join(d, member) != obj:
+                        shutil.copy(obj, os.path.join(d, member))
                     subprocess.run(['ar', 'r', copy, os.path.join(d, member)], check=True, capture_output=True)
                     link = link.replace(' ' + path + ' ', ' ' + shlex.quote(copy) + ' ')
                     break

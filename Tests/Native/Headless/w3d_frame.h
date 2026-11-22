@@ -121,6 +121,20 @@ int checkMatch(const char *kind);
 /// shell map's shroud assertion is allowed once for each: engine_main.cpp).
 int matchesLeft();
 
+/// RGBA (W x H) against a reference grid file (w3d_frame.cpp's format:
+/// size, grid, tolerances, masks, cells), the observed grid written as
+/// RUN_DIRECTORY/NAME_grid.txt (recording a reference is copying it);
+/// returns the failures (batch 43: the menus at a new resolution).
+int checkAgainstGrid(const char *referencePath, const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);
+
+/// The display modes (w3d_display_modes.cpp; the driver's init mode with
+/// RTS_W3D_DISPLAY=KIND, batch 43): the options menu's resolution list,
+/// a resolution changed at run time through it (OPTIONS, the resolution box,
+/// ACCEPT, the confirmation) and its persistence in Options.ini, windowed and
+/// full screen, a refusing platform, a stored resolution replaced. The
+/// file's header lists the kinds and variables. Returns the failures.
+int checkDisplay(const char *kind);
+
 /// RGBA rows written as RUN_DIRECTORY/NAME (a PNG; the directory the
 /// driver's RTS_HEADLESS_RUN_DIR names). False when not written.
 bool savePng(const std::string &name, const std::vector<uint8_t> &rgba, int w, int h);

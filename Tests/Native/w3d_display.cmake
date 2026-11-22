@@ -47,7 +47,10 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   RTS_CRC_DUMP_FRAME RTS_CRC_DUMP_PREFIX RTS_REPLAY_CRC_LOG RTS_PRINT_LAUNCH_BONES RTS_NATIVE_AUDIO RTS_NATIVE_CURSOR
   RTS_D3D8_SHIM_BUDGET_MIB RTS_REGISTRY_FILE
   # (batch 41) The font search's built-in directory list reads it (TrueTypeFont.cpp); RTS_NATIVE_FONT_DIR replaces the list.
-  XDG_DATA_DIRS)
+  XDG_DATA_DIRS
+  # (batch 43) Display modes: full screen's kind, the driver's display checks and its test hooks.
+  RTS_NATIVE_FULLSCREEN RTS_W3D_DISPLAY RTS_W3D_DISPLAY_GRID RTS_W3D_DISPLAY_EXPECT RTS_W3D_DISPLAY_EXPECT_LOG RTS_W3D_TEST_DISPLAY_MODES
+  RTS_W3D_TEST_REFUSE_FULLSCREEN RTS_W3D_MATCH_DISPLAY_CHANGES)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -91,6 +94,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # own sources).
   add_library(native_w3d_device_${game} OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMouse.cpp
+   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeDisplay.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/AniCursor.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/FatalSignal.cpp)
   foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES)
@@ -102,6 +106,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl
    native_w3d_platform_${game})
   add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
+   Headless/w3d_display_modes.cpp
    Headless/main_globals.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
@@ -358,6 +363,48 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "retail_engines_agree.sh: FAIL")
    rts_w3d_test_env(native_retail_${game}_engines_agree)
   endif()
+  # Display modes (batch 43; Headless/w3d_display_modes.cpp, checkDisplay):
+  # the driver's init mode without the shell map, the window shown on SDL's
+  # offscreen driver (no display), the display's full-screen modes the
+  # test's besides its 1024 x 768 desktop. Windowed (both games): the mode
+  # list, 1024 x 768 by the options menu (OPTIONS, the resolution box, ACCEPT,
+  # the confirmation), the layout and the frame at the new size (a grid,
+  # Data/w3d_display[_generals]_1024x768.txt), Options.ini, a declined
+  # change, full screen and back, bad requests. Zero Hour only (the same
+  # device code): full screen from the start (a stored size that is no mode
+  # replaced), a platform refusing full screen, unusable stored resolutions.
+  set(rts_display_env RTS_W3D_SHOWN_WINDOW=1 RTS_W3D_TEST_DISPLAY_MODES=800x600,1280x1024,1600x1200)
+  set(rts_display_kinds windowed)
+  if(game STREQUAL "zh")
+   list(APPEND rts_display_kinds fullscreen refused stored_zero stored_huge stored_negative)
+  endif()
+  foreach(kind ${rts_display_kinds})
+   set(kind_env RTS_W3D_DISPLAY=${kind})
+   if(kind STREQUAL "windowed")
+    list(APPEND kind_env RTS_W3D_DISPLAY_GRID=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_display${suffix}_1024x768.txt)
+   elseif(kind STREQUAL "fullscreen")
+    list(APPEND kind_env "RTS_W3D_OPTIONS_INI=Resolution = 1000 700")
+   elseif(kind STREQUAL "refused")
+    list(APPEND kind_env RTS_W3D_TEST_REFUSE_FULLSCREEN=1 RTS_NATIVE_FULLSCREEN=exclusive)
+   else()
+    if(kind STREQUAL "stored_zero")
+     set(stored "0 0")
+    elseif(kind STREQUAL "stored_huge")
+     set(stored "99999 99999")
+    else()
+     set(stored "-5 -5")
+    endif()
+    string(REPLACE " " " x " stored_x "${stored}")
+    set(kind_env RTS_W3D_DISPLAY=stored "RTS_W3D_OPTIONS_INI=Resolution = ${stored}" RTS_W3D_DISPLAY_EXPECT=800x600
+     "RTS_W3D_DISPLAY_EXPECT_LOG=the stored resolution ${stored_x} has a side outside 320..16384: 800 x 600 instead")
+   endif()
+   add_test(NAME native_retail_${game}_w3d_display_${kind}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_display_${kind} init --frames 300)
+   set_tests_properties(native_retail_${game}_w3d_display_${kind} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   rts_w3d_test_env(native_retail_${game}_w3d_display_${kind} ${rts_display_env} ${kind_env})
+  endforeach()
   # The same with a stored resolution larger than the window (batch 39: the
   # user's 2560 x 1440 in Options.ini, the window 800 x 600: the back buffer
   # stretched over it, the clicks scaled by SDL3Mouse, batch 38b): into the

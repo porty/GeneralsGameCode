@@ -1771,6 +1771,15 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	// No intro (the logo movie, The Super Hackers' screen, which -headless
 	// skips too): the frames drawn are the game's.
 	args.push_back("-nologo");
+	// RTS_W3D_DISPLAY (batch 43; w3d_display_modes.cpp): the menus without
+	// the shell map (a still background: the frames compare with a grid),
+	// full screen for the kinds that start so.
+	if (const char *display = std::getenv("RTS_W3D_DISPLAY"))
+	{
+		args.push_back("-noshellmap");
+		if (std::strcmp(display, "fullscreen") == 0 || std::strcmp(display, "refused") == 0)
+			args.push_back("-fullscreen");
+	}
 #endif
 	args.insert(args.end(), extra.begin(), extra.end());
 	const std::string runtime = runDir + "/runtime", tmp = runDir + "/tmp";
@@ -3181,7 +3190,9 @@ int main(int argc, char **argv)
 	int frameFailures = 0;
 	if (engineFrames > 0 && skirmish.empty() && replay.empty())
 	{
-		if (const char *match = std::getenv("RTS_W3D_MATCH"))
+		if (const char *display = std::getenv("RTS_W3D_DISPLAY"))
+			frameFailures += w3dframe::checkDisplay(display);	// init mode: display modes and full screen (batch 43)
+		else if (const char *match = std::getenv("RTS_W3D_MATCH"))
 			frameFailures += w3dframe::checkMatch(match);	// init mode: from the main menu into a match
 		else
 			frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu

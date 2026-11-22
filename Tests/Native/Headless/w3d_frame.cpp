@@ -603,7 +603,20 @@ bool createWindow(std::string &why)
 	// nothing appears on a display; the window has the focus from its
 	// creation, as the client's: checkInput's focused path).
 	const bool shown = std::getenv("RTS_W3D_SHOWN_WINDOW") != nullptr;
-	if (!w3dnative::createAppWindow(800, 600, !shown, true, &why))
+	// Batch 43: full screen's kind as the client reads it
+	// (RTS_NATIVE_FULLSCREEN), and the test hooks (the driver's only): the
+	// display's full-screen modes in place of SDL's (its offscreen driver
+	// has none), a platform refusing full screen.
+	w3dnative::AppWindowOptions o;
+	o.width = 800;
+	o.height = 600;
+	o.hidden = !shown;
+	o.debugDevice = true;
+	o.fullscreen = std::getenv("RTS_NATIVE_FULLSCREEN");
+	if (const char *modes = std::getenv("RTS_W3D_TEST_DISPLAY_MODES"))
+		o.testModes = modes;
+	o.testRefuseFullscreen = std::getenv("RTS_W3D_TEST_REFUSE_FULLSCREEN") != nullptr;
+	if (!w3dnative::createAppWindow(o, &why))
 		return false;
 	std::printf("frame: video driver %s\n", w3dnative::videoDriver());
 	w3dnative::setServiceHook(serviceHook);
@@ -759,6 +772,28 @@ int checkFrame()
 		fmt("the frame matches the reference: every cell's mean within %.0f per channel (%s's tolerance; %d cells out)", tolerance,
 			llvmpipe ? "llvmpipe" : "another driver", g.outside));
 	selfTestImage(rgba, w, h, ref, tolerance);
+	return s_failures;
+}
+
+int checkAgainstGrid(const char *referencePath, const std::string &name, const std::vector<uint8_t> &rgba, int w, int h)
+{
+	s_failures = 0;
+	const Reference ref = loadReference(referencePath);
+	const w3dnative::DeviceReport report = w3dnative::deviceReport();
+	const bool llvmpipe = report.renderer.find("llvmpipe") != std::string::npos;
+	if (!ref.loaded)
+	{
+		check(false, fmt("%s: the reference grid %s: %s", name.c_str(), referencePath ? referencePath : "(none)", ref.why.c_str()));
+		return s_failures;
+	}
+	const double tolerance = llvmpipe ? ref.tolLlvmpipe : ref.tolOther;
+	const GridComparison g = compareGrid(rgba, w, h, ref, tolerance);
+	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
+	if (runDir)
+		writeGrid(std::string(runDir) + "/" + name + "_grid.txt", rgba, w, h, ref, report.renderer);
+	check(g.compared > 0 && g.outside == 0,
+		fmt("%s: %d cell(s) compared with %s, %d beyond %g (%s); the largest difference %.1f%s%s", name.c_str(), g.compared, referencePath,
+			g.outside, tolerance, llvmpipe ? "llvmpipe" : "another driver", g.maxDiff, g.worst.empty() ? "" : " at ", g.worst.c_str()));
 	return s_failures;
 }
 

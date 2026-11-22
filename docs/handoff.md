@@ -185,10 +185,10 @@ mss32.dll answers for every one of them (measured under Wine; the table is
 "Miles' file lengths, measured": Zero Hour 6423 files and Generals 4810, all
 equal, none missing). The native headless layer still answers 0 for lengths
 (batch 25: no replay asks before its first check). No client uses these
-devices yet. **Blocker for the video phase:** FFmpegVideoPlayer (under
-`RTS_USE_OPENAL`, defined by no build yet) dereferences
-`TheAudio->getHandleForBink()` as an `OpenALAudioStream`; OpenALAudioManager
-returns null. Known in Windows code, not changed: MilesAudioManager's sample
+devices yet. The video phase's blocker (getHandleForBink null) is gone: batch
+42's native video player (`RTS_BUILD_FFMPEG_VIDEO`, branch `t3/native-movies`)
+plays the retail Bink movies with their sound on OpenAL channels
+(`headless-milestone.md`, batch 42). Known in Windows code, not changed: MilesAudioManager's sample
 cache reads AudioEventInfo pointers that reset() can have deleted (fixed in
 the OpenAL device).
 

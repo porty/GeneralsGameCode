@@ -197,10 +197,10 @@ does on Windows builds too:
   thread of their own, OpenAL's inverse distance clamped rolloff (not
   compared with Miles'), PitchShift on 3D samples only (as Miles), file
   lengths by Miles' measured rules, speaker type kept but not applied, no
-  "Mono Delay" filter. **No Bink handle: getHandleForBink() returns null,
-  and FFmpegVideoPlayer under `RTS_USE_OPENAL` dereferences it as an
-  OpenALAudioStream: a blocker for the video phase** (no build defines
-  `RTS_USE_OPENAL` yet).
+  "Mono Delay" filter. Movies (batch 42): getHandleForBink() is the manager's
+  movie output (rtsmovie::AudioDevice) for the native video player's
+  channels (headless-milestone.md, batch 42); upstream's FFmpegVideoPlayer
+  `RTS_USE_OPENAL` path, defined by no build, stays unused.
 - Headless audio lengths: the native headless AudioManagerDummy answers 0 for
   file lengths, which scripts turn into logic frames; Windows' `-headless`
   (MilesAudioManagerDummy) answers Miles' lengths. Both answer FALSE for

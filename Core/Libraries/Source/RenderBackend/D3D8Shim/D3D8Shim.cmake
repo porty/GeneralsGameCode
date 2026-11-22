@@ -34,7 +34,10 @@ add_library(rts_d3d8_shim STATIC
  # TrueType glyphs through stb_truetype (batch 41; the font files are found
  # at run time: TrueTypeFont.h).
  ${rts_d3d8_shim_root}/Source/TrueTypeFont.cpp
- ${rts_d3d8_shim_root}/Source/Vfw.cpp)
+ ${rts_d3d8_shim_root}/Source/Vfw.cpp
+ # The native client's display modes and full-screen state (batch 43; pure,
+ # the SDL side is GLWindow.cpp's: D3D8Shim/DisplayModes.h).
+ ${rts_d3d8_shim_root}/Source/DisplayModes.cpp)
 target_include_directories(rts_d3d8_shim BEFORE PUBLIC ${rts_d3d8_shim_root}/Include)
 # Validation.h's shader token parse: the shim measures the engine's token
 # arrays to their END tokens with the backend's own rules.

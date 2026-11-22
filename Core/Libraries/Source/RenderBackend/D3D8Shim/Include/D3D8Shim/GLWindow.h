@@ -56,12 +56,24 @@
 // (End_Scene -> TestCooperativeLevel -> Reset_Device -> Reset) replaces the
 // context and rebuilds every resource from its CPU copy.
 //
+// Display modes and full screen (batch 43; DisplayModes.h): the window is
+// made with SDL's high pixel density (its drawable the display's pixels; the
+// shim's sizes are pixels, SDL's sizes and positions its own units: divided
+// by the window's density), screenModes() answers the display's modes as
+// SDL reports them, and present() (Config::presented: each device made or
+// reset for this HWND) has the window's WindowPresenter follow the device:
+// windowed at the back buffer's pixels, or desktop / exclusive full screen.
+// While full screen, SetWindowPos (the engine's Resize_And_Position_Window)
+// neither sizes nor moves the window, and the HWND's client size is the
+// window's pixels (the display's).
+//
 // Headless: with SDL's offscreen video driver (SDL_VIDEO_DRIVER=offscreen,
 // EGL pbuffers) and options.hidden the window is never shown; the tests run
 // so under ctest. SDL's dummy driver has no GL.
 
 #pragma once
 
+#include "D3D8Shim/DisplayModes.h"
 #include "D3D8Shim/Shim.h"
 #include "RenderBackend/GL.h"
 
@@ -83,7 +95,15 @@ struct GLWindowOptions
 	int width = 800, height = 600;	///< client pixels
 	bool hidden = false;			///< never shown (tests, offscreen)
 	bool resizable = false;
+	/// SDL_WINDOW_HIGH_PIXEL_DENSITY: the drawable is the display's pixels
+	/// (a scaled Wayland output, a Retina display); off: SDL's units, the
+	/// compositor scaling the window (batch 43).
+	bool highDensity = true;
+	/// The full-screen kind present() uses (DisplayModes.h).
+	FullscreenKind fullscreen = FullscreenKind::Desktop;
 };
+
+class SdlWindowBackend;
 
 class GLWindow
 {
@@ -112,6 +132,22 @@ public:
 
 	/// The window's size in pixels as SDL has it now.
 	void pixelSize(int &width, int &height) const;
+
+	/// The display the window is on: its desktop mode and full-screen modes
+	/// as SDL reports them (sizes in SDL's units with their densities);
+	/// false without a display.
+	bool screenModes(ScreenMode &desktop, std::vector<ScreenMode> &modes) const;
+	/// A device presenting into this window was made or reset with PARAMS
+	/// (Config::presented): the presenter follows it, then the HWND's client
+	/// size is the window's pixels. Other windows' devices are ignored.
+	void present(const rb::PresentParams &params);
+	WindowPresenter &presenter() { return *m_presenter; }
+	const WindowPresenter &presenter() const { return *m_presenter; }
+	/// Tests (the W3D test driver's RTS_W3D_TEST_REFUSE_FULLSCREEN): the
+	/// window's platform refuses full screen, as a video driver without it.
+	void setRefuseFullscreen(bool refuse);
+	/// SDL's own full-screen flag for the window now.
+	bool sdlFullscreen() const;
 	/// Resizes followed each way: SDL window resized for the HWND
 	/// (SetWindowPos), HWND resized for the SDL window (handleEvent).
 	uint32_t sdlResizes() const { return m_sdlResizes; }
@@ -130,14 +166,25 @@ public:
 	bool readFront(std::vector<uint8_t> &rgba, int &width, int &height) const;
 
 private:
-	GLWindow() = default;
+	GLWindow();
 	void followHwnd(int x, int y, int width, int height);
+	/// The HWND's screen position (pixels from the display's origin) and
+	/// SDL's position of the window (its units, global) each way.
+	void toSdlPosition(int x, int y, int &sx, int &sy) const;
+	void fromSdlPosition(int sx, int sy, int &x, int &y) const;
 
+	std::unique_ptr<SdlWindowBackend> m_backend;
+	std::unique_ptr<WindowPresenter> m_presenter;
 	SDL_Window *m_window = nullptr;
 	HWND m_hwnd = nullptr;
 	bool m_videoInit = false;
 	uint32_t m_sdlResizes = 0, m_hwndResizes = 0, m_quitRequests = 0;
 };
+
+/// The WindowBackend a GLWindow's presenter uses (SDL's full screen, modes
+/// and window size) for WINDOW, any SDL window (tests: SDL's dummy driver,
+/// which has no GL); REFUSE: full screen refused, as setRefuseFullscreen.
+std::unique_ptr<WindowBackend> sdlWindowBackend(SDL_Window *window, bool refuse = false);
 
 /// The SDL window of the GLWindow whose HWND is WINDOW (null when none).
 SDL_Window *glWindowFor(HWND window);

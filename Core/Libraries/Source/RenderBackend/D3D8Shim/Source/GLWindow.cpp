@@ -24,6 +24,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -54,6 +55,108 @@ void setFactoryError(const std::string &why)
 
 namespace d3d8shim
 {
+
+/// The presenter's platform: SDL's full screen and window size for one
+/// window (DisplayModes.h, WindowBackend).
+class SdlWindowBackend final : public WindowBackend
+{
+public:
+	SDL_Window *window = nullptr;
+	bool refuse = false;	///< setRefuseFullscreen: full screen refused (tests)
+
+	bool setFullscreen(bool on, const ScreenMode *mode, std::string &why) override
+	{
+		if (!window)
+		{
+			why = "no window";
+			return false;
+		}
+		if (on && refuse)
+		{
+			why = "refused by the test's video driver (RTS_W3D_TEST_REFUSE_FULLSCREEN)";
+			return false;
+		}
+		if (on && !SDL_SetWindowFullscreenMode(window, mode ? &m_found : nullptr))
+		{
+			why = std::string("SDL_SetWindowFullscreenMode: ") + SDL_GetError();
+			return false;
+		}
+		if (!SDL_SetWindowFullscreen(window, on))
+		{
+			why = std::string("SDL_SetWindowFullscreen: ") + SDL_GetError();
+			return false;
+		}
+		// The compositor's answer (SDL_SyncWindow waits for it, within SDL's
+		// own limit): the state the window has afterwards.
+		SDL_SyncWindow(window);
+		const bool now = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+		if (now != on)
+		{
+			why = on ? "the window did not become full screen" : "the window stayed full screen";
+			return false;
+		}
+		return true;
+	}
+
+	bool findMode(int width, int height, ScreenMode &out) override
+	{
+		const SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
+		int count = 0;
+		SDL_DisplayMode **modes = display ? SDL_GetFullscreenDisplayModes(display, &count) : nullptr;
+		bool found = false;
+		for (int i = 0; modes && i < count; ++i)
+		{
+			ScreenMode m;
+			m.width = modes[i]->w;
+			m.height = modes[i]->h;
+			m.density = modes[i]->pixel_density;
+			m.refreshRate = modes[i]->refresh_rate;
+			int pw = 0, ph = 0;
+			if (!modePixels(m, pw, ph) || pw != width || ph != height || SDL_BITSPERPIXEL(modes[i]->format) < 24)
+				continue;
+			if (!found || m.refreshRate > out.refreshRate)
+			{
+				out = m;
+				m_found = *modes[i];
+				found = true;
+			}
+		}
+		SDL_free(modes);
+		return found;
+	}
+
+	void setClientPixels(int width, int height, bool centre) override
+	{
+		if (!window || width <= 0 || height <= 0)
+			return;
+		const float density = SDL_GetWindowPixelDensity(window);
+		const int sw = density > 0.0f ? int(float(width) / density + 0.5f) : width;
+		const int sh = density > 0.0f ? int(float(height) / density + 0.5f) : height;
+		int cw = 0, ch = 0;
+		SDL_GetWindowSize(window, &cw, &ch);
+		if (cw != sw || ch != sh)
+			SDL_SetWindowSize(window, std::max(1, sw), std::max(1, sh));
+		if (centre || cw != sw || ch != sh)
+			SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window)),
+				SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window)));
+		SDL_SyncWindow(window);
+	}
+
+private:
+	SDL_DisplayMode m_found = {};	///< findMode's last answer
+};
+
+GLWindow::GLWindow() : m_backend(new SdlWindowBackend), m_presenter(new WindowPresenter(*m_backend))
+{
+}
+
+std::unique_ptr<WindowBackend> sdlWindowBackend(SDL_Window *window, bool refuse)
+{
+	std::unique_ptr<SdlWindowBackend> b(new SdlWindowBackend);
+	b->window = window;
+	b->refuse = refuse;
+	return std::unique_ptr<WindowBackend>(std::move(b));
+}
 
 std::unique_ptr<GLWindow> GLWindow::create(const GLWindowOptions &options, std::string *why)
 {
@@ -92,10 +195,14 @@ std::unique_ptr<GLWindow> GLWindow::create(const GLWindowOptions &options, std::
 		flags |= SDL_WINDOW_HIDDEN;
 	if (options.resizable)
 		flags |= SDL_WINDOW_RESIZABLE;
+	if (options.highDensity)
+		flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 	w->m_window = SDL_CreateWindow(options.title.c_str(), options.width, options.height, flags);
 	if (!w->m_window)
 		return fail(std::string("SDL_WINDOW_OPENGL window (video driver ") + (SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none")
 			+ "): " + SDL_GetError());
+	w->m_backend->window = w->m_window;
+	w->m_presenter->setKind(options.fullscreen);
 	int pw = 0, ph = 0;
 	SDL_GetWindowSizeInPixels(w->m_window, &pw, &ph);
 	w->m_hwnd = createWindow(pw > 0 ? pw : options.width, ph > 0 ? ph : options.height,
@@ -143,13 +250,45 @@ GLWindow::~GLWindow()
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
+void GLWindow::toSdlPosition(int x, int y, int &sx, int &sy) const
+{
+	const float density = m_window ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
+	SDL_Rect bounds = {};
+	if (!m_window || !SDL_GetDisplayBounds(SDL_GetDisplayForWindow(m_window), &bounds))
+		bounds.x = bounds.y = 0;
+	sx = bounds.x + (density > 0.0f ? int(std::floor(float(x) / density + 0.5f)) : x);
+	sy = bounds.y + (density > 0.0f ? int(std::floor(float(y) / density + 0.5f)) : y);
+}
+
+void GLWindow::fromSdlPosition(int sx, int sy, int &x, int &y) const
+{
+	const float density = m_window ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
+	SDL_Rect bounds = {};
+	if (!m_window || !SDL_GetDisplayBounds(SDL_GetDisplayForWindow(m_window), &bounds))
+		bounds.x = bounds.y = 0;
+	x = density > 0.0f ? int(std::floor(float(sx - bounds.x) * density + 0.5f)) : sx - bounds.x;
+	y = density > 0.0f ? int(std::floor(float(sy - bounds.y) * density + 0.5f)) : sy - bounds.y;
+}
+
 void GLWindow::followHwnd(int x, int y, int width, int height)
 {
 	if (!m_window || width <= 0 || height <= 0)
 		return;
+	// Full screen: the window covers the display whatever the engine asks
+	// (its Resize_And_Position_Window); the HWND keeps the window's pixels.
+	if (sdlFullscreen())
+	{
+		int pw = 0, ph = 0;
+		SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
+		if (pw > 0 && ph > 0)
+			setClientSize(m_hwnd, pw, ph);
+		return;
+	}
 	int pw = 0, ph = 0;
 	SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
-	SDL_SetWindowPosition(m_window, x, y);
+	int sx = 0, sy = 0;
+	toSdlPosition(x, y, sx, sy);
+	SDL_SetWindowPosition(m_window, sx, sy);
 	if (pw != width || ph != height)
 	{
 		// The shim's sizes are pixels; SDL sizes windows in its own units
@@ -185,7 +324,9 @@ bool GLWindow::handleEvent(const SDL_Event &event)
 	if (event.type == SDL_EVENT_WINDOW_MOVED)
 	{
 		// The listener is not called: the HWND follows the window.
-		setWindowPosition(m_hwnd, event.window.data1, event.window.data2);
+		int x = 0, y = 0;
+		fromSdlPosition(event.window.data1, event.window.data2, x, y);
+		setWindowPosition(m_hwnd, x, y);
 		return true;
 	}
 	WindowState s;
@@ -215,10 +356,77 @@ int GLWindow::pumpEvents()
 
 void GLWindow::syncPosition()
 {
-	int x = 0, y = 0;
+	int sx = 0, sy = 0, x = 0, y = 0;
 	WindowState s;
-	if (m_window && SDL_GetWindowPosition(m_window, &x, &y) && windowState(m_hwnd, s) && (s.x != x || s.y != y))
-		setWindowPosition(m_hwnd, x, y);
+	if (m_window && SDL_GetWindowPosition(m_window, &sx, &sy) && windowState(m_hwnd, s))
+	{
+		fromSdlPosition(sx, sy, x, y);
+		if (s.x != x || s.y != y)
+			setWindowPosition(m_hwnd, x, y);
+	}
+}
+
+bool GLWindow::sdlFullscreen() const
+{
+	return m_window && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+void GLWindow::setRefuseFullscreen(bool refuse)
+{
+	m_backend->refuse = refuse;
+}
+
+bool GLWindow::screenModes(ScreenMode &desktop, std::vector<ScreenMode> &modes) const
+{
+	modes.clear();
+	const SDL_DisplayID display = m_window ? SDL_GetDisplayForWindow(m_window) : SDL_GetPrimaryDisplay();
+	const SDL_DisplayMode *d = display ? SDL_GetDesktopDisplayMode(display) : nullptr;
+	if (!d)
+		return false;
+	desktop.width = d->w;
+	desktop.height = d->h;
+	desktop.density = d->pixel_density;
+	desktop.refreshRate = d->refresh_rate;
+	desktop.bitsPerPixel = int(SDL_BITSPERPIXEL(d->format));
+	int count = 0;
+	SDL_DisplayMode **list = SDL_GetFullscreenDisplayModes(display, &count);
+	try
+	{
+		for (int i = 0; list && i < count; ++i)
+		{
+			ScreenMode m;
+			m.width = list[i]->w;
+			m.height = list[i]->h;
+			m.density = list[i]->pixel_density;
+			m.refreshRate = list[i]->refresh_rate;
+			m.bitsPerPixel = int(SDL_BITSPERPIXEL(list[i]->format));
+			modes.push_back(m);
+		}
+	}
+	catch (const std::bad_alloc &)
+	{
+		modes.clear();
+	}
+	SDL_free(list);
+	return true;
+}
+
+void GLWindow::present(const rb::PresentParams &params)
+{
+	if (!m_window || static_cast<HWND>(params.window) != m_hwnd)
+		return;
+	m_presenter->present(params.windowed, int(params.backBufferWidth), int(params.backBufferHeight));
+	// The HWND's client area is the window's pixels now (GetClientRect: the
+	// engine's Resize_And_Position_Window compares it with the resolution).
+	int pw = 0, ph = 0;
+	SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
+	WindowState s;
+	if (pw > 0 && ph > 0 && windowState(m_hwnd, s) && (s.width != pw || s.height != ph))
+	{
+		setClientSize(m_hwnd, pw, ph);
+		++m_hwndResizes;
+	}
+	syncPosition();
 }
 
 void GLWindow::pixelSize(int &width, int &height) const

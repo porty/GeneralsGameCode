@@ -44,6 +44,19 @@ if(TARGET rts_d3d8_shim)
   set_tests_properties(native_d3d8_shim_gl_window PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
    ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  # The native client's window state over SDL's own drivers (batch 43;
+  # display_window.cpp): full screen, windowed sizes, exclusive modes and a
+  # refusing platform with a GL device on the offscreen driver (shown on no
+  # display), and the presenter over a dummy-driver window (no GL).
+  add_executable(native_display_window_test display_window.cpp)
+  target_link_libraries(native_display_window_test PRIVATE rts_d3d8_shim_gl)
+  foreach(driver offscreen dummy)
+   add_test(NAME native_display_window_${driver} COMMAND native_display_window_test ${driver})
+   set_tests_properties(native_display_window_${driver} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+    ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0"
+    ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"
+    FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+  endforeach()
  endif()
 
  # The retail shaders: every compiled .pso / .vso of the archives passes the
@@ -146,6 +159,14 @@ if(TARGET rts_d3d8_shim)
    ${CMAKE_CURRENT_SOURCE_DIR}/Data/d3d8_shim_ww3d2_expected.txt)
  set_tests_properties(native_d3d8_stub_probe_signals PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "FAIL")
  # The shim's native Win32 window, GDI and AVIFile calls (D3D8Shim/Window.h).
+ # The native client's display modes and full-screen state (batch 43;
+ # D3D8Shim/DisplayModes.h): the mode list, a stored resolution replaced,
+ # the presenter over a fake platform, the shim's current mode and hook.
+ add_executable(native_display_modes_test display_modes.cpp)
+ target_link_libraries(native_display_modes_test PRIVATE rts_d3d8_shim)
+ add_test(NAME native_display_modes COMMAND native_display_modes_test)
+ set_tests_properties(native_display_modes PROPERTIES TIMEOUT 60
+  FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  add_executable(native_d3d8_shim_win32_test d3d8_shim_win32.cpp)
  target_link_libraries(native_d3d8_shim_win32_test PRIVATE rts_d3d8_shim)
  add_test(NAME native_d3d8_shim_win32 COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\"" $<TARGET_FILE:native_d3d8_shim_win32_test>

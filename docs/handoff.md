@@ -868,7 +868,7 @@ and Unicode output against the original EA code.
   (NVIDIA) to the main menu; still unverified there: real input devices
   and input methods (tests push SDL events), the OS cursor's look, sound
   through a device (OpenAL only with its null backend), movies, full
-  screen on a display (batch 43 ran display modes on SDL's offscreen driver only).
+  screen on a display (batches 43 and 43b ran display modes on SDL's offscreen driver only).
 
 ## Open items from reviews
 

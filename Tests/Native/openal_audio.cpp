@@ -1332,7 +1332,10 @@ void testMovieChannel(OpenALAudioManager &audio)
 	int taken = 0;
 	for (int i = 0; i < 6; ++i)
 		taken += channel->queue(2, pcm.data(), n);
-	check(taken == 4 * n, fmtd("movies: the FIFO takes four seconds and refuses the rest (%d of %d)", taken, 6 * n));
+	// (The refill thread may move up to the source's four buffers, 8192
+	// frames, out of the FIFO meanwhile.)
+	check(taken >= 4 * n && taken <= 4 * n + 8192, fmtd("movies: the FIFO takes four seconds (and what the source's buffers took meanwhile) "
+		"and refuses the rest (%d of %d)", taken, 6 * n));
 	// Let go of: deleted at the next update.
 	channel.reset();
 	audio.update();

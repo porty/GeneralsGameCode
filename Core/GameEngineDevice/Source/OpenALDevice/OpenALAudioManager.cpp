@@ -742,9 +742,11 @@ std::shared_ptr<rtsmovie::AudioChannel> OpenALAudioManager::openMovieChannel(int
 	{
 		std::shared_ptr<OpenALMovieChannel> channel = std::make_shared<OpenALMovieChannel>(this, &m_pump->m_lock, rate, channels);
 		m_movieChannels.reserve(m_movieChannels.size() + 1);
-		m_pump->m_movies.reserve(m_pump->m_movies.size() + 1);
 		{
+			// (The refill thread walks m_movies: grown under its lock, batch
+			// 42's TSan run found the reserve outside it.)
 			std::lock_guard<std::mutex> lock(m_pump->m_lock);
+			m_pump->m_movies.reserve(m_pump->m_movies.size() + 1);
 			if (!channel->create())
 			{
 				++m_stats.alErrors;

@@ -46,8 +46,9 @@
 //   movie in step with its sound and its length in real time.
 // - A file whose data ends (or stops decoding) before the header's frame
 //   count: the frames there are shown, then frameNext() jumps to the last
-//   index, so every engine loop "while (frameIndex() < frameCount() - 1)"
-//   ends (Bink's behaviour on such a file is not known).
+//   index, due at once, so every engine loop "while (frameIndex() <
+//   frameCount() - 1)" ends when the data does (Bink's behaviour on such a
+//   file is not known).
 // - The decoder thread decodes up to a few frames ahead; it owns the FFmpeg
 //   demuxer and decoders, the main thread the frames it took (handed over
 //   under the queue's lock) and the pixel conversion. The sound goes from the

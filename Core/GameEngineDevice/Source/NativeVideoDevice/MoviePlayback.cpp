@@ -244,7 +244,6 @@ struct Playback::Impl
 
 	// The decoder thread.
 	void run();
-	bool waitForRoom(uint32_t gen);
 	void pushPicture(uint32_t gen, AVFrame *frame, int frameIndex);
 	void receiveVideo(uint32_t gen, int skip, int &lastIndex);
 	void receiveAudio(uint32_t gen, int64_t &audioSkip);
@@ -496,24 +495,18 @@ bool Playback::Impl::openAudio()
 //-------------------------------------------------------------------------------------------------
 // The decoder thread.
 
-bool Playback::Impl::waitForRoom(uint32_t gen)
-{
-	std::unique_lock<std::mutex> l(lock);
-	wake.wait(l, [&] { return stop || generation != gen || queued < kQueue; });
-	return !stop && generation == gen;
-}
-
 void Playback::Impl::pushPicture(uint32_t gen, AVFrame *frame, int frameIndex)
 {
-	if (!waitForRoom(gen))
 	{
-		av_frame_unref(frame);
-		return;
-	}
-	{
-		std::lock_guard<std::mutex> l(lock);
+		// Room waited for and the picture queued in one hold of the lock: a
+		// restart while waiting (the consumer's frameGoto or wrap with the
+		// queue full) drops the picture, which belongs to the generation
+		// before it.
+		std::unique_lock<std::mutex> l(lock);
+		wake.wait(l, [&] { return stop || generation != gen || queued < kQueue; });
 		if (stop || generation != gen)
 		{
+			l.unlock();
 			av_frame_unref(frame);
 			return;
 		}
@@ -1001,6 +994,14 @@ bool Playback::isFrameReady()
 	if (!m.started)
 		return false;
 	m.takeStale();
+	{
+		// Past the data's end (a file that ended early): no picture will
+		// come, the frame is due now (not at the header's time: the movie
+		// ends when its data does, not after a frozen picture).
+		std::lock_guard<std::mutex> l(m.lock);
+		if (m.stats.ended && m.stats.lastDecoded < m.index && m.queued == 0)
+			return true;
+	}
 	if (m.media() < m.frameMicros(m.index))
 		return false;
 	if (m.currentIndex >= m.index)

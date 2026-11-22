@@ -312,6 +312,9 @@ int runRetail(const std::string &game, const std::string &table)
 			if (k < info.frameCount - 1)
 				p->frameNext();
 		}
+		// (The decoder reads on after the last picture: the sound's last
+		// packets, the end of the data. Its stats once it is there.)
+		p->waitDecoded(info.frameCount, 10000);
 		const rtsmovie::Stats s = p->stats();
 		check(readyAll && inOrder && s.decoded == frames && s.ended && !s.endedEarly && s.skipped == 0,
 			fmt("%s: every frame decoded in order through the decoder thread (%d of %d, ready throughout %d, in order %d, ended %d, early %d, "
@@ -424,14 +427,18 @@ int runFaults(const std::string &file)
 	}
 	ManualClock clock;
 	std::string why;
-	// The reference: every frame's digest in order, and the movie's facts.
-	std::unique_ptr<rtsmovie::Playback> ref = started(movie, clock);
+	// The reference: every frame's digest in order, the whole sound, and the movie's facts.
+	std::unique_ptr<rtsmovie::Playback> ref = rtsmovie::Playback::open(std::vector<uint8_t>(movie), &why);
 	if (!ref)
 	{
 		check(false, "the fixture opens");
 		return 1;
 	}
 	const rtsmovie::Info info = ref->info();
+	std::shared_ptr<CaptureChannel> refSink = std::make_shared<CaptureChannel>(info.audioRate, std::max(1, info.audioChannels));
+	ref->setClock(&clock);
+	ref->attachAudio(refSink);
+	ref->start(&why);
 	std::vector<uint32_t> digests;
 	for (int k = 0; k < info.frameCount; ++k)
 	{
@@ -445,8 +452,14 @@ int runFaults(const std::string &file)
 		if (k + 1 < info.frameCount)
 			ref->frameNext();
 	}
+	ref->waitDecoded(info.frameCount, 10000);
 	const rtsmovie::Stats refStats = ref->stats();
 	ref.reset();
+	std::vector<int16_t> refPcm;
+	{
+		std::lock_guard<std::mutex> l(refSink->lock);
+		refPcm = refSink->pcm;
+	}
 	check(info.hasAudio && info.frameCount > 60 && refStats.decoded == info.frameCount, fmt("the fixture: %d frames with sound (%d Hz)",
 		info.frameCount, info.audioRate));
 
@@ -469,12 +482,18 @@ int runFaults(const std::string &file)
 			++refused;
 			continue;
 		}
-		const bool stopped = displayLoop(*p, clock, info.frameCount * 3);
+		int passes = 0;
+		const bool stopped = displayLoop(*p, clock, info.frameCount * 3, &passes);
 		const rtsmovie::Stats s = p->stats();
 		++played;
 		early += s.endedEarly ? 1 : 0;
 		check(stopped && p->frameIndex() == p->frameCount() - 1, fmt("a copy cut at %zu of %zu bytes plays to its end in Display's loop "
-			"(%d frames decoded, ended early %d)", len, movie.size(), s.decoded, int(s.endedEarly)));
+			"(%d frames decoded, ended early %d, %d passes)", len, movie.size(), s.decoded, int(s.endedEarly), passes));
+		// Its end comes when its data ends, not after the header's remaining
+		// frames' time (a frozen picture for as long as the header says).
+		if (s.endedEarly && s.decoded < 40)
+			check(passes < 75, fmt("... ending when its data does (%d passes for %d frames decoded, the header's %d)", passes, s.decoded,
+				info.frameCount));
 		if (len < movie.size() / 2)
 			check(s.endedEarly, fmt("... and its data ended before the header's last frame (%zu bytes)", len));
 		// The loading screens' loop ends too.
@@ -536,6 +555,38 @@ int runFaults(const std::string &file)
 		magic[0] = 'X';
 		p = rtsmovie::Playback::open(std::move(magic), &why);
 		check(!p, "a file that is not a Bink file is refused (" + why + ")");
+	}
+
+	// frameGoto back with the queue full and the decoder waiting for room:
+	// the picture it waited with belongs to the generation before.
+	{
+		clock.t = 0;
+		std::unique_ptr<rtsmovie::Playback> p = started(movie, clock);
+		for (int k = 0; k <= 40; ++k)
+		{
+			clock.t = frameTime(info, k);
+			readyNow(*p);
+			p->frameDecompress();
+			if (k < 40)
+				p->frameNext();
+		}
+		p->frameNext();
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));	// the queue fills, the decoder waits
+		p->frameGoto(10);
+		const int64_t at = clock.t;
+		clock.t = at;
+		const bool ready = readyNow(*p);
+		p->frameDecompress();
+		int index = -1, luma = 0;
+		uint32_t a = 0;
+		p->currentDigest(index, a, luma);
+		check(ready && index == 10 && a == digests[10], fmt("frameGoto(10) from frame 41 with the queue full: frame 10 as in order (frame %d)", index));
+		p->frameNext();
+		clock.t = at + frameTime(info, 1);
+		const bool next = readyNow(*p);
+		p->frameDecompress();
+		p->currentDigest(index, a, luma);
+		check(next && index == 11 && a == digests[11], fmt("... then frame 11 (frame %d)", index));
 	}
 
 	// The clock: the sound's while it plays.
@@ -654,6 +705,14 @@ int runFaults(const std::string &file)
 		check(s.audioFrames > 0 && std::llabs(s.audioFrames - (whole - skipped)) <= 1 && std::llabs(int64_t(sink->frames()) - s.audioFrames) == 0,
 			fmt("... its sound from frame 60's time (%lld sample frames of %lld; %lld before it dropped)", (long long)s.audioFrames,
 				(long long)whole, (long long)skipped));
+		{
+			// The samples themselves: the whole sound's from that frame on.
+			std::lock_guard<std::mutex> l(sink->lock);
+			const size_t ch = size_t(info.audioChannels), from = size_t(whole - s.audioFrames) * ch;
+			const bool same = from <= refPcm.size() && refPcm.size() - from == sink->pcm.size() &&
+				std::equal(sink->pcm.begin(), sink->pcm.end(), refPcm.begin() + std::ptrdiff_t(from));
+			check(same, fmt("... sample for sample the whole sound's from sample frame %zu", from / ch));
+		}
 		check(p->frameIndex() == info.frameCount - 1 && p->stats().skipped == 0, "... to the last frame, none skipped");
 		p->frameGoto(1000000);
 		check(p->frameIndex() == info.frameCount - 1, "frameGoto past the end: the last frame (Generals' minimum-spec loading screen asks frameCount())");

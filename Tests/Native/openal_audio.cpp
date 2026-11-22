@@ -1499,6 +1499,28 @@ void testMovieSync(OpenALAudioManager &audio, const std::string &file)
 	audio.openDevice();
 }
 
+/// (batch 42b) The device's movie channel with a flush that first waits 2 ms
+/// (as one waiting for the refill thread's pump lock under load): a restart
+/// whose flush can come after the decoder's first sound of the new
+/// generation loses that sound in the real channel's generation check.
+struct SlowFlushChannel : rtsmovie::AudioChannel
+{
+	std::shared_ptr<rtsmovie::AudioChannel> inner;
+	explicit SlowFlushChannel(std::shared_ptr<rtsmovie::AudioChannel> c) : inner(std::move(c)) {}
+	virtual int queue(uint32_t g, const int16_t *pcm, int frames) override { return inner->queue(g, pcm, frames); }
+	virtual void flush(uint32_t g) override
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		inner->flush(g);
+	}
+	virtual bool played(int64_t &frames) override { return inner->played(frames); }
+	virtual int64_t pending() override { return inner->pending(); }
+	virtual void setGain(float gain) override { inner->setGain(gain); }
+	virtual void setPaused(bool paused) override { inner->setPaused(paused); }
+	virtual int rate() const override { return inner->rate(); }
+	virtual int channels() const override { return inner->channels(); }
+};
+
 /// The loudest output value of OUT from frame FROM on.
 int loudest(const std::vector<Short> &out, size_t from)
 {
@@ -1617,12 +1639,15 @@ void testMovieStops(OpenALAudioManager &audio, const std::string &file)
 		channel.reset();
 		audio.update();
 	}
-	// 300 frameGoto(1) at random moments (batch 42's restart flushed the
-	// channel after releasing its lock: the decoder's first sound of the new
-	// generation could come first and be refused, 219 of 300 under load):
-	// none of the new generation's sound refused.
+	// 300 frameGoto(1) at random moments of the playing (batch 42's restart
+	// flushed the channel after releasing its lock: the decoder's first sound
+	// of the new generation could come first and be refused, 219 of 300 in
+	// the review under load), the channel's flush slowed by 2 ms (the window
+	// a loaded machine opens, made certain): none of the new generation's
+	// sound refused.
 	{
-		std::shared_ptr<rtsmovie::AudioChannel> channel = audio.openMovieChannel(info.audioRate, info.audioChannels);
+		std::shared_ptr<rtsmovie::AudioChannel> real = audio.openMovieChannel(info.audioRate, info.audioChannels);
+		std::shared_ptr<rtsmovie::AudioChannel> channel = std::make_shared<SlowFlushChannel>(real);
 		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
 		p->attachAudio(channel);
 		p->start(&why);
@@ -1631,7 +1656,12 @@ void testMovieStops(OpenALAudioManager &audio, const std::string &file)
 		int lost = 0, silent = 0;
 		for (int round = 0; round < 300; ++round)
 		{
-			std::this_thread::sleep_for(std::chrono::microseconds(rng() % 4000));
+			// Played a while (the decoder busy, the output mixing, the
+			// refill thread servicing the channel under the pump's lock),
+			// then restarted at a random moment.
+			out.clear();
+			playTo(*p, *channel, out, 0.02 + 0.01 * double(rng() % 30));
+			std::this_thread::sleep_for(std::chrono::microseconds(rng() % 3000));
 			p->frameGoto(1);
 			p->isFrameReady();
 			bool some = false;
@@ -1643,16 +1673,12 @@ void testMovieStops(OpenALAudioManager &audio, const std::string &file)
 			}
 			silent += !some;
 			lost += p->stats().audioDropped > 0;
-			if (round % 10 == 0)
-			{
-				out.clear();
-				renderInto(audio, out, step);
-			}
 		}
 		std::printf("movie: 300 restarts: %d lost the start of their sound, %d decoded none\n", lost, silent);
 		check(lost == 0 && silent == 0, "movie: 300 frameGoto(1) at random moments: the channel takes each restart's sound from its first sample");
 		p.reset();
 		channel.reset();
+		real.reset();
 		audio.update();
 	}
 	audio.closeDevice();

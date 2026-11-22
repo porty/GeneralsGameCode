@@ -174,6 +174,19 @@ if [ $bwrap_ok -eq 1 ]; then
 	check $r "--font-dir's relative directories reach the client absolute: $(grep '^env=RTS_NATIVE_FONT_DIR' "$rep" 2> /dev/null)"
 	grep -q "warning: --font-dir no fonts .* holds no .ttf file" "$work/fontdir.log" && ! grep -q "warning: --font-dir fonts here" "$work/fontdir.log" && r=ok || r=no
 	check $r "--font-dir: a directory without a .ttf file is warned about, one with a font (any case, in a subdirectory) is not"
+	# 4b. Full screen (batch 43): --fullscreen gives -fullscreen instead of
+	# -win, --exclusive that and RTS_NATIVE_FULLSCREEN=exclusive (an
+	# inherited one is left out like any RTS_* variable).
+	launch full RTS_NATIVE_FULLSCREEN=exclusive -- --install "$install" --scratch "$work/scratch fourteen" --fullscreen "$build"
+	rep="$work/scratch fourteen/home/report.txt"
+	args=$(grep '^arg=' "$rep" 2> /dev/null | tr '\n' '|')
+	[ $status -eq 0 ] && [ "$args" = "arg=-fullscreen|arg=-setCwd|arg=$install|" ] && ! grep -q '^env=RTS_NATIVE_FULLSCREEN' "$rep" && r=ok || r=no
+	check $r "--fullscreen: -fullscreen in place of -win, no RTS_NATIVE_FULLSCREEN (the inherited one left out): $args"
+	launch exclusive -- --install "$install" --scratch "$work/scratch fifteen" --exclusive "$build"
+	rep="$work/scratch fifteen/home/report.txt"
+	args=$(grep '^arg=' "$rep" 2> /dev/null | tr '\n' '|')
+	[ $status -eq 0 ] && [ "$args" = "arg=-fullscreen|arg=-setCwd|arg=$install|" ] && grep -qx 'env=RTS_NATIVE_FULLSCREEN=exclusive' "$rep" && r=ok || r=no
+	check $r "--exclusive: -fullscreen and RTS_NATIVE_FULLSCREEN=exclusive: $args"
 fi
 
 # 5. A scratch directory inside the install: refused, nothing created (also

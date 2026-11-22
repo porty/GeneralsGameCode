@@ -43,6 +43,8 @@
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
+#include <windows.h>
+
 #include "w3d_frame.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "SDL3Device/GameClient/SDL3Window.h"
@@ -532,6 +534,10 @@ int checkWindowed()
 		list += (list.empty() ? "" : ",") + std::to_string(m.first) + "x" + std::to_string(m.second);
 	check(list == "800x600,1024x768,1280x1024,1600x1200" && dw == 1024 && dh == 768,
 		"the shim's modes: the test's and the offscreen desktop's, ascending (" + list + "; the desktop " + fmt("%dx%d)", dw, dh));
+	// The desktop as the engine's Win32 calls see it (the monitor
+	// Resize_And_Position_Window centres a window in): the current mode's.
+	check(GetSystemMetrics(SM_CXSCREEN) == 1024 && GetSystemMetrics(SM_CYSCREEN) == 768,
+		fmt("the desktop the engine's Win32 calls answer: %d x %d", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
 	std::string engine;
 	for (Int i = 0; TheDisplay && i < TheDisplay->getDisplayModeCount(); ++i)
 	{

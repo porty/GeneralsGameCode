@@ -48,6 +48,10 @@
 //                               and the commands' logic frames written there
 //   RTS_W3D_MATCH_WINDOW=WxH    the window made that size (the back buffer
 //                               stretched over it)
+//   RTS_W3D_MATCH_DISPLAY_CHANGES=1  the display changed during the match
+//                               (batch 43): full screen at logic frame 150,
+//                               1024 x 768 and back at 450, windowed at 750
+//                               (w3d_match_det.sh: the CRCs unchanged)
 //   RTS_W3D_MATCH_DETAIL=NAME   the static detail level the run must have
 //                               (batch 41b: High; with the driver's detail
 //                               hooks, w3d_frame.h applyDetailHooks)
@@ -199,6 +203,38 @@ void setPaused(bool paused)
 	}
 }
 
+/// RTS_W3D_MATCH_DISPLAY_CHANGES=1 (batch 43): the display changed in the
+/// match when logic reaches a frame of the list (after that frame's update,
+/// by Display::setDisplayMode, as the options path calls it): full screen at
+/// the match's resolution (the back buffer stretched over the display), a
+/// round trip through 1024 x 768 and back, windowed again; the logic CRCs
+/// must not change (resolution and full screen are the client's alone).
+bool s_displayChanges = false;
+int s_displayStep = 0;
+
+void displayChanges()
+{
+	static const UnsignedInt kAt[] = { 150, 450, 451, 750 };
+	if (!s_displayChanges || !inSkirmish() || !TheDisplay || s_displayStep >= int(sizeof(kAt) / sizeof(kAt[0]))
+		|| TheGameLogic->getFrame() < kAt[s_displayStep])
+		return;
+	const UnsignedInt w = TheDisplay->getWidth(), h = TheDisplay->getHeight(), bits = TheDisplay->getBitDepth();
+	Bool ok = FALSE;
+	const char *what = "";
+	switch (s_displayStep)
+	{
+	case 0: ok = TheDisplay->setDisplayMode(w, h, bits, FALSE), what = "full screen"; break;
+	case 1: ok = TheDisplay->setDisplayMode(1024, 768, bits, FALSE), what = "1024 x 768"; break;
+	case 2: ok = TheDisplay->setDisplayMode(800, 600, bits, FALSE), what = "800 x 600 again"; break;
+	default: ok = TheDisplay->setDisplayMode(w, h, bits, TRUE), what = "windowed"; break;
+	}
+	const w3dnative::DisplayState d = w3dnative::displayState();
+	check(ok != FALSE, fmt("display change %d at logic frame %u: %s (now %u x %u, the window %s, %d x %d pixels; the tactical view %d x %d)",
+		s_displayStep + 1, TheGameLogic->getFrame(), what, TheDisplay->getWidth(), TheDisplay->getHeight(), d.state.c_str(), d.pixelWidth,
+		d.pixelHeight, TheTacticalView ? int(TheTacticalView->getWidth()) : -1, TheTacticalView ? int(TheTacticalView->getHeight()) : -1));
+	++s_displayStep;
+}
+
 /// Engine frames (GameEngine::update: the client reads the queued input,
 /// then the pump fills it; logic runs when the game does). Lockstep with K
 /// client frames per logic frame: after each logic frame, K more client
@@ -210,6 +246,7 @@ void frames(int n)
 		const UnsignedInt before = TheGameLogic ? TheGameLogic->getFrame() : 0;
 		TheGameEngine->update();
 		recordCrc();
+		displayChanges();
 		if (s_lockstep && s_clientFramesPerLogic > 0 && !s_paused && inSkirmish() && TheGameLogic->getFrame() != before)
 		{
 			setPaused(true);
@@ -1429,6 +1466,8 @@ int checkMatch(const char *kind)
 	s_drop = envString("RTS_W3D_MATCH_DROP");
 	s_lockstep = !envString("RTS_W3D_MATCH_LOCKSTEP").empty();
 	s_clientFramesPerLogic = std::atoi(envString("RTS_W3D_MATCH_CLIENT_FRAMES").c_str());
+	s_displayChanges = !envString("RTS_W3D_MATCH_DISPLAY_CHANGES").empty();
+	s_displayStep = 0;
 	const std::string crcPath = envString("RTS_W3D_MATCH_CRC_FILE");
 	if (!crcPath.empty())
 	{

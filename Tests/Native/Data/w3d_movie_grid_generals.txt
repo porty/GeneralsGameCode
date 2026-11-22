@@ -1,0 +1,53 @@
+# The W3D window movie test's reference (Tests/Native/tools/movie_reference.py --grid; ffmpeg version n9.0.2 Copyright (c) 2000-2026 the FFmpeg developers)
+# frame 799 of Data/Movies/Training_Final_00s.bik (800 x 600) as ffmpeg converts it to RGB, mean colour per cell, row by row
+movie TrainingCampaign 799
+window 200 150 400 300
+cells 8 6 24
+cell 69,55,28
+cell 106,88,47
+cell 102,84,42
+cell 24,18,12
+cell 48,40,35
+cell 73,70,69
+cell 81,82,79
+cell 47,43,35
+cell 41,34,14
+cell 71,71,47
+cell 91,78,54
+cell 77,52,39
+cell 105,75,58
+cell 113,91,75
+cell 132,108,88
+cell 68,60,53
+cell 35,29,24
+cell 103,100,73
+cell 101,83,65
+cell 146,87,61
+cell 182,130,92
+cell 173,119,84
+cell 197,137,96
+cell 116,88,67
+cell 39,29,23
+cell 64,52,41
+cell 97,64,46
+cell 204,156,110
+cell 203,153,112
+cell 188,134,96
+cell 174,119,84
+cell 97,71,49
+cell 47,31,22
+cell 62,35,27
+cell 99,58,43
+cell 110,73,59
+cell 161,113,88
+cell 146,91,64
+cell 113,69,45
+cell 57,42,29
+cell 46,33,22
+cell 72,46,29
+cell 81,54,41
+cell 62,52,49
+cell 61,51,51
+cell 67,49,38
+cell 51,38,28
+cell 37,31,32

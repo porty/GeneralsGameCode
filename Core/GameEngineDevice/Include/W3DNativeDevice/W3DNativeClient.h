@@ -42,6 +42,7 @@
 #include <vector>
 
 class SDL3Window;
+class VideoPlayerInterface;
 
 namespace w3dnative
 {
@@ -134,6 +135,13 @@ bool appClientSize(int &width, int &height);
 bool requestClose();
 /// SDL's video driver ("wayland", "x11", "offscreen", ...; "" before any).
 const char *videoDriver();
+/// W3DGameClient's video player (its native shadow, batch 42): the native
+/// one (NativeVideoDevice/NativeVideoPlayer.h) in a build with
+/// RTS_BUILD_FFMPEG_VIDEO unless RTS_NATIVE_VIDEO=off, else BinkVideoPlayer
+/// (no binkw32 natively: no movie opens).
+VideoPlayerInterface *createVideoPlayer();
+/// Whether the build plays movies (RTS_BUILD_FFMPEG_VIDEO).
+bool hasMoviePlayer();
 /// Whether the engine's audio manager is the OpenAL Soft one
 /// (RTS_NATIVE_AUDIO=openal in a build with RTS_BUILD_OPENAL_AUDIO).
 bool usingOpenAL();

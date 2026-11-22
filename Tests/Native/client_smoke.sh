@@ -2,7 +2,7 @@
 # A smoke run of the playable native client (batch 38) through its launcher,
 # Tests/Native/tools/native_client.sh:
 #
-#   client_smoke.sh zh|generals hidden|display|fullscreen BUILD_DIR ROOT [openal]
+#   client_smoke.sh zh|generals hidden|display|fullscreen BUILD_DIR ROOT [openal|intro]
 #
 # In a new ROOT/run-XXXXXX (the launcher's scratch directory: the game's
 # HOME, XDG_* and TMPDIR): 600 frames from the start (the intro, then the
@@ -21,22 +21,37 @@
 # W3D display tests', Headless/w3d_display_modes.cpp). On SDL's offscreen
 # driver the display's only mode is its 1024 x 768 desktop: the stored
 # 800 x 600 is replaced by it (a "display:" line says so).
+# "intro" (batch 42, a build with RTS_BUILD_FFMPEG_VIDEO): the intro's movies
+# played through to the main menu: 3600 frames (the logo's 3.2 s, The Super
+# Hackers' 4.8 s, the sizzle movie's 50 to 65 s), the movies' log
+# (--video-log): the EA logo and the sizzle movie opened and closed at their
+# last frames, the shell on the main menu at the close request, no movie
+# playing, the screenshot at frame 3500 the menu's; the OpenAL manager
+# (null backend) takes the movies' sound.
 set -u
 game=$1 variant=$2 build=$3 root=$4 audio=${5:-}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$root" || exit 2
 run=$(mktemp -d "$root/run-XXXXXX") || exit 2
-set -- --frames 600 --screenshot 500 --scratch "$run"
+if [ "$audio" = intro ]; then
+	set -- --frames 3600 --screenshot 3500 --video-log --audio openal --scratch "$run"
+else
+	set -- --frames 600 --screenshot 500 --scratch "$run"
+fi
 [ "$game" = generals ] && set -- --generals "$@"
 [ "$variant" = hidden ] && set -- --hidden "$@"
 [ "$variant" = fullscreen ] && set -- --hidden --fullscreen "$@"
 [ "$audio" = openal ] && set -- --audio openal "$@"
+frames=600
+[ "$audio" = intro ] && frames=3600
 log=$run/client.log
 # A client that never quits fails in 300 s (not at ctest's timeout); bwrap's
 # --die-with-parent takes the client down with the launcher.
-timeout 300 sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
+limit=300
+[ "$audio" = intro ] && limit=900
+timeout $limit sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
 status=$?
-[ $status -eq 124 ] && echo "client_smoke.sh: FAIL the client did not quit within 300 s"
+[ $status -eq 124 ] && echo "client_smoke.sh: FAIL the client did not quit within $limit s"
 cat "$log"
 [ $status -eq 77 ] && { echo "client_smoke.sh: skipped (77)"; exit 77; }
 fail=0
@@ -45,7 +60,7 @@ check() {
 }
 [ $status -eq 0 ] && r=ok || r=no; check $r "the client exited 0 (status $status)"
 grep -q '^client: GameMain returned 0$' "$log" && r=ok || r=no; check $r "GameMain returned 0 (the engine quit on the close request)"
-grep -q '^client: 600 frames: a close request$' "$log" && r=ok || r=no; check $r "the close request came after 600 frames"
+grep -q "^client: $frames frames: a close request\$" "$log" && r=ok || r=no; check $r "the close request came after $frames frames"
 # The game's version (WinMain's setVersion: Main/CMakeLists.txt's
 # BuildVersion.h; the replay header and the executable CRC carry it).
 if [ "$game" = generals ]; then want=0x00010008; else want=0x00010004; fi
@@ -63,8 +78,19 @@ else
 	grep -q '^display: the device presents [0-9]* x [0-9]* windowed; the window windowed' "$log" && r=ok || r=no
 	check $r "-win: the device presents windowed, the window windowed"
 fi
-if [ "$audio" = openal ]; then
+if [ "$audio" = openal ] || [ "$audio" = intro ]; then
 	grep -q '^client: GL .*; audio OpenAL Soft$' "$log" && r=ok || r=no; check $r "the OpenAL Soft audio manager was the engine's"
+fi
+if [ "$audio" = intro ]; then
+	# The movies' log lines (NativeVideoPlayer.cpp), in order.
+	grep -q '^video: open EALogoMovie (Data/[Ee]nglish/Movies/EA_LOGO.bik): 720x486, 96 frames.*sound to the audio device$' "$log" && r=ok || r=no
+	check $r "the EA logo movie opened, its sound to the OpenAL device"
+	grep -q '^video: close EALogoMovie at frame 95 of 96 ' "$log" && r=ok || r=no; check $r "the EA logo movie closed at its last frame"
+	grep -q '^video: open Sizzle (Data/[Ee]nglish/Movies/sizzle_review.bik): 800x600, ' "$log" && r=ok || r=no; check $r "the sizzle movie opened"
+	sz=$(sed -n 's/^video: close Sizzle at frame \([0-9]*\) of \([0-9]*\) .*/\1 \2/p' "$log" | head -n 1)
+	[ -n "$sz" ] && [ "${sz% *}" -eq $((${sz#* } - 1)) ] && r=ok || r=no; check $r "the sizzle movie closed at its last frame ($sz)"
+	grep -q '^client: at the close request: shell active, top screen .*MainMenu.wnd, no movie playing$' "$log" && r=ok || r=no
+	check $r "then the main menu: the shell active, MainMenu.wnd on top, no movie playing"
 fi
 options=$(find "$run/home" -name Options.ini -type f 2>/dev/null | head -n 1)
 [ -n "$options" ] && r=ok || r=no; check $r "Options.ini written in the scratch user data (${options:-none})"

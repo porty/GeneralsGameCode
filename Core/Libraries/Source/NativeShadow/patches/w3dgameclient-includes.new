@@ -1,4 +1,4 @@
 #include "SDL3Device/GameClient/SDL3Keyboard.h" // native shadow: the platform layer's keyboard (SDL3Keyboard) and the
 #include "W3DNativeDevice/W3DNativeMouse.h" // native W3D mouse (SDL3Mouse's events, the game's .ANI cursors) instead of
-// DirectInput's and W3DMouse, whose base Win32Mouse is the Windows device (its WM_
-// messages; docs/renderer-backend-design.md, sections 12 and 13)
+#include "W3DNativeDevice/W3DNativeClient.h" // DirectInput's and W3DMouse, whose base Win32Mouse is the Windows device (its WM_
+// messages; docs/renderer-backend-design.md, sections 12 and 13); W3DNativeClient.h: the video player's factory (batch 42)

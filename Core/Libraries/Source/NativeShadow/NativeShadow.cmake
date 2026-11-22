@@ -41,7 +41,8 @@
 #   GameEngine/.../LocalFile.cpp  wide-character reads and writes as UTF-16 units
 #   <game>/WW3D2/ddsfile.h  the 124-byte DDS header (a 32-bit slot, not void *)
 #   <game>/W3DDevice/GameClient/W3DGameClient.h  the SDL3 keyboard and mouse,
-#                       the native display (batch 43)
+#                       the native display (batch 43), the video player
+#                       (batch 42: w3dnative::createVideoPlayer)
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
 #   GameEngineDevice/.../W3DScreenshot.cpp  the Screenshots folder's separator
@@ -252,6 +253,14 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_w3dclient W3DGameClient.h 1 w3dgameclient-mouse)
  # (batch 43) The display: W3DNativeDisplay, W3DDisplay with the native client's display modes.
  rts_shadow_patch(${game}_w3dclient W3DGameClient.h 1 w3dgameclient-display)
+ # The video player (batch 42): the native one with RTS_BUILD_FFMPEG_VIDEO
+ # (Zero Hour's file chooses upstream's FFmpegVideoPlayer under RTS_HAS_FFMPEG,
+ # which no native build defines; replaced as a whole).
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_w3dclient W3DGameClient.h 1 w3dgameclient-video-zh)
+ else()
+  rts_shadow_patch(${game}_w3dclient W3DGameClient.h 1 w3dgameclient-video)
+ endif()
  list(APPEND rts_shadow_device_dir_map "${rts_shadow_device}|${rts_shadow_root}/${game}/device")
 endforeach()
 

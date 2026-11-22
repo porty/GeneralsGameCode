@@ -1769,8 +1769,10 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	std::vector<std::string> args = { selfPath, "--run", kModeFlag, "-setCwd", cwd };
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// No intro (the logo movie, The Super Hackers' screen, which -headless
-	// skips too): the frames drawn are the game's.
-	args.push_back("-nologo");
+	// skips too): the frames drawn are the game's; but for the intro's own
+	// tests (batch 42, RTS_W3D_INTRO: w3d_frame.h's checkIntro).
+	if (!std::getenv("RTS_W3D_INTRO"))
+		args.push_back("-nologo");
 	// RTS_W3D_DISPLAY (batch 43; w3d_display_modes.cpp): the menus without
 	// the shell map (a still background: the frames compare with a grid),
 	// full screen for the kinds that start so.
@@ -3098,6 +3100,21 @@ int main(int argc, char **argv)
 	}
 	// The detail level's test hooks (batch 41b; w3d_frame.h).
 	w3dframe::applyDetailHooks();
+	// The movie tests (batch 42) need the native video player.
+	if ((std::getenv("RTS_W3D_INTRO") || std::getenv("RTS_W3D_MOVIE")) && !w3dnative::hasMoviePlayer())
+	{
+		std::printf("engine: SKIP: the movie tests need a build with RTS_BUILD_FFMPEG_VIDEO (no movie player)\n");
+		w3dframe::destroyWindow();
+		delete TheVersion;
+		TheVersion = nullptr;
+		DebugSetCrashHandler(nullptr);
+		shutdownMemoryManager();
+		TheAsciiStringCriticalSection = nullptr;
+		TheUnicodeStringCriticalSection = nullptr;
+		TheDmaCriticalSection = nullptr;
+		TheMemoryPoolCriticalSection = nullptr;
+		return 77;
+	}
 #endif
 	// GameMain: the frame pacer, CreateGameEngine (the headless engine), init.
 	TheFramePacer = new FramePacer();
@@ -3138,7 +3155,13 @@ int main(int argc, char **argv)
 	bool skirmishStarted = false;
 	UnsignedInt skirmishEnded = 0; // the last logic frame, once the game has ended
 	// With --replay, --frames limits the playback instead.
+#if defined(RTS_NATIVE_W3D_CLIENT)
+	// The intro's tests (batch 42) run the engine's frames themselves from the first.
+	const char *introMode = skirmish.empty() && replay.empty() && !map ? std::getenv("RTS_W3D_INTRO") : nullptr;
+	const int engineFrames = replay.empty() && !introMode ? frames : 0;
+#else
 	const int engineFrames = replay.empty() ? frames : 0;
+#endif
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// The W3D client's init mode: the shell map behind the main menu.
 	s_menuRun = skirmish.empty() && replay.empty() && !map;
@@ -3188,10 +3211,14 @@ int main(int argc, char **argv)
 	// meanwhile): written as a PNG into the run directory and checked
 	// against the reference grid (w3d_frame.h), with what the GL device did.
 	int frameFailures = 0;
-	if (engineFrames > 0 && skirmish.empty() && replay.empty())
+	if ((engineFrames > 0 || introMode) && skirmish.empty() && replay.empty())
 	{
 		if (const char *display = std::getenv("RTS_W3D_DISPLAY"))
 			frameFailures += w3dframe::checkDisplay(display);	// init mode: display modes and full screen (batch 43)
+		else if (introMode)
+			frameFailures += w3dframe::checkIntro(introMode);	// init mode with the intro: its movies to the main menu
+		else if (std::getenv("RTS_W3D_MOVIE"))
+			frameFailures += w3dframe::checkMovies();	// init mode: a movie in a window, missing and damaged movies
 		else if (const char *match = std::getenv("RTS_W3D_MATCH"))
 			frameFailures += w3dframe::checkMatch(match);	// init mode: from the main menu into a match
 		else

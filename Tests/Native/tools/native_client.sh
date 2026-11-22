@@ -32,6 +32,13 @@
 #                       warning for one without a .ttf file
 #   --font bitmap       the shim's built-in bitmap font for all text
 #                       (RTS_NATIVE_FONT)
+#   --movies off        no movies (RTS_NATIVE_VIDEO=off: the intro and the
+#                       other movies are skipped as when they cannot be
+#                       opened); the default plays them in a build with
+#                       RTS_BUILD_FFMPEG_VIDEO (batch 42; the intro: the game
+#                       option -nologo skips it, ESC skips a movie)
+#   --video-log         a line per movie opened, refused and closed on stdout
+#                       (RTS_NATIVE_VIDEO_LOG)
 #   --frames N          close the window after N frames (a smoke run)
 #   --screenshot N      the engine's screenshot at frame N (DIR/home/.../Screenshots)
 #   --raise N:WHAT      at frame N the client raises signal WHAT (a number) or
@@ -91,8 +98,8 @@
 # without bwrap, ...); 3 if the install changed.
 # RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
 set -u
-usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--font-dir DIR] [--font bitmap] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--exclusive] [--no-sandbox] BUILD_DIR [-- game options]"
-game=zh install= scratch=./native-client-scratch audio= cursor= fontdir= font= frames= shot= raise= hidden=0 windowed=1 exclusive=0 sandbox=1
+usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--font-dir DIR] [--font bitmap] [--movies off] [--video-log] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--exclusive] [--no-sandbox] BUILD_DIR [-- game options]"
+game=zh install= scratch=./native-client-scratch audio= cursor= fontdir= font= movies= videolog=0 frames= shot= raise= hidden=0 windowed=1 exclusive=0 sandbox=1
 bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -103,6 +110,8 @@ while [ $# -gt 0 ]; do
 	--cursor) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; cursor=$2; shift 2 ;;
 	--font-dir) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; fontdir=$2; shift 2 ;;
 	--font) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; font=$2; shift 2 ;;
+	--movies) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; movies=$2; shift 2 ;;
+	--video-log) videolog=1; shift ;;
 	--frames) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; frames=$2; shift 2 ;;
 	--screenshot) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; shot=$2; shift 2 ;;
 	--raise) [ $# -ge 2 ] || { echo "$usage"; exit 2; }; raise=$2; shift 2 ;;
@@ -123,6 +132,7 @@ shift
 case $audio in ''|openal) ;; *) echo "native_client.sh: --audio takes openal"; exit 2 ;; esac
 case $cursor in ''|os|drawn) ;; *) echo "native_client.sh: --cursor takes os or drawn"; exit 2 ;; esac
 case $font in ''|bitmap) ;; *) echo "native_client.sh: --font takes bitmap"; exit 2 ;; esac
+case $movies in ''|off) ;; *) echo "native_client.sh: --movies takes off"; exit 2 ;; esac
 for n in "$frames" "$shot"; do
 	case $n in ''|*[!0-9]*) [ -z "$n" ] || { echo "native_client.sh: --frames / --screenshot take a number"; exit 2; } ;; esac
 done
@@ -301,6 +311,8 @@ run() {
 	[ $exclusive -eq 0 ] || set -- env RTS_NATIVE_FULLSCREEN=exclusive "$@"
 	[ -z "$fontdir" ] || set -- env RTS_NATIVE_FONT_DIR="$fontdir" "$@"
 	[ -z "$font" ] || set -- env RTS_NATIVE_FONT="$font" "$@"
+	[ -z "$movies" ] || set -- env RTS_NATIVE_VIDEO="$movies" "$@"
+	[ $videolog -eq 0 ] || set -- env RTS_NATIVE_VIDEO_LOG=1 "$@"
 	[ -z "$frames" ] || set -- env RTS_NATIVE_CLIENT_FRAMES="$frames" "$@"
 	[ -z "$shot" ] || set -- env RTS_NATIVE_CLIENT_SCREENSHOT="$shot" "$@"
 	[ -z "$raise" ] || set -- env RTS_NATIVE_CLIENT_RAISE="$raise" "$@"

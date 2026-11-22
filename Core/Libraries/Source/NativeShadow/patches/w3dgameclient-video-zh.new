@@ -1,0 +1,5 @@
+	// native shadow (batch 42): the native video player (FFmpeg's Bink decoders,
+	// RTS_BUILD_FFMPEG_VIDEO), else BinkVideoPlayer, which opens nothing natively
+	// (no binkw32): W3DNativeGameEngine.cpp's w3dnative::createVideoPlayer
+	virtual VideoPlayerInterface *createVideoPlayer() override { return w3dnative::createVideoPlayer(); }
+	//

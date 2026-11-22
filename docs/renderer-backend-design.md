@@ -2725,7 +2725,7 @@ design:
 The minimised state and the focus only by pushed SDL window events (batch
 38b), real input devices and input methods (only pushed SDL events), the OS
 cursor's look on a display (its bookkeeping only), sound through a device
-(OpenAL Soft's null backend only), movies (no Bink natively), full screen,
+(OpenAL Soft's null backend only), movies (batch 42: played hidden only), full screen,
 high-density back buffers (batch 43 did both, on SDL's offscreen driver only: headless-milestone.md), a screen capture of the display (the compositor
 asks for permission), Windows.
 

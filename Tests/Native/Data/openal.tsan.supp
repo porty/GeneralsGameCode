@@ -1,0 +1,17 @@
+# ThreadSanitizer (batch 42): OpenAL Soft hands work between the thread that
+# mixes (here the test's, through alcRenderSamples on the loopback device)
+# and the threads that call AL (the movie channels' refill thread) with its
+# own atomics, which TSan cannot see in the uninstrumented library; it then
+# reports the library's own memset / memcpy interceptor calls against each
+# other. Interceptor calls made from inside libopenal are ignored; nothing is
+# suppressed by stack ("race:" patterns), so a race on the manager's or the
+# test's memory with a frame of their own code is still printed (the run
+# that added this file found one: openMovieChannel growing the refill
+# thread's list outside its lock).
+called_from_lib:libopenal.so.1
+# alcDestroyContext unlocks a lock of OpenAL Soft's own that TSan saw taken
+# in a way it cannot follow ("unlock of an unlocked mutex"); the call is
+# alcDestroyContext's tail call, so the report's only frame of ours is the
+# caller. Mutex reports from closeDevice (which locks nothing itself but
+# through std::lock_guard in reapMovieChannels) are ignored.
+mutex:OpenALAudioManager::closeDevice

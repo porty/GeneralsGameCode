@@ -8838,3 +8838,389 @@ before it.
 - A hands-on run on this machine's display (the launcher's `--fullscreen`
   and `--exclusive`, a resolution change from the options menu, the
   scaled output) is the next check.
+
+## Batch 42: movies (2026-11-22)
+
+On the worktree branch `t3/native-movies`, from 1c14554b6
+(`port/64bit-review-fixes` with batch 41b merged). The retail games' Bink
+movies played by the native client: the intro (the EA logo, the sizzle
+movie), the campaign's loading-screen movies, the score screen's, the
+Generals Challenge portraits and "VS" in their windows, script movies.
+Before, the native player was `BinkVideoPlayer` over a `BinkLoader` that
+finds no binkw32.dll: every movie opened nothing. Not pushed, not merged,
+not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| bd076b700 | The movie layer (`rts_native_movie`: MoviePlayback, MovieAudio.h), NativeVideoPlayer, `RTS_BUILD_FFMPEG_VIDEO`; the retail reference tables (tools/movie_reference.py) and the engine-free tests |
+| d76c38f01 | OpenAL: getHandleForBink the manager's movie output, movie channels, their tests and the A/V sync test |
+| 69760c56a | The client: W3DGameClient.h's native shadow creates the native player; the W3D driver's intro / window / damaged-movie tests; launcher `--movies off` / `--video-log`; the client intro test; the `linux-amd64-play` preset |
+| c27b26f36 | A cut movie ends when its data does (it was held to the header's time); the decoder's wait and push in one lock hold; tests the first mutant run showed weak |
+| ad4e201e5 | `Tests/Native/tools/movie_mutants.py` |
+| c03cdc88b | Mutant m13 marked equivalent, with the reason |
+| 4255e4b2d | OpenAL: the refill thread's channel list grown under its lock (TSan found the race); `Data/openal.tsan.supp` |
+| b44dadaaf | The intro test's click check waits by real time (an -O2 failure) |
+| (docs) | This record, one-line updates in the handoff, platform status and design section 13 |
+
+### The movies
+
+103 Bink files, 978 MB, 83421 frames, all loose under the installs' Data
+folders (none in a .big archive: every archive's directory was searched for
+".bik"), all Bink 1 ('BIKi'), yuv420p, binkaudio_dct sound where they have
+sound, one sound track each:
+
+| Where | Files | Frames | With sound |
+| --- | --- | --- | --- |
+| Zero Hour, Data/Movies (GC_Background 800x600, VS_small 96x120) | 2 | 251 | 1 |
+| Zero Hour, Data/English/Movies (EA_LOGO 720x486 and 640, sizzle_review 800x600 and 640, 15 MD_* campaign transitions, 20 Comp_* challenge portraits 400x324 at 15 or 30 fps) | 39 | 24734 | 19 |
+| Zero Hour, ZH_Generals/Data/Movies (Generals' campaign movies) | 29 | 27618 | 29 |
+| Generals, Data/english/Movies (EA_LOGO, sizzle_review and their 640s) | 4 | 3200 | 4 |
+| Generals, Data/Movies (the 29 campaign and victory movies) | 29 | 27618 | 29 |
+
+Video.ini (INIZH.big / INI.big) names them: `EALogoMovie`, `Sizzle` (and
+their 640s: Intro.cpp picks them when GameLOD's memory check fails),
+`VSSmall`, `GeneralsChallengeBackground`, `Portrait*Left/Right`, `MD_*`
+(Zero Hour); `*Campaign*`, `*CampaignVictory*` (Generals). The engine's
+users: `Intro` (Display::playMovie, the whole screen), `LoadScreen` (the
+campaign's movie in a blocking loop; the challenge portraits and VS through
+a `WindowVideoManager`), `ScoreScreen`'s `PlayMovieAndBlock`, the control
+bar and `InGameUI::playMovie` / `playCameoMovie` (scripts), `Display`'s
+script movies. The engine skips a movie with ESC only (WindowXlat during
+the intro and in-game, `GameClient::isMovieAbortRequested` in the loading
+screens, ScoreScreen's own check); a mouse click skips nothing (on Windows
+neither). Movies have no subtitles in this engine (its "military subtitles"
+are speech's). `-nologo` skips the intro (and -headless, -replay, ...);
+there is no switch for the other movies (natively `RTS_NATIVE_VIDEO=off`,
+the launcher's `--movies off`).
+
+### Design
+
+What was there: upstream's `FFmpegVideoPlayer` / `FFmpegFile`
+(`RTS_BUILD_OPTION_FFMPEG`, a vcpkg option of the Windows builds, off) decode
+on the engine's thread inside `isFrameReady`'s caller, time frames by the
+system clock from the stream's creation, answer `frameIndex` from the
+decoder's own count, never wrap, convert `R8G8B8` as RGB (Direct3D's is
+B, G, R), and under `RTS_USE_OPENAL` (defined by no build) cast
+`getHandleForBink()` to an `OpenALAudioStream` this port does not have.
+Left untouched (upstream code; a Windows FFmpeg build keeps it); the native
+player is new, native-only code:
+
+- `MoviePlayback` (`Core/GameEngineDevice/{Include,Source}/NativeVideoDevice`,
+  the `rts_native_movie` library, no engine types): the file read whole into
+  memory when opened (BINKPRELOADALL, as `BinkVideoPlayer` asked binkw32),
+  Bink 1's signature checked, then only FFmpeg's `bink` demuxer and its
+  `binkvideo` / `binkaudio_dct` / `binkaudio_rdft` decoders (format and codec
+  whitelists): nothing else of FFmpeg reads a movie. Header limits: 1-4096
+  pixels a side, 1-240 frames a second, 1 to 10 million frames, the first
+  sound track (1-8 channels, 1-192 kHz; mixed down to stereo).
+- Bink's stream rules (what the engine's loops rely on): `frameIndex()` 0
+  after open; `frameCount()` the header's, constant; `isFrameReady()` the
+  current frame due by the clock and decoded; `frameDecompress()` takes it;
+  `frameRender()` converts it into the buffer at its offset, unscaled;
+  `frameNext()` after the last frame wraps to frame 0 (BinkNextFrame: the
+  window video manager's "frameIndex() == 0" end test); `frameGoto()` decodes
+  from the start (FFmpeg's Bink demuxer seeks to the first frame only) and
+  drops the frames and the sound before the frame asked for.
+- The clock: the sound heard (the channel's processed buffers plus the
+  source's offset) while the sound plays; else the wall clock, continuing
+  from the last reading: no sound track, no channel, the channel orphaned
+  (the device closed), its output not advancing for two seconds, or the
+  sound over (decoded to its end and drained). A frame shown late lets
+  `frameNext()` move to the frame the clock has reached (never past the last
+  one): the movie keeps its real-time length and its sound's pace whatever
+  the engine's frame rate (Bink's own behaviour when the caller is slow is
+  not known; binkw32 was not run). A file whose data ends, or stops
+  decoding (200 errors in a row), before the header's last frame shows what
+  it has, then `frameNext()` jumps to the last index: every engine loop
+  `while (frameIndex() < frameCount() - 1)` (LoadScreen, ScoreScreen's
+  PlayMovieAndBlock) ends.
+- Threads (the ownership): one decoder thread per open movie owns the
+  demuxer, the decoders, the resampler and its scratch frames, and decodes
+  up to six pictures ahead into preallocated slots (av_frame_move_ref: no
+  allocation), handing them over under the queue's lock; the consumer (the
+  engine's main thread) takes them into its own frame, converts on its own
+  thread (swscale, into a padded scratch: swscale's SIMD stores reach past a
+  row's end, which wrote outside the rectangle; then each row copied
+  exactly), and owns the clock; restarts and the stop are requests under
+  the lock, the decoder woken by the condition variable, joined when the
+  stream closes. FFmpeg itself runs no threads (thread_count 1). The sound
+  goes from the decoder thread into the channel's FIFO, which has its own
+  lock and touches nothing else; generations (one per restart) keep a
+  restarted movie's late samples out.
+- `NativeVideoPlayer` (the engine's `VideoPlayer` / `VideoStream`): `open()`
+  in `BinkVideoPlayer`'s order (the mod's `Data\Movies`, `Data/<language>/
+  Movies`, `Data\Movies`, each `<Video.ini Filename>.bik`) through the
+  engine's file system (loose files and archives; the native local file
+  system matches names without case: Generals' `english`, `EA_LOGO.BIK`), at
+  most 256 MiB; a movie that is missing, unreadable or not decodable opens
+  nothing, as when binkw32 opened nothing (the intro goes to its next state,
+  the loading screen goes on without its movie). The sound to TheAudio's
+  movie output when it has one, at Bink's volume (the speech volume x 0.8,
+  never 0); `notifyVideoPlayerOfNewProvider(FALSE)` takes it from the open
+  movies (they go on by the wall clock). `RTS_NATIVE_VIDEO=off` keeps
+  `BinkVideoPlayer` (the launcher's `--movies off`); `RTS_NATIVE_VIDEO_LOG=1`
+  prints a line per movie opened, refused and closed (`--video-log`).
+- The sound output (`MovieAudio.h`, `OpenALAudioManager`): batch 26's
+  blocker. `getHandleForBink()` is the OpenAL manager as an
+  `rtsmovie::AudioDevice` while a device is open (null otherwise; the video
+  player finds it with a `dynamic_cast` from `TheAudio`, never by casting the
+  handle). A channel per movie with sound: a source with direct channels
+  (the movie's left and right as they are, not two sources at +-30 degrees)
+  and four 2048-frame buffers, fed from a four-second FIFO; the refill
+  thread services it every 10 ms (a loading screen's blocking loop runs no
+  `update()`), and the clock's reading services it too; a channel the
+  player let go of is deleted at the next `update()`; `closeDevice()` tells
+  the video player (as Miles' `unselectProvider`) and orphans the rest.
+  The device-free audio manager has no output: movies play silent by the
+  wall clock (the client's default; `--audio openal` gives them sound).
+- The client: `W3DGameClient.h`'s native shadow (a patch of the already
+  shadowed file, both games; Zero Hour's `RTS_HAS_FFMPEG` block replaced as
+  a whole) asks `w3dnative::createVideoPlayer()`. The headless engine keeps
+  `NullVideoPlayer` and `-headless` plays no movie (`Display::playMovie`
+  returns), so the headless, replay and CRC tests cannot see a movie; logic
+  waits on `isMoviePlaying()` only where Windows does (a new game starts
+  after a movie, GameLogic.cpp), which delays wall time, not logic frames.
+- The build: `RTS_BUILD_FFMPEG_VIDEO` (PlatformDevices.cmake), a string
+  OFF / ON / AUTO, default OFF. ON finds libavformat, libavcodec, libavutil,
+  libswscale, libswresample (FFmpeg 5.1 or later) through pkg-config and
+  fails configure naming the missing ones and the packages that hold them;
+  AUTO builds without movies when one is missing and registers
+  `native_movies_without_ffmpeg`, a test that exits 77 saying so (counted as
+  a skip by ctest_matrix.sh); OFF builds nothing of it. Linked dynamically
+  from the system; nothing vendored; Windows refuses ON. The play preset
+  `linux-amd64-play` (RelWithDebInfo, both games, SDL3, OpenAL, GL, AUTO)
+  builds the two clients (`cmake --build --preset linux-amd64-play`).
+
+### Tests
+
+The reference: `Tests/Native/tools/movie_reference.py` describes every
+movie with the system's ffprobe and decodes it with its ffmpeg binary
+(`-f framecrc`: the decoded pictures' adler32; the luma plane as decoded;
+the first sound track as s16) into `Data/retail_movies_{zh,generals}.tsv`;
+`--grid` makes the window test's reference cells from ffmpeg's RGB frame.
+All 103 movies: the header's frame count is the frames decoded, the sound
+is as long as the pictures within 0.042 s (CHINA_end), every first frame of
+the Comp_* portraits and campaign movies and the EA logo's last are black
+(luma 16), none is black at all three of first, middle, last.
+
+New tests (each failing before its code; the mutants below):
+
+- `native_retail_{zh,generals}_movies` (movie_playback.cpp `retail`, engine
+  free): every movie of the install through the decoder thread to its last
+  frame on a test clock at each frame's time: the header, every frame
+  decoded and in order, none skipped, no decode error, the first / middle /
+  last frame's adler32 and brightest luma as ffmpeg's, the sound's sample
+  frames and adler32 as ffmpeg's s16 output (all bit-exact) and all of it
+  given to the channel, its length within 0.1 s of the pictures', the wrap
+  to frame 0 decoded again, the last frame converted. Zero Hour 70 movies,
+  52603 frames; Generals 33, 30818.
+- `native_retail_movie_faults` (`faults`, Zero Hour's EA logo): an empty
+  file; 33 cut copies (1 byte to all but one; 10 refused, 23 play what they
+  hold, 22 ending early) each ending in Display's loop and in the loading
+  screens' loop within a bound; 60 seeded corrupted copies (1-32 bytes after
+  the header) playing to their end (1790 decode errors met); damaged
+  header fields (width 0, height 100000, rate 0, frame count 0 or 5000000,
+  the signature); the clock (the sound's: a frame waits for it whatever the
+  wall clock, then is due; a late frame skips 38 to the sound's; a stalled
+  output falls back to the wall clock from the sound's time; the sound over
+  falls back too), frameGoto (frame 60 decoded as in order, its sound from
+  frame 60's time to the sample), frameGoto past the end, the wrap, the
+  four formats agreeing with one another (alpha 255, X1 bit 0), an offset
+  rectangle written and nothing outside it, pitch and buffer refusals.
+- `native_retail_movie_inject` (`inject`): each of the open's 18 FFmpeg
+  allocations failed in turn through the library's hook (16 refuse the
+  movie with a reason, 2, the sound's, play it silent), the conversion's
+  scaler failing once, and each of the 4 C++ allocations of open + start +
+  frames + close (alloc_inject.h): refused or played, nothing escaped,
+  nothing left (alloc_inject's count, LeakSanitizer).
+- `native_retail_movie_threads` (`threads`, label thread): twelve rounds of
+  a movie on the wall clock against a sound output draining the channel on
+  a thread of its own, frameGoto every few passes, wraps, closes mid-play.
+- `native_openal_audio` (synthetic part, every tree with OpenAL):
+  getHandleForBink is the manager's output; a channel's output on the
+  loopback device equals the queued sound sample for sample (OpenAL Soft's
+  dither +-2); its clock is the frames mixed (behind the output by OpenAL
+  Soft's own 22 frames); an underrun restarts it; the refill thread alone
+  feeds it (no played(), no update(): a loading screen); gain 0.5 halves it;
+  flush and generations; the FIFO takes four seconds; a released channel is
+  deleted at the next update; closing the device orphans an open one.
+- `native_retail_movie_audio_sync` (label thread too): the EA logo's decoder
+  feeding an OpenAL channel at 48 kHz on the loopback device mixed in 10 ms
+  steps: all 96 frames shown when the sound heard reached their time, none
+  early, none later than one step (worst 6.8 ms), none skipped, every frame
+  by the sound's clock; the output equal to the decoded sound (153600
+  sample frames heard, 0 values off).
+- `native_retail_{zh,generals}_w3d_intro` (the W3D driver, no -nologo,
+  w3d_movie.cpp): the player is the native one, EALogoMovie opened (720 x
+  486, 96 frames), frame 40 drawn full screen in its aspect (black bars,
+  the rows between them bright), the logo to frame 95 by itself (its clock
+  at 3.2 s), 4.8 s later the sizzle movie (Zero Hour 1961 frames, Generals
+  1504) to its last frame by itself (its clock at its length: 65.4 s, 50.1
+  s), then the shell on MainMenu.wnd. `_intro_skip` (OpenAL, null backend):
+  the logo's sound on a movie channel, a left click does not skip it (the
+  engine's rule), ESC does within 4 frames, its sound decoded to the channel
+  whole and its clock; 4.0 s later (a skipped logo skips the 0.8 s wait:
+  Intro.cpp) the sizzle movie, ESC skips it, the menu, the channels gone.
+  `_intro_damaged`: the run's overlay's logo cut in half and its sizzle
+  movie replaced by 4096 bytes of garbage: the logo plays its 41 decodable frames and
+  ends at index 95, the sizzle movie is refused (its signature), the menu
+  follows.
+- `native_retail_{zh,generals}_w3d_movie`: over the settled main menu, a
+  window plays VSSmall (Zero Hour, 96 x 120 drawn at 192 x 240) /
+  TrainingCampaign (Generals, 800 x 600 drawn at 400 x 300) through the
+  engine's WindowVideoManager with WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME to its
+  last frame and pauses; the window's 8 x 10 / 8 x 6 cells against ffmpeg's
+  frame within 20 / 24 per channel (worst 18 / 6); the grid rejects the
+  same capture with red and blue swapped (196 cells over, worst 205) and a
+  black window; the stream wrapped once (the manager's end test); then a
+  title Video.ini lacks, a missing file and a 2000-byte garbage file play
+  nothing, a third of the logo and a logo with 200 bytes changed play full
+  screen to their ends, the loading screens' loop over the cut copy ends,
+  the menu is still up.
+- `native_retail_{zh,generals}_client_intro` (client_smoke.sh "intro",
+  through native_client.sh, hidden, OpenAL null backend, 3600 frames): the
+  movies' log lines (the EA logo opened with its sound to the OpenAL
+  device, closed at frame 95 of 96; the sizzle movie opened, closed at its
+  last frame), then at the close request the shell active with
+  MainMenu.wnd on top and no movie playing; the install unchanged.
+
+Changed tests: `native_retail_*_client` (client_smoke.sh, 600 frames from
+the start) now runs into the sizzle movie and closes during it (passes:
+the close request quits the engine mid-movie). The campaign tests now play
+the mission's movie in the loading screen's blocking loop (MD_USA01, 64 s;
+Generals' USACampaign1, 26.7 s) in real time.
+
+### Test strength
+
+- `Tests/Native/tools/movie_mutants.py` (new; `--check` verifies the
+  patterns without a build; `--engine` adds the engine units, each a 650 MB
+  link and minutes of W3D tests): 26 mutants, run in the Clang ASan tree
+  with `--engine`: 24 killed, 2 equivalent and documented. Killed:
+  m01 red-blue swap, m02 the rows never copied (the upload), m03 no wrap,
+  m04 no skip when late, m05 / m16 a cut movie held to the header's time,
+  m06 the wall clock only, m07 no stall fallback, m08 / m15 frameGoto's
+  sound (not skipped; shifted channels), m09 stale frames kept (the decoder
+  starved), m10 no signature check, m11 rows copied with their padding
+  (ASan: heap-buffer-overflow), m12 no sound to the channel, m14 frames
+  numbered one late; OpenAL a02 heard frames not counted, a03 the refill
+  thread not feeding movies, a04 no orphaning on close, a05 no generation
+  check, a06 the handle null again; the engine p01 no conversion into the
+  buffer, p02 the buffer's format ignored, p03 the channel opened but not
+  attached, g01 the factory's BinkVideoPlayer. Equivalent: a01 (direct
+  channels: OpenAL Soft puts a stereo source on the two speakers of the
+  tests' stereo loopback either way; it differs with HRTF or other layouts),
+  m13 (the push's generation check: the decoder waits for room in run()
+  before reading a packet, so only a restart during one packet's decode
+  reaches it; frameGoto back with the queue full is tested).
+- The first mutant run (before the fixes in c27b26f36) left m05, m13, m15
+  and a01 alive and failed the unmutated copy once: it found that a cut
+  movie's last frame was held to the header's time (a frozen picture; fixed,
+  m16 added), that the retail test read the decoder's statistics before it
+  reached the data's end (fixed), and that frameGoto's sound was checked by
+  count only (now sample for sample).
+- Fail-first, besides the mutants: the fault test found a non-Bink file
+  opened by the forced demuxer, swscale writing 10 pixels past each row of
+  a smaller destination (both fixed before the first commit); the TSan run
+  found openMovieChannel growing the refill thread's list outside its lock
+  (fixed in 4255e4b2d).
+- The W3D window test's own self-tests: the grid rejects the capture with
+  red and blue swapped (196 of 240 values over) and a black window.
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code is new native-only files
+(NativeVideoDevice), the OpenAL device (native builds only), native shadow
+patches (NativeShadow.cmake returns on WIN32; W3DGameClient.h unchanged),
+the W3D native device and test driver, Tests/Native and docs; its CMake
+changes are on native-only paths (NativeShadow.cmake, PlatformDevices.cmake
+included only from Tests/Native, which the MinGW trees do not configure),
+and CMakePresets.json gains a Linux preset. Upstream's FFmpegVideoPlayer /
+FFmpegFile are untouched. Checked with the snapshot method (handoff,
+"Windows text check"; build/b42-runs/epp/epp_all.py, scratch): every unit
+of the main checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel`
+release; the main checkout at 1c14554b6, the base) preprocessed once with
+the source root swapped for a `git archive` of 1c14554b6 and once for this
+worktree at b44dadaaf (the code final; also run at c27b26f36), `__TIME__`
+and `__DATE__` fixed:
+debug 2035 units, release 2035, none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options and
+`-DRTS_BUILD_FFMPEG_VIDEO=ON` (FFmpeg n9.0.2, libavcodec 63.1.102), all at
+the final code (b44dadaaf; TSan and GL-off at 4255e4b2d, which differs only
+in w3d_movie.cpp, not in their tests), at most two trees at a time, each
+deleted after its run; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on; the movie option
+OFF registers no movie test). HOME, XDG_* and TMPDIR in build/b42-runs/home;
+the retail installs named by `RTS_RETAIL_*_DIR` and only read. The label
+`display` is left out.
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 209 of 209 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 209 of 209 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 220 of 220 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 152 of 152 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 10 of 10 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices, Generals, movies off) | 96 of 96 | 0 | 0 |
+
+New tests per tree with the option and GL: 22 (both games' retail decode,
+faults, inject, threads, the OpenAL sync, both games' intro, intro_skip,
+intro_damaged, window movie and client intro); GL off: 6; TSan: 2 (the
+threads and the sync). Earlier runs on the way (each failure fixed and
+recorded above): the first ASan and Clang matrices (209 each) and the
+first -O2 one (220) passed at ad4e201e5; the TSan run then found the race
+and OpenAL Soft's internal reports (4255e4b2d), and an -O2 re-run of the
+movie and OpenAL tests the click check's timing (b44dadaaf); then every
+tree again at the final code (the table).
+
+Without FFmpeg (`RTS_BUILD_FFMPEG_VIDEO=AUTO`, a pkg-config directory
+holding every system .pc file but FFmpeg's, -O2 with the client options,
+deleted afterwards): configure reports the five missing modules, the client
+and the W3D driver build and link no libav* library, `native_movies_without_
+ffmpeg` skips (77) with its message, `native_openal_audio` (the movie
+channel needs no FFmpeg), `native_retail_zh_client` and
+`native_retail_zh_w3d_menu` pass. `=ON` without them fails configure naming
+the modules; `=maybe` fails naming the values.
+
+Screenshots (not committed; /var/tmp/batch42-shots/): the hidden client
+through the launcher (`native_client.sh --hidden --audio openal
+--video-log`, Clang ASan tree, OpenAL Soft's null backend), the engine's own
+screenshot at frame N: `zh-frame60.png` (the EA logo mid-movie, 720 x 486
+in its aspect with black bars), `zh-frame1000.png` (the sizzle movie at
+25.7 s), `zh-frame3400.png` (the main menu after both movies),
+`generals-frame60.png` and `generals-frame900.png` (Generals' logo and
+sizzle). The run directories of the tests keep `w3d_intro_logo.png`,
+`w3d_intro_menu.png` and `w3d_movie_window.png`.
+
+### Not done, and what is next
+
+- Not reviewed: this batch.
+- Not verified: sound on real speakers (OpenAL Soft's loopback and null
+  backends only; the mixed output was compared with the decoded sound, not
+  listened to), a real display (hidden runs and the engine's screenshots
+  only), Windows and binkw32 (no Windows reference: Bink's colours, its
+  behaviour on a slow caller or a damaged file, its exact volume curve are
+  not compared; the colours are swscale's BT.601 conversion, which ffmpeg's
+  binary shares), FFmpeg versions other than 9.0.2 (libavcodec 63; the code
+  needs 5.1's APIs), macOS and arm64, HRTF or surround outputs (direct
+  channels matter there: mutant a01 is equivalent on the stereo loopback),
+  `notifyVideoPlayerOfNewProvider` on a provider change in a running client
+  (only the device closing in the OpenAL test), the Generals Challenge load
+  screen's portraits (their path, WindowVideoManager, is tested with VSSmall
+  and TrainingCampaign), the score screen's PlayMovieAndBlock and script
+  movies in a match (the same stream calls; not run), mods' movie folders.
+- The volume: Bink's formula (speech volume x 0.8, never 0) is applied as a
+  linear gain; how binkw32 mapped its 0-32768 volume to DirectSound's
+  attenuation is not known.
+- Seen, not changed: upstream's FFmpegVideoPlayer (RTS_BUILD_OPTION_FFMPEG,
+  Windows) has the defects listed under "Design"; an upstream report.
+- Next: the play preset on a display with speakers by a person (the intro,
+  a campaign mission's loading movie, the challenge portraits);
+  renderer-backend-design.md, section 14, "Next step" (full screen is
+  another agent's batch).

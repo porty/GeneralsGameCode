@@ -73,7 +73,9 @@
 #include "Common/version.h"
 #include "GameClient/ClientInstance.h"
 #include "GameClient/Display.h"
+#include "GameClient/Shell.h"
 #include "GameClient/Water.h"
+#include "GameClient/WindowLayout.h"
 #include "W3DNativeDevice/FatalSignal.h"
 #include "W3DNativeDevice/W3DNativeClient.h"
 
@@ -271,6 +273,11 @@ int main(int, char **)
 				TheDisplay->takeScreenShot(SCREENSHOT_PNG);
 			if (s_frames == closeAt)
 			{
+				// Where the client is (batch 42: the launcher's intro test
+				// checks the main menu follows the movies).
+				WindowLayout *top = TheShell ? TheShell->top() : nullptr;
+				std::printf("client: at the close request: shell %s, top screen %s, %s\n", TheShell && TheShell->isShellActive() ? "active" : "inactive",
+					top ? top->getFilename().str() : "none", TheDisplay && TheDisplay->isMoviePlaying() ? "a movie playing" : "no movie playing");
 				std::printf("client: %ld frames: a close request\n", s_frames);
 				w3dnative::requestClose();
 			}

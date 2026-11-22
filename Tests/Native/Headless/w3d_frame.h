@@ -117,6 +117,30 @@ void applyDetailHooks();
 /// (w3d_match.cpp's header lists the variables). Returns the failures.
 int checkMatch(const char *kind);
 
+/// The intro (w3d_movie.cpp, batch 42; the driver's init mode with
+/// RTS_W3D_INTRO=MODE, no -nologo): the engine's own sequence through the
+/// native video player from its first frame: the EA logo movie opened (720 x
+/// 486, 96 frames), a frame of it drawn full screen in its aspect, then The
+/// Super Hackers' screen, the sizzle movie, then the main menu. MODE play:
+/// both movies to their last frames by themselves, in their real-time
+/// lengths; skip: a click does not skip the logo, ESC does, ESC skips the
+/// sizzle movie (with RTS_NATIVE_AUDIO=openal their sound on OpenAL movie
+/// channels, gone afterwards); damaged: the overlay's logo cut in half and
+/// its sizzle movie not Bink: the logo plays what it holds and the sizzle
+/// movie is refused, the menu follows. Returns the failures.
+int checkIntro(const char *mode);
+
+/// Movies in the shell (w3d_movie.cpp, batch 42; RTS_W3D_MOVIE=window,
+/// RTS_W3D_MOVIE_GRID the reference grid, Data/w3d_movie_grid_<game>.txt):
+/// a window over the main menu plays the grid's movie through the engine's
+/// WindowVideoManager to its last frame (WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME);
+/// the window's cells against the grid of ffmpeg's decode (the grid itself
+/// rejects the frame with red and blue swapped and a black window); then a
+/// title Video.ini lacks, a missing file, a file that is not Bink, a cut copy
+/// and a noisy copy (in the overlay): nothing plays or the movie ends, the
+/// loading screens' loop ends, the menu stays. Returns the failures.
+int checkMovies();
+
 /// The matches checkMatch left by the in-game menu's EXIT GAME so far (the
 /// shell map's shroud assertion is allowed once for each: engine_main.cpp).
 int matchesLeft();

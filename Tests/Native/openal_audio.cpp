@@ -13,7 +13,13 @@
 //   updates, and measures what was played (levels per channel), next to the
 //   sources' states and gains;
 // - the same manager on a real device of OpenAL Soft's null backend
-//   (ALSOFT_DRIVERS=null), where time passes for real.
+//   (ALSOFT_DRIVERS=null), where time passes for real;
+// - (batch 42) the movies' sound output (MovieAudio.h): a movie channel on
+//   the loopback device, fed and mixed sample for sample, its clock, gain,
+//   flush and generations, a full FIFO, an underrun, its release and the
+//   device closing under it; with --movie FILE (a retail Bink, RTS_HAVE_FFMPEG_VIDEO)
+//   the native player's decoder feeding it: every frame shown at the sound's
+//   time within one mixing step, the sound mixed as decoded.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -29,12 +35,18 @@
 
 #include "OpenALDevice/OpenALAudioFile.h"
 #include "OpenALDevice/OpenALAudioManager.h"
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+#include "NativeVideoDevice/MoviePlayback.h"
+#endif
 
 #include <AL/al.h>
+#include <memory>
+#include <mutex>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,6 +66,22 @@ void check(bool ok, const char *what)
 	std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
 	if (!ok)
 		++s_failures;
+}
+
+void check(bool ok, const std::string &what)
+{
+	check(ok, what.c_str());
+}
+
+std::string fmtd(const char *format, ...) __attribute__((format(printf, 1, 2)));
+std::string fmtd(const char *format, ...)
+{
+	char buf[1024];
+	va_list args;
+	va_start(args, format);
+	std::vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	return buf;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1157,6 +1185,317 @@ void testNullDevice(OpenALAudioManager &audio)
 	check(x == 1.0f && y == 2.0f && z == 3.0f, "the listener follows the engine's listener position");
 }
 
+/// Where SIGNAL (interleaved, CHANNELS) starts in the stereo OUT: the offset
+/// in [0, MAXOFFSET] frames with the least difference over a window from the
+/// signal's middle (its start may be silent; OpenAL Soft dithers: the
+/// output never is).
+size_t alignment(const std::vector<Short> &out, const int16_t *signal, size_t frames, int channels, size_t maxOffset)
+{
+	size_t best = 0;
+	double bestDiff = -1;
+	const size_t window = std::min<size_t>(frames / 2, 8000), from = frames / 2;
+	for (size_t o = 0; o <= maxOffset && (o + from + window) * 2 <= out.size(); ++o)
+	{
+		double d = 0;
+		for (size_t k = from; k < from + window; ++k)
+			d += std::fabs(double(out[(o + k) * 2]) - signal[k * channels]);
+		if (bestDiff < 0 || d < bestDiff)
+			bestDiff = d, best = o;
+	}
+	return best;
+}
+
+// The movies' sound output (batch 42): a channel on the loopback device.
+// RENDER mixes FRAMES of output (stereo) into OUT, appended.
+void renderInto(OpenALAudioManager &audio, std::vector<Short> &out, int frames)
+{
+	const size_t at = out.size();
+	out.resize(at + size_t(frames) * 2);
+	audio.renderLoopback(&out[at], frames);
+}
+
+void testMovieChannel(OpenALAudioManager &audio)
+{
+	const unsigned before = audio.getMovieChannelCount();
+	check(audio.getHandleForBink() == static_cast<void *>(static_cast<rtsmovie::AudioDevice *>(&audio)),
+		"movies: the Bink handle is the manager's movie output (not null: batch 26's blocker)");
+	std::shared_ptr<rtsmovie::AudioChannel> channel = audio.openMovieChannel(kRate, 2);
+	check(channel && channel->rate() == kRate && channel->channels() == 2 && audio.getMovieChannelCount() == before + 1,
+		"movies: a stereo channel at the device's rate opens");
+	if (!channel)
+		return;
+	check(!audio.openMovieChannel(kRate, 3) && !audio.openMovieChannel(10, 2), "movies: 3 channels or 10 Hz are refused");
+	// A second of noise (a fixed generator): the output must be it, sample for sample.
+	const int n = kRate;
+	std::vector<Short> pcm(size_t(n) * 2);
+	unsigned seed = 12345;
+	for (Short &s : pcm)
+	{
+		seed = seed * 1103515245u + 12345u;
+		s = Short(int((seed >> 16) % 20001) - 10000);
+	}
+	pcm[0] = 12000;	// a first frame that is not silence (the start is found by it)
+	check(channel->queue(0, pcm.data(), n) == n && channel->pending() == n, "movies: a second queued, pending");
+	int64_t heard = -1;
+	check(channel->played(heard) && heard == 0, "movies: nothing heard before the output mixes");
+	std::vector<Short> out;
+	const int step = kRate / 50;	// 20 ms
+	int64_t worst = 0;
+	int start = -1;
+	for (int i = 0; i < 70; ++i)
+	{
+		renderInto(audio, out, step);
+		channel->played(heard);
+		if (start < 0)
+			for (size_t f = 0; f < out.size() / 2; ++f)
+				if (std::abs(out[f * 2]) > 1000)	// the first frame's 12000 (not the dither)
+				{
+					start = int(f);
+					break;
+				}
+		if (start >= 0)
+		{
+			const int64_t mixed = std::min<int64_t>(int64_t(out.size() / 2) - start, n);
+			worst = std::max<int64_t>(worst, std::llabs(heard - mixed));
+		}
+	}
+	long off = 0;
+	for (int f = 0; start >= 0 && f < n && size_t(start + f) * 2 + 1 < out.size(); ++f)
+		off += std::abs(out[size_t(start + f) * 2] - pcm[size_t(f) * 2]) > 2 || std::abs(out[size_t(start + f) * 2 + 1] - pcm[size_t(f) * 2 + 1]) > 2;
+	std::printf("movies: the channel started %d frames into the output; heard vs mixed differs by %lld at most; %ld of %d frames off\n", start,
+		(long long)worst, off, n);
+	if (off && start >= 0)
+		std::printf("movies: first frames out %d %d, %d %d, %d %d; queued %d %d, %d %d, %d %d\n", out[size_t(start) * 2], out[size_t(start) * 2 + 1],
+			out[size_t(start) * 2 + 2], out[size_t(start) * 2 + 3], out[size_t(start) * 2 + 4], out[size_t(start) * 2 + 5], pcm[0], pcm[1], pcm[2], pcm[3],
+			pcm[4], pcm[5]);
+	check(start >= 0 && start <= step && worst <= 64, "movies: its clock is the frames mixed (the output's own latency, at most 64 frames)");
+	check(off == 0, "movies: the output is the queued sound, sample for sample (direct channels, unit gain; OpenAL's dither +-2)");
+	check(channel->pending() == 0 && channel->played(heard) && heard == n, "movies: all heard, nothing pending");
+	// An underrun: the output ran dry and starts again when sound comes.
+	const UnsignedInt underruns = audio.getStatistics().movieUnderruns;
+	channel->queue(0, pcm.data(), step);
+	channel->played(heard);	// (the refill's service, as the refill thread's within 10 ms)
+	renderInto(audio, out, step);
+	channel->played(heard);
+	audio.update();
+	check(heard == n + step && audio.getStatistics().movieUnderruns == underruns + 1, fmtd("movies: after running dry it plays on (heard %lld, underruns %u)",
+		(long long)heard, audio.getStatistics().movieUnderruns - underruns));
+	// The refill thread alone feeds it (no played(), no update(): a loading
+	// screen's loop): a second queued, mixed in 20 ms steps with pauses for
+	// the thread; the output is the sound whole.
+	{
+		channel->flush(7);
+		channel->queue(7, pcm.data(), n);
+		std::vector<Short> alone;
+		for (int i = 0; i < 60; ++i)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(15));
+			renderInto(audio, alone, step);
+		}
+		const size_t at = alignment(alone, pcm.data(), size_t(n), 2, size_t(step) * 4);
+		// (A source the refill thread starts between two mixes is faded in
+		// over its first 64 frames by OpenAL Soft: compared from there.)
+		long wrong = 0;
+		for (int f = 64; f < n && (at + size_t(f)) * 2 + 1 < alone.size(); ++f)
+			wrong += std::abs(alone[(at + size_t(f)) * 2] - pcm[size_t(f) * 2]) > 2;
+		check(alone.size() / 2 >= at + size_t(n) && wrong == 0, fmtd("movies: the refill thread alone feeds the channel (%ld frames off after "
+			"the first 64, start %zu)", wrong, at));
+		channel->flush(0);
+	}
+	// The gain (Bink's volume): half.
+	channel->setGain(0.5f);
+	out.clear();
+	channel->queue(0, pcm.data(), n / 2);
+	for (int i = 0; i < 30; ++i)
+	{
+		channel->played(heard);
+		renderInto(audio, out, step);
+	}
+	double a = 0, b = 0;
+	for (size_t f = 4000; f < 8000 && f * 2 < out.size(); ++f)
+		a += std::fabs(double(out[f * 2])), b += std::fabs(double(pcm[(f % size_t(n)) * 2]));
+	(void)b;
+	double inRms = 0, outRms = 0;
+	for (size_t f = 2000; f < 9000 && f * 2 < out.size(); ++f)
+		outRms += double(out[f * 2]) * out[f * 2];
+	for (int f = 0; f < 7000; ++f)
+		inRms += double(pcm[size_t(f) * 2]) * pcm[size_t(f) * 2];
+	const double ratio = std::sqrt(outRms / std::max(1.0, inRms));
+	check(ratio > 0.45 && ratio < 0.55, fmtd("movies: gain 0.5 halves it (%.3f)", ratio));
+	channel->setGain(1.0f);
+	// A flush: generation 1; generation 0's sound refused.
+	channel->flush(1);
+	check(channel->played(heard) && heard == 0 && channel->pending() == 0, "movies: a flush forgets what was queued and heard");
+	check(channel->queue(0, pcm.data(), 100) == 0 && channel->queue(1, pcm.data(), 100) == 100, "movies: the old generation is refused, the new taken");
+	// The FIFO holds four seconds.
+	channel->flush(2);
+	int taken = 0;
+	for (int i = 0; i < 6; ++i)
+		taken += channel->queue(2, pcm.data(), n);
+	// (The refill thread may move up to the source's four buffers, 8192
+	// frames, out of the FIFO meanwhile.)
+	check(taken >= 4 * n && taken <= 4 * n + 8192, fmtd("movies: the FIFO takes four seconds (and what the source's buffers took meanwhile) "
+		"and refuses the rest (%d of %d)", taken, 6 * n));
+	// Let go of: deleted at the next update.
+	channel.reset();
+	audio.update();
+	check(audio.getMovieChannelCount() == before, "movies: a channel let go of is deleted at the next update");
+	// The device closing under an open channel: orphaned.
+	std::shared_ptr<rtsmovie::AudioChannel> orphan = audio.openMovieChannel(kRate, 1);
+	audio.closeDevice();
+	check(orphan && !orphan->played(heard) && orphan->queue(0, pcm.data(), 10) == 0 && audio.getHandleForBink() == nullptr &&
+			audio.getMovieChannelCount() == 0 && !audio.openMovieChannel(kRate, 2),
+		"movies: closing the device orphans its channels (no clock, samples refused) and the handle is gone");
+	orphan->setGain(0.3f);
+	orphan->flush(3);
+	orphan.reset();
+	audio.setLoopback(kRate);
+	audio.openDevice();
+	check(audio.getHandleForBink() != nullptr, "movies: reopened, the handle is back");
+}
+
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+/// A sound output that keeps what it is given (the reference decode).
+struct Capture : rtsmovie::AudioChannel
+{
+	std::mutex lock;
+	std::vector<int16_t> pcm;
+	uint32_t gen = 0;
+	int r, c;
+	Capture(int rate_, int channels_) : r(rate_), c(channels_) {}
+	virtual int queue(uint32_t g, const int16_t *data, int frames) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		if (g != gen)
+			return 0;
+		pcm.insert(pcm.end(), data, data + size_t(frames) * c);
+		return frames;
+	}
+	virtual void flush(uint32_t g) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		gen = g;
+		pcm.clear();
+	}
+	virtual bool played(int64_t &) override { return false; }
+	virtual int64_t pending() override { return 0; }
+	virtual void setGain(float) override {}
+	virtual void setPaused(bool) override {}
+	virtual int rate() const override { return r; }
+	virtual int channels() const override { return c; }
+};
+
+struct StepClock : rtsmovie::Clock
+{
+	int64_t t = 0;
+	virtual int64_t now() override { return t; }
+};
+
+void testMovieSync(OpenALAudioManager &audio, const std::string &file)
+{
+	std::ifstream f(file, std::ios::binary);
+	std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	std::string why;
+	std::unique_ptr<rtsmovie::Playback> ref = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
+	check(ref && ref->info().hasAudio, "movie: the fixture opens, with sound (" + why + ")");
+	if (!ref)
+		return;
+	const rtsmovie::Info info = ref->info();
+	// The reference: the decoder's sound on its own (a step clock, every frame taken).
+	std::shared_ptr<Capture> capture = std::make_shared<Capture>(info.audioRate, info.audioChannels);
+	StepClock clock;
+	ref->setClock(&clock);
+	ref->attachAudio(capture);
+	ref->start(&why);
+	for (int k = 0; k < info.frameCount; ++k)
+	{
+		clock.t = (int64_t(k) * 1000000 * info.fpsDen + info.fpsNum - 1) / info.fpsNum;
+		while (!ref->isFrameReady())
+			ref->waitDecoded(k, 10);
+		ref->frameDecompress();
+		if (k + 1 < info.frameCount)
+			ref->frameNext();
+	}
+	ref->waitDecoded(info.frameCount, 5000);
+	const std::vector<int16_t> expected = capture->pcm;
+	ref.reset();
+	// The device at the movie's rate (no resampling), the player's channel.
+	audio.closeDevice();
+	audio.setLoopback(info.audioRate);
+	audio.openDevice();
+	std::shared_ptr<rtsmovie::AudioChannel> channel = audio.openMovieChannel(info.audioRate, info.audioChannels);
+	std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
+	check(channel && p, "movie: a channel and the movie open");
+	if (!channel || !p)
+		return;
+	p->attachAudio(channel);
+	p->start(&why);
+	// The output mixed in steps of 10 ms; after each, the frame due by the
+	// sound is shown (Display::update's rule). Each frame's time against
+	// the sound heard when it became ready.
+	const int step = info.audioRate / 100;
+	std::vector<Short> out;
+	int shown = 0, late = 0, early = 0, audioClock = 0;
+	double worst = 0;
+	const auto wallStart = std::chrono::steady_clock::now();
+	for (int i = 0; i < 2000 && shown < info.frameCount; ++i)
+	{
+		// (The decoder is far ahead of 10 ms steps at full speed: wait for its sound.)
+		for (int w = 0; w < 200 && channel->pending() < step && !p->stats().ended; ++w)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		renderInto(audio, out, step);
+		while (shown < info.frameCount)
+		{
+			p->waitDecoded(p->frameIndex(), 50);
+			if (!p->isFrameReady())
+				break;
+			int64_t heard = 0;
+			channel->played(heard);
+			const double soundTime = double(heard) / info.audioRate;
+			const double frameTime = double(p->frameIndex()) * info.fpsDen / info.fpsNum;
+			const double d = soundTime - frameTime;
+			worst = std::max(worst, std::fabs(d));
+			early += d < -0.0005;
+			late += d > double(step) / info.audioRate + 0.0005;
+			audioClock += p->stats().audioClock ? 1 : 0;
+			p->frameDecompress();
+			++shown;
+			if (p->frameIndex() + 1 < info.frameCount)
+				p->frameNext();
+			else
+				break;
+		}
+	}
+	// The rest of the sound.
+	for (int i = 0; i < 100 && (channel->pending() > 0 || !p->stats().ended); ++i)
+		renderInto(audio, out, step);
+	const rtsmovie::Stats s = p->stats();
+	std::printf("movie: %d of %d frames shown by the sound's clock (%d by the sound), %d early, %d late, worst %.4f s; %.2f s of wall time\n", shown,
+		info.frameCount, audioClock, early, late, worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count());
+	check(shown == info.frameCount && audioClock == shown && early == 0 && late == 0 && s.skipped == 0,
+		"movie: every frame is shown when the sound heard reaches its time, within one 10 ms mixing step, none skipped");
+	// The output: the decoded sound, sample for sample, after the silence before it started.
+	const size_t start = alignment(out, expected.data(), expected.size() / size_t(info.audioChannels), info.audioChannels, size_t(step) * 2);
+	long off = 0;
+	const size_t frames = expected.size() / size_t(info.audioChannels);
+	for (size_t k = 0; k < frames && (start + k) * 2 + 1 < out.size(); ++k)
+		for (int c = 0; c < 2; ++c)
+			off += std::abs(out[(start + k) * 2 + c] - expected[k * info.audioChannels + (info.audioChannels == 2 ? c : 0)]) > 2;
+	int64_t heard = 0;
+	channel->played(heard);
+	std::printf("movie: %zu sample frames decoded, %lld heard, %ld output values off; the sound started %zu frames in\n", frames, (long long)heard, off, start);
+	check(int64_t(frames) == heard && heard == s.audioFrames && off == 0 && start <= size_t(2 * step + 64),
+		"movie: the whole sound heard, mixed as the decoder gave it (direct channels, unit gain, +-2)");
+	p.reset();
+	channel.reset();
+	audio.update();
+	check(audio.getMovieChannelCount() == 0, "movie: the channel is gone with the movie");
+	audio.closeDevice();
+	audio.setLoopback(kRate);
+	audio.openDevice();
+}
+#endif
+
 void testNoAudio()
 {
 	// -noaudio (GlobalData::m_audioOn false): no device is opened.
@@ -1218,7 +1557,7 @@ const char kSoundEffects[] =
 	"  MaxRange = 2000\r\n  PitchShift = 50 50\r\nEnd\r\n"
 	"AudioEvent NativeBigHigh\r\n  Sounds = nbig\r\n  Priority = HIGH\r\nEnd\r\n";
 
-int run(const char *mp3Path, bool loopbackOnly)
+int run(const char *mp3Path, bool loopbackOnly, const std::string &moviePath, bool movieOnly)
 {
 	std::ifstream in(mp3Path, std::ios::binary);
 	std::stringstream mp3Data;
@@ -1226,9 +1565,12 @@ int run(const char *mp3Path, bool loopbackOnly)
 	const std::string mp3 = mp3Data.str();
 	check(mp3.size() > 1000, "the MP3 fixture is read");
 
-	testDecoders(mp3);
-	testMalformedSizes(mp3);
-	testMutations(mp3);
+	if (!movieOnly)
+	{
+		testDecoders(mp3);
+		testMalformedSizes(mp3);
+		testMutations(mp3);
+	}
 
 	headless::Fixture fixture("openal_audio");
 	// The sounds in an archive, as the game's (mono 22050 Hz unless named otherwise).
@@ -1278,22 +1620,31 @@ int run(const char *mp3Path, bool loopbackOnly)
 	startup.parseCommandLineForStartup(int(argv.size()), argv.data());
 	startup.initFileSystems();
 
-	testNoAudio();
+	if (!movieOnly)
+		testNoAudio();
 
 	// GameEngine::init's TheAudio, with this device.
 	OpenALAudioManager *audio = NEW OpenALAudioManager;
 	audio->setLoopback(kRate);
 	TheAudio = audio;
 	TheSubsystemList->initSubsystem(TheAudio, "TheAudio");
-	testManager(*audio);
-	testCacheAcrossReset(*audio);
-	testPauseEndedSound(*audio);
-	testEvictionOfAttachedBuffer(*audio);
-	testMusicPasses(*audio);
-	testPitchShift(*audio);
-	testDelayedLoop(*audio);
-	testStalledUpdate(*audio);
-	if (!loopbackOnly)
+	if (!movieOnly)
+	{
+		testManager(*audio);
+		testCacheAcrossReset(*audio);
+		testPauseEndedSound(*audio);
+		testEvictionOfAttachedBuffer(*audio);
+		testMusicPasses(*audio);
+		testPitchShift(*audio);
+		testDelayedLoop(*audio);
+		testStalledUpdate(*audio);
+	}
+	testMovieChannel(*audio);
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+	if (!moviePath.empty())
+		testMovieSync(*audio, moviePath);
+#endif
+	if (!loopbackOnly && !movieOnly)
 		testNullDevice(*audio);
 
 	startup.shutdownFileSystems();	// deletes TheAudio with the subsystems
@@ -1307,10 +1658,41 @@ int main(int argc, char **argv)
 {
 	if (argc < 2)
 	{
-		std::printf("usage: native_openal_audio_test MP3_FIXTURE [--loopback-only]\n");
+		std::printf("usage: native_openal_audio_test MP3_FIXTURE [--loopback-only] [--movie zh:FILE|FILE]\n");
 		return 2;
 	}
-	const int failures = run(argv[1], argc > 2 && std::strcmp(argv[2], "--loopback-only") == 0);
+	bool loopbackOnly = false;
+	std::string movie;
+	for (int i = 2; i < argc; ++i)
+	{
+		if (std::strcmp(argv[i], "--loopback-only") == 0)
+			loopbackOnly = true;
+		else if (std::strcmp(argv[i], "--movie") == 0 && i + 1 < argc)
+			movie = argv[++i];
+	}
+	// (batch 42) --movie: only the movie channel's tests and the sync over a
+	// retail Bink file, read only ("zh:" relative to the Zero Hour install).
+	if (!movie.empty())
+	{
+#if !defined(RTS_HAVE_FFMPEG_VIDEO)
+		std::printf("SKIP: --movie needs a build with RTS_BUILD_FFMPEG_VIDEO\n");
+		return 77;
+#endif
+		if (movie.compare(0, 3, "zh:") == 0)
+		{
+			const char *env = std::getenv("RTS_RETAIL_ZH_DIR");
+			const char *home = std::getenv("HOME");
+			movie = (env && *env ? std::string(env) : std::string(home ? home : "") + "/.local/share/Steam/steamapps/common/Command & Conquer Generals - Zero Hour") +
+				"/" + movie.substr(3);
+		}
+		std::ifstream probe(movie, std::ios::binary);
+		if (!probe)
+		{
+			std::printf("SKIP: no movie at '%s' (the retail install; RTS_RETAIL_ZH_DIR)\n", movie.c_str());
+			return 77;
+		}
+	}
+	const int failures = run(argv[1], loopbackOnly, movie, !movie.empty());
 	std::printf("%s (%d failure(s))\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;
 }

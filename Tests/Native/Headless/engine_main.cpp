@@ -400,6 +400,12 @@ template <typename Tag, typename Tag::type Member> struct PrivateMember
 template struct PrivateMember<CurUpdateModuleTag, &GameLogic::m_curUpdateModule>;
 #endif
 bool s_menuRun = false;
+#if defined(RTS_NATIVE_W3D_CLIENT)
+// w3dframe::allowAssertion's (batch 43b): a test's deliberate failure that
+// the engine asserts on in assertion builds (a refused device reset).
+std::string s_allowedAssertion;
+int s_allowedLeft = 0, s_allowedSeen = 0;
+#endif
 int s_shellMapAssertions = 0;
 int s_shellMapPatriot = 0, s_shellMapStateMachine = 0, s_shellMapShroud = 0;
 std::map<UnsignedInt, int> s_shellMapFrames;	///< logic frame -> allowed assertions there
@@ -632,6 +638,8 @@ void crashHandler(const char *message)
 #if defined(RTS_NATIVE_W3D_CLIENT)
 			if (!expected && s_menuRun && shellMapPin(message))
 				expected = true, ++s_shellMapAssertions;
+			if (!expected && s_allowedLeft > 0 && !s_allowedAssertion.empty() && std::strstr(message, s_allowedAssertion.c_str()) != nullptr)
+				expected = true, --s_allowedLeft, ++s_allowedSeen;
 #endif
 			for (int g = 0; g < kNativeGapCount; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
@@ -2630,6 +2638,30 @@ std::string newestCrcFile(const std::string &path)
 		}
 	return newest;
 }
+
+#if defined(RTS_NATIVE_W3D_CLIENT)
+namespace w3dframe
+{
+
+void allowAssertion(const char *text, int count)
+{
+	s_allowedAssertion = text ? text : "";
+	s_allowedLeft = count;
+	s_allowedSeen = 0;
+}
+
+int allowedAssertionsSeen()
+{
+	return s_allowedSeen;
+}
+
+bool assertionsCompiled()
+{
+	return kAssertionsCompiled;
+}
+
+} // namespace w3dframe
+#endif
 
 int main(int argc, char **argv)
 {

@@ -921,8 +921,15 @@ int checkTransitions()
 		checkAgree("after leaving from outside, the menu's change", false);
 	}
 	// A change of the windowed state whose device reset fails: the old mode again.
+	// (In assertion builds DX8Wrapper asserts on the refused Reset,
+	// Log_DX8_ErrorCode: that one assertion is expected.)
+	allowAssertion("WW3D2/dx8wrapper.cpp", 1);
 	w3dnative::setTestFailResets(1);
 	ok = TheDisplay->setDisplayMode(800, 600, 32, FALSE);
+	const int asserted = allowedAssertionsSeen();
+	allowAssertion(nullptr, 0);
+	check(asserted == (assertionsCompiled() ? 1 : 0),
+		fmt("the refused reset's assertion: %d (%d in this build)", asserted, assertionsCompiled() ? 1 : 0));
 	s = sizes();
 	check(!ok && windowedAt(s, 800, 600) && s.d.deviceWindowed && logged("the device's reset to the new windowed state failed: the old mode again"),
 		"full screen asked, its device reset failing: FALSE, windowed 800 x 600 again, noted: " + text(s));

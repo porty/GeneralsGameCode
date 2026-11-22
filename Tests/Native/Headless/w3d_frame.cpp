@@ -613,9 +613,15 @@ bool createWindow(std::string &why)
 	o.hidden = !shown;
 	o.debugDevice = true;
 	o.fullscreen = std::getenv("RTS_NATIVE_FULLSCREEN");
+	o.fullscreenScale = std::getenv("RTS_NATIVE_FULLSCREEN_SCALE");
 	if (const char *modes = std::getenv("RTS_W3D_TEST_DISPLAY_MODES"))
 		o.testModes = modes;
-	o.testRefuseFullscreen = std::getenv("RTS_W3D_TEST_REFUSE_FULLSCREEN") != nullptr;
+	// (Batch 43b) The desktop's mode in place of the offscreen driver's 1024
+	// x 768; the refusals: 1 every full-screen request, once, leave.
+	if (const char *desktop = std::getenv("RTS_W3D_TEST_DESKTOP_MODE"))
+		o.testDesktop = desktop;
+	if (const char *refuse = std::getenv("RTS_W3D_TEST_REFUSE_FULLSCREEN"))
+		o.testRefuseFullscreen = *refuse ? refuse : "1";
 	if (!w3dnative::createAppWindow(o, &why))
 		return false;
 	std::printf("frame: video driver %s\n", w3dnative::videoDriver());

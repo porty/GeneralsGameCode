@@ -221,17 +221,31 @@ void displayChanges()
 	const UnsignedInt w = TheDisplay->getWidth(), h = TheDisplay->getHeight(), bits = TheDisplay->getBitDepth();
 	Bool ok = FALSE;
 	const char *what = "";
+	// (Batch 43b) What each change must reach, not only its answer: the size,
+	// full screen or not, the engine's display, the device and the window
+	// agreeing.
+	UnsignedInt ew = w, eh = h;
+	bool full = true;
 	switch (s_displayStep)
 	{
 	case 0: ok = TheDisplay->setDisplayMode(w, h, bits, FALSE), what = "full screen"; break;
-	case 1: ok = TheDisplay->setDisplayMode(1024, 768, bits, FALSE), what = "1024 x 768"; break;
-	case 2: ok = TheDisplay->setDisplayMode(800, 600, bits, FALSE), what = "800 x 600 again"; break;
-	default: ok = TheDisplay->setDisplayMode(w, h, bits, TRUE), what = "windowed"; break;
+	case 1: ok = TheDisplay->setDisplayMode(1024, 768, bits, FALSE), what = "1024 x 768", ew = 1024, eh = 768; break;
+	case 2: ok = TheDisplay->setDisplayMode(800, 600, bits, FALSE), what = "800 x 600 again", ew = 800, eh = 600; break;
+	default: ok = TheDisplay->setDisplayMode(w, h, bits, TRUE), what = "windowed", full = false; break;
 	}
 	const w3dnative::DisplayState d = w3dnative::displayState();
-	check(ok != FALSE, fmt("display change %d at logic frame %u: %s (now %u x %u, the window %s, %d x %d pixels; the tactical view %d x %d)",
-		s_displayStep + 1, TheGameLogic->getFrame(), what, TheDisplay->getWidth(), TheDisplay->getHeight(), d.state.c_str(), d.pixelWidth,
-		d.pixelHeight, TheTacticalView ? int(TheTacticalView->getWidth()) : -1, TheTacticalView ? int(TheTacticalView->getHeight()) : -1));
+	std::vector<uint8_t> rgba;
+	int bw = 0, bh = 0;
+	w3dnative::readBackBuffer(rgba, bw, bh);
+	const UnsignedInt nowW = TheDisplay->getWidth(), nowH = TheDisplay->getHeight();
+	const bool windowedFlag = TheDisplay->getWindowed() != FALSE;
+	const bool reached = ok != FALSE && nowW == ew && nowH == eh && bw == int(ew) && bh == int(eh) && d.fullscreen == full && d.sdlFullscreen == full
+		&& windowedFlag == !full && d.deviceWindowed == !full;
+	check(reached, fmt("display change %d at logic frame %u: %s (now %u x %u, the back buffer %d x %d, the engine's display %s, the device %s, the window "
+					   "%s, %d x %d pixels; the tactical view %d x %d)",
+		s_displayStep + 1, TheGameLogic->getFrame(), what, nowW, nowH, bw, bh, windowedFlag ? "windowed" : "full screen",
+		d.deviceWindowed ? "windowed" : "full screen", d.state.c_str(), d.pixelWidth, d.pixelHeight, TheTacticalView ? int(TheTacticalView->getWidth()) : -1,
+		TheTacticalView ? int(TheTacticalView->getHeight()) : -1));
 	++s_displayStep;
 }
 

@@ -1777,7 +1777,8 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	if (const char *display = std::getenv("RTS_W3D_DISPLAY"))
 	{
 		args.push_back("-noshellmap");
-		if (std::strcmp(display, "fullscreen") == 0 || std::strcmp(display, "refused") == 0)
+		if (std::strcmp(display, "fullscreen") == 0 || std::strcmp(display, "refused") == 0 || std::strcmp(display, "transitions") == 0
+			|| std::strcmp(display, "stored_fullscreen") == 0)
 			args.push_back("-fullscreen");
 	}
 #endif

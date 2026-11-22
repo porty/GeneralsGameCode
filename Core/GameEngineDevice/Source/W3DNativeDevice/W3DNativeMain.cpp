@@ -43,8 +43,13 @@
 //                             display to the resolution's mode when it has
 //                             one; otherwise (the default, "desktop") a
 //                             borderless window over the display at the
-//                             desktop's mode, the back buffer stretched over
-//                             it (batch 43; D3D8Shim/DisplayModes.h)
+//                             desktop's mode, the back buffer shown over it
+//                             (batch 43; D3D8Shim/DisplayModes.h; another
+//                             value is logged and means "desktop")
+//   RTS_NATIVE_FULLSCREEN_SCALE=stretch  full screen stretches the back
+//                             buffer over the display; otherwise (the
+//                             default, "aspect") its aspect is kept, black
+//                             bars around it (batch 43b)
 //   RTS_NATIVE_CLIENT_FRAMES=N  after N frames (each engine frame and each
 //                             loading screen step), a close request, as the
 //                             window's close button (tests, smoke runs)
@@ -208,6 +213,7 @@ int main(int, char **)
 	windowOptions.height = DEFAULT_DISPLAY_HEIGHT;
 	windowOptions.hidden = hidden;
 	windowOptions.fullscreen = std::getenv("RTS_NATIVE_FULLSCREEN");
+	windowOptions.fullscreenScale = std::getenv("RTS_NATIVE_FULLSCREEN_SCALE");
 	if (!w3dnative::createAppWindow(windowOptions, &why))
 	{
 		std::fprintf(stderr, "client: no OpenGL window: %s\n", why.c_str());

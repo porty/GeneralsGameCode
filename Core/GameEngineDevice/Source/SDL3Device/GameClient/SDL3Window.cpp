@@ -137,10 +137,20 @@ const char *SDL3Window::getLastError() const
 
 void SDL3Window::setPresentedSize(Int width, Int height)
 {
+	setPresentedArea(width, height, 0, 0, 0, 0);
+}
+
+void SDL3Window::setPresentedArea(Int width, Int height, Int areaX, Int areaY, Int areaW, Int areaH)
+{
 	m_presentedWidth = width > 0 && height > 0 ? width : 0;
 	m_presentedHeight = width > 0 && height > 0 ? height : 0;
+	const Bool area = m_presentedWidth > 0 && areaW > 0 && areaH > 0;
+	m_areaX = area ? areaX : 0;
+	m_areaY = area ? areaY : 0;
+	m_areaW = area ? areaW : 0;
+	m_areaH = area ? areaH : 0;
 	if (m_mouse)
-		m_mouse->setPresentedSize(m_presentedWidth, m_presentedHeight);
+		m_mouse->setPresentedArea(m_presentedWidth, m_presentedHeight, m_areaX, m_areaY, m_areaW, m_areaH);
 }
 
 void SDL3Window::setInput(SDL3Keyboard *keyboard, SDL3Mouse *mouse)
@@ -200,7 +210,17 @@ void SDL3Window::updateTextInput()
 		scaleX *= Real(pixelsW) / Real(m_presentedWidth);
 		scaleY *= Real(pixelsH) / Real(m_presentedHeight);
 	}
-	const Int area[4] = { Int(x * scaleX), Int(y * scaleY), Int(w * scaleX), Int(h * scaleY) };
+	Int area[4] = { Int(x * scaleX), Int(y * scaleY), Int(w * scaleX), Int(h * scaleY) };
+	if (m_areaW > 0 && m_areaH > 0 && m_presentedWidth > 0 && m_presentedHeight > 0)
+	{
+		// The image on a part of the window (setPresentedArea).
+		const Real inv = density > 0.0f ? 1.0f / density : 1.0f;
+		const Real sx = Real(m_areaW) / Real(m_presentedWidth), sy = Real(m_areaH) / Real(m_presentedHeight);
+		area[0] = Int((Real(m_areaX) + x * sx) * inv);
+		area[1] = Int((Real(m_areaY) + y * sy) * inv);
+		area[2] = Int(w * sx * inv);
+		area[3] = Int(h * sy * inv);
+	}
 	if (memcmp(area, m_textArea, sizeof(area)) == 0)
 		return;
 	const SDL_Rect rect = { area[0], area[1], area[2], area[3] };

@@ -65,7 +65,17 @@ public:
 	// as D3D8 stretches a windowed back buffer to the client area): event
 	// positions are scaled from the window's pixels to it. 0 x 0 (the
 	// default): positions in the window's pixels.
-	void setPresentedSize(Int width, Int height) { m_presentedWidth = width, m_presentedHeight = height; }
+	void setPresentedSize(Int width, Int height) { setPresentedArea(width, height, 0, 0, 0, 0); }
+	// The same with where the image lies on the window (its pixels: AREA_X,
+	// AREA_Y, AREA_W x AREA_H; the native client's full screen with the
+	// aspect kept, or 1:1 in a window a pixel larger): positions are mapped
+	// from that area and kept within the image (a click on a bar is at its
+	// edge). AREA_W or AREA_H 0: the whole window (setPresentedSize).
+	void setPresentedArea(Int width, Int height, Int areaX, Int areaY, Int areaW, Int areaH)
+	{
+		m_presentedWidth = width, m_presentedHeight = height;
+		m_areaX = areaX, m_areaY = areaY, m_areaW = areaW > 0 && areaH > 0 ? areaW : 0, m_areaH = areaW > 0 && areaH > 0 ? areaH : 0;
+	}
 	// An SDL mouse event; others are ignored. Returns whether it was queued.
 	Bool addEvent(const SDL_Event &event);
 	// The next buffered event, as Mouse::updateMouseData asks for it (public for tests).
@@ -96,6 +106,7 @@ private:
 	SDL_Window *m_window;
 	Int m_presentedWidth;
 	Int m_presentedHeight;
+	Int m_areaX = 0, m_areaY = 0, m_areaW = 0, m_areaH = 0;	///< setPresentedArea's (0 x 0: the whole window)
 	double m_wheelRemainder;	///< wheel movement not sent yet, in WHEEL_DELTA units
 	enum { MAX_SYSTEM_CURSORS = 32 };	///< at least SDL_SYSTEM_CURSOR_COUNT
 	SDL_Cursor *m_systemCursors[MAX_SYSTEM_CURSORS];

@@ -209,8 +209,24 @@ if(TARGET rts_d3d8_shim)
  else()
   set(rts_native_font_env "RTS_NATIVE_FONT=bitmap")
  endif()
- # The injection test's font search scenario over the same fonts.
- set_tests_properties(native_d3d8_shim_inject PROPERTIES ENVIRONMENT "${rts_native_font_env}")
+ # The injection test's font search scenario over the same fonts. (Exit 77:
+ # a scenario could not run here, the fresh-process one where the test cannot
+ # find its own file: skipped, batch 41c.)
+ set_tests_properties(native_d3d8_shim_inject PROPERTIES ENVIRONMENT "${rts_native_font_env}" SKIP_RETURN_CODE 77)
+ # The fresh-process scenario without /proc/self/exe (batch 41c, the review
+ # of 41b: it failed on macOS instead of finding the test another way or
+ # skipping): RTS_INJECT_TEST_NO_PROC_EXE makes the test pass over
+ # /proc/self/exe; run again through argv[0] (ctest names the program by its
+ # path), and skipped (exit 77, a SKIP line) when argv[0] names no path
+ # either (the program found through PATH).
+ add_test(NAME native_d3d8_shim_inject_fresh_argv0 COMMAND native_d3d8_shim_test --inject-fresh)
+ set_tests_properties(native_d3d8_shim_inject_fresh_argv0 PROPERTIES TIMEOUT 600 ENVIRONMENT "${rts_native_font_env};RTS_INJECT_TEST_NO_PROC_EXE=1"
+  FAIL_REGULAR_EXPRESSION "FAIL|SKIP|/proc/self/exe run again|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ add_test(NAME native_d3d8_shim_inject_fresh_skip
+  COMMAND sh -c "PATH=\"$(dirname \"$0\"):$PATH\" native_d3d8_shim_test --inject-fresh > \"$1\" 2>&1; s=$?; cat \"$1\"; echo \"exit $s\"; [ $s -eq 77 ] && grep -q \"^SKIP CreateFontA's first font search in a fresh process: this test cannot run itself again (no /proc/self/exe, argv.0. .native_d3d8_shim_test. names no path)\" \"$1\""
+   $<TARGET_FILE:native_d3d8_shim_test> ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_inject_fresh_skip.log)
+ set_tests_properties(native_d3d8_shim_inject_fresh_skip PROPERTIES TIMEOUT 120 ENVIRONMENT "${rts_native_font_env};RTS_INJECT_TEST_NO_PROC_EXE=1"
+  FAIL_REGULAR_EXPRESSION "runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  # GDI's text metrics (batch 39b): tools/gdi_text_reference.cpp captures them
  # on Windows (Reference/gdi_text_windows.txt once captured; nothing here is
  # guessed from memory); built over the shim, it gives the shim's. The

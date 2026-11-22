@@ -185,6 +185,8 @@ void resolutions()
 	check(!c.replaced && c.width == 1024 && c.height == 768 && c.why.empty(), "windowed 1024 x 768: kept");
 	c = chooseResolution(1000, 700, true, l);
 	check(!c.replaced && c.width == 1000, "windowed, a size the display does not list: kept (a window can have any size)");
+	c = chooseResolution(1000, 700, true, l, FullscreenKind::Exclusive);
+	check(!c.replaced && c.width == 1000, "windowed with the exclusive kind: kept too");
 	// Batch 43b, finding 3: desktop full screen keeps any size the device can
 	// make (shown over the display); exclusive needs a display mode.
 	c = chooseResolution(1000, 700, false, l, FullscreenKind::Desktop);

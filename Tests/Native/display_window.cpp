@@ -227,10 +227,17 @@ int offscreen()
 		const uint8_t *q = &rgba[(size_t(y) * size_t(fw) + size_t(x)) * 4];
 		return uint32_t(q[0]) << 16 | uint32_t(q[1]) << 8 | q[2];
 	};
-	auto presentRed = [&]() {
-		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xffff0000u, 1.0f, 0);
+	auto presentColour = [&](D3DCOLOR colour) {
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, colour, 1.0f, 0);
 		return dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK;
 	};
+	auto presentRed = [&]() { return presentColour(0xffff0000u); };
+	// First the whole window green (stretched, both of the window's buffers),
+	// so that bars left uncleared would show it.
+	window->presenter().setFullscreenFit(d3d8shim::PresentFit::Stretch);
+	presentColour(0xff00ff00u);
+	presentColour(0xff00ff00u);
+	window->presenter().setFullscreenFit(d3d8shim::PresentFit::Aspect);
 	bool presented = presentRed();
 	const uint32_t at[7] = { frontAt(10, 384), frontAt(31, 384), frontAt(32, 384), frontAt(512, 384), frontAt(991, 384), frontAt(992, 384),
 		frontAt(1013, 384) };

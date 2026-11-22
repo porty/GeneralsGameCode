@@ -1636,6 +1636,37 @@ void tables()
 		b.put32(b.entry("hhea") + 8, 4);	// inside the table directory
 		cases.push_back({ "hhea inside the table directory (offset 4)", f });
 	}
+	{
+		// maxp at offset 0: stb_truetype takes it for none (65535 glyphs),
+		// while the header's bytes read as maxp give the table count. A
+		// directory of 72 entries (the file's, then empty ones; the tables
+		// moved after it) and one long horizontal metric make that count a
+		// font the other checks pass ('a' is glyph 68): only the offset's own
+		// check refuses it.
+		const unsigned n = unsigned(file[4] << 8 | file[5]), total = 72;
+		const size_t shift = 16 * size_t(total - n);
+		std::vector<uint8_t> f(file.begin(), file.begin() + long(12 + 16 * n));
+		f.resize(12 + 16 * size_t(total), 0);
+		f.insert(f.end(), file.begin() + long(12 + 16 * n), file.end());
+		Bytes b{ f };
+		b.put16(4, total);
+		for (unsigned i = 0; i < total; ++i)
+		{
+			const size_t e = 12 + 16 * size_t(i);
+			if (i < n)
+				b.put32(e + 8, b.u32(e + 8) + uint32_t(shift));
+			else
+			{
+				f[e] = 'z', f[e + 1] = 'z', f[e + 2] = uint8_t('0' + i / 10), f[e + 3] = uint8_t('0' + i % 10);
+				b.put32(e + 8, uint32_t(f.size()));
+			}
+		}
+		b.put16(b.offset("hhea") + 34, 1);
+		std::vector<uint8_t> ok = f;
+		cases.push_back({ "", ok });	// (the same file with maxp where it was: accepted, checked below)
+		b.put32(b.entry("maxp") + 8, 0);
+		cases.push_back({ "maxp at offset 0 (a 72-table directory, one long metric)", f });
+	}
 	int index = 0;
 	for (const Damage &c : cases)
 	{
@@ -1652,8 +1683,13 @@ void tables()
 			Canvas canvas(f, 40, 20);
 			canvas.draw(L"Ab", 2);
 		}
-		check(fileOf(f) == "LiberationSans-Regular.ttf", std::string("a damaged arial.ttf (") + c.what + ") is refused, Liberation Sans taken ("
-			+ fileOf(f) + ")");
+		// (An unnamed case is the next one's undamaged form: it must be used,
+		// so that the damage alone is what the next one refuses.)
+		if (!*c.what)
+			check(fileOf(f) == "arial.ttf", "the 72-table directory with one long metric, maxp where it was, is used (" + fileOf(f) + ")");
+		else
+			check(fileOf(f) == "LiberationSans-Regular.ttf", std::string("a damaged arial.ttf (") + c.what + ") is refused, Liberation Sans taken ("
+				+ fileOf(f) + ")");
 		DeleteObject(f);
 	}
 	searchIn(lib);
@@ -1667,7 +1703,9 @@ void tables()
 /// box and a pixel around it within one coverage level; exactly equal for a
 /// glyph at most 64 pixels wide whose box does not start at the baseline row
 /// (TrueTypeFont.cpp, Face::rasterize, says why wider ones may differ by one
-/// level). Every glyph the character map reaches in the BMP, once.
+/// level). Every glyph the character map reaches in the BMP, once; at 41 and
+/// 140 pixels also with its upper half clipped away (a part asked for that
+/// starts inside the glyph: the same rows).
 void reference()
 {
 	const std::string lib = fontDir("lib", {});
@@ -1679,8 +1717,8 @@ void reference()
 	};
 	const Face faces[] = { { "Arial", "Arial", FW_NORMAL }, { "Arial bold", "Arial", FW_BOLD }, { "Times New Roman", "Times New Roman", FW_NORMAL },
 		{ "Courier New", "Courier New", FW_NORMAL } };
-	long glyphsCompared = 0, pixels = 0, offByOne = 0, worse = 0, exactWrong = 0, wide = 0, wideDiffering = 0;
-	std::string firstWorse, firstExact;
+	long glyphsCompared = 0, pixels = 0, offByOne = 0, worse = 0, exactWrong = 0, wide = 0, wideDiffering = 0, partsCompared = 0, partWrong = 0;
+	std::string firstWorse, firstExact, firstPart;
 	for (const Face &face : faces)
 	{
 		const HFONT probe = font(-16, 0, face.weight, face.face);
@@ -1777,6 +1815,36 @@ void reference()
 						++wide;
 						wideDiffering += differs ? 1 : 0;
 					}
+					// At 41 and 140 pixels the glyph again with its upper half
+					// above the bitmap's top (the part asked for starts at the
+					// box's middle row): the same pixels as the single pass's.
+					if ((px == 41 || px == 140) && gh >= 4)
+					{
+						const int skip = gh / 2, rows = std::min(c.h, gh - skip + 1);
+						for (int y = 0; y < rows; ++y)
+							std::memset(c.bits + size_t(y) * size_t(c.stride) + size_t(bx0) * 3, 0, size_t(bx1 - bx0) * 3);
+						ExtTextOutW(c.dc, penX, -skip - y0 - int(tm.tmAscent), 0, nullptr, &ch, 1, nullptr);
+						++partsCompared;
+						for (int y = 0; y < rows; ++y)
+							for (int x = bx0; x < bx1; ++x)
+							{
+								const int u = x - penX - x0, v = y + skip;
+								const int expect = u >= 0 && u < gw && v < gh ? ref[size_t(v) * size_t(gw) + size_t(u)] : 0;
+								const int got = c.at(x, y);
+								if (got == expect)
+									continue;
+								const std::string where = std::string(face.label) + " " + std::to_string(px) + " px U+" + std::to_string(cp)
+									+ " clipped at its row " + std::to_string(skip) + ", at (" + std::to_string(u) + ", " + std::to_string(v) + "): "
+									+ std::to_string(got) + " for " + std::to_string(expect);
+								if (std::abs(got - expect) > 1)
+								{
+									if (!worse++)
+										firstWorse = where;
+								}
+								if (exact && !partWrong++)
+									firstPart = where;
+							}
+					}
 				}
 			}
 			DeleteObject(f);
@@ -1789,6 +1857,8 @@ void reference()
 	check(exactWrong == 0, "glyphs at most 64 pixels wide (their box not starting at the baseline row) exactly stb_truetype's single pass ("
 		+ std::to_string(exactWrong) + " pixel(s) differ" + (exactWrong ? "; first: " + firstExact : "") + ")");
 	check(wide > 1000, "glyphs wider than 64 pixels compared (" + std::to_string(wide) + ")");
+	check(partsCompared > 15000 && partWrong == 0, "the same glyphs at 41 and 140 pixels with their upper half above the bitmap (" + std::to_string(partsCompared)
+		+ "): the part drawn is the single pass's rows (" + std::to_string(partWrong) + " pixel(s) differ" + (partWrong ? "; first: " + firstPart : "") + ")");
 	searchIn(lib);
 }
 

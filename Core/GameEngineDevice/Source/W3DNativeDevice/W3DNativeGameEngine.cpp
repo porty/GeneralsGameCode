@@ -49,6 +49,7 @@
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "WW3D2/dx8wrapper.h"
 
+#include "D3D8Shim/DisplayModes.h"
 #include "D3D8Shim/GLWindow.h"
 #include "D3D8Shim/Shim.h"
 #include "D3D8Shim/Window.h"
@@ -56,10 +57,12 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <new>
 
 // WinMain.cpp's globals the device layer names: the application window
 // (W3DDisplay::init gives it to WW3D::Init; W3DDisplay::draw and the engine
@@ -90,6 +93,9 @@ std::unique_ptr<d3d8shim::GLWindow> g_window;
 // close request and the text input; each event goes to the GL window too
 // (its sizes and moves).
 std::unique_ptr<SDL3Window> g_input;
+// The display's modes as the shim answers them (createAppWindow; batch 43).
+d3d8shim::ModeList g_modeList;
+std::vector<std::string> g_displayLines;	///< displayLog's lines (tests)
 
 /// The engine's keyboard and mouse as the event loop's input (null when the
 /// engine has none, or not the SDL3 devices).
@@ -224,6 +230,37 @@ namespace w3dnative
 
 bool createAppWindow(int width, int height, bool hidden, bool debugDevice, std::string *why)
 {
+	AppWindowOptions o;
+	o.width = width;
+	o.height = height;
+	o.hidden = hidden;
+	o.debugDevice = debugDevice;
+	return createAppWindow(o, why);
+}
+
+void displayLog(const std::string &text)
+{
+	std::printf("display: %s\n", text.c_str());
+	std::fflush(stdout);
+	DEBUG_LOG(("display: %s", text.c_str()));
+	try
+	{
+		g_displayLines.push_back(text);
+		if (g_displayLines.size() > 256)
+			g_displayLines.erase(g_displayLines.begin());
+	}
+	catch (const std::bad_alloc &)
+	{
+	}
+}
+
+std::vector<std::string> displayLogLines()
+{
+	return g_displayLines;
+}
+
+bool createAppWindow(const AppWindowOptions &options, std::string *why)
+{
 	if (g_window)
 	{
 		if (why)
@@ -232,15 +269,45 @@ bool createAppWindow(int width, int height, bool hidden, bool debugDevice, std::
 	}
 	d3d8shim::GLWindowOptions o;
 	o.title = "Command & Conquer Generals";
-	o.width = width;
-	o.height = height;
-	o.hidden = hidden;
+	o.width = options.width;
+	o.height = options.height;
+	o.hidden = options.hidden;
+	o.fullscreen = d3d8shim::fullscreenKindFrom(options.fullscreen);
 	g_window = d3d8shim::GLWindow::create(o, why);
 	if (!g_window)
 		return false;
+	g_window->setRefuseFullscreen(options.testRefuseFullscreen);
+	// The display's modes (DisplayModes.h): SDL's full-screen modes and the
+	// desktop's, in pixels; a test's list in place of SDL's.
+	d3d8shim::ScreenMode desktop;
+	std::vector<d3d8shim::ScreenMode> screenModes;
+	if (!g_window->screenModes(desktop, screenModes))
+	{
+		desktop = d3d8shim::ScreenMode();
+		desktop.width = options.width;
+		desktop.height = options.height;
+	}
+	if (!options.testModes.empty() && !d3d8shim::parseScreenModes(options.testModes.c_str(), screenModes))
+	{
+		if (why)
+			*why = "the test's display modes are malformed: " + options.testModes;
+		g_window.reset();
+		return false;
+	}
+	g_modeList = d3d8shim::buildModeList(desktop, screenModes);
+	for (const std::string &note : g_modeList.notes)
+		displayLog(note);
+	{
+		std::string text;
+		for (const D3DDISPLAYMODE &m : g_modeList.modes)
+			text += (text.empty() ? "" : ", ") + std::to_string(m.Width) + "x" + std::to_string(m.Height);
+		displayLog("the display's modes (" + std::string(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "no driver")
+			+ (options.testModes.empty() ? "" : ", the test's list") + "): " + text + "; the desktop " + std::to_string(g_modeList.desktop.Width) + "x"
+			+ std::to_string(g_modeList.desktop.Height) + "; full screen " + (o.fullscreen == d3d8shim::FullscreenKind::Exclusive ? "exclusive" : "desktop"));
+	}
 	d3d8shim::Config config = d3d8shim::config();
 	d3d8shim::GLFactoryOptions factory;
-	factory.device.debug = debugDevice;
+	factory.device.debug = options.debugDevice;
 	g_windowDevices = g_otherDevices = g_otherWidth = g_otherHeight = 0;
 	factory.created = [](rb::GLDevice &, const rb::PresentParams &params) {
 		if (params.window && params.window == static_cast<void *>(ApplicationHWnd))
@@ -255,11 +322,24 @@ bool createAppWindow(int width, int height, bool hidden, bool debugDevice, std::
 	// can be small (it is a GL context of its own on a hidden window, kept
 	// for the process's life): 16 x 16, not the desktop's size.
 	config.adapterWidth = config.adapterHeight = 16;
-	config.modes.clear();
-	if (const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay()))
-		config.modes.push_back(D3DDISPLAYMODE{ UINT(mode->w), UINT(mode->h), 60, D3DFMT_X8R8G8B8 });
-	else
-		config.modes.push_back(D3DDISPLAYMODE{ UINT(width), UINT(height), 60, D3DFMT_X8R8G8B8 });
+	config.modes = g_modeList.modes;
+	config.currentMode = g_modeList.desktop;
+	// Each device made or reset for the window: the window follows it
+	// (windowed at the back buffer's pixels, or full screen), and says so.
+	config.presented = [](const rb::PresentParams &params) {
+		if (!g_window || params.window != static_cast<void *>(g_window->hwnd()))
+			return;
+		g_window->present(params);
+		for (const std::string &note : g_window->presenter().takeNotes())
+			displayLog(note);
+		int pw = 0, ph = 0;
+		g_window->pixelSize(pw, ph);
+		char text[200];
+		std::snprintf(text, sizeof(text), "the device presents %u x %u %s; the window %s, %d x %d pixels (density %g)",
+			unsigned(params.backBufferWidth), unsigned(params.backBufferHeight), params.windowed ? "windowed" : "full screen",
+			d3d8shim::screenStateName(g_window->presenter().state()), pw, ph, double(SDL_GetWindowPixelDensity(g_window->window())));
+		displayLog(text);
+	};
 	d3d8shim::setConfig(config);
 	ApplicationHWnd = g_window->hwnd();
 	// Windows' double click: a second press within GetDoubleClickTime (500 ms
@@ -294,6 +374,7 @@ void destroyAppWindow()
 	ApplicationHWnd = nullptr;
 	g_input.reset();
 	g_window.reset();
+	g_modeList = d3d8shim::ModeList();
 	d3d8shim::setConfig(d3d8shim::Config());
 }
 
@@ -346,6 +427,55 @@ const char *videoDriver()
 bool usingOpenAL()
 {
 	return g_openAL;
+}
+
+DisplayState displayState()
+{
+	DisplayState d;
+	if (!g_window || !g_window->window())
+		return d;
+	d.haveWindow = true;
+	const d3d8shim::ScreenState st = g_window->presenter().state();
+	d.fullscreen = st != d3d8shim::ScreenState::Windowed;
+	d.exclusive = st == d3d8shim::ScreenState::FullscreenExclusive;
+	d.refused = g_window->presenter().refused();
+	d.sdlFullscreen = g_window->sdlFullscreen();
+	d.mouseGrabbed = SDL_GetWindowMouseGrab(g_window->window());
+	g_window->pixelSize(d.pixelWidth, d.pixelHeight);
+	SDL_GetWindowSize(g_window->window(), &d.width, &d.height);
+	d.density = SDL_GetWindowPixelDensity(g_window->window());
+	d.presents = g_window->presenter().presents();
+	d.refusals = g_window->presenter().refusals();
+	d.state = d3d8shim::screenStateName(st);
+	return d;
+}
+
+void displayModes(std::vector<std::pair<int, int>> &modes, int &desktopWidth, int &desktopHeight)
+{
+	modes.clear();
+	for (const D3DDISPLAYMODE &m : g_modeList.modes)
+		modes.emplace_back(int(m.Width), int(m.Height));
+	desktopWidth = int(g_modeList.desktop.Width);
+	desktopHeight = int(g_modeList.desktop.Height);
+}
+
+bool replaceResolution(long long width, long long height, bool windowed, int &outWidth, int &outHeight, std::string *why)
+{
+	const d3d8shim::ResolutionChoice c = d3d8shim::chooseResolution(width, height, windowed, g_modeList);
+	outWidth = c.width;
+	outHeight = c.height;
+	if (why)
+		*why = c.why;
+	return c.replaced;
+}
+
+int chooseBitDepth(long long bits, std::string *why)
+{
+	std::string note;
+	const int b = d3d8shim::chooseBitDepth(bits, &note);
+	if (why)
+		*why = note;
+	return b;
 }
 
 bool appClientSize(int &width, int &height)

@@ -38,6 +38,13 @@
 //   RTS_NATIVE_CURSOR=os|drawn  the cursor display (W3DNativeMouse.h)
 //   RTS_NATIVE_HIDDEN_WINDOW=1  the window never shown (tests: SDL's
 //                             offscreen driver)
+//   RTS_NATIVE_FULLSCREEN=exclusive  full screen (the game's default without
+//                             -win; GameData.ini's Windowed) switches the
+//                             display to the resolution's mode when it has
+//                             one; otherwise (the default, "desktop") a
+//                             borderless window over the display at the
+//                             desktop's mode, the back buffer stretched over
+//                             it (batch 43; D3D8Shim/DisplayModes.h)
 //   RTS_NATIVE_CLIENT_FRAMES=N  after N frames (each engine frame and each
 //                             loading screen step), a close request, as the
 //                             window's close button (tests, smoke runs)
@@ -183,9 +190,10 @@ int main(int, char **)
 		return 1;
 	}
 
-	// WinMain's initializeAppWindows: 800 x 600 until W3DDisplay sets the
-	// resolution (Options.ini's, or -xres / -yres). Windowed: a full-screen
-	// mode is not supported natively yet (the window stays a window).
+	// WinMain's initializeAppWindows: 800 x 600 until W3DDisplay's device
+	// sets the resolution (Options.ini's, or -xres / -yres): then the window
+	// is windowed at the resolution's pixels or full screen (-win,
+	// GameData.ini's Windowed; batch 43).
 	std::string why;
 	const bool hidden = envNumber("RTS_NATIVE_HIDDEN_WINDOW") != 0;
 	// SDL's video subsystem and the GL library held to the process's end
@@ -195,7 +203,12 @@ int main(int, char **)
 	// its frames are unknown), as the test driver does (w3d_frame.cpp).
 	SDL_InitSubSystem(SDL_INIT_VIDEO);
 	SDL_GL_LoadLibrary(nullptr);
-	if (!w3dnative::createAppWindow(DEFAULT_DISPLAY_WIDTH, DEFAULT_DISPLAY_HEIGHT, hidden, false, &why))
+	w3dnative::AppWindowOptions windowOptions;
+	windowOptions.width = DEFAULT_DISPLAY_WIDTH;
+	windowOptions.height = DEFAULT_DISPLAY_HEIGHT;
+	windowOptions.hidden = hidden;
+	windowOptions.fullscreen = std::getenv("RTS_NATIVE_FULLSCREEN");
+	if (!w3dnative::createAppWindow(windowOptions, &why))
 	{
 		std::fprintf(stderr, "client: no OpenGL window: %s\n", why.c_str());
 		shutdownProcess();

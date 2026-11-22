@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class SDL3Window;
@@ -54,6 +55,65 @@ namespace w3dnative
 /// DEBUGDEVICE: GL errors checked after every call, KHR_debug messages
 /// counted (tests).
 bool createAppWindow(int width, int height, bool hidden, bool debugDevice = false, std::string *why = nullptr);
+
+/// The application window's options (batch 43: display modes and full
+/// screen; D3D8Shim/DisplayModes.h has the rules).
+struct AppWindowOptions
+{
+	int width = 800, height = 600;	///< the window's size until the device sizes it
+	bool hidden = false;
+	bool debugDevice = false;
+	/// Full screen's kind: "exclusive" (the display switched to the
+	/// resolution's mode when it has one), anything else or null: desktop
+	/// full screen (borderless over the display). The client's and the test
+	/// driver's RTS_NATIVE_FULLSCREEN.
+	const char *fullscreen = nullptr;
+	/// Tests only (the W3D test driver's RTS_W3D_TEST_DISPLAY_MODES): the
+	/// display's full-screen modes as "WxH[@DENSITY][:BITS],..." in place of
+	/// SDL's (SDL's offscreen and dummy drivers have none); the desktop's
+	/// mode stays SDL's. Empty: SDL's.
+	std::string testModes;
+	/// Tests only (RTS_W3D_TEST_REFUSE_FULLSCREEN): the window's platform
+	/// refuses full screen, as a video driver without it.
+	bool testRefuseFullscreen = false;
+};
+/// createAppWindow with OPTIONS: the shim's modes are the display's
+/// (EnumAdapterModes: its full-screen modes and the desktop's, in pixels,
+/// ascending; the desktop's the current one), and each device made or reset
+/// for the window has the window follow it, windowed at the back buffer's
+/// size or full screen ("display: ..." lines on stdout and the engine's log
+/// say what was done or refused).
+bool createAppWindow(const AppWindowOptions &options, std::string *why = nullptr);
+
+/// The application window's display state now (tests, reports).
+struct DisplayState
+{
+	bool haveWindow = false;
+	bool fullscreen = false;		///< the window's presenter: full screen (desktop or exclusive)
+	bool exclusive = false;
+	bool refused = false;			///< the last full-screen request was refused: windowed
+	bool sdlFullscreen = false;		///< SDL's own flag
+	bool mouseGrabbed = false;		///< SDL's mouse grab of the window (the engine's cursor capture)
+	int pixelWidth = 0, pixelHeight = 0;	///< the window's drawable
+	int width = 0, height = 0;		///< the window's size in SDL's units
+	float density = 1.0f;
+	uint32_t presents = 0, refusals = 0;
+	std::string state;				///< "windowed", "desktop full screen", "exclusive full screen"
+};
+DisplayState displayState();
+/// The modes the shim answers (EnumAdapterModes) and its current (desktop)
+/// mode, as built at createAppWindow.
+void displayModes(std::vector<std::pair<int, int>> &modes, int &desktopWidth, int &desktopHeight);
+/// A stored or asked-for resolution against the display's modes
+/// (DisplayModes.h, chooseResolution): true when it is replaced, by
+/// OUTWIDTH x OUTHEIGHT, WHY saying why.
+bool replaceResolution(long long width, long long height, bool windowed, int &outWidth, int &outHeight, std::string *why);
+/// The bit depth asked for, 32 when it is not 16, 24 or 32 (WHY says so then).
+int chooseBitDepth(long long bits, std::string *why);
+/// "display: TEXT" on stdout (line-buffered) and in the engine's debug log.
+void displayLog(const std::string &text);
+/// The display lines logged so far (the last 256; tests).
+std::vector<std::string> displayLogLines();
 /// Forgets ApplicationHWnd and destroys the window (after the engine's
 /// teardown released the device).
 void destroyAppWindow();

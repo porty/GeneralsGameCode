@@ -1,0 +1,1 @@
+	virtual Display *createGameDisplay() override { return NEW W3DDisplay; }

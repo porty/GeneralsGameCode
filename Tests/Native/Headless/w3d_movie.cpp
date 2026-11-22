@@ -320,7 +320,11 @@ int checkIntro(const char *mode)
 		// WindowXlat, the loading screens' isMovieAbortRequested).
 		const int before = stream ? stream->frameIndex() : -1;
 		pushClick(400.0f, 300.0f);
-		frames(6);
+		// (Engine frames for 0.4 s of real time: the driver's frames are not
+		// paced, and the movie runs on real time; 6 frames at -O2 took less
+		// than one of its frames.)
+		frames(2);
+		framesUntilSeconds([] { return false; }, 0.4);
 		NativeVideoStream *after = displayStream();
 		check(TheDisplay->isMoviePlaying() && after == stream && after && after->frameIndex() > before,
 			fmt("a left click during the logo does not skip it (frame %d, then %d)", before, after ? after->frameIndex() : -1));

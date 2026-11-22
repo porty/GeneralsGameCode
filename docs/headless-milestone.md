@@ -8521,3 +8521,320 @@ mutants in the GCC ASan tree (above).
 - Seen, not changed (not this batch's): the W3D engine writes an empty
   file named `Native\StatisticsDump.txt` beside the executable's directory
   (a Windows separator in its path; also in batch 41's trees).
+
+## Batch 43: display modes and full screen for the native client (2026-11-22)
+
+On the worktree branch `t3/native-fullscreen`, from 1c14554b6
+(`port/64bit-review-fixes`). The native client was windowed only: an 800 x
+600 window whatever the engine asked, the stored resolution stretched into
+it (batch 38b), the adapter's mode list the desktop's mode alone, the
+options menu's resolution list and the engine's Windowed setting untested
+natively. Not pushed, not merged, not reviewed. Written in parallel with
+batch 42 (movies, `t3/native-movies`).
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| d51c2c50b | The shim: the current (desktop) mode apart from the mode list (`Config::currentMode`), a hook after each CreateDevice and Reset (`Config::presented`) |
+| fc1a807c4 | `D3D8Shim/DisplayModes.h`: the mode list, a stored resolution replaced, the bit depth, the window's presenter; GLWindow high density, its SDL backend, full screen followed; `native_display_modes`, `native_display_window_{offscreen,dummy}` |
+| 347d7aaec | The client: `W3DNativeDisplay` (a native shadow line of W3DGameClient.h), the display's modes in the shim, the window following each device, `display:` lines |
+| c887b8e31 | `checkDisplay` (`Headless/w3d_display_modes.cpp`): `native_retail_{zh,generals}_w3d_display_windowed`, `native_retail_zh_w3d_display_{fullscreen,refused,stored_zero,stored_huge,stored_negative}`; the grids `Data/w3d_display[_generals]_1024x768.txt` |
+| 7160a46c3 | `w3d_match_det.sh`'s run d (the display changed mid-match: the CRCs equal); `client_smoke.sh`'s fullscreen variant (`native_retail_zh_client_fullscreen`) |
+| 8e12b6db9 | `native_client.sh --fullscreen` / `--exclusive`; `Tests/Native/tools/display_modes_mutants.py` |
+| f3d336f50 | The grids: the debug builds' "Debug: Load Map" button masked; the mutation script's archive copy |
+| 20dd78ed7 | The desktop listed by `take()` alone (mutant m04 survived `operator[]`); a 16-bit desktop tested |
+| (docs) | This record; one line each in the handoff, platform-status and design section 13 |
+
+### How the Windows engine does it (what is emulated)
+
+- **The setting.** `TheGlobalData->m_windowed` comes from GameData.ini's
+  `Windowed` (retail: full screen), `-win` and `-fullscreen`. Options.ini
+  holds only `Resolution = W H` (OptionPreferences::getResolution; the
+  options menu writes it at ACCEPT, DeclineResolution writes the old one
+  back): **no windowed key is written by the Windows engine**, and none is
+  natively (the windowed test checks Options.ini has none).
+- **The list.** W3DDisplay::getDisplayModeCount lists the adapter's modes
+  of 24 bits or more and at least 800 wide (upstream's filter; the retail
+  4:3 filter is gone), from DX8Wrapper::Enumerate_Devices'
+  EnumAdapterModes, each size and depth once.
+- **A change at run time.** The options menu's ACCEPT calls
+  `TheDisplay->setDisplayMode(x, y, depth, TheDisplay->getWindowed())`
+  (only the size changes: the retail menu has no windowed control), then
+  recreates the shell's layouts and the control bar and asks for
+  confirmation (MessageBox.wnd's OK / CANCEL; CANCEL restores the old mode).
+  W3DDisplay::setDisplayMode -> WW3D::Set_Device_Resolution ->
+  DX8Wrapper::Set_Device_Resolution: Resize_And_Position_Window (the
+  window's client sized to the resolution, centred in the work area) and
+  a device Reset. **Set_Device_Resolution ignores the windowed state and
+  the bit depth** ("TODO: support changing windowed status and changing
+  the bit depth"), and Display::setDisplayMode never stores the windowed
+  flag: on Windows a setDisplayMode with another windowed state changes
+  nothing but the size. Alt+Enter is not in the game (not added).
+- **Pixels.** Upstream's executables are per-monitor DPI aware
+  (`Main/app.manifest`: PerMonitorV2): a resolution, a window's client size
+  and the desktop's mode are physical pixels.
+- **Capture.** Mouse::canCapture's rules (the cursor confined to the window:
+  by default in a match, windowed or not, and in the full-screen menus;
+  Options.ini's `CursorCaptureEnabledIn*` keys) read
+  `TheDisplay->getWindowed()`.
+
+### What the native client does now
+
+- **The mode list** (`d3d8shim::buildModeList`, DisplayModes.h): SDL's
+  full-screen modes of the window's display and its desktop mode, each as
+  pixels (size x density; this machine's Wayland output lists the desktop
+  as 2560 x 1440 at 1.5 for its 3840 x 2160 panel), 24 bits or more, each
+  size once at its highest refresh rate, X8R8G8B8, ascending as Windows
+  drivers list them; bad modes (fewer than 24 bits, empty, negative, a side
+  over 16384, a density that is not a positive finite number) left out
+  with a note; no usable mode: 800 x 600 assumed. The desktop's mode is the
+  shim's current mode (`Config::currentMode`: GetAdapterDisplayMode, the
+  windowed format, the desktop and monitor size for
+  Resize_And_Position_Window). On SDL's offscreen and dummy drivers the
+  list is their 1024 x 768 desktop alone (they have no full-screen modes);
+  the tests add theirs (`RTS_W3D_TEST_DISPLAY_MODES`, the test driver's
+  hook only).
+- **The window follows the device** (`WindowPresenter`, through
+  `Config::presented` after each CreateDevice and Reset for the
+  application window): windowed, out of full screen and the client sized
+  to the back buffer's pixels (natively the engine's own
+  Resize_And_Position_Window runs only for a run-time change: its call in
+  Set_Render_Device is under `#ifdef _WIN32`); full screen, SDL's desktop
+  full screen (a borderless window over the display at the desktop's mode,
+  the back buffer stretched over it by the GL device's present: the safe
+  default, Wayland compositors do not let clients switch modes) or, with
+  `RTS_NATIVE_FULLSCREEN=exclusive` (`native_client.sh --exclusive`),
+  SDL's exclusive full screen at the display mode of the back buffer's
+  pixels when the display has one (on Wayland SDL emulates it by scaling);
+  no such mode, or refused: desktop full screen. A refused full screen
+  leaves the window windowed at the back buffer's size and the client
+  usable, never an abort. Each step is a `display:` line on stdout and in
+  the engine's debug log. While full screen, SetWindowPos (the engine's
+  Resize_And_Position_Window) neither sizes nor moves the window and the
+  HWND's client size is the window's pixels.
+- **The engine's display** (`W3DNativeDisplay`, W3DDisplay with three
+  overrides, created by a fourth native shadow line of W3DGameClient.h,
+  `w3dgameclient-display`): a stored resolution that cannot be used (a
+  side outside 320..16384; full screen, not one of the display's modes) is
+  replaced before W3DDisplay::init by the first listed mode of at least
+  800 x 600, with a line (the engine's own third attempt reaches the same
+  mode, but silently and only after two device creations were refused:
+  without the replacement, mutant d01, a stored 0 x 0 and -5 x -5 both
+  end at 800 x 600 with no word); setDisplayMode takes a bit depth other
+  than 16, 24 or 32 as 32 and refuses an unusable size (a line each), and
+  a change of the windowed state resets the device through
+  Set_Render_Device's reset path, so the window and the capture rules follow
+  (nothing in the game's UI asks for it); when the video driver refused
+  full screen the engine's display is told it is windowed (the windowed
+  capture rules; `m_windowed` itself, the user's setting, is kept, so the
+  main menu's EXIT GAME still asks as in full screen).
+- **High density.** The window is made with SDL_WINDOW_HIGH_PIXEL_DENSITY:
+  its drawable is the display's pixels (a scaled Wayland output, a Retina
+  display), so a windowed back buffer is shown pixel for pixel (as a
+  PerMonitorV2 Windows build) and full screen at the display's pixel size
+  (3840 x 2160 here) is 1:1 when the stored resolution says so; the UI is
+  laid out in the engine's resolution as always. The shim's sizes and
+  positions are pixels, SDL's its units (divided by the window's density,
+  positions from its display's origin); mouse positions were already
+  scaled by the density and the stretch (batch 38b).
+- **Cursor capture.** Unchanged code: SDL3Mouse's capture is SDL's mouse
+  grab, the engine's rules decide; full screen now really is full screen
+  (the engine's state and the window's agree), so the full-screen menus
+  capture the cursor and the windowed ones do not (checked both ways).
+- **The launcher**: `-win` stays its default; `--fullscreen` passes
+  `-fullscreen`, `--exclusive` also `RTS_NATIVE_FULLSCREEN=exclusive`.
+
+### Tests (all through ctest, SDL's offscreen and dummy drivers)
+
+- `native_display_modes` (pure): pixels from densities, this machine's
+  Wayland and X11 lists and the offscreen one, refresh rates, every kind of
+  bad mode, no usable mode, stored resolutions (0 x 0, 99999 x 99999, -5 x
+  -5, 319, 16385, 2^32 - 1, the minimum of long long; windowed and full
+  screen), the fallback without an 800 x 600 mode, bit depths, the test
+  hook's syntax, `RTS_NATIVE_FULLSCREEN`'s values, the presenter over a
+  fake platform accepting or refusing each request (desktop, exclusive
+  with and without a mode, leaving full screen), the shim's current mode,
+  the hook after CreateDevice and Reset and not after a refused one, a
+  throwing hook.
+- `native_display_window_offscreen`: the GL window shown on SDL's
+  offscreen driver (on no display), a GL device made and reset through
+  IDirect3D8 with the client's hook: windowed sized to the back buffer,
+  desktop full screen over the 1024 x 768 display with the 800 x 600 back
+  buffer presenting, SetWindowPos ignored while full screen, windowed
+  again, exclusive without a mode, a refusing platform (windowed, the device
+  presenting), the HWND's client size the window's throughout.
+  `native_display_window_dummy`: the same presenter over a dummy-driver
+  window (no GL).
+- `native_retail_{zh,generals}_w3d_display_windowed` (`checkDisplay`, the
+  driver's init mode with -noshellmap): the shim's and the engine's lists
+  and the options menu's resolution box; 1024 x 768 chosen by clicks (the
+  box's button, the list's row), ACCEPT, the confirmation's OK: the back
+  buffer, the window and its HWND 1024 x 768, the main menu's buttons
+  scaled by 1.28, Options.ini `Resolution = 1024 768` (written at ACCEPT),
+  the frame against a 16 x 12 grid at 1024 x 768
+  (`Data/w3d_display[_generals]_1024x768.txt`, llvmpipe's tolerance, the
+  debug counters and the cursor masked; two runs agree to 0.0), a click at
+  the new layout landing; 800 x 600 declined (CANCEL): 1024 x 768 again
+  and in Options.ini; full screen and back through setDisplayMode (the
+  window over the display, the cursor captured, a click landing); a bit
+  depth of 7, a 0 x 0 mode; the GL device's report clean; EXIT GAME.
+- `native_retail_zh_w3d_display_fullscreen`: `-fullscreen` with a stored
+  1000 x 700 (no mode: 800 x 600, a line), desktop full screen over the
+  1024 x 768 display with the 800 x 600 back buffer stretched, the cursor
+  captured, clicks landing through the stretch; 1280 x 1024 by the menu
+  (shrunk over the display) and persisted; windowed at 1280 x 1024 and
+  full screen again (the capture released and taken); EXIT GAME with the
+  quit box.
+- `native_retail_zh_w3d_display_refused`: `-fullscreen`, exclusive asked,
+  the platform refusing (`RTS_W3D_TEST_REFUSE_FULLSCREEN`): two notes, the
+  window windowed at 800 x 600, the engine's display windowed, the cursor
+  free, the menus usable, a resolution change refused again and windowed at
+  its size.
+- `native_retail_zh_w3d_display_stored_{zero,huge,negative}`: Options.ini's
+  `Resolution = 0 0`, `99999 99999`, `-5 -5`: 800 x 600 with the line, the
+  menu usable.
+- `native_retail_zh_w3d_match_deterministic`'s run d (`w3d_match_det.sh`):
+  the lockstep USA match with the display changed at logic frames 150
+  (full screen, the back buffer stretched), 450 / 451 (1024 x 768 and back)
+  and 750 (windowed): the 13 logic CRCs equal run a's, the commands at the
+  same logic frames. One command's ground point moved a unit: the round
+  trip leaves the tactical view a row shorter (800 x 480 -> 1024 x 614 ->
+  800 x 479: Display::setDisplayMode scales the view with truncation,
+  shared code, the same on Windows), so the same clicked pixel names a
+  point a unit away; client-side, the CRCs do not depend on it.
+- `native_retail_zh_client_fullscreen`: the playable client through the
+  launcher's `--fullscreen` (hidden): the device presents full screen, the
+  window desktop full screen; the other client runs check the windowed
+  line. `native_client_launcher`: `--fullscreen`, `--exclusive`.
+- Kept passing: `native_retail_zh_w3d_match_stretched` (batch 39: a stored
+  2560 x 1440 in an 800 x 600 window; the window is now sized to 2560 x
+  1440 by the device and the test makes it 800 x 600 afterwards, as a
+  compositor would).
+
+### Test strength
+
+- `Tests/Native/tools/display_modes_mutants.py` (GCC -O2 tree, GL on): 36
+  mutants of the batch's units (the mode rules, the presenter, the shim's
+  current mode and hook, GLWindow's SDL side, W3DNativeDisplay, the
+  client's wiring), each test's program relinked with the mutated unit and
+  run with ctest's own command and environment. First run: 31 killed, 4
+  equivalent as documented, 1 survived: m04 (the desktop's mode not taken
+  into the list) was masked by `sizes[...]`, std::map's operator[]
+  inserting the desktop's size anyway; the code uses find now and a 16-bit
+  desktop is tested; m04 then killed (20dd78ed7). Equivalent here, by
+  design of the drivers: g05 (the exclusive mode dropped: SDL's offscreen
+  and dummy drivers list no full-screen mode), g06 (the windowed size not
+  divided by the density: the drivers report 1), g07 (SDL's flag not
+  checked after a request: those drivers always reach the state asked),
+  d06 (the bit depth not substituted: DX8Wrapper's Set_Device_Resolution
+  ignores it; only the windowed change's reset reads it).
+- Fail-first: the batch's new tests do not build against 1c14554b6 (their
+  interfaces are new); the mutants revert each behaviour to the old one
+  instead: e01 (batch 38's desktop-only list), e02 (the window not
+  following the device: windowed only), d01 (no replacement of a stored
+  resolution: 0 x 0 and -5 x -5 end at 800 x 600 through the engine's
+  silent third attempt), s02 / s04 (no hook), all killed.
+- The grid check failed once for a real difference: the GCC ASan tree's
+  main menu has the debug-only "Debug: Load Map" button (49.3 per channel
+  in its cells); masked since, both builds agree with the -O2 grid to 0.0.
+
+### Windows text
+
+Changed for Windows: nothing. The batch's code is in the D3D8 shim
+(native only), the native client's units (native only), a native shadow
+patch (NativeShadow.cmake returns on WIN32; the original unchanged),
+Tests/Native and docs. Checked with the snapshot method (handoff, "Windows
+text check"; build/b43-runs/epp/epp_all.py, scratch): every unit of the
+main checkout's MinGW i686 trees (`b23-mingw` debug, `b14-mingw-rel`
+release), preprocessed once with the source root swapped for a `git
+archive` of 1c14554b6 and once for this worktree at 20dd78ed7 (the code
+final), `__TIME__` and `__DATE__` fixed: debug 2035 units, release 2035,
+none failed, none differs.
+
+### Configurations run
+
+`Tests/Native/ctest_matrix.sh -j 3 --long` (TSan: `-L thread`, three
+runs) in trees made from the presets with batch 37's options and the GL
+backend on, at 20dd78ed7 (the code final), at most two at a time, each
+deleted after its run; the -O2 tree again with
+`RTS_BUILD_RENDER_BACKEND_GL=OFF`; the default tree
+(`linux-amd64-experimental` with the foundation tests on). Builds `-j4` to
+`-j6`; HOME, XDG_* and TMPDIR in build/b43-runs/home; the retail installs
+named by `RTS_RETAIL_*_DIR` and only read. The label `display` is left out
+(no test opened a window on the user's display).
+
+| Configuration | Passed | Skipped | Failed |
+| --- | --- | --- | --- |
+| GCC debug ASan+UBSan, GL on (`linux-amd64-asan`) | 204 of 204 | 0 | 0 |
+| Clang debug ASan+UBSan, no PCH, GL on (`linux-amd64-clang-asan`) | 204 of 204 | 0 | 0 |
+| GCC -O2, GL on (`linux-amd64-release`) | 215 of 215 | 0 | 0 |
+| GCC -O2, GL off (render backend on) | 147 of 147 | 0 | 0 |
+| TSan, GL on (`linux-amd64-tsan`), label `thread` | 8 of 8 (three runs) | 0 | 0 |
+| Default options (render backend, GL, devices and Generals off) | 96 of 96 | 0 | 0 |
+
+New in each tree with GL: `native_display_window_{offscreen,dummy}`, the
+eight `native_retail_*_w3d_display_*` and `native_retail_zh_client_fullscreen`
+(`native_display_modes` also without GL). Also run: the mutants (above),
+`native_retail_zh_w3d_match_deterministic` with its new run d in the -O2
+tree before the matrix (533 s), the display tests in the GCC ASan tree
+before it.
+
+### macOS (by inspection only; nothing macOS-specific was written)
+
+- **Retina.** SDL reports a Retina display's modes in points with a pixel
+  density of 2 (a 1440 x 900 mode is 2880 x 1800 pixels); the list
+  multiplies them out, so the resolution box offers pixels, as a
+  PerMonitorV2 Windows build does. SDL_WINDOW_HIGH_PIXEL_DENSITY is what
+  gives a Retina drawable (without it macOS scales a point-sized drawable);
+  the window's sizes and positions are converted by its density (plain
+  SDL3 API). Not run.
+- **Full screen.** SDL's desktop full screen on macOS uses a Space of its
+  own by default (`SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES`): an animated,
+  asynchronous transition; the presenter's SDL_SyncWindow waits for it
+  (within SDL's limit) and reads SDL's flag afterwards, so a transition
+  still running would read as refused and the window be made windowed
+  (not seen; unverified). Exclusive full screen switches the display's mode
+  without a Space. The user can leave a Space's full screen from the OS
+  (the green button, ctrl-cmd-F), as a Wayland compositor's key can; SDL
+  then sends the window's leave-full-screen and size events: the HWND's
+  size follows (GLWindow::handleEvent) and the mouse stays mapped, but the
+  engine's display still says full screen (the capture rules lag) until
+  the next mode change (not handled: below).
+- The mouse grab, the menu bar and the Dock in full screen: SDL's; not
+  looked at further.
+
+### What is not verified
+
+- No real display mode was used on the compositor: every run was on SDL's
+  offscreen or dummy driver (no window on the user's display); the
+  presenter's SDL calls on Wayland / X11 (Hyprland's handling of a
+  full-screen request, a tiled window refusing the asked size, SDL's
+  Wayland mode emulation for exclusive full screen), exclusive full screen
+  anywhere (the offscreen and dummy drivers list no mode: the mutant that
+  drops the exclusive mode survives there, g05 above), a display density
+  other than 1 (the drivers report 1: the windowed size and position
+  conversions by density are equivalent there, g06; the density's rules
+  are tested in the pure list), the presented image of a full-screen window
+  (offscreen's EGL surface keeps its creation size; the back buffer is what
+  is checked), multiple monitors, macOS, Windows.
+
+### Not done, and what is next
+
+- A full screen left from outside (the compositor's or the OS's own key):
+  the window's size is followed, the engine's windowed flag and the
+  presenter's state are not (the capture rules lag until the next mode
+  change). SDL's leave/enter full-screen events could tell the engine's
+  display.
+- Letterboxing: a back buffer of another aspect is stretched over a
+  full-screen display (D3D8's windowed rule, batch 38b's mouse mapping);
+  a 4:3 resolution on a 16:9 display is distorted (Windows' full-screen
+  mode switch leaves it to the monitor's scaler).
+- Upstream candidates (shared code, not changed): Display::setDisplayMode's
+  view rescale truncates (a resolution's round trip loses a row of the
+  tactical view); OptionPreferences::getResolution accepts negative sizes;
+  DX8Wrapper::Set_Device_Resolution ignores the windowed state and the bit
+  depth.
+- A hands-on run on this machine's display (the launcher's `--fullscreen`
+  and `--exclusive`, a resolution change from the options menu, the
+  scaled output) is the next check.

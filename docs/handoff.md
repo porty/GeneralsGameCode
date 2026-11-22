@@ -868,7 +868,7 @@ and Unicode output against the original EA code.
   (NVIDIA) to the main menu; still unverified there: real input devices
   and input methods (tests push SDL events), the OS cursor's look, sound
   through a device (OpenAL only with its null backend), movies, full
-  screen.
+  screen on a display (batch 43 ran display modes on SDL's offscreen driver only).
 
 ## Open items from reviews
 
@@ -1066,7 +1066,7 @@ estimates) are still the best starting scope. Reasonable ordering:
    batch 39, the glyphs still the bitmap font's), the adapter's chipset
    class (the detail level is Low natively), the FFmpeg video player with
    an OpenAL movie stream, OpenAL as the default audio once heard, full
-   screen and high-density windows (batch 41 did the TrueType glyphs and
+   screen and high-density windows (batch 43: headless-milestone.md; batch 41 did the TrueType glyphs and
    the chipset class: renderer-backend-design.md, section 14; still open
    there: hinting, a CJK face for the alternate Unicode font, Windows'
    GDI numbers). A crash of the client now prints the

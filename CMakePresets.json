@@ -267,6 +267,25 @@
             }
         },
         {
+            "name": "linux-amd64-play",
+            "displayName": "Native Linux amd64 clients to play (both games, movies when FFmpeg is found)",
+            "description": "linux-amd64-release with the playable clients' options: Generals, the SDL3 window and input, OpenAL Soft audio, the OpenGL renderer and the native video player (RTS_BUILD_FFMPEG_VIDEO=AUTO: on when the system's FFmpeg development files are found). Build the clients with the build preset of the same name; run them with Tests/Native/tools/native_client.sh.",
+            "inherits": "linux-amd64-release",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "RTS_BUILD_GENERALS": "ON",
+                "RTS_BUILD_SDL3_DEVICE": "ON",
+                "RTS_BUILD_OPENAL_AUDIO": "ON",
+                "RTS_BUILD_RENDER_BACKEND": "ON",
+                "RTS_BUILD_RENDER_BACKEND_GL": "ON",
+                "RTS_BUILD_FFMPEG_VIDEO": "AUTO"
+            }
+        },
+        {
             "name": "linux-arm64-experimental",
             "displayName": "Experimental native Linux arm64 foundation",
             "description": "Experimental; builds the portable native foundation tests, not the game.",
@@ -444,6 +463,14 @@
             "configurePreset": "linux-amd64-release",
             "targets": [
                 "native_tests"
+            ]
+        },
+        {
+            "name": "linux-amd64-play",
+            "configurePreset": "linux-amd64-play",
+            "targets": [
+                "native_client_zh",
+                "native_client_generals"
             ]
         },
         {

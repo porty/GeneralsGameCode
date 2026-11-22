@@ -1,0 +1,1 @@
+	virtual VideoPlayerInterface *createVideoPlayer() override { return w3dnative::createVideoPlayer(); } // native shadow (batch 42): W3DNativeGameEngine.cpp

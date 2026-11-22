@@ -47,7 +47,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   RTS_CRC_DUMP_FRAME RTS_CRC_DUMP_PREFIX RTS_REPLAY_CRC_LOG RTS_PRINT_LAUNCH_BONES RTS_NATIVE_AUDIO RTS_NATIVE_CURSOR
   RTS_D3D8_SHIM_BUDGET_MIB RTS_REGISTRY_FILE
   # (batch 41) The font search's built-in directory list reads it (TrueTypeFont.cpp); RTS_NATIVE_FONT_DIR replaces the list.
-  XDG_DATA_DIRS)
+  XDG_DATA_DIRS
+  # (batch 42) The movies: the driver's intro and movie modes, the player's choice and log.
+  RTS_W3D_INTRO RTS_W3D_MOVIE RTS_W3D_MOVIE_GRID RTS_NATIVE_VIDEO RTS_NATIVE_VIDEO_LOG)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -102,6 +104,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl
    native_w3d_platform_${game})
   add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
+   Headless/w3d_movie.cpp
    Headless/main_globals.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
@@ -216,6 +219,41 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_tests_properties(native_retail_${game}_w3d_menu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   rts_w3d_test_env(native_retail_${game}_w3d_menu)
+  # Movies (batch 42; Headless/w3d_movie.cpp, RTS_BUILD_FFMPEG_VIDEO): the
+  # intro as the client plays it (no -nologo): both movies to their ends by
+  # themselves, then the main menu (_intro); a click that does not skip and
+  # ESC that does, the sound on OpenAL movie channels (OpenAL Soft's null
+  # backend: no speakers) (_intro_skip); a cut logo and a sizzle movie that is
+  # not Bink in the run's overlay of the install (_intro_damaged). Then a
+  # movie in a window over the main menu checked against ffmpeg's frame
+  # (Data/w3d_movie_grid_<game>.txt), missing and damaged movies (_movie).
+  if(RTS_FFMPEG_VIDEO)
+   foreach(intro play skip damaged)
+    set(name native_retail_${game}_w3d_intro)
+    set(intro_env "RTS_W3D_INTRO=${intro}")
+    set(intro_ambient "${rts_w3d_client_env}")
+    if(NOT intro STREQUAL "play")
+     set(name native_retail_${game}_w3d_intro_${intro})
+    endif()
+    if(intro STREQUAL "skip" AND RTS_BUILD_OPENAL_AUDIO)
+     list(APPEND intro_env "RTS_NATIVE_AUDIO=openal")
+     list(APPEND intro_ambient "ALSOFT_DRIVERS=null")
+    endif()
+    add_test(NAME ${name}
+     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+      ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_intro_${intro} init --frames 1)
+    set_tests_properties(${name} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77 LABELS retail
+     ENVIRONMENT "${intro_ambient}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|movie: FAIL")
+    rts_w3d_test_env(${name} ${intro_env} RTS_NATIVE_VIDEO_LOG=1)
+   endforeach()
+   add_test(NAME native_retail_${game}_w3d_movie
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_movie init --frames 300)
+   set_tests_properties(native_retail_${game}_w3d_movie PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|movie: FAIL")
+   rts_w3d_test_env(native_retail_${game}_w3d_movie RTS_W3D_MOVIE=window RTS_NATIVE_VIDEO_LOG=1
+    "RTS_W3D_MOVIE_GRID=${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_movie_grid_${game}.txt")
+  endif()
   # The same as a new install on a GPU (batch 41b, the review of batch 41:
   # every test runs on llvmpipe, so the native detail level's High branch
   # never ran): the shim's adapter names an NVIDIA GPU's renderer
@@ -460,6 +498,17 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    set_tests_properties(${name} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "${labels}" ENVIRONMENT "${env}"
     FAIL_REGULAR_EXPRESSION "client_smoke.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
   endforeach()
+  # The intro through the launcher (batch 42): the client as a player starts
+  # it (no -nologo), hidden, the movies' sound on OpenAL Soft's null backend,
+  # to the main menu after both movies (client_smoke.sh's "intro").
+  if(RTS_FFMPEG_VIDEO AND RTS_BUILD_OPENAL_AUDIO)
+   add_test(NAME native_retail_${game}_client_intro
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_smoke.sh ${game} hidden ${CMAKE_BINARY_DIR}
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_intro intro)
+   set_tests_properties(native_retail_${game}_client_intro PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor};ALSOFT_DRIVERS=null"
+    FAIL_REGULAR_EXPRESSION "client_smoke.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
+  endif()
  endforeach()
  # Without a GL window (SDL's dummy video driver) the client skips cleanly:
  # exit 77, not an abort in the exit-time destructors (134 before batch 37b).

@@ -28,6 +28,10 @@
 #if defined(RTS_HAVE_OPENAL_AUDIO)
 #include "OpenALDevice/OpenALAudioManager.h"
 #endif
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+#include "NativeVideoDevice/NativeVideoPlayer.h"
+#endif
+#include "VideoDevice/Bink/BinkVideoPlayer.h"
 #include "Common/BIGFileSystem.h"
 #include "Common/GameEngine.h"
 #include "Common/MessageStream.h"
@@ -346,6 +350,25 @@ const char *videoDriver()
 bool usingOpenAL()
 {
 	return g_openAL;
+}
+
+VideoPlayerInterface *createVideoPlayer()
+{
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+	const char *choice = std::getenv("RTS_NATIVE_VIDEO");
+	if (!(choice && std::strcmp(choice, "off") == 0))
+		return NEW NativeVideoPlayer;
+#endif
+	return NEW BinkVideoPlayer;
+}
+
+bool hasMoviePlayer()
+{
+#if defined(RTS_HAVE_FFMPEG_VIDEO)
+	return true;
+#else
+	return false;
+#endif
 }
 
 bool appClientSize(int &width, int &height)

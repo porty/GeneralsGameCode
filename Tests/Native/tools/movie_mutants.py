@@ -27,6 +27,12 @@ build/movie-mutants. The retail installs are read (RTS_RETAIL_ZH_DIR, ...):
 set HOME, TMPDIR and the XDG directories to scratch ones before running.
 --engine adds the engine units' mutants (each links the W3D engine, 650 MB
 in a sanitizer tree, and runs minutes of tests).
+
+Batch 42b (the review fixes) adds m17-m25 (the loading screens' stepping
+and its hold, the restart's flush order, the close's flush, the wrap's
+paused sound, revision k, frameGoto's numbering), a07 (the OpenAL channel's
+paused FIFO) and p04 (the stepping chosen at open); m13, batch 42's
+"equivalent", is killed by the restarts test.
 """
 
 import argparse
@@ -60,6 +66,9 @@ SYNC = ['native_retail_movie_audio_sync']
 RETAIL = ['native_retail_zh_movies']
 OPENAL = ['native_openal_audio']
 W3D = ['native_retail_zh_w3d_movie', 'native_retail_zh_w3d_intro_skip']
+RESTARTS = ['native_retail_movie_restarts']	# (batch 42b)
+LOADSCREENS = ['native_retail_movie_loadscreens']
+CAMPAIGN = ['native_retail_zh_w3d_campaign']
 
 # name: (unit, [(old, new, count)], expected 'killed' / 'none', why, tests)
 MUTANTS = [
@@ -93,13 +102,33 @@ MUTANTS = [
     ('m12-no-sound-out', PLAY, [('const int taken = out ? out->queue(gen, pcmData, frames) : 0;', 'const int taken = 0;', 1)],
      'killed', 'the decoded sound never reaches the channel', FAST + SYNC + RETAIL),
     ('m13-stale-generation', PLAY, [('\t\tif (stop || generation != gen)\n\t\t{\n\t\t\tl.unlock();', '\t\tif (stop)\n\t\t{\n\t\t\tl.unlock();', 1)],
-     'none', 'a picture of the generation before a restart queued after it: the decoder waits for room in run() before it reads a packet, so '
-     'only a restart during one packet\'s decode reaches this check (a window the tests cannot hit on purpose; frameGoto back with the queue '
-     'full is tested and passes either way)', FAST),
+     'killed', 'a picture of the generation before a restart queued after it (a restart during a packet\'s decode: batch 42 took it for '
+     'equivalent; the review\'s frameGoto(0) at random moments, batch 42b\'s restarts test, shows a wrong frame)', RESTARTS),
     ('m14-frame-number', PLAY, [('\t\t\tif (at >= 0 && at < kMaxFrames)\n\t\t\t\tframeIndex = int(at);', '\t\t\tif (at >= 0 && at < kMaxFrames)\n\t\t\t\tframeIndex = int(at) + 1;', 1)],
      'killed', 'frames numbered one late', FAST + RETAIL),
     ('m15-audio-digest-skip', PLAY, [('\t\tpcmData += size_t(drop) * info.audioChannels;', '\t\tpcmData += size_t(drop);', 1)],
      'killed', 'frameGoto\'s skipped sound counted in samples, not frames (the channels shift)', FAST),
+    # (batch 42b) the review fixes
+    ('m17-exact-skips', PLAY, [('\telse if (m.started && m.stepping == Stepping::Clock)\n', '\telse if (m.started)\n', 1)],
+     'killed', 'Stepping::Exact skips late frames as Clock does (the loading screens miss their trigger frames)', LOADSCREENS + FAST),
+    ('m18-no-hold', PLAY, [('\t\tif (t - due <= kMaxLagMicros)\n\t\t\treturn;', '\t\tif (true)\n\t\t\treturn;', 1)],
+     'killed', 'Exact never holds the clock: the pictures fall behind the sound without bound', LOADSCREENS + FAST),
+    ('m19-no-release', PLAY, [('\t\tif (due < heldMedia)\n\t\t\treturn;', '\t\tif (true)\n\t\t\treturn;', 1)],
+     'killed', 'a held clock never goes on (the movie stops)', LOADSCREENS + FAST),
+    ('m20-hold-sound-plays', PLAY, [('\tconst bool want = held || gated;', '\tconst bool want = gated;', 1)],
+     'killed', 'the clock held but the sound not paused (out of step after the hold)', LOADSCREENS + FAST),
+    ('m21-flush-after-lock', PLAY, [('\t\tif (out)\n\t\t{\n\t\t\tout->setPaused(true);\n\t\t\tout->flush(gen);\n\t\t}\n\t}\n\twake.notify_all();\n',
+                                    '\t}\n\twake.notify_all();\n\tif (out)\n\t{\n\t\tout->setPaused(true);\n\t\tout->flush(generation);\n\t}\n', 1)],
+     'killed', 'the restart\'s flush after the lock (batch 42): the new generation\'s first sound refused', RESTARTS + SYNC),
+    ('m22-no-close-flush', PLAY, [('\tif (channel)\n\t\tchannel->flush(generation + 1);\n', '', 1)],
+     'killed', 'a closed movie\'s channel keeps playing what it holds', FAST + SYNC),
+    ('m23-no-gate', PLAY, [('\t\t\tout->setPaused(true);\n\t\t\tout->flush(gen);', '\t\t\tout->flush(gen);', 1),
+                           ('\toutPaused = out != nullptr;\n\tgated = true;', '\toutPaused = false;\n\tgated = false;', 1)],
+     'killed', 'after the wrap the sound plays without the engine asking for a frame (a paused window replays its opening\'s sound)', FAST + SYNC),
+    ('m24-no-revision-k', PLAY, [('std::strchr("bfghik", bytes[3])', 'std::strchr("bfghi", bytes[3])', 1)],
+     'killed', 'Bink revision k refused (the demuxer takes it)', FAST),
+    ('m25-goto-zero-based', PLAY, [('\tconst int64_t to = int64_t(frame) - 1;', '\tconst int64_t to = int64_t(frame);', 1)],
+     'killed', 'frameGoto numbered from 0 (Bink numbers from 1)', FAST),
     # --- OpenALAudioManager.cpp: the movie channel -------------------------
     ('a01-no-direct', AL, [('\t\t\talSourcei(m_source, AL_DIRECT_CHANNELS_SOFT, AL_TRUE);', '\t\t\t(void)0;', 1)],
      'none', 'equivalent on the tests\' stereo loopback output without HRTF (OpenAL Soft puts a stereo source\'s channels on the two '
@@ -112,6 +141,10 @@ MUTANTS = [
      'killed', 'closing the device leaves its movie channels with dead sources', OPENAL),
     ('a05-no-generation', AL, [('\t\tif (m_orphan || gen != m_gen || frames <= 0)', '\t\tif (m_orphan || frames <= 0)', 1)],
      'killed', 'a flushed generation\'s samples are taken', OPENAL),
+    ('a07-paused-stopped-queued', AL, [('\t\t\tif (state != AL_PAUSED && state != AL_PLAYING)\n\t\t\t\treturn;\n\t\t}\n\t\tALint processed = 0;',
+                                        '\t\t}\n\t\tALint processed = 0;', 1)],
+     'killed', 'paused after a flush, the FIFO moved onto the stopped source, whose queue counts as played: the restarted movie\'s sound lost '
+     '(batch 42b)', SYNC),
     ('a06-no-handle', AL, [('\treturn m_context ? static_cast<void *>(static_cast<rtsmovie::AudioDevice *>(this)) : nullptr;', '\treturn nullptr;', 1)],
      'killed', 'getHandleForBink null again (batch 26\'s blocker)', OPENAL),
     # --- the engine's player and factory (--engine) -------------------------
@@ -122,6 +155,9 @@ MUTANTS = [
      'killed', 'the buffer\'s format ignored', W3D),
     ('p03-no-audio', PLAYER, [('\t\t\t\t\tplayback->attachAudio(channel);', '\t\t\t\t\t(void)0;', 1)],
      'killed', 'the movie\'s channel opened but not given its sound', W3D),
+    ('p04-load-by-clock', PLAYER, [('\t\trecord.exact = TheGlobalData && TheGlobalData->m_loadScreenRender;', '\t\trecord.exact = false;', 1)],
+     'killed', 'a movie opened during a loading screen steps by the clock (late frames skipped: frame numbers the load screen acts on missed)',
+     CAMPAIGN),
     ('g01-bink', FACTORY, [('\t\treturn NEW NativeVideoPlayer;', '\t\treturn NEW BinkVideoPlayer;', 1)],
      'killed', 'the factory keeps BinkVideoPlayer (no movies natively)', W3D),
 ]

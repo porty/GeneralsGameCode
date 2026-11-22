@@ -198,9 +198,17 @@ if(TARGET rts_d3d8_shim)
   message(STATUS "Native TrueType tests: no Liberation fonts found (install ttf-liberation / fonts-liberation2); not registered")
   set(rts_native_test_fonts "")
  endif()
+ # The client's font search as a program (batch 41c, the review of 41b):
+ # tools/native_client.sh runs it to warn about a --font-dir the client takes
+ # nothing from (font_probe.cpp); the launcher's test runs it over crafted
+ # directories (native_client_launcher, its environment below).
+ add_executable(native_font_probe font_probe.cpp)
+ target_link_libraries(native_font_probe PRIVATE rts_d3d8_shim)
+ set_property(TEST native_client_launcher APPEND PROPERTY ENVIRONMENT "RTS_LAUNCHER_TEST_FONT_PROBE=$<TARGET_FILE:native_font_probe>")
  if(rts_native_test_fonts)
+  set_property(TEST native_client_launcher APPEND PROPERTY ENVIRONMENT "RTS_LAUNCHER_TEST_FONTS=${rts_native_test_fonts}")
   add_executable(native_d3d8_shim_truetype_test d3d8_shim_truetype.cpp)
-  target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim)
+  target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim stb)
   add_test(NAME native_d3d8_shim_truetype COMMAND sh -c "rm -rf \"$2\" && mkdir -p \"$2\" && exec \"$0\" \"$1\" \"$2\""
    $<TARGET_FILE:native_d3d8_shim_truetype_test> ${rts_native_test_fonts} ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_truetype)
   set_tests_properties(native_d3d8_shim_truetype PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
@@ -209,8 +217,24 @@ if(TARGET rts_d3d8_shim)
  else()
   set(rts_native_font_env "RTS_NATIVE_FONT=bitmap")
  endif()
- # The injection test's font search scenario over the same fonts.
- set_tests_properties(native_d3d8_shim_inject PROPERTIES ENVIRONMENT "${rts_native_font_env}")
+ # The injection test's font search scenario over the same fonts. (Exit 77:
+ # a scenario could not run here, the fresh-process one where the test cannot
+ # find its own file: skipped, batch 41c.)
+ set_tests_properties(native_d3d8_shim_inject PROPERTIES ENVIRONMENT "${rts_native_font_env}" SKIP_RETURN_CODE 77)
+ # The fresh-process scenario without /proc/self/exe (batch 41c, the review
+ # of 41b: it failed on macOS instead of finding the test another way or
+ # skipping): RTS_INJECT_TEST_NO_PROC_EXE makes the test pass over
+ # /proc/self/exe; run again through argv[0] (ctest names the program by its
+ # path), and skipped (exit 77, a SKIP line) when argv[0] names no path
+ # either (the program found through PATH).
+ add_test(NAME native_d3d8_shim_inject_fresh_argv0 COMMAND native_d3d8_shim_test --inject-fresh)
+ set_tests_properties(native_d3d8_shim_inject_fresh_argv0 PROPERTIES TIMEOUT 600 ENVIRONMENT "${rts_native_font_env};RTS_INJECT_TEST_NO_PROC_EXE=1"
+  FAIL_REGULAR_EXPRESSION "FAIL|SKIP|/proc/self/exe run again|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+ add_test(NAME native_d3d8_shim_inject_fresh_skip
+  COMMAND sh -c "PATH=\"$(dirname \"$0\"):$PATH\" native_d3d8_shim_test --inject-fresh > \"$1\" 2>&1; s=$?; cat \"$1\"; echo \"exit $s\"; [ $s -eq 77 ] && grep -q \"^SKIP CreateFontA's first font search in a fresh process: this test cannot run itself again (no /proc/self/exe, argv.0. .native_d3d8_shim_test. names no path)\" \"$1\""
+   $<TARGET_FILE:native_d3d8_shim_test> ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_inject_fresh_skip.log)
+ set_tests_properties(native_d3d8_shim_inject_fresh_skip PROPERTIES TIMEOUT 120 ENVIRONMENT "${rts_native_font_env};RTS_INJECT_TEST_NO_PROC_EXE=1"
+  FAIL_REGULAR_EXPRESSION "runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  # GDI's text metrics (batch 39b): tools/gdi_text_reference.cpp captures them
  # on Windows (Reference/gdi_text_windows.txt once captured; nothing here is
  # guessed from memory); built over the shim, it gives the shim's. The

@@ -52,6 +52,10 @@
 
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <fstream>
 #include <functional>
 #include <string>
@@ -59,6 +63,9 @@
 
 int runInjection();
 int runFreshFontInjection(size_t n);
+int runFreshFontScenario();
+void setInjectionSelf(const char *argv0);
+bool injectionSkipped();
 
 extern char **environ;
 
@@ -72,6 +79,36 @@ using alloc_inject::Injector;
 const HRESULT kEscaped = HRESULT(0x8badf00dL);
 
 int s_failed = 0;
+std::string s_argv0;			///< main's argv[0] (setInjectionSelf)
+bool s_freshSkipped = false;	///< freshFontScenario could not run the test again
+
+/// This program's file, to run it again: /proc/self/exe (Linux), the
+/// executable's path (macOS: _NSGetExecutablePath), else argv[0] when it
+/// names a path (made absolute at start); empty when none is known.
+/// RTS_INJECT_TEST_NO_PROC_EXE (tests of this function only) passes over
+/// /proc/self/exe as if it did not exist.
+std::string selfExecutable()
+{
+	if (!std::getenv("RTS_INJECT_TEST_NO_PROC_EXE") && std::filesystem::exists("/proc/self/exe"))
+		return "/proc/self/exe";
+#if defined(__APPLE__)
+	{
+		uint32_t size = 0;
+		_NSGetExecutablePath(nullptr, &size);
+		std::string path(size, '\0');
+		if (size > 0 && _NSGetExecutablePath(path.data(), &size) == 0)
+		{
+			path.resize(std::strlen(path.c_str()));
+			if (!path.empty())
+				return path;
+		}
+	}
+#endif
+	if (s_argv0.find('/') != std::string::npos && ::access(s_argv0.c_str(), X_OK) == 0)
+		return s_argv0;
+	return std::string();
+}
+
 
 template <typename F> HRESULT api(Injector &inj, F &&f)
 {
@@ -328,6 +365,66 @@ std::string gdiLeft(uint32_t before, std::string why)
 
 const HRESULT kAviMemory = HRESULT(0x80044067L);	// AVIERR_MEMORY
 
+/// The first search of a fresh process (batch 41b, the review: an
+/// allocation failure there escaped CreateFontA, and a failed file load kept
+/// the family the bitmap font's; the font scenarios reset a search already
+/// made, past its one-time state): the test run again for each allocation N,
+/// the Nth inside its first two CreateFontA calls (regular, bold) failing
+/// (runFreshFontInjection). Batch 41c (the review of 41b): the program run
+/// again as selfExecutable() finds it, not /proc/self/exe alone (none on
+/// macOS); a skip when it cannot be found.
+void freshFontScenario()
+{
+	size_t points = 0, broke = 0, firstBroke = 0;
+	std::string firstWhy;
+	const std::string self = selfExecutable();
+	const bool spawnable = !self.empty();
+	for (size_t n = 1; spawnable && n <= 4000; ++n)
+	{
+		const std::string arg = std::to_string(n);
+		char *argv[] = { const_cast<char *>("native_d3d8_shim_test"), const_cast<char *>("--inject-fresh-font"), const_cast<char *>(arg.c_str()),
+			nullptr };
+		pid_t pid = -1;
+		int status = -1;
+		if (posix_spawn(&pid, self.c_str(), nullptr, nullptr, argv, environ) != 0 || waitpid(pid, &status, 0) != pid)
+		{
+			firstWhy = "the test could not be run again";
+			++broke;
+			break;
+		}
+		if (WIFEXITED(status) && WEXITSTATUS(status) == 3)
+		{
+			points = n - 1;
+			break;
+		}
+		if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0) && broke++ == 0)
+		{
+			firstBroke = n;
+			firstWhy = WIFSIGNALED(status) ? "killed by signal " + std::to_string(WTERMSIG(status)) : "exit " + std::to_string(WEXITSTATUS(status));
+		}
+	}
+	if (!spawnable)
+	{
+		// (Counted as a skip of the whole test: exit 77 when nothing failed.)
+		std::printf("SKIP CreateFontA's first font search in a fresh process: this test cannot run itself again (no /proc/self/exe%s, "
+			"argv[0] \"%s\" names no path)\n",
+#if defined(__APPLE__)
+			", _NSGetExecutablePath failed",
+#else
+			"",
+#endif
+			s_argv0.c_str());
+		s_freshSkipped = true;
+		return;
+	}
+	const bool ok = broke == 0 && points > 0;
+	std::printf("%s CreateFontA's first font search in a fresh process (%s run again): %zu allocation(s), each failed in turn%s\n",
+		ok ? "ok  " : "FAIL", self.c_str(), points, broke ? (": " + std::to_string(broke) + " run(s) broke, first with allocation "
+			+ std::to_string(firstBroke) + " failing: " + firstWhy).c_str() : points == 0 ? ": no allocation to fail" : "");
+	if (!ok)
+		++s_failed;
+}
+
 void runWin32()
 {
 	run("d3d8shim::createWindow", [](Injector &inj) {
@@ -385,47 +482,8 @@ void runWin32()
 				d3d8shim::gdiFontSearchReset();
 				return gdiLeft(before, why);
 			});
-		// The first search of a fresh process (batch 41b, the review: an
-		// allocation failure there escaped CreateFontA, and a failed file
-		// load kept the family the bitmap font's; the scenarios above reset
-		// a search already made, past its one-time state): the test run again
-		// for each allocation N, the Nth inside its first two CreateFontA
-		// calls (regular, bold) failing (runFreshFontInjection).
-		{
-			size_t points = 0, broke = 0, firstBroke = 0;
-			std::string firstWhy;
-			const bool spawnable = std::filesystem::exists("/proc/self/exe");
-			for (size_t n = 1; spawnable && n <= 4000; ++n)
-			{
-				const std::string arg = std::to_string(n);
-				char *argv[] = { const_cast<char *>("native_d3d8_shim_test"), const_cast<char *>("--inject-fresh-font"), const_cast<char *>(arg.c_str()),
-					nullptr };
-				pid_t pid = -1;
-				int status = -1;
-				if (posix_spawn(&pid, "/proc/self/exe", nullptr, nullptr, argv, environ) != 0 || waitpid(pid, &status, 0) != pid)
-				{
-					firstWhy = "the test could not be run again";
-					++broke;
-					break;
-				}
-				if (WIFEXITED(status) && WEXITSTATUS(status) == 3)
-				{
-					points = n - 1;
-					break;
-				}
-				if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0) && broke++ == 0)
-				{
-					firstBroke = n;
-					firstWhy = WIFSIGNALED(status) ? "killed by signal " + std::to_string(WTERMSIG(status)) : "exit " + std::to_string(WEXITSTATUS(status));
-				}
-			}
-			const bool ok = spawnable && broke == 0 && points > 0;
-			std::printf("%s CreateFontA's first font search in a fresh process: %zu allocation(s), each failed in turn%s\n", ok ? "ok  " : "FAIL", points,
-				!spawnable ? ": no /proc/self/exe" : broke ? (": " + std::to_string(broke) + " run(s) broke, first with allocation " + std::to_string(firstBroke)
-					+ " failing: " + firstWhy).c_str() : points == 0 ? ": no allocation to fail" : "");
-			if (!ok)
-				++s_failed;
-		}
+		// The first search of a fresh process (batch 41b; freshFontScenario).
+		freshFontScenario();
 		// ExtTextOutW's TrueType glyphs (batch 41b, the review: a glyph
 		// stb_truetype could not build for want of memory was drawn blank and
 		// TRUE answered; the scanline of a window wider than 64 pixels was an
@@ -903,5 +961,35 @@ int runInjection()
 	runWin32();
 
 	std::printf("%s: %d injection scenario(s) failed\n", s_failed ? "FAIL" : "ok", s_failed);
+	return s_failed;
+}
+
+/// main's argv[0], made absolute when it names a relative path (the working
+/// directory may change later).
+void setInjectionSelf(const char *argv0)
+{
+	s_argv0 = argv0 ? argv0 : "";
+	if (s_argv0.find('/') != std::string::npos && s_argv0[0] != '/')
+	{
+		std::error_code ec;
+		const std::filesystem::path absolute = std::filesystem::absolute(s_argv0, ec);
+		if (!ec)
+			s_argv0 = absolute.string();
+	}
+}
+
+/// Whether a scenario was skipped (the fresh process one; nothing else is).
+bool injectionSkipped()
+{
+	return s_freshSkipped;
+}
+
+/// native_d3d8_shim_test --inject-fresh: the fresh-process scenario alone
+/// (its runs over RTS_NATIVE_FONT_DIR as the environment gives it).
+int runFreshFontScenario()
+{
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	freshFontScenario();
+	std::printf("%s: %d injection scenario(s) failed%s\n", s_failed ? "FAIL" : "ok", s_failed, s_freshSkipped ? ", one skipped" : "");
 	return s_failed;
 }

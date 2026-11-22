@@ -3213,7 +3213,9 @@ int main(int argc, char **argv)
 	int frameFailures = 0;
 	if ((engineFrames > 0 || introMode) && skirmish.empty() && replay.empty())
 	{
-		if (const char *display = std::getenv("RTS_W3D_DISPLAY"))
+		if (const char *sweep = std::getenv("RTS_W3D_DETAIL_SWEEP"))
+			frameFailures += w3dframe::checkDetailSweep(sweep);	// init mode: the detail level over many CPUs (batch 41c)
+		else if (const char *display = std::getenv("RTS_W3D_DISPLAY"))
 			frameFailures += w3dframe::checkDisplay(display);	// init mode: display modes and full screen (batch 43)
 		else if (introMode)
 			frameFailures += w3dframe::checkIntro(introMode);	// init mode with the intro: its movies to the main menu

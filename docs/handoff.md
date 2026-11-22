@@ -55,7 +55,7 @@ Liberation fonts found at run time, the native detail level, the arrow-key
 check made load-independent; on the worktree branch
 `t3/truetype-font-rasterization` from 74ae16ceb), with batch 41b (its review
 fixes by Fable 5.2 and Astra, on `t3/fix-41-reviews`), merged into this
-branch. Read
+branch, and batch 41c (the review fixes for 41b, on `t3/fix-41b-reviews`; not merged). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch

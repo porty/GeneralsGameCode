@@ -103,6 +103,18 @@ int checkMenu();
 /// Neither is read by the client: the hooks are the test driver's.
 void applyDetailHooks();
 
+/// The detail level a new install gets on many CPUs (batch 41c, the review of
+/// 41b; the driver's init mode with RTS_W3D_DETAIL_SWEEP, after its frames):
+/// for each entry of LIST ("VENDOR:SIGNATURE:CLASS,...", CLASS cpudetect's
+/// expected one: P3, P4, K7 or XX) the CPU classed again under that
+/// signature (the cpudetect shadow's test hook), then for clocks of 0 to
+/// 2400 MHz and the measured one, on a GPU's renderer and on llvmpipe, a new
+/// GameLODManager's recommendation (its own init over the retail INI files,
+/// Options.ini without a level): High on the GPU, Low on llvmpipe, the clock
+/// at least 3000 MHz and not "really low". The real CPU and the hooks the
+/// environment set afterwards. Returns the failures.
+int checkDetailSweep(const char *list);
+
 /// From the main menu into a match and out again (w3d_match.cpp; the
 /// driver's init mode with RTS_W3D_MATCH=skirmish, batch 39), by pushed SDL
 /// events at the engine's window objects: SOLO PLAY, SKIRMISH, START (human

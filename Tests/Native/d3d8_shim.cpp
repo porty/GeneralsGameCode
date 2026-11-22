@@ -55,6 +55,9 @@
 // every creation path in turn.
 int runInjection();
 int runFreshFontInjection(size_t n);
+int runFreshFontScenario();
+void setInjectionSelf(const char *argv0);
+bool injectionSkipped();
 
 namespace
 {
@@ -3490,6 +3493,7 @@ int shaderTool(const std::string &mode, const std::string &path)
 
 int main(int argc, char **argv)
 {
+	setInjectionSelf(argc > 0 ? argv[0] : nullptr);
 	if (argc == 3 && (std::string(argv[1]) == "--assemble" || std::string(argv[1]) == "--validate"))
 		return shaderTool(argv[1], argv[2]);
 	// One run of the injection's fresh-process font scenario (d3d8_shim_inject.cpp).
@@ -3544,11 +3548,20 @@ int main(int argc, char **argv)
 		runWrapperSequence();
 	else if (mode == "--inject")
 		s_failures += runInjection();
+	else if (mode == "--inject-fresh")
+		s_failures += runFreshFontScenario();
 	else
 	{
-		std::printf("usage: native_d3d8_shim_test --unit | --composite --golden FILE | --wrapper | --inject\n");
+		std::printf("usage: native_d3d8_shim_test --unit | --composite --golden FILE | --wrapper | --inject | --inject-fresh\n");
 		return 2;
 	}
 	std::printf("%s: %d failure(s)\n", s_failures ? "FAIL" : "ok", s_failures);
+	// A scenario that could not run (the fresh-process one where this program
+	// cannot find itself, batch 41c): the test is skipped, not passed.
+	if (s_failures == 0 && (mode == "--inject" || mode == "--inject-fresh") && injectionSkipped())
+	{
+		std::printf("SKIP: a scenario could not run here (above)\n");
+		return 77;
+	}
 	return s_failures ? 1 : 0;
 }

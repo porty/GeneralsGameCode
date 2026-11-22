@@ -50,16 +50,21 @@
 // Font files are mapped read-only once and stay mapped for the process's
 // lifetime; faces are immutable once loaded. Lookups take a mutex of their
 // own: safe from any thread (the engine builds glyphs on its main thread).
-// stb_truetype checks no offsets itself, so everything it reads is checked
-// against the file's size before it is handed the file: the table
-// directory, the metrics tables, the glyph locations, the character map it
-// picks (batch 41b: its subtable and the structures stbtt_FindGlyphIndex
-// walks, formats 0, 4, 6, 12 and 13, format 4's search header as the
-// specification derives it; another format refuses the file) and every
-// glyph's outline (batch 41b: a simple glyph's points and contours as
-// stb_truetype walks them, a composite's records, at most 8 levels of
-// components without a cycle, their vertices inside stb_truetype's 16 bits,
-// at most 2^20 vertices). A refused file is passed over for the chain's next
+// stb_truetype checks no offsets itself, so everything the shim has it read
+// (stbtt_InitFont, FindGlyphIndex, GetGlyphHMetrics, GetGlyphBitmapBox,
+// GetGlyphShape, Rasterize; never its kerning, CFF or SVG code) is checked
+// against the file's size before it is handed the file: the table directory
+// (each table it uses inside the file and after the directory, glyf not
+// empty, no CFF or CFF2 table: batch 41c, a glyf at offset 0 had sent
+// stb_truetype to an unchecked CFF table), the metrics tables, the glyph
+// locations, the character map it picks (batch 41b: its subtable and the
+// structures stbtt_FindGlyphIndex walks, formats 0, 4, 6, 12 and 13, format
+// 4's search header as the specification derives it; another format
+// refuses the file) and every glyph's outline (batch 41b: a simple glyph's
+// points and contours as stb_truetype walks them, a composite's records, at
+// most 8 levels of components counted whatever each holds and without a
+// cycle, at most 4096 outlines expanded with repeats, their vertices inside
+// stb_truetype's 16 bits, at most 2^20 vertices; batch 41c). A refused file is passed over for the chain's next
 // name; a damaged glyph of a file otherwise fine is drawn as .notdef. Only
 // files in the directories above are read (fonts the system or the user
 // installed; one bad file in ~/.fonts must not stop the client: it is
@@ -116,9 +121,12 @@ struct Face
 	/// The part of GLYPH's coverage (8 bits a pixel) from (X0, Y0) to
 	/// (X0 + W, Y0 + H), in the box's coordinates, into OUT (W x H, zeroed by
 	/// the caller): stb_truetype's antialiased rasterizer, unhinted, in
-	/// tiles on a grid fixed by the glyph's box (batch 41b), so the same
-	/// pixels whatever part is asked for. False when stb_truetype's memory
-	/// could not be had (OUT then incomplete).
+	/// columns of 64 pixels on a grid fixed by the glyph's box (batch 41b,
+	/// 41c), so the same pixels whatever part is asked for: a glyph at most
+	/// 64 pixels wide (and 4096 tall, its box not starting at the baseline
+	/// row) exactly stbtt_MakeGlyphBitmapSubpixel's, a wider one within one
+	/// coverage level of it. False when memory could not be had (OUT then
+	/// incomplete).
 	bool rasterize(int glyph, double sx, double sy, int x0, int y0, int w, int h, uint8_t *out) const;
 };
 

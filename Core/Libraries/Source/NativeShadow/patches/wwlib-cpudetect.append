@@ -171,3 +171,50 @@ void Native_Init_Memory(unsigned long long &totalPhysical, unsigned long long &a
 		totalVirtual = (unsigned long long)limit.rlim_cur;
 	availableVirtual = totalVirtual;
 }
+
+// native shadow (batch 41c, the review of batch 41b): a CPU signature for
+// tests only. cpudetect classes a CPU by its vendor (CPUID leaf 0) and by
+// the family and model nibbles of its signature (leaf 1's EAX; only the low
+// model nibble: Init_Intel_Processor_Type), which the native detail level's
+// tests need to vary (Tests/Native/Headless, RTS_W3D_DETAIL_SWEEP). Off until
+// the test driver calls rtsNativeCpuTestSignature; nothing in the client
+// does. While on, CPUDetectClass::CPUID answers leaf 0 with VENDOR (the
+// highest leaf the real one's) and leaf 1 with SIGNATURE in EAX (the real
+// EBX, ECX and EDX); every other leaf is the real CPU's.
+static bool s_rtsTestCpuid = false;
+static char s_rtsTestVendor[13] = {};
+static unsigned s_rtsTestSignature = 0;
+
+bool rtsNativeCpuTestCpuid(unsigned &eax, unsigned &ebx, unsigned &ecx, unsigned &edx, unsigned leaf)
+{
+	if (!s_rtsTestCpuid || leaf > 1)
+		return false;
+	unsigned int regs[4] = { 1, 0, 0, 0 };
+	if (CPUDetectClass::Has_CPUID_Instruction())
+		cpuid(regs, leaf);
+	if (leaf == 0)
+	{
+		memcpy(&regs[1], &s_rtsTestVendor[0], 4);
+		memcpy(&regs[3], &s_rtsTestVendor[4], 4);
+		memcpy(&regs[2], &s_rtsTestVendor[8], 4);
+	}
+	else
+		regs[0] = s_rtsTestSignature;
+	eax = regs[0];
+	ebx = regs[1];
+	ecx = regs[2];
+	edx = regs[3];
+	return true;
+}
+
+// The CPU classed again as VENDOR (12 characters, "GenuineIntel") with
+// SIGNATURE; null: the real CPU again. Tests only (the W3D test driver).
+void rtsNativeCpuTestSignature(const char *vendor, unsigned signature)
+{
+	s_rtsTestCpuid = vendor != nullptr;
+	memset(s_rtsTestVendor, 0, sizeof(s_rtsTestVendor));
+	if (vendor)
+		strncpy(s_rtsTestVendor, vendor, 12);
+	s_rtsTestSignature = signature;
+	CPUDetectInitClass::rtsNativeReclassify();
+}

@@ -38,7 +38,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   RTS_W3D_MATCH_DROP RTS_W3D_MATCH_STOP_ON_FAILURE RTS_W3D_MATCH_LOCKSTEP RTS_W3D_MATCH_CLIENT_FRAMES RTS_W3D_MATCH_FIRST_FRAME
   RTS_W3D_MATCH_CRC_FILE RTS_W3D_MATCH_WINDOW RTS_W3D_OPTIONS_INI RTS_W3D_SHOWN_WINDOW RTS_W3D_MINIMIZE_AT RTS_W3D_FRAME_REFERENCE
   RTS_W3D_FRAME_HIDE_CONTROL_BAR RTS_W3D_UI_WAIT_SECONDS RTS_W3D_UI_WAIT_FRAMES RTS_NATIVE_FONT_DIR RTS_NATIVE_FONT
-  RTS_W3D_TEST_GPU_RENDERER RTS_W3D_TEST_CPU_MHZ RTS_W3D_MATCH_DETAIL
+  RTS_W3D_TEST_GPU_RENDERER RTS_W3D_TEST_CPU_MHZ RTS_W3D_MATCH_DETAIL RTS_W3D_DETAIL_SWEEP
   # (batch 39c, the review of 39b) The GL driver's choice (w3d_frame.cpp's
   # createWindow: set, the environment's video driver), and what else the
   # engine, the device layer and the driver read (tools/w3d_env_pinned.py
@@ -144,6 +144,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # (Exported symbols: the fatal-signal report's backtrace names functions.
   # Only the C++ ones, batch 39b: client_exports.map.)
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)
+  # (The launcher's --font-dir check runs the client's font search: font_probe.cpp.)
+  add_dependencies(native_client_${game} native_font_probe)
   target_link_options(native_client_${game} PRIVATE
    "-Wl,--version-script=${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map")
   set_property(TARGET native_client_${game} APPEND PROPERTY LINK_DEPENDS
@@ -279,6 +281,32 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_tests_properties(native_retail_${game}_w3d_menu_gpu PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   rts_w3d_test_env(native_retail_${game}_w3d_menu_gpu "${rts_test_gpu}" RTS_W3D_TEST_CPU_MHZ=${rts_test_clock})
+  # The detail level over many CPUs (batch 41c, the review of 41b: CPUs
+  # cpudetect classes by its low model nibble kept their measured clock, so
+  # an Alder Lake or Sandy Bridge with a TSC under 1316 MHz got Low on a GPU):
+  # after the init mode's frames, each signature below classed by the
+  # cpudetect shadow's test hook (vendor, CPUID leaf 1's EAX, the class
+  # cpudetect must give), then GameLOD's recommendation for a new install
+  # with clocks 0 to 2400 MHz and the measured one, on a GPU's renderer and
+  # on llvmpipe (Headless/w3d_input.cpp, checkDetailSweep). Intel family 6
+  # models ending in 7, A or B classed as Pentium III: 0x90672 Alder Lake-S,
+  # 0xB06A2 Raptor Lake-P, 0xA06A4 Meteor Lake, 0x606A6 Ice Lake-SP,
+  # 0x206A7 Sandy Bridge, 0x306A9 Ivy Bridge, 0xB0671 Raptor Lake-S;
+  # base family 0xF as Pentium 4: 0xF43 Prescott (64-bit); unclassified:
+  # 0x506E3 Skylake, 0x906EA Coffee Lake, 0x806C1 Tiger Lake, 0xB06F2,
+  # 0xC0662, 0x306C3 Haswell; AMD: 0xA20F12 Zen 3, 0xB40F40 Zen 5 (family
+  # 0xF and later: unclassified), 0x681 an Athlon (K7).
+  set(rts_detail_cpus GenuineIntel:0x90672:P3 GenuineIntel:0xB06A2:P3 GenuineIntel:0xA06A4:P3 GenuineIntel:0x606A6:P3
+   GenuineIntel:0x206A7:P3 GenuineIntel:0x306A9:P3 GenuineIntel:0xB0671:P3 GenuineIntel:0xF43:P4 GenuineIntel:0x506E3:XX
+   GenuineIntel:0x906EA:XX GenuineIntel:0x806C1:XX GenuineIntel:0xB06F2:XX GenuineIntel:0xC0662:XX GenuineIntel:0x306C3:XX
+   AuthenticAMD:0xA20F12:XX AuthenticAMD:0xB40F40:XX AuthenticAMD:0x681:K7)
+  string(REPLACE ";" "," rts_detail_cpus "${rts_detail_cpus}")
+  add_test(NAME native_retail_${game}_w3d_detail_cpus
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_detail_cpus init --frames 2)
+  set_tests_properties(native_retail_${game}_w3d_detail_cpus PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_w3d_client_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  rts_w3d_test_env(native_retail_${game}_w3d_detail_cpus RTS_W3D_DETAIL_SWEEP=${rts_detail_cpus})
   # From the main menu into a skirmish and out again (batch 39;
   # Headless/w3d_match.cpp, checkMatch): the init mode, then SOLO PLAY,
   # SKIRMISH, the setup's factions, start positions and seed (batch 39b: one

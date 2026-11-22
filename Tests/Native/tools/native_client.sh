@@ -29,7 +29,8 @@
 #                       HOME's fonts, then $XDG_DATA_DIRS' (/usr/share/fonts));
 #                       relative ones from the current directory (made
 #                       absolute before the client starts in the install), a
-#                       warning for one without a .ttf file
+#                       warning for one the client takes no font from (its
+#                       own search: BUILD_DIR's native_font_probe)
 #   --font bitmap       the shim's built-in bitmap font for all text
 #                       (RTS_NATIVE_FONT)
 #   --movies off        no movies (RTS_NATIVE_VIDEO=off: the intro and the
@@ -138,11 +139,17 @@ for n in "$frames" "$shot"; do
 done
 # --font-dir's directories made absolute here (batch 41b, the review: the
 # client runs in the install, -setCwd and bwrap's --chdir, so a relative one
-# named a directory of the install), each warned about when it holds no font
-# file the client could use (*.ttf, any case, six directories deep as the
-# search goes).
+# named a directory of the install), each warned about when the client would
+# take no font from it. Batch 41c (the review of 41b: a find of the script's
+# own disagreed with the client's search, which follows links, skips hidden
+# directories and knows only its file names): the client's own search
+# answers, BUILD_DIR's native_font_probe (Tests/Native/font_probe.cpp, built
+# with the client) run over each directory alone, then over the whole list
+# (the faces it gives printed; Arial without a file warned about).
+probe=$build/Tests/Native/native_font_probe
 if [ -n "$fontdir" ]; then
 	command -v realpath > /dev/null 2>&1 || { echo "native_client.sh: needs realpath (coreutils)"; exit 2; }
+	[ -x "$probe" ] || echo "native_client.sh: warning: no $probe (build native_font_probe): --font-dir not checked"
 	resolved=
 	rest=$fontdir:
 	while [ -n "$rest" ]; do
@@ -152,13 +159,20 @@ if [ -n "$fontdir" ]; then
 		a=$(realpath -m -- "$d") || { echo "native_client.sh: --font-dir: $d cannot be resolved"; exit 2; }
 		if [ ! -d "$a" ]; then
 			echo "native_client.sh: warning: --font-dir $d ($a) is no directory: no font from it"
-		elif [ -z "$(find "$a" -maxdepth 7 -iname '*.ttf' -print 2> /dev/null | head -n 1)" ]; then
-			echo "native_client.sh: warning: --font-dir $d ($a) holds no .ttf file: no font from it"
+		elif [ -x "$probe" ] && ! RTS_NATIVE_FONT_DIR=$a RTS_NATIVE_FONT= "$probe" 2> /dev/null | grep -q '^font: .*: /'; then
+			echo "native_client.sh: warning: --font-dir $d ($a) holds no font the client uses (Arial, Times New Roman, Courier New or" \
+				"Tahoma by their Windows file names, or the Liberation or Croscore fonts; hidden directories are skipped): no font from it"
 		fi
 		resolved=${resolved:+$resolved:}$a
 	done
 	fontdir=$resolved
 	[ -n "$fontdir" ] || { echo "native_client.sh: --font-dir names no directory"; exit 2; }
+	if [ -x "$probe" ]; then
+		faces=$(RTS_NATIVE_FONT_DIR=$fontdir RTS_NATIVE_FONT=$font "$probe" 2> /dev/null)
+		printf '%s\n' "$faces" | sed -n 's/^font: /native_client.sh: --font-dir: /p'
+		printf '%s\n' "$faces" | grep -q '^font: Arial 400: /' || [ "$font" = bitmap ] ||
+			echo "native_client.sh: warning: --font-dir gives Arial no file: the client's text in the bitmap font"
+	fi
 fi
 
 # Output paths from the environment: refused (the game must write only into

@@ -164,8 +164,12 @@ uint16_t u16(const uint8_t *p) { return uint16_t(p[0] << 8 | p[1]); }
 int16_t s16(const uint8_t *p) { return int16_t(u16(p)); }
 uint32_t u32(const uint8_t *p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
-/// A table of the file at DATA (SIZE bytes): its offset and length, both
-/// inside the file; false when absent.
+/// A table of the file at DATA (SIZE bytes, its table directory inside it):
+/// its offset and length, the table inside the file and after the
+/// directory; false when absent (the first entry with TAG counts, as for
+/// stb_truetype). Batch 41c (the review of 41b): an offset of 0 passed, and
+/// stb_truetype takes a table at offset 0 for none (a glyf there sent it to
+/// the CFF outlines, which nothing had checked).
 bool table(const uint8_t *data, size_t size, const char *tag, uint32_t &offset, uint32_t &length)
 {
 	const uint16_t n = u16(data + 4);
@@ -176,8 +180,18 @@ bool table(const uint8_t *data, size_t size, const char *tag, uint32_t &offset, 
 			continue;
 		offset = u32(e + 8);
 		length = u32(e + 12);
-		return uint64_t(offset) + length <= size;
+		return offset >= 12 + 16 * uint64_t(n) && uint64_t(offset) + length <= size;
 	}
+	return false;
+}
+
+/// Whether the file's table directory names TAG at all.
+bool hasTable(const uint8_t *data, const char *tag)
+{
+	const uint16_t n = u16(data + 4);
+	for (uint32_t i = 0; i < n; ++i)
+		if (std::memcmp(data + 12 + 16 * size_t(i), tag, 4) == 0)
+			return true;
 	return false;
 }
 
@@ -267,11 +281,20 @@ bool cmapUsable(const uint8_t *data, size_t size, uint32_t cmap, uint32_t cmapLe
 }
 
 /// The most composite levels a glyph may have (real fonts use one or two;
-/// stb_truetype recurses once per level) and the most vertices it may expand
-/// to (stb_truetype's allocations for it, and the rasterizer's work).
+/// stb_truetype recurses once per level, whatever a component holds: batch
+/// 41c, the review of 41b, a chain of composites ending in an empty glyph
+/// had been counted as no levels), the most outlines stb_truetype may expand
+/// for it (one stbtt_GetGlyphShape call each: the glyph itself and every
+/// component, repeats counted, so that components referring to the same
+/// glyph many times cannot make the work exponential while adding no
+/// vertices), and the most vertices it may expand to (stb_truetype's
+/// allocations for it, and the rasterizer's work).
 constexpr int MAX_COMPONENT_DEPTH = 8;
-/// The rasterizer's tile (Face::rasterize): stb_truetype's stack scanline's width.
+constexpr uint32_t MAX_GLYPH_EXPANSIONS = 4096;
+/// The rasterizer's column width (Face::rasterize): stb_truetype's stack scanline's.
 constexpr int TILE = 64;
+/// The rows of a column rasterized in one call (Face::rasterize).
+constexpr int64_t TILE_ROWS = 4096;
 constexpr uint64_t MAX_GLYPH_VERTICES = uint64_t(1) << 20;
 /// The coordinates a composite may place its components' vertices at
 /// (stb_truetype stores them as 16 bits, through a float: beyond those a
@@ -283,7 +306,11 @@ constexpr double MAX_COORDINATE = 32000.0;
 /// stb_truetype walks them (it reads the point after a contour's off-curve
 /// first point), a composite's records with offsets (stb_truetype asserts on
 /// matching points), its components' levels bounded and acyclic, their
-/// vertices inside 16 bits once placed, the expansion bounded.
+/// vertices inside 16 bits once placed, the expansion bounded (levels,
+/// outlines expanded and vertices). Each glyph's facts are worked out once
+/// (batch 41c: also when it is first met as another's component, so a
+/// verdict never depends on the path it was reached by), by a walk with a
+/// stack of its own (a chain of 65535 composites does not recurse).
 class GlyphCheck
 {
 public:
@@ -296,7 +323,7 @@ public:
 	{
 		std::vector<uint8_t> usable(size_t(m_glyphs), 0);
 		for (int g = 0; g < m_glyphs; ++g)
-			usable[size_t(g)] = check(g, 0) ? 1 : 0;
+			usable[size_t(g)] = check(g) ? 1 : 0;
 		return usable;
 	}
 
@@ -305,9 +332,20 @@ private:
 	struct Facts
 	{
 		State state = Unknown;
-		uint8_t height = 0;			///< composite levels below it
+		uint8_t height = 0;			///< composite levels below it (stb_truetype's recursion)
+		uint32_t expansions = 0;	///< the outlines stb_truetype expands for it, itself included
 		uint64_t vertices = 0;		///< stb_truetype's vertex count (its allocation's)
 		double x0 = 0, y0 = 0, x1 = 0, y1 = 0;	///< its vertices' coordinates (the origin included)
+	};
+	/// A composite being walked: its next record at P (before END), and the
+	/// component (CHILD, placed by M) whose facts are awaited.
+	struct Frame
+	{
+		int glyph;
+		uint64_t p, end;
+		bool more = true;
+		int child = -1;
+		double m[6] = { 1, 0, 0, 1, 0, 0 };
 	};
 
 	/// Glyph G's bytes (stbtt__GetGlyfOffset; equal ends: empty).
@@ -318,24 +356,150 @@ private:
 		end = m_glyf + (m_locaFormat ? u32(l + 4 * size_t(g) + 4) : 2 * uint64_t(u16(l + 2 * size_t(g) + 2)));
 	}
 
-	bool check(int g, int depth)
+	/// Starts glyph G's facts: an empty or simple glyph (or a bad header) is
+	/// decided at once; a composite is pushed to be walked.
+	void begin(int g)
 	{
 		Facts &f = m_facts[size_t(g)];
-		if (f.state == Good || f.state == Bad)
-			return f.state == Good;
-		if (f.state == Visiting || depth > MAX_COMPONENT_DEPTH)
-			return false;	// a cycle, or a chain too deep (this path's verdict only)
+		f = Facts();
+		f.expansions = 1;
 		uint64_t start = 0, end = 0;
 		bytes(g, start, end);
-		bool ok = true;
-		if (end > start)
+		if (end <= start)
+			f.state = Good;	// empty: stb_truetype gives it no vertices
+		else if (end - start < 10)
+			f.state = Bad;
+		else if (int16_t(u16(m_data + start)) >= 0)
+			f.state = simple(f, start, end) ? Good : Bad;
+		else
 		{
 			f.state = Visiting;
-			ok = end - start >= 10 && (int16_t(u16(m_data + start)) >= 0 ? simple(f, start, end) : composite(f, start, end, depth));
+			Frame frame;
+			frame.glyph = g;
+			frame.p = start + 10;
+			frame.end = end;
+			m_stack.push_back(frame);
 		}
-		// (Facts is a reference into m_facts, which never grows.)
-		f.state = ok ? Good : Bad;
-		return ok;
+	}
+
+	bool check(int root)
+	{
+		if (m_facts[size_t(root)].state == Unknown)
+		{
+			m_stack.clear();
+			begin(root);
+			while (!m_stack.empty())
+			{
+				const size_t top = m_stack.size() - 1;
+				Facts &f = m_facts[size_t(m_stack[top].glyph)];
+				bool ok = true;
+				if (m_stack[top].child >= 0)
+				{
+					// The component's facts are known: added to the composite's.
+					const Facts &c = m_facts[size_t(m_stack[top].child)];
+					ok = c.state == Good && add(f, c, m_stack[top].m);
+					m_stack[top].child = -1;
+				}
+				if (ok && !m_stack[top].more)
+				{
+					f.state = Good;
+					m_stack.pop_back();
+					continue;
+				}
+				int child = -1;
+				ok = ok && next(m_stack[top], f, child);
+				if (!ok)
+				{
+					// (Its composites, up the stack, fail through it.)
+					f.state = Bad;
+					m_stack.pop_back();
+					continue;
+				}
+				if (child < 0)
+					continue;	// a component past the font's glyphs: counted, no vertices
+				const State cs = m_facts[size_t(child)].state;
+				if (cs == Visiting)
+				{
+					f.state = Bad;	// a cycle
+					m_stack.pop_back();
+					continue;
+				}
+				m_stack[top].child = child;
+				if (cs == Unknown)
+					begin(child);	// (may push: m_stack[top] is not kept across it)
+			}
+		}
+		return m_facts[size_t(root)].state == Good;
+	}
+
+	/// The composite's next record into FRAME (its placement) and CHILD (-1:
+	/// a glyph the font does not have, which stb_truetype expands to nothing).
+	bool next(Frame &frame, Facts &f, int &child)
+	{
+		const uint8_t *d = m_data;
+		uint64_t p = frame.p;
+		if (p + 4 > frame.end)
+			return false;
+		const unsigned flags = u16(d + p), index = u16(d + p + 2);
+		p += 4;
+		if (!(flags & 2))
+			return false;	// placed by matching points: stb_truetype asserts (and misreads)
+		double *m = frame.m;
+		m[0] = 1, m[1] = 0, m[2] = 0, m[3] = 1;
+		const uint64_t args = (flags & 1) ? 4 : 2;
+		const uint64_t scale = (flags & 8) ? 2 : (flags & 0x40) ? 4 : (flags & 0x80) ? 8 : 0;
+		if (p + args + scale > frame.end)
+			return false;
+		if (flags & 1)
+			m[4] = int16_t(u16(d + p)), m[5] = int16_t(u16(d + p + 2));
+		else
+			m[4] = int8_t(d[p]), m[5] = int8_t(d[p + 1]);
+		p += args;
+		const auto f2dot14 = [&](uint64_t at) { return double(float(int16_t(u16(d + at))) / 16384.0f); };
+		if (flags & 8)
+			m[0] = m[3] = f2dot14(p);
+		else if (flags & 0x40)
+			m[0] = f2dot14(p), m[3] = f2dot14(p + 2);
+		else if (flags & 0x80)
+			m[0] = f2dot14(p), m[1] = f2dot14(p + 2), m[2] = f2dot14(p + 4), m[3] = f2dot14(p + 6);
+		p += scale;
+		frame.p = p;
+		frame.more = (flags & 0x20) != 0;
+		// stb_truetype expands every component, one level down, whatever it holds.
+		f.height = uint8_t(std::max<int>(f.height, 1));
+		if (int(index) >= m_glyphs)
+		{
+			child = -1;
+			return ++f.expansions <= MAX_GLYPH_EXPANSIONS;
+		}
+		child = int(index);
+		return true;
+	}
+
+	/// Component C, placed by M, added to composite F.
+	static bool add(Facts &f, const Facts &c, const double *m)
+	{
+		f.height = uint8_t(std::max<int>(f.height, int(c.height) + 1));
+		f.expansions += c.expansions;	// (both at most MAX_GLYPH_EXPANSIONS: no overflow)
+		if (f.height > MAX_COMPONENT_DEPTH || f.expansions > MAX_GLYPH_EXPANSIONS)
+			return false;
+		if (c.vertices == 0)
+			return true;
+		f.vertices += c.vertices;
+		if (f.vertices > MAX_GLYPH_VERTICES)
+			return false;
+		// stb_truetype's placement: x' = |(a, b)| (a x + c y + e), y' = |(c, d)| (b x + d y + f).
+		const double sx = std::sqrt(m[0] * m[0] + m[1] * m[1]), sy = std::sqrt(m[2] * m[2] + m[3] * m[3]);
+		for (const double x : { c.x0, c.x1 })
+			for (const double y : { c.y0, c.y1 })
+			{
+				const double px = sx * (m[0] * x + m[2] * y + m[4]), py = sy * (m[1] * x + m[3] * y + m[5]);
+				if (!(std::fabs(px) <= MAX_COORDINATE && std::fabs(py) <= MAX_COORDINATE))
+					return false;
+				f.x0 = std::min(f.x0, std::floor(px)), f.x1 = std::max(f.x1, std::ceil(px));
+				f.y0 = std::min(f.y0, std::floor(py)), f.y1 = std::max(f.y1, std::ceil(py));
+			}
+		return true;
 	}
 
 	bool simple(Facts &f, uint64_t start, uint64_t end)
@@ -423,72 +587,12 @@ private:
 		return true;
 	}
 
-	bool composite(Facts &f, uint64_t start, uint64_t end, int depth)
-	{
-		const uint8_t *d = m_data;
-		uint64_t p = start + 10;
-		f.x0 = f.y0 = f.x1 = f.y1 = 0;
-		f.vertices = 0;
-		int height = 0;
-		for (bool more = true; more;)
-		{
-			if (p + 4 > end)
-				return false;
-			const unsigned flags = u16(d + p), child = u16(d + p + 2);
-			p += 4;
-			if (!(flags & 2))
-				return false;	// placed by matching points: stb_truetype asserts (and misreads)
-			double m[6] = { 1, 0, 0, 1, 0, 0 };
-			const uint64_t args = (flags & 1) ? 4 : 2;
-			const uint64_t scale = (flags & 8) ? 2 : (flags & 0x40) ? 4 : (flags & 0x80) ? 8 : 0;
-			if (p + args + scale > end)
-				return false;
-			if (flags & 1)
-				m[4] = int16_t(u16(d + p)), m[5] = int16_t(u16(d + p + 2));
-			else
-				m[4] = int8_t(d[p]), m[5] = int8_t(d[p + 1]);
-			p += args;
-			const auto f2dot14 = [&](uint64_t at) { return double(float(int16_t(u16(d + at))) / 16384.0f); };
-			if (flags & 8)
-				m[0] = m[3] = f2dot14(p);
-			else if (flags & 0x40)
-				m[0] = f2dot14(p), m[3] = f2dot14(p + 2);
-			else if (flags & 0x80)
-				m[0] = f2dot14(p), m[1] = f2dot14(p + 2), m[2] = f2dot14(p + 4), m[3] = f2dot14(p + 6);
-			p += scale;
-			more = (flags & 0x20) != 0;
-			if (int(child) >= m_glyphs)
-				continue;	// stb_truetype gives it no vertices
-			if (!check(int(child), depth + 1))
-				return false;
-			const Facts &c = m_facts[child];
-			if (c.vertices == 0)
-				continue;
-			height = std::max(height, int(c.height) + 1);
-			f.vertices += c.vertices;
-			if (height > MAX_COMPONENT_DEPTH || f.vertices > MAX_GLYPH_VERTICES)
-				return false;
-			// stb_truetype's placement: x' = |(a, b)| (a x + c y + e), y' = |(c, d)| (b x + d y + f).
-			const double sx = std::sqrt(m[0] * m[0] + m[1] * m[1]), sy = std::sqrt(m[2] * m[2] + m[3] * m[3]);
-			for (const double x : { c.x0, c.x1 })
-				for (const double y : { c.y0, c.y1 })
-				{
-					const double px = sx * (m[0] * x + m[2] * y + m[4]), py = sy * (m[1] * x + m[3] * y + m[5]);
-					if (!(std::fabs(px) <= MAX_COORDINATE && std::fabs(py) <= MAX_COORDINATE))
-						return false;
-					f.x0 = std::min(f.x0, std::floor(px)), f.x1 = std::max(f.x1, std::ceil(px));
-					f.y0 = std::min(f.y0, std::floor(py)), f.y1 = std::max(f.y1, std::ceil(py));
-				}
-		}
-		f.height = uint8_t(height);
-		return true;
-	}
-
 	const uint8_t *m_data;
 	uint64_t m_glyf, m_loca;
 	int m_locaFormat, m_glyphs;
 	std::vector<Facts> m_facts;
 	std::vector<uint8_t> m_flags;
+	std::vector<Frame> m_stack;
 };
 
 /// The file at PATH mapped and checked into OUT; NAME is the chain entry it
@@ -524,13 +628,16 @@ LoadResult load(const std::string &path, const char *name, Family family, Loaded
 	uint32_t loca = 0, locaLen = 0, glyf = 0, glyfLen = 0, os2 = 0, os2Len = 0, post = 0, postLen = 0;
 	const uint32_t version = u32(data);
 	// TrueType outlines only (glyf and loca; no CFF, no collections): every
-	// file the chains name is one.
-	if ((version == 0x00010000 || version == 0x74727565) && 12 + 16 * size_t(u16(data + 4)) <= size)
+	// file the chains name is one. A file with a CFF or CFF2 table besides is
+	// refused (batch 41c: stb_truetype reads CFF outlines unchecked whenever
+	// it finds no glyf), and glyf must hold something.
+	if ((version == 0x00010000 || version == 0x74727565) && 12 + 16 * size_t(u16(data + 4)) <= size && !hasTable(data, "CFF ")
+		&& !hasTable(data, "CFF2"))
 	{
 		ok = table(data, size, "head", head, headLen) && headLen >= 54 && table(data, size, "hhea", hhea, hheaLen) && hheaLen >= 36
 			&& table(data, size, "hmtx", hmtx, hmtxLen) && table(data, size, "maxp", maxp, maxpLen) && maxpLen >= 6
 			&& table(data, size, "cmap", cmap, cmapLen) && cmapLen >= 4 && table(data, size, "loca", loca, locaLen)
-			&& table(data, size, "glyf", glyf, glyfLen);
+			&& table(data, size, "glyf", glyf, glyfLen) && glyfLen > 0;
 	}
 	int numGlyphs = 0, numMetrics = 0, unitsPerEm = 0, locaFormat = 0;
 	if (ok)
@@ -928,43 +1035,64 @@ bool Face::rasterize(int glyph, double sx, double sy, int x0, int y0, int w, int
 			stbtt_FreeShape(fi, vertices);
 		return !stbmem::t_failed;
 	}
-	// The glyph is rasterized in tiles of TILE x TILE pixels on a grid fixed
-	// by its box (batch 41b, the review), only those meeting the part asked
-	// for, so that each pixel comes from the same call whatever part is asked
-	// (stb_truetype starts an edge that crosses a window's top at that top: a
-	// window of the part's own would round differently). No tile is wider
-	// than the scanline stb_truetype keeps on its stack (64 pixels; a wider
-	// window's was an unchecked malloc), and no tile starts at row 0, where
-	// stb_truetype does not clamp the edges ending above the window (it
-	// asserts, or adds them wrongly): the grid's rows start at the box's top,
-	// or a row above it when that top is a multiple of TILE.
-	const int64_t gridTop = by0 % TILE == 0 ? int64_t(by0) - 1 : int64_t(by0);
-	uint8_t tile[TILE * TILE];
+	// The glyph is rasterized in columns of at most TILE pixels on a grid
+	// fixed by its box (batch 41b, the review), only those meeting the part
+	// asked for, each from the box's top down to the part's bottom (batch 41c,
+	// the review of 41b: rows are no longer split), so that each pixel comes
+	// from the same call whatever part is asked (stb_truetype starts an edge
+	// that crosses a window's top at that top: a window of the part's own
+	// would round differently). A glyph at most TILE pixels wide is then
+	// exactly stbtt_MakeGlyphBitmapSubpixel's single pass; a wider one is
+	// split into columns, whose pixels next to a column's left edge may differ
+	// from the single pass by one coverage level (stb_truetype keeps edge
+	// positions relative to the window's left edge, in floats: another origin
+	// rounds differently). That is kept: a single pass over more than TILE
+	// columns takes stb_truetype's heap scanline, an allocation it does not
+	// check (dereferenced when it fails), and no glyph of the engine's sizes
+	// is that wide (d3d8_shim_truetype.cpp's reference test measures both).
+	// Columns are also cut every TILE_ROWS rows on the same grid (from the
+	// box's top), so that a crafted glyph millions of rows tall costs at most
+	// TILE x (TILE_ROWS + 1) bytes and the rows of one cut a call (glyphs up
+	// to TILE_ROWS rows tall, every real one, are one cut). No cut starts at
+	// row 0, where stb_truetype does not clamp edges that end above the
+	// window (it asserts, or adds them wrongly): such a cut starts a row above.
+	// (A cut's rows: at most TILE_ROWS, one more for a cut starting a row above.)
+	const int64_t maxRows = std::min<int64_t>(TILE_ROWS + 1, bottom - by0 + 1);
+	uint8_t *column = new (std::nothrow) uint8_t[size_t(TILE) * size_t(maxRows)];
+	if (!column)
+	{
+		stbtt_FreeShape(fi, vertices);
+		return false;
+	}
 	bool ok = true;
-	for (int64_t ty = gridTop + floorDiv(top - gridTop, TILE) * TILE; ok && ty < bottom; ty += TILE)
+	for (int64_t cut = by0 + floorDiv(top - by0, TILE_ROWS) * TILE_ROWS; ok && cut < bottom; cut += TILE_ROWS)
+	{
+		const int64_t cutTop = cut == 0 ? -1 : cut, cutBottom = std::min<int64_t>(cut + TILE_ROWS, bottom);
+		const int64_t rows = cutBottom - cutTop;
 		for (int64_t tx = bx0 + floorDiv(left - bx0, TILE) * TILE; ok && tx < right; tx += TILE)
 		{
-			const int tw = int(std::min<int64_t>(TILE, bx1 - tx)), th = int(std::min<int64_t>(TILE, by1 - ty));
-			std::memset(tile, 0, size_t(tw) * size_t(th));
+			const int tw = int(std::min<int64_t>(TILE, bx1 - tx));
+			std::memset(column, 0, size_t(tw) * size_t(rows));
 			stbtt__bitmap bitmap;
 			bitmap.w = tw;
-			bitmap.h = th;
+			bitmap.h = int(rows);
 			bitmap.stride = tw;
-			bitmap.pixels = tile;
-			// stbtt_MakeGlyphBitmapSubpixel's call, with the tile's origin in
+			bitmap.pixels = column;
+			// stbtt_MakeGlyphBitmapSubpixel's call, with the column's origin in
 			// place of the box's.
-			stbtt_Rasterize(&bitmap, 0.35f, vertices, n, float(sx), float(sy), 0.0f, 0.0f, int(tx), int(ty), 1, fi->userdata);
+			stbtt_Rasterize(&bitmap, 0.35f, vertices, n, float(sx), float(sy), 0.0f, 0.0f, int(tx), int(cutTop), 1, fi->userdata);
 			if (stbmem::t_failed)
 			{
 				ok = false;
 				break;
 			}
 			const int64_t cx0 = std::max(tx, left), cx1 = std::min<int64_t>(tx + tw, right);
-			const int64_t cy0 = std::max(ty, top), cy1 = std::min<int64_t>(ty + th, bottom);
-			for (int64_t y = cy0; y < cy1; ++y)
-				std::memcpy(out + size_t(y - y0) * size_t(w) + size_t(cx0 - x0), tile + size_t(y - ty) * size_t(tw) + size_t(cx0 - tx),
+			for (int64_t y = std::max(top, cut); y < cutBottom; ++y)
+				std::memcpy(out + size_t(y - y0) * size_t(w) + size_t(cx0 - x0), column + size_t(y - cutTop) * size_t(tw) + size_t(cx0 - tx),
 					size_t(cx1 - cx0));
 		}
+	}
+	delete[] column;
 	stbtt_FreeShape(fi, vertices);
 	return ok;
 }

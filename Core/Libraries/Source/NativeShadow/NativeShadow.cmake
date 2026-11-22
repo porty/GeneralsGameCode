@@ -28,7 +28,8 @@
 # What is shadowed (the reasons in the patches' text):
 #   WWLib/mempool.h     ObjectPoolClass's objects after the block's link pointer
 #   WWLib/buff.cpp      Buffer deletes the char array, not a void *
-#   WWLib/cpudetect.cpp Init_Memory's figures from the system (were 0)
+#   WWLib/cpudetect.cpp Init_Memory's figures from the system (were 0); a CPU
+#                       signature for the detail level's tests (batch 41c)
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
@@ -47,7 +48,9 @@
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
 #   GameEngineDevice/.../W3DScreenshot.cpp  the Screenshots folder's separator
 #   GameEngineDevice/.../W3DShaderManager.cpp  the detail level's chipset and
-#                       CPU classes (testMinimumRequirements)
+#                       CPU classes and its clock (testMinimumRequirements)
+#   <game>/.../Shadow/W3DVolumetricShadow.cpp  a shadow caster cast to HLodClass
+#                       only when it is one (batch 41b)
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
@@ -89,6 +92,8 @@ set(rts_wwvegas "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas")
 rts_shadow_dir(wwlib "${rts_wwvegas}/WWLib" "${rts_shadow_root}/core/WWLib")
 rts_shadow_patch(wwlib mempool.h 1 wwlib-mempool)
 rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-memory)
+rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-testcpuid)
+rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-reclassify)
 rts_shadow_append(wwlib cpudetect.cpp wwlib-cpudetect)
 rts_shadow_patch(wwlib buff.cpp 2 wwlib-buff)
 rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-footer)

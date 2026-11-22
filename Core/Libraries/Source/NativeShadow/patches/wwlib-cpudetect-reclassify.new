@@ -1,0 +1,3 @@
+static class CPUDetectInitClass
+{
+public: static void rtsNativeReclassify() { CPUDetectClass::Init_Processor_Manufacturer(); CPUDetectClass::Init_Processor_Family(); } // native shadow: the CPU classed again under the test driver's signature (wwlib-cpudetect.append)

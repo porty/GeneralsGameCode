@@ -15,6 +15,7 @@
 
 #include "Common/GameEngine.h"
 #include "Common/GameLOD.h"
+#include "Common/OptionPreferences.h"
 #include "Common/GlobalData.h"
 #include "WWLib/cpudetect.h"
 #include "Common/NameKeyGenerator.h"
@@ -60,6 +61,9 @@ bool hardwareRenderer(const char *driver, const char *description);	// D3D8Shim/
 void setTestAdapterRenderer(const char *renderer);					// D3D8Shim/Shim.h
 }
 void rtsNativeLodTestClock(Int mhz);	// the W3DShaderManager.cpp shadow (NativeShadow: w3dshadermanager-lod.append)
+void rtsNativeCpuTestSignature(const char *vendor, unsigned signature);	// the cpudetect.cpp shadow (wwlib-cpudetect.append)
+Bool testMinimumRequirements(ChipsetType *videoChipType, CpuType *cpuType, Int *cpuFreq, MemValueType *numRAM, Real *intBenchIndex,
+	Real *floatBenchIndex, Real *memBenchIndex);	// W3DShaderManager.cpp
 
 namespace w3dframe
 {
@@ -1146,6 +1150,100 @@ void applyDetailHooks()
 		rtsNativeLodTestClock(Int(std::atoi(mhz)));
 		std::printf("input: detail hook: the CPU clock measured as %d MHz (RTS_W3D_TEST_CPU_MHZ)\n", std::atoi(mhz));
 	}
+}
+
+int checkDetailSweep(const char *list)
+{
+	s_failures = 0;
+	struct Cpu
+	{
+		std::string vendor, cls;
+		unsigned signature;
+	};
+	std::vector<Cpu> cpus;
+	for (std::string rest = list ? list : ""; !rest.empty();)
+	{
+		const size_t comma = rest.find(',');
+		const std::string item = rest.substr(0, comma);
+		rest = comma == std::string::npos ? std::string() : rest.substr(comma + 1);
+		const size_t a = item.find(':'), b = a == std::string::npos ? a : item.find(':', a + 1);
+		if (b == std::string::npos)
+		{
+			check(false, fmt("RTS_W3D_DETAIL_SWEEP's entry \"%s\" is VENDOR:SIGNATURE:CLASS", item.c_str()));
+			continue;
+		}
+		cpus.push_back({ item.substr(0, a), item.substr(b + 1), unsigned(std::strtoul(item.substr(a + 1, b - a - 1).c_str(), nullptr, 0)) });
+	}
+	check(!cpus.empty() && TheGameLODManager, fmt("the sweep names %d CPU(s), GameLOD's manager exists", int(cpus.size())));
+	if (cpus.empty() || !TheGameLODManager)
+		return s_failures;
+	const char *const gpu = "NVIDIA GeForce RTX 3090/PCIe/SSE2";
+	// The clocks cpudetect might measure: none (arm64), low TSC rates, the
+	// host's own (-1: cpudetect's measurement left in place).
+	const Int clocks[] = { 0, 400, 800, 1200, 1315, 2400, -1 };
+	GameLODManager *const real = TheGameLODManager;
+	int runs = 0, wrong = 0;
+	for (const Cpu &cpu : cpus)
+	{
+		rtsNativeCpuTestSignature(cpu.vendor.c_str(), cpu.signature);
+		// cpudetect's own class (testMinimumRequirements' three tests, before
+		// the shadow maps XX), checked against the sweep's: the hook took.
+		const CPUDetectClass::ProcessorManufacturerType maker = CPUDetectClass::Get_Processor_Manufacturer();
+		const char *cls = "XX";
+		if (maker == CPUDetectClass::MANUFACTURER_AMD && CPUDetectClass::Get_AMD_Processor() >= CPUDetectClass::AMD_PROCESSOR_ATHLON_025)
+			cls = "K7";
+		if (maker == CPUDetectClass::MANUFACTURER_INTEL && CPUDetectClass::Get_Intel_Processor() >= CPUDetectClass::INTEL_PROCESSOR_PENTIUM_III_MODEL_7)
+			cls = "P3";
+		if (maker == CPUDetectClass::MANUFACTURER_INTEL && CPUDetectClass::Get_Intel_Processor() >= CPUDetectClass::INTEL_PROCESSOR_PENTIUM4)
+			cls = "P4";
+		check(cpu.cls == cls, fmt("%s 0x%05X: cpudetect classes it %s (its Intel type %d, AMD type %d: family %u, model nibble %u), the sweep "
+			"expects %s", cpu.vendor.c_str(), cpu.signature, cls, int(CPUDetectClass::Get_Intel_Processor()), int(CPUDetectClass::Get_AMD_Processor()),
+			(cpu.signature >> 8) & 0xFu, (cpu.signature >> 4) & 0xFu, cpu.cls.c_str()));
+		for (const bool hardware : { true, false })
+			for (const Int clock : clocks)
+			{
+				rtsNativeLodTestClock(clock);
+				d3d8shim::setTestAdapterRenderer(hardware ? gpu : nullptr);
+				CpuType type = XX;
+				Int freq = -1;
+				testMinimumRequirements(nullptr, &type, &freq, nullptr, nullptr, nullptr, nullptr);
+				// A new install each time: no IdealStaticGameLOD, no StaticGameLOD.
+				{
+					OptionPreferences prefs;
+					prefs.erase("IdealStaticGameLOD");
+					prefs.erase("StaticGameLOD");
+					prefs.write();
+				}
+				// GameLOD's own init (its INI files: the presets, ReallyLowMHz, which
+				// it stores through TheGameLODManager) and recommendation, in a
+				// manager of the sweep's; the engine's own one back afterwards.
+				GameLODManager *fresh = new GameLODManager;
+				TheGameLODManager = fresh;
+				fresh->init();
+				const StaticGameLODLevel level = fresh->getRecommendedStaticLODLevel();
+				const bool reallyLow = fresh->isReallyLowMHz();
+				TheGameLODManager = real;
+				delete fresh;
+				++runs;
+				const StaticGameLODLevel expect = hardware ? STATIC_GAME_LOD_HIGH : STATIC_GAME_LOD_LOW;
+				const bool ok = level == expect && !reallyLow && freq >= 3000 && (clock < 0 || clock >= 3000 || freq == 3000);
+				std::printf("input: detail sweep: %s 0x%05X (cpudetect %s, GameLOD %d) clock %d MHz (%s) -> %d MHz, %s: recommended %d%s%s\n",
+					cpu.vendor.c_str(), cpu.signature, cls, int(type), int(clock), clock < 0 ? "measured" : "the test's", int(freq),
+					hardware ? "a GPU" : "llvmpipe", int(level), reallyLow ? ", really low MHz" : "", ok ? "" : "  <- WRONG");
+				if (!ok)
+					++wrong;
+			}
+	}
+	check(wrong == 0, fmt("the detail level over %d CPU signature(s), %d clocks each: High on a GPU's renderer, Low on llvmpipe (the retail "
+		"unknown-chipset path), GameLOD's clock at least 3000 MHz and never \"really low\" (%d of %d run(s) wrong)", int(cpus.size()),
+		int(sizeof(clocks) / sizeof(clocks[0])), wrong, runs));
+	// The real CPU, the test's hooks as the environment set them.
+	rtsNativeCpuTestSignature(nullptr, 0);
+	const char *hook = std::getenv("RTS_W3D_TEST_GPU_RENDERER");
+	d3d8shim::setTestAdapterRenderer(hook && *hook ? hook : nullptr);
+	const char *mhz = std::getenv("RTS_W3D_TEST_CPU_MHZ");
+	rtsNativeLodTestClock(mhz && *mhz ? Int(std::atoi(mhz)) : -1);
+	return s_failures;
 }
 
 int checkMenu()

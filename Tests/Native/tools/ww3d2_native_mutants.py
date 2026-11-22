@@ -54,12 +54,16 @@ TESTS = {REG: 'native_ww3d2_registry_test', MATH: 'native_ww3d2_link_zh_test'}
 # tree, the engine target, the ctest run).
 LOD_ZH, LOD_G = 'zh:W3DShaderManager.cpp', 'generals:W3DShaderManager.cpp'
 VOL_ZH, VOL_G = 'zh:W3DVolumetricShadow.cpp', 'generals:W3DVolumetricShadow.cpp'
+SWEEP_LOD, SWEEP_CPU = 'zh-sweep:W3DShaderManager.cpp', 'zh-sweep:cpudetect.cpp'
 ENGINE = {
     LOD_ZH: ('native_shadow/core/device/W3DDevice/GameClient/W3DShaderManager.cpp', 'native_w3d_engine', 'native_retail_zh_w3d_menu_gpu'),
     LOD_G: ('native_shadow/core/device/W3DDevice/GameClient/W3DShaderManager.cpp', 'native_w3d_engine_generals', 'native_retail_generals_w3d_menu_gpu'),
     VOL_ZH: ('native_shadow/zh/devicesrc/W3DDevice/GameClient/Shadow/W3DVolumetricShadow.cpp', 'native_w3d_engine', 'native_retail_zh_w3d_match_high'),
     VOL_G: ('native_shadow/generals/devicesrc/W3DDevice/GameClient/Shadow/W3DVolumetricShadow.cpp', 'native_w3d_engine_generals',
             'native_retail_generals_w3d_match_high'),
+    # (batch 41c) The detail level and cpudetect's test signature against the sweep over CPUs.
+    SWEEP_LOD: ('native_shadow/core/device/W3DDevice/GameClient/W3DShaderManager.cpp', 'native_w3d_engine', 'native_retail_zh_w3d_detail_cpus'),
+    SWEEP_CPU: ('native_shadow/core/WWLib/cpudetect.cpp', 'native_w3d_engine', 'native_retail_zh_w3d_detail_cpus'),
 }
 SHADOW_PATCHES = os.path.join(REPO, 'Core', 'Libraries', 'Source', 'NativeShadow', 'patches')
 
@@ -135,11 +139,29 @@ ENGINE_MUTANTS = [
      "a GPU's renderer not mapped to a chipset class"),
     ('l03-cpu-unmapped', LOD_ZH, [('\tif (*cpuType == XX)\n\t\t*cpuType = P4;\n', '', 1)], 'killed',
      'an unclassified CPU left XX (GameLOD benchmarks it as a 1 GHz Pentium III)'),
-    ('l04-clock-unfloored', LOD_ZH, [('\tif ((!rtsNativeCpuClassified() || measured <= 0) && measured < RTS_NATIVE_LOD_CLOCK_FLOOR)\n',
-                                      '\tif (false)\n', 1)], 'killed', 'the measured clock as it is (0: Low, and the shell map off)'),
-    ('l05-clock-floor-unmeasured-only', LOD_G, [('\tif ((!rtsNativeCpuClassified() || measured <= 0) && measured < RTS_NATIVE_LOD_CLOCK_FLOOR)\n',
-                                                 '\tif (measured <= 0 && measured < RTS_NATIVE_LOD_CLOCK_FLOOR)\n', 1)], 'killed',
-     "an unclassified CPU's low clock (1200 MHz) kept: Low"),
+    ('l04-clock-unfloored', LOD_ZH, [('\treturn measured < RTS_NATIVE_LOD_CLOCK_FLOOR ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n', '\treturn measured;\n', 1)], 'killed',
+     'the measured clock as it is (0: Low, and the shell map off)'),
+    ('l05-clock-floor-unmeasured-only', LOD_G, [('\treturn measured < RTS_NATIVE_LOD_CLOCK_FLOOR ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n', '\treturn measured <= 0 ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n', 1)], 'killed',
+     "a low measured clock (Generals' test: 1200 MHz) kept: Low"),
+    # (batch 41c, the review of 41b) The floor for CPUs cpudetect does not
+    # class only (41b's rule): the menu test's host CPU decides whether it is
+    # seen (an AMD Zen or most Intel models are unclassified: it survives
+    # there), the sweep's classified signatures at low clocks kill it.
+    ('l06-clock-floor-unclassified-only', SWEEP_LOD, [('\treturn measured < RTS_NATIVE_LOD_CLOCK_FLOOR ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n',
+        '\tconst bool classified = (CPUDetectClass::Get_Processor_Manufacturer() == CPUDetectClass::MANUFACTURER_AMD && CPUDetectClass::Get_AMD_Processor() >= '
+        'CPUDetectClass::AMD_PROCESSOR_ATHLON_025) || (CPUDetectClass::Get_Processor_Manufacturer() == CPUDetectClass::MANUFACTURER_INTEL && '
+        'CPUDetectClass::Get_Intel_Processor() >= CPUDetectClass::INTEL_PROCESSOR_PENTIUM_III_MODEL_7); '
+        'return (!classified || measured <= 0) && measured < RTS_NATIVE_LOD_CLOCK_FLOOR ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n', 1)], 'killed',
+     "batch 41b's rule: a CPU cpudetect classes (a Sandy Bridge as a Pentium III) keeps a low clock: Low on a GPU"),
+    ('l07-clock-floor-unmeasured-only-sweep', SWEEP_LOD, [('\treturn measured < RTS_NATIVE_LOD_CLOCK_FLOOR ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n', '\treturn measured <= 0 ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;\n', 1)],
+     'killed', 'a measured clock under the presets kept (the sweep: 400 to 2400 MHz)'),
+    ('c01-test-cpuid-ignored', SWEEP_CPU, [('\tif (!s_rtsTestCpuid || leaf > 1)\n\t\treturn false;\n', '\treturn false;\n', 1)], 'killed',
+     "the test signature never answered: the host's own class for every entry"),
+    ('c02-not-reclassified', SWEEP_CPU, [('\ts_rtsTestSignature = signature;\n\tCPUDetectInitClass::rtsNativeReclassify();\n', '\ts_rtsTestSignature = signature;\n', 1)],
+     'killed', 'the CPU not classed again after a signature is set'),
+    ('c03-vendor-registers-swapped', SWEEP_CPU, [('\t\tmemcpy(&regs[3], &s_rtsTestVendor[4], 4);\n\t\tmemcpy(&regs[2], &s_rtsTestVendor[8], 4);\n',
+        '\t\tmemcpy(&regs[2], &s_rtsTestVendor[4], 4);\n\t\tmemcpy(&regs[3], &s_rtsTestVendor[8], 4);\n', 1)], 'killed',
+     "the vendor's EDX and ECX words swapped: no Intel or AMD class"),
     ('v01-hlod-downcast-zh', VOL_ZH, [(_patch('w3dvolumetricshadow-hlod', '.new'), _patch('w3dvolumetricshadow-hlod', '.old'), 3),
                                       (_patch('w3dvolumetricshadow-hlod-assert', '.new'), _patch('w3dvolumetricshadow-hlod-assert', '.old'), 1)], 'killed',
      'every shadow caster cast to HLodClass (UBSan: a downcast to the wrong type; sanitizer trees only)'),

@@ -1,0 +1,1 @@
+	{ extern bool rtsNativeCpuTestCpuid(unsigned &, unsigned &, unsigned &, unsigned &, unsigned); if (rtsNativeCpuTestCpuid(u_eax_, u_ebx_, u_ecx_, u_edx_, cpuid_type)) return true; } if (!Has_CPUID_Instruction()) return false; // native shadow: the test driver's CPU signature, off unless it sets one (wwlib-cpudetect.append)

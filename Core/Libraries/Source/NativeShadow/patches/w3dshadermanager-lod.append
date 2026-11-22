@@ -1,37 +1,48 @@
 
-// native shadow (batch 41, 41b): the detail level a new install is given
-// (GameLODManager::getRecommendedStaticLODLevel, when Options.ini names no
-// IdealStaticGameLOD; one that does keeps its level). GameLOD.ini's presets
-// ask for a GeForce3 or 4 class chipset, a Pentium III / 4 or Athlon class
-// CPU and that CPU's clock (within 0.94 of the preset's: the lowest High
-// presets are P3 1400, P4 1500 and K7 1200 MHz, the fastest asks a P4 at
+// native shadow (batch 41, 41b, 41c): the detail level a new install is
+// given (GameLODManager::getRecommendedStaticLODLevel, when Options.ini names
+// no IdealStaticGameLOD; one that does keeps its level). GameLOD.ini's
+// presets ask for a GeForce3 or 4 class chipset, a Pentium III / 4 or Athlon
+// class CPU and that CPU's clock (within 0.94 of the preset's: the lowest
+// High presets are P3 1400, P4 1500 and K7 1200 MHz, the fastest asks a P4 at
 // 2500); natively getChipset knows no chipset (the D3D8 shim reports no
 // vendor id, and pixel shader version 0 so that the terrain, road and water
-// keep their fixed-function paths), and cpudetect classes no CPU made since
-// the Athlon 64 and the Core line (AMD's family 0xF and later, Intel's family
-// 6 models past the Pentium III's), so every native install got Low. For
-// the detail level only (getChipset itself, which picks the rendering paths,
-// is unchanged):
+// keep their fixed-function paths), and cpudetect's classes say nothing of a
+// 64-bit CPU: it reads the family and only the low nibble of the model, so
+// AMD's family 0xF and later are unclassified, Intel's base family 0xF (also
+// Prescott, a 64-bit Pentium 4) is a Pentium 4, and Intel's family 6 models
+// ending in 7, A or B (Sandy Bridge 0x2A, Ivy Bridge 0x3A, Ice Lake-SP
+// 0x6A, Alder Lake-S 0x97, Raptor Lake 0xB7 and 0xBA, Meteor Lake 0xAA, ...)
+// are Pentium IIIs, the others (Haswell 0x3C, Skylake 0x5E, Tiger Lake 0x8C,
+// ...) unclassified. So every native install got Low. For the detail level
+// only (getChipset itself, which picks the rendering paths, is unchanged):
 // - an unknown chipset on the OpenGL device of a GPU (D3D8Shim's
 //   hardwareRenderer: its renderer string not a software rasterizer's) is
 //   DC_GENERIC_PIXEL_SHADER_2_0, above every preset's GeForce4; llvmpipe and
 //   the software device stay unknown (TNT2 to GameLOD: Low);
 // - a CPU cpudetect does not class (XX, which would send GameLOD to its
 //   benchmark, whose results upstream fixed at 10 and which then picks a
-//   1 GHz Pentium III) is the presets' fastest kind, a Pentium 4;
-// - the clock GameLOD compares with the presets' (batch 41b, the review:
-//   the class alone did not do): for such a CPU, or a clock not measured
-//   (0: cpudetect measures none on arm64, whose counter's rate is not the
-//   CPU's, nor without RDTSC), at least RTS_NATIVE_LOD_CLOCK_FLOOR MHz, so
-//   it meets every retail preset. What the clock stood for in 2003 was the
-//   speed of that CPU class; a 64-bit CPU's base clock says little of that
-//   (a laptop's 1.1 GHz part outruns a 3 GHz Pentium 4 several times), and
-//   the TSC rate cpudetect measures on x86 is the base clock, not the boost
-//   one. A CPU cpudetect does class (a real Pentium 4, the only one of its
-//   classes that runs 64-bit code) keeps its measured clock. The same floor
-//   keeps GameLOD's "really low MHz" (ReallyLowMHz, 600 in the retail
-//   presets; below it setStaticLODLevel turns the shell map off) from
-//   catching an unmeasured clock of 0.
+//   1 GHz Pentium III) is the presets' fastest kind, a Pentium 4; a CPU it
+//   does class keeps its class (every class has High presets);
+// - the clock (batch 41c, the review of 41b: 41b kept the measured clock of
+//   a CPU cpudetect classes, as if that were a real Pentium III or 4, so an
+//   Alder Lake laptop whose TSC runs under 1316 MHz got Low on a GPU): at
+//   least RTS_NATIVE_LOD_CLOCK_FLOOR MHz for every CPU, whatever its class.
+//   The native build is 64-bit only (x86_64 and arm64: the top-level
+//   CMakeLists.txt), and every CPU that runs it outruns the 2003 CPUs the
+//   presets' clocks stood for (a 1.1 GHz laptop part outruns a 3 GHz Pentium
+//   4 several times per core); what cpudetect measures says little of that
+//   (on x86 the TSC's rate, the base clock and not the boost one; on arm64
+//   0, its counter's rate not being the CPU's). A clock above the floor is
+//   kept as measured.
+// What GameLOD does with the clock (GameLOD.cpp, both games), all three
+// with the floored value: the presets' comparison above; isReallyLowMHz
+// (below ReallyLowMHz, 600 in the retail GameLOD.ini, setStaticLODLevel
+// turns the shell map off: never natively, no 64-bit CPU is that slow, and a
+// measured 0 no longer counts as one); and -forceBenchmark's Benchmark.txt
+// line ("BenchProfile = <class> <clock> ..."), which prints the floored
+// clock (the benchmark then replaces class and clock with a profile's
+// anyway). cpudetect's own value (Get_Processor_Speed, its log) is unchanged.
 // RTS_NATIVE_LOD_CLOCK_FLOOR: 3000, above the fastest retail preset's 2500
 // over its tolerance (2660).
 #define RTS_NATIVE_LOD_CLOCK_FLOOR 3000
@@ -50,13 +61,7 @@ ChipsetType rtsNativeLodChipset(ChipsetType chip)
 		return chip;
 	return d3d8shim::hardwareRenderer(id.Driver, id.Description) ? DC_GENERIC_PIXEL_SHADER_2_0 : chip;
 }
-// Whether cpudetect classes the CPU (testMinimumRequirements' three tests).
-static Bool rtsNativeCpuClassified()
-{
-	const CPUDetectClass::ProcessorManufacturerType maker = CPUDetectClass::Get_Processor_Manufacturer();
-	return (maker == CPUDetectClass::MANUFACTURER_AMD && CPUDetectClass::Get_AMD_Processor() >= CPUDetectClass::AMD_PROCESSOR_ATHLON_025)
-		|| (maker == CPUDetectClass::MANUFACTURER_INTEL && CPUDetectClass::Get_Intel_Processor() >= CPUDetectClass::INTEL_PROCESSOR_PENTIUM_III_MODEL_7);
-}
+static_assert(sizeof(void *) == 8, "the clock floor holds for the 64-bit CPUs the native build runs on (w3dshadermanager-lod.append)");
 void rtsNativeLodCpu(CpuType *cpuType)
 {
 	if (*cpuType == XX)
@@ -74,7 +79,5 @@ Int rtsNativeLodClock(Int measured)
 {
 	if (s_rtsNativeLodTestClock >= 0)
 		measured = s_rtsNativeLodTestClock;
-	if ((!rtsNativeCpuClassified() || measured <= 0) && measured < RTS_NATIVE_LOD_CLOCK_FLOOR)
-		return RTS_NATIVE_LOD_CLOCK_FLOOR;
-	return measured;
+	return measured < RTS_NATIVE_LOD_CLOCK_FLOOR ? RTS_NATIVE_LOD_CLOCK_FLOOR : measured;
 }

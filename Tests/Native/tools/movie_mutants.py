@@ -93,7 +93,9 @@ MUTANTS = [
     ('m12-no-sound-out', PLAY, [('const int taken = out ? out->queue(gen, pcmData, frames) : 0;', 'const int taken = 0;', 1)],
      'killed', 'the decoded sound never reaches the channel', FAST + SYNC + RETAIL),
     ('m13-stale-generation', PLAY, [('\t\tif (stop || generation != gen)\n\t\t{\n\t\t\tl.unlock();', '\t\tif (stop)\n\t\t{\n\t\t\tl.unlock();', 1)],
-     'killed', 'a picture of the generation before a restart is queued after it (frameGoto back with the queue full)', FAST),
+     'none', 'a picture of the generation before a restart queued after it: the decoder waits for room in run() before it reads a packet, so '
+     'only a restart during one packet\'s decode reaches this check (a window the tests cannot hit on purpose; frameGoto back with the queue '
+     'full is tested and passes either way)', FAST),
     ('m14-frame-number', PLAY, [('\t\t\tif (at >= 0 && at < kMaxFrames)\n\t\t\t\tframeIndex = int(at);', '\t\t\tif (at >= 0 && at < kMaxFrames)\n\t\t\t\tframeIndex = int(at) + 1;', 1)],
      'killed', 'frames numbered one late', FAST + RETAIL),
     ('m15-audio-digest-skip', PLAY, [('\t\tpcmData += size_t(drop) * info.audioChannels;', '\t\tpcmData += size_t(drop);', 1)],

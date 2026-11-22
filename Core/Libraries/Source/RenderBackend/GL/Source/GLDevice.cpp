@@ -1946,15 +1946,30 @@ void GLDeviceImpl::present()
 			}
 			int ww = 0, wh = 0;
 			SDL_GetWindowSizeInPixels(m_window, &ww, &wh);
+			// Where the image goes (GLDeviceOptions::presentArea; the whole
+			// window by default).
+			int area[4] = { 0, 0, ww, wh };
+			if (m_options.presentArea && !m_options.presentArea(bb->desc.width, bb->desc.height, ww, wh, area))
+				area[0] = area[1] = 0, area[2] = ww, area[3] = wh;
+			const bool whole = area[0] == 0 && area[1] == 0 && area[2] == ww && area[3] == wh;
 			m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_readFbo);
 			m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bb->name, 0);
 			m_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 			m_gl.Disable(GL_SCISSOR_TEST);
+			if (synced && !whole)
+			{
+				// The bars black (each draw and clear sets its own masks and colour).
+				m_gl.ColorMask(1, 1, 1, 1);
+				m_gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+				m_gl.Clear(GL_COLOR_BUFFER_BIT);
+			}
 			// Row 0 is D3D's top; the window's row 0 its bottom. (Not when the
 			// back buffer's CPU pixels could not reach GL: the window keeps
-			// the last frame.)
+			// the last frame.) 1:1: no filtering.
+			const bool exact = GLint(area[2]) == GLint(bb->desc.width) && GLint(area[3]) == GLint(bb->desc.height);
 			if (synced)
-				m_gl.BlitFramebuffer(0, 0, GLint(bb->desc.width), GLint(bb->desc.height), 0, wh, ww, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+				m_gl.BlitFramebuffer(0, 0, GLint(bb->desc.width), GLint(bb->desc.height), area[0], wh - area[1], area[0] + area[2],
+					wh - (area[1] + area[3]), GL_COLOR_BUFFER_BIT, exact ? GL_NEAREST : GL_LINEAR);
 			m_gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
 			m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		}

@@ -418,6 +418,15 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 		m_notReset = true;
 		return D3DERR_INVALIDCALL;
 	}
+	// D3D8: without a device window the focus window is presented into.
+	if (!rp.window)
+		rp.window = m_creation.hFocusWindow;
+	// (Tests: setTestFailResets.)
+	if (takeTestFailedReset())
+	{
+		m_notReset = true;
+		return D3DERR_INVALIDCALL;
+	}
 	if (implicitSurfacesHeld() || m_defaultPoolResources > 0)
 	{
 		m_notReset = true;

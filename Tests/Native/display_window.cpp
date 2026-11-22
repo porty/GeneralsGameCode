@@ -12,6 +12,10 @@
 //       ignored while full screen, windowed again, exclusive without a mode
 //       (desktop instead), a refusing platform (windowed, refused, the device
 //       presenting), the HWND's client size the window's pixels throughout;
+//       batch 43b: full screen with the aspect kept (the front buffer: black
+//       bars, the image between them; stretched when asked), the window
+//       leaving full screen by itself (the presenter follows), display
+//       events counted, a device made for the focus window, a refused leave;
 //       77 without a GL 3.3 core context
 //   native_display_window_test dummy       an SDL window of the dummy driver
 //       (no GL) through sdlWindowBackend and a WindowPresenter
@@ -129,8 +133,10 @@ int offscreen()
 	std::string why;
 	d3d8shim::GLWindowOptions wo;
 	wo.title = "display_window";
-	wo.width = 320;
-	wo.height = 240;
+	// (The offscreen driver's EGL surface keeps its creation size: the
+	// display's, so that the front buffer of a full-screen window is whole.)
+	wo.width = 1024;
+	wo.height = 768;
 	wo.hidden = false;	// SDL's offscreen driver: shown, on no display
 	std::unique_ptr<d3d8shim::GLWindow> window = d3d8shim::GLWindow::create(wo, &why);
 	if (!window)
@@ -206,6 +212,69 @@ int offscreen()
 	// Another full-screen size.
 	pp = params(hwnd, 1280, 1024, false);
 	check(dev->Reset(&pp) == D3D_OK && seen(*window).fullscreen && seen(*window).pixelW == 1024, "full screen 1280 x 1024: still over the display");
+	// (Batch 43b) The aspect kept: 5:4 on the 4:3 display, black bars left
+	// and right; what the GL device presented, read from the front buffer.
+	int area[4] = {};
+	// (Each value computed before its message: argument order.)
+	const bool haveArea = window->presentArea(1280, 1024, 1024, 768, area);
+	check(haveArea && area[0] == 32 && area[1] == 0 && area[2] == 960 && area[3] == 768,
+		fmt("full screen 1280 x 1024 on 1024 x 768: shown at %d x %d, %d (960 x 768 at 32, 0)", area[2], area[3], area[0]));
+	auto frontAt = [&](int x, int y) -> uint32_t {
+		std::vector<uint8_t> rgba;
+		int fw = 0, fh = 0;
+		if (!window->readFront(rgba, fw, fh) || x >= fw || y >= fh)
+			return 0xdeadbeefu;
+		const uint8_t *q = &rgba[(size_t(y) * size_t(fw) + size_t(x)) * 4];
+		return uint32_t(q[0]) << 16 | uint32_t(q[1]) << 8 | q[2];
+	};
+	auto presentRed = [&]() {
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xffff0000u, 1.0f, 0);
+		return dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK;
+	};
+	bool presented = presentRed();
+	const uint32_t at[7] = { frontAt(10, 384), frontAt(31, 384), frontAt(32, 384), frontAt(512, 384), frontAt(991, 384), frontAt(992, 384),
+		frontAt(1013, 384) };
+	check(presented && at[0] == 0 && at[1] == 0 && at[2] == 0xff0000 && at[3] == 0xff0000 && at[4] == 0xff0000 && at[5] == 0 && at[6] == 0,
+		fmt("the front buffer: bars black, the image between them (x 10: %06x, 31: %06x, 32: %06x, 512: %06x, 991: %06x, 992: %06x, 1013: %06x)",
+			at[0], at[1], at[2], at[3], at[4], at[5], at[6]));
+	window->presenter().setFullscreenFit(d3d8shim::PresentFit::Stretch);
+	presented = presentRed();
+	const uint32_t left = frontAt(10, 384), right = frontAt(1013, 384);
+	const bool stretchedArea = window->presentArea(1280, 1024, 1024, 768, area) && area[0] == 0 && area[2] == 1024;
+	check(presented && left == 0xff0000 && right == 0xff0000 && stretchedArea,
+		fmt("stretched when asked (RTS_NATIVE_FULLSCREEN_SCALE=stretch): no bars (x 10: %06x, 1013: %06x)", left, right));
+	window->presenter().setFullscreenFit(d3d8shim::PresentFit::Aspect);
+	// The window leaves full screen by itself (a compositor's key): the
+	// presenter follows SDL's events, the HWND the window.
+	const uint32_t outside = window->presenter().outsideChanges();
+	SDL_SetWindowFullscreen(window->window(), false);
+	SDL_SyncWindow(window->window());
+	window->pumpEvents();
+	s = seen(*window);
+	check(!s.fullscreen && window->presenter().state() == d3d8shim::ScreenState::Windowed && window->presenter().outsideChanges() == outside + 1
+			&& s.clientW == s.pixelW && s.clientH == s.pixelH && hasNote(window->presenter().takeNotes(), "left full screen by itself"),
+		"left full screen from outside: the presenter windowed, noted, the HWND the window's (" + text(s) + ")");
+	pp = params(hwnd, 1280, 1024, false);
+	check(dev->Reset(&pp) == D3D_OK && seen(*window).fullscreen && window->presenter().state() == d3d8shim::ScreenState::FullscreenDesktop,
+		"a full-screen reset afterwards: full screen again (the presenter knew it was windowed)");
+	// Display events (another display, another scale, a mode change): counted.
+	const uint32_t displays = window->displayChanges();
+	SDL_Event de;
+	SDL_zero(de);
+	de.type = SDL_EVENT_WINDOW_DISPLAY_CHANGED;
+	de.window.windowID = SDL_GetWindowID(window->window());
+	SDL_PushEvent(&de);
+	de.type = SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
+	SDL_PushEvent(&de);
+	de.window.windowID = SDL_GetWindowID(window->window()) + 1000;
+	SDL_PushEvent(&de);
+	SDL_zero(de);
+	de.type = SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED;
+	de.display.displayID = SDL_GetPrimaryDisplay();
+	SDL_PushEvent(&de);
+	window->pumpEvents();
+	check(window->displayChanges() == displays + 3, fmt("display events counted: the window's display and scale, a display's mode; another window's not (%u)",
+		window->displayChanges() - displays));
 	// Windowed again.
 	pp = params(hwnd, 700, 500, true);
 	check(dev->Reset(&pp) == D3D_OK, "Reset to windowed 700 x 500");
@@ -241,9 +310,31 @@ int offscreen()
 	check(dev->Present(nullptr, nullptr, nullptr, nullptr) == D3D_OK && dev->TestCooperativeLevel() == D3D_OK, "and the device presents");
 	window->setRefuseFullscreen(false);
 	check(dev->Reset(&pp) == D3D_OK && seen(*window).fullscreen && !window->presenter().refused(), "accepted again: full screen");
+	// A refused leave (the platform keeps the window full screen): the
+	// presenter says full screen, the HWND the display's.
+	window->setFullscreenRefusal(0, true);
+	(void)window->presenter().takeNotes();
 	pp = params(hwnd, 640, 480, true);
-	dev->Reset(&pp);
+	check(dev->Reset(&pp) == D3D_OK, "Reset to windowed with leaving refused: the device is reset");
+	notes = window->presenter().takeNotes();
+	s = seen(*window);
+	check(s.fullscreen && window->presenter().state() == d3d8shim::ScreenState::FullscreenDesktop && s.clientW == 1024
+			&& hasNote(notes, "leaving full screen was refused"),
+		"leaving refused: still full screen, the presenter says so, noted (" + text(s) + ")");
+	window->setFullscreenRefusal(0, false);
+	check(dev->Reset(&pp) == D3D_OK && !seen(*window).fullscreen && window->presenter().state() == d3d8shim::ScreenState::Windowed,
+		"then accepted: windowed");
 	dev->Release();
+	// A device for the focus window without a device window (D3D8: the
+	// focus window is presented into).
+	pp = params(nullptr, 640, 480, true);
+	const uint32_t presents = window->presenter().presents();
+	dev = nullptr;
+	check(d3d->CreateDevice(0, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev) == D3D_OK && dev
+			&& window->presenter().presents() == presents + 1 && rb::glDevicesOnWindow(window->window()) == 1,
+		"a device for the focus window (no device window): it presents into the window, the presenter told");
+	if (dev)
+		dev->Release();
 	d3d->Release();
 	d3d8shim::setConfig(d3d8shim::Config());
 	window.reset();

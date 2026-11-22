@@ -498,8 +498,14 @@ public:
 
 	const Config &config() const { return m_config; }
 	const rb::Device &adapter() const { return *m_adapter; }
-	/// The adapter's modes (Config::modes or the adapter device's).
-	const std::vector<D3DDISPLAYMODE> &modes() const { return m_modes; }
+	/// The adapter's modes (Config::modes or the adapter device's; those of a
+	/// side beyond the adapter's largest texture left out), setDisplayModes'
+	/// since.
+	const std::vector<D3DDISPLAYMODE> &modes() const
+	{
+		syncModes();
+		return m_modes;
+	}
 	/// The current (desktop) mode: Config::currentMode, else modes' first;
 	/// false when there is none.
 	bool currentMode(D3DDISPLAYMODE &out) const;
@@ -516,11 +522,22 @@ public:
 
 private:
 	~Direct3D8() = default;
+	/// m_modes from MODES without the sizes the adapter cannot make.
+	void takeModes(const std::vector<D3DDISPLAYMODE> &modes) const;
+	/// setDisplayModes' list and current mode, when they changed since.
+	void syncModes() const;
+
 	Config m_config;
 	std::unique_ptr<rb::Device> m_adapter;
-	std::vector<D3DDISPLAYMODE> m_modes;
+	mutable std::vector<D3DDISPLAYMODE> m_modes;
+	mutable D3DDISPLAYMODE m_currentMode = {};
+	mutable uint64_t m_modesGeneration = 0;
+	bool m_modesFromConfig = false;
 	std::atomic<ULONG> m_refs{ 1 };
 };
+
+/// One of setTestFailResets' failures taken (true: this Reset fails).
+bool takeTestFailedReset();
 
 /// QueryInterface for an object implementing IIDS (and IUnknown).
 HRESULT queryInterface(IUnknown *self, REFIID riid, void **object, std::initializer_list<const IID *> iids);

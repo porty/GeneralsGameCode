@@ -65,7 +65,13 @@
 // windowed at the back buffer's pixels, or desktop / exclusive full screen.
 // While full screen, SetWindowPos (the engine's Resize_And_Position_Window)
 // neither sizes nor moves the window, and the HWND's client size is the
-// window's pixels (the display's).
+// window's pixels (the display's). Batch 43b: the GL devices of the window
+// show the back buffer where the presenter says (presentArea: the aspect
+// kept in full screen, 1:1 when a fractional density leaves the window a
+// pixel larger, the HWND's client then the back buffer's size); SDL's
+// full-screen events (the window entering or leaving full screen by itself)
+// set the presenter's state; display events are counted (displayChanges:
+// the client rebuilds its mode list).
 //
 // Headless: with SDL's offscreen video driver (SDL_VIDEO_DRIVER=offscreen,
 // EGL pbuffers) and options.hidden the window is never shown; the tests run
@@ -101,6 +107,8 @@ struct GLWindowOptions
 	bool highDensity = true;
 	/// The full-screen kind present() uses (DisplayModes.h).
 	FullscreenKind fullscreen = FullscreenKind::Desktop;
+	/// How full screen shows the back buffer (DisplayModes.h, presentArea).
+	PresentFit fullscreenFit = PresentFit::Aspect;
 };
 
 class SdlWindowBackend;
@@ -146,6 +154,16 @@ public:
 	/// Tests (the W3D test driver's RTS_W3D_TEST_REFUSE_FULLSCREEN): the
 	/// window's platform refuses full screen, as a video driver without it.
 	void setRefuseFullscreen(bool refuse);
+	/// Tests: entering full screen refused ENTER times (negative: always, 0:
+	/// never), leaving it refused (LEAVE).
+	void setFullscreenRefusal(int enter, bool leave);
+	/// Where a GL device shows an image of IMAGE_W x IMAGE_H on the window of
+	/// WINDOW_W x WINDOW_H pixels (rb::GLDeviceOptions::presentArea: the
+	/// presenter's fit); AREA = { x, y, width, height } in window pixels.
+	bool presentArea(uint32_t imageWidth, uint32_t imageHeight, int windowWidth, int windowHeight, int area[4]) const;
+	/// SDL's display events and this window's display changes (another
+	/// display, another scale) taken by handleEvent so far.
+	uint32_t displayChanges() const { return m_displayChanges; }
 	/// SDL's own full-screen flag for the window now.
 	bool sdlFullscreen() const;
 	/// Resizes followed each way: SDL window resized for the HWND
@@ -168,6 +186,9 @@ public:
 private:
 	GLWindow();
 	void followHwnd(int x, int y, int width, int height);
+	/// The HWND's client size from the window's pixels (the presenter's
+	/// clientSize).
+	void followPixels();
 	/// The HWND's screen position (pixels from the display's origin) and
 	/// SDL's position of the window (its units, global) each way.
 	void toSdlPosition(int x, int y, int &sx, int &sy) const;
@@ -178,7 +199,7 @@ private:
 	SDL_Window *m_window = nullptr;
 	HWND m_hwnd = nullptr;
 	bool m_videoInit = false;
-	uint32_t m_sdlResizes = 0, m_hwndResizes = 0, m_quitRequests = 0;
+	uint32_t m_sdlResizes = 0, m_hwndResizes = 0, m_quitRequests = 0, m_displayChanges = 0;
 };
 
 /// The WindowBackend a GLWindow's presenter uses (SDL's full screen, modes

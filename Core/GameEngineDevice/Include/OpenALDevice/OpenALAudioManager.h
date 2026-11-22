@@ -54,8 +54,20 @@
 // the next portion or pass of a sound starts up to a frame late (a short gap),
 // except permanent single-file loops, which the source loops itself. Not done: Miles' "Mono Delay" filter (the
 // game sets its mix to zero, so it was inaudible) and the speaker type (kept
-// and reported, not applied to OpenAL's output). Bink's audio handle does not
-// exist natively.
+// and reported, not applied to OpenAL's output).
+//
+// Movies (batch 42): getHandleForBink() is this manager as the native video
+// player's sound output (rtsmovie::AudioDevice, NativeVideoDevice/MovieAudio.h;
+// null while no device is open), the role Miles' DirectSound object had for
+// Bink. Each movie with a sound track gets a channel of its own: a source with
+// a buffer queue, fed from the channel's FIFO, which the video player's
+// decoder thread fills; the refill thread services the channels with the
+// streams (a movie plays on while a loading screen blocks update()). The
+// channel's heard samples are the movie's clock. A channel the video player
+// let go of is deleted at the next update(); closing the device orphans the
+// open ones (the movie goes on by the wall clock), after telling the video
+// player its handle is gone (notifyVideoPlayerOfNewProvider, as Miles'
+// unselectProvider).
 //
 // With OpenAL Soft's null backend (ALSOFT_DRIVERS=null) it runs without sound
 // hardware. setLoopback() makes openDevice() open a loopback device
@@ -64,8 +76,10 @@
 #pragma once
 
 #include "Common/GameAudio.h"
+#include "NativeVideoDevice/MovieAudio.h"
 
 #include <list>
+#include <memory>
 #include <vector>
 
 typedef struct ALCdevice ALCdevice;
@@ -75,8 +89,9 @@ class OpenALAudioDecoder;
 struct OpenALPlayingAudio;
 struct OpenALStreamPump;
 struct OpenALCachedSample;
+class OpenALMovieChannel;
 
-class OpenALAudioManager : public AudioManager
+class OpenALAudioManager : public AudioManager, public rtsmovie::AudioDevice
 {
 public:
 	OpenALAudioManager();
@@ -141,8 +156,13 @@ public:
 	virtual void removePlayingAudio(AsciiString eventName) override;
 	virtual void removeAllDisabledAudio() override;
 
-	virtual void *getHandleForBink() override { return nullptr; }
+	// The movies' sound output (above): this manager as rtsmovie::AudioDevice
+	// while a device is open, else null.
+	virtual void *getHandleForBink() override;
 	virtual void releaseHandleForBink() override {}
+	// rtsmovie::AudioDevice: a channel for one movie's sound (null without a
+	// device or an OpenAL source).
+	virtual std::shared_ptr<rtsmovie::AudioChannel> openMovieChannel(int rate, int channels) override;
 
 	virtual void friend_forcePlayAudioEventRTS(const AudioEventRTS *eventToPlay) override;
 
@@ -178,6 +198,8 @@ public:
 	UnsignedInt getPlayingCount3D() const { return (UnsignedInt)m_playing3DSounds.size(); }
 	UnsignedInt getPlayingStreamCount() const { return (UnsignedInt)m_playingStreams.size(); }
 	UnsignedInt getFadingCount() const { return (UnsignedInt)m_fadingAudio.size(); }
+	// The movie channels with a source (open, or let go of and not deleted yet).
+	UnsignedInt getMovieChannelCount() const { return (UnsignedInt)m_movieChannels.size(); }
 
 	struct Statistics
 	{
@@ -190,6 +212,8 @@ public:
 		UnsignedInt cacheEvictions;
 		UnsignedInt cacheRefusals;		///< files that did not fit in the cache
 		UnsignedInt streamUnderruns;	///< a stream's queue ran dry and was restarted
+		UnsignedInt movieChannels;		///< movie channels opened
+		UnsignedInt movieUnderruns;		///< a movie channel's queue ran dry with samples to come
 		UnsignedInt alErrors;
 		UnsignedInt64 bytesDecoded;		///< sample bytes decoded for the cache
 	};
@@ -220,6 +244,7 @@ private:
 
 	void processPlayingList();
 	void processFadingList();
+	void reapMovieChannels(Bool all);
 	void pollSources();
 	void serviceStream(OpenALPlayingAudio *playing);
 
@@ -273,6 +298,7 @@ private:
 	std::vector<UnsignedInt> m_available3D;
 	UnsignedInt m_numStreams;
 	OpenALStreamPump *m_pump;	///< the streams' refill thread
+	std::vector<std::shared_ptr<OpenALMovieChannel> > m_movieChannels;
 
 	PlayingList m_playingSounds;
 	PlayingList m_playing3DSounds;

@@ -44,6 +44,7 @@
 #include <AL/alext.h>
 #include <AL/efx.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -238,6 +239,287 @@ void pumpStream(OpenALStream *stream)
 
 } // namespace
 
+// A movie's sound (batch 42; the header's "Movies"): the video player's
+// decoder thread queues PCM into the FIFO (its own lock, a leaf: nothing is
+// locked inside it), the refill thread and the main thread move it onto the
+// source's buffer queue with the pump's lock held (the AL state below is
+// used only under that lock). Shared: the video player's stream holds it
+// while it plays, the manager while it has a source; the manager deletes the
+// source once it is the only holder (update()), or when its device closes
+// (orphaned: no source; queue() refuses, played() answers false).
+class OpenALMovieChannel : public rtsmovie::AudioChannel
+{
+public:
+	enum
+	{
+		BUFFERS = 4,
+		BUFFER_FRAMES = 2048,		///< 46 ms at 44.1 kHz: the clock's granularity is the source's offset, not this
+		FIFO_SECONDS = 4			///< what the FIFO holds before it refuses samples
+	};
+
+	OpenALMovieChannel(OpenALAudioManager *owner, std::mutex *pumpLock, Int rate, Int channels) :
+		m_owner(owner), m_pumpLock(pumpLock), m_rate(rate), m_channels(channels), m_format(channels == 2 ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16),
+		m_source(0), m_heard(0), m_gain(1.0f), m_paused(FALSE), m_underruns(0), m_underrunsReported(0),
+		m_fifoRead(0), m_fifoFrames(0), m_gen(0), m_orphan(FALSE)
+	{
+		memset(m_buffers, 0, sizeof(m_buffers));
+		memset(m_bufferFrames, 0, sizeof(m_bufferFrames));
+	}
+
+	// The source and its buffers (the manager, main thread, pump lock held). False: refused.
+	Bool create()
+	{
+		m_fifo.resize(size_t(m_rate) * FIFO_SECONDS * m_channels);
+		m_scratch.resize(size_t(BUFFER_FRAMES) * m_channels);
+		alGetError();
+		alGenSources(1, &m_source);
+		if (alGetError() != AL_NO_ERROR)
+		{
+			m_source = 0;
+			return FALSE;
+		}
+		alGenBuffers(BUFFERS, m_buffers);
+		if (alGetError() != AL_NO_ERROR)
+		{
+			alDeleteSources(1, &m_source);
+			m_source = 0;
+			memset(m_buffers, 0, sizeof(m_buffers));
+			return FALSE;
+		}
+		alSourcei(m_source, AL_SOURCE_RELATIVE, AL_TRUE);
+		alSource3f(m_source, AL_POSITION, 0.0f, 0.0f, 0.0f);
+		alSourcef(m_source, AL_ROLLOFF_FACTOR, 0.0f);
+		alSourcef(m_source, AL_GAIN, m_gain);
+		// The movie's channels to the output's as they are (Bink's DirectSound
+		// buffer), not as two sources placed at +-30 degrees.
+		if (alIsExtensionPresent("AL_SOFT_direct_channels"))
+			alSourcei(m_source, AL_DIRECT_CHANNELS_SOFT, AL_TRUE);
+		alGetError();
+		return TRUE;
+	}
+
+	// The source and its buffers deleted, the channel orphaned (pump lock held).
+	void destroy()
+	{
+		if (m_source)
+		{
+			alSourceStop(m_source);
+			alSourcei(m_source, AL_BUFFER, 0);
+			alDeleteSources(1, &m_source);
+			alDeleteBuffers(BUFFERS, m_buffers);
+		}
+		m_source = 0;
+		memset(m_buffers, 0, sizeof(m_buffers));
+		std::lock_guard<std::mutex> lock(m_fifoLock);
+		m_orphan = TRUE;
+		m_fifoFrames = 0;
+	}
+
+	// Played buffers taken off the queue (their frames heard), the FIFO moved
+	// onto free buffers, a source that ran dry with samples to play restarted
+	// (pump lock held: the refill thread every STREAM_PUMP_MSEC, the main
+	// thread when it reads the clock).
+	void service()
+	{
+		if (m_source == 0)
+			return;
+		ALint processed = 0;
+		alGetSourcei(m_source, AL_BUFFERS_PROCESSED, &processed);
+		while (processed-- > 0)
+		{
+			ALuint buffer = 0;
+			alSourceUnqueueBuffers(m_source, 1, &buffer);
+			for (Int i = 0; i < BUFFERS; ++i)
+			{
+				if (m_buffers[i] == buffer)
+				{
+					m_heard += m_bufferFrames[i];
+					m_bufferFrames[i] = 0;
+				}
+			}
+		}
+		ALint queued = 0;
+		alGetSourcei(m_source, AL_BUFFERS_QUEUED, &queued);
+		for (Int i = 0; i < BUFFERS; ++i)
+		{
+			if (m_bufferFrames[i] != 0)
+				continue;
+			// A full buffer, or what there is when at most one is queued (the
+			// start, an underrun, the movie's end).
+			const Int frames = take(queued <= 1 ? 1 : BUFFER_FRAMES);
+			if (frames == 0)
+				break;
+			alBufferData(m_buffers[i], m_format, m_scratch.data(), ALsizei(size_t(frames) * m_channels * sizeof(Short)), m_rate);
+			alSourceQueueBuffers(m_source, 1, &m_buffers[i]);
+			m_bufferFrames[i] = frames;
+			++queued;
+		}
+		ALint state = 0;
+		alGetSourcei(m_source, AL_SOURCE_STATE, &state);
+		if (state != AL_PLAYING && state != AL_PAUSED && queued > 0 && !m_paused)
+		{
+			if (state == AL_STOPPED)
+				++m_underruns;
+			alSourcePlay(m_source);
+		}
+	}
+
+	// --- rtsmovie::AudioChannel ---
+
+	virtual int queue(uint32_t gen, const int16_t *pcm, int frames) override
+	{
+		std::lock_guard<std::mutex> lock(m_fifoLock);
+		if (m_orphan || gen != m_gen || frames <= 0)
+			return 0;
+		const size_t capacity = m_fifo.size() / size_t(m_channels);
+		const size_t room = capacity - m_fifoFrames;
+		const size_t n = std::min(room, size_t(frames));
+		size_t write = (m_fifoRead + m_fifoFrames) % capacity;
+		for (size_t done = 0; done < n;)
+		{
+			const size_t run = std::min(n - done, capacity - write);
+			memcpy(&m_fifo[write * m_channels], pcm + done * m_channels, run * m_channels * sizeof(int16_t));
+			done += run;
+			write = (write + run) % capacity;
+		}
+		m_fifoFrames += n;
+		return int(n);
+	}
+
+	virtual void flush(uint32_t gen) override
+	{
+		if (m_owner == nullptr)
+		{
+			std::lock_guard<std::mutex> lock(m_fifoLock);
+			m_gen = gen;
+			return;
+		}
+		std::lock_guard<std::mutex> pump(*m_pumpLock);
+		if (m_source)
+		{
+			alSourceStop(m_source);
+			alSourcei(m_source, AL_BUFFER, 0);	// every buffer off the queue
+		}
+		memset(m_bufferFrames, 0, sizeof(m_bufferFrames));
+		m_heard = 0;
+		std::lock_guard<std::mutex> lock(m_fifoLock);
+		m_gen = gen;
+		m_fifoRead = 0;
+		m_fifoFrames = 0;
+	}
+
+	virtual bool played(int64_t &frames) override
+	{
+		if (m_owner == nullptr)
+			return false;
+		std::lock_guard<std::mutex> pump(*m_pumpLock);
+		if (m_source == 0)
+			return false;
+		service();
+		ALint offset = 0, state = 0;
+		alGetSourcei(m_source, AL_SOURCE_STATE, &state);
+		alGetSourcei(m_source, AL_SAMPLE_OFFSET, &offset);
+		frames = m_heard + ((state == AL_PLAYING || state == AL_PAUSED) ? offset : 0);
+		return true;
+	}
+
+	virtual int64_t pending() override
+	{
+		int64_t onSource = 0;
+		if (m_owner != nullptr)
+		{
+			std::lock_guard<std::mutex> pump(*m_pumpLock);
+			if (m_source)
+			{
+				ALint offset = 0, state = 0;
+				alGetSourcei(m_source, AL_SOURCE_STATE, &state);
+				alGetSourcei(m_source, AL_SAMPLE_OFFSET, &offset);
+				for (Int i = 0; i < BUFFERS; ++i)
+					onSource += m_bufferFrames[i];
+				if (state == AL_PLAYING || state == AL_PAUSED)
+					onSource -= offset;
+				else if (state == AL_STOPPED)
+					onSource = 0;	// everything queued was heard (the next service takes it off)
+			}
+		}
+		std::lock_guard<std::mutex> lock(m_fifoLock);
+		return onSource + int64_t(m_fifoFrames);
+	}
+
+	virtual void setGain(float gain) override
+	{
+		m_gain = gain;
+		if (m_owner == nullptr)
+			return;
+		std::lock_guard<std::mutex> pump(*m_pumpLock);
+		if (m_source)
+			alSourcef(m_source, AL_GAIN, gain);
+	}
+
+	virtual void setPaused(bool paused) override
+	{
+		if (m_owner == nullptr)
+			return;
+		std::lock_guard<std::mutex> pump(*m_pumpLock);
+		m_paused = paused;
+		if (m_source == 0)
+			return;
+		ALint state = 0;
+		alGetSourcei(m_source, AL_SOURCE_STATE, &state);
+		if (paused && state == AL_PLAYING)
+			alSourcePause(m_source);
+		else if (!paused && state == AL_PAUSED)
+			alSourcePlay(m_source);
+	}
+
+	virtual int rate() const override { return m_rate; }
+	virtual int channels() const override { return m_channels; }
+
+	OpenALAudioManager *m_owner;	///< null once orphaned (main thread)
+	std::mutex *m_pumpLock;
+	const Int m_rate;
+	const Int m_channels;
+	const ALenum m_format;
+	// Under the pump's lock.
+	ALuint m_source;
+	ALuint m_buffers[BUFFERS];
+	Int m_bufferFrames[BUFFERS];	///< frames on each queued buffer, 0: free
+	Int64 m_heard;					///< frames of this generation taken off the queue after playing
+	Real m_gain;
+	Bool m_paused;
+	UnsignedInt m_underruns;
+	UnsignedInt m_underrunsReported;
+	std::vector<Short> m_scratch;
+
+private:
+	// Up to BUFFER_FRAMES frames (at least MINFRAMES, else none) out of the FIFO into m_scratch.
+	Int take(Int minFrames)
+	{
+		std::lock_guard<std::mutex> lock(m_fifoLock);
+		if (m_fifoFrames < size_t(minFrames) || m_fifoFrames == 0)
+			return 0;
+		const size_t capacity = m_fifo.size() / size_t(m_channels);
+		const size_t n = std::min(m_fifoFrames, size_t(BUFFER_FRAMES));
+		for (size_t done = 0; done < n;)
+		{
+			const size_t run = std::min(n - done, capacity - m_fifoRead);
+			memcpy(&m_scratch[done * m_channels], &m_fifo[m_fifoRead * m_channels], run * m_channels * sizeof(int16_t));
+			done += run;
+			m_fifoRead = (m_fifoRead + run) % capacity;
+		}
+		m_fifoFrames -= n;
+		return Int(n);
+	}
+
+	// Under m_fifoLock.
+	std::mutex m_fifoLock;
+	std::vector<int16_t> m_fifo;	///< a ring of frames
+	size_t m_fifoRead;
+	size_t m_fifoFrames;
+	uint32_t m_gen;
+	Bool m_orphan;
+};
+
 // The refill thread: pumps the registered streams every STREAM_PUMP_MSEC while
 // there are any. It reads only the streams (files in memory) and OpenAL, never
 // the engine; update() pumps them too, and decides what a finished one means.
@@ -247,6 +529,7 @@ struct OpenALStreamPump
 	std::condition_variable m_wake;
 	std::thread m_thread;
 	std::vector<OpenALStream *> m_streams;
+	std::vector<OpenALMovieChannel *> m_movies;	///< the movie channels with a source (batch 42)
 	Bool m_stop;
 	UnsignedInt m_pumps;	///< services by the thread
 
@@ -303,14 +586,16 @@ struct OpenALStreamPump
 		std::unique_lock<std::mutex> lock(m_lock);
 		while (!m_stop)
 		{
-			if (m_streams.empty())
-				m_wake.wait(lock, [this] { return m_stop || !m_streams.empty(); });
+			if (m_streams.empty() && m_movies.empty())
+				m_wake.wait(lock, [this] { return m_stop || !m_streams.empty() || !m_movies.empty(); });
 			else
 				m_wake.wait_for(lock, std::chrono::milliseconds(STREAM_PUMP_MSEC), [this] { return bool(m_stop); });
 			if (m_stop)
 				break;
 			for (OpenALStream *stream : m_streams)
 				pumpStream(stream);
+			for (OpenALMovieChannel *movie : m_movies)
+				movie->service();
 			++m_pumps;
 		}
 	}
@@ -439,6 +724,71 @@ void OpenALAudioManager::update()
 	processPlayingList();
 	processFadingList();
 	releaseForcePlayed(FALSE);
+	reapMovieChannels(FALSE);
+}
+
+//-------------------------------------------------------------------------------------------------
+// Movies (batch 42; the header's "Movies").
+void *OpenALAudioManager::getHandleForBink()
+{
+	return m_context ? static_cast<void *>(static_cast<rtsmovie::AudioDevice *>(this)) : nullptr;
+}
+
+std::shared_ptr<rtsmovie::AudioChannel> OpenALAudioManager::openMovieChannel(int rate, int channels)
+{
+	if (m_context == nullptr || rate < 1000 || rate > 192000 || (channels != 1 && channels != 2))
+		return nullptr;
+	try
+	{
+		std::shared_ptr<OpenALMovieChannel> channel = std::make_shared<OpenALMovieChannel>(this, &m_pump->m_lock, rate, channels);
+		m_movieChannels.reserve(m_movieChannels.size() + 1);
+		m_pump->m_movies.reserve(m_pump->m_movies.size() + 1);
+		{
+			std::lock_guard<std::mutex> lock(m_pump->m_lock);
+			if (!channel->create())
+			{
+				++m_stats.alErrors;
+				return nullptr;
+			}
+			m_pump->m_movies.push_back(channel.get());
+		}
+		m_pump->m_wake.notify_all();
+		m_movieChannels.push_back(channel);
+		++m_stats.movieChannels;
+		return channel;
+	}
+	catch (const std::exception &)
+	{
+		// (Out of memory: the movie plays without its sound.)
+		return nullptr;
+	}
+}
+
+// The channels the video player let go of (ALL: every one, the device is
+// closing) lose their source; the others stay. Main thread.
+void OpenALAudioManager::reapMovieChannels(Bool all)
+{
+	for (size_t i = 0; i < m_movieChannels.size();)
+	{
+		OpenALMovieChannel *channel = m_movieChannels[i].get();
+		{
+			std::lock_guard<std::mutex> lock(m_pump->m_lock);
+			m_stats.movieUnderruns += channel->m_underruns - channel->m_underrunsReported;
+			channel->m_underrunsReported = channel->m_underruns;
+		}
+		if (!all && m_movieChannels[i].use_count() > 1)
+		{
+			++i;
+			continue;
+		}
+		{
+			std::lock_guard<std::mutex> lock(m_pump->m_lock);
+			m_pump->m_movies.erase(std::remove(m_pump->m_movies.begin(), m_pump->m_movies.end(), channel), m_pump->m_movies.end());
+			channel->destroy();
+		}
+		channel->m_owner = nullptr;
+		m_movieChannels.erase(m_movieChannels.begin() + i);
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1482,6 +1832,9 @@ void OpenALAudioManager::openDevice()
 	refreshCachedVariables();
 	m_pump->start();
 	checkError("openDevice");
+	// Movies may take this device's channels now (Miles' selectProvider).
+	if (TheVideoPlayer)
+		TheVideoPlayer->notifyVideoPlayerOfNewProvider(TRUE);
 }
 
 void OpenALAudioManager::closeDevice()
@@ -1490,6 +1843,11 @@ void OpenALAudioManager::closeDevice()
 		return;
 	if (m_context)
 	{
+		// The movies' sound goes with the device (Miles' unselectProvider: the
+		// video player gives up its handle first).
+		if (TheVideoPlayer)
+			TheVideoPlayer->notifyVideoPlayerOfNewProvider(FALSE);
+		reapMovieChannels(TRUE);
 		stopAllAudioImmediately();
 		m_pump->stop();
 		clearCache();

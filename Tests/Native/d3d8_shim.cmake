@@ -200,7 +200,7 @@ if(TARGET rts_d3d8_shim)
  endif()
  if(rts_native_test_fonts)
   add_executable(native_d3d8_shim_truetype_test d3d8_shim_truetype.cpp)
-  target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim)
+  target_link_libraries(native_d3d8_shim_truetype_test PRIVATE rts_d3d8_shim stb)
   add_test(NAME native_d3d8_shim_truetype COMMAND sh -c "rm -rf \"$2\" && mkdir -p \"$2\" && exec \"$0\" \"$1\" \"$2\""
    $<TARGET_FILE:native_d3d8_shim_truetype_test> ${rts_native_test_fonts} ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_truetype)
   set_tests_properties(native_d3d8_shim_truetype PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77

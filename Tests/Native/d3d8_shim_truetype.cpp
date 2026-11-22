@@ -35,7 +35,10 @@
 // and LiberationMono-Regular.ttf (Liberation 2.x; configure finds it; another
 // version: exit 77, skipped, with a message). Batch 41b (the review): the
 // character maps and glyphs of damaged files, a seeded fuzz of a real
-// font's tables, descriptors running out, any part of a glyph.
+// font's tables, descriptors running out, any part of a glyph. Batch 41c
+// (the review of 41b): composites deep or wide (empty components counted),
+// the table directory (glyf at offset 0, CFF tables), the directory in the
+// fuzz, every glyph against stb_truetype's own single pass.
 
 #include <windows.h>
 
@@ -46,6 +49,7 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,6 +62,28 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// stb_truetype's own single pass, the reference test's (a copy of this
+// test's, its functions local to this unit: the shim has its own).
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wcast-qual"
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wdouble-promotion"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#pragma GCC diagnostic ignored "-Wold-style-cast"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include <stb_truetype.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace
 {
@@ -656,7 +682,8 @@ void damaged()
 }
 
 /// Seeded byte changes over a real font's cmap, glyf, loca and hmtx (batch
-/// 41b, the review): every file is either refused or drawn; nothing crashes
+/// 41b, the review) and its table directory's offsets, lengths and tags
+/// (batch 41c, a quarter of the files): every file is either refused or drawn; nothing crashes
 /// (the sanitizer trees: nothing read outside the file, no undefined
 /// behaviour), and ExtTextOutW answers TRUE (nothing here fails to allocate).
 void fuzz()
@@ -712,12 +739,43 @@ void fuzz()
 	for (int i = 0; i < kFiles; ++i)
 	{
 		std::vector<uint8_t> f = file;
-		const Region &r = regions[next() % regions.size()];
-		// Mostly the region's first bytes (headers, the first records), else anywhere in it.
-		const size_t span = (next() & 1) ? std::min<size_t>(r.length, 64) : r.length;
-		const int flips = 1 + int(next() % 8);
-		for (int k = 0; k < flips && span; ++k)
-			f[r.at + next() % span] = uint8_t(next());
+		if (next() % 4 == 0)
+		{
+			// The table directory (batch 41c, the review of 41b: an entry's
+			// offset of 0 reached stb_truetype's unchecked CFF code): one to
+			// three entries' offsets made 0, another table's, anywhere in the
+			// file or past it, their lengths changed, or their tags another
+			// table's (CFF and CFF2 among them).
+			static const char *const tags[] = { "CFF ", "CFF2", "glyf", "loca", "head", "hhea", "hmtx", "maxp", "cmap", "OS/2", "post", "kern",
+				"GPOS", "name" };
+			const unsigned entries = u16(4);
+			const int changes = 1 + int(next() % 3);
+			for (int k = 0; k < changes; ++k)
+			{
+				const size_t e = 12 + 16 * size_t(next() % entries);
+				const auto put32 = [&f](size_t at, uint32_t v) {
+					f[at] = uint8_t(v >> 24), f[at + 1] = uint8_t(v >> 16), f[at + 2] = uint8_t(v >> 8), f[at + 3] = uint8_t(v);
+				};
+				switch (next() % 6)
+				{
+				case 0: put32(e + 8, 0); break;
+				case 1: put32(e + 8, u32(12 + 16 * size_t(next() % entries) + 8)); break;
+				case 2: put32(e + 8, next() % uint32_t(file.size())); break;
+				case 3: put32(e + 8, uint32_t(file.size()) - next() % 64); break;
+				case 4: put32(e + 12, (next() & 1) ? 0 : next() % uint32_t(file.size())); break;
+				default: std::memcpy(&f[e], tags[next() % (sizeof(tags) / sizeof(tags[0]))], 4); break;
+				}
+			}
+		}
+		else
+		{
+			const Region &r = regions[next() % regions.size()];
+			// Mostly the region's first bytes (headers, the first records), else anywhere in it.
+			const size_t span = (next() & 1) ? std::min<size_t>(r.length, 64) : r.length;
+			const int flips = 1 + int(next() % 8);
+			for (int k = 0; k < flips && span; ++k)
+				f[r.at + next() % span] = uint8_t(next());
+		}
 		const std::string sub = dir + "/" + std::to_string(i);
 		::mkdir(sub.c_str(), 0700);
 		FILE *out = std::fopen((sub + "/arial.ttf").c_str(), "wb");
@@ -732,6 +790,7 @@ void fuzz()
 			if (px == -16)
 				(fileOf(h) == "arial.ttf" ? accepted : refused) += 1;
 			{
+				// (The canvas, which selects the font, gone before the font.)
 				Canvas c(h, 240, 120);
 				const RECT all = { 0, 0, c.w, c.h };
 				if (!ExtTextOutW(c.dc, 2, 0, ETO_OPAQUE, &all, text.data(), UINT(text.size()), nullptr))
@@ -747,8 +806,8 @@ void fuzz()
 		}
 		::unlink((sub + "/arial.ttf").c_str());
 	}
-	check(accepted > 0 && refused > 0 && answeredFalse == 0, "fuzz: " + std::to_string(kFiles) + " damaged copies of Liberation Sans drawn at 16, 40 and 100 "
-		"pixels without a crash: " + std::to_string(accepted) + " used, " + std::to_string(refused) + " refused; ExtTextOutW answered FALSE "
+	check(accepted > 0 && refused > 0 && answeredFalse == 0, "fuzz: " + std::to_string(kFiles) + " damaged copies of Liberation Sans (a quarter in "
+		"the table directory) drawn at 16, 40 and 100 pixels without a crash: " + std::to_string(accepted) + " used, " + std::to_string(refused) + " refused; ExtTextOutW answered FALSE "
 		+ std::to_string(answeredFalse) + " time(s)");
 	searchIn(lib);
 }
@@ -1286,6 +1345,453 @@ void threads()
 
 } // namespace
 
+/// FONTDIR's NAME read whole (empty when it cannot be).
+std::vector<uint8_t> readFont(const std::string &name)
+{
+	std::vector<uint8_t> file;
+	if (FILE *in = std::fopen((s_fonts + "/" + name).c_str(), "rb"))
+	{
+		uint8_t buf[65536];
+		size_t n;
+		while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0)
+			file.insert(file.end(), buf, buf + n);
+		std::fclose(in);
+	}
+	return file;
+}
+
+/// Big-endian fields of a font file in memory.
+struct Bytes
+{
+	std::vector<uint8_t> &f;
+	unsigned u16(size_t at) const { return unsigned(f[at] << 8 | f[at + 1]); }
+	uint32_t u32(size_t at) const { return uint32_t(f[at]) << 24 | uint32_t(f[at + 1]) << 16 | uint32_t(f[at + 2]) << 8 | f[at + 3]; }
+	void put16(size_t at, unsigned v) { f[at] = uint8_t(v >> 8), f[at + 1] = uint8_t(v); }
+	void put32(size_t at, uint32_t v) { f[at] = uint8_t(v >> 24), f[at + 1] = uint8_t(v >> 16), f[at + 2] = uint8_t(v >> 8), f[at + 3] = uint8_t(v); }
+	/// The directory entry of TAG (0: none).
+	size_t entry(const char *tag) const
+	{
+		for (unsigned i = 0; i < u16(4); ++i)
+			if (std::memcmp(&f[12 + 16 * i], tag, 4) == 0)
+				return 12 + 16 * i;
+		return 0;
+	}
+	size_t offset(const char *tag) const { return u32(entry(tag) + 8); }
+	/// Bytes appended at the end, 4-aligned; their offset.
+	size_t append(const std::vector<uint8_t> &more)
+	{
+		while (f.size() % 4)
+			f.push_back(0);
+		const size_t at = f.size();
+		f.insert(f.end(), more.begin(), more.end());
+		return at;
+	}
+};
+
+/// A copy of FILE (Liberation Sans) with EXTRA glyphs appended as glyphs
+/// numGlyphs, numGlyphs + 1, ... (each its glyf bytes; empty: an empty
+/// glyph): a new glyf (the old one's bytes, then theirs), a long loca, an
+/// hmtx of long metrics only (theirs advance 1229, lsb 0), maxp's and hhea's
+/// counts, and a format 12 character map ' ' to '~' as Liberation's glyphs 3
+/// to 97 (the (3, 1) record renamed (3, 10) and pointed at it) plus CP as
+/// glyph GLYPH.
+std::vector<uint8_t> withGlyphs(const std::vector<uint8_t> &file, const std::vector<std::vector<uint8_t>> &extra, uint32_t cp, uint32_t glyph)
+{
+	std::vector<uint8_t> f = file;
+	Bytes b{ f };
+	const size_t head = b.offset("head"), maxp = b.offset("maxp"), hhea = b.offset("hhea"), loca = b.offset("loca"), glyf = b.offset("glyf"),
+				 hmtx = b.offset("hmtx"), cmap = b.offset("cmap");
+	const unsigned glyphs = b.u16(maxp + 4), metrics = b.u16(hhea + 34);
+	const bool longLoca = b.u16(head + 50) != 0;
+	const auto location = [&](unsigned g) { return longLoca ? b.u32(loca + 4 * g) : 2 * uint32_t(b.u16(loca + 2 * g)); };
+	std::vector<uint8_t> newGlyf(file.begin() + long(glyf), file.begin() + long(glyf + location(glyphs)));
+	std::vector<uint32_t> at;
+	for (unsigned g = 0; g <= glyphs; ++g)
+		at.push_back(location(g));
+	at.pop_back();
+	for (const std::vector<uint8_t> &g : extra)
+	{
+		while (newGlyf.size() % 4)
+			newGlyf.push_back(0);
+		at.push_back(uint32_t(newGlyf.size()));
+		newGlyf.insert(newGlyf.end(), g.begin(), g.end());
+	}
+	while (newGlyf.size() % 4)
+		newGlyf.push_back(0);
+	at.push_back(uint32_t(newGlyf.size()));
+	std::vector<uint8_t> newLoca(4 * at.size());
+	for (size_t i = 0; i < at.size(); ++i)
+		newLoca[4 * i] = uint8_t(at[i] >> 24), newLoca[4 * i + 1] = uint8_t(at[i] >> 16), newLoca[4 * i + 2] = uint8_t(at[i] >> 8), newLoca[4 * i + 3] = uint8_t(at[i]);
+	const unsigned total = unsigned(glyphs + extra.size());
+	std::vector<uint8_t> newHmtx(4 * size_t(total));
+	for (unsigned g = 0; g < total; ++g)
+	{
+		const unsigned advance = g < glyphs ? b.u16(hmtx + 4 * std::min(g, metrics - 1)) : 1229;
+		const unsigned lsb = g < glyphs ? (g < metrics ? b.u16(hmtx + 4 * g + 2) : b.u16(hmtx + 4 * metrics + 2 * (g - metrics))) : 0;
+		newHmtx[4 * g] = uint8_t(advance >> 8), newHmtx[4 * g + 1] = uint8_t(advance), newHmtx[4 * g + 2] = uint8_t(lsb >> 8), newHmtx[4 * g + 3] = uint8_t(lsb);
+	}
+	std::vector<uint8_t> map(16 + 24, 0);
+	{
+		Bytes m{ map };
+		m.put16(0, 12);
+		m.put32(4, uint32_t(map.size()));
+		m.put32(12, 2);
+		m.put32(16, 0x20), m.put32(20, 0x7E), m.put32(24, 3);
+		m.put32(28, cp), m.put32(32, cp), m.put32(36, glyph);
+	}
+	const size_t gAt = b.append(newGlyf), lAt = b.append(newLoca), hAt = b.append(newHmtx), mAt = b.append(map);
+	b.put32(b.entry("glyf") + 8, uint32_t(gAt)), b.put32(b.entry("glyf") + 12, uint32_t(newGlyf.size()));
+	b.put32(b.entry("loca") + 8, uint32_t(lAt)), b.put32(b.entry("loca") + 12, uint32_t(newLoca.size()));
+	b.put32(b.entry("hmtx") + 8, uint32_t(hAt)), b.put32(b.entry("hmtx") + 12, uint32_t(newHmtx.size()));
+	b.put16(head + 50, 1);
+	b.put16(maxp + 4, total);
+	b.put16(hhea + 34, total);
+	b.put16(cmap + 4 + 8 * 2 + 2, 10);
+	b.put32(cmap + 4 + 8 * 2 + 4, uint32_t(mAt - cmap));
+	return f;
+}
+
+/// A composite glyph's bytes: COMPONENTS (glyph indices), each placed at
+/// (0, 0) by byte offsets; its box (0, 0)-(1000, 1000).
+std::vector<uint8_t> composite(const std::vector<unsigned> &components)
+{
+	std::vector<uint8_t> g(10, 0);
+	Bytes b{ g };
+	b.put16(0, 0xFFFF);
+	b.put16(6, 1000), b.put16(8, 1000);
+	for (size_t i = 0; i < components.size(); ++i)
+	{
+		const size_t at = g.size();
+		g.resize(at + 6, 0);
+		b.put16(at, 0x0002 | (i + 1 < components.size() ? 0x0020 : 0));	// ARGS_ARE_XY_VALUES, MORE_COMPONENTS
+		b.put16(at + 2, components[i]);
+	}
+	return g;
+}
+
+/// Composites that stb_truetype would expand without end or for too long
+/// (batch 41c, the review of 41b: the depth was counted only for components
+/// that had vertices, and a child checked before its parent was not walked
+/// again, so chains of composites ending in an empty glyph passed at any
+/// depth: 62915 levels overflowed stb_truetype's stack, a 24-level binary
+/// chain took over a second for one glyph). Each crafted font maps U+00C1 to
+/// its root, appended after its chain (children before parents in glyph
+/// order); a refused root draws .notdef, an accepted one (empty) nothing,
+/// with its own advance (1229 units: 10 pixels at 16).
+void composites()
+{
+	const std::string dir = s_scratch + "/composites";
+	::mkdir(dir.c_str(), 0700);
+	const std::string lib = fontDir("lib", {});
+	const std::vector<uint8_t> file = readFont("LiberationSans-Regular.ttf");
+	if (file.size() < 100000)
+	{
+		check(false, "the composites' font read");
+		return;
+	}
+	std::vector<uint8_t> copy = file;
+	const unsigned base = Bytes{ copy }.u16(Bytes{ copy }.offset("maxp") + 4);
+	searchIn(lib);
+	const HFONT reference = font(-16, 0, FW_NORMAL, "Arial");
+	const auto pixels = [](HFONT f, wchar_t ch) {
+		Canvas c(f, 40, 20);
+		const RECT all = { 0, 0, c.w, c.h };
+		ExtTextOutW(c.dc, 4, 0, ETO_OPAQUE, &all, &ch, 1, nullptr);
+		return c.blue();
+	};
+	const std::vector<uint8_t> refNotdef = pixels(reference, wchar_t(0x4E00)), refA = pixels(reference, L'A');
+	DeleteObject(reference);
+	struct Case
+	{
+		std::string what;
+		std::vector<std::vector<uint8_t>> glyphs;	// appended from glyph BASE; the last the root
+		bool accepted;
+	};
+	// A chain of LEVELS composites, each FANOUT times the one below, the
+	// lowest of the empty glyph BASE.
+	const auto chain = [&](int levels, int fanout) {
+		std::vector<std::vector<uint8_t>> g(1);	// BASE: empty
+		for (int k = 1; k <= levels; ++k)
+			g.push_back(composite(std::vector<unsigned>(size_t(fanout), base + unsigned(k) - 1)));
+		return g;
+	};
+	std::vector<Case> cases;
+	cases.push_back({ "a chain of 8 composites ending in an empty glyph (the deepest allowed)", chain(8, 1), true });
+	cases.push_back({ "a chain of 9 composites ending in an empty glyph", chain(9, 1), false });
+	cases.push_back({ "a chain of 100 composites ending in an empty glyph", chain(100, 1), false });
+	cases.push_back({ "a chain of 30000 composites ending in an empty glyph", chain(30000, 1), false });
+	cases.push_back({ "a chain of " + std::to_string(65535 - base - 1) + " composites ending in an empty glyph (65535 glyphs)",
+		chain(int(65535 - base - 1), 1), false });
+	cases.push_back({ "a binary chain of 24 levels ending in an empty glyph (2^25 outlines)", chain(24, 2), false });
+	cases.push_back({ "3 levels of 15 components each (3616 outlines, the budget 4096)", chain(3, 15), true });
+	cases.push_back({ "3 levels of 16 components each (4369 outlines)", chain(3, 16), false });
+	{
+		// The root first in glyph order, its chain after it (the parent
+		// checked before its children).
+		std::vector<std::vector<uint8_t>> g;
+		for (int k = 0; k < 9; ++k)
+			g.push_back(composite({ base + unsigned(k) + 1 }));
+		g.push_back({});
+		cases.push_back({ "a chain of 9 composites ending in an empty glyph, parents first", g, false });
+	}
+	int index = 0;
+	for (const Case &c : cases)
+	{
+		// (The last case's root is its first glyph, BASE.)
+		const bool parentsFirst = c.what.find("parents first") != std::string::npos;
+		const std::vector<uint8_t> bytes = withGlyphs(file, c.glyphs, 0xC1, parentsFirst ? base : base + unsigned(c.glyphs.size()) - 1);
+		const std::string d = dir + "/" + std::to_string(index++);
+		::mkdir(d.c_str(), 0700);
+		if (FILE *out = std::fopen((d + "/arial.ttf").c_str(), "wb"))
+		{
+			std::fwrite(bytes.data(), 1, bytes.size(), out);
+			std::fclose(out);
+		}
+		searchIn(d + ":" + lib);
+		const auto start = std::chrono::steady_clock::now();
+		const HFONT f = font(-16, 0, FW_NORMAL, "Arial");
+		const std::vector<uint8_t> drawn = pixels(f, L'Á');
+		const wchar_t one[2] = { L'Á', 0 };
+		HDC dc = CreateCompatibleDC(nullptr);
+		const HGDIOBJ old = SelectObject(dc, f);
+		const int advance = extent(dc, one);
+		SelectObject(dc, old);
+		DeleteDC(dc);
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		long ink = 0;
+		for (uint8_t v : drawn)
+			ink += v;
+		const bool asExpected = c.accepted ? ink == 0 && advance == 10 : drawn == refNotdef && advance == 12;
+		check(fileOf(f) == "arial.ttf" && asExpected && pixels(f, L'A') == refA && seconds < 10.0,
+			c.what + (c.accepted ? ": accepted (drawn empty, its own advance)" : ": refused, drawn as .notdef") + " in " + std::to_string(seconds)
+				+ " s, 'A' as before (" + fileOf(f) + ", ink " + std::to_string(ink) + ", advance " + std::to_string(advance) + ")");
+		DeleteObject(f);
+		::unlink((d + "/arial.ttf").c_str());
+	}
+	searchIn(lib);
+}
+
+/// The table directory (batch 41c, the review of 41b: a glyf entry at offset
+/// 0 with an all-zero loca passed the checks, and stb_truetype, taking offset
+/// 0 for 'no glyf', parsed the 'CFF ' table unchecked: a SIGSEGV inside
+/// CreateFontA): such files are refused, Liberation Sans taken.
+void tables()
+{
+	const std::string dir = s_scratch + "/tables";
+	::mkdir(dir.c_str(), 0700);
+	const std::string lib = fontDir("lib", {});
+	const std::vector<uint8_t> file = readFont("LiberationSans-Regular.ttf");
+	if (file.size() < 100000)
+	{
+		check(false, "the tables' font read");
+		return;
+	}
+	struct Damage
+	{
+		const char *what;
+		std::vector<uint8_t> bytes;
+	};
+	std::vector<Damage> cases;
+	const auto zeroLoca = [](Bytes &b) {
+		const size_t loca = b.offset("loca"), length = b.u32(b.entry("loca") + 12);
+		std::fill(b.f.begin() + long(loca), b.f.begin() + long(loca + length), uint8_t(0));
+	};
+	{
+		std::vector<uint8_t> f = file;
+		Bytes b{ f };
+		b.put32(b.entry("glyf") + 8, 0);
+		zeroLoca(b);
+		std::memcpy(&f[b.entry("post")], "CFF ", 4);	// post's bytes as a CFF table
+		cases.push_back({ "glyf at offset 0, loca all zero, a 'CFF ' table (post's bytes)", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		Bytes b{ f };
+		b.put32(b.entry("glyf") + 8, 0);
+		zeroLoca(b);
+		cases.push_back({ "glyf at offset 0, loca all zero", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		Bytes b{ f };
+		std::memcpy(&f[b.entry("post")], "CFF ", 4);
+		cases.push_back({ "a 'CFF ' table besides glyf", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		Bytes b{ f };
+		std::memcpy(&f[b.entry("post")], "CFF2", 4);
+		cases.push_back({ "a 'CFF2' table besides glyf", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		Bytes b{ f };
+		b.put32(b.entry("glyf") + 12, 0);
+		zeroLoca(b);
+		cases.push_back({ "glyf empty (length 0), loca all zero", f });
+	}
+	{
+		std::vector<uint8_t> f = file;
+		Bytes b{ f };
+		b.put32(b.entry("hhea") + 8, 4);	// inside the table directory
+		cases.push_back({ "hhea inside the table directory (offset 4)", f });
+	}
+	int index = 0;
+	for (const Damage &c : cases)
+	{
+		const std::string d = dir + "/" + std::to_string(index++);
+		::mkdir(d.c_str(), 0700);
+		if (FILE *out = std::fopen((d + "/arial.ttf").c_str(), "wb"))
+		{
+			std::fwrite(c.bytes.data(), 1, c.bytes.size(), out);
+			std::fclose(out);
+		}
+		searchIn(d + ":" + lib);
+		const HFONT f = font(-16, 0, FW_NORMAL, "Arial");
+		{
+			Canvas canvas(f, 40, 20);
+			canvas.draw(L"Ab", 2);
+		}
+		check(fileOf(f) == "LiberationSans-Regular.ttf", std::string("a damaged arial.ttf (") + c.what + ") is refused, Liberation Sans taken ("
+			+ fileOf(f) + ")");
+		DeleteObject(f);
+	}
+	searchIn(lib);
+}
+
+/// Every glyph of every face at sizes from 16 to 140 pixels (batch 41c, the
+/// review of 41b: no test compared the tiles with anything but themselves, so
+/// tiles shifted by 3 pixels passed) against stb_truetype's own single pass
+/// (stbtt_MakeGlyphBitmapSubpixel over the glyph's box, a copy of
+/// stb_truetype of this test's): drawn by ExtTextOutW, every pixel of the
+/// box and a pixel around it within one coverage level; exactly equal for a
+/// glyph at most 64 pixels wide whose box does not start at the baseline row
+/// (TrueTypeFont.cpp, Face::rasterize, says why wider ones may differ by one
+/// level). Every glyph the character map reaches in the BMP, once.
+void reference()
+{
+	const std::string lib = fontDir("lib", {});
+	searchIn(lib);
+	struct Face
+	{
+		const char *label, *face;
+		int weight;
+	};
+	const Face faces[] = { { "Arial", "Arial", FW_NORMAL }, { "Arial bold", "Arial", FW_BOLD }, { "Times New Roman", "Times New Roman", FW_NORMAL },
+		{ "Courier New", "Courier New", FW_NORMAL } };
+	long glyphsCompared = 0, pixels = 0, offByOne = 0, worse = 0, exactWrong = 0, wide = 0, wideDiffering = 0;
+	std::string firstWorse, firstExact;
+	for (const Face &face : faces)
+	{
+		const HFONT probe = font(-16, 0, face.weight, face.face);
+		const char *path = d3d8shim::gdiFontFile(probe);
+		const std::string file = path ? path : "";
+		DeleteObject(probe);
+		FILE *in = file.empty() ? nullptr : std::fopen(file.c_str(), "rb");
+		std::vector<uint8_t> data;
+		if (in)
+		{
+			uint8_t buf[65536];
+			size_t n;
+			while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0)
+				data.insert(data.end(), buf, buf + n);
+			std::fclose(in);
+		}
+		stbtt_fontinfo info;
+		if (data.empty() || !stbtt_InitFont(&info, data.data(), 0))
+		{
+			check(false, std::string(face.label) + ": its file read by the test's stb_truetype (" + file + ")");
+			continue;
+		}
+		for (const int px : { 16, 41, 88, 140 })
+		{
+			const HFONT f = font(-px, 0, face.weight, face.face);
+			double sx = 0, sy = 0;
+			bool simBold = true;
+			if (!d3d8shim::gdiFontScale(f, &sx, &sy, &simBold) || simBold)
+			{
+				check(false, std::string(face.label) + ": the font's scales (" + std::to_string(px) + " px)");
+				DeleteObject(f);
+				continue;
+			}
+			// A bitmap holding any glyph's box (head's) with a margin.
+			Bytes b{ data };
+			const size_t head = b.offset("head");
+			const int xMin = int16_t(b.u16(head + 36)), yMin = int16_t(b.u16(head + 38)), xMax = int16_t(b.u16(head + 40)), yMax = int16_t(b.u16(head + 42));
+			const int pad = 3, penX = pad - int(std::floor(xMin * sx)), baseline = pad + int(std::ceil(yMax * sy));
+			{
+				Canvas c(f, int(std::ceil((xMax - xMin) * sx)) + 2 * pad + 2, int(std::ceil((yMax - yMin) * sy)) + 2 * pad + 2);
+				const TEXTMETRICA tm = metricsOf(c.dc);
+				std::vector<uint8_t> seen(size_t(info.numGlyphs), 0);
+				std::vector<uint8_t> ref;
+				for (uint32_t cp = 0x20; cp <= 0xFFFF; ++cp)
+				{
+					if (cp >= 0xD800 && cp <= 0xDFFF)
+						continue;
+					const int g = stbtt_FindGlyphIndex(&info, int(cp));
+					if (g <= 0 || g >= info.numGlyphs || seen[size_t(g)])
+						continue;
+					seen[size_t(g)] = 1;
+					int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+					stbtt_GetGlyphBitmapBoxSubpixel(&info, g, float(sx), float(sy), 0.0f, 0.0f, &x0, &y0, &x1, &y1);
+					if (x1 <= x0 || y1 <= y0)
+						continue;
+					const int gw = x1 - x0, gh = y1 - y0;
+					ref.assign(size_t(gw) * size_t(gh), 0);
+					stbtt_MakeGlyphBitmapSubpixel(&info, ref.data(), gw, gh, gw, float(sx), float(sy), 0.0f, 0.0f, g);
+					// The box and a pixel around it, cleared, then the glyph drawn.
+					const int bx0 = std::max(0, penX + x0 - 1), bx1 = std::min(c.w, penX + x1 + 1);
+					const int by0 = std::max(0, baseline + y0 - 1), by1 = std::min(c.h, baseline + y1 + 1);
+					for (int y = by0; y < by1; ++y)
+						std::memset(c.bits + size_t(y) * size_t(c.stride) + size_t(bx0) * 3, 0, size_t(bx1 - bx0) * 3);
+					const wchar_t ch = wchar_t(cp);
+					ExtTextOutW(c.dc, penX, baseline - int(tm.tmAscent), 0, nullptr, &ch, 1, nullptr);
+					++glyphsCompared;
+					const bool exact = gw <= 64 && y0 != 0;
+					bool differs = false;
+					for (int y = by0; y < by1; ++y)
+						for (int x = bx0; x < bx1; ++x)
+						{
+							const int u = x - penX - x0, v = y - baseline - y0;
+							const int expect = u >= 0 && u < gw && v >= 0 && v < gh ? ref[size_t(v) * size_t(gw) + size_t(u)] : 0;
+							const int got = c.at(x, y);
+							++pixels;
+							if (got == expect)
+								continue;
+							differs = true;
+							const std::string where = std::string(face.label) + " " + std::to_string(px) + " px U+" + std::to_string(cp) + " (glyph "
+								+ std::to_string(g) + ", " + std::to_string(gw) + " x " + std::to_string(gh) + ") at (" + std::to_string(u) + ", "
+								+ std::to_string(v) + "): " + std::to_string(got) + " for " + std::to_string(expect);
+							if (std::abs(got - expect) > 1)
+							{
+								if (!worse++)
+									firstWorse = where;
+							}
+							else
+								++offByOne;
+							if (exact && !exactWrong++)
+								firstExact = where;
+						}
+					if (gw > 64)
+					{
+						++wide;
+						wideDiffering += differs ? 1 : 0;
+					}
+				}
+			}
+			DeleteObject(f);
+		}
+	}
+	std::printf("reference: %ld glyph(s), %ld pixel(s) compared; %ld pixel(s) one coverage level off, %ld more; %ld glyph(s) wider than 64 "
+		"pixels, %ld of them not exact\n", glyphsCompared, pixels, offByOne, worse, wide, wideDiffering);
+	check(glyphsCompared > 30000 && worse == 0, "every glyph of four faces at 16, 41, 88 and 140 pixels within one coverage level of "
+		"stb_truetype's single pass (" + std::to_string(worse) + " pixel(s) more" + (worse ? "; first: " + firstWorse : "") + ")");
+	check(exactWrong == 0, "glyphs at most 64 pixels wide (their box not starting at the baseline row) exactly stb_truetype's single pass ("
+		+ std::to_string(exactWrong) + " pixel(s) differ" + (exactWrong ? "; first: " + firstExact : "") + ")");
+	check(wide > 1000, "glyphs wider than 64 pixels compared (" + std::to_string(wide) + ")");
+	searchIn(lib);
+}
+
 int main(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -1347,8 +1853,8 @@ int main(int argc, char **argv)
 	{
 		const char *name;
 		void (*run)();
-	} sections[] = { { "damaged", damaged }, { "fuzz", fuzz }, { "transient", transient }, { "metrics", metrics }, { "glyphs", glyphs },
-		{ "windows", windows }, { "limits", limits }, { "threads", threads } };
+	} sections[] = { { "damaged", damaged }, { "composites", composites }, { "tables", tables }, { "fuzz", fuzz }, { "transient", transient },
+		{ "metrics", metrics }, { "glyphs", glyphs }, { "windows", windows }, { "reference", reference }, { "limits", limits }, { "threads", threads } };
 	for (const auto &section : sections)
 		if (wanted(section.name))
 			section.run();

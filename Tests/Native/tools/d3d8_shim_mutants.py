@@ -17,7 +17,8 @@ WinGdi.cpp's TrueType paths: 'batch 41', killed by the 'ttf' mode, the
 program of d3d8_shim_truetype.cpp over the Liberation fonts), and (7) batch
 41b's checks of damaged fonts, the rasterizer's tiles and the failures of
 stb_truetype's allocations ('batch 41b'; the 'ttf' and 'inject' modes, the
-latter over the Liberation fonts too). Not covered:
+latter over the Liberation fonts too), and (8) batch 41c's composite budget,
+table directory checks and columns ('batch 41c'; the 'ttf' mode). Not covered:
 generated operator mutants (every comparison, every constant), the backend
 (render_backend_mutants.py), D3DX's filters' arithmetic beyond the
 hand-worked values. The render backend is built once, unmutated; for every
@@ -352,7 +353,7 @@ MUTANTS += [
     ('t11-bold-file-unused', B41, [(TT, 'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, bold, transient);',
         'const Face *face = s.bitmapOnly ? nullptr : pick(s, family, false, transient);', 1)],
      {T}, '', 'bold never takes the bold file (always simulated)'),
-    ('t12-table-bounds-unchecked', B41, [(TT, '\t\treturn uint64_t(offset) + length <= size;', '\t\treturn true;', 1)], {T}, '',
+    ('t12-table-bounds-unchecked', B41, [(TT, '\t\treturn offset >= 12 + 16 * uint64_t(n) && uint64_t(offset) + length <= size;', '\t\treturn true;', 1)], {T}, '',
      'a table past the end of the file accepted'),
     ('t13-loca-unchecked', B41, [(TT, '\t\t\tok = at <= glyfLen && next >= at;', '\t\t\tok = true;', 1)], {T}, '',
      'glyph locations outside glyf (or out of order) accepted'),
@@ -417,35 +418,28 @@ MUTANTS += [
      {T}, '', "format 12's groups past the file accepted"),
     ('u06-unknown-format-accepted', B41B, [(TT, '\tdefault:\n\t\treturn false;\n\t}\n}', '\tdefault:\n\t\treturn true;\n\t}\n}', 1)], {T}, '',
      'a cmap format stb_truetype cannot read accepted (format 2: it asserts)'),
-    ('u07-cycle-unseen', B41B, [(TT, '\t\tif (f.state == Visiting || depth > MAX_COMPONENT_DEPTH)', '\t\tif (depth > MAX_COMPONENT_DEPTH)', 1)], set(), 'none',
-     'a composite cycle not seen as one: equivalent (the depth limit refuses it too, eight levels later); kept: the check says what a cycle is'),
     ('u08-depth-unbounded', B41B, [(TT, 'constexpr int MAX_COMPONENT_DEPTH = 8;', 'constexpr int MAX_COMPONENT_DEPTH = 64;', 1)], {T}, '',
      'composites eleven levels deep accepted'),
-    ('u09-point-matching-accepted', B41B, [(TT, '\t\t\tif (!(flags & 2))\n\t\t\t\treturn false;', '\t\t\tif (false)\n\t\t\t\treturn false;', 1)], {T}, '',
+    ('u09-point-matching-accepted', B41B, [(TT, '\t\tif (!(flags & 2))\n\t\t\treturn false;', '\t\tif (false)\n\t\t\treturn false;', 1)], {T}, '',
      'a component placed by matching points handed to stb_truetype (it asserts; misreads without asserts)'),
-    ('u10-placement-unbounded', B41B, [(TT, '\t\t\t\t\tif (!(std::fabs(px) <= MAX_COORDINATE && std::fabs(py) <= MAX_COORDINATE))\n\t\t\t\t\t\treturn false;\n', '', 1)],
+    ('u10-placement-unbounded', B41B, [(TT, '\t\t\t\tif (!(std::fabs(px) <= MAX_COORDINATE && std::fabs(py) <= MAX_COORDINATE))\n\t\t\t\t\treturn false;\n', '', 1)],
      {T}, '', "a component placed past stb_truetype's 16-bit vertices accepted"),
     ('u11-lookahead-unchecked', B41B, [(TT, '\t\t\t\tif (i + 1 >= points)\n\t\t\t\t\treturn false;\n', '', 1)], {T}, '',
      "a contour of one off-curve point last accepted (stb_truetype reads past its vertices)"),
-    ('u12-simple-unchecked', B41B, [(TT, '(int16_t(u16(m_data + start)) >= 0 ? simple(f, start, end) : composite(f, start, end, depth))',
-        '(int16_t(u16(m_data + start)) >= 0 ? true : composite(f, start, end, depth))', 1)], {T}, '', "a simple glyph's outline not checked"),
+    ('u12-simple-unchecked', B41B, [(TT, '\t\t\tf.state = simple(f, start, end) ? Good : Bad;', '\t\t\tf.state = (simple(f, start, end), Good);', 1)], {T}, '',
+     "a simple glyph's outline not checked"),
     ('u13-bad-glyph-kept', B41B, [(TT, '\treturn g > 0 && g < numGlyphs && usable[g] ? g : 0;', '\treturn g > 0 && g < numGlyphs ? g : 0;', 1)], {T}, '',
      'a damaged glyph kept (not replaced by .notdef)'),
     ('u14-glyph-past-maxp', B41B, [(TT, '\treturn g > 0 && g < numGlyphs && usable[g] ? g : 0;', '\treturn g > 0 && (g >= numGlyphs || usable[g]) ? g : 0;', 1)],
      {T}, '', "a glyph the cmap names past maxp's count kept"),
     ('u15-box-unchecked', B41B, [(TT, '\tif (glyph < 0 || glyph >= numGlyphs || !usable[glyph])\n\t\treturn false;\n', '', 1)], {T}, '',
      ".notdef drawn although its own outline is damaged"),
-    ('u16-grid-at-row-zero', B41B, [(TT, 'const int64_t gridTop = by0 % TILE == 0 ? int64_t(by0) - 1 : int64_t(by0);', 'const int64_t gridTop = by0;', 1)],
-     {T}, '', "the tiles' rows from the box's top even when that is a multiple of 64 (a tile at row 0: stb_truetype's unclamped edges)"),
-    ('u17-grid-from-window', B41B, [(TT, 'const int64_t gridTop = by0 % TILE == 0 ? int64_t(by0) - 1 : int64_t(by0);', 'const int64_t gridTop = top;', 1),
-        (TT, 'for (int64_t ty = gridTop + floorDiv(top - gridTop, TILE) * TILE; ok && ty < bottom; ty += TILE)', 'for (int64_t ty = top; ok && ty < bottom; ty += TILE)', 1)],
-     {T}, '', "the tiles' rows from the part asked for (batch 41's window origin: the baseline row a window's top)"),
     ('u18-tiles-wider', B41B, [(TT, 'constexpr int TILE = 64;', 'constexpr int TILE = 128;', 1)], {I}, '',
-     "tiles wider than stb_truetype's stack scanline (its malloc'd one unchecked)"),
+     "columns wider than stb_truetype's stack scanline (its malloc'd one unchecked)"),
     ('u19-stb-shape-failure-ignored', B41B, [(TT, '\t\treturn !stbmem::t_failed;\n', '\t\treturn true;\n', 1)], {I}, '',
      "stb_truetype's failure to build an outline taken for an empty glyph (ExtTextOutW TRUE, the glyph blank)"),
     ('u20-stb-raster-failure-ignored', B41B, [(TT, '\t\t\tif (stbmem::t_failed)\n\t\t\t{\n\t\t\t\tok = false;', '\t\t\tif (false)\n\t\t\t{\n\t\t\t\tok = false;', 1)],
-     {I}, '', "stb_truetype's failure to rasterize a tile ignored"),
+     {I}, '', "stb_truetype's failure to rasterize a column ignored"),
     ('u21-stb-malloc-unrouted', B41B, [(TT, '#define STBTT_malloc(x, u) ((void)(u), d3d8shim::ttf::stbmem::allocate(x))', '#define STBTT_malloc(x, u) ((void)(u), std::malloc(x))', 1),
         (TT, '#define STBTT_free(x, u) ((void)(u), d3d8shim::ttf::stbmem::release(x))', '#define STBTT_free(x, u) ((void)(u), std::free(x))', 1)], {I}, '',
      "stb_truetype's allocations through malloc (their failures unseen: not counted, not noted)"),
@@ -461,6 +455,39 @@ MUTANTS += [
      "the search's state allocated by the first search (std::bad_alloc out of CreateFontA)"),
     ('u27-load-alloc-refuses', B41B, [(TT, '\t\tcatch (const std::bad_alloc &)\n\t\t{\n\t\t\ttransient = true;\n\t\t}', '\t\tcatch (const std::bad_alloc &)\n\t\t{\n\t\t\tok = false;\n\t\t}', 1)],
      {I}, '', 'an allocation failure while checking a file refuses it (the next name, or the bitmap font, kept)'),
+]
+
+
+# Batch 41c (the review of batch 41b): composites counted whatever their
+# components hold, the expansion budget, the table directory, the columns
+# against stb_truetype's single pass; the 'ttf' mode (d3d8_shim_truetype.cpp's
+# composites, tables and reference sections). (41b's u07, a cycle not seen as
+# one, is gone: the walk would now grow without end; u16 and u17, the tiles'
+# rows, are x08-x10: the rows are no longer tiled.)
+B41C = 'batch 41c'
+MUTANTS += [
+    ('x01-empty-components-uncounted', B41C, [(TT, '\t\tf.height = uint8_t(std::max<int>(f.height, int(c.height) + 1));\n\t\tf.expansions += c.expansions;',
+        '\t\tif (c.vertices == 0)\n\t\t\treturn true;\n\t\tf.height = uint8_t(std::max<int>(f.height, int(c.height) + 1));\n\t\tf.expansions += c.expansions;', 1)],
+     {T}, '', "41b's rule: a component without vertices adds no level (a chain of composites ending in an empty glyph passes at any depth)"),
+    ('x02-expansions-unbounded', B41C, [(TT, 'constexpr uint32_t MAX_GLYPH_EXPANSIONS = 4096;', 'constexpr uint32_t MAX_GLYPH_EXPANSIONS = 1u << 30;', 1)], {T}, '',
+     'no budget of outlines expanded (3 levels of 16 empty components each accepted)'),
+    ('x03-repeats-uncounted', B41C, [(TT, '\t\tf.expansions += c.expansions;\t// (both', '\t\tf.expansions += 1;\t// (both', 1)], {T}, '',
+     "a component's own expansions not counted (repeated references to one glyph cost nothing)"),
+    ('x04-cff-accepted', B41C, [(TT, ' && !hasTable(data, "CFF ")\n\t\t&& !hasTable(data, "CFF2"))', ')', 1)], {T}, '',
+     'a file with a CFF table besides glyf accepted'),
+    ('x05-table-in-directory', B41C, [(TT, '\t\treturn offset >= 12 + 16 * uint64_t(n) && uint64_t(offset) + length <= size;', '\t\treturn uint64_t(offset) + length <= size;', 1)],
+     {T}, '', "a table at offset 0 or inside the directory accepted (glyf at 0: stb_truetype's unchecked CFF code)"),
+    ('x06-glyf-empty-accepted', B41C, [(TT, ' && glyfLen > 0;', ';', 1)], {T}, '', 'an empty glyf accepted'),
+    ('x07-columns-shifted', B41C, [(TT, 'int(tx), int(cutTop), 1, fi->userdata);', 'int(tx > bx0 ? tx + 3 : tx), int(cutTop), 1, fi->userdata);', 1)], {T}, '',
+     "every column but the first rasterized 3 pixels off (the review's seam mutant)"),
+    ('x08-rows-tiled', B41C, [(TT, 'constexpr int64_t TILE_ROWS = 4096;', 'constexpr int64_t TILE_ROWS = 64;', 1)], {T}, '',
+     "the rows cut every 64 again (41b's tiles: pixels below a cut one level off stb_truetype's single pass)"),
+    ('x09-rows-from-part', B41C, [(TT, '\tfor (int64_t cut = by0 + floorDiv(top - by0, TILE_ROWS) * TILE_ROWS; ok && cut < bottom; cut += TILE_ROWS)',
+        '\tfor (int64_t cut = top; ok && cut < bottom; cut += TILE_ROWS)', 1)], {T}, '',
+     "the rows rasterized from the part asked for (41b's first windows: the same pixel differs with the part)"),
+    ('x10-cut-at-row-zero', B41C, [(TT, 'const int64_t cutTop = cut == 0 ? -1 : cut,', 'const int64_t cutTop = cut,', 1)], set(), 'none',
+     "a box starting at the baseline row rasterized from row 0: equivalent for the Liberation files (no glyph whose box starts there has an "
+     "edge above it; stb_truetype asserts only for such an edge, which rounding can make); kept as the guard's reason"),
 ]
 
 

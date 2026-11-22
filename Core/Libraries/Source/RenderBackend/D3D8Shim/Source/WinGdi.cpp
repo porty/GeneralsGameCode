@@ -481,6 +481,18 @@ const char *gdiFontFile(void *font)
 	return f && f->tt ? f->tt->path : nullptr;
 }
 
+bool gdiFontScale(void *font, double *sx, double *sy, bool *simBold)
+{
+	std::lock_guard<std::mutex> lock(g_gdiMutex);
+	const Font *f = find<Font>(font, Kind::Font);
+	if (!f || !f->tt)
+		return false;
+	*sx = f->sx;
+	*sy = f->sy;
+	*simBold = f->simBold;
+	return true;
+}
+
 void gdiFontSearchReset()
 {
 	ttf::resetSearch();

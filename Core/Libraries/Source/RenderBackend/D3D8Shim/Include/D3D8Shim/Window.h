@@ -109,6 +109,10 @@ bool glyphPixel(uint32_t ch, int col, int row);
 /// The TrueType file FONT (an HFONT) draws with, null for the bitmap font
 /// or a handle that is no font (batch 41; tests and reports).
 const char *gdiFontFile(void *font);
+/// The scales FONT's TrueType glyphs are drawn at (pixels per font unit,
+/// horizontal SX and vertical SY) and whether its bold is simulated; false
+/// for the bitmap font or a handle that is no font (batch 41c; tests).
+bool gdiFontScale(void *font, double *sx, double *sy, bool *simBold);
 /// Forgets the font files found (RTS_NATIVE_FONT_DIR and RTS_NATIVE_FONT are
 /// read again by the next CreateFont); fonts made before keep theirs. Tests.
 void gdiFontSearchReset();

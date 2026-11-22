@@ -47,6 +47,21 @@
 //       the decoder thread against a consumer on the wall clock and a sound
 //       output draining the channel on a thread of its own, with restarts,
 //       wraps and closes mid-play (ThreadSanitizer: label thread).
+//   native_movie_playback_test restarts FILE
+//       (batch 42b) 300 frameGoto(1) at random moments while the decoder
+//       decodes: the next frame is frame 0 as decoded in order (a picture of
+//       the generation before never queued after it); 300 restarts against
+//       a channel whose flush is slow: none of the new generation's sound
+//       refused (the flush comes before the decoder sees the generation);
+//       label thread.
+//   native_movie_playback_test loadscreens GENERALS_FILE ZH_FILE
+//       (batch 42b) the loading screens' loops (LoadScreen.cpp) over
+//       Generals' USA01_Final_00s.bik and Zero Hour's GC_Background.bik with
+//       loop passes of 16.7, 33, 40 and 50 ms and a 3 s stall, the sound on
+//       a channel playing by the test clock: Stepping::Exact shows every
+//       frame number the engine acts on, in order, with picture and sound
+//       at most kMaxLagMicros (and a pass) apart; Stepping::Clock at 50 ms
+//       misses some (the probe sees a skip).
 // Exit 77 without the install or the file (a message says which).
 
 #include "NativeVideoDevice/MoviePlayback.h"
@@ -54,11 +69,14 @@
 #include "alloc_inject.h"
 
 extern "C" {
+#include <libavformat/avformat.h>
 #include <libavutil/adler32.h>
 }
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -122,6 +140,9 @@ struct CaptureChannel : rtsmovie::AudioChannel
 	bool live = false;
 	int r, c;
 	size_t capacity = SIZE_MAX;
+	bool paused = false;		///< what setPaused said last
+	int flushes = 0;
+	int flushDelayMicros = 0;	///< a slow flush (batch 42b: the restart's race)
 	CaptureChannel(int rate_, int channels_) : r(rate_), c(channels_) {}
 	virtual int queue(uint32_t g, const int16_t *data, int frames) override
 	{
@@ -134,10 +155,13 @@ struct CaptureChannel : rtsmovie::AudioChannel
 	}
 	virtual void flush(uint32_t g) override
 	{
+		if (flushDelayMicros > 0)
+			std::this_thread::sleep_for(std::chrono::microseconds(flushDelayMicros));
 		std::lock_guard<std::mutex> l(lock);
 		gen = g;
 		pcm.clear();
 		heard = 0;
+		++flushes;
 	}
 	virtual bool played(int64_t &frames) override
 	{
@@ -151,7 +175,11 @@ struct CaptureChannel : rtsmovie::AudioChannel
 		return int64_t(pcm.size() / size_t(c)) - heard;
 	}
 	virtual void setGain(float) override {}
-	virtual void setPaused(bool) override {}
+	virtual void setPaused(bool p) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		paused = p;
+	}
 	virtual int rate() const override { return r; }
 	virtual int channels() const override { return c; }
 	size_t frames()
@@ -165,6 +193,12 @@ struct CaptureChannel : rtsmovie::AudioChannel
 int64_t frameTime(const rtsmovie::Info &info, int k)
 {
 	return (int64_t(k) * 1000000 * info.fpsDen + info.fpsNum - 1) / info.fpsNum;
+}
+
+/// The frame whose time the clock at MICROS has reached.
+int frameTimeIndex(const rtsmovie::Info &info, int64_t micros)
+{
+	return int(micros * info.fpsNum / (int64_t(1000000) * info.fpsDen));
 }
 
 std::string installOf(const std::string &game)
@@ -454,12 +488,16 @@ int runFaults(const std::string &file)
 	}
 	ref->waitDecoded(info.frameCount, 10000);
 	const rtsmovie::Stats refStats = ref->stats();
-	ref.reset();
 	std::vector<int16_t> refPcm;
 	{
 		std::lock_guard<std::mutex> l(refSink->lock);
 		refPcm = refSink->pcm;
 	}
+	ref.reset();
+	// Closed, its channel is flushed (batch 42b: nothing of a closed movie
+	// is heard; the device would play what it held until its next update).
+	check(refSink->flushes == 1 && refSink->frames() == 0, fmt("a closed movie's channel is flushed (%d flush(es), %zu frames kept)",
+		refSink->flushes, refSink->frames()));
 	check(info.hasAudio && info.frameCount > 60 && refStats.decoded == info.frameCount, fmt("the fixture: %d frames with sound (%d Hz)",
 		info.frameCount, info.audioRate));
 
@@ -572,7 +610,7 @@ int runFaults(const std::string &file)
 		}
 		p->frameNext();
 		std::this_thread::sleep_for(std::chrono::milliseconds(300));	// the queue fills, the decoder waits
-		p->frameGoto(10);
+		p->frameGoto(11);	// (BinkGoto's numbering: frame 11 is index 10)
 		const int64_t at = clock.t;
 		clock.t = at;
 		const bool ready = readyNow(*p);
@@ -580,7 +618,7 @@ int runFaults(const std::string &file)
 		int index = -1, luma = 0;
 		uint32_t a = 0;
 		p->currentDigest(index, a, luma);
-		check(ready && index == 10 && a == digests[10], fmt("frameGoto(10) from frame 41 with the queue full: frame 10 as in order (frame %d)", index));
+		check(ready && index == 10 && a == digests[10], fmt("frameGoto(11) from frame 41 with the queue full: index 10 as in order (frame %d)", index));
 		p->frameNext();
 		clock.t = at + frameTime(info, 1);
 		const bool next = readyNow(*p);
@@ -678,8 +716,8 @@ int runFaults(const std::string &file)
 		p->start(&why);
 		readyNow(*p);
 		p->frameDecompress();
-		p->frameGoto(60);
-		check(p->frameIndex() == 60 && p->stats().restarts == 1, "frameGoto(60): the current frame is 60");
+		p->frameGoto(61);
+		check(p->frameIndex() == 60 && p->stats().restarts == 1, "frameGoto(61): the current frame is index 60 (BinkGoto's numbering, from 1)");
 		// (The clock restarts at frame 60's time, now.)
 		const int64_t gotoAt = clock.t;
 		auto at = [&](int k) { return gotoAt + frameTime(info, k) - frameTime(info, 60); };
@@ -769,6 +807,242 @@ int runFaults(const std::string &file)
 			outside, insideOk, 54 * 40));
 		check(!p->render(box.data(), 10, rtsmovie::PixelFormat::X8R8G8B8, 0, 0, 64, 48), "a pitch too small for the row is refused");
 		check(!p->render(nullptr, w * 4, rtsmovie::PixelFormat::X8R8G8B8, 0, 0, w, h), "no buffer: refused");
+	}
+	// (batch 42b) frameGoto's numbering: BinkGoto's, from 1 (BinkVideoPlayer.cpp
+	// passes the engine's number on; its frameIndex() is FrameNum - 1).
+	{
+		clock.t = 0;
+		std::unique_ptr<rtsmovie::Playback> p = started(movie, clock);
+		const int n = info.frameCount;
+		const int cases[][2] = { { 1, 0 }, { 2, 1 }, { 60, 59 }, { 0, 0 }, { -5, 0 }, { INT_MIN, 0 }, { n - 1, n - 2 }, { n, n - 1 }, { n + 1, n - 1 },
+			{ INT_MAX, n - 1 } };
+		std::string got;
+		bool all = true;
+		for (const auto &c : cases)
+		{
+			p->frameGoto(c[0]);
+			all = all && p->frameIndex() == c[1];
+			got += fmt(" %d->%d", c[0], p->frameIndex());
+		}
+		check(all, "frameGoto(n) is index n - 1 (0 and below: 0; frameCount() and past: the last):" + got);
+		p->frameGoto(2);
+		const bool ready = readyNow(*p);
+		p->frameDecompress();
+		int index = -1, luma = 0;
+		uint32_t a = 0;
+		p->currentDigest(index, a, luma);
+		check(ready && index == 1 && a == digests[1], fmt("... frameGoto(2) shows index 1 as decoded in order (frame %d)", index));
+	}
+	// (batch 42b) Stepping::Exact: a late frame moves one frame, the late
+	// ones due at once; the pictures more than kMaxLagMicros behind the
+	// sound hold it (the channel paused) until they reach it.
+	{
+		clock.t = 0;
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(movie), &why);
+		std::shared_ptr<CaptureChannel> sink = std::make_shared<CaptureChannel>(info.audioRate, info.audioChannels);
+		sink->live = true;
+		p->setClock(&clock);
+		p->attachAudio(sink);
+		p->setStepping(rtsmovie::Stepping::Exact);
+		p->start(&why);
+		readyNow(*p);
+		p->frameDecompress();
+		p->frameNext();
+		p->waitDecoded(1, 2000);
+		auto hear = [&](int k, int extra) {
+			std::lock_guard<std::mutex> l(sink->lock);
+			sink->heard = int64_t(k) * info.audioRate * info.fpsDen / info.fpsNum + extra;
+		};
+		hear(1, 1);
+		readyNow(*p);
+		p->frameDecompress();
+		hear(40, 10);	// the sound at frame 40, the picture at 1
+		p->frameNext();
+		const rtsmovie::Stats s = p->stats();
+		bool paused;
+		{
+			std::lock_guard<std::mutex> l(sink->lock);
+			paused = sink->paused;
+		}
+		check(p->frameIndex() == 2 && s.skipped == 0 && s.holds == 1 && paused,
+			fmt("Exact: a late frame moves one frame (index %d, %d skipped) and the sound, %.2f s ahead, is held (holds %d, paused %d)",
+				p->frameIndex(), s.skipped, s.worstLag / 1e6, s.holds, int(paused)));
+		// Frames 2..40 due at once, each as decoded in order; at 41 the sound goes on.
+		bool inOrder = true, atOnce = true;
+		for (int k = 2; k <= 40; ++k)
+		{
+			atOnce = atOnce && readyNow(*p);
+			p->frameDecompress();
+			int index = -1, luma = 0;
+			uint32_t a = 0;
+			p->currentDigest(index, a, luma);
+			inOrder = inOrder && index == k && a == digests[size_t(k)];
+			p->frameNext();
+		}
+		{
+			std::lock_guard<std::mutex> l(sink->lock);
+			paused = sink->paused;
+		}
+		const bool waits = !p->isFrameReady();
+		hear(41, 1);
+		const bool due = readyNow(*p);
+		check(atOnce && inOrder && p->frameIndex() == 41 && !paused && waits && due && p->stats().holds == 1,
+			fmt("... frames 2 to 40 due at once and as decoded, at 41 the sound plays again (paused %d) and frame 41 waits for it (waits %d, "
+				"then due %d)", int(paused), int(waits), int(due)));
+	}
+	// ... and without sound: the wall clock is held the same way.
+	{
+		clock.t = 0;
+		std::unique_ptr<rtsmovie::Playback> p = started(movie, clock);
+		p->setStepping(rtsmovie::Stepping::Exact);
+		readyNow(*p);
+		p->frameDecompress();
+		clock.t = 2000000;	// a 2 s stall of the caller on frame 0
+		p->frameNext();
+		const int heldAt = p->stats().holds;
+		int shown = 0;
+		while (p->frameIndex() < info.frameCount - 1 && p->waitDecoded(p->frameIndex(), 2000) && p->isFrameReady())
+		{
+			p->frameDecompress();
+			p->frameNext();
+			++shown;
+			if (shown > info.frameCount)
+				break;
+		}
+		const int reached = p->frameIndex();
+		clock.t += frameTime(info, reached) - 2000000 + 1;
+		const bool due = readyNow(*p);
+		check(heldAt == 1 && reached == frameTimeIndex(info, 2000000) + 1 && due,
+			fmt("Exact on the wall clock: a 2 s stall holds the clock (holds %d); the frames up to 2 s due at once (to index %d), then by "
+				"the clock again from 2 s (%d)", heldAt, reached, int(due)));
+	}
+	// (batch 42b) After the wrap the sound waits for the engine's next
+	// frame (a window paused on its last frame: WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME).
+	{
+		clock.t = 0;
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(movie), &why);
+		std::shared_ptr<CaptureChannel> sink = std::make_shared<CaptureChannel>(info.audioRate, info.audioChannels);
+		p->setClock(&clock);
+		p->attachAudio(sink);
+		p->start(&why);
+		for (int k = 0; k < info.frameCount; ++k)
+		{
+			clock.t = frameTime(info, k);
+			readyNow(*p);
+			p->frameDecompress();
+			p->frameNext();
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));	// the decoder decodes the opening again
+		bool pausedAfterWrap, pausedAfterAsk;
+		size_t queuedAfterWrap;
+		{
+			std::lock_guard<std::mutex> l(sink->lock);
+			pausedAfterWrap = sink->paused;
+			queuedAfterWrap = sink->pcm.size() / size_t(sink->c);
+		}
+		p->isFrameReady();
+		{
+			std::lock_guard<std::mutex> l(sink->lock);
+			pausedAfterAsk = sink->paused;
+		}
+		check(p->frameIndex() == 0 && pausedAfterWrap && queuedAfterWrap > 0 && !pausedAfterAsk,
+			fmt("the wrap: the channel paused with the opening's sound queued (%zu frames) until the engine asks for a frame (paused %d, then %d)",
+				queuedAfterWrap, int(pausedAfterWrap), int(pausedAfterAsk)));
+	}
+	// (batch 42b) The signature: what FFmpeg's bink demuxer takes (its
+	// probe), Bink 1's revisions; Bink 2 ("KB2"), which it takes too, has no
+	// decoder and is refused.
+	{
+		std::string ours, theirs, mismatch;
+		std::vector<uint8_t> head(movie.begin(), movie.begin() + 4096);
+		head.resize(4096 + AVPROBE_PADDING_SIZE, 0);
+		for (int c = 1; c < 256; ++c)
+		{
+			std::vector<uint8_t> b = movie;
+			b[3] = uint8_t(c);
+			why.clear();
+			std::unique_ptr<rtsmovie::Playback> q = rtsmovie::Playback::open(std::move(b), &why);
+			const bool accepted = q || why != "not a Bink 1 file (its signature)";
+			head[3] = uint8_t(c);
+			AVProbeData pd = {};
+			pd.filename = "";
+			pd.buf = head.data();
+			pd.buf_size = 4096;
+			int score = 0;
+			const AVInputFormat *f = av_probe_input_format3(&pd, 1, &score);
+			const bool demuxer = f && std::strcmp(f->name, "bink") == 0;
+			if (accepted)
+				ours += char(c);
+			if (demuxer)
+				theirs += char(c);
+			if (accepted != demuxer)
+				mismatch += fmt(" %d", c);
+		}
+		check(mismatch.empty() && ours == "bfghik", "the signature check takes the Bink 1 revisions the demuxer's probe takes (ours \"" + ours +
+			"\", the probe's \"" + theirs + "\"" + (mismatch.empty() ? "" : ", differing:" + mismatch) + ")");
+		std::vector<uint8_t> b2 = movie;
+		std::memcpy(b2.data(), "KB2a", 4);
+		std::memcpy(head.data(), "KB2a", 4);
+		AVProbeData pd = {};
+		pd.filename = "";
+		pd.buf = head.data();
+		pd.buf_size = 4096;
+		int score = 0;
+		const AVInputFormat *f = av_probe_input_format3(&pd, 1, &score);
+		std::unique_ptr<rtsmovie::Playback> q = rtsmovie::Playback::open(std::move(b2), &why);
+		check(!q && f && std::strcmp(f->name, "bink") == 0, "a Bink 2 header (KB2a) is refused (" + why + "; the demuxer would take it: no decoder)");
+	}
+	// (batch 42b) Revision 'k' (no retail file has it: all are 'i'): the
+	// logo's header made a 'k' header (its extra field after the sound track
+	// count, bink.c's "unknown new field", the file size and the frame index
+	// moved by it). It opens; its sound decodes as the 'i' file's, sample for
+	// sample; its pictures are 'i' bitstreams that FFmpeg reads as 'k' (a
+	// bit more per plane): decode errors, which the loops play through.
+	{
+		uint32_t frames = 0, tracks = 0, size = 0;
+		std::memcpy(&size, &movie[4], 4);
+		std::memcpy(&frames, &movie[8], 4);
+		std::memcpy(&tracks, &movie[40], 4);
+		const size_t index = 44 + size_t(tracks) * 12;
+		std::vector<uint8_t> k(movie.begin(), movie.begin() + 44);
+		k.insert(k.end(), 4, 0);
+		k.insert(k.end(), movie.begin() + 44, movie.begin() + std::ptrdiff_t(index));
+		k[3] = 'k';
+		size += 4;
+		std::memcpy(&k[4], &size, 4);
+		for (uint32_t i = 0; i <= frames; ++i)
+		{
+			uint32_t at = 0;
+			std::memcpy(&at, &movie[index + size_t(i) * 4], 4);
+			at += 4;
+			const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&at);
+			k.insert(k.end(), bytes, bytes + 4);
+		}
+		k.insert(k.end(), movie.begin() + std::ptrdiff_t(index + size_t(frames + 1) * 4), movie.end());
+		clock.t = 0;
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(k), &why);
+		check(p != nullptr && p->info().frameCount == info.frameCount && p->info().hasAudio && p->info().audioRate == info.audioRate,
+			"a 'BIKk' header opens (" + (p ? fmt("%d frames, sound %d Hz", p->info().frameCount, p->info().audioRate) : why) + ")");
+		if (p)
+		{
+			std::shared_ptr<CaptureChannel> sink = std::make_shared<CaptureChannel>(info.audioRate, info.audioChannels);
+			p->setClock(&clock);
+			p->attachAudio(sink);
+			p->start(&why);
+			const bool stopped = displayLoop(*p, clock, info.frameCount * 3);
+			p->waitDecoded(info.frameCount, 5000);
+			const rtsmovie::Stats st = p->stats();
+			bool same;
+			{
+				std::lock_guard<std::mutex> l(sink->lock);
+				same = sink->pcm == refPcm;
+			}
+			check(stopped && same && st.decodeErrors > 0, fmt("... plays to its end in Display's loop, its sound the 'i' file's sample for sample "
+				"(%d), its pictures misread (%d decode errors, %d frames decoded)", int(same), st.decodeErrors, st.decoded));
+			clock.t = 0;
+			std::unique_ptr<rtsmovie::Playback> q = started(k, clock);
+			check(q && blockingLoop(*q, clock, 200000), "... and ends the loading screens' loop");
+		}
 	}
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
@@ -930,6 +1204,367 @@ int runThreads(const std::string &file)
 	return s_failures == 0 ? 0 : 1;
 }
 
+//-------------------------------------------------------------------------------------------------
+// restarts (batch 42b)
+
+/// Every frame's digest in order, and the whole sound (a step clock, every frame taken).
+void reference(const std::vector<uint8_t> &movie, std::vector<uint32_t> &digests, std::vector<int16_t> &pcm, rtsmovie::Info &info)
+{
+	ManualClock clock;
+	std::string why;
+	std::unique_ptr<rtsmovie::Playback> ref = rtsmovie::Playback::open(std::vector<uint8_t>(movie), &why);
+	info = ref->info();
+	std::shared_ptr<CaptureChannel> sink = std::make_shared<CaptureChannel>(info.audioRate, std::max(1, info.audioChannels));
+	ref->setClock(&clock);
+	ref->attachAudio(sink);
+	ref->start(&why);
+	for (int k = 0; k < info.frameCount; ++k)
+	{
+		clock.t = frameTime(info, k);
+		readyNow(*ref);
+		ref->frameDecompress();
+		int index = 0, luma = 0;
+		uint32_t a = 0;
+		ref->currentDigest(index, a, luma);
+		digests.push_back(a);
+		if (k + 1 < info.frameCount)
+			ref->frameNext();
+	}
+	ref->waitDecoded(info.frameCount, 10000);
+	std::lock_guard<std::mutex> l(sink->lock);
+	pcm = sink->pcm;
+}
+
+int runRestarts(const std::string &file)
+{
+	std::vector<uint8_t> movie;
+	if (!readFile(file, movie))
+	{
+		std::printf("SKIP: no movie at '%s' (the retail install)\n", file.c_str());
+		return 77;
+	}
+	std::vector<uint32_t> digests;
+	std::vector<int16_t> refPcm;
+	rtsmovie::Info info;
+	reference(movie, digests, refPcm, info);
+	check(info.hasAudio && int(digests.size()) == info.frameCount, fmt("the fixture: %d frames with sound", info.frameCount));
+	std::mt19937 rng(4242);
+	std::string why;
+	// frameGoto(1) at random moments while the decoder decodes (it decodes
+	// whenever a frame is taken and leaves room): the next frame shown is
+	// frame 0, then frame 1, as decoded in order. (Batch 42's mutant m13, the
+	// push's generation check removed, queued a picture of the generation
+	// before the restart after it.)
+	{
+		ManualClock clock;
+		std::unique_ptr<rtsmovie::Playback> p = started(movie, clock);
+		int wrong = 0, notReady = 0;
+		int64_t base = 0;
+		for (int round = 0; round < 300; ++round)
+		{
+			const int ahead = 1 + int(rng() % 30);
+			for (int k = 1; k <= ahead && p->frameIndex() < info.frameCount - 1; ++k)
+			{
+				p->frameNext();
+				clock.t = base + frameTime(info, p->frameIndex());
+				readyNow(*p);
+				p->frameDecompress();	// (room: the decoder decodes the next packet)
+			}
+			const int wait = int(rng() % 2500);
+			if (wait > 0)
+				std::this_thread::sleep_for(std::chrono::microseconds(wait));
+			p->frameGoto(1);
+			base = clock.t;
+			for (int k = 0; k < 2; ++k)
+			{
+				if (k == 1)
+				{
+					p->frameNext();
+					clock.t = base + frameTime(info, 1);
+				}
+				const bool ready = readyNow(*p);
+				p->frameDecompress();
+				int index = -1, luma = 0;
+				uint32_t a = 0;
+				const bool have = p->currentDigest(index, a, luma);
+				notReady += !ready;
+				if (!have || index != k || a != digests[size_t(k)])
+				{
+					if (wrong < 5)
+						std::printf("restart %d: frame %d shown as index %d (%s)\n", round, k, have ? index : -1, have && index == k ? "other pixels" : "");
+					++wrong;
+				}
+			}
+		}
+		check(wrong == 0 && notReady == 0, fmt("300 frameGoto(1) at random moments of the decoding: frames 0 and 1 as decoded in order every time "
+			"(%d wrong, %d not ready)", wrong, notReady));
+	}
+	// 300 restarts against a channel whose flush takes 2 ms: the decoder
+	// cannot queue the new generation's sound before the flush (batch 42's
+	// restart flushed after its lock: the decoder's first sound of the new
+	// generation, its first 0.76 s packet, was refused, and the sound
+	// started later in the track than the picture).
+	{
+		ManualClock clock;
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(movie), &why);
+		std::shared_ptr<CaptureChannel> sink = std::make_shared<CaptureChannel>(info.audioRate, info.audioChannels);
+		sink->flushDelayMicros = 2000;
+		p->setClock(&clock);
+		p->attachAudio(sink);
+		p->start(&why);
+		int lost = 0, wrongStart = 0, waited = 0;
+		for (int round = 0; round < 300; ++round)
+		{
+			if (round % 3 == 2)
+				std::this_thread::sleep_for(std::chrono::microseconds(rng() % 3000));	// (some with the decoder idle, some mid-decode)
+			p->frameGoto(1);
+			// The new generation's first sound in the channel (the decoder
+			// counts it, then queues it: both waited for).
+			bool some = false;
+			for (int w = 0; w < 2000 && !some; ++w)
+			{
+				some = p->stats().audioFrames > 0 && sink->frames() > 0;
+				if (!some)
+					std::this_thread::sleep_for(std::chrono::microseconds(200));
+			}
+			waited += !some;
+			const rtsmovie::Stats st = p->stats();
+			std::lock_guard<std::mutex> l(sink->lock);
+			const size_t n = std::min(sink->pcm.size(), refPcm.size());
+			lost += st.audioDropped > 0;	// (the decoder's count of its sound the channel refused, this generation's)
+			wrongStart += n == 0 || !std::equal(sink->pcm.begin(), sink->pcm.begin() + std::ptrdiff_t(n), refPcm.begin());
+		}
+		check(lost == 0 && wrongStart == 0 && waited == 0, fmt("300 restarts against a slow flush: none of the new generation's sound refused, "
+			"each from the sound's start (%d lost, %d starting elsewhere, %d without sound)", lost, wrongStart, waited));
+	}
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}
+
+//-------------------------------------------------------------------------------------------------
+// loadscreens (batch 42b)
+
+/// A sound output that plays by the test clock: what was queued is heard at
+/// the sample rate while not paused (the consumer's thread reads the clock).
+struct ClockChannel : rtsmovie::AudioChannel
+{
+	std::mutex lock;
+	ManualClock *clock;
+	uint32_t gen = 0;
+	int64_t queued = 0, playedMicros = 0, last = 0;
+	bool paused = false;
+	int r, c;
+	ClockChannel(ManualClock *clock_, int rate_, int channels_) : clock(clock_), r(rate_), c(channels_) { last = clock->t; }
+	void advance()
+	{
+		const int64_t now = clock->t;
+		if (!paused)
+			playedMicros = std::min(playedMicros + (now - last), queued * 1000000 / r);
+		last = now;
+	}
+	int64_t heard() const { return std::min(queued, playedMicros * r / 1000000); }
+	virtual int queue(uint32_t g, const int16_t *, int frames) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		if (g != gen)
+			return 0;
+		queued += frames;
+		return frames;
+	}
+	virtual void flush(uint32_t g) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		advance();
+		gen = g;
+		queued = playedMicros = 0;
+	}
+	virtual bool played(int64_t &frames) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		advance();
+		frames = heard();
+		return true;
+	}
+	virtual int64_t pending() override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		return queued - heard();
+	}
+	virtual void setGain(float) override {}
+	virtual void setPaused(bool p) override
+	{
+		std::lock_guard<std::mutex> l(lock);
+		advance();
+		paused = p;
+	}
+	virtual int rate() const override { return r; }
+	virtual int channels() const override { return c; }
+	double seconds()
+	{
+		std::lock_guard<std::mutex> l(lock);
+		advance();
+		return double(heard()) / r;
+	}
+};
+
+struct LoopRun
+{
+	std::vector<int> seen;		///< frame numbers the engine's code was given, in order
+	double worstLag = 0;		///< the sound ahead of the picture shown, at its worst (s)
+	double worstLagAfter = 0;	///< ... from 100 passes after the stall on
+	double endLag = 0;			///< ... at the loop's end
+	double length = 0;			///< the loop's time (s)
+	int holds = 0, skipped = 0;
+	bool ended = false;
+};
+
+/// LoadScreen.cpp's loop over MOVIE: GENERALS (SinglePlayerLoadScreen:
+/// moveWindows(frameIndex()) before frameNext) or not (ChallengeLoadScreen:
+/// activatePieces(frameIndex()) after it); PASS microseconds of work each
+/// pass that shows a frame (Sleep(1) when none is ready), STALLAT the frame
+/// whose pass takes 3 s more (-1: none).
+LoopRun loadLoop(const std::vector<uint8_t> &movie, bool generals, rtsmovie::Stepping stepping, int64_t pass, int stallAt)
+{
+	LoopRun out;
+	ManualClock clock;
+	std::string why;
+	std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(movie), &why);
+	const rtsmovie::Info info = p->info();
+	std::shared_ptr<ClockChannel> sound = std::make_shared<ClockChannel>(&clock, info.audioRate, info.audioChannels);
+	p->setClock(&clock);
+	p->attachAudio(sound);
+	p->setStepping(stepping);
+	p->start(&why);
+	int passes = 0, stallPass = -1;
+	while (p->frameIndex() < p->frameCount() - 1 && passes < 200000)
+	{
+		if (!p->isFrameReady())
+		{
+			if (!p->waitDecoded(p->frameIndex(), 0))
+			{
+				p->waitDecoded(p->frameIndex(), 20);	// (the decoder, in real time: not the loop's time)
+				continue;
+			}
+			clock.t += 1000;	// Sleep(1)
+			continue;
+		}
+		p->frameDecompress();
+		const int shown = p->frameIndex();
+		if (generals)
+			out.seen.push_back(shown);
+		p->frameNext();
+		if (!generals)
+			out.seen.push_back(p->frameIndex());
+		const double lag = sound->seconds() - double(shown) * info.fpsDen / info.fpsNum;
+		out.worstLag = std::max(out.worstLag, lag);
+		if (stallPass >= 0 && passes >= stallPass + 100)
+			out.worstLagAfter = std::max(out.worstLagAfter, lag);
+		clock.t += pass;
+		if (shown == stallAt)
+		{
+			clock.t += 3000000;
+			stallPass = passes;
+		}
+		++passes;
+	}
+	out.ended = p->frameIndex() == p->frameCount() - 1;
+	out.endLag = sound->seconds() - double(p->frameIndex()) * info.fpsDen / info.fpsNum;
+	out.length = clock.t / 1e6;
+	out.holds = p->stats().holds;
+	out.skipped = p->stats().skipped;
+	return out;
+}
+
+int runLoadScreens(const std::string &generalsFile, const std::string &zhFile)
+{
+	std::vector<uint8_t> generals, zh;
+	if (!readFile(generalsFile, generals) || !readFile(zhFile, zh))
+	{
+		std::printf("SKIP: no movie at '%s' or '%s' (the retail installs)\n", generalsFile.c_str(), zhFile.c_str());
+		return 77;
+	}
+	// The frame numbers the loading screens act on (Core/GameEngine/Source/
+	// GameClient/GUI/LoadScreen.cpp): SinglePlayerLoadScreen::moveWindows
+	// (Generals' campaign: STATE_SHOW_LOCATION 251, STATE_BEGIN_BRIEFING 255
+	// the briefing voice, STATE_BEGIN_ANIMATING_TEXT 356 the objectives, the
+	// cameos shown and hidden at 434 / 459, 464 / 492, 497 / 524, and one
+	// objective character a frame from 357 to STATE_END_ANIMATING_TEXT 730);
+	// ChallengeLoadScreen::activatePieces (Zero Hour's Generals Challenge, the
+	// enum at the top of the file: FRAME_TITLES_START 20, FRAME_TELETYPE_START
+	// 24, FRAME_PORTRAITS_START 35 the portrait movies, the circles 50, 52,
+	// 63, 74, 75, 80, 81, FRAME_VS_ANIM_START 98 the VS movie and the
+	// announcer, FRAME_RIGHT_VOICE 140 the opponent's voice).
+	std::vector<int> generalsTriggers = { 251, 255, 356, 434, 459, 464, 492, 497, 524 };
+	for (int f = 357; f <= 730; ++f)
+		generalsTriggers.push_back(f);
+	const std::vector<int> challengeTriggers = { 20, 24, 35, 50, 52, 63, 74, 75, 80, 81, 98, 140 };
+	struct Movie
+	{
+		const char *name;
+		const std::vector<uint8_t> *bytes;
+		bool generals;
+		const std::vector<int> *triggers;
+		int stallAt;
+	};
+	const Movie movies[] = { { "USA01_Final_00s.bik (Generals' campaign)", &generals, true, &generalsTriggers, 300 },
+		{ "GC_Background.bik (the Generals Challenge)", &zh, false, &challengeTriggers, 60 } };
+	const double bound = rtsmovie::kMaxLagMicros / 1e6;
+	for (const Movie &m : movies)
+	{
+		std::string why;
+		std::unique_ptr<rtsmovie::Playback> probe = rtsmovie::Playback::open(std::vector<uint8_t>(*m.bytes), &why);
+		if (!probe || !probe->info().hasAudio)
+		{
+			check(false, fmt("%s opens with sound (%s)", m.name, why.c_str()));
+			continue;
+		}
+		const rtsmovie::Info info = probe->info();
+		probe.reset();
+		const double length = double(info.frameCount - 1) * info.fpsDen / info.fpsNum;
+		std::printf("%s: %d frames at %d/%d\n", m.name, info.frameCount, info.fpsNum, info.fpsDen);
+		for (const int64_t pass : { int64_t(16667), int64_t(33000), int64_t(40000), int64_t(50000), int64_t(-16667) })
+		{
+			const bool stall = pass < 0;
+			const int64_t us = stall ? -pass : pass;
+			const LoopRun r = loadLoop(*m.bytes, m.generals, rtsmovie::Stepping::Exact, us, stall ? m.stallAt : -1);
+			// Every frame number of the loop, in order, once.
+			const int first = m.generals ? 0 : 1, last = m.generals ? info.frameCount - 2 : info.frameCount - 1;
+			bool every = int(r.seen.size()) == last - first + 1;
+			for (size_t i = 0; every && i < r.seen.size(); ++i)
+				every = r.seen[i] == first + int(i);
+			std::string missing;
+			for (int t : *m.triggers)
+				if (std::find(r.seen.begin(), r.seen.end(), t) == r.seen.end())
+					missing += fmt(" %d", t);
+			const double passS = us / 1e6, frameS = double(info.fpsDen) / info.fpsNum;
+			const double allowed = bound + passS + frameS + 0.002;
+			const bool inStep = stall ? r.worstLagAfter <= allowed : r.worstLag <= allowed;
+			check(r.ended && every && missing.empty() && r.skipped == 0 && inStep && std::fabs(r.endLag) <= allowed,
+				fmt("%s, Exact, %.1f ms passes%s: frames %d to %d each once in order (%zu given), every trigger seen%s%s; the sound at most %.3f s "
+					"ahead%s (%.3f s; at the end %.3f s), %d hold(s), %.2f s for a %.2f s movie", m.name, us / 1000.0, stall ? " and a 3 s stall" : "",
+					first, last, r.seen.size(), missing.empty() ? "" : " (missing:", missing.empty() ? "" : (missing + ")").c_str(), allowed,
+					stall ? " from 100 passes after the stall" : "", stall ? r.worstLagAfter : r.worstLag, r.endLag, r.holds, r.length, length));
+			if (!stall && us <= 33000)
+				check(r.holds == 0 && r.length < length + 0.2, fmt("... at %.1f ms (under a frame) the sound is never held and the movie keeps its length",
+					us / 1000.0));
+			if (!stall && us >= 40000)
+				check(r.holds > 0 && r.length > length + 0.5, fmt("... at %.1f ms (over a frame) the sound is held %d time(s): the movie takes %.2f s",
+					us / 1000.0, r.holds, r.length));
+			if (stall)
+				check(r.worstLag > allowed && r.holds > 0, fmt("... the stall put the sound %.2f s ahead, held until the pictures caught up", r.worstLag));
+		}
+		// The probe's own check: by the clock at 50 ms the loop skips frame numbers.
+		const LoopRun c = loadLoop(*m.bytes, m.generals, rtsmovie::Stepping::Clock, 50000, -1);
+		int missed = 0;
+		for (int t : *m.triggers)
+			missed += std::find(c.seen.begin(), c.seen.end(), t) == c.seen.end();
+		check(c.ended && c.skipped > 0 && missed > 0, fmt("%s, Clock, 50 ms passes: %d frames skipped, %d of %zu trigger frames never given (why the "
+			"loading screens step Exact)", m.name, c.skipped, missed, m.triggers->size()));
+	}
+	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
+	return s_failures == 0 ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -938,14 +1573,21 @@ int main(int argc, char **argv)
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	if (argc >= 4 && std::strcmp(argv[1], "retail") == 0)
 		return runRetail(argv[2], argv[3]);
+	// A path relative to an install: "zh:Data/English/Movies/EA_LOGO.BIK".
+	auto resolve = [](std::string file) {
+		if (file.compare(0, 3, "zh:") == 0)
+			return installOf("zh") + "/" + file.substr(3);
+		if (file.compare(0, 9, "generals:") == 0)
+			return installOf("generals") + "/" + file.substr(9);
+		return file;
+	};
+	if (argc >= 4 && std::strcmp(argv[1], "loadscreens") == 0)
+		return runLoadScreens(resolve(argv[2]), resolve(argv[3]));
 	if (argc >= 3)
 	{
-		std::string file = argv[2];
-		// A path relative to an install: "zh:Data/English/Movies/EA_LOGO.BIK".
-		if (file.compare(0, 3, "zh:") == 0)
-			file = installOf("zh") + "/" + file.substr(3);
-		else if (file.compare(0, 9, "generals:") == 0)
-			file = installOf("generals") + "/" + file.substr(9);
+		const std::string file = resolve(argv[2]);
+		if (std::strcmp(argv[1], "restarts") == 0)
+			return runRestarts(file);
 		if (std::strcmp(argv[1], "faults") == 0)
 			return runFaults(file);
 		if (std::strcmp(argv[1], "inject") == 0)
@@ -953,6 +1595,7 @@ int main(int argc, char **argv)
 		if (std::strcmp(argv[1], "threads") == 0)
 			return runThreads(file);
 	}
-	std::printf("usage: native_movie_playback_test retail GAME TABLE | faults FILE | inject FILE | threads FILE\n");
+	std::printf("usage: native_movie_playback_test retail GAME TABLE | faults FILE | inject FILE | threads FILE | restarts FILE | "
+		"loadscreens GENERALS_FILE ZH_FILE\n");
 	return 2;
 }

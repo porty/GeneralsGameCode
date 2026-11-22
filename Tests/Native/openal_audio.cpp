@@ -19,7 +19,10 @@
 //   flush and generations, a full FIFO, an underrun, its release and the
 //   device closing under it; with --movie FILE (a retail Bink, RTS_HAVE_FFMPEG_VIDEO)
 //   the native player's decoder feeding it: every frame shown at the sound's
-//   time within one mixing step, the sound mixed as decoded.
+//   time within one mixing step, the sound mixed as decoded; (batch 42b)
+//   nothing mixed after the movie closes, nothing of its opening after the
+//   wrap until the engine asks for a frame, and 300 restarts at random
+//   moments taking each restart's sound from its first sample.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -52,6 +55,7 @@
 #include <cstring>
 #include <fstream>
 #include <list>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1494,6 +1498,167 @@ void testMovieSync(OpenALAudioManager &audio, const std::string &file)
 	audio.setLoopback(kRate);
 	audio.openDevice();
 }
+
+/// The loudest output value of OUT from frame FROM on.
+int loudest(const std::vector<Short> &out, size_t from)
+{
+	int m = 0;
+	for (size_t i = from * 2; i < out.size(); ++i)
+		m = std::max(m, std::abs(int(out[i])));
+	return m;
+}
+
+/// (batch 42b) What a movie channel plays after a close, after the wrap of a
+/// paused stream, and across restarts, on the loopback device at the movie's
+/// rate.
+void testMovieStops(OpenALAudioManager &audio, const std::string &file)
+{
+	std::ifstream f(file, std::ios::binary);
+	std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	std::string why;
+	std::unique_ptr<rtsmovie::Playback> probe = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
+	if (!probe || !probe->info().hasAudio)
+	{
+		check(false, "movie: the fixture opens, with sound (" + why + ")");
+		return;
+	}
+	const rtsmovie::Info info = probe->info();
+	probe.reset();
+	audio.closeDevice();
+	audio.setLoopback(info.audioRate);
+	audio.openDevice();
+	const int step = info.audioRate / 100;
+	// Mixes 10 ms steps, showing the frames due by the sound (Display's rule),
+	// until the sound heard reaches SECONDS or the last frame is shown.
+	auto playTo = [&](rtsmovie::Playback &p, rtsmovie::AudioChannel &channel, std::vector<Short> &out, double seconds) {
+		for (int i = 0; i < 2000; ++i)
+		{
+			for (int w = 0; w < 200 && channel.pending() < step && !p.stats().ended; ++w)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			renderInto(audio, out, step);
+			for (;;)
+			{
+				p.waitDecoded(p.frameIndex(), 50);
+				if (!p.isFrameReady())
+					break;
+				p.frameDecompress();
+				if (p.frameIndex() + 1 >= info.frameCount)
+					return;
+				p.frameNext();
+			}
+			int64_t heard = 0;
+			channel.played(heard);
+			if (double(heard) / info.audioRate >= seconds)
+				return;
+		}
+	};
+	// A movie closed mid-play (ESC in Zero Hour's campaign loading screen:
+	// LoadScreen.cpp closes the stream and calls no TheAudio->update()):
+	// nothing more is heard, though the channel's source lives on until the
+	// device's next update.
+	{
+		std::shared_ptr<rtsmovie::AudioChannel> channel = audio.openMovieChannel(info.audioRate, info.audioChannels);
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
+		p->attachAudio(channel);
+		p->start(&why);
+		std::vector<Short> out;
+		playTo(*p, *channel, out, 1.0);
+		const int before = loudest(out, out.size() / 2 - size_t(step));
+		const int64_t queued = channel->pending();
+		p.reset();
+		const size_t closedAt = out.size() / 2;
+		for (int i = 0; i < 100; ++i)
+			renderInto(audio, out, step);
+		const int after = loudest(out, closedAt + 256);
+		std::printf("movie: closed at 1 s with %lld sample frames queued: loudest %d before, %d from 256 frames after the close\n", (long long)queued,
+			before, after);
+		check(before > 1000 && queued > step && after <= 2 && channel->pending() == 0 && audio.getMovieChannelCount() == 1,
+			"movie: a closed movie's sound stops at the close (nothing mixed after it but the dither; its source deleted at the next update)");
+		channel.reset();
+		audio.update();
+		check(audio.getMovieChannelCount() == 0, "movie: ... and then deleted");
+	}
+	// The wrap of a stream the engine then pauses (WindowVideoManager,
+	// WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME: frameNext after the last frame, no
+	// call after it): the opening is decoded again, but not heard until the
+	// engine asks for a frame.
+	{
+		std::shared_ptr<rtsmovie::AudioChannel> channel = audio.openMovieChannel(info.audioRate, info.audioChannels);
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
+		p->attachAudio(channel);
+		p->start(&why);
+		std::vector<Short> out;
+		playTo(*p, *channel, out, 1000.0);
+		const bool last = p->frameIndex() == info.frameCount - 1;
+		p->frameNext();	// the wrap
+		const size_t wrapAt = out.size() / 2;
+		for (int i = 0; i < 150; ++i)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			renderInto(audio, out, step);
+		}
+		const int paused = loudest(out, wrapAt + 256);
+		const int64_t queued = channel->pending();
+		p->isFrameReady();	// the engine asks again (a looping window)
+		const size_t askAt = out.size() / 2;
+		for (int i = 0; i < 50; ++i)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			renderInto(audio, out, step);
+		}
+		const int resumed = loudest(out, askAt);
+		const rtsmovie::Stats st = p->stats();
+		std::printf("movie: after the wrap (from index %d) 1.5 s mixed with %lld sample frames queued: loudest %d; after the next isFrameReady %d "
+			"(restarts %d, decoded %d, sound %lld frames, %lld refused)\n", last ? info.frameCount - 1 : -1, (long long)queued, paused, resumed,
+			st.restarts, st.decoded, (long long)st.audioFrames, (long long)st.audioDropped);
+		check(last && p->frameIndex() == 0 && queued > step && paused <= 2 && resumed > 1000,
+			"movie: after the wrap a paused stream plays nothing of its opening; asked for a frame, it plays");
+		p.reset();
+		channel.reset();
+		audio.update();
+	}
+	// 300 frameGoto(1) at random moments (batch 42's restart flushed the
+	// channel after releasing its lock: the decoder's first sound of the new
+	// generation could come first and be refused, 219 of 300 under load):
+	// none of the new generation's sound refused.
+	{
+		std::shared_ptr<rtsmovie::AudioChannel> channel = audio.openMovieChannel(info.audioRate, info.audioChannels);
+		std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::vector<uint8_t>(bytes), &why);
+		p->attachAudio(channel);
+		p->start(&why);
+		std::mt19937 rng(77);
+		std::vector<Short> out;
+		int lost = 0, silent = 0;
+		for (int round = 0; round < 300; ++round)
+		{
+			std::this_thread::sleep_for(std::chrono::microseconds(rng() % 4000));
+			p->frameGoto(1);
+			p->isFrameReady();
+			bool some = false;
+			for (int w = 0; w < 2000 && !some; ++w)
+			{
+				some = p->stats().audioFrames > 0;
+				if (!some)
+					std::this_thread::sleep_for(std::chrono::microseconds(200));
+			}
+			silent += !some;
+			lost += p->stats().audioDropped > 0;
+			if (round % 10 == 0)
+			{
+				out.clear();
+				renderInto(audio, out, step);
+			}
+		}
+		std::printf("movie: 300 restarts: %d lost the start of their sound, %d decoded none\n", lost, silent);
+		check(lost == 0 && silent == 0, "movie: 300 frameGoto(1) at random moments: the channel takes each restart's sound from its first sample");
+		p.reset();
+		channel.reset();
+		audio.update();
+	}
+	audio.closeDevice();
+	audio.setLoopback(kRate);
+	audio.openDevice();
+}
 #endif
 
 void testNoAudio()
@@ -1642,7 +1807,10 @@ int run(const char *mp3Path, bool loopbackOnly, const std::string &moviePath, bo
 	testMovieChannel(*audio);
 #if defined(RTS_HAVE_FFMPEG_VIDEO)
 	if (!moviePath.empty())
+	{
 		testMovieSync(*audio, moviePath);
+		testMovieStops(*audio, moviePath);
+	}
 #endif
 	if (!loopbackOnly && !movieOnly)
 		testNullDevice(*audio);

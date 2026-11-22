@@ -262,8 +262,9 @@ if(TARGET native_platform_devices)
    # (batch 42) The native video player's decoder feeding a movie channel on
    # the loopback device: Zero Hour's EA logo (read only), every frame shown
    # by the sound's clock within a mixing step, the sound mixed as decoded;
-   # also under ThreadSanitizer (the decoder thread, the refill thread, the
-   # consumer). 77 without the install.
+   # (batch 42b) silence after a close and after the wrap of a paused stream,
+   # 300 restarts without a lost start; also under ThreadSanitizer (the
+   # decoder thread, the refill thread, the consumer). 77 without the install.
    add_test(NAME native_retail_movie_audio_sync
     COMMAND native_openal_audio_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/tone_440hz_22050_mono.mp3 --movie zh:Data/English/Movies/EA_LOGO.BIK)
    set_tests_properties(native_retail_movie_audio_sync PROPERTIES TIMEOUT 300 LABELS thread SKIP_RETURN_CODE 77

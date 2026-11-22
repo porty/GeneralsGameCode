@@ -22,6 +22,15 @@ if(TARGET rts_native_movie)
   set_tests_properties(native_retail_movie_${mode} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "${rts_movie_fail}")
  endforeach()
  set_tests_properties(native_retail_movie_threads PROPERTIES LABELS thread)
+ # (batch 42b) Restarts at random moments of the decoding and against a slow
+ # flush (the generation handshake; also under ThreadSanitizer), and the
+ # loading screens' loops over Generals' first campaign movie and the
+ # Generals Challenge's background: every frame number the engine acts on.
+ add_test(NAME native_retail_movie_restarts COMMAND native_movie_playback_test restarts zh:Data/English/Movies/EA_LOGO.BIK)
+ set_tests_properties(native_retail_movie_restarts PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS thread FAIL_REGULAR_EXPRESSION "${rts_movie_fail}")
+ add_test(NAME native_retail_movie_loadscreens
+  COMMAND native_movie_playback_test loadscreens generals:Data/Movies/USA01_Final_00s.bik zh:Data/Movies/GC_Background.bik)
+ set_tests_properties(native_retail_movie_loadscreens PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "${rts_movie_fail}")
 elseif(DEFINED rts_ffmpeg_choice AND rts_ffmpeg_choice STREQUAL "AUTO")
  # Asked for when found, and not found: one test says so (a skip, counted by
  # ctest_matrix.sh) instead of the movie tests silently missing.

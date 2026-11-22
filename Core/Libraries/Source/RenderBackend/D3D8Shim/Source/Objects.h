@@ -500,6 +500,11 @@ public:
 	const rb::Device &adapter() const { return *m_adapter; }
 	/// The adapter's modes (Config::modes or the adapter device's).
 	const std::vector<D3DDISPLAYMODE> &modes() const { return m_modes; }
+	/// The current (desktop) mode: Config::currentMode, else modes' first;
+	/// false when there is none.
+	bool currentMode(D3DDISPLAYMODE &out) const;
+	/// Config::presented, if set, with PARAMS (a device made or reset).
+	void notifyPresented(const rb::PresentParams &params) const;
 	/// Whether FORMAT is a display (adapter) format: a mode has it.
 	bool isDisplayFormat(D3DFORMAT format) const;
 	/// D3D8's present parameter rules shared by CreateDevice and Reset:

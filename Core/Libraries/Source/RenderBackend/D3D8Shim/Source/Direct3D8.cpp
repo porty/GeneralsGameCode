@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <exception>
 #include <mutex>
 #include <new>
 
@@ -304,10 +305,36 @@ HRESULT Direct3D8::EnumAdapterModes(UINT adapter, UINT mode, D3DDISPLAYMODE *dis
 
 HRESULT Direct3D8::GetAdapterDisplayMode(UINT adapter, D3DDISPLAYMODE *displayMode)
 {
-	if (adapter != 0 || !displayMode || m_modes.empty())
+	if (adapter != 0 || !displayMode || !currentMode(*displayMode))
 		return D3DERR_INVALIDCALL;
-	*displayMode = m_modes.front();
 	return D3D_OK;
+}
+
+bool Direct3D8::currentMode(D3DDISPLAYMODE &out) const
+{
+	if (m_config.currentMode.Width > 0 && m_config.currentMode.Height > 0)
+	{
+		out = m_config.currentMode;
+		return true;
+	}
+	if (m_modes.empty())
+		return false;
+	out = m_modes.front();
+	return true;
+}
+
+void Direct3D8::notifyPresented(const rb::PresentParams &params) const
+{
+	if (!m_config.presented)
+		return;
+	try
+	{
+		m_config.presented(params);
+	}
+	catch (const std::exception &)
+	{
+		// (The device is made either way; the listener's failure is its own.)
+	}
 }
 
 bool Direct3D8::isDisplayFormat(D3DFORMAT format) const
@@ -327,7 +354,8 @@ HRESULT Direct3D8::CheckDeviceType(UINT adapter, D3DDEVTYPE type, D3DFORMAT disp
 		return D3DERR_NOTAVAILABLE;
 	// Windowed devices present on the desktop's format; fullscreen ones on
 	// any mode's.
-	if (windowed ? (m_modes.empty() || m_modes.front().Format != displayFormat) : !isDisplayFormat(displayFormat))
+	D3DDISPLAYMODE current = {};
+	if (windowed ? (!currentMode(current) || current.Format != displayFormat) : !isDisplayFormat(displayFormat))
 		return D3DERR_NOTAVAILABLE;
 	if (!backBufferMatches(displayFormat, backBufferFormat))
 		return D3DERR_NOTAVAILABLE;
@@ -441,15 +469,16 @@ HRESULT Direct3D8::checkPresentParams(D3DPRESENT_PARAMETERS &p, rb::PresentParam
 		return D3DERR_INVALIDCALL;
 	if (p.Windowed)
 	{
-		if (m_modes.empty() || p.FullScreen_RefreshRateInHz != 0 || p.FullScreen_PresentationInterval != 0)
+		D3DDISPLAYMODE current = {};
+		if (!currentMode(current) || p.FullScreen_RefreshRateInHz != 0 || p.FullScreen_PresentationInterval != 0)
 			return D3DERR_INVALIDCALL;
 		// The window's client size is D3D8's answer for a 0 size; natively the
 		// shim has no window to measure.
 		if (p.BackBufferWidth == 0 || p.BackBufferHeight == 0)
 			return D3DERR_INVALIDCALL;
 		if (p.BackBufferFormat == D3DFMT_UNKNOWN)
-			p.BackBufferFormat = m_modes.front().Format;
-		if (!backBufferMatches(m_modes.front().Format, p.BackBufferFormat))
+			p.BackBufferFormat = current.Format;
+		if (!backBufferMatches(current.Format, p.BackBufferFormat))
 			return D3DERR_INVALIDCALL;
 	}
 	else
@@ -546,6 +575,7 @@ HRESULT Direct3D8::CreateDevice(UINT adapter, D3DDEVTYPE type, HWND focusWindow,
 	{
 		return E_OUTOFMEMORY;
 	}
+	notifyPresented(rp);
 	return D3D_OK;
 }
 

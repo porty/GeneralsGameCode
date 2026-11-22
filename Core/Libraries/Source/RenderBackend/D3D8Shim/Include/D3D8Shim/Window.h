@@ -27,9 +27,9 @@
 // for its window and follows its size). A window has no non-client area
 // (decorations are the compositor's): AdjustWindowRect leaves a rectangle
 // as it is, and the client area is the window. The desktop and its one
-// monitor have the adapter's current display mode's size (Config::modes[0],
-// else the adapter device's size), at the origin; the work area is the
-// monitor.
+// monitor have the adapter's current display mode's size
+// (Config::currentMode, else Config::modes[0], else the adapter device's
+// size), at the origin; the work area is the monitor.
 //
 // GDI. Memory DCs, fonts and 24/32-bit DIB sections, with text drawn by a
 // built-in bitmap font (5 x 9 cells scaled by whole pixels, binary

@@ -318,9 +318,8 @@ HRESULT Device8::GetDeviceCaps(D3DCAPS8 *caps)
 
 HRESULT Device8::GetDisplayMode(D3DDISPLAYMODE *mode)
 {
-	if (!mode || m_parent->modes().empty())
+	if (!mode || !m_parent->currentMode(*mode))
 		return D3DERR_INVALIDCALL;
-	*mode = m_parent->modes().front();
 	if (!m_params.Windowed)
 		for (const D3DDISPLAYMODE &m : m_parent->modes())
 			if (m.Width == m_params.BackBufferWidth && m.Height == m_params.BackBufferHeight
@@ -463,6 +462,7 @@ HRESULT Device8::Reset(D3DPRESENT_PARAMETERS *params)
 	setDefaultsBeyondBackend();
 	m_notReset = false;
 	m_inScene = false;
+	m_parent->notifyPresented(rp);
 	return D3D_OK;
 }
 

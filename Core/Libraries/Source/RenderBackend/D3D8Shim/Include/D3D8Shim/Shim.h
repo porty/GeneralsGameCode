@@ -76,9 +76,20 @@ struct Config
 	/// backend is asked (a hostile size is refused, never zero-filled).
 	uint64_t maxResourceBytes = DEFAULT_MAX_RESOURCE_BYTES;
 	/// The adapter's display modes (EnumAdapterModes; the first is the
-	/// current one, GetAdapterDisplayMode). Empty: the adapter device's own
-	/// (rb::Device::displayMode).
+	/// current one, GetAdapterDisplayMode, unless currentMode is given).
+	/// Empty: the adapter device's own (rb::Device::displayMode).
 	std::vector<D3DDISPLAYMODE> modes;
+	/// The current (desktop) mode when it is not modes' first (batch 43: the
+	/// native client lists the display's modes in ascending order, as a
+	/// Windows driver does, the desktop's among them): GetAdapterDisplayMode,
+	/// the windowed display format, the desktop and monitor size (Window.h).
+	/// Width 0 (the default): modes' first.
+	D3DDISPLAYMODE currentMode = {};
+	/// Called after each CreateDevice and Reset that succeeded, with the
+	/// parameters the device now presents (batch 43: the native client's
+	/// window follows them, windowed or full screen; DisplayModes.h). On the
+	/// thread that called CreateDevice or Reset, outside the shim's locks.
+	std::function<void(const rb::PresentParams &params)> presented;
 	/// The parameters of the adapter device (Direct3DCreate8's).
 	uint32_t adapterWidth = 800, adapterHeight = 600;
 };

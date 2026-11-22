@@ -148,7 +148,9 @@ bool setWindowListener(HWND window, WindowListener listener)
 void desktopSize(int &width, int &height)
 {
 	const Config c = config();
-	if (!c.modes.empty())
+	if (c.currentMode.Width > 0 && c.currentMode.Height > 0)
+		width = int(c.currentMode.Width), height = int(c.currentMode.Height);
+	else if (!c.modes.empty())
 		width = int(c.modes.front().Width), height = int(c.modes.front().Height);
 	else
 		width = int(c.adapterWidth), height = int(c.adapterHeight);

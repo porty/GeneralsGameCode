@@ -31,7 +31,16 @@
 //   clock;
 // - a movie that cannot be found, read or decoded answers null (the engine
 //   goes on as when binkw32 opens nothing: the next intro state, the loading
-//   screen without its movie, ...).
+//   screen without its movie, ...);
+// - (batch 42b) a movie opened while the engine shows a loading screen
+//   (TheGlobalData->m_loadScreenRender, set by GameLogic::startNewGame
+//   before the load screen's init: the campaign's movie, the Generals
+//   Challenge's background, portraits and "VS") steps one frame per
+//   frameNext (rtsmovie::Stepping::Exact: LoadScreen.cpp acts on exact frame
+//   numbers); every other one (the intro, shell and in-game window movies,
+//   script movies, the score screen's, opened before it sets the flag) steps
+//   by the clock (Stepping::Clock: late frames skipped; those loops only
+//   wait for the last frame or the wrap).
 // Created by W3DGameClient.h's native shadow (w3dnative::createVideoPlayer);
 // RTS_NATIVE_VIDEO=off keeps BinkVideoPlayer (no movies). RTS_NATIVE_VIDEO_LOG=1
 // prints a line ("video: ...") for each movie opened, refused and closed.
@@ -65,6 +74,11 @@ public:
 	rtsmovie::Playback &playback() { return *m_playback; }
 	const AsciiString &title() const { return m_title; }
 
+	/// Tests (the W3D driver): FN(stream, the new frameIndex(), CONTEXT) after
+	/// every frameNext() of every stream, on the engine's thread; null: none.
+	typedef void (*FrameObserver)(NativeVideoStream &stream, Int index, void *context);
+	static void setFrameObserver(FrameObserver fn, void *context);
+
 protected:
 	NativeVideoStream(std::unique_ptr<rtsmovie::Playback> playback, const AsciiString &title, const std::string &path);
 	virtual ~NativeVideoStream() override;
@@ -84,6 +98,7 @@ struct NativeVideoRecord
 	std::string why;
 	int width = 0, height = 0, frameCount = 0;
 	bool audio = false;			///< its sound went to an audio channel
+	bool exact = false;			///< stepped one frame per frameNext (opened during a loading screen; batch 42b)
 	bool closed = false;
 	int lastIndex = -1;			///< frameIndex() when closed
 	int64_t clockMicros = 0;	///< the movie's clock when closed (MoviePlayback's clockMicros)

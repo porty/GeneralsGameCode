@@ -29,7 +29,11 @@
 //   clock; requests (restart, stop) are made under the lock and the decoder
 //   thread is woken through the condition variable;
 // - the sound channel's FIFO has a lock of its own (MovieAudio.h); the
-//   decoder thread holds no lock of ours while it queues sound.
+//   decoder thread holds no lock of ours while it queues sound. The consumer
+//   flushes and pauses the channel at a restart with our lock held (batch
+//   42b: the decoder reads the new generation under that lock, so nothing of
+//   it reaches the channel before its flush); the lock order is ours, then
+//   the channel's (the channel and its device never take ours).
 
 #include "NativeVideoDevice/MoviePlayback.h"
 
@@ -217,7 +221,12 @@ struct Playback::Impl
 	uint8_t *scratch = nullptr;		///< the conversion's output, padded (swscale writes past a row's end)
 	size_t scratchBytes = 0;
 	Clock *clock = &g_wallClock;
+	Stepping stepping = Stepping::Clock;
 	bool audioMode = false;		///< the clock follows the sound
+	bool held = false;			///< Stepping::Exact: the clock stopped at heldMedia (the sound paused) for late pictures
+	int64_t heldMedia = 0;
+	bool gated = false;			///< restarted: the sound paused until the next isFrameReady
+	bool outPaused = false;		///< what the channel was last told
 	int64_t wallBase = 0;		///< wall time at mediaBase (wall mode)
 	int64_t mediaBase = 0;		///< media time at wallBase; the sound's start in audio mode
 	int64_t lastMedia = 0;		///< the clock's last reading
@@ -260,6 +269,11 @@ struct Playback::Impl
 	void takeStale();
 	void restart(int to);
 	int64_t media();
+	/// The channel paused while the clock is held or the sound gated.
+	void applyPause();
+	/// Stepping::Exact: the clock held when the current frame is more than
+	/// kMaxLagMicros behind it, let go when the pictures reach it.
+	void pace();
 };
 
 Playback::Impl::~Impl()
@@ -273,6 +287,11 @@ Playback::Impl::~Impl()
 		wake.notify_all();
 		worker.join();
 	}
+	// Nothing of a closed movie is heard (batch 42b: the channel played what
+	// it held until the device's next update; the decoder is gone, nothing
+	// more is queued; the device deletes the output later).
+	if (channel)
+		channel->flush(generation + 1);
 	for (AVFrame *&slot : slots)
 		av_frame_free(&slot);
 	av_frame_free(&current);
@@ -297,10 +316,12 @@ bool Playback::Impl::openFile(std::string *why)
 	io.data = bytes.data();
 	io.size = int64_t(bytes.size());
 	io.pos = 0;
-	// Bink 1's signature, the revisions FFmpeg's decoder knows (bink.c's
-	// probe: "BIK" and b, f, g, h or i; the demuxer, chosen here, does not
-	// look at it). Bink 2 ("KB2") has no decoder in FFmpeg.
-	if (bytes.size() < 44 || bytes[0] != 'B' || bytes[1] != 'I' || bytes[2] != 'K' || std::strchr("bfghi", bytes[3]) == nullptr || bytes[3] == 0)
+	// Bink 1's signature, the revisions FFmpeg's bink demuxer takes (its
+	// probe: "BIK" and b, f, g, h, i or k; forced here, the demuxer does not
+	// look at the signature itself: the faults test checks this list against
+	// the probe). Bink 2 ("KB2"), which the demuxer also takes, has no
+	// decoder in FFmpeg.
+	if (bytes.size() < 44 || bytes[0] != 'B' || bytes[1] != 'I' || bytes[2] != 'K' || std::strchr("bfghik", bytes[3]) == nullptr || bytes[3] == 0)
 	{
 		setWhy(why, "not a Bink 1 file (its signature)");
 		return false;
@@ -792,10 +813,9 @@ void Playback::Impl::takeStale()
 void Playback::Impl::restart(int to)
 {
 	std::shared_ptr<AudioChannel> out;
-	uint32_t gen;
 	{
 		std::lock_guard<std::mutex> l(lock);
-		gen = ++generation;
+		const uint32_t gen = ++generation;
 		skipTo = to;
 		clearQueue();
 		const int restarts = stats.restarts + 1;
@@ -808,10 +828,22 @@ void Playback::Impl::restart(int to)
 		stats.shown = shown;
 		stats.skipped = skipped;
 		out = channel;
+		// The channel flushed to the new generation before the decoder can
+		// see it (batch 42b: flushed after the lock, the decoder's first
+		// sound of the new generation could come first and be refused, the
+		// start of the sound lost), and paused until the engine asks for a
+		// frame again (a window paused on its last frame after the wrap
+		// plays nothing).
+		if (out)
+		{
+			out->setPaused(true);
+			out->flush(gen);
+		}
 	}
 	wake.notify_all();
-	if (out)
-		out->flush(gen);
+	outPaused = out != nullptr;
+	gated = true;
+	held = false;
 	index = to;
 	currentIndex = -1;	// the picture stays drawable until the new generation's first
 	mediaBase = frameMicros(to);
@@ -826,6 +858,13 @@ void Playback::Impl::restart(int to)
 int64_t Playback::Impl::media()
 {
 	const int64_t now = clock->now();
+	if (held)
+	{
+		lastAdvance = now;	// (the sound paused by us: not a stalled output)
+		return heldMedia;
+	}
+	if (gated)
+		lastAdvance = now;
 	std::shared_ptr<AudioChannel> out;
 	bool audioEnded = false;
 	{
@@ -872,6 +911,57 @@ int64_t Playback::Impl::media()
 	std::lock_guard<std::mutex> l(lock);
 	stats.audioClock = false;
 	return t;
+}
+
+void Playback::Impl::applyPause()
+{
+	const bool want = held || gated;
+	if (want == outPaused)
+		return;
+	std::shared_ptr<AudioChannel> out;
+	{
+		std::lock_guard<std::mutex> l(lock);
+		out = channel;
+	}
+	if (out)
+		out->setPaused(want);
+	outPaused = want;
+}
+
+void Playback::Impl::pace()
+{
+	if (stepping != Stepping::Exact || !started)
+		return;
+	const int64_t due = frameMicros(index);
+	if (held)
+	{
+		if (due < heldMedia)
+			return;
+		// The pictures reached the clock: it goes on from where it stopped.
+		const int64_t now = clock->now();
+		held = false;
+		if (!audioMode)
+		{
+			mediaBase = heldMedia;
+			wallBase = now;
+		}
+		lastMedia = heldMedia;
+		lastMediaWall = now;
+		lastAdvance = now;
+		applyPause();
+		return;
+	}
+	const int64_t t = media();
+	{
+		std::lock_guard<std::mutex> l(lock);
+		stats.worstLag = std::max(stats.worstLag, t - due);
+		if (t - due <= kMaxLagMicros)
+			return;
+		++stats.holds;
+	}
+	held = true;
+	heldMedia = t;
+	applyPause();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -939,6 +1029,8 @@ void Playback::attachAudio(const std::shared_ptr<AudioChannel> &channel)
 	if (channel)
 	{
 		channel->setGain(m.gain);
+		if (m.outPaused)
+			channel->setPaused(true);
 		if (!m.started)
 			m.audioMode = m.info.hasAudio;
 	}
@@ -949,6 +1041,11 @@ void Playback::attachAudio(const std::shared_ptr<AudioChannel> &channel)
 void Playback::setClock(Clock *clock)
 {
 	m_impl->clock = clock ? clock : &g_wallClock;
+}
+
+void Playback::setStepping(Stepping stepping)
+{
+	m_impl->stepping = stepping;
 }
 
 bool Playback::start(std::string *why)
@@ -993,6 +1090,11 @@ bool Playback::isFrameReady()
 	Impl &m = *m_impl;
 	if (!m.started)
 		return false;
+	if (m.gated)
+	{
+		m.gated = false;	// the engine asks for a frame: the restarted movie's sound plays
+		m.applyPause();
+	}
 	m.takeStale();
 	{
 		// Past the data's end (a file that ended early): no picture will
@@ -1002,6 +1104,7 @@ bool Playback::isFrameReady()
 		if (m.stats.ended && m.stats.lastDecoded < m.index && m.queued == 0)
 			return true;
 	}
+	m.pace();
 	if (m.media() < m.frameMicros(m.index))
 		return false;
 	if (m.currentIndex >= m.index)
@@ -1094,7 +1197,7 @@ void Playback::frameNext()
 	}
 	if (endedEarly)
 		next = m.info.frameCount - 1;	// the data ended: the last index, so the engine's loops end
-	else if (m.started)
+	else if (m.started && m.stepping == Stepping::Clock)
 	{
 		const int due = m.frameAt(m.media());
 		if (due > next)
@@ -1106,11 +1209,18 @@ void Playback::frameNext()
 	}
 	m.index = std::min(next, m.info.frameCount - 1);
 	m.takeStale();
+	m.pace();
 }
 
-void Playback::frameGoto(int index)
+void Playback::frameGoto(int frame)
 {
-	m_impl->restart(std::max(0, std::min(index, m_impl->info.frameCount - 1)));
+	// BinkGoto's frames are numbered from 1 (BinkVideoPlayer.cpp passes the
+	// engine's number on; BinkVideoStream::frameIndex is FrameNum - 1): frame
+	// N is index N - 1. The engine asks frameCount() (the last frame, the
+	// minimum-spec loading screens) and nothing else; 0 and below are taken
+	// as the first frame (what BinkGoto does with them is not known).
+	const int64_t to = int64_t(frame) - 1;
+	m_impl->restart(int(std::max<int64_t>(0, std::min<int64_t>(to, m_impl->info.frameCount - 1))));
 }
 
 void Playback::setGain(float gain)

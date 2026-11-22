@@ -323,6 +323,18 @@ public:
 	{
 		if (m_source == 0)
 			return;
+		if (m_paused)
+		{
+			// Paused while the source is not playing (stopped by a flush: the
+			// video player pauses a restarted movie until the engine asks for
+			// a frame, batch 42b): the samples wait in the FIFO. (Buffers
+			// queued on a stopped source count as processed: they would be
+			// taken off as heard, the sound lost.)
+			ALint state = 0;
+			alGetSourcei(m_source, AL_SOURCE_STATE, &state);
+			if (state != AL_PAUSED && state != AL_PLAYING)
+				return;
+		}
 		ALint processed = 0;
 		alGetSourcei(m_source, AL_BUFFERS_PROCESSED, &processed);
 		while (processed-- > 0)

@@ -47,6 +47,9 @@ namespace
 const Int kMaxMovieBytes = 256 * 1024 * 1024;	///< larger files are refused (the retail movies: 24 MB at most)
 const size_t kHistory = 256;
 
+NativeVideoStream::FrameObserver s_frameObserver = nullptr;
+void *s_frameObserverContext = nullptr;
+
 std::vector<NativeVideoRecord> &records()
 {
 	static std::vector<NativeVideoRecord> r;
@@ -147,6 +150,14 @@ void NativeVideoStream::frameRender(VideoBuffer *buffer)
 void NativeVideoStream::frameNext()
 {
 	m_playback->frameNext();
+	if (s_frameObserver)
+		s_frameObserver(*this, m_playback->frameIndex(), s_frameObserverContext);
+}
+
+void NativeVideoStream::setFrameObserver(FrameObserver fn, void *context)
+{
+	s_frameObserver = fn;
+	s_frameObserverContext = context;
 }
 
 Int NativeVideoStream::frameIndex()
@@ -305,6 +316,9 @@ VideoStreamInterface *NativeVideoPlayer::openFile(const AsciiString &title, cons
 			}
 		}
 		playback->setGain(movieGain(m_volume));
+		// The loading screens' movies step every frame (the header; batch 42b).
+		record.exact = TheGlobalData && TheGlobalData->m_loadScreenRender;
+		playback->setStepping(record.exact ? rtsmovie::Stepping::Exact : rtsmovie::Stepping::Clock);
 		if (!playback->start(&why))
 			playback.reset();
 	}
@@ -323,8 +337,9 @@ VideoStreamInterface *NativeVideoPlayer::openFile(const AsciiString &title, cons
 	record.height = info.height;
 	record.frameCount = info.frameCount;
 	if (logging())
-		std::printf("video: open %s (%s): %dx%d, %d frames at %d/%d, sound %s\n", title.str(), path, info.width, info.height, info.frameCount,
-			info.fpsNum, info.fpsDen, record.audio ? "to the audio device" : info.hasAudio ? "not played (no audio device)" : "none");
+		std::printf("video: open %s (%s): %dx%d, %d frames at %d/%d, stepping %s, sound %s\n", title.str(), path, info.width, info.height,
+			info.frameCount, info.fpsNum, info.fpsDen, record.exact ? "every frame" : "by the clock",
+			record.audio ? "to the audio device" : info.hasAudio ? "not played (no audio device)" : "none");
 	remember(record);
 	NativeVideoStream *stream = NEW NativeVideoStream(std::move(playback), title, path);
 	stream->m_next = m_firstStream;
@@ -401,13 +416,14 @@ void NativeVideoPlayer::streamClosed(NativeVideoStream *stream)
 		if (it->opened && !it->closed && it->title == record.title && it->path == record.path)
 		{
 			record.audio = it->audio;
+			record.exact = it->exact;
 			break;
 		}
 	}
 	if (logging())
-		std::printf("video: close %s at frame %d of %d (%.2f s): shown %d, skipped %d, decoded %d, errors %d, renders %d (%d failed), sound %lld frames, clock %s%s\n",
-			record.title.c_str(), record.lastIndex, record.frameCount, record.clockMicros / 1e6, record.stats.shown, record.stats.skipped, record.stats.decoded,
-			record.stats.decodeErrors, record.renders, record.renderFailures, (long long)record.stats.audioFrames,
+		std::printf("video: close %s at frame %d of %d (%.2f s): shown %d, skipped %d, held %d, decoded %d, errors %d, renders %d (%d failed), sound %lld frames, clock %s%s\n",
+			record.title.c_str(), record.lastIndex, record.frameCount, record.clockMicros / 1e6, record.stats.shown, record.stats.skipped, record.stats.holds,
+			record.stats.decoded, record.stats.decodeErrors, record.renders, record.renderFailures, (long long)record.stats.audioFrames,
 			record.stats.audioClock ? "sound" : "wall", record.stats.endedEarly ? ", data ended early" : "");
 	remember(record);
 }

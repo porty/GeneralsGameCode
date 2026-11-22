@@ -35,15 +35,33 @@
 //   an offset (BinkCopyToBuffer), unscaled;
 // - frameNext() moves to the next frame; after the last it wraps to frame 0
 //   (BinkNextFrame: the window video manager's loops and its
-//   "frameIndex() == 0" end test rely on it); frameGoto() goes to a frame.
+//   "frameIndex() == 0" end test rely on it); frameGoto() goes to a frame,
+//   numbered as BinkGoto numbers them (from 1: frameGoto(n) is index n - 1).
 //
 // Native decisions (Bink's own behaviour where it is known, else stated):
 // - The clock is the movie's sound as heard (AudioChannel::played) while it
 //   plays, else the wall clock (no sound track, no channel, the channel
 //   orphaned, the sound ended before the pictures, or its output stalled for
-//   two seconds); a frame shown late moves frameNext() past the frames whose
-//   time has gone (never past the last one), so a slow engine keeps the
-//   movie in step with its sound and its length in real time.
+//   two seconds).
+// - A frame shown late (batch 42b): Stepping::Clock moves frameNext() past
+//   the frames whose time has gone (never past the last one), so a slow
+//   engine keeps the movie in step with its sound and its length in real
+//   time; for the engine's loops that only wait for the last frame or the
+//   wrap (the intro, window movies, script movies, the score screen).
+//   Stepping::Exact moves frameNext() one frame, always (BinkNextFrame's
+//   one frame a call): every index is seen, for the loading screens, which
+//   act on exact frame numbers (LoadScreen.cpp: moveWindows,
+//   activatePieces); a late frame is due at once, so the loop catches up as
+//   fast as it runs, and when the pictures fall more than kMaxLagMicros
+//   (250 ms) behind the clock, the clock is held (the sound paused) until
+//   they reach it: picture and sound never further apart than that, the
+//   movie longer in real time when the engine cannot keep its pace.
+// - After a restart (the wrap, frameGoto) the sound is paused until the
+//   engine asks for a frame again (isFrameReady): a window movie paused on
+//   its last frame (WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME) does not play its
+//   opening's sound after the wrap. The channel is flushed to the restart's
+//   generation before the decoder thread can decode anything of it, and at
+//   close (nothing of a closed movie is heard).
 // - A file whose data ends (or stops decoding) before the header's frame
 //   count: the frames there are shown, then frameNext() jumps to the last
 //   index, due at once, so every engine loop "while (frameIndex() <
@@ -109,7 +127,19 @@ struct Stats
 	bool audioClock = false;	///< the last clock reading came from the sound
 	int restarts = 0;			///< wraps and gotos
 	int fallbacks = 0;			///< times the clock left the sound for the wall clock
+	int holds = 0;				///< times the clock (and the sound) waited for late pictures (Stepping::Exact)
+	int64_t worstLag = 0;		///< the most the current frame was behind the clock at frameNext, microseconds (Stepping::Exact)
 };
+
+/// How frameNext() treats a late frame (the header).
+enum class Stepping
+{
+	Clock,	///< to the frame the clock has reached (frames skipped)
+	Exact,	///< one frame, always; the clock held when the pictures are far behind
+};
+
+/// Stepping::Exact: the pictures this far behind the clock hold it.
+const int64_t kMaxLagMicros = 250000;
 
 class Playback
 {
@@ -126,6 +156,8 @@ public:
 	void attachAudio(const std::shared_ptr<AudioChannel> &channel);
 	/// The clock (null: the wall clock); before start(). Not owned.
 	void setClock(Clock *clock);
+	/// Stepping::Clock unless set; before start().
+	void setStepping(Stepping stepping);
 	/// The decoder thread started; false (WHY) when it cannot be.
 	bool start(std::string *why);
 
@@ -139,7 +171,9 @@ public:
 	/// conversion failed (DST untouched).
 	bool render(uint8_t *dst, int pitch, PixelFormat format, int x, int y, int maxW, int maxH);
 	void frameNext();
-	void frameGoto(int index);
+	/// BinkGoto's numbering: FRAME from 1 (index FRAME - 1); 0 or less the
+	/// first frame, past the count the last.
+	void frameGoto(int frame);
 
 	/// Linear gain of the sound (Bink's volume).
 	void setGain(float gain);

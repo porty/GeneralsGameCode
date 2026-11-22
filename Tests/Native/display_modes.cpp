@@ -119,6 +119,10 @@ void lists()
 	l = buildModeList(mode(0, 0), {});
 	check(sizes(l) == "800x600" && l.desktop.Width == 800 && hasNote(l.notes, "no usable display mode: 800 x 600 assumed"),
 		"no usable mode: 800 x 600 assumed, noted");
+	l = buildModeList(mode(1024, 768, 1.0f, 60.0f, 16), { mode(1280, 1024), mode(1600, 1200) });
+	check(sizes(l) == "1280x1024,1600x1200" && l.desktop.Width == 1600 && hasNote(l.notes, "the desktop's mode 1024 x 768: left out (16 bits")
+			&& hasNote(l.notes, "the desktop's mode is not usable"),
+		"a 16-bit desktop: not listed, the largest mode stands for it, noted");
 	l = buildModeList(mode(1024, 768, 0.0f), { mode(1280, 1024), mode(1600, 1200) });
 	check(sizes(l) == "1280x1024,1600x1200" && l.desktop.Width == 1600 && hasNote(l.notes, "the desktop's mode is not usable"),
 		"the desktop's mode unusable: the largest mode stands for it, noted");

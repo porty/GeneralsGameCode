@@ -106,7 +106,11 @@ ModeList buildModeList(const ScreenMode &desktop, const std::vector<ScreenMode> 
 		take(m, "a display mode");
 	int dw = 0, dh = 0;
 	if (take(desktop, "the desktop's mode") && modePixels(desktop, dw, dh))
-		list.desktop = D3DDISPLAYMODE{ UINT(dw), UINT(dh), sizes[std::make_pair(dw, dh)], D3DFMT_X8R8G8B8 };
+	{
+		// (find, not operator[]: the desktop is listed by take() alone.)
+		const auto it = sizes.find(std::make_pair(dw, dh));
+		list.desktop = D3DDISPLAYMODE{ UINT(dw), UINT(dh), it != sizes.end() ? it->second : 0u, D3DFMT_X8R8G8B8 };
+	}
 	if (sizes.empty())
 	{
 		const int w = std::max(1, std::min(fallbackWidth, MAX_RESOLUTION)), h = std::max(1, std::min(fallbackHeight, MAX_RESOLUTION));

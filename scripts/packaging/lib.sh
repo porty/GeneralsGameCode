@@ -92,7 +92,17 @@ ak_put_generic() {
 		ak_curl PUT "$url" -H 'Content-Type: application/octet-stream' -T "$3" > /dev/null
 		return
 	fi
-	[ "$AK_STATUS" = 409 ] && die "generic $1: $2 exists already (artifacts are immutable: a new version, or delete it first)"
+	if [ "$AK_STATUS" = 409 ]; then
+		# The same bytes already there (a rerun): fine. The ETag is the quoted SHA-256.
+		local etag
+		etag=$(curl -sI -H @<(printf 'Authorization: Bearer %s\n' "$(_ak_key)") \
+			"$ARTIFACT_KEEPER_URL/api/v1/repositories/$1/download/$2" | tr -d '\r"' | sed -n 's/^[Ee][Tt]ag: *//p')
+		if [ -n "$etag" ] && [ "$etag" = "$(sha256sum "$3" | cut -d' ' -f1)" ]; then
+			log "  (already there, same content)"
+			return
+		fi
+		die "generic $1: $2 exists already with other content (artifacts are immutable: a new version, or delete it first)"
+	fi
 	ak_curl PUT "$url" -H 'Content-Type: application/octet-stream' -T "$3" > /dev/null
 }
 

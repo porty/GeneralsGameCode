@@ -2263,9 +2263,9 @@ bool GameLogic::onSetBeaconText(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &curre
 					std::vector<WideChar> text;
 					WideCharWire::decodeUnits( units, text );
 					UnicodeString s;
-					for( size_t i = 0; i + 1 < text.size(); i++ )
+					for( size_t k = 0; k + 1 < text.size(); k++ )	// not i: VC6 scopes a for variable to the enclosing block
 					{
-						s.concat( text[i] );
+						s.concat( text[k] );
 					}
 
 					if (s.isEmpty())

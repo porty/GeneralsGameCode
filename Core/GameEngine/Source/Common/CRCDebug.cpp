@@ -36,7 +36,9 @@
 #include "GameClient/InGameUI.h"
 #include "GameNetwork/IPEnumeration.h"
 #include <cstdarg>
-#include <cstdio>
+#if !defined(USING_STLPORT)
+#include <cstdio>	// STLport's (VC6) defines a vsnprintf of its own; Utility/stdio_adapter.h has it there
+#endif
 
 
 #ifdef DEBUG_CRC

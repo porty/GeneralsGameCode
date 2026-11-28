@@ -53,7 +53,9 @@
 
 #include "Common/GameMemory.h"
 #include "Utility/stringex.h"
-#include <cstdio>
+#if !defined(USING_STLPORT)
+#include <cstdio>	// STLport's (VC6) defines a vsnprintf of its own; Utility/stdio_adapter.h has it there
+#endif
 #include <cwctype>
 #include "Common/CriticalSection.h"
 #include "WWLib/utf8.h"

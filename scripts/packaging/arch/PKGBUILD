@@ -1,0 +1,15 @@
+# Packages the tree staged by build-linux.sh (package-arch.sh sets the
+# variables below); not meant for an AUR build from source.
+pkgname=generalsgamecode
+pkgver=${PKG_VERSION:?}
+pkgrel=1
+pkgdesc=${PKG_SUMMARY:?}
+arch=(x86_64)
+url=${PKG_HOMEPAGE:?}
+license=(GPL-3.0-or-later)
+depends=(sdl3 openal ffmpeg mpg123 zlib gcc-libs glibc libglvnd)
+options=(!strip !debug)
+
+package() {
+	cp -a "${PKG_STAGE:?}/." "$pkgdir/"
+}

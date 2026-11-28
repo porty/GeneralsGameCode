@@ -54,8 +54,11 @@ scripts/packaging/publish.sh arch                  # one platform
 Repository keys: `AK_NUGET_REPO`, `AK_DEB_REPO`, `AK_GENERIC_REPO`,
 `AK_ARCH_REPO` (server: `ARTIFACT_KEEPER_URL`). Uploaded artifacts are
 immutable, so a version already published is refused. Commit to get a new one.
-The static Arch database (`arch/x86_64/generalsgamecode.{db,files}*`) is the
-exception: it is replaced on every publish.
+The static Arch databases (`arch*/x86_64/*.{db,files}*`) are the exception:
+they are replaced on every publish. On Artifact Keeper 1.12.3 that needs
+`versioning_enabled` on the generic repository (set on `miscstuff`): without
+it a path, even deleted, can never be written again. A rerun skips files
+already uploaded with the same content.
 
 Arch: the server has a native pacman format (`/pacman/<repo>/`, databases
 built by the server) that the web UI does not offer yet. An admin can create

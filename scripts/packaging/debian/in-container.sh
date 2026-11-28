@@ -60,6 +60,12 @@ deps=$(cd /work/shlib && dpkg-shlibdeps -O --ignore-missing-info -l"$lib" -e "$l
 	sed -n 's/^shlibs:Depends=//p')
 [ -n "$deps" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 deps=$(printf '%s' "$deps" | sed 's/libsdl3-0 ([^)]*)/libsdl3-0 (>= 3.4)/')
+# SDL opens GL / EGL at run time (no ELF dependency): needed either way. The
+# bundled SDL also opens the display servers' libraries itself, which the
+# distribution's libsdl3-0 would otherwise pull in.
+deps="$deps, libegl1, libgl1"
+recommends=
+[ -z "$sdl3_prefix" ] || recommends="libwayland-client0, libwayland-egl1, libwayland-cursor0, libxkbcommon0, libdecor-0-0, libx11-6, libxext6, libxcursor1, libxrandr2, libxi6, libxfixes3, libxss1"
 
 version="${PKG_VERSION:?}-1~$codename"
 size=$(du -sk "$stage" | cut -f1)
@@ -71,7 +77,8 @@ Architecture: amd64
 Maintainer: ${PKG_MAINTAINER:?}
 Installed-Size: $size
 Depends: $deps
-Section: games
+${recommends:+Recommends: $recommends
+}Section: games
 Priority: optional
 Homepage: ${PKG_HOMEPAGE:?}
 Description: ${PKG_SUMMARY:?}

@@ -7,9 +7,12 @@
 #                                          unpacked CI artifact or weekly release
 #   package-windows.sh --from-zip ZIP...   the same from zips (the weekly release's
 #                                          generals-weekly-*.zip, generalszh-weekly-*.zip)
+#   package-windows.sh --vc6               built here with VC6 under Wine in docker
+#                                          (scripts/docker-build.sh: the compiler of
+#                                          the project's releases)
 #   package-windows.sh --mingw             cross-built here (mingw-w64-i686 preset)
 #
-# The distributable Windows builds are the project's VC6 / MSVC ones (CI). The
+# The distributable Windows builds are VC6 / MSVC ones (--vc6, or CI). The
 # MinGW build links d3dx8d.dll (MinGW-w64 has only the debug D3DX8 import
 # library), which Windows does not ship: --mingw is for testing the packaging.
 #
@@ -21,8 +24,9 @@ mode= ; inputs=()
 case ${1:-} in
 --from-dir) [ $# -eq 2 ] || die "--from-dir takes one directory"; mode=dir; inputs=("$2") ;;
 --from-zip) [ $# -ge 2 ] || die "--from-zip takes zips"; mode=zip; shift; inputs=("$@") ;;
+--vc6) mode=vc6 ;;
 --mingw) mode=mingw ;;
-*) die "usage: package-windows.sh --from-dir DIR | --from-zip ZIP... | --mingw" ;;
+*) die "usage: package-windows.sh --from-dir DIR | --from-zip ZIP... | --vc6 | --mingw" ;;
 esac
 
 work=$PKG_ROOT/build/pkg-windows
@@ -34,6 +38,11 @@ dir) cp "${inputs[0]}"/generalszh.exe "${inputs[0]}"/generalsv.exe "$files/" 2> 
 	cp "${inputs[0]}"/*.dll "$files/" 2> /dev/null || true ;;
 zip) for z in "${inputs[@]}"; do python3 -m zipfile -e "$z" "$work/unzip"; done
 	find "$work/unzip" \( -iname generalszh.exe -o -iname generalsv.exe -o -iname '*.dll' \) -exec cp {} "$files/" \; ;;
+vc6)
+	pkg_require_clean
+	command -v docker > /dev/null || die "needs docker"
+	"$PKG_ROOT/scripts/docker-build.sh" z_generals g_generals
+	cp "$PKG_ROOT/build/docker/GeneralsMD/generalszh.exe" "$PKG_ROOT/build/docker/Generals/generalsv.exe" "$files/" ;;
 mingw)
 	pkg_require_clean
 	command -v i686-w64-mingw32-g++ > /dev/null || die "needs the i686-w64-mingw32 toolchain"

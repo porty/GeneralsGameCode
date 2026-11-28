@@ -22,6 +22,7 @@ Output goes to `build/packages/` (`PKG_OUT`).
 scripts/packaging/package-arch.sh                       # Arch host: makepkg
 scripts/packaging/package-deb.sh                        # docker: debian:trixie ubuntu:26.04
 scripts/packaging/package-deb.sh debian:trixie          # ... or the images named
+scripts/packaging/package-windows.sh --vc6              # VC6 under Wine in docker (scripts/docker-build.sh)
 scripts/packaging/package-windows.sh --from-dir DIR     # generalszh.exe / generalsv.exe from a CI artifact
 scripts/packaging/package-windows.sh --from-zip generals-weekly-*.zip generalszh-weekly-*.zip
 ```
@@ -34,8 +35,10 @@ desktop entries. In the Debian containers SDL3 3.4 (`SDL3_TAG`, default
 `release-3.4.18`) is built and bundled next to the clients when the release's
 own SDL3 is older; the clients find it through `RUNPATH=$ORIGIN`.
 
-Windows: the distributable builds are the project's VC6 / MSVC builds from CI
-(`weekly-release.yml`, `reusable-build-toolchain.yml` artifacts).
+Windows: the distributable builds are VC6 / MSVC ones: `--vc6` builds both
+games here with the release compiler (VC6 under Wine, `scripts/docker-build.sh`;
+the first run builds its image), or take CI's (`reusable-build-toolchain.yml`
+artifacts).
 `--mingw` cross-builds here, but that build imports `d3dx8d.dll`, which
 Windows does not ship, so use it only to test the packaging.
 

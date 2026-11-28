@@ -47,7 +47,7 @@ publish_windows() {
 	check_repo "$AK_NUGET_REPO" nuget > /dev/null
 	check_repo "$AK_GENERIC_REPO" generic > /dev/null
 	run ak_put_nuget "$AK_NUGET_REPO" "${nupkg[0]}"
-	found "${zip[@]}" && run ak_put_generic "$AK_GENERIC_REPO" "$PKG_NAME/$v/${zip[0]##*/}"
+	found "${zip[@]}" && run ak_put_generic "$AK_GENERIC_REPO" "$PKG_NAME/$v/${zip[0]##*/}" "${zip[0]}"
 }
 
 publish_debian() {
@@ -96,7 +96,8 @@ cat <<EOF
 Install:
   Windows   choco source add -n=$AK_NUGET_REPO -s="$base/nuget/$AK_NUGET_REPO/v3/index.json"
             choco install $PKG_NAME --source=$AK_NUGET_REPO
-  Debian    echo "deb [trusted=yes] $base/debian/$AK_DEB_REPO <codename> <codename>" | sudo tee /etc/apt/sources.list.d/$PKG_NAME.list
+  Debian    curl -fsSL $base/debian/$AK_DEB_REPO/gpg-key.asc | sudo gpg --dearmor -o /usr/share/keyrings/$PKG_NAME.gpg
+            echo "deb [signed-by=/usr/share/keyrings/$PKG_NAME.gpg] $base/debian/$AK_DEB_REPO <codename> <codename>" | sudo tee /etc/apt/sources.list.d/$PKG_NAME.list
             sudo apt update && sudo apt install $PKG_NAME
   Arch      [$ARCH_DB] in /etc/pacman.conf with SigLevel = Optional TrustAll and
             Server = $( [ "$(ak_repo_format "$AK_ARCH_REPO" 2> /dev/null)" = pacman ] && echo "$base/pacman/$AK_ARCH_REPO/\$arch" || echo "$base/api/v1/repositories/$AK_ARCH_REPO/download/arch/\$arch" )

@@ -79,10 +79,14 @@ choco install generalsgamecode --source=generalsgamecode
 choco install generalsgamecode --source=generalsgamecode --params "'/ZHDir:D:\Games\Zero Hour /GeneralsDir:D:\Games\Generals'"
 ```
 
-Debian / Ubuntu (`<codename>`: `trixie`, `resolute`, ...):
+Debian / Ubuntu (`<codename>`: `trixie`, `resolute`, ...). The repository is
+signed with Artifact Keeper's key:
 
 ```sh
-echo "deb [trusted=yes] https://artifactkeeper.7x.io/debian/debstuff <codename> <codename>" |
+sudo apt install ca-certificates curl gpg
+curl -fsSL https://artifactkeeper.7x.io/debian/debstuff/gpg-key.asc |
+  sudo gpg --dearmor -o /usr/share/keyrings/generalsgamecode.gpg
+echo "deb [signed-by=/usr/share/keyrings/generalsgamecode.gpg] https://artifactkeeper.7x.io/debian/debstuff <codename> <codename>" |
   sudo tee /etc/apt/sources.list.d/generalsgamecode.list
 sudo apt update && sudo apt install generalsgamecode
 ```
@@ -98,6 +102,5 @@ Server = https://artifactkeeper.7x.io/api/v1/repositories/miscstuff/download/arc
 Then `generalszh-native` / `generals-native`. The first run needs
 `--install "/path/to/the/game"` unless the game is in Steam's default library.
 
-The repositories have no signing key yet, so apt needs `[trusted=yes]` and
-pacman `SigLevel = Optional TrustAll`. Give the repositories a GPG key in
-Artifact Keeper before publishing widely.
+The Arch repository (static, in the generic repo) is not signed, hence
+`SigLevel = Optional TrustAll`. The Debian repository is signed by the server.

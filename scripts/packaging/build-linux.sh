@@ -56,14 +56,15 @@ if [ -n "$sdl3" ]; then
 	done
 fi
 
-mk_launcher() { # name exe title install-var config steam-dir
+mk_launcher() { # name exe title install-var config steam-dir data-name
 	sed -e "s|@LAUNCHER@|$1|g" -e "s|@EXE@|$2|g" -e "s|@GAME_TITLE@|$3|g" \
 		-e "s|@INSTALL_VAR@|$4|g" -e "s|@CONFIG_NAME@|$5|g" -e "s|@STEAM_DIR@|$6|g" \
+		-e "s|@DATA_NAME@|$7|g" -e "s|@DATA_PKG@|$PKG_NAME-data-$7|g" \
 		-e "s|@LIBDIR@|/usr/lib/$PKG_NAME|g" "$PKG_SCRIPTS/linux/launcher.sh" > "$stage/usr/bin/$1"
 	chmod 755 "$stage/usr/bin/$1"
 }
-mk_launcher generalszh-native generalszh-native "C\\&C Generals Zero Hour" RTS_RETAIL_ZH_DIR zh-install "Command \& Conquer Generals - Zero Hour"
-mk_launcher generals-native generals-native "C\\&C Generals" RTS_RETAIL_GENERALS_DIR generals-install "Command and Conquer Generals"
+mk_launcher generalszh-native generalszh-native "C\\&C Generals Zero Hour" RTS_RETAIL_ZH_DIR zh-install "Command \& Conquer Generals - Zero Hour" zh
+mk_launcher generals-native generals-native "C\\&C Generals" RTS_RETAIL_GENERALS_DIR generals-install "Command and Conquer Generals" generals
 
 mk_desktop() { # file name exec comment
 	cat > "$stage/usr/share/applications/$1" <<-EOF

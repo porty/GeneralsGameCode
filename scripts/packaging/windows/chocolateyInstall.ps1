@@ -1,5 +1,6 @@
 # Copies the community engine's executables into the retail installs found
-# (they sit beside the game's own files, as the project's releases are used),
+# (the game data packages first, then the registry and Steam's default
+# library; they sit beside the game's own files, as the project's releases are used),
 # and adds Start menu shortcuts. Nothing of the game itself is replaced: the
 # executables have their own names (generalszh.exe, generalsv.exe).
 #
@@ -11,8 +12,11 @@ $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $files = Join-Path $toolsDir 'files'
 $pp = Get-PackageParameters
 
-function Find-Install([string]$param, [string[]]$regKeys, [string]$steamDir) {
+function Find-Install([string]$param, [string]$dataPkg, [string[]]$regKeys, [string]$steamDir) {
   if ($param) { return $param }
+  # The game data package (private repository), installed portable in its lib folder.
+  $p = Join-Path $env:ChocolateyInstall "lib\$dataPkg\tools\game"
+  if (Test-Path (Join-Path $p 'Data')) { return $p }
   foreach ($k in $regKeys) {
     foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node', 'HKLM:\SOFTWARE') {
       $p = (Get-ItemProperty -Path "$root\$k" -Name InstallPath -ErrorAction SilentlyContinue).InstallPath
@@ -28,8 +32,8 @@ function Find-Install([string]$param, [string[]]$regKeys, [string]$steamDir) {
 }
 
 $games = @(
-  @{ Exe = 'generalszh.exe'; Title = 'Generals Zero Hour (community build)'; Dir = (Find-Install $pp['ZHDir'] @('Electronic Arts\EA Games\Command and Conquer Generals Zero Hour') 'Command & Conquer Generals - Zero Hour') },
-  @{ Exe = 'generalsv.exe';  Title = 'Generals (community build)';           Dir = (Find-Install $pp['GeneralsDir'] @('Electronic Arts\EA Games\Generals') 'Command and Conquer Generals') }
+  @{ Exe = 'generalszh.exe'; Title = 'Generals Zero Hour (community build)'; Dir = (Find-Install $pp['ZHDir'] 'generalsgamecode-data-zh' @('Electronic Arts\EA Games\Command and Conquer Generals Zero Hour') 'Command & Conquer Generals - Zero Hour') },
+  @{ Exe = 'generalsv.exe';  Title = 'Generals (community build)';           Dir = (Find-Install $pp['GeneralsDir'] 'generalsgamecode-data-generals' @('Electronic Arts\EA Games\Generals') 'Command and Conquer Generals') }
 )
 
 $record = Join-Path $env:ChocolateyPackageFolder 'installed-files.txt'

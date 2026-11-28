@@ -8,6 +8,8 @@ arch=(x86_64)
 url=${PKG_HOMEPAGE:?}
 license=(GPL-3.0-or-later)
 depends=(sdl3 openal ffmpeg mpg123 zlib gcc-libs glibc libglvnd)
+optdepends=('generalsgamecode-data-zh: Zero Hour game data (private repository)'
+            'generalsgamecode-data-generals: Generals game data (private repository)')
 options=(!strip !debug)
 
 package() {

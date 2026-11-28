@@ -14,6 +14,7 @@ p = argparse.ArgumentParser()
 p.add_argument("out")
 for a in ("id", "version", "title", "summary", "description", "project_url", "license_url", "authors", "tools", "tags"):
     p.add_argument("--" + a.replace("_", "-"), required=a != "tags", default="")
+p.add_argument("--store", action="store_true", help="no compression (data that is compressed already, or large)")
 o = p.parse_args()
 
 nuspec = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -32,22 +33,24 @@ nuspec = f"""<?xml version="1.0" encoding="utf-8"?>
   </metadata>
 </package>
 """
-content_types = """<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />
-  <Default Extension="nuspec" ContentType="application/octet" />
-  <Default Extension="ps1" ContentType="application/octet" />
-  <Default Extension="exe" ContentType="application/octet" />
-  <Default Extension="dll" ContentType="application/octet" />
-  <Default Extension="txt" ContentType="application/octet" />
-</Types>
-"""
+# OPC: every extension in the package needs a content type; matching ignores case,
+# so one entry per extension (BIK and bik once).
+exts = {"rels", "nuspec", "ps1"}
+for root, _, files in os.walk(o.tools):
+    for f in files:
+        if "." in f:
+            exts.add(f.rsplit(".", 1)[1].lower())
+content_types = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                 '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+                 '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />\n'
+                 + "".join(f'  <Default Extension="{escape(e)}" ContentType="application/octet" />\n' for e in sorted(exts - {"rels"}))
+                 + "</Types>\n")
 rels = f"""<?xml version="1.0" encoding="utf-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Type="http://schemas.microsoft.com/packaging/2010/07/manifest" Target="/{o.id}.nuspec" Id="R1" />
 </Relationships>
 """
-with zipfile.ZipFile(o.out, "w", zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile(o.out, "w", zipfile.ZIP_STORED if o.store else zipfile.ZIP_DEFLATED, allowZip64=True) as z:
     z.writestr(f"{o.id}.nuspec", nuspec)
     z.writestr("[Content_Types].xml", content_types)
     z.writestr("_rels/.rels", rels)

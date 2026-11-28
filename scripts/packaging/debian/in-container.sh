@@ -78,7 +78,8 @@ Maintainer: ${PKG_MAINTAINER:?}
 Installed-Size: $size
 Depends: $deps
 ${recommends:+Recommends: $recommends
-}Section: games
+}Suggests: generalsgamecode-data-zh, generalsgamecode-data-generals
+Section: games
 Priority: optional
 Homepage: ${PKG_HOMEPAGE:?}
 Description: ${PKG_SUMMARY:?}

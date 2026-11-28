@@ -6,7 +6,8 @@
 #
 # The install is the first of: --install DIR, $@INSTALL_VAR@, the directory
 # saved in ${XDG_CONFIG_HOME:-~/.config}/generalsgamecode/@CONFIG_NAME@ (written
-# by --install), and Steam's default libraries. Settings, saves and replays go
+# by --install), the game data package (@DATA_PKG@, from a private
+# repository: package-gamedata.sh), and Steam's default libraries. Settings, saves and replays go
 # to your home directory, as the client's Windows build writes to Documents.
 #
 # Environment passed through to the client (see Tests/Native/tools/native_client.sh):
@@ -28,6 +29,7 @@ fi
 if [ -z "$install" ]; then
 	saved=; [ -r "$conf" ] && saved=$(cat "$conf")
 	for d in "${@INSTALL_VAR@:-}" "$saved" \
+		"/usr/share/generalsgamecode/data/@DATA_NAME@" \
 		"$HOME/.local/share/Steam/steamapps/common/@STEAM_DIR@" \
 		"$HOME/.steam/steam/steamapps/common/@STEAM_DIR@" \
 		"$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/@STEAM_DIR@"; do

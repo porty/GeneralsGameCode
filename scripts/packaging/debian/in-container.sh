@@ -26,16 +26,26 @@ else
 		libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
 		libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev \
 		libpulse-dev libpipewire-0.3-dev libasound2-dev libudev-dev libdbus-1-dev > /dev/null
-	git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SDL.git /work/sdl3-src
-	cmake -S /work/sdl3-src -B /work/sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_INSTALL_PREFIX=/opt/sdl3 -DCMAKE_INSTALL_LIBDIR=lib -DSDL_TESTS=OFF -DSDL_STATIC=OFF > /dev/null
-	cmake --build /work/sdl3-build > /dev/null
-	cmake --install /work/sdl3-build > /dev/null
-	sdl3_prefix=/opt/sdl3
+	if [ "$(cat /work/sdl3/.tag 2> /dev/null)" != "$SDL3_TAG" ]; then
+		rm -rf /work/sdl3-src /work/sdl3-build /work/sdl3
+		git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SDL.git /work/sdl3-src
+		cmake -S /work/sdl3-src -B /work/sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_INSTALL_PREFIX=/work/sdl3 -DCMAKE_INSTALL_LIBDIR=lib -DSDL_TESTS=OFF -DSDL_STATIC=OFF > /dev/null
+		cmake --build /work/sdl3-build > /dev/null
+		cmake --install /work/sdl3-build > /dev/null
+		echo "$SDL3_TAG" > /work/sdl3/.tag
+	fi
+	sdl3_prefix=/work/sdl3
 fi
 
 git config --global --add safe.directory '*'
-git clone -q --depth 1 file:///src /work/src
+# /work is a volume kept between runs (package-deb.sh): the source refreshed
+# to /src's HEAD, the build tree reused.
+if [ -d /work/src/.git ]; then
+	git -C /work/src fetch -q --depth 1 file:///src HEAD && git -C /work/src checkout -q --force FETCH_HEAD
+else
+	git clone -q --depth 1 file:///src /work/src
+fi
 cd /work/src
 ./scripts/packaging/build-linux.sh --build-dir /work/build ${sdl3_prefix:+--sdl3-prefix "$sdl3_prefix"}
 stage=/work/build/stage
@@ -45,8 +55,10 @@ stage=/work/build/stage
 mkdir -p /work/shlib/debian
 printf 'Source: generalsgamecode\n\nPackage: generalsgamecode\nArchitecture: amd64\n' > /work/shlib/debian/control
 lib=$stage/usr/lib/generalsgamecode
-deps=$(cd /work/shlib && dpkg-shlibdeps -O -l"$lib" -e "$lib/generalszh-native" -e "$lib/generals-native" 2> /dev/null |
+# --ignore-missing-info: the bundled libSDL3 belongs to no installed package.
+deps=$(cd /work/shlib && dpkg-shlibdeps -O --ignore-missing-info -l"$lib" -e "$lib/generalszh-native" -e "$lib/generals-native" |
 	sed -n 's/^shlibs:Depends=//p')
+[ -n "$deps" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 deps=$(printf '%s' "$deps" | sed 's/libsdl3-0 ([^)]*)/libsdl3-0 (>= 3.4)/')
 
 version="${PKG_VERSION:?}-1~$codename"

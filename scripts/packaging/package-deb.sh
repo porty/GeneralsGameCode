@@ -13,7 +13,10 @@ pkg_require_clean
 mkdir -p "$PKG_OUT/debian"
 for image in "$@"; do
 	log "$image"
+	# /work in a volume per image: a rerun rebuilds incrementally
+	# (docker volume rm generalsgamecode-pkg-<image> starts afresh).
 	docker run --rm \
+		-v "generalsgamecode-pkg-${image//[:\/]/-}:/work" \
 		-v "$PKG_ROOT:/src:ro" -v "$PKG_OUT/debian:/out" \
 		-e PKG_VERSION="$(pkg_version)" -e PKG_COMMIT="$(pkg_commit)" \
 		-e PKG_MAINTAINER="$PKG_MAINTAINER" -e PKG_HOMEPAGE="$PKG_HOMEPAGE" -e PKG_SUMMARY="$PKG_SUMMARY" \

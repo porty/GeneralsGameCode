@@ -84,7 +84,12 @@ ak_put_generic() {
 	local url="/api/v1/repositories/$1/artifacts/$2"
 	if AK_QUIET=1 ak_curl PUT "$url" -H 'Content-Type: application/octet-stream' -T "$3" > /dev/null; then return; fi
 	if [ "$AK_STATUS" = 409 ] && [ "${4:-}" = replace ]; then
-		ak_curl PUT "$url" -H 'Content-Type: application/octet-stream' -H 'If-Match: *' -T "$3" > /dev/null
+		# If-Match: * replaces on newer servers; 1.12.3 answers 409 to it as
+		# well, so the old file is deleted and the new one uploaded (a client
+		# reading in between misses the file once).
+		AK_QUIET=1 ak_curl PUT "$url" -H 'Content-Type: application/octet-stream' -H 'If-Match: *' -T "$3" > /dev/null && return
+		ak_curl DELETE "$url" > /dev/null
+		ak_curl PUT "$url" -H 'Content-Type: application/octet-stream' -T "$3" > /dev/null
 		return
 	fi
 	[ "$AK_STATUS" = 409 ] && die "generic $1: $2 exists already (artifacts are immutable: a new version, or delete it first)"

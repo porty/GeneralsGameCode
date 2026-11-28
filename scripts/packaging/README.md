@@ -105,28 +105,50 @@ Then `generalszh-native` / `generals-native`. The first run needs
 The Arch repository (static, in the generic repo) is not signed, hence
 `SigLevel = Optional TrustAll`. The Debian repository is signed by the server.
 
-## Game data (private repositories only)
+## Game data (private server only)
 
 `package-gamedata.sh` packages your own retail installs (Steam's default
 library, or `RTS_RETAIL_ZH_DIR` / `RTS_RETAIL_GENERALS_DIR`) as
 `generalsgamecode-data-zh` (1.04) and `generalsgamecode-data-generals` (1.08):
 a `.deb` (Architecture: all), an Arch package (any) and a portable Chocolatey
-package each, in `build/packages/gamedata/`. Linux installs them in
-`/usr/share/generalsgamecode/data/<game>`, and Windows in the package's lib
-folder. The launchers and the Chocolatey install script look there first.
+package each, in `build/packages/gamedata/` (ignored by git). Linux installs
+them in `/usr/share/generalsgamecode/data/<game>`, and Windows in the
+package's lib folder. The launchers and the Chocolatey install script look
+there first.
 
-The data is not redistributable. `publish-gamedata.sh` uploads only to
-repositories whose visibility is `private`, with no anonymous access, and
-where an anonymous request is refused. It checks each uploaded file
-anonymously and deletes it if it can be read. The repositories, created
-by an admin (pacman has no UI option yet, so use the API):
+`publish-gamedata.sh` uploads them beside the code packages: the Debian
+component `data`, a pacman section `[generalsgamecode-data]` under
+`arch-data/` in the generic repository, and the NuGet feed. The data is not
+redistributable, so before any upload the script checks that the server is
+on a private network: every address its name resolves to, locally and in
+public DNS, must be private (RFC 1918, loopback, link-local, CGNAT, IPv6 ULA).
+A public record pointing at a LAN address is accepted. Otherwise nothing is
+uploaded. Never point it at a server reachable from the internet.
 
 ```sh
-for r in "gamedata-deb debian" "gamedata-arch pacman" "gamedata-nuget nuget"; do set -- $r
-  curl -X POST -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
-    https://artifactkeeper.7x.io/api/v1/repositories \
-    -d "{\"key\":\"$1\",\"name\":\"Game data ($2, private)\",\"format\":\"$2\",\"repo_type\":\"local\",\"visibility\":\"private\"}"
-done
+scripts/packaging/package-gamedata.sh
+ARTIFACT_KEEPER_TOKEN_FILE=... scripts/packaging/publish-gamedata.sh [--dry-run]
+```
+
+Install:
+
+```sh
+# Debian / Ubuntu: add the data component to the line above
+deb [signed-by=/usr/share/keyrings/generalsgamecode.gpg] https://artifactkeeper.7x.io/debian/debstuff <codename> <codename> data
+sudo apt install generalsgamecode-data-zh generalsgamecode-data-generals
+```
+
+```ini
+# Arch: /etc/pacman.conf
+[generalsgamecode-data]
+SigLevel = Optional TrustAll
+Server = https://artifactkeeper.7x.io/api/v1/repositories/miscstuff/download/arch-data/$arch
+```
+
+```powershell
+# Windows: the data first, then the code package copies its executables into it
+choco install generalsgamecode-data-zh generalsgamecode-data-generals --source=generalsgamecode
+choco install generalsgamecode --source=generalsgamecode --force
 ```
 
 Raise `PKG_DATA_REVISION` to upload a changed install again.

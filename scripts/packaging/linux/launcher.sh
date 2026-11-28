@@ -6,8 +6,8 @@
 #
 # The install is the first of: --install DIR, $@INSTALL_VAR@, the directory
 # saved in ${XDG_CONFIG_HOME:-~/.config}/generalsgamecode/@CONFIG_NAME@ (written
-# by --install), the game data package (@DATA_PKG@, from a private
-# repository: package-gamedata.sh), and Steam's default libraries. Settings, saves and replays go
+# by --install), the game data package (@DATA_PKG@, from the private
+# server: package-gamedata.sh), and Steam's default libraries. Settings, saves and replays go
 # to your home directory, as the client's Windows build writes to Documents.
 #
 # Environment passed through to the client (see Tests/Native/tools/native_client.sh):

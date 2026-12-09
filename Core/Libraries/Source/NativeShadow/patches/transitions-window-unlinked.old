@@ -1,0 +1,2 @@
+	m_transition->unlinkGameWindow(win);
+	m_win = nullptr;

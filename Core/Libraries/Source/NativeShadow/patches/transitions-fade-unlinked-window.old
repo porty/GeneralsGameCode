@@ -1,2 +1,0 @@
-	case FADETRANSITION_FADE_IN_9:
-		m_win->winHide(TRUE);

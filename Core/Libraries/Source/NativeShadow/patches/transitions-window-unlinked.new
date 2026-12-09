@@ -1,0 +1,2 @@
+	delete m_transition; m_transition = nullptr; // native shadow: its style is done with the window (it read and wrote m_win, now null; batch 45b)
+	m_win = nullptr;

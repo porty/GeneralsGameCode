@@ -58,10 +58,10 @@
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
 #   GameEngine/.../INI/INI.cpp  percentages and colors divided as VC6 (batch 44)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
-#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s;
-#                       FadeTransition's fade-in frames without a window
-#                       (destroyed mid-transition: null since
-#                       unlinkGameWindow; batch 45)
+#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
+#   GameEngine/.../GameWindowTransitions.cpp  a window destroyed mid-transition
+#                       takes its style with it (batch 45b; batch 45 had
+#                       guarded one FadeTransition frame)
 #   <game>/.../W3DFileSystem.cpp  GameFileClass's paths formatted within the
 #                       buffer (a long user data path overflowed it; batch 45)
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
@@ -237,7 +237,19 @@ rts_shadow_patch(w3ddraw W3DTankTruckDraw.cpp 1 w3dtreads-mapper)
 # a warning (batch 37b: the W3D client's test no longer turns that check off).
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
-rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-fade-unlinked-window)
+# A window destroyed while its transition runs (batch 45, found under qemu:
+# the arm64 tree's slow frames put a layout's teardown inside a fade):
+# ~GameWindow -> TransitionWindow::unlinkGameWindow nulls the style's m_win,
+# but the group keeps driving the style (update, reverse, skip, draw), and
+# most styles' frames dereference m_win without a check; FadeTransition's end
+# also waits for a window to finish, so the group never finished and the
+# handler never started its pending group. The TransitionWindow drops its
+# style instead (batch 45b): no style runs without its window, and a
+# TransitionWindow without a style is finished (its isFinished, reverse,
+# skip, draw and getTotalFrames already allow none; update now too).
+# Checked by native_window_transitions (every style, both games).
+rts_shadow_patch(transitions GameWindowTransitions.cpp 1 transitions-window-unlinked-update)
+rts_shadow_patch(transitions GameWindowTransitions.cpp 1 transitions-window-unlinked)
 # GameFileClass::Set_Name (batch 45) formatted the user data, map preview and
 # localized directories into its _MAX_PATH buffer with sprintf: a user data
 # path near 260 characters wrote past it (glibc's _FORTIFY_SOURCE stopped the

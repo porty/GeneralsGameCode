@@ -192,6 +192,14 @@ rts_native_engine_test(native_quoted_printable_test)
 add_test(NAME native_quoted_printable
  COMMAND native_quoted_printable_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
 set_tests_properties(native_quoted_printable PROPERTIES TIMEOUT 30)
+# The window transitions with their window destroyed mid-transition (batch
+# 45b; the native shadow transitions-window-unlinked*): every style, both
+# games (Core's GameWindowTransitions*.cpp in each game's engine).
+add_executable(native_window_transitions_test window_transitions.cpp)
+rts_native_engine_test(native_window_transitions_test)
+add_test(NAME native_window_transitions COMMAND native_window_transitions_test)
+set_tests_properties(native_window_transitions PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+
 # Generals' own copy (Generals/Code/GameEngine/Source/Common/System), the same
 # reference (batch 39: its 4-byte WideChar form decoded the map cache's
 # display names into characters above U+FFFF, and the skirmish menu's font
@@ -207,6 +215,11 @@ if(TARGET native_engine_generals)
  add_test(NAME native_quoted_printable_generals
   COMMAND native_quoted_printable_generals_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
  set_tests_properties(native_quoted_printable_generals PROPERTIES TIMEOUT 30)
+ add_executable(native_window_transitions_generals_test window_transitions.cpp)
+ rts_native_like_gameengine(native_window_transitions_generals_test g_gameengine)
+ target_link_libraries(native_window_transitions_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
+ add_test(NAME native_window_transitions_generals COMMAND native_window_transitions_generals_test)
+ set_tests_properties(native_window_transitions_generals PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 endif()
 
 

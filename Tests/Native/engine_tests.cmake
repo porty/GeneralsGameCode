@@ -199,6 +199,13 @@ add_executable(native_window_transitions_test window_transitions.cpp)
 rts_native_engine_test(native_window_transitions_test)
 add_test(NAME native_window_transitions COMMAND native_window_transitions_test)
 set_tests_properties(native_window_transitions PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+# GameFileClass::Set_Name's paths with a user data folder longer than its
+# buffer (batch 45b; the native shadow w3dfilesystem-bounded-path), both games.
+add_executable(native_w3d_file_paths_test w3d_file_paths.cpp)
+rts_native_engine_test(native_w3d_file_paths_test)
+target_include_directories(native_w3d_file_paths_test PRIVATE ${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngineDevice/Include)
+add_test(NAME native_w3d_file_paths COMMAND native_w3d_file_paths_test)
+set_tests_properties(native_w3d_file_paths PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 
 # Generals' own copy (Generals/Code/GameEngine/Source/Common/System), the same
 # reference (batch 39: its 4-byte WideChar form decoded the map cache's
@@ -220,6 +227,12 @@ if(TARGET native_engine_generals)
  target_link_libraries(native_window_transitions_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
  add_test(NAME native_window_transitions_generals COMMAND native_window_transitions_generals_test)
  set_tests_properties(native_window_transitions_generals PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+ add_executable(native_w3d_file_paths_generals_test w3d_file_paths.cpp)
+ rts_native_like_gameengine(native_w3d_file_paths_generals_test g_gameengine)
+ target_include_directories(native_w3d_file_paths_generals_test PRIVATE ${PROJECT_SOURCE_DIR}/Generals/Code/GameEngineDevice/Include)
+ target_link_libraries(native_w3d_file_paths_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
+ add_test(NAME native_w3d_file_paths_generals COMMAND native_w3d_file_paths_generals_test)
+ set_tests_properties(native_w3d_file_paths_generals PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 endif()
 
 

@@ -29,7 +29,8 @@ reverted patch). The sites:
 
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
-shadow's results: how the pinned values were chosen. Exit 0 when all hold.
+shadow's results: how the pinned values were chosen (also, per result, the
+first input where that result differs). Exit 0 when all hold.
 """
 import json
 import os
@@ -96,13 +97,13 @@ SITES = [
          gen='for (int k = 0; k < 6; ++k) in[k] = uni(-1.0f, 1.0f);'),
     dict(name='weapon-damage-cone-zyx', file='/GameLogicObject/Weapon.cpp',
          anchor=r'^\s*sourceVector\.Normalize\(\);\s*$', skip=-1, take=7,
-         games=['zh'], ins=7, outs=4,
+         games=['zh'], ins=7, outs=4, same_outs=[3],  # off the edge only the vector differs; the edge site below pins inside
          body='static void F(const float *in, float *out) { Vector3 sourceVector(in[0], in[1], in[2]); Vector3 damageVector(in[3], in[4], in[5]); Real allowedAngle = in[6]; float inside = 0.0f;\n for (int once = 0; once < 1; ++once) {\n%s\n inside = 1.0f; }\n out[0] = damageVector.X; out[1] = damageVector.Y; out[2] = damageVector.Z; out[3] = inside; }',
          gen='for (int k = 0; k < 3; ++k) in[k] = uni(-1.0f, 1.0f); for (int k = 3; k < 6; ++k) in[k] = uni(-300.0f, 300.0f); in[6] = uni(0.1f, 1.5f);'),
 ]
 # The damage cone's edge: a victim at the allowed angle's edge, where the dot
 # product meets Cos's result (unrounded in VC6's comparison).
-SITES.append(dict(SITES[-1], key='weapon-damage-cone-zyx edge',
+SITES.append(dict(SITES[-1], key='weapon-damage-cone-zyx edge', same_outs=[0, 1, 2],  # pins inside; the vector is the site above's
                   gen='const float a = uni(0.1f, 1.5f); const float e = a + uni(-2e-7f, 2e-7f); const float r = uni(5.0f, 300.0f); '
                       'in[0] = 1.0f; in[1] = 0.0f; in[2] = 0.0f; in[3] = (float)(r * cos((double)e)); in[4] = (float)(r * sin((double)e)); in[5] = 0.0f; in[6] = a;'))
 for f in ('DefaultProductionExitUpdate.cpp', 'QueueProductionExitUpdate.cpp', 'SupplyCenterProductionExitUpdate.cpp'):
@@ -206,15 +207,29 @@ int main(int argc, char **argv)
 	{
 		for (const Site &s : sites)
 		{
+			// And per result, the first input where that result differs (review of 44b: a
+			// patch's second line, feeding only the second result, went unpinned).
 			int found = 0;
-			for (int t = 0; t < 2000000 && found < 3; ++t)
+			bool covered[8] = {false};
+			for (int t = 0; t < 2000000; ++t)
 			{
 				float in[8], a[8], b[8];
 				s.gen(in);
 				s.shadow(in, a);
 				s.original(in, b);
-				if (memcmp(a, b, sizeof(float) * s.outs) == 0)
+				bool fresh = found < 3, any = false;
+				for (int k = 0; k < s.outs; ++k)
+					if (bits(a[k]) != bits(b[k]))
+					{
+						any = true;
+						if (!covered[k])
+							fresh = true;
+					}
+				if (!any || !fresh)
 					continue;
+				for (int k = 0; k < s.outs; ++k)
+					if (bits(a[k]) != bits(b[k]))
+						covered[k] = true;
 				++found;
 				printf("%s|", s.name);
 				for (int k = 0; k < s.ins; ++k)
@@ -302,5 +317,11 @@ for n, label, site in table:
         for (shadow, original), (ins, outs) in zip(got, pins):
             print('     in %s: shadow %s, pinned %s' % (','.join('0x%08x' % v for v in ins), ','.join('0x%08x' % v for v in shadow), ','.join('0x%08x' % v for v in outs)))
     check(any(g[1] != p[1] for g, p in zip(got, pins)), label + ': the original gives other results on these inputs')
+    # Each result the patch can change must differ on some pinned input, so that reverting any one
+    # of a patch's lines is seen (review of 44b). same_outs: results no input changes.
+    for k in range(site['outs']):
+        if k in site.get('same_outs', []):
+            continue
+        check(any(g[1][k] != p[1][k] for g, p in zip(got, pins)), label + ': the original gives another result %d on these inputs' % k)
 print('FAILED' if failures else 'PASSED')
 sys.exit(1 if failures else 0)

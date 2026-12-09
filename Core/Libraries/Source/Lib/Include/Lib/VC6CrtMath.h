@@ -96,8 +96,12 @@ inline double add(double a, double b)
 	const double s = a + b;
 	if (s - s != 0)
 		return s; // an infinity or NaN operand; or the sum beyond double, which the 24-bit rounding keeps beyond
-	const double bb = s - a;
-	return round24(s, (a - (s - bb)) + (b - bb)); // a subnormal sum is exact (its error 0); 0 keeps IEEE's sign (-0 + -0 = -0), as the x87
+	// Fast2Sum on the operands ordered by magnitude: its s - hi cannot overflow (TwoSum's s - a does
+	// when b is +-DBL_MAX, review of 44b). A subnormal sum is exact (its error 0); 0 keeps IEEE's
+	// sign (-0 + -0 = -0), as the x87.
+	const bool aBigger = fabs(a) >= fabs(b);
+	const double hi = aBigger ? a : b, lo = aBigger ? b : a;
+	return round24(s, lo - (s - hi));
 }
 inline double sub(double a, double b) { return add(a, -b); }
 inline double mul(double a, double b)
@@ -186,7 +190,9 @@ inline double acos(double x)
 	{
 		if (((ix - 0x3ff00000) | (uint32_t)bx) == 0)
 			return (hx >> 31) ? 2 * pio2_hi : 0.0;
-		return NAN;
+		if (x != x)
+			return x + x; // a NaN operand: quieted, its sign kept (Wine)
+		return -(double)NAN; // a domain error: the x87's default NaN, sign bit set (Wine: 0xFFF8000000000000)
 	}
 	if (ix < 0x3fe00000)
 	{
@@ -218,7 +224,9 @@ inline double asin(double x)
 	{
 		if (((ix - 0x3ff00000) | (uint32_t)bx) == 0)
 			return add(mul(x, pio2_hi), 0x1p-120);
-		return NAN;
+		if (x != x)
+			return x + x; // a NaN operand: quieted, its sign kept (Wine)
+		return -(double)NAN; // a domain error: the x87's default NaN, sign bit set (Wine: 0xFFF8000000000000)
 	}
 	if (ix < 0x3fe00000)
 	{
@@ -396,7 +404,7 @@ inline double powUncached(double x, double y)
 		{
 			const int yint = powCheckInt(iy);
 			if (yint == 0)
-				return NAN;
+				return -(double)NAN; // a domain error: the x87's default NaN (Wine: 0xFFF8000000000000)
 			if (yint == 1)
 				sign_bias = SIGN_BIAS;
 			ix &= 0x7fffffffffffffffULL;

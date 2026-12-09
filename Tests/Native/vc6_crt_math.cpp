@@ -28,6 +28,8 @@
 
 #include "Lib/VC6CrtMath.h"
 
+#include <cfloat>
+#include <cmath>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -220,6 +222,18 @@ int main(int argc, char **argv)
 	check(rts_vc6_crt::pow(2.0, 1000.0) == 0x1p1000 && rts_vc6_crt::pow(2.0, -1000.0) == 0x1p-1000, "pow(2, +-1000) is 2^+-1000 (Wine; not infinity and 0)");
 	check(rts_vc6_crt::div(1.0, 1e40) == 0x1.16c262p-133, "1 / 1e40 rounded to 24 bits");
 	check(rts_vc6_crt::sqrt24(1e100) == 0x1.11b0ecp+166, "sqrt(1e100) is 1e50 rounded to 24 bits");
+	// NaNs (review of 44b): a domain error gives the x87's default NaN, sign bit set, as Wine's
+	// msvcrt (0xFFF8000000000000); a NaN operand keeps its sign.
+	{
+		const double domain[] = {rts_vc6_crt::acos(2.0), rts_vc6_crt::acos(-1.5), rts_vc6_crt::asin(2.0), rts_vc6_crt::asin(-1e300), rts_vc6_crt::pow(-2.0, 0.5)};
+		bool ok = true;
+		for (double d : domain)
+			ok = ok && d != d && std::signbit(d);
+		check(ok, "acos, asin and pow domain errors are -NaN (Wine: 0xFFF8000000000000)");
+		const double nn = -(double)NAN;
+		check(rts_vc6_crt::acos(nn) != rts_vc6_crt::acos(nn) && std::signbit(rts_vc6_crt::acos(nn)) && rts_vc6_crt::asin((double)NAN) != rts_vc6_crt::asin((double)NAN) && !std::signbit(rts_vc6_crt::asin((double)NAN)),
+			"acos and asin of a NaN keep its sign");
+	}
 
 	// The four operations and the root against the x87 (precision 24, stored to a
 	// double): operands over all of double's range, subnormals, cancellations.
@@ -248,13 +262,15 @@ int main(int argc, char **argv)
 			}
 			if (xorshift() % 64 == 0)
 				a = ldexp((double)(int64_t)(xorshift() % 2000000) - 1e6, -1074);
+			if (xorshift() % 32 == 0)
+				b = (xorshift() & 1) ? DBL_MAX : -DBL_MAX; // the second operand at +-DBL_MAX (review of 44b)
 			if (op == 3)
 				a = fabs(a);
 			const double r = x87(op, a, b), e = emulated(op, a, b);
 			if (!same(r, e) && wrong[op]++ < 3)
 				printf("%s(%a, %a): x87 %a, emulated %a\n", names[op], a, b, r, e);
 		}
-		const double special[][2] = {{-0.0, -0.0}, {0.0, -0.0}, {1.0, 1e40}, {1e100, 3.0}, {0x1p1009, 0x1p-9}, {0x1p-1022, 0x1p-22}, {0x1.fffffep127, 2.0}, {0x1.ffffffp1023, 1.0}, {1e-300, 1e300}};
+		const double special[][2] = {{-0.0, -0.0}, {0.0, -0.0}, {1.0, 1e40}, {1e100, 3.0}, {0x1p1009, 0x1p-9}, {0x1p-1022, 0x1p-22}, {0x1.fffffep127, 2.0}, {0x1.ffffffp1023, 1.0}, {1e-300, 1e300}, {0x1.2f66fdfffffffp+1022, -0x1.fffffffffffffp+1023}, {-0x1.2f66fdfffffffp+1022, 0x1.fffffffffffffp+1023}, {0x1p+1023, -0x1.fffffffffffffp+1023}};
 		for (const auto &p : special)
 			for (int op = 0; op < 4; ++op)
 			{

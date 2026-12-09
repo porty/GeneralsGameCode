@@ -471,7 +471,22 @@ CRCs on all 16 replays as the double stand-in, so the stand-in stays.
 Batch 44's "cannot move further" claim corrected: with glibc's acos
 Supremac mismatches later (4710), 366648 and Derky earlier. All 16 replays:
 every CRC check equal to batch 44's. Matrix 227/227/214/214/8/97, 0 skips;
-Windows text check 2035 units each, 0 differ. Not reviewed.
+Windows text check 2035 units each, 0 differ. Reviewed (Fable 5.2; Astra's
+review stopped at a usage limit with no new finding): no blocking defect;
+the three low findings fixed on `port/64bit-review-fixes` after the merge
+(44c): acos/asin/pow domain errors return -NaN as Wine's msvcrt
+(0xFFF8000000000000) and a NaN operand keeps its sign; `add` uses Fast2Sum on
+the operands ordered by magnitude (TwoSum's s - a overflowed with b at
++-DBL_MAX and rounded the wrong way); `native_shadow_vc6_sites` now requires
+every result a patch can change to differ on some pinned input
+(`same_outs` names the exceptions), which caught locomotor-angle-minspeed's
+unpinned Sin line (re-pinned; reverting that line alone fails the test).
+`native_vc6_crt_math` checks the NaN signs and adds +-DBL_MAX operands to the
+x87 comparison; the Wine hash is unchanged. -O2 matrix `--long` 245/245, 0
+skips (native-only files; no Windows text change). Open from the review: an
+Overlord bunker destroyed directly while its redirect is active keeps the
+dangling pointer, as retail (reachable only by injection), and the include
+patch shifts native Object.cpp's line numbers by one.
 
 Batch 44 (branch `t3/vc6-replay-crc-dump` from dd7c46d11, 2026-12-09;
 `headless-milestone.md`, batch 44): the Windows replay desync against a VC6

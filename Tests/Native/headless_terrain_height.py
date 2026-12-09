@@ -4,7 +4,8 @@ float arithmetic the VC6 build compiles, whose x87 code cannot be checked
 here). This keeps the copy in step: both functions' tokens from "float
 height;" to the end must be the same, up to the copy's three spellings (the
 up normal helper, the clip height over the logic height map, and its unused
-d10 marked).
+d10 marked). The renderer's file is the native shadow's copy of
+BaseHeightMap.cpp (build/native_shadow/...), which native builds compile.
 
     python3 headless_terrain_height.py BaseHeightMap.cpp HeadlessTerrain.cpp
 """

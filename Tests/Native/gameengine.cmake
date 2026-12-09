@@ -95,10 +95,12 @@ set_tests_properties(native_headless_map PROPERTIES TIMEOUT 120
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The headless terrain logic's copy of the renderer's height arithmetic stays
-# in step with BaseHeightMapRenderObjClass::getHeightMapHeight.
+# in step with BaseHeightMapRenderObjClass::getHeightMapHeight, as native
+# builds compile it: the native shadow's copy (batch 44: the VC6 build's
+# order of the height's terms and its folded normal, baseheightmap-*).
 add_test(NAME native_headless_terrain_height
  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless_terrain_height.py
-  ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp
+  ${CMAKE_BINARY_DIR}/native_shadow/core/device/W3DDevice/GameClient/BaseHeightMap.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/Source/HeadlessDevice/HeadlessTerrain.cpp)
 
 # An alarm for upstream changes to W3DModelDraw.cpp, which the headless
@@ -205,6 +207,10 @@ set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_reta
 # per-frame MSG_SET_REPLAY_CAMERA messages (the logic hands those to the
 # camera only; the CRCs are the full recording's), the last one kept so the
 # playback runs to frame 5406: commands and native CRCs, no asset data.
+# Batch 44 changed the native simulation (the VC6 build's float evaluation):
+# the CRC messages now hold what native_w3d_engine computes playing the same
+# commands (each old value checked, then replaced; the W3D engine plays them
+# clean). Not re-checked: that they still fail without batch 40's fix.
 foreach(frame 2202 3802)
  add_test(NAME native_retail_zh_flatten_replay_${frame}
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>

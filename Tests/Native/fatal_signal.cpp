@@ -8,8 +8,12 @@
 //   return addresses, the backtrace), the marker file, death by SIGABRT.
 // - segv, fpe, ill: a null write, an integer division by zero, an illegal
 //   instruction (real faults): the si_code and address (arm64: the division
-//   does not fault, SIGFPE is raised; trap: __builtin_trap's BRK, SIGTRAP,
-//   batch 45); gpf: a load from a
+//   does not fault, SIGFPE is raised); trap: a breakpoint instruction,
+//   SIGTRAP (arm64: __builtin_trap's BRK, TRAP_BRKPT, batch 45; x86-64:
+//   int3, Clang's __debugbreak, SI_KERNEL, batch 45b); trap-trace: a SIGTRAP
+//   with a kernel code that is no breakpoint (TRAP_TRACE, queued by the
+//   process to itself): reported and raised again, the process does not
+//   carry on (batch 45 returned from it on arm64); gpf: a load from a
 //   non-canonical address (x86-64): SI_KERNEL, no address (39 printed
 //   "at address 0x0").
 // - refault: the null write under ptrace: the SIGSEGV that ends the child
@@ -43,6 +47,7 @@
 // AddressSanitizer (its own allocator), are not run there.
 #include "W3DNativeDevice/FatalSignal.h"
 #include "Utility/native_thread_hooks.h"
+#include "user_mode_emulator.h"
 
 #include <windows.h>
 
@@ -56,6 +61,7 @@
 #include <cstring>
 #include <ctime>
 #include <dlfcn.h>
+#include <sys/syscall.h>
 #include <fcntl.h>
 #include <malloc.h>
 #include <poll.h>
@@ -240,7 +246,26 @@ void waitByte(int fd)
 #endif
 	}
 	else if (mode == "trap")
+	{
+#if defined(__x86_64__)
+		__asm__ volatile("int3");	// Clang's __debugbreak (__builtin_debugtrap); GCC's is __builtin_trap, UD2: "ill"
+#else
 		__builtin_trap();
+#endif
+	}
+	else if (mode == "trap-trace")
+	{
+		// What a single step (or a hardware breakpoint) delivers: SIGTRAP with
+		// a positive code after the instruction ran. A process may queue a
+		// kernel code to itself (rt_tgsigqueueinfo refuses that only for
+		// another process).
+		siginfo_t info;
+		std::memset(&info, 0, sizeof(info));
+		info.si_signo = SIGTRAP;
+		info.si_code = TRAP_TRACE;
+		info.si_pid = getpid();
+		syscall(SYS_rt_tgsigqueueinfo, getpid(), syscall(SYS_gettid), SIGTRAP, &info);
+	}
 	else if (mode == "gpf")
 	{
 #if defined(__x86_64__)
@@ -402,21 +427,12 @@ Outcome run(const std::string &mode, bool traced = false)
 	return o;
 }
 
-/// A user-mode emulator (qemu-user through binfmt_misc: an arm64 build
-/// tested on an x86-64 host, batch 45) runs this program: it answers
-/// /proc/self/exe with the program, /proc/thread-self/exe is the emulator.
-/// Natively both are the program. Under it three cases cannot be judged:
-/// ptrace (refault) is not emulated, and a write blocked on a full pipe is
-/// not ended by the report's deadline nor by its watchdog (pipe-full,
-/// pipe-race); the x86-64 build run under qemu-x86_64 hangs in the same
-/// two (and fails refault the same way) where the native run passes.
-std::string userModeEmulator()
-{
-	char self[4096] = {}, thread[4096] = {};
-	if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0 || readlink("/proc/thread-self/exe", thread, sizeof(thread) - 1) <= 0)
-		return std::string();
-	return std::strcmp(self, thread) == 0 ? std::string() : std::string(thread);
-}
+// Under a user-mode emulator (userModeEmulator) three cases cannot be judged:
+// ptrace (refault) is not emulated, and a write blocked on a full pipe is
+// not ended by the report's deadline nor by its watchdog (pipe-full,
+// pipe-race); the x86-64 build run under qemu-x86_64 hangs in the same two
+// (and fails refault the same way) where the native run passes.
+
 
 bool has(const Outcome &o, const char *text)
 {
@@ -502,7 +518,11 @@ int main(int argc, char **argv)
 #else
 	reported("fpe", SIGFPE, "si_code 1 (FPE_INTDIV) at address 0x");
 	reported("ill", SIGILL, "probe: fatal signal 4 (SIGILL), si_code ");
+#if defined(__x86_64__)
+	reported("trap", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 128 (SI_KERNEL): a breakpoint instruction");
 #endif
+#endif
+	reported("trap-trace", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 2 (TRAP_TRACE) at address 0x");
 #if defined(__x86_64__)
 	{
 		const Outcome o = run("gpf");

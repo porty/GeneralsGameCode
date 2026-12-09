@@ -37,12 +37,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// arm64: __builtin_trap (and with it __debugbreak, Utility/intrin_compat.h)
-// is BRK, which raises SIGTRAP, where x86's UD2 raises SIGILL; handled too,
-// so that a trap is reported there as well (batch 45).
-#if defined(__aarch64__)
-#define RTS_FATAL_SIGNAL_TRAP 1
-#endif
+// SIGTRAP: arm64's __builtin_trap (and with it __debugbreak,
+// Utility/intrin_compat.h) is BRK, which raises it where x86's UD2 raises
+// SIGILL (batch 45); on x86-64, Clang's __debugbreak is __builtin_debugtrap,
+// int3, which raises it too (batch 45b, Fable's review: it went unreported).
+// Handled on every target; only arm64's BRK is returned to (see refaults).
 
 #if defined(__GLIBC__)
 #include <dlfcn.h>
@@ -345,14 +344,32 @@ void putSymbols(void *const *frames, int count)
 }
 #endif
 
+/// A signal the kernel raised for an instruction (si_code > 0): it names an
+/// address (si_addr), but for SI_KERNEL.
 bool kernelFault(int sig, const siginfo_t *info)
 {
-	return info != nullptr && info->si_code > 0 && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE
-#if defined(RTS_FATAL_SIGNAL_TRAP)
-		// BRK leaves the pc on itself: returning executes it again.
-		|| sig == SIGTRAP
+	return info != nullptr && info->si_code > 0
+		&& (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGTRAP);
+}
+
+/// The kernel's fault leaves the pc on the faulting instruction, so returning
+/// from the handler executes it again: the four faults, and of the traps only
+/// arm64's BRK (TRAP_BRKPT there; batch 45b, Astra's review: batch 45 returned
+/// from every SIGTRAP with a positive code). x86's int3 (SI_KERNEL) leaves the
+/// pc after itself, and a single step, a branch or a hardware breakpoint
+/// (TRAP_TRACE, TRAP_BRANCH, TRAP_HWBKPT) is reported once the instruction
+/// has run: returning would carry on after a reported fatal signal.
+bool refaults(int sig, const siginfo_t *info)
+{
+	if (!kernelFault(sig, info))
+		return false;
+	if (sig != SIGTRAP)
+		return true;
+#if defined(__aarch64__)
+	return info->si_code == TRAP_BRKPT;
+#else
+	return false;
 #endif
-		);
 }
 
 void onFatalSignal(int sig, siginfo_t *info, void *context)
@@ -424,7 +441,9 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 		}
 		if (kernelFault(sig, info))
 		{
-			if (info->si_code == SI_KERNEL)
+			if (info->si_code == SI_KERNEL && sig == SIGTRAP)
+				put(": a breakpoint instruction (x86's int3; the pc is after it)");
+			else if (info->si_code == SI_KERNEL)
 				put(": no address (the kernel gives none: a general protection fault, such as a non-canonical address)");
 			else
 			{
@@ -484,11 +503,11 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 #endif
 	alarm(0);
 	closeOutput();
-	// A fault the kernel raised: back to the faulting instruction with the
-	// default action, which faults again and ends the process with the
-	// kernel's siginfo (the core dump's). Anything else: raised again.
+	// A fault the kernel raised where the pc is still on its instruction: back
+	// to it with the default action, which faults again and ends the process
+	// with the kernel's siginfo (the core dump's). Anything else: raised again.
 	setDefault(sig);
-	if (kernelFault(sig, info))
+	if (refaults(sig, info))
 		return;
 	endWith(sig);
 }
@@ -635,11 +654,7 @@ bool installFatalSignalHandlers(const char *tag, const char *marker, unsigned wa
 #if defined(RTS_FATAL_SIGNAL_SANITIZED)
 	const int signals[] = { SIGABRT };
 #else
-#if defined(RTS_FATAL_SIGNAL_TRAP)
 	const int signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP };
-#else
-	const int signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
-#endif
 #endif
 	for (int sig : signals)
 		if (sigaction(sig, &sa, nullptr) != 0)

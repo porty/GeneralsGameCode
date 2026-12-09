@@ -58,6 +58,9 @@
 //   "crc: frame FRAME" (Tests/Native/tools/replay_object_check.py), and its
 //   terrain alignment's inputs and transform ("align:" lines, bit patterns).
 //   FRAME is a number >= 0; a playback that ends before it fails the run.
+//   RTS_REPLAY_CRC_EVERY_FRAME=1: with --replay, the logic CRC recomputed
+//   after every logic frame, "crc-every: frame N 0x...", for comparing a
+//   playback frame by frame between builds (batch 45: arm64 and x86-64).
 //   With --skirmish, the "crc: frame N" lines are also written to
 //   RUN_DIRECTORY/crc.txt (the summary lines say "crc-file:" and
 //   "crc-reference:": "^crc:" still selects exactly the CRC lines, which
@@ -1831,6 +1834,7 @@ Int s_skirmishSeed = kSkirmishSeed;	///< --seed
 bool s_aiVsAi = false;					///< --ai-vs-ai
 bool s_continueAfterMismatch = false;	///< --continue-after-mismatch
 Int s_dumpObjectsAt = -1;				///< --dump-objects-at FRAME (replays)
+bool s_crcEveryFrame = false;				///< RTS_REPLAY_CRC_EVERY_FRAME=1 (the replay's "crc-every:" lines)
 std::string s_crcReference;				///< --crc-reference FILE (resolved by the outer driver)
 std::vector<std::pair<UnsignedInt, UnsignedInt>> s_crcLines;	///< a skirmish's "crc: frame N" lines (frame, CRC)
 
@@ -2068,6 +2072,12 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 			++crcs;
 			std::printf("crc: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_CACHED));
 		}
+		// RTS_REPLAY_CRC_EVERY_FRAME=1: the logic CRC recomputed after every
+		// logic frame ("crc-every: frame N 0x..."), to compare a playback
+		// frame by frame between builds (batch 45: arm64 against x86-64). The
+		// recomputation only reads the objects (as the recorder's own checks do).
+		if (s_crcEveryFrame && TheGameLogic->getFrame() > 0)
+			std::printf("crc-every: frame %u 0x%08X\n", TheGameLogic->getFrame() - 1, TheGameLogic->getCRC(CRC_RECALC));
 		if (TheRecorder->sawCRCMismatch() && !s_continueAfterMismatch)
 			break;
 	}
@@ -2669,6 +2679,8 @@ int main(int argc, char **argv)
 {
 	// Line buffered: a crash in the exit-time destructors must not lose the report.
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	if (const char *every = std::getenv("RTS_REPLAY_CRC_EVERY_FRAME"))
+		s_crcEveryFrame = std::strcmp(every, "1") == 0;	// inherited by the --run process (launch(), bwrap)
 	bool run = false;
 	bool map = false;
 	int frames = 0;
@@ -3027,6 +3039,10 @@ int main(int argc, char **argv)
 			// against accidents (running --run by hand), not against a same-user
 			// adversary: comm can be set by anyone (PR_SET_NAME, /proc/self/comm) and
 			// is cut to 15 characters (native_headless_engine_generals matches too).
+			// Under binfmt_misc emulation (qemu-user: an arm64 build tested on an
+			// x86-64 host, batch 45) another process's exe is the interpreter, not
+			// the program; such an ancestor counts when its memory maps hold this
+			// executable (/proc/<pid>/maps, readable where exe is).
 			auto readLine = [](const std::string &path) {
 				std::ifstream in(path);
 				std::string line;
@@ -3043,7 +3059,22 @@ int main(int argc, char **argv)
 				std::error_code ec2;
 				const fs::path exe = fs::read_symlink("/proc/" + std::to_string(pid) + "/exe", ec2);
 				if (!ec2)
+				{
 					byExe = exe == self;
+					if (!byExe)
+					{
+						std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
+						for (std::string row; !byExe && std::getline(maps, row);)
+						{
+							// address perms offset dev inode path
+							std::istringstream fields(row);
+							std::string skip, path;
+							fields >> skip >> skip >> skip >> skip >> skip >> std::ws;
+							std::getline(fields, path);
+							byExe = !path.empty() && fs::path(path) == self;
+						}
+					}
+				}
 				else if (!selfComm.empty() && readLine("/proc/" + std::to_string(pid) + "/comm") == selfComm)
 					byComm = true;
 				const std::string statLine = readLine("/proc/" + std::to_string(pid) + "/stat");

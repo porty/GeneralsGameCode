@@ -54,7 +54,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # (batch 43b) Full screen's fit, the test's desktop mode, the expected engine list.
   RTS_NATIVE_FULLSCREEN_SCALE RTS_W3D_TEST_DESKTOP_MODE RTS_W3D_DISPLAY_EXPECT_MODES
   # (batch 42) The movies: the driver's intro and movie modes, the player's choice and log.
-  RTS_W3D_INTRO RTS_W3D_MOVIE RTS_W3D_MOVIE_GRID RTS_NATIVE_VIDEO RTS_NATIVE_VIDEO_LOG)
+  RTS_W3D_INTRO RTS_W3D_MOVIE RTS_W3D_MOVIE_GRID RTS_NATIVE_VIDEO RTS_NATIVE_VIDEO_LOG
+  # (batch 45) The driver's replay CRC after every logic frame.
+  RTS_REPLAY_CRC_EVERY_FRAME)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})

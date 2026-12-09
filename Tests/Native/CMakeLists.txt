@@ -164,6 +164,12 @@ set_tests_properties(native_shadow_particle_angle PROPERTIES TIMEOUT 120 FAIL_RE
 add_test(NAME native_shadow_slider_ftol COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/shadow_slider_ftol.py
  ${CMAKE_BINARY_DIR} ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_BINARY_DIR}/shadow_slider_ftol)
 set_tests_properties(native_shadow_slider_ftol PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL")
+# The batch 44 float shadows no Windows replay holds (batch 44b): each site's
+# statement from the generated shadow and from the original, compiled with the
+# unit's flags; the shadow's results pinned, the original's must differ.
+add_test(NAME native_shadow_vc6_sites COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/shadow_vc6_sites.py
+ ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/shadow_vc6_sites)
+set_tests_properties(native_shadow_vc6_sites PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "FAIL")
 # lsan_expect.py (the campaign tests' exact leak counts) against synthetic
 # output: a skip stays 77, the tables of several processes summed (batch 39c).
 add_test(NAME native_lsan_expect_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lsan_expect_selftest.py

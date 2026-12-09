@@ -7,8 +7,11 @@
 # The hidden client (SDL's offscreen driver) does WHAT at frame 200 (the
 # launcher's --raise: RTS_NATIVE_CLIENT_RAISE, the main menu's startup):
 # a number raises that signal; segv writes through a null pointer, fpe
-# divides an integer by zero, ill executes an illegal instruction (real
-# faults the kernel raises, not raise()); stack-thread overflows the stack
+# divides an integer by zero, ill executes an illegal instruction, trap
+# __builtin_trap (real faults the kernel raises, not raise(); but fpe on
+# aarch64, whose division by zero does not fault: the client raises SIGFPE
+# after it, RTS_TEST_PROCESSOR naming the client's processor, batch 45);
+# stack-thread overflows the stack
 # of a thread of the shim's CreateThread (its own alternate signal stack);
 # exit=S exits with status S. Passes when, for a signal, the client wrote
 # "client: fatal signal N (SIGNAME), si_code ..." (the code the fault gives),
@@ -29,7 +32,10 @@ run=$(mktemp -d "$root/run-XXXXXX") || exit 2
 set -- --hidden --frames 1000 --raise "200:$what" --scratch "$run"
 [ "$game" = generals ] && set -- --generals "$@"
 log=$run/client.log
-timeout 300 sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
+# 300 s, times RTS_W3D_TEST_TIME_SCALE (an emulated tree: RTS_NATIVE_TEST_TIMEOUT_SCALE).
+scale=${RTS_W3D_TEST_TIME_SCALE:-1}
+case $scale in ''|*[!0-9]*|0) scale=1 ;; esac
+timeout $((300 * scale)) sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
 status=$?
 cat "$log"
 [ $status -eq 77 ] && { echo "client_signal.sh: skipped (77)"; exit 77; }
@@ -41,7 +47,11 @@ has() { grep -q -e "$1" "$log" && echo ok || echo no; }
 code= main=1
 case $what in
 	segv) sig=11 code='si_code 1 (SEGV_MAPERR) at address 0x0,' ;;
-	fpe) sig=8 code='si_code 1 (FPE_INTDIV) at address 0x' ;;
+	fpe) sig=8 code='si_code 1 (FPE_INTDIV) at address 0x'
+		[ "${RTS_TEST_PROCESSOR:-}" = aarch64 ] && code='si_code -6 (SI_TKILL), raised by the process itself' ;;
+	trap)
+		if [ "${RTS_TEST_PROCESSOR:-}" = aarch64 ]; then sig=5 code='si_code 1 (TRAP_BRKPT) at address 0x'
+		else sig=4 code='si_code [0-9]* (ILL_ILLOP[NC]) at address 0x'; fi ;;
 	ill) sig=4 code='si_code [0-9]* (ILL_ILLOP[NC]) at address 0x' ;;
 	stack-thread) sig=11 code='si_code [12] (SEGV_\(MAPERR\|ACCERR\)) at address 0x' main=0 ;;
 	exit=*) sig= ;;

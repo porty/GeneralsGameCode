@@ -67,6 +67,8 @@
 #   <game>/.../AI/AISkirmishPlayer.cpp, WWMath/matrix3d.cpp
 #                       logic float expressions as VC6 compiles them (batch 44:
 #                       the Windows replays' CRCs; Lib/VC6Expr.h)
+#   <game>/.../GameLogic/Object/Object.cpp  onDestroy drops the object from a
+#                       contain list that still holds it (batch 44)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -317,6 +319,12 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-random-force-signature)
  rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-random-force-rotate)
  rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-random-force-apply)
+ # Object::onDestroy: a contain list still holding the object after its
+ # containedBy was cleared elsewhere (a stale tunnel exit's
+ # TunnelContain::removeFromContain while it sat in a garrison) drops it before
+ # it is freed. The retail engine reads it after the free; past a mismatch that
+ # crashed a replay when its memory was reused by a missile.
+ rts_shadow_patch(${game}_object Object.cpp 1 object-destroy-stale-contain)
  if(game STREQUAL "zh")
   # Weapon.cpp's damage cone: damageVector's Normalize and the dot summed z
   # first, compared with Cos's result unrounded.

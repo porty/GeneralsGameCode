@@ -1,0 +1,2 @@
+	//
+	// run the onDelete on all modules present so they each have an opportunity to cleanup

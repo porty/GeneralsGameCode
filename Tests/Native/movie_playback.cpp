@@ -22,9 +22,13 @@
 //   native_movie_playback_test retail GAME TABLE
 //       every movie of the install (RTS_RETAIL_ZH_DIR / RTS_RETAIL_GENERALS_DIR,
 //       else Steam's default library) against TABLE
-//       (Data/retail_movies_<game>.tsv, or _<processor>.tsv where FFmpeg's
-//       sound decode differs there: aarch64; tools/movie_reference.py: ffprobe's
-//       and ffmpeg's own decode): the header (size, rate, frame count, sound
+//       (Data/retail_movies_<game>.tsv; tools/movie_reference.py: ffprobe's
+//       and ffmpeg's own decode), FFmpeg's SIMD off in both (batch 45b:
+//       av_force_cpu_flags(0) here, -cpuflags 0 there; Bink audio's float
+//       transform and swresample's conversion to s16 round otherwise in each
+//       SIMD path, AVX, AVX2 and NEON alike, so a table made with them held
+//       on one kind of CPU only; FFmpeg's C code decodes the same on x86-64
+//       and aarch64, the pictures the same as with SIMD): the header (size, rate, frame count, sound
 //       tracks), every frame decoded in order through the decoder thread to
 //       the last one (the clock a test clock at each frame's time), the
 //       adler32 of the first, middle and last frame's planes and their
@@ -72,6 +76,7 @@
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/adler32.h>
+#include <libavutil/cpu.h>
 }
 
 #include <algorithm>
@@ -258,6 +263,9 @@ int runRetail(const std::string &game, const std::string &table)
 			game == "zh" ? "RTS_RETAIL_ZH_DIR" : "RTS_RETAIL_GENERALS_DIR");
 		return 77;
 	}
+	// FFmpeg's C code (the table's): set before any codec or converter is made.
+	av_force_cpu_flags(0);
+	std::printf("FFmpeg's SIMD off (av_force_cpu_flags(0)), as the table's ffmpeg -cpuflags 0\n");
 	std::string line;
 	int movies = 0, totalFrames = 0;
 	double worstAv = 0;
@@ -773,13 +781,15 @@ int runFaults(const std::string &file)
 				p->render(rgb565.data(), w * 2, rtsmovie::PixelFormat::R5G6B5, 0, 0, w, h) &&
 				p->render(rgb555.data(), w * 2, rtsmovie::PixelFormat::X1R5G5B5, 0, 0, w, h),
 			"frame 0 converted into the four formats");
-		// Their bytes agree with one another: X8R8G8B8's B G R X against R8G8B8's B G R,
-		// R5G6B5 and X1R5G5B5 the top bits of the same values, alpha 255, X1 bit 0.
-		long bad = 0, alpha = 0, top = 0;
+		// Their bytes agree with one another: R8G8B8's B G R are X8R8G8B8's
+		// (batch 45b: converted as X8R8G8B8, as swscale's arm64 24-bit
+		// converter rounds otherwise), R5G6B5 and X1R5G5B5 the top bits of the
+		// same values (within 1), alpha 255, X1 bit 0.
+		long bad = 0, alpha = 0, top = 0, bgrDiffer = 0;
 		for (size_t i = 0; i < size_t(w) * h; ++i)
 		{
 			const uint8_t *x = &bgra[i * 4], *y = &bgr[i * 3];
-			bad += std::abs(x[0] - y[0]) > 1 || std::abs(x[1] - y[1]) > 1 || std::abs(x[2] - y[2]) > 1;
+			bgrDiffer += x[0] != y[0] || x[1] != y[1] || x[2] != y[2];
 			alpha += x[3] != 255;
 			const unsigned v565 = rgb565[i * 2] | (rgb565[i * 2 + 1] << 8), v555 = rgb555[i * 2] | (rgb555[i * 2 + 1] << 8);
 			bad += std::abs(int((v565 >> 11) & 31) - int(x[2] >> 3)) > 1 || std::abs(int((v565 >> 5) & 63) - int(x[1] >> 2)) > 1 ||
@@ -788,7 +798,8 @@ int runFaults(const std::string &file)
 				std::abs(int(v555 & 31) - int(x[0] >> 3)) > 1;
 			top += (v555 & 0x8000) != 0;
 		}
-		check(bad == 0 && alpha == 0 && top == 0, fmt("the four formats agree (%ld differing values, %ld alpha not 255, %ld X1 bits set)", bad, alpha, top));
+		check(bad == 0 && bgrDiffer == 0 && alpha == 0 && top == 0, fmt("the four formats agree (%ld R8G8B8 pixels not X8R8G8B8's, %ld differing "
+			"16-bit values, %ld alpha not 255, %ld X1 bits set)", bgrDiffer, bad, alpha, top));
 		// An offset and a smaller destination: only that rectangle is written.
 		std::vector<uint8_t> box(size_t(64) * 48 * 4, 0xAB);
 		check(p->render(box.data(), 64 * 4, rtsmovie::PixelFormat::X8R8G8B8, 10, 8, 64 - 10, 48 - 8),
@@ -806,6 +817,23 @@ int runFaults(const std::string &file)
 			}
 		check(outside == 0 && insideOk == 54 * 40, fmt("... the frame's top-left part there, nothing else touched (%ld outside, %ld of %d inside)",
 			outside, insideOk, 54 * 40));
+		// R8G8B8 the same way (its rows packed from the 32-bit conversion).
+		std::vector<uint8_t> box24(size_t(64) * 48 * 3, 0xAB);
+		check(p->render(box24.data(), 64 * 3, rtsmovie::PixelFormat::R8G8B8, 10, 8, 64 - 10, 48 - 8),
+			"R8G8B8 converted at (10, 8) into a 64 x 48 buffer");
+		outside = 0, insideOk = 0;
+		for (int y = 0; y < 48; ++y)
+			for (int x = 0; x < 64; ++x)
+			{
+				const uint8_t *px = &box24[(size_t(y) * 64 + x) * 3];
+				if (!(x >= 10 && y >= 8))
+					outside += px[0] != 0xAB || px[1] != 0xAB || px[2] != 0xAB;
+				else
+					insideOk += std::memcmp(px, &bgra[(size_t(y - 8) * w + (x - 10)) * 4], 3) == 0;
+			}
+		check(outside == 0 && insideOk == 54 * 40, fmt("... the frame's top-left part there, nothing else touched (%ld outside, %ld of %d inside)",
+			outside, insideOk, 54 * 40));
+		check(!p->render(box24.data(), 64 * 3 - 1, rtsmovie::PixelFormat::R8G8B8, 0, 0, 64, 48), "an R8G8B8 pitch too small for the row is refused");
 		check(!p->render(box.data(), 10, rtsmovie::PixelFormat::X8R8G8B8, 0, 0, 64, 48), "a pitch too small for the row is refused");
 		check(!p->render(nullptr, w * 4, rtsmovie::PixelFormat::X8R8G8B8, 0, 0, w, h), "no buffer: refused");
 	}

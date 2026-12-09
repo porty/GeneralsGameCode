@@ -22,9 +22,11 @@
 #   rate, mixed down to at most 2 channels (`-ac`), its sample frames and its
 #   zlib adler32 (from 1); "-" without a sound track.
 # Tests/Native/movie_playback.cpp checks the native player against it
-# (Tests/Native/Data/retail_movies_<game>.tsv; retail_movies_<game>_aarch64.tsv
-# made by this script on aarch64, whose FFmpeg decodes Bink audio otherwise,
-# batch 45). Nothing is written but OUT;
+# (Tests/Native/Data/retail_movies_<game>.tsv). Every decode runs FFmpeg's C
+# code (`-cpuflags 0`; the test sets av_force_cpu_flags(0)): Bink audio's float
+# transform and swresample's s16 conversion round otherwise in each SIMD path
+# (AVX, AVX2, NEON), so a table made with them held on one kind of CPU only
+# (batch 45b; batch 45 had made an aarch64 table). Nothing is written but OUT;
 # the install is only read.
 #
 #   movie_reference.py --grid INSTALL FILE TITLE FRAME COLS ROWS X Y W H TOLERANCE OUT
@@ -66,7 +68,7 @@ def describe(install, rel):
     audio = [s for s in probe["streams"] if s["codec_type"] == "audio"]
     tb_num, tb_den = (int(x) for x in video["time_base"].split("/"))
     header = int(video.get("duration_ts", 0))
-    lines = [l for l in run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-f", "framecrc", "-"]).decode().splitlines()
+    lines = [l for l in run(["ffmpeg", "-cpuflags", "0", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-f", "framecrc", "-"]).decode().splitlines()
              if l and not l.startswith("#")]
     adlers = [l.split(",")[-1].strip() for l in lines]
     frames = len(adlers)
@@ -76,7 +78,7 @@ def describe(install, rel):
     pix = video["pix_fmt"]
     if pix != "yuv420p":
         raise SystemExit("movie_reference.py: %s: %s pictures (the table knows yuv420p)" % (rel, pix))
-    raw = run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-vf", "select=" + select, "-fps_mode", "passthrough",
+    raw = run(["ffmpeg", "-cpuflags", "0", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-vf", "select=" + select, "-fps_mode", "passthrough",
                "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
     size = w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)
     maxima = {n: max(raw[i * size:i * size + w * h]) for i, n in enumerate(sorted(set(picks)))}
@@ -85,7 +87,7 @@ def describe(install, rel):
     if audio:
         a = audio[0]
         ch = min(int(a["channels"]), 2)
-        pcm = run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0", "-ac", str(ch), "-f", "s16le", "-"])
+        pcm = run(["ffmpeg", "-cpuflags", "0", "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0", "-ac", str(ch), "-f", "s16le", "-"])
         row += [str(len(audio)), a["sample_rate"], str(ch), str(len(pcm) // (2 * ch)), "0x%08x" % zlib.adler32(pcm)]
     else:
         row += ["0", "-", "-", "-", "-"]
@@ -131,7 +133,7 @@ def main():
     with open(out, "w") as f:
         f.write("# path\tsize\twidth\theight\tfps_num\tfps_den\theader_frames\tframes\tadler_first\tadler_mid\tadler_last"
                 "\tluma_first\tluma_mid\tluma_last\taudio_tracks\taudio_rate\taudio_channels\taudio_samples\taudio_adler\n")
-        f.write("# made by Tests/Native/tools/movie_reference.py with %s\n" % run(["ffmpeg", "-version"]).decode().splitlines()[0])
+        f.write("# made by Tests/Native/tools/movie_reference.py with %s, -cpuflags 0 (FFmpeg's C code)\n" % run(["ffmpeg", "-version"]).decode().splitlines()[0])
         for r in rows:
             f.write("\t".join(r) + "\n")
     print("movie_reference.py: %d movies" % len(rows))

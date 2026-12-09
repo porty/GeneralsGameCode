@@ -1152,19 +1152,18 @@ bool Playback::render(uint8_t *dst, int pitch, PixelFormat format, int x, int y,
 		return false;
 	if (injected(2))
 		return false;
-	// arm64: swscale's NEON YUV to RGB converters (taken without
-	// SWS_ACCURATE_RND) round 24-bit RGB differently from its other formats
-	// (white 255 as 253; the four formats disagree by more than 1 in a third
-	// of a frame's pixels, ffmpeg's own CLI likewise); accurate rounding there
-	// makes them agree (batch 45). x86-64 keeps its converters (its output
-	// unchanged).
-#if defined(__aarch64__)
-	const int swsFlags = SWS_BILINEAR | SWS_ACCURATE_RND;
-#else
-	const int swsFlags = SWS_BILINEAR;
-#endif
+	// R8G8B8 is converted as X8R8G8B8 and its B, G, R bytes taken (batch 45b):
+	// swscale's NEON converters (arm64) round 24-bit RGB differently from its
+	// other formats (white 255 as 253; a third of a frame's pixels more than 1
+	// off the 32-bit ones; ffmpeg's own CLI likewise), and the 32-bit one is the
+	// format the game draws (batch 45 asked SWS_ACCURATE_RND of every format
+	// on arm64 instead, which took the 32-bit one off its NEON converter and
+	// away from x86-64's: more than 2 off in thousands of pixels, white, Y 235,
+	// as 253). Every target the same way: the four formats agree everywhere.
+	const AVPixelFormat convertTo = format == PixelFormat::R8G8B8 ? AV_PIX_FMT_BGRA : to;
+	const int convertBpp = format == PixelFormat::R8G8B8 ? 4 : bpp;
 	// (sws_getCachedContext frees the context it is given when it makes another, also when that fails.)
-	SwsContext *s = sws_getCachedContext(m.sws, w, h, AVPixelFormat(m.current->format), w, h, to, swsFlags, nullptr, nullptr, nullptr);
+	SwsContext *s = sws_getCachedContext(m.sws, w, h, AVPixelFormat(m.current->format), w, h, convertTo, SWS_BILINEAR, nullptr, nullptr, nullptr);
 	m.sws = s;
 	if (s == nullptr)
 		return false;
@@ -1172,7 +1171,7 @@ bool Playback::render(uint8_t *dst, int pitch, PixelFormat format, int x, int y,
 	// width), then each row's W pixels copied: nothing outside the rectangle
 	// is written, as BinkCopyToBuffer.
 	const int rowBytes = w * bpp;
-	const int scratchPitch = FFALIGN(rowBytes, 64) + 64;
+	const int scratchPitch = FFALIGN(w * convertBpp, 64) + 64;
 	const size_t need = size_t(scratchPitch) * size_t(h + 2);
 	if (need > m.scratchBytes)
 	{
@@ -1188,7 +1187,15 @@ bool Playback::render(uint8_t *dst, int pitch, PixelFormat format, int x, int y,
 	if (sws_scale(s, m.current->data, m.current->linesize, 0, h, out, outPitch) != h)
 		return false;
 	for (int row = 0; row < h; ++row)
-		std::memcpy(dst + size_t(y + row) * pitch + size_t(x) * bpp, m.scratch + size_t(row) * scratchPitch, size_t(rowBytes));
+	{
+		uint8_t *line = dst + size_t(y + row) * pitch + size_t(x) * bpp;
+		const uint8_t *from = m.scratch + size_t(row) * scratchPitch;
+		if (convertBpp == bpp)
+			std::memcpy(line, from, size_t(rowBytes));
+		else
+			for (int i = 0; i < w; ++i, line += 3, from += 4)
+				line[0] = from[0], line[1] = from[1], line[2] = from[2];
+	}
 	return true;
 }
 

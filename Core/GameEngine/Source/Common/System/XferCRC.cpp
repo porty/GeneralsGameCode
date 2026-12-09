@@ -40,9 +40,9 @@
 #include "Common/crc.h"
 #include "Common/Snapshot.h"
 #include "Utility/endian_compat.h"
-#ifndef _WIN32
-#include <cstdarg>
-#include <cstdlib>
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
+#include <stdarg.h>
+#include <stdlib.h>
 #include <typeinfo>
 #endif
 
@@ -105,7 +105,7 @@ void XferCRC::endBlock()
 void XferCRC::addCRC( UnsignedInt val )
 {
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
 	CRCWordDump::word(this, htobe(val));
 #endif
 	m_crc = (m_crc << 1) + htobe(val) + ((m_crc >> 31) & 0x01);
@@ -125,9 +125,9 @@ void XferCRC::xferSnapshot( Snapshot *snapshot )
 
 	}
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
 	if (CRCWordDump::active() && CRCWordDump::TheOwner == this)
-		CRCWordDump::mark("snapshot %s", typeid(*snapshot).name());
+		CRCWordDump::mark("snapshot %s", CRC_DUMP_TYPE_NAME(*snapshot));
 #endif
 	// run the crc function of the snapshot
 	snapshot->crc( this );
@@ -144,7 +144,7 @@ void XferCRC::xferImplementation( void *data, Int dataSize )
 	// misaligned UnsignedInt pointer. Same value, without the undefined behavior.
 	const unsigned char *c = (const unsigned char *) (data);
 	dataSize *= (data != nullptr);
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
 	// The section markers GameLogic::getCRC adds ("MARKER:Objects", ...).
 	if (CRCWordDump::active() && CRCWordDump::TheOwner == this && dataSize > 7 && memcmp(c, "MARKER:", 7) == 0)
 		CRCWordDump::mark("%.*s", (int)dataSize, (const char *)c);
@@ -172,7 +172,7 @@ void XferCRC::xferImplementation( void *data, Int dataSize )
 		FALLTHROUGH;
 	case 1:
 		val += c[0];
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
 		CRCWordDump::word(this, val);
 #endif
 		m_crc = (m_crc << 1) + val + ((m_crc >> 31) & 0x01);
@@ -199,7 +199,7 @@ UnsignedInt XferCRC::getCRC()
 
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
 //-------------------------------------------------------------------------------------------------
 // CRCWordDump (Common/CRCWordDump.h): native-only diagnostic of one logic CRC's words.
 //-------------------------------------------------------------------------------------------------
@@ -236,12 +236,12 @@ namespace CRCWordDump
 	{
 		if (TheMarks == nullptr)
 			return;
-		std::fprintf(TheMarks, "%lu ", TheCount);
+		::fprintf(TheMarks, "%lu ", TheCount);
 		va_list args;
 		va_start(args, format);
-		std::vfprintf(TheMarks, format, args);
+		::vfprintf(TheMarks, format, args);
 		va_end(args);
-		std::fputc('\n', TheMarks);
+		::fputc('\n', TheMarks);
 	}
 
 	void end(UnsignedInt crc)
@@ -249,8 +249,8 @@ namespace CRCWordDump
 		if (TheWords == nullptr)
 			return;
 		mark("end crc %08X", crc);
-		std::fclose(TheWords);
-		std::fclose(TheMarks);
+		::fclose(TheWords);
+		::fclose(TheMarks);
 		TheWords = nullptr;
 		TheMarks = nullptr;
 		TheOwner = nullptr;
@@ -258,8 +258,8 @@ namespace CRCWordDump
 
 	void replayCheck(UnsignedInt frame, UnsignedInt computed, UnsignedInt recorded)
 	{
-		if (std::getenv("RTS_REPLAY_CRC_LOG") != nullptr)
-			std::printf("crc check: frame %u computed %08X recorded %08X\n", frame, computed, recorded);
+		if (::getenv("RTS_REPLAY_CRC_LOG") != nullptr)
+			::printf("crc check: frame %u computed %08X recorded %08X\n", frame, computed, recorded);
 	}
 }
 #endif

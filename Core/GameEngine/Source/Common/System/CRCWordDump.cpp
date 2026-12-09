@@ -17,18 +17,28 @@
 */
 
 // CRCWordDump.cpp: the files of the native CRC word dump (Common/CRCWordDump.h;
-// docs/headless-milestone.md, batches 25 and 27). Native builds only (the
-// engine's CMakeLists adds it when not WIN32); XferCRC.cpp holds the rest.
+// docs/headless-milestone.md, batches 25, 27 and 44). Native builds, and
+// Windows builds configured with RTS_DEBUG_CRC_WORD_DUMP (the engine's
+// CMakeLists adds it then); XferCRC.cpp holds the rest.
+#ifdef _WIN32
+#include "PreRTS.h"
+#else
 #include "Precompiled/PreRTSPortable.h"
+#endif
 #include "Common/CRCWordDump.h"
 
-#include <cerrno>
-#include <cstdlib>
-#include <cstring>
+#include <errno.h>
 #include <fcntl.h>
 #include <map>
+#include <stdlib.h>
+#include <string.h>
 #include <string>
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace
 {
@@ -46,15 +56,32 @@ std::string s_refusedFrame;
 // 4294967295. Anything else (-1, 5x, " 5", "") is refused.
 bool parseLastFrame(const char *text, UnsignedInt &last)
 {
+	// By hand: VC6 has no strtoull.
 	if (text[0] < '0' || text[0] > '9')
 		return false;
-	char *end = nullptr;
-	errno = 0;
-	const unsigned long long value = std::strtoull(text, &end, 10);
-	if (*end != '\0' || errno != 0 || value > 0xFFFFFFFFull)
-		return false;
-	last = static_cast<UnsignedInt>(value);
+	UnsignedInt value = 0;
+	for (const char *c = text; *c != '\0'; ++c)
+	{
+		if (*c < '0' || *c > '9')
+			return false;
+		const UnsignedInt digit = UnsignedInt(*c - '0');
+		if (value > (0xFFFFFFFFu - digit) / 10u)
+			return false;
+		value = value * 10u + digit;
+	}
+	last = value;
 	return true;
+}
+
+// RTS_CRC_DUMP_FROM (batch 44): the first frame dumped; 0 when unset or not
+// a frame number.
+UnsignedInt firstFrame()
+{
+	const char *text = ::getenv("RTS_CRC_DUMP_FROM");
+	UnsignedInt first = 0;
+	if (text == nullptr || !parseLastFrame(text, first))
+		return 0;
+	return first;
 }
 
 // A new file at NAME, never an existing one: whatever has the name (a stale
@@ -65,22 +92,41 @@ bool parseLastFrame(const char *text, UnsignedInt &last)
 // when it cannot be created.
 FILE *createFile(const char *name, const char *mode)
 {
+#ifdef _WIN32
+	// Windows (RTS_DEBUG_CRC_WORD_DUMP): the same with the CRT's calls; there
+	// is no O_NOFOLLOW (a diagnostic build run by hand, not by the driver).
+	if (::_unlink(name) != 0 && errno != ENOENT)
+	{
+		::fprintf(stderr, "crc dump: FAIL: cannot remove the existing %s: %s; not dumped\n", name, ::strerror(errno));
+		return nullptr;
+	}
+	const int fd = ::_open(name, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
 	if (::unlink(name) != 0 && errno != ENOENT)
 	{
-		std::fprintf(stderr, "crc dump: FAIL: cannot remove the existing %s: %s; not dumped\n", name, std::strerror(errno));
+		::fprintf(stderr, "crc dump: FAIL: cannot remove the existing %s: %s; not dumped\n", name, ::strerror(errno));
 		return nullptr;
 	}
 	const int fd = ::open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+#endif
 	if (fd < 0)
 	{
-		std::fprintf(stderr, "crc dump: FAIL: cannot create %s: %s; not dumped\n", name, std::strerror(errno));
+		::fprintf(stderr, "crc dump: FAIL: cannot create %s: %s; not dumped\n", name, ::strerror(errno));
 		return nullptr;
 	}
+#ifdef _WIN32
+	FILE *file = ::_fdopen(fd, mode);
+#else
 	FILE *file = ::fdopen(fd, mode);
+#endif
 	if (file == nullptr)
 	{
-		std::fprintf(stderr, "crc dump: FAIL: cannot open %s: %s; not dumped\n", name, std::strerror(errno));
+		::fprintf(stderr, "crc dump: FAIL: cannot open %s: %s; not dumped\n", name, ::strerror(errno));
+#ifdef _WIN32
+		::_close(fd);
+#else
 		::close(fd);
+#endif
 	}
 	return file;
 }
@@ -88,48 +134,62 @@ FILE *createFile(const char *name, const char *mode)
 
 namespace CRCWordDump
 {
+	bool everyFrame(UnsignedInt frame)
+	{
+		const char *every = ::getenv("RTS_CRC_DUMP_EVERY_FRAME");
+		const char *lastText = ::getenv("RTS_CRC_DUMP_FRAME");
+		UnsignedInt last = 0;
+		if (every == nullptr || strcmp(every, "1") != 0 || lastText == nullptr || !parseLastFrame(lastText, last))
+			return false;
+		return frame <= last && frame >= firstFrame();
+	}
+
 	bool openFiles(UnsignedInt frame, FILE *&words, FILE *&marks)
 	{
 		words = marks = nullptr;
-		const char *prefix = std::getenv("RTS_CRC_DUMP_PREFIX");
-		const char *lastText = std::getenv("RTS_CRC_DUMP_FRAME");
+		const char *prefix = ::getenv("RTS_CRC_DUMP_PREFIX");
+		const char *lastText = ::getenv("RTS_CRC_DUMP_FRAME");
 		if (prefix == nullptr || lastText == nullptr)
 			return false;
 		UnsignedInt last = 0;
 		if (!parseLastFrame(lastText, last))
 		{
 			if (!s_refused || s_refusedFrame != lastText)
-				std::fprintf(stderr, "crc dump: FAIL: RTS_CRC_DUMP_FRAME must be a frame number (0 to 4294967295), not '%s'; "
+				::fprintf(stderr, "crc dump: FAIL: RTS_CRC_DUMP_FRAME must be a frame number (0 to 4294967295), not '%s'; "
 					"nothing dumped\n", lastText);
 			s_refused = true;
 			s_refusedFrame = lastText;
 			return false;
 		}
-		if (frame > last)
+		if (frame > last || frame < firstFrame())
 			return false;
 		const unsigned dump = ++s_dumpsOfFrame[frame];
 		char name[2048], suffix[32];
 		if (dump == 1)
-			std::snprintf(suffix, sizeof(suffix), ".f%u", frame);
+			::snprintf(suffix, sizeof(suffix), ".f%u", frame);
 		else
-			std::snprintf(suffix, sizeof(suffix), ".f%u.%u", frame, dump);
-		const int length = std::snprintf(name, sizeof(name), "%s%s.words", prefix, suffix);
+			::snprintf(suffix, sizeof(suffix), ".f%u.%u", frame, dump);
+		const int length = ::snprintf(name, sizeof(name), "%s%s.words", prefix, suffix);
 		if (length < 0 || size_t(length) >= sizeof(name))
 		{
-			std::fprintf(stderr, "crc dump: FAIL: RTS_CRC_DUMP_PREFIX is too long; not dumped\n");
+			::fprintf(stderr, "crc dump: FAIL: RTS_CRC_DUMP_PREFIX is too long; not dumped\n");
 			return false;
 		}
 		words = createFile(name, "wb");
 		if (words == nullptr)
 			return false;
-		std::snprintf(name, sizeof(name), "%s%s.ctx", prefix, suffix);
+		::snprintf(name, sizeof(name), "%s%s.ctx", prefix, suffix);
 		marks = createFile(name, "w");
 		if (marks == nullptr)
 		{
-			std::fclose(words);
+			::fclose(words);
 			words = nullptr;
-			std::snprintf(name, sizeof(name), "%s%s.words", prefix, suffix);
+			::snprintf(name, sizeof(name), "%s%s.words", prefix, suffix);
+#ifdef _WIN32
+			::_unlink(name);
+#else
 			::unlink(name);
+#endif
 			return false;
 		}
 		return true;

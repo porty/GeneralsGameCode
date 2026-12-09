@@ -67,6 +67,6 @@ protected:
 
 };
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)
 #include "Common/CRCWordDump.h"	// native diagnostic of a CRC's words (batch 25)
 #endif

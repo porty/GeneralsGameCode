@@ -10,6 +10,7 @@ set_property(CACHE RTS_DEBUG_STACKTRACE PROPERTY STRINGS DEFAULT ON OFF)
 option(RTS_DEBUG_CHEATS "Enables debug cheats in release builds" OFF)
 option(RTS_DEBUG_INCLUDE_DEBUG_LOG_IN_CRC_LOG "Includes normal debug log in crc log" OFF)
 option(RTS_DEBUG_MULTI_INSTANCE "Enables multi client instance support" OFF)
+option(RTS_DEBUG_CRC_WORD_DUMP "Windows builds: the CRC word dump of native builds (Common/CRCWordDump.h), for comparing a Windows build's logic CRCs word by word" OFF)
 
 
 define_tristate_option(RTS_DEBUG_LOGGING    DebugLogging    "Build with Debug Logging"      DEBUG_LOGGING    DISABLE_DEBUG_LOGGING)
@@ -19,6 +20,7 @@ define_tristate_option(RTS_DEBUG_STACKTRACE DebugStacktrace "Build with Debug St
 add_feature_info(DebugCheats RTS_DEBUG_CHEATS "Build with Debug Cheats in release builds")
 add_feature_info(DebugIncludeDebugLogInCrcLog RTS_DEBUG_INCLUDE_DEBUG_LOG_IN_CRC_LOG "Build with Debug Logging in CRC log")
 add_feature_info(DebugMultiInstance RTS_DEBUG_MULTI_INSTANCE "Build with Multi Client Instance support")
+add_feature_info(DebugCrcWordDump RTS_DEBUG_CRC_WORD_DUMP "Build with the CRC word dump (always on in native builds)")
 
 
 if(RTS_DEBUG_CHEATS)
@@ -31,4 +33,10 @@ endif()
 
 if(RTS_DEBUG_MULTI_INSTANCE)
     target_compile_definitions(core_config INTERFACE RTS_MULTI_INSTANCE)
+endif()
+
+# Native builds always have the dump's hooks (#ifndef _WIN32); this switches
+# them on in a Windows build (off by default: Windows builds then have none).
+if(RTS_DEBUG_CRC_WORD_DUMP AND WIN32)
+    target_compile_definitions(core_config INTERFACE RTS_CRC_WORD_DUMP)
 endif()

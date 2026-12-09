@@ -1,0 +1,13 @@
+				const double pitchAngle = atan2((double)xvec.Z, (double)xy); // native shadow (batch 44): as VC6 computes it, fpatan's result unrounded,
+				Real remainingAngle = (offset > 0) ? ((PI/2) - pitchAngle) : (-(PI/2) + pitchAngle);
+				const double s = sin((double)remainingAngle); // and Sin's,
+				pitchRateToUse *= s;
+			}
+
+			// update rotation
+			/// @todo Rotation should use torques, and integrate just like forces (MSB)
+			// note, we DON'T want to Pre-rotate (either inplace or not),
+			// since we want to add our mods to the existing matrix.
+			rts_vc6_expr::rotateXUnrounded(mtx, rollRateToUse); // and the rotations' fsin and fcos unrounded
+			rts_vc6_expr::rotateYUnrounded(mtx, pitchRateToUse); // (Lib/VC6Expr.h)
+			rts_vc6_expr::rotateZUnrounded(mtx, yawRateToUse);

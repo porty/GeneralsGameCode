@@ -1,0 +1,14 @@
+		z.x = 0.0f;
+		z.y = 0.0f;
+		z.z = 1.0f;
+
+		u.x = Cos(angle);
+		u.y = Sin(angle);
+		u.z = 0.0f;
+
+		y.crossProduct( z, u, y );
+		x.crossProduct( y, z, x );
+
+		m_transform.Set(  x.x, y.x, z.x, pos.x,
+											x.y, y.y, z.y, pos.y,
+											x.z, y.z, z.z, pos.z );

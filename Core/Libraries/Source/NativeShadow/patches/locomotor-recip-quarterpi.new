@@ -1,0 +1,1 @@
+	Real angleCoeff = (Real)WWMath::Fabs( relAngle ) * (1.0f / QUARTERPI); // native shadow (batch 44): VC6 multiplies by the float reciprocal of a constant divisor

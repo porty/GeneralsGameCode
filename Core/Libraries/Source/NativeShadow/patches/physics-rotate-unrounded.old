@@ -1,0 +1,13 @@
+				Real pitchAngle = WWMath::Atan2(xvec.Z, xy);
+				Real remainingAngle = (offset > 0) ? ((PI/2) - pitchAngle) : (-(PI/2) + pitchAngle);
+				Real s = Sin(remainingAngle);
+				pitchRateToUse *= s;
+			}
+
+			// update rotation
+			/// @todo Rotation should use torques, and integrate just like forces (MSB)
+			// note, we DON'T want to Pre-rotate (either inplace or not),
+			// since we want to add our mods to the existing matrix.
+			mtx.Rotate_X(rollRateToUse);
+			mtx.Rotate_Y(pitchRateToUse);
+			mtx.Rotate_Z(yawRateToUse);

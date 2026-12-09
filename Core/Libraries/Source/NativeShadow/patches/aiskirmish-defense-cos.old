@@ -1,0 +1,2 @@
+		buildPos.x += offset.x*c - offset.y*s;
+		buildPos.y += offset.y*c + offset.x*s;

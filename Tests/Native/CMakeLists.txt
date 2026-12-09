@@ -239,3 +239,9 @@ add_custom_target(native_engine_compile_coverage
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     USES_TERMINAL
     COMMENT "Measuring native compile coverage of the Zero Hour game sources")
+
+# Lib/VC6CrtMath.h (batch 44): the VC6 build's acos, asin and pow (Wine's
+# msvcrt.dll at precision 24) against a probe's records (tools/vc6_crt_probe.c).
+add_executable(native_vc6_crt_math_test vc6_crt_math.cpp)
+target_include_directories(native_vc6_crt_math_test PRIVATE ../../Core/Libraries/Source/Lib/Include)
+add_test(NAME native_vc6_crt_math COMMAND native_vc6_crt_math_test)

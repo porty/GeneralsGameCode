@@ -1,0 +1,1 @@
+	return (Real)rts_vc6_crt::acos((double)x); // native shadow (batch 44): _CIacos as the VC6 build gets it (Lib/VC6CrtMath.h)

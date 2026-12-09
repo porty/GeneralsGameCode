@@ -1,0 +1,2 @@
+		correction.x = dx*physics->getMass()/5;
+		correction.y = dy*physics->getMass()/5;

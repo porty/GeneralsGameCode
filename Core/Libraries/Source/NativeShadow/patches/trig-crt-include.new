@@ -1,0 +1,1 @@
+#include "Lib/VC6CrtMath.h" // native shadow (batch 44): the CRT math of the VC6 build (Wine msvcrt at precision 24); it includes <math.h>

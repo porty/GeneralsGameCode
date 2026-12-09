@@ -1,0 +1,2 @@
+	rts_vc6_expr::rotateZUnrounded(mtx, angle); // native shadow (batch 44): fsin and fcos unrounded as VC6 computes them; where
+	if (vc6SinStored) rts_vc6_expr::rotateYCosUnrounded(mtx, -pitch); else rts_vc6_expr::rotateYUnrounded(mtx, -pitch); // ApplyRandomForceNugget inlines this, the sine stored (Lib/VC6Expr.h)

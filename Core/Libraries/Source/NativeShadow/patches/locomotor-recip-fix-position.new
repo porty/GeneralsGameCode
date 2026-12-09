@@ -1,0 +1,2 @@
+		correction.x = dx*physics->getMass()*(1.0f/5); // native shadow (batch 44): VC6 multiplies by the float reciprocal of a constant divisor
+		correction.y = dy*physics->getMass()*(1.0f/5);

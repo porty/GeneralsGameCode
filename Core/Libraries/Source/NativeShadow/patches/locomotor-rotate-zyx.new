@@ -1,0 +1,7 @@
+	rts_vc6_expr::normalizeZYX(curDir, WWMath::Inv_Sqrt_Legacy); // native shadow (batch 44): VC6 sums Length2 and the dot z first (Lib/VC6Expr.h)
+
+	Vector3 goalDir = inGoalDir;
+	rts_vc6_expr::normalizeZYX(goalDir, WWMath::Inv_Sqrt_Legacy);
+
+	// dot of two unit vectors is cos of angle between them.
+	Real cosine = rts_vc6_expr::dotZYX(curDir, goalDir);

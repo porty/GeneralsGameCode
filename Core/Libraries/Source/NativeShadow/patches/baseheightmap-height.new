@@ -1,0 +1,12 @@
+	if (fy > fx) // test if we are in the upper triangle
+	{
+		float p3 = data[idx + xExtent];
+		height = (((1.0f-fy)*(p0-p3) + fx*(p2-p3)) + p3) * MAP_HEIGHT_SCALE; // native shadow (batch 44): the terms added as VC6 adds them (it adds p3 last)
+	}
+	else
+	{
+		// we are in the lower triangle
+		float p1 = data[idx + 1];
+		height = ((fy*(p2-p1) + (1.0f-fx)*(p0-p1)) + p1) * MAP_HEIGHT_SCALE; // native shadow (batch 44): p1 added last, as VC6 does
+	}
+

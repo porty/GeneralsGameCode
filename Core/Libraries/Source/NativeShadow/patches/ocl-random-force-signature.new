@@ -1,0 +1,1 @@
+static void calcRandomForce(Real minMag, Real maxMag, Real minPitch, Real maxPitch, Coord3D* force, Bool vc6SinStored = false) // native shadow (batch 44)

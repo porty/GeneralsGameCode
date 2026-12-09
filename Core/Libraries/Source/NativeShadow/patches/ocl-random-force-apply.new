@@ -1,0 +1,2 @@
+				calcRandomForce(m_minMag, m_maxMag, m_minPitch, m_maxPitch, &force, true); // native shadow (batch 44): as VC6 inlines it here
+				p->applyForce(&force);

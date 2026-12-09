@@ -1,0 +1,1 @@
+	Real angleCoeff = (Real)WWMath::Fabs( relAngle ) / (QUARTERPI);

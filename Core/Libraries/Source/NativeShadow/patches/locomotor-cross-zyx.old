@@ -1,0 +1,1 @@
+		Vector3::Normalized_Cross_Product(curDir, goalDir, &objCrossGoal);

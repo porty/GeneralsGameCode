@@ -1,0 +1,2 @@
+		buildPos.x += (float)(cos((double)angle)*offset.x) - offset.y*s; // native shadow (batch 44): VC6 multiplies
+		buildPos.y += (float)(cos((double)angle)*offset.y) + offset.x*s; // fcos's result unrounded (Lib/VC6Expr.h)

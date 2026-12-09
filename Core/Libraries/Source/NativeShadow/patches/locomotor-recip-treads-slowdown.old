@@ -1,0 +1,1 @@
+	Real slowDownDist = (actualSpeed/1.50f) * slowDownTime;

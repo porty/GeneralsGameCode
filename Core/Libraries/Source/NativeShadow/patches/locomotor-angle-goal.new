@@ -1,0 +1,2 @@
+		desiredPos.x += (Real)(cos((double)goalAngle) * 1000.0f); // native shadow (batch 44): VC6 multiplies fcos's unrounded result (cos in double here)
+		desiredPos.y += (Real)(sin((double)goalAngle) * 1000.0f);

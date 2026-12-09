@@ -1,0 +1,1 @@
+	return scanReal(token) * 0.01f; // native shadow (batch 44): VC6 multiplies by the float reciprocal of a constant divisor

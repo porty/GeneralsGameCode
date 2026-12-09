@@ -1,0 +1,5 @@
+				rts_vc6_expr::normalizeZYX(damageVector, WWMath::Inv_Sqrt_Legacy); // native shadow (batch 44): as VC6 inlines it, Length2 and the dot summed z first,
+
+				// These are now normalized, so the dot productis actually the Cos of the angle they form
+				// A smaller Cos would mean a more obtuse angle
+				if( (double)rts_vc6_expr::dotZYX(sourceVector, damageVector) < cos((double)allowedAngle) ) // and Cos's result unrounded (Lib/VC6Expr.h)

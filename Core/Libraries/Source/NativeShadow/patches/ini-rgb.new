@@ -1,0 +1,3 @@
+	theColor->red		= (Real)colors[ 0 ] * (1.0f / 255.0f); // native shadow (batch 44): VC6 multiplies by the float reciprocal
+	theColor->green = (Real)colors[ 1 ] * (1.0f / 255.0f);
+	theColor->blue	= (Real)colors[ 2 ] * (1.0f / 255.0f);

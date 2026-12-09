@@ -1,0 +1,1 @@
+	return (Real)asin((double)x);

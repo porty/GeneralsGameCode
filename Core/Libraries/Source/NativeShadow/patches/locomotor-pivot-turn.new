@@ -1,0 +1,2 @@
+		Real desiredAngle = WWMath::Atan2(dy, dx); (void)desiredAngle;
+		Real amount = normalizeAngle((Real)(atan2((double)dy, (double)dx) - (double)angle)); // native shadow (batch 44): VC6 subtracts angle from fpatan's unrounded result (atan2 in double here)

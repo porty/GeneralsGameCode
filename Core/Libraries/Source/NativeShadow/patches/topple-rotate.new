@@ -1,0 +1,2 @@
+	rts_vc6_expr::preRotateXSinUnrounded(xfrm, -curVelToUse * m_toppleDirection.y); // native shadow (batch 44): VC6 multiplies fsin's result unrounded here
+	rts_vc6_expr::preRotateYSinUnrounded(xfrm, curVelToUse * m_toppleDirection.x);

@@ -1,0 +1,2 @@
+		Real desiredAngle = WWMath::Atan2(goalPos.y - obj->getPosition()->y, goalPos.x - obj->getPosition()->x);
+		Real amount = stdAngleDiff(desiredAngle, angle);

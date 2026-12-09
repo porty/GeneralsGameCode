@@ -1,0 +1,7 @@
+	curDir.Normalize();
+
+	Vector3 goalDir = inGoalDir;
+	goalDir.Normalize();
+
+	// dot of two unit vectors is cos of angle between them.
+	Real cosine = Vector3::Dot_Product(curDir, goalDir);

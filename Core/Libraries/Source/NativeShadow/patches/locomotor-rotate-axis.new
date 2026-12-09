@@ -1,0 +1,1 @@
+		Matrix3D rotMtx(true); rts_vc6_expr::axisRotationTryToRotate(rotMtx, objCrossGoal, angleBetween); // native shadow (batch 44): as VC6 computes the rotation (Lib/VC6Expr.h)

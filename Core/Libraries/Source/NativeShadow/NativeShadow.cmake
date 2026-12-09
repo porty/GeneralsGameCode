@@ -32,6 +32,9 @@
 #                       signature for the detail level's tests (batch 41c)
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
+#                       (and Pow / Powf, with Lib/Trig.cpp's ACos / ASin: the C
+#                       runtime's pow, acos and asin as the VC6 build gets them
+#                       under Wine, Lib/VC6CrtMath.h; batch 44)
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
 #   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR, signed)
 #   WW3D2/dx8renderer.cpp, .../Draw/W3DTank(Truck)Draw.cpp  the texture mapper
@@ -52,10 +55,18 @@
 #   <game>/.../Shadow/W3DVolumetricShadow.cpp  a shadow caster cast to HLodClass
 #                       only when it is one (batch 41b)
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
+#   GameEngine/.../INI/INI.cpp  percentages and colors divided as VC6 (batch 44)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
 #                       UTF-16 units (Zero Hour's copy has them)
+#   <game>/.../Common/Thing/Thing.cpp, GameEngineDevice/.../BaseHeightMap.cpp,
+#   <game>/.../GameLogic/Object/Locomotor.cpp, .../Object/Update/ToppleUpdate.cpp,
+#   .../Object/ObjectCreationList.cpp, .../Update/PhysicsUpdate.cpp,
+#   .../Update/ProductionExitUpdate/*.cpp, GeneralsMD/.../Object/Weapon.cpp,
+#   <game>/.../AI/AISkirmishPlayer.cpp, WWMath/matrix3d.cpp
+#                       logic float expressions as VC6 compiles them (batch 44:
+#                       the Windows replays' CRCs; Lib/VC6Expr.h)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -104,6 +115,24 @@ rts_shadow_dir(wwmath "${rts_wwvegas}/WWMath" "${rts_shadow_root}/core/WWMath")
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-valid-float)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-valid-double)
 rts_shadow_append(wwmath wwmath.h wwmath)
+# The C runtime's acos, asin and pow as the VC6 build gets them (batch 44,
+# Lib/VC6CrtMath.h): WWMath::Pow / Powf here, ACos / ASin in Lib/Trig.cpp.
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-include)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-pow)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-powf)
+# Matrix3D::Rotate_Vector's sums in the order of the VC6 build's one compiled
+# copy (batch 44: a missile's orientation an ulp off for a frame).
+rts_shadow_patch(wwmath matrix3d.cpp 1 matrix3d-rotate-vector)
+rts_shadow_dir(lib "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/Lib" "${rts_shadow_root}/core/Lib")
+rts_shadow_patch(lib Trig.cpp 1 trig-crt-include)
+rts_shadow_patch(lib Trig.cpp 1 trig-crt-acos)
+rts_shadow_patch(lib Trig.cpp 1 trig-crt-asin)
+# INI.cpp (batch 44): VC6 turns a division by a constant into a multiplication
+# by its reciprocal rounded to float (x / 100.0f is x * 0.01f), which differs
+# in the last bit for some x: the percentages (HealthBonus_Veteran) and colors.
+rts_shadow_dir(ini "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/INI" "${rts_shadow_root}/core/GameEngineINI")
+rts_shadow_patch(ini INI.cpp 1 ini-percent)
+rts_shadow_patch(ini INI.cpp 1 ini-rgb)
 rts_shadow_dir(ww3d2 "${rts_wwvegas}/WW3D2" "${rts_shadow_root}/core/WW3D2")
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-image)
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-rows)
@@ -175,6 +204,15 @@ rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
 # beside it. The native separator instead (CreateDirectory and the writer's
 # file name both take the path).
 rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
+# The logic's terrain height and normal (batch 44): VC6 adds the height's
+# terms in another order (p3 + a + b as (a + b) + p3), computes 1.0 - fy and
+# its products at the game's x87 precision (24 bits; GCC in double), and folds
+# the normal's cross product with its constant axes (0*a - b*c as b*-c), which
+# decides the signs of its zeros: the Windows replays' CRCs (VC6 builds under
+# Wine, compared word by word with RTS_DEBUG_CRC_WORD_DUMP). HeadlessTerrain.cpp
+# computes the same.
+rts_shadow_patch(w3dparticles BaseHeightMap.cpp 1 baseheightmap-height)
+rts_shadow_patch(w3dparticles BaseHeightMap.cpp 1 baseheightmap-normal)
 # The detail level a new install is given (batch 41): an unknown chipset on
 # a GPU's OpenGL device and a CPU cpudetect does not class are mapped to
 # GameLOD.ini's presets, for the recommendation only (the append says why;
@@ -230,6 +268,81 @@ foreach(game zh generals)
  rts_shadow_dir(${game}_w3dvolumes "${rts_shadow_volumes}" "${rts_shadow_root}/${game}/devicesrc/W3DDevice/GameClient/Shadow")
  rts_shadow_patch(${game}_w3dvolumes W3DVolumetricShadow.cpp 3 w3dvolumetricshadow-hlod)
  rts_shadow_patch(${game}_w3dvolumes W3DVolumetricShadow.cpp 1 w3dvolumetricshadow-hlod-assert)
+endforeach()
+# Thing::setOrientation (batch 44): VC6 folds the cross products of the
+# constant up axis (0*a to 0, 0 - b to -b); the matrix's zeros (their signs,
+# which the logic CRC hashes) as VC6's code computes them.
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_thing "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Source/Common/Thing")
+ else()
+  set(rts_shadow_thing "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine/Source/Common/Thing")
+ endif()
+ rts_shadow_dir(${game}_thing "${rts_shadow_thing}" "${rts_shadow_root}/${game}/GameEngineThing")
+ rts_shadow_patch(${game}_thing Thing.cpp 1 thing-orientation)
+ # getUnitDirectionVector3D: VC6 inlines Normalize with Length2 summed z
+ # first, (z*z + y*y) + x*x (Lib/VC6Expr.h).
+ rts_shadow_patch(${game}_thing Thing.cpp 1 thing-unit-direction-zyx)
+endforeach()
+# Locomotor.cpp (batch 44): where VC6 keeps fpatan's result in a register
+# and subtracts the current angle from it unrounded (the turn of a moving
+# unit), the subtraction in double before the one rounding to float.
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_object "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Source/GameLogic/Object")
+ else()
+  set(rts_shadow_object "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine/Source/GameLogic/Object")
+ endif()
+ rts_shadow_dir(${game}_object "${rts_shadow_object}" "${rts_shadow_root}/${game}/GameLogicObject")
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-pivot-turn)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-turn)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-angle-minspeed)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-angle-goal)
+ # Divisions by a constant, which VC6 turns into multiplications by its
+ # reciprocal rounded to float (as INI.cpp).
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-recip-treads-angle)
+ rts_shadow_patch(${game}_object Locomotor.cpp 2 locomotor-recip-quarterpi)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-recip-treads-slowdown)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-recip-wheels-slowdown)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-recip-fix-position)
+ # tryToRotateVector3D's rotation matrix: fcos and fsin unrounded (Lib/VC6Expr.h).
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-rotate-axis)
+ # Its Normalize, Normalized_Cross_Product and Dot_Product summed z first as
+ # VC6 inlines them (a missile's turn decided by cos == 1).
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-rotate-zyx)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-cross-zyx)
+ # ObjectCreationList.cpp's calcRandomForce (debris thrown by a death): the
+ # rotations with fsin and fcos unrounded; ApplyRandomForceNugget's inlined
+ # copy stores the second sine.
+ rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-random-force-signature)
+ rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-random-force-rotate)
+ rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-random-force-apply)
+ if(game STREQUAL "zh")
+  # Weapon.cpp's damage cone: damageVector's Normalize and the dot summed z
+  # first, compared with Cos's result unrounded.
+  rts_shadow_patch(${game}_object Weapon.cpp 1 weapon-damage-cone-zyx)
+ endif()
+ # ToppleUpdate.cpp: the fall's rotations multiply fsin's result unrounded
+ # (Lib/VC6Expr.h).
+ rts_shadow_dir(${game}_objectupdate "${rts_shadow_object}/Update" "${rts_shadow_root}/${game}/GameLogicObjectUpdate")
+ rts_shadow_patch(${game}_objectupdate ToppleUpdate.cpp 1 topple-rotate)
+ # PhysicsBehavior::update's tumbling: Rotate_X/Y/Z inlined with fsin's and
+ # fcos's results unrounded, and the centre-of-mass pitch's fpatan and Sin.
+ rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-rotate-unrounded)
+ # The production exits' rally point offset: Normalize summed z first.
+ rts_shadow_dir(${game}_productionexit "${rts_shadow_object}/Update/ProductionExitUpdate" "${rts_shadow_root}/${game}/GameLogicProductionExit")
+ rts_shadow_patch(${game}_productionexit DefaultProductionExitUpdate.cpp 1 productionexit-offset-zyx)
+ rts_shadow_patch(${game}_productionexit QueueProductionExitUpdate.cpp 1 productionexit-offset-zyx)
+ rts_shadow_patch(${game}_productionexit SupplyCenterProductionExitUpdate.cpp 1 productionexit-offset-zyx)
+ # AISkirmishPlayer::buildAIBaseDefenseStructure: the defense's position
+ # rotated by fcos's result unrounded (the sine stored as a float).
+ if(game STREQUAL "zh")
+  set(rts_shadow_ai "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Source/GameLogic/AI")
+ else()
+  set(rts_shadow_ai "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine/Source/GameLogic/AI")
+ endif()
+ rts_shadow_dir(${game}_ai "${rts_shadow_ai}" "${rts_shadow_root}/${game}/GameLogicAI")
+ rts_shadow_patch(${game}_ai AISkirmishPlayer.cpp 1 aiskirmish-defense-cos)
 endforeach()
 # Generals' QuotedPrintable.cpp (batch 39): its Unicode forms stepped through a
 # 4-byte WideChar two bytes at a time (Zero Hour's copy was ported, this one

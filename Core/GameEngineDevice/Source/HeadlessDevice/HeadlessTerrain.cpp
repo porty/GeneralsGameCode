@@ -163,10 +163,11 @@ Real heightMapHeight(WorldHeightMap *logicHeightMap, Real x, Real y, Coord3D *no
 	float p2 = data[idx + xExtent + 1];
 	if (fy > fx) {
 		float p3 = data[idx + xExtent];
-		height = (p3 + (1.0f-fy)*(p0-p3) + fx*(p2-p3)) * MAP_HEIGHT_SCALE;
+		// As VC6 computes them (batch 44; BaseHeightMap.cpp's native shadow).
+		height = (((1.0f-fy)*(p0-p3) + fx*(p2-p3)) + p3) * MAP_HEIGHT_SCALE;
 	} else {
 		float p1 = data[idx + 1];
-		height = (p1 + fy*(p2-p1) + (1.0f-fx)*(p0-p1)) * MAP_HEIGHT_SCALE;
+		height = ((fy*(p2-p1) + (1.0f-fx)*(p0-p1)) + p1) * MAP_HEIGHT_SCALE;
 	}
 	if (normal) {
 		int idx4 = ix + (iy-1)*xExtent;
@@ -197,14 +198,16 @@ Real heightMapHeight(WorldHeightMap *logicHeightMap, Real x, Real y, Coord3D *no
 		Real deltaZ_Y3 = d9-d0;
 		Real deltaZ_X_Left = deltaZ_X0*(1.0f-fx) + fx*deltaZ_X3;
 		Real deltaZ_X_Right = deltaZ_X1*(1.0f-fx) + fx*deltaZ_X2;
-		Real deltaZ_X = deltaZ_X_Left*(1.0-fy) + fy*deltaZ_X_Right;
+		Real deltaZ_X = deltaZ_X_Left*(1.0f-fy) + fy*deltaZ_X_Right;
 		Real deltaZ_Y_Left = deltaZ_Y0*(1.0f-fx) + fx*deltaZ_Y3;
 		Real deltaZ_Y_Right = deltaZ_Y1*(1.0f-fx) + fx*deltaZ_Y2;
-		Real deltaZ_Y = deltaZ_Y_Left*(1.0-fy) + fy*deltaZ_Y_Right;
+		Real deltaZ_Y = deltaZ_Y_Left*(1.0f-fy) + fy*deltaZ_Y_Right;
 		Vector3 l2r, n2f, normalAtTexel;
 		l2r.Set(2*MAP_XY_FACTOR/MAP_HEIGHT_SCALE, 0, deltaZ_X);
 		n2f.Set(0, 2*MAP_XY_FACTOR/MAP_HEIGHT_SCALE, deltaZ_Y);
-		Vector3::Normalized_Cross_Product(l2r, n2f, &normalAtTexel);
+		// The cross product as VC6 folds it (the signs of zero).
+		normalAtTexel.Set(deltaZ_X * -l2r.X, deltaZ_Y * -n2f.Y, l2r.X * n2f.Y);
+		normalAtTexel.Normalize();
 		normal->x = normalAtTexel.X;
 		normal->y = normalAtTexel.Y;
 		normal->z = normalAtTexel.Z;

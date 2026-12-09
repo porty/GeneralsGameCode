@@ -1,0 +1,14 @@
+		// native shadow (batch 44): VC6 folds these cross products of constant
+		// axes (0*a to 0, 0 - b to -b), which decides the signs of the zeros
+		// that the logic CRC hashes; the matrix as VC6's code computes it.
+		u.x = Cos(angle);
+		u.y = Sin(angle);
+		u.z = 0.0f;
+		x.x = u.x - 0.0f;	y.x = -u.y;	z.x = 0.0f;
+		x.y = 0.0f - y.x;	y.y = u.x;	z.y = 0.0f;
+		x.z = 0.0f;	y.z = 0.0f;	z.z = 1.0f;
+		(void)u.z;
+
+		m_transform.Set(  x.x, y.x, z.x, pos.x,
+											x.y, y.y, z.y, pos.y,
+											x.z, y.z, z.z, pos.z );

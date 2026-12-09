@@ -1,0 +1,3 @@
+	theColor->red		= (Real)colors[ 0 ] / 255.0f;
+	theColor->green = (Real)colors[ 1 ] / 255.0f;
+	theColor->blue	= (Real)colors[ 2 ] / 255.0f;

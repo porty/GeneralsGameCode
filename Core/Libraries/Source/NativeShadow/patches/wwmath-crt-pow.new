@@ -1,0 +1,1 @@
+	return rts_vc6_crt::pow(x, y); // native shadow (batch 44): _CIpow as the VC6 build gets it (Lib/VC6CrtMath.h)

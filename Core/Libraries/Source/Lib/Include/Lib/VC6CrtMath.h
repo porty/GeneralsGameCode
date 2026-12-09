@@ -33,10 +33,18 @@
 // desyncs (366648.rep, frame 2581). Windows' own msvcrt.dll is not checked
 // here (none is at hand).
 //
-// Each operation: the double result and its exact error (TwoSum, or fma for
-// products and quotients), then the one rounding to 24 bits; outside the float
-// range through a 113-bit type. Native builds only (the x87 reference build has
-// no native shadows and calls its CRT).
+// Each operation: the double result and the sign of its error (TwoSum, or fma
+// for products, quotients and roots), then the one rounding to 24 bits; the
+// results the x87 would hold outside double's normal range by scaling first
+// (frexp / ldexp). Each result is the x87's (precision 24, to nearest, its wide
+// exponent) as stored to a double: beyond double's range an infinity, below its
+// normal range the double nearest the 24-bit value, as fstp gives (acos and asin
+// of floats meet neither; pow's results beyond the float range do, and equal
+// Wine's there). Plain double arithmetic and fma: the same on every target (no
+// 80-bit or 128-bit type; batch 44b; macOS has neither a 113-bit long double
+// nor __float128). Checked against the x87 itself in native_vc6_crt_math on
+// x86. Native builds only (the x87 reference build has no native shadows and
+// calls its CRT).
 //
 // musl: Copyright (c) 2005-2020 Rich Felker et al. (acos, asin, from FreeBSD:
 // Copyright (C) 1993 by Sun Microsystems, Inc.; "Permission to use, copy,
@@ -46,8 +54,6 @@
 
 #pragma once
 
-#include <assert.h>
-#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -57,93 +63,98 @@
 
 namespace rts_vc6_crt
 {
-#if defined(__SIZEOF_FLOAT128__) && (defined(__x86_64__) || defined(__i386__))
-typedef __float128 Wide;
-#else
-typedef long double Wide;
-static_assert(LDBL_MANT_DIG >= 113, "VC6CrtMath.h needs a 113-bit floating point type");
-#endif
-
 inline uint64_t bitsOf(double d) { uint64_t u; memcpy(&u, &d, sizeof(u)); return u; }
 inline double fromBits(uint64_t u) { double d; memcpy(&d, &u, sizeof(d)); return d; }
 
-// The x87 with precision control 24 bits: the value rounded (to nearest, ties
-// to even) to a 24-bit significand.
-inline double round24(Wide v)
+// The exact value s + tail rounded (to nearest, ties to even) to a 24-bit
+// significand, s the double nearest it (or the exact value itself, tail 0),
+// tail of the sign of the rest (only its sign and whether it is 0 count). The
+// 24-bit value nearest the exact one is the one nearest s, unless s lies
+// exactly halfway between two of them: then tail decides (or ties to even when
+// it is 0). A carry past the largest double gives the infinity (the x87's
+// value, stored). A subnormal s (exact, from a sum) is rounded at its own
+// exponent, then to double's grid (ldexp), as fstp stores the x87's value.
+inline double round24(double s, double tail)
 {
-	if (!(v != 0) || v != v)
-		return (double)v;
-	const Wide magnitude = v < 0 ? -v : v;
-	if (magnitude >= (Wide)0x1p-125 && magnitude < (Wide)0x1p127)
-		return (double)(float)v; // a normal float: the conversion rounds once
-	const double approx = (double)v;
-	if (approx - approx != 0)
-		return approx; // beyond double
-	int e;
-	frexp(approx, &e);
-	if (e < -960 || e > 960)
-		return (double)(float)v; // far outside what these functions produce
-	const float f = (float)(v * (Wide)ldexp(1.0, -e));
-	return ldexp((double)f, e);
-}
-
-// The exact s + e (s the double nearest it, e the error: an error-free
-// transformation) rounded to 24 bits. Rounding s to float rounds the exact
-// value the same unless s lies exactly halfway between two 24-bit values;
-// then e decides (or ties to even when it is 0). Outside the normal float
-// range through the wide type.
-inline double round24Pair(double s, double e)
-{
-	const double m = fabs(s);
-	if (!(m >= 0x1p-125 && m < 0x1p127))
-		return round24((Wide)s + (Wide)e);
-	const uint64_t b = bitsOf(s);
+	if (!(s != 0) || s - s != 0)
+		return s; // zeros keep their sign; infinities, NaN
+	uint64_t b = bitsOf(s);
+	if ((b & 0x7ff0000000000000ULL) == 0)
+		return ldexp(round24(s * 0x1p64, tail), -64);
 	const uint64_t low = b & ((1ULL << 29) - 1);
-	if (low == (1ULL << 28) && e != 0)
-	{
-		const uint64_t truncated = b - low;
-		return fromBits(((e > 0) == (s > 0)) ? truncated + (1ULL << 29) : truncated);
-	}
-	return (double)(float)s;
+	const uint64_t half = 1ULL << 28;
+	b -= low;
+	if (low > half || (low == half && (tail != 0 ? ((tail > 0) == (s > 0)) : ((b >> 29) & 1) != 0)))
+		b += 1ULL << 29;
+	return fromBits(b);
 }
 
-// The four operations of the x87 at precision 24 on doubles. Needs
-// -ffp-contract=off (cmake/compilers.cmake) and no -ffast-math.
+// The four operations of the x87 at precision 24 on doubles, and its fsqrt.
+// Needs -ffp-contract=off (cmake/compilers.cmake) and no -ffast-math.
 inline double add(double a, double b)
 {
 	const double s = a + b;
 	if (s - s != 0)
-		return round24((Wide)a + (Wide)b);
+		return s; // an infinity or NaN operand; or the sum beyond double, which the 24-bit rounding keeps beyond
 	const double bb = s - a;
-	return round24Pair(s, (a - (s - bb)) + (b - bb));
+	return round24(s, (a - (s - bb)) + (b - bb)); // a subnormal sum is exact (its error 0); 0 keeps IEEE's sign (-0 + -0 = -0), as the x87
 }
 inline double sub(double a, double b) { return add(a, -b); }
 inline double mul(double a, double b)
 {
 	const double p = a * b;
-	if (p - p != 0 || fabs(p) < 0x1p-900)
-		return round24((Wide)a * (Wide)b);
-	return round24Pair(p, fma(a, b, -p));
+	if (p - p != 0 || a == 0 || b == 0)
+		return p;
+	if (fabs(p) < 0x1p-900)
+	{
+		// The product's error underflows (or the product): the significands' product, scaled back.
+		int ea, eb;
+		const double ma = frexp(a, &ea), mb = frexp(b, &eb);
+		const double m = ma * mb;
+		return ldexp(round24(m, fma(ma, mb, -m)), ea + eb);
+	}
+	return round24(p, fma(a, b, -p));
 }
 inline double div(double a, double b)
 {
 	const double q = a / b;
-	if (q - q != 0 || fabs(q) < 0x1p-900 || fabs(a) < 0x1p-900)
-		return round24((Wide)a / (Wide)b);
+	if (q - q != 0 || a == 0 || b - b != 0)
+		return q; // a division by 0, infinities, NaN; 0 / b; a / infinity
+	if (fabs(q) < 0x1p-900 || fabs(a) < 0x1p-900)
+	{
+		// The residual underflows (or the quotient): the significands' quotient, scaled back.
+		int ea, eb;
+		const double ma = frexp(a, &ea), mb = frexp(b, &eb);
+		const double m = ma / mb;
+		const double r = fma(-m, mb, ma); // ma - m*mb, exact
+		return ldexp(round24(m, (mb > 0) ? r : -r), ea - eb);
+	}
 	const double r = fma(-q, b, a); // a - q*b, exact
-	return round24Pair(q, (b > 0) ? r : -r);
+	return round24(q, (b > 0) ? r : -r);
 }
 
 // musl's sqrt: the correctly rounded double (integer arithmetic), which its
 // last step, y + tiny (tiny = +-0x1p-1022 by the side of the exact root, for the
 // inexact flag and the rounding modes), rounds to 24 bits under precision 24:
-// the root rounded once to 24 bits.
+// the root rounded once to 24 bits, as fsqrt at precision 24.
 inline double sqrt24(double z)
 {
 	if (!(z > 0) || z - z != 0)
 		return sqrt(z);
+	if (z < 0x1p-900)
+	{
+		int e;
+		double m = frexp(z, &e);
+		if (e & 1)
+		{
+			m *= 2;
+			--e;
+		}
+		const double root = sqrt(m);
+		return ldexp(round24(root, fma(-root, root, m)), e / 2);
+	}
 	const double root = sqrt(z); // IEEE: correctly rounded
-	return round24Pair(root, fma(-root, root, z)); // the residual's sign: the side of the exact root
+	return round24(root, fma(-root, root, z)); // the residual's sign: the side of the exact root
 }
 
 inline constexpr double pio2_hi = 1.57079632679489655800e+00;

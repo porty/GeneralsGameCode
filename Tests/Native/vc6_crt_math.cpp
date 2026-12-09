@@ -18,10 +18,13 @@
 
 // native_vc6_crt_math: Lib/VC6CrtMath.h against the VC6 build's C runtime
 // (batch 44). Computes the records of tools/vc6_crt_probe.c (acos and asin of
-// 400,000 floats, pow of 400,000 pairs, half of them x^2) with the emulation
-// and compares their FNV-1a hash with the probe's output under Wine 11.20's
-// msvcrt.dll (precision control 24 bits). Also a few values by hand, and the
-// emulation's independence from the cache. --hash FILE prints a file's hash.
+// 400,000 floats, -0.0f among them, pow of 400,000 pairs, half of them x^2,
+// and pow of 50,000 pairs beyond the float range) with the emulation and
+// compares their FNV-1a hash with the probe's output under Wine 11.0's
+// msvcrt.dll (the zerohour-build image; precision control 24 bits). Also a few
+// values by hand, the emulation's operations against the x87 itself on x86
+// hosts (batch 44b), and the emulation's independence from the cache.
+// --hash FILE prints a file's hash.
 
 #include "Lib/VC6CrtMath.h"
 
@@ -31,8 +34,8 @@
 
 namespace
 {
-const uint64_t WineHash = 0x1575b7dae8414ea2ULL; // vc6_crt_probe.exe under Wine 11.20, 24,000,000 bytes
-const uint64_t WineBytes = 24000000;
+const uint64_t WineHash = 0x8304e0b3ecd67ad1ULL; // vc6_crt_probe.exe under Wine 11.0 (batch 44b), 25,000,000 bytes
+const uint64_t WineBytes = 25000000;
 
 uint64_t fnv(uint64_t h, const void *data, size_t n)
 {
@@ -73,6 +76,62 @@ void check(bool ok, const char *what)
 		++failures;
 	}
 }
+
+bool same(double a, double b)
+{
+	return (a != a && b != b) || rts_vc6_crt::bitsOf(a) == rts_vc6_crt::bitsOf(b);
+}
+
+// The emulation's operations against the x87 itself (x86 hosts): the operation at
+// precision control 24, to nearest, its result stored to a double (fstp m64), as
+// the emulation defines its results.
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#define RTS_HAVE_X87 1
+__attribute__((noinline)) double x87(int op, double a, double b)
+{
+	unsigned short old;
+	const unsigned short cw = 0x007f; // all exceptions masked, precision 24, to nearest
+	double r;
+	switch (op)
+	{
+	case 0: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfaddl %4\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a), "m"(b)); break;
+	case 1: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfmull %4\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a), "m"(b)); break;
+	case 2: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfdivl %4\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a), "m"(b)); break;
+	default: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfsqrt\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a)); break;
+	}
+	return r;
+}
+#else
+#define RTS_HAVE_X87 0
+#endif
+
+double emulated(int op, double a, double b)
+{
+	switch (op)
+	{
+	case 0: return rts_vc6_crt::add(a, b);
+	case 1: return rts_vc6_crt::mul(a, b);
+	case 2: return rts_vc6_crt::div(a, b);
+	default: return rts_vc6_crt::sqrt24(a);
+	}
+}
+
+uint64_t xs = 88172645463325252ULL;
+uint64_t xorshift() { xs ^= xs << 13; xs ^= xs >> 7; xs ^= xs << 17; return xs; }
+// A double with a random significand (some with its low bits all 0 or all 1:
+// halfway and near-halfway cases) and an exponent in [emin, emax].
+double randomDouble(int emin, int emax)
+{
+	uint64_t m = xorshift() & ((1ULL << 52) - 1);
+	const int k = (int)(xorshift() % 4);
+	if (k == 0)
+		m &= ~((1ULL << 29) - 1);
+	if (k == 1)
+		m |= (1ULL << 28) - 1;
+	const int e = emin + (int)(xorshift() % (uint64_t)(emax - emin + 1));
+	const double v = ldexp(1.0 + ldexp((double)m, -52), e);
+	return (xorshift() & 1) ? -v : v;
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -109,9 +168,11 @@ int main(int argc, char **argv)
 		}
 		if (i < 16)
 		{
-			// The probe's table has -0.0f sixth, which VC6 compiles as +0.0f.
-			static const float sp[16] = {1.0f, -1.0f, 0.5f, -0.5f, 0.0f, 0.0f, 0.9999999f, -0.9999999f, 0.97500002f, -0.975f, 1e-9f, -1e-9f, 0.4999999f, 0.5000001f, 0.99998999f, 0.70710677f};
+			// The sixth is -0.0f, from its bits in the probe too (VC6 compiles the literal -0.0f as +0.0f).
+			static const float sp[16] = {1.0f, -1.0f, 0.5f, -0.5f, 0.0f, -0.0f, 0.9999999f, -0.9999999f, 0.97500002f, -0.975f, 1e-9f, -1e-9f, 0.4999999f, 0.5000001f, 0.99998999f, 0.70710677f};
 			x = sp[i];
+			if (i == 5)
+				x = fl(0x80000000u);
 		}
 		s.put(0, x, 0, rts_vc6_crt::acos((double)x));
 		s.put(1, x, 0, rts_vc6_crt::asin((double)x));
@@ -125,6 +186,25 @@ int main(int argc, char **argv)
 		y = uni(-4.0f, 4.0f);
 		s.put(2, x, y, rts_vc6_crt::pow((double)x, (double)y));
 	}
+	// Beyond the float range (batch 44b): results up to 2^+-2000, past double's range both ways.
+	for (int i = 0; i < 50000; i++)
+	{
+		const unsigned int m = rnd() & 0x7fffffu;
+		const unsigned int e = 1u + rnd() % 254u;
+		float x = fl(m | (e << 23)), y = uni(-16.0f, 16.0f);
+		if (i & 1)
+		{
+			x = uni(0.5f, 4.0f);
+			y = uni(-1100.0f, 1100.0f);
+		}
+		if (i < 8)
+		{
+			static const float sx[8] = {2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 10.0f, 10.0f}, sy[8] = {1000.0f, -1000.0f, 1023.5f, -1074.0f, -1075.0f, -1022.5f, 300.0f, -320.0f};
+			x = sx[i];
+			y = sy[i];
+		}
+		s.put(2, x, y, rts_vc6_crt::pow((double)x, (double)y));
+	}
 	printf("%llu bytes, FNV-1a 0x%016llx (Wine: 0x%016llx)\n", (unsigned long long)s.bytes, (unsigned long long)s.hash, (unsigned long long)WineHash);
 	check(s.bytes == WineBytes && s.hash == WineHash, "the emulation's records equal Wine's msvcrt at precision 24");
 
@@ -134,6 +214,61 @@ int main(int argc, char **argv)
 	check(rts_vc6_crt::acos(-1.0) == 3.141592653589793, "acos(-1) is pi as a double (a constant, not rounded)");
 	check(rts_vc6_crt::acos(1.0) == 0.0, "acos(1) is 0");
 	check(rts_vc6_crt::pow(3.0, 0.0) == 1.0, "pow(x, 0) is 1");
+	// Signs of zeros and results outside the float range (batch 44b): Wine's values.
+	check(same(rts_vc6_crt::asin(-0.0), -0.0), "asin(-0) is -0 (Wine: 0x8000000000000000)");
+	check(same(rts_vc6_crt::add(-0.0, -0.0), -0.0) && same(rts_vc6_crt::add(-0.0, 0.0), 0.0), "-0 + -0 is -0, -0 + 0 is +0");
+	check(rts_vc6_crt::pow(2.0, 1000.0) == 0x1p1000 && rts_vc6_crt::pow(2.0, -1000.0) == 0x1p-1000, "pow(2, +-1000) is 2^+-1000 (Wine; not infinity and 0)");
+	check(rts_vc6_crt::div(1.0, 1e40) == 0x1.16c262p-133, "1 / 1e40 rounded to 24 bits");
+	check(rts_vc6_crt::sqrt24(1e100) == 0x1.11b0ecp+166, "sqrt(1e100) is 1e50 rounded to 24 bits");
+
+	// The four operations and the root against the x87 (precision 24, stored to a
+	// double): operands over all of double's range, subnormals, cancellations.
+#if RTS_HAVE_X87
+	{
+		static const char *const names[4] = {"add", "mul", "div", "sqrt"};
+		long wrong[4] = {0, 0, 0, 0};
+		for (int i = 0; i < 2000000; ++i)
+		{
+			const int op = i & 3, mode = (i >> 2) % 3;
+			double a, b;
+			if (mode == 0)
+			{
+				a = randomDouble(-126, 127);
+				b = randomDouble(-126, 127);
+			}
+			else if (mode == 1)
+			{
+				a = randomDouble(-1022, 1023);
+				b = randomDouble(-1022, 1023);
+			}
+			else
+			{
+				a = randomDouble(-40, 40);
+				b = (op == 0) ? -a * (1 + ldexp((double)(int)(xorshift() % 64) - 32, -30)) : randomDouble(-40, 40);
+			}
+			if (xorshift() % 64 == 0)
+				a = ldexp((double)(int64_t)(xorshift() % 2000000) - 1e6, -1074);
+			if (op == 3)
+				a = fabs(a);
+			const double r = x87(op, a, b), e = emulated(op, a, b);
+			if (!same(r, e) && wrong[op]++ < 3)
+				printf("%s(%a, %a): x87 %a, emulated %a\n", names[op], a, b, r, e);
+		}
+		const double special[][2] = {{-0.0, -0.0}, {0.0, -0.0}, {1.0, 1e40}, {1e100, 3.0}, {0x1p1009, 0x1p-9}, {0x1p-1022, 0x1p-22}, {0x1.fffffep127, 2.0}, {0x1.ffffffp1023, 1.0}, {1e-300, 1e300}};
+		for (const auto &p : special)
+			for (int op = 0; op < 4; ++op)
+			{
+				const double a = (op == 3 && p[0] < 0) ? -p[0] : p[0];
+				if (!same(x87(op, a, p[1]), emulated(op, a, p[1])) && wrong[op]++ < 6)
+					printf("%s(%a, %a): x87 %a, emulated %a\n", names[op], a, p[1], x87(op, a, p[1]), emulated(op, a, p[1]));
+			}
+		printf("against the x87: add %ld, mul %ld, div %ld, sqrt %ld wrong of 500,000 each\n", wrong[0], wrong[1], wrong[2], wrong[3]);
+		check(wrong[0] + wrong[1] + wrong[2] + wrong[3] == 0, "add, mul, div and sqrt24 equal the x87's at precision 24");
+	}
+#else
+	printf("against the x87: not an x86 host, not checked\n");
+#endif
+
 	// The cache: the same argument twice, and colliding arguments, give the uncached result.
 	for (int i = 0; i < 5000; ++i)
 	{

@@ -58,8 +58,11 @@
 //   RTS_NATIVE_CLIENT_RAISE=N:WHAT  at frame N (tests of the fatal-signal
 //                             report, FatalSignal.h): a number, that signal
 //                             raised; segv, a write through a null pointer;
-//                             fpe, an integer division by zero; ill, an
-//                             illegal instruction; stack-thread, a stack
+//                             fpe, an integer division by zero (arm64: no
+//                             fault there, so SIGFPE raised after it); ill,
+//                             an illegal instruction (arm64: UDF #0); trap,
+//                             __builtin_trap (UD2's SIGILL on x86, BRK's
+//                             SIGTRAP on arm64); stack-thread, a stack
 //                             overflow on a thread of the shim's CreateThread;
 //                             exit=S, _Exit(S) (no signal: the launcher must
 //                             not call it one)
@@ -132,8 +135,23 @@ void trigger(const std::string &what)
 	if (what == "segv")
 		*s_null = 1;
 	else if (what == "fpe")
+	{
 		std::printf("client: %d\n", s_seven / s_zero);
+#if defined(__aarch64__)
+		// arm64's SDIV gives 0 for a division by zero, no fault: the report
+		// of a raised SIGFPE instead (batch 45).
+		raise(SIGFPE);
+#endif
+	}
 	else if (what == "ill")
+	{
+#if defined(__aarch64__)
+		__asm__ volatile(".inst 0x00000000");	// UDF #0 (__builtin_trap is BRK there: "trap")
+#else
+		__builtin_trap();
+#endif
+	}
+	else if (what == "trap")
 		__builtin_trap();
 	else if (what == "stack-thread")
 	{

@@ -41,6 +41,16 @@ void destroyWindow();
 /// RTS_W3D_FRAME_HIDE_CONTROL_BAR=1 hides the bar first (a negative run: it
 /// must fail).
 int settleUi();
+/// RTS_W3D_TEST_TIME_SCALE (default 1; below 1 is 1): the factor on the W3D
+/// tests' guards of real time (settleUi's limit, the drivers'
+/// framesUntilSeconds but the movie driver's), for a tree run under an
+/// emulator (batch 45: RTS_NATIVE_TEST_TIMEOUT_SCALE sets it). Not on the
+/// movie checks, which time playback against the real clock.
+double testTimeScale();
+/// The user-mode emulator running this process (qemu-user: its
+/// /proc/thread-self/exe is the emulator, /proc/self/exe the program), else
+/// empty (batch 45).
+std::string userModeEmulator();
 /// Logic resumed (after checkFrame).
 void resumeLogic();
 

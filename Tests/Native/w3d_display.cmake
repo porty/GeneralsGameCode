@@ -29,6 +29,10 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
  set(rts_w3d_match_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp:print_suppressions=1")
  set(rts_w3d_client_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
+ # (batch 45) The client scripts' own limits of real time scaled with ctest's (client_smoke.sh, client_signal.sh).
+ if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
+  string(APPEND rts_w3d_client_env ";RTS_W3D_TEST_TIME_SCALE=${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
+ endif()
  # Every variable the W3D engine's tests read (checkMatch's, the frame and
  # menu tests'), pinned per test (batch 39b, Fable's review: an ambient
  # RTS_W3D_MATCH_LOGIC_FRAMES or RTS_W3D_MATCH changed the tests): the ones a
@@ -56,7 +60,10 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # (batch 42) The movies: the driver's intro and movie modes, the player's choice and log.
   RTS_W3D_INTRO RTS_W3D_MOVIE RTS_W3D_MOVIE_GRID RTS_NATIVE_VIDEO RTS_NATIVE_VIDEO_LOG
   # (batch 44) The CRC word dump's every-frame mode and its first frame (Common/CRCWordDump.h).
-  RTS_CRC_DUMP_EVERY_FRAME RTS_CRC_DUMP_FROM)
+  RTS_CRC_DUMP_EVERY_FRAME RTS_CRC_DUMP_FROM
+  # (batch 45) The driver's replay CRC after every logic frame; the tests'
+  # guards of real time multiplied (RTS_NATIVE_TEST_TIMEOUT_SCALE's value).
+  RTS_REPLAY_CRC_EVERY_FRAME RTS_W3D_TEST_TIME_SCALE)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -69,6 +76,10 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
      set(value "${CMAKE_MATCH_1}")
     endif()
    endforeach()
+   if(NOT found AND var STREQUAL "RTS_W3D_TEST_TIME_SCALE" AND NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
+    set(found TRUE)
+    set(value "${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
+   endif()
    if(found)
     list(APPEND mods "${var}=set:${value}")
    else()
@@ -179,7 +190,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # GameSpy's MD5Init and the like preempted libmd's; client_exports.py).
   add_test(NAME native_client_${game}_exports COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/client_exports.py
    $<TARGET_FILE:native_client_${game}>)
-  set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL")
+  set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL"
+   ENVIRONMENT "NM=${CMAKE_NM};READELF=${CMAKE_READELF}")  # the toolchain's: a cross build's client (batch 45)
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
@@ -572,7 +584,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   if(NOT RTS_BUILD_OPTION_ASAN AND NOT RTS_BUILD_OPTION_TSAN)
    list(APPEND signals 11)
    if(game STREQUAL "zh")
-    list(APPEND signals segv fpe ill stack-thread)
+    list(APPEND signals segv fpe ill trap stack-thread)
    endif()
   endif()
   foreach(what ${signals})
@@ -582,7 +594,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_signal.sh ${game} ${CMAKE_BINARY_DIR}
      ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_signal_${tag} ${what})
    set_tests_properties(native_retail_${game}_client_signal_${tag} PROPERTIES TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS retail
-    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor}"
+    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor};RTS_TEST_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}"
     FAIL_REGULAR_EXPRESSION "client_signal.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
   endforeach()
   set(rts_client_variants hidden display)

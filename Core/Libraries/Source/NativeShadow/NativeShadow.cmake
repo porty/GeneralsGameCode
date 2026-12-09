@@ -28,7 +28,8 @@
 # What is shadowed (the reasons in the patches' text):
 #   WWLib/mempool.h     ObjectPoolClass's objects after the block's link pointer
 #   WWLib/buff.cpp      Buffer deletes the char array, not a void *
-#   WWLib/cpudetect.cpp Init_Memory's figures from the system (were 0); a CPU
+#   WWLib/cpudetect.cpp Init_Memory's figures from the system (were 0), also
+#                       without CPUID (arm64, batch 45); a CPU
 #                       signature for the detail level's tests (batch 41c)
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
@@ -57,7 +58,12 @@
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
 #   GameEngine/.../INI/INI.cpp  percentages and colors divided as VC6 (batch 44)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
-#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
+#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s;
+#                       FadeTransition's fade-in frames without a window
+#                       (destroyed mid-transition: null since
+#                       unlinkGameWindow; batch 45)
+#   <game>/.../W3DFileSystem.cpp  GameFileClass's paths formatted within the
+#                       buffer (a long user data path overflowed it; batch 45)
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
 #                       UTF-16 units (Zero Hour's copy has them)
 #   <game>/.../Common/Thing/Thing.cpp, GameEngineDevice/.../BaseHeightMap.cpp,
@@ -105,6 +111,7 @@ set(rts_wwvegas "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/WWVegas")
 rts_shadow_dir(wwlib "${rts_wwvegas}/WWLib" "${rts_shadow_root}/core/WWLib")
 rts_shadow_patch(wwlib mempool.h 1 wwlib-mempool)
 rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-memory)
+rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-memory-nocpuid)
 rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-testcpuid)
 rts_shadow_patch(wwlib cpudetect.cpp 1 wwlib-cpudetect-reclassify)
 rts_shadow_append(wwlib cpudetect.cpp wwlib-cpudetect)
@@ -230,6 +237,16 @@ rts_shadow_patch(w3ddraw W3DTankTruckDraw.cpp 1 w3dtreads-mapper)
 # a warning (batch 37b: the W3D client's test no longer turns that check off).
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
+rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-fade-unlinked-window)
+# GameFileClass::Set_Name (batch 45) formatted the user data, map preview and
+# localized directories into its _MAX_PATH buffer with sprintf: a user data
+# path near 260 characters wrote past it (glibc's _FORTIFY_SOURCE stopped the
+# arm64 build's W3D engine in a test whose run directory is long). Bounded;
+# a truncated path names no file, as strlcat's truncation of the name already.
+rts_shadow_dir(zh_w3dfs "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/zh/devicesrc/W3DDevice/GameClient")
+rts_shadow_patch(zh_w3dfs W3DFileSystem.cpp 5 w3dfilesystem-bounded-path)
+rts_shadow_dir(generals_w3dfs "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/generals/devicesrc/W3DDevice/GameClient")
+rts_shadow_patch(generals_w3dfs W3DFileSystem.cpp 4 w3dfilesystem-bounded-path)
 # GadgetVerticalSliderSystem's float-to-Int conversions (batch 38b): an empty
 # list box's slider has numTicks 0 / 0 = NaN (the options menu), and six
 # conversions of it (two unclamped) are undefined; VC6's __ftol and x86 give

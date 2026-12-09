@@ -7,7 +7,9 @@
 // - abort: raise(SIGABRT): the report (signal, si_code SI_TKILL, the raw
 //   return addresses, the backtrace), the marker file, death by SIGABRT.
 // - segv, fpe, ill: a null write, an integer division by zero, an illegal
-//   instruction (real faults): the si_code and address; gpf: a load from a
+//   instruction (real faults): the si_code and address (arm64: the division
+//   does not fault, SIGFPE is raised; trap: __builtin_trap's BRK, SIGTRAP,
+//   batch 45); gpf: a load from a
 //   non-canonical address (x86-64): SI_KERNEL, no address (39 printed
 //   "at address 0x0").
 // - refault: the null write under ptrace: the SIGSEGV that ends the child
@@ -34,6 +36,8 @@
 //   returns (the loader's lock held): the raw return addresses are written,
 //   the symbol names block, the watchdog ends the process with SIGABRT
 //   (39 blocked forever).
+// Under a user-mode emulator (qemu-user; batch 45) pipe-full, pipe-race and
+// refault are skipped and say so (userModeEmulator).
 // Sanitizer builds handle SIGABRT only (the sanitizers report faults
 // themselves): the fault and stack cases, and malloc-held under
 // AddressSanitizer (its own allocator), are not run there.
@@ -218,8 +222,24 @@ void waitByte(int fd)
 	else if (mode == "segv" || mode == "refault")
 		*s_null = 1;
 	else if (mode == "fpe")
+	{
 		std::printf("%d\n", s_seven / s_zero);
+#if defined(__aarch64__)
+		// arm64's SDIV gives 0 for a division by zero, no fault: no
+		// instruction raises SIGFPE there (floating-point traps are optional
+		// and usually absent). The report of a raised one instead.
+		raise(SIGFPE);
+#endif
+	}
 	else if (mode == "ill")
+	{
+#if defined(__aarch64__)
+		__asm__ volatile(".inst 0x00000000");	// UDF #0 (__builtin_trap is BRK there: "trap")
+#else
+		__builtin_trap();
+#endif
+	}
+	else if (mode == "trap")
 		__builtin_trap();
 	else if (mode == "gpf")
 	{
@@ -382,6 +402,22 @@ Outcome run(const std::string &mode, bool traced = false)
 	return o;
 }
 
+/// A user-mode emulator (qemu-user through binfmt_misc: an arm64 build
+/// tested on an x86-64 host, batch 45) runs this program: it answers
+/// /proc/self/exe with the program, /proc/thread-self/exe is the emulator.
+/// Natively both are the program. Under it three cases cannot be judged:
+/// ptrace (refault) is not emulated, and a write blocked on a full pipe is
+/// not ended by the report's deadline nor by its watchdog (pipe-full,
+/// pipe-race); the x86-64 build run under qemu-x86_64 hangs in the same
+/// two (and fails refault the same way) where the native run passes.
+std::string userModeEmulator()
+{
+	char self[4096] = {}, thread[4096] = {};
+	if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0 || readlink("/proc/thread-self/exe", thread, sizeof(thread) - 1) <= 0)
+		return std::string();
+	return std::strcmp(self, thread) == 0 ? std::string() : std::string(thread);
+}
+
 bool has(const Outcome &o, const char *text)
 {
 	return o.output.find(text) != std::string::npos;
@@ -421,6 +457,11 @@ int main(int argc, char **argv)
 		const Outcome o = run("pipe-closed");
 		check(o.signaled && o.sig == SIGABRT, "pipe-closed: stderr's reader gone, the process still ends with SIGABRT, not SIGPIPE (" + died(o) + ")");
 	}
+	const std::string emulator = userModeEmulator();
+	if (!emulator.empty())
+		std::printf("skip pipe-full, pipe-race, refault: under a user-mode emulator (%s), which neither ends a write blocked "
+			"on a full pipe nor emulates ptrace\n", emulator.c_str());
+	if (emulator.empty())
 	{
 		const Outcome o = run("pipe-full");
 		// The writes give up at half the watchdog's time (poll): the process
@@ -429,6 +470,7 @@ int main(int argc, char **argv)
 			"pipe-full: stderr full and never read, the process ends with SIGABRT before the watchdog's time (" + died(o) + ", "
 				+ std::to_string(o.seconds) + " s)");
 	}
+	if (emulator.empty())
 	{
 		const Outcome o = run("pipe-race");
 		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog - 0.2,
@@ -453,8 +495,14 @@ int main(int argc, char **argv)
 #endif
 #if !defined(SANITIZED)
 	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 1 (SEGV_MAPERR) at address 0x0,");
+#if defined(__aarch64__)
+	reported("fpe", SIGFPE, "probe: fatal signal 8 (SIGFPE), si_code -6 (SI_TKILL), raised by the process itself");
+	reported("ill", SIGILL, "probe: fatal signal 4 (SIGILL), si_code 1 (ILL_ILLOPC) at address 0x");
+	reported("trap", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 1 (TRAP_BRKPT) at address 0x");
+#else
 	reported("fpe", SIGFPE, "si_code 1 (FPE_INTDIV) at address 0x");
 	reported("ill", SIGILL, "probe: fatal signal 4 (SIGILL), si_code ");
+#endif
 #if defined(__x86_64__)
 	{
 		const Outcome o = run("gpf");
@@ -462,6 +510,7 @@ int main(int argc, char **argv)
 			"gpf: a non-canonical address: SI_KERNEL and no address, not \"at address 0x0\" (" + died(o) + ")");
 	}
 #endif
+	if (emulator.empty())
 	{
 		const Outcome o = run("refault", true);
 		check(o.signaled && o.sig == SIGSEGV && o.segvDeliveries == 2 && o.lastSegvCode == SEGV_MAPERR,

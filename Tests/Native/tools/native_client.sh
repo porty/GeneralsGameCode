@@ -43,7 +43,7 @@
 #   --frames N          close the window after N frames (a smoke run)
 #   --screenshot N      the engine's screenshot at frame N (DIR/home/.../Screenshots)
 #   --raise N:WHAT      at frame N the client raises signal WHAT (a number) or
-#                       the fault WHAT (segv, fpe, ill, stack-thread), or
+#                       the fault WHAT (segv, fpe, ill, trap, stack-thread), or
 #                       exits with exit=S (tests of its fatal-signal report
 #                       and of this script's status line, RTS_NATIVE_CLIENT_RAISE)
 #   --hidden            no visible window (SDL's offscreen driver; no display

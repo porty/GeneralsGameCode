@@ -22,7 +22,9 @@
 #   rate, mixed down to at most 2 channels (`-ac`), its sample frames and its
 #   zlib adler32 (from 1); "-" without a sound track.
 # Tests/Native/movie_playback.cpp checks the native player against it
-# (Tests/Native/Data/retail_movies_<game>.tsv). Nothing is written but OUT;
+# (Tests/Native/Data/retail_movies_<game>.tsv; retail_movies_<game>_aarch64.tsv
+# made by this script on aarch64, whose FFmpeg decodes Bink audio otherwise,
+# batch 45). Nothing is written but OUT;
 # the install is only read.
 #
 #   movie_reference.py --grid INSTALL FILE TITLE FRAME COLS ROWS X Y W H TOLERANCE OUT

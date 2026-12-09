@@ -36,7 +36,7 @@ if(TARGET rts_render_backend)
  # calling transcendentals it must fail on.
  add_test(NAME native_render_backend_no_libm
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/render_backend_no_libm.sh $<TARGET_FILE:rts_render_backend> ${CMAKE_CXX_COMPILER})
- set_tests_properties(native_render_backend_no_libm PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
+ set_tests_properties(native_render_backend_no_libm PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
   FAIL_REGULAR_EXPRESSION "render_backend_no_libm: FAIL")
  # The mirror device of the GL tests (render_mirror.h) compares every
  # backend-independent getter across its devices: a lying secondary for each.
@@ -49,7 +49,7 @@ if(TARGET rts_render_backend)
  add_dependencies(native_render_backend_test rts_render_backend_libm_probe)	# built with native_tests
  add_test(NAME native_render_backend_no_libm_self_test
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/render_backend_no_libm.sh $<TARGET_FILE:rts_render_backend_libm_probe> ${CMAKE_CXX_COMPILER})
- set_tests_properties(native_render_backend_no_libm_self_test PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
+ set_tests_properties(native_render_backend_no_libm_self_test PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
   PASS_REGULAR_EXPRESSION "render_backend_no_libm: FAIL: .*acosh asinh atanh .*erf lgamma tgamma")
  # The enumerators and layouts against the D3D8 SDK headers and WW3D2's
  # formats, by a Windows cross compiler (skipped without one).

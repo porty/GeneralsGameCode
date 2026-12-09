@@ -14,6 +14,9 @@ its library, and as the SDK's classes). Checked:
    silently replaces the inline ones).
 
     d3d8_shim_clash.py CXX SHIM_INCLUDE UTILITY_INCLUDE SHIM_WIN32_CPP OUTDIR
+
+NM names the nm to use (default nm; the test sets the toolchain's, CMAKE_NM,
+for a cross build's objects; batch 45).
 """
 
 import os
@@ -45,7 +48,7 @@ def main():
         return r.returncode == 0, obj, r.stderr
 
     def defined(obj):
-        r = subprocess.run(['nm', '--defined-only', '--extern-only', '-P', obj], capture_output=True, text=True, check=True)
+        r = subprocess.run([os.environ.get('NM') or 'nm', '--defined-only', '--extern-only', '-P', obj], capture_output=True, text=True, check=True)
         return {line.split()[0] for line in r.stdout.splitlines() if line.split() and line.split()[1] in 'TtWwVvBbDdRr'}
 
     for first, second in (('<windows.h>', '"Utility/dynlib_compat.h"'), ('"Utility/dynlib_compat.h"', '<windows.h>')):

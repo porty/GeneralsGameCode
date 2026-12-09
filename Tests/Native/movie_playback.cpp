@@ -22,7 +22,8 @@
 //   native_movie_playback_test retail GAME TABLE
 //       every movie of the install (RTS_RETAIL_ZH_DIR / RTS_RETAIL_GENERALS_DIR,
 //       else Steam's default library) against TABLE
-//       (Data/retail_movies_<game>.tsv, tools/movie_reference.py: ffprobe's
+//       (Data/retail_movies_<game>.tsv, or _<processor>.tsv where FFmpeg's
+//       sound decode differs there: aarch64; tools/movie_reference.py: ffprobe's
 //       and ffmpeg's own decode): the header (size, rate, frame count, sound
 //       tracks), every frame decoded in order through the decoder thread to
 //       the last one (the clock a test clock at each frame's time), the

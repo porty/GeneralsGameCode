@@ -33,8 +33,8 @@
 //   watchdog (alarm) ends the process with the original signal when the
 //   report has not finished in time (a lock the backtrace needs held by the
 //   faulting code); the watchdog writes only where that cannot block.
-// - A fault the kernel raised (SIGSEGV, SIGBUS, SIGILL, SIGFPE with a
-//   positive si_code) returns to the faulting instruction with the default
+// - A fault the kernel raised (SIGSEGV, SIGBUS, SIGILL, SIGFPE, on arm64
+//   SIGTRAP, with a positive si_code) returns to the faulting instruction with the default
 //   action restored: it faults again and the process ends with the kernel's
 //   own siginfo (a core dump shows the fault, not a raise from the handler).
 //   A signal sent or raised is raised again with the default action.
@@ -61,7 +61,8 @@
 namespace w3dnative
 {
 
-/// Handlers for SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT that write
+/// Handlers for SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT (on arm64 also
+/// SIGTRAP: __builtin_trap's BRK) that write
 /// "TAG: fatal signal N (SIGNAME) ..." and a backtrace (symbol names where
 /// the executable exports them) to stderr on an alternate stack, then end the
 /// process with the signal. MARKER (when not null or empty): a file the

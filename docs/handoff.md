@@ -55,7 +55,10 @@ Liberation fonts found at run time, the native detail level, the arrow-key
 check made load-independent; on the worktree branch
 `t3/truetype-font-rasterization` from 74ae16ceb), with batch 41b (its review
 fixes by Fable 5.2 and Astra, on `t3/fix-41-reviews`), merged into this
-branch, and batch 41c (the review fixes for 41b, on `t3/fix-41b-reviews`; not merged). Read
+branch, and batch 41c (the review fixes for 41b, on `t3/fix-41b-reviews`; not merged),
+and batch 45 (Linux arm64: built, tested under qemu-user, replays' CRCs
+equal to x86-64's frame by frame; on `t3/linux-arm64-port-replay-crcs` from
+dd7c46d11; not merged; see "Batch 45: Linux arm64" below). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -905,9 +908,230 @@ made first; see "Windows text check" below) identical to 07e0d8ee4, only
 confirm byte-identical XferCRC, RandomValue, wide-char wire, QuotedPrintable
 and Unicode output against the original EA code.
 
+## Batch 45: Linux arm64 (2026-12-09)
+
+Branch `t3/linux-arm64-port-replay-crcs` from dd7c46d11 (not pushed, not
+merged, not reviewed). The native port built, ran and passed its tests for
+aarch64, and plays every retail replay with the same CRCs as x86-64, frame
+by frame. No real arm64 hardware was used: everything arm64 ran under
+qemu-user on this x86-64 host (binfmt), so weak memory ordering was never
+exercised (qemu runs guest threads on an x86 TSO host).
+
+**How it was run.** Cross build in an x86-64 Ubuntu 26.04 container
+(`scripts/linux-arm64/Dockerfile.cross`: Ubuntu's aarch64-linux-gnu-g++
+15.2, the same GCC build as its native arm64 one, and the arm64 libraries
+by multiarch) with `cmake/toolchains/linux-aarch64-cross.cmake`; ctest runs
+the arm64 programs directly through binfmt (the F flag), with no
+`CMAKE_CROSSCOMPILING_EMULATOR` (it would make ctest start "qemu-aarch64",
+whose name the driver's `--run` parent check refuses). bwrap cannot create
+namespaces under qemu-user, so the host's x86-64 bwrap (0.13.1) was mounted
+into the container. A native arm64 userland (an arm64 Ubuntu container,
+everything emulated, configured natively with the preset) built the
+`-O2` tree as well and passed the 8 retail and fatal-signal tests run
+there. Presets: `linux-arm64-release`, `linux-arm64-asan`,
+`linux-arm64-play` (the linux-amd64 ones' options) beside the old
+`linux-arm64-experimental`.
+
+**What broke on arm64, and the fixes** (all native-only; nothing compiles
+differently on Windows):
+
+- Compiling: nothing. The x86-only code (inline asm, CPUID, `_mm`
+  intrinsics, the x87 control word, rdtsc) was already behind `#ifdef`s or
+  native shadows from earlier batches, and `long` / pointer sizes are the
+  same as x86-64's (LP64). GCC on aarch64 warns `-Wstringop-overflow` in
+  `itoa` (string_compat.h, from OpenContain and FirewallHelper): a
+  vectoriser false positive on an 8-byte buffer of small integers; left.
+- Plain `char` is unsigned on aarch64. `Byte` and `Char` are plain `char`
+  (BaseTypes.h) and NameKeyGenerator's hash sign-extends through them, so
+  native builds now compile with `-fsigned-char` on every target
+  (`RTS_NATIVE_SIGNED_CHAR`, default ON, cmake/compilers.cmake, non-Windows
+  only). An arm64 tree without it played the same CRCs (all names ASCII),
+  so it is a guard, not a fix of an observed divergence. `wchar_t` is
+  unsigned there too; nothing observed depends on it.
+- `cpudetect` (WWLib) reads the system's memory only after CPUID: arm64 has
+  none, so the memory was 0 bytes (`native_cpu_detect`; GameLOD's
+  recommendation reads it). A native shadow patch
+  (`wwlib-cpudetect-memory-nocpuid`) calls `Init_Memory` without CPUID too.
+- The fatal-signal report: `__builtin_trap` (and `__debugbreak`) is BRK on
+  arm64, which raises SIGTRAP where x86's UD2 raises SIGILL; SIGTRAP is
+  handled on aarch64 (`TRAP_BRKPT` / `TRAP_TRACE` named). Integer division
+  by zero does not trap on arm64 (SDIV gives 0), so the test's fpe case
+  raises SIGFPE itself there; its ill case is `UDF #0`, and a trap case was
+  added. The pc is read from `uc_mcontext.pc`. The client's fault triggers
+  (`RTS_NATIVE_CLIENT_RAISE`, W3DNativeMain.cpp) the same way: on arm64 its
+  fpe divided by zero and ran on to client_signal.sh's limit, its ill
+  reported SIGTRAP; fpe now raises SIGFPE after the division there (the
+  report says SI_TKILL, raised by the process itself), ill is `UDF #0`,
+  and `native_retail_zh_client_signal_trap` (`__builtin_trap`: SIGTRAP /
+  TRAP_BRKPT on arm64, SIGILL on x86-64) is new on both.
+- swscale's NEON YUV-to-RGB converters round 24-bit RGB differently from its
+  other formats (white 255 as 253; the four formats disagreed by more than
+  1 in a third of a frame's pixels: `native_retail_movie_faults`). On
+  aarch64 the player asks for `SWS_ACCURATE_RND` (MoviePlayback.cpp; x86-64
+  keeps its converters: accurate rounding would change its output).
+- FFmpeg decodes Bink audio differently on arm64 (its float transform:
+  EA_LOGO's s16 adler32 is 0x31fba1ec on arm64 FFmpeg 8.0.1, 0x6e2243d4 on
+  x86-64 8.0.1 and 9.0.2; 0xa51043cf on arm64 with `-cpuflags 0`, so its C
+  code differs too: probably FMA contraction in FFmpeg's own build, GCC's
+  default on aarch64; not checked). Not ours
+  to fix: `Data/retail_movies_<game>_aarch64.tsv`, made by
+  `tools/movie_reference.py` with arm64 FFmpeg, is the arm64 reference
+  (movie_tests.cmake takes `_${CMAKE_SYSTEM_PROCESSOR}.tsv` when it
+  exists); it differs from the x86-64 table only in the audio adler32
+  column, for every movie with sound (Zero Hour 49 of 70, Generals 33 of
+  33). The pictures are identical.
+- Test tools under cross builds: `nm`, `readelf` and `ldd` of the host do
+  not read the target's files. `native_d3d8_shim_clash`,
+  `native_client_*_exports` and `native_render_backend_no_libm*` take the
+  toolchain's (`NM=${CMAKE_NM}`, `READELF=${CMAKE_READELF}`), and
+  client_exports.py lists the libraries with the client's program
+  interpreter (`ld-linux-aarch64.so.1 --list`) when ldd cannot.
+
+**What only the emulator broke** (each checked by running the x86-64 build
+under qemu-x86_64, which fails the same way where the native run passes;
+the tests detect an emulator by `/proc/self/exe` differing from
+`/proc/thread-self/exe` and say so in their output):
+
+- `native_fatal_signal`: pipe-full, pipe-race and refault are skipped
+  (qemu-user does not interrupt a blocked write with the report's alarm, and
+  re-faults differently). The other cases ran.
+- `native_worker_process`: qemu-user runs posix_spawn's `CLONE_VFORK` as a
+  fork, so an exec failure is not reported to the parent; under an emulator
+  the missing executable's worker must end with 127 instead.
+- The driver's `--run` parent check: under binfmt the parent's
+  `/proc/PID/exe` is qemu; it now also accepts a parent that maps the
+  driver's executable (Tests/Native/Headless/engine_main.cpp).
+- Speed: the W3D client's matches over llvmpipe run about ten times slower
+  (a 300 s match took an hour). `RTS_NATIVE_TEST_TIMEOUT_SCALE` (a cache
+  integer, default 1: nothing changes) multiplies every native test's ctest
+  TIMEOUT and, through `RTS_W3D_TEST_TIME_SCALE` (pinned in
+  w3d_display.cmake), the W3D drivers' guards of real time
+  (`w3dframe::testTimeScale`: settleUi's limit, the match, input and
+  display-mode drivers' `framesUntilSeconds`, the movie test's window movie
+  and the menu before it); the arm64 tree used 10. The
+  intro test's logo must draw 20 frames within 10 s of real time: under
+  qemu-aarch64 the first frames take seconds (llvmpipe's shaders compiled
+  by an emulated LLVM; even the sizzle draws 549 of its 1961 frames), so
+  under an emulator those two thresholds are not checked (it says so); the
+  logo must still play to its last frame with its clock. The x86-64 build
+  under qemu-x86_64 draws 94 of 96 and passes them, so this one is the
+  aarch64 emulation's speed, not shown by the x86 cross-check.
+- Not the emulator's nor arm64's: the match test typed the default player
+  name back and expected its whole length, but the name is the machine's
+  and the retail entry holds 11 characters (MAXLEN 12): a container's
+  12-character host name failed it on any architecture. It now expects at
+  most the entry's room.
+
+**Engine bugs the arm64 runs found** (on every platform; native shadows,
+the originals unchanged):
+
+- `native_retail_zh_w3d_display_windowed` crashed (SIGSEGV) on arm64:
+  FadeTransition's `FADETRANSITION_FADE_IN_9` called `m_win->winHide`
+  after the window had been destroyed mid-transition
+  (`GameWindow::~GameWindow` -> `TransitionWindow::unlinkGameWindow` nulls
+  the transition's `m_win`; every other case of every style checks it).
+  The emulator's slow frames made the window's teardown land inside the
+  fade. Shadow patch `transitions-fade-unlinked-window`.
+- `native_retail_zh_engines_agree`'s W3D engine stopped on arm64 with
+  glibc's `*** buffer overflow detected ***` on replay 15-07-24:
+  `GameFileClass::Set_Name` (`<game>/.../W3DFileSystem.cpp`) `sprintf`s the
+  user data folder (under the run's root, whose path the test makes 191
+  characters long) into its `_MAX_PATH` (260) `m_filePath` when a texture
+  is not found in the data (a road texture here). Ubuntu's GCC defines
+  `_FORTIFY_SOURCE=3` at -O2 and the host's Arch GCC does not, so only the
+  arm64 (Ubuntu cross) tree checked it; on x86-64 the write ran on into
+  the adjacent `m_filename` silently, inside the object, where ASan does
+  not look (a 359-character root under the x86-64 ASan tree reported
+  nothing). Shadow patch `w3dfilesystem-bounded-path` (both games): every
+  `sprintf(m_filePath, ...)` there is an `snprintf` bounded by the buffer;
+  a truncated path names no file, as strlcat's truncation of the name
+  already did. Found by an `LD_PRELOAD` probe printing the backtrace on
+  SIGABRT (gdb's stub under qemu-user did not stop, and no core survived);
+  `build/a45-runs/fortify/long.sh` reproduces it (60 frames, a 191-character
+  root). A root that long still loses the screenshots (their path is
+  `_MAX_PATH` too, as on Windows); not changed.
+
+**Replay CRCs across architectures.** Identical. The headless driver
+prints the CRC after every logic frame with `RTS_REPLAY_CRC_EVERY_FRAME=1`
+(pinned in w3d_display.cmake's environment list); both flatten replays and
+every Windows replay of both games (`GeneralsReplays`, Zero Hour 1.04 and
+Generals 1.08) were played with it on the arm64 -O2 tree and the x86-64 -O2
+tree: 18 replays (2 flatten, 10 Zero Hour, 6 Generals), 807,400 logic
+frames, every CRC the same on both, in order (`build/a45-runs/crc_cmp.sh`
+compared the `crc-every:` and summary lines). The Windows recordings
+mismatch their VC6 CRCs natively (known: retail_windows_replays.sh), and
+the two architectures keep agreeing frame by frame after that mismatch to
+the replays' ends. The coverage tests' `.crc` files (Zero Hour 17 files,
+351 lines; Generals 14, 289) and the skirmishes match x86-64's too, also
+in an arm64 tree built with unsigned `char`. Nothing had to change for it:
+`-ffp-contract=off` was already set for every non-MSVC build
+(cmake/compilers.cmake), and the retail-compatible math (glibc's double
+functions rounded to float) gave the same results on both in every frame
+played; glibc does not promise that for every input (x86-64 glibc picks FMA
+variants of some functions at run time), so a replay outside this set could
+still differ.
+
+**Tests.** `ctest_matrix.sh -j 4 --long`: the arm64
+-O2 tree (cross, under qemu-user, `-DRTS_NATIVE_TEST_TIMEOUT_SCALE=10`)
+244 tests, 241 passed and 3 failed at 3db503b14 (11 h 8 min): the two shadow
+tests' UBSan probes could not start (the cross image lacked the arm64
+`libubsan.so.1` on the loader's path: `libubsan1:arm64` added to
+Dockerfile.cross) and `generals_w3d_movie`'s window movie (800 Bink frames,
+every one decoded) did not reach its end within 120 s of emulated real
+time (that wait scaled: bfc8af8a5); those three rerun at bfc8af8a5 passed
+(with `zh_w3d_movie`), so 244 of 244. x86-64 GCC -O2 244 of 244 and GCC
+ASan+UBSan 232 of 232 (`-j 3`) at 3db503b14, and both trees' movie and
+shadow tests again at bfc8af8a5 (5 of 5 each); 0 skipped anywhere. The skips under the emulator, each printed by the test
+and each failing the same way for the x86-64 build under qemu-x86_64
+(except the intro logo's thresholds, see above): fatal_signal's pipe-full,
+pipe-race and refault; worker_process's failed start (checked as exit 127
+instead); the intro logo's 20 drawn frames and 10 s. Two earlier arm64 runs
+were stopped: the first at the W3D tests (their ctest limits, 1x), the
+second when the match test's 1800 s guard of real time and its typed name
+failed (the name: a 12-character container host name, a test bug on any
+architecture, fixed). A third was stopped after 172 tests (171 passed;
+`w3d_display_windowed`, the FadeTransition crash above, failed) once the
+fortify stop in `engines_agree` was understood, so that the last run is of
+the final code. The arm64 native userland (an arm64 container,
+everything emulated) passed the 8 tests run there (cpu_detect,
+headless_engine, fatal_signal, both games' skirmish and replay, a flatten
+replay).
+
+**Windows text.** `-E -P` of all 2035 units of both MinGW trees
+(build/b23-mingw, build/b14-mingw-rel of the main checkout) identical to
+dd7c46d11 (a `git archive` base snapshot and this worktree swapped into
+their compile commands, `__TIME__` / `__DATE__` fixed): 0 differ in either.
+Every change is in non-Windows CMake branches, native-only files, a
+native shadow patch or Tests/Native, which the Windows trees do not
+compile. The full check ran mid-batch (after 5e8fde6a5); every file
+changed since 5e8fde6a5 (shadow patches, NativeShadow.cmake,
+MoviePlayback.cpp, W3DNativeMain.cpp, Tests/Native, the Dockerfile) was
+looked up in both trees' compile commands: none is compiled there.
+
+**macOS arm64** (no Mac here; by reading the code): no bwrap, so the
+retail tests skip unless `RTS_HEADLESS_ISOLATION=off`; the driver's `--run`
+check, the emulator probe and several tests read `/proc`; the fatal-signal
+report's backtrace and pc are glibc / Linux only (macOS would want
+`uc_mcontext->__ss.__pc` and its own backtrace); GLWindow.cpp (the shim's
+window) does not set `SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG`, which
+GLDevice.cpp sets on `__APPLE__` and macOS needs for a 3.3 core context;
+`_NSGetArgv` and the other `__APPLE__` paths have still never compiled;
+the macOS presets build no client; SDL3, OpenAL Soft and FFmpeg would come
+from Homebrew. Apple's clang keeps `char` signed on arm64 and
+`-ffp-contract` defaults to `on` there, so the same flags apply.
+
+**Not done.** No ASan or TSan tree for arm64 (the preset exists; ASan
+under qemu-user was not tried). No real arm64 machine, so no weak memory
+ordering, no real GPU and no timing. The packaging scripts are still
+amd64-only (`scripts/packaging/build-linux.sh` builds `linux-amd64-play`,
+the deb's `Architecture: amd64`).
+
 ## What has NOT been verified (be honest about this)
 
-- Anything on macOS or Linux arm64 beyond header probes and cross-compiles
+- Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
+  ran the whole matrix under qemu-user on x86-64 (no weak memory ordering,
+  no GPU, no timing; see "Batch 45: Linux arm64").
+- Anything on macOS beyond header probes and cross-compiles
   (the macOS fixes were made by inspection; `_NSGetArgv`, `CLOCK_MONOTONIC`
   fallback, no-`LINK_GROUP` path, libc++ float `from_chars` fallback have never
   been compiled on a Mac). The CI jobs in `.github/workflows/linux-foundation.yml`
@@ -1021,7 +1245,10 @@ resets `RTS_BUILD_GENERALS` to the preset's OFF.
 
 Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-amd64-tsan`, `linux-amd64-release` (a genuine -O2 build),
-`linux-arm64-experimental`, `macos-arm64-experimental` and
+`linux-arm64-release`, `linux-arm64-asan`, `linux-arm64-play` and
+`linux-arm64-experimental` (batch 45: the -O2 one built by
+`cmake/toolchains/linux-aarch64-cross.cmake` and tested under qemu-user,
+`scripts/linux-arm64/Dockerfile.cross`), `macos-arm64-experimental` and
 `macos-x86_64-experimental` (never run), `mingw-w64-i686*`, `vc6*`. The batch
 matrix uses those presets with `-DRTS_BUILD_GENERALS=ON
 -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
@@ -1232,7 +1459,10 @@ estimates) are still the best starting scope. Reasonable ordering:
    getCRC's markers) would name the first differing word directly.
 3. Save/load over retail data.
 4. Delete the duplicated terrain height code.
-5. Run the macOS and arm64 jobs (or a Mac / arm64 box) and fix what breaks.
+5. Run the macOS jobs (or a Mac) and fix what breaks (batch 45's record
+   lists what macOS arm64 still needs). Linux arm64 passed under qemu-user
+   (batch 45); still to do there: a real arm64 machine (weak memory
+   ordering, a GPU, timing), an ASan / TSan arm64 tree, arm64 packages.
 6. Phase 1 proper, from batch 26: (a) a native client entry point (WinMain's
    role) creating SDL3Window, SDL3Keyboard/Mouse and OpenALAudioManager, then
    a run with a real display, sound card and an input method; (b) the game's

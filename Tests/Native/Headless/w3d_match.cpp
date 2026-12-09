@@ -281,9 +281,10 @@ void frames(int n)
 template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds, int *taken = nullptr)
 {
 	const auto start = std::chrono::steady_clock::now();
+	const double limit = seconds * w3dframe::testTimeScale();
 	int n = 0;
 	while (!cond() && !TheGameEngine->getQuitting()
-		&& std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds)
+		&& std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < limit)
 		frames(1), ++n;
 	if (taken)
 		*taken = n;
@@ -855,7 +856,15 @@ bool startSkirmish(int &waited)
 				ascii += char(original.getCharAt(i));
 		erase();
 		type(ascii.empty() ? std::string("Player") : ascii);
-		check(GadgetTextEntryGetText(entry).getLength() == Int(ascii.empty() ? 6 : ascii.size()), "the player's name typed back");
+		// Typing stops at the entry's room (MAXLEN less the terminator: 11
+		// characters; the default name, the machine's, can be longer: a
+		// container's 12-character host name, batch 45).
+		const EntryData *entryData = static_cast<const EntryData *>(entry->winGetUserData());
+		const Int room = entryData ? entryData->maxTextLen - 1 : 0;
+		const Int expected = std::min<Int>(Int(ascii.empty() ? 6 : ascii.size()), room);
+		check(GadgetTextEntryGetText(entry).getLength() == expected,
+			fmt("the player's name typed back (%d of %d character(s); the entry holds %d)", GadgetTextEntryGetText(entry).getLength(),
+				Int(ascii.empty() ? 6 : ascii.size()), room));
 	}
 	if (!chooseSetup())
 		return false;

@@ -6,7 +6,9 @@ loaded into the process).
 
     client_exports.py CLIENT
 
-Checks, with nm and ldd:
+Checks, with nm, readelf and ldd (NM and READELF name the first two: the test
+sets the toolchain's, for a cross build's client; batch 45; without an ldd
+for the client's architecture, its program interpreter's --list):
 1. Every symbol the client exports (its dynamic symbol table, defined) is a
    C++ name ("_Z...") or glibc's _IO_stdin_used (client_exports.map).
 2. The engine's functions the fatal-signal report names are exported
@@ -27,10 +29,12 @@ if len(sys.argv) != 2:
     print('usage: client_exports.py CLIENT')
     sys.exit(2)
 client = sys.argv[1]
+NM = os.environ.get('NM') or 'nm'
+READELF = os.environ.get('READELF') or 'readelf'
 
 
 def dynamic_symbols(path):
-    out = subprocess.run(['nm', '-D', '--defined-only', path], capture_output=True, text=True)
+    out = subprocess.run([NM, '-D', '--defined-only', path], capture_output=True, text=True)
     symbols = {}
     for line in out.stdout.splitlines():
         parts = line.split()
@@ -53,14 +57,14 @@ exported = dynamic_symbols(client)
 # functions the engine replaces (GameMemory.cpp's operator new / delete: a
 # replacement the language provides for, meant for the whole program).
 copies = set()
-relocations = subprocess.run(['readelf', '-rW', client], capture_output=True, text=True)
+relocations = subprocess.run([READELF, '-rW', client], capture_output=True, text=True)
 for line in relocations.stdout.splitlines():
     parts = line.split()
     if len(parts) >= 5 and parts[2].endswith('_COPY'):
         copies.add(parts[4].split('@')[0])
 # (Aliases at a copy's address are the copy: environ of __environ.)
 addresses = {}
-for line in subprocess.run(['nm', '-D', '--defined-only', client], capture_output=True, text=True).stdout.splitlines():
+for line in subprocess.run([NM, '-D', '--defined-only', client], capture_output=True, text=True).stdout.splitlines():
     parts = line.split()
     if len(parts) == 3:
         addresses.setdefault(parts[0], set()).add(parts[2].split('@')[0])
@@ -82,13 +86,24 @@ for name, mangled in (('GameMain', '_Z8GameMainv'), ('GameEngine::execute', '_ZN
 
 libraries = set()
 ldd = subprocess.run(['ldd', client], capture_output=True, text=True)
+if ldd.returncode != 0 or '=>' not in ldd.stdout:
+    # The host's ldd knows only its own architecture's loaders (a cross build's
+    # client run by binfmt emulation: "not a dynamic executable"); the
+    # client's own program interpreter lists the same closure.
+    interp = re.search(r'program interpreter: (/\S+)\]', subprocess.run([READELF, '-lW', client], capture_output=True, text=True).stdout)
+    if interp:
+        ldd = subprocess.run([interp.group(1), '--list', client], capture_output=True, text=True)
+library_dirs = ['/usr/lib', '/usr/lib64', '/usr/lib/x86_64-linux-gnu', '/lib/x86_64-linux-gnu']
 for line in ldd.stdout.splitlines():
     m = re.search(r'=>\s*(/\S+)', line) or re.match(r'\s*(/\S+)', line)
     if m and os.path.exists(m.group(1)):
         libraries.add(os.path.realpath(m.group(1)))
+        if os.path.dirname(m.group(1)) not in library_dirs:
+            library_dirs.append(os.path.dirname(m.group(1)))  # the client's architecture's (aarch64-linux-gnu)
+check(len(libraries) > 0, 'the client\'s shared libraries are listed (%d)' % len(libraries))
 for pattern in ('libmd.so*', 'libbsd.so*', 'libz.so*', 'libGLX_mesa.so*', 'libEGL_mesa.so*', 'libgallium*.so*', 'libSDL3.so*',
                 'libopenal.so*', 'libLLVM*.so*', 'libGLdispatch.so*'):
-    for d in ('/usr/lib', '/usr/lib64', '/usr/lib/x86_64-linux-gnu', '/lib/x86_64-linux-gnu'):
+    for d in library_dirs:
         for path in glob.glob(os.path.join(d, pattern)):
             libraries.add(os.path.realpath(path))
 strong = set('TDBRtdbr')

@@ -49,6 +49,10 @@ log=$run/client.log
 # --die-with-parent takes the client down with the launcher.
 limit=300
 [ "$audio" = intro ] && limit=900
+# Times RTS_W3D_TEST_TIME_SCALE (an emulated tree: RTS_NATIVE_TEST_TIMEOUT_SCALE; batch 45).
+scale=${RTS_W3D_TEST_TIME_SCALE:-1}
+case $scale in ''|*[!0-9]*|0) scale=1 ;; esac
+limit=$((limit * scale))
 timeout $limit sh "$here/tools/native_client.sh" "$@" "$build" > "$log" 2>&1
 status=$?
 [ $status -eq 124 ] && echo "client_smoke.sh: FAIL the client did not quit within $limit s"

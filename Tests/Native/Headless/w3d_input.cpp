@@ -309,8 +309,9 @@ template <typename Cond> bool framesUntil(Cond cond, int max, int *taken = nullp
 template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds, int *taken = nullptr)
 {
 	const auto start = std::chrono::steady_clock::now();
+	const double limit = seconds * w3dframe::testTimeScale();
 	int n = 0;
-	while (!cond() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds)
+	while (!cond() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < limit)
 		frames(1), ++n;
 	if (taken)
 		*taken = n;

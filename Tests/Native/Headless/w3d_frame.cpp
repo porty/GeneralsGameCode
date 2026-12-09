@@ -572,6 +572,20 @@ double envNumber(const char *name, double fallback)
 
 } // namespace
 
+double testTimeScale()
+{
+	const double scale = envNumber("RTS_W3D_TEST_TIME_SCALE", 1.0);
+	return scale > 1.0 ? scale : 1.0;
+}
+
+std::string userModeEmulator()
+{
+	char self[4096] = {}, thread[4096] = {};
+	if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0 || readlink("/proc/thread-self/exe", thread, sizeof(thread) - 1) <= 0)
+		return std::string();
+	return std::strcmp(self, thread) == 0 ? std::string() : std::string(thread);
+}
+
 bool createWindow(std::string &why)
 {
 	// Unless RTS_W3D_ANY_DRIVER: SDL's offscreen driver and Mesa's llvmpipe,
@@ -686,7 +700,7 @@ int settleUi()
 		s_paused = true;
 	}
 	const UnsignedInt logicFrame = TheGameLogic ? TheGameLogic->getFrame() : 0;
-	const double limitSeconds = envNumber("RTS_W3D_UI_WAIT_SECONDS", 120.0);
+	const double limitSeconds = envNumber("RTS_W3D_UI_WAIT_SECONDS", 120.0) * testTimeScale();
 	const int limitFrames = int(envNumber("RTS_W3D_UI_WAIT_FRAMES", 20000.0));
 	const auto start = std::chrono::steady_clock::now();
 	std::string state;

@@ -6,11 +6,11 @@
 # frame), not failed, as long as it comes no earlier than the replay's committed
 # baseline (retail_windows_replays_<game>.txt, retail_mismatch_baseline.sh;
 # RTS_WINDOWS_REPLAY_BASELINE overrides the file): an earlier first mismatch, or
-# a replay without a baseline, fails. That baseline is each replay's first
-# recorded check itself (the earliest frame a mismatch can be seen), so it
-# cannot catch a change before that check; the native CRCs of frames 0, 100
-# and 200 are pinned too (retail_windows_replays_<game>_crcs.txt,
-# retail_crc_pins.sh; RTS_WINDOWS_REPLAY_CRC_PINS overrides the file), and any
+# a replay without a baseline, fails. Until batch 44 that baseline was each
+# replay's first recorded check itself (the earliest frame a mismatch can be
+# seen); since, most replays match the recording for thousands of frames. The
+# native CRCs of frames 0, 100 and 200 are pinned too
+# (retail_windows_replays_<game>_crcs.txt, retail_crc_pins.sh; RTS_WINDOWS_REPLAY_CRC_PINS overrides the file), and any
 # difference fails; the values observed are written to crc_pins_observed.txt
 # in the output directory, in that file's format. A crash, a sanitizer report, an unexpected
 # assertion (before the mismatch) or a playback that stops early without a

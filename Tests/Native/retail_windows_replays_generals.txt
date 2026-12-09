@@ -11,10 +11,21 @@
 # replays as they are (it would on a replay whose first check passed). A
 # change of the native simulation before the first check is caught by the
 # pinned CRCs instead (retail_windows_replays_generals_crcs.txt).
+# Batch 44 (2026-12-09): the native build now computes the VC6 build's
+# float expressions (native shadows, Lib/VC6Expr.h, Lib/VC6CrtMath.h; a VC6
+# build under Wine compared word by word, docs/headless-milestone.md, batch
+# 44), and the first mismatches moved from each replay's first check to
+# the frames below, measured in GCC -O2; the same in Clang -O2 (all) and
+# GCC -O0 (366648 and Kana).
+# The gate now fires on a regression of the simulation before these frames.
+# Where a frame equals the VC6 build's own first mismatch under Wine
+# (CW_050307 5612), that build mismatches there too:
+# matching further needs what the retail exe does, not this source built
+# by VC6. Batch 24's note above (the gate cannot fire) no longer holds.
 # Format: FRAME FILE NAME.
-112 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
-112 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
-166 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
-112 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
-112 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
-112 CW_050307_OoE_Silver_CvC_awesome.rep
+4912 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
+4912 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+2630 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
+2128 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
+2032 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
+5612 CW_050307_OoE_Silver_CvC_awesome.rep

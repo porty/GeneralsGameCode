@@ -14,34 +14,42 @@
 # the headless terrain visual now lowers the ground under a structure placed
 # before frame 100 (TerrainLogic::flattenTerrain), as the W3D engine does;
 # native_w3d_engine gives these values too. The first mismatch is unchanged.
+# Batch 44 (2026-12-09) changed every pin (frame 0 included: INI's
+# percentages and colors, the terrain's heights and normals): the native
+# build now evaluates the logic's float expressions as the VC6 build does
+# (native shadows; headless-milestone.md, batch 44), and these frames now
+# match the recordings' checks (all replays but Kana's agree with the first
+# recorded check). Measured in GCC -O2; the same in Clang -O2 (all) and
+# GCC -O0 (ZH 366648 and Kana). The
+# first-mismatch baseline is no longer each replay's first check either.
 # Format: FRAME CRC FILE NAME.
-0 0xB9805CBB 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
-100 0xEEE4775F 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
-200 0xF8B3EC45 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
-0 0xA1DC627A 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
-100 0xD9C721A5 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
-200 0x3E195090 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
-0 0xEB51F4CA 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
-100 0x1139CD34 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
-200 0xCE266E7F 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
-0 0x0F2F2E9B 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
-100 0x70F7A91A 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
-200 0x8B426CF9 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
-0 0xE8385A97 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
-100 0x072A3BB4 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
-200 0xCAE7220C 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
-0 0x041B0F6D 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
-100 0x7B70054D 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
-200 0x0AB559D1 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
-0 0x76B93B12 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
-100 0x93513B91 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
-200 0x916139DD 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
-0 0xA649C902 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
-100 0x77637EAB 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
-200 0x1363E24B 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
-0 0xC779E86B 366648.rep
-100 0x0499BFC7 366648.rep
-200 0x529C6D8F 366648.rep
-0 0x8E83E5F7 !Golden Replay #1.rep
-100 0x871365BE !Golden Replay #1.rep
-200 0x0AF6182C !Golden Replay #1.rep
+0 0x88673EBC 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+100 0x4980E3E5 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+200 0xEA16712F 00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+0 0xD9213171 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+100 0xD8A198C0 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+200 0xE09B7568 00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep
+0 0xE7FDC4FD 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+100 0x6CA04683 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+200 0x36BD92D4 00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep
+0 0xD18E493B 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+100 0x3C95AE7A 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+200 0x72D45278 05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep
+0 0x6119C8B0 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+100 0xBA58E1BA 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+200 0x20B14E00 11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep
+0 0xEE9964F6 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+100 0x2565A42E 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+200 0x674C5C3F 12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep
+0 0x4CF06AF8 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+100 0x389C2514 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+200 0xD226EDA9 15-07-24_2v2v2_Emkill_haker_HardAI_HardAI_HardAI_HardAI.rep
+0 0xD87E4FDC 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+100 0x6B22F37E 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+200 0xE3F0961A 18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep
+0 0x75994115 366648.rep
+100 0x659E2F68 366648.rep
+200 0x9196E16B 366648.rep
+0 0xD13AFD80 !Golden Replay #1.rep
+100 0xD95AD196 !Golden Replay #1.rep
+200 0x55DC747D !Golden Replay #1.rep

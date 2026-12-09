@@ -6,7 +6,9 @@
 # compiler is for the tests that compile Windows code (d3d8_shim, the ODR
 # checks). bwrap cannot create namespaces under qemu-user, so mount the
 # host's x86-64 bwrap into the container ahead of this one (the retail tests'
-# isolation; RTS_HEADLESS_ISOLATION=off runs them without).
+# isolation; RTS_HEADLESS_ISOLATION=off runs them without). libubsan1:arm64: the
+# shadow tests run UBSan probes they compile (the cross package's copy, under
+# /usr/aarch64-linux-gnu, is not on the arm64 loader's path).
 #
 #   docker build -t ggc-arm64-cross:26.04 -f scripts/linux-arm64/Dockerfile.cross scripts/linux-arm64
 #   cmake --preset linux-arm64-release -B build/xrel -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/linux-aarch64-cross.cmake \
@@ -24,4 +26,5 @@ RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.l
   libavformat-dev:arm64 libavcodec-dev:arm64 libavutil-dev:arm64 libswscale-dev:arm64 libswresample-dev:arm64 libfreetype-dev:arm64 \
   g++-mingw-w64-i686 bubblewrap procps gdb-multiarch fonts-liberation fonts-liberation2 \
   libgl1-mesa-dri:arm64 libegl-mesa0:arm64 libglx-mesa0:arm64 mesa-libgallium:arm64 libopenal1:arm64 \
+  libubsan1:arm64 \
  && rm -rf /var/lib/apt/lists/*

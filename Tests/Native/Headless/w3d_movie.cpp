@@ -493,7 +493,7 @@ int checkMovies()
 		SDL_PushEvent(&m);
 		const bool settled = framesUntilSeconds([] {
 			return menuUp() && TheShell->isAnimFinished() && (!TheTransitionHandler || TheTransitionHandler->isFinished());
-		}, 120.0);
+		}, 120.0 * w3dframe::testTimeScale());
 		check(settled, "the main menu is up and settled");
 	}
 	// A plain window of the menu's size, on top, playing the movie as the
@@ -509,12 +509,15 @@ int checkMovies()
 	videos.playMovie(win, AsciiString(title.c_str()), WINDOW_PLAY_MOVIE_SHOW_LAST_FRAME);
 	const NativeVideoRecord *open = lastRecord(title.c_str(), false);
 	check(open && open->opened, fmt("%s opens for the window (%s)", title.c_str(), open ? open->path.c_str() : "not opened"));
+	// (Scaled for an emulated tree: Bink decodes every frame, the late ones
+	// skipped too, and Generals' TrainingCampaign has 800; under qemu-aarch64
+	// they take longer than 120 s.)
 	const auto start = std::chrono::steady_clock::now();
 	int taken = 0;
 	const bool paused = framesUntilSeconds([&] {
 		videos.update();
 		return videos.getWinState(win) == WINDOW_VIDEO_STATE_PAUSE;
-	}, 120.0, &taken);
+	}, 120.0 * w3dframe::testTimeScale(), &taken);
 	const double took = secondsSince(start);
 	check(paused, fmt("it plays to its last frame and pauses there (%d engine frames, %.1f s)", taken, took));
 	// The window's pixels steady (no fade of the screen still running): two

@@ -129,7 +129,13 @@ const wchar_t kWindowText[] = L"25 characters and then some more of them";
 // and the text styles read their text from it), as the client's windows do.
 class TestWindow : public GameWindow
 {
+	// Its own pool (a name the pool table does not know needs its sizes);
+	// the sanitizer trees have no pools (DISABLE_GAMEMEMORY).
+#ifdef DISABLE_GAMEMEMORY
+	MEMORY_POOL_GLUE_WITH_USERLOOKUP_CREATE(TestWindow, "TestWindow")
+#else
 	MEMORY_POOL_GLUE_WITH_EXPLICIT_CREATE(TestWindow, "TestWindow", 32, 32)
+#endif
 public:
 	virtual void winDrawBorder() override {}
 };
@@ -146,7 +152,10 @@ public:
 // and static text (the text styles type it out or count up to it).
 GameWindow *makeWindow(const char *name, const wchar_t *text)
 {
-	GameWindow *win = TheWindowManager->winCreate(nullptr, WIN_STATUS_ENABLED, 40, 30, 200, 40, nullptr, nullptr);
+	// A text window gets static text's system function, which frees its text
+	// when the window is destroyed (GameWindow's destructor asserts that).
+	GameWindow *win = TheWindowManager->winCreate(nullptr, WIN_STATUS_ENABLED, 40, 30, 200, 40,
+		text != nullptr ? GadgetStaticTextSystem : nullptr, nullptr);
 	win->winSetWindowId(TheNameKeyGenerator->nameToKey(name));
 	win->winGetInstanceData()->m_decoratedNameString = name;
 	if (text != nullptr)

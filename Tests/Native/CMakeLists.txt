@@ -1,4 +1,15 @@
 find_package(Threads REQUIRED)
+# RTS_NATIVE_TEST_TIMEOUT_SCALE (batch 45): for a tree whose executables run
+# under an emulator (an arm64 build tested through qemu-user on x86-64, where
+# the W3D client's matches over llvmpipe take ten times as long). Every
+# TIMEOUT of this directory is multiplied by it (at the end of this file), and
+# the W3D tests' own guards of real time by RTS_W3D_TEST_TIME_SCALE, which
+# w3d_display.cmake sets to it (Headless/w3d_frame.h, testTimeScale). 1: nothing
+# changes.
+set(RTS_NATIVE_TEST_TIMEOUT_SCALE "1" CACHE STRING "Native tests: factor applied to every TIMEOUT and the W3D tests' time guards (an emulated target)")
+if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "RTS_NATIVE_TEST_TIMEOUT_SCALE must be a positive integer (got '${RTS_NATIVE_TEST_TIMEOUT_SCALE}')")
+endif()
 add_executable(native_foundation_test foundation.cpp)
 rts_export_debug_symbols(native_foundation_test) # stack test names an application frame
 target_link_libraries(native_foundation_test PRIVATE
@@ -241,15 +252,8 @@ add_custom_target(native_engine_compile_coverage
     COMMENT "Measuring native compile coverage of the Zero Hour game sources")
 
 # Every test of this directory with a TIMEOUT gets it multiplied by
-# RTS_NATIVE_TEST_TIMEOUT_SCALE (batch 45): a tree whose executables run
-# under an emulator (an arm64 build tested through qemu-user on x86-64, where
-# the W3D client's matches over llvmpipe take ten times as long) keeps the
-# limits' proportions. Tests without one take ctest's default (--timeout).
-# Only the limits ctest enforces: the tests' own deadlines are unchanged.
-set(RTS_NATIVE_TEST_TIMEOUT_SCALE "1" CACHE STRING "Native tests: factor applied to every TIMEOUT (an emulated target)")
-if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR "RTS_NATIVE_TEST_TIMEOUT_SCALE must be a positive integer (got '${RTS_NATIVE_TEST_TIMEOUT_SCALE}')")
-endif()
+# RTS_NATIVE_TEST_TIMEOUT_SCALE (defined at the top; batch 45). Tests without
+# one take ctest's default (--timeout).
 if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
     get_property(rts_native_scaled_tests DIRECTORY PROPERTY TESTS)
     foreach(rts_test IN LISTS rts_native_scaled_tests)

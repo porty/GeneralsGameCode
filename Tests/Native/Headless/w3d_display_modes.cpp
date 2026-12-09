@@ -131,7 +131,8 @@ void frames(int n)
 template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds)
 {
 	const auto start = std::chrono::steady_clock::now();
-	while (!cond() && !TheGameEngine->getQuitting() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds)
+	const double limit = seconds * w3dframe::testTimeScale();
+	while (!cond() && !TheGameEngine->getQuitting() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < limit)
 		frames(1);
 	return cond();
 }

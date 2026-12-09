@@ -55,8 +55,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   RTS_NATIVE_FULLSCREEN_SCALE RTS_W3D_TEST_DESKTOP_MODE RTS_W3D_DISPLAY_EXPECT_MODES
   # (batch 42) The movies: the driver's intro and movie modes, the player's choice and log.
   RTS_W3D_INTRO RTS_W3D_MOVIE RTS_W3D_MOVIE_GRID RTS_NATIVE_VIDEO RTS_NATIVE_VIDEO_LOG
-  # (batch 45) The driver's replay CRC after every logic frame.
-  RTS_REPLAY_CRC_EVERY_FRAME)
+  # (batch 45) The driver's replay CRC after every logic frame; the tests'
+  # guards of real time multiplied (RTS_NATIVE_TEST_TIMEOUT_SCALE's value).
+  RTS_REPLAY_CRC_EVERY_FRAME RTS_W3D_TEST_TIME_SCALE)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -69,6 +70,10 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
      set(value "${CMAKE_MATCH_1}")
     endif()
    endforeach()
+   if(NOT found AND var STREQUAL "RTS_W3D_TEST_TIME_SCALE" AND NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
+    set(found TRUE)
+    set(value "${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
+   endif()
    if(found)
     list(APPEND mods "${var}=set:${value}")
    else()

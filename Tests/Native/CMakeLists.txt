@@ -239,3 +239,24 @@ add_custom_target(native_engine_compile_coverage
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     USES_TERMINAL
     COMMENT "Measuring native compile coverage of the Zero Hour game sources")
+
+# Every test of this directory with a TIMEOUT gets it multiplied by
+# RTS_NATIVE_TEST_TIMEOUT_SCALE (batch 45): a tree whose executables run
+# under an emulator (an arm64 build tested through qemu-user on x86-64, where
+# the W3D client's matches over llvmpipe take ten times as long) keeps the
+# limits' proportions. Tests without one take ctest's default (--timeout).
+# Only the limits ctest enforces: the tests' own deadlines are unchanged.
+set(RTS_NATIVE_TEST_TIMEOUT_SCALE "1" CACHE STRING "Native tests: factor applied to every TIMEOUT (an emulated target)")
+if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "RTS_NATIVE_TEST_TIMEOUT_SCALE must be a positive integer (got '${RTS_NATIVE_TEST_TIMEOUT_SCALE}')")
+endif()
+if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
+    get_property(rts_native_scaled_tests DIRECTORY PROPERTY TESTS)
+    foreach(rts_test IN LISTS rts_native_scaled_tests)
+        get_test_property(${rts_test} TIMEOUT rts_test_timeout)
+        if(rts_test_timeout)
+            math(EXPR rts_test_timeout "${rts_test_timeout} * ${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
+            set_tests_properties(${rts_test} PROPERTIES TIMEOUT ${rts_test_timeout})
+        endif()
+    endforeach()
+endif()

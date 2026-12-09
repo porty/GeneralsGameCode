@@ -1,0 +1,27 @@
+# The linux-arm64 cross environment of batch 45 (docs/handoff.md, "Batch 45"):
+# Ubuntu's aarch64-linux-gnu-g++ (the same GCC build as Ubuntu's native arm64
+# one) and every library the native port links, for arm64 by multiarch; the
+# arm64 test programs run through the host's binfmt qemu-user (registered
+# with the F flag: qemu-user-static / qemu-user-binfmt). The x86-64 MinGW
+# compiler is for the tests that compile Windows code (d3d8_shim, the ODR
+# checks). bwrap cannot create namespaces under qemu-user, so mount the
+# host's x86-64 bwrap into the container ahead of this one (the retail tests'
+# isolation; RTS_HEADLESS_ISOLATION=off runs them without).
+#
+#   docker build -t ggc-arm64-cross:26.04 -f scripts/linux-arm64/Dockerfile.cross scripts/linux-arm64
+#   cmake --preset linux-arm64-release -B build/xrel -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/linux-aarch64-cross.cmake \
+#     -DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON -DRTS_BUILD_RENDER_BACKEND=ON \
+#     -DRTS_BUILD_RENDER_BACKEND_GL=ON -DRTS_BUILD_FFMPEG_VIDEO=ON -DRTS_NATIVE_TEST_TIMEOUT_SCALE=10
+#   cmake --build build/xrel --target native_tests native_client_zh native_client_generals
+#   sh Tests/Native/ctest_matrix.sh -j 4 --long build/xrel
+FROM ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources \
+ && . /etc/os-release && printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: %s %s-updates %s-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' $VERSION_CODENAME $VERSION_CODENAME $VERSION_CODENAME > /etc/apt/sources.list.d/ports.sources \
+ && dpkg --add-architecture arm64 && apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+  g++-aarch64-linux-gnu gcc-aarch64-linux-gnu cmake ninja-build git ca-certificates python3 pkg-config file \
+  libsdl3-dev:arm64 libopenal-dev:arm64 libmpg123-dev:arm64 zlib1g-dev:arm64 libgl-dev:arm64 libegl-dev:arm64 \
+  libavformat-dev:arm64 libavcodec-dev:arm64 libavutil-dev:arm64 libswscale-dev:arm64 libswresample-dev:arm64 libfreetype-dev:arm64 \
+  g++-mingw-w64-i686 bubblewrap procps gdb-multiarch fonts-liberation fonts-liberation2 \
+  libgl1-mesa-dri:arm64 libegl-mesa0:arm64 libglx-mesa0:arm64 mesa-libgallium:arm64 libopenal1:arm64 \
+ && rm -rf /var/lib/apt/lists/*

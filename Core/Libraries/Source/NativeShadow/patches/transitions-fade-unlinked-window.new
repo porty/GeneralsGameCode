@@ -1,0 +1,2 @@
+	case FADETRANSITION_FADE_IN_9:
+		if (m_win) m_win->winHide(TRUE); // native shadow: the window may be gone (unlinkGameWindow nulls it), as every other case checks (batch 45)

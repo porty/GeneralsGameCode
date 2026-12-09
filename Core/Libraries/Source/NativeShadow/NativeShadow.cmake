@@ -54,7 +54,10 @@
 #                       only when it is one (batch 41b)
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
-#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
+#   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s;
+#                       FadeTransition's fade-in frames without a window
+#                       (destroyed mid-transition: null since
+#                       unlinkGameWindow; batch 45)
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
 #                       UTF-16 units (Zero Hour's copy has them)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
@@ -192,6 +195,7 @@ rts_shadow_patch(w3ddraw W3DTankTruckDraw.cpp 1 w3dtreads-mapper)
 # a warning (batch 37b: the W3D client's test no longer turns that check off).
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
+rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-fade-unlinked-window)
 # GadgetVerticalSliderSystem's float-to-Int conversions (batch 38b): an empty
 # list box's slider has numTicks 0 / 0 = NaN (the options menu), and six
 # conversions of it (two unclamped) are undefined; VC6's __ftol and x86 give

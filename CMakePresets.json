@@ -287,8 +287,8 @@
         },
         {
             "name": "linux-arm64-experimental",
-            "displayName": "Experimental native Linux arm64 foundation",
-            "description": "Experimental; builds the portable native foundation tests, not the game.",
+            "displayName": "Experimental native Linux arm64 Zero Hour (debug)",
+            "description": "linux-amd64-experimental's options on Linux arm64 (aarch64) with the native tests. The arm64 presets set nothing architecture-specific: the compiler's target decides (configure on an arm64 host or in an arm64 container).",
             "inherits": "linux-amd64-experimental",
             "condition": {
                 "type": "equals",
@@ -297,6 +297,39 @@
             },
             "cacheVariables": {
                 "RTS_BUILD_NATIVE_FOUNDATION_TESTS": "ON"
+            }
+        },
+        {
+            "name": "linux-arm64-asan",
+            "displayName": "Native Linux arm64 Zero Hour, GCC ASan+UBSan (debug)",
+            "description": "linux-amd64-asan on Linux arm64 (aarch64).",
+            "inherits": "linux-amd64-asan",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            }
+        },
+        {
+            "name": "linux-arm64-release",
+            "displayName": "Native Linux arm64 Zero Hour, optimized release",
+            "description": "linux-amd64-release on Linux arm64 (aarch64): release engine options compiled with -O2 (RelWithDebInfo), no sanitizers.",
+            "inherits": "linux-amd64-release",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            }
+        },
+        {
+            "name": "linux-arm64-play",
+            "displayName": "Native Linux arm64 clients to play (both games, movies when FFmpeg is found)",
+            "description": "linux-amd64-play on Linux arm64 (aarch64). Build the clients with the build preset of the same name; run them with Tests/Native/tools/native_client.sh.",
+            "inherits": "linux-amd64-play",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
             }
         },
         {
@@ -481,6 +514,28 @@
             ]
         },
         {
+            "name": "linux-arm64-asan",
+            "configurePreset": "linux-arm64-asan",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
+            "name": "linux-arm64-release",
+            "configurePreset": "linux-arm64-release",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
+            "name": "linux-arm64-play",
+            "configurePreset": "linux-arm64-play",
+            "targets": [
+                "native_client_zh",
+                "native_client_generals"
+            ]
+        },
+        {
             "name": "macos-arm64-experimental",
             "configurePreset": "macos-arm64-experimental",
             "targets": [
@@ -611,6 +666,26 @@
             "name": "linux-arm64-experimental",
             "inherits": "default",
             "configurePreset": "linux-arm64-experimental",
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
+        },
+        {
+            "name": "linux-arm64-asan",
+            "inherits": "default",
+            "configurePreset": "linux-arm64-asan",
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
+        },
+        {
+            "name": "linux-arm64-release",
+            "inherits": "default",
+            "configurePreset": "linux-arm64-release",
             "filter": {
                 "include": {
                     "name": "^native_"

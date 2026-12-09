@@ -9998,10 +9998,17 @@ the logic frame, two more):
 | Generals CW_050307 | 5610 | 110 | 5610 (= VC6) |
 
 Six replays now mismatch natively exactly where the VC6 build does; those
-cannot move further against this source (366648's words are equal to the
-VC6 build's in every frame from 3200 to the mismatch, CRC included). The
-other ten mismatch natively before VC6 does: those differences are
-VC6-vs-GCC code generation still unmodelled.
+cannot move further against this VC6 build under Wine (366648's words are
+equal to the VC6 build's in every frame from 3200 to the mismatch, CRC
+included), but that build is not the recording one either: its C runtime is
+Wine's msvcrt.dll, not the recording machines'. With glibc's acos instead of
+Wine's (batch 44b's check, all 16 replays), ZH Supremac passes its check at
+4510 and first mismatches at 4710, so Wine's acos is not what recorded that
+replay at that point, while 366648 (2611 instead of 3611) and Derky (110
+instead of 6710) mismatch earlier with glibc's: the recording machines'
+msvcrt acos is neither. The Supremac baseline of 4510 encodes Wine's acos. The other ten
+mismatch natively before VC6 does: those differences are VC6-vs-GCC code
+generation still unmodelled.
 
 ### The method
 
@@ -10059,9 +10066,14 @@ tell; the list kept the freed object, whose memory a missile reused, which
 then sat on a garrison point and was freed again. The retail engine does
 the same (a read after the free). Native shadow
 `object-destroy-stale-contain` (both games): `Object::onDestroy` removes the
-object from any contain list still holding it. In a consistent state no
-list does after the existing removal, so this changes nothing there. The
-replay now plays to its end (41032 frames), first mismatch unchanged.
+object from any contain list still holding it. The replay now plays to its
+end (41032 frames), first mismatch unchanged. (As committed in batch 44 it
+also fired in an ordinary tunnel or cave cave-in, which is consistent
+state: `TunnelTracker::destroyObject` clears `containedBy` and destroys the
+unit while the tracker's list, cleared right after, still holds it, and the
+shadow ran `TunnelContain::removeFromContain` on every occupant: back into
+the partition manager, moved to the tunnel, unhidden, exit sounds. Batch 44b
+restricts it to a container's own list, `OpenContain`'s: see batch 44b.)
 
 ### Tests
 
@@ -10110,3 +10122,171 @@ replay now plays to its end (41032 frames), first mismatch unchanged.
   is not what recorded these replays.
 - The stale-tunnel-exit state itself (a unit in a garrison running a tunnel
   exit) is retail logic and not changed.
+
+## Batch 44b: the review fixes for batch 44 (2026-12-09)
+
+On the worktree branch `t3/fix-44-reviews`, from `t3/vc6-replay-crc-dump`
+(8471b205f). From the two reviews of batch 44 (Fable 5.2's and Astra's).
+Not pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 9e365acc9 | `Object::onDestroy`'s shadow looks only at a container's own contain list (OpenContain's), not a tunnel tracker's |
+| f2b763e65 | `Lib/VC6CrtMath.h`: the precision-24 operations without a 113-bit type; signed zeros and results beyond the float range as Wine's; the probe and `native_vc6_crt_math` extended |
+| e81858dae | `native_shadow_vc6_sites`: the twelve float shadows no replay held, each pinned by its statement |
+| (docs) | This record, batch 44's two claims corrected, the handoff |
+
+### The findings and what was done
+
+1. **The onDestroy shadow fired in an ordinary cave-in** (Fable, medium).
+   `TunnelTracker::destroyObject` clears `containedBy` (onRemovedFrom) and
+   then destroys the unit while the tracker's list still holds it; the
+   tracker clears its list itself right after the iteration. Batch 44's
+   shadow found the unit in that list through any tunnel's (or cave's)
+   `getContainedItemsList` and ran `TunnelContain::removeFromContain`:
+   `onRemoving` put the unit back into the partition manager, moved it to
+   the tunnel, unhid its drawable and queued exit sounds, which retail never
+   does. Now the shadow looks only at a container's own list, through a
+   qualified `OpenContain::getContainedItemsList()` on `asOpenContain()`:
+   for TunnelContain and CaveContain that is their own (unused, empty) list,
+   not the tracker's, so a cave-in is left as retail leaves it; a garrison's
+   list (the Supremac crash: a stale tunnel exit cleared the unit's
+   `containedBy` while it sat in a garrison) is still cleaned. Object.cpp's
+   shadow includes OpenContain.h (patch `object-destroy-include-opencontain`).
+   Checked with the review's injected cave-in (an env-triggered function in
+   `GameLogic::update`, linked into a scratch engine: three infantry put into
+   a tunnel through `addToContain`, every tunnel of that player killed 30
+   frames later; Lone Eagle, seed 31337, AI vs AI; Generals finds its tunnel
+   at 4041, Zero Hour at 2067): each unit's state after the cave-in
+   (registered in the partition manager, HELD, position, drawable hidden,
+   containedBy) and every CRC equal the engine without the shadow's removal,
+   in both games; batch 44's shadow differs in the first four (in the
+   partition manager, not HELD, at the tunnel, unhidden). ZH Supremac still
+   plays to its end (41032 frames); all 16 replays give the same CRCs at
+   every check as batch 44 (below). Batch 44's claim that the shadow
+   changes nothing in a consistent state is corrected in its record.
+2. **asin(-0) gave +0** (both reviewers). `add(-0, -0)` went through
+   `(Wide)s + (Wide)e` with `e = +0`. The rewrite (3) returns a zero sum as
+   IEEE gives it (-0 + -0 = -0, as the x87). The probe's table had -0.0f,
+   which VC6 compiles as +0.0f, and the test copied that as +0.0f: both now
+   take the sixth value from its bits (0x80000000), and Wine's asin(-0) is
+   -0 (0x8000000000000000) in the new records.
+3. **macOS** (Astra, P2). `VC6CrtMath.h` needed `__float128` or a 113-bit
+   long double, which macOS has on neither arm64 (53-bit long double) nor
+   x86-64 (64-bit). The rounding to 24 bits is now done on a double's bits:
+   the exact result's nearest double (the sum, product, quotient or root)
+   and the sign of its error (TwoSum, or fma for products, quotients and
+   roots) decide, exactly as before for float-range values; results beyond
+   double's normal range are scaled with frexp/ldexp first. One code path,
+   plain double arithmetic and fma, on every target. Identical output: the
+   committed probe hash (batch 44's 0x1575b7dae8414ea2) from the new code on
+   x86-64 (GCC) and on arm64 (aarch64-linux-gnu-g++, run under
+   qemu-aarch64: its hardware fma); in a scratch comparison over 4,000,000
+   random operations the old and the new code agree on every float-range
+   result. A minimal TU over the header with `clang -target
+   arm64-apple-macos11` and `x86_64-apple-macos10.15 -fsyntax-only`
+   (stand-in SDK headers for math.h and string.h, clang's own stdint.h and
+   float.h) passes; the old header fails its static_assert on both.
+4. **The retained-x87 stand-in's precision** (Astra P2, Fable
+   informational). Lib/VC6Expr.h and the patches hold fsin/fcos/fpatan's
+   unrounded results as doubles (53 bits) where the x87 holds 64. The
+   evidence decided against changing it: an x87 oracle (a scratch engine
+   with every unrounded site, the ten patches and VC6Expr.h's helpers,
+   computing with the x87's own `fsin`, `fcos` and `fpatan` in long double
+   registers, relinked from six units) gives the same CRC at every check of
+   all 16 Windows replays as the double stand-in (first mismatches, CRC
+   counts, ends all equal). Per helper, over 2,000,000 game-like inputs:
+   axisRotationTryToRotate differs in 20 matrices (Astra's
+   `1 - cos` cancellation), the tumbling and topple rotations and
+   `cos * minSpeed` in none, `atan2 - angle` in none for random headings and
+   in 8.3% of near-aligned ones (Astra's 873 of 10000), where the residual
+   is smaller than half the heading's float ulp and `angle + amount` rounds
+   back to the same angle. A 64-bit emulation would need the x87's own
+   transcendental results (not correctly rounded, so a portable copy is not
+   obviously exact) on arm64 and macOS as well; with no replay difference to
+   gain it is not worth that. Documented, not changed.
+5. **Out-of-range div/sqrt, the +-960 cutoff** (Astra, P3). Fixed by (3):
+   `div` added the residual as if it were the quotient's error outside the
+   float range (1/1e40 gave about 1e-17), `sqrt24` above 2^254 was negative,
+   and results beyond 2^+-960 became infinity or 0 (pow(2, +-1000)). Now each
+   operation is the x87's at precision 24 with its wide exponent, as stored to
+   a double (beyond double: infinity; below its normal range: the nearest
+   double, as fstp). `native_vc6_crt_math` checks add, mul, div and sqrt24
+   against the x87 itself (fldcw precision 24, fstp to a double) over
+   2,000,000 operands across double's range, subnormals and cancellations,
+   on x86 hosts: 0 differ (the old code: thousands, all out of range). The
+   probe has 50,000 more pow records beyond the float range (results to
+   2^+-2000, double's overflow and subnormals; pow(2, +-1000) is 2^+-1000 in
+   Wine): the new records hash 0x8304e0b3ecd67ad1 under the zerohour-build
+   image's Wine 11.0, which the emulation equals (the old code: 1429
+   records differ). That image's Wine also gives batch 44's hash for batch
+   44's probe. A pitfall on the way: two `rnd()` calls in one expression
+   are evaluated in different orders by VC6 and GCC; the probe and the test
+   now take them in two declarations.
+6. **Twelve patches held by no test** (Fable). `native_shadow_vc6_sites`
+   (Tests/Native/shadow_vc6_sites.py) takes each site's statement from the
+   generated shadow and from the original, found by a neighbouring line the
+   patch does not change (a reverted patch gives the original's text
+   there), compiles both with the shadowed unit's compiler and flags
+   (compile_commands.json; the shadowed Trig.cpp linked for Sin and Cos)
+   and runs them on inputs where they differ: the shadow's results must be
+   the pinned bits (`Data/shadow_vc6_sites.json`, chosen by `--search`), the
+   original's must differ. Sites: trig-crt-asin, ini-rgb,
+   thing-unit-direction-zyx, locomotor-angle-minspeed,
+   locomotor-recip-treads-slowdown, -wheels-slowdown, -fix-position,
+   locomotor-cross-zyx, weapon-damage-cone-zyx (twice: also at the cone's
+   edge, the same normalized vector, where only Cos's unrounded result
+   decides) and productionexit-offset-zyx in its three files, both games'
+   copies where both have them (22 site instances, 135 checks). Revert
+   sweep (each patch's .new text back to .old in a copy of the generated
+   shadows, the test run on the copy): unreverted it passes; each of the
+   10 patches (12 counting the three production exits) fails, on the pinned
+   results of every copy it is in.
+7. **"Cannot move further against this source"** (Fable). Reworded in
+   batch 44's record: the six replays cannot move further against the VC6
+   build under Wine, but its CRT is Wine's. With glibc's acos (Trig.cpp's
+   ACos, a scratch relink, all 16 replays): ZH Supremac passes 4510 and
+   first mismatches at 4710; 366648 (2611 instead of 3611) and Derky (110
+   instead of 6710) mismatch earlier; the other 13 keep their first
+   mismatches. So the recording machines' acos is neither Wine's nor
+   glibc's, and the Supremac baseline encodes Wine's acos.
+8. **The open leads** (optional): not taken up (see "Not done").
+
+### Replays
+
+All 16 Windows replays played natively (GCC -O2, with
+`--continue-after-mismatch`, 4 at a time, `build/b44b-runs/allnatp.sh`,
+scratch): every `crc check` line of every replay equals batch 44's final
+run (the same count, the same values, the same first mismatches 110-8334),
+every replay plays to its end, ZH Supremac to frame 41032.
+
+### Tests
+
+- `native_vc6_crt_math`: the new probe's hash, signed zeros, pow(2, +-1000),
+  1/1e40 and sqrt(1e100) by hand, the operations against the x87 on x86.
+- `native_shadow_vc6_sites`: new (6 above).
+- The matrix (`Tests/Native/ctest_matrix.sh -j 4`, on the final code, 0
+  skips): GCC -O2 with `--long` 227 of 227 (the Windows replays included),
+  Clang -O2 with `--long` 227 of 227, GCC ASan+UBSan debug 214 of 214, Clang
+  ASan+UBSan debug 214 of 214, GCC TSan (`-L thread`) 8 of 8, GCC debug
+  (experimental preset) 97 of 97: batch 44's counts plus
+  `native_shadow_vc6_sites`. Another session's arm64 runs under qemu kept
+  the load near 180 throughout; no test timed out.
+- The Windows text check (`windows_epp_hash.py`, base-snapshot method with
+  8471b205f as the base, the main checkout's b23-mingw debug and
+  b14-mingw-rel trees): 2035 units each, 0 differ, 0 failed. The shadow
+  patches, `VC6CrtMath.h` and the tests are not in Windows builds.
+
+### Not done, and what is next
+
+- Item 8 of the review (the open leads of batch 44: babai's debris z
+  velocity at 3194, Generals 20-49-07's MissileDefenderMissile orientation
+  at 2069, PhysicsBehavior::setAngles / handleBounce) was not taken up. The
+  x87 oracle (4) rules out the unrounded transcendental results' precision
+  as their cause at the sites batch 44 patched.
+- The cave-in check (1) is a scratch probe (an injected function in a
+  relinked engine), not a committed test.
+- `native_vc6_crt_math`'s x87 comparison runs only on x86 hosts; elsewhere
+  the probe hash alone checks the emulation.

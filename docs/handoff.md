@@ -452,6 +452,27 @@ engine's WM_CLOSE), joins its threads and outlives its devices; a skip
 without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
 llvmpipe grid. Not reviewed.
 
+Batch 44b (branch `t3/fix-44-reviews` from 8471b205f, 2026-12-09;
+`headless-milestone.md`, batch 44b): the review fixes for batch 44. The
+`Object::onDestroy` shadow looks only at a container's own contain list
+(OpenContain's): batch 44's also fired in an ordinary tunnel/cave cave-in
+and re-registered, unhid and moved the dying occupants (the review's
+injected cave-in now leaves the same state as without the shadow, both
+games; Supremac still plays to its end). `Lib/VC6CrtMath.h` rounds to 24
+bits on a double's bits with frexp/ldexp scaling, no `__float128` or
+113-bit long double (macOS targets compile it; the committed probe hash
+unchanged, also on arm64 under qemu); asin(-0) is -0, and division, sqrt
+and pow beyond the float range are the x87's (checked against the x87
+itself, and against 50,000 new Wine pow records beyond the float range; the
+probe's -0.0f is now real). `native_shadow_vc6_sites` pins the twelve float
+shadows no replay held (a revert of each fails it). An x87 oracle (real
+fsin/fcos/fpatan in 64-bit registers at every unrounded site) gives the same
+CRCs on all 16 replays as the double stand-in, so the stand-in stays.
+Batch 44's "cannot move further" claim corrected: with glibc's acos
+Supremac mismatches later (4710), 366648 and Derky earlier. All 16 replays:
+every CRC check equal to batch 44's. Matrix 227/227/214/214/8/97, 0 skips;
+Windows text check 2035 units each, 0 differ. Not reviewed.
+
 Batch 44 (branch `t3/vc6-replay-crc-dump` from dd7c46d11, 2026-12-09;
 `headless-milestone.md`, batch 44): the Windows replay desync against a VC6
 build under Wine. `RTS_DEBUG_CRC_WORD_DUMP` (off by default) gives a Windows
@@ -1168,7 +1189,8 @@ estimates) are still the best starting scope. Reasonable ordering:
    replays up to frames 2030-8334 (`headless-milestone.md`, batch 44, "Not
    done": the ten replays still ahead of VC6's own mismatch, the unreviewed
    x87 and reciprocal sites, the retail exe or Windows' msvcrt.dll for the
-   rest). What follows is the state before batch 44.
+   rest; batch 44b fixed its review's findings, the open leads untouched).
+   What follows is the state before batch 44.
    With native and the x87 reference agreeing
    through frame 111 on two replays, and (batch 40) the W3D engine and the
    headless engine agreeing on every CRC of all 16 replays, the cause lies

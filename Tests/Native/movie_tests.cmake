@@ -11,8 +11,15 @@ if(TARGET rts_native_movie)
  target_link_libraries(native_movie_playback_test PRIVATE rts_native_movie rts_native_movie_ffmpeg Threads::Threads)
  set(rts_movie_fail "FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  foreach(game zh generals)
+  # A processor's own table where FFmpeg decodes otherwise (batch 45: Bink
+  # audio's float transform on aarch64, NEON against x86's SIMD; the pictures
+  # are the same).
+  set(rts_movie_table ${CMAKE_CURRENT_SOURCE_DIR}/Data/retail_movies_${game}.tsv)
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Data/retail_movies_${game}_${CMAKE_SYSTEM_PROCESSOR}.tsv)
+   set(rts_movie_table ${CMAKE_CURRENT_SOURCE_DIR}/Data/retail_movies_${game}_${CMAKE_SYSTEM_PROCESSOR}.tsv)
+  endif()
   add_test(NAME native_retail_${game}_movies
-   COMMAND native_movie_playback_test retail ${game} ${CMAKE_CURRENT_SOURCE_DIR}/Data/retail_movies_${game}.tsv)
+   COMMAND native_movie_playback_test retail ${game} ${rts_movie_table})
   set_tests_properties(native_retail_${game}_movies PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "${rts_movie_fail}")
  endforeach()
  # Zero Hour's EA logo (3.2 s, sound): the faults, the allocation failures

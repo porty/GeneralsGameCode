@@ -1152,8 +1152,19 @@ bool Playback::render(uint8_t *dst, int pitch, PixelFormat format, int x, int y,
 		return false;
 	if (injected(2))
 		return false;
+	// arm64: swscale's NEON YUV to RGB converters (taken without
+	// SWS_ACCURATE_RND) round 24-bit RGB differently from its other formats
+	// (white 255 as 253; the four formats disagree by more than 1 in a third
+	// of a frame's pixels, ffmpeg's own CLI likewise); accurate rounding there
+	// makes them agree (batch 45). x86-64 keeps its converters (its output
+	// unchanged).
+#if defined(__aarch64__)
+	const int swsFlags = SWS_BILINEAR | SWS_ACCURATE_RND;
+#else
+	const int swsFlags = SWS_BILINEAR;
+#endif
 	// (sws_getCachedContext frees the context it is given when it makes another, also when that fails.)
-	SwsContext *s = sws_getCachedContext(m.sws, w, h, AVPixelFormat(m.current->format), w, h, to, SWS_BILINEAR, nullptr, nullptr, nullptr);
+	SwsContext *s = sws_getCachedContext(m.sws, w, h, AVPixelFormat(m.current->format), w, h, to, swsFlags, nullptr, nullptr, nullptr);
 	m.sws = s;
 	if (s == nullptr)
 		return false;

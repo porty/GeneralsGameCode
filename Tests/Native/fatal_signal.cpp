@@ -41,7 +41,7 @@
 //   the symbol names block, the watchdog ends the process with SIGABRT
 //   (39 blocked forever).
 // Under a user-mode emulator (qemu-user; batch 45) pipe-full, pipe-race and
-// refault are skipped and say so (userModeEmulator).
+// refault are skipped and say so (userModeEmulator), and trap-trace (45b).
 // Sanitizer builds handle SIGABRT only (the sanitizers report faults
 // themselves): the fault and stack cases, and malloc-held under
 // AddressSanitizer (its own allocator), are not run there.
@@ -431,7 +431,10 @@ Outcome run(const std::string &mode, bool traced = false)
 // ptrace (refault) is not emulated, and a write blocked on a full pipe is
 // not ended by the report's deadline nor by its watchdog (pipe-full,
 // pipe-race); the x86-64 build run under qemu-x86_64 hangs in the same two
-// (and fails refault the same way) where the native run passes.
+// (and fails refault the same way) where the native run passes. Nor can
+// trap-trace (batch 45b): qemu-user takes a host SIGTRAP with a kernel code
+// as its own ("QEMU internal SIGTRAP") and ends the process before the
+// guest's handler runs, for the x86-64 build under qemu-x86_64 too.
 
 
 bool has(const Outcome &o, const char *text)
@@ -475,8 +478,8 @@ int main(int argc, char **argv)
 	}
 	const std::string emulator = userModeEmulator();
 	if (!emulator.empty())
-		std::printf("skip pipe-full, pipe-race, refault: under a user-mode emulator (%s), which neither ends a write blocked "
-			"on a full pipe nor emulates ptrace\n", emulator.c_str());
+		std::printf("skip pipe-full, pipe-race, refault, trap-trace: under a user-mode emulator (%s), which neither ends a write "
+			"blocked on a full pipe nor emulates ptrace, and takes a queued SIGTRAP as its own\n", emulator.c_str());
 	if (emulator.empty())
 	{
 		const Outcome o = run("pipe-full");
@@ -522,7 +525,8 @@ int main(int argc, char **argv)
 	reported("trap", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 128 (SI_KERNEL): a breakpoint instruction");
 #endif
 #endif
-	reported("trap-trace", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 2 (TRAP_TRACE) at address 0x");
+	if (emulator.empty())
+		reported("trap-trace", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 2 (TRAP_TRACE) at address 0x");
 #if defined(__x86_64__)
 	{
 		const Outcome o = run("gpf");

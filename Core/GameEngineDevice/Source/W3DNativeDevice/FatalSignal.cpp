@@ -37,6 +37,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+// arm64: __builtin_trap (and with it __debugbreak, Utility/intrin_compat.h)
+// is BRK, which raises SIGTRAP, where x86's UD2 raises SIGILL; handled too,
+// so that a trap is reported there as well (batch 45).
+#if defined(__aarch64__)
+#define RTS_FATAL_SIGNAL_TRAP 1
+#endif
+
 #if defined(__GLIBC__)
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -340,7 +347,12 @@ void putSymbols(void *const *frames, int count)
 
 bool kernelFault(int sig, const siginfo_t *info)
 {
-	return info != nullptr && info->si_code > 0 && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE);
+	return info != nullptr && info->si_code > 0 && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE
+#if defined(RTS_FATAL_SIGNAL_TRAP)
+		// BRK leaves the pc on itself: returning executes it again.
+		|| sig == SIGTRAP
+#endif
+		);
 }
 
 void onFatalSignal(int sig, siginfo_t *info, void *context)
@@ -501,6 +513,7 @@ const char *signalName(int sig)
 	case SIGBUS: return "SIGBUS";
 	case SIGILL: return "SIGILL";
 	case SIGFPE: return "SIGFPE";
+	case SIGTRAP: return "SIGTRAP";
 	case SIGABRT: return "SIGABRT";
 	case SIGTERM: return "SIGTERM";
 	case SIGKILL: return "SIGKILL";
@@ -537,6 +550,8 @@ const char *signalCodeName(int sig, int code)
 		return code == FPE_INTDIV ? "FPE_INTDIV" : code == FPE_INTOVF ? "FPE_INTOVF" : code == FPE_FLTDIV ? "FPE_FLTDIV"
 			: code == FPE_FLTOVF ? "FPE_FLTOVF" : code == FPE_FLTUND ? "FPE_FLTUND" : code == FPE_FLTRES ? "FPE_FLTRES"
 			: code == FPE_FLTINV ? "FPE_FLTINV" : code == FPE_FLTSUB ? "FPE_FLTSUB" : "";
+	case SIGTRAP:
+		return code == TRAP_BRKPT ? "TRAP_BRKPT" : code == TRAP_TRACE ? "TRAP_TRACE" : "";
 	default:
 		return "";
 	}
@@ -620,7 +635,11 @@ bool installFatalSignalHandlers(const char *tag, const char *marker, unsigned wa
 #if defined(RTS_FATAL_SIGNAL_SANITIZED)
 	const int signals[] = { SIGABRT };
 #else
+#if defined(RTS_FATAL_SIGNAL_TRAP)
+	const int signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP };
+#else
 	const int signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+#endif
 #endif
 	for (int sig : signals)
 		if (sigaction(sig, &sa, nullptr) != 0)

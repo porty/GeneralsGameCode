@@ -58,6 +58,8 @@
 #                       FadeTransition's fade-in frames without a window
 #                       (destroyed mid-transition: null since
 #                       unlinkGameWindow; batch 45)
+#   <game>/.../W3DFileSystem.cpp  GameFileClass's paths formatted within the
+#                       buffer (a long user data path overflowed it; batch 45)
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
 #                       UTF-16 units (Zero Hour's copy has them)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
@@ -196,6 +198,15 @@ rts_shadow_patch(w3ddraw W3DTankTruckDraw.cpp 1 w3dtreads-mapper)
 rts_shadow_dir(transitions "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI" "${rts_shadow_root}/core/GameEngineGUI")
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-countup-log)
 rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-fade-unlinked-window)
+# GameFileClass::Set_Name (batch 45) formatted the user data, map preview and
+# localized directories into its _MAX_PATH buffer with sprintf: a user data
+# path near 260 characters wrote past it (glibc's _FORTIFY_SOURCE stopped the
+# arm64 build's W3D engine in a test whose run directory is long). Bounded;
+# a truncated path names no file, as strlcat's truncation of the name already.
+rts_shadow_dir(zh_w3dfs "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/zh/devicesrc/W3DDevice/GameClient")
+rts_shadow_patch(zh_w3dfs W3DFileSystem.cpp 5 w3dfilesystem-bounded-path)
+rts_shadow_dir(generals_w3dfs "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/generals/devicesrc/W3DDevice/GameClient")
+rts_shadow_patch(generals_w3dfs W3DFileSystem.cpp 4 w3dfilesystem-bounded-path)
 # GadgetVerticalSliderSystem's float-to-Int conversions (batch 38b): an empty
 # list box's slider has numTicks 0 / 0 = NaN (the options menu), and six
 # conversions of it (two unclamped) are undefined; VC6's __ftol and x86 give

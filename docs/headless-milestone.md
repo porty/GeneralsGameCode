@@ -9926,3 +9926,187 @@ without the movie option; batch 42's, trees without 41c and 43b.)
   the stall rule (two seconds without the sound advancing) and
   `attachAudio` of a new channel after a restart (its generation starts at
   0; the engine attaches before start only).
+
+## Batch 44: the Windows replays against a VC6 build under Wine (2026-12-09)
+
+On the worktree branch `t3/vc6-replay-crc-dump`, from dd7c46d11. The task:
+settle the Windows replay desync (all 16 `GeneralsReplays` replays
+mismatched natively at their first check) with a per-frame CRC and word
+dump from a VC6 build under Wine, name the first differing word and the
+code that produces it, and fix the cause natively where possible. Not
+pushed, not reviewed.
+
+### Commits
+
+| Commit | What |
+| --- | --- |
+| 4d5e71045 | The CRC word dump in a Windows build with `RTS_DEBUG_CRC_WORD_DUMP` (off by default), and `RTS_CRC_DUMP_EVERY_FRAME` |
+| c9ff08bad | The logic's float expressions as the VC6 build evaluates them: native shadows, `Lib/VC6Expr.h`, `Lib/VC6CrtMath.h` (+ `native_vc6_crt_math`), the headless terrain |
+| 27291769a | `Object::onDestroy` drops the object from a contain list still holding it (native shadow; the Supremac crash) |
+| 8b0c1a25c | The Windows replays' first-mismatch baselines and frame-0/100/200 pins |
+| fd4e36e28 | Tests: the terrain copy check against the shadow's copy, the W3D tests' environment pins, the flatten fixtures' CRCs, a stale shadow hash (UnicodeString.cpp, since f7342aec6) |
+| (docs) | This record, the handoff |
+
+### The VC6 build's dump
+
+`RTS_DEBUG_CRC_WORD_DUMP` (cmake/config-debug.cmake, off by default)
+defines `RTS_CRC_WORD_DUMP` in a Windows build, which then compiles the
+native word dump (`Common/CRCWordDump.h`, batch 25) as native builds do; the
+hooks are `#if !defined(_WIN32) || defined(RTS_CRC_WORD_DUMP)`, so a Windows
+build without the option keeps its text (the base-snapshot check: 2035
+units of the debug and the release MinGW trees, 0 differ). VC6 needs
+`<stdio.h>` rather than `<cstdio>` (STLport's clashes with
+`Utility/stdio_adapter.h`) and has no RTTI (a snapshot's marker is "?"). A
+new hook, `CRC_DUMP_EVERY_FRAME` in `GameLogic::update`, computes one more
+logic CRC in every frame from `RTS_CRC_DUMP_FROM` to `RTS_CRC_DUMP_FRAME`
+with `RTS_CRC_DUMP_EVERY_FRAME=1` (its value unused: a dump in every frame,
+not only every 100th), in both games.
+
+The VC6 build: the repository's VC6 image (`zerohour-build`,
+`scripts/docker-build.sh`'s toolchain) over this worktree, preset `vc6`,
+`-DRTS_DEBUG_CRC_WORD_DUMP=ON`; run under Wine 11 with `-headless -replay`
+in a bwrap box (the install read-only through links, only the run
+directory writable, no network, no display or sound driver). The prefix is
+a Windows path (`Z:/...`).
+
+### What the VC6 build shows: it desyncs too
+
+The VC6 build of this source (the main checkout's own VC6 build, no dump,
+and the dump build: the same frames) mismatches every one of the 16
+replays, so the community source built by VC6 is not the retail exe: the
+replays need the retail exe (or what it differs in) to play to their ends.
+Its first mismatches (the replay's check frame; the native driver reports
+the logic frame, two more):
+
+| Replay | VC6 under Wine | Native before | Native now |
+| --- | --- | --- | --- |
+| ZH !Golden Replay #1 | 9724 | 111 | 8334 |
+| ZH 00-03-45 2v6 | 3810 | 110 | 3810 (= VC6) |
+| ZH 00-31-22 Derky | 8310 | 110 | 6710 |
+| ZH 00-41-30 Nic | 3310 | 110 | 3310 (= VC6) |
+| ZH 05-01-50 amoor | 6210 | 110 | 6010 |
+| ZH 11-25-57 Kana | 110 | 110 | 110 (= VC6) |
+| ZH 12-11-35 babai | 4810 | 110 | 3210 |
+| ZH 15-07-24 Emkill | 4210 | 110 | 4010 |
+| ZH 18-13-02 Supremac | 4510 | 110 | 4510 (= VC6) |
+| ZH 366648 | 3611 | 110 | 3611 (= VC6; words equal 3200-3612) |
+| Generals 10-54-36 | 7510 | 110 | 4910 |
+| Generals 15-00-59 AKAKIY | 5310 | 110 | 4910 |
+| Generals 20-49-07 | 3630 | 110 | 2126 |
+| Generals 20_17_41 | 6431 | 164 | 2628 |
+| Generals 20_51_02 | 2830 | 110 | 2030 |
+| Generals CW_050307 | 5610 | 110 | 5610 (= VC6) |
+
+Six replays now mismatch natively exactly where the VC6 build does; those
+cannot move further against this source (366648's words are equal to the
+VC6 build's in every frame from 3200 to the mismatch, CRC included). The
+other ten mismatch natively before VC6 does: those differences are
+VC6-vs-GCC code generation still unmodelled.
+
+### The method
+
+`build/b44-runs` (scratch, not committed): `vc6dump.sh` (VC6 per-frame
+dumps of a frame range), `natdump.sh` (the native ones, and the first
+differing frame), `firstdiff.py` / `wordtab.py` / `objtrace.py` (the first
+differing word, its marker and object, the object's words over frames;
+words are big-endian floats), the VC6 build's disassembly of the function
+(`vc6asm.sh`, `dumpbin`-style from the image's tools), and gdb on the
+native engine at that frame for the inputs. Each difference was a float
+expression VC6 evaluates differently from GCC; each was fixed where it is,
+natively only (native shadows: the Windows text is unchanged).
+
+### The classes of difference found (each fixed per site)
+
+- **The C runtime's acos, asin and pow** (`_CIacos`, `_CIasin`, `_CIpow`
+  from MSVCRT.DLL at the game's precision control of 24 bits). The
+  reference is Wine's msvcrt.dll, which compiles musl's functions for the
+  x87 (every operation rounded to 24 bits): `Lib/VC6CrtMath.h` computes the
+  same bit for bit (checked against a VC6 probe under Wine, 
+  `Tests/Native/tools/vc6_crt_probe.c`, `native_vc6_crt_math`). The replay
+  366648 agrees with Wine's acos at frame 2581 where the correctly rounded
+  one desyncs. Windows' own msvcrt.dll was not available to check.
+- **Divisions by a constant** become multiplications by the reciprocal
+  rounded to float (`x / 100.0f` is `x * 0.01f`): INI percentages and colors,
+  Locomotor's turn and slow-down rates.
+- **fsin / fcos / fpatan results kept unrounded** in an x87 register and
+  used at 64 bits before the one rounding (per site, from the asm): the
+  locomotor's turn, tryToRotateVector3D's rotation, ToppleUpdate's fall,
+  PhysicsBehavior's tumbling (Rotate_X/Y/Z inlined), calcRandomForce's
+  debris throw, the AI's base defense placement, the damage cone's Cos
+  (`Lib/VC6Expr.h`).
+- **Sums in another order**: inlined Length2 / dot / Normalize summed z
+  first (`(z*z + y*y) + x*x`) at many sites (unit direction, production exit
+  offsets, the damage cone, tryToRotateVector3D whose cos == 1 decides a
+  missile's turn); the out-of-line `Matrix3D::Rotate_Vector`'s rows in
+  (2,1,0) / (2,0,1) order; the terrain height's terms ((a + b) + p3).
+- **Folded constants**: `0*x` and `0 - b` folded (the signs of zeros, which
+  the CRC hashes): Thing::setOrientation's cross products with the up axis,
+  the terrain normal's cross product. The headless terrain (native-only)
+  computes the same as BaseHeightMap.cpp's shadow.
+
+### A crash past a mismatch
+
+With the simulation now following the recording much longer, the ZH
+Supremac replay crashed (SIGSEGV) at frame 16080, long after its
+mismatch, in `GarrisonContain::removeInvalidObjectsFromGarrisonPoints`.
+Traced with gdb: a unit (1608) garrisoned in a building kept a stale
+tunnel-exit AI state; `AIExitState` ran `TunnelContain::removeFromContain`,
+which calls `onRemovedFrom` unconditionally and cleared its `containedBy`
+while it stayed in the garrison's contain list. When it died the garrison
+could no longer remove it (`OpenContain::removeFromContain` returns when
+`containedBy` is not the container) and `onDestroy` had no container to
+tell; the list kept the freed object, whose memory a missile reused, which
+then sat on a garrison point and was freed again. The retail engine does
+the same (a read after the free). Native shadow
+`object-destroy-stale-contain` (both games): `Object::onDestroy` removes the
+object from any contain list still holding it. In a consistent state no
+list does after the existing removal, so this changes nothing there. The
+replay now plays to its end (41032 frames), first mismatch unchanged.
+
+### Tests
+
+- The first-mismatch baselines (`retail_windows_replays_<game>.txt`) moved
+  to the frames above; the gate fires now on a regression before them.
+- The frame-0/100/200 pins (`retail_windows_replays_<game>_crcs.txt`): all
+  48 changed (frame 0 too: INI's percentages and colors and the terrain
+  act before the first frame), copied from the test's observed file.
+- `native_vc6_crt_math`: Lib/VC6CrtMath.h against the VC6 probe's records
+  under Wine.
+- `native_shadow` (Tests/Native/Data/native_shadow.txt): the hashes of the
+  newly shadowed originals.
+- Elsewhere: `native_headless_terrain_height` reads the native shadow's
+  BaseHeightMap.cpp (the copy native builds compile); the W3D tests pin the
+  dump's two new variables; the two W3D-recorded flatten fixtures
+  (`zh_flatten_replay_{2202,3802}.rep`) hold the CRCs `native_w3d_engine` now
+  computes playing their commands (each old value checked, then replaced;
+  whether they still fail without batch 40's fix was not re-checked);
+  `native_shadow_sources` had failed since f7342aec6 (UnicodeString.cpp's
+  include guard, natively the same), its hash recorded.
+- The matrix (`Tests/Native/ctest_matrix.sh -j 3`, on the final code, 0
+  skips): GCC -O2 with `--long` 226 of 226 (the Windows replays included),
+  Clang -O2 with `--long` 226 of 226, GCC ASan+UBSan debug 213 of 213, Clang
+  ASan+UBSan debug 213 of 213, GCC TSan (`-L thread`) 8 of 8, GCC debug
+  (experimental preset) 96 of 96. GCC -O0 plays ZH 366648 and Kana with the
+  same first mismatches and pins. All 16 replays play to their ends with
+  `engine: PASS` (GCC -O2).
+- The Windows text check (`windows_epp_hash.py`, base-snapshot method, the
+  main checkout's b23-mingw debug and b14-mingw-rel trees): 2035 units each,
+  0 differ, 0 failed. Native shadows, new headers and the headless terrain
+  are not in Windows builds; the dump's hooks expand to nothing there
+  without the option.
+
+### Not done, and what is next
+
+- The ten replays that mismatch natively before the VC6 build does: the
+  first differences found but not yet fixed are the babai debris z velocity
+  at frame 3194 (from its creation; needs VC6's values),
+  a MissileDefenderMissile orientation a few ulps off in Generals
+  20-49-07 at 2069, and PhysicsBehavior::setAngles with handleBounce's
+  inlined copy (traced, not patched). About 70 functions with unrounded
+  transcendental results (x87scan) and about 234 reciprocal sites
+  (recipscan) are not yet reviewed against the VC6 asm.
+- Matching past the VC6 build's own mismatches needs the retail exe (or
+  Windows' msvcrt.dll instead of Wine's): the community source built by VC6
+  is not what recorded these replays.
+- The stale-tunnel-exit state itself (a unit in a garrison running a tunnel
+  exit) is retail logic and not changed.

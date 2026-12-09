@@ -97,8 +97,13 @@ debug/optimized and sanitizer builds. Model bones load natively (WW3D2's
 hierarchy code and a headless W3DModelDraw); the device layer is a library
 (`Core/GameEngineDevice/HeadlessDevice`).
 
-The open problem is CRC compatibility with Windows: all 16 Windows-recorded
-replays of the `GeneralsReplays` submodule (VC6 retail clients) mismatch
+The open problem is CRC compatibility with Windows. Since batch 44 (below,
+and `headless-milestone.md`, batch 44) the native engines follow the
+recordings for thousands of frames (first mismatches at check frames
+2030-8334, six of them where a VC6 build of this source under Wine
+mismatches too; one, Kana, still at its first check as in VC6). Before
+batch 44, all 16 Windows-recorded
+replays of the `GeneralsReplays` submodule (VC6 retail clients) mismatched
 natively at their first CRC check (the CRC of frame 100: first mismatch
 reported at frame 112 for 14 of them, 113 for the Zero Hour Golden replay, 166
 for the Generals 1v1v1v1v1v1 one). Those frames are each replay's first
@@ -446,6 +451,32 @@ gone); the shim's window follows SDL's position, counts quit requests (the
 engine's WM_CLOSE), joins its threads and outlives its devices; a skip
 without GL exits 77 (it aborted). NVIDIA and radeonsi within 0.3 of the
 llvmpipe grid. Not reviewed.
+
+Batch 44 (branch `t3/vc6-replay-crc-dump` from dd7c46d11, 2026-12-09;
+`headless-milestone.md`, batch 44): the Windows replay desync against a VC6
+build under Wine. `RTS_DEBUG_CRC_WORD_DUMP` (off by default) gives a Windows
+build the native CRC word dump, and `RTS_CRC_DUMP_EVERY_FRAME` dumps every
+frame; a VC6 build of this source run headless under Wine (bwrap, the
+install read-only) mismatches all 16 replays too (its first mismatches at
+check frames 110 to 9724), so the community source built by VC6 is not
+the retail exe and full replays need the retail exe. Compared word by word
+with native dumps, every first difference was a float expression VC6
+evaluates differently: the CRT's acos/asin/pow (Wine's musl at 24 bits,
+`Lib/VC6CrtMath.h`), divisions by constants as reciprocal multiplies,
+fsin/fcos/fpatan results kept unrounded in registers, sums in another order
+(inlined Length2/dot/Normalize z first, Matrix3D::Rotate_Vector's rows,
+the terrain height), folded zeros (cross products with constant axes);
+each fixed where it is by native shadows (`Lib/VC6Expr.h`) and the
+native-only headless terrain. The native first mismatches moved from each
+replay's first check (frame 110) to frames 2030-8334 (Kana's stays at
+110, as in VC6); six replays now
+mismatch exactly where the VC6 build does (366648 word for word from 3200).
+A crash past a mismatch (a unit left in a garrison's contain list after a
+stale tunnel exit cleared its containedBy, freed, its memory reused by a
+missile) is fixed by a native shadow of `Object::onDestroy`. Baselines and
+pins updated (the same in GCC and Clang -O2); the matrix passes on six
+trees with 0 skips; Windows text unchanged (0 of 2035 units differ in
+both MinGW trees). Not reviewed.
 
 Batch 40 (branch `t3/headless-terrain-height-sync` from 9e42c4218,
 2026-11-20; `headless-milestone.md`, batch 40): from finding 3 of Fable
@@ -1132,7 +1163,13 @@ estimates) are still the best starting scope. Reasonable ordering:
    miles_lengths.sh's box, the new tests), and batch 24 if the merge review
    did not cover it (the comparison script's sandbox and verdicts, the CRC
    pins).
-2. The Windows replay desync. With native and the x87 reference agreeing
+2. The Windows replay desync. Batch 44 did the VC6 dump (a VC6 build under
+   Wine, `RTS_DEBUG_CRC_WORD_DUMP`) and fixed the first differences of all
+   replays up to frames 2030-8334 (`headless-milestone.md`, batch 44, "Not
+   done": the ten replays still ahead of VC6's own mismatch, the unreviewed
+   x87 and reciprocal sites, the retail exe or Windows' msvcrt.dll for the
+   rest). What follows is the state before batch 44.
+   With native and the x87 reference agreeing
    through frame 111 on two replays, and (batch 40) the W3D engine and the
    headless engine agreeing on every CRC of all 16 replays, the cause lies
    in what both GCC builds share and the device layer does not decide: get a per-frame CRC log from a VC6 build (or VC6 under Wine) of one

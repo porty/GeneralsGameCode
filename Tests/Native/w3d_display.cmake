@@ -179,7 +179,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # GameSpy's MD5Init and the like preempted libmd's; client_exports.py).
   add_test(NAME native_client_${game}_exports COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/client_exports.py
    $<TARGET_FILE:native_client_${game}>)
-  set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL")
+  set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL"
+   ENVIRONMENT "NM=${CMAKE_NM};READELF=${CMAKE_READELF}")  # the toolchain's: a cross build's client (batch 45)
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 

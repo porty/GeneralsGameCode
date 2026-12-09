@@ -107,7 +107,8 @@ if(TARGET rts_d3d8_shim)
   COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/d3d8_shim_clash.py ${CMAKE_CXX_COMPILER}
    ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Include ${PROJECT_SOURCE_DIR}/Dependencies/Utility
    ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/D3D8Shim/Source/Win32.cpp ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_clash)
- set_tests_properties(native_d3d8_shim_clash PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "d3d8_shim_clash: FAIL")
+ set_tests_properties(native_d3d8_shim_clash PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "d3d8_shim_clash: FAIL"
+  ENVIRONMENT "NM=${CMAKE_NM}")  # the toolchain's: a cross build's objects (batch 45)
 
  # The renderer's units compiled (-fsyntax-only, the tree's own flags) against
  # the shim: every unit but the expected failures listed in

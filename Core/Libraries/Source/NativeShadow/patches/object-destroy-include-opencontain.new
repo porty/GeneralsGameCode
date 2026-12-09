@@ -1,0 +1,2 @@
+#include "GameLogic/Module/ContainModule.h"
+#include "GameLogic/Module/OpenContain.h" // native shadow (batch 44b): OpenContain::getContainedItemsList for onDestroy

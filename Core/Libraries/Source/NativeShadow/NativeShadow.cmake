@@ -323,8 +323,11 @@ foreach(game zh generals)
  # containedBy was cleared elsewhere (a stale tunnel exit's
  # TunnelContain::removeFromContain while it sat in a garrison) drops it before
  # it is freed. The retail engine reads it after the free; past a mismatch that
- # crashed a replay when its memory was reused by a missile.
+ # crashed a replay when its memory was reused by a missile. Only a container's
+ # own list (OpenContain's): a tunnel tracker's shared list is cleared by a
+ # cave-in itself, after its occupants are destroyed (batch 44b).
  rts_shadow_patch(${game}_object Object.cpp 1 object-destroy-stale-contain)
+ rts_shadow_patch(${game}_object Object.cpp 1 object-destroy-include-opencontain)
  if(game STREQUAL "zh")
   # Weapon.cpp's damage cone: damageVector's Normalize and the dot summed z
   # first, compared with Cos's result unrounded.

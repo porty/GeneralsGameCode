@@ -61,6 +61,16 @@ if (NOT IS_VS6_BUILD)
             # assumes strict aliasing and the MinGW builds pass this flag too
             # (cmake/mingw.cmake). Batch 35 found GCC -O2 dropping such a store.
             add_compile_options(-fno-strict-aliasing)
+            # Native builds: char is signed, as on x86 and with MSVC, on every
+            # target (arm64's ABI makes plain char unsigned). The engine was
+            # written for a signed char: its Byte and Char are plain char
+            # (BaseTypes.h), sign-extended in hashes (NameKeyGenerator's) and
+            # arithmetic, compared with negative values (batch 45).
+            # A no-op on x86; RTS_NATIVE_SIGNED_CHAR=OFF shows what it changes.
+            option(RTS_NATIVE_SIGNED_CHAR "Native builds: plain char is signed on every target (-fsigned-char)" ON)
+            if(RTS_NATIVE_SIGNED_CHAR)
+                add_compile_options(-fsigned-char)
+            endif()
         endif()
     endif()
 else()

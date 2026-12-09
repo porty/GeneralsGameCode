@@ -1,0 +1,1 @@
+		if (!CPUDetectClass::Has_CPUID_Instruction()) CPUDetectClass::Init_Memory(); CPUDetectClass::Init_Processor_Speed(); // native shadow: the system's memory without CPUID too (arm64: it was 0; batch 45)

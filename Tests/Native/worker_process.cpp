@@ -18,15 +18,7 @@
 #include <string>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
-// The emulator's path when one runs this process (its /proc/self/exe is the
-// program, /proc/thread-self/exe the emulator), else empty.
-static std::string userModeEmulator()
-{
- char self[4096] = {}, thread[4096] = {};
- if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0 || readlink("/proc/thread-self/exe", thread, sizeof(thread) - 1) <= 0)
-  return std::string();
- return strcmp(self, thread) == 0 ? std::string() : std::string(thread);
-}
+#include "user_mode_emulator.h"
 
 // The engine's WinMain memory setup: critical sections, then initMemoryManager
 // with the production pool tables and GameDebugInit (headless::Startup).

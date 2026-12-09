@@ -88,6 +88,7 @@
 #endif
 #include "WW3D2/hanim.h"
 
+#include "../user_mode_emulator.h"
 #include "Common/ActionManager.h"
 #include "Common/ArchiveFileSystem.h"
 #include "Common/BuildAssistant.h"
@@ -3042,7 +3043,10 @@ int main(int argc, char **argv)
 			// Under binfmt_misc emulation (qemu-user: an arm64 build tested on an
 			// x86-64 host, batch 45) another process's exe is the interpreter, not
 			// the program; such an ancestor counts when its memory maps hold this
-			// executable (/proc/<pid>/maps, readable where exe is).
+			// executable (/proc/<pid>/maps, readable where exe is), and only when
+			// this process runs under an emulator too (batch 45b: natively an
+			// ancestor that maps the executable without running it, a debugger
+			// or a reader of it, is no driver).
 			auto readLine = [](const std::string &path) {
 				std::ifstream in(path);
 				std::string line;
@@ -3052,6 +3056,7 @@ int main(int argc, char **argv)
 			std::error_code ec1;
 			const fs::path self = fs::read_symlink("/proc/self/exe", ec1);
 			const std::string selfComm = readLine("/proc/self/comm");
+			const bool emulated = !userModeEmulator().empty();
 			bool byExe = false, byComm = false;
 			pid_t pid = getppid();
 			for (int depth = 0; depth < 3 && pid > 1 && !ec1 && !byExe; ++depth)
@@ -3061,7 +3066,7 @@ int main(int argc, char **argv)
 				if (!ec2)
 				{
 					byExe = exe == self;
-					if (!byExe)
+					if (!byExe && emulated)
 					{
 						std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
 						for (std::string row; !byExe && std::getline(maps, row);)

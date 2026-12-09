@@ -578,14 +578,6 @@ double testTimeScale()
 	return scale > 1.0 ? scale : 1.0;
 }
 
-std::string userModeEmulator()
-{
-	char self[4096] = {}, thread[4096] = {};
-	if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0 || readlink("/proc/thread-self/exe", thread, sizeof(thread) - 1) <= 0)
-		return std::string();
-	return std::strcmp(self, thread) == 0 ? std::string() : std::string(thread);
-}
-
 bool createWindow(std::string &why)
 {
 	// Unless RTS_W3D_ANY_DRIVER: SDL's offscreen driver and Mesa's llvmpipe,

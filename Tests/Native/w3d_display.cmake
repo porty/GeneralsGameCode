@@ -29,10 +29,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
  set(rts_w3d_match_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp:print_suppressions=1")
  set(rts_w3d_client_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
- # (batch 45) The client scripts' own limits of real time scaled with ctest's (client_smoke.sh, client_signal.sh).
- if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
-  string(APPEND rts_w3d_client_env ";RTS_W3D_TEST_TIME_SCALE=${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
- endif()
+ # (batch 45) The client scripts' own limits of real time scaled with ctest's (client_smoke.sh, client_signal.sh);
+ # set in every tree (batch 45b, Fable's review: at 1 it was left out, and an ambient value reached the scripts).
+ string(APPEND rts_w3d_client_env ";RTS_W3D_TEST_TIME_SCALE=${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
  # Every variable the W3D engine's tests read (checkMatch's, the frame and
  # menu tests'), pinned per test (batch 39b, Fable's review: an ambient
  # RTS_W3D_MATCH_LOGIC_FRAMES or RTS_W3D_MATCH changed the tests): the ones a
@@ -594,7 +593,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/client_signal.sh ${game} ${CMAKE_BINARY_DIR}
      ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_client_signal_${tag} ${what})
    set_tests_properties(native_retail_${game}_client_signal_${tag} PROPERTIES TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS retail
-    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor};RTS_TEST_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}"
+    ENVIRONMENT "${rts_w3d_client_env};LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe${rts_mesa_egl_vendor};RTS_TEST_PROCESSOR=${rts_test_processor}"
     FAIL_REGULAR_EXPRESSION "client_signal.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
   endforeach()
   set(rts_client_variants hidden display)

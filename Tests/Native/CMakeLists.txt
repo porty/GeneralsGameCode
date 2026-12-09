@@ -10,6 +10,16 @@ set(RTS_NATIVE_TEST_TIMEOUT_SCALE "1" CACHE STRING "Native tests: factor applied
 if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "RTS_NATIVE_TEST_TIMEOUT_SCALE must be a positive integer (got '${RTS_NATIVE_TEST_TIMEOUT_SCALE}')")
 endif()
+# The target's processor by one name for the tests (batch 45b): macOS's
+# CMAKE_SYSTEM_PROCESSOR says arm64 where Linux says aarch64 (and amd64 /
+# AMD64 are x86_64). Single-architecture builds only: a universal macOS
+# build's slices share the tests' configuration.
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" rts_test_processor)
+if(rts_test_processor MATCHES "^(arm64|aarch64)$")
+    set(rts_test_processor aarch64)
+elseif(rts_test_processor MATCHES "^(amd64|x86_64|x64)$")
+    set(rts_test_processor x86_64)
+endif()
 add_executable(native_foundation_test foundation.cpp)
 rts_export_debug_symbols(native_foundation_test) # stack test names an application frame
 target_link_libraries(native_foundation_test PRIVATE
@@ -263,16 +273,19 @@ add_custom_target(native_engine_compile_coverage
     USES_TERMINAL
     COMMENT "Measuring native compile coverage of the Zero Hour game sources")
 
-# Every test of this directory with a TIMEOUT gets it multiplied by
-# RTS_NATIVE_TEST_TIMEOUT_SCALE (defined at the top; batch 45). Tests without
-# one take ctest's default (--timeout).
+# Every native test with a TIMEOUT gets it multiplied by
+# RTS_NATIVE_TEST_TIMEOUT_SCALE (defined at the top; batch 45): this
+# directory's and the Memory and LZHL suites' (added above, batch 45b: they
+# were left at 1x). Tests without one take ctest's default (--timeout).
 if(NOT RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)
-    get_property(rts_native_scaled_tests DIRECTORY PROPERTY TESTS)
-    foreach(rts_test IN LISTS rts_native_scaled_tests)
-        get_test_property(${rts_test} TIMEOUT rts_test_timeout)
-        if(rts_test_timeout)
-            math(EXPR rts_test_timeout "${rts_test_timeout} * ${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
-            set_tests_properties(${rts_test} PROPERTIES TIMEOUT ${rts_test_timeout})
-        endif()
+    foreach(rts_dir ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../Memory ${CMAKE_CURRENT_SOURCE_DIR}/../LZHL)
+        get_property(rts_native_scaled_tests DIRECTORY ${rts_dir} PROPERTY TESTS)
+        foreach(rts_test IN LISTS rts_native_scaled_tests)
+            get_test_property(${rts_test} TIMEOUT DIRECTORY ${rts_dir} rts_test_timeout)
+            if(rts_test_timeout)
+                math(EXPR rts_test_timeout "${rts_test_timeout} * ${RTS_NATIVE_TEST_TIMEOUT_SCALE}")
+                set_tests_properties(${rts_test} DIRECTORY ${rts_dir} PROPERTIES TIMEOUT ${rts_test_timeout})
+            endif()
+        endforeach()
     endforeach()
 endif()

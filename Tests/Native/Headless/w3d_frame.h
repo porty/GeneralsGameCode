@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "../user_mode_emulator.h"
+
 #include <string>
 
 namespace w3dnative
@@ -47,10 +49,8 @@ int settleUi();
 /// emulator (batch 45: RTS_NATIVE_TEST_TIMEOUT_SCALE sets it). Not on the
 /// movie checks, which time playback against the real clock.
 double testTimeScale();
-/// The user-mode emulator running this process (qemu-user: its
-/// /proc/thread-self/exe is the emulator, /proc/self/exe the program), else
-/// empty (batch 45).
-std::string userModeEmulator();
+/// The user-mode emulator running this process (batch 45; ../user_mode_emulator.h).
+using ::userModeEmulator;
 /// Logic resumed (after checkFrame).
 void resumeLogic();
 

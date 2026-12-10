@@ -1167,7 +1167,10 @@ was wrong (marked "45b").
   others runs on with them. Shadow patches `transitions-window-unlinked` and
   `transitions-window-unlinked-update` (GameWindowTransitions.cpp, Core);
   batch 45's `transitions-fade-unlinked-window` is removed. A group
-  re-initialised later looks its windows up again, as before.
+  re-initialised later looks its windows up again, as before (45c: and
+  when the window is missing then, it got a style with a null window, the
+  same crashes; fixed in batch 45c, which also keeps the screen fade's and
+  the reverse sound's style after an unlink).
   `native_window_transitions` (and `_generals`, engine-linked): every style
   but CONTROLBARARROW (it needs the control bar) on a window beside a
   delayed companion fade, the window destroyed before forward frame 1, 2, 3,
@@ -1218,7 +1221,9 @@ was wrong (marked "45b").
   against the same tables, pictures and sound.
 - **Set_Name's overflow, a test** (`native_w3d_file_paths`, both games):
   the user data folder is put more than 300 characters deep (XDG_DATA_HOME
-  under the fixture), and a missing `.tga`, `.dds` and `.w3d` are opened
+  under the fixture; 45c: five 60-character folders below the scratch root,
+  522 characters at Fable's root, past both buffers; batch 45c builds it to
+  330 whatever the root), and a missing `.tga`, `.dds` and `.w3d` are opened
   through `GameFileClass`: the name must come back unchanged, the path must
   end inside its buffer, and the file must not be found. With batch 45's
   `w3dfilesystem-bounded-path` reverted in the shadow copy (relinked), it
@@ -1287,6 +1292,98 @@ MoviePlayback.cpp) or Tests/Native.
 **Open.** No real arm64 machine (as in 45). The arm64 TRAP_TRACE path is not
 run under the emulator (above). TextTypeTransition with a text under 30
 characters never finishes by itself (upstream; groups end by skip).
+
+## Batch 45c: review fixes for batch 45b (2026-12-10)
+
+Branch `t3/fix-45b-reviews` from `t3/fix-45-reviews` (ca7aae26d). Not
+pushed. Astra's and Fable's reviews of batch 45b; batch 45b's record above
+is corrected in place where it was wrong (marked "45c").
+
+- **The movie conversion's own reference** (Astra). The retail tables'
+  picture digests are of the decoded planes, before the conversion, and
+  `native_retail_movie_faults` compares the four formats only with one
+  another, so batch 45's `SWS_ACCURATE_RND` on arm64 (every pixel of the
+  game's 32-bit format changed) passed both. `movie_reference.py` adds three
+  columns, `bgra_first`, `bgra_mid`, `bgra_last`: the zlib adler32 of the
+  first, middle and last frame as ffmpeg's swscale converts them to BGRA
+  (`-sws_flags bilinear` as the player asks, `-cpuflags 0`), and
+  `native_retail_<game>_movies` converts those frames to X8R8G8B8 and checks
+  them against it. Both tables remade with FFmpeg n9.0.2: the 19 old columns
+  unchanged. Mutants (the test relinked with batch 45's MoviePlayback.cpp,
+  8af05d46c): on arm64 under qemu every movie fails (Zero Hour 70 of 70,
+  Generals 33 of 33; the faults test still passes, as Astra saw); on x86-64
+  that file's X8R8G8B8 conversion is today's (its flag was arm64's only) and
+  passes; the
+  same file with the flag on every target fails 33 of 33 on x86-64. The
+  check runs with FFmpeg's SIMD off (the table's); the SIMD pictures (the
+  game's) are compared with nothing but one another (the faults test).
+- **The SIMD sound the game plays** (Fable). `runRetail` decodes with
+  FFmpeg's C code since 45b; now each movie with sound is decoded once more
+  with the CPU's flags (`av_force_cpu_flags(-1)`, then 0 again; the decoder
+  thread is joined in between): the same number of samples as the C code's,
+  each within 1 of it. x86-64 (AVX2, flags 0x7fd3db): Zero Hour 49 movies,
+  153,822,720 samples, 53,491 differ by 1; Generals 33, 90,720,000, 43,700.
+  arm64 under qemu (NEON, 0xf60): 75,162,525 and 44,911,831 differ by 1 (about
+  half; none by more). Cost: in the -O2 matrix Zero Hour 46 s and Generals
+  25 s; arm64 under qemu 291 s and 165 s (45b's review: 200 s and 121 s).
+- **A transition group initialised without its window** (Fable). Upstream's
+  `TransitionWindow::init` gives the style a null window when the window
+  does not exist (never made; or destroyed, and then the handler's
+  `setGroup` sets the same group again, or `reverse(name)` initialises a
+  group that is neither current nor pending): BUTTONFLASH, WINFADE,
+  MAINMENUSCALEUP, FULLFADE, TEXTONFRAME, MAINMENUMEDIUMSCALEUP and
+  MAINMENUSMALLSCALEDOWN crash, FLASH, WINSCALEUP, TYPETEXT, COUNTUP and
+  SCORESCALEUP never finish. New shadow patch `transitions-window-missing`:
+  init makes no style then (45b's update guard skips it, the group
+  finishes). SCREENFADE and REVERSESOUND never use their window (the screen
+  is faded, a sound played): they keep their style without one, at init and
+  now also after an unlink (45b deleted it there), as in the Windows build.
+  Not reachable with retail data as far as Fable found.
+  `native_window_transitions` (both games) looks windows up as the client
+  does (`GameWindowManager::winGetWindowFromId`; the headless dummy answers
+  some window for a missing name, which hid this) and adds four cases per
+  style: the window never made (the group run both ways and skipped), and
+  through the handler: the group set without its window, the same group set
+  again after its window went at frame 3, and B set, A's window gone, then
+  `reverse("GroupA")`; each must finish and then let group B run to its end.
+  Each child has a 60 s alarm. Relinked with other sources (both games
+  alike): upstream's fails 192 cases, 45b's shadow 66 (the 48 new cases of
+  the 12 window styles, and 18 for SCREENFADE and REVERSESOUND losing their
+  style), the unlink change without the init patch 48; today's passes 239.
+- **trap-trace's syscall** (Fable). The child checks `rt_tgsigqueueinfo`'s
+  result: refused, it prints the errno and exits with its own status, and
+  the parent says it skipped the case. The report names `TRAP_BRANCH`,
+  `TRAP_HWBKPT`, `TRAP_UNK` and `TRAP_PERF` too (where the C library
+  defines them; `native_fatal_signal` checks the names).
+- **Set_Name's fixture** (nit). Batch 45b's XDG_DATA_HOME was five
+  60-character folders below the scratch root: 522 characters at Fable's
+  root, so a reverted format ran past `m_filename` too. It is now built to
+  330 characters whatever the root (the user data folder 375 in Zero Hour,
+  331 in Generals), and the test checks that the longest path fits in the two
+  buffers together. With `w3dfilesystem-bounded-path` reverted (relinked) it
+  fails in both games by the name alone ("ccc…2/ddd…3/…"), no crash.
+
+**Tests.** `ctest_matrix.sh -j 4 --long` at 539e53d63: x86-64 GCC -O2
+(every option) 250 of 250; GCC ASan+UBSan 238 of 238; 0 skipped in each.
+(A first ASan run caught the new SIMD pass reading the movie's `Info`, a
+reference into the closed player, after closing it: fixed before these runs.)
+arm64 (cross tree `linux-arm64-release`, scale 10, only the changed tests'
+targets built, qemu-user): `native_retail_zh_movies`,
+`native_retail_generals_movies`, `native_retail_movie_faults`,
+`native_fatal_signal`, `native_window_transitions` (and `_generals`),
+`native_w3d_file_paths` (and `_generals`): 8 of 8 passed; the three movie
+tests again after the fix above: 3 of 3. No engine logic
+changed beyond the transitions (GUI), so no arm64 matrix or CRC run.
+
+**Windows text.** `windows_epp_hash.py` on both MinGW trees of the main
+checkout (b23-mingw, b14-mingw-rel), base a snapshot of 32e8a4396, head this
+worktree (the 45b method): 2035 units each, 0 differ, 0 failed to
+preprocess. Every change is in a native shadow patch, FatalSignal.cpp
+(native-only) or Tests/Native.
+
+**Open.** The game's SIMD pictures have no independent reference (above).
+No real arm64 machine; the arm64 TRAP_TRACE path still does not run under
+qemu (45b).
 
 ## What has NOT been verified (be honest about this)
 

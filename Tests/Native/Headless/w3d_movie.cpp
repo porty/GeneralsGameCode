@@ -320,22 +320,42 @@ int checkIntro(const char *mode)
 		// WindowXlat, the loading screens' isMovieAbortRequested).
 		const int before = stream ? stream->frameIndex() : -1;
 		pushClick(400.0f, 300.0f);
-		// (Engine frames for 0.4 s of real time: the driver's frames are not
-		// paced, and the movie runs on real time; 6 frames at -O2 took less
-		// than one of its frames.)
+		// (Engine frames for 0.4 s of real time, at least 2: the driver's
+		// frames are not paced, and the movie runs on real time; 6 frames at
+		// -O2 took less than one of its frames. The 2 count within the 0.4 s,
+		// batch 45b: under an emulator each took a third of a second.)
+		const auto clickAt = std::chrono::steady_clock::now();
 		frames(2);
-		framesUntilSeconds([] { return false; }, 0.4);
+		int clickFrames = 2;
+		while (secondsSince(clickAt) < 0.4)
+			frames(1), ++clickFrames;
 		NativeVideoStream *after = displayStream();
-		check(TheDisplay->isMoviePlaying() && after == stream && after && after->frameIndex() > before,
-			fmt("a left click during the logo does not skip it (frame %d, then %d)", before, after ? after->frameIndex() : -1));
+		const int afterIndex = after ? after->frameIndex() : -1;
+		check(TheDisplay->isMoviePlaying() && after == stream && after && afterIndex > before,
+			fmt("a left click during the logo does not skip it (frame %d, then %d)", before, afterIndex));
 		pushKey(SDL_SCANCODE_ESCAPE, true);
 		pushKey(SDL_SCANCODE_ESCAPE, false);
 		int taken = 0;
 		const bool gone = framesUntilSeconds([] { return !TheDisplay->isMoviePlaying(); }, 5.0, &taken);
 		const NativeVideoRecord *closed = lastRecord(logo, true);
-		check(gone && taken <= 4 && closed && closed->lastIndex < 95,
-			fmt("ESC skips the logo (%d frame(s) after the key; stopped at frame %d of 96)", taken, closed ? closed->lastIndex : -1));
-		if (openal)
+		// Under an emulator (batch 45b) an engine frame can take a tenth of
+		// the logo: when the logo would reach its end within the 4 frames the
+		// key is allowed, its end does not tell a skip from the last frame,
+		// and its sound has run out (the clock the wall's) either way. Not
+		// judged then, and said so.
+		const double logoPerFrame = clickFrames > 0 && afterIndex > before ? double(afterIndex - before) / clickFrames : 0.0;
+		const std::string emulator = userModeEmulator();
+		const bool judged = emulator.empty() || afterIndex + 4 * logoPerFrame < 90;
+		if (!judged)
+			std::printf("movie: under %s ESC's skip is not judged: the logo was at frame %d of 96 at the key, %.1f of its frames "
+				"per engine frame (closed at frame %d, %d frame(s) after the key)\n", emulator.c_str(), afterIndex, logoPerFrame,
+				closed ? closed->lastIndex : -1, taken);
+		if (judged)
+			check(gone && taken <= 4 && closed && closed->lastIndex < 95,
+				fmt("ESC skips the logo (%d frame(s) after the key; stopped at frame %d of 96)", taken, closed ? closed->lastIndex : -1));
+		else
+			check(gone, "the logo is gone after ESC");
+		if (openal && judged)
 			check(closed && closed->stats.audioFrames > 0 && closed->stats.audioDropped == 0 && closed->stats.audioClock,
 				fmt("its sound went to the channel whole and was its clock (%lld sample frames, %lld dropped, clock %s)",
 					closed ? (long long)closed->stats.audioFrames : -1LL, closed ? (long long)closed->stats.audioDropped : -1LL,

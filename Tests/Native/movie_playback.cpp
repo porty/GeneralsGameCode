@@ -34,7 +34,13 @@
 //       adler32 of the first, middle and last frame's planes and their
 //       brightest luma as ffmpeg's, the sound's sample frames and adler32 as
 //       ffmpeg's s16 output, its length against the pictures', the wrap to
-//       frame 0 after the last (frame 0 again), the last frame converted.
+//       frame 0 after the last (frame 0 again), the first, middle and last
+//       frame converted to X8R8G8B8 as ffmpeg's swscale converts them to
+//       BGRA (batch 45c: the adler32 of the 32-bit picture, the conversion's
+//       own reference; the planes' digests above are before it). Then each
+//       movie with sound once more with FFmpeg's SIMD on (the decode the
+//       game plays; batch 45c): the same number of sample frames, every
+//       sample within 1 of the C code's.
 //   native_movie_playback_test faults FILE
 //       FILE a Bink with sound: an empty and every truncated copy at chosen
 //       lengths and corrupted copies (seeded) open or are refused, and those
@@ -247,6 +253,78 @@ bool readyNow(rtsmovie::Playback &p)
 //-------------------------------------------------------------------------------------------------
 // retail
 
+/// The SIMD sound decode's tally over the movies (batch 45c).
+struct SimdTally
+{
+	int movies = 0;
+	long long samples = 0, differ = 0;
+	int worst = 0;
+	std::string worstName;
+};
+
+/// The movie at PATH once more with FFmpeg's SIMD on (the CPU's flags, as the
+/// game runs; the C code's again after): its sound must have C_PCM's sample
+/// frames exactly and every sample within 1 of C_PCM's (Bink audio's float
+/// transform and swresample's s16 conversion round in their SIMD code where
+/// the C code rounds otherwise: 1 LSB in a few samples, batch 45b's review).
+void simdSound(const std::string &rel, const std::string &path, const std::vector<int16_t> &cPcm, SimdTally &tally)
+{
+	std::vector<uint8_t> bytes;
+	if (!readFile(path, bytes))
+	{
+		check(false, rel + ": read again for the SIMD decode");
+		return;
+	}
+	av_force_cpu_flags(-1);
+	std::string why;
+	std::unique_ptr<rtsmovie::Playback> p = rtsmovie::Playback::open(std::move(bytes), &why);
+	std::vector<int16_t> pcm;
+	rtsmovie::Stats s = {};
+	bool readyAll = true;
+	if (p)
+	{
+		const rtsmovie::Info &info = p->info();
+		ManualClock clock;
+		p->setClock(&clock);
+		std::shared_ptr<CaptureChannel> sink = std::make_shared<CaptureChannel>(info.audioRate, info.audioChannels);
+		p->attachAudio(sink);
+		if (p->start(&why))
+		{
+			for (int k = 0; k < info.frameCount && readyAll; ++k)
+			{
+				clock.t = frameTime(info, k);
+				readyAll = readyNow(*p);
+				p->frameDecompress();
+				if (k < info.frameCount - 1)
+					p->frameNext();
+			}
+			p->waitDecoded(info.frameCount, 10000);
+			s = p->stats();
+			std::lock_guard<std::mutex> l(sink->lock);
+			pcm = sink->pcm;
+		}
+		p.reset();	// (its decoder thread joined before the flags change back)
+	}
+	av_force_cpu_flags(0);
+	long long differ = 0;
+	int worst = 0;
+	const bool same = pcm.size() == cPcm.size();
+	for (size_t i = 0; same && i < pcm.size(); ++i)
+	{
+		const int d = std::abs(int(pcm[i]) - int(cPcm[i]));
+		differ += d != 0;
+		worst = std::max(worst, d);
+	}
+	check(readyAll && s.audioDropped == 0 && same && worst <= 1,
+		fmt("%s: with FFmpeg's SIMD on, the sound has the C code's %zu samples (%zu) and each is within 1 of its (%lld differ, by at most %d)",
+			rel.c_str(), cPcm.size(), pcm.size(), differ, worst));
+	++tally.movies;
+	tally.samples += (long long)pcm.size();
+	tally.differ += differ;
+	if (worst > tally.worst)
+		tally.worst = worst, tally.worstName = rel;
+}
+
 int runRetail(const std::string &game, const std::string &table)
 {
 	const std::string install = installOf(game);
@@ -266,6 +344,12 @@ int runRetail(const std::string &game, const std::string &table)
 	// FFmpeg's C code (the table's): set before any codec or converter is made.
 	av_force_cpu_flags(0);
 	std::printf("FFmpeg's SIMD off (av_force_cpu_flags(0)), as the table's ffmpeg -cpuflags 0\n");
+	// The SIMD pass's flags: some there must be (x86-64's SSE2 at least, arm64's NEON).
+	av_force_cpu_flags(-1);
+	const int simdFlags = av_get_cpu_flags();
+	av_force_cpu_flags(0);
+	check(simdFlags != 0 && av_get_cpu_flags() == 0, fmt("the CPU's FFmpeg flags 0x%x for the SIMD sound pass (C code's: 0)", unsigned(simdFlags)));
+	SimdTally simd;
 	std::string line;
 	int movies = 0, totalFrames = 0;
 	double worstAv = 0;
@@ -276,9 +360,9 @@ int runRetail(const std::string &game, const std::string &table)
 		if (line.empty() || line[0] == '#')
 			continue;
 		const std::vector<std::string> f = split(line);
-		if (f.size() != 19)
+		if (f.size() != 22)
 		{
-			check(false, "a table row has 19 fields: " + line);
+			check(false, "a table row has 22 fields: " + line);
 			continue;
 		}
 		const std::string &rel = f[0];
@@ -322,7 +406,10 @@ int runRetail(const std::string &game, const std::string &table)
 			continue;
 		}
 		const int mid = frames / 2;
-		uint32_t adler[3] = {};
+		std::vector<int16_t> cPcm;
+		uint32_t adler[3] = {}, bgraAdler[3] = {};
+		bool converted = true;
+		std::vector<uint8_t> bgra(size_t(info.width) * info.height * 4, 0);
 		int luma[3] = { -1, -1, -1 };
 		bool inOrder = true, readyAll = true;
 		for (int k = 0; k < info.frameCount; ++k)
@@ -345,12 +432,10 @@ int runRetail(const std::string &game, const std::string &table)
 					inOrder = false;
 				adler[slot] = a;
 				luma[slot] = maxLuma;
-			}
-			if (k == frames - 1)
-			{
-				std::vector<uint8_t> bgra(size_t(info.width) * info.height * 4, 0);
-				check(p->render(bgra.data(), info.width * 4, rtsmovie::PixelFormat::X8R8G8B8, 0, 0, info.width, info.height),
-					rel + ": the last frame converted (X8R8G8B8)");
+				// The game's format (rows packed: the adler32 of the rows is the buffer's).
+				std::fill(bgra.begin(), bgra.end(), 0);
+				converted = p->render(bgra.data(), info.width * 4, rtsmovie::PixelFormat::X8R8G8B8, 0, 0, info.width, info.height) && converted;
+				bgraAdler[slot] = uint32_t(av_adler32_update(1, bgra.data(), bgra.size()));
 			}
 			if (k < info.frameCount - 1)
 				p->frameNext();
@@ -366,6 +451,10 @@ int runRetail(const std::string &game, const std::string &table)
 		check(hex(adler[0]) == f[8] && hex(adler[1]) == f[9] && hex(adler[2]) == f[10],
 			fmt("%s: frames 0, %d and %d as ffmpeg's (adler32 %s %s %s; the table's %s %s %s)", rel.c_str(), mid, frames - 1,
 				hex(adler[0]).c_str(), hex(adler[1]).c_str(), hex(adler[2]).c_str(), f[8].c_str(), f[9].c_str(), f[10].c_str()));
+		check(converted && hex(bgraAdler[0]) == f[19] && hex(bgraAdler[1]) == f[20] && hex(bgraAdler[2]) == f[21],
+			fmt("%s: frames 0, %d and %d converted to X8R8G8B8 as ffmpeg's BGRA (adler32 %s %s %s; the table's %s %s %s)", rel.c_str(), mid,
+				frames - 1, hex(bgraAdler[0]).c_str(), hex(bgraAdler[1]).c_str(), hex(bgraAdler[2]).c_str(), f[19].c_str(), f[20].c_str(),
+				f[21].c_str()));
 		check(luma[0] == lumaFirst && luma[1] == lumaMid && luma[2] == lumaLast && std::max(std::max(luma[0], luma[1]), luma[2]) > 40,
 			fmt("%s: brightest luma %d %d %d as ffmpeg's (%d %d %d), not all black", rel.c_str(), luma[0], luma[1], luma[2], lumaFirst, lumaMid,
 				lumaLast));
@@ -380,6 +469,9 @@ int runRetail(const std::string &game, const std::string &table)
 					"table's %s)", rel.c_str(), (long long)s.audioFrames, (long long)want, sink->frames(), hex(s.audioDigest).c_str(),
 					f[18].c_str()));
 			check(std::fabs(av) <= 0.1, fmt("%s: the sound is as long as the pictures (%+.4f s)", rel.c_str(), av));
+			// The C code's samples, for the SIMD decode below (the wrap's restart flushes the channel).
+			std::lock_guard<std::mutex> l(sink->lock);
+			cPcm = sink->pcm;
 		}
 		// The wrap (BinkNextFrame after the last frame): frame 0 again (the
 		// clock starts over at the wall time it is).
@@ -393,10 +485,16 @@ int runRetail(const std::string &game, const std::string &table)
 			rel.c_str(), p->frameIndex(), index, hex(a).c_str(), p->stats().restarts));
 		totalFrames += frames;
 		std::printf("movie: %s %dx%d %d frames%s\n", rel.c_str(), info.width, info.height, frames, hasAudio ? ", sound" : "");
+		p.reset();	// (info is its own: not used after this)
+		if (hasAudio)
+			simdSound(rel, install + "/" + rel, cPcm, simd);
 	}
 	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	std::printf("retail %s: %d movie(s), %d frames decoded in %.1f s; the largest sound-to-pictures difference %+.4f s (%s)\n", game.c_str(),
 		movies, totalFrames, seconds, worstAv, worstAvName.c_str());
+	std::printf("retail %s, SIMD on (flags 0x%x): %d movie(s) with sound, %lld samples, %lld differ from the C code's (by at most %d%s%s)\n",
+		game.c_str(), unsigned(simdFlags), simd.movies, simd.samples, simd.differ, simd.worst, simd.worstName.empty() ? "" : ", ",
+		simd.worstName.c_str());
 	check(movies > 0, "the install has movies");
 	return s_failures == 0 ? 0 : 1;
 }

@@ -10,6 +10,7 @@
 #   path size width height fps_num fps_den header_frames frames
 #   adler_first adler_mid adler_last luma_first luma_mid luma_last
 #   audio_tracks audio_rate audio_channels audio_samples audio_adler
+#   bgra_first bgra_mid bgra_last
 # - header_frames: the stream's duration in its time base (Bink's header
 #   count; bink.c sets the time base to one frame);
 # - frames, adler_*: `ffmpeg -f framecrc` of the first video stream (the
@@ -20,7 +21,12 @@
 #   range to the full one);
 # - audio_*: the first sound track as signed 16-bit little-endian PCM at its
 #   rate, mixed down to at most 2 channels (`-ac`), its sample frames and its
-#   zlib adler32 (from 1); "-" without a sound track.
+#   zlib adler32 (from 1); "-" without a sound track;
+# - bgra_*: the first, middle and last frame as ffmpeg's swscale converts
+#   them to 32-bit BGRA (the game's X8R8G8B8; `-sws_flags bilinear` as the
+#   player asks), the zlib adler32 (from 1) of the rows: the conversion's own
+#   reference (batch 45c; the adler_* columns are of the planes as decoded, so
+#   a conversion that changed every pixel passed them).
 # Tests/Native/movie_playback.cpp checks the native player against it
 # (Tests/Native/Data/retail_movies_<game>.tsv). Every decode runs FFmpeg's C
 # code (`-cpuflags 0`; the test sets av_force_cpu_flags(0)): Bink audio's float
@@ -82,6 +88,11 @@ def describe(install, rel):
                "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
     size = w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)
     maxima = {n: max(raw[i * size:i * size + w * h]) for i, n in enumerate(sorted(set(picks)))}
+    bgra = run(["ffmpeg", "-cpuflags", "0", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-vf", "select=" + select, "-fps_mode", "passthrough",
+                "-sws_flags", "bilinear", "-f", "rawvideo", "-pix_fmt", "bgra", "-"])
+    if len(bgra) != w * h * 4 * len(set(picks)):
+        raise SystemExit("movie_reference.py: %s: %d bytes of BGRA for %d frames" % (rel, len(bgra), len(set(picks))))
+    bgras = {n: "0x%08x" % zlib.adler32(bgra[i * w * h * 4:(i + 1) * w * h * 4]) for i, n in enumerate(sorted(set(picks)))}
     row = [rel, str(os.path.getsize(path)), str(w), str(h), str(tb_den), str(tb_num), str(header), str(frames)]
     row += [adlers[n] for n in picks] + [str(maxima[n]) for n in picks]
     if audio:
@@ -91,6 +102,7 @@ def describe(install, rel):
         row += [str(len(audio)), a["sample_rate"], str(ch), str(len(pcm) // (2 * ch)), "0x%08x" % zlib.adler32(pcm)]
     else:
         row += ["0", "-", "-", "-", "-"]
+    row += [bgras[n] for n in picks]
     return row
 
 
@@ -132,7 +144,8 @@ def main():
     rows = [describe(install, rel) for rel in movies(install)]
     with open(out, "w") as f:
         f.write("# path\tsize\twidth\theight\tfps_num\tfps_den\theader_frames\tframes\tadler_first\tadler_mid\tadler_last"
-                "\tluma_first\tluma_mid\tluma_last\taudio_tracks\taudio_rate\taudio_channels\taudio_samples\taudio_adler\n")
+                "\tluma_first\tluma_mid\tluma_last\taudio_tracks\taudio_rate\taudio_channels\taudio_samples\taudio_adler"
+                "\tbgra_first\tbgra_mid\tbgra_last\n")
         f.write("# made by Tests/Native/tools/movie_reference.py with %s, -cpuflags 0 (FFmpeg's C code)\n" % run(["ffmpeg", "-version"]).decode().splitlines()[0])
         for r in rows:
             f.write("\t".join(r) + "\n")

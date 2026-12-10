@@ -165,8 +165,14 @@ public:
 
 	virtual DebrisDrawInterface* getDebrisDrawInterface() override { return isDebris() ? this : nullptr; }
 	virtual const DebrisDrawInterface* getDebrisDrawInterface() const override { return isDebris() ? this : nullptr; }
-	virtual void setModelName(AsciiString name, Color color, ShadowType t) override {}
-	virtual void setAnimNames(AsciiString initial, AsciiString flying, AsciiString finalAnim, const FXList* finalFX) override {}
+	// Kept only for the save (W3DDebrisDraw's layout).
+	virtual void setModelName(AsciiString name, Color color, ShadowType t) override { m_modelName = name; m_modelColor = color; }
+	virtual void setAnimNames(AsciiString initial, AsciiString flying, AsciiString finalAnim, const FXList* finalFX) override
+	{
+		m_animInitial = initial;
+		m_animFlying = flying;
+		m_animFinal = finalAnim;
+	}
 
 	virtual LaserDrawInterface* getLaserDrawInterface() override { return isLaser() ? this : nullptr; }
 	virtual const LaserDrawInterface* getLaserDrawInterface() const override { return isLaser() ? this : nullptr; }
@@ -186,15 +192,53 @@ protected:
 		return isDebrisDraw(kW3DDrawModuleNames[static_cast<const NullDrawModuleData *>(getModuleData())->m_nameIndex]);
 	}
 	virtual void crc( Xfer *xfer ) override { DrawModule::crc( xfer ); }
-	// As the W3D draw modules: a version, then the base module.
+	Bool isRope() const
+	{
+		return strcmp(kW3DDrawModuleNames[static_cast<const NullDrawModuleData *>(getModuleData())->m_nameIndex], "W3DRopeDraw") == 0;
+	}
+	// The W3D module's layout (batch 46: a Windows build and the native client
+	// load a headless save, and the reverse): a version, the base module, then
+	// W3DDebrisDraw's model, color and animations (as the logic set them) with
+	// its animation state (the first, as a new debris has), or W3DRopeDraw's
+	// rope (none headless: written zero, read and dropped); the other W3D draw
+	// modules have no fields of their own.
 	virtual void xfer( Xfer *xfer ) override
 	{
 		XferVersion currentVersion = 1;
 		XferVersion version = currentVersion;
 		xfer->xferVersion( &version, currentVersion );
 		DrawModule::xfer( xfer );
+		if( isDebris() )
+		{
+			xfer->xferAsciiString( &m_modelName );
+			xfer->xferColor( &m_modelColor );
+			xfer->xferAsciiString( &m_animInitial );
+			xfer->xferAsciiString( &m_animFlying );
+			xfer->xferAsciiString( &m_animFinal );
+			Int state = 0, frames = 0;	// W3DDebrisDraw's INITIAL state, no frames counted
+			Bool finalStop = FALSE;
+			xfer->xferInt( &state );
+			xfer->xferInt( &frames );
+			xfer->xferBool( &finalStop );
+		}
+		else if( isRope() )
+		{
+			// Length, maximum length, width; the color; speed, maximum speed,
+			// acceleration; wobble length, amplitude, rate and phase; z offset.
+			Real rope[ 3 ] = { 0.0f, 0.0f, 0.0f }, more[ 8 ] = { 0.0f };
+			RGBColor color = { 0.0f, 0.0f, 0.0f };
+			for( Real &r : rope )
+				xfer->xferReal( &r );
+			xfer->xferRGBColor( &color );
+			for( Real &r : more )
+				xfer->xferReal( &r );
+		}
 	}
 	virtual void loadPostProcess() override { DrawModule::loadPostProcess(); }
+
+private:
+	AsciiString m_modelName, m_animInitial, m_animFlying, m_animFinal;
+	Color m_modelColor = 0;
 };
 
 NullDraw::~NullDraw()

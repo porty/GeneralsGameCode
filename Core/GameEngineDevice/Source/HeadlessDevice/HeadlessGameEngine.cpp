@@ -10,6 +10,7 @@
 #include "Common/AudioManagerDummy.h"
 #include "Common/BIGFileSystem.h"
 #include "Common/FunctionLexicon.h"
+#include "Common/GameState.h"
 #include "Common/ModuleFactory.h"
 #include "Common/Radar.h"
 #include "Common/TerrainTypes.h"
@@ -125,13 +126,14 @@ public:
 			return nullptr;
 		return TheTerrainTypes->findTerrain( m_logicHeightMap->getTerrainNameAt( x, y ) );
 	}
-	virtual void enableWaterGrid( Bool enable ) override {}
+	virtual void enableWaterGrid( Bool enable ) override { m_waterGridEnabled = enable; }
 	virtual void setWaterGridHeightClamps( const WaterHandle *waterTable, Real minZ, Real maxZ ) override {}
 	virtual void setWaterAttenuationFactors( const WaterHandle *waterTable, Real a, Real b, Real c, Real range ) override {}
 	virtual void setWaterTransform( const WaterHandle *waterTable, Real angle, Real x, Real y, Real z ) override {}
 	virtual void setWaterTransform( const Matrix3D *transform ) override {}
 	virtual void getWaterTransform( const WaterHandle *waterTable, Matrix3D *transform ) override {}
-	virtual void setWaterGridResolution( const WaterHandle *waterTable, Real gridCellsX, Real gridCellsY, Real cellSize ) override {}
+	virtual void setWaterGridResolution( const WaterHandle *waterTable, Real gridCellsX, Real gridCellsY, Real cellSize ) override
+	{ m_waterCellsX = (Int)gridCellsX; m_waterCellsY = (Int)gridCellsY; }
 	virtual void getWaterGridResolution( const WaterHandle *waterTable, Real *gridCellsX, Real *gridCellsY, Real *cellSize ) override
 	{ *gridCellsX = *gridCellsY = *cellSize = 0.0f; }
 	virtual void changeWaterHeight( Real x, Real y, Real delta ) override {}
@@ -177,8 +179,91 @@ public:
 	virtual void addSeismicSimulation( const SeismicSimulationNode& sim ) override {}
 #endif
 
+	// The save game's block in W3DTerrainVisual's layout (batch 46), version 2:
+	// the base class's, the water grid flag, then the logic height map's
+	// heights, which the logic reads (structures flatten the ground under
+	// them): a loaded game continues on the saved ground. A W3D build loads
+	// the block as its own (a water grid, which nothing here animates, as at
+	// rest); a Windows -headless build skips it (it registers no terrain
+	// block). Loading a W3D save's version 3 skips its trees and props.
+	virtual void xfer( Xfer *xfer ) override
+	{
+		XferVersion version = 2;
+		xfer->xferVersion( &version, 3 );
+		TerrainVisual::xfer( xfer );
+		Bool gridEnabled = m_waterGridEnabled;
+		xfer->xferBool( &gridEnabled );
+		if( gridEnabled )
+			xferWaterGrid( xfer );
+		if( version >= 2 )
+		{
+			Int len = m_logicHeightMap ? m_logicHeightMap->getXExtent() * m_logicHeightMap->getYExtent() : 0;
+			Int xferLen = len;
+			xfer->xferInt( &xferLen );
+			if( xferLen != len || len == 0 )
+			{
+				DEBUG_CRASH(( "NullTerrainVisual::xfer - height map size %d, not %d", xferLen, len ));
+				throw SC_INVALID_DATA;
+			}
+			xfer->xferUser( m_logicHeightMap->getDataPtr(), len );
+		}
+		if( version >= 3 )
+			skipTreesAndProps( xfer );
+	}
+
 private:
+	// WaterRenderObjClass::xfer: version 1, the grid's cells, then for each of
+	// its (cells + 1 + 2)^2 points the height, the velocity, the status and the
+	// preferred height (W3DWater.cpp); written at rest (WaterRenderObjClass::reset).
+	void xferWaterGrid( Xfer *xfer )
+	{
+		XferVersion version = 1;
+		xfer->xferVersion( &version, 1 );
+		Int cellsX = m_waterCellsX, cellsY = m_waterCellsY;
+		xfer->xferInt( &cellsX );
+		xfer->xferInt( &cellsY );
+		if( cellsX < 0 || cellsY < 0 || cellsX > 4096 || cellsY > 4096 )
+			throw SC_INVALID_DATA;
+		const Int points = ( cellsX + 1 + 2 ) * ( cellsY + 1 + 2 );
+		for( Int i = 0; i < points; ++i )
+		{
+			Real height = 0.0f, velocity = 0.0f;
+			UnsignedByte status = 0, preferredHeight = 0;	// AT_REST
+			xfer->xferReal( &height );
+			xfer->xferReal( &velocity );
+			xfer->xferUnsignedByte( &status );
+			xfer->xferUnsignedByte( &preferredHeight );
+		}
+	}
+	// BaseHeightMapRenderObjClass::xfer (load only): version 1, W3DTreeBuffer's
+	// (version, count, per tree its model and texture names and 112 bytes),
+	// W3DPropBuffer's (version only).
+	static void skipTreesAndProps( Xfer *xfer )
+	{
+		XferVersion version = 1;
+		xfer->xferVersion( &version, 1 );
+		xfer->xferVersion( &version, 2 );
+		Int trees = 0;
+		xfer->xferInt( &trees );
+		if( trees < 0 )
+			throw SC_INVALID_DATA;
+		for( Int i = 0; i < trees; ++i )
+		{
+			AsciiString model, texture;
+			xfer->xferAsciiString( &model );
+			xfer->xferAsciiString( &texture );
+			// location, scale, sin, cos, drawable ID, angular velocity and
+			// acceleration, topple direction, state, accumulation, options,
+			// matrix, sink frames: 4 * 28 bytes in both tree versions
+			UnsignedByte fixed[ 112 ];
+			xfer->xferUser( fixed, sizeof( fixed ) );
+		}
+		xfer->xferVersion( &version, 1 );
+	}
+
 	WorldHeightMap *m_logicHeightMap = nullptr;
+	Bool m_waterGridEnabled = FALSE;
+	Int m_waterCellsX = 128, m_waterCellsY = 128;	// WATER_MESH_X_VERTICES, WATER_MESH_Y_VERTICES (W3DWater.cpp)
 };
 
 #if RTS_ZEROHOUR

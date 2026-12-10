@@ -1316,15 +1316,17 @@ public:
 
 protected:
 	virtual void crc(Xfer *xfer) override { DrawModule::crc(xfer); }
-	// As the null draw modules before (a version, then the base module); W3DModelDraw's own
-	// fields (sub-objects, animation frame) are not saved headless.
-	virtual void xfer(Xfer *xfer) override
-	{
-		XferVersion currentVersion = 1;
-		XferVersion version = currentVersion;
-		xfer->xferVersion(&version, currentVersion);
-		DrawModule::xfer(xfer);
-	}
+	// The W3D module's layout (batch 46), so that a Windows build and the native
+	// client load a headless save, and the headless engine loads theirs: the
+	// version of each W3D class between the module and W3DModelDraw (W3DTankDraw,
+	// W3DOverlordTankDraw, ...: 1 each), W3DModelDraw's (2), the base module,
+	// then W3DModelDraw's fields: the weapon recoil per slot, the sub-objects
+	// shown or hidden, the animation's frame, and W3DDependencyModelDraw's flag
+	// last. Headless there is no render object, so none of them is kept: they
+	// are written empty (no recoil, no sub-object, no animation; the dependency
+	// not cleared), and read and dropped (W3DModelDraw restores them only into
+	// its render object).
+	virtual void xfer(Xfer *xfer) override;
 	virtual void loadPostProcess() override { DrawModule::loadPostProcess(); }
 
 private:
@@ -1372,6 +1374,76 @@ ModelDraw::ModelDraw(Thing *thing, const ModuleData *moduleData) : DrawModule(th
 
 ModelDraw::~ModelDraw()
 {
+}
+
+namespace {
+
+// The W3D classes between a W3D model draw module and W3DModelDraw, each with
+// its own xfer version (1) before its base's (W3DDevice/.../Draw/*.cpp).
+int w3dSubclassVersions(const char *name)
+{
+	if (strcmp(name, "W3DModelDraw") == 0)
+		return 0;
+	if (strcmp(name, "W3DOverlordTankDraw") == 0 || strcmp(name, "W3DOverlordTruckDraw") == 0 || strcmp(name, "W3DPoliceCarDraw") == 0)
+		return 2;	// W3DTankDraw or W3DTruckDraw, then W3DModelDraw
+	return 1;
+}
+
+} // namespace
+
+void ModelDraw::xfer(Xfer *xfer)
+{
+	const char *name = modelDrawModuleName(data()->m_nameIndex);
+	for (int i = w3dSubclassVersions(name); i > 0; --i)
+	{
+		XferVersion subclassVersion = 1;
+		xfer->xferVersion(&subclassVersion, 1);
+	}
+	XferVersion version = 2;
+	xfer->xferVersion(&version, 2);
+	DrawModule::xfer(xfer);
+	// W3DModelDraw: the weapon recoil per slot (a count, then a state, a shift and a rate each).
+	for (Int slot = 0; slot < WEAPONSLOT_COUNT; ++slot)
+	{
+		UnsignedByte recoils = 0;
+		xfer->xferUnsignedByte(&recoils);
+		for (UnsignedByte i = 0; i < recoils; ++i)
+		{
+			Int state = 0;	// WeaponRecoilInfo::RecoilState, an enum (4 bytes)
+			Real shift = 0.0f, rate = 0.0f;
+			xfer->xferUser(&state, sizeof(state));
+			xfer->xferReal(&shift);
+			xfer->xferReal(&rate);
+		}
+	}
+	// The sub-objects shown or hidden (a count, then a name and a flag each).
+	UnsignedByte subObjects = 0;
+	xfer->xferUnsignedByte(&subObjects);
+	for (UnsignedByte i = 0; i < subObjects; ++i)
+	{
+		AsciiString subObject;
+		Bool hide = FALSE;
+		xfer->xferAsciiString(&subObject);
+		xfer->xferBool(&hide);
+	}
+	// The animation (version 2): whether there is one, then its mode and frame fraction.
+	if (version >= 2)
+	{
+		Bool present = FALSE;
+		xfer->xferBool(&present);
+		if (present)
+		{
+			Int mode = 0;
+			Real fraction = 0.0f;
+			xfer->xferInt(&mode);
+			xfer->xferReal(&fraction);
+		}
+	}
+	if (strcmp(name, "W3DDependencyModelDraw") == 0)
+	{
+		Bool dependencyCleared = FALSE;
+		xfer->xferBool(&dependencyCleared);
+	}
 }
 
 NameKeyType ModelDraw::getModuleNameKey() const

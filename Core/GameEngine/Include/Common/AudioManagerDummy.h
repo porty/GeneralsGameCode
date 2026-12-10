@@ -42,6 +42,9 @@ public:
 	virtual ~AudioManagerDummy() override;
 
 	virtual void update() override;
+	// What MilesAudioManager::reset does after AudioManager::reset: the pending requests
+	// released (processRequestList) before the level's customized sounds are deleted.
+	virtual void reset() override;
 
 #if defined(RTS_DEBUG)
 	virtual void audioDebugDisplay(DebugDisplayInterface *dd, void *userData, FILE *fp) override {}

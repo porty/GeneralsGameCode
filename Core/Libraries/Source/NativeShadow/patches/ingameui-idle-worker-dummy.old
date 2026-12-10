@@ -1,0 +1,4 @@
+		GadgetButtonSetText(m_idleWorkerWin, UnicodeString::TheEmptyString);
+	}
+	m_currentIdleWorkerDisplay = -1;
+	for(Int i = 0; i < MAX_PLAYER_COUNT; ++i)

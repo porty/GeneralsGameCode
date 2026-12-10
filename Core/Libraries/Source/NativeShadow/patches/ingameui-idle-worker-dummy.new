@@ -1,0 +1,4 @@
+		GadgetButtonSetText(m_idleWorkerWin, UnicodeString::TheEmptyString);
+	}
+	m_currentIdleWorkerDisplay = -1; if (TheWindowManager && TheWindowManager->isDummy()) m_idleWorkerWin = nullptr; // native shadow: the dummy window manager answers the lookup with any window, which a reset (a load) destroys; looked up again
+	for(Int i = 0; i < MAX_PLAYER_COUNT; ++i)

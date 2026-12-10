@@ -197,6 +197,12 @@ foreach(game zh generals)
  rts_shadow_dir(${game}_ingameui "${rts_shadow_ingameui}" "${rts_shadow_root}/${game}/GameEngineClient")
  rts_shadow_patch(${game}_ingameui InGameUI.cpp 1 ingameui-format-label)
  rts_shadow_patch(${game}_ingameui InGameUI.cpp 2 ingameui-format)
+ # Batch 46: InGameUI::resetIdleWorker keeps the idle worker button, which the
+ # headless GameWindowManagerDummy answered with any window (the list's head:
+ # the special power shortcut bar's); a load's reset destroys that window and
+ # the next update enabled it after it was freed (ASan). Dropped under the
+ # dummy manager, looked up again. Windows -headless has the same.
+ rts_shadow_patch(${game}_ingameui InGameUI.cpp 1 ingameui-idle-worker-dummy)
 endforeach()
 rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-readwide)
 rts_shadow_patch(gamememory LocalFile.cpp 1 localfile-writeformat-va)
@@ -393,6 +399,10 @@ foreach(game zh generals)
  endif()
  rts_shadow_dir(${game}_ai "${rts_shadow_ai}" "${rts_shadow_root}/${game}/GameLogicAI")
  rts_shadow_patch(${game}_ai AISkirmishPlayer.cpp 1 aiskirmish-defense-cos)
+ # Batch 46: AIStateMachine::clear set its goal squad to null without
+ # deleting it: a leak each time a machine with one is cleared (a script's
+ # attack-team order, then an idle command; upstream, Windows too).
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 aistates-clear-goal-squad)
 endforeach()
 # Generals' QuotedPrintable.cpp (batch 39): its Unicode forms stepped through a
 # 4-byte WideChar two bytes at a time (Zero Hour's copy was ported, this one
@@ -645,6 +655,11 @@ rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
 list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
 rts_shadow_dir(core_common "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common" "${rts_shadow_root}/core/GameEngineCommon")
 rts_shadow_append(core_common RandomValue.cpp randomvalue)
+# Batch 46: Path::xfer writes an obsolete value it never sets: 4 bytes of the
+# stack in every saved path (Windows' saves too; no load reads them). Zero, so
+# two saves of one state are the same bytes (an ASan build's stack differed).
+rts_shadow_dir(core_pathfinder "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/AI/Pathfinder" "${rts_shadow_root}/core/GameEngineLogicPathfinder")
+rts_shadow_patch(core_pathfinder Path.cpp 1 path-obsolete-zero)
 
 # Include directories that reach a shadowed directory by a path: the shadow
 # root before them ("WWLib/mempool.h" through WWVegas).

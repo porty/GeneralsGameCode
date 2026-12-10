@@ -1,0 +1,4 @@
+	StateMachine::clear();
+	m_goalPath.clear();
+	m_goalWaypoint = nullptr;
+	deleteInstance(m_goalSquad); m_goalSquad = nullptr; // native shadow: the squad was dropped, not deleted (a leak after every script attack-team order cleared)

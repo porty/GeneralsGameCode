@@ -1,0 +1,2 @@
+	UnsignedInt obsolete2;
+	xfer->xferUnsignedInt(&obsolete2);

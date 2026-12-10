@@ -1,0 +1,2 @@
+	UnsignedInt obsolete2 = 0; // native shadow: never set, so every save wrote 4 bytes of stack (no load reads it); the same bytes each save
+	xfer->xferUnsignedInt(&obsolete2);

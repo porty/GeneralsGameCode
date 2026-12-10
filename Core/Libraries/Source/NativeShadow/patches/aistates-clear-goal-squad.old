@@ -1,0 +1,4 @@
+	StateMachine::clear();
+	m_goalPath.clear();
+	m_goalWaypoint = nullptr;
+	m_goalSquad = nullptr;

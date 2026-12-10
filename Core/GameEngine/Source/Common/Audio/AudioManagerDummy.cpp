@@ -51,6 +51,18 @@ void AudioManagerDummy::update()
 	processRequestList();
 }
 
+// A drawable's customized ambient sound (Zero Hour, Drawable::xfer on a load)
+// is a level-specific AudioEventInfo the manager owns; MilesAudioManager::reset
+// deletes those (removeLevelSpecificAudioEventInfos). Without that the next
+// load's addAudioEventInfo found the name taken, copied the new info over the
+// old one and dropped it (a leak, batch 46).
+void AudioManagerDummy::reset()
+{
+	AudioManager::reset();
+	processRequestList();
+	removeLevelSpecificAudioEventInfos();
+}
+
 void AudioManagerDummy::processRequestList()
 {
 	// What MilesAudioManager::processRequestList does with a request it cannot play: the

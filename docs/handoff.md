@@ -58,7 +58,9 @@ fixes by Fable 5.2 and Astra, on `t3/fix-41-reviews`), merged into this
 branch, and batch 41c (the review fixes for 41b, on `t3/fix-41b-reviews`; not merged),
 and batch 45 (Linux arm64: built, tested under qemu-user, replays' CRCs
 equal to x86-64's frame by frame; on `t3/linux-arm64-port-replay-crcs` from
-dd7c46d11; not merged; see "Batch 45: Linux arm64" below). Read
+dd7c46d11; merged with its review fixes, batch 45b, on
+`t3/fix-45-reviews` from 32e8a4396; see "Batch 45: Linux arm64" and "Batch
+45b" below). Read
 this first, then `headless-milestone.md`
 (long; the batch records, newest last), `platform-status.md` (what is
 verified vs. only compiled; its tables were last brought up to date in batch
@@ -910,8 +912,9 @@ and Unicode output against the original EA code.
 
 ## Batch 45: Linux arm64 (2026-12-09)
 
-Branch `t3/linux-arm64-port-replay-crcs` from dd7c46d11 (not pushed, not
-merged, not reviewed). The native port built, ran and passed its tests for
+Branch `t3/linux-arm64-port-replay-crcs` from dd7c46d11 (not pushed;
+reviewed by Fable and Astra, and merged with the fixes on
+`t3/fix-45-reviews`: see batch 45b below). The native port built, ran and passed its tests for
 aarch64, and plays every retail replay with the same CRCs as x86-64, frame
 by frame. No real arm64 hardware was used: everything arm64 ran under
 qemu-user on this x86-64 host (binfmt), so weak memory ordering was never
@@ -954,7 +957,10 @@ differently on Windows):
   (`wwlib-cpudetect-memory-nocpuid`) calls `Init_Memory` without CPUID too.
 - The fatal-signal report: `__builtin_trap` (and `__debugbreak`) is BRK on
   arm64, which raises SIGTRAP where x86's UD2 raises SIGILL; SIGTRAP is
-  handled on aarch64 (`TRAP_BRKPT` / `TRAP_TRACE` named). Integer division
+  handled on aarch64 (`TRAP_BRKPT` / `TRAP_TRACE` named). (45b, Astra's
+  review: the handler returned from every SIGTRAP with a positive code, so a
+  non-breakpoint trap would have carried on after its report. Only BRK,
+  `TRAP_BRKPT`, returns now, and SIGTRAP is handled on every target.) Integer division
   by zero does not trap on arm64 (SDIV gives 0), so the test's fpe case
   raises SIGFPE itself there; its ill case is `UDF #0`, and a trap case was
   added. The pc is read from `uc_mcontext.pc`. The client's fault triggers
@@ -967,19 +973,23 @@ differently on Windows):
 - swscale's NEON YUV-to-RGB converters round 24-bit RGB differently from its
   other formats (white 255 as 253; the four formats disagreed by more than
   1 in a third of a frame's pixels: `native_retail_movie_faults`). On
-  aarch64 the player asks for `SWS_ACCURATE_RND` (MoviePlayback.cpp; x86-64
-  keeps its converters: accurate rounding would change its output).
+  aarch64 the player asked for `SWS_ACCURATE_RND` (MoviePlayback.cpp).
+  **Corrected in 45b** (Fable's review): the flag took every format off
+  swscale's NEON converters, the 32-bit one the game draws too, which then
+  differed from x86-64's by more than 2 in thousands of pixels (white, Y 235,
+  as 253); the odd one was only 24-bit RGB (no NEON yuv420p to bgr24). The
+  flag is gone; R8G8B8 is converted as X8R8G8B8 and packed, on every target.
 - FFmpeg decodes Bink audio differently on arm64 (its float transform:
   EA_LOGO's s16 adler32 is 0x31fba1ec on arm64 FFmpeg 8.0.1, 0x6e2243d4 on
-  x86-64 8.0.1 and 9.0.2; 0xa51043cf on arm64 with `-cpuflags 0`, so its C
-  code differs too: probably FMA contraction in FFmpeg's own build, GCC's
-  default on aarch64; not checked). Not ours
-  to fix: `Data/retail_movies_<game>_aarch64.tsv`, made by
-  `tools/movie_reference.py` with arm64 FFmpeg, is the arm64 reference
-  (movie_tests.cmake takes `_${CMAKE_SYSTEM_PROCESSOR}.tsv` when it
-  exists); it differs from the x86-64 table only in the audio adler32
-  column, for every movie with sound (Zero Hour 49 of 70, Generals 33 of
-  33). The pictures are identical.
+  x86-64 8.0.1 and 9.0.2; 0xa51043cf on arm64 with `-cpuflags 0`). Batch 45
+  guessed FMA contraction in FFmpeg's C code and added
+  `Data/retail_movies_<game>_aarch64.tsv`. **Corrected in 45b** (Fable's
+  review): the hash depends on the SIMD path, not the architecture. x86-64
+  gives different hashes by `-cpuflags` (AVX, AVX2), so the x86-64 table held
+  only on AVX2 CPUs, and FFmpeg's C code gives 0xa51043cf on x86-64 too (the
+  C-path table made on x86-64 equals arm64's `-cpuflags 0` value). arm64's
+  main difference was swresample's NEON float-to-s16 conversion. One table
+  now, made and checked with SIMD off (batch 45b).
 - Test tools under cross builds: `nm`, `readelf` and `ldd` of the host do
   not read the target's files. `native_d3d8_shim_clash`,
   `native_client_*_exports` and `native_render_backend_no_libm*` take the
@@ -1000,11 +1010,13 @@ the tests detect an emulator by `/proc/self/exe` differing from
   the missing executable's worker must end with 127 instead.
 - The driver's `--run` parent check: under binfmt the parent's
   `/proc/PID/exe` is qemu; it now also accepts a parent that maps the
-  driver's executable (Tests/Native/Headless/engine_main.cpp).
+  driver's executable (Tests/Native/Headless/engine_main.cpp). (45b: only
+  when the process itself runs under an emulator.)
 - Speed: the W3D client's matches over llvmpipe run about ten times slower
   (a 300 s match took an hour). `RTS_NATIVE_TEST_TIMEOUT_SCALE` (a cache
-  integer, default 1: nothing changes) multiplies every native test's ctest
-  TIMEOUT and, through `RTS_W3D_TEST_TIME_SCALE` (pinned in
+  integer, default 1: nothing changes) multiplies the native tests' ctest
+  TIMEOUT (Tests/Native's own; **corrected in 45b**: not "every": the Memory
+  and LZHL suites' 11 tests were left at 1x until 45b) and, through `RTS_W3D_TEST_TIME_SCALE` (pinned in
   w3d_display.cmake), the W3D drivers' guards of real time
   (`w3dframe::testTimeScale`: settleUi's limit, the match, input and
   display-mode drivers' `framesUntilSeconds`, the movie test's window movie
@@ -1029,9 +1041,15 @@ the originals unchanged):
   FadeTransition's `FADETRANSITION_FADE_IN_9` called `m_win->winHide`
   after the window had been destroyed mid-transition
   (`GameWindow::~GameWindow` -> `TransitionWindow::unlinkGameWindow` nulls
-  the transition's `m_win`; every other case of every style checks it).
-  The emulator's slow frames made the window's teardown land inside the
-  fade. Shadow patch `transitions-fade-unlinked-window`.
+  the transition's `m_win`). The emulator's slow frames made the window's
+  teardown land inside the fade. Shadow patch
+  `transitions-fade-unlinked-window`. **Corrected in 45b** (Fable's and
+  Astra's reviews): the record said "every other case of every style checks
+  it", which is false. TextType, CountUp, FullFade, TextOnFrame and
+  MainMenuMediumScaleUp dereference `m_win` unchecked too, and the guarded
+  fade never finished (its end waits for a window), so the handler never
+  started its pending group. 45b replaced the patch with a root fix in
+  TransitionWindow.
 - `native_retail_zh_engines_agree`'s W3D engine stopped on arm64 with
   glibc's `*** buffer overflow detected ***` on replay 15-07-24:
   `GameFileClass::Set_Name` (`<game>/.../W3DFileSystem.cpp`) `sprintf`s the
@@ -1125,6 +1143,150 @@ under qemu-user was not tried). No real arm64 machine, so no weak memory
 ordering, no real GPU and no timing. The packaging scripts are still
 amd64-only (`scripts/packaging/build-linux.sh` builds `linux-amd64-play`,
 the deb's `Architecture: amd64`).
+
+## Batch 45b: review fixes for batch 45 (2026-12-10)
+
+Branch `t3/fix-45-reviews` from `port/64bit-review-fixes` (32e8a4396), with
+batch 45 (`t3/linux-arm64-port-replay-crcs`, 6957a3ac9) merged first
+(8af05d46c: two conflicts, both sides kept: `native_shadow.txt`'s hashes and
+w3d_display.cmake's pinned variables). Not pushed. Fable's and Astra's
+reviews of batch 45; the batch 45 record above is corrected in place where it
+was wrong (marked "45b").
+
+- **Transitions on a destroyed window, at the root** (both games). Batch
+  45's patch guarded one case of one style (FadeTransition's
+  `FADE_IN_9`); TextType, CountUp, FullFade, TextOnFrame and
+  MainMenuMediumScaleUp dereferenced the null `m_win` too, and the guarded
+  fade waited for a window to finish, so its group never finished and the
+  handler never started the group asked for next (Astra's case). Now
+  `TransitionWindow::unlinkGameWindow` deletes the style with the window
+  (the style holds the window; there is nothing left for it to show or
+  hide), and `TransitionWindow::update` skips a window without a style;
+  `isFinished`, `reverse`, `skip`, `draw` and `getTotalFrames` already
+  checked for none. A group with its last window gone is finished, one with
+  others runs on with them. Shadow patches `transitions-window-unlinked` and
+  `transitions-window-unlinked-update` (GameWindowTransitions.cpp, Core);
+  batch 45's `transitions-fade-unlinked-window` is removed. A group
+  re-initialised later looks its windows up again, as before.
+  `native_window_transitions` (and `_generals`, engine-linked): every style
+  but CONTROLBARARROW (it needs the control bar) on a window beside a
+  delayed companion fade, the window destroyed before forward frame 1, 2, 3,
+  5, 9 or 14, before reverse frame 1, 2 or 5, or never; the group must
+  finish forward and reversed and skip, each case in its own child process;
+  and the handler case (group A's window destroyed at frame 1, 3 or 9, then
+  group B asked for: B must start and run to its end). Checked by relinking
+  the test with other objects of GameWindowTransitions.cpp: the original
+  source fails 144 cases in both games (12 styles × 12; SCREENFADE and
+  REVERSESOUND never touch the window), the delete without the update
+  guard 168 (segfaults: the companion keeps the group updating), the guard
+  without the delete 144; the patched copy passes. The test's windows keep
+  their user data (the headless `GameWindowDummy` returns none, so the text
+  styles there type and count nothing), and its TYPETEXT text is 30
+  characters or more: TextTypeTransition finishes only on frame 30, which
+  TransitionWindow drives only when the text is that long (upstream; a
+  shorter text's group finishes only by skip). Not changed.
+- **SIGTRAP** (FatalSignal.cpp). Returning from the handler re-runs the
+  faulting instruction only for a real fault; batch 45 returned from every
+  SIGTRAP with a positive `si_code`. Now only arm64's BRK (`TRAP_BRKPT`, the
+  pc on the BRK) returns to refault; every other SIGTRAP (a single step,
+  `TRAP_TRACE`, a queued one, x86's int3) is reported and re-raised. SIGTRAP
+  is handled on every target, not only aarch64: x86-64 clang's
+  `__debugbreak` is `__builtin_debugtrap` (int3, SIGTRAP / SI_KERNEL with
+  the pc after it, so returning would carry on past it), named in the report
+  as "a breakpoint instruction (x86's int3; the pc is after it)". GCC's
+  `__debugbreak` is `__builtin_trap` (UD2, SIGILL) on x86-64, unchanged.
+  `native_fatal_signal`: a new `trap` case on x86-64 (int3) and
+  `trap-trace` on every target (SIGTRAP with `TRAP_TRACE` queued to the
+  thread by `rt_tgsigqueueinfo`: reported and re-raised once). Batch 45's
+  FatalSignal.cpp relinked into the test fails both (on x86-64 SIGTRAP was
+  not handled).
+- **swscale** (MoviePlayback.cpp). `SWS_ACCURATE_RND` is gone (it moved
+  every format off NEON on arm64). R8G8B8 is converted as BGRA (X8R8G8B8)
+  into the scratch rows and packed to B, G, R, on every target, so it is
+  the 32-bit picture to the bit. `native_retail_movie_faults` checks that
+  R8G8B8 equals BGRA's B, G, R exactly (it allowed 1 before), and a short
+  R8G8B8 pitch is refused.
+- **Bink audio tables.** One table per game, made with FFmpeg's SIMD off:
+  `movie_reference.py` runs ffmpeg with `-cpuflags 0`, and the test calls
+  `av_force_cpu_flags(0)` before decoding (it prints so). Remade on x86-64
+  (FFmpeg n9.0.2): the pictures' columns are unchanged against both old
+  tables (the decode and conversion with SIMD off give the same frames);
+  the sound hashes changed for every movie with sound (Zero Hour 49 of 70,
+  Generals 33 of 33), EA_LOGO's to 0xa51043cf, batch 45's arm64
+  `-cpuflags 0` value. The `_aarch64` tables are removed. The arm64 tree (FFmpeg 8.0.1 from
+  Ubuntu's arm64 packages, under qemu-user) passes both games' movie tests
+  against the same tables, pictures and sound.
+- **Set_Name's overflow, a test** (`native_w3d_file_paths`, both games):
+  the user data folder is put more than 300 characters deep (XDG_DATA_HOME
+  under the fixture), and a missing `.tga`, `.dds` and `.w3d` are opened
+  through `GameFileClass`: the name must come back unchanged, the path must
+  end inside its buffer, and the file must not be found. With batch 45's
+  `w3dfilesystem-bounded-path` reverted in the shadow copy (relinked), it
+  fails on x86-64 in both games (the path runs over into `m_filename`, which
+  then reads "ccc…2/ddd…"); no `_FORTIFY_SOURCE` is needed to see it.
+- **Timeout scale.** The Memory and LZHL suites' 11 tests are scaled too
+  (Tests/Native/CMakeLists.txt walks their directories with CMake 3.28's
+  `DIRECTORY` test properties): in the arm64 tree (scale 10) they are 300 s
+  and 600 s, in the x86-64 trees 30 s and 60 s as before.
+- Smaller: one `userModeEmulator()` (Tests/Native/user_mode_emulator.h) for
+  worker_process, fatal_signal, the W3D drivers and the headless driver;
+  `RTS_W3D_TEST_TIME_SCALE` is set in every tree's client environment (at 1
+  an ambient value reached client_smoke.sh and client_signal.sh); the
+  driver's `--run` check accepts a parent by its maps only when the driver
+  itself runs under an emulator; `CMAKE_SYSTEM_PROCESSOR` is normalised for
+  the tests (`rts_test_processor`: macOS's arm64 is aarch64, amd64 is
+  x86_64).
+- **Recorded, not changed:** a float-to-integer cast out of the integer's
+  range is undefined, and x86-64 and arm64 give different results (x86's
+  `cvttss2si` gives INT_MIN, arm64's `fcvtzs` saturates). An engine built
+  with `-fsanitize=float-cast-overflow` played all 18 replays (807,400
+  frames) with 0 reports (Fable's review), so the CRCs do not depend on
+  it today; a replay that reaches such a cast could differ between the
+  architectures.
+
+- **SIGTRAP under qemu-user:** qemu takes a queued host SIGTRAP with a
+  kernel code as its own ("QEMU internal SIGTRAP") and ends the process
+  before the guest's handler runs; the x86-64 build under qemu-x86_64 fails
+  the same way. `trap-trace` is skipped under an emulator (it says so), so
+  the arm64 side of the change (TRAP_TRACE re-raised, TRAP_BRKPT returned
+  to) ran only as code; the BRK case (`trap`) passes there as before.
+
+**After the merge, arm64 again.** Per-frame CRCs of the merge (8af05d46c,
+both trees built from a snapshot of it; 45b's later changes touch no game
+logic): the 18 replays (2 flatten, 10 Zero Hour, 6 Generals), 807,400 logic
+frames, every `crc-every:` and summary line identical between the arm64
+tree (qemu-user) and the x86-64 -O2 tree (crc_cmp.sh: 815,519 lines).
+`native_shadow_vc6_sites` and `native_vc6_crt_math` pass in the arm64 tree
+of the final code, with the movie tests, the new tests and the Memory and
+LZHL suites.
+
+**Tests.** `ctest_matrix.sh -j 4` at 1e6bbd3a4: x86-64 GCC -O2 (`--long`,
+every option) 250 of 250; GCC ASan+UBSan (`--long`) 238 of 238; the default
+preset (`linux-amd64-experimental`, no options) 99 of 99; 0 skipped in each.
+The arm64 -O2 tree (cross, qemu-user, scale 10, `--long`, at 1e6bbd3a4):
+250 tests, 249 passed, 0 skipped, 1 failed, in 9 h 53 min. The failure was
+`native_retail_zh_w3d_intro_skip`. An engine frame took about a third of a
+second there, so the waits around the click carried the 96-frame logo from
+frame 51 to 90, and ESC's close at frame 95 could not be told from the
+logo's own end (its sound had run out too). Batch 45's run passed it by
+timing. 62666c50a counts the click's two frames within its 0.4 s; under an
+emulator, ESC's skip and the sound check are judged only when the logo
+would not reach frame 90 within the 4 frames allowed, and otherwise the test
+says so. After it, the six intro tests pass in both trees. On arm64 ESC was
+judged and closed the logo at frame 72 (Zero Hour) and 59 (Generals).
+
+**Windows text.** `Tests/Native/tools/windows_epp_hash.py` on both MinGW
+trees of the main checkout (build/b23-mingw, build/b14-mingw-rel), their
+compile commands swapped to a `git archive` snapshot of 32e8a4396 and to
+this worktree (response files expanded, PCH headers rewritten, `__TIME__` /
+`__DATE__` fixed, `-fmacro-prefix-map` for `__FILE__`): 2035 units each, 0
+differ, 0 failed to preprocess. Every change is in a native shadow patch,
+native-only CMake, a native-only source (FatalSignal.cpp,
+MoviePlayback.cpp) or Tests/Native.
+
+**Open.** No real arm64 machine (as in 45). The arm64 TRAP_TRACE path is not
+run under the emulator (above). TextTypeTransition with a text under 30
+characters never finishes by itself (upstream; groups end by skip).
 
 ## What has NOT been verified (be honest about this)
 

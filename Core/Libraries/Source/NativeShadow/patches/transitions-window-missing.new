@@ -1,0 +1,3 @@
+	delete m_transition;
+	m_transition = (m_win || m_style == SCREEN_FADE_TRANSITION || m_style == REVERSE_SOUND_TRANSITION) ? getTransitionForStyle( m_style ) : nullptr; // native shadow: no style that needs its window without one (the window not made yet or destroyed; batch 45c)
+	if(m_transition) m_transition->init(m_win);

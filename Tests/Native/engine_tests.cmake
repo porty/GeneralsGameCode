@@ -193,7 +193,8 @@ add_test(NAME native_quoted_printable
  COMMAND native_quoted_printable_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/quoted_printable_windows.txt)
 set_tests_properties(native_quoted_printable PROPERTIES TIMEOUT 30)
 # The window transitions with their window destroyed mid-transition (batch
-# 45b; the native shadow transitions-window-unlinked*): every style, both
+# 45b; the native shadow transitions-window-unlinked*; batch 45c: or missing
+# when the group is initialised, transitions-window-missing): every style, both
 # games (Core's GameWindowTransitions*.cpp in each game's engine).
 add_executable(native_window_transitions_test window_transitions.cpp)
 rts_native_engine_test(native_window_transitions_test)

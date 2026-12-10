@@ -1,0 +1,3 @@
+	delete m_transition;
+	m_transition = getTransitionForStyle( m_style );
+	m_transition->init(m_win);

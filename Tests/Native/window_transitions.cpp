@@ -14,6 +14,16 @@
 // alone): the group must finish forward and reversed, skip, and the
 // handler must then start its pending group. A window that lives (the same
 // cases without the destruction) must still run its style to both ends.
+//
+// Batch 45c: a group initialised while its window does not exist (never made,
+// or destroyed before the handler's setGroup sets the same group again or its
+// reverse(name) initialises it) gave the style a null window in
+// TransitionWindow::init: the same styles crashed or never finished. The
+// shadow's transitions-window-missing makes no style then (the screen fade
+// and the reverse sound, which never use their window, keep theirs). The
+// window manager here looks windows up as the client's does (the headless
+// GameWindowManagerDummy answers any window for a missing name, which hid
+// this).
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -145,7 +155,16 @@ class TestWindowManager : public GameWindowManagerDummy
 {
 public:
 	virtual GameWindow *allocateNewWindow() override { return newInstance(TestWindow); }
+	// The client's lookup: no window for a name no window has (the dummy's
+	// answers some window then).
+	virtual GameWindow *winGetWindowFromId(GameWindow *window, Int id) override { return GameWindowManager::winGetWindowFromId(window, id); }
 };
+
+// The styles that never use their window (they keep their style without one).
+bool windowFree(Int style)
+{
+	return style == SCREEN_FADE_TRANSITION || style == REVERSE_SOUND_TRANSITION;
+}
 
 // A window as a layout makes one: its name key as its id, its decorated
 // name (the scale styles look up "<name>Medium" / "<name>Small" beside it)
@@ -223,15 +242,18 @@ bool runToEnd(TransitionGroup *group)
 	return group->isFinished();
 }
 
+// destroyAt for a window never made (the group initialised without it).
+const Int kNeverMade = 1000;
+
 // A case: the style on a window (with the companion's fade beside it), the
 // window destroyed before forward frame destroyAt (0: never; negative: before
-// reverse frame -destroyAt), then the group run to its end, reversed and run
-// to its start, and skipped. Exit status 0 when the group finished both ways
-// (the companion's fade too), 1 when it did not.
+// reverse frame -destroyAt; kNeverMade: there is none), then the group run to
+// its end, reversed and run to its start, and skipped. Exit status 0 when the
+// group finished both ways (the companion's fade too), 1 when it did not.
 int runCase(Int style, Int destroyAt)
 {
 	makeMarkers();
-	GameWindow *win = makeWindow(kWindowName, kWindowText);
+	GameWindow *win = destroyAt == kNeverMade ? nullptr : makeWindow(kWindowName, kWindowText);
 	TransitionGroup *group = NEW TransitionGroup;
 	TransitionWindow *tWin = NEW TransitionWindow;
 	tWin->m_winName = kWindowName;
@@ -243,7 +265,12 @@ int runCase(Int style, Int destroyAt)
 	group->init();
 	if (tWin->m_win != win)
 	{
-		std::printf("the transition did not find its window\n");
+		std::printf("the transition did not find its window (or found one that does not exist)\n");
+		return 1;
+	}
+	if (win == nullptr && (tWin->m_transition != nullptr) != windowFree(style))
+	{
+		std::printf("without its window the transition has %s style\n", tWin->m_transition != nullptr ? "a" : "no");
 		return 1;
 	}
 
@@ -285,18 +312,58 @@ int runCase(Int style, Int destroyAt)
 		std::printf("the destroyed window is still linked\n");
 		return 1;
 	}
+	if (destroyAt != 0 && (tWin->m_transition != nullptr) != windowFree(style))
+	{
+		std::printf("after its window the transition has %s style\n", tWin->m_transition != nullptr ? "a" : "no");
+		return 1;
+	}
 	delete group;
 	return 0;
+}
+
+// How group A meets the handler again in a handler case (batch 45c).
+enum HandlerAgain
+{
+	kThenB,				///< group B asked for (A reversed, B pending)
+	kSetAAgain,			///< setGroup(A) again (A reversed and set pending: initialised without its window)
+	kReverseA,			///< B set, then reverse(A), A neither current nor pending: initialised without its window, skipped, reversed
+	kNeverMadeThenB,	///< A's window never made: setGroup(A) initialises A without it; then B
+};
+
+const char *describeAgain(Int again)
+{
+	switch (again)
+	{
+	case kThenB: return "a group asked for next starts and runs to its end";
+	case kSetAAgain: return "the same group set again finishes, then a group asked for next runs to its end";
+	case kReverseA: return "reverse(name) of the group (neither current nor pending) finishes, then a group asked for next runs to its end";
+	default: return "the group set without its window finishes, then a group asked for next runs to its end";
+	}
+}
+
+// Steps the handler (GameWindowManager::update runs it) until it is finished
+// and WAITFOR (when given) is shown; whether it got there.
+bool handlerToEnd(GameWindow *waitFor)
+{
+	for (Int i = 0; i < kFrameLimit; ++i)
+	{
+		if (TheTransitionHandler->isFinished() && (waitFor == nullptr || !waitFor->winIsHidden()))
+			return true;
+		TheWindowManager->update();
+		TheTransitionHandler->draw();
+	}
+	return TheTransitionHandler->isFinished() && (waitFor == nullptr || !waitFor->winIsHidden());
 }
 
 // The handler (Astra's case): group A runs on a window that is destroyed
 // mid-transition; then group B is asked for, which reverses A and waits for
 // it. B must start and run to its end (its window shown again by its last
-// frame), driven by GameWindowManager::update as in the game.
-int runHandlerCase(Int style, Int destroyAt)
+// frame), driven by GameWindowManager::update as in the game. AGAIN: what
+// comes before B (HandlerAgain; batch 45c).
+int runHandlerCase(Int style, Int destroyAt, Int again)
 {
 	makeMarkers();
-	GameWindow *win = makeWindow(kWindowName, kWindowText);
+	GameWindow *win = again == kNeverMadeThenB ? nullptr : makeWindow(kWindowName, kWindowText);
 	GameWindow *other = makeWindow("Transitions.wnd:Other", nullptr);
 	TheTransitionHandler = NEW GameWindowTransitionsHandler;
 	TheTransitionHandler->init();
@@ -315,13 +382,43 @@ int runHandlerCase(Int style, Int destroyAt)
 	bWin->m_style = WIN_FADE_TRANSITION;
 	b->addWindow(bWin);
 
-	TheTransitionHandler->setGroup("GroupA");
-	for (Int i = 1; i <= destroyAt; ++i)
+	if (again == kReverseA)
 	{
-		if (i == destroyAt)
-			TheWindowManager->winDestroy(win);
-		TheWindowManager->update();
-		TheTransitionHandler->draw();
+		// B first, A's window gone meanwhile; then A reversed by name.
+		TheTransitionHandler->setGroup("GroupB");
+		TheWindowManager->winDestroy(win);
+		for (Int i = 1; i <= destroyAt; ++i)
+		{
+			TheWindowManager->update();
+			TheTransitionHandler->draw();
+		}
+		TheTransitionHandler->reverse("GroupA");
+		if (!handlerToEnd(nullptr))
+		{
+			std::printf("reverse(GroupA) without its window: the handler did not finish within %d frames\n", int(kFrameLimit));
+			return 1;
+		}
+	}
+	else
+	{
+		TheTransitionHandler->setGroup("GroupA");
+		for (Int i = 1; i <= destroyAt; ++i)
+		{
+			if (i == destroyAt && win != nullptr)
+				TheWindowManager->winDestroy(win);
+			TheWindowManager->update();
+			TheTransitionHandler->draw();
+		}
+		if (again == kSetAAgain || again == kNeverMadeThenB)
+		{
+			if (again == kSetAAgain)
+				TheTransitionHandler->setGroup("GroupA");
+			if (!handlerToEnd(nullptr))
+			{
+				std::printf("group A without its window: the handler did not finish within %d frames\n", int(kFrameLimit));
+				return 1;
+			}
+		}
 	}
 	TheTransitionHandler->setGroup("GroupB");
 	if (!other->winIsHidden())
@@ -329,11 +426,7 @@ int runHandlerCase(Int style, Int destroyAt)
 		std::printf("group B's fade did not hide its window at its start\n");
 		return 1;
 	}
-	for (Int i = 0; i < kFrameLimit && !(TheTransitionHandler->isFinished() && !other->winIsHidden()); ++i)
-	{
-		TheWindowManager->update();
-		TheTransitionHandler->draw();
-	}
+	handlerToEnd(other);
 	if (other->winIsHidden() || !TheTransitionHandler->isFinished())
 	{
 		std::printf("group B did not run to its end within %d frames (its window %s, the handler %s)\n", int(kFrameLimit),
@@ -343,15 +436,18 @@ int runHandlerCase(Int style, Int destroyAt)
 	return 0;
 }
 
-// Runs fn(style, at) in a child process: its exit status, or the signal.
-template <typename Fn>
-std::string inChild(Fn fn, Int style, Int at)
+// Runs fn(style, at, extra...) in a child process: its exit status, or the signal.
+template <typename Fn, typename... Extra>
+std::string inChild(Fn fn, Int style, Int at, Extra... extra)
 {
 	std::fflush(stdout);
 	const pid_t pid = fork();
 	if (pid == 0)
 	{
-		const int rc = fn(style, at);
+		// (A style that never finishes would run to the frame limits; a
+		// crash or a hang ends in the parent's report, not a wait.)
+		alarm(60);
+		const int rc = fn(style, at, extra...);
 		std::fflush(stdout);
 		_exit(rc);
 	}
@@ -369,6 +465,8 @@ std::string describe(Int at)
 {
 	if (at == 0)
 		return "window lives";
+	if (at == kNeverMade)
+		return "window never made";
 	if (at > 0)
 		return "window destroyed before forward frame " + std::to_string(at);
 	return "window destroyed before reverse frame " + std::to_string(-at);
@@ -419,7 +517,7 @@ int main(int argc, char **argv)
 		_exit(rc);
 	}
 
-	const Int destroyAts[] = { 0, 1, 2, 3, 5, 9, 14, -1, -2, -5 };
+	const Int destroyAts[] = { 0, 1, 2, 3, 5, 9, 14, -1, -2, -5, kNeverMade };
 	for (const Style &s : kStyles)
 	{
 		for (Int at : destroyAts)
@@ -430,9 +528,17 @@ int main(int argc, char **argv)
 		}
 		for (Int at : { 1, 3, 9 })
 		{
-			const std::string failure = inChild(runHandlerCase, s.style, at);
+			const std::string failure = inChild(runHandlerCase, s.style, at, Int(kThenB));
 			check(failure.empty(), std::string(s.name) + ", " + describe(at)
-				+ ": a group asked for next starts and runs to its end" + (failure.empty() ? "" : " (" + failure + ")"));
+				+ ": " + describeAgain(kThenB) + (failure.empty() ? "" : " (" + failure + ")"));
+		}
+		// (batch 45c) The group initialised again without its window.
+		const Int agains[][2] = { { kSetAAgain, 3 }, { kReverseA, 3 }, { kNeverMadeThenB, 3 } };
+		for (const auto &c : agains)
+		{
+			const std::string failure = inChild(runHandlerCase, s.style, c[1], c[0]);
+			check(failure.empty(), std::string(s.name) + ", " + (c[0] == kNeverMadeThenB ? describe(kNeverMade) : describe(c[1]))
+				+ ": " + describeAgain(c[0]) + (failure.empty() ? "" : " (" + failure + ")"));
 		}
 	}
 

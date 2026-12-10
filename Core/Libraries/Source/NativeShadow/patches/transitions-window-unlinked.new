@@ -1,2 +1,2 @@
-	delete m_transition; m_transition = nullptr; // native shadow: its style is done with the window (it read and wrote m_win, now null; batch 45b)
+	if(m_transition && (m_style == SCREEN_FADE_TRANSITION || m_style == REVERSE_SOUND_TRANSITION)) m_transition->unlinkGameWindow(win); else { delete m_transition; m_transition = nullptr; } // native shadow: a style that needs its window is done with it (it read and wrote m_win, now null; batch 45b); the screen fade and the reverse sound never use theirs and run on (batch 45c)
 	m_win = nullptr;

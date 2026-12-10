@@ -61,7 +61,8 @@
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
 #   GameEngine/.../GameWindowTransitions.cpp  a window destroyed mid-transition
 #                       takes its style with it (batch 45b; batch 45 had
-#                       guarded one FadeTransition frame)
+#                       guarded one FadeTransition frame), and a window missing
+#                       at init gets none (batch 45c)
 #   <game>/.../W3DFileSystem.cpp  GameFileClass's paths formatted within the
 #                       buffer (a long user data path overflowed it; batch 45)
 #   Generals/.../Common/System/QuotedPrintable.cpp  the Unicode forms over
@@ -247,9 +248,18 @@ rts_shadow_patch(transitions GameWindowTransitionsStyles.cpp 1 transitions-count
 # style instead (batch 45b): no style runs without its window, and a
 # TransitionWindow without a style is finished (its isFinished, reverse,
 # skip, draw and getTotalFrames already allow none; update now too).
-# Checked by native_window_transitions (every style, both games).
+# The same when the window does not exist as the group is initialised
+# (batch 45c: TransitionWindow::init gave the style a null window, and the
+# same styles crashed or never finished; reached through the handler's
+# setGroup and reverse(name), e.g. a group set again after its window went):
+# init makes no style then. The screen fade and the reverse sound never use
+# their window; they keep their style without one (and after an unlink), as
+# in the Windows build.
+# Checked by native_window_transitions (every style, both games; the client's
+# window lookup, which finds no window for a missing name).
 rts_shadow_patch(transitions GameWindowTransitions.cpp 1 transitions-window-unlinked-update)
 rts_shadow_patch(transitions GameWindowTransitions.cpp 1 transitions-window-unlinked)
+rts_shadow_patch(transitions GameWindowTransitions.cpp 1 transitions-window-missing)
 # GameFileClass::Set_Name (batch 45) formatted the user data, map preview and
 # localized directories into its _MAX_PATH buffer with sprintf: a user data
 # path near 260 characters wrote past it (glibc's _FORTIFY_SOURCE stopped the

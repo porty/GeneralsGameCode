@@ -1,1 +1,1 @@
-	if(!m_transition || frame < m_currentFrameDelay || frame > (m_currentFrameDelay + m_transition->getFrameLength())) // native shadow: no style once the window is gone (batch 45b)
+	if(!m_transition || frame < m_currentFrameDelay || frame > (m_currentFrameDelay + m_transition->getFrameLength())) // native shadow: no style once the window is gone (batch 45b) or when it was missing (45c)

@@ -7312,7 +7312,8 @@ clamps, bibs, props, shoreline and track detail, skybox) only feed the
 renderer. A save written by the headless engine does not hold the heights
 (`W3DTerrainVisual::xfer`'s version 2 block; the headless one is the base
 class's): flattened ground is lost by a headless save and load (save games
-are a later item, handoff "Suggested next steps").
+are a later item, handoff "Suggested next steps"). (Batch 46: the headless
+terrain visual now writes W3DTerrainVisual's block with the heights.)
 
 ### The second difference: debris animations and the logic's random numbers
 
@@ -10290,3 +10291,170 @@ every replay plays to its end, ZH Supremac to frame 41032.
   relinked engine), not a committed test.
 - `native_vc6_crt_math`'s x87 comparison runs only on x86 hosts; elsewhere
   the probe hash alone checks the emulation.
+
+## Batch 46: native save and load over retail data (2026-12-11)
+
+Branch `t3/native-save-load` from `port/64bit-review-fixes` (da0d31d68).
+Not pushed, not reviewed. The handoff's record (batch 46) lists what was
+fixed; this one records how it was found and checked.
+
+### The checks
+
+`native_headless_engine --save-at N` (both games, any mode: `skirmish`,
+`init --campaign USA|GLA|China [--mission K]`) plays to frame N, records
+the CRC of every frame to the end, saves (`Save/00000000.sav` in the
+scratch user data folder), loads the save in game and plays to the end
+comparing each frame's CRC, saves again right after loading and compares
+the two files block by block, then quits to the main menu, loads from
+there and compares again. The block comparison maps each byte to its field
+(a tracing Xfer over the same snapshots; `RTS_SAVELOAD_TRACE=1` writes the
+map as `*.fields`), explains the differences by design and names the first
+other one (`GameLogic/Object[781 GLATankScorpion]/AIUpdateInterface/
+AIStateMachine/AIGuardState/AIGuardMachine, value 0`), which is where each
+investigation started. `--load-save FILE --saveload-reference CRCS` loads
+in a new process and checks the CRCs; `retail_saveload.sh` runs both and
+the save without its native block.
+
+The first divergence was found with the CRC word dump (`RTS_CRC_DUMP_*`,
+batch 44): the dumps of a frame are numbered per occurrence (`.f692` the
+uninterrupted game's, `.f692.2` the in-game load's, `.f692.3` the menu
+load's), so one run gives both sides; sections aligned by their markers
+name the object and the word. Then gdb on the engine (isolation off,
+`set follow-fork-mode child`), breaking where that word is written in both
+runs with a counter of loads to tell them apart. Fixes were tried in
+object-first relinked engines (the changed objects ahead of the tree's
+libraries) before going into the tree.
+
+### What each case found
+
+The surveys (18 setups at the end; the handoff lists them) were run after
+each round of fixes; each round moved the first divergence later or
+removed it, and the next round started there. In the order found:
+
+1. A load diverged at the first frame: the random generator, the ID
+   counters, the partition's cells (the first partition update after a
+   load "moved" every object into its cell and looked again: the shroud's
+   looker counts doubled), the pathfinder's queue, the AI's attack priority
+   sets, trigger areas, energy, the AI groups, the drawables' order: the
+   native block's first contents.
+2. Fields the retail versions drop (`RETAIL_COMPATIBLE_XFER_SAVE` writes
+   the old versions so that the retail game loads the files): the side
+   channel.
+3. Objects the load creates run their creation code with the neutral team
+   (GameLogic::xfer makes each object on the neutral team, under a
+   temporary ID): the neutral player got radar, power, cost changes,
+   sciences, superweapon timers, supply lists, tunnels. Patched not to run
+   while `GameState::isInLoadGame`.
+4. Byte stability: team members and upgrades came back reversed (each
+   load prepends), maps keyed by pointer or hashed were saved in their
+   memory order.
+5. The load's own partition update (`gameStatePostProcessLoad` ends with
+   `ThePartitionManager->update()`) ran the pending unlooks a frame early
+   and processed the contact list again (the frame's collisions applied
+   twice).
+6. Zero Hour's retaliation mode; the sleepy heap's order (two modules
+   waking at the same frame updated in another order); an inactive body's
+   die-called flag (a slow death ran again: its random draws); a
+   container's occupants' pathfinding cells; horde membership; the path
+   timestamp.
+7. The partition cells' object order (a weapon's area damage hit its
+   victims in another order, and their deaths drew random numbers in
+   another order) and the dirty list (36 objects' collision checks lost).
+8. The AI teams' production condition scripts (a copy per prototype, with
+   its next evaluation frame: after a load all were evaluated at once), a
+   dock's next action frame, the pathfinder cells' units (where two share
+   a cell the last registered wins), the zones' next calculation (a frame
+   that calculates zones processes no path requests).
+9. The weapons' delayed damage (a shell's damage some frames after its
+   shot: lost), the pathfinder cells' obstacles (overlapping structures:
+   the last added wins) and the pinched cells made impassable by history,
+   an AI's moving flag (the retail xfer writes `m_isSafePath` twice).
+10. The user's input flag (`InGameUI::xfer`: "no, don't save this yet.
+    somewhat problematic."): in a campaign's opening cinematic input is
+    off, and CommandXlat destroys the client's messages; after a load it
+    was on, and `Player::update`'s retaliation message (posted every
+    second while the logic's mode differs from the options) reached the
+    logic and made an AI group: the next groups' IDs moved.
+11. Later saves: the pathfinder's examined-cells counter (the CRC right
+    after a load only), the guard machines (their states' load
+    post-process entered them again: a new attack, the nemesis taken again
+    from the last damage, the weapon's shot count reset; the outer state's
+    `AIGuardOuterState onEnter();` declares a function), an AI's blocked
+    state and bump speed limit ("Not needed - jba"), an attack machine's
+    idle states (the format saves a machine's current state only; the
+    pursue state's first-approach flag came back set and aimed a turret at
+    a mood target), an occupant a script's border switch had put back in
+    the partition, the buildable overrides' and relation maps' order.
+12. The ASan tree (the same tests): `Path::xfer` writes an obsolete value
+    it never sets (`UnsignedInt obsolete2;`), 4 bytes of the stack in every
+    saved path, so two saves of one state differed (the -O2 stack happened
+    to hold the same bytes; zeroed natively, `path-obsolete-zero`); the
+    headless `GameWindowManagerDummy` answers a missing window with the
+    list's head, which `InGameUI` kept as its idle worker button: the
+    special power shortcut bar's window, destroyed by the load's reset and
+    enabled after it was freed (dropped at the reset under the dummy
+    manager, `ingameui-idle-worker-dummy`; Windows `-headless` has the
+    same); `AIStateMachine::clear` dropped its goal squad without deleting
+    it (a leak after a script's attack-team order, upstream,
+    `aistates-clear-goal-squad`); the headless audio manager kept a level's
+    customized ambient sounds across a reset, so a load's
+    `addAudioEventInfo` found the name taken and dropped the new info (a
+    leak; `AudioManagerDummy::reset` now does what Miles' does).
+    The squad leak is batch 39's, suppressed and counted for the W3D
+    campaign tests until now: its suppression (`w3d_match.lsan.supp`) and
+    Generals' expected count are removed.
+
+Not saved and not seen to matter: TurretAI's force-attack bit; another
+state machine's idle states (only the attack machine's are carried: a
+dozer's idle action state holds a machine never started, which no xfer
+saves).
+
+### The Windows format
+
+VC6 under Wine (batch 44's zerohour-build image and scripts), built from
+the base commit in a scratch worktree with a diagnostic hook, never
+committed: `RTS_SAVE_AT`/`RTS_SAVE_AS` save at a frame, `RTS_DIAG_FROM/TO`
+log the CRC each frame and quit after the last, and the CRC word dump on.
+`-headless -loadsave FILE` loads a native save. Results:
+
+- Before the headless draw modules wrote the W3D layout, VC6 failed on a
+  headless save in GameClient (the module blocks' sizes); native W3D-engine
+  saves loaded from the start.
+- VC6 loads native saves of both games (`loadGame` 0) and plays on. At
+  frames 600 and 601 its CRC words equal the native load's of the same
+  save but for the random seed, the partition's shroud words, two
+  pathfinder words (the queue), the AI groups (all restored by the native
+  block, which VC6 skips) and, in Zero Hour, a dozer's empty weapon slot
+  (the native fix).
+- VC6's own saves (`-headless`, both games) load natively and play on:
+  the words equal VC6's own at the next frames but for the seed and the
+  shroud words (VC6's early unlook, fixed natively). Their round trip
+  natively differs in the save description and date, the sorted maps, and
+  two values not explained: GameStateMap's value 8 (2 bytes) and
+  GameClient's size (the headless client
+  drops the W3D animation data); a dozer's path value 242 (4 bytes) was
+  `Path::xfer`'s uninitialised value (round 12). These saves predate the
+  last rounds of fixes.
+
+### Tests
+
+`native_retail_{zh,generals}_saveload` (Tournament Desert, saved at 600,
+run to 1200), `_saveload_ai` (Lone Eagle, AI against AI, seed 31337, 2500
+to 3000), `_saveload_campaign` (USA mission 1, 600 to 1200): label `retail`,
+skipped (77) without the data; each runs the save run, a new process loading
+the save, and the save without its native block for 100 frames.
+
+Matrix at the end (x86-64, `-j 4`, 0 skipped): `-O2 --long` 256/256, GCC
+ASan 242/242, default 102/102, Clang ASan 242/242; arm64 under qemu-user:
+the six tests passed, their CRC files equal to x86-64's.
+
+### Not done, and what is next
+
+- The native W3D engine's round trip differs in client blocks
+  (GameClient's animation data, particles, trees, ghost objects); its
+  loads and CRCs agree with the headless engine's.
+- A VC6 save loaded natively, and a native save loaded by VC6, are checked
+  by hand (the hook is scratch, kept as `build/b46-runs/vc6-hook.diff` in
+  the batch's worktree only); the two unexplained round-trip values above.
+- More setups will likely find more gaps of the same kinds (each new one
+  did until the last round).

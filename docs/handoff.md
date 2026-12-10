@@ -537,7 +537,7 @@ Tests: two committed W3D-recorded replays (1.6 KB each), each match test's
 recording played headless, two Windows replays compared across the
 engines (`retail_engines_agree.sh`, label `long`). Still different: a map
 with a water grid (`WaveGuide1`), and a headless save does not keep the
-flattened heights. Not reviewed.
+flattened heights (it does since batch 46). Not reviewed.
 
 Batch 39 (branch `t3/native-skirmish-crash-fixes` from 11a483d8a, 38b
 merged in, 2026-11-20; `headless-milestone.md`, batch 39;
@@ -559,8 +559,9 @@ launcher says which signal ended it (it said nothing). The shim's GDI text
 has Arial's metrics and advances (the options menu's labels overlapped);
 the glyphs stay the bitmap font's. A stored 2560 x 1440 resolution in an
 800 x 600 window gives clickable menus (38b's fix, checked end to end).
-Two engine leaks (all platforms) and three debug assertions (data and
-shared code) met on the way are documented. Not reviewed.
+Two engine leaks (all platforms; the squad one fixed natively in batch
+46) and three debug assertions (data and shared code) met on the way are
+documented. Not reviewed.
 
 Batch 38b (branch `t3/native-client-review-fixes` from 11a483d8a,
 2026-11-19; `headless-milestone.md`, batch 38b; renderer-backend-design.md,
@@ -1385,6 +1386,155 @@ preprocess. Every change is in a native shadow patch, FatalSignal.cpp
 No real arm64 machine; the arm64 TRAP_TRACE path still does not run under
 qemu (45b).
 
+## Batch 46: native save and load (2026-12-11)
+
+Branch `t3/native-save-load` from `port/64bit-review-fixes` (da0d31d68). Not
+pushed, not reviewed. Handoff item 3 ("Save/load over retail data"):
+both games save and load natively (in game, from the main menu, and in a
+new process), and a loaded game continues with the uninterrupted game's
+CRC at every frame. Details: `headless-milestone.md`, batch 46.
+
+**The mechanism.** The file format is the engine's, byte for byte
+(RETAIL_COMPATIBLE_XFER_SAVE, the retail snapshot versions), plus one
+block of its own registered last, `CHUNK_NativeLogicState`
+(`Core/GameEngine/Source/Common/System/SaveGame/NativeSaveState.cpp`,
+native builds only), which a Windows build skips as an unknown block. It
+holds the logic state the format leaves out, restored after everything
+else has loaded, and a side channel: where a snapshot's retail version
+drops a field (or no version saves it), a NativeShadow patch hands it to
+the side channel at that point in the xfer, and the load reads the native
+block ahead so the same xfer reads it back. A save without the block (a
+Windows one) loads as on Windows. The headless engine's draw modules and
+terrain visual now write the W3D client's layout, so a Windows build and
+the native W3D engine load headless saves.
+
+**What broke, and the fixes.** First the crashes and refusals: the save
+folder's separator (`Save\\` named a file), the map path compared
+case-sensitively (every load refused), the headless modules' layout (a W3D
+or Windows load failed in GameClient), the headless terrain's heights (a
+load lost flattened ground). Then determinism. Every divergence found
+traces to a gap that a Windows build has too (recorded here, not changed
+there: the Windows text is identical, below). Restored natively:
+
+- never saved: the logic random generator; the AI's groups and the next
+  group ID; the pathfinder's request queue, its cells (type, pinched bit,
+  obstacle, goal and position units), its zones' next recalculation frame,
+  its examined-cells counter and its failover flag; each partition cell's
+  threat and value, each object's cell and last threat and value; the
+  order of the objects in each partition cell, and the partition's dirty
+  list; the weapons' delayed damage; trigger area state, team entered
+  flags, the script conditions' caches; the user's input enabled flag (a
+  cinematic's "off": a load turned it on, and the retaliation message the
+  client posts every second reached the logic); Zero Hour's retaliation
+  mode;
+- saved but rebuilt otherwise by the load: the ID counters (the load's own
+  objects advanced them), the drawable list's order, a player's upgrade
+  list (reversed), team members (reversed) and the team ID counter, the
+  sleepy updates' heap order, the AI's attack priority sets (looked up
+  before the script engine's block loads), the players' energy and radar
+  (credited to the neutral player while the load ran: also the radar,
+  power plant, cost modifier, science and player upgrades, tunnels,
+  superweapon timers and supply lists, each patched not to run during a
+  load);
+- dropped by a retail snapshot version, or by every version (side
+  channel): about twenty fields, among them a dozer's and worker's task and
+  action machine, the turret's machine, an AI's path timestamp and moving
+  flag (the retail xfer writes `m_isSafePath` twice), its blocked state and
+  bump speed limit, an inactive body's die-called flag (the death ran
+  again), horde membership, a dock's next action frame, a team prototype's
+  production condition script (after a load every AI team's condition was
+  evaluated at once), the guard machines' sub-states (their load
+  post-process entered them again: a new attack, the nemesis taken again;
+  the outer state's `AIGuardOuterState onEnter();` is a declaration), and an
+  attack machine's states other than the current one (the format saves the
+  current state only);
+- wrong by the load itself: its closing partition update ran the shroud's
+  pending unlooks a frame early and applied the frame's collisions a second
+  time; an occupant taken out of the world lost its pathfinding cell, and
+  one a script's border switch had put back in the partition stayed out;
+  a weapon slot saved empty kept the dozer's mine-clearing weapon; a unit's
+  goal cell moved by half a cell;
+- found by the ASan tree: `Path::xfer` saves a value it never sets (4
+  bytes of stack per path, also in Windows' saves; zeroed), the headless
+  window manager's stand-in idle worker button freed by a load's reset and
+  then enabled (Windows `-headless` too), `AIStateMachine::clear`
+  dropping its goal squad undeleted (batch 39's leak, suppressed for the W3D
+  campaign tests until now; the suppression is removed), and the headless
+  audio manager keeping a level's customized sounds across a reset (a leak
+  on the next load);
+- byte stability only: maps keyed by pointer or hashed (the score keeper,
+  attack priority sets, control bar and buildable overrides, team and
+  player relations) are saved in name or ID order.
+
+Differences by design in a save → load → save round trip, which the check
+explains rather than fails on: the save date, the map name lowercased, the
+script engine's fade-in, the sway's random phase, a drawable's previous
+tint status and stealth look (TheSuperHackers' resets).
+
+**Determinism.** Saved at a frame, then loaded in game and from the main
+menu, compared frame by frame with the uninterrupted game (and in a new
+process, `retail_saveload.sh`). Every case equal at every frame, and every
+round trip byte-clean but for the differences by design:
+Zero Hour: Tournament Desert (600 → 1200), Alpine Assault (900 → 1200),
+Bitter Winter (1000 → 1500), Lone Eagle AI against AI (2500 → 3000 and
+6000 → 7000), USA 1 (600 → 1200 and 2400 → 4000), GLA 1 (600 → 1200 and
+3000 → 4500), China 1 (600 → 1200); Generals: Tournament Desert, Winter
+Wolf, Lone Eagle AI against AI (2500 → 3000, 6000 → 7000), USA 1 (600 →
+1200, 2400 → 4000), GLA 1, China 1 (900 → 2400). Each new case found a new
+gap until the last round; more remain likely (TurretAI's force-attack bit
+is one not yet seen to matter; another machine's idle states could be).
+
+**Windows format.** VC6 (the zerohour-build image under Wine, batch 44's
+method) with a scratch hook to save at a frame and dump CRC words (not
+committed):
+
+- VC6 `-headless` loads native saves of both games (headless and W3D
+  client) and plays on; its CRC words at the next frames equal the native
+  load's except the state the native block restores (the random seed, the
+  partition's shroud words, the pathfinder queue, the AI groups) and the
+  native fix of the empty weapon slot.
+- The native engine loads VC6's saves of both games and plays on; at the
+  next frames its words equal VC6's own except the seed and the shroud
+  words (VC6's early unlook).
+- So the layouts agree. A Windows save loaded natively behaves as on
+  Windows: without the native block a load diverges as upstream's does.
+  The tests load each native save without its native block (Windows'
+  layout, `save_blocks.py --strip-native`). The VC6 saves are not committed
+  (they are retail game state); two round-trip values of a VC6 save
+  loaded natively (GameStateMap's value 8, the headless client's animation
+  data) were not explained (a third, a path's 4 bytes, was the unset value
+  above).
+
+**Tests.** `native_retail_{zh,generals}_saveload`, `_saveload_ai`,
+`_saveload_campaign` (label `retail`, not `display`;
+`Tests/Native/retail_saveload.sh`): the save, the in-game and main-menu
+loads with every frame's CRC, the round trip, a new process loading the
+save (`--load-save`, `--saveload-reference`), and the save without its
+native block. Engine options: `--save-at`, `--load-save`,
+`--saveload-reference`, `--campaign`, `--mission`.
+Matrix (x86-64, `ctest_matrix.sh -j 4`, 0 skipped in every tree): `-O2`
+with `--long` 256/256; GCC ASan 242/242 (241 in the run: the Generals W3D
+campaign test's leak expectation still counted the squad leak fixed here;
+passed again once it no longer did); the default tree 102/102; Clang ASan
+242/242. arm64 (cross tree `linux-arm64-release`, scale 10, the two
+headless engines built, qemu-user): the six save and load tests passed,
+and their per-frame CRC files equal x86-64's byte for byte. The ASan tree
+found four problems the `-O2` runs did not show (above: the unset path
+value, the freed idle worker button, the two leaks).
+
+**Windows text.** `windows_epp_hash.py` on both MinGW trees of the main
+checkout (b23-mingw, b14-mingw-rel), base a snapshot of da0d31d68, head this
+worktree: 2035 units each, 0 differ, 0 failed to preprocess. Every engine
+change is a native shadow patch, a native-only file
+(`NativeSaveState.cpp`, the headless device, `AudioManagerDummy`) or in
+`Tests/Native`.
+
+**Open.** The native W3D engine's own round trip differs in client blocks
+(GameClient's animation data, particles, trees, ghost objects) — loads and
+CRCs are fine; not investigated. China 1's retail data has asset errors
+outside the baseline (Generals 13, Zero Hour 3), so a China campaign test
+would fail on those alone (none is added). The format of the native block
+is version 1 and new; a later change must bump it.
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -1419,6 +1569,10 @@ qemu (45b).
   and input methods (tests push SDL events), the OS cursor's look, sound
   through a device (OpenAL only with its null backend), movies, full
   screen on a display (batches 43 and 43b ran display modes on SDL's offscreen driver only).
+- Saving and loading through the native client's menus (the save and
+  load screens, a player's own save folder): batch 46 drove the GameState
+  API headless and in the W3D engine tests only; a VC6 save was loaded
+  natively, and a native one by VC6, by hand under Wine.
 
 ## Open items from reviews
 
@@ -1716,7 +1870,10 @@ estimates) are still the best starting scope. Reasonable ordering:
    partition setup, team and build lists, script engine start). A VC6 build
    writing the same word dump (`CRCWordDump`'s hooks in XferCRC::addCRC and
    getCRC's markers) would name the first differing word directly.
-3. Save/load over retail data.
+3. Save/load over retail data: done in batch 46 (to be reviewed). Left: the
+   native W3D engine's round trip in client blocks; a committed check
+   against a Windows build (VC6's was by hand); more setups (each new one
+   found a gap until the last round).
 4. Delete the duplicated terrain height code.
 5. Run the macOS jobs (or a Mac) and fix what breaks (batch 45's record
    lists what macOS arm64 still needs). Linux arm64 passed under qemu-user

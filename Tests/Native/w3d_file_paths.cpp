@@ -9,9 +9,12 @@
 // x86-64 without it the name was overwritten silently, inside the object,
 // where AddressSanitizer does not look). The native shadow
 // w3dfilesystem-bounded-path bounds each format to the buffer. Checked: with
-// XDG_DATA_HOME so deep that the user data folder is over 300 characters, a
-// missing .tga, .dds and .w3d each keep their name (File_Name), their path
-// ends inside the buffer, and they are not found.
+// XDG_DATA_HOME so deep that the user data folder is over 300 characters
+// (and short enough that an unbounded format would run on into m_filename
+// only, not past the object: XDG_DATA_HOME 330 characters, whatever the
+// scratch root's length; batch 45c), a missing .tga, .dds and .w3d each keep
+// their name (File_Name), their path ends inside the buffer, and they are
+// not found.
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
 
@@ -20,6 +23,7 @@
 #include "Common/GlobalData.h"
 #include "W3DDevice/GameClient/W3DFileSystem.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -55,10 +59,12 @@ int main()
 	fixture.writeFile("Data/INI/GameData.ini", "GameData\r\nEnd\r\n");
 	fixture.writeFile("Data/INI/GameDataDebug.ini", "GameData\r\nEnd\r\n");
 	// XDG_DATA_HOME (the user data folder's parent, read when GlobalData is
-	// made) five 60-character folders below the scratch root.
+	// made) folders of up to 60 characters below the scratch root, to 330
+	// characters in all.
+	const size_t kDeep = 330;
 	std::string deep = fixture.root();
-	for (int i = 0; i < 5; ++i)
-		deep += "/" + std::string(59, char('a' + i)) + std::to_string(i);
+	for (int i = 0; deep.size() + 2 < kDeep; ++i)
+		deep += "/" + std::string(std::min<size_t>(59, kDeep - deep.size() - 2), char('a' + i)) + std::to_string(i % 10);
 	std::error_code ec;
 	std::filesystem::create_directories(deep, ec);
 	setenv("XDG_DATA_HOME", deep.c_str(), 1);
@@ -75,6 +81,10 @@ int main()
 
 	const std::string userData = TheGlobalData->getPath_UserData().str();
 	check(userData.size() > 300, "the user data folder is longer than a path buffer (" + std::to_string(userData.size()) + " characters)");
+	// The longest path Set_Name formats: the folder, "MapPreviews/" and the name.
+	check(deep.size() == kDeep && userData.size() + 40 < 2 * PathProbe().pathCapacity(),
+		"... and shorter than the path and name buffers together (an unbounded format would overwrite the name only; XDG_DATA_HOME "
+			+ std::to_string(deep.size()) + " characters)");
 
 	for (const char *name : { "missing_texture.tga", "missing_texture.dds", "missing_model.w3d" })
 	{

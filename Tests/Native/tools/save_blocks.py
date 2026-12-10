@@ -5,7 +5,10 @@
 # byte (the first differing offsets). Batch 46.
 # save_blocks.py --strip-native IN OUT: IN without its CHUNK_NativeLogicState
 # block, the layout a Windows build writes (its blocks are the native ones).
-import struct, sys
+# save_blocks.py --damage KIND IN OUT: IN with its native block damaged as KIND
+# says (DAMAGE below; batch 46b): a load must skip the block, for the note
+# printed, and load the rest as a Windows build's save.
+import struct, sys, zlib
 
 def blocks(path):
     b = open(path, 'rb').read()
@@ -33,9 +36,66 @@ def strip(src, dst):
     print('save_blocks.py: %s: %d native block(s) dropped, %d of %d bytes kept' % (dst, dropped, len(keep), len(b)))
     return 0 if dropped == 1 else 1
 
+# Each kind: what it does to the block (version 2: a version byte, the side
+# channel's size and bytes, the block's state, a CRC-32 of all after the version
+# byte), and the words of the note the load prints for it (NativeSaveState.cpp).
+DAMAGE = {
+    'newer': ('the version byte one past this build\'s', 'is newer than this build'),
+    'version0': ('the version byte 0', 'version is 0'),
+    'flip-side': ('a bit of the side channel flipped', 'checksum does not match'),
+    'flip-state': ('a bit of the block\'s own state flipped', 'checksum does not match'),
+    'side-size': ('the side channel\'s size past the block, the checksum made anew', 'side channel size is out of range'),
+    'cut': ('the block 100 bytes shorter (its size field too)', 'checksum does not match'),
+    'empty': ('the block empty', 'the block is empty'),
+    'twice': ('the block twice', 'the block is in the file twice'),
+}
+
+def damage(kind, src, dst):
+    b = open(src, 'rb').read()
+    found = [(tok, off, data) for tok, off, data in blocks(src) if tok == 'CHUNK_NativeLogicState']
+    if len(found) != 1 or len(found[0][2]) < 9 or found[0][2][0] != 2:
+        print('save_blocks.py: %s: no version 2 native block' % src)
+        return 1
+    tok, off, data = found[0]
+    head, tail = b[:off - 4], b[off + len(data):]
+    body = bytearray(data)
+    side, = struct.unpack_from('<i', body, 1)
+    if kind == 'newer':
+        body[0] = 3
+    elif kind == 'version0':
+        body[0] = 0
+    elif kind == 'flip-side':
+        if side < 1:
+            print('save_blocks.py: %s: the side channel is empty' % src)
+            return 1
+        body[5 + side // 2] ^= 0x10
+    elif kind == 'flip-state':
+        body[5 + side + (len(body) - 9 - side) // 2] ^= 0x10
+    elif kind == 'side-size':
+        struct.pack_into('<i', body, 1, len(body))
+        struct.pack_into('<I', body, len(body) - 4, zlib.crc32(bytes(body[1:-4])) & 0xffffffff)
+    elif kind == 'cut':
+        del body[len(body) // 2:len(body) // 2 + 100]
+    elif kind == 'empty':
+        body = bytearray()
+    elif kind != 'twice':
+        print('save_blocks.py: no damage kind %s (%s)' % (kind, ', '.join(sorted(DAMAGE))))
+        return 2
+    block = head[len(head) - 1 - len(tok):] + struct.pack('<i', len(body)) + bytes(body)
+    out = head[:len(head) - 1 - len(tok)] + block + (block if kind == 'twice' else b'') + tail
+    open(dst, 'wb').write(out)
+    print('save_blocks.py: %s: %s (the load must say: %s)' % (dst, DAMAGE[kind][0], DAMAGE[kind][1]))
+    return 0
+
 def main():
     if sys.argv[1] == '--strip-native':
         sys.exit(strip(sys.argv[2], sys.argv[3]))
+    if sys.argv[1] == '--damage':
+        if sys.argv[2] == 'list':
+            print(' '.join(DAMAGE))
+            print('\n'.join('%s\t%s' % (k, v[1]) for k, v in DAMAGE.items()), file=sys.stderr)
+            return
+        sys.exit(damage(sys.argv[2], sys.argv[3], sys.argv[4]))
     a = blocks(sys.argv[1])
     if len(sys.argv) < 3:
         for tok, off, data in a:

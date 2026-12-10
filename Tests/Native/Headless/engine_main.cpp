@@ -48,7 +48,9 @@
 //   reaches the install; the overlay is removed after the run.
 //   Options with --data: --seed N (the skirmish's seed, default 12345);
 //   --ai-vs-ai (the local player observes, two brutal AIs, China and GLA,
-//   play); --maps DIR (copies DIR's contents into the user data's Maps folder
+//   play); --ai-factions F0,F1 (with --ai-vs-ai: the two AIs' player
+//   templates instead, FactionAmerica, FactionChinaNukeGeneral, ...; an
+//   unknown name fails the run); --maps DIR (copies DIR's contents into the user data's Maps folder
 //   first, for replays recorded on custom maps); --continue-after-mismatch (a
 //   replay plays to its end after a CRC mismatch, which is reported, not
 //   failed: Windows replays from a VC6 build, which native builds do not match;
@@ -1834,6 +1836,7 @@ void reportRetailData()
 const Int kSkirmishSeed = 12345;
 Int s_skirmishSeed = kSkirmishSeed;	///< --seed
 bool s_aiVsAi = false;					///< --ai-vs-ai
+std::string s_aiFactions[2] = { "FactionChina", "FactionGLA" };	///< --ai-factions
 bool s_continueAfterMismatch = false;	///< --continue-after-mismatch
 Int s_dumpObjectsAt = -1;				///< --dump-objects-at FRAME (replays)
 bool s_crcEveryFrame = false;				///< RTS_REPLAY_CRC_EVERY_FRAME=1 (the replay's "crc-every:" lines)
@@ -1940,14 +1943,19 @@ bool startSkirmish(const AsciiString &map)
 		observer.setStartPos(-1);
 		observer.setTeamNumber(-1);
 		TheSkirmishGameInfo->setSlot(0, observer);
-		const char *const factions[] = { "FactionChina", "FactionGLA" };
 		for (Int i = 0; i < 2; ++i)
 		{
+			const Int faction = ThePlayerTemplateStore->getTemplateNumByName(AsciiString(s_aiFactions[i].c_str()));
+			if (faction < 0)
+			{
+				std::printf("engine: FAIL: --ai-factions: no player template %s\n", s_aiFactions[i].c_str());
+				return false;
+			}
 			GameSlot slot;
 			slot.setName(UnicodeString(L"AI"));
 			slot.setState(SLOT_BRUTAL_AI, UnicodeString::TheEmptyString);
 			slot.setColor(i);
-			slot.setPlayerTemplate(ThePlayerTemplateStore->getTemplateNumByName(factions[i]));
+			slot.setPlayerTemplate(faction);
 			slot.setStartPos(i);
 			slot.setTeamNumber(-1);
 			TheSkirmishGameInfo->setSlot(i + 1, slot);
@@ -2742,6 +2750,18 @@ int main(int argc, char **argv)
 			s_skirmishSeed = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--ai-vs-ai") == 0)
 			s_aiVsAi = true, extra.push_back(argv[i]);
+		else if (std::strcmp(argv[i], "--ai-factions") == 0 && i + 1 < argc)
+		{
+			const std::string both = argv[i + 1];
+			const std::string::size_type comma = both.find(',');
+			if (comma == std::string::npos || comma == 0 || comma + 1 == both.size() || both.find(',', comma + 1) != std::string::npos)
+			{
+				std::printf("engine: FAIL: --ai-factions needs two player templates, F0,F1 (given: %s)\n", argv[i + 1]);
+				return 2;
+			}
+			s_aiFactions[0] = both.substr(0, comma), s_aiFactions[1] = both.substr(comma + 1);
+			extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		}
 		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
 			s_continueAfterMismatch = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--dump-objects-at") == 0)

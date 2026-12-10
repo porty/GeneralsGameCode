@@ -44,6 +44,7 @@
 
 Snapshot *rtsNativeSaveState();	// Common/System/SaveGame/NativeSaveState.cpp
 Bool rtsNativeLastLoadHadBlock();	// the same: whether the last load's file had the native block
+const char *rtsNativeLastLoadBlockNote();	// the same: why the last load skipped the file's native block, or null
 void rtsNativeSideBegin(Xfer *xfer, Int which);
 
 namespace saveload
@@ -384,9 +385,11 @@ size_t saveDateOffset(const std::vector<unsigned char> &bytes, const Block &b)
 ///  - a campaign mission's map name (GameState) comes back lowercased (the
 ///    load's map path; Windows builds do the same);
 ///  - Drawable::xfer's load of a retail-format save (version 7) sets
-///    m_prevTintStatus to 0, so that the tint is applied again: in A it is
-///    the tint status written just before it (they are equal once the tint
-///    is applied), 0 in B;
+///    m_prevTintStatus to 0, so that the tint is applied again: 0 in B, after
+///    the tint status A and B share; in A the tint status too once the tint
+///    is applied, else the one before (a tint ended in the saved frame).
+///    Recognised by the sizes of the values after it (fade mode, fade time
+///    and duration, a flag);
 ///  - Drawable::xfer's load sets m_stealthLook to STEALTHLOOK_NONE (the next
 ///    stealth update sets it again): recognised by the sizes of the values
 ///    after it (flash count and color, two flags, an opacity, a flag, the
@@ -408,8 +411,12 @@ const char *explained(const std::vector<unsigned char> &a, long aDelta, const st
 	{
 		const long at = f.offset - aDelta, tintAt = fields[i - 1].offset - aDelta;
 		static const unsigned char zero[4] = { 0, 0, 0, 0 };
-		if (at >= 0 && size_t(at) + 4 <= a.size() && std::memcmp(&b[f.offset], zero, 4) == 0
-			&& std::memcmp(&a[at], &a[tintAt], 4) == 0 && std::memcmp(&a[tintAt], &b[fields[i - 1].offset], 4) == 0)
+		static const int after[4] = { 4, 4, 4, 1 };
+		bool match = i + 4 < fields.size();
+		for (int k = 0; k < 4 && match; ++k)
+			match = fields[i + 1 + k].path == f.path && fields[i + 1 + k].size == after[k];
+		if (match && at >= 0 && tintAt >= 0 && size_t(at) + 4 <= a.size() && std::memcmp(&b[f.offset], zero, 4) == 0
+			&& std::memcmp(&a[tintAt], &b[fields[i - 1].offset], 4) == 0)
 			return "the previous tint status cleared (Drawable::xfer, so that the tint is applied again)";
 	}
 	if (f.path == "GameClient/Drawable" && f.size == 4 && i + 7 < fields.size())
@@ -787,6 +794,8 @@ int runLoadSave(const Options &options)
 	// Windows: the state the block restores, and the fields a retail-format
 	// save leaves out, are not there, so its round trip is reported, not checked.
 	const bool native = rtsNativeLastLoadHadBlock();
+	if (const char *note = rtsNativeLastLoadBlockNote())
+		std::printf("saveload: the native block was skipped (%s): the save loads as a Windows build's\n", note);
 	if (!native)
 		std::printf("saveload: the loaded file has no native block (a Windows build's save): its round trip is reported, not checked\n");
 	if (again.isEmpty())

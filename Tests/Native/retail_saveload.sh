@@ -14,13 +14,20 @@
 #      100 frames as on Windows: the load must work, its round trip is
 #      reported, not checked (a Windows build's save does not have the state
 #      the native block restores).
+#   4. damaged (with --damaged; batch 46b): the save with its native block
+#      damaged in each way save_blocks.py --damage lists (a newer version, a
+#      flipped bit, a bad size, the block cut, empty or there twice), each
+#      loaded by a new process, which must skip the block for the reason
+#      given, load the rest as a Windows build's save and run 100 frames.
 #
-#   retail_saveload.sh zh|generals EXE ROOT MODE [ARGS...]
+#   retail_saveload.sh zh|generals EXE ROOT [--damaged] MODE [ARGS...]
 #
 # Skipped (77) without the retail data, as retail.sh is.
 set -u
 game=$1 exe=$2 root=$3
 shift 3
+damaged=0
+[ "${1:-}" = --damaged ] && { damaged=1; shift; }
 here=$(dirname "$0")
 . "$here/retail_guard.sh"
 retail_find_data "$game"
@@ -58,6 +65,18 @@ end=$(sed -n '$s/^saveload: frame \([0-9]*\) .*/\1/p' "$crc")
 step fresh init --load-save "$sav" --saveload-reference "$crc" --frames "$end"
 python3 -I "$here/tools/save_blocks.py" --strip-native "$sav" "$out/windows-layout.sav" || { echo "retail_saveload.sh: FAIL: strip"; exit 1; }
 step windows init --load-save "$out/windows-layout.sav" --frames $((at + 100))
+if [ $damaged -eq 1 ]; then
+	kinds=$(python3 -I "$here/tools/save_blocks.py" --damage list 2> "$out/damage-notes.txt") || { echo "retail_saveload.sh: FAIL: damage kinds"; exit 1; }
+	for kind in $kinds; do
+		python3 -I "$here/tools/save_blocks.py" --damage "$kind" "$sav" "$out/damaged-$kind.sav" || { echo "retail_saveload.sh: FAIL: damage $kind"; failed=1; continue; }
+		note=$(sed -n "s/^$kind\t//p" "$out/damage-notes.txt")
+		step "damaged-$kind" init --load-save "$out/damaged-$kind.sav" --frames $((at + 100)) || continue
+		if ! grep -F "saveload: the native block was skipped (" "$out/damaged-$kind.log" | grep -qF "$note"; then
+			echo "retail_saveload.sh: FAIL: damaged-$kind: the load did not skip the block for: $note"
+			failed=1
+		fi
+	done
+fi
 if [ $failed -ne 0 ]; then
 	echo "retail_saveload.sh: FAIL"
 	exit 1

@@ -1,0 +1,121 @@
+# Native save and load setups for retail_saveload_wide.sh (batch 46b, the
+# long-labelled native_retail_{zh,generals}_saveload_wide tests):
+# "GAME NAME MODE ARGS...", the arguments as retail.sh takes them (shell
+# quoting). Each must end with a clean save and load at its --save-at frame.
+# The setups up to the training maps are the review's of batch 46 (early
+# frames, campaign missions, AI against AI, AI against AI of chosen sides);
+# from zh-train on they were added by batch 46b (training, challenge, every
+# campaign mission at frame 2500, pairs of sides and generals up to frame
+# 18000). 54 + 57 setups: 62 Zero Hour, 49
+# Generals.
+zh zh-f1 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 1
+zh zh-f2 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 2
+zh zh-f30 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 400 --save-at 30
+generals gen-f1 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 1
+generals gen-f30 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 400 --save-at 30
+zh zh-usa2 init --campaign USA --mission 1 --save-at 900 --frames 2000
+zh zh-usa3 init --campaign USA --mission 2 --save-at 900 --frames 2000
+zh zh-usa4 init --campaign USA --mission 3 --save-at 900 --frames 2000
+zh zh-usa5 init --campaign USA --mission 4 --save-at 900 --frames 2000
+zh zh-gla2 init --campaign GLA --mission 1 --save-at 900 --frames 2000
+zh zh-gla3 init --campaign GLA --mission 2 --save-at 900 --frames 2000
+zh zh-gla4 init --campaign GLA --mission 3 --save-at 900 --frames 2000
+zh zh-gla5 init --campaign GLA --mission 4 --save-at 900 --frames 2000
+zh zh-china2 init --campaign China --mission 1 --save-at 900 --frames 2000
+zh zh-china3 init --campaign China --mission 2 --save-at 900 --frames 2000
+zh zh-china4 init --campaign China --mission 3 --save-at 900 --frames 2000
+zh zh-china5 init --campaign China --mission 4 --save-at 900 --frames 2000
+zh zh-usa1-f1 init --campaign USA --save-at 1 --frames 700
+zh zh-usa1-f100 init --campaign USA --save-at 100 --frames 900
+zh zh-gla1-f1 init --campaign GLA --save-at 1 --frames 700
+generals gen-usa2 init --campaign USA --mission 1 --save-at 900 --frames 2000
+generals gen-usa3 init --campaign USA --mission 2 --save-at 900 --frames 2000
+generals gen-usa4 init --campaign USA --mission 3 --save-at 900 --frames 2000
+generals gen-usa5 init --campaign USA --mission 4 --save-at 900 --frames 2000
+generals gen-gla2 init --campaign GLA --mission 1 --save-at 900 --frames 2000
+generals gen-gla3 init --campaign GLA --mission 2 --save-at 900 --frames 2000
+generals gen-gla4 init --campaign GLA --mission 3 --save-at 900 --frames 2000
+generals gen-gla5 init --campaign GLA --mission 4 --save-at 900 --frames 2000
+generals gen-china2 init --campaign China --mission 1 --save-at 900 --frames 2000
+generals gen-china3 init --campaign China --mission 2 --save-at 900 --frames 2000
+generals gen-china4 init --campaign China --mission 3 --save-at 900 --frames 2000
+generals gen-china5 init --campaign China --mission 4 --save-at 900 --frames 2000
+generals gen-usa1-f1 init --campaign USA --save-at 1 --frames 700
+zh zh-desert skirmish 'Maps\Tournament Desert\Tournament Desert.map' 1200 --save-at 600
+generals gen-desert skirmish 'Maps\Tournament Desert\Tournament Desert.map' 1200 --save-at 600
+zh zh-ai2500 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 3000 --save-at 2500 --seed 31337 --ai-vs-ai
+generals gen-ai2500 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 3000 --save-at 2500 --seed 31337 --ai-vs-ai
+zh zh-ai6000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 7000 --save-at 6000 --seed 777 --ai-vs-ai
+generals gen-ai6000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 7000 --save-at 6000 --seed 777 --ai-vs-ai
+zh zh-ai12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 4242 --ai-vs-ai
+generals gen-ai12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 4242 --ai-vs-ai
+zh zh-ai18000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 19000 --save-at 18000 --seed 99 --ai-vs-ai
+generals gen-ai18000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 19000 --save-at 18000 --seed 99 --ai-vs-ai
+zh zh-America-China-6000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 7000 --save-at 6000 --seed 11 --ai-vs-ai --ai-factions FactionAmerica,FactionChina
+zh zh-America-GLA-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 12 --ai-vs-ai --ai-factions FactionAmerica,FactionGLA
+zh zh-AmericaAirForceGeneral-ChinaNukeGeneral-9000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 10000 --save-at 9000 --seed 13 --ai-vs-ai --ai-factions FactionAmericaAirForceGeneral,FactionChinaNukeGeneral
+zh zh-GLAStealthGeneral-AmericaSuperWeaponGeneral-9000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 10000 --save-at 9000 --seed 14 --ai-vs-ai --ai-factions FactionGLAStealthGeneral,FactionAmericaSuperWeaponGeneral
+zh zh-AmericaLaserGeneral-GLAToxinGeneral-6000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 7000 --save-at 6000 --seed 15 --ai-vs-ai --ai-factions FactionAmericaLaserGeneral,FactionGLAToxinGeneral
+zh zh-ChinaTankGeneral-ChinaInfantryGeneral-9000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 10000 --save-at 9000 --seed 16 --ai-vs-ai --ai-factions FactionChinaTankGeneral,FactionChinaInfantryGeneral
+zh zh-GLADemolitionGeneral-AmericaAirForceGeneral-15000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 16000 --save-at 15000 --seed 17 --ai-vs-ai --ai-factions FactionGLADemolitionGeneral,FactionAmericaAirForceGeneral
+generals generals-America-China-6000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 7000 --save-at 6000 --seed 21 --ai-vs-ai --ai-factions FactionAmerica,FactionChina
+generals generals-America-GLA-9000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 10000 --save-at 9000 --seed 22 --ai-vs-ai --ai-factions FactionAmerica,FactionGLA
+generals generals-America-China-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 23 --ai-vs-ai --ai-factions FactionAmerica,FactionChina
+generals generals-GLA-America-15000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 16000 --save-at 15000 --seed 24 --ai-vs-ai --ai-factions FactionGLA,FactionAmerica
+zh zh-train init --campaign TRAINING --save-at 900 --frames 1700
+generals gen-train init --campaign TRAINING --save-at 900 --frames 1700
+zh zh-ch0 init --campaign CHALLENGE_0 --save-at 150 --frames 210
+zh zh-ch3 init --campaign CHALLENGE_3 --save-at 150 --frames 210
+zh zh-ch8 init --campaign CHALLENGE_8 --save-at 150 --frames 210
+zh zh-def8500 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 9050 --save-at 8500 --seed 5
+generals gen-def9000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 9900 --save-at 9000 --seed 5
+zh zh-USA0-2500 init --campaign USA --mission 0 --save-at 2500 --frames 3000
+zh zh-USA1-2500 init --campaign USA --mission 1 --save-at 2500 --frames 3000
+zh zh-USA2-2500 init --campaign USA --mission 2 --save-at 2500 --frames 3000
+zh zh-USA3-2500 init --campaign USA --mission 3 --save-at 2500 --frames 3000
+zh zh-USA4-2500 init --campaign USA --mission 4 --save-at 2500 --frames 3000
+zh zh-GLA0-2500 init --campaign GLA --mission 0 --save-at 2500 --frames 3000
+zh zh-GLA1-2500 init --campaign GLA --mission 1 --save-at 2500 --frames 3000
+zh zh-GLA2-2500 init --campaign GLA --mission 2 --save-at 2500 --frames 3000
+zh zh-GLA3-2500 init --campaign GLA --mission 3 --save-at 2500 --frames 3000
+zh zh-GLA4-2500 init --campaign GLA --mission 4 --save-at 2500 --frames 3000
+zh zh-China0-2500 init --campaign China --mission 0 --save-at 2500 --frames 3000
+zh zh-China1-2500 init --campaign China --mission 1 --save-at 2500 --frames 3000
+zh zh-China2-2500 init --campaign China --mission 2 --save-at 2500 --frames 3000
+zh zh-China3-2500 init --campaign China --mission 3 --save-at 2500 --frames 3000
+zh zh-China4-2500 init --campaign China --mission 4 --save-at 2500 --frames 3000
+generals gen-USA0-2500 init --campaign USA --mission 0 --save-at 2500 --frames 3000
+generals gen-USA1-2500 init --campaign USA --mission 1 --save-at 2500 --frames 3000
+generals gen-USA2-2500 init --campaign USA --mission 2 --save-at 2500 --frames 3000
+generals gen-USA3-2500 init --campaign USA --mission 3 --save-at 2500 --frames 3000
+generals gen-USA4-2500 init --campaign USA --mission 4 --save-at 2500 --frames 3000
+generals gen-GLA0-2500 init --campaign GLA --mission 0 --save-at 2500 --frames 3000
+generals gen-GLA1-2500 init --campaign GLA --mission 1 --save-at 2500 --frames 3000
+generals gen-GLA2-2500 init --campaign GLA --mission 2 --save-at 2500 --frames 3000
+generals gen-GLA3-2500 init --campaign GLA --mission 3 --save-at 2500 --frames 3000
+generals gen-GLA4-2500 init --campaign GLA --mission 4 --save-at 2500 --frames 3000
+generals gen-China0-2500 init --campaign China --mission 0 --save-at 2500 --frames 3000
+generals gen-China1-2500 init --campaign China --mission 1 --save-at 2500 --frames 3000
+generals gen-China2-2500 init --campaign China --mission 2 --save-at 2500 --frames 3000
+generals gen-China3-2500 init --campaign China --mission 3 --save-at 2500 --frames 3000
+generals gen-China4-2500 init --campaign China --mission 4 --save-at 2500 --frames 3000
+zh zh-ChinaNukeGeneral-GLAToxinGeneral-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 32 --ai-vs-ai --ai-factions FactionChinaNukeGeneral,FactionGLAToxinGeneral
+zh zh-GLAToxinGeneral-ChinaNukeGeneral-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 33 --ai-vs-ai --ai-factions FactionGLAToxinGeneral,FactionChinaNukeGeneral
+zh zh-GLAToxinGeneral-ChinaInfantryGeneral-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 34 --ai-vs-ai --ai-factions FactionGLAToxinGeneral,FactionChinaInfantryGeneral
+zh zh-ChinaInfantryGeneral-GLAToxinGeneral-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 35 --ai-vs-ai --ai-factions FactionChinaInfantryGeneral,FactionGLAToxinGeneral
+zh zh-AmericaSuperWeaponGeneral-ChinaTankGeneral-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 36 --ai-vs-ai --ai-factions FactionAmericaSuperWeaponGeneral,FactionChinaTankGeneral
+zh zh-ChinaTankGeneral-AmericaSuperWeaponGeneral-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 37 --ai-vs-ai --ai-factions FactionChinaTankGeneral,FactionAmericaSuperWeaponGeneral
+zh zh-AmericaLaserGeneral-GLAStealthGeneral-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 38 --ai-vs-ai --ai-factions FactionAmericaLaserGeneral,FactionGLAStealthGeneral
+zh zh-GLAStealthGeneral-AmericaLaserGeneral-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 39 --ai-vs-ai --ai-factions FactionGLAStealthGeneral,FactionAmericaLaserGeneral
+zh zh-GLADemolitionGeneral-ChinaNukeGeneral-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 40 --ai-vs-ai --ai-factions FactionGLADemolitionGeneral,FactionChinaNukeGeneral
+zh zh-ChinaNukeGeneral-GLADemolitionGeneral-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 41 --ai-vs-ai --ai-factions FactionChinaNukeGeneral,FactionGLADemolitionGeneral
+zh zh-ChinaInfantryGeneral-AmericaAirForceGeneral-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 42 --ai-vs-ai --ai-factions FactionChinaInfantryGeneral,FactionAmericaAirForceGeneral
+zh zh-AmericaAirForceGeneral-ChinaInfantryGeneral-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 43 --ai-vs-ai --ai-factions FactionAmericaAirForceGeneral,FactionChinaInfantryGeneral
+generals gen-China-GLA-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 44 --ai-vs-ai --ai-factions FactionChina,FactionGLA
+generals gen-GLA-China-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 45 --ai-vs-ai --ai-factions FactionGLA,FactionChina
+generals gen-GLA-China-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 46 --ai-vs-ai --ai-factions FactionGLA,FactionChina
+generals gen-China-GLA-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 47 --ai-vs-ai --ai-factions FactionChina,FactionGLA
+generals gen-America-America-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 48 --ai-vs-ai --ai-factions FactionAmerica,FactionAmerica
+generals gen-America-America-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 49 --ai-vs-ai --ai-factions FactionAmerica,FactionAmerica
+generals gen-China-America-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 50 --ai-vs-ai --ai-factions FactionChina,FactionAmerica
+generals gen-America-China-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 51 --ai-vs-ai --ai-factions FactionAmerica,FactionChina

@@ -1534,7 +1534,199 @@ change is a native shadow patch, a native-only file
 CRCs are fine; not investigated. China 1's retail data has asset errors
 outside the baseline (Generals 13, Zero Hour 3), so a China campaign test
 would fail on those alone (none is added). The format of the native block
-is version 1 and new; a later change must bump it.
+is version 1 and new; a later change must bump it (46b: version 2).
+
+## Batch 46b: review fixes for batch 46 (2026-12-11)
+
+Branch `t3/fix-46-reviews` from `t3/native-save-load` (50cd01bc7). Not
+pushed. The review of batch 46 (its reviewer's scripts and setups in
+`t3-b7ebd055…/build/r46-runs`) found nine causes of divergence, the tests'
+weak coverage and the block's robustness. Every cause is an upstream gap a
+Windows build has too; all are fixed natively (NativeShadow patches, the
+native block or its side channel). The block is now **version 2**
+(`[version][side size][side][state][CRC-32]`); version 2 fields go
+through `rtsNativeSideXferSince(…, 2)`, so a version 1 save (batch 46)
+still loads, without them. Details: `headless-milestone.md`, batch 46b.
+
+**The findings.**
+
+1. *A guard's return state lost its move-to base* (AIGuard.cpp, Zero
+   Hour's AIGuardRetaliate.cpp; the tunnel network guard's return state,
+   AITNGuardReturnState, saves its AIEnterState base already): `guard-return-base` carries the base (goal, path
+   request) through the side channel. The four failing setups pass.
+2. *A team's queued sequential scripts vanished* (only each chain's head
+   was saved): `seqscript-side-chain` saves the chain. ZH AI 6000 and 18000
+   pass.
+3. *A second Avenger turret on every load* (Overlord's and Helix's payload
+   made in `onObjectCreated` before xfer restores `m_payloadCreated`):
+   `payload-load-overlord`, `-helix`, and the same pattern in
+   GarrisonContain's initial roster and MobNexusContain: no payload is made
+   while a load runs, so neither the object nor an ID is spent. ZH USA 4,
+   GLA 5, China 5 pass.
+4. *Team instances reversed*: the block's post-process puts each
+   prototype's instances back in their saved order (the round trip of
+   `CHUNK_TeamFactory` is clean in all setups).
+5. *Reskinned units rebuilt their weapons*: the block restores the weapon
+   set template the object's own template owns (`weaponset-native-save-
+   friend`).
+6. *A shell lost its launcher's bonus*: `side-dumbprojectile-bonus`.
+7. *Path::computePointOnPath's cache dropped*: `path-side-cpop` (also the
+   flight path's recent start).
+8. *Pending zones calculated at once*: the block saves the zone tables as
+   they were (cell zones, block zones, layer zones, the bridges' states)
+   and restores them; the pending recalculation happens at its frame.
+9. *Pathfinder::m_ignoreObstacleID*: in the block.
+10. *Coverage*: `native_retail_{zh,generals}_saveload_wide` (labels
+    `retail;long`), 111 setups in `Tests/Native/Data/saveload_setups.txt`
+    (the review's 54 and 57 new: training, the challenge, every campaign
+    mission at 2500, pairs of sides and generals to 18000;
+    `--ai-factions F0,F1` is a new engine option). The revert sweep is
+    below.
+11. *Low priority*, all fixed: the minefield generator's wake frame
+    (`minefield-side-wake`), a growing object's partition intersections
+    (resized for the loaded geometry before the load's partition update),
+    the brown-out edges a load fired (`brownout-load-quiet`), the Propaganda
+    tower's inside list (`propaganda-inside-order`).
+12. *Robustness*: the block is read whole before the load and checked: its
+    size field, a CRC-32 of its contents, counts bounded by the bytes left
+    before any resize. A newer version, a damaged block, a bad size, an
+    empty block or a second copy is skipped with a note, and the save loads
+    as a Windows save does. `retail_saveload.sh --damaged` (both games'
+    Desert tests) loads eight damaged copies of the save in new processes
+    and checks the note.
+13. *Decisions*: **team-id-counter-max** stays. A native load continues
+    with the uninterrupted game's team IDs, which is what the CRC checks
+    need. A Windows save (no block) loaded natively hands out the next team
+    the highest saved ID + 1, where Windows gives + 2. Saves are
+    single-player, nobody compares CRCs across builds after a load, and the
+    Windows numbering skips an ID. **SpectreGunship version 1**: patched
+    (`spectre-v1-decal-skip`): the two raw 12-byte RadiusDecal structs are
+    skipped and the decals are left as made, since their pointers were
+    stale on Windows too. Not tested with a real version 1 save: no
+    version 1 Spectre save was available.
+
+**Found by the new setups** (all fixed the same way):
+- Generals' airfield parking info built at load though the save had not
+  built it yet (`parking-load-lazy-info`).
+- A jet's takeoff lift and speed (`side-jet-takeoff-lift`).
+- A challenge game's map name and its slots' accepted flags
+  (`gamestate-portable-bare-name`, `gameinfo-load-unaccepted`).
+- The attack move's unset command source: a Red Guard's AI capture
+  stopped (`side-attackmove-command-source`).
+- A duplicate superweapon timer (`specialpower-load-ui-saved`).
+- The pathfinder's active area, unset until the next path queue
+  (`m_logicalExtent`, in the block).
+- An object made in the saved frame, put in its cells a frame early by
+  the load's partition update. The block restores its last cell and takes
+  it back out.
+- A team prototype's own copies of its generic scripts, whose condition
+  caches were lost (`team-generic-scripts`: Generals America against
+  America ran "USA Alert Tank0" a frame later).
+- An AI machine's idle move states (`aimove-native-save-friend`):
+  `AIFollowPathState::onEnter` asks for its first path before it sets
+  whether the goal is adjusted, so the path took the flag its last entry
+  left. ZH 12000 Nuke against Toxin and Infantry against Air Force.
+
+The round trip now also explains a drawable's previous tint status when a
+tint ended in the saved frame. Upstream's load zeroes it; before this, the
+check accepted it only when it equalled the tint status.
+
+**Setups.** Fresh round on the final engine: all 111 setups (both games,
+saved from frame 1 to 18000) pass. Every frame after the in-game and
+main-menu loads has the uninterrupted game's CRC, and every round trip is
+clean but for the differences by design.
+
+Version 1 saves from batch 46's engine (both games: Desert, Lone Eagle AI
+2500, the USA and GLA campaigns) load in a new process with every CRC
+equal. Only the native block differs on resave, as version 2.
+
+**Revert sweep.** `build/b46b-runs/rev3.py` builds scratch engines from x86-rel by
+object-first relinking. In each, one patch's `.new` text is set back to its
+`.old` text, or one restore step of the block is disabled. Each engine then
+runs the setups until one fails: the tests' three, then the 111 wide ones
+of its game. A kill is a CRC difference after a load, an unexplained round
+trip, or a failed load.
+
+- **Batch 46b's own** (50 mutants): 33 killed, 17 survive: 13 patch
+  reverts and 4 block steps. In 9 of the 13 patch reverts, the cause the
+  setups found is in the other game only:
+  - attack-move source, sequential scripts, parking info, jet lift
+    (Generals);
+  - generic-script caches, superweapon timer, the garrison's initial
+    roster (Zero Hour);
+  - the challenge's map name and slots: Generals has no challenge.
+
+  The other four are never reached at a save by any setup: a unit in a
+  retaliation guard's return state (Zero Hour), a mob nexus's payload
+  (both games), and a Helix's payload. Each is the same code as a
+  mutant that was killed: AIGuard's return state, and Overlord's and the
+  garrison's payload. Four block steps also survive: Zero Hour's bridge
+  states, the dirty objects' last cells and their partition cells, and
+  Generals' resize of the partition intersections. Each of these is
+  killed in the other game.
+- **Batch 46's patches** (the review's 124 reverts that build): 73 killed,
+  51 survive (the review: 66 survived the six tests). The six whose
+  reverts only the ASan tree detects (the idle worker button, the goal
+  squad, Path's unset value) were not run again. Their patches are
+  unchanged, and the review's ASan runs killed five of the six.
+
+  The survivors are fields and guards of states that no setup has at its
+  save. The side channel's:
+  - experience tracker, weapon set pitch, poisoned, flammable, spawn,
+    particle uplink, assault transport, the dozer's and worker's previous
+    task, a jet's landing, money income;
+  - guard sub-states (inner, outer, aggressor of each guard kind, the
+    tunnel network's);
+  - Generals' idle states.
+
+  The load-quiet patches only matter when the object the load makes holds
+  a cost modifier, a granted science or upgrade, a power plant bonus, a
+  missile launcher's sound, a supply center or a tunnel. Also surviving:
+  Zero Hour's team relation order and Generals' empty weapon slot.
+
+  A survivor is not shown harmless: no setup reached it.
+- **Batch 46's block steps** (54 that build; the drawable-order mutant
+  does not compile): 46 killed, 8 survive (the review: 15 of 53). Each
+  object's trigger area position and entered frame, the cells' threat,
+  and the players' radar flag survive in both games. The load rebuilds
+  the same values in every setup (the round trip, which writes them as
+  they stand, is clean).
+
+With the wide setups, 59 of batch 46's 178 reverts and steps survive.
+The review found 81 of 177 surviving the six tests. Counting 46b's too,
+76 of 228 survive.
+
+**Tests.** `ctest_matrix.sh -j 4`, x86-64, 0 skipped in every tree:
+`-O2` with `--long` 258/258 (the two wide tests: Generals 270 s, Zero
+Hour 492 s); GCC ASan 242/242; default 102/102; Clang ASan 242/242.
+
+arm64 (cross tree `linux-arm64-release`, the two headless engines,
+qemu-user): the six save and load tests passed, the Desert ones with
+their eight damaged loads. Four late-found setups were also run on both
+architectures: Generals GLA 2 at 2500, Zero Hour Nuke against Toxin and
+Infantry against Air Force at 12000, Generals America against America
+at 12000. Their per-frame CRC files are byte-identical to x86-64's. The
+wide tests were not run on arm64 (about ten times slower under qemu).
+
+**Windows text.** `windows_epp_hash.py` on both MinGW trees of the main
+checkout (b23-mingw, b14-mingw-rel), base a snapshot of da0d31d68, head
+this worktree (the batch 46 path-swap method): 2035 units each, 0 differ,
+0 failed to preprocess. Every engine change is a NativeShadow patch,
+`NativeSaveState.cpp` (native only) or `Tests/Native`.
+
+**Open.** - The sweep's survivors above: no setup reaches them. The fixes are
+  still there, but the tests do not guard them.
+- Not checked against VC6 again this batch. The block is now version 2
+  and checksummed, and a Windows build skips it as an unknown block (as in
+  batch 46). The engine's own blocks keep their layouts.
+- SpectreGunship version 1 is untested with a real save.
+- Batch 46's open items stand: the native W3D engine's round trip in
+  client blocks, the two unexplained values of a VC6 save loaded
+  natively, and China 1's asset errors.
+- More setups may still find more gaps. The last two rounds found one
+  each (the idle move states and the generic scripts), then 111 of 111
+  passed.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and

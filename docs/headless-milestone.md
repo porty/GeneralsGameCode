@@ -10458,3 +10458,87 @@ the six tests passed, their CRC files equal to x86-64's.
   the batch's worktree only); the two unexplained round-trip values above.
 - More setups will likely find more gaps of the same kinds (each new one
   did until the last round).
+
+## Batch 46b: the review fixes for batch 46 (2026-12-11)
+
+Branch `t3/fix-46-reviews` from `t3/native-save-load` (50cd01bc7). Not
+pushed. The handoff's record lists the findings and fixes; this one
+records how the new ones were found and checked.
+
+### The method
+
+The review's setups (54: early frames, campaign missions, AI against AI of
+chosen sides, which the engine now takes as `--ai-factions F0,F1`) and 57
+new ones were run with scratch copies of the engine after each round of
+fixes, four at a time. In each failing setup:
+
+- The trace (`RTS_SAVELOAD_TRACE=1`) of both saves of a round trip names
+  the first unexplained value.
+- `RTS_SAVELOAD_TRACE_AT=F` dumps the CRC inputs of frame F in the
+  uninterrupted game and after the load; their first difference names the
+  object.
+- gdb (isolation off, a breakpoint on `GameState::loadGame` counting the
+  loads) on the function that wrote it, in both runs, back to the field.
+
+The block's sections were marked in a scratch build so that its own diff
+named the section. The sleepy heap was dumped per frame by a scratch hook.
+Neither is committed.
+
+### What the new setups found
+
+- **Every campaign mission at frame 2500.**
+  - Generals GLA 2: a command center that changed sides got a second
+    superweapon timer. `SpecialPowerModule::loadPostProcess` adds one
+    beside those `InGameUI::xfer` put back.
+  - The pathfinder's active area (`m_logicalExtent`) is set by the path
+    queue only. Until the queue's next run after a load,
+    `checkForAdjust` saw it empty: a worker's dock destination was
+    adjusted elsewhere, and the cells it examined entered the CRC.
+  - Generals USA 3: a tree stump made in the saved frame was put in its
+    partition cells by the load's own partition update, a frame early, and
+    its last cell set. The block now restores the saved last cell of each
+    dirty object and takes one that no saved cell holds back out.
+- **Also in these rounds** (the handoff names the patches): an
+  airfield's parking info, built lazily, was built at the load; the
+  challenge's "nomap" map name was emptied by the load and its slots came
+  back accepted; a jet's takeoff lift came back as the pool gave it.
+- **AI against AI of chosen generals, 12000 and 18000.**
+  - A Red Guard's AI capture: `AIAttackMoveToState::m_commandSrc` is never
+    initialised or saved. After a load the attack's end took a player's
+    command source and the special ability stopped. Traced with a per-frame
+    dump of the sleepy heap.
+  - Zero Hour Nuke against Toxin, Infantry against Air Force (frames 12196
+    and 12163): a unit's path request asked to adjust its goal after the
+    load and not before. `AIFollowPathState::onEnter` calls
+    `AIInternalMoveToState::onEnter`, which requests the path, before it
+    sets the state's adjust flag for the leg. The request took the flag
+    the state's previous entry had left, and a load rebuilds an idle state
+    as constructed. The block now carries every AI machine's idle move
+    states' `AIInternalMoveToState` fields (version 2).
+  - Generals America against America (frame 12042): the generic script
+    "USA Alert Tank0" ran at 12041 in the uninterrupted game only. A team
+    prototype evaluates its own copies of its generic scripts for all its
+    teams, and their conditions' caches (`m_customData`: a cached false
+    stands until objects are added or removed) were not in any block.
+    `team-generic-scripts` carries them.
+- **Generals GLA 1's round trip.** A drawable's previous tint status was 2
+  with the tint status 0 (the tint ended in the saved frame). Upstream's
+  load zeroes it by design, and the check now recognises it by its place
+  in the drawable's layout.
+- **Not engine gaps.**
+  - A save path longer than `_MAX_PATH` (260, as on Windows) fails to open
+    (`saveGame` returns 3). The wide test runs each setup in a numbered
+    folder.
+
+### Checks
+
+- The final engine passes all 111 setups (both games, saved at frames
+  1 to 18000) and the four matrices (the handoff has the counts).
+- Version 1 saves of batch 46's engine load in the new one with every CRC
+  equal (above).
+- The revert sweep is in the handoff.
+
+### Not done
+
+In the handoff's record: the sweep's survivors, the VC6 check not run
+again for version 2, and SpectreGunship version 1.

@@ -72,7 +72,7 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
-add_executable(native_headless_engine Headless/engine_main.cpp)
+add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp)
 rts_native_like_gameengine(native_headless_engine)
 rts_native_game_version(native_headless_engine zh)
 target_link_libraries(native_headless_engine PRIVATE native_engine)
@@ -233,6 +233,25 @@ add_test(NAME native_retail_zh_battlemaster_bone
  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/retail_battlemaster_bone.py)
 set_tests_properties(native_retail_zh_battlemaster_bone PROPERTIES
  SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "FAIL")
+# Native save and load (batch 46; Tests/Native/retail_saveload.sh): a game
+# saved at a frame and loaded in game, from the main menu and in a new process
+# must continue with the uninterrupted game's CRC at every frame; save -> load
+# -> save gives the same bytes (the client's differences by design aside);
+# the save without its native block (a Windows build's layout) loads and runs.
+# A skirmish, an AI against AI game with fighting, and a campaign mission.
+set(rts_saveload_fail "retail_saveload.sh: FAIL|engine: crash|runtime error|AddressSanitizer|LeakSanitizer")
+set(rts_saveload_eagle "Maps\\Lone Eagle\\Lone Eagle.map")
+add_test(NAME native_retail_zh_saveload
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload skirmish ${rts_retail_map} 1200 --save-at 600)
+add_test(NAME native_retail_zh_saveload_ai
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_ai skirmish ${rts_saveload_eagle} 3000 --save-at 2500 --seed 31337 --ai-vs-ai)
+add_test(NAME native_retail_zh_saveload_campaign
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_campaign init --campaign USA --save-at 600 --frames 1200)
+set_tests_properties(native_retail_zh_saveload native_retail_zh_saveload_ai native_retail_zh_saveload_campaign PROPERTIES
+ TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_saveload_fail}")
 # Replays recorded by Windows (retail VC6 clients, the GeneralsReplays
 # submodule): each played to its end with --continue-after-mismatch, natively
 # not CRC-equal to VC6; checks that real multiplayer games run without crashes
@@ -290,7 +309,7 @@ if(RTS_BUILD_GENERALS)
  add_library(native_engine_generals STATIC $<TARGET_OBJECTS:g_gameengine> $<TARGET_OBJECTS:native_headless_device_generals>)
  rts_native_like_gameengine(native_engine_generals g_gameengine)
  target_link_libraries(native_engine_generals PUBLIC ${rts_native_engine_link_libraries})
- add_executable(native_headless_engine_generals Headless/engine_main.cpp)
+ add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp)
  rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
  rts_native_game_version(native_headless_engine_generals generals)
  target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)
@@ -315,6 +334,17 @@ if(RTS_BUILD_GENERALS)
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_coverage 2000)
  set_tests_properties(native_retail_generals_coverage PROPERTIES
   TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_coverage.sh: FAIL")
+ add_test(NAME native_retail_generals_saveload
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload skirmish ${rts_retail_map} 1200 --save-at 600)
+ add_test(NAME native_retail_generals_saveload_ai
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_ai skirmish ${rts_saveload_eagle} 3000 --save-at 2500 --seed 31337 --ai-vs-ai)
+ add_test(NAME native_retail_generals_saveload_campaign
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_campaign init --campaign USA --save-at 600 --frames 1200)
+ set_tests_properties(native_retail_generals_saveload native_retail_generals_saveload_ai native_retail_generals_saveload_campaign PROPERTIES
+  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_saveload_fail}")
  if(NOT RTS_BUILD_OPTION_ASAN)
  add_test(NAME native_retail_generals_windows_replays
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_windows_replays.sh generals $<TARGET_FILE:native_headless_engine_generals>

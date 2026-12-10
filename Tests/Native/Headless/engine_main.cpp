@@ -79,6 +79,7 @@
 #include "Precompiled/PreRTSPortable.h"
 
 #include "Reference/xfer_crc_inputs.h"
+#include "save_load.h"
 #if defined(RTS_NATIVE_W3D_CLIENT)
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "WW3D2/assetstatus.h"
@@ -2691,6 +2692,7 @@ int main(int argc, char **argv)
 	std::string replay;
 	std::string maps;
 	std::vector<std::string> extra;
+	saveload::Options saveLoad;	// --save-at, --load-save, --saveload-reference, --campaign, --mission (save_load.h)
 	for (int i = 1; i < argc; ++i)
 	{
 #if defined(RTS_NATIVE_W3D_CLIENT)
@@ -2722,6 +2724,20 @@ int main(int argc, char **argv)
 			root = argv[++i];
 		else if (std::strcmp(argv[i], "--maps") == 0 && i + 1 < argc)
 			maps = argv[++i];
+		else if (std::strcmp(argv[i], "--save-at") == 0 && i + 1 < argc)
+			saveLoad.saveAt = unsigned(std::strtoul(argv[i + 1], nullptr, 10)), extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--load-save") == 0 && i + 1 < argc)
+			saveLoad.loadFile = argv[++i];	// the outer driver copies it; the engine's process gets the leaf
+		else if (std::strcmp(argv[i], "--saveload-reference") == 0 && i + 1 < argc)
+		{
+			std::error_code ec;
+			saveLoad.reference = run ? std::string(argv[i + 1]) : fs::absolute(argv[i + 1], ec).string();
+			extra.push_back(argv[i]), extra.push_back(saveLoad.reference), ++i;
+		}
+		else if (std::strcmp(argv[i], "--campaign") == 0 && i + 1 < argc)
+			saveLoad.campaign = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--mission") == 0 && i + 1 < argc)
+			saveLoad.mission = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc)
 			s_skirmishSeed = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--ai-vs-ai") == 0)
@@ -2975,8 +2991,24 @@ int main(int argc, char **argv)
 					if (!out)
 						std::printf("engine: FAIL: cannot write Options.ini in %s\n", (home / kUserDataLeaf).c_str());
 				}
+				// --load-save FILE: the file in the user data's Save folder, by
+				// its leaf name for the engine's process (save_load.h).
+				if (!saveLoad.loadFile.empty())
+				{
+					const fs::path saves = home / kUserDataLeaf / "Save";
+					const fs::path leaf = fs::path(saveLoad.loadFile).filename();
+					std::error_code ec;
+					fs::create_directories(saves, ec);
+					fs::copy_file(saveLoad.loadFile, saves / leaf, ec);
+					if (ec)
+					{
+						std::printf("engine: FAIL: cannot copy the save %s: %s\n", saveLoad.loadFile.c_str(), ec.message().c_str());
+						return 2;
+					}
+					extra.push_back("--load-save"), extra.push_back(leaf.string());
+				}
 				extra.push_back("--retail");
-				if (!skirmish.empty() || !replay.empty())
+				if (!skirmish.empty() || !replay.empty() || !saveLoad.campaign.empty() || !saveLoad.loadFile.empty())
 					extra.push_back("-noshellmap");
 				status = launch(argv[0], runDir.string(), overlay.string(), home.string(), extra, parent, install);
 			}
@@ -3221,19 +3253,25 @@ int main(int argc, char **argv)
 	int skirmishFailures = 0;
 	if (!skirmish.empty() && !startSkirmish(AsciiString(skirmish.c_str())))
 		++skirmishFailures;
+	// The save and load checks (batch 46, save_load.h) run the engine's frames themselves.
+	const bool saveLoadMode = saveLoad.saveAt != 0 || !saveLoad.loadFile.empty();
+	saveLoad.endFrame = unsigned(frames);
+	int saveLoadFailures = 0;
+	if (!saveLoad.campaign.empty() && !saveload::startCampaign(saveLoad))
+		++saveLoadFailures;
 	bool skirmishStarted = false;
 	UnsignedInt skirmishEnded = 0; // the last logic frame, once the game has ended
 	// With --replay, --frames limits the playback instead.
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// The intro's tests (batch 42) run the engine's frames themselves from the first.
 	const char *introMode = skirmish.empty() && replay.empty() && !map ? std::getenv("RTS_W3D_INTRO") : nullptr;
-	const int engineFrames = replay.empty() && !introMode ? frames : 0;
+	const int engineFrames = replay.empty() && !introMode && !saveLoadMode ? frames : 0;
 #else
-	const int engineFrames = replay.empty() ? frames : 0;
+	const int engineFrames = replay.empty() && !saveLoadMode ? frames : 0;
 #endif
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// The W3D client's init mode: the shell map behind the main menu.
-	s_menuRun = skirmish.empty() && replay.empty() && !map;
+	s_menuRun = skirmish.empty() && replay.empty() && !map && !saveLoadMode && saveLoad.campaign.empty();
 #endif
 #if defined(RTS_NATIVE_W3D_CLIENT)
 	// RTS_W3D_MINIMIZE_AT=N: the window minimised at engine frame N of a
@@ -3347,6 +3385,10 @@ int main(int argc, char **argv)
 		w3dframe::resumeLogic();
 	}
 #endif
+	if (saveLoadFailures == 0 && saveLoad.saveAt != 0)
+		saveLoadFailures += saveload::runSaveAt(saveLoad);
+	else if (saveLoadFailures == 0 && !saveLoad.loadFile.empty())
+		saveLoadFailures += saveload::runLoadSave(saveLoad);
 	const int crcFailures = skirmish.empty() ? 0 : finishCrcs();
 	int replayFailures = 0;
 	if (!replay.empty())
@@ -3476,6 +3518,11 @@ int main(int argc, char **argv)
 	if (crcFailures != 0)
 	{
 		std::printf("engine: FAIL: %d CRC check(s)\n", crcFailures);
+		++failures;
+	}
+	if (saveLoadFailures != 0)
+	{
+		std::printf("engine: FAIL: %d save and load check(s)\n", saveLoadFailures);
 		++failures;
 	}
 	if (s_unexpectedAssertions != 0)

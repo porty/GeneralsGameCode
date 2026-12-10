@@ -1,0 +1,832 @@
+// Save and load in the native engines (batch 46); see save_load.h.
+#include "Utility/compat.h"
+#include "Precompiled/PreRTSPortable.h"
+
+#include "save_load.h"
+
+#include "Common/GameEngine.h"
+#include "Common/GameState.h"
+#include "Common/GlobalData.h"
+#include "Common/MessageStream.h"
+#include "Common/RandomValue.h"
+#include "Common/XferSave.h"
+#include "Common/XferCRC.h"
+#include "GameLogic/AI.h"
+#include "GameLogic/Object.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/CampaignManager.h"
+#include "GameLogic/ScriptEngine.h"
+#include "Common/GameStateMap.h"
+#include "Common/PlayerList.h"
+#include "Common/Radar.h"
+#include "Common/Team.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/ParticleSys.h"
+#include "GameClient/TerrainVisual.h"
+#include "GameClient/View.h"
+#include "GameLogic/GhostObject.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/SidesList.h"
+#include "GameLogic/TerrainLogic.h"
+#include "GameLogic/GameLogic.h"
+
+#include <cctype>
+#include <cxxabi.h>
+#include <typeinfo>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+Snapshot *rtsNativeSaveState();	// Common/System/SaveGame/NativeSaveState.cpp
+Bool rtsNativeLastLoadHadBlock();	// the same: whether the last load's file had the native block
+void rtsNativeSideBegin(Xfer *xfer, Int which);
+
+namespace saveload
+{
+
+namespace
+{
+
+typedef std::vector<std::pair<UnsignedInt, UnsignedInt>> CrcList;	///< (logic frames done, CRC after them)
+
+const int kUpdatesPerFrameLimit = 2000;	///< GameEngine::update calls without a logic frame before giving up
+
+/// RTS_SAVELOAD_TRACE=1: every save the check makes is written a second
+/// time through a tracing XferSave, which also writes RUN_DIR/<leaf>.trace: a
+/// line per value (the snapshots it is in, an object's ID and template among
+/// them, and its bytes), to diff two saves field by field; and the logic CRC's
+/// inputs before the save and after each load the same way (RUN_DIR/crc-*.trace;
+/// GameLogic::getCRC's order). Tools for finding what a load does not restore.
+template <class Base>
+class Trace : public Base
+{
+public:
+	explicit Trace(FILE *trace) : m_trace(trace) {}
+	virtual void xferSnapshot(Snapshot *snapshot) override
+	{
+		int status = 0;
+		char *name = abi::__cxa_demangle(typeid(*snapshot).name(), nullptr, nullptr, &status);
+		std::string label = status == 0 && name ? name : typeid(*snapshot).name();
+		std::free(name);
+		if (const Object *obj = dynamic_cast<const Object *>(snapshot))
+			label += "[" + std::to_string(obj->getID()) + " " + obj->getTemplate()->getName().str() + "]";
+		const std::string::size_type colons = label.rfind("::");
+		if (colons != std::string::npos && label.find('[') > colons)
+			label.erase(0, colons + 2);
+		m_path.push_back(label);
+		Base::xferSnapshot(snapshot);
+		m_path.pop_back();
+	}
+	void note(const char *text)
+	{
+		if (m_trace)
+			std::fprintf(m_trace, "== %s\n", text);
+	}
+	std::string pathString() const
+	{
+		std::string path;
+		for (const std::string &p : m_path)
+			path += (path.empty() ? "" : "/") + p;
+		return path;
+	}
+protected:
+	virtual void xferImplementation(void *data, Int dataSize) override
+	{
+		if (m_trace == nullptr)
+		{
+			Base::xferImplementation(data, dataSize);
+			return;
+		}
+		const std::string path = pathString();
+		std::fprintf(m_trace, "%s:", path.empty() ? "-" : path.c_str());
+		const unsigned char *b = static_cast<const unsigned char *>(data);
+		const Int shown = dataSize > 64 ? 64 : dataSize;
+		for (Int i = 0; i < shown; ++i)
+			std::fprintf(m_trace, " %02x", b[i]);
+		if (dataSize > shown)
+		{
+			UnsignedInt h = 2166136261u;
+			for (Int i = 0; i < dataSize; ++i)
+				h = (h ^ b[i]) * 16777619u;
+			std::fprintf(m_trace, " ... (%d bytes, fnv %08x)", dataSize, h);
+		}
+		std::fprintf(m_trace, "\n");
+		Base::xferImplementation(data, dataSize);
+	}
+private:
+	FILE *m_trace;	///< null: no trace written
+	std::vector<std::string> m_path;
+};
+
+/// A value a save holds: the snapshots it is in (Trace's path) and its place in the file.
+struct Field
+{
+	std::string path;
+	long offset = 0;
+	Int size = 0;
+};
+typedef std::vector<Field> FieldMap;
+
+/// A save written through Trace that also notes each value's place.
+class MappedSave : public Trace<XferSave>
+{
+public:
+	MappedSave(FILE *trace, FieldMap *map) : Trace<XferSave>(trace), m_map(map) {}
+protected:
+	virtual void xferImplementation(void *data, Int dataSize) override
+	{
+		Field f;
+		f.path = pathString();
+		f.offset = std::ftell(m_fileFP);
+		f.size = dataSize;
+		m_map->push_back(f);
+		Trace<XferSave>::xferImplementation(data, dataSize);
+	}
+private:
+	FieldMap *m_map;
+};
+
+bool tracing()
+{
+	const char *on = std::getenv("RTS_SAVELOAD_TRACE");
+	return on != nullptr && std::strcmp(on, "1") == 0 && std::getenv("RTS_HEADLESS_RUN_DIR") != nullptr;
+}
+
+/// GameLogic::getCRC's inputs (CRC_RECALC outside an update) into RUN_DIR/crc-NAME.trace.
+void traceCrc(const char *name)
+{
+	if (!tracing())
+		return;
+	const std::string path = std::string(std::getenv("RTS_HEADLESS_RUN_DIR")) + "/crc-" + name + ".trace";
+	FILE *trace = std::fopen(path.c_str(), "w");
+	if (trace == nullptr)
+		return;
+	Trace<XferCRC> xfer(trace);
+	xfer.open(AsciiString("lightCRC"));
+	AsciiString marker = "MARKER:Objects";
+	xfer.xferAsciiString(&marker);
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		xfer.xferSnapshot(obj);
+	UnsignedInt seed = GetGameLogicRandomSeedCRC();
+	xfer.note("seed");
+	xfer.xferUnsignedInt(&seed);
+	marker = "MARKER:ThePartitionManager";
+	xfer.xferAsciiString(&marker);
+	xfer.xferSnapshot(ThePartitionManager);
+	marker = "MARKER:ThePlayerList";
+	xfer.xferAsciiString(&marker);
+	xfer.xferSnapshot(ThePlayerList);
+	marker = "MARKER:TheAI";
+	xfer.xferAsciiString(&marker);
+	xfer.xferSnapshot(TheAI);
+	std::fprintf(trace, "== crc %08X (getCRC: %08X)\n", xfer.getCRC(), TheGameLogic->getCRC(CRC_RECALC));
+	xfer.close();
+	std::fclose(trace);
+}
+
+/// The save LEAF again, through MappedSave: its values' places into MAP (when
+/// not null; the copy is written to the save folder as LEAF.mapped, and its
+/// path returned), and with RTS_SAVELOAD_TRACE the trace (RUN_DIR/LEAF.trace,
+/// the copy RUN_DIR/LEAF.traced). Empty when nothing was written.
+std::string traceSave(const AsciiString &leaf, FieldMap *map)
+{
+	FieldMap unused;
+	if (!tracing() && map == nullptr)
+		return std::string();
+	std::string base, copy;
+	FILE *trace = nullptr;
+	if (tracing())
+	{
+		base = std::string(std::getenv("RTS_HEADLESS_RUN_DIR")) + "/" + leaf.str();
+		trace = std::fopen((base + ".trace").c_str(), "w");
+		if (trace == nullptr)
+			return std::string();
+		copy = base + ".traced";
+	}
+	else
+	{
+		AsciiString mapped = leaf;
+		mapped.concat(".mapped");
+		copy = TheGameState->getFilePathInSaveDirectory(mapped).str();
+	}
+	// GameState::xferSaveData's blocks (GameState::init's list, without those
+	// whose xfer is disabled), as saveGame writes them; friend_xferSaveDataForCRC
+	// would clear the save info (the pristine map's name among it) first.
+	const std::pair<const char *, Snapshot *> blocks[] = {
+		{ "CHUNK_GameState", TheGameState }, { "CHUNK_Campaign", TheCampaignManager }, { "CHUNK_GameStateMap", TheGameStateMap },
+		{ "CHUNK_TerrainLogic", TheTerrainLogic }, { "CHUNK_TeamFactory", TheTeamFactory }, { "CHUNK_Players", ThePlayerList },
+		{ "CHUNK_GameLogic", TheGameLogic }, { "CHUNK_Radar", TheRadar }, { "CHUNK_ScriptEngine", TheScriptEngine },
+		{ "CHUNK_SidesList", TheSidesList }, { "CHUNK_TacticalView", TheTacticalView }, { "CHUNK_GameClient", TheGameClient },
+		{ "CHUNK_InGameUI", TheInGameUI }, { "CHUNK_Partition", ThePartitionManager }, { "CHUNK_ParticleSystem", TheParticleSystemManager },
+		{ "CHUNK_TerrainVisual", TheTerrainVisual }, { "CHUNK_GhostObject", TheGhostObjectManager },
+		{ "CHUNK_NativeLogicState", rtsNativeSaveState() } };
+	MappedSave xfer(trace, map ? map : &unused);
+	xfer.open(AsciiString(copy.c_str()));
+	rtsNativeSideBegin(&xfer, SNAPSHOT_SAVELOAD);	// as GameState::xferSaveData (NativeShadow)
+	for (const auto &b : blocks)
+	{
+		if (b.second == nullptr || !b.second->isXferEnabled())
+			continue;
+		AsciiString name(b.first);
+		xfer.note(b.first);
+		xfer.xferAsciiString(&name);
+		xfer.beginBlock();
+		xfer.xferSnapshot(b.second);
+		xfer.endBlock();
+	}
+	AsciiString eof("SG_EOF");
+	xfer.xferAsciiString(&eof);
+	xfer.close();
+	if (trace)
+	{
+		std::fclose(trace);
+		std::printf("saveload: traced %s into %s.trace\n", leaf.str(), base.c_str());
+	}
+	return copy;
+}
+
+/// Runs GameEngine::update until the game has done FRAME logic frames. With
+/// CRCS, the logic CRC after every logic frame (CRC_RECALC: the objects only
+/// read, as the recorder's checks do). False when the game ends first or the
+/// logic stops advancing.
+bool advanceTo(UnsignedInt frame, CrcList *crcs, const char *what)
+{
+	int idle = 0;
+	while (!(TheGameLogic->isInGame() && TheGameLogic->getFrame() >= frame))
+	{
+		const Bool wasInGame = TheGameLogic->isInGame();
+		const UnsignedInt before = TheGameLogic->getFrame();
+		TheGameEngine->update();
+		if (wasInGame && !TheGameLogic->isInGame())
+		{
+			std::printf("saveload: FAIL: %s: the game ended at logic frame %u, before frame %u\n", what, before, frame);
+			return false;
+		}
+		const UnsignedInt now = TheGameLogic->getFrame();
+		if (TheGameLogic->isInGame() && now != before)
+		{
+			if (now != before + 1 && wasInGame)
+				std::printf("saveload: note: %s: logic frame %u -> %u in one update\n", what, before, now);
+			if (crcs)
+				crcs->emplace_back(now, TheGameLogic->getCRC(CRC_RECALC));
+			idle = 0;
+			// RTS_SAVELOAD_TRACE_AT=N (with RTS_SAVELOAD_TRACE): the CRC's
+			// inputs after frame N, in each run that reaches it (crc-atN-K).
+			const char *at = std::getenv("RTS_SAVELOAD_TRACE_AT");
+			if (at && std::strtoul(at, nullptr, 10) == now)
+			{
+				static int traced = 0;
+				char name[64];
+				std::snprintf(name, sizeof(name), "at%u-%d", now, ++traced);
+				traceCrc(name);
+			}
+		}
+		else if (++idle > kUpdatesPerFrameLimit)
+		{
+			std::printf("saveload: FAIL: %s: no logic frame in %d updates (frame %u, in game %d)\n", what, idle, now,
+				int(TheGameLogic->isInGame()));
+			return false;
+		}
+	}
+	if (TheGameLogic->getFrame() != frame)
+	{
+		std::printf("saveload: FAIL: %s: at logic frame %u, not %u\n", what, TheGameLogic->getFrame(), frame);
+		return false;
+	}
+	return true;
+}
+
+/// The bytes of a file in the save folder (a leaf name) or at a path.
+bool readFile(const AsciiString &path, std::vector<unsigned char> &bytes)
+{
+	std::ifstream in(path.str(), std::ios::binary);
+	if (!in)
+		return false;
+	bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	return true;
+}
+
+struct Block
+{
+	std::string token;
+	size_t offset = 0;	///< of the data, after the size
+	size_t size = 0;
+};
+
+/// A save file's top-level blocks (GameState::xferSaveData: an AsciiString
+/// token, a 1-byte length and its characters; a 4-byte little-endian size;
+/// the data), up to the end-of-file token. False when malformed.
+bool parseBlocks(const std::vector<unsigned char> &bytes, std::vector<Block> &blocks, std::string &why)
+{
+	size_t at = 0;
+	while (true)
+	{
+		if (at >= bytes.size())
+		{
+			why = "no end-of-file token";
+			return false;
+		}
+		const size_t len = bytes[at++];
+		if (at + len > bytes.size())
+		{
+			why = "a token past the end";
+			return false;
+		}
+		Block b;
+		b.token.assign(reinterpret_cast<const char *>(&bytes[at]), len);
+		at += len;
+		if (b.token == "SG_EOF")
+			return at == bytes.size() ? true : (why = "bytes after the end-of-file token", false);
+		if (at + 4 > bytes.size())
+		{
+			why = "a block size past the end";
+			return false;
+		}
+		const UnsignedInt size = UnsignedInt(bytes[at]) | UnsignedInt(bytes[at + 1]) << 8 | UnsignedInt(bytes[at + 2]) << 16 |
+			UnsignedInt(bytes[at + 3]) << 24;
+		at += 4;
+		if (size > bytes.size() - at)
+		{
+			why = "block " + b.token + "'s size past the end";
+			return false;
+		}
+		b.offset = at;
+		b.size = size;
+		at += size;
+		blocks.push_back(b);
+	}
+}
+
+/// CHUNK_GameState's save date (GameState::xfer: version 2, the file type,
+/// the mission map name, then eight UnsignedShorts) is the time of the save:
+/// its offset in the block, or 0 when the block is not that layout.
+size_t saveDateOffset(const std::vector<unsigned char> &bytes, const Block &b)
+{
+	if (b.size < 1 + 4 + 1 || bytes[b.offset] != 2)
+		return 0;
+	const size_t at = b.offset + 1 + 4 + 1 + bytes[b.offset + 5];
+	return at + 16 <= b.offset + b.size ? at - b.offset : 0;
+}
+
+/// The differences a load makes by design, in the client's state only: why
+/// the value FIELDS[I] of the second save (B) differs from the first's (A, at
+/// the same place in its block, which is as long), or null when unexplained.
+///  - SwayClientUpdate::loadPostProcess draws each swaying drawable's sway
+///    again (GameClientRandomValue: the angle limit, speed and lean);
+///  - ScriptEngine::xfer starts a fade in from black when a load finds no fade
+///    running: m_fade (FADE_NONE in A) and the seven values after it become
+///    FADE_MULTIPLY, 1, 0, 0, frame 0, 0, 0, 33 frames;
+///  - a campaign mission's map name (GameState) comes back lowercased (the
+///    load's map path; Windows builds do the same);
+///  - Drawable::xfer's load of a retail-format save (version 7) sets
+///    m_prevTintStatus to 0, so that the tint is applied again: in A it is
+///    the tint status written just before it (they are equal once the tint
+///    is applied), 0 in B;
+///  - Drawable::xfer's load sets m_stealthLook to STEALTHLOOK_NONE (the next
+///    stealth update sets it again): recognised by the sizes of the values
+///    after it (flash count and color, two flags, an opacity, a flag, the
+///    48-byte instance matrix).
+const char *explained(const std::vector<unsigned char> &a, long aDelta, const std::vector<unsigned char> &b, const FieldMap &fields, size_t i)
+{
+	const Field &f = fields[i];
+	if (f.path == "GameState")
+	{
+		bool caseOnly = f.offset - aDelta >= 0 && size_t(f.offset - aDelta + f.size) <= a.size();
+		for (Int k = 0; k < f.size && caseOnly; ++k)
+			caseOnly = std::tolower(a[f.offset - aDelta + k]) == std::tolower(b[f.offset + k]);
+		return caseOnly ? "the mission map's name lowercased (the load's map path, as on Windows)" : nullptr;
+	}
+	const std::string::size_type slash = f.path.rfind('/');
+	if (f.path.compare(slash == std::string::npos ? 0 : slash + 1, std::string::npos, "SwayClientUpdate") == 0)
+		return "the sway drawn again (SwayClientUpdate::loadPostProcess)";
+	if (f.path == "GameClient/Drawable" && f.size == 4 && i > 0 && fields[i - 1].path == f.path && fields[i - 1].size == 4)
+	{
+		const long at = f.offset - aDelta, tintAt = fields[i - 1].offset - aDelta;
+		static const unsigned char zero[4] = { 0, 0, 0, 0 };
+		if (at >= 0 && size_t(at) + 4 <= a.size() && std::memcmp(&b[f.offset], zero, 4) == 0
+			&& std::memcmp(&a[at], &a[tintAt], 4) == 0 && std::memcmp(&a[tintAt], &b[fields[i - 1].offset], 4) == 0)
+			return "the previous tint status cleared (Drawable::xfer, so that the tint is applied again)";
+	}
+	if (f.path == "GameClient/Drawable" && f.size == 4 && i + 7 < fields.size())
+	{
+		static const int after[7] = { 4, 4, 1, 1, 4, 1, 48 };
+		bool match = true;
+		for (int k = 0; k < 7 && match; ++k)
+			match = fields[i + 1 + k].path == f.path && fields[i + 1 + k].size == after[k];
+		static const unsigned char zero[4] = { 0, 0, 0, 0 };
+		if (match && std::memcmp(&b[f.offset], zero, 4) == 0)
+			return "the stealth look cleared (Drawable::xfer; the next stealth update sets it)";
+	}
+	static const unsigned char fadeIn[8][4] = { { 4, 0, 0, 0 }, { 0, 0, 0x80, 0x3f }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 33, 0, 0, 0 } };
+	if (f.path != "ScriptEngine")
+		return nullptr;
+	for (size_t j = i >= 7 ? i - 7 : 0; j <= i && j + 8 <= fields.size(); ++j)
+	{
+		bool match = true;
+		for (size_t k = 0; k < 8 && match; ++k)
+		{
+			const Field &g = fields[j + k];
+			match = g.path == "ScriptEngine" && g.size == 4 && std::memcmp(&b[g.offset], fadeIn[k], 4) == 0;
+		}
+		const long at = fields[j].offset - aDelta;
+		if (match && at >= 0 && size_t(at) + 4 <= a.size() && a[at] == 0 && a[at + 1] == 0 && a[at + 2] == 0 && a[at + 3] == 0)
+			return "the fade in from black a load starts (ScriptEngine::xfer)";
+	}
+	return nullptr;
+}
+
+/// Compares two save files block by block (the save date excepted). Returns
+/// the number of differing or missing blocks; prints each. With MAPB (the
+/// second save's values, from MappedSave), a block of the same length whose
+/// differences are all explained() is not counted; the first unexplained
+/// value is named. With CHECK false the differences are only reported (no
+/// "FAIL" line): a Windows-layout save's round trip.
+int compareSaves(const AsciiString &a, const AsciiString &b, const char *what, const FieldMap *mapB = nullptr, bool check = true)
+{
+	const char *const fail = check ? "FAIL: " : "";
+	std::vector<unsigned char> x, y;
+	if (!readFile(a, x) || !readFile(b, y))
+	{
+		std::printf("saveload: FAIL: %s: cannot read %s or %s\n", what, a.str(), b.str());
+		return 1;
+	}
+	std::vector<Block> bx, by;
+	std::string why;
+	if (!parseBlocks(x, bx, why) || !parseBlocks(y, by, why))
+	{
+		std::printf("saveload: FAIL: %s: a save file is malformed: %s\n", what, why.c_str());
+		return 1;
+	}
+	int differ = 0;
+	size_t same = 0;
+	for (size_t i = 0; i < bx.size() || i < by.size(); ++i)
+	{
+		if (i >= bx.size() || i >= by.size() || bx[i].token != by[i].token)
+		{
+			std::printf("saveload: %s%s: block %zu is %s in the first, %s in the second\n", fail, what, i,
+				i < bx.size() ? bx[i].token.c_str() : "missing", i < by.size() ? by[i].token.c_str() : "missing");
+			++differ;
+			continue;
+		}
+		const Block &p = bx[i], &q = by[i];
+		size_t first = std::string::npos, count = 0;
+		const size_t dateAt = p.token == "CHUNK_GameState" ? saveDateOffset(x, p) : 0;
+		for (size_t k = 0; k < p.size || k < q.size; ++k)
+		{
+			if (dateAt != 0 && k >= dateAt && k < dateAt + 16)
+				continue;
+			if (k >= p.size || k >= q.size || x[p.offset + k] != y[q.offset + k])
+			{
+				if (first == std::string::npos)
+					first = k;
+				++count;
+			}
+		}
+		if (count == 0)
+		{
+			++same;
+			continue;
+		}
+		if (mapB != nullptr && p.size == q.size)
+		{
+			// Each differing value of B's block: explained, or the first one that is not.
+			std::map<std::string, size_t> reasons;
+			const Field *unexplained = nullptr;
+			const long aDelta = long(q.offset) - long(p.offset);
+			for (size_t i = 0; i < mapB->size() && unexplained == nullptr; ++i)
+			{
+				const Field &f = (*mapB)[i];
+				if (f.offset < long(q.offset) || f.offset + f.size > long(q.offset + q.size))
+					continue;
+				if (dateAt != 0 && f.offset >= long(q.offset + dateAt) && f.offset + f.size <= long(q.offset + dateAt + 16))
+					continue;	// the save date
+				if (std::memcmp(&y[f.offset], &x[f.offset - aDelta], f.size) == 0)
+					continue;
+				if (const char *why = explained(x, aDelta, y, *mapB, i))
+					++reasons[why];
+				else
+					unexplained = &f;
+			}
+			if (unexplained == nullptr && !reasons.empty())
+			{
+				++same;
+				std::printf("saveload: %s: block %s: %zu byte(s) differ, all by design:", what, p.token.c_str(), count);
+				for (const auto &r : reasons)
+					std::printf(" %s (%zu value(s));", r.first.c_str(), r.second);
+				std::printf("\n");
+				continue;
+			}
+			if (unexplained != nullptr)
+			{
+				// Its index among the values its snapshot wrote before it (the n-th xfer call).
+				size_t index = 0;
+				for (const Field *f = unexplained; f != &(*mapB)[0] && (f - 1)->path == unexplained->path; --f)
+					++index;
+				std::printf("saveload: %s: block %s: the first unexplained value is %s, value %zu (%d byte(s) at offset %ld)\n", what,
+					p.token.c_str(), unexplained->path.c_str(), index, unexplained->size, unexplained->offset - long(q.offset));
+			}
+		}
+		++differ;
+		std::printf("saveload: %s%s: block %s differs: %zu and %zu bytes, %zu byte(s) differ, the first at offset %zu\n", fail, what,
+			p.token.c_str(), p.size, q.size, count, first);
+	}
+	std::printf("saveload: %s: %zu block(s) identical%s, %d differ (%zu and %zu bytes)\n", what, same,
+		bx.empty() ? "" : mapB ? " (the save date and the differences by design aside)" : " (the save date aside)", differ, x.size(), y.size());
+	return differ;
+}
+
+/// The CRCs after a load against the reference, frame by frame. Returns 1 on any difference.
+int compareCrcs(const CrcList &reference, const CrcList &run, const char *what)
+{
+	std::map<UnsignedInt, UnsignedInt> ref(reference.begin(), reference.end());
+	int compared = 0, differing = 0, missing = 0;
+	UnsignedInt firstDiff = 0;
+	for (const auto &c : run)
+	{
+		const auto it = ref.find(c.first);
+		if (it == ref.end())
+			++missing;
+		else if (it->second != c.second)
+		{
+			if (differing++ == 0)
+			{
+				firstDiff = c.first;
+				std::printf("saveload: FAIL: %s: frame %u: CRC 0x%08X, the uninterrupted game's 0x%08X\n", what, c.first, c.second, it->second);
+			}
+		}
+		else
+			++compared;
+	}
+	const bool ok = differing == 0 && missing == 0 && compared > 0 && compared == int(ref.size());
+	std::printf("saveload: %s: %d of %zu frame(s) equal the uninterrupted game's, %d differ%s%s, %d not in it: %s\n", what, compared,
+		ref.size(), differing, differing ? " from frame " : "", differing ? std::to_string(firstDiff).c_str() : "", missing,
+		ok ? "ok" : "FAIL");
+	return ok ? 0 : 1;
+}
+
+/// The save file's info and GameState::loadGame, as PopupSaveLoad's doLoadGame
+/// does (from the main menu: prepareNewGame first).
+bool load(const AsciiString &leaf, bool fromShell, const char *what)
+{
+	AvailableGameInfo info;
+	info.filename = leaf;
+	info.next = info.prev = nullptr;
+	try
+	{
+		TheGameState->getSaveGameInfoFromFile(leaf, &info.saveGameInfo);
+	}
+	catch (...)
+	{
+		std::printf("saveload: FAIL: %s: cannot read the save info of %s\n", what, leaf.str());
+		return false;
+	}
+	std::printf("saveload: %s: %s: map label '%s', campaign '%s' mission %d, type %d\n", what, leaf.str(), info.saveGameInfo.mapLabel.str(),
+		info.saveGameInfo.campaignSide.str(), info.saveGameInfo.missionNumber, int(info.saveGameInfo.saveFileType));
+	if (fromShell)
+		TheGameLogic->prepareNewGame(GAME_SINGLE_PLAYER, DIFFICULTY_NORMAL, 0);
+	const SaveCode code = TheGameState->loadGame(info);
+	if (code != SC_OK)
+	{
+		std::printf("saveload: FAIL: %s: loadGame(%s) returned %d\n", what, leaf.str(), int(code));
+		return false;
+	}
+	return true;
+}
+
+/// GameState::saveGame as the save menu calls it. Returns the file's leaf name,
+/// or empty. With MAP, the save's values' places (traceSave), the copy checked
+/// against the save first.
+AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = nullptr)
+{
+	const SaveResult r = TheGameState->saveGame(leaf, UnicodeString(L"native save check"), SAVE_FILE_TYPE_NORMAL);
+	if (r.saveCode != SC_OK || r.filename.isEmpty())
+	{
+		std::printf("saveload: FAIL: %s: saveGame returned %d\n", what, int(r.saveCode));
+		return AsciiString::TheEmptyString;
+	}
+	std::printf("saveload: %s: saved %s at logic frame %u\n", what, r.filename.str(), TheGameLogic->getFrame());
+	const std::string copy = traceSave(r.filename, map);
+	if (map != nullptr)
+	{
+		std::string label = std::string(what) + ": the mapped copy against the save";
+		if (copy.empty() || compareSaves(AsciiString(copy.c_str()), TheGameState->getFilePathInSaveDirectory(r.filename), label.c_str()) != 0)
+		{
+			std::printf("saveload: FAIL: %s: the copy of the save that maps its values is not the save\n", what);
+			map->clear();
+			return AsciiString::TheEmptyString;
+		}
+		if (!tracing())
+			std::remove(copy.c_str());
+		// When tracing, the map too: "OFFSET SIZE PATH" per value, beside the copy.
+		if (tracing())
+			if (FILE *f = std::fopen((copy + ".fields").c_str(), "wx"))
+			{
+				for (const Field &field : *map)
+					std::fprintf(f, "%ld %d %s\n", field.offset, field.size, field.path.c_str());
+				std::fclose(f);
+			}
+	}
+	return r.filename;
+}
+
+bool writeCrcs(const CrcList &crcs, UnsignedInt saveFrame, UnsignedInt saveCrc)
+{
+	const char *runDir = std::getenv("RTS_HEADLESS_RUN_DIR");
+	if (runDir == nullptr)
+		return true;
+	const std::string path = std::string(runDir) + "/saveload_crc.txt";
+	FILE *f = std::fopen(path.c_str(), "wx");
+	bool ok = f != nullptr;
+	if (f)
+		ok = std::fprintf(f, "saveload: frame %u 0x%08X\n", saveFrame, saveCrc) > 0;
+	for (size_t i = 0; f && i < crcs.size(); ++i)
+		ok = std::fprintf(f, "saveload: frame %u 0x%08X\n", crcs[i].first, crcs[i].second) > 0 && ok;
+	ok = f && std::fclose(f) == 0 && ok;
+	std::printf("saveload: %zu CRC line(s) written to %s%s\n", crcs.size() + 1, path.c_str(), ok ? "" : " (FAILED)");
+	return ok;
+}
+
+bool readCrcs(const std::string &path, CrcList &crcs)
+{
+	FILE *f = std::fopen(path.c_str(), "r");
+	if (f == nullptr)
+		return false;
+	unsigned frame = 0, crc = 0;
+	while (std::fscanf(f, " saveload: frame %u 0x%x", &frame, &crc) == 2)
+		crcs.emplace_back(frame, crc);
+	std::fclose(f);
+	return !crcs.empty();
+}
+
+} // namespace
+
+bool startCampaign(const Options &options)
+{
+	TheCampaignManager->setCampaign(AsciiString(options.campaign.c_str()));
+	if (TheCampaignManager->getCurrentCampaign() == nullptr)
+	{
+		std::printf("campaign: FAIL: no campaign %s\n", options.campaign.c_str());
+		return false;
+	}
+	for (int i = 0; i < options.mission; ++i)
+		TheCampaignManager->gotoNextMission();
+	const AsciiString map = TheCampaignManager->getCurrentMap();
+	if (map.isEmpty())
+	{
+		std::printf("campaign: FAIL: %s has no mission %d\n", options.campaign.c_str(), options.mission);
+		return false;
+	}
+	std::printf("campaign: %s mission %d, map %s\n", options.campaign.c_str(), TheCampaignManager->getCurrentMissionNumber(), map.str());
+	// MainMenu.cpp: prepareCampaignGame, setupGameStart, doGameStart.
+	TheCampaignManager->setGameDifficulty(DIFFICULTY_NORMAL);
+	TheScriptEngine->setGlobalDifficulty(DIFFICULTY_NORMAL);
+	TheWritableGlobalData->m_pendingFile = map;
+	GameMessage *msg = TheMessageStream->appendMessage(GameMessage::MSG_NEW_GAME);
+	msg->appendIntegerArgument(GAME_SINGLE_PLAYER);
+	msg->appendIntegerArgument(TheCampaignManager->getGameDifficulty());
+	msg->appendIntegerArgument(TheCampaignManager->getRankPoints());
+	InitRandom(0);
+	return true;
+}
+
+int runSaveAt(const Options &options)
+{
+	int failures = 0;
+	if (options.endFrame <= options.saveAt)
+	{
+		std::printf("saveload: FAIL: --frames %u must be after --save-at %u\n", options.endFrame, options.saveAt);
+		return 1;
+	}
+	if (!advanceTo(options.saveAt, nullptr, "to the save"))
+		return 1;
+	const UnsignedInt saveCrc = TheGameLogic->getCRC(CRC_RECALC);
+	std::printf("saveload: frame %u, CRC 0x%08X before the save\n", options.saveAt, saveCrc);
+	traceCrc("saved");
+	const AsciiString first = save(AsciiString::TheEmptyString, "the first save");
+	if (first.isEmpty())
+		return 1;
+	const UnsignedInt afterSave = TheGameLogic->getCRC(CRC_RECALC);
+	if (afterSave != saveCrc)
+	{
+		std::printf("saveload: FAIL: the save changed the logic: CRC 0x%08X after it\n", afterSave);
+		++failures;
+	}
+	CrcList reference;
+	if (!advanceTo(options.endFrame, &reference, "the uninterrupted game"))
+		return failures + 1;
+	if (!writeCrcs(reference, options.saveAt, saveCrc))
+		++failures;
+
+	// 1. The in-game load, a save at once, the game run again.
+	if (!load(first, false, "the in-game load"))
+		return failures + 1;
+	traceCrc("ingame-load");
+	{
+		const UnsignedInt crc = TheGameLogic->getCRC(CRC_RECALC);
+		const bool ok = TheGameLogic->getFrame() == options.saveAt && crc == saveCrc;
+		std::printf("saveload: the in-game load: frame %u, CRC 0x%08X (the save's 0x%08X at %u): %s\n", TheGameLogic->getFrame(), crc, saveCrc,
+			options.saveAt, ok ? "ok" : "FAIL");
+		failures += ok ? 0 : 1;
+	}
+	FieldMap againMap;
+	const AsciiString again = save(AsciiString("reload.sav"), "the save after the load", &againMap);
+	if (again.isEmpty())
+		++failures;
+	else
+		failures += compareSaves(TheGameState->getFilePathInSaveDirectory(first), TheGameState->getFilePathInSaveDirectory(again),
+			"the round trip (first save against the save right after loading it)", &againMap) != 0;
+	CrcList afterLoad;
+	if (!advanceTo(options.endFrame, &afterLoad, "the game after the in-game load"))
+		return failures + 1;
+	failures += compareCrcs(reference, afterLoad, "the in-game load");
+
+	// 2. Quit to the shell (the quit menu's exit), the main menu's load.
+	TheMessageStream->appendMessage(GameMessage::MSG_CLEAR_GAME_DATA);
+	TheGameEngine->update();
+	std::printf("saveload: quit: %s\n", TheGameLogic->isInGame() ? "FAIL: still in the game" : "out of the game");
+	if (TheGameLogic->isInGame())
+		++failures;
+	if (!load(first, true, "the main menu's load"))
+		return failures + 1;
+	traceCrc("menu-load");
+	{
+		const UnsignedInt crc = TheGameLogic->getCRC(CRC_RECALC);
+		const bool ok = TheGameLogic->getFrame() == options.saveAt && crc == saveCrc;
+		std::printf("saveload: the main menu's load: frame %u, CRC 0x%08X: %s\n", TheGameLogic->getFrame(), crc, ok ? "ok" : "FAIL");
+		failures += ok ? 0 : 1;
+	}
+	CrcList afterShellLoad;
+	if (!advanceTo(options.endFrame, &afterShellLoad, "the game after the main menu's load"))
+		return failures + 1;
+	failures += compareCrcs(reference, afterShellLoad, "the main menu's load");
+	std::printf("saveload: %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
+	return failures;
+}
+
+int runLoadSave(const Options &options)
+{
+	int failures = 0;
+	// The engine's first frames (the shell), then the main menu's load.
+	for (int i = 0; i < 5; ++i)
+		TheGameEngine->update();
+	const AsciiString leaf(options.loadFile.c_str());
+	if (!load(leaf, true, "the load in a fresh process"))
+		return 1;
+	traceCrc("fresh-load");
+	const UnsignedInt start = TheGameLogic->getFrame();
+	const UnsignedInt startCrc = TheGameLogic->getCRC(CRC_RECALC);
+	std::printf("saveload: loaded at frame %u, CRC 0x%08X\n", start, startCrc);
+	FieldMap againMap;
+	const AsciiString again = save(AsciiString("loaded.sav"), "the save after the load", &againMap);
+	// A save without the native block (a Windows build's layout) loads as on
+	// Windows: the state the block restores, and the fields a retail-format
+	// save leaves out, are not there, so its round trip is reported, not checked.
+	const bool native = rtsNativeLastLoadHadBlock();
+	if (!native)
+		std::printf("saveload: the loaded file has no native block (a Windows build's save): its round trip is reported, not checked\n");
+	if (again.isEmpty())
+		++failures;
+	else
+	{
+		const int differ = compareSaves(TheGameState->getFilePathInSaveDirectory(leaf), TheGameState->getFilePathInSaveDirectory(again),
+			native ? "the round trip (the loaded file against the save right after loading it)" : "the Windows-layout round trip (reported)", &againMap,
+			native);
+		failures += native && differ != 0;
+	}
+	CrcList run;
+	if (options.endFrame > start && !advanceTo(options.endFrame, &run, "the loaded game"))
+		return failures + 1;
+	if (!options.reference.empty())
+	{
+		CrcList reference;
+		if (!readCrcs(options.reference, reference))
+		{
+			std::printf("saveload: FAIL: cannot read the reference %s\n", options.reference.c_str());
+			return failures + 1;
+		}
+		// The reference's first line is the save's own frame.
+		const auto at = reference.front();
+		const bool ok = at.first == start && at.second == startCrc;
+		std::printf("saveload: the loaded state: frame %u CRC 0x%08X, the reference's save 0x%08X at %u: %s\n", start, startCrc, at.second,
+			at.first, ok ? "ok" : "FAIL");
+		failures += ok ? 0 : 1;
+		reference.erase(reference.begin());
+		CrcList upTo;
+		for (const auto &c : reference)
+			if (c.first <= options.endFrame)
+				upTo.push_back(c);
+		failures += compareCrcs(upTo, run, "the load in a fresh process");
+	}
+	else
+		for (const auto &c : run)
+			std::printf("saveload: frame %u 0x%08X\n", c.first, c.second);
+	std::printf("saveload: %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
+	return failures;
+}
+
+}

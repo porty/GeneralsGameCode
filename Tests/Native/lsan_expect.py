@@ -1,6 +1,6 @@
 """lsan_expect.py: a command's LeakSanitizer suppressions, each expected
 exactly (batch 39b; the review of batch 39: the menu-to-match campaign tests
-suppress two engine leaks, and a further leak behind the same suppression
+suppress engine leaks (one since batch 46), and a further leak behind the same suppression
 must not pass unseen).
 
     lsan_expect.py EXPECT SUPPRESSIONS -- COMMAND...

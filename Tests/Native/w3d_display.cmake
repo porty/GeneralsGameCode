@@ -20,8 +20,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp CONTENT "${rts_ubsan_renderer}${rts_ubsan_client}" @ONLY)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_ww3d2.supp
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/ubsan_w3d_client.supp)
- # The menu-to-match runs' leak suppressions: the GL stack's and two engine
- # leaks (Data/w3d_match.lsan.supp), one file (LeakSanitizer reads one).
+ # The menu-to-match runs' leak suppressions: the GL stack's and an engine
+ # leak (Data/w3d_match.lsan.supp), one file (LeakSanitizer reads one).
  file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp rts_lsan_gl)
  file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp rts_lsan_match)
  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp CONTENT "${rts_lsan_gl}${rts_lsan_match}" @ONLY)
@@ -534,7 +534,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   endif()
   # The same into the USA campaign's first mission (SOLO PLAY, USA, MEDIUM;
   # no briefing movie natively), 1800 logic frames of its opening, then out.
-  # The two engine leaks (Data/w3d_match.lsan.supp) are suppressed for these
+  # The engine leak (Data/w3d_match.lsan.supp) is suppressed for these
   # tests only, and each expected exactly (lsan_expect.py with
   # Data/w3d_campaign_${game}.lsan.expect: the count and bytes LeakSanitizer
   # reports for each suppression; batch 39b, the review: a further leak of

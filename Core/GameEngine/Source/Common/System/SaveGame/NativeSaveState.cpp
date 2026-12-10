@@ -125,6 +125,26 @@
 // pointer, are saved in name order (their order is in the logic CRC, and the
 // load allocates in another order).
 //
+// Batch 46b (review of batch 46), block version 2: a guard machine's return
+// state's move-to base, a team's or object's queued sequential scripts, a
+// shell's launcher bonus, a path's closest-point cache, Zero Hour's minefield
+// generator's wake frame, a jet's takeoff lift, an attack move's command
+// source, a team prototype's copies of its generic scripts (their conditions'
+// caches), an AI machine's idle move states (side channel); the pathfinder's
+// ignored obstacle, its active area (m_logicalExtent, which a load left unset
+// until the next path queue), its bridges' states and its zones as they were
+// (a load calculated pending zones at once); each team prototype's instances
+// in their saved order (a load prepended the teams it made); a reskinned
+// object's weapon set (the load looked it up through the template it was
+// parsed in, so the next update rebuilt the weapons); a growing object's
+// partition intersections, sized for its loaded geometry; the last cells of
+// the objects made in the saved frame (the load's partition update did their
+// first cell update a frame early). The block
+// is also read whole before the load and checked (its size, a CRC-32 of its
+// contents): a damaged block, or one of a newer version than this build's, is
+// skipped, as a Windows build skips it, and the save loads as a Windows save
+// does; a version 1 block (batch 46) loads without the version 2 state.
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -145,6 +165,9 @@
 #include "GameClient/InGameUI.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
+#include "GameLogic/Pathfinder/ZoneBlock.h"
+#include "GameLogic/WeaponSet.h"
+#include "Common/ThingTemplate.h"
 #include "GameLogic/AIStateMachine.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -195,6 +218,7 @@ public:
 	void start( XferMode mode ) { m_xferMode = mode; m_pos = 0; if( mode == XFER_SAVE ) m_bytes.clear(); }
 	std::vector< UnsignedByte > &bytes() { return m_bytes; }
 	size_t position() const { return m_pos; }
+	size_t remaining() const { return m_pos < m_bytes.size() ? m_bytes.size() - m_pos : 0; }
 
 	virtual void open( AsciiString identifier ) override { m_identifier = identifier; }
 	virtual void close() override {}
@@ -292,16 +316,60 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
+	const XferVersion kBlockVersion = 2;
 
-	// The native block's side channel, read from the save file before its other
-	// blocks are loaded (the block is the last one): the block's version byte,
-	// then the side channel's size and bytes.
-	Bool preloadSide( const AsciiString &path, std::vector< UnsignedByte > &side )
+	// The native block of the file being loaded, read ahead whole (it is the
+	// last block, and its side channel is read by the engine's earlier blocks):
+	// its contents after the version byte (for version 2 without the trailing
+	// checksum), and its size field, by which the load skips the file's copy.
+	NativeSideXfer s_blockXfer;			///< the block's contents: written for the checksum, read on load
+	Xfer *s_inBlock = nullptr;				///< the Xfer writing or reading the block's own state (a group's path)
+	XferVersion s_loadedBlockVersion = 0;	///< the version of the block being loaded, 0 when none
+	std::vector< Int > s_blockSizes;	///< each occurrence's size field (a load skips them in turn)
+	enum BlockState { BLOCK_NONE, BLOCK_LOADED, BLOCK_CONSUMED, BLOCK_NEWER, BLOCK_DAMAGED };
+	BlockState s_blockState = BLOCK_NONE;
+	AsciiString s_blockNote;	///< why the last load's block was ignored, empty when it was not
+
+	// CRC-32 (IEEE, reflected) of the block's contents.
+	UnsignedInt blockChecksum( const std::vector< UnsignedByte > &bytes, size_t count )
 	{
+		static UnsignedInt table[ 256 ];
+		static Bool made = FALSE;
+		if( !made )
+		{
+			for( UnsignedInt n = 0; n < 256; ++n )
+			{
+				UnsignedInt c = n;
+				for( Int k = 0; k < 8; ++k )
+					c = ( c & 1 ) ? 0xedb88320u ^ ( c >> 1 ) : c >> 1;
+				table[ n ] = c;
+			}
+			made = TRUE;
+		}
+		UnsignedInt crc = 0xffffffffu;
+		for( size_t i = 0; i < count; ++i )
+			crc = table[ ( crc ^ bytes[ i ] ) & 0xff ] ^ ( crc >> 8 );
+		return crc ^ 0xffffffffu;
+	}
+
+	// Reads the save file's native block ahead: BLOCK_LOADED with its contents
+	// in s_blockXfer and its side channel's bytes in SIDE; BLOCK_NONE without
+	// one; BLOCK_NEWER or BLOCK_DAMAGED (s_blockNote says why) when it is to be
+	// skipped, as a Windows build skips it.
+	void preloadBlock( const AsciiString &path, std::vector< UnsignedByte > &side )
+	{
+		s_blockState = BLOCK_NONE;
+		s_blockNote.clear();
+		s_loadedBlockVersion = 0;
+		s_blockSizes.clear();
+		s_blockXfer.bytes().clear();
 		FILE *fp = fopen( path.str(), "rb" );
 		if( fp == nullptr )
-			return FALSE;
-		Bool found = FALSE;
+			return;
+		fseek( fp, 0, SEEK_END );
+		const long fileSize = ftell( fp );
+		fseek( fp, 0, SEEK_SET );
+		std::vector< UnsignedByte > &body = s_blockXfer.bytes();
 		for( ;; )
 		{
 			UnsignedByte len = 0;
@@ -310,7 +378,7 @@ namespace
 			if( fread( &len, 1, 1, fp ) != 1 || ( len > 0 && fread( token, len, 1, fp ) != 1 ) )
 				break;
 			token[ len ] = 0;
-			if( strcmp( token, "SG_EOF" ) == 0 || fread( &size, sizeof( size ), 1, fp ) != 1 || size < 0 )
+			if( strcmp( token, "SG_EOF" ) == 0 || fread( &size, sizeof( size ), 1, fp ) != 1 || size < 0 || size > fileSize - ftell( fp ) )
 				break;
 			if( strcmp( token, kNativeBlock ) != 0 )
 			{
@@ -318,18 +386,78 @@ namespace
 					break;
 				continue;
 			}
-			XferVersion version = 0;
-			Int sideSize = 0;
-			if( fread( &version, 1, 1, fp ) == 1 && version >= 1 && fread( &sideSize, sizeof( sideSize ), 1, fp ) == 1 &&
-					sideSize >= 0 && sideSize <= size )
+			s_blockSizes.push_back( size );
+			if( s_blockSizes.size() > 1 )
 			{
-				side.resize( sideSize );
-				found = sideSize == 0 || fread( &side[ 0 ], sideSize, 1, fp ) == 1;
+				s_blockState = BLOCK_DAMAGED;
+				s_blockNote = "the block is in the file twice";
+				fseek( fp, size, SEEK_CUR );
+				continue;
 			}
-			break;
+			XferVersion version = 0;
+			if( size < 1 || fread( &version, 1, 1, fp ) != 1 )
+			{
+				s_blockState = BLOCK_DAMAGED;
+				s_blockNote = "the block is empty";
+				continue;
+			}
+			body.resize( size - 1 );
+			if( size > 1 && fread( &body[ 0 ], size - 1, 1, fp ) != 1 )
+			{
+				s_blockState = BLOCK_DAMAGED;
+				s_blockNote = "the block is cut short";
+				break;
+			}
+			if( version == 0 )
+			{
+				s_blockState = BLOCK_DAMAGED;
+				s_blockNote.format( "the block's version is %d", (Int)version );
+				continue;
+			}
+			if( version > kBlockVersion )
+			{
+				s_blockState = BLOCK_NEWER;
+				s_blockNote.format( "the block's version %d is newer than this build's %d", (Int)version, (Int)kBlockVersion );
+				continue;
+			}
+			if( version >= 2 )
+			{
+				UnsignedInt saved = 0;
+				if( body.size() < sizeof( saved ) )
+				{
+					s_blockState = BLOCK_DAMAGED;
+					s_blockNote = "the block has no checksum";
+					continue;
+				}
+				memcpy( &saved, &body[ body.size() - sizeof( saved ) ], sizeof( saved ) );
+				body.resize( body.size() - sizeof( saved ) );
+				if( blockChecksum( body, body.size() ) != saved )
+				{
+					s_blockState = BLOCK_DAMAGED;
+					s_blockNote = "the block's checksum does not match its contents";
+					continue;
+				}
+			}
+			Int sideSize = -1;
+			if( body.size() >= sizeof( sideSize ) )
+				memcpy( &sideSize, &body[ 0 ], sizeof( sideSize ) );
+			if( sideSize < 0 || (size_t)sideSize > body.size() - sizeof( sideSize ) )
+			{
+				s_blockState = BLOCK_DAMAGED;
+				s_blockNote = "the block's side channel size is out of range";
+				continue;
+			}
+			side.assign( body.begin() + sizeof( sideSize ), body.begin() + sizeof( sideSize ) + sideSize );
+			s_loadedBlockVersion = version;
+			s_blockState = BLOCK_LOADED;
 		}
 		fclose( fp );
-		return found;
+		if( s_blockState != BLOCK_LOADED )
+		{
+			side.clear();
+			body.clear();
+			s_loadedBlockVersion = 0;
+		}
 	}
 }
 
@@ -351,9 +479,12 @@ void rtsNativeSideBegin( Xfer *xfer, Int which )
 	{
 		s_side.start( XFER_LOAD );
 		s_side.bytes().clear();
-		s_lastLoadNative = preloadSide( xfer->getIdentifier(), s_side.bytes() );
+		preloadBlock( xfer->getIdentifier(), s_side.bytes() );
+		s_lastLoadNative = s_blockState == BLOCK_LOADED;
 		if( s_lastLoadNative )
 			s_sideMain = xfer;
+		else if( s_blockNote.isNotEmpty() )
+			DEBUG_LOG(( "NativeSaveState: the native block is skipped: %s", s_blockNote.str() ));
 	}
 }
 
@@ -364,17 +495,37 @@ Bool rtsNativeLastLoadHadBlock()
 	return s_lastLoadNative;
 }
 
+/// Why the last load skipped the file's native block (a damaged one, or one of
+/// a newer version), or null when it did not.
+const char *rtsNativeLastLoadBlockNote()
+{
+	return s_lastLoadNative || s_blockNote.isEmpty() ? nullptr : s_blockNote.str();
+}
+
 // The patched xfer functions: XFER itself when VERSION has the fields (NEEDED
 // or newer: the non-retail format, or a side channel's own content), the side
 // channel while one is open for XFER's save or load, else null (the retail
 // behaviour: a Windows save, a CRC).
 Xfer *rtsNativeSideXfer( Xfer *xfer, XferVersion version, XferVersion needed )
 {
-	if( version >= needed || xfer == &s_side )
+	if( version >= needed || xfer == &s_side || ( xfer == s_inBlock && xfer != nullptr ) )
 		return xfer;
 	if( s_sideMain != nullptr && xfer == s_sideMain )
 		return &s_side;
 	return nullptr;
+}
+
+// As rtsNativeSideXfer, for fields the side channel carries from the native
+// block's version SINCE on (batch 46b: 2): null while loading an older block,
+// which does not have them (they keep what the load gives them).
+Xfer *rtsNativeSideXferSince( Xfer *xfer, XferVersion version, XferVersion needed, Int since )
+{
+	Xfer *x = rtsNativeSideXfer( xfer, version, needed );
+	if( x == nullptr || ( x == xfer && version >= needed ) )
+		return x;
+	if( x->getXferMode() == XFER_LOAD && (Int)s_loadedBlockVersion < since )
+		return nullptr;
+	return x;
 }
 
 // The guard machines' inner, outer and attack-aggressor states (AIGuard.cpp,
@@ -438,8 +589,42 @@ void rtsNativeXferGuardSubStates( Xfer *xfer, StateMachine *machine, AttackExitC
 // Only the attack machine's: elsewhere an idle state can own a machine never
 // started (a dozer's action state), which no xfer can save. Their own load
 // post-process is not run: a state that is not active is not resumed.
+//
+// From block version 2 on, an AI machine's idle move states too, their
+// AIInternalMoveToState fields only (rtsNativeXferIdleMove): a state keeps them
+// from one entry to the next (AIFollowPathState::onEnter asks for its first path
+// before it sets whether the goal is adjusted, so the path took the flag its
+// last entry left; after a load, the constructor's: another path, the CRC off).
+void rtsNativeXferIdleMove( Xfer *xfer, AIInternalMoveToState *state )
+{
+	state->AIInternalMoveToState::xfer( xfer );
+	xfer->xferBool( &state->m_tryOneMoreRepath );
+}
+
 void rtsNativeXferIdleStates( Xfer *xfer, StateMachine *machine, std::map<StateID, State *> &states, State *current )
 {
+	if( dynamic_cast<AIStateMachine *>( machine ) != nullptr )
+	{
+		if( xfer->getXferMode() == XFER_LOAD && s_loadedBlockVersion < 2 )
+			return;
+		Int count = (Int)states.size();
+		xfer->xferInt( &count );
+		if( count != (Int)states.size() )
+			throw SC_INVALID_DATA;
+		for( std::map<StateID, State *>::iterator i = states.begin(); i != states.end(); ++i )
+		{
+			StateID id = i->first;
+			xfer->xferUnsignedInt( &id );
+			AIInternalMoveToState *move = i->second != current ? dynamic_cast<AIInternalMoveToState *>( i->second ) : nullptr;
+			Bool has = move != nullptr;
+			xfer->xferBool( &has );
+			if( id != i->first || has != ( move != nullptr ) )
+				throw SC_INVALID_DATA;
+			if( move != nullptr )
+				rtsNativeXferIdleMove( xfer, move );
+		}
+		return;
+	}
 	if( dynamic_cast<AttackStateMachine *>( machine ) == nullptr )
 		return;
 	Int count = (Int)states.size();
@@ -472,7 +657,8 @@ Bool rtsNativeInLoadGame()
 class NativeSaveState : public Snapshot
 {
 public:
-	NativeSaveState() : m_loaded( FALSE ), m_partitionPending( FALSE ), m_zonesNextFrame( 0 ), m_mapCells( 0 ), m_fixedPathfinding( FALSE ), m_forceCleanCells( FALSE ), m_inputEnabled( TRUE ) {}
+	NativeSaveState() : m_loaded( FALSE ), m_partitionPending( FALSE ), m_zonesNextFrame( 0 ), m_mapCells( 0 ), m_fixedPathfinding( FALSE ), m_forceCleanCells( FALSE ), m_inputEnabled( TRUE ),
+		m_hasV2( FALSE ), m_ignoreObstacleID( INVALID_ID ), m_zonesSaved( FALSE ), m_zoneMax( 0 ), m_zoneTables( FALSE ), m_zoneBlocksX( 0 ), m_zoneBlocksY( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
 
 	virtual void crc( Xfer *xfer ) override {}
 	virtual void xfer( Xfer *xfer ) override;
@@ -528,7 +714,18 @@ private:
 	static void getSighting( const SightingInfo *info, Sighting *s );
 	static void setSighting( SightingInfo *info, const Sighting &s );
 	static void getConditions( std::vector< Condition * > *conditions );
+	static void checkCount( Xfer *x, Int count, Int unit );
 	void clear();
+	void load( Xfer *xfer );
+	void collect();
+	void collectV2();
+	void xferBody( Xfer *x, XferVersion version, std::vector< UnsignedByte > &side );
+	void xferV2( Xfer *x );
+	void restoreV2();
+	Bool restoreZones( Pathfinder *pathfinder );
+	void restoreBridges( Pathfinder *pathfinder );
+	static void xferZoneRuns( Xfer *x, std::vector< UnsignedShort > &values, Int expected );
+	static zoneStorageType **zoneTables( PathfindZoneManager &zm, Int n );
 
 	Bool m_loaded;
 	UnsignedInt m_random[ 7 ];
@@ -568,6 +765,7 @@ private:
 	std::vector< CellOrder > m_cellOrder;	///< the partition cells' object lists, each in its order
 	std::vector< ObjectID > m_dirty;	///< the partition's dirty modules, in the list's order
 	std::vector< UnsignedByte > m_dirtyCells;	///< each one's need: 1 cells and collisions, 0 collisions only
+	std::vector< std::pair< Int, Int > > m_dirtyLastCells;	///< each one's last cell as saved (loaded only; -1 when none)
 	Bool m_partitionPending;	///< loaded; put back after the load's partition update (afterLoadPartition)
 	struct PathCell
 	{
@@ -599,6 +797,42 @@ private:
 	Bool m_fixedPathfinding, m_forceCleanCells;	///< the pathfinder's failover (s_useFixedPathfinding, s_forceCleanCells)
 	Bool m_inputEnabled;	///< InGameUI::m_inputEnabled (a script's cinematic turns it off)
 	void restoreCells( Pathfinder *pathfinder );
+
+	// Version 2 (batch 46b).
+	Bool m_hasV2;	///< loaded from a version 2 block (or saving): the state below is there
+	ObjectID m_ignoreObstacleID;	///< Pathfinder::m_ignoreObstacleID (in the logic CRC)
+	// Pathfinder::m_logicalExtent: the map's active area in cells, which only
+	// Pathfinder::processPathfindQueue sets (not in a frame that recalculates
+	// the zones). A load left it empty until then, and the frame's object
+	// updates ran before it: a human's unit adjusted its destination off the
+	// area's cells (checkForAdjust), and the paths' straight-line checks
+	// stopped at its edge (an AI's searches examined other cells).
+	IRegion2D m_logicalExtent;
+	// Each bridge or wall layer (LAYER_GROUND + 1 on): flags (1 the layer is
+	// destroyed, 2 a bridge has the layer, 4 its BridgeInfo::damageStateChanged)
+	// and the bridge's BridgeInfo::curDamageState. A load made the bridges
+	// anew, whole: a bridge that was rubble stayed passable to the pathfinder
+	// and whole to TerrainLogic until its next damage change.
+	std::vector< UnsignedByte > m_layerStates;
+	// The pathfinder's zones as saved (PathfindZoneManager, its zone blocks,
+	// each cell's and each bridge layer's zone): a load calculated them anew at
+	// once, though the saved game recalculates them only at their next frame
+	// (m_zonesNextFrame) and searched over the older zones until then.
+	Bool m_zonesSaved;
+	UnsignedShort m_zoneMax;	///< PathfindZoneManager::m_maxZone
+	Bool m_zoneTables;	///< whether its equivalency tables were there
+	std::vector< UnsignedShort > m_zoneTableValues;	///< its six tables' first m_zoneMax entries
+	Int m_zoneBlocksX, m_zoneBlocksY;
+	struct BlockZones
+	{
+		UnsignedShort first, count;	///< ZoneBlock::m_firstZone, m_numZones
+		UnsignedByte flags;	///< 1 interacts with a bridge, 2 marked passable, 4 has tables
+		std::vector< UnsignedShort > tables;	///< its four tables' first m_numZones entries
+	};
+	std::vector< BlockZones > m_blockZones;
+	std::vector< UnsignedShort > m_cellZones;	///< each ground cell's zone (x, then y, over the extent)
+	std::vector< Int > m_layerZones;	///< each bridge or wall layer's zone (LAYER_GROUND + 1 on)
+	std::vector< UnsignedShort > m_layerCellZones;	///< the used layers' cells' zones, in the extent's order
 };
 
 // The N-th update module of OBJ (in its behavior modules' order), or null.
@@ -633,6 +867,8 @@ PathfindCell *NativeSaveState::pathCell( Pathfinder *pathfinder, Int layer, Int 
 // format leaves out (evaluateProductionCondition makes it at its first
 // evaluation): whether there is one, its next evaluation frame, and its
 // conditions' caches. A load makes the copy anew.
+void rtsNativeXferScriptCaches( Xfer *xfer, Script *script );
+
 void rtsNativeXferProductionScript( Xfer *xfer, Script **script, const AsciiString &name )
 {
 	Bool has = *script != nullptr;
@@ -652,12 +888,57 @@ void rtsNativeXferProductionScript( Xfer *xfer, Script **script, const AsciiStri
 			*script = source->duplicate();
 		}
 	}
+	if( has )
+		rtsNativeXferScriptCaches( xfer, *script );
+}
+
+// A team prototype's own copies of its generic scripts (Team.cpp's
+// getGenericScript makes them at the first evaluation, and every team of the
+// prototype evaluates them): whether they were made, which ones there are and
+// their conditions' caches (from block version 2 on). A load makes them anew.
+void rtsNativeXferGenericScripts( Xfer *xfer, Bool *retrieved, Script **scripts, const AsciiString *names, Int count )
+{
+	Bool has = *retrieved;
+	xfer->xferBool( &has );
 	if( !has )
+	{
+		if( *retrieved )
+			throw SC_INVALID_DATA;	// a load's prototypes are new
 		return;
-	UnsignedInt frame = ( *script )->getFrameToEvaluate();
+	}
+	Int n = count;
+	xfer->xferInt( &n );
+	if( n != count )
+		throw SC_INVALID_DATA;
+	if( xfer->getXferMode() == XFER_LOAD )
+	{
+		if( *retrieved )
+			throw SC_INVALID_DATA;
+		*retrieved = TRUE;
+		for( Int i = 0; i < count; ++i )
+		{
+			const Script *source = names[ i ].isEmpty() ? nullptr : TheScriptEngine->findScriptByName( names[ i ] );
+			scripts[ i ] = source != nullptr ? source->duplicate() : nullptr;
+		}
+	}
+	for( Int i = 0; i < count; ++i )
+	{
+		Bool exists = scripts[ i ] != nullptr;
+		xfer->xferBool( &exists );
+		if( exists != ( scripts[ i ] != nullptr ) )
+			throw SC_INVALID_DATA;
+		if( exists )
+			rtsNativeXferScriptCaches( xfer, scripts[ i ] );
+	}
+}
+
+// A script copy's next evaluation frame and its conditions' caches.
+void rtsNativeXferScriptCaches( Xfer *xfer, Script *script )
+{
+	UnsignedInt frame = script->getFrameToEvaluate();
 	xfer->xferUnsignedInt( &frame );
-	( *script )->setFrameToEvaluate( frame );
-	for( OrCondition *orCondition = ( *script )->getOrCondition(); orCondition; orCondition = orCondition->getNextOrCondition() )
+	script->setFrameToEvaluate( frame );
+	for( OrCondition *orCondition = script->getOrCondition(); orCondition; orCondition = orCondition->getNextOrCondition() )
 		for( Condition *condition = orCondition->getFirstAndCondition(); condition; condition = condition->getNext() )
 		{
 			Int data = condition->getCustomData();
@@ -731,298 +1012,407 @@ void NativeSaveState::setSighting( SightingInfo *info, const Sighting &s )
 // ------------------------------------------------------------------------------------------------
 void NativeSaveState::xfer( Xfer *xfer )
 {
-	XferVersion currentVersion = 1;
-	XferVersion version = currentVersion;
-	xfer->xferVersion( &version, currentVersion );
+	if( xfer->getXferMode() == XFER_LOAD )
+	{
+		load( xfer );
+		return;
+	}
+	XferVersion version = kBlockVersion;
+	xfer->xferVersion( &version, kBlockVersion );
 
-	const Bool saving = xfer->getXferMode() == XFER_SAVE;
-
-	// The side channel, complete now: the engine's blocks are all written or
-	// read (rtsNativeSideXfer). On load its bytes were read ahead
-	// (rtsNativeSideBegin); here they are skipped, and checked consumed.
+	// The side channel, complete now: the engine's blocks are all written
+	// (rtsNativeSideXfer).
 	const Bool sideOpen = s_sideMain == xfer;
 	s_sideMain = nullptr;
-	Int sideSize = saving && sideOpen ? (Int)s_side.bytes().size() : 0;
-	if( !saving )
-		sideSize = (Int)s_side.bytes().size();
-	xfer->xferInt( &sideSize );
-	if( saving )
+	std::vector< UnsignedByte > side;
+	if( sideOpen )
+		side.swap( s_side.bytes() );
+	s_side.bytes().clear();
+
+	clear();	// what a load that was not post-processed left
+	m_loaded = FALSE;
+	collect();
+
+	// The contents twice: into memory for their checksum, then into the file
+	// (value by value, as the save's tracing Xfer maps them).
+	struct InBlock
 	{
-		if( sideSize > 0 )
-			xfer->xferUser( &s_side.bytes()[ 0 ], sideSize );
-		s_side.bytes().clear();
+		explicit InBlock( Xfer *x ) { s_inBlock = x; }
+		~InBlock() { s_inBlock = nullptr; }
+	};
+	UnsignedInt checksum = 0;
+	{
+		s_blockXfer.start( XFER_SAVE );
+		InBlock in( &s_blockXfer );
+		xferBody( &s_blockXfer, kBlockVersion, side );
+		checksum = blockChecksum( s_blockXfer.bytes(), s_blockXfer.bytes().size() );
+		s_blockXfer.bytes().clear();
 	}
-	else
 	{
-		xfer->skip( sideSize );
-		if( !sideOpen || s_side.position() != s_side.bytes().size() )
+		InBlock in( xfer );
+		xferBody( xfer, kBlockVersion, side );
+	}
+	xfer->xferUnsignedInt( &checksum );
+
+	m_cellOrder.clear();
+	m_dirty.clear();
+	m_dirtyCells.clear();
+	m_dirtyLastCells.clear();
+	for( size_t i = 0; i < m_groups.size(); ++i )
+		m_groups[ i ].groundPath = nullptr;	// the groups' own
+	clear();
+}
+
+// The load: the block was read ahead whole and checked (rtsNativeSideBegin's
+// preloadBlock); the file's copy is skipped, and its contents are read from
+// that copy. A block the read-ahead set aside (damaged, of a newer version,
+// in the file twice) is skipped and nothing of it applies: the save loads as
+// a Windows build loads it.
+void NativeSaveState::load( Xfer *xfer )
+{
+	const Bool sideOpen = s_sideMain == xfer;
+	s_sideMain = nullptr;
+	if( s_blockSizes.empty() )
+	{
+		DEBUG_CRASH(( "NativeSaveState: the read-ahead found no native block in '%s'", xfer->getIdentifier().str() ));
+		throw SC_INVALID_DATA;
+	}
+	const Int size = s_blockSizes.front();
+	s_blockSizes.erase( s_blockSizes.begin() );
+	xfer->skip( size );
+	if( s_blockState != BLOCK_LOADED )
+		return;
+	s_blockState = BLOCK_CONSUMED;
+
+	clear();
+	m_dirtyLastCells.clear();
+	m_loaded = TRUE;	// the loaded paths are this block's (clear)
+	m_partitionPending = FALSE;
+	std::vector< UnsignedByte > none;
+	s_blockXfer.start( XFER_LOAD );
+	s_inBlock = &s_blockXfer;
+	try
+	{
+		xferBody( &s_blockXfer, s_loadedBlockVersion, none );
+	}
+	catch( ... )
+	{
+		s_inBlock = nullptr;
+		throw;
+	}
+	s_inBlock = nullptr;
+	if( s_blockXfer.position() != s_blockXfer.bytes().size() )
+	{
+		DEBUG_CRASH(( "NativeSaveState: %d bytes of the native block not read", (Int)( s_blockXfer.bytes().size() - s_blockXfer.position() ) ));
+		throw SC_INVALID_DATA;
+	}
+	s_blockXfer.bytes().clear();
+	if( !sideOpen || s_side.position() != s_side.bytes().size() )
+	{
+		DEBUG_CRASH(( "NativeSaveState: the side channel was read to %d of %d bytes", (Int)s_side.position(), (Int)s_side.bytes().size() ));
+		throw SC_INVALID_DATA;
+	}
+	s_side.bytes().clear();
+	m_partitionPending = TRUE;
+}
+
+// A count read from the block, checked against the bytes left (at least UNIT
+// bytes each) before anything is sized by it.
+void NativeSaveState::checkCount( Xfer *x, Int count, Int unit )
+{
+	if( count < 0 )
+		throw SC_INVALID_DATA;
+	if( x == &s_blockXfer && x->getXferMode() == XFER_LOAD && (UnsignedInt)count > s_blockXfer.remaining() / (UnsignedInt)unit )
+	{
+		DEBUG_CRASH(( "NativeSaveState: a count of %d past the block's end", count ));
+		throw SC_INVALID_DATA;
+	}
+}
+
+// The state the block saves, from the game (save only).
+void NativeSaveState::collect()
+{
+	rtsNativeGetLogicRandomState( m_random );
+	m_objectIDCounter = TheGameLogic->getObjectIDCounter();
+	m_drawableIDCounter = TheGameClient->getDrawableIDCounter();
+
+	Pathfinder *pathfinder = TheAI->pathfinder();
+	m_queueHead = pathfinder->m_queuePRHead;
+	m_queueTail = pathfinder->m_queuePRTail;
+	m_cellsExamined = pathfinder->m_cumulativeCellsAllocated;
+	m_queue.clear();
+	for( Int slot = m_queueHead; slot != m_queueTail; slot = ( slot + 1 ) % PATHFIND_QUEUE_LEN )
+		m_queue.push_back( pathfinder->m_queuedPathfindRequests[ slot ] );
+
+	m_zonesNextFrame = pathfinder->m_zoneManager.m_nextFrameToCalculateZones;
+	m_cellBits.clear();
+	m_cellObstacles.clear();
+	m_infoObstacles.clear();
+	for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
+		for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
 		{
-			DEBUG_CRASH(( "NativeSaveState: the side channel was read to %d of %d bytes", (Int)s_side.position(), sideSize ));
-			throw SC_INVALID_DATA;
+			const PathfindCell &cell = pathfinder->m_map[ x ][ y ];
+			m_cellBits.push_back( (UnsignedByte)( cell.m_type | ( cell.m_pinched ? 0x10 : 0 ) |
+				( cell.m_obstacleIsFence ? 0x20 : 0 ) | ( cell.m_obstacleIsTransparent ? 0x40 : 0 ) |
+				( cell.m_obstacleID != INVALID_ID ? 0x80 : 0 ) ) );
+			if( cell.m_obstacleID != INVALID_ID )
+				m_cellObstacles.push_back( cell.m_obstacleID );
+			if( cell.m_info && cell.m_info->m_obstacleID != INVALID_ID )
+			{
+				InfoObstacle o = { (Int)m_cellBits.size() - 1, cell.m_info->m_obstacleID,
+					(UnsignedByte)( ( cell.m_info->m_obstacleIsFence ? 1 : 0 ) | ( cell.m_info->m_obstacleIsTransparent ? 2 : 0 ) ) };
+				m_infoObstacles.push_back( o );
+			}
 		}
-		s_side.bytes().clear();
-	}
-	if( saving )
-	{
-		clear();	// what a load that was not post-processed left
-		m_loaded = FALSE;
-		rtsNativeGetLogicRandomState( m_random );
-		m_objectIDCounter = TheGameLogic->getObjectIDCounter();
-		m_drawableIDCounter = TheGameClient->getDrawableIDCounter();
-
-		Pathfinder *pathfinder = TheAI->pathfinder();
-		m_queueHead = pathfinder->m_queuePRHead;
-		m_queueTail = pathfinder->m_queuePRTail;
-		m_cellsExamined = pathfinder->m_cumulativeCellsAllocated;
-		m_queue.clear();
-		for( Int slot = m_queueHead; slot != m_queueTail; slot = ( slot + 1 ) % PATHFIND_QUEUE_LEN )
-			m_queue.push_back( pathfinder->m_queuedPathfindRequests[ slot ] );
-
-		m_zonesNextFrame = pathfinder->m_zoneManager.m_nextFrameToCalculateZones;
-		m_cellBits.clear();
-		m_cellObstacles.clear();
-		m_infoObstacles.clear();
+	m_mapCells = (Int)m_cellBits.size();
+#if RETAIL_COMPATIBLE_PATHFINDING
+	m_fixedPathfinding = s_useFixedPathfinding;
+	m_forceCleanCells = s_forceCleanCells;
+#else
+	m_fixedPathfinding = m_forceCleanCells = FALSE;
+#endif
+	m_inputEnabled = TheInGameUI ? TheInGameUI->getInputEnabled() : TRUE;
+	m_pathCells.clear();
+	for( Int layer = LAYER_GROUND; layer <= LAYER_LAST; ++layer )
 		for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
 			for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
 			{
-				const PathfindCell &cell = pathfinder->m_map[ x ][ y ];
-				m_cellBits.push_back( (UnsignedByte)( cell.m_type | ( cell.m_pinched ? 0x10 : 0 ) |
-					( cell.m_obstacleIsFence ? 0x20 : 0 ) | ( cell.m_obstacleIsTransparent ? 0x40 : 0 ) |
-					( cell.m_obstacleID != INVALID_ID ? 0x80 : 0 ) ) );
-				if( cell.m_obstacleID != INVALID_ID )
-					m_cellObstacles.push_back( cell.m_obstacleID );
-				if( cell.m_info && cell.m_info->m_obstacleID != INVALID_ID )
-				{
-					InfoObstacle o = { (Int)m_cellBits.size() - 1, cell.m_info->m_obstacleID,
-						(UnsignedByte)( ( cell.m_info->m_obstacleIsFence ? 1 : 0 ) | ( cell.m_info->m_obstacleIsTransparent ? 2 : 0 ) ) };
-					m_infoObstacles.push_back( o );
-				}
+				const PathfindCell *cell = pathCell( pathfinder, layer, x, y );
+				if( cell == nullptr || !cell->hasInfo() )
+					continue;
+				PathCell c = { layer, x, y, cell->getGoalUnit(), cell->getPosUnit(), cell->getGoalAircraft() };
+				if( c.goal != INVALID_ID || c.pos != INVALID_ID || c.aircraft != INVALID_ID )
+					m_pathCells.push_back( c );
 			}
-		m_mapCells = (Int)m_cellBits.size();
-#if RETAIL_COMPATIBLE_PATHFINDING
-		m_fixedPathfinding = s_useFixedPathfinding;
-		m_forceCleanCells = s_forceCleanCells;
-#else
-		m_fixedPathfinding = m_forceCleanCells = FALSE;
-#endif
-		m_inputEnabled = TheInGameUI ? TheInGameUI->getInputEnabled() : TRUE;
-		m_pathCells.clear();
-		for( Int layer = LAYER_GROUND; layer <= LAYER_LAST; ++layer )
-			for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
-				for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
-				{
-					const PathfindCell *cell = pathCell( pathfinder, layer, x, y );
-					if( cell == nullptr || !cell->hasInfo() )
-						continue;
-					PathCell c = { layer, x, y, cell->getGoalUnit(), cell->getPosUnit(), cell->getGoalAircraft() };
-					if( c.goal != INVALID_ID || c.pos != INVALID_ID || c.aircraft != INVALID_ID )
-						m_pathCells.push_back( c );
-				}
 
-		m_objects.clear();
-		for( Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject() )
+	m_objects.clear();
+	for( Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject() )
+	{
+		ObjectState s;
+		s.id = obj->getID();
+		s.cellX = s.cellY = -1;
+		const PartitionData *pd = obj->friend_getPartitionData();
+		if( pd && pd->m_lastCell )
 		{
-			ObjectState s;
-			s.id = obj->getID();
-			s.cellX = s.cellY = -1;
-			const PartitionData *pd = obj->friend_getPartitionData();
-			if( pd && pd->m_lastCell )
-			{
-				s.cellX = pd->m_lastCell->getCellX();
-				s.cellY = pd->m_lastCell->getCellY();
-			}
-			getSighting( obj->m_partitionLastThreat, &s.threat );
-			getSighting( obj->m_partitionLastValue, &s.value );
-			AIUpdateInterface *ai = obj->getAI();
-			if( ai && ai->getAttackInfo() )
-				s.attackInfo = ai->getAttackInfo()->getName();
-			s.iPosX = obj->m_iPos.x;
-			s.iPosY = obj->m_iPos.y;
-			s.iPosZ = obj->m_iPos.z;
-			s.enteredOrExitedFrame = obj->m_enteredOrExitedFrame;
-			for( Int t = 0; t < obj->m_numTriggerAreasActive; ++t )
-			{
-				const TTriggerInfo &info = obj->m_triggerInfo[ t ];
-				s.triggerIDs.push_back( info.pTrigger ? info.pTrigger->getID() : -1 );
-				s.triggerFlags.push_back( (UnsignedByte)( ( info.entered ? 1 : 0 ) | ( info.exited ? 2 : 0 ) | ( info.isInside ? 4 : 0 ) ) );
-			}
-			m_objects.push_back( s );
+			s.cellX = pd->m_lastCell->getCellX();
+			s.cellY = pd->m_lastCell->getCellY();
 		}
+		getSighting( obj->m_partitionLastThreat, &s.threat );
+		getSighting( obj->m_partitionLastValue, &s.value );
+		AIUpdateInterface *ai = obj->getAI();
+		if( ai && ai->getAttackInfo() )
+			s.attackInfo = ai->getAttackInfo()->getName();
+		s.iPosX = obj->m_iPos.x;
+		s.iPosY = obj->m_iPos.y;
+		s.iPosZ = obj->m_iPos.z;
+		s.enteredOrExitedFrame = obj->m_enteredOrExitedFrame;
+		for( Int t = 0; t < obj->m_numTriggerAreasActive; ++t )
+		{
+			const TTriggerInfo &info = obj->m_triggerInfo[ t ];
+			s.triggerIDs.push_back( info.pTrigger ? info.pTrigger->getID() : -1 );
+			s.triggerFlags.push_back( (UnsignedByte)( ( info.entered ? 1 : 0 ) | ( info.exited ? 2 : 0 ) | ( info.isInside ? 4 : 0 ) ) );
+		}
+		m_objects.push_back( s );
+	}
 
-		m_cells.clear();
-		m_cellCount = ThePartitionManager->getCellCountX() * ThePartitionManager->getCellCountY();
-		for( Int y = 0; y < ThePartitionManager->getCellCountY(); ++y )
+	m_cells.clear();
+	m_cellCount = ThePartitionManager->getCellCountX() * ThePartitionManager->getCellCountY();
+	for( Int y = 0; y < ThePartitionManager->getCellCountY(); ++y )
+	{
+		for( Int x = 0; x < ThePartitionManager->getCellCountX(); ++x )
 		{
-			for( Int x = 0; x < ThePartitionManager->getCellCountX(); ++x )
+			PartitionCell *cell = ThePartitionManager->getCellAt( x, y );
+			for( Int p = 0; p < MAX_PLAYER_COUNT; ++p )
 			{
-				PartitionCell *cell = ThePartitionManager->getCellAt( x, y );
-				for( Int p = 0; p < MAX_PLAYER_COUNT; ++p )
-				{
-					CellValues v;
-					v.cell = y * ThePartitionManager->getCellCountX() + x;
-					v.player = p;
-					v.threat = cell->getThreatValue( p );
-					v.cash = cell->getCashValue( p );
-					if( v.threat != 0 || v.cash != 0 )
-						m_cells.push_back( v );
-				}
+				CellValues v;
+				v.cell = y * ThePartitionManager->getCellCountX() + x;
+				v.player = p;
+				v.threat = cell->getThreatValue( p );
+				v.cash = cell->getCashValue( p );
+				if( v.threat != 0 || v.cash != 0 )
+					m_cells.push_back( v );
 			}
-		}
-
-		m_cellOrder.clear();
-		for( Int y = 0; y < ThePartitionManager->getCellCountY(); ++y )
-		{
-			for( Int x = 0; x < ThePartitionManager->getCellCountX(); ++x )
-			{
-				CellOrder c;
-				c.cell = y * ThePartitionManager->getCellCountX() + x;
-				for( CellAndObjectIntersection *coi = ThePartitionManager->getCellAt( x, y )->getFirstCoiInCell(); coi; coi = coi->getNextCoi() )
-					if( coi->getModule()->getObject() )
-						c.ids.push_back( coi->getModule()->getObject()->getID() );
-				if( !c.ids.empty() )
-					m_cellOrder.push_back( c );
-			}
-		}
-		m_dirty.clear();
-		m_dirtyCells.clear();
-		PartitionData *dirty = nullptr;
-		for( Object *obj = TheGameLogic->getFirstObject(); obj && dirty == nullptr; obj = obj->getNextObject() )
-			if( obj->friend_getPartitionData() && ThePartitionManager->isInListDirtyModules( obj->friend_getPartitionData() ) )
-				dirty = obj->friend_getPartitionData();
-		while( dirty && dirty->m_prevDirty )
-			dirty = dirty->m_prevDirty;
-		for( ; dirty; dirty = dirty->m_nextDirty )
-		{
-			if( dirty->getObject() == nullptr )
-				continue;
-			m_dirty.push_back( dirty->getObject()->getID() );
-			m_dirtyCells.push_back( dirty->isInNeedOfUpdatingCells() ? 1 : 0 );
-		}
-
-		m_frameObjectsChangedTriggerAreas = TheGameLogic->m_frameObjectsChangedTriggerAreas;
-		m_frameObjectCountChanged = TheScriptEngine->m_frameObjectCountChanged;
-		m_teams.clear();
-		for( TeamFactory::TeamPrototypeMap::const_iterator it = TheTeamFactory->m_prototypes.begin(); it != TheTeamFactory->m_prototypes.end(); ++it )
-		{
-			for( DLINK_ITERATOR< Team > team = it->second->iterate_TeamInstanceList(); !team.done(); team.advance() )
-			{
-				TeamState t;
-				t.id = team.cur()->getID();
-				t.enteredOrExited = team.cur()->m_enteredOrExited;
-				m_teams.push_back( t );
-			}
-		}
-		m_drawables.clear();
-		for( Drawable *draw = TheGameClient->firstDrawable(); draw; draw = draw->getNextDrawable() )
-			m_drawables.push_back( draw->getID() );
-		m_players.clear();
-		for( Int i = 0; i < ThePlayerList->getPlayerCount(); ++i )
-		{
-			const Player *player = ThePlayerList->getNthPlayer( i );
-			PlayerState ps;
-			ps.production = player->m_energy.m_energyProduction;
-			ps.consumption = player->m_energy.m_energyConsumption;
-			ps.radarDisabled = player->m_radarDisabled;
-#if RTS_GENERALS
-			ps.retaliation = FALSE;
-#else
-			ps.retaliation = player->isLogicalRetaliationModeEnabled();
-#endif
-			m_players.push_back( ps );
-		}
-		m_nextGroupID = TheAI->m_nextGroupID;
-		m_groups.clear();
-		for( std::list< AIGroup * >::const_iterator it = TheAI->m_groupList.begin(); it != TheAI->m_groupList.end(); ++it )
-		{
-			if( *it == nullptr )
-				continue;
-			const AIGroup *group = *it;
-			GroupState g;
-			g.id = group->m_id;
-			for( std::list< Object * >::const_iterator m = group->m_memberList.begin(); m != group->m_memberList.end(); ++m )
-				g.members.push_back( *m ? ( *m )->getID() : INVALID_ID );
-			g.memberCount = group->m_memberListSize;
-			g.speed = group->m_speed;
-			g.dirty = group->m_dirty;
-			g.groundPath = group->m_groundPath;	// written, not owned
-			m_groups.push_back( g );
-		}
-		m_sleepy.clear();
-		for( size_t i = 0; i < TheGameLogic->m_sleepyUpdates.size(); ++i )
-		{
-			UpdateModulePtr u = TheGameLogic->m_sleepyUpdates[ i ];
-			Object *obj = const_cast< Object * >( u->friend_getObject() );
-			SleepyEntry e = { obj->getID(), 0 };
-			while( nthUpdate( obj, e.module ) != u )
-				++e.module;
-			m_sleepy.push_back( e );
-		}
-		m_delayedDamage.clear();
-		for( std::list< WeaponStore::WeaponDelayedDamageInfo >::const_iterator it = TheWeaponStore->m_weaponDDI.begin(); it != TheWeaponStore->m_weaponDDI.end(); ++it )
-		{
-			DelayedDamage d;
-			d.weapon = it->m_delayedWeapon->getName();
-			d.pos = it->m_delayDamagePos;
-			d.frame = it->m_delayDamageFrame;
-			d.source = it->m_delaySourceID;
-			d.victim = it->m_delayIntendedVictimID;
-			for( Int f = 0; f < WeaponBonus::FIELD_COUNT; ++f )
-				d.bonus[ f ] = it->m_bonus.getField( (WeaponBonus::Field)f );
-			m_delayedDamage.push_back( d );
-		}
-		std::vector< Condition * > conditions;
-		getConditions( &conditions );
-		m_conditions.clear();
-		for( size_t i = 0; i < conditions.size(); ++i )
-		{
-			ConditionCache c;
-			c.data = conditions[ i ]->getCustomData();
-#if RTS_GENERALS
-			c.frame = 0;	// Generals' conditions cache their data only
-#else
-			c.frame = conditions[ i ]->getCustomFrame();
-#endif
-			m_conditions.push_back( c );
 		}
 	}
 
-	for( Int i = 0; i < 7; ++i )
-		xfer->xferUnsignedInt( &m_random[ i ] );
-	xfer->xferObjectID( &m_objectIDCounter );
-	xfer->xferDrawableID( &m_drawableIDCounter );
+	m_cellOrder.clear();
+	for( Int y = 0; y < ThePartitionManager->getCellCountY(); ++y )
+	{
+		for( Int x = 0; x < ThePartitionManager->getCellCountX(); ++x )
+		{
+			CellOrder c;
+			c.cell = y * ThePartitionManager->getCellCountX() + x;
+			for( CellAndObjectIntersection *coi = ThePartitionManager->getCellAt( x, y )->getFirstCoiInCell(); coi; coi = coi->getNextCoi() )
+				if( coi->getModule()->getObject() )
+					c.ids.push_back( coi->getModule()->getObject()->getID() );
+			if( !c.ids.empty() )
+				m_cellOrder.push_back( c );
+		}
+	}
+	m_dirty.clear();
+	m_dirtyCells.clear();
+	PartitionData *dirty = nullptr;
+	for( Object *obj = TheGameLogic->getFirstObject(); obj && dirty == nullptr; obj = obj->getNextObject() )
+		if( obj->friend_getPartitionData() && ThePartitionManager->isInListDirtyModules( obj->friend_getPartitionData() ) )
+			dirty = obj->friend_getPartitionData();
+	while( dirty && dirty->m_prevDirty )
+		dirty = dirty->m_prevDirty;
+	for( ; dirty; dirty = dirty->m_nextDirty )
+	{
+		if( dirty->getObject() == nullptr )
+			continue;
+		m_dirty.push_back( dirty->getObject()->getID() );
+		m_dirtyCells.push_back( dirty->isInNeedOfUpdatingCells() ? 1 : 0 );
+	}
 
-	xfer->xferInt( &m_queueHead );
-	xfer->xferInt( &m_queueTail );
-	xfer->xferInt( &m_cellsExamined );
-	Int count = (Int)m_queue.size();
-	xfer->xferInt( &count );
+	m_frameObjectsChangedTriggerAreas = TheGameLogic->m_frameObjectsChangedTriggerAreas;
+	m_frameObjectCountChanged = TheScriptEngine->m_frameObjectCountChanged;
+	m_teams.clear();
+	for( TeamFactory::TeamPrototypeMap::const_iterator it = TheTeamFactory->m_prototypes.begin(); it != TheTeamFactory->m_prototypes.end(); ++it )
+	{
+		for( DLINK_ITERATOR< Team > team = it->second->iterate_TeamInstanceList(); !team.done(); team.advance() )
+		{
+			TeamState t;
+			t.id = team.cur()->getID();
+			t.enteredOrExited = team.cur()->m_enteredOrExited;
+			m_teams.push_back( t );
+		}
+	}
+	m_drawables.clear();
+	for( Drawable *draw = TheGameClient->firstDrawable(); draw; draw = draw->getNextDrawable() )
+		m_drawables.push_back( draw->getID() );
+	m_players.clear();
+	for( Int i = 0; i < ThePlayerList->getPlayerCount(); ++i )
+	{
+		const Player *player = ThePlayerList->getNthPlayer( i );
+		PlayerState ps;
+		ps.production = player->m_energy.m_energyProduction;
+		ps.consumption = player->m_energy.m_energyConsumption;
+		ps.radarDisabled = player->m_radarDisabled;
+#if RTS_GENERALS
+		ps.retaliation = FALSE;
+#else
+		ps.retaliation = player->isLogicalRetaliationModeEnabled();
+#endif
+		m_players.push_back( ps );
+	}
+	m_nextGroupID = TheAI->m_nextGroupID;
+	m_groups.clear();
+	for( std::list< AIGroup * >::const_iterator it = TheAI->m_groupList.begin(); it != TheAI->m_groupList.end(); ++it )
+	{
+		if( *it == nullptr )
+			continue;
+		const AIGroup *group = *it;
+		GroupState g;
+		g.id = group->m_id;
+		for( std::list< Object * >::const_iterator m = group->m_memberList.begin(); m != group->m_memberList.end(); ++m )
+			g.members.push_back( *m ? ( *m )->getID() : INVALID_ID );
+		g.memberCount = group->m_memberListSize;
+		g.speed = group->m_speed;
+		g.dirty = group->m_dirty;
+		g.groundPath = group->m_groundPath;	// written, not owned
+		m_groups.push_back( g );
+	}
+	m_sleepy.clear();
+	for( size_t i = 0; i < TheGameLogic->m_sleepyUpdates.size(); ++i )
+	{
+		UpdateModulePtr u = TheGameLogic->m_sleepyUpdates[ i ];
+		Object *obj = const_cast< Object * >( u->friend_getObject() );
+		SleepyEntry e = { obj->getID(), 0 };
+		while( nthUpdate( obj, e.module ) != u )
+			++e.module;
+		m_sleepy.push_back( e );
+	}
+	m_delayedDamage.clear();
+	for( std::list< WeaponStore::WeaponDelayedDamageInfo >::const_iterator it = TheWeaponStore->m_weaponDDI.begin(); it != TheWeaponStore->m_weaponDDI.end(); ++it )
+	{
+		DelayedDamage d;
+		d.weapon = it->m_delayedWeapon->getName();
+		d.pos = it->m_delayDamagePos;
+		d.frame = it->m_delayDamageFrame;
+		d.source = it->m_delaySourceID;
+		d.victim = it->m_delayIntendedVictimID;
+		for( Int f = 0; f < WeaponBonus::FIELD_COUNT; ++f )
+			d.bonus[ f ] = it->m_bonus.getField( (WeaponBonus::Field)f );
+		m_delayedDamage.push_back( d );
+	}
+	std::vector< Condition * > conditions;
+	getConditions( &conditions );
+	m_conditions.clear();
+	for( size_t i = 0; i < conditions.size(); ++i )
+	{
+		ConditionCache c;
+		c.data = conditions[ i ]->getCustomData();
+#if RTS_GENERALS
+		c.frame = 0;	// Generals' conditions cache their data only
+#else
+		c.frame = conditions[ i ]->getCustomFrame();
+#endif
+		m_conditions.push_back( c );
+	}
+
+	collectV2();
+}
+
+// The block's contents after its version byte: the side channel (saved: SIDE;
+// loaded: read ahead, skipped here), then the state (collect, loadPostProcess).
+void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< UnsignedByte > &side )
+{
+	const Bool saving = x->getXferMode() == XFER_SAVE;
+	Int sideSize = (Int)side.size();
+	x->xferInt( &sideSize );
+	if( saving )
+	{
+		if( sideSize > 0 )
+			x->xferUser( &side[ 0 ], sideSize );
+	}
+	else
+	{
+		if( sideSize != (Int)s_side.bytes().size() )
+			throw SC_INVALID_DATA;
+		x->skip( sideSize );
+	}
+	Int count = 0;
+
+	for( Int i = 0; i < 7; ++i )
+		x->xferUnsignedInt( &m_random[ i ] );
+	x->xferObjectID( &m_objectIDCounter );
+	x->xferDrawableID( &m_drawableIDCounter );
+
+	x->xferInt( &m_queueHead );
+	x->xferInt( &m_queueTail );
+	x->xferInt( &m_cellsExamined );
+	count = (Int)m_queue.size();
+	x->xferInt( &count );
+	checkCount( x, count, 4 );
 	if( count < 0 || count >= PATHFIND_QUEUE_LEN || m_queueHead < 0 || m_queueHead >= PATHFIND_QUEUE_LEN ||
 			m_queueTail < 0 || m_queueTail >= PATHFIND_QUEUE_LEN )
 		throw SC_INVALID_DATA;
 	m_queue.resize( count );
 	for( Int i = 0; i < count; ++i )
-		xfer->xferObjectID( &m_queue[ i ] );
+		x->xferObjectID( &m_queue[ i ] );
 
 	count = (Int)m_pathCells.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 24 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_pathCells.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
 		PathCell &c = m_pathCells[ i ];
-		xfer->xferInt( &c.layer );
-		xfer->xferInt( &c.x );
-		xfer->xferInt( &c.y );
-		xfer->xferObjectID( &c.goal );
-		xfer->xferObjectID( &c.pos );
-		xfer->xferObjectID( &c.aircraft );
+		x->xferInt( &c.layer );
+		x->xferInt( &c.x );
+		x->xferInt( &c.y );
+		x->xferObjectID( &c.goal );
+		x->xferObjectID( &c.pos );
+		x->xferObjectID( &c.aircraft );
 		if( c.layer < LAYER_GROUND || c.layer > LAYER_LAST )
 			throw SC_INVALID_DATA;
 	}
-	xfer->xferUnsignedInt( &m_zonesNextFrame );
+	x->xferUnsignedInt( &m_zonesNextFrame );
 	// The ground cells' bits, run-length coded (most of a map is clear).
-	xfer->xferInt( &m_mapCells );
+	x->xferInt( &m_mapCells );
 	if( m_mapCells < 0 )
 		throw SC_INVALID_DATA;
 	{
@@ -1038,12 +1428,13 @@ void NativeSaveState::xfer( Xfer *xfer )
 				i += n;
 			}
 		count = (Int)runs.size() / 2;
-		xfer->xferInt( &count );
+		x->xferInt( &count );
+		checkCount( x, count, 2 );
 		if( count < 0 || count > m_mapCells )
 			throw SC_INVALID_DATA;
 		runs.resize( 2 * count );
 		for( Int i = 0; i < 2 * count; ++i )
-			xfer->xferUnsignedByte( &runs[ i ] );
+			x->xferUnsignedByte( &runs[ i ] );
 		if( !saving )
 		{
 			m_cellBits.clear();
@@ -1054,218 +1445,221 @@ void NativeSaveState::xfer( Xfer *xfer )
 		}
 	}
 	count = (Int)m_cellObstacles.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 4 );
 	if( count < 0 || count > m_mapCells )
 		throw SC_INVALID_DATA;
 	m_cellObstacles.resize( count );
 	for( Int i = 0; i < count; ++i )
-		xfer->xferObjectID( &m_cellObstacles[ i ] );
+		x->xferObjectID( &m_cellObstacles[ i ] );
 	count = (Int)m_infoObstacles.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 9 );
 	if( count < 0 || count > m_mapCells )
 		throw SC_INVALID_DATA;
 	m_infoObstacles.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
-		xfer->xferInt( &m_infoObstacles[ i ].cell );
-		xfer->xferObjectID( &m_infoObstacles[ i ].id );
-		xfer->xferUnsignedByte( &m_infoObstacles[ i ].bits );
+		x->xferInt( &m_infoObstacles[ i ].cell );
+		x->xferObjectID( &m_infoObstacles[ i ].id );
+		x->xferUnsignedByte( &m_infoObstacles[ i ].bits );
 		if( m_infoObstacles[ i ].cell < 0 || m_infoObstacles[ i ].cell >= m_mapCells )
 			throw SC_INVALID_DATA;
 	}
-	xfer->xferBool( &m_fixedPathfinding );
-	xfer->xferBool( &m_forceCleanCells );
-	xfer->xferBool( &m_inputEnabled );
+	x->xferBool( &m_fixedPathfinding );
+	x->xferBool( &m_forceCleanCells );
+	x->xferBool( &m_inputEnabled );
 
 	count = (Int)m_objects.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 60 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_objects.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
 		ObjectState &s = m_objects[ i ];
-		xfer->xferObjectID( &s.id );
-		xfer->xferInt( &s.cellX );
-		xfer->xferInt( &s.cellY );
-		xferSighting( xfer, &s.threat );
-		xferSighting( xfer, &s.value );
-		xfer->xferAsciiString( &s.attackInfo );
-		xfer->xferInt( &s.iPosX );
-		xfer->xferInt( &s.iPosY );
-		xfer->xferInt( &s.iPosZ );
-		xfer->xferUnsignedInt( &s.enteredOrExitedFrame );
+		x->xferObjectID( &s.id );
+		x->xferInt( &s.cellX );
+		x->xferInt( &s.cellY );
+		xferSighting( x, &s.threat );
+		xferSighting( x, &s.value );
+		x->xferAsciiString( &s.attackInfo );
+		x->xferInt( &s.iPosX );
+		x->xferInt( &s.iPosY );
+		x->xferInt( &s.iPosZ );
+		x->xferUnsignedInt( &s.enteredOrExitedFrame );
 		UnsignedByte triggers = (UnsignedByte)s.triggerIDs.size();
-		xfer->xferUnsignedByte( &triggers );
+		x->xferUnsignedByte( &triggers );
+		checkCount( x, triggers, 5 );
 		if( triggers > Object::MAX_TRIGGER_AREA_INFOS )
 			throw SC_INVALID_DATA;
 		s.triggerIDs.resize( triggers );
 		s.triggerFlags.resize( triggers );
 		for( Int t = 0; t < triggers; ++t )
 		{
-			xfer->xferInt( &s.triggerIDs[ t ] );
-			xfer->xferUnsignedByte( &s.triggerFlags[ t ] );
+			x->xferInt( &s.triggerIDs[ t ] );
+			x->xferUnsignedByte( &s.triggerFlags[ t ] );
 		}
 	}
 
-	xfer->xferInt( &m_cellCount );
+	x->xferInt( &m_cellCount );
 	count = (Int)m_cells.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 16 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_cells.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
 		CellValues &v = m_cells[ i ];
-		xfer->xferInt( &v.cell );
-		xfer->xferInt( &v.player );
-		xfer->xferUnsignedInt( &v.threat );
-		xfer->xferUnsignedInt( &v.cash );
+		x->xferInt( &v.cell );
+		x->xferInt( &v.player );
+		x->xferUnsignedInt( &v.threat );
+		x->xferUnsignedInt( &v.cash );
 		if( v.cell < 0 || v.cell >= m_cellCount || v.player < 0 || v.player >= MAX_PLAYER_COUNT )
 			throw SC_INVALID_DATA;
 	}
 
-	xfer->xferUnsignedInt( &m_frameObjectsChangedTriggerAreas );
-	xfer->xferUnsignedInt( &m_frameObjectCountChanged );
+	x->xferUnsignedInt( &m_frameObjectsChangedTriggerAreas );
+	x->xferUnsignedInt( &m_frameObjectCountChanged );
 	count = (Int)m_teams.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 5 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_teams.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
-		xfer->xferUser( &m_teams[ i ].id, sizeof( TeamID ) );
-		xfer->xferBool( &m_teams[ i ].enteredOrExited );
+		x->xferUser( &m_teams[ i ].id, sizeof( TeamID ) );
+		x->xferBool( &m_teams[ i ].enteredOrExited );
 	}
 	count = (Int)m_drawables.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 4 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_drawables.resize( count );
 	for( Int i = 0; i < count; ++i )
-		xfer->xferDrawableID( &m_drawables[ i ] );
+		x->xferDrawableID( &m_drawables[ i ] );
 	count = (Int)m_players.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
 	if( count < 0 || count > MAX_PLAYER_COUNT )
 		throw SC_INVALID_DATA;
 	m_players.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
-		xfer->xferInt( &m_players[ i ].production );
-		xfer->xferInt( &m_players[ i ].consumption );
-		xfer->xferBool( &m_players[ i ].radarDisabled );
-		xfer->xferBool( &m_players[ i ].retaliation );
+		x->xferInt( &m_players[ i ].production );
+		x->xferInt( &m_players[ i ].consumption );
+		x->xferBool( &m_players[ i ].radarDisabled );
+		x->xferBool( &m_players[ i ].retaliation );
 	}
-	xfer->xferUnsignedInt( &m_nextGroupID );
+	x->xferUnsignedInt( &m_nextGroupID );
 	count = (Int)m_groups.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 18 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_groups.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
 		GroupState &g = m_groups[ i ];
-		xfer->xferUnsignedInt( &g.id );
+		x->xferUnsignedInt( &g.id );
 		Int members = (Int)g.members.size();
-		xfer->xferInt( &members );
+		x->xferInt( &members );
+		checkCount( x, members, 4 );
 		if( members < 0 )
 			throw SC_INVALID_DATA;
 		g.members.resize( members );
 		for( Int m = 0; m < members; ++m )
-			xfer->xferObjectID( &g.members[ m ] );
-		xfer->xferUnsignedInt( &g.memberCount );
-		xfer->xferReal( &g.speed );
-		xfer->xferBool( &g.dirty );
+			x->xferObjectID( &g.members[ m ] );
+		x->xferUnsignedInt( &g.memberCount );
+		x->xferReal( &g.speed );
+		x->xferBool( &g.dirty );
 		Bool hasPath = saving ? g.groundPath != nullptr : FALSE;
-		xfer->xferBool( &hasPath );
+		x->xferBool( &hasPath );
 		if( !saving )
 			g.groundPath = hasPath ? newInstance( Path ) : nullptr;
 		if( hasPath )
-			xfer->xferSnapshot( g.groundPath );
+			x->xferSnapshot( g.groundPath );
 	}
 	count = (Int)m_conditions.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 8 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_conditions.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
-		xfer->xferInt( &m_conditions[ i ].data );
-		xfer->xferInt( &m_conditions[ i ].frame );
+		x->xferInt( &m_conditions[ i ].data );
+		x->xferInt( &m_conditions[ i ].frame );
 	}
 	count = (Int)m_sleepy.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 8 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_sleepy.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
-		xfer->xferObjectID( &m_sleepy[ i ].id );
-		xfer->xferInt( &m_sleepy[ i ].module );
+		x->xferObjectID( &m_sleepy[ i ].id );
+		x->xferInt( &m_sleepy[ i ].module );
 	}
 	count = (Int)m_cellOrder.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 8 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_cellOrder.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
 		CellOrder &c = m_cellOrder[ i ];
-		xfer->xferInt( &c.cell );
+		x->xferInt( &c.cell );
 		Int ids = (Int)c.ids.size();
-		xfer->xferInt( &ids );
+		x->xferInt( &ids );
+		checkCount( x, ids, 4 );
 		if( c.cell < 0 || c.cell >= m_cellCount || ids < 0 )
 			throw SC_INVALID_DATA;
 		c.ids.resize( ids );
 		for( Int k = 0; k < ids; ++k )
-			xfer->xferObjectID( &c.ids[ k ] );
+			x->xferObjectID( &c.ids[ k ] );
 	}
 	count = (Int)m_dirty.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 5 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_dirty.resize( count );
 	m_dirtyCells.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
-		xfer->xferObjectID( &m_dirty[ i ] );
-		xfer->xferUnsignedByte( &m_dirtyCells[ i ] );
+		x->xferObjectID( &m_dirty[ i ] );
+		x->xferUnsignedByte( &m_dirtyCells[ i ] );
 	}
 	count = (Int)m_delayedDamage.size();
-	xfer->xferInt( &count );
+	x->xferInt( &count );
+	checkCount( x, count, 37 );
 	if( count < 0 )
 		throw SC_INVALID_DATA;
 	m_delayedDamage.resize( count );
 	for( Int i = 0; i < count; ++i )
 	{
 		DelayedDamage &d = m_delayedDamage[ i ];
-		xfer->xferAsciiString( &d.weapon );
-		xfer->xferCoord3D( &d.pos );
-		xfer->xferUnsignedInt( &d.frame );
-		xfer->xferObjectID( &d.source );
-		xfer->xferObjectID( &d.victim );
+		x->xferAsciiString( &d.weapon );
+		x->xferCoord3D( &d.pos );
+		x->xferUnsignedInt( &d.frame );
+		x->xferObjectID( &d.source );
+		x->xferObjectID( &d.victim );
 		Int fields = WeaponBonus::FIELD_COUNT;
-		xfer->xferInt( &fields );
+		x->xferInt( &fields );
 		if( fields != WeaponBonus::FIELD_COUNT )
 			throw SC_INVALID_DATA;
 		for( Int f = 0; f < fields; ++f )
-			xfer->xferReal( &d.bonus[ f ] );
+			x->xferReal( &d.bonus[ f ] );
 	}
 
-	if( !saving )
-	{
-		m_loaded = TRUE;
-		m_partitionPending = TRUE;
-	}
-	else
-	{
-		m_cellOrder.clear();
-		m_dirty.clear();
-		m_dirtyCells.clear();
-		for( size_t i = 0; i < m_groups.size(); ++i )
-			m_groups[ i ].groundPath = nullptr;	// the groups' own
-		clear();
-	}
+	if( version >= 2 )
+		xferV2( x );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1332,6 +1726,21 @@ void NativeSaveState::loadPostProcess()
 				pd->m_lastCell = ThePartitionManager->getCellAt( s.cellX, s.cellY );
 			setSighting( obj->m_partitionLastThreat, s.threat );
 			setSighting( obj->m_partitionLastValue, s.value );
+		}
+
+		// The dirty objects' last cells, for afterLoadPartition: the load's
+		// partition update (GameState::gameStatePostProcessLoad) does the cell
+		// update their next frame does, a frame early (an object made in the
+		// saved frame got its first cell, and its cell change, at the load).
+		std::map< ObjectID, size_t > index;
+		for( size_t i = 0; i < m_objects.size(); ++i )
+			index[ m_objects[ i ].id ] = i;
+		m_dirtyLastCells.assign( m_dirty.size(), std::make_pair( -1, -1 ) );
+		for( size_t i = 0; i < m_dirty.size(); ++i )
+		{
+			std::map< ObjectID, size_t >::const_iterator it = index.find( m_dirty[ i ] );
+			if( it != index.end() )
+				m_dirtyLastCells[ i ] = std::make_pair( m_objects[ it->second ].cellX, m_objects[ it->second ].cellY );
 		}
 	}
 
@@ -1400,8 +1809,16 @@ void NativeSaveState::loadPostProcess()
 	// the load's frame (Zero Hour recalculated them ZONE_UPDATE_FREQUENCY
 	// frames after the load, Generals at once), and a frame that recalculates
 	// the zones processes no path requests (Pathfinder::processPathfindQueue).
-	pathfinder->m_zoneManager.calculateZones( pathfinder->m_map, pathfinder->m_layers, pathfinder->m_extent );
+	// Version 2: the zones as saved (pending ones are recalculated at their
+	// frame, as in the saved game, which searched over the older zones until
+	// then); a version 1 block, or a map that does not fit, calculates them.
+	if( m_hasV2 )
+		restoreBridges( pathfinder );
+	if( !m_hasV2 || !restoreZones( pathfinder ) )
+		pathfinder->m_zoneManager.calculateZones( pathfinder->m_map, pathfinder->m_layers, pathfinder->m_extent );
 	pathfinder->m_zoneManager.m_nextFrameToCalculateZones = m_zonesNextFrame;
+	if( m_hasV2 )
+		restoreV2();
 
 	// The counters: never below an ID in use (objects the load made keep theirs).
 	ObjectID nextObjectID = m_objectIDCounter;
@@ -1448,6 +1865,71 @@ void NativeSaveState::loadPostProcess()
 		Team *team = TheTeamFactory->findTeamByID( m_teams[ i ].id );
 		if( team )
 			team->m_enteredOrExited = m_teams[ i ].enteredOrExited;
+	}
+	// Each prototype's teams in their saved order (m_teams is in the
+	// prototypes' order, each one's instances in its list's): TeamPrototype::xfer
+	// put each team the load made at the head of the list, and kept the map's
+	// own (TeamFactory::xfer's "created during the map load") where they were.
+	// The scripts and the AI iterate the instances in that order, and the next
+	// save writes them in it.
+	{
+		std::vector< std::pair< TeamPrototype *, std::vector< Team * > > > order;
+		for( size_t i = 0; i < m_teams.size(); ++i )
+		{
+			Team *team = TheTeamFactory->findTeamByID( m_teams[ i ].id );
+			TeamPrototype *proto = team ? const_cast< TeamPrototype * >( team->getPrototype() ) : nullptr;
+			if( proto == nullptr )
+				continue;
+			size_t k = 0;
+			while( k < order.size() && order[ k ].first != proto )
+				++k;
+			if( k == order.size() )
+				order.push_back( std::make_pair( proto, std::vector< Team * >() ) );
+			order[ k ].second.push_back( team );
+		}
+		for( size_t k = 0; k < order.size(); ++k )
+			for( size_t i = order[ k ].second.size(); i-- > 0; )
+			{
+				Team *team = order[ k ].second[ i ];
+				if( !order[ k ].first->isInList_TeamInstanceList( team ) )
+					continue;
+				order[ k ].first->removeFrom_TeamInstanceList( team );
+				order[ k ].first->prependTo_TeamInstanceList( team );
+			}
+	}
+	// A reskinned object's weapon set (ObjectReskin: its template holds copies
+	// of the original's weapon template sets, which still name the original as
+	// the template they were parsed in). WeaponSet::xfer saves that template's
+	// name and the set's flags, and its load looks the set up in that template:
+	// the original's set, not the object's own copy, so the next
+	// updateWeaponSet saw another set and rebuilt the weapons (reloaded, their
+	// timers reset). The object's own set with the same flags and parse
+	// template instead.
+	for( Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject() )
+	{
+		const WeaponTemplateSet *cur = obj->m_weaponSet.m_curWeaponTemplateSet;
+		if( cur == nullptr )
+			continue;
+		const WeaponTemplateSet *own = obj->getTemplate()->findWeaponTemplateSet( cur->friend_getWeaponSetFlags() );
+		if( own && own != cur && own->friend_getThingTemplate() == cur->friend_getThingTemplate() )
+			obj->m_weaponSet.m_curWeaponTemplateSet = own;
+	}
+	// Each object's partition intersections, sized for its geometry as loaded
+	// (PartitionData::calcMaxCoiForObject): the object was registered as the
+	// load made it, from its template's geometry, and Object::xfer then loads
+	// the geometry its DynamicGeometryInfoUpdate had grown, without registering
+	// it again (as Object::setGeometryInfo does), so the cells it covers were
+	// cut to the template's count (a firestorm's 9 cells to 4) until its next
+	// geometry change, for good once that growth was over. Before the load's
+	// partition update, which fills them.
+	for( Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject() )
+	{
+		PartitionData *pd = obj->friend_getPartitionData();
+		if( pd == nullptr || pd->getObject() != obj || pd->calcMaxCoiForObject() == pd->m_coiArrayCount )
+			continue;
+		pd->removeAllTouchedCells();
+		pd->freeCoiArray();
+		pd->allocCoiArray();
 	}
 	TheGameLogic->m_frameObjectsChangedTriggerAreas = m_frameObjectsChangedTriggerAreas;
 	TheScriptEngine->m_frameObjectCountChanged = m_frameObjectCountChanged;
@@ -1623,6 +2105,20 @@ void NativeSaveState::afterLoadPartition()
 	const Int countX = ThePartitionManager->getCellCountX();
 	if( m_cellCount == countX * ThePartitionManager->getCellCountY() )
 	{
+		// A dirty object that no saved cell holds (made in the saved frame: its
+		// first cell update was the next frame's) was put in its cells by the
+		// load's partition update; out again, as saved (the next frame's update
+		// puts it in, as in the game that was saved).
+		std::set< ObjectID > inCells;
+		for( size_t i = 0; i < m_cellOrder.size(); ++i )
+			inCells.insert( m_cellOrder[ i ].ids.begin(), m_cellOrder[ i ].ids.end() );
+		for( size_t i = 0; i < m_dirty.size(); ++i )
+		{
+			Object *obj = TheGameLogic->findObjectByID( m_dirty[ i ] );
+			PartitionData *pd = obj ? obj->friend_getPartitionData() : nullptr;
+			if( pd && m_dirtyCells[ i ] != 0 && inCells.count( m_dirty[ i ] ) == 0 )
+				pd->removeAllTouchedCells();
+		}
 		std::vector< CellAndObjectIntersection * > now, order;
 		for( size_t i = 0; i < m_cellOrder.size(); ++i )
 		{
@@ -1660,12 +2156,17 @@ void NativeSaveState::afterLoadPartition()
 	for( size_t i = m_dirty.size(); i-- > 0; )
 	{
 		Object *obj = TheGameLogic->findObjectByID( m_dirty[ i ] );
-		if( obj && obj->friend_getPartitionData() )
-			obj->friend_getPartitionData()->makeDirty( m_dirtyCells[ i ] != 0 );
+		PartitionData *pd = obj ? obj->friend_getPartitionData() : nullptr;
+		if( pd == nullptr )
+			continue;
+		if( m_dirtyLastCells.size() == m_dirty.size() )
+			pd->m_lastCell = ThePartitionManager->getCellAt( m_dirtyLastCells[ i ].first, m_dirtyLastCells[ i ].second );
+		pd->makeDirty( m_dirtyCells[ i ] != 0 );
 	}
 	m_cellOrder.clear();
 	m_dirty.clear();
 	m_dirtyCells.clear();
+	m_dirtyLastCells.clear();
 }
 
 // The pathfinder's ground cells as saved: their type, pinched bit and obstacle
@@ -1745,4 +2246,323 @@ void NativeSaveState::clear()
 		if( m_loaded && m_groups[ i ].groundPath )
 			deleteInstance( m_groups[ i ].groundPath );
 	m_groups.clear();
+	m_hasV2 = FALSE;
+	m_zonesSaved = FALSE;
+	m_zoneTableValues.clear();
+	m_blockZones.clear();
+	m_cellZones.clear();
+	m_layerZones.clear();
+	m_layerCellZones.clear();
+	m_layerStates.clear();
+}
+
+// ------------------------------------------------------------------------------------------------
+// Version 2 (batch 46b)
+// ------------------------------------------------------------------------------------------------
+
+// The six equivalency tables of the zone manager.
+zoneStorageType **NativeSaveState::zoneTables( PathfindZoneManager &zm, Int n )
+{
+	zoneStorageType **const tables[ 6 ] = { &zm.m_groundCliffZones, &zm.m_groundWaterZones, &zm.m_groundRubbleZones,
+		&zm.m_terrainZones, &zm.m_crusherZones, &zm.m_hierarchicalZones };
+	return tables[ n ];
+}
+
+void NativeSaveState::collectV2()
+{
+	m_hasV2 = TRUE;
+	Pathfinder *pathfinder = TheAI->pathfinder();
+	m_ignoreObstacleID = pathfinder->m_ignoreObstacleID;
+	m_logicalExtent = pathfinder->m_logicalExtent;
+
+	m_layerStates.assign( 2 * ( LAYER_LAST - LAYER_GROUND ), 0 );
+	for( Int layer = LAYER_GROUND + 1; layer <= LAYER_LAST; ++layer )
+		if( pathfinder->m_layers[ layer ].isDestroyed() )
+			m_layerStates[ 2 * ( layer - LAYER_GROUND - 1 ) ] |= 1;
+	for( Bridge *bridge = TheTerrainLogic->getFirstBridge(); bridge; bridge = bridge->getNext() )
+	{
+		const Int layer = bridge->getLayer();
+		if( layer <= LAYER_GROUND || layer > LAYER_LAST )
+			continue;
+		const BridgeInfo *info = bridge->peekBridgeInfo();
+		UnsignedByte *state = &m_layerStates[ 2 * ( layer - LAYER_GROUND - 1 ) ];
+		state[ 0 ] |= (UnsignedByte)( 2 | ( info->damageStateChanged ? 4 : 0 ) );
+		state[ 1 ] = (UnsignedByte)info->curDamageState;
+	}
+
+	PathfindZoneManager &zm = pathfinder->m_zoneManager;
+	m_zonesSaved = TRUE;
+	m_zoneMax = zm.m_maxZone;
+	m_zoneTables = zm.m_groundCliffZones != nullptr && zm.m_zonesAllocated >= zm.m_maxZone;
+	m_zoneTableValues.clear();
+	if( m_zoneTables )
+		for( Int t = 0; t < 6; ++t )
+			for( Int i = 0; i < m_zoneMax; ++i )
+				m_zoneTableValues.push_back( ( *zoneTables( zm, t ) )[ i ] );
+	m_zoneBlocksX = zm.m_zoneBlocks ? zm.m_zoneBlockExtent.x : 0;
+	m_zoneBlocksY = zm.m_zoneBlocks ? zm.m_zoneBlockExtent.y : 0;
+	m_blockZones.clear();
+	for( Int bx = 0; bx < m_zoneBlocksX; ++bx )
+		for( Int by = 0; by < m_zoneBlocksY; ++by )
+		{
+			const ZoneBlock &b = zm.m_zoneBlocks[ bx ][ by ];
+			BlockZones z;
+			z.first = b.m_firstZone;
+			z.count = b.m_numZones;
+			z.flags = (UnsignedByte)( ( b.m_interactsWithBridge ? 1 : 0 ) | ( b.m_markedPassable ? 2 : 0 ) );
+			if( b.m_numZones > 1 && b.m_groundCliffZones != nullptr && b.m_zonesAllocated >= b.m_numZones )
+			{
+				z.flags |= 4;
+				const zoneStorageType *const tables[ 4 ] = { b.m_groundCliffZones, b.m_groundWaterZones, b.m_groundRubbleZones, b.m_crusherZones };
+				for( Int t = 0; t < 4; ++t )
+					for( Int i = 0; i < b.m_numZones; ++i )
+						z.tables.push_back( tables[ t ][ i ] );
+			}
+			m_blockZones.push_back( z );
+		}
+	m_cellZones.clear();
+	for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
+		for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
+			m_cellZones.push_back( pathfinder->m_map[ x ][ y ].getZone() );
+	m_layerZones.clear();
+	m_layerCellZones.clear();
+	for( Int layer = LAYER_GROUND + 1; layer <= LAYER_LAST; ++layer )
+	{
+		m_layerZones.push_back( pathfinder->m_layers[ layer ].getZone() );
+		for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
+			for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
+			{
+				const PathfindCell *cell = pathCell( pathfinder, layer, x, y );
+				if( cell )
+					m_layerCellZones.push_back( cell->getZone() );
+			}
+	}
+}
+
+// Zone values run-length coded (a count of 1-255 and a value each run): most of
+// a map is a few large zones.
+void NativeSaveState::xferZoneRuns( Xfer *x, std::vector< UnsignedShort > &values, Int expected )
+{
+	std::vector< UnsignedByte > lengths;
+	std::vector< UnsignedShort > runs;
+	if( x->getXferMode() == XFER_SAVE )
+		for( size_t i = 0; i < values.size(); )
+		{
+			size_t n = 1;
+			while( i + n < values.size() && n < 255 && values[ i + n ] == values[ i ] )
+				++n;
+			lengths.push_back( (UnsignedByte)n );
+			runs.push_back( values[ i ] );
+			i += n;
+		}
+	Int count = (Int)runs.size();
+	x->xferInt( &count );
+	checkCount( x, count, 3 );
+	if( count > expected )
+		throw SC_INVALID_DATA;
+	lengths.resize( count );
+	runs.resize( count );
+	for( Int i = 0; i < count; ++i )
+	{
+		x->xferUnsignedByte( &lengths[ i ] );
+		x->xferUnsignedShort( &runs[ i ] );
+	}
+	if( x->getXferMode() == XFER_SAVE )
+		return;
+	values.clear();
+	for( Int i = 0; i < count; ++i )
+	{
+		if( lengths[ i ] == 0 || (Int)( values.size() + lengths[ i ] ) > expected )
+			throw SC_INVALID_DATA;
+		values.insert( values.end(), lengths[ i ], runs[ i ] );
+	}
+	if( (Int)values.size() != expected )
+		throw SC_INVALID_DATA;
+}
+
+void NativeSaveState::xferV2( Xfer *x )
+{
+	const Bool saving = x->getXferMode() == XFER_SAVE;
+	x->xferObjectID( &m_ignoreObstacleID );
+	x->xferInt( &m_logicalExtent.lo.x );
+	x->xferInt( &m_logicalExtent.lo.y );
+	x->xferInt( &m_logicalExtent.hi.x );
+	x->xferInt( &m_logicalExtent.hi.y );
+	Int count = (Int)m_layerStates.size();
+	x->xferInt( &count );
+	if( count != 2 * ( LAYER_LAST - LAYER_GROUND ) )
+		throw SC_INVALID_DATA;
+	m_layerStates.resize( count );
+	for( Int i = 0; i < count; ++i )
+		x->xferUnsignedByte( &m_layerStates[ i ] );
+	for( Int i = 1; i < count; i += 2 )
+		if( m_layerStates[ i ] >= BODYDAMAGETYPE_COUNT )
+			throw SC_INVALID_DATA;
+	x->xferBool( &m_zonesSaved );
+	if( m_zonesSaved )
+	{
+		x->xferUnsignedShort( &m_zoneMax );
+		x->xferBool( &m_zoneTables );
+		count = m_zoneTables ? 6 * m_zoneMax : 0;
+		checkCount( x, count, 2 );
+		m_zoneTableValues.resize( count );
+		for( Int i = 0; i < count; ++i )
+			x->xferUnsignedShort( &m_zoneTableValues[ i ] );
+		x->xferInt( &m_zoneBlocksX );
+		x->xferInt( &m_zoneBlocksY );
+		if( m_zoneBlocksX < 0 || m_zoneBlocksY < 0 || ( m_zoneBlocksX > 0 && m_zoneBlocksY > 0x7fffffff / m_zoneBlocksX ) )
+			throw SC_INVALID_DATA;
+		count = m_zoneBlocksX * m_zoneBlocksY;
+		checkCount( x, count, 5 );
+		m_blockZones.resize( count );
+		for( Int i = 0; i < count; ++i )
+		{
+			BlockZones &z = m_blockZones[ i ];
+			x->xferUnsignedShort( &z.first );
+			x->xferUnsignedShort( &z.count );
+			x->xferUnsignedByte( &z.flags );
+			const Int values = ( z.flags & 4 ) ? 4 * z.count : 0;
+			checkCount( x, values, 2 );
+			z.tables.resize( values );
+			for( Int k = 0; k < values; ++k )
+				x->xferUnsignedShort( &z.tables[ k ] );
+		}
+		count = (Int)m_cellZones.size();
+		x->xferInt( &count );
+		if( count != m_mapCells )
+			throw SC_INVALID_DATA;
+		xferZoneRuns( x, m_cellZones, count );
+		count = (Int)m_layerZones.size();
+		x->xferInt( &count );
+		if( count < 0 || count > LAYER_LAST )
+			throw SC_INVALID_DATA;
+		m_layerZones.resize( count );
+		for( Int i = 0; i < count; ++i )
+			x->xferInt( &m_layerZones[ i ] );
+		count = (Int)m_layerCellZones.size();
+		x->xferInt( &count );
+		if( count < 0 || count > LAYER_LAST * m_mapCells )
+			throw SC_INVALID_DATA;
+		xferZoneRuns( x, m_layerCellZones, count );
+	}
+	if( !saving )
+		m_hasV2 = TRUE;
+}
+
+// The zones as saved, or FALSE (nothing changed) when they do not fit this map.
+Bool NativeSaveState::restoreZones( Pathfinder *pathfinder )
+{
+	PathfindZoneManager &zm = pathfinder->m_zoneManager;
+	if( !m_zonesSaved || (Int)m_cellZones.size() != m_mapCells || m_layerZones.size() != (size_t)( LAYER_LAST - LAYER_GROUND ) )
+		return FALSE;
+	const Int cells = ( pathfinder->m_extent.hi.x - pathfinder->m_extent.lo.x + 1 ) * ( pathfinder->m_extent.hi.y - pathfinder->m_extent.lo.y + 1 );
+	if( cells != m_mapCells )
+		return FALSE;
+	if( zm.m_zoneBlocks == nullptr ? m_zoneBlocksX * m_zoneBlocksY != 0 :
+			zm.m_zoneBlockExtent.x != m_zoneBlocksX || zm.m_zoneBlockExtent.y != m_zoneBlocksY )
+		return FALSE;
+	size_t layerCells = 0;
+	for( Int layer = LAYER_GROUND + 1; layer <= LAYER_LAST; ++layer )
+		for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
+			for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
+				if( pathCell( pathfinder, layer, x, y ) )
+					++layerCells;
+	if( layerCells != m_layerCellZones.size() )
+		return FALSE;
+	// The zones index the tables: each must be in them (a block's own zones
+	// in its range, which its tables cover).
+	const Int limit = m_zoneTables ? m_zoneMax : 0x4000;
+	for( size_t i = 0; i < m_cellZones.size(); ++i )
+		if( m_cellZones[ i ] >= limit && m_cellZones[ i ] != 0 )
+			return FALSE;
+	for( size_t i = 0; i < m_layerCellZones.size(); ++i )
+		if( m_layerCellZones[ i ] >= limit && m_layerCellZones[ i ] != 0 )
+			return FALSE;
+	for( size_t i = 0; i < m_zoneTableValues.size(); ++i )
+		if( m_zoneTableValues[ i ] >= limit && m_zoneTableValues[ i ] != 0 )
+			return FALSE;
+
+	zm.m_maxZone = m_zoneMax;
+	if( m_zoneTables )
+	{
+		zm.allocateZones();
+		for( Int t = 0; t < 6; ++t )
+		{
+			zoneStorageType *table = *zoneTables( zm, t );
+			for( Int i = 0; i < zm.m_zonesAllocated; ++i )
+				table[ i ] = i < m_zoneMax ? m_zoneTableValues[ t * m_zoneMax + i ] : (zoneStorageType)i;
+		}
+	}
+	size_t k = 0;
+	for( Int bx = 0; bx < m_zoneBlocksX; ++bx )
+		for( Int by = 0; by < m_zoneBlocksY; ++by, ++k )
+		{
+			ZoneBlock &b = zm.m_zoneBlocks[ bx ][ by ];
+			const BlockZones &z = m_blockZones[ k ];
+			b.m_firstZone = z.first;
+			b.m_numZones = z.count;
+			b.m_interactsWithBridge = ( z.flags & 1 ) != 0;
+			b.m_markedPassable = ( z.flags & 2 ) != 0;
+			if( ( z.flags & 4 ) == 0 || z.count < 2 )
+				continue;
+			b.allocateZones();
+			zoneStorageType *const tables[ 4 ] = { b.m_groundCliffZones, b.m_groundWaterZones, b.m_groundRubbleZones, b.m_crusherZones };
+			for( Int t = 0; t < 4; ++t )
+				for( Int i = 0; i < b.m_zonesAllocated; ++i )
+					tables[ t ][ i ] = i < z.count ? z.tables[ t * z.count + i ] : (zoneStorageType)( i + z.first );
+		}
+	size_t index = 0;
+	for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
+		for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
+			pathfinder->m_map[ x ][ y ].setZone( m_cellZones[ index++ ] );
+	index = 0;
+	for( Int layer = LAYER_GROUND + 1; layer <= LAYER_LAST; ++layer )
+	{
+		pathfinder->m_layers[ layer ].setZone( m_layerZones[ layer - LAYER_GROUND - 1 ] );
+		for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
+			for( Int y = pathfinder->m_extent.lo.y; y <= pathfinder->m_extent.hi.y; ++y )
+				if( PathfindCell *cell = pathCell( pathfinder, layer, x, y ) )
+					cell->setZone( m_layerCellZones[ index++ ] );
+	}
+	return TRUE;
+}
+
+// The bridges' damage as saved, before the zones (their cells count by it): a
+// destroyed layer's cells made impassable (PathfindLayer::setDestroyed, as
+// Pathfinder::changeBridgeState did), and each bridge's last seen damage state
+// (Bridge::updateDamageState), so neither the break nor its kills fire again.
+void NativeSaveState::restoreBridges( Pathfinder *pathfinder )
+{
+	if( m_layerStates.size() != (size_t)( 2 * ( LAYER_LAST - LAYER_GROUND ) ) )
+		return;
+	for( Int layer = LAYER_GROUND + 1; layer <= LAYER_LAST; ++layer )
+	{
+		PathfindLayer &l = pathfinder->m_layers[ layer ];
+		const Bool destroyed = ( m_layerStates[ 2 * ( layer - LAYER_GROUND - 1 ) ] & 1 ) != 0;
+		if( !l.isUnused() && l.isDestroyed() != destroyed )
+			l.setDestroyed( destroyed );
+	}
+	for( Bridge *bridge = TheTerrainLogic->getFirstBridge(); bridge; bridge = bridge->getNext() )
+	{
+		const Int layer = bridge->getLayer();
+		if( layer <= LAYER_GROUND || layer > LAYER_LAST )
+			continue;
+		const UnsignedByte *state = &m_layerStates[ 2 * ( layer - LAYER_GROUND - 1 ) ];
+		if( ( state[ 0 ] & 2 ) == 0 )
+			continue;
+		BridgeInfo *info = const_cast< BridgeInfo * >( bridge->peekBridgeInfo() );
+		info->curDamageState = (BodyDamageType)state[ 1 ];
+		info->damageStateChanged = ( state[ 0 ] & 4 ) != 0;
+	}
+}
+
+// The rest of version 2's state, after the zones (loadPostProcess).
+void NativeSaveState::restoreV2()
+{
+	// The obstacle the pathfinder ignores (set by slowDoesPathExist and kept by
+	// findPath for an airfield's parked units; in the logic CRC).
+	TheAI->pathfinder()->m_ignoreObstacleID = m_ignoreObstacleID;
+
+	// The active area's cells, as the last path queue before the save set them.
+	TheAI->pathfinder()->m_logicalExtent = m_logicalExtent;
 }

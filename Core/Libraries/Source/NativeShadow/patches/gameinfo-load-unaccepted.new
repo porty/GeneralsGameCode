@@ -1,0 +1,1 @@
+			if (isAccepted) m_slot[slot]->setAccept(); else { struct NativeSlot : GameSlot { static Bool GameSlot::*accepted() { return &NativeSlot::m_isAccepted; } }; m_slot[slot]->*NativeSlot::accepted() = FALSE; } // native shadow: setState accepts every slot but a player's, and the load put back only an accepted flag (a challenge game's slots were saved not accepted)

@@ -645,11 +645,84 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_clientinclude GameClient.h 1 gameclient-native-save-friend)
  list(APPEND rts_shadow_device_dir_map "${rts_shadow_game}/Include|${rts_shadow_root}/${game}/GameEngineInclude")
 endforeach()
+# Batch 46b (review of batch 46): more of what a load lost or redid, each
+# through the side channel (its fields gated on the native block's version 2,
+# rtsNativeSideXferSince: a version 1 block does not have them) or patched not
+# to run while a load runs. AIGuard.cpp's and Zero Hour's AIGuardRetaliate.cpp's
+# return states saved their scan frame only, not their move-to base (the goal,
+# the path request: after a load the unit asked for a path to (0,0,0));
+# ScriptEngine.cpp saved only the head of each team's or object's chain of
+# sequential scripts (m_nextScriptInSequence: the scripts queued behind it
+# vanished); the containers that make their payload as the object is made
+# (Zero Hour's OverlordContain.cpp and HelixContain.cpp, GarrisonContain.cpp's
+# initial roster and MobNexusContain.cpp's payload) made it again under every
+# load, beside the saved one (a second Avenger turret); DumbProjectileBehavior.cpp
+# dropped the launcher's weapon bonus its shell detonates with
+# (m_extraBonusFlags, no version saves it); Path.cpp dropped computePointOnPath's
+# cache and the flight path's recent start; Zero Hour's
+# GenerateMinefieldBehavior.cpp is an update module whose xfer extends
+# BehaviorModule's, so its wake frame was never saved; PropagandaTowerBehavior.cpp
+# put each loaded inside-list entry at the head (the list came back reversed);
+# ParkingPlaceBehavior.cpp built an airfield's parking info as the load began,
+# though the save had not built it yet (it is built lazily, and the later
+# build sets the doors not held); Player.cpp's power brown-out edges fired as a
+# load added each object's energy in turn (consumers before their power), and
+# paused and unpaused the special powers, overwriting their saved pause frame
+# and percent (the save holds the radar and disabled states the edges set);
+# Zero Hour's SpectreGunshipUpdate.cpp read a version 1 save's decals raw, at
+# this build's size of the struct (24 bytes, the file has 12: the rest of the
+# object was read off by 12 for each); JetAIUpdate.cpp's takeoff and landing
+# state saved only its path-following base, so a load left the lift and speed
+# its onEnter took (a jet on the runway climbs by that lift) as the pool gave
+# them; GameState.cpp's load emptied a map name it could not place (a challenge
+# game's "nomap"), which its save had kept; AIStates.cpp's attack move saved
+# no command source to restore when its attack ends (m_commandSrc, which the
+# constructor does not set: after a load a Red Guard's AI capture took the
+# pool's value, a player's command, and stopped); SpecialPowerModule.cpp's load
+# post-process added a superweapon timer for the object's controlling player
+# beside the ones InGameUI::xfer had put back as saved (a second timer for a
+# command center that had changed sides); Team.cpp's prototype kept its own
+# copies of its generic scripts, which all its teams evaluate, out of the
+# save (their conditions' caches: after a load a condition whose cached value
+# had stood was evaluated anew, and a team's script ran a frame early or late).
+# Friends of the native block also: WeaponSet.h (a reskinned object's weapon
+# set, which the load looks up through the template it was parsed in: the next
+# weapon set update saw another set and rebuilt the weapons) and, in Core's
+# Pathfinder, ZoneBlock.h (the zones, saved as they were: pending zones were
+# calculated at once by a load), and AIStateMachine.h (an AI machine's move
+# states other than its current one: AIFollowPathState::onEnter asks for its
+# first path before it sets whether that path's goal is adjusted, so it took
+# the flag its last entry left; after a load, the constructor's).
+foreach(game zh generals)
+ rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-return-base)
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 side-attackmove-command-source)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-generic-scripts)
+ rts_shadow_patch(${game}_specialpower SpecialPowerModule.cpp 1 specialpower-load-ui-saved)
+ rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 seqscript-side-chain)
+ rts_shadow_patch(${game}_contain GarrisonContain.cpp 1 payload-load-garrison)
+ rts_shadow_patch(${game}_contain MobNexusContain.cpp 1 payload-load-mobnexus)
+ rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 side-dumbprojectile-bonus)
+ rts_shadow_patch(${game}_objectbehavior PropagandaTowerBehavior.cpp 1 propaganda-inside-order)
+ rts_shadow_patch(${game}_objectbehavior ParkingPlaceBehavior.cpp 1 parking-load-lazy-info)
+ rts_shadow_patch(${game}_rts Player.cpp 1 brownout-load-quiet)
+ rts_shadow_patch(${game}_aiupdate JetAIUpdate.cpp 1 side-jet-takeoff-lift)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-portable-bare-name)
+ rts_shadow_patch(${game}_logicinclude WeaponSet.h 1 weaponset-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude AIStateMachine.h 1 aimove-native-save-friend)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_ai AIGuardRetaliate.cpp 1 guard-return-base)
+  rts_shadow_patch(${game}_contain OverlordContain.cpp 1 payload-load-overlord)
+  rts_shadow_patch(${game}_contain HelixContain.cpp 1 payload-load-helix)
+  rts_shadow_patch(${game}_objectbehavior GenerateMinefieldBehavior.cpp 1 minefield-side-wake)
+  rts_shadow_patch(${game}_objectupdate SpectreGunshipUpdate.cpp 1 spectre-v1-decal-skip)
+ endif()
+endforeach()
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".
 rts_shadow_dir(core_pathfinderinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic/Pathfinder" "${rts_shadow_root}/core/GameEngineInclude/GameLogic/Pathfinder")
 rts_shadow_patch(core_pathfinderinclude PathfindCell.h 1 pathfindcell-native-save-friend)
 rts_shadow_patch(core_pathfinderinclude PathfindZoneManager.h 1 zonemanager-native-save-friend)
 rts_shadow_patch(core_pathfinderinclude PathfindCellInfo.h 1 pathfindcellinfo-native-save-friend)
+rts_shadow_patch(core_pathfinderinclude ZoneBlock.h 1 zoneblock-native-save-friend)
 rts_shadow_dir(core_logicinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic" "${rts_shadow_root}/core/GameEngineInclude/GameLogic")
 rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
 list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
@@ -660,6 +733,12 @@ rts_shadow_append(core_common RandomValue.cpp randomvalue)
 # two saves of one state are the same bytes (an ASan build's stack differed).
 rts_shadow_dir(core_pathfinder "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/AI/Pathfinder" "${rts_shadow_root}/core/GameEngineLogicPathfinder")
 rts_shadow_patch(core_pathfinder Path.cpp 1 path-obsolete-zero)
+rts_shadow_patch(core_pathfinder Path.cpp 1 path-side-cpop)
+# Batch 46b: SkirmishGameInfo::xfer's load put back a slot's accepted flag only
+# when set (GameSlot::setState accepts every slot but a player's: a challenge
+# game's slots, saved not accepted, came back accepted).
+rts_shadow_dir(core_gamenetwork "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameNetwork" "${rts_shadow_root}/core/GameEngineNetwork")
+rts_shadow_patch(core_gamenetwork GameInfo.cpp 1 gameinfo-load-unaccepted)
 
 # Include directories that reach a shadowed directory by a path: the shadow
 # root before them ("WWLib/mempool.h" through WWVegas).

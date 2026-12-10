@@ -1,0 +1,1 @@
+	extern Bool rtsNativeInLoadGame(); if( rtsNativeInLoadGame() ) return; // native shadow: not while a load runs (it adds each object's energy in turn, and the edges paused and unpaused the special powers, overwriting their saved pause frame and percent; the save holds the radar and disabled states the edges set). Everything that changes due to Player's power supply goes in here.

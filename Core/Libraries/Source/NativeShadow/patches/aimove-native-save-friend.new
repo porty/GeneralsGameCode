@@ -1,0 +1,1 @@
+	Bool					m_tryOneMoreRepath; friend void rtsNativeXferIdleMove( class Xfer *, AIInternalMoveToState * ); /* native shadow: the save's native block carries an idle move state's fields (NativeSaveState.cpp) */

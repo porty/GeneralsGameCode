@@ -1,0 +1,2 @@
+		xfer->xferUser( &m_attackAreaDecal, sizeof( RadiusDecal ) );
+		xfer->xferUser( &m_targetingReticleDecal, sizeof( RadiusDecal ) );

@@ -1,0 +1,1 @@
+	extern Bool rtsNativeInLoadGame(); Int count = rtsNativeInLoadGame() ? 0 : self->m_initialRoster.count; // native shadow: none while a load makes the object (the save holds the roster, its own objects)

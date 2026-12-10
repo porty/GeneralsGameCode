@@ -1,0 +1,6 @@
+		; // native shadow: built below, and only when the save had it built (spaces counted): buildInfo is lazy, the saved game had not built it yet, and its later build sets the doors not held
+	}
+
+	// spaces info count and data
+	UnsignedByte spacesCount = m_spaces.size();
+	xfer->xferUnsignedByte( &spacesCount ); if( xfer->getXferMode() == XFER_LOAD && spacesCount != 0 ) buildInfo(); // native shadow: the info as the save had it (see above)

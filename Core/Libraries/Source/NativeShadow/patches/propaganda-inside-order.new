@@ -1,0 +1,2 @@
+			trackerEntry->next = nullptr; { ObjectTracker **tail = &m_insideList; while( *tail ) tail = &( *tail )->next; *tail = trackerEntry; } // native shadow: in the saved order (each entry was put at the head: the list came back reversed)
+			;

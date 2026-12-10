@@ -1,0 +1,1 @@
+		// Empty string represents a failure, either caused by an invalid prefix or a relative path leading outside the base path.

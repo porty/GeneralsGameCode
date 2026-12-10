@@ -1,0 +1,1 @@
+	BehaviorModule::loadPostProcess(); return; // native shadow: InGameUI::xfer put back the saved superweapon timers, each under the player it was added for; the timer added here for the controlling player was a second one when the object had changed sides since (a captured command center)

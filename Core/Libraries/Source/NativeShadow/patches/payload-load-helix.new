@@ -1,0 +1,1 @@
+  extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) HelixContain::createPayload(); // native shadow: not while a load makes the object (the save holds the payload, its own objects; every load made a second one)

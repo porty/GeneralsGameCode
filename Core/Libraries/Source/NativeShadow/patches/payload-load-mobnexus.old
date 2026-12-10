@@ -1,0 +1,1 @@
+	Int count = self->m_initialPayload.count;

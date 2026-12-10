@@ -1,0 +1,2 @@
+		xfer->skip( 12 ); // native shadow: version 1 wrote each RadiusDecal raw, 12 bytes in the 32-bit build that wrote it (two pointers and a Bool; 24 here, which read the rest of the object off by 12 each): skipped, the decals left empty as made (the pointers it read were stale on Windows too)
+		xfer->skip( 12 ); // native shadow: (see above)

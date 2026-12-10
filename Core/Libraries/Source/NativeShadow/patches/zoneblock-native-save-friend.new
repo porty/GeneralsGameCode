@@ -1,0 +1,1 @@
+	Bool					m_markedPassable; friend class NativeSaveState; /* native shadow: the save's native block (NativeSaveState.cpp) */

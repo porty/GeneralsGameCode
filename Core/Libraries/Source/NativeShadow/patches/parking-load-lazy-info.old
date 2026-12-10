@@ -1,0 +1,6 @@
+		buildInfo();
+	}
+
+	// spaces info count and data
+	UnsignedByte spacesCount = m_spaces.size();
+	xfer->xferUnsignedByte( &spacesCount );

@@ -1,0 +1,2 @@
+			trackerEntry->next = m_insideList;
+			m_insideList = trackerEntry;

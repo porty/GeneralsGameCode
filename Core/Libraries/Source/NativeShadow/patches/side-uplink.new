@@ -1,0 +1,3 @@
+	extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); if( Xfer *x2 = rtsNativeSideXfer( xfer, version, 4 ) ) // native shadow: the retail format leaves this out; the save's native block carries it (NativeSaveState.cpp)
+	{
+		m_orbitToTargetLaserRadius.xfer( x2 );

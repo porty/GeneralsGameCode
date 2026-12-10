@@ -1,0 +1,4 @@
+		return AsciiString::TheEmptyString;
+	}
+
+	{ AsciiString tail( prefix.str() + containingBasePath.getLength() ); tail.toLower(); prefix = containingBasePath; prefix.concat( tail ); } // native shadow: the part below the base directory lowercased only (the base is a real, case-sensitive path: GameStateMap's isInSaveDirectory refused the lowercased one)

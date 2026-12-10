@@ -1,0 +1,1 @@
+	TeamID m_uniqueTeamID;											///< used to assign unique team ids to each team instance

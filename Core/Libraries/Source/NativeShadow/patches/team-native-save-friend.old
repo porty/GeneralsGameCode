@@ -1,0 +1,1 @@
+	Bool					m_enteredOrExited;  ///< True if a team member entered or exited a trigger area this frame.

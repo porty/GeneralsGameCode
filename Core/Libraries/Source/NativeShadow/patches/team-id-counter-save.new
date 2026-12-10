@@ -1,0 +1,1 @@
+	xfer->xferUser( &m_uniqueTeamID, sizeof( TeamID ) ); s_nativeLoadedTeamID = m_uniqueTeamID; // native shadow: the teams the load makes advance the counter

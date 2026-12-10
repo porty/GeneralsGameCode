@@ -1,0 +1,2 @@
+	xfer->xferBool(&m_movementComplete);
+	xfer->xferBool(&m_isSafePath); { extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); if( Xfer *x2 = rtsNativeSideXfer( xfer, version, currentVersion + 1 ) ) x2->xferBool(&m_isMoving); } // native shadow: the retail format saves m_isSafePath twice and never m_isMoving (isMoving() reads it); the save's native block carries it

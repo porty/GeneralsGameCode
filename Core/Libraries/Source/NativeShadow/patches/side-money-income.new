@@ -1,0 +1,8 @@
+	extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); Xfer *x2 = rtsNativeSideXfer( xfer, version, 2 ); if (x2 == nullptr) // native shadow: the retail format leaves this out; the save's native block carries it (NativeSaveState.cpp)
+	{
+		setStartingCash(m_money);
+	}
+	else
+	{
+		x2->xferUser(m_incomeBuckets, sizeof(m_incomeBuckets));
+		x2->xferUnsignedInt(&m_currentBucket);

@@ -1,0 +1,1 @@
+	m_supplyCenters.push_back( newCenter->getID() );

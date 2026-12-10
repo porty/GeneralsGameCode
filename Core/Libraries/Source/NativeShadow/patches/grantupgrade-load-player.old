@@ -1,0 +1,1 @@
+				player->addUpgrade( upgradeTemplate, UPGRADE_STATUS_COMPLETE );

@@ -1,0 +1,1 @@
+		const std::map< TeamID, Relationship > rtsSorted( m_map.begin(), m_map.end() ); for( std::map< TeamID, Relationship >::const_iterator teamRelationIt = rtsSorted.begin(); teamRelationIt != rtsSorted.end(); ++teamRelationIt ) // native shadow: in team ID order (a hash map's order is the order it was filled in, which a load changes: the next save's bytes differed)

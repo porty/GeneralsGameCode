@@ -1,0 +1,2 @@
+	m_uniqueTeamID = s_nativeLoadedTeamID; // native shadow: from the counter as saved (TeamFactory::xfer: the last ID handed out); the teams the load made advanced it
+	m_uniqueTeamPrototypeID = 0;

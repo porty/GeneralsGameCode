@@ -1,0 +1,2 @@
+	if( player )
+		player->addPowerBonus(getObject());

@@ -1,0 +1,2 @@
+			UnsignedShort count = 0;
+			for( it = m_priorityMap->begin(); it != m_priorityMap->end(); ++it )

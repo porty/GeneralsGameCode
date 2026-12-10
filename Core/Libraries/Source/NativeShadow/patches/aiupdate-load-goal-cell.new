@@ -1,0 +1,17 @@
+	{ const ICoord2D savedGoal = m_pathfindGoalCell; // native shadow: the goal cell as saved, for a unit at rest too (the load put the goal of a unit at rest at its position, and a moving one's half a cell off the saved cell, which Pathfinder::updateGoal rounds to the next cell for a unit not centred in a cell)
+		m_pathfindGoalCell.x = -1;
+		m_pathfindGoalCell.y = -1;
+		if (savedGoal.x >= 0 && savedGoal.y >= 0) {
+			Coord3D goalPos;
+			goalPos.x = savedGoal.x * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F*0.25f;
+			goalPos.y = savedGoal.y * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F*0.25f;
+			TheAI->pathfinder()->updateGoal(getObject(), &goalPos, getObject()->getDestinationLayer());
+		}
+		if (m_pathfindGoalCell.x != savedGoal.x || m_pathfindGoalCell.y != savedGoal.y)
+			m_pathfindGoalCell = savedGoal; // native shadow: a goal Pathfinder::updateGoal does not take now (no ground movement yet) is kept as saved
+		if (!isMoving()) { const ICoord2D savedCur = m_pathfindCurCell;
+			m_pathfindCurCell.x = -1;
+			m_pathfindCurCell.y = -1;
+			TheAI->pathfinder()->updatePos(getObject(), getObject()->getPosition()); if (m_pathfindCurCell.x == -1 && m_pathfindCurCell.y == -1) m_pathfindCurCell = savedCur; else if (savedCur.x == -1 && savedCur.y == -1) TheAI->pathfinder()->removePos(getObject()); // native shadow: the cell as saved: one Pathfinder::updatePos does not take now (no ground movement yet, or off the map: a unit arriving from the map's edge) is kept, and none stays none (a drone in the air: its locomotor is not known yet)
+		}
+	}

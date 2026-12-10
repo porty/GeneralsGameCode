@@ -1,0 +1,2 @@
+	//Added this function to support the sneak attack (which doesn't call onBuildComplete).
+	extern Bool rtsNativeInLoadGame(); if( ! shouldDoOnBuildComplete() || rtsNativeInLoadGame() ) // native shadow: not while a load creates the object on the neutral team, under a temporary ID (the saved tunnel trackers and m_isCurrentlyRegistered hold this)

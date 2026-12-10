@@ -1,0 +1,1 @@
+	extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) player->addKindOfProductionCostChange(getCostModifierUpgradeModuleData()->m_kindOf,getCostModifierUpgradeModuleData()->m_percentage ); // native shadow: not while a load creates the object on the neutral team (the saved players hold this)

@@ -1,0 +1,4 @@
+	extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); if( Xfer *x2 = rtsNativeSideXfer( xfer, version, 2 ) ) // native shadow: the retail format leaves this out; the save's native block carries it (NativeSaveState.cpp)
+	{
+		x2->xferUser(&m_previousTask, sizeof(m_previousTask));
+		x2->xferUser(&m_previousTaskInfo, sizeof(m_previousTaskInfo));

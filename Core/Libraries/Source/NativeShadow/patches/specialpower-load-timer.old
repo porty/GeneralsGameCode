@@ -1,0 +1,7 @@
+	resolveSpecialPower();
+
+	// Now, if we find that we have just come into being,
+	// but there is already a science granted for our shared superweapon,
+	// lets make sure TheIngameUI knows about our public timer
+	// add this weapon to the UI if it has a public timer for all to see
+	if( m_pausedCount == 0 &&

@@ -1,0 +1,1 @@
+	xfer->xferBool(version >= 3 ? &m_hasPitchLimit : &m_hasDamageWeapon); extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); if( version < 3 ) if( Xfer *x2 = rtsNativeSideXfer( xfer, version, 3 ) ) x2->xferBool( &m_hasPitchLimit ); // native shadow: the retail format leaves this out; the save's native block carries it (NativeSaveState.cpp)

@@ -1,0 +1,2 @@
+	xfer->xferBool(&m_movementComplete);
+	xfer->xferBool(&m_isSafePath);

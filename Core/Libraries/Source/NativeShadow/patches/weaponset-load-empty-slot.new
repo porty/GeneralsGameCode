@@ -1,0 +1,1 @@
+		xfer->xferBool(&hasWeaponInSlot); if (!hasWeaponInSlot && m_weapons[i] != nullptr) { deleteInstance(m_weapons[i]); m_weapons[i] = nullptr; } // native shadow: a slot saved empty is empty after the load (the object's construction may have armed it: a China dozer's mine-clearing weapon)

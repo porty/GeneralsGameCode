@@ -1,0 +1,1 @@
+		DEBUG_LOG(("GameState::xferSaveData() - XFER_SAVE")); { extern void rtsNativeSideBegin( Xfer *, Int ); rtsNativeSideBegin( xfer, which ); } // native shadow: the native block's side channel (NativeSaveState.cpp)

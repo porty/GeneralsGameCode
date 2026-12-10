@@ -1,0 +1,2 @@
+			if( team->getID() >= m_uniqueTeamID )
+				m_uniqueTeamID = team->getID() + 1;

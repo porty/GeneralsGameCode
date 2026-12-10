@@ -1,0 +1,2 @@
+			if( team->getID() > m_uniqueTeamID ) // native shadow: the counter is the last ID handed out (++m_uniqueTeamID); one more skipped an ID after a load
+				m_uniqueTeamID = team->getID();

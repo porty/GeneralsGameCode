@@ -1,0 +1,13 @@
+void AITNGuardAttackAggressorState::xfer( Xfer *xfer )
+{
+  // version
+  XferVersion currentVersion = 1;
+  XferVersion version = currentVersion;
+  xfer->xferVersion( &version, currentVersion );
+
+}
+
+//-------------------------------------------------------------------------------------------------
+void AITNGuardAttackAggressorState::loadPostProcess()
+{
+	onEnter();

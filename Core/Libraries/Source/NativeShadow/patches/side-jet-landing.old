@@ -1,0 +1,3 @@
+	if (version >= 3)
+	{
+		xfer->xferCoord3D(&m_landingPosForHelipadStuff);

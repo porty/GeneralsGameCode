@@ -1,0 +1,1 @@
+				extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) player->addUpgrade( upgradeTemplate, UPGRADE_STATUS_COMPLETE ); // native shadow: not while a load creates the object on the neutral team (the saved players hold this)

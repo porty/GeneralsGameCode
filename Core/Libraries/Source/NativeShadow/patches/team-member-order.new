@@ -1,0 +1,1 @@
+	for( std::list< ObjectID >::reverse_iterator rit = m_xferMemberIDList.rbegin(); rit != m_xferMemberIDList.rend(); ++rit ) { obj = TheGameLogic->findObjectByID( *rit ); removeFrom_TeamMemberList( obj ); prependTo_TeamMemberList( obj ); } // native shadow: the members in their saved order (each object's xfer prepended itself)

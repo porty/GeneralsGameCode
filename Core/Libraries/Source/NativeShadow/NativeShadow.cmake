@@ -432,6 +432,220 @@ foreach(game zh generals)
  list(APPEND rts_shadow_device_dir_map "${rts_shadow_device}|${rts_shadow_root}/${game}/device")
 endforeach()
 
+# Save games (batch 46). GameState.cpp: the save folder's separator (XferSave
+# opens the path with fopen: "Save\\" named a file "Save\\00000000.sav" beside
+# the folder); a portable map path lowercased below its base directory only
+# (the user data directory is a real, case-sensitive path, which
+# FileSystem::isPathInDirectory compares: every load was refused); and the
+# native block, Common/System/SaveGame/NativeSaveState.cpp, registered after
+# the engine's own: the logic state a save does not hold (the random
+# generator, the ID counters, the partition's cells and threat and value
+# maps, the pathfinder's queue), so that a loaded game continues with the
+# CRCs of the game that was saved. A Windows build skips the block as an
+# unknown one. Friends of that block: Object.h, PartitionManager.h (its
+# PartitionData), ScriptEngine.h, GameLogic.h, AI.h (AI and AIGroup), Team.h
+# (Team and TeamFactory), Energy.h, Player.h, GameClient.h and AIPathfind.h,
+# through the include roots.
+# GameLogic.cpp: the control bar's command set overrides and the buildable
+# overrides are saved in name order, Team.cpp's and Player.cpp's relation maps
+# in ID order (hash maps' order, which the load changes, made the files differ).
+# AIUpdate.cpp: a unit's pathfinding goal cell comes back as saved (its load
+# post-process put a unit at rest's goal at its position, and a moving
+# one's half a cell in, which Pathfinder::updateGoal rounds to the next cell
+# for a unit not centred in a cell).
+# WeaponSet.cpp: a slot saved empty is emptied on load (the dozer's
+# construction armed its mine-clearing weapon, which the load kept).
+# Team.cpp: the members in their saved order (each object's xfer prepended
+# itself: the lists came back reversed) and the team ID counter as saved, or
+# the highest ID in use if higher (the post-process made it the highest ID in
+# use plus one, while the counter is the last ID handed out: the next team
+# after a load got another ID).
+# While a load runs (GameState::isInLoadGame), the load creates each object on
+# the neutral team and under a temporary ID (GameLogic::xfer; Object::xfer sets
+# the saved ID and team afterwards, without onCapture), so what an object's
+# creation does for its player went to the neutral player, and what it keeps
+# of its ID is stale (the next objects made get those IDs, as the counter is
+# restored). Not while a load runs: RadarUpgrade.cpp's radar (GrantUpgradeCreate
+# upgraded the object), PowerPlantUpgrade.cpp's power bonus (its load
+# post-process adds it for the owner), CostModifierUpgrade.cpp's cost change,
+# GrantScienceUpgrade.cpp's science, GrantUpgradeCreate.cpp's player upgrade
+# and its academy record, TunnelContain.cpp's tunnel registration (Zero Hour),
+# SpecialPowerModule.cpp's superweapon timer (the load post-process adds it for
+# the owner) and ResourceGatheringManager.cpp's supply lists; the saved players
+# hold the rest. MissileLauncherBuildingUpdate.cpp: its sound follows the
+# object's saved ID after a load.
+# RandomValue.cpp: the logic generator's state for the native block.
+# The side channel: RETAIL_COMPATIBLE_XFER_SAVE writes the older versions of
+# some snapshots, which leave logic fields out (the experience tracker's
+# trainable flag, the firing tracker's reload and sound frames, a projectile's
+# flight path step, the poison's and the flame's source, the spawn burst
+# countdown, the uplink's laser radius, the assault transport's new members,
+# the dozer's and worker's previous task and their action state machine, a
+# jet's helipad landing position, a script's next evaluation frame, the
+# turret's state machine, the weapon set's pitch limit, the income buckets).
+# At each such site the field goes, in the same order, to a side channel that
+# the native block carries (rtsNativeSideXfer); the load reads the native block
+# ahead (rtsNativeSideBegin from GameState.cpp). The file itself keeps the
+# retail versions, so a Windows build reads it as before. Through the side
+# channel too, fields that no version of their snapshot saves: AIUpdate.cpp's
+# path timestamp (commented out of AIUpdateInterface::xfer; requestPath waits
+# on it), InactiveBody.cpp's die-called flag (a load ran the die modules again:
+# SlowDeathBehavior::onDie's random draws, the death restarted),
+# HordeUpdate.cpp's true-member flag and refresh frame, AIUpdate.cpp's moving
+# flag (the retail xfer writes m_isSafePath twice and never m_isMoving),
+# AIDock.h's next dock action frame ("you may complete a Action a few frames
+# sooner") and Team.cpp's production condition script copy (its next
+# evaluation frame and its conditions' caches: after a load every AI team's
+# condition was evaluated at once). GameState.cpp, after the load's partition
+# update: each cell's object order and the dirty list as saved (that update
+# would undo both). Friends of the native block also: Weapon.h's WeaponStore
+# (the delayed damage), and in Core's GameLogic/Pathfinder (a subfolder: a
+# shadow directory of its own, before GameLogic's, whose AIPathfind.h includes
+# its shadows) PathfindCell.h, PathfindCellInfo.h and PathfindZoneManager.h
+# (the cells' types, obstacles and units, the zones' next frame).
+# The guard machines (AIGuard.cpp, AITNGuard.cpp, Zero Hour's
+# AIGuardRetaliate.cpp): the inner, outer and attack-aggressor states save a
+# version only and their load post-process entered them again (a new attack,
+# the nemesis taken again, the weapon's shot count reset; the outer state's
+# "AIGuardOuterState onEnter();" declares a function and came back with no
+# attack): their exit conditions and attack (and enter) sub-states go through
+# the side channel, and a load with the native block does not enter them
+# again. AIUpdate.cpp: the blocked state and the bump speed limit ("Not
+# needed - jba"). StateMachine.cpp: an attack machine's states other than the
+# current one (the retail format saves the current state only; the pursue
+# state took its first approach again).
+# PartitionManager.cpp: the partition update that ends a load
+# (gameStatePostProcessLoad) neither runs the shroud's pending unlooks (they
+# belong to the next frame's update: the shroud opened a frame early) nor
+# processes the contact list (the frame's collisions, already applied before
+# the save, applied a second time). OpenContain.cpp: an occupant taken out of
+# the world on load keeps the pathfinding cell it was saved in (in the saved game
+# the container's redeploy put it back on the map; the load only removed it);
+# AIUpdate.cpp likewise for a unit saved off the pathfinder's map, and none
+# for a unit saved without one (a drone). ScoreKeeper.cpp and ScriptEngine.cpp (attack priority
+# sets): maps keyed by pointer saved in name order (the load allocates in
+# another order, and the next save, and the CRC, followed it).
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_game "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine")
+ else()
+  set(rts_shadow_game "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine")
+ endif()
+ rts_shadow_dir(${game}_savegame "${rts_shadow_game}/Source/Common/System/SaveGame" "${rts_shadow_root}/${game}/GameEngineSaveGame")
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-dir)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-map-path-case)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-block)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-save)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-load)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-partition-order)
+ rts_shadow_patch(${game}_object ExperienceTracker.cpp 1 side-experiencetracker)
+ rts_shadow_patch(${game}_object FiringTracker.cpp 1 side-firingtracker)
+ rts_shadow_patch(${game}_object WeaponSet.cpp 1 side-weaponset-pitch)
+ rts_shadow_dir(${game}_objectbehavior "${rts_shadow_game}/Source/GameLogic/Object/Behavior" "${rts_shadow_root}/${game}/GameLogicObjectBehavior")
+ rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 side-dumbprojectile)
+ rts_shadow_patch(${game}_objectbehavior PoisonedBehavior.cpp 1 side-poisoned)
+ rts_shadow_patch(${game}_objectbehavior SpawnBehavior.cpp 1 side-spawn)
+ rts_shadow_patch(${game}_objectupdate FlammableUpdate.cpp 1 side-flammable)
+ rts_shadow_patch(${game}_objectupdate ParticleUplinkCannonUpdate.cpp 1 side-uplink)
+ rts_shadow_dir(${game}_aiupdate "${rts_shadow_game}/Source/GameLogic/Object/Update/AIUpdate" "${rts_shadow_root}/${game}/GameLogicAIUpdate")
+ rts_shadow_patch(${game}_aiupdate AssaultTransportAIUpdate.cpp 1 side-assault-member)
+ rts_shadow_patch(${game}_aiupdate AssaultTransportAIUpdate.cpp 1 side-assault-occupants)
+ rts_shadow_patch(${game}_aiupdate DozerAIUpdate.cpp 1 side-dozer-previous-task)
+ rts_shadow_patch(${game}_aiupdate DozerAIUpdate.cpp 1 side-state-machine)
+ rts_shadow_patch(${game}_aiupdate WorkerAIUpdate.cpp 1 side-dozer-previous-task)
+ rts_shadow_patch(${game}_aiupdate JetAIUpdate.cpp 1 side-jet-landing)
+ rts_shadow_dir(${game}_scriptengine "${rts_shadow_game}/Source/GameLogic/ScriptEngine" "${rts_shadow_root}/${game}/GameLogicScriptEngine")
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 side-script-frame)
+ rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 attackpriority-save-order)
+ rts_shadow_patch(${game}_ai TurretAI.cpp 1 side-state-machine)
+ rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-substates-outer)
+ rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-substates-aggressor)
+ rts_shadow_patch(${game}_ai AITNGuard.cpp 1 guard-substates-tn-inner)
+ rts_shadow_patch(${game}_ai AITNGuard.cpp 1 guard-substates-tn-outer)
+ rts_shadow_patch(${game}_ai AITNGuard.cpp 1 guard-substates-tn-aggressor)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-substates-inner-zh)
+  rts_shadow_patch(${game}_ai AIGuardRetaliate.cpp 1 guard-substates-retaliate-inner)
+  rts_shadow_patch(${game}_ai AIGuardRetaliate.cpp 1 guard-substates-retaliate-outer)
+  rts_shadow_patch(${game}_ai AIGuardRetaliate.cpp 1 guard-substates-retaliate-aggressor)
+ else()
+  rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-substates-inner)
+ endif()
+ rts_shadow_dir(${game}_common "${rts_shadow_game}/Source/Common" "${rts_shadow_root}/${game}/GameEngineCommon")
+ rts_shadow_patch(${game}_common StateMachine.cpp 1 statemachine-side-idle-states)
+ rts_shadow_dir(${game}_specialpower "${rts_shadow_game}/Source/GameLogic/Object/SpecialPower" "${rts_shadow_root}/${game}/GameLogicSpecialPower")
+ rts_shadow_patch(${game}_specialpower SpecialPowerModule.cpp 1 specialpower-load-timer)
+ rts_shadow_dir(${game}_upgrade "${rts_shadow_game}/Source/GameLogic/Object/Upgrade" "${rts_shadow_root}/${game}/GameLogicUpgrade")
+ rts_shadow_patch(${game}_upgrade RadarUpgrade.cpp 1 radarupgrade-load-count)
+ rts_shadow_patch(${game}_upgrade PowerPlantUpgrade.cpp 1 powerplant-load-bonus)
+ rts_shadow_patch(${game}_upgrade CostModifierUpgrade.cpp 1 costmodifier-load)
+ rts_shadow_dir(${game}_create "${rts_shadow_game}/Source/GameLogic/Object/Create" "${rts_shadow_root}/${game}/GameLogicCreate")
+ rts_shadow_patch(${game}_create GrantUpgradeCreate.cpp 1 grantupgrade-load-player)
+ rts_shadow_patch(${game}_objectupdate MissileLauncherBuildingUpdate.cpp 1 missilelauncher-load-sound)
+ rts_shadow_patch(${game}_objectupdate AIUpdate.cpp 1 aiupdate-load-goal-cell)
+ rts_shadow_patch(${game}_objectupdate AIUpdate.cpp 1 aiupdate-side-path-timestamp)
+ rts_shadow_patch(${game}_objectupdate AIUpdate.cpp 1 aiupdate-side-is-moving)
+ rts_shadow_patch(${game}_objectupdate AIUpdate.cpp 1 aiupdate-side-blocked)
+ rts_shadow_patch(${game}_objectupdate HordeUpdate.cpp 1 side-horde)
+ rts_shadow_dir(${game}_logicsystem "${rts_shadow_game}/Source/GameLogic/System" "${rts_shadow_root}/${game}/GameLogicSystem")
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-overrides-order)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-buildable-order)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_upgrade GrantScienceUpgrade.cpp 1 grantscience-load)
+  rts_shadow_patch(${game}_create GrantUpgradeCreate.cpp 1 grantupgrade-load-stats)
+ endif()
+ rts_shadow_dir(${game}_contain "${rts_shadow_game}/Source/GameLogic/Object/Contain" "${rts_shadow_root}/${game}/GameLogicContain")
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_contain TunnelContain.cpp 1 tunnel-load-register)
+ endif()
+ rts_shadow_patch(${game}_contain OpenContain.cpp 1 opencontain-load-pathfind-cell)
+ rts_shadow_dir(${game}_objectbody "${rts_shadow_game}/Source/GameLogic/Object/Body" "${rts_shadow_root}/${game}/GameLogicObjectBody")
+ rts_shadow_patch(${game}_objectbody InactiveBody.cpp 1 inactivebody-die-called)
+ rts_shadow_patch(${game}_object WeaponSet.cpp 1 weaponset-load-empty-slot)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-load-unlook)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-load-no-collide)
+ rts_shadow_dir(${game}_rts "${rts_shadow_game}/Source/Common/RTS" "${rts_shadow_root}/${game}/GameEngineRTS")
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-member-order)
+ rts_shadow_patch(${game}_rts ScoreKeeper.cpp 1 scorekeeper-save-order)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-id-counter-loaded)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-id-counter-save)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-id-counter-keep)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-id-counter-max)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-production-script)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-relation-save-order)
+ rts_shadow_patch(${game}_rts Player.cpp 1 player-relation-save-order)
+ rts_shadow_patch(${game}_rts Money.cpp 1 side-money-income)
+ rts_shadow_patch(${game}_rts ResourceGatheringManager.cpp 1 rgm-center-load)
+ rts_shadow_patch(${game}_rts ResourceGatheringManager.cpp 1 rgm-warehouse-load)
+ rts_shadow_dir(${game}_logicinclude "${rts_shadow_game}/Include/GameLogic" "${rts_shadow_root}/${game}/GameEngineInclude/GameLogic")
+ rts_shadow_patch(${game}_logicinclude Object.h 1 object-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude PartitionManager.h 1 partitiondata-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude Weapon.h 1 weaponstore-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude AIDock.h 1 aidock-side-action-frame)
+ rts_shadow_patch(${game}_logicinclude ScriptEngine.h 1 scriptengine-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude GameLogic.h 1 gamelogic-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude AI.h 1 aigroup-native-save-friend)
+ rts_shadow_patch(${game}_logicinclude AI.h 1 ai-native-save-friend)
+ rts_shadow_dir(${game}_commoninclude "${rts_shadow_game}/Include/Common" "${rts_shadow_root}/${game}/GameEngineInclude/Common")
+ rts_shadow_patch(${game}_commoninclude Team.h 1 team-native-save-friend)
+ rts_shadow_patch(${game}_commoninclude Team.h 1 teamfactory-native-save-friend)
+ rts_shadow_patch(${game}_commoninclude Energy.h 1 energy-native-save-friend)
+ rts_shadow_patch(${game}_commoninclude Player.h 1 player-native-save-friend)
+ rts_shadow_dir(${game}_clientinclude "${rts_shadow_game}/Include/GameClient" "${rts_shadow_root}/${game}/GameEngineInclude/GameClient")
+ rts_shadow_patch(${game}_clientinclude GameClient.h 1 gameclient-native-save-friend)
+ list(APPEND rts_shadow_device_dir_map "${rts_shadow_game}/Include|${rts_shadow_root}/${game}/GameEngineInclude")
+endforeach()
+# Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".
+rts_shadow_dir(core_pathfinderinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic/Pathfinder" "${rts_shadow_root}/core/GameEngineInclude/GameLogic/Pathfinder")
+rts_shadow_patch(core_pathfinderinclude PathfindCell.h 1 pathfindcell-native-save-friend)
+rts_shadow_patch(core_pathfinderinclude PathfindZoneManager.h 1 zonemanager-native-save-friend)
+rts_shadow_patch(core_pathfinderinclude PathfindCellInfo.h 1 pathfindcellinfo-native-save-friend)
+rts_shadow_dir(core_logicinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic" "${rts_shadow_root}/core/GameEngineInclude/GameLogic")
+rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
+list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
+rts_shadow_dir(core_common "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common" "${rts_shadow_root}/core/GameEngineCommon")
+rts_shadow_append(core_common RandomValue.cpp randomvalue)
+
 # Include directories that reach a shadowed directory by a path: the shadow
 # root before them ("WWLib/mempool.h" through WWVegas).
 set(rts_shadow_dir_map "${rts_wwvegas}|${rts_shadow_root}/core")
@@ -531,14 +745,21 @@ foreach(id ${rts_shadow_ids})
    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rts_shadow_patches}/${a}.append")
    string(APPEND text "${more}")
   endforeach()
-  # Includes of the directory's other files: the originals, by absolute path.
+  # Includes of the directory's other files: the originals, by absolute path
+  # (or a subfolder's file's shadow, when an earlier shadow directory made one:
+  # GameLogic/AIPathfind.h's "Pathfinder/PathfindCell.h").
   foreach(q ${rts_inc_${f}})
    if(NOT q IN_LIST closure AND EXISTS "${src}/${q}" AND NOT IS_DIRECTORY "${src}/${q}")
     string(REPLACE "." "\\." pattern "${q}")
-    string(REGEX REPLACE "(#[ \t]*include[ \t]*)\"${pattern}\"" "\\1\"${src}/${q}\"" text "${text}")
+    set(to "${src}/${q}")
+    if(DEFINED "rts_shadow_of_${to}")
+     set(to "${rts_shadow_of_${to}}")
+    endif()
+    string(REGEX REPLACE "(#[ \t]*include[ \t]*)\"${pattern}\"" "\\1\"${to}\"" text "${text}")
    endif()
   endforeach()
   rts_shadow_write("${dst}/${f}" "${text}")
+  set("rts_shadow_of_${src}/${f}" "${dst}/${f}")
   string(APPEND rts_shadow_list "${src}/${f}|${dst}/${f}|")
   if(rts_shadow_${id}_${f}_patches OR rts_shadow_${id}_${f}_appends)
    string(APPEND rts_shadow_list "patched\n")

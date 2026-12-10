@@ -1,0 +1,1 @@
+		player->grantScience( m_scienceType );

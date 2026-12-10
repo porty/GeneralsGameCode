@@ -1,0 +1,7 @@
+	extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); if( Xfer *x2 = rtsNativeSideXfer( xfer, version, 2 ) ) // native shadow: the retail format leaves this out; the save's native block carries it (NativeSaveState.cpp)
+	{
+		// frame to force reload
+		x2->xferUnsignedInt( &m_frameToForceReload );
+
+		// frame to stop looping sound
+		x2->xferUnsignedInt( &m_frameToStopLoopingSound );

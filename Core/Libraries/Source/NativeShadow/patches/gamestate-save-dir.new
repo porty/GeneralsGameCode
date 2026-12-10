@@ -1,0 +1,1 @@
+	tmp.concat("Save/"); // native shadow: the platform's separator (XferSave and the scratch maps open the path with fopen; a backslash named a file "Save\00000000.sav" beside the folder)

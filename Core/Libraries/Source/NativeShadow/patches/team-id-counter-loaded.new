@@ -1,0 +1,1 @@
+static TeamID s_nativeLoadedTeamID = TEAM_ID_INVALID; /* native shadow: the counter as saved, for loadPostProcess */ void TeamFactory::xfer( Xfer *xfer )

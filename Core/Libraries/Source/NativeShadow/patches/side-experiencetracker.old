@@ -1,0 +1,2 @@
+	if (version >= 2)
+		xfer->xferBool(&m_isTrainable);

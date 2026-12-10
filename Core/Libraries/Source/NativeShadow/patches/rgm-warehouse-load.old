@@ -1,0 +1,1 @@
+	m_supplyWarehouses.push_back( newWarehouse->getID() );

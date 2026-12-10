@@ -1,0 +1,3 @@
+	if (version >= 3)
+	{
+		xfer->xferObjectID(&m_poisonSource);

@@ -1,0 +1,1 @@
+			player->getAcademyStats()->recordUpgrade( upgradeTemplate, TRUE );

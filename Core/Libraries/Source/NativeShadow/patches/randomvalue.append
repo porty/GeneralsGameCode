@@ -1,0 +1,17 @@
+
+// Native shadow (batch 46, Common/System/SaveGame/NativeSaveState.cpp): the
+// logic generator's state for the save game's native block, which a save
+// does not otherwise hold.
+void rtsNativeGetLogicRandomState( UnsignedInt state[7] )
+{
+	for( Int i = 0; i < 6; ++i )
+		state[i] = theGameLogicSeed[i];
+	state[6] = theGameLogicBaseSeed;
+}
+
+void rtsNativeSetLogicRandomState( const UnsignedInt state[7] )
+{
+	for( Int i = 0; i < 6; ++i )
+		theGameLogicSeed[i] = state[i];
+	theGameLogicBaseSeed = state[6];
+}

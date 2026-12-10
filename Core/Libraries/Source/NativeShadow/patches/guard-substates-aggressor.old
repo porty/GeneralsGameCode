@@ -1,0 +1,13 @@
+void AIGuardAttackAggressorState::xfer( Xfer *xfer )
+{
+  // version
+  XferVersion currentVersion = 1;
+  XferVersion version = currentVersion;
+  xfer->xferVersion( &version, currentVersion );
+
+}
+
+//-------------------------------------------------------------------------------------------------
+void AIGuardAttackAggressorState::loadPostProcess()
+{
+	onEnter();

@@ -1,0 +1,2 @@
+	//Added this function to support the sneak attack (which doesn't call onBuildComplete).
+	if( ! shouldDoOnBuildComplete() )

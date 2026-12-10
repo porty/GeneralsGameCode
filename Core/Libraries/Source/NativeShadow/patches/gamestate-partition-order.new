@@ -1,0 +1,1 @@
+	ThePartitionManager->update(); { extern void rtsNativeAfterLoadPartition(); rtsNativeAfterLoadPartition(); } // native shadow: each partition cell's object order and the dirty list as saved (NativeSaveState.cpp)

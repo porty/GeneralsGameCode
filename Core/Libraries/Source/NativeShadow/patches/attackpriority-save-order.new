@@ -1,0 +1,2 @@
+			UnsignedShort count = 0; std::multimap< AsciiString, AttackPriorityMap::const_iterator > rtsSorted; for( it = m_priorityMap->begin(); it != m_priorityMap->end(); ++it ) rtsSorted.insert( std::make_pair( it->first->getName(), it ) ); // native shadow: written in template name order (the map's order is its templates' addresses, which a load changes)
+			for( std::multimap< AsciiString, AttackPriorityMap::const_iterator >::const_iterator rtsIt = rtsSorted.begin(); rtsIt != rtsSorted.end() && ( it = rtsIt->second, true ); ++rtsIt )

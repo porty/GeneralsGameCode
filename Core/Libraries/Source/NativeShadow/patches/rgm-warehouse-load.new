@@ -1,0 +1,1 @@
+	extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) m_supplyWarehouses.push_back( newWarehouse->getID() ); // native shadow: not while a load creates the objects (an object has a temporary ID until its xfer; the saved lists hold the right ones)

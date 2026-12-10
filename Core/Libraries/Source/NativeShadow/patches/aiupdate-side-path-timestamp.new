@@ -1,0 +1,1 @@
+	{ extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); if( Xfer *x2 = rtsNativeSideXfer( xfer, version, currentVersion + 1 ) ) x2->xferUnsignedInt(&m_pathTimestamp); } // native shadow: the retail format leaves out the path's age (requestPath waits on it); the save's native block carries it

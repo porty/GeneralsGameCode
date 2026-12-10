@@ -1,0 +1,3 @@
+	if (version >= 2)
+	{
+		StateMachine::xfer(xfer);

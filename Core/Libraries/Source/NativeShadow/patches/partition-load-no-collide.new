@@ -1,0 +1,1 @@
+		extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) ctList.processContactList(); // native shadow: not in the partition update that ends a load (GameState::gameStatePostProcessLoad): the saved frame's collisions already ran (PhysicsBehavior::onCollide's forces were applied twice, collide modules fired twice)

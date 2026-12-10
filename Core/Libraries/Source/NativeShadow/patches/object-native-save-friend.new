@@ -1,0 +1,1 @@
+	SightingInfo	*m_partitionLastValue; friend class NativeSaveState; /* native shadow: the save game's native block (batch 46) */

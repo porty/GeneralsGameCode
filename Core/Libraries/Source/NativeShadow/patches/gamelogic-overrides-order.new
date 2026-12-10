@@ -1,0 +1,1 @@
+			const std::map< AsciiString, ConstCommandButtonPtr > rtsSortedOverrides( m_controlBarOverrides.begin(), m_controlBarOverrides.end() ); for (std::map< AsciiString, ConstCommandButtonPtr >::const_iterator it = rtsSortedOverrides.begin(); it != rtsSortedOverrides.end(); ++it ) // native shadow: in name order (a hash map's order is the order it was filled in, which a load changes)

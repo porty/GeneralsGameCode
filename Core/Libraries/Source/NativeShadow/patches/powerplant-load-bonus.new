@@ -1,0 +1,2 @@
+	extern Bool rtsNativeInLoadGame(); if( player && !rtsNativeInLoadGame() ) // native shadow: not while a load creates the object on the neutral team (the load post-process adds it for the owner)
+		player->addPowerBonus(getObject());

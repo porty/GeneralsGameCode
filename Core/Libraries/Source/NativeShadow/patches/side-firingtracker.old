@@ -1,0 +1,7 @@
+	if( version >= 2 )
+	{
+		// frame to force reload
+		xfer->xferUnsignedInt( &m_frameToForceReload );
+
+		// frame to stop looping sound
+		xfer->xferUnsignedInt( &m_frameToStopLoopingSound );

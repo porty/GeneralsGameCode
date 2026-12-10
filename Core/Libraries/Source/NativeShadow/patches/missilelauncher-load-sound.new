@@ -1,0 +1,1 @@
+	UpdateModule::loadPostProcess(); m_openIdleAudio.setObjectID( getObject()->getID() ); // native shadow: the constructor set the ID the object had while the load created it

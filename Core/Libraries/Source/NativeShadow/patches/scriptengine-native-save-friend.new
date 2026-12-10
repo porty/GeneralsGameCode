@@ -1,0 +1,1 @@
+	UnsignedInt				m_frameObjectCountChanged; friend class NativeSaveState; /* native shadow: the save's native block (NativeSaveState.cpp) */

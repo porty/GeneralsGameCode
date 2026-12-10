@@ -1,0 +1,1 @@
+	addSnapshotBlock( "CHUNK_GhostObject",						TheGhostObjectManager,		SNAPSHOT_SAVELOAD ); { extern Snapshot *rtsNativeSaveState(); addSnapshotBlock( "CHUNK_NativeLogicState", rtsNativeSaveState(), SNAPSHOT_SAVELOAD ); } // native shadow: the logic state the blocks above lack, last (Common/System/SaveGame/NativeSaveState.cpp)

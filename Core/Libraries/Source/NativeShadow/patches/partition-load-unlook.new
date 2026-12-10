@@ -1,0 +1,1 @@
+		extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) processPendingUndoShroudRevealQueue(); // native shadow: not in the load's own partition update (GameState::gameStatePostProcessLoad); the next frame's update undoes what is due, as in the game that was saved

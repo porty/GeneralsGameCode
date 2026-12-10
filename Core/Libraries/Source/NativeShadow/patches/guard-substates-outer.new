@@ -1,0 +1,6 @@
+void AIGuardOuterState::xfer( Xfer *xfer )
+{
+  // version
+  XferVersion currentVersion = 1;
+  XferVersion version = currentVersion;
+  xfer->xferVersion( &version, currentVersion ); { extern Xfer *rtsNativeSideXfer( Xfer *, XferVersion, XferVersion ); extern void rtsNativeXferGuardSubStates( Xfer *, StateMachine *, AttackExitConditionsInterface *, Int *, Coord3D *, Real *, UnsignedInt *, Bool *, AIAttackState **, Bool, AIEnterState ** ); if( Xfer *x2 = rtsNativeSideXfer( xfer, version, currentVersion + 1 ) ) rtsNativeXferGuardSubStates( x2, getMachine(), &m_exitConditions, &m_exitConditions.m_conditionsToConsider, &m_exitConditions.m_center, &m_exitConditions.m_radiusSqr, &m_exitConditions.m_attackGiveUpFrame, nullptr, &m_attackState, FALSE, nullptr ); } // native shadow: the retail format leaves out the state's attack sub-state and its exit conditions; the save's native block carries them (NativeSaveState.cpp)

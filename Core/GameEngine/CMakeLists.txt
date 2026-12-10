@@ -1200,6 +1200,11 @@ if(NOT WIN32 OR RTS_DEBUG_CRC_WORD_DUMP)
     # have them only with RTS_DEBUG_CRC_WORD_DUMP.
     target_sources(corei_gameengine_private INTERFACE Source/Common/System/CRCWordDump.cpp)
 endif()
+if(NOT WIN32)
+    # The save game's native block (batch 46), which NativeShadow's GameState.cpp
+    # registers; a Windows build skips the block when it loads a native save.
+    target_sources(corei_gameengine_private INTERFACE Source/Common/System/SaveGame/NativeSaveState.cpp)
+endif()
 
 target_include_directories(corei_gameengine_private INTERFACE
     Include/Precompiled

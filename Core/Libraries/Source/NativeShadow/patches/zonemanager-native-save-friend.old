@@ -1,0 +1,1 @@
+	UnsignedInt		m_nextFrameToCalculateZones;		///< When should I recalculate, next?.

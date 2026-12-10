@@ -94,6 +94,7 @@ int s_failures = 0;
 std::string s_marker;
 const char *s_blockLibrary = nullptr;
 const unsigned kWatchdog = 2;
+const int kQueueRefused = 3;	///< trap-trace's child: the kernel would not queue its SIGTRAP (batch 45c)
 
 void check(bool ok, const std::string &what)
 {
@@ -264,7 +265,15 @@ void waitByte(int fd)
 		info.si_signo = SIGTRAP;
 		info.si_code = TRAP_TRACE;
 		info.si_pid = getpid();
-		syscall(SYS_rt_tgsigqueueinfo, getpid(), syscall(SYS_gettid), SIGTRAP, &info);
+		// (batch 45c) A refusal is said and ends the child with its own status:
+		// the parent reports it as a skip, not as a report that never came.
+		if (syscall(SYS_rt_tgsigqueueinfo, getpid(), syscall(SYS_gettid), SIGTRAP, &info) != 0)
+		{
+			const int e = errno;
+			std::printf("trap-trace: rt_tgsigqueueinfo refused (errno %d, %s)\n", e, std::strerror(e));
+			std::fflush(stdout);
+			_exit(kQueueRefused);
+		}
 	}
 	else if (mode == "gpf")
 	{
@@ -447,14 +456,18 @@ std::string died(const Outcome &o)
 	return o.hung ? "hung" : o.signaled ? "signal " + std::to_string(o.sig) : "exit " + std::to_string(o.code);
 }
 
-void reported(const std::string &mode, int sig, const char *line)
+void reported(const Outcome &o, const std::string &mode, int sig, const char *line)
 {
-	const Outcome o = run(mode);
 	check(o.signaled && o.sig == sig, mode + ": the process ends with signal " + std::to_string(sig) + " (" + died(o) + ")");
 	check(has(o, line), mode + ": the report says \"" + line + "\"");
 	check(has(o, "probe: return addresses (") && has(o, "probe: backtrace ("), mode + ": the raw return addresses and the backtrace follow");
 	check(o.marker == "SIGNAL " + std::to_string(sig) + " " + w3dnative::signalName(sig) + "\n", mode + ": the marker file says the signal ("
 		+ o.marker + ")");
+}
+
+void reported(const std::string &mode, int sig, const char *line)
+{
+	reported(run(mode), mode, sig, line);
 }
 
 } // namespace
@@ -471,6 +484,32 @@ int main(int argc, char **argv)
 	char cwd[4096];
 	s_marker = std::string(getcwd(cwd, sizeof(cwd)) ? cwd : ".") + "/fatal-signal-marker";
 
+	// (batch 45c) The report names every SIGTRAP code the C library has.
+	{
+		std::string got;
+		bool all = true;
+		const struct { int code; const char *name; } traps[] = {
+			{ TRAP_BRKPT, "TRAP_BRKPT" }, { TRAP_TRACE, "TRAP_TRACE" },
+#ifdef TRAP_BRANCH
+			{ TRAP_BRANCH, "TRAP_BRANCH" },
+#endif
+#ifdef TRAP_HWBKPT
+			{ TRAP_HWBKPT, "TRAP_HWBKPT" },
+#endif
+#ifdef TRAP_UNK
+			{ TRAP_UNK, "TRAP_UNK" },
+#endif
+#ifdef TRAP_PERF
+			{ TRAP_PERF, "TRAP_PERF" },
+#endif
+		};
+		for (const auto &t : traps)
+		{
+			all = all && std::strcmp(w3dnative::signalCodeName(SIGTRAP, t.code), t.name) == 0;
+			got += std::string(" ") + std::to_string(t.code) + "=" + w3dnative::signalCodeName(SIGTRAP, t.code);
+		}
+		check(all && std::strcmp(w3dnative::signalCodeName(SIGTRAP, 99), "") == 0, "the SIGTRAP codes are named:" + got);
+	}
 	reported("abort", SIGABRT, "probe: fatal signal 6 (SIGABRT), si_code -6 (SI_TKILL), raised by the process itself");
 	{
 		const Outcome o = run("pipe-closed");
@@ -526,7 +565,13 @@ int main(int argc, char **argv)
 #endif
 #endif
 	if (emulator.empty())
-		reported("trap-trace", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 2 (TRAP_TRACE) at address 0x");
+	{
+		const Outcome o = run("trap-trace");
+		if (o.exited && o.code == kQueueRefused && has(o, "rt_tgsigqueueinfo refused"))
+			std::printf("skip trap-trace: the kernel refused to queue the SIGTRAP (the child's line above); nothing was raised\n");
+		else
+			reported(o, "trap-trace", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 2 (TRAP_TRACE) at address 0x");
+	}
 #if defined(__x86_64__)
 	{
 		const Outcome o = run("gpf");

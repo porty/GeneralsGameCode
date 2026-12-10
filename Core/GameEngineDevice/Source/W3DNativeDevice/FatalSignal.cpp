@@ -570,7 +570,25 @@ const char *signalCodeName(int sig, int code)
 			: code == FPE_FLTOVF ? "FPE_FLTOVF" : code == FPE_FLTUND ? "FPE_FLTUND" : code == FPE_FLTRES ? "FPE_FLTRES"
 			: code == FPE_FLTINV ? "FPE_FLTINV" : code == FPE_FLTSUB ? "FPE_FLTSUB" : "";
 	case SIGTRAP:
-		return code == TRAP_BRKPT ? "TRAP_BRKPT" : code == TRAP_TRACE ? "TRAP_TRACE" : "";
+		// (batch 45c: every code the kernel gives, where the C library names it)
+		switch (code)
+		{
+		case TRAP_BRKPT: return "TRAP_BRKPT";
+		case TRAP_TRACE: return "TRAP_TRACE";
+#ifdef TRAP_BRANCH
+		case TRAP_BRANCH: return "TRAP_BRANCH";
+#endif
+#ifdef TRAP_HWBKPT
+		case TRAP_HWBKPT: return "TRAP_HWBKPT";
+#endif
+#ifdef TRAP_UNK
+		case TRAP_UNK: return "TRAP_UNK";
+#endif
+#ifdef TRAP_PERF
+		case TRAP_PERF: return "TRAP_PERF";
+#endif
+		default: return "";
+		}
 	default:
 		return "";
 	}

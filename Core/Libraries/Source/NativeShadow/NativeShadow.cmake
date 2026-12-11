@@ -845,6 +845,19 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-machine-side-idle)
  rts_shadow_patch(${game}_ai TurretAI.cpp 1 turretai-side-force-attack)
 endforeach()
+# Batch 46f (the review of batch 46e), native block version 6: the guard mode,
+# which no version saves. AIGuard.cpp: AIGuardMachine::m_guardMode, in the side
+# record of guard-machine-side-idle (AIGuardState::xfer makes a new machine,
+# GUARDMODE_NORMAL; only onEnter set the mode). AIUpdate.cpp: the AI's copy
+# (AIUpdateInterface::m_guardMode), which AIGuardState::onEnter gives the next
+# guard machine. A guard of flying units only (the jets' "guard air") or
+# without pursuit was a normal guard after a load. AITNGuard.cpp's machine is
+# not patched: the only tunnel guard order (a script's) is GUARDMODE_NORMAL,
+# which its load's new machine has.
+foreach(game zh generals)
+ rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-machine-side-mode)
+ rts_shadow_patch(${game}_objectupdate AIUpdate.cpp 1 aiupdate-side-guard-mode)
+endforeach()
 # Generals' DeliverPayloadAIUpdate.cpp (batch 46e, the scenario tests in the
 # GCC ASan tree): a delivered cluster mine's GenerateMinefieldBehavior is found
 # with findUpdateModule, whose cast to UpdateModule is undefined there (Generals'

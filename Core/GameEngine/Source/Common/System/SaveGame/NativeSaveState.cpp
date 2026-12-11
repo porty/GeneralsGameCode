@@ -189,6 +189,13 @@
 // put back after the load's partition update, not only the dirty objects'
 // (flying debris that is not dirty keeps a stale cell in the saved game).
 //
+// Batch 46f (the review of batch 46e), block version 6: the side channel
+// carries the guard mode (rtsNativeXferGuardMode) of a guard machine
+// (AIGuardMachine::m_guardMode, after its idle state) and of the AI
+// (AIUpdateInterface::m_guardMode, which the next guard machine is given).
+// No version saves either: a guard of flying units only or without pursuit
+// came back as a normal guard.
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -387,7 +394,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 5;
+	const XferVersion kBlockVersion = 6;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -3024,6 +3031,19 @@ void rtsNativeXferTeamRef( Xfer *xfer, const void *owner, Team **team )
 			s_teamRefs.push_back( std::make_pair( team, id ) );
 		s_sideLoaded.insert( owner );
 	}
+}
+
+// A guard mode through the side channel (batch 46f, block version 6): a guard
+// machine's (AIGuardMachine::m_guardMode) or the AI's copy of the last guard
+// order's (AIUpdateInterface::m_guardMode). A value that is not a guard mode
+// makes the side channel unreadable, as a boolean that is neither 0 nor 1.
+void rtsNativeXferGuardMode( Xfer *xfer, GuardMode *mode )
+{
+	Int value = (Int)*mode;
+	xfer->xferInt( &value );
+	if( value < (Int)GUARDMODE_NORMAL || value > (Int)GUARDMODE_GUARD_FLYING_UNITS_ONLY )
+		throw XFER_READ_ERROR;
+	*mode = (GuardMode)value;
 }
 
 // TEAM's ID when it is a team now (by address: a deleted one is not read).

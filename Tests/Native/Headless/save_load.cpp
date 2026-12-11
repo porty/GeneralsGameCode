@@ -656,7 +656,7 @@ CrcList slice(const CrcList &crcs, UnsignedInt from, UnsignedInt to)
 	return part;
 }
 
-int s_inGameState = 0;	///< within GameState::saveGame or loadGame (inGameStateCall)
+int s_inGameState = 0;	///< within GameState::saveGame or loadGame, or the save's mapped copy (inGameStateCall)
 
 /// The save file's info and GameState::loadGame, as PopupSaveLoad's doLoadGame
 /// does (from the main menu: prepareNewGame first).
@@ -710,7 +710,12 @@ AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = null
 		return AsciiString::TheEmptyString;
 	}
 	std::printf("saveload: %s: saved %s at logic frame %u\n", what, r.filename.str(), TheGameLogic->getFrame());
+	// The copy that maps the values writes GameState's blocks again, as the
+	// save did (its assertions, a machine with no current state's among them,
+	// are the save's; batch 46e).
+	++s_inGameState;
 	const std::string copy = traceSave(r.filename, map);
+	--s_inGameState;
 	if (map != nullptr)
 	{
 		std::string label = std::string(what) + ": the mapped copy against the save";

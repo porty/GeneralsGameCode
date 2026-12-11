@@ -145,6 +145,7 @@
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/DeliverPayloadAIUpdate.h"
 #include "GameLogic/Module/UpdateModule.h"
 #include "GameClient/Drawable.h"
 #include "GameLogic/Locomotor.h"
@@ -289,6 +290,12 @@ const char *const kRetailAssertions[] = {
 	// Object::doCommandButton (AI scripts, the brutal AI here) for an upgrade the
 	// object already has or that does not apply: the switch breaks out to this.
 	"WARNING: Script doCommandButton for button",
+	// ModuleFactory::newModule's interface check for Zero Hour's LeafletDropBehavior
+	// (EMPUpdate.h, batch 46e: the scenario tests in a debug tree): the module
+	// returns a die interface (getDie) but keeps UpdateModule's interface mask
+	// (MODULEINTERFACE_UPDATE only), so each Leaflet Drop object created asserts.
+	// Upstream code; a Windows debug build asserts the same.
+	"getInterfaceMask bad for MODULE_DIE (LeafletDropBehavior)",
 	// W3DModelDraw's state choice (SparseMatchFinder::findBestInfoSlow, the headless
 	// W3DModelDraw's too) for a structure's rubble while it is still awaiting
 	// construction: the retail ConditionStates of ChinaBunker, AmericaCommandCenter,
@@ -408,18 +415,63 @@ int s_teardownDoorsAssertions = 0;
 // joinTeam (AIPlayer's start of a finished reinforcement) clears the machine
 // and sets no state when no other member of the team has an AI. A Windows
 // debug build asserts the same. Allowed only within GameState's save or load
-// (saveload::inGameStateCall), counted and reported; anywhere else they fail.
+// (saveload::inGameStateCall; since batch 46e also the driver's copy of a save
+// that maps its values, which writes GameState's blocks again), counted and
+// reported; anywhere else they fail.
 const char *const kNoCurrentStateAssertions[] = {
 	"currentState was null on xfer, trying to heal",
 	"using state 999999",
 };
 int s_noCurrentStateAssertions = 0;
+// StateMachine::updateStateMachine for the same machine (batch 46e): once
+// joinTeam leaves an AI machine without a state, every update of the unit
+// asserts "State machine has no current state" (about a thousand in a few
+// hundred frames), in any game, saved or not. Allowed only when the update
+// module GameLogic is running is an AI update whose machine has no current
+// state (statelessAiUpdating), counted and reported; anywhere else it fails.
+const char *const kStatelessUpdateAssertion = "State machine has no current state";
+int s_statelessUpdateAssertions = 0;
+// Generals' DeliverPayloadAIUpdate's DeliveringState approach (batch 46e, the
+// scenario tests in a debug tree): the Artillery Barrage's delivery unit's AI
+// goes idle before it is close enough to its target, and Generals asserts
+// "hmm, bailed from moveto state early" and orders the move again (Zero
+// Hour's copy returns first when the AI is idle: "something outside us has
+// told us to IDLE"). Upstream logic in any game, saved or not; a Windows
+// debug build of Generals asserts the same. Allowed only when the update
+// module GameLogic is running is a DeliverPayloadAIUpdate whose AI is idle
+// (idleDeliveryUpdating), counted and reported; anywhere else it fails.
+const char *const kIdleDeliveryAssertion = "hmm, bailed from moveto state early";
+int s_idleDeliveryAssertions = 0;
+// Weapon::calcProjectileLaunchPosition for a launcher whose retail draw data
+// names no launch bone for the weapon's slot (batch 46e, the scenario tests in
+// a debug tree): Generals' and Zero Hour's GLAInfantryAngryMobMolotov02 throws
+// its PRIMARY weapon (GLAAngryMobMolotovCocktailProjectileWeapon) but its
+// W3DModelDraw names only a SECONDARY WeaponFireFXBone, so no state has a
+// PRIMARY barrel and every throw asserts "ProjectileLaunchPos 0 0 not found!"
+// and launches from the object's origin. The data, not a model the headless
+// loader missed (kNativeGapAssertions); a Windows debug build asserts the same.
+// Allowed only when the update module GameLogic is running belongs to one of
+// these templates (bonelessLauncherUpdating), counted and reported; anywhere
+// else the assertion stays a native gap.
+const char *const kBonelessLaunchAssertion = "ProjectileLaunchPos 0 0 not found!";
+const char *const kBonelessLaunchers[] = { "GLAInfantryAngryMobMolotov02" };
+int s_bonelessLaunchAssertions = 0;
+// StateMachine's re-entrancy guard for Generals' tunnel network guard (batch
+// 46e, the driver's guardtn on rebels still walking into their tunnel; AI
+// scripts give the order the same way): within the order
+// (privateGuardTunnelNetwork's setState) the machine runs inner -> outer ->
+// pick up crate -> return (AIEnterState) -> inner, each ending at once, until
+// the guard fails it. Upstream logic, saved or not; Zero Hour's copy (whose
+// return state also succeeds for a unit already inside, jba 8/24/2003) does
+// not loop in the same scenario. Allowed only while the driver's order runs
+// (saveload::scriptTunnelGuardOrder), counted and reported.
+const char *const kTunnelGuardLoopAssertion = "checkfortransitionsnum is > 20";
+int s_tunnelGuardLoopAssertions = 0;
 const char *const kShellMapAssertions[] = {
 	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
 	"checkfortransitionsnum is > 20",
 	"ReAcquire of existing shroud textures",
 };
-#if defined(RTS_NATIVE_W3D_CLIENT)
 // GameLogic::m_curUpdateModule (private: the update module GameLogic::update
 // is running, whose object's state machine raised the assertion), read
 // through an explicit instantiation (which, unlike any other use, may name a
@@ -434,7 +486,50 @@ template <typename Tag, typename Tag::type Member> struct PrivateMember
 	friend typename Tag::type curUpdateModuleMember(Tag) { return Member; }
 };
 template struct PrivateMember<CurUpdateModuleTag, &GameLogic::m_curUpdateModule>;
-#endif
+// Whether GameLogic is running an AI update whose state machine has no
+// current state (kStatelessUpdateAssertion's cause).
+bool statelessAiUpdating()
+{
+	if (TheGameLogic == nullptr)
+		return false;
+	UpdateModulePtr current = TheGameLogic->*curUpdateModuleMember(CurUpdateModuleTag());
+	const AIUpdateInterface *ai = current ? dynamic_cast<const AIUpdateInterface *>(current) : nullptr;
+	return ai != nullptr && ai->getCurrentStateID() == INVALID_STATE_ID;
+}
+// Whether GameLogic is running a DeliverPayloadAIUpdate whose AI is idle
+// (kIdleDeliveryAssertion's cause).
+bool idleDeliveryUpdating()
+{
+	if (TheGameLogic == nullptr)
+		return false;
+	UpdateModulePtr current = TheGameLogic->*curUpdateModuleMember(CurUpdateModuleTag());
+	const DeliverPayloadAIUpdate *ai = current ? dynamic_cast<const DeliverPayloadAIUpdate *>(current) : nullptr;
+	return ai != nullptr && ai->getAIStateType() == AI_IDLE;
+}
+// ObjectModule::getObject (protected), named through a derived class.
+struct ModuleOwner : ObjectModule
+{
+	static const Object *of(const ObjectModule *module)
+	{
+		const Object *(ObjectModule::*get)() const = &ModuleOwner::getObject;
+		return (module->*get)();
+	}
+};
+// Whether GameLogic is running an update module of an object whose retail
+// draw data names no PRIMARY launch bone (kBonelessLaunchAssertion's cause).
+bool bonelessLauncherUpdating()
+{
+	if (TheGameLogic == nullptr)
+		return false;
+	UpdateModulePtr current = TheGameLogic->*curUpdateModuleMember(CurUpdateModuleTag());
+	const Object *obj = current ? ModuleOwner::of(current) : nullptr;
+	if (obj == nullptr || obj->getTemplate() == nullptr)
+		return false;
+	for (const char *name : kBonelessLaunchers)
+		if (obj->getTemplate()->getName() == name)
+			return true;
+	return false;
+}
 bool s_menuRun = false;
 #if defined(RTS_NATIVE_W3D_CLIENT)
 // w3dframe::allowAssertion's (batch 43b): a test's deliberate failure that
@@ -683,7 +778,15 @@ void crashHandler(const char *message)
 			for (const char *e : kNoCurrentStateAssertions)
 				if (!expected && std::strstr(message, e) != nullptr && saveload::inGameStateCall())
 					expected = true, ++s_noCurrentStateAssertions;
-			for (int g = 0; g < kNativeGapCount; ++g)
+			if (!expected && std::strstr(message, kStatelessUpdateAssertion) != nullptr && statelessAiUpdating())
+				expected = true, ++s_statelessUpdateAssertions;
+			if (!expected && std::strstr(message, kIdleDeliveryAssertion) != nullptr && idleDeliveryUpdating())
+				expected = true, ++s_idleDeliveryAssertions;
+			if (!expected && std::strstr(message, kBonelessLaunchAssertion) != nullptr && bonelessLauncherUpdating())
+				expected = true, ++s_bonelessLaunchAssertions;
+			if (!expected && std::strstr(message, kTunnelGuardLoopAssertion) != nullptr && saveload::scriptTunnelGuardOrder() != nullptr)
+				expected = true, ++s_tunnelGuardLoopAssertions;
+			for (int g = 0; g < kNativeGapCount && !expected; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
 					++s_nativeGapSeen[g];
 			for (const char *e : kNativeGapAssertions)
@@ -3623,6 +3726,18 @@ int main(int argc, char **argv)
 	if (s_noCurrentStateAssertions != 0)
 		std::printf("engine: %d assertion(s) for a state machine with no current state while saving or loading "
 			"(allowed: kNoCurrentStateAssertions)\n", s_noCurrentStateAssertions);
+	if (s_statelessUpdateAssertions != 0)
+		std::printf("engine: %d assertion(s) for an AI update whose state machine has no current state "
+			"(allowed: kStatelessUpdateAssertion)\n", s_statelessUpdateAssertions);
+	if (s_idleDeliveryAssertions != 0)
+		std::printf("engine: %d assertion(s) for a payload delivery whose AI went idle on the way (allowed: kIdleDeliveryAssertion)\n",
+			s_idleDeliveryAssertions);
+	if (s_tunnelGuardLoopAssertions != 0)
+		std::printf("engine: %d assertion(s) for a state machine loop of a unit ordered to guard its tunnel network "
+			"(allowed: the driver's guardtn)\n", s_tunnelGuardLoopAssertions);
+	if (s_bonelessLaunchAssertions != 0)
+		std::printf("engine: %d assertion(s) for a launcher whose retail draw data names no launch bone (allowed: kBonelessLaunchAssertion)\n",
+			s_bonelessLaunchAssertions);
 	if (s_nativeGapAssertions != 0)
 	{
 		// The model bones load natively since batch 14: a gap is a regression.

@@ -25,6 +25,10 @@
 //   enter REFS REF | garrison REFS | evac REFS | exit REFS | hunt REFS | idle REFS | hack REFS
 //   jointeam REFS                       catch up with the team, as a finished reinforcement does
 //   attack|forceattack REFS REF | combatdrop REF REF | dock REFS REF | resume|repair REFS REF
+//   guardobj REFS REF                   guard an object (it may move: the guard follows it)
+//   guardtn REFS                        guard the tunnel network (the REFS inside a tunnel)
+//   minefill N                          every live minefield's detonator history N entries longer
+//                                       (synthetic: object IDs no object has, far off the map)
 //   build TEMPLATE DX DY                the local player's dozer builds
 //   power REF POWER DX DY [optN] | powerobj REF POWER REF [optN] | powernow REF POWER [optN]
 //   science WHO NAME | upgrade REFS NAME | cash WHO N | damage REFS N | sell REFS | say
@@ -50,6 +54,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/ContainModule.h"
+#include "GameLogic/Module/MinefieldBehavior.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
@@ -66,6 +71,8 @@ namespace saveload
 {
 namespace
 {
+
+const Object *s_tunnelGuardOrder = nullptr;	///< scriptTunnelGuardOrder
 
 // GameLogic::m_isInUpdate is private: reached through an explicit
 // instantiation (which may name private members).
@@ -87,6 +94,51 @@ struct InUpdate
 	InUpdate() : m_old(TheGameLogic->*get(InUpdateTag())) { TheGameLogic->*get(InUpdateTag()) = TRUE; }
 	~InUpdate() { TheGameLogic->*get(InUpdateTag()) = m_old; }
 };
+
+// MinefieldBehavior::m_detonators (private, with a private element type):
+// reached through an explicit instantiation, as above (batch 46e: the
+// detonator history's count in the native block, at and past 65535).
+struct DetonatorsTag
+{
+	friend auto detonators(DetonatorsTag);
+};
+template <auto M>
+struct ReachAuto
+{
+	friend auto detonators(DetonatorsTag) { return M; }
+};
+template struct ReachAuto<&MinefieldBehavior::m_detonators>;
+
+// Adds COUNT entries to every live minefield's detonator history: IDs from
+// 0x40000000 on (no object gets one in a game), each where no unit stands.
+// Returns the minefields given them.
+int fillDetonators(int count)
+{
+	int fields = 0;
+	for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+	{
+		if (o->isEffectivelyDead())
+			continue;
+		for (BehaviorModule **b = o->getBehaviorModules(); b && *b; ++b)
+		{
+			MinefieldBehavior *m = dynamic_cast<MinefieldBehavior *>(*b);
+			if (m == nullptr)
+				continue;
+			auto &v = m->*detonators(DetonatorsTag());
+			const size_t from = v.size();
+			v.resize(from + count);
+			for (size_t i = from; i < v.size(); ++i)
+			{
+				v[i].id = (ObjectID)(0x40000000u + i);
+				v[i].where.x = -10000.0f - (Real)(i % 1000);
+				v[i].where.y = -10000.0f - (Real)(i / 1000);
+				v[i].where.z = 0.0f;
+			}
+			++fields;
+		}
+	}
+	return fields;
+}
 
 std::vector<ObjectID> s_made;	///< the objects the script made, in order (#N)
 
@@ -252,6 +304,14 @@ bool act(const std::string &line)
 		std::printf("saveload: script: frame %u: #%zu is %s %u, being built\n", TheGameLogic->getFrame(), s_made.size() - 1, a[2].c_str(), (unsigned)o->getID());
 		return true;
 	}
+	if (op == "minefill")
+	{
+		if (a.size() < 3)
+			return fail("too few arguments", line);
+		const int fields = fillDetonators(std::atoi(a[2].c_str()));
+		std::printf("saveload: script: frame %u: %d minefield(s) given %s more detonators\n", TheGameLogic->getFrame(), fields, a[2].c_str());
+		return fields > 0 ? true : fail("no minefield", line);
+	}
 	if (op == "science" || op == "cash")
 	{
 		if (a.size() < 4 || who(a[2]) == nullptr)
@@ -322,7 +382,7 @@ bool act(const std::string &line)
 				ai->aiExit(const_cast<Object *>(o->getContainedBy()), src);
 		}
 		else if (op == "moveto" || op == "enter" || op == "attack" || op == "forceattack" || op == "combatdrop" || op == "dock" ||
-			op == "exit" || op == "resume" || op == "repair")
+			op == "exit" || op == "resume" || op == "repair" || op == "guardobj")
 		{
 			if (a.size() < 4 || ai == nullptr)
 				return fail("too few arguments or no AI", line);
@@ -343,6 +403,8 @@ bool act(const std::string &line)
 				ai->aiForceAttackObject(t[0], NO_MAX_SHOTS_LIMIT, src);
 			else if (op == "dock")
 				ai->aiDock(t[0], src);
+			else if (op == "guardobj")
+				ai->aiGuardObject(t[0], GUARDMODE_NORMAL, src);
 			else if (op == "exit")
 				ai->aiExit(t[0], src);
 			else if (op == "resume")
@@ -387,6 +449,12 @@ bool act(const std::string &line)
 			ai->aiIdle(src);
 		else if (op == "jointeam" && ai)
 			ai->joinTeam(); // AIPlayer's start of a finished reinforcement
+		else if (op == "guardtn" && ai)
+		{
+			s_tunnelGuardOrder = o;
+			ai->aiGuardTunnelNetwork(GUARDMODE_NORMAL, src);
+			s_tunnelGuardOrder = nullptr;
+		}
 		else if (op == "hack" && ai)
 			ai->aiHackInternet(src);
 		else if (op == "damage")
@@ -488,6 +556,11 @@ bool runScriptAction(const ScriptAction &action)
 void sayScriptObjects(const char *when)
 {
 	say(when);
+}
+
+const Object *scriptTunnelGuardOrder()
+{
+	return s_tunnelGuardOrder;
 }
 
 size_t scriptMadeCount()

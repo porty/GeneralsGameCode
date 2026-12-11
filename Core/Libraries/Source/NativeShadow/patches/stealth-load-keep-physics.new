@@ -1,0 +1,1 @@
+			{ extern Bool rtsNativeLastLoadHadBlock(); if( !m_xferRestoreDisguise || !rtsNativeLastLoadHadBlock() ) self->getPhysics()->resetDynamicPhysics(); } // native shadow: not when update() puts a disguise back after a load with the native block (the save holds the physics as they were: the reset stopped a moving bomb truck for a frame)

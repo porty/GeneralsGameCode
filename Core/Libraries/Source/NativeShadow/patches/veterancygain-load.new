@@ -1,0 +1,1 @@
+			extern Bool rtsNativeInLoadGame(); if( !rtsNativeInLoadGame() ) myExp->setMinVeterancyLevel( md->m_startingLevel, false );// sVL can override isTrainable, but this module should not. native shadow: not while a load makes the object (its xfer restores its level and what the level did; the level change gave the veterancy upgrade again, at Elite with its AutoHeal)

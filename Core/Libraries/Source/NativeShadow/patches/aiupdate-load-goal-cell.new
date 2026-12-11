@@ -1,4 +1,4 @@
-	{ const ICoord2D savedGoal = m_pathfindGoalCell; // native shadow: the goal cell as saved, for a unit at rest too (the load put the goal of a unit at rest at its position, and a moving one's half a cell off the saved cell, which Pathfinder::updateGoal rounds to the next cell for a unit not centred in a cell)
+	{ extern Bool rtsNativeLastLoadHadBlock(); if (!rtsNativeLastLoadHadBlock()) { if (!isMoving()) { m_pathfindGoalCell.x = -1; m_pathfindGoalCell.y = -1; TheAI->pathfinder()->updateGoal(getObject(), getObject()->getPosition(), getObject()->getLayer()); m_pathfindCurCell.x = -1; m_pathfindCurCell.y = -1; TheAI->pathfinder()->updatePos(getObject(), getObject()->getPosition()); } else if (m_pathfindGoalCell.x >= 0 && m_pathfindGoalCell.y >= 0) { Coord3D goalPos; goalPos.x = m_pathfindGoalCell.x * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F*0.5f; goalPos.y = m_pathfindGoalCell.y * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F*0.5f; m_pathfindGoalCell.x = -1; m_pathfindGoalCell.y = -1; TheAI->pathfinder()->updateGoal(getObject(), &goalPos, getObject()->getLayer()); } } else { const ICoord2D savedGoal = m_pathfindGoalCell; // native shadow: a save without the native block (a Windows one) as upstream (batch 46d: the cells kept below rely on the block, which restores the cells' units; without it the position's cell stayed marked); with it, the goal cell as saved, for a unit at rest too (the load put the goal of a unit at rest at its position, and a moving one's half a cell off the saved cell, which Pathfinder::updateGoal rounds to the next cell for a unit not centred in a cell)
 		m_pathfindGoalCell.x = -1;
 		m_pathfindGoalCell.y = -1;
 		if (savedGoal.x >= 0 && savedGoal.y >= 0) {
@@ -14,4 +14,4 @@
 			m_pathfindCurCell.y = -1;
 			TheAI->pathfinder()->updatePos(getObject(), getObject()->getPosition()); if (savedCur.x == -1 && savedCur.y == -1) TheAI->pathfinder()->removePos(getObject()); else m_pathfindCurCell = savedCur; // native shadow: the cell as saved: one Pathfinder::updatePos does not take now (no ground movement yet, or off the map: a unit arriving from the map's edge) is kept, as is one the position no longer gives (a unit a container moves, a stinger site's soldier: nothing updated its cell; the native block restores the cells' units as saved), and none stays none (a drone in the air: its locomotor is not known yet)
 		}
-	}
+	} }

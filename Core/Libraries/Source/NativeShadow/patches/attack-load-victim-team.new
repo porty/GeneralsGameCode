@@ -1,0 +1,3 @@
+	extern Bool rtsNativeTakeSideLoaded( const void * ); if (!rtsNativeTakeSideLoaded( this ) && victim) // native shadow: not when the save's native block gave the team (AIAttackState::xfer)
+	{
+		m_victimTeam = victim->getTeam();

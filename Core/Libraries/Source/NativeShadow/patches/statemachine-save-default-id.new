@@ -1,0 +1,1 @@
+	StateID curStateID = getCurrentStateID(); if( xfer->getXferMode() == XFER_SAVE && m_currentState == nullptr ) curStateID = m_defaultStateID; // native shadow: a machine with no current state saves its default state (as its snapshot below, statemachine-save-no-current), not INVALID_STATE_ID, which Generals' internalGetState throws on when loading

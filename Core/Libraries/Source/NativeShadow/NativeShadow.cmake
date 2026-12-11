@@ -780,6 +780,53 @@ foreach(game zh generals)
   rts_shadow_patch(${game}_aiupdate DeliverPayloadAIUpdate.cpp 1 deliverpayload-side-distance)
  endif()
 endforeach()
+# Batch 46d (the reviews of batch 46c), native block version 4: the side
+# channel carries a guard's last position of the object it guards (AIGuard.cpp's
+# AIGuardIdleState::m_guardeePos, which its constructor leaves unset and no
+# version saves: a unit guarding an object walked back to it after a load), an
+# attack's victim team when it began (AIStates.cpp's AIAttackState, the same
+# gap as 46c's TurretAI: its load post-process took the victim's team at the
+# load), and Zero Hour's MOAB's target and whether it was given
+# (SmartBombTargetHomingUpdate.cpp: a falling MOAB stopped homing after a
+# load). VictoryConditions.cpp has no xfer: its defeat and victory state goes
+# in the block (a load announced a player's defeat again, revealed the map
+# and killed the player again; victory-native-save.append). StateMachine.cpp,
+# a machine with no current state (AIUpdateInterface::joinTeam, a finished
+# reinforcement with no teammate that has an AI): Zero Hour's save no longer
+# sets the default state as current (its heal: the first save wrote 999999,
+# the next 0; statemachine-save-no-heal); Generals' save threw (xferSnapshot
+# of null) and now writes the default state, its ID and snapshot (its load
+# throws on Zero Hour's 999999; statemachine-save-default-id,
+# statemachine-save-no-current); a native load gives it none again.
+# StealthUpdate.cpp: the disguise that update() puts back after a load with
+# the native block keeps the physics the save holds (the reset stopped a
+# moving bomb truck for a frame).
+# VeterancyGainCreate.cpp: no start level while a load makes the object (as
+# GrantUpgradeCreate's: the object's xfer restores its level and what the
+# level gave). AIUpdate.cpp's aiupdate-load-goal-cell (batch 46b, 46c) applies
+# only to a load with the native block: a save without it (a Windows one)
+# loads as upstream's (the cells it kept rely on the block's restore of the
+# cells' units; without it the position's cell stayed marked).
+# MinefieldBehavior.cpp: the units that set a minefield off and where they
+# were, which the load cleared (one still standing on it set it off again),
+# go through the side channel.
+foreach(game zh generals)
+ rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-idle-side-pos)
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 attack-side-victim-team)
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 attack-load-victim-team)
+ rts_shadow_patch(${game}_scriptengine VictoryConditions.cpp 1 victory-native-save-friend)
+ rts_shadow_append(${game}_scriptengine VictoryConditions.cpp victory-native-save)
+ rts_shadow_patch(${game}_objectupdate StealthUpdate.cpp 2 stealth-load-keep-physics)
+ rts_shadow_patch(${game}_create VeterancyGainCreate.cpp 1 veterancygain-load)
+ rts_shadow_patch(${game}_objectbehavior MinefieldBehavior.cpp 1 minefield-side-detonators)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_objectupdate SmartBombTargetHomingUpdate.cpp 1 smartbomb-side-target)
+  rts_shadow_patch(${game}_common StateMachine.cpp 1 statemachine-save-no-heal)
+ else()
+  rts_shadow_patch(${game}_common StateMachine.cpp 1 statemachine-save-default-id)
+  rts_shadow_patch(${game}_common StateMachine.cpp 1 statemachine-save-no-current)
+ endif()
+endforeach()
 rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient" "${rts_shadow_root}/core/GameEngineClient")
 rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".

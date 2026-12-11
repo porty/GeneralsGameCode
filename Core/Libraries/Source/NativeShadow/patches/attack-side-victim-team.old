@@ -1,0 +1,1 @@
+	xfer->xferCoord3D(&m_originalVictimPos);

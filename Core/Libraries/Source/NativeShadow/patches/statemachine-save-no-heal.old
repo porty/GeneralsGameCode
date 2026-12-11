@@ -1,0 +1,3 @@
+		if( m_currentState == nullptr )
+		{
+			DEBUG_ASSERTCRASH(m_currentState != nullptr, ("currentState was null on xfer, trying to heal..."));

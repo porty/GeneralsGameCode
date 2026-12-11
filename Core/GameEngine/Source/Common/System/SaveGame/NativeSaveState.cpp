@@ -161,6 +161,21 @@
 // reports it (rtsNativeLastLoadProblems; the save and load checks fail on
 // it), and a block whose contents do not read as its version is skipped.
 //
+// Batch 46d (the reviews of batch 46c), block version 4: the side channel
+// carries a guard's last position of the object it guards, an attack's
+// victim team when it began (as the turret's), a Zero Hour MOAB's target and
+// whether it was given, the units that set a minefield off and where (a unit
+// still on it set it off again), and whether a state machine had no current
+// state (Zero Hour's save no longer gives it the default one, Generals' no
+// longer throws); the block holds the victory
+// conditions' defeat and victory state (VictoryConditions has no xfer: a load
+// announced a defeat again, revealed the map and killed the player again). An
+// object a version 3 block says was out of the partition is taken out again
+// (a hijacker inside the vehicle it took: the load had put it back in, and it
+// looked and was seen). Values the block reads are checked as they are read:
+// a boolean that is neither 0 nor 1, and a module index below 0, make the
+// block unreadable (skipped, or the load refused) rather than undefined.
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -207,6 +222,14 @@
 #include <set>
 #include <utility>
 #include <vector>
+
+// VictoryConditions.cpp (NativeShadow's victory-native-save append): its state
+// by its cached players' indices; the set is refused (FALSE) when the cached
+// players are not those.
+void rtsNativeGetVictoryState( Int players[ MAX_PLAYER_COUNT ], Bool defeated[ MAX_PLAYER_COUNT ], Bool victorious[ MAX_PLAYER_COUNT ],
+	Bool *localDefeated, Bool *singleAlliance, UnsignedInt *endFrame );
+Bool rtsNativeSetVictoryState( const Int players[ MAX_PLAYER_COUNT ], const Bool defeated[ MAX_PLAYER_COUNT ], const Bool victorious[ MAX_PLAYER_COUNT ],
+	Bool localDefeated, Bool singleAlliance, UnsignedInt endFrame );
 
 // RandomValue.cpp (NativeShadow's randomvalue append): the logic generator's
 // six seeds and its base seed.
@@ -305,6 +328,23 @@ public:
 		// No side-channel field is a wide string.
 		throw XFER_STRING_ERROR;
 	}
+	// A boolean read is 0 or 1 (batch 46d): another byte in a Bool is undefined
+	// behaviour (UBSan on a crafted block); the block or side channel is then
+	// unreadable, as a value out of range elsewhere.
+	virtual void xferBool( Bool *boolData ) override
+	{
+		static_assert( sizeof( Bool ) == 1, "a saved Bool is one byte" );
+		if( m_xferMode != XFER_LOAD )
+		{
+			xferImplementation( boolData, sizeof( Bool ) );
+			return;
+		}
+		UnsignedByte b = 0;
+		xferImplementation( &b, sizeof( b ) );
+		if( b > 1 )
+			throw XFER_READ_ERROR;
+		*boolData = b != 0;
+	}
 
 protected:
 	virtual void xferImplementation( void *data, Int dataSize ) override
@@ -334,7 +374,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 3;
+	const XferVersion kBlockVersion = 4;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -737,7 +777,7 @@ class NativeSaveState : public Snapshot
 public:
 	NativeSaveState() : m_loaded( FALSE ), m_partitionPending( FALSE ), m_zonesNextFrame( 0 ), m_mapCells( 0 ), m_fixedPathfinding( FALSE ), m_forceCleanCells( FALSE ), m_inputEnabled( TRUE ),
 		m_hasV2( FALSE ), m_ignoreObstacleID( INVALID_ID ), m_zonesSaved( FALSE ), m_zoneMax( 0 ), m_zoneTables( FALSE ), m_zoneBlocksX( 0 ), m_zoneBlocksY( 0 ),
-		m_hasV3( FALSE ), m_nextFormationID( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
+		m_hasV3( FALSE ), m_nextFormationID( 0 ), m_hasV4( FALSE ), m_victoryLocalDefeated( FALSE ), m_victorySingleAlliance( FALSE ), m_victoryEndFrame( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
 
 	virtual void crc( Xfer *xfer ) override {}
 	virtual void xfer( Xfer *xfer ) override;
@@ -953,12 +993,30 @@ private:
 	void xferV3( Xfer *x );
 	void restoreV3();
 	void restoreObjectCells();
+
+	// Version 4 (batch 46d).
+	Bool m_hasV4;	///< loaded from a version 4 block (or saving): the state below is there
+	// VictoryConditions (it has no xfer; victory-native-save.append): its
+	// cached players' indices (-1 none), each one's defeated and victorious
+	// flags, whether the local player's defeat was seen, whether one
+	// alliance was left, and the frame the game ended.
+	Int m_victoryPlayers[ MAX_PLAYER_COUNT ];
+	Bool m_victoryDefeated[ MAX_PLAYER_COUNT ];
+	Bool m_victoryVictorious[ MAX_PLAYER_COUNT ];
+	Bool m_victoryLocalDefeated, m_victorySingleAlliance;
+	UnsignedInt m_victoryEndFrame;
+
+	void collectV4();
+	void xferV4( Xfer *x );
+	void restoreV4();
 	static void getConditionParams( const std::vector< Condition * > &conditions, std::vector< Parameter * > *params );
 };
 
 // The N-th update module of OBJ (in its behavior modules' order), or null.
 static UpdateModulePtr nthUpdate( Object *obj, Int n )
 {
+	if( n < 0 )
+		return nullptr;	// a damaged block's index (n-- below INT_MIN overflowed)
 	for( BehaviorModule **b = obj->getBehaviorModules(); *b; ++b )
 	{
 #ifdef DIRECT_UPDATEMODULE_ACCESS
@@ -966,8 +1024,11 @@ static UpdateModulePtr nthUpdate( Object *obj, Int n )
 #else
 		UpdateModulePtr u = ( *b )->getUpdate();
 #endif
-		if( u && n-- == 0 )
+		if( u == nullptr )
+			continue;
+		if( n == 0 )
 			return u;
+		--n;
 	}
 	return nullptr;
 }
@@ -1528,6 +1589,7 @@ void NativeSaveState::collect()
 
 	collectV2();
 	collectV3();
+	collectV4();
 }
 
 // The block's contents after its version byte: the side channel (saved: SIDE;
@@ -1838,6 +1900,8 @@ void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< Unsig
 		xferV2( x );
 	if( version >= 3 )
 		xferV3( x );
+	if( version >= 4 )
+		xferV4( x );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1913,6 +1977,16 @@ void NativeSaveState::loadPostProcess()
 			{
 				ThePartitionManager->registerObject( obj );
 				pd = obj->friend_getPartitionData();
+			}
+			// And the other way (batch 46d): an object the saved game had out of
+			// the partition that the load put in. A hijacker inside the vehicle it
+			// took is not a contained passenger (HijackerUpdate::loadPostProcess
+			// only binds it to the vehicle again): the load made it, in the
+			// partition, and the load's partition update had it look and be seen.
+			else if( pd != nullptr && !wasPartitioned && m_hasV3 && m_thingCaches.size() == m_objects.size() )
+			{
+				ThePartitionManager->unRegisterObject( obj );
+				pd = nullptr;
 			}
 			if( pd )
 				pd->m_lastCell = ThePartitionManager->getCellAt( s.cellX, s.cellY );
@@ -2013,6 +2087,8 @@ void NativeSaveState::loadPostProcess()
 		restoreV2();
 	if( m_hasV3 )
 		restoreV3();
+	if( m_hasV4 )
+		restoreV4();
 
 	// The counters: never below an ID in use (objects the load made keep theirs).
 	ObjectID nextObjectID = m_objectIDCounter;
@@ -2457,6 +2533,7 @@ void NativeSaveState::clear()
 	m_hasV3 = FALSE;
 	m_thingCaches.clear();
 	m_conditionParams.clear();
+	m_hasV4 = FALSE;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -2977,4 +3054,46 @@ void NativeSaveState::restoreObjectCells()
 		}
 	}
 	m_objectCells.clear();
+}
+
+// ------------------------------------------------------------------------------------------------
+// Version 4 (batch 46d)
+// ------------------------------------------------------------------------------------------------
+
+void NativeSaveState::collectV4()
+{
+	m_hasV4 = TRUE;
+	rtsNativeGetVictoryState( m_victoryPlayers, m_victoryDefeated, m_victoryVictorious,
+		&m_victoryLocalDefeated, &m_victorySingleAlliance, &m_victoryEndFrame );
+}
+
+void NativeSaveState::xferV4( Xfer *x )
+{
+	Int count = MAX_PLAYER_COUNT;
+	x->xferInt( &count );
+	if( count != MAX_PLAYER_COUNT )
+		throw SC_INVALID_DATA;
+	for( Int i = 0; i < count; ++i )
+	{
+		x->xferInt( &m_victoryPlayers[ i ] );
+		if( m_victoryPlayers[ i ] < -1 || m_victoryPlayers[ i ] >= MAX_PLAYER_COUNT )
+			throw SC_INVALID_DATA;
+		x->xferBool( &m_victoryDefeated[ i ] );
+		x->xferBool( &m_victoryVictorious[ i ] );
+	}
+	x->xferBool( &m_victoryLocalDefeated );
+	x->xferBool( &m_victorySingleAlliance );
+	x->xferUnsignedInt( &m_victoryEndFrame );
+	if( x->getXferMode() == XFER_LOAD )
+		m_hasV4 = TRUE;
+}
+
+// The victory conditions as saved: the load started them anew (each player
+// undefeated, so its first update announced each defeat again, revealed the
+// map for the player again and killed the player again).
+void NativeSaveState::restoreV4()
+{
+	if( !rtsNativeSetVictoryState( m_victoryPlayers, m_victoryDefeated, m_victoryVictorious,
+			m_victoryLocalDefeated, m_victorySingleAlliance, m_victoryEndFrame ) )
+		loadProblem( "the victory conditions' players are not the saved ones" );
 }

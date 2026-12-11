@@ -1,0 +1,61 @@
+
+// Native shadow (batch 46d; NativeShadow.cmake): VictoryConditions has no
+// xfer, and a load starts it anew (GameLogic::startNewGame's cachePlayerPtrs):
+// a player defeated before the save was defeated again at the load's first
+// update (the message and its sound, the map revealed for the player once
+// more, Player::killPlayer again). The save's native block
+// (NativeSaveState.cpp, version 4) keeps the state each cached player's
+// index names, and its post-process puts it back.
+struct NativeVictoryAccess
+{
+	static VictoryConditions *get()
+	{
+		return static_cast< VictoryConditions * >( TheVictoryConditions );
+	}
+	static void read( Int players[ MAX_PLAYER_COUNT ], Bool defeated[ MAX_PLAYER_COUNT ], Bool victorious[ MAX_PLAYER_COUNT ],
+		Bool *localDefeated, Bool *singleAlliance, UnsignedInt *endFrame )
+	{
+		VictoryConditions *v = get();
+		for( Int i = 0; i < MAX_PLAYER_COUNT; ++i )
+		{
+			players[ i ] = v && v->m_players[ i ] ? v->m_players[ i ]->getPlayerIndex() : -1;
+			defeated[ i ] = v ? v->m_isDefeated[ i ] : FALSE;
+			victorious[ i ] = v ? v->m_isVictorious[ i ] : FALSE;
+		}
+		*localDefeated = v ? v->m_localPlayerDefeated : FALSE;
+		*singleAlliance = v ? v->m_singleAllianceRemaining : FALSE;
+		*endFrame = v ? v->m_endFrame : 0;
+	}
+	static Bool write( const Int players[ MAX_PLAYER_COUNT ], const Bool defeated[ MAX_PLAYER_COUNT ], const Bool victorious[ MAX_PLAYER_COUNT ],
+		Bool localDefeated, Bool singleAlliance, UnsignedInt endFrame )
+	{
+		VictoryConditions *v = get();
+		if( v == nullptr )
+			return FALSE;
+		for( Int i = 0; i < MAX_PLAYER_COUNT; ++i )
+			if( players[ i ] != ( v->m_players[ i ] ? v->m_players[ i ]->getPlayerIndex() : -1 ) )
+				return FALSE;
+		for( Int i = 0; i < MAX_PLAYER_COUNT; ++i )
+		{
+			v->m_isDefeated[ i ] = defeated[ i ];
+			v->m_isVictorious[ i ] = victorious[ i ];
+		}
+		v->m_localPlayerDefeated = localDefeated;
+		v->m_singleAllianceRemaining = singleAlliance;
+		v->m_endFrame = endFrame;
+		return TRUE;
+	}
+};
+
+void rtsNativeGetVictoryState( Int players[ MAX_PLAYER_COUNT ], Bool defeated[ MAX_PLAYER_COUNT ], Bool victorious[ MAX_PLAYER_COUNT ],
+	Bool *localDefeated, Bool *singleAlliance, UnsignedInt *endFrame )
+{
+	NativeVictoryAccess::read( players, defeated, victorious, localDefeated, singleAlliance, endFrame );
+}
+
+/// FALSE when the cached players are not the saved ones (nothing is set).
+Bool rtsNativeSetVictoryState( const Int players[ MAX_PLAYER_COUNT ], const Bool defeated[ MAX_PLAYER_COUNT ], const Bool victorious[ MAX_PLAYER_COUNT ],
+	Bool localDefeated, Bool singleAlliance, UnsignedInt endFrame )
+{
+	return NativeVictoryAccess::write( players, defeated, victorious, localDefeated, singleAlliance, endFrame );
+}

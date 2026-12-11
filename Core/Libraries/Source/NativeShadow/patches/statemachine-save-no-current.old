@@ -1,0 +1,2 @@
+	}	else {
+		xfer->xferSnapshot(m_currentState);

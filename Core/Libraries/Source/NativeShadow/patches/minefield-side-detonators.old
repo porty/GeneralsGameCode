@@ -1,0 +1,2 @@
+	if( xfer->getXferMode() == XFER_LOAD )
+		m_detonators.clear();

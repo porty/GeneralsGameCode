@@ -1,0 +1,1 @@
+	Bool					m_isObserver; friend struct NativeVictoryAccess; // native shadow: the save's native block reads and restores the defeat and victory state (VictoryConditions has no xfer: a load announced a defeat again, revealed the map and killed the player again; victory-native-save.append)

@@ -22,10 +22,15 @@
 # (CW_050307 5612), that build mismatches there too:
 # matching further needs what the retail exe does, not this source built
 # by VC6. Batch 24's note above (the gate cannot fire) no longer holds.
+# Batch 47 (2026-12-12): every first mismatch now equals the VC6 build's
+# own under Wine (per-frame dumps of both builds compared word by word,
+# docs/headless-milestone.md, batch 47; more native shadows, D3DX's SSE
+# order in Utility/d3dx8math_compat.h), and the native CRCs equal the VC6
+# build's at every check through it. Measured in GCC -O2.
 # Format: FRAME FILE NAME.
-4912 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
-4912 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
-2630 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
-2128 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
-2032 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
+7512 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
+5312 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
+6433 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
+3632 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
+2832 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
 5612 CW_050307_OoE_Silver_CvC_awesome.rep

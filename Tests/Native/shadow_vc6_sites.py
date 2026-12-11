@@ -1,7 +1,8 @@
 """native_shadow_vc6_sites: the batch 44 native shadows that no Windows replay
 holds (batch 44b, from the review of batch 44: reverting any of them left
-every replay's pins and first mismatch unchanged), each pinned by its own
-statement.
+every replay's pins and first mismatch unchanged), and batch 47's (a replay
+holds some of them only through its first mismatch frame), each pinned by its
+own statement.
 
     shadow_vc6_sites.py BUILD_DIR WORK_DIR [--search]
 
@@ -26,6 +27,17 @@ reverted patch). The sites:
   locomotor-cross-zyx       tryToRotateVector3D: Normalized_Cross_Product summed z first
   weapon-damage-cone-zyx    (Zero Hour) the damage cone: Normalize and dot z first, Cos unrounded
   productionexit-offset-zyx the three production exits' offset Normalize, z first
+
+and batch 47's (from per-frame dumps of the Windows replays against the VC6
+build's, and the scripted audit of its objects): sums VC6 reassociates or
+inlines in another order (Normalize / length / squared distances z first or
+x last, Matrix3D::mul and postMul as the build's one compiled copy, the
+Bezier iterator's start and approximate length, the bridge plane, the
+terrain-aligned x axis, Thing's transforms), reused subexpressions (the
+projectile's victim-tracking normalize), unrounded fsin / fcos / fpatan
+(SlowDeathBehavior's random-force rotation, maintainCurrentPositionWings),
+the pathfinder's reciprocal cell size, and (not shadows) D3DX's
+D3DXVec4Transform / D3DXVec4Dot as Utility/d3dx8math_compat.h evaluates them;
 
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
@@ -112,6 +124,189 @@ for f in ('DefaultProductionExitUpdate.cpp', 'QueueProductionExitUpdate.cpp', 'S
                       body='static void F(const float *in, float *out) { Vector3 offset(in[0], in[1], in[2]);\n%s\n out[0] = offset.X; out[1] = offset.Y; out[2] = offset.Z; }',
                       gen='in[0] = uni(-60.0f, 60.0f); in[1] = uni(-60.0f, 60.0f); in[2] = uni(-5.0f, 5.0f);'))
 
+
+# Batch 47: the sites found by diffing native per-frame dumps against the VC6
+# build's (the Windows replays that mismatched natively before they did on VC6),
+# and those of the scripted audit of the VC6 objects (sum order, unrounded
+# fsin / fcos / fpatan, reciprocal constants) that the replays reach.
+def coord(name, k):
+    return 'Coord3D %s = {in[%d], in[%d], in[%d]};' % (name, k, k + 1, k + 2)
+
+
+def vec(name, k):
+    return 'Vector3 %s(in[%d], in[%d], in[%d]);' % (name, k, k + 1, k + 2)
+
+
+def outs3(a, x='x', y='y', z='z', k=0):
+    return ' out[%d] = %s.%s; out[%d] = %s.%s; out[%d] = %s.%s;' % (k, a, x, k + 1, a, y, k + 2, a, z)
+
+
+def body(pre, post):
+    return 'static void F(const float *in, float *out) { ' + pre + '\n%s\n' + post + ' }'
+
+
+GEN3 = 'in[0] = uni(-400.0f, 400.0f); in[1] = uni(-400.0f, 400.0f); in[2] = uni(-60.0f, 60.0f);'
+GEN3U = 'in[0] = uni(-1.0f, 1.0f); in[1] = uni(-1.0f, 1.0f); in[2] = uni(-1.0f, 1.0f);'
+GEN_MTX = ('const float a = uni(-3.1415927f, 3.1415927f), b = uni(-0.6f, 0.6f); '
+           'in[0] = (float)(cos(a) * cos(b)); in[1] = (float)-sin(a); in[2] = (float)(-cos(a) * sin(b)); in[3] = uni(0.0f, 3000.0f); '
+           'in[4] = (float)(sin(a) * cos(b)); in[5] = (float)cos(a); in[6] = (float)(-sin(a) * sin(b)); in[7] = uni(0.0f, 3000.0f); '
+           'in[8] = (float)sin(b); in[9] = uni(-0.5f, 0.5f); in[10] = (float)cos(b); in[11] = uni(0.0f, 100.0f); ')  # a skew in row 2, so each row's sum order shows
+SET_MTX = ('Matrix3D m_transform(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], in[9], in[10], in[11]);')
+MX = 'struct Mx { Vector4 Row[3]; };\nstatic void load(Vector4 *row, const float *in) { for (int i = 0; i < 3; ++i) row[i] = Vector4(in[4 * i], in[4 * i + 1], in[4 * i + 2], in[4 * i + 3]); }\nstatic void store(const Vector4 *row, float *out) { for (int i = 0; i < 3; ++i) { out[4 * i] = row[i].X; out[4 * i + 1] = row[i].Y; out[4 * i + 2] = row[i].Z; out[4 * i + 3] = row[i].W; } }\n'
+GEN_MTX24 = 'for (int k = 0; k < 24; ++k) in[k] = (k % 4 == 3) ? uni(-3000.0f, 3000.0f) : uni(-1.0f, 1.0f);'
+SITES += [
+    dict(name='aistates-missile-lead-zyx', file='/GameLogicAI/AIStates.cpp',
+         anchor=r'^\s*if \(mySpeed<5\.0f\) mySpeed = 5\.0f; // avoid divide by 0\.\s*$', skip=0, take=1,
+         games=['zh', 'generals'], ins=5, outs=1,
+         body=body(coord('delta', 0) + ' Real goalSpeed = in[3]; Real mySpeed = in[4];', 'out[0] = leadDistance;'),
+         gen=GEN3 + ' in[3] = uni(0.0f, 40.0f); in[4] = uni(5.0f, 60.0f);'),
+    dict(name='align-normal-x-zyx', file='/GameEngineLogicMap/TerrainLogic.cpp',
+         anchor=r'^\s*x\.z = -\(x\.x\*z\.x \+ x\.y\*z\.y\) / z\.z;\s*$', skip=0, take=1, games=['core'], ins=3, outs=3,
+         body=body(coord('x', 0), outs3('x')),
+         gen='const float a = uni(-3.1415927f, 3.1415927f); in[0] = (float)cos(a); in[1] = (float)sin(a); in[2] = uni(-0.6f, 0.6f);'),
+    dict(name='bezfwd-start-vc6', file='/GameEngineCommonBezier/BezFwdIterator.cpp',
+         anchor=r'^\s*pDDD = &mDDDq\.x;\s*$', skip=2, take=3, games=['core'], ins=4, outs=3,
+         body=body('float a = in[0], b = in[1], c = in[2]; float d = 1.0f / in[3]; float d2 = d * d; float d3 = d * d2; float D, DD, DDD; float *pD = &D, *pDD = &DD, *pDDD = &DDD;',
+                   'out[0] = D; out[1] = DD; out[2] = DDD;'),
+         gen='in[0] = uni(-3000.0f, 3000.0f); in[1] = uni(-3000.0f, 3000.0f); in[2] = uni(-3000.0f, 3000.0f); in[3] = (float)(2 + rnd() % 40);'),
+    dict(name='bezier-approx-length-x-last', file='/GameEngineCommonBezier/BezierSegment.cpp',
+         anchor=r'^\s*m_controlPoints\[3\]\.z - m_controlPoints\[0\]\.z \};\s*$', skip=1, take=2, games=['core'], ins=12, outs=2,
+         body=body(coord('p0p1', 0) + coord('p1p2', 3) + coord('p2p3', 6) + coord('p0p3', 9), 'out[0] = length0; out[1] = length1;'),
+         gen='for (int k = 0; k < 12; k += 3) { in[k] = uni(-300.0f, 300.0f); in[k + 1] = uni(-300.0f, 300.0f); in[k + 2] = uni(-80.0f, 80.0f); }'),
+    dict(name='bridge-height-plane-x-last', file='/GameEngineLogicMap/TerrainLogic.cpp',
+         anchor=r'^Real Bridge::getBridgeHeight\(const Coord3D \*pLoc, Coord3D\* normal\)$', skip=4, take=1, games=['core'],
+         ins=9, outs=4, same_outs=[0, 1, 2],  # the normal is Normalize's, as Set computes it
+         body=body(vec('left1', 0) + vec('right1', 3) + vec('left2', 6), 'out[0] = plane.N.X; out[1] = plane.N.Y; out[2] = plane.N.Z; out[3] = plane.D;'),
+         gen='in[0] = uni(0.0f, 3000.0f); in[1] = uni(0.0f, 3000.0f); in[2] = uni(0.0f, 60.0f); '
+             'in[3] = in[0] + uni(-60.0f, 60.0f); in[4] = in[1] + uni(-60.0f, 60.0f); in[5] = in[2] + uni(-3.0f, 3.0f); '
+             'in[6] = in[0] + uni(-400.0f, 400.0f); in[7] = in[1] + uni(-400.0f, 400.0f); in[8] = in[2] + uni(-20.0f, 20.0f);'),
+    dict(name='dock-approach-dir-zyx', file='/GameLogicDockUpdate/DockUpdate.cpp',
+         anchor=r'^\s*Vector3 offset\( theirPosition\.x - ourPosition\.x, theirPosition\.y - ourPosition\.y, theirPosition\.z - ourPosition\.z \);\s*$',
+         skip=0, take=1, games=['zh', 'generals'], ins=3, outs=3,
+         body=body(vec('offset', 0), outs3('offset', 'X', 'Y', 'Z')), gen=GEN3),
+    dict(name='dozer-repair-dir-zyx', file='/GameLogicAIUpdate/DozerAIUpdate.cpp',
+         anchor=r'^\s*ourPosition\.z - theirPosition\.z \);\s*$', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=3,
+         body=body(vec('offset', 0), outs3('offset', 'X', 'Y', 'Z')), gen=GEN3),
+    dict(name='dumbprojectile-dir-zyx', file='/GameLogicObjectBehavior/DumbProjectileBehavior.cpp',
+         anchor=r'^\s*Vector3 curDir\(flightStep\.x - prevPos\.x', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=3,
+         body=body(vec('curDir', 0), outs3('curDir', 'X', 'Y', 'Z')), gen=GEN3U),
+    dict(name='dumbprojectile-dir-zyx', key='dumbprojectile-dir-zyx step 0', file='/GameLogicObjectBehavior/DumbProjectileBehavior.cpp',
+         anchor=r'^\s*Vector3 curDir\(curPos\.x - prevPos\.x', skip=0, take=1, games=['zh'], ins=3, outs=3,
+         body=body(vec('curDir', 0), outs3('curDir', 'X', 'Y', 'Z')), gen=GEN3U),
+    dict(name='dumbprojectile-flightpath-yzx', file='/GameLogicObjectBehavior/DumbProjectileBehavior.cpp',
+         anchor=r'^\s*targetVector\.Z = controlPoints\[3\]\.z - controlPoints\[0\]\.z;\s*$', skip=1, take=2,
+         games=['zh', 'generals'], ins=3, outs=4,
+         body=body(vec('targetVector', 0), 'out[0] = targetDistance;' + outs3('targetVector', 'X', 'Y', 'Z', 1)), gen=GEN3),
+    dict(name='dumbprojectile-victim-moved-zyx', file='/GameLogicObjectBehavior/DumbProjectileBehavior.cpp',
+         anchor=r'^\s*delta\.z = newVictimPos\.z - m_flightPathEnd\.z;\s*$', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body=body(coord('delta', 0), 'out[0] = distVictimMovedSqr;'), gen=GEN3),
+    dict(name='dumbprojectile-victim-normalize-cse', file='/GameLogicObjectBehavior/DumbProjectileBehavior.cpp',
+         anchor=r'^\s*distVictimMoved = d->m_flightPathAdjustDistPerFrame;\s*$', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=3,
+         body=body(coord('delta', 0) + ' Real distVictimMovedSqr = sqr(delta.z) + sqr(delta.y) + sqr(delta.x);', outs3('delta')),
+         gen='in[0] = uni(-30.0f, 30.0f); in[1] = uni(-30.0f, 30.0f); in[2] = uni(-10.0f, 10.0f);'),
+    dict(name='jet-takeoff-dist-zyx', file='/GameLogicAIUpdate/JetAIUpdate.cpp',
+         anchor=r'^\s*vector\.sub\( \*jet->getPosition\(\) \);\s*$', skip=0, take=1, games=['zh'], ins=3, outs=1,
+         body=body(coord('vector', 0), 'out[0] = dist;'), gen=GEN3),
+    dict(name='locomotor-maintain-wings-atan-unrounded', file='/GameLogicObject/Locomotor.cpp',
+         anchor=r'^\s*aimDir = -aimDir;\s*$', skip=1, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body='static Bool isNearlyZero(Real a) { return WWMath::Fabs(a) < 0.001f; }\n'
+              + body('Real dx = in[0], dy = in[1]; Real aimDir = in[2]; Real angleTowardMaintainPos = (isNearlyZero(dx) && isNearlyZero(dy)) ? 0.0f : WWMath::Atan2(dy, dx);',
+                     'out[0] = angleTowardMaintainPos;'),
+         gen='in[0] = uni(-400.0f, 400.0f); in[1] = uni(-400.0f, 400.0f); in[2] = (rnd() & 1) ? 2.7488935f : -2.7488935f;'),
+    dict(name='locomotor-maintain-wings-trig-unrounded', file='/GameLogicObject/Locomotor.cpp',
+         anchor=r'^\s*Coord3D desiredPos = m_maintainPos;\s*$', skip=0, take=2, games=['zh', 'generals'], ins=4, outs=2,
+         body=body('Coord3D desiredPos = {in[0], in[1], 0.0f}; Real angleTowardMaintainPos = in[2]; Real turnRadius = in[3];', 'out[0] = desiredPos.x; out[1] = desiredPos.y;'),
+         gen='in[0] = uni(0.0f, 3000.0f); in[1] = uni(0.0f, 3000.0f); in[2] = uni(-6.0f, 6.0f); in[3] = uni(20.0f, 300.0f);'),
+    dict(name='locomotor-projectile-dist-zxy', file='/GameLogicObject/Locomotor.cpp',
+         anchor=r'^\s*// Projectiles cheat in 3 dimensions\.\s*$', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body=body('Real dx = in[0], dy = in[1], dz = in[2]; Real dist;', 'out[0] = dist;'), gen=GEN3),
+    dict(name='missile-fire-dir-zyx', file='/GameLogicAIUpdate/MissileAIUpdate.cpp',
+         anchor=r'^\s*Vector3 dir = getObject\(\)->getTransformMatrix\(\)->Get_X_Vector\(\);\s*$', skip=0, take=3,
+         games=['zh', 'generals'], ins=4, outs=3,
+         body=body(vec('dir', 0) + ' Real zFactor = in[3];', outs3('dir', 'X', 'Y', 'Z')),
+         gen=GEN3U + ' in[3] = (rnd() & 1) ? 0.0f : uni(0.0f, 2.0f);'),
+    dict(name='neutron-blast-dist-yzx', file='/GameLogicObjectUpdate/NeutronMissileSlowDeathUpdate.cpp',
+         anchor=r'^\s*// will always do at least blastInfo->minDamage amount of damage\s*$', skip=1, take=1,
+         games=['zh', 'generals'], ins=3, outs=1,
+         body=body(coord('forceVector', 0) + ' Real dist;', 'out[0] = dist;'), gen=GEN3),
+    dict(name='partition-center3d-zyx', file='/GameLogicObject/PartitionManager.cpp',
+         anchor=r'^\s*diff\.z = posB->z - posA->z;\s*$', skip=3, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body=body(coord('diff', 0) + ' Real abDistSqr;', 'out[0] = abDistSqr;'), gen=GEN3),
+    dict(name='partition-sqrdist3d-zyx', file='/GameLogicObject/PartitionManager.cpp',
+         anchor=r'^inline Real calcSqrDist_3D\(const Coord3D \*dist\)$', skip=1, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body='static Real calcSqrDist_3D(const Coord3D *dist) {\n%s\n}\nstatic void F(const float *in, float *out) { ' + coord('c', 0) + ' out[0] = calcSqrDist_3D(&c); }',
+         gen=GEN3),
+    dict(name='physics-collide-dist-zyx', file='/GameLogicObjectUpdate/PhysicsUpdate.cpp',
+         anchor=r'^\s*themRadius = other->getGeometryInfo\(\)\.getBoundingSphereRadius\(\);\s*$', skip=0, take=1,
+         games=['zh', 'generals'], ins=3, outs=1,
+         body=body(coord('delta', 0) + ' Real distSqr;', 'out[0] = distSqr;'), gen=GEN3),
+    dict(name='physics-forward3d-zyx', file='/GameLogicObjectUpdate/PhysicsUpdate.cpp',
+         anchor=r'^\s*Real vz = m_vel\.z \* dir\.Z;\s*$', skip=0, take=5, games=['zh', 'generals'], ins=3, outs=2,
+         body='static bool useLegacyForwardSpeed() { return true; }\n'
+              + body('Real vx = in[0], vy = in[1], vz = in[2]; Real speedOut = 0.0f;', 'speedOut = speed; }\n out[0] = dot; out[1] = speedOut;'),
+         gen='in[0] = uni(-30.0f, 30.0f); in[1] = uni(-30.0f, 30.0f); in[2] = uni(-10.0f, 10.0f);'),
+    dict(name='physics-velmag-zyx', file='/GameLogicObjectUpdate/PhysicsUpdate.cpp',
+         anchor=r'^\s*if \(m_velMag == INVALID_VEL_MAG\)\s*$', skip=1, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body=body(coord('m_vel', 0) + ' Real m_velMag;', 'out[0] = m_velMag;'),
+         gen='in[0] = uni(-30.0f, 30.0f); in[1] = uni(-30.0f, 30.0f); in[2] = uni(-10.0f, 10.0f);'),
+    dict(name='slowdeath-random-force-rotate', file='/GameLogicObjectBehavior/SlowDeathBehavior.cpp',
+         anchor=r'^\s*mtx\.Scale\(mag\);\s*$', skip=0, take=2, games=['zh', 'generals'], ins=3, outs=9,
+         same_outs=[7],  # [2][1]: zero, Rotate_Y leaves column 1
+         body=body('Matrix3D mtx(1); mtx.Scale(in[2]); Real angle = in[0], pitch = in[1];',
+                   'for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) out[3 * i + j] = mtx[i][j];'),
+         gen='in[0] = uni(-3.1415927f, 3.1415927f); in[1] = uni(-1.5f, 1.5f); in[2] = uni(1.0f, 100.0f);'),
+    dict(name='thing-bone-world-pos', file='/GameEngineThing/Thing.cpp',
+         anchor=r'^\s*vector\.Z = bonePos->z;\s*$', skip=0, take=1, games=['zh', 'generals'], ins=15, outs=3,
+         same_outs=[2],  # row 2 is summed in source order here
+         body=body(SET_MTX + ' Vector3 vector(in[12], in[13], in[14]);', outs3('vector', 'X', 'Y', 'Z')),
+         gen=GEN_MTX + 'in[12] = uni(-30.0f, 30.0f); in[13] = uni(-30.0f, 30.0f); in[14] = uni(-10.0f, 30.0f);'),
+    dict(name='thing-transform-point', file='/GameEngineThing/Thing.cpp',
+         anchor=r'^\s*// do the transform\s*$', skip=0, take=1, games=['zh', 'generals'], ins=15, outs=3,
+         body=body(SET_MTX + ' Vector3 vectorIn(in[12], in[13], in[14]), vectorOut;', outs3('vectorOut', 'X', 'Y', 'Z')),
+         gen=GEN_MTX + 'in[12] = uni(-30.0f, 30.0f); in[13] = uni(-30.0f, 30.0f); in[14] = uni(-10.0f, 30.0f);'),
+    dict(name='topple-speed-zyx', file='/GameLogicObjectUpdate/ToppleUpdate.cpp',
+         anchor=r'^\s*vel\.zero\(\);\s*$', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=1,
+         body='enum { TOPPLE_OPTIONS_NONE = 0 };\nstruct Obj { float speed; void topple(const Coord3D *, Real s, int) { speed = s; } };\nstatic Obj obj; static Obj *getObject() { return &obj; }\n'
+              + body(coord('vel', 0) + ' Coord3D toppleVector = {1.0f, 0.0f, 0.0f};', 'out[0] = obj.speed;'),
+         gen='in[0] = uni(-30.0f, 30.0f); in[1] = uni(-30.0f, 30.0f); in[2] = uni(-10.0f, 10.0f);'),
+    dict(name='matrix3d-mul-vc6', file='/WWMath/matrix3d.h',
+         anchor=r'^\s*// nope, this is actually ok\. \(srj\)\s*$', skip=8, take=27, games=['core'], ins=24, outs=12,
+         body=MX + 'struct MM { Vector4 Row[3]; void mul(const Mx &A, const Mx &B) { float tmp1 = B.Row[0].X, tmp2 = B.Row[1].X, tmp3 = B.Row[2].X;\n%s\n } };\n'
+              'static void F(const float *in, float *out) { Mx A, B; MM m; load(A.Row, in); load(B.Row, in + 12); m.mul(A, B); store(m.Row, out); }',
+         gen=GEN_MTX24),
+    dict(name='matrix3d-postmul-vc6', file='/WWMath/matrix3d.h',
+         anchor=r'^\s*float tmpX, tmpY, tmpZ, tmpW;\s*$', skip=0, take=24, games=['core'], ins=24, outs=12,
+         same_outs=[0],  # row 0's X is summed in source order
+         body=MX + 'struct MM { Vector4 Row[3]; void postMul(const Mx &that) { float tmpX, tmpY, tmpZ, tmpW;\n%s\n this->Row[2].X = tmpX; this->Row[2].Y = tmpY; this->Row[2].Z = tmpZ; this->Row[2].W += tmpW; } };\n'
+              'static void F(const float *in, float *out) { Mx that; MM m; load(m.Row, in); load(that.Row, in + 12); m.postMul(that); store(m.Row, out); }',
+         gen=GEN_MTX24),
+    dict(name='pathfind-cell-size-recip', file='/GameLogic/Pathfinder/PathfindConstants.h',
+         anchor=r'^#if RETAIL_COMPATIBLE_CRC$', count=None, skip=0, take=3, games=['core'], ins=1, outs=1,
+         body='\n%s\nstatic void F(const float *in, float *out) { out[0] = in[0] / PATHFIND_CELL_SIZE_F; }\n#undef PATHFIND_CELL_SIZE_F\n',
+         gen='in[0] = uni(-5000.0f, 5000.0f);'),
+]
+# Not a shadow: D3DX's math as Utility/d3dx8math_compat.h (and the D3D8 shim's
+# d3dx8math.h) evaluate it natively, against the order the source text gives it
+# (BezierSegment.h's USE_DETERMINISTIC_MATH branch); the pins are the Windows
+# build's (D3DX's SSE path, VC6's inline dot).
+D3DX_BASIS = 'const float basis[16] = {-1, 3, -3, 1, 3, -6, 3, 0, -3, 3, 0, 0, 1, 0, 0, 0};'
+SITES += [
+    dict(name='d3dx-vec4-transform', direct=('::D3DXVec4Transform(&o, &v, &m);',
+         'const float x = v.x, y = v.y, z = v.z, w = v.w;\n'
+         'o.x = ((x * m.m[0][0] + y * m.m[1][0]) + z * m.m[2][0]) + w * m.m[3][0];\n'
+         'o.y = ((x * m.m[0][1] + y * m.m[1][1]) + z * m.m[2][1]) + w * m.m[3][1];\n'
+         'o.z = ((x * m.m[0][2] + y * m.m[1][2]) + z * m.m[2][2]) + w * m.m[3][2];\n'
+         'o.w = ((x * m.m[0][3] + y * m.m[1][3]) + z * m.m[2][3]) + w * m.m[3][3];'),
+         games=['core'], ins=20, outs=4,
+         body=body('D3DXVECTOR4 v(in[0], in[1], in[2], in[3]), o; D3DXMATRIX m; for (int k = 0; k < 16; ++k) m.m[k / 4][k %% 4] = in[4 + k];',
+                   'out[0] = o.x; out[1] = o.y; out[2] = o.z; out[3] = o.w;'),
+         gen=D3DX_BASIS + ' for (int k = 0; k < 4; ++k) in[k] = uni(-3000.0f, 3000.0f); const bool b = (rnd() & 1) != 0; for (int k = 0; k < 16; ++k) in[4 + k] = b ? basis[k] : uni(-3.0f, 3.0f);'),  # the basis' zeros hide y, z and w's order
+    dict(name='d3dx-vec4-dot', direct=('r = ::D3DXVec4Dot(&a, &b);', 'r = ((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w;'),
+         games=['core'], ins=8, outs=1,
+         body=body('D3DXVECTOR4 a(in[0], in[1], in[2], in[3]), b(in[4], in[5], in[6], in[7]); float r;', 'out[0] = r;'),
+         gen='const float t = uni(0.0f, 1.0f); for (int k = 0; k < 4; ++k) in[k] = uni(-3000.0f, 3000.0f); in[4] = t * t * t; in[5] = t * t; in[6] = t; in[7] = 1.0f;'),
+]
+
 # The pinned inputs and the shadow's results (bits; Data/shadow_vc6_sites.json,
 # from --search): {site: [[inputs], [results]], ...}.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Data', 'shadow_vc6_sites.json')) as f:
@@ -138,6 +333,8 @@ def extract(path, site):
     with open(path, encoding='latin-1') as f:
         lines = f.read().split('\n')
     at = [i for i, line in enumerate(lines) if re.search(site['anchor'], line)]
+    if site.get('count', 1) is None:
+        at = at[:1]
     if len(at) != 1:
         return None
     start = at[0] + 1 + site['skip']
@@ -168,7 +365,7 @@ while i < len(argv):
     i += 1
 cxx = argv[0]
 
-parts = ['#include "WWMath/vector3.h"', '#include "Lib/VC6Expr.h"', '#include "Lib/VC6CrtMath.h"',
+parts = ['#include "WWMath/vector3.h"', '#include "WWMath/matrix3d.h"', '#include "WWMath/plane.h"', '#include <Utility/d3dx8math_compat.h>', '#include "Lib/VC6Expr.h"', '#include "Lib/VC6CrtMath.h"',
          '#include <math.h>', '#include <stdio.h>', '#include <string.h>', '#include <stdlib.h>',
          '// Coord3D, RGBColor, Real and Int: Lib/BaseType.h (through vector3.h); Sin and Cos: the shadowed Trig.cpp, linked in.',
          'struct Physics { Real mass; Real getMass() const { return mass; } };',
@@ -182,11 +379,17 @@ table = []
 count = 0
 for site in SITES:
     for game in site['games']:
-        original, shadow = find(site, game)
         label = '%s (%s)' % (site.get('key', site['name']), game)
+        if 'direct' in site:
+            original, shadow = 'direct', 'direct'
+        else:
+            original, shadow = find(site, game)
         if not check(original is not None, label + ': a native shadow (shadows.txt)'):
             continue
-        new, old = extract(shadow, site), extract(original, site)
+        if 'direct' in site:
+            new, old = site['direct']
+        else:
+            new, old = extract(shadow, site), extract(original, site)
         if not check(new is not None and old is not None, label + ': one anchor line in the shadow and in the original'):
             continue
         check(new != old, label + ': the shadow\'s text differs from the original\'s here')
@@ -210,10 +413,10 @@ int main(int argc, char **argv)
 			// And per result, the first input where that result differs (review of 44b: a
 			// patch's second line, feeding only the second result, went unpinned).
 			int found = 0;
-			bool covered[8] = {false};
+			bool covered[32] = {false};
 			for (int t = 0; t < 2000000; ++t)
 			{
-				float in[8], a[8], b[8];
+				float in[32], a[32], b[32];
 				s.gen(in);
 				s.shadow(in, a);
 				s.original(in, b);
@@ -245,7 +448,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	// name|input bits: the shadow's and the original's results.
-	char line[512];
+	char line[4096];
 	while (fgets(line, sizeof(line), stdin))
 	{
 		char *bar = strchr(line, '|');
@@ -256,7 +459,7 @@ int main(int argc, char **argv)
 		{
 			if (strcmp(s.name, line) != 0)
 				continue;
-			float in[8] = {0}, a[8], b[8];
+			float in[32] = {0}, a[32], b[32];
 			char *p = bar + 1;
 			for (int k = 0; k < s.ins; ++k)
 			{

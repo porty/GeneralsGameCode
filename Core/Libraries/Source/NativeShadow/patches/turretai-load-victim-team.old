@@ -1,0 +1,2 @@
+	if (victim) {
+		m_victimInitialTeam = victim->getTeam();

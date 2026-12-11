@@ -1,0 +1,1 @@
+		if( xfer->getXferMode() != XFER_SAVE ) setTransformMatrix(&mtx); // native shadow: not while saving: setting the matrix the object has re-derived its cached angle from it, dropped its cached heights and dirtied its partition data, so a game that saved went on differently from one that did not (a load's values are restored by the save's native block, NativeSaveState.cpp)

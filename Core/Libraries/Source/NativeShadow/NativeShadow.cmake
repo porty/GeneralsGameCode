@@ -717,6 +717,71 @@ foreach(game zh generals)
   rts_shadow_patch(${game}_objectupdate SpectreGunshipUpdate.cpp 1 spectre-v1-decal-skip)
  endif()
 endforeach()
+# Batch 46c (review of batch 46b): more of what a load lost or redid, through
+# the side channel (gated on the native block's version 3) or not run while a
+# load runs. GrantUpgradeCreate.cpp's object branch gave the object its
+# upgrade as the load made it (the player branch was already patched): the
+# upgrade's modules ran on an object with no position yet (an Infantry
+# general's bunker laid its mines again, at the map origin). EMPUpdate.cpp's
+# pulse saved a version only, not even its UpdateModule base (its timers and
+# wake frame restarted; the saved sleepy heap no longer fitted), and Zero
+# Hour's LeafletDropBehavior there its wake frame; Zero Hour's
+# DeliverPayloadAIUpdate.h's HeadOffMapState the facing it turns away from
+# (a cargo plane was killed on its first turn after a load); Generals'
+# DeliverPayloadAIUpdate.cpp the last approach distance and the pre-open
+# distance (Zero Hour saves both); Zero Hour's BunkerBusterBehavior.cpp its
+# victim; SpawnBehavior.cpp the next spawn's template (an Angry Mob's next
+# member) and its wake frame; PhysicsUpdate.cpp the last object collided
+# with (the slow deaths read it). Object.cpp's xfer set the object's matrix
+# again while saving: that re-derived the cached angle and dirtied the
+# partition data, so a game that saved went on differently from one that did
+# not; the native block now restores the cached angle and heights a load
+# would re-derive (Thing.h: a friend). RadiusDecal.cpp: no decal without a
+# projected shadow manager (the headless engine has none; the local player's
+# delivery superweapons crashed). TunnelTracker.cpp: the network's nemesis and its
+# age (the guards inside attack it for four seconds; after a load they picked
+# another target). TurretAI.cpp: the victim's team when the attack began
+# (its load post-process took the team at the load: a turret whose victim had
+# changed teams kept aiming rather than ending the attack). GameLogic.cpp's
+# destroy list: a load that failed before GameLogic's load post-process left
+# the sleepy heap holding modules whose index UpdateModule::xfer had cleared
+# (-1); the cleanup (GameLogic::reset) erased index -1 and crashed. The index
+# is taken from the heap's array when it does not point at the module.
+# ScoreKeeper.cpp: a count map's entry saved its template by name only; a
+# map's template override and its base share the name, and the load gave both
+# entries the base (one count lost): the entry's place in the overrides.
+# AIUpdate.cpp's aiupdate-load-goal-cell (batch 46b) now also keeps a unit's
+# saved cell when its position gives another (a container moves its riders
+# without Pathfinder::updatePos: a garrisoned stinger soldier's cell changed
+# at a load). Zero Hour's AnimationSteeringUpdate.cpp: the turn animation in
+# progress and its next transition frame (a load restarted a turning vehicle as
+# straight while its drawable kept the turn flags; its container saw the
+# flags change and redeployed its riders).
+foreach(game zh generals)
+ rts_shadow_patch(${game}_create GrantUpgradeCreate.cpp 1 grantupgrade-load-object)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-destroy-stale-index)
+ rts_shadow_patch(${game}_objectupdate EMPUpdate.cpp 1 emp-side-state)
+ rts_shadow_patch(${game}_objectbehavior SpawnBehavior.cpp 1 spawn-side-template-index)
+ rts_shadow_patch(${game}_commoninclude Thing.h 1 thing-native-save-friend)
+ rts_shadow_patch(${game}_object Object.cpp 1 object-save-no-transform)
+ rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-side-last-collidee)
+ rts_shadow_patch(${game}_rts TunnelTracker.cpp 1 tunneltracker-side-nemesis)
+ rts_shadow_patch(${game}_rts ScoreKeeper.cpp 1 scorekeeper-side-override-save)
+ rts_shadow_patch(${game}_rts ScoreKeeper.cpp 1 scorekeeper-side-override-load)
+ rts_shadow_patch(${game}_ai TurretAI.cpp 1 turretai-side-victim-team)
+ rts_shadow_patch(${game}_ai TurretAI.cpp 1 turretai-load-victim-team)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_objectupdate EMPUpdate.cpp 1 leafletdrop-side-state)
+  rts_shadow_patch(${game}_objectbehavior BunkerBusterBehavior.cpp 1 bunkerbuster-side-victim)
+  rts_shadow_patch(${game}_objectupdate AnimationSteeringUpdate.cpp 1 animsteer-side-state)
+  rts_shadow_dir(${game}_moduleinclude "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Include/GameLogic/Module" "${rts_shadow_root}/${game}/GameEngineInclude/GameLogic/Module")
+  rts_shadow_patch(${game}_moduleinclude DeliverPayloadAIUpdate.h 1 headoffmap-side-facing)
+ else()
+  rts_shadow_patch(${game}_aiupdate DeliverPayloadAIUpdate.cpp 1 deliverpayload-side-distance)
+ endif()
+endforeach()
+rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient" "${rts_shadow_root}/core/GameEngineClient")
+rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".
 rts_shadow_dir(core_pathfinderinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic/Pathfinder" "${rts_shadow_root}/core/GameEngineInclude/GameLogic/Pathfinder")
 rts_shadow_patch(core_pathfinderinclude PathfindCell.h 1 pathfindcell-native-save-friend)

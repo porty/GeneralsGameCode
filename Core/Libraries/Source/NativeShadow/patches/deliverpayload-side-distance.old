@@ -1,0 +1,4 @@
+	if (version >= 3)
+	{
+		xfer->xferBool(&m_acceptingCommands);
+	}

@@ -1,0 +1,2 @@
+	if (!m_onlyVisibleToOwningPlayer ||
+			owningPlayer->getPlayerIndex() == ThePlayerList->getLocalPlayer()->getPlayerIndex())

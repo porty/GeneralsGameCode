@@ -1,0 +1,4 @@
+	virtual void xfer( Xfer *xfer ) override {XferVersion cv = 1;	XferVersion v = cv; xfer->xferVersion( &v, cv );}
+	virtual void loadPostProcess() override {};
+
+  Coord3D facingDirectionUponDelivery;

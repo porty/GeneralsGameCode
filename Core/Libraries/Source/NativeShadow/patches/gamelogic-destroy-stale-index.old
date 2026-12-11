@@ -1,0 +1,1 @@
+			Int idx = sleepyUpdatesForThisObject[numSUO]->friend_getIndexInLogic();

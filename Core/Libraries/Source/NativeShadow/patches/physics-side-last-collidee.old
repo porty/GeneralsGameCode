@@ -1,0 +1,1 @@
+	xfer->xferReal( &m_velMag );

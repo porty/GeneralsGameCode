@@ -1,0 +1,2 @@
+	if (TheProjectedShadowManager != nullptr && (!m_onlyVisibleToOwningPlayer || // native shadow: no decal without a projected shadow manager (the headless engine has none: the local player's delivery superweapons crashed)
+			owningPlayer->getPlayerIndex() == ThePlayerList->getLocalPlayer()->getPlayerIndex()))

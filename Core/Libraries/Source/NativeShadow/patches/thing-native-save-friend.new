@@ -1,0 +1,1 @@
+	mutable Int				m_cacheFlags; friend class NativeSaveState; /* native shadow: the save game's native block (batch 46c: the cached angle, direction and heights) */

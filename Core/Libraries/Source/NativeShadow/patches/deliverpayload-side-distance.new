@@ -1,0 +1,4 @@
+	if (version >= 3)
+	{
+		xfer->xferBool(&m_acceptingCommands);
+	} { extern Xfer *rtsNativeSideXferSince( Xfer *, XferVersion, XferVersion, Int ); if( Xfer *x2 = rtsNativeSideXferSince( xfer, version, 99, 3 ) ) { x2->xferReal( &m_previousDistanceSqr ); Real preOpen = m_data.m_preOpenDistance; x2->xferReal( &preOpen ); ((DeliverPayloadData*)&m_data)->m_preOpenDistance = preOpen; } } // native shadow: no version saves the distance of the last approach test or the pre-open distance (Zero Hour saves both since its versions 4 and 5): a load dropped the payload at another time; the save's native block carries them (NativeSaveState.cpp)

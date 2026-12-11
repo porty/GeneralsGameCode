@@ -1,0 +1,2 @@
+			// read count
+			xfer->xferInt( &count );

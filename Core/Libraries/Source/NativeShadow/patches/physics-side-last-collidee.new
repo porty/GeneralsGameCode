@@ -1,0 +1,1 @@
+	xfer->xferReal( &m_velMag ); { extern Xfer *rtsNativeSideXferSince( Xfer *, XferVersion, XferVersion, Int ); if( Xfer *x2 = rtsNativeSideXferSince( xfer, version, 99, 3 ) ) x2->xferObjectID( &m_lastCollidee ); } // native shadow: no version saves the last object collided with (the slow deaths read it); the save's native block carries it (NativeSaveState.cpp)

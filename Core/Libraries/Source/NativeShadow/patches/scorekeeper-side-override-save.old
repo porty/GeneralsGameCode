@@ -1,0 +1,2 @@
+			count = it->second;
+			xfer->xferInt( &count );

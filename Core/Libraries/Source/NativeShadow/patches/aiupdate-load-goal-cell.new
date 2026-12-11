@@ -12,6 +12,6 @@
 		if (!isMoving()) { const ICoord2D savedCur = m_pathfindCurCell;
 			m_pathfindCurCell.x = -1;
 			m_pathfindCurCell.y = -1;
-			TheAI->pathfinder()->updatePos(getObject(), getObject()->getPosition()); if (m_pathfindCurCell.x == -1 && m_pathfindCurCell.y == -1) m_pathfindCurCell = savedCur; else if (savedCur.x == -1 && savedCur.y == -1) TheAI->pathfinder()->removePos(getObject()); // native shadow: the cell as saved: one Pathfinder::updatePos does not take now (no ground movement yet, or off the map: a unit arriving from the map's edge) is kept, and none stays none (a drone in the air: its locomotor is not known yet)
+			TheAI->pathfinder()->updatePos(getObject(), getObject()->getPosition()); if (savedCur.x == -1 && savedCur.y == -1) TheAI->pathfinder()->removePos(getObject()); else m_pathfindCurCell = savedCur; // native shadow: the cell as saved: one Pathfinder::updatePos does not take now (no ground movement yet, or off the map: a unit arriving from the map's edge) is kept, as is one the position no longer gives (a unit a container moves, a stinger site's soldier: nothing updated its cell; the native block restores the cells' units as saved), and none stays none (a drone in the air: its locomotor is not known yet)
 		}
 	}

@@ -145,6 +145,22 @@
 // skipped, as a Windows build skips it, and the save loads as a Windows save
 // does; a version 1 block (batch 46) loads without the version 2 state.
 //
+// Batch 46c (review of batch 46b), block version 3: the side channel carries
+// an EMP pulse's and a leaflet drop's state and wake frame, a Zero Hour cargo
+// plane's facing as it leaves, Generals' payload approach distances, a bunker
+// buster's victim, a spawner's next template (an Angry Mob), the last object
+// a body collided with, a tunnel network's nemesis, a Zero Hour vehicle's turn
+// animation in progress (AnimationSteeringUpdate), a turret's victim's team
+// (rtsNativeXferTeamRef: resolved in the block's post-process; a deleted
+// team is none) and a score count's template among its overrides; the block
+// itself holds each object's cached angle and heights (a load re-derived
+// them; a save, too, before NativeShadow's object-save-no-transform) and
+// whether it was in the partition, every object's exact partition cells, the
+// script conditions' saved parameters (the AI's special power check frame)
+// and the AI's formation counter. A load that cannot put something back
+// reports it (rtsNativeLastLoadProblems; the save and load checks fail on
+// it), and a block whose contents do not read as its version is skipped.
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -185,9 +201,11 @@
 #include "GameLogic/Scripts.h"
 #include "GameLogic/SidesList.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <set>
+#include <utility>
 #include <vector>
 
 // RandomValue.cpp (NativeShadow's randomvalue append): the logic generator's
@@ -316,7 +334,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 2;
+	const XferVersion kBlockVersion = 3;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -329,6 +347,8 @@ namespace
 	enum BlockState { BLOCK_NONE, BLOCK_LOADED, BLOCK_CONSUMED, BLOCK_NEWER, BLOCK_DAMAGED };
 	BlockState s_blockState = BLOCK_NONE;
 	AsciiString s_blockNote;	///< why the last load's block was ignored, empty when it was not
+
+	Bool probeBlock( XferVersion version );
 
 	// CRC-32 (IEEE, reflected) of the block's contents.
 	UnsignedInt blockChecksum( const std::vector< UnsignedByte > &bytes, size_t count )
@@ -448,6 +468,18 @@ namespace
 				continue;
 			}
 			side.assign( body.begin() + sizeof( sideSize ), body.begin() + sizeof( sideSize ) + sideSize );
+			// Its contents read as its version's, to the last byte, before the
+			// load relies on them (batch 46c): a version 1 block has no
+			// checksum (a later block whose version byte says 1 was refused by
+			// the load, not skipped), and a checksum does not make the contents
+			// right. The side channel is read by the engine's blocks, later.
+			if( !probeBlock( version ) )
+			{
+				s_blockState = BLOCK_DAMAGED;
+				s_blockNote.format( "the block's contents do not read as version %d's", (Int)version );
+				side.clear();
+				continue;
+			}
 			s_loadedBlockVersion = version;
 			s_blockState = BLOCK_LOADED;
 		}
@@ -461,9 +493,45 @@ namespace
 	}
 }
 
+// What a load with the native block could not put back as saved (batch 46c):
+// each one also a debug build's DEBUG_CRASH, and on stderr in every build, and
+// the driver's save and load checks fail on any (rtsNativeLastLoadProblems).
+// Upstream's load would have run on regardless; so does this one, with the
+// load's own state in its place.
+static AsciiString s_loadProblems;
+
+static void loadProblem( const char *format, ... )
+{
+	char text[ 512 ];
+	va_list args;
+	va_start( args, format );
+	vsnprintf( text, sizeof( text ), format, args );
+	va_end( args );
+	if( s_loadProblems.isNotEmpty() )
+		s_loadProblems.concat( "; " );
+	s_loadProblems.concat( text );
+	fprintf( stderr, "NativeSaveState: %s\n", text );
+	DEBUG_CRASH(( "NativeSaveState: %s", text ));
+}
+
+/// What the last load with the native block could not restore as saved, or
+/// null when everything was.
+const char *rtsNativeLastLoadProblems()
+{
+	return s_loadProblems.isEmpty() ? nullptr : s_loadProblems.str();
+}
+
 // GameState::xferSaveData (NativeShadow's gamestate-side-* patches), before the
 // blocks: opens the side channel for a save game's save or load.
 static Bool s_lastLoadNative = FALSE;
+// The engine objects whose load post-process is to keep what the side channel
+// gave them (rtsNativeXferTeamRef, rtsNativeTakeSideLoaded): this load's.
+static std::set< const void * > s_sideLoaded;
+// The team pointers the side channel gave as IDs, set in the block's
+// post-process (NativeSaveState::loadPostProcess). The teams load before the
+// objects, so a lookup at the object's xfer would find them too; the batch 46c
+// sweep's mutant that does so survives every setup.
+static std::vector< std::pair< Team **, TeamID > > s_teamRefs;
 
 void rtsNativeSideBegin( Xfer *xfer, Int which )
 {
@@ -479,6 +547,9 @@ void rtsNativeSideBegin( Xfer *xfer, Int which )
 	{
 		s_side.start( XFER_LOAD );
 		s_side.bytes().clear();
+		s_loadProblems.clear();
+		s_sideLoaded.clear();
+		s_teamRefs.clear();
 		preloadBlock( xfer->getIdentifier(), s_side.bytes() );
 		s_lastLoadNative = s_blockState == BLOCK_LOADED;
 		if( s_lastLoadNative )
@@ -513,6 +584,13 @@ Xfer *rtsNativeSideXfer( Xfer *xfer, XferVersion version, XferVersion needed )
 	if( s_sideMain != nullptr && xfer == s_sideMain )
 		return &s_side;
 	return nullptr;
+}
+
+// Whether this load's side channel gave OWNER its state (forgotten once asked):
+// its load post-process then keeps it.
+Bool rtsNativeTakeSideLoaded( const void *owner )
+{
+	return s_sideLoaded.erase( owner ) != 0;
 }
 
 // As rtsNativeSideXfer, for fields the side channel carries from the native
@@ -658,12 +736,14 @@ class NativeSaveState : public Snapshot
 {
 public:
 	NativeSaveState() : m_loaded( FALSE ), m_partitionPending( FALSE ), m_zonesNextFrame( 0 ), m_mapCells( 0 ), m_fixedPathfinding( FALSE ), m_forceCleanCells( FALSE ), m_inputEnabled( TRUE ),
-		m_hasV2( FALSE ), m_ignoreObstacleID( INVALID_ID ), m_zonesSaved( FALSE ), m_zoneMax( 0 ), m_zoneTables( FALSE ), m_zoneBlocksX( 0 ), m_zoneBlocksY( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
+		m_hasV2( FALSE ), m_ignoreObstacleID( INVALID_ID ), m_zonesSaved( FALSE ), m_zoneMax( 0 ), m_zoneTables( FALSE ), m_zoneBlocksX( 0 ), m_zoneBlocksY( 0 ),
+		m_hasV3( FALSE ), m_nextFormationID( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
 
 	virtual void crc( Xfer *xfer ) override {}
 	virtual void xfer( Xfer *xfer ) override;
 	virtual void loadPostProcess() override;
 	void afterLoadPartition();
+	static Bool probe( XferVersion version );
 
 private:
 	struct Sighting
@@ -775,6 +855,8 @@ private:
 	std::vector< PathCell > m_pathCells;	///< the pathfinder's cells with a unit's goal or position
 	UnsignedInt m_zonesNextFrame;	///< PathfindZoneManager::m_nextFrameToCalculateZones
 	static PathfindCell *pathCell( Pathfinder *pathfinder, Int layer, Int x, Int y );
+	static TeamID liveTeamID( const Team *team );
+	friend void rtsNativeXferTeamRef( Xfer *xfer, const void *owner, Team **team );
 	struct DelayedDamage
 	{
 		AsciiString weapon;	///< the weapon template's name
@@ -833,6 +915,45 @@ private:
 	std::vector< UnsignedShort > m_cellZones;	///< each ground cell's zone (x, then y, over the extent)
 	std::vector< Int > m_layerZones;	///< each bridge or wall layer's zone (LAYER_GROUND + 1 on)
 	std::vector< UnsignedShort > m_layerCellZones;	///< the used layers' cells' zones, in the extent's order
+
+	// Version 3 (batch 46c).
+	Bool m_hasV3;	///< loaded from a version 3 block (or saving): the state below is there
+	// Each object's cached values (Thing; m_objects' order): the angle and
+	// direction a load re-derives from the matrix (the running game set them
+	// as given, a load's atan2 of the matrix differs in the last bits), and
+	// the heights above the terrain and the water, which setPositionZ adjusts
+	// by the change of z (a load computes them anew, some before the height
+	// map is restored).
+	struct ThingCache
+	{
+		Real angle;
+		Coord3D dir;
+		Real aboveTerrain, aboveTerrainOrWater;
+		Int flags;
+		Bool partitioned;	///< whether the object was in the partition (PartitionData), its last cell or not
+	};
+	std::vector< ThingCache > m_thingCaches;
+	// Each object's partition cells (m_objects' order), in its intersections'
+	// order: the running game's cells can be stale (a move under the
+	// partition's threshold leaves them), and a load computed them anew.
+	// Kept, as the cells' order, for afterLoadPartition (by object ID).
+	struct ObjectCells
+	{
+		ObjectID id;
+		std::vector< Int > cells;	///< y * the cell count in x + x, each
+	};
+	std::vector< ObjectCells > m_objectCells;
+	// The SIDE and SPECIAL_POWER parameters of every script condition
+	// (getConditions' order): the conditions keep state in them (a side's
+	// player mask, a special power's next check frame).
+	std::vector< Int > m_conditionParams;
+	Int m_nextFormationID;	///< AI::m_nextFormationID
+
+	void collectV3();
+	void xferV3( Xfer *x );
+	void restoreV3();
+	void restoreObjectCells();
+	static void getConditionParams( const std::vector< Condition * > &conditions, std::vector< Parameter * > *params );
 };
 
 // The N-th update module of OBJ (in its behavior modules' order), or null.
@@ -949,7 +1070,59 @@ void rtsNativeXferScriptCaches( Xfer *xfer, Script *script )
 			xfer->xferInt( &customFrame );
 			condition->setCustomFrame( customFrame );
 #endif
+			// Version 3: the parameters the conditions keep state in (a side's
+			// player mask, a special power's next check frame).
+			if( xfer->getXferMode() == XFER_SAVE || s_loadedBlockVersion >= 3 )
+				for( Int p = 0; p < condition->getNumParameters(); ++p )
+				{
+					Parameter *param = condition->getParameter( p );
+					if( param == nullptr || ( param->getParameterType() != Parameter::SIDE && param->getParameterType() != Parameter::SPECIAL_POWER ) )
+						continue;
+					Int value = param->getInt();
+					xfer->xferInt( &value );
+					param->friend_setInt( value );
+				}
 		}
+}
+
+// Reads the block's contents (s_blockXfer) into a scratch state, which is
+// then dropped: whether they read as VERSION's to the last byte.
+Bool NativeSaveState::probe( XferVersion version )
+{
+	NativeSaveState scratch;
+	scratch.m_loaded = TRUE;	// the paths it reads are its own (clear)
+	std::vector< UnsignedByte > none;
+	s_blockXfer.start( XFER_LOAD );
+	s_blockXfer.setOptions( XO_NO_POST_PROCESSING );
+	s_inBlock = &s_blockXfer;
+	const XferVersion was = s_loadedBlockVersion;
+	s_loadedBlockVersion = version;
+	Bool ok = TRUE;
+	try
+	{
+		scratch.xferBody( &s_blockXfer, version, none );
+		ok = s_blockXfer.position() == s_blockXfer.bytes().size();
+	}
+	catch( ... )
+	{
+		ok = FALSE;
+	}
+	s_inBlock = nullptr;
+	s_loadedBlockVersion = was;
+	s_blockXfer.clearOptions( XO_NO_POST_PROCESSING );
+	s_blockXfer.start( XFER_LOAD );
+	scratch.clear();
+	scratch.m_cellOrder.clear();
+	scratch.m_objectCells.clear();
+	return ok;
+}
+
+namespace
+{
+	Bool probeBlock( XferVersion version )
+	{
+		return NativeSaveState::probe( version );
+	}
 }
 
 Snapshot *rtsNativeSaveState()
@@ -1055,6 +1228,7 @@ void NativeSaveState::xfer( Xfer *xfer )
 	xfer->xferUnsignedInt( &checksum );
 
 	m_cellOrder.clear();
+	m_objectCells.clear();
 	m_dirty.clear();
 	m_dirtyCells.clear();
 	m_dirtyLastCells.clear();
@@ -1086,6 +1260,7 @@ void NativeSaveState::load( Xfer *xfer )
 
 	clear();
 	m_dirtyLastCells.clear();
+	m_objectCells.clear();
 	m_loaded = TRUE;	// the loaded paths are this block's (clear)
 	m_partitionPending = FALSE;
 	std::vector< UnsignedByte > none;
@@ -1352,6 +1527,7 @@ void NativeSaveState::collect()
 	}
 
 	collectV2();
+	collectV3();
 }
 
 // The block's contents after its version byte: the side channel (saved: SIDE;
@@ -1660,6 +1836,8 @@ void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< Unsig
 
 	if( version >= 2 )
 		xferV2( x );
+	if( version >= 3 )
+		xferV3( x );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1670,6 +1848,15 @@ void NativeSaveState::loadPostProcess()
 	if( !m_loaded )
 		return;
 	m_loaded = FALSE;
+
+	// The team pointers the side channel gave (rtsNativeXferTeamRef).
+	for( size_t i = 0; i < s_teamRefs.size(); ++i )
+	{
+		*s_teamRefs[ i ].first = TheTeamFactory->findTeamByID( s_teamRefs[ i ].second );
+		if( *s_teamRefs[ i ].first == nullptr )
+			loadProblem( "no team %u for a team the side channel gave", (unsigned)s_teamRefs[ i ].second );
+	}
+	s_teamRefs.clear();
 
 	// The user's input, off in a script's cinematic (InGameUI::xfer: "no, don't
 	// save this yet. somewhat problematic."): a load turned it on, and the
@@ -1717,7 +1904,12 @@ void NativeSaveState::loadPostProcess()
 			// setActiveBoundary: Object::friend_notifyOfNewMapBoundary registers
 			// every object, contained or not). The searches of the partition found
 			// it, as in the game that was saved.
-			if( pd == nullptr && s.cellX != -1 && !obj->isDestroyed() )
+			// Version 3 says so for an occupant off the map too (no last cell: a
+			// script's border switch in a training mission put a transport's
+			// passengers back in while it drove in from the map's edge; after the
+			// load they never looked when they came onto the map).
+			const Bool wasPartitioned = s.cellX != -1 || ( m_hasV3 && m_thingCaches.size() == m_objects.size() && m_thingCaches[ i ].partitioned );
+			if( pd == nullptr && wasPartitioned && !obj->isDestroyed() )
 			{
 				ThePartitionManager->registerObject( obj );
 				pd = obj->friend_getPartitionData();
@@ -1819,6 +2011,8 @@ void NativeSaveState::loadPostProcess()
 	pathfinder->m_zoneManager.m_nextFrameToCalculateZones = m_zonesNextFrame;
 	if( m_hasV2 )
 		restoreV2();
+	if( m_hasV3 )
+		restoreV3();
 
 	// The counters: never below an ID in use (objects the load made keep theirs).
 	ObjectID nextObjectID = m_objectIDCounter;
@@ -1946,7 +2140,7 @@ void NativeSaveState::loadPostProcess()
 		}
 	}
 	else
-		DEBUG_CRASH(( "NativeSaveState: %d script conditions saved, %d loaded", (Int)m_conditions.size(), (Int)conditions.size() ));
+		loadProblem( "%d script conditions saved, %d loaded", (Int)m_conditions.size(), (Int)conditions.size() );
 
 	// The players' power as saved.
 	if( (Int)m_players.size() == ThePlayerList->getPlayerCount() )
@@ -1975,7 +2169,7 @@ void NativeSaveState::loadPostProcess()
 		}
 	}
 	else
-		DEBUG_CRASH(( "NativeSaveState: %d players saved, %d loaded", (Int)m_players.size(), ThePlayerList->getPlayerCount() ));
+		loadProblem( "%d players saved, %d loaded", (Int)m_players.size(), ThePlayerList->getPlayerCount() );
 #if !RTS_GENERALS
 	// A retaliation mode message still queued from before the load (Player::update
 	// posts one when the mode changes) is the old game's: dispatched in the loaded
@@ -1992,7 +2186,8 @@ void NativeSaveState::loadPostProcess()
 #endif
 
 	// The AI's groups, in their saved order, with their members in theirs.
-	DEBUG_ASSERTCRASH( TheAI->m_groupList.empty(), ( "NativeSaveState: %d AI groups made by the load", (Int)TheAI->m_groupList.size() ) );
+	if( !TheAI->m_groupList.empty() )
+		loadProblem( "%d AI groups made by the load", (Int)TheAI->m_groupList.size() );
 	for( size_t i = 0; i < m_groups.size(); ++i )
 	{
 		GroupState &g = m_groups[ i ];
@@ -2052,10 +2247,10 @@ void NativeSaveState::loadPostProcess()
 			}
 		}
 		else
-			DEBUG_CRASH(( "NativeSaveState: the saved update order does not fit the loaded updates; kept the rebuilt one" ));
+			loadProblem( "the saved update order does not fit the loaded updates; kept the rebuilt one" );
 	}
 	else if( m_sleepy.size() != heap.size() )
-		DEBUG_CRASH(( "NativeSaveState: %d sleepy updates saved, %d loaded", (Int)m_sleepy.size(), (Int)heap.size() ));
+		loadProblem( "%d sleepy updates saved, %d loaded", (Int)m_sleepy.size(), (Int)heap.size() );
 
 	// The weapons' delayed damage (WeaponStore::m_weaponDDI: a shell's damage
 	// a few frames after its shot), which WeaponStore does not save at all.
@@ -2067,7 +2262,7 @@ void NativeSaveState::loadPostProcess()
 		info.m_delayedWeapon = TheWeaponStore->findWeaponTemplate( d.weapon );
 		if( info.m_delayedWeapon == nullptr )
 		{
-			DEBUG_CRASH(( "NativeSaveState: no weapon %s for a delayed damage", d.weapon.str() ));
+			loadProblem( "no weapon %s for a delayed damage", d.weapon.str() );
 			continue;
 		}
 		info.m_delayDamagePos = d.pos;
@@ -2109,10 +2304,14 @@ void NativeSaveState::afterLoadPartition()
 		// first cell update was the next frame's) was put in its cells by the
 		// load's partition update; out again, as saved (the next frame's update
 		// puts it in, as in the game that was saved).
+		// Version 3: every object's cells as saved (the case above among them).
+		const Bool exact = !m_objectCells.empty();
+		if( exact )
+			restoreObjectCells();
 		std::set< ObjectID > inCells;
 		for( size_t i = 0; i < m_cellOrder.size(); ++i )
 			inCells.insert( m_cellOrder[ i ].ids.begin(), m_cellOrder[ i ].ids.end() );
-		for( size_t i = 0; i < m_dirty.size(); ++i )
+		for( size_t i = 0; i < m_dirty.size() && !exact; ++i )
 		{
 			Object *obj = TheGameLogic->findObjectByID( m_dirty[ i ] );
 			PartitionData *pd = obj ? obj->friend_getPartitionData() : nullptr;
@@ -2164,6 +2363,7 @@ void NativeSaveState::afterLoadPartition()
 		pd->makeDirty( m_dirtyCells[ i ] != 0 );
 	}
 	m_cellOrder.clear();
+	m_objectCells.clear();
 	m_dirty.clear();
 	m_dirtyCells.clear();
 	m_dirtyLastCells.clear();
@@ -2186,7 +2386,7 @@ void NativeSaveState::restoreCells( Pathfinder *pathfinder )
 	const Int cells = ( pathfinder->m_extent.hi.x - pathfinder->m_extent.lo.x + 1 ) * ( pathfinder->m_extent.hi.y - pathfinder->m_extent.lo.y + 1 );
 	if( cells != m_mapCells )
 	{
-		DEBUG_CRASH(( "NativeSaveState: %d pathfinder cells saved, %d loaded", m_mapCells, cells ));
+		loadProblem( "%d pathfinder cells saved, %d loaded", m_mapCells, cells );
 		return;
 	}
 	size_t obstacle = 0, info = 0;
@@ -2224,7 +2424,7 @@ void NativeSaveState::restoreCells( Pathfinder *pathfinder )
 			}
 		}
 	if( obstacle != m_cellObstacles.size() || info != m_infoObstacles.size() )
-		DEBUG_CRASH(( "NativeSaveState: the pathfinder cells' obstacles do not match their bits" ));
+		loadProblem( "the pathfinder cells' obstacles do not match their bits" );
 }
 
 void NativeSaveState::clear()
@@ -2254,6 +2454,9 @@ void NativeSaveState::clear()
 	m_layerZones.clear();
 	m_layerCellZones.clear();
 	m_layerStates.clear();
+	m_hasV3 = FALSE;
+	m_thingCaches.clear();
+	m_conditionParams.clear();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -2565,4 +2768,213 @@ void NativeSaveState::restoreV2()
 
 	// The active area's cells, as the last path queue before the save set them.
 	TheAI->pathfinder()->m_logicalExtent = m_logicalExtent;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Version 3 (batch 46c)
+// ------------------------------------------------------------------------------------------------
+
+// The conditions' SIDE and SPECIAL_POWER parameters, in the conditions' order.
+void NativeSaveState::getConditionParams( const std::vector< Condition * > &conditions, std::vector< Parameter * > *params )
+{
+	params->clear();
+	for( size_t i = 0; i < conditions.size(); ++i )
+		for( Int p = 0; p < conditions[ i ]->getNumParameters(); ++p )
+		{
+			Parameter *param = conditions[ i ]->getParameter( p );
+			if( param && ( param->getParameterType() == Parameter::SIDE || param->getParameterType() == Parameter::SPECIAL_POWER ) )
+				params->push_back( param );
+		}
+}
+
+void NativeSaveState::collectV3()
+{
+	m_hasV3 = TRUE;
+	m_thingCaches.clear();
+	m_objectCells.clear();
+	const Int countX = ThePartitionManager->getCellCountX();
+	for( Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject() )
+	{
+		const Thing *thing = obj;
+		ThingCache c;
+		c.angle = thing->m_cachedAngle;
+		c.dir = thing->m_cachedDirVector;
+		c.aboveTerrain = thing->m_cachedAltitudeAboveTerrain;
+		c.aboveTerrainOrWater = thing->m_cachedAltitudeAboveTerrainOrWater;
+		c.flags = thing->m_cacheFlags;
+		const PartitionData *pd = obj->friend_getPartitionData();
+		c.partitioned = pd != nullptr;
+		m_thingCaches.push_back( c );
+		ObjectCells cells;
+		cells.id = obj->getID();
+		if( pd && pd->m_coiArray )
+			for( Int i = 0; i < pd->m_coiInUseCount && i < pd->m_coiArrayCount; ++i )
+			{
+				PartitionCell *cell = pd->m_coiArray[ i ].getCell();
+				cells.cells.push_back( cell ? cell->getCellY() * countX + cell->getCellX() : -1 );
+			}
+		m_objectCells.push_back( cells );
+	}
+	std::vector< Condition * > conditions;
+	getConditions( &conditions );
+	std::vector< Parameter * > params;
+	getConditionParams( conditions, &params );
+	m_conditionParams.clear();
+	for( size_t i = 0; i < params.size(); ++i )
+		m_conditionParams.push_back( params[ i ]->getInt() );
+	m_nextFormationID = (Int)TheAI->m_nextFormationID;
+}
+
+void NativeSaveState::xferV3( Xfer *x )
+{
+	const Bool saving = x->getXferMode() == XFER_SAVE;
+	// Per object, in m_objects' order.
+	Int count = (Int)m_thingCaches.size();
+	x->xferInt( &count );
+	checkCount( x, count, 32 );
+	if( count != (Int)m_objects.size() )
+		throw SC_INVALID_DATA;
+	m_thingCaches.resize( count );
+	if( !saving )
+		m_objectCells.resize( count );
+	else if( (Int)m_objectCells.size() != count )
+		throw SC_INVALID_DATA;
+	for( Int i = 0; i < count; ++i )
+	{
+		ThingCache &c = m_thingCaches[ i ];
+		x->xferReal( &c.angle );
+		x->xferCoord3D( &c.dir );
+		x->xferReal( &c.aboveTerrain );
+		x->xferReal( &c.aboveTerrainOrWater );
+		x->xferInt( &c.flags );
+		x->xferBool( &c.partitioned );
+		ObjectCells &cells = m_objectCells[ i ];
+		cells.id = m_objects[ i ].id;
+		Int n = (Int)cells.cells.size();
+		x->xferInt( &n );
+		checkCount( x, n, 4 );
+		cells.cells.resize( n );
+		for( Int k = 0; k < n; ++k )
+		{
+			x->xferInt( &cells.cells[ k ] );
+			if( cells.cells[ k ] < -1 || cells.cells[ k ] >= m_cellCount )
+				throw SC_INVALID_DATA;
+		}
+	}
+	count = (Int)m_conditionParams.size();
+	x->xferInt( &count );
+	checkCount( x, count, 4 );
+	m_conditionParams.resize( count );
+	for( Int i = 0; i < count; ++i )
+		x->xferInt( &m_conditionParams[ i ] );
+	x->xferInt( &m_nextFormationID );
+	if( !saving )
+		m_hasV3 = TRUE;
+}
+
+// A team pointer through the side channel, as its ID (batch 46c: a turret's
+// victim's team when its attack began, TurretAI::m_victimInitialTeam, which
+// TurretAI::loadPostProcess set to the victim's team at the load). A team
+// since deleted (the turret keeps the pointer: it only compares it) is saved
+// as none, which compares the same. Loading marks OWNER
+// (rtsNativeTakeSideLoaded); the team is found in the block's post-process.
+void rtsNativeXferTeamRef( Xfer *xfer, const void *owner, Team **team )
+{
+	TeamID id = NativeSaveState::liveTeamID( *team );
+	xfer->xferUser( &id, sizeof( id ) );
+	if( xfer->getXferMode() == XFER_LOAD )
+	{
+		*team = nullptr;
+		if( id != TEAM_ID_INVALID )
+			s_teamRefs.push_back( std::make_pair( team, id ) );
+		s_sideLoaded.insert( owner );
+	}
+}
+
+// TEAM's ID when it is a team now (by address: a deleted one is not read).
+TeamID NativeSaveState::liveTeamID( const Team *team )
+{
+	if( team == nullptr )
+		return TEAM_ID_INVALID;
+	for( TeamFactory::TeamPrototypeMap::const_iterator it = TheTeamFactory->m_prototypes.begin(); it != TheTeamFactory->m_prototypes.end(); ++it )
+		for( DLINK_ITERATOR< Team > t = it->second->iterate_TeamInstanceList(); !t.done(); t.advance() )
+			if( t.cur() == team )
+				return team->getID();
+	return TEAM_ID_INVALID;
+}
+
+// The rest of version 3's state (loadPostProcess; the objects' cells after the
+// load's partition update: restoreObjectCells).
+void NativeSaveState::restoreV3()
+{
+	if( m_thingCaches.size() == m_objects.size() )
+	{
+		for( size_t i = 0; i < m_objects.size(); ++i )
+		{
+			Object *obj = TheGameLogic->findObjectByID( m_objects[ i ].id );
+			if( obj == nullptr )
+				continue;
+			Thing *thing = obj;
+			const ThingCache &c = m_thingCaches[ i ];
+			thing->m_cachedAngle = c.angle;
+			thing->m_cachedDirVector = c.dir;
+			thing->m_cachedAltitudeAboveTerrain = c.aboveTerrain;
+			thing->m_cachedAltitudeAboveTerrainOrWater = c.aboveTerrainOrWater;
+			thing->m_cacheFlags = c.flags;
+		}
+	}
+	std::vector< Condition * > conditions;
+	getConditions( &conditions );
+	std::vector< Parameter * > params;
+	getConditionParams( conditions, &params );
+	if( params.size() == m_conditionParams.size() )
+	{
+		for( size_t i = 0; i < params.size(); ++i )
+			params[ i ]->friend_setInt( m_conditionParams[ i ] );
+	}
+	else
+		loadProblem( "%d script condition parameters saved, %d loaded", (Int)m_conditionParams.size(), (Int)params.size() );
+	TheAI->m_nextFormationID = (FormationID)m_nextFormationID;
+}
+
+// Each object's partition cells as saved, in its intersections' order (the
+// cells' own order is put back after, from m_cellOrder): the load's partition
+// update put each object in the cells its geometry covers now, where the
+// running game can have kept others (a move under the partition's threshold,
+// Object::isPosDifferent, marks no cells to update).
+void NativeSaveState::restoreObjectCells()
+{
+	const Int countX = ThePartitionManager->getCellCountX();
+	for( size_t i = 0; i < m_objectCells.size(); ++i )
+	{
+		const ObjectCells &oc = m_objectCells[ i ];
+		Object *obj = TheGameLogic->findObjectByID( oc.id );
+		PartitionData *pd = obj ? obj->friend_getPartitionData() : nullptr;
+		if( pd == nullptr )
+			continue;
+		Bool same = pd->m_coiInUseCount == (Int)oc.cells.size();
+		for( Int k = 0; same && k < pd->m_coiInUseCount; ++k )
+		{
+			const PartitionCell *cell = pd->m_coiArray[ k ].getCell();
+			same = cell && cell->getCellY() * countX + cell->getCellX() == oc.cells[ k ];
+		}
+		if( same )
+			continue;
+		if( (Int)oc.cells.size() > pd->m_coiArrayCount )
+		{
+			loadProblem( "object %d was in %d partition cells, it has room for %d", (Int)oc.id, (Int)oc.cells.size(), pd->m_coiArrayCount );
+			continue;
+		}
+		pd->removeAllTouchedCells();
+		for( size_t k = 0; k < oc.cells.size(); ++k )
+		{
+			if( oc.cells[ k ] < 0 )
+				continue;
+			PartitionCell *cell = ThePartitionManager->getCellAt( oc.cells[ k ] % countX, oc.cells[ k ] / countX );
+			if( cell == nullptr )
+				continue;
+			pd->m_coiArray[ pd->m_coiInUseCount++ ].addCoverage( cell, pd );
+		}
+	}
+	m_objectCells.clear();
 }

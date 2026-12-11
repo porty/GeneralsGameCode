@@ -845,6 +845,13 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-machine-side-idle)
  rts_shadow_patch(${game}_ai TurretAI.cpp 1 turretai-side-force-attack)
 endforeach()
+# Generals' DeliverPayloadAIUpdate.cpp (batch 46e, the scenario tests in the
+# GCC ASan tree): a delivered cluster mine's GenerateMinefieldBehavior is found
+# with findUpdateModule, whose cast to UpdateModule is undefined there (Generals'
+# GenerateMinefieldBehavior is a BehaviorModule; Zero Hour's is an UpdateModule)
+# and UBSan reports it. The patch does the same lookup (Object::findModule's,
+# the first module of that name) and casts from BehaviorModule.
+rts_shadow_patch(generals_aiupdate DeliverPayloadAIUpdate.cpp 1 deliverpayload-minefield-cast)
 rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient" "${rts_shadow_root}/core/GameEngineClient")
 rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".

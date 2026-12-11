@@ -1,0 +1,1 @@
+			GenerateMinefieldBehavior* mfb = nullptr; for (BehaviorModule **b = item->getBehaviorModules(); *b && !mfb; ++b) if ((*b)->getModuleNameKey() == key_GenerateMinefieldBehavior) mfb = (GenerateMinefieldBehavior *)*b; // native shadow: findUpdateModule's lookup without its cast to UpdateModule, undefined here (Generals' GenerateMinefieldBehavior is a BehaviorModule; UBSan)

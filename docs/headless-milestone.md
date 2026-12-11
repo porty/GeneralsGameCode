@@ -10542,3 +10542,88 @@ Neither is committed.
 
 In the handoff's record: the sweep's survivors, the VC6 check not run
 again for version 2, and SpectreGunship version 1.
+
+## Batch 46c: the review fixes for batch 46b (2026-12-11)
+
+Branch `t3/fix-46b-reviews` from `t3/fix-46-reviews` (bee0d28fb). Not
+pushed. The handoff's record lists the findings and fixes; this one
+records how the new ones were found and checked.
+
+### The method
+
+- **The review's setups** (156 fresh ones: other maps, seeds and
+  generals, every campaign mission at five frames) and ten more at the
+  frames where its causes showed, run four to six at a time with scratch
+  copies of the engine after each round of fixes.
+- **Scripted scenarios.** The reviewer's scratch driver is now
+  `Tests/Native/Headless/save_load_script.cpp` (`--saveload-script`):
+  actions at frames (objects made, orders, powers, damage, formations),
+  run as if within the logic update. Actions at or after the save run in
+  every game that reaches them, the loaded ones too (a formation made
+  after the load). 435 runs over both games.
+- **Phase 3 of the check.** A second save on the way in the main menu's
+  loaded game (which the uninterrupted game did not make: a save must
+  change nothing), its round trip, and its load run to the end
+  (`--second-save-after N`). The second round trip found the ScoreKeeper
+  gap below, and the review's stinger soldier.
+- **Damaged blocks.** The review's 99 kinds (version bytes, flips with
+  and without a valid checksum, sizes, cuts, the block moved or repeated)
+  on a version 3 save of each game and a version 2 save of Zero Hour, each
+  loaded in a new process (297 loads).
+- Traces as in 46b (`RTS_SAVELOAD_TRACE`, `RTS_SAVELOAD_TRACE_AT`), and
+  scratch engines with `fprintf` in the build tree's shadow copies (a
+  `cmake .` regenerates the shadows afterwards).
+
+### What else was found
+
+- **Lone Eagle 18500 (Zero Hour).** A quad cannon guarding a tunnel picked
+  another target after the load: `TunnelTracker`'s nemesis and its age
+  were not saved.
+- **The training maps at 1300.** The transport's passengers, off the map
+  with no last cell, were put in the partition by a border script; the
+  load left them out (the shroud differed at 1321 and 1393). Version 3
+  records whether each object was in the partition.
+- **Silent River 7000, second save at 7400.** A turret's victim's team
+  when the attack began (`TurretAI::m_victimInitialTeam`): its load
+  post-process took the victim's team at the load, so a Gatling tank whose
+  victim had changed teams kept aiming. The team goes through the side
+  channel as an ID, found in the block's post-process. A team since
+  deleted is saved as none: the turret keeps the dangling pointer and only
+  compares it. Five setups failed their round trip on that before; the
+  cause was a deleted team's ID, not the order of the blocks (the teams
+  load before the objects).
+- **The Generals training map's second round trip.** A score count's
+  template: the map's override of a template and its base share the name,
+  and the load gave both entries the base (one count lost).
+- **A failed load's cleanup crashed** in `GameLogic::eraseSleepyUpdate(-1)`
+  (the review's finding 13): `UpdateModule::xfer` sets each loaded
+  module's heap index to -1 while it is still in the heap, and the heap's
+  indices are only remade in GameLogic's load post-process. The destroy
+  list now takes the index from the heap's array when it does not point at
+  the module.
+- **Zero Hour's USA campaign mission at 900 (first seen on arm64; the
+  same on x86-64 and with 46b's engine).** A GLA rebel riding in a vehicle
+  with turn animations was redeployed at 909 after a load only.
+  `AnimationSteeringUpdate` saved neither the turn animation in progress
+  nor its next transition frame. The load restarted the vehicle as going
+  straight while its drawable kept the turn flags, and the vehicle's
+  container (`OpenContain::monitorConditionChanges` compares the
+  drawable's flags with the saved ones) saw a change and redeployed its
+  rider. Found with a breakpoint at that comparison, printing both flag
+  sets in every timeline. The campaign test
+  (`native_retail_zh_saveload_campaign`, saving at 600) reaches it through
+  this batch's second save, which falls at 900. 46b's engine has the gap
+  too (a plain save at 900 diverges at 910); its tests did not reach it.
+
+### Not engine gaps
+
+- The reviewer's `buildhit` scenario damaged a scaffold of one health: a
+  dozer only starts building at about frame 145. Retimed.
+- Spectre gunships are Zero Hour only; the Generals scenarios leave them
+  out.
+
+### Checks
+
+In the handoff's record: the setups and scenarios on the final engine,
+the revert sweep, v1 and v2 saves, the damaged loads, the matrices,
+arm64 and the Windows text.

@@ -1727,6 +1727,230 @@ this worktree (the batch 46 path-swap method): 2035 units each, 0 differ,
   each (the idle move states and the generic scripts), then 111 of 111
   passed.
 
+## Batch 46c: review fixes for batch 46b (2026-12-11)
+
+Branch `t3/fix-46b-reviews` from `t3/fix-46-reviews` (bee0d28fb). Not
+pushed. The review of batch 46b (Fable) found sixteen problems. Every
+cause is an upstream gap a Windows build has too, and each is fixed
+natively: NativeShadow patches, the native block or its side channel. The
+block is now **version 3**. Version 3's side fields go through
+`rtsNativeSideXferSince(…, 3)`, so version 1 and 2 saves still load
+without them. How the new gaps were found is in `headless-milestone.md`,
+batch 46c.
+
+**The findings.**
+
+1. *Stray mines for the Infantry general's bunker.* GrantUpgradeCreate's
+   object branch gave the upgrade while the load built the object
+   (`grantupgrade-load-object`, both games). Iron Dragon 3000 and
+   Tournament Urban 11000 pass. The onCreate/onObjectCreated family (the
+   hooks a load runs; onBuildComplete does not run then) was swept again:
+   - Payloads, the tunnel, the supply buildings and the upgrades were
+     already guarded by 46 and 46b's load-quiet patches.
+   - CashBountyPower only raises its player's bounty to the value the
+     player already has.
+   - VeterancyGainCreate sets a unit's starting level, and at Elite that
+     gives `Upgrade_Veterancy_ELITE` (the inherited AutoHeal). It is left
+     unguarded: the object's own xfer then restores its level, weapon set,
+     upgrades and module state. No setup reaches an Elite-start unit at a
+     save, so it is listed as open.
+   - The rest change only the object being made, and its xfer overwrites
+     that.
+2. *EMPUpdate saved nothing.* `emp-side-state` saves its five fields and
+   its UpdateModule wake frame through the side channel. Zero Hour's
+   LeafletDropBehavior, in the same file, did not save its wake frame
+   either (`leafletdrop-side-state`).
+
+   A rejected heap order, and any other state the block's restore cannot
+   put back, is now a load problem: the release build logs it, and the
+   save and load checks fail on it (`rtsNativeLastLoadProblems`).
+3. *Cargo planes blew up after a load.* `headoffmap-side-facing` (Zero
+   Hour's DeliverPayloadAIUpdate.h).
+4. *The Generals paradrop.* `deliverpayload-side-distance` saves the last
+   approach distance and the pre-open distance.
+5. *The bunker buster's victim.* `bunkerbuster-side-victim`.
+6. *The spawner's next template* (an Angry Mob's next member) and its wake
+   frame: `spawn-side-template-index`, both games.
+7. *The AI special power check frame.* The block saves the script
+   conditions' parameters.
+8. *Cached heights above terrain.* The block saves each object's cached
+   angle and heights, and their flags; Thing.h makes the block a friend
+   (`thing-native-save-friend`).
+9. *PhysicsBehavior::m_lastCollidee.* `physics-side-last-collidee`.
+10. *Partition cell membership.* The block restores each object's exact
+    cells, not only their order. Flooded Plains 10300 passes.
+11. *The formation ID counter* is in the block. Setups make a formation
+    after the load (`form-*` in the scenarios).
+12. *Saving was not neutral.* Object::xfer set the transform while saving,
+    which re-derived the cached angle and dirtied the partition. It no
+    longer does (`object-save-no-transform`). Phase 3 of every check makes
+    a second save in the main menu's loaded game: the uninterrupted game
+    has no such save, so every CRC after it checks that a save changes
+    nothing.
+13. *Block edge cases.*
+    - A failed load's cleanup no longer crashes: the destroy list takes a
+      stale sleepy-heap index from the heap's array
+      (`gamelogic-destroy-stale-index`, both games). This also covers a
+      damaged `CHUNK_GameLogic`, which predates 46b.
+    - A version 2 block with version byte 1 is skipped with a note ("do not
+      read as version 1"), not refused.
+    - Checked: 99 damage kinds on a version 3 save of each game and a
+      version 2 save of Zero Hour, each loaded in a new process (297 loads):
+      0 crashes. A side channel that is garbage behind a valid checksum is
+      refused cleanly (loadGame returns 6, no crash).
+    - `retail_saveload.sh --damaged` gained `version1` and `side-zero`.
+14. *A garrisoned stinger soldier's cell.* The batch 46b patch
+    `aiupdate-load-goal-cell` now keeps the saved cell (a container moves
+    its riders without Pathfinder::updatePos). The second round trip
+    catches it (`sc-gen-stinger-500`).
+15. *RadiusDecal without a shadow manager* (headless):
+    `radiusdecal-no-shadow-manager`. The local player's delivery
+    superweapons no longer crash.
+16. *Sweep survivors.* Generals GLA 3 at 6500 is in the wide setups, and
+    the guard scenarios (both games) are in the scenario tests. Their
+    reverts are now killed:
+    - jet take-off lift: by f-gen-GLA3-6500 (a CRC at 6501);
+    - Generals' and Zero Hour's guard inner state, and Zero Hour's
+      aggressor state: by sc-*-guard-150/250 (the second round trip).
+
+**Found by the new setups and scenarios** (all fixed the same way):
+- TunnelTracker's nemesis and its age (`tunneltracker-side-nemesis`).
+- Whether an object was in the partition (the block): Generals training
+  at 1300.
+- TurretAI's victim team when the attack began
+  (`turretai-side-victim-team`, `turretai-load-victim-team`). The team goes
+  through the side channel as a live team ID (`rtsNativeXferTeamRef`),
+  resolved after the load.
+- ScoreKeeper's count entries for a template's override
+  (`scorekeeper-side-override-save`, `-load`).
+- Zero Hour's AnimationSteeringUpdate turn state
+  (`animsteer-side-state`). A vehicle's rider was redeployed after a load.
+  The campaign test `native_retail_zh_saveload_campaign` (USA 0, save at
+  600) reaches it through this batch's second save at 900, and it failed
+  first in the arm64 run. It is the same on x86-64, and 46b's engine has
+  the gap too: a plain save at 900 diverges at 910.
+
+**Tests.**
+- `saveload_setups.txt` now holds 273 setups (150 Zero Hour, 123
+  Generals): 46b's 111, the review's fresh ones (other maps, seeds and
+  generals, every campaign mission at five frames), and `o-*` lines at the
+  frames where 46c's causes showed.
+- New file `saveload_scenarios.txt`: 435 scripted scenarios (249 Zero
+  Hour, 186 Generals). They cover EMP, Patriot under EMP, paradrop, cargo
+  planes, bunker busters, mobs, guards, superweapons, two saves in a row,
+  formations, building, and more.
+- New tests `native_retail_{zh,generals}_saveload_scenarios` (labels
+  `retail;long`).
+- The script driver (`save_load_script.cpp`, `--saveload-script`) runs
+  actions in every timeline, including after each load. A second round
+  trip follows the second save.
+
+**Setups.** On the final engine, in the -O2 matrix:
+- all 708 setups and scenarios pass (wide: Zero Hour 150, Generals 123;
+  scenarios: Zero Hour 249, Generals 186);
+- every frame after every load equals the uninterrupted game's, including
+  after the second save;
+- every round trip is clean.
+
+The engine before the AnimationSteeringUpdate fix had passed the other
+707.
+
+**v1/v2 saves.** Saves from batch 46's engine (version 1) and 46b's
+(version 2) load in a new process with every CRC equal: Zero Hour and
+Generals AI 3000, Zero Hour USA 1, Generals GLA 2.
+
+**Revert sweep** (`build/b46c-runs/rev3.py`, scratch engines by object-first
+relinking; each runs its game's share of the 708 setups and scenarios
+until one fails):
+43 mutants: each new patch reverted, or a version 3 block step
+disabled, one game at a time, plus the four 46/46b reverts of finding 16.
+34 are killed and 9 survive.
+
+- **Killed by a CRC difference after a load:** EMP (both), paradrop distances, bunker buster, spawn (both), physics
+  (Generals), tunnel nemesis (Zero Hour), turret team (Zero Hour), cargo
+  plane facing, the turn animation, jet lift.
+- **Killed because a save was not neutral:** the object save's transform
+  (both games; the main menu's load with its second save).
+- **Killed by a round trip:** cached heights, condition parameters,
+  formation counter, object cells, partitioned flag (all in both games),
+  the stinger's cell (Generals), score overrides (Generals), and the
+  guard inner and aggressor states.
+- **Killed by a load problem the block reported:** the live team ID (both
+  games: "no team N"), and grant upgrade in Zero Hour (the sleepy update
+  count: the stray mines' updates).
+- **Crash:** RadiusDecal (both games, in the paradrop scenarios).
+- **Checked by hand:** the destroy-list index. Its mutants crash on the
+  side-zero damaged load, which `retail_saveload.sh --damaged` now
+  includes.
+
+Survivors, all with the patch kept:
+- Generals' grant upgrade, tunnel nemesis and turret team: no Generals
+  setup reaches them. The same code is killed in Zero Hour.
+- Zero Hour's physics last collidee and the stinger's cell: no Zero Hour
+  setup reaches them. Killed in Generals.
+- Zero Hour's score overrides: no Zero Hour setup has a template override
+  with counts. Killed in Generals.
+- Zero Hour's leaflet drop: the lost wake frame only makes the drop's
+  client particles again. Its update sleeps until the drop dies, so
+  nothing in the logic changes.
+- The deferred team lookup (both games): teams load before objects, so a
+  lookup at the object's xfer finds the same team. The deferral is kept;
+  it is harmless.
+
+**Tests (matrices).** `ctest_matrix.sh -j 4`, x86-64, 0 skipped in every tree:
+- `-O2` with `--long`: 260/260. The four new long tests took Zero Hour
+  wide 1413 s, Generals wide 713 s, Zero Hour scenarios 934 s, Generals
+  scenarios 572 s.
+- GCC ASan: 242/242.
+- default: 102/102.
+- Clang ASan: 241/242. `native_retail_zh_w3d_campaign` failed on one
+  unexpected assertion. Run again alone, it passed (322 s).
+  - The assertion is upstream's `DeliveringState::onExit` debug check,
+    "Not enough time for the doors to open to drop anything!". It fires
+    when a map is torn down while a cargo plane is still delivering.
+  - The W3D client runs a number of logic frames before the map changes
+    that depends on wall-clock pacing, so whether a plane is mid-delivery
+    then depends on load: here, the full matrix with the arm64 runs
+    beside it.
+  - This batch changes that code only in its xfer.
+
+**arm64** (cross tree `linux-arm64-release`, the two headless engines,
+qemu-user):
+- The six save and load tests that are not long-labelled passed. That
+  includes the Zero Hour campaign test, which failed before the
+  AnimationSteeringUpdate fix (the same failure as on x86-64).
+- 119 more runs on both architectures (`build/b46c-runs/arm/pair.sh`):
+  the `o-*` setups and the first of each scenario kind in both games.
+  All 119 pass on each, and their per-frame CRC files are byte-identical
+  between the two.
+- The wide and scenario tests were not run whole on arm64 (about ten
+  times slower under qemu).
+
+**Windows text.** `windows_epp_hash.py` on b23-mingw and b14-mingw-rel
+(base: a snapshot of da0d31d68; head: this worktree, path swap):
+2035 units each, 0 differ, 0 failed to preprocess (rerun on the final
+source). Every engine change is a NativeShadow patch,
+`NativeSaveState.cpp` (native only) or `Tests/Native`.
+
+**Open.**
+- The sweep's 9 survivors above. The patches stay, but nothing in the
+  tests guards them.
+- VeterancyGainCreate's start level is still applied while a load builds
+  an object. At Elite this gives `Upgrade_Veterancy_ELITE`, and the
+  object's xfer then restores its state. No setup reaches it at a save.
+- Not checked against VC6 again. Version 3 is the same kind of unknown
+  block to a Windows build, and the engine's own blocks keep their
+  layouts.
+- Batch 46b's open items stand: SpectreGunship version 1 is untested with
+  a real save; the native W3D engine's round trip of client blocks; the
+  two unexplained values of a VC6 save loaded natively; China 1's asset
+  errors.
+- The Clang ASan flake above: the doors assertion is not in the W3D
+  driver's expected list.
+- More setups may still find more. This batch's 161 fresh setups and 435
+  scenarios found six gaps beyond the review's, the last one only on the
+  arm64 run of a test whose new second save fell at 900.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and

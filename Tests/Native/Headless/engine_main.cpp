@@ -50,7 +50,9 @@
 //   --ai-vs-ai (the local player observes, two brutal AIs, China and GLA,
 //   play); --ai-factions F0,F1 (with --ai-vs-ai: the two AIs' player
 //   templates instead, FactionAmerica, FactionChinaNukeGeneral, ...; an
-//   unknown name fails the run); --maps DIR (copies DIR's contents into the user data's Maps folder
+//   unknown name fails the run); --third-ai FACTION (a third player, a
+//   brutal AI at start position 3: a map with three start positions; batch
+//   46d, a player eliminated while the game goes on); --maps DIR (copies DIR's contents into the user data's Maps folder
 //   first, for replays recorded on custom maps); --continue-after-mismatch (a
 //   replay plays to its end after a CRC mismatch, which is reported, not
 //   failed: Windows replays from a VC6 build, which native builds do not match;
@@ -385,6 +387,33 @@ const char *const kRetailAssertions[] = {
 //   exactly (its ReAcquireResources' "ReAcquire of existing shroud texture"
 //   is another site and not allowed), raised while the shell map loads (game
 //   mode GAME_SHELL), at most once for each match checkMatch left.
+// DeliveringState::onExit's check (DeliverPayloadAIUpdate.cpp, both games): a
+// cargo plane's state machine torn down with the map while the plane waits for
+// its doors to open (a 15-frame delay) asserts that it dropped nothing. The
+// W3D client runs a number of logic frames before a map ends that depends on
+// wall-clock pacing, so whether a plane is then within its door delay depends
+// on the machine's load (batch 46c's Clang ASan run). Upstream engine logic; a
+// Windows debug build asserts the same. Allowed only while the map is torn
+// down: GameLogic::clearGameData (a map's end), or a load replacing the game
+// in progress (saveload::inGameStateCall; a run ending, or a save loaded,
+// inside a plane's door delay, both seen in batch 46d's check). Counted and
+// reported; anywhere else it fails the run (batch 46d).
+const char *const kTeardownDoorsAssertion = "Not enough time for the doors to open to drop anything!";
+int s_teardownDoorsAssertions = 0;
+// StateMachine::xfer for a machine with no current state (batch 46d): Zero
+// Hour's heal while saving ("currentState was null on xfer, trying to heal")
+// and, loading such a save, internalGetState's check of the INVALID_STATE_ID
+// (999999) it wrote ("using state 999999"; Generals saves the same since the
+// native statemachine patches). Reached by upstream logic: AIUpdateInterface::
+// joinTeam (AIPlayer's start of a finished reinforcement) clears the machine
+// and sets no state when no other member of the team has an AI. A Windows
+// debug build asserts the same. Allowed only within GameState's save or load
+// (saveload::inGameStateCall), counted and reported; anywhere else they fail.
+const char *const kNoCurrentStateAssertions[] = {
+	"currentState was null on xfer, trying to heal",
+	"using state 999999",
+};
+int s_noCurrentStateAssertions = 0;
 const char *const kShellMapAssertions[] = {
 	"Drawable/Object position mismatch! 'PatriotBinaryDataStream'",
 	"checkfortransitionsnum is > 20",
@@ -648,6 +677,12 @@ void crashHandler(const char *message)
 			if (!expected && s_allowedLeft > 0 && !s_allowedAssertion.empty() && std::strstr(message, s_allowedAssertion.c_str()) != nullptr)
 				expected = true, --s_allowedLeft, ++s_allowedSeen;
 #endif
+			if (!expected && std::strstr(message, kTeardownDoorsAssertion) != nullptr && TheGameLogic != nullptr &&
+				(TheGameLogic->isClearingGameData() || saveload::inGameStateCall()))
+				expected = true, ++s_teardownDoorsAssertions;
+			for (const char *e : kNoCurrentStateAssertions)
+				if (!expected && std::strstr(message, e) != nullptr && saveload::inGameStateCall())
+					expected = true, ++s_noCurrentStateAssertions;
 			for (int g = 0; g < kNativeGapCount; ++g)
 				if (std::strstr(message, kNativeGapAssertions[g]) != nullptr)
 					++s_nativeGapSeen[g];
@@ -1837,6 +1872,7 @@ const Int kSkirmishSeed = 12345;
 Int s_skirmishSeed = kSkirmishSeed;	///< --seed
 bool s_aiVsAi = false;					///< --ai-vs-ai
 std::string s_aiFactions[2] = { "FactionChina", "FactionGLA" };	///< --ai-factions
+std::string s_thirdAi;					///< --third-ai FACTION (batch 46d: a third player, a brutal AI)
 bool s_continueAfterMismatch = false;	///< --continue-after-mismatch
 Int s_dumpObjectsAt = -1;				///< --dump-objects-at FRAME (replays)
 bool s_crcEveryFrame = false;				///< RTS_REPLAY_CRC_EVERY_FRAME=1 (the replay's "crc-every:" lines)
@@ -1961,6 +1997,31 @@ bool startSkirmish(const AsciiString &map)
 			TheSkirmishGameInfo->setSlot(i + 1, slot);
 		}
 	}
+	// --third-ai FACTION (batch 46d): a third player, a brutal AI at the next
+	// slot and start position (a map with three start positions or more), so
+	// a player can be eliminated while the game goes on (VictoryConditions).
+	if (!s_thirdAi.empty())
+	{
+		const Int faction = ThePlayerTemplateStore->getTemplateNumByName(AsciiString(s_thirdAi.c_str()));
+		if (faction < 0)
+		{
+			std::printf("engine: FAIL: --third-ai: no player template %s\n", s_thirdAi.c_str());
+			return false;
+		}
+		if (md->m_numPlayers < 3)
+		{
+			std::printf("engine: FAIL: --third-ai: %s has %d start positions\n", map.str(), md->m_numPlayers);
+			return false;
+		}
+		GameSlot slot;
+		slot.setName(UnicodeString(L"AI"));
+		slot.setState(SLOT_BRUTAL_AI, UnicodeString::TheEmptyString);
+		slot.setColor(2);
+		slot.setPlayerTemplate(faction);
+		slot.setStartPos(2);
+		slot.setTeamNumber(-1);
+		TheSkirmishGameInfo->setSlot(s_aiVsAi ? 3 : 2, slot);
+	}
 	TheSkirmishGameInfo->setSeed(s_skirmishSeed);
 	// The starting cash stays GameInfo::reset's TheGlobalData->m_defaultStartingCash
 	// (GameData.ini's DefaultStartingCash): Generals' multiplayer.ini has no
@@ -2011,7 +2072,7 @@ int checkSkirmish()
 		std::printf("skirmish: player %ls (%s): %d objects, $%u\n", p->getPlayerDisplayName().str(),
 			p->getPlayerTemplate() ? p->getPlayerTemplate()->getName().str() : "?", owned, p->getMoney()->countMoney());
 	}
-	check(players == 2, "two playable players");
+	check(players == (s_thirdAi.empty() ? 2 : 3), s_thirdAi.empty() ? "two playable players" : "three playable players");
 	check(objects > 0, "the map's objects were spawned");
 	return failures;
 }
@@ -2766,6 +2827,8 @@ int main(int argc, char **argv)
 			s_aiFactions[0] = both.substr(0, comma), s_aiFactions[1] = both.substr(comma + 1);
 			extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		}
+		else if (std::strcmp(argv[i], "--third-ai") == 0 && i + 1 < argc)
+			s_thirdAi = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--continue-after-mismatch") == 0)
 			s_continueAfterMismatch = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--dump-objects-at") == 0)
@@ -3554,6 +3617,12 @@ int main(int argc, char **argv)
 		std::printf("engine: FAIL: %d unexpected assertion(s)\n", s_unexpectedAssertions);
 		++failures;
 	}
+	if (s_teardownDoorsAssertions != 0)
+		std::printf("engine: %d cargo plane door assertion(s) while the map was torn down (allowed: kTeardownDoorsAssertion)\n",
+			s_teardownDoorsAssertions);
+	if (s_noCurrentStateAssertions != 0)
+		std::printf("engine: %d assertion(s) for a state machine with no current state while saving or loading "
+			"(allowed: kNoCurrentStateAssertions)\n", s_noCurrentStateAssertions);
 	if (s_nativeGapAssertions != 0)
 	{
 		// The model bones load natively since batch 14: a gap is a regression.

@@ -76,6 +76,9 @@ void sayScriptObjects(const char *when);
 /// How many objects the script made (#0 to #N-1); a loaded game's later
 /// actions number theirs from what the game had made at its save.
 size_t scriptMadeCount();
+/// Whether the check is within GameState::saveGame or loadGame (the engine's
+/// assertion hook pins some assertions to them).
+bool inGameStateCall();
 void scriptForgetMadeAfter(size_t count);
 
 /// Queues a campaign mission's start as the main menu's campaign buttons do.

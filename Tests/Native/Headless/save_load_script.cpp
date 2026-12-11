@@ -14,7 +14,8 @@
 //
 // WHO: local (the local player), enemy (the other side with a command
 // centre), neutral, pN (the N-th player). REF: #N (the N-th object the script
-// made), #A-B, cc:WHO (WHO's command centre), dozer:WHO. DX DY: from the
+// made), #A-B, cc:WHO (WHO's command centre), dozer:WHO, all:WHO (all WHO
+// has, as in a player's elimination). DX DY: from the
 // owner's base (its command centre, else a structure); lN / eN for DX: from
 // the local player's / the other side's base.
 //   make WHO TEMPLATE DX DY [COUNT]     objects for WHO
@@ -22,7 +23,8 @@
 //   formation REFS | groupmove REFS DX DY   as a selection: the formation hotkey, a group move
 //   moveto REFS REF                     next to another object
 //   enter REFS REF | garrison REFS | evac REFS | exit REFS | hunt REFS | idle REFS | hack REFS
-//   attack REFS REF | combatdrop REF REF | dock REFS REF | resume|repair REFS REF
+//   jointeam REFS                       catch up with the team, as a finished reinforcement does
+//   attack|forceattack REFS REF | combatdrop REF REF | dock REFS REF | resume|repair REFS REF
 //   build TEMPLATE DX DY                the local player's dozer builds
 //   power REF POWER DX DY [optN] | powerobj REF POWER REF [optN] | powernow REF POWER [optN]
 //   science WHO NAME | upgrade REFS NAME | cash WHO N | damage REFS N | sell REFS | say
@@ -136,6 +138,14 @@ std::vector<Object *> refs(const std::string &s)
 		const bool cc = s[0] == 'c';
 		if (Object *o = firstOf(who(s.substr(cc ? 3 : 6)), cc ? KINDOF_COMMANDCENTER : KINDOF_DOZER))
 			out.push_back(o);
+		return out;
+	}
+	if (s.compare(0, 4, "all:") == 0)
+	{
+		if (Player *p = who(s.substr(4)))
+			for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+				if (o->getControllingPlayer() == p && !o->isEffectivelyDead())
+					out.push_back(o);
 		return out;
 	}
 	if (s.empty() || s[0] != '#')
@@ -311,8 +321,8 @@ bool act(const std::string &line)
 			if (ai && o->getContainedBy())
 				ai->aiExit(const_cast<Object *>(o->getContainedBy()), src);
 		}
-		else if (op == "moveto" || op == "enter" || op == "attack" || op == "combatdrop" || op == "dock" || op == "exit" || op == "resume" ||
-			op == "repair")
+		else if (op == "moveto" || op == "enter" || op == "attack" || op == "forceattack" || op == "combatdrop" || op == "dock" ||
+			op == "exit" || op == "resume" || op == "repair")
 		{
 			if (a.size() < 4 || ai == nullptr)
 				return fail("too few arguments or no AI", line);
@@ -329,6 +339,8 @@ bool act(const std::string &line)
 				ai->aiEnter(t[0], src);
 			else if (op == "attack")
 				ai->aiAttackObject(t[0], NO_MAX_SHOTS_LIMIT, src);
+			else if (op == "forceattack")
+				ai->aiForceAttackObject(t[0], NO_MAX_SHOTS_LIMIT, src);
 			else if (op == "dock")
 				ai->aiDock(t[0], src);
 			else if (op == "exit")
@@ -373,6 +385,8 @@ bool act(const std::string &line)
 			ai->aiHunt(src);
 		else if (op == "idle" && ai)
 			ai->aiIdle(src);
+		else if (op == "jointeam" && ai)
+			ai->joinTeam(); // AIPlayer's start of a finished reinforcement
 		else if (op == "hack" && ai)
 			ai->aiHackInternet(src);
 		else if (op == "damage")

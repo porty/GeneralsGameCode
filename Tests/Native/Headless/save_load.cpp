@@ -31,7 +31,9 @@
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/GameLogic.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cxxabi.h>
 #include <typeinfo>
 #include <cstdio>
@@ -430,7 +432,16 @@ size_t saveDateOffset(const std::vector<unsigned char> &bytes, const Block &b)
 ///  - Drawable::xfer's load sets m_stealthLook to STEALTHLOOK_NONE (the next
 ///    stealth update sets it again): recognised by the sizes of the values
 ///    after it (flash count and color, two flags, an opacity, a flag, the
-///    48-byte instance matrix).
+///    48-byte instance matrix);
+///  - PhysicsBehavior::m_velMag (its xfer's last value) is a cache of the
+///    speed, -1 (INVALID_VEL_MAG) until getVelocityMagnitude computes it from
+///    m_vel (the twelfth value before it, three floats). The load's
+///    GameClient::xfer binds each object's drawable, and a wheeled one's
+///    physics transform asks for the speed (Drawable::calcPhysicsXformWheels):
+///    a disguised bomb truck, whose disguise's drawable (a tank's) had not
+///    asked since its last move, comes back with its own wheeled drawable
+///    until its first update puts the disguise back (batch 46d). Explained
+///    when A holds -1 and B the speed of the velocity B saved.
 const char *explained(const std::vector<unsigned char> &a, long aDelta, const std::vector<unsigned char> &b, const FieldMap &fields, size_t i)
 {
 	const Field &f = fields[i];
@@ -465,6 +476,25 @@ const char *explained(const std::vector<unsigned char> &a, long aDelta, const st
 		static const unsigned char zero[4] = { 0, 0, 0, 0 };
 		if (match && std::memcmp(&b[f.offset], zero, 4) == 0)
 			return "the stealth look cleared (Drawable::xfer; the next stealth update sets it)";
+	}
+	if (f.path.size() >= 15 && f.path.compare(f.path.size() - 15, 15, "PhysicsBehavior") == 0 && f.size == 4 && i >= 12 &&
+		(i + 1 == fields.size() || fields[i + 1].path != f.path))
+	{
+		const long at = f.offset - aDelta;
+		float was = 0, now = 0, v[3] = { 0, 0, 0 };
+		bool match = at >= 0 && size_t(at) + 4 <= a.size();
+		for (int k = 0; k < 3 && match; ++k)
+			match = fields[i - 12 + k].path == f.path && fields[i - 12 + k].size == 4;
+		if (match)
+		{
+			std::memcpy(&was, &a[at], 4);
+			std::memcpy(&now, &b[f.offset], 4);
+			for (int k = 0; k < 3; ++k)
+				std::memcpy(&v[k], &b[fields[i - 12 + k].offset], 4);
+			const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+			if (was == -1.0f && now >= 0.0f && std::fabs(now - speed) <= 1e-5f * std::max(1.0f, speed))
+				return "a cached speed computed as the load bound a wheeled drawable (PhysicsBehavior::m_velMag, Drawable::calcPhysicsXformWheels)";
+		}
 	}
 	static const unsigned char fadeIn[8][4] = { { 4, 0, 0, 0 }, { 0, 0, 0x80, 0x3f }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 33, 0, 0, 0 } };
 	if (f.path != "ScriptEngine")
@@ -626,6 +656,8 @@ CrcList slice(const CrcList &crcs, UnsignedInt from, UnsignedInt to)
 	return part;
 }
 
+int s_inGameState = 0;	///< within GameState::saveGame or loadGame (inGameStateCall)
+
 /// The save file's info and GameState::loadGame, as PopupSaveLoad's doLoadGame
 /// does (from the main menu: prepareNewGame first).
 bool load(const AsciiString &leaf, bool fromShell, const char *what)
@@ -646,7 +678,9 @@ bool load(const AsciiString &leaf, bool fromShell, const char *what)
 		info.saveGameInfo.campaignSide.str(), info.saveGameInfo.missionNumber, int(info.saveGameInfo.saveFileType));
 	if (fromShell)
 		TheGameLogic->prepareNewGame(GAME_SINGLE_PLAYER, DIFFICULTY_NORMAL, 0);
+	++s_inGameState;
 	const SaveCode code = TheGameState->loadGame(info);
+	--s_inGameState;
 	if (code != SC_OK)
 	{
 		std::printf("saveload: FAIL: %s: loadGame(%s) returned %d\n", what, leaf.str(), int(code));
@@ -667,7 +701,9 @@ bool load(const AsciiString &leaf, bool fromShell, const char *what)
 /// against the save first.
 AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = nullptr)
 {
+	++s_inGameState;
 	const SaveResult r = TheGameState->saveGame(leaf, UnicodeString(L"native save check"), SAVE_FILE_TYPE_NORMAL);
+	--s_inGameState;
 	if (r.saveCode != SC_OK || r.filename.isEmpty())
 	{
 		std::printf("saveload: FAIL: %s: saveGame returned %d\n", what, int(r.saveCode));
@@ -728,6 +764,11 @@ bool readCrcs(const std::string &path, CrcList &crcs)
 }
 
 } // namespace
+
+bool inGameStateCall()
+{
+	return s_inGameState > 0;
+}
 
 bool startCampaign(const Options &options)
 {

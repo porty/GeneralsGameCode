@@ -827,6 +827,24 @@ foreach(game zh generals)
   rts_shadow_patch(${game}_common StateMachine.cpp 1 statemachine-save-no-current)
  endif()
 endforeach()
+# Batch 46e (the reviews of batch 46d), native block version 5:
+# AIGuard.cpp's AIGuardMachine::xfer saves its idle state through the side
+# channel whichever state is current (StateMachine::xfer saves the current
+# one only, and the idle state keeps the guarded object's last position,
+# guard-idle-side-pos: a save while the guard returned, fought or chased lost
+# it, and the unit walked back once more after the load). AITNGuard.cpp's and
+# Zero Hour's AIGuardRetaliate.cpp's states keep nothing from one entry to the
+# next (their idle states' m_guardeePos is never used; the scan frames are
+# set on entry). TurretAI.cpp: whether the turret's attack is a force attack
+# (m_isForceAttacking, which no version saves: a turret force-attacking a
+# neutral or own building stopped after a load), in the side record of
+# turretai-side-victim-team. MinefieldBehavior.cpp's detonator count
+# (minefield-side-detonators) is an UnsignedInt from version 5 on, checked
+# against the side channel's bytes left (rtsNativeSideXferCount).
+foreach(game zh generals)
+ rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-machine-side-idle)
+ rts_shadow_patch(${game}_ai TurretAI.cpp 1 turretai-side-force-attack)
+endforeach()
 rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient" "${rts_shadow_root}/core/GameEngineClient")
 rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".

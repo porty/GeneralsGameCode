@@ -176,6 +176,19 @@
 // a boolean that is neither 0 nor 1, and a module index below 0, make the
 // block unreadable (skipped, or the load refused) rather than undefined.
 //
+// Batch 46e (the reviews of batch 46d), block version 5: a minefield's
+// detonator count is an UnsignedInt (version 4's UnsignedShort wrapped at
+// 65536 while every entry was written: the load misread the rest), read
+// through rtsNativeSideXferCount, which checks it against the side channel's
+// bytes left; the side channel carries a guard machine's idle state whether
+// or not it is the current one (the guarded object's last position: a save
+// while the guard returned, fought or chased lost it, and the unit walked
+// back once more after the load) and whether a turret's attack is a force
+// attack (TurretAI::m_isForceAttacking: a turret force-attacking a neutral or
+// own building stopped after a load). Every object's last partition cell is
+// put back after the load's partition update, not only the dirty objects'
+// (flying debris that is not dirty keeps a stale cell in the saved game).
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -374,7 +387,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 4;
+	const XferVersion kBlockVersion = 5;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -646,6 +659,28 @@ Xfer *rtsNativeSideXferSince( Xfer *xfer, XferVersion version, XferVersion neede
 	return x;
 }
 
+// A count of side channel entries (batch 46e) of at least UNIT bytes each:
+// from block version WIDE on an UnsignedInt, before it an UnsignedShort (the
+// layout of the older blocks), checked on load against the side channel's
+// bytes left before anything is sized by it. A save writes the wide form (it
+// writes the current version), so a count past 65535 no longer wraps.
+void rtsNativeSideXferCount( Xfer *x, UnsignedInt *count, UnsignedInt unit, Int wide )
+{
+	if( x->getXferMode() == XFER_LOAD && x == &s_side && (Int)s_loadedBlockVersion < wide )
+	{
+		UnsignedShort narrow = 0;
+		x->xferUnsignedShort( &narrow );
+		*count = narrow;
+	}
+	else
+		x->xferUnsignedInt( count );
+	if( x->getXferMode() == XFER_LOAD && x == &s_side && *count > s_side.remaining() / ( unit ? unit : 1 ) )
+	{
+		DEBUG_CRASH(( "NativeSaveState: a side channel count of %u past its end", *count ));
+		throw SC_INVALID_DATA;
+	}
+}
+
 // The guard machines' inner, outer and attack-aggressor states (AIGuard.cpp,
 // AITNGuard.cpp, AIGuardRetaliate.cpp: NativeShadow's guard-substates
 // patches): their xfer saves a version only, and their load post-process
@@ -886,6 +921,8 @@ private:
 	std::vector< ObjectID > m_dirty;	///< the partition's dirty modules, in the list's order
 	std::vector< UnsignedByte > m_dirtyCells;	///< each one's need: 1 cells and collisions, 0 collisions only
 	std::vector< std::pair< Int, Int > > m_dirtyLastCells;	///< each one's last cell as saved (loaded only; -1 when none)
+	struct LastCell { ObjectID id; Int cellX, cellY; };
+	std::vector< LastCell > m_lastCells;	///< every partitioned object's last cell as saved (loaded only; batch 46e)
 	Bool m_partitionPending;	///< loaded; put back after the load's partition update (afterLoadPartition)
 	struct PathCell
 	{
@@ -1293,6 +1330,7 @@ void NativeSaveState::xfer( Xfer *xfer )
 	m_dirty.clear();
 	m_dirtyCells.clear();
 	m_dirtyLastCells.clear();
+	m_lastCells.clear();
 	for( size_t i = 0; i < m_groups.size(); ++i )
 		m_groups[ i ].groundPath = nullptr;	// the groups' own
 	clear();
@@ -1321,6 +1359,7 @@ void NativeSaveState::load( Xfer *xfer )
 
 	clear();
 	m_dirtyLastCells.clear();
+	m_lastCells.clear();
 	m_objectCells.clear();
 	m_loaded = TRUE;	// the loaded paths are this block's (clear)
 	m_partitionPending = FALSE;
@@ -1989,7 +2028,11 @@ void NativeSaveState::loadPostProcess()
 				pd = nullptr;
 			}
 			if( pd )
+			{
 				pd->m_lastCell = ThePartitionManager->getCellAt( s.cellX, s.cellY );
+				const LastCell last = { s.id, s.cellX, s.cellY };
+				m_lastCells.push_back( last );
+			}
 			setSighting( obj->m_partitionLastThreat, s.threat );
 			setSighting( obj->m_partitionLastValue, s.value );
 		}
@@ -2428,6 +2471,20 @@ void NativeSaveState::afterLoadPartition()
 				cell->friend_addToCellList( order[ n ] );
 		}
 	}
+	// Every object's last cell as saved (batch 46e). The load's partition
+	// update sets the cell each object is in; an object the saved game had not
+	// updated since it moved (flying debris that is not dirty) had another
+	// one, which the next save writes (it differed by one cell in the round
+	// trip), and which its next cell update compares with. The dirty objects'
+	// again below (made in the saved frame: their first cell update was the
+	// next frame's).
+	for( size_t i = 0; i < m_lastCells.size(); ++i )
+	{
+		Object *obj = TheGameLogic->findObjectByID( m_lastCells[ i ].id );
+		PartitionData *pd = obj ? obj->friend_getPartitionData() : nullptr;
+		if( pd != nullptr )
+			pd->m_lastCell = ThePartitionManager->getCellAt( m_lastCells[ i ].cellX, m_lastCells[ i ].cellY );
+	}
 	for( size_t i = m_dirty.size(); i-- > 0; )
 	{
 		Object *obj = TheGameLogic->findObjectByID( m_dirty[ i ] );
@@ -2443,6 +2500,7 @@ void NativeSaveState::afterLoadPartition()
 	m_dirty.clear();
 	m_dirtyCells.clear();
 	m_dirtyLastCells.clear();
+	m_lastCells.clear();
 }
 
 // The pathfinder's ground cells as saved: their type, pinched bit and obstacle

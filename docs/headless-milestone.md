@@ -10686,3 +10686,57 @@ records how they were reproduced.
 
 In the handoff's record: the revert sweep, older saves, the damaged loads,
 the matrices, arm64 and the Windows text.
+
+## Batch 46e: the last save and load items from the batch 46d reviews (2026-12-11)
+
+Branch `t3/saveload-46e` from `port/64bit-review-fixes` (b0316c021). Not
+pushed. The handoff's record lists the items and fixes; this one records how
+they were reproduced.
+
+### The method
+
+- **Revert mutants first** (`build/b46e-runs/mut.py`): for each item, the
+  tip's code for the one file was compiled into a scratch engine linked
+  object-first, and each candidate scenario ran on it and on the fixed
+  engine. A scenario was kept only if it failed on the mutant.
+- **The guard's window.** While the guarded object keeps moving, both
+  timelines see it move at every scan, so a lost position does not show.
+  A sweep of 120 saves (a short move of the tank, then saves from 120 to 405)
+  found the window: the guards' last walk back, after the tank stops.
+- **The minefield's boundary.** The driver's `minefill N` adds N synthetic
+  detonator entries (object IDs from 0x40000000, positions far off the map),
+  so the 65,535 / 65,536 boundary is reached in one frame. A small script
+  (`build/b46e-runs/minecount.py`) rewrote the count in version 5 saves to
+  0, 65,535, 65,537, the side channel's size, INT_MAX and 0xFFFFFFFF; each
+  load in a new process was refused cleanly.
+- **The last cells.** Lone Eagle with `--third-ai` and two AIs destroyed at
+  frame 60 fills the map with flying debris. Sweeping the second save's
+  frame (`--second-save-after`) found the frames where a non-dirty piece
+  of debris crosses a cell boundary between the load and the second save.
+- **Debug-tree assertions by module.** The crash handler reads
+  `GameLogic::m_curUpdateModule` (an explicit instantiation names the
+  private member) to tell which update raised an assertion. Each allowance
+  added in this batch checks that module, so the same message from anywhere
+  else still fails.
+- **Which launcher.** A scratch engine whose `ProjectileLaunchPos` assertion
+  also printed the launcher's template, ID, frame and model condition named
+  `GLAInfantryAngryMobMolotov02`; the retail INI (read from `INI.big` with a
+  small BIG reader) names only a SECONDARY fire-FX bone for it.
+
+### Not engine gaps (found by the scenario lists in the GCC ASan tree)
+
+- "State machine has no current state" after `joinTeam` (the jointeam
+  scenarios), Generals' "hmm, bailed from moveto state early" (the Artillery
+  Barrage's delivery AI going idle), Zero Hour's "getInterfaceMask bad for
+  MODULE_DIE (LeafletDropBehavior)" (EMPUpdate.h declares a die interface
+  but keeps UpdateModule's mask), "ProjectileLaunchPos 0 0 not found!" for
+  the mob's Molotov thrower (both games), and Generals' "checkfortransitionsnum
+  is > 20" within a tunnel guard order to rebels walking into their tunnel
+  (a backtrace put it inside the driver's `guardtn` call; Zero Hour's
+  machine does not loop there). All are upstream code or retail data, in any
+  game, saved or not. A Windows debug build asserts the same.
+
+### Checks
+
+In the handoff's record: the revert sweep, older saves, the crafted counts,
+the matrices, the scenario lists in a debug tree, arm64 and the Windows text.

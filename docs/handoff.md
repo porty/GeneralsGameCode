@@ -2156,6 +2156,189 @@ NativeShadow patch, `NativeSaveState.cpp` (native only) or `Tests/Native`.
   reviews' (the minefield), through a reproduction that turned out to be
   something else.
 
+## Batch 46e: the last save and load items from the batch 46d reviews (2026-12-11)
+
+Branch `t3/saveload-46e` from `port/64bit-review-fixes` (b0316c021). Not
+pushed. The reviews of batch 46d (Astra, Fable) left five items. Each engine
+cause is an upstream gap a Windows build has too, fixed natively (NativeShadow
+patches, the native block or its side channel). The block is now **version
+5**: its new side fields go through `rtsNativeSideXferSince(…, 5)`, and the
+minefield count is read in version 4's layout from an older block, so version
+1 to 4 saves still load. Each item was reproduced first, on a scratch engine
+with its fix reverted (the tip's code for that file; `build/b46e-runs/mut.py`),
+and each reproduction is now a scenario that fails when the fix is reverted
+(the revert sweep below). How they were found is in `headless-milestone.md`,
+batch 46e.
+
+**The items.**
+
+1. *The minefield detonator count (Astra).* Batch 46d's
+   `minefield-side-detonators` wrote the count as an UnsignedShort but every
+   entry after it: at 65,536 entries the count wrapped to 0, the load misread
+   the rest of the side channel, and `loadGame` returned 6.
+   - Bounding the history would change the game (an entry stays until the
+     game ends; its unit is never let off again from the same place), so
+     the count is wider instead: from version 5 an UnsignedInt, through
+     `rtsNativeSideXferCount`, which reads version 4's UnsignedShort from an
+     older block and checks the count against the side channel's bytes left
+     before the history is sized (a crafted count is refused, not allocated).
+   - The driver's new `minefill N` action adds N synthetic entries to each
+     live minefield (IDs no object gets, far off the map).
+   - Reproduced in both games: 65,536 and 65,537 entries, `loadGame`
+     returned 6; 65,535 passed.
+   - Scenarios `sc-*-minefill65535-100`, `sc-*-minefill65536-100`, and
+     `sc-*-minefillstand-270` (65,536 entries and tanks setting the field off).
+   - Crafted counts (0, 65,535, 65,537, the side channel's size, INT_MAX,
+     0xFFFFFFFF) in a version 5 save of each game, loaded in a new process:
+     all refused cleanly (returned 6) in the -O2 and the GCC ASan trees.
+     Without the check the 0xFFFFFFFF count was refused too, but only after
+     the load tried to size a 64 GB history (81 s under ASan, against 12 s).
+2. *A guard's position when the save is made while it is not idle (Fable).*
+   46d's `guard-idle-side-pos` saved `AIGuardIdleState::m_guardeePos` in the
+   idle state's xfer, but `StateMachine::xfer` saves only the current state.
+   A save while the guard was returning, fighting or chasing loaded it as
+   zero, so the unit walked back once more.
+   - `guard-machine-side-idle` (both games): `AIGuardMachine::xfer` saves the
+     idle state through the side channel whichever state is current.
+   - `AITNGuard.cpp` and Zero Hour's `AIGuardRetaliate.cpp` were checked:
+     their idle states' `m_guardeePos` is never used, and their scan frames
+     are set on entry, so nothing is kept from one entry to the next.
+   - The driver gained `guardobj REFS REF` (`aiGuardObject`) and `guardtn
+     REFS` (`aiGuardTunnelNetwork`).
+   - It shows only when the save falls in the guards' last walk back, after
+     the object has stopped. While the object still moves, both games see it
+     "move" at every scan anyway. A sweep of 120 saves (Comanches guarding a
+     Crusader, Rangers guarding a Humvee; frames 120 to 405) diverged in
+     about half on the reverted engine. All 120 pass with the fix.
+   - Scenarios: `sc-zh-guardobj-180`, `sc-zh-guardobjb-270`,
+     `sc-zh-guardobjinf-225`, `sc-gen-guardobj-195`, `sc-gen-guardobjb-270`,
+     `sc-gen-guardobjinf-285`, and `sc-*-guardtn-330` (rebels guarding their
+     tunnel network). Reverting 46d's `guard-idle-side-pos` is now killed in
+     Zero Hour too; it survived 46d's sweep.
+3. *A turret's force attack (Fable).* `TurretAI::m_isForceAttacking` was
+   never saved: after a load, a force attack on a neutral or own building
+   was dropped.
+   - `turretai-side-force-attack` (both games) adds the flag to
+     `turretai-side-victim-team`'s side record.
+   - Reproduced in both games: Crusaders force-attacking a neutral town hall,
+     and Humvees their own power plant, saved at 61 to 90, before the first
+     shots. All 16 diverged on the reverted engine (from frame 100 to 139).
+   - Scenarios `sc-*-forcebldg-61` and `sc-*-forceown-65`.
+4. *`jointeam` on a debug tree (Fable).* Once `joinTeam` leaves an AI
+   machine without a state, each update of the unit asserts "State machine
+   has no current state" (1054 in Zero Hour's scenario, 1014 in Generals'),
+   in any game, saved or not.
+   - The driver now allows that assertion only when the update module
+     GameLogic is running is an AI update whose machine has no current
+     state (`statelessAiUpdating`, through `GameLogic::m_curUpdateModule`).
+     It is counted and reported (`kStatelessUpdateAssertion`).
+   - The debug run also showed two more in Zero Hour: the driver's copy of a
+     save that maps its values (`traceSave`) writes GameState's blocks again,
+     outside `saveGame`, and its heal asserted there. That copy now counts as
+     within the save (`inGameStateCall`).
+   - Both `sc-*-jointeam-100` pass in the GCC ASan debug tree. They failed on
+     a scratch driver without the allowance (1056 and 1014 unexpected).
+   - The two long scenario tests' lists (476 scenarios) were then run whole
+     in the GCC ASan debug tree, which they had never been. Four more
+     upstream assertions failed scenarios there, none from save and load (each
+     raised the same number of times in every timeline, or before the save):
+     - Generals' "hmm, bailed from moveto state early" (`chinacc*`): the
+       Artillery Barrage's delivery AI goes idle on the way (Zero Hour's copy
+       returns early for an idle AI). Allowed when the update running is a
+       `DeliverPayloadAIUpdate` whose AI is idle (`kIdleDeliveryAssertion`).
+     - "ProjectileLaunchPos 0 0 not found!" (`mob-150`, `mob-300`, both
+       games): `GLAInfantryAngryMobMolotov02`'s retail draw data names only a
+       SECONDARY fire-FX bone, but it throws its PRIMARY weapon. Found with a
+       scratch engine whose assertion named the launcher. This was counted as
+       a native gap (a bone the headless loader missed), which it is not.
+       Allowed when the update running is that template's
+       (`kBonelessLaunchAssertion`); anywhere else it stays a native gap.
+     - Zero Hour's "getInterfaceMask bad for MODULE_DIE (LeafletDropBehavior)"
+       (`leaflet*`): the module returns a die interface but keeps
+       UpdateModule's interface mask. Added to `kRetailAssertions`.
+     - Generals' "checkfortransitionsnum is > 20" (the new `guardtn-330`):
+       the tunnel guard order given to rebels walking into their tunnel runs
+       inner, outer, crate and return states, each ending at once, until
+       StateMachine's guard stops it. Allowed only while the driver's
+       `guardtn` order runs (`saveload::scriptTunnelGuardOrder`).
+     A Windows debug build raises each of them the same way. Each is counted
+     and reported in the engine's summary.
+5. *Flying debris' last cell (Fable).* The block's post-process restores each
+   object's saved last partition cell, but the load's partition update then
+   sets the cell each object is in. Only the dirty objects' cells were put
+   back after that update. Debris that is not dirty keeps a stale cell in the
+   saved game, so the next save wrote another cell: one byte apart in the
+   round trip.
+   - `afterLoadPartition` now puts back every partitioned object's saved last
+     cell. No version change: the cells are in every block version.
+   - Reproduced on Lone Eagle with `--third-ai`: two AIs destroyed at 60,
+     saved at 61, the second save's round trip differing. That was in Zero
+     Hour with the default second save (180), and with the second save 65 to
+     119 frames on. In Generals it was 47 to 71 frames on. The frame CRCs
+     stayed equal.
+   - Scenarios `sc-zh-twoai-61`, `sc-zh-twoai65-61`, `sc-gen-twoai47-61` and
+     `sc-gen-twoai59-61`.
+
+**Also found: an undefined cast in Generals (UBSan, the debug-tree run).**
+Generals' `DeliveringState::update` finds a delivered cluster mine's
+`GenerateMinefieldBehavior` with `Object::findUpdateModule`. That function
+casts to `UpdateModule`, which Generals' `GenerateMinefieldBehavior` is not
+(it is a BehaviorModule; Zero Hour's is an UpdateModule). The
+`chinacc*` scenarios failed under UBSan. The native shadow patch
+`deliverpayload-minefield-cast` does the same lookup without that cast. It
+returns the same pointer and plays the same game.
+
+**Tests.**
+- `saveload_scenarios.txt` holds 476 scenarios (271 Zero Hour, 205
+  Generals): 46d's 454, plus 11 per game for these items.
+- The driver gained the `guardobj`, `guardtn` and `minefill` actions.
+- The debug-tree allowances: `kStatelessUpdateAssertion`,
+  `kIdleDeliveryAssertion`, `kBonelessLaunchAssertion`, the guardtn loop,
+  and the leaflet mask in `kRetailAssertions`.
+
+**Revert sweep** (`build/b46e-runs/rev3.py`, scratch engines relinked
+object-first; each runs its game's share of the 22 new scenarios, its own
+reproduction first): 10 mutants, all killed.
+- By a CRC difference after a load: the guard machine's idle state (both
+  games), 46d's `guard-idle-side-pos` (both games), and the turret's force
+  attack (both).
+- By the load: the minefield count, in version 4's layout (both games:
+  `loadGame` returned 6).
+- By the second round trip: the last cells (both games).
+
+**Older saves.** Saves of block versions 1 to 4 were made by those commits'
+engines: 50cd01bc7, bee0d28fb, 891eb7684 and b0316c021. Each was loaded
+in a new process by this engine. All 20 loads gave every frame equal to
+the old engine's uninterrupted game, to the end. They covered `zai3000`,
+`ai3000`, `usa1` and `gla2` for each version, plus minefield setups of both
+games from versions 3 and 4. The version 4 minefield saves read the narrow
+count. The only round-trip difference is the expected one: the native block
+is rewritten as version 5.
+
+**Checks.**
+- The scenario lists in the GCC ASan debug tree (`build/b46e-runs/
+  chunks.sh`): Zero Hour 271/271, Generals 205/205.
+- Matrices on x86-64, on the final code: -O2 with `--long` 260/260 (the
+  scenario lists 1137 s and 690 s), GCC ASan 242/242, default 102/102 and
+  Clang ASan 242/242, 0 skips.
+- arm64 (cross-built, qemu-user):
+  - The short save/load tests: 6/6.
+  - The 22 new scenarios: all pass, and their CRC files (4978 lines) are
+    identical to x86-64's.
+- Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
+  b14-mingw-rel): 2035 units each, 0 differ. Run again on the final sources.
+
+**Open.**
+- The two upstream gaps from 46d's independent review are closed by this
+  batch (the guard position when not idle; the turret's force attack).
+- The debug-tree allowances above are upstream behaviour, not fixed. The
+  Generals tunnel-guard loop and the Molotov thrower's missing bone are
+  candidates for upstream fixes. The leaflet mask is too: it would need a
+  `getInterfaceMask` in EMPUpdate.h, a Windows text change.
+- The scenario lists had never run in a debug tree before this batch. They
+  are not in the ctest matrix's ASan run, which skips `long`. A debug-tree
+  run of them takes about 45 minutes at 10 scenarios at a time.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and

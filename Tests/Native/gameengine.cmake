@@ -72,7 +72,7 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
-add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp)
+add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp)
 rts_native_like_gameengine(native_headless_engine)
 rts_native_game_version(native_headless_engine zh)
 target_link_libraries(native_headless_engine PRIVATE native_engine)
@@ -264,6 +264,14 @@ add_test(NAME native_retail_zh_saveload_wide
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_wide)
 set_tests_properties(native_retail_zh_saveload_wide PROPERTIES
  TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
+# Long (batch 46c): the scripted scenarios of Data/saveload_scenarios.txt
+# (superweapons, EMP, transports, garrisons, mobs, guard orders, formations
+# made after the load, ...), each with a second save on the way.
+add_test(NAME native_retail_zh_saveload_scenarios
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_scenarios ${CMAKE_CURRENT_SOURCE_DIR}/Data/saveload_scenarios.txt)
+set_tests_properties(native_retail_zh_saveload_scenarios PROPERTIES
+ TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
 # Replays recorded by Windows (retail VC6 clients, the GeneralsReplays
 # submodule): each played to its end with --continue-after-mismatch, natively
 # not CRC-equal to VC6; checks that real multiplayer games run without crashes
@@ -321,7 +329,7 @@ if(RTS_BUILD_GENERALS)
  add_library(native_engine_generals STATIC $<TARGET_OBJECTS:g_gameengine> $<TARGET_OBJECTS:native_headless_device_generals>)
  rts_native_like_gameengine(native_engine_generals g_gameengine)
  target_link_libraries(native_engine_generals PUBLIC ${rts_native_engine_link_libraries})
- add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp)
+ add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp)
  rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
  rts_native_game_version(native_headless_engine_generals generals)
  target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)
@@ -361,6 +369,11 @@ if(RTS_BUILD_GENERALS)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_wide)
  set_tests_properties(native_retail_generals_saveload_wide PROPERTIES
+  TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
+ add_test(NAME native_retail_generals_saveload_scenarios
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_scenarios ${CMAKE_CURRENT_SOURCE_DIR}/Data/saveload_scenarios.txt)
+ set_tests_properties(native_retail_generals_saveload_scenarios PROPERTIES
   TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
  if(NOT RTS_BUILD_OPTION_ASAN)
  add_test(NAME native_retail_generals_windows_replays

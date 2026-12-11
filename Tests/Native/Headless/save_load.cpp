@@ -45,6 +45,7 @@
 Snapshot *rtsNativeSaveState();	// Common/System/SaveGame/NativeSaveState.cpp
 Bool rtsNativeLastLoadHadBlock();	// the same: whether the last load's file had the native block
 const char *rtsNativeLastLoadBlockNote();	// the same: why the last load skipped the file's native block, or null
+const char *rtsNativeLastLoadProblems();	// the same: what the last load's restore could not put back, or null
 void rtsNativeSideBegin(Xfer *xfer, Int which);
 
 namespace saveload
@@ -300,6 +301,42 @@ bool advanceTo(UnsignedInt frame, CrcList *crcs, const char *what)
 		return false;
 	}
 	return true;
+}
+
+/// The --saveload-script actions and the next one due in the game now run.
+std::vector<ScriptAction> s_actions;
+size_t s_nextAction = 0;
+
+/// The game now run starts at FRAME (a load's, or the start) with MADE
+/// objects of the script: its actions from FRAME on are due again.
+void scriptFrom(UnsignedInt frame, size_t made)
+{
+	s_nextAction = 0;
+	while (s_nextAction < s_actions.size() && s_actions[s_nextAction].frame < frame)
+		++s_nextAction;
+	scriptForgetMadeAfter(made);
+}
+
+/// advanceTo with the script's actions run on the way: each once its frame is
+/// done; those at FRAME itself wait for the next call (after a save there).
+bool advanceScripted(UnsignedInt frame, CrcList *crcs, const char *what)
+{
+	for (;;)
+	{
+		while (s_nextAction < s_actions.size() && s_actions[s_nextAction].frame <= TheGameLogic->getFrame() && TheGameLogic->getFrame() < frame
+			&& TheGameLogic->isInGame())
+		{
+			if (!runScriptAction(s_actions[s_nextAction++]))
+				return false;
+		}
+		if (TheGameLogic->isInGame() && TheGameLogic->getFrame() >= frame)
+			return advanceTo(frame, crcs, what);
+		UnsignedInt stop = frame;
+		if (s_nextAction < s_actions.size() && s_actions[s_nextAction].frame < stop)
+			stop = s_actions[s_nextAction].frame;
+		if (!advanceTo(stop, crcs, what))
+			return false;
+	}
 }
 
 /// The bytes of a file in the save folder (a leaf name) or at a path.
@@ -576,6 +613,19 @@ int compareCrcs(const CrcList &reference, const CrcList &run, const char *what)
 	return ok ? 0 : 1;
 }
 
+/// Loads whose native block's restore reported a problem (load()).
+int s_restoreProblems = 0;
+
+/// The reference's frames in (FROM, TO].
+CrcList slice(const CrcList &crcs, UnsignedInt from, UnsignedInt to)
+{
+	CrcList part;
+	for (const auto &c : crcs)
+		if (c.first > from && c.first <= to)
+			part.push_back(c);
+	return part;
+}
+
 /// The save file's info and GameState::loadGame, as PopupSaveLoad's doLoadGame
 /// does (from the main menu: prepareNewGame first).
 bool load(const AsciiString &leaf, bool fromShell, const char *what)
@@ -601,6 +651,13 @@ bool load(const AsciiString &leaf, bool fromShell, const char *what)
 	{
 		std::printf("saveload: FAIL: %s: loadGame(%s) returned %d\n", what, leaf.str(), int(code));
 		return false;
+	}
+	// The native block's restore keeps going past a part it cannot put back
+	// (a release build only logs it): each is a failure of the check.
+	if (const char *problems = rtsNativeLastLoadProblems())
+	{
+		std::printf("saveload: FAIL: %s: the native block's restore: %s\n", what, problems);
+		++s_restoreProblems;
 	}
 	return true;
 }
@@ -709,8 +766,13 @@ int runSaveAt(const Options &options)
 		std::printf("saveload: FAIL: --frames %u must be after --save-at %u\n", options.endFrame, options.saveAt);
 		return 1;
 	}
-	if (!advanceTo(options.saveAt, nullptr, "to the save"))
+	if (!options.script.empty() && !parseScript(options.script, s_actions))
 		return 1;
+	if (!advanceScripted(options.saveAt, nullptr, "to the save"))
+		return 1;
+	const size_t madeAtSave = scriptMadeCount();
+	if (!options.script.empty())
+		sayScriptObjects("at the save");
 	const UnsignedInt saveCrc = TheGameLogic->getCRC(CRC_RECALC);
 	std::printf("saveload: frame %u, CRC 0x%08X before the save\n", options.saveAt, saveCrc);
 	traceCrc("saved");
@@ -724,7 +786,7 @@ int runSaveAt(const Options &options)
 		++failures;
 	}
 	CrcList reference;
-	if (!advanceTo(options.endFrame, &reference, "the uninterrupted game"))
+	if (!advanceScripted(options.endFrame, &reference, "the uninterrupted game"))
 		return failures + 1;
 	if (!writeCrcs(reference, options.saveAt, saveCrc))
 		++failures;
@@ -733,6 +795,7 @@ int runSaveAt(const Options &options)
 	if (!load(first, false, "the in-game load"))
 		return failures + 1;
 	traceCrc("ingame-load");
+	scriptFrom(options.saveAt, madeAtSave);
 	{
 		const UnsignedInt crc = TheGameLogic->getCRC(CRC_RECALC);
 		const bool ok = TheGameLogic->getFrame() == options.saveAt && crc == saveCrc;
@@ -748,7 +811,7 @@ int runSaveAt(const Options &options)
 		failures += compareSaves(TheGameState->getFilePathInSaveDirectory(first), TheGameState->getFilePathInSaveDirectory(again),
 			"the round trip (first save against the save right after loading it)", &againMap) != 0;
 	CrcList afterLoad;
-	if (!advanceTo(options.endFrame, &afterLoad, "the game after the in-game load"))
+	if (!advanceScripted(options.endFrame, &afterLoad, "the game after the in-game load"))
 		return failures + 1;
 	failures += compareCrcs(reference, afterLoad, "the in-game load");
 
@@ -761,16 +824,58 @@ int runSaveAt(const Options &options)
 	if (!load(first, true, "the main menu's load"))
 		return failures + 1;
 	traceCrc("menu-load");
+	scriptFrom(options.saveAt, madeAtSave);
 	{
 		const UnsignedInt crc = TheGameLogic->getCRC(CRC_RECALC);
 		const bool ok = TheGameLogic->getFrame() == options.saveAt && crc == saveCrc;
 		std::printf("saveload: the main menu's load: frame %u, CRC 0x%08X: %s\n", TheGameLogic->getFrame(), crc, ok ? "ok" : "FAIL");
 		failures += ok ? 0 : 1;
 	}
+	// 3. A second save halfway on in the loaded game, which the uninterrupted
+	// game did not make: the game after it must still be the reference (a
+	// save changes nothing). Then the second save loaded in the game, saved
+	// again at once (its round trip), and run to END: two saves in a row.
+	const UnsignedInt secondAt = options.saveAt + (options.secondAfter != 0 ? options.secondAfter : (options.endFrame - options.saveAt) / 2);
+	if (secondAt >= options.endFrame)
+	{
+		std::printf("saveload: FAIL: the second save at %u is not before --frames %u\n", secondAt, options.endFrame);
+		return failures + s_restoreProblems + 1;
+	}
 	CrcList afterShellLoad;
-	if (!advanceTo(options.endFrame, &afterShellLoad, "the game after the main menu's load"))
-		return failures + 1;
-	failures += compareCrcs(reference, afterShellLoad, "the main menu's load");
+	if (!advanceScripted(secondAt, &afterShellLoad, "the game after the main menu's load"))
+		return failures + s_restoreProblems + 1;
+	const UnsignedInt secondCrc = TheGameLogic->getCRC(CRC_RECALC);
+	const size_t madeAtSecond = scriptMadeCount();
+	const AsciiString second = save(AsciiString("second.sav"), "the second save (in the loaded game)");
+	if (second.isEmpty())
+		++failures;
+	if (!advanceScripted(options.endFrame, &afterShellLoad, "the game after the main menu's load and the second save"))
+		return failures + s_restoreProblems + 1;
+	failures += compareCrcs(reference, afterShellLoad, "the main menu's load, with a second save on the way");
+	if (!second.isEmpty())
+	{
+		if (!load(second, false, "the second save's in-game load"))
+			return failures + s_restoreProblems + 1;
+		traceCrc("second-load");
+		scriptFrom(secondAt, madeAtSecond);
+		const UnsignedInt crc = TheGameLogic->getCRC(CRC_RECALC);
+		const bool ok = TheGameLogic->getFrame() == secondAt && crc == secondCrc;
+		std::printf("saveload: the second save's load: frame %u, CRC 0x%08X (the save's 0x%08X at %u): %s\n", TheGameLogic->getFrame(), crc,
+			secondCrc, secondAt, ok ? "ok" : "FAIL");
+		failures += ok ? 0 : 1;
+		FieldMap again2Map;
+		const AsciiString again2 = save(AsciiString("reload2.sav"), "the save after the second save's load", &again2Map);
+		if (again2.isEmpty())
+			++failures;
+		else
+			failures += compareSaves(TheGameState->getFilePathInSaveDirectory(second), TheGameState->getFilePathInSaveDirectory(again2),
+				"the second round trip (the second save against the save right after loading it)", &again2Map) != 0;
+		CrcList afterSecond;
+		if (!advanceScripted(options.endFrame, &afterSecond, "the game after the second save's load"))
+			return failures + s_restoreProblems + 1;
+		failures += compareCrcs(slice(reference, secondAt, options.endFrame), afterSecond, "the second save's load");
+	}
+	failures += s_restoreProblems;
 	std::printf("saveload: %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
 	return failures;
 }
@@ -834,6 +939,7 @@ int runLoadSave(const Options &options)
 	else
 		for (const auto &c : run)
 			std::printf("saveload: frame %u 0x%08X\n", c.first, c.second);
+	failures += s_restoreProblems;
 	std::printf("saveload: %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
 	return failures;
 }

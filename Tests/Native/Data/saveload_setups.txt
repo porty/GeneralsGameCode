@@ -6,8 +6,11 @@
 # frames, campaign missions, AI against AI, AI against AI of chosen sides);
 # from zh-train on they were added by batch 46b (training, challenge, every
 # campaign mission at frame 2500, pairs of sides and generals up to frame
-# 18000). 54 + 57 setups: 62 Zero Hour, 49
-# Generals.
+# 18000); from f-zh-BitterWinter on by batch 46c (the review of 46b's fresh
+# setups: other maps, seeds and generals, every campaign mission at five
+# frames; the o- ones are the frames where 46c's causes showed). 111 + 162
+# setups: 150 Zero Hour, 123 Generals. Scripted scenarios are in
+# saveload_scenarios.txt.
 zh zh-f1 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 1
 zh zh-f2 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 2
 zh zh-f30 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 400 --save-at 30
@@ -119,3 +122,166 @@ generals gen-America-America-12000 skirmish 'Maps\Tournament Desert\Tournament D
 generals gen-America-America-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 49 --ai-vs-ai --ai-factions FactionAmerica,FactionAmerica
 generals gen-China-America-12000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 13000 --save-at 12000 --seed 50 --ai-vs-ai --ai-factions FactionChina,FactionAmerica
 generals gen-America-China-LE-18000 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18000 --seed 51 --ai-vs-ai --ai-factions FactionAmerica,FactionChina
+# Batch 46c: the review of batch 46b (fresh setups, and the frames its causes showed at).
+zh f-zh-BitterWinter-5000 skirmish 'Maps\Bitter Winter\Bitter Winter.map' 5800 --save-at 5000 --seed 201 --ai-vs-ai --ai-factions FactionGLA,FactionAmerica
+zh f-zh-WindingRiver-9000 skirmish 'Maps\Winding River\Winding River.map' 9800 --save-at 9000 --seed 202 --ai-vs-ai --ai-factions FactionChina,FactionGLA
+zh f-zh-SilentRiver-7000 skirmish 'Maps\Silent River\Silent River.map' 7800 --save-at 7000 --seed 203 --ai-vs-ai --ai-factions FactionAmericaAirForceGeneral,FactionChinaTankGeneral
+zh f-zh-FloodedPlains-10000 skirmish 'Maps\FloodedPlains\FloodedPlains.map' 10800 --save-at 10000 --seed 204 --ai-vs-ai --ai-factions FactionGLAStealthGeneral,FactionChinaNukeGeneral
+zh f-zh-TournamentUrban-11000 skirmish 'Maps\Tournament Urban\Tournament Urban.map' 11800 --save-at 11000 --seed 206 --ai-vs-ai --ai-factions FactionChinaInfantryGeneral,FactionGLADemolitionGeneral
+zh f-zh-HomelandAlliance-14000 skirmish 'Maps\Homeland Alliance\Homeland Alliance.map' 14800 --save-at 14000 --seed 207 --ai-vs-ai --ai-factions FactionAmericaLaserGeneral,FactionGLAToxinGeneral
+zh f-zh-DustDevil-4000 skirmish 'Maps\Dust Devil\Dust Devil.map' 4800 --save-at 4000 --seed 208 --ai-vs-ai --ai-factions FactionAmerica,FactionChina
+zh f-zh-LightsOut-16000 skirmish 'Maps\Lights Out\Lights Out.map' 16800 --save-at 16000 --seed 209 --ai-vs-ai --ai-factions FactionChinaTankGeneral,FactionAmericaAirForceGeneral
+zh f-zh-FlashFire-13000 skirmish 'Maps\Flash Fire\Flash Fire.map' 13800 --save-at 13000 --seed 210 --ai-vs-ai --ai-factions FactionAmericaSuperWeaponGeneral,FactionChinaInfantryGeneral
+zh f-zh-TournamentDesert-7000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 7800 --save-at 7000 --seed 211 --ai-vs-ai --ai-factions FactionAmericaSuperWeaponGeneral,FactionChina
+zh f-zh-TournamentDesert-10000 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 10800 --save-at 10000 --seed 212 --ai-vs-ai --ai-factions FactionAmericaSuperWeaponGeneral,FactionGLA
+zh f-zh-EasternEverglades-6000 skirmish 'Maps\Eastern Everglades\Eastern Everglades.map' 6800 --save-at 6000 --seed 213 --ai-vs-ai --ai-factions FactionGLA,FactionGLA
+zh f-zh-SandSerpent-8000 skirmish 'Maps\Sand Serpent\Sand Serpent.map' 8800 --save-at 8000 --seed 214 --ai-vs-ai --ai-factions FactionChina,FactionChina
+zh f-zh-TournamentIsland-9000 skirmish 'Maps\Tournament Island\Tournament Island.map' 9800 --save-at 9000 --seed 215 --ai-vs-ai --ai-factions FactionAmerica,FactionAmerica
+zh f-zh-Defcon6-12000 skirmish 'Maps\Defcon6\Defcon6.map' 12800 --save-at 12000 --seed 216 --ai-vs-ai --ai-factions FactionGLAToxinGeneral,FactionAmericaLaserGeneral
+zh f-zh-WinterWolf-20000 skirmish 'Maps\Winter Wolf\Winter Wolf.map' 20800 --save-at 20000 --seed 217 --ai-vs-ai --ai-factions FactionChinaNukeGeneral,FactionAmericaSuperWeaponGeneral
+zh f-zh-IronDragon-3000 skirmish 'Maps\Iron Dragon\Iron Dragon.map' 3800 --save-at 3000 --seed 218 --ai-vs-ai --ai-factions FactionGLADemolitionGeneral,FactionChinaInfantryGeneral
+zh f-zh-BearTownBeatdown-6500 skirmish 'Maps\Bear Town Beatdown\Bear Town Beatdown.map' 7300 --save-at 6500 --seed 219 --ai-vs-ai --ai-factions FactionAmericaAirForceGeneral,FactionGLAStealthGeneral
+zh f-zh-CairoCommandos-15000 skirmish 'Maps\Cairo Commandos\Cairo Commandos.map' 15800 --save-at 15000 --seed 220 --ai-vs-ai --ai-factions FactionChina,FactionAmerica
+generals f-gen-WinterWolf-5000 skirmish 'Maps\Winter Wolf\Winter Wolf.map' 5800 --save-at 5000 --seed 301 --ai-vs-ai --ai-factions FactionAmerica,FactionGLA
+generals f-gen-GoldenOasis-9000 skirmish 'Maps\Golden Oasis\Golden Oasis.map' 9800 --save-at 9000 --seed 302 --ai-vs-ai --ai-factions FactionChina,FactionAmerica
+generals f-gen-SilentRiver-7000 skirmish 'Maps\Silent River\Silent River.map' 7800 --save-at 7000 --seed 303 --ai-vs-ai --ai-factions FactionGLA,FactionChina
+generals f-gen-TournamentIsland-11000 skirmish 'Maps\Tournament Island\Tournament Island.map' 11800 --save-at 11000 --seed 304 --ai-vs-ai --ai-factions FactionAmerica,FactionChina
+generals f-gen-TournamentLake-13000 skirmish 'Maps\Tournament Lake\Tournament Lake.map' 13800 --save-at 13000 --seed 305 --ai-vs-ai --ai-factions FactionGLA,FactionAmerica
+generals f-gen-FallenEmpire-8000 skirmish 'Maps\Fallen Empire\Fallen Empire.map' 8800 --save-at 8000 --seed 306 --ai-vs-ai --ai-factions FactionChina,FactionGLA
+generals f-gen-AlpineAssault-6000 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 6800 --save-at 6000 --seed 307 --ai-vs-ai --ai-factions FactionAmerica,FactionAmerica
+generals f-gen-HomelandAlliance-10000 skirmish 'Maps\Homeland Alliance\Homeland Alliance.map' 10800 --save-at 10000 --seed 308 --ai-vs-ai --ai-factions FactionGLA,FactionGLA
+generals f-gen-DesertFury-15000 skirmish 'Maps\Desert Fury\Desert Fury.map' 15800 --save-at 15000 --seed 309 --ai-vs-ai --ai-factions FactionChina,FactionChina
+generals f-gen-DarkMountain-4000 skirmish 'Maps\Dark Mountain\Dark Mountain.map' 4800 --save-at 4000 --seed 310 --ai-vs-ai --ai-factions FactionGLA,FactionAmerica
+generals f-gen-TournamentTundra-20000 skirmish 'Maps\Tournament Tundra\Tournament Tundra.map' 20800 --save-at 20000 --seed 311 --ai-vs-ai --ai-factions FactionChina,FactionAmerica
+generals f-gen-SandSerpent-3000 skirmish 'Maps\Sand Serpent\Sand Serpent.map' 3800 --save-at 3000 --seed 312 --ai-vs-ai --ai-factions FactionAmerica,FactionGLA
+zh f-zh-USA1-200 init --campaign USA --mission 1 --save-at 200 --frames 800
+zh f-zh-USA1-450 init --campaign USA --mission 1 --save-at 450 --frames 1050
+zh f-zh-USA1-1300 init --campaign USA --mission 1 --save-at 1300 --frames 1900
+zh f-zh-USA1-4000 init --campaign USA --mission 1 --save-at 4000 --frames 4600
+zh f-zh-USA1-6500 init --campaign USA --mission 1 --save-at 6500 --frames 7100
+zh f-zh-USA2-200 init --campaign USA --mission 2 --save-at 200 --frames 800
+zh f-zh-USA2-450 init --campaign USA --mission 2 --save-at 450 --frames 1050
+zh f-zh-USA2-1300 init --campaign USA --mission 2 --save-at 1300 --frames 1900
+zh f-zh-USA2-4000 init --campaign USA --mission 2 --save-at 4000 --frames 4600
+zh f-zh-USA2-6500 init --campaign USA --mission 2 --save-at 6500 --frames 7100
+zh f-zh-USA3-200 init --campaign USA --mission 3 --save-at 200 --frames 800
+zh f-zh-USA3-450 init --campaign USA --mission 3 --save-at 450 --frames 1050
+zh f-zh-USA3-1300 init --campaign USA --mission 3 --save-at 1300 --frames 1900
+zh f-zh-USA3-4000 init --campaign USA --mission 3 --save-at 4000 --frames 4600
+zh f-zh-USA3-6500 init --campaign USA --mission 3 --save-at 6500 --frames 7100
+zh f-zh-USA4-200 init --campaign USA --mission 4 --save-at 200 --frames 800
+zh f-zh-USA4-450 init --campaign USA --mission 4 --save-at 450 --frames 1050
+zh f-zh-USA4-1300 init --campaign USA --mission 4 --save-at 1300 --frames 1900
+zh f-zh-USA4-4000 init --campaign USA --mission 4 --save-at 4000 --frames 4600
+zh f-zh-USA4-6500 init --campaign USA --mission 4 --save-at 6500 --frames 7100
+zh f-zh-China1-200 init --campaign China --mission 1 --save-at 200 --frames 800
+zh f-zh-China1-450 init --campaign China --mission 1 --save-at 450 --frames 1050
+zh f-zh-China1-1300 init --campaign China --mission 1 --save-at 1300 --frames 1900
+zh f-zh-China1-4000 init --campaign China --mission 1 --save-at 4000 --frames 4600
+zh f-zh-China1-6500 init --campaign China --mission 1 --save-at 6500 --frames 7100
+zh f-zh-China2-200 init --campaign China --mission 2 --save-at 200 --frames 800
+zh f-zh-China2-450 init --campaign China --mission 2 --save-at 450 --frames 1050
+zh f-zh-China2-1300 init --campaign China --mission 2 --save-at 1300 --frames 1900
+zh f-zh-China2-4000 init --campaign China --mission 2 --save-at 4000 --frames 4600
+zh f-zh-China2-6500 init --campaign China --mission 2 --save-at 6500 --frames 7100
+zh f-zh-China3-200 init --campaign China --mission 3 --save-at 200 --frames 800
+zh f-zh-China3-450 init --campaign China --mission 3 --save-at 450 --frames 1050
+zh f-zh-China3-1300 init --campaign China --mission 3 --save-at 1300 --frames 1900
+zh f-zh-China3-4000 init --campaign China --mission 3 --save-at 4000 --frames 4600
+zh f-zh-China4-200 init --campaign China --mission 4 --save-at 200 --frames 800
+zh f-zh-China4-450 init --campaign China --mission 4 --save-at 450 --frames 1050
+zh f-zh-China4-1300 init --campaign China --mission 4 --save-at 1300 --frames 1900
+zh f-zh-China4-4000 init --campaign China --mission 4 --save-at 4000 --frames 4600
+zh f-zh-China4-6500 init --campaign China --mission 4 --save-at 6500 --frames 7100
+zh f-zh-GLA1-200 init --campaign GLA --mission 1 --save-at 200 --frames 800
+zh f-zh-GLA1-450 init --campaign GLA --mission 1 --save-at 450 --frames 1050
+zh f-zh-GLA1-1300 init --campaign GLA --mission 1 --save-at 1300 --frames 1900
+zh f-zh-GLA1-4000 init --campaign GLA --mission 1 --save-at 4000 --frames 4600
+zh f-zh-GLA1-6500 init --campaign GLA --mission 1 --save-at 6500 --frames 7100
+zh f-zh-GLA2-200 init --campaign GLA --mission 2 --save-at 200 --frames 800
+zh f-zh-GLA2-450 init --campaign GLA --mission 2 --save-at 450 --frames 1050
+zh f-zh-GLA2-1300 init --campaign GLA --mission 2 --save-at 1300 --frames 1900
+zh f-zh-GLA2-4000 init --campaign GLA --mission 2 --save-at 4000 --frames 4600
+zh f-zh-GLA2-6500 init --campaign GLA --mission 2 --save-at 6500 --frames 7100
+zh f-zh-GLA3-200 init --campaign GLA --mission 3 --save-at 200 --frames 800
+zh f-zh-GLA3-450 init --campaign GLA --mission 3 --save-at 450 --frames 1050
+zh f-zh-GLA3-1300 init --campaign GLA --mission 3 --save-at 1300 --frames 1900
+zh f-zh-GLA3-4000 init --campaign GLA --mission 3 --save-at 4000 --frames 4600
+zh f-zh-GLA3-6500 init --campaign GLA --mission 3 --save-at 6500 --frames 7100
+zh f-zh-GLA4-200 init --campaign GLA --mission 4 --save-at 200 --frames 800
+zh f-zh-GLA4-450 init --campaign GLA --mission 4 --save-at 450 --frames 1050
+zh f-zh-GLA4-1300 init --campaign GLA --mission 4 --save-at 1300 --frames 1900
+zh f-zh-GLA4-4000 init --campaign GLA --mission 4 --save-at 4000 --frames 4600
+zh f-zh-GLA4-6500 init --campaign GLA --mission 4 --save-at 6500 --frames 7100
+generals f-gen-USA1-200 init --campaign USA --mission 1 --save-at 200 --frames 800
+generals f-gen-USA1-450 init --campaign USA --mission 1 --save-at 450 --frames 1050
+generals f-gen-USA1-1300 init --campaign USA --mission 1 --save-at 1300 --frames 1900
+generals f-gen-USA1-4000 init --campaign USA --mission 1 --save-at 4000 --frames 4600
+generals f-gen-USA1-6500 init --campaign USA --mission 1 --save-at 6500 --frames 7100
+generals f-gen-USA2-200 init --campaign USA --mission 2 --save-at 200 --frames 800
+generals f-gen-USA2-450 init --campaign USA --mission 2 --save-at 450 --frames 1050
+generals f-gen-USA2-1300 init --campaign USA --mission 2 --save-at 1300 --frames 1900
+generals f-gen-USA2-4000 init --campaign USA --mission 2 --save-at 4000 --frames 4600
+generals f-gen-USA2-6500 init --campaign USA --mission 2 --save-at 6500 --frames 7100
+generals f-gen-USA3-200 init --campaign USA --mission 3 --save-at 200 --frames 800
+generals f-gen-USA3-450 init --campaign USA --mission 3 --save-at 450 --frames 1050
+generals f-gen-USA3-1300 init --campaign USA --mission 3 --save-at 1300 --frames 1900
+generals f-gen-USA3-4000 init --campaign USA --mission 3 --save-at 4000 --frames 4600
+generals f-gen-USA3-6500 init --campaign USA --mission 3 --save-at 6500 --frames 7100
+generals f-gen-USA4-200 init --campaign USA --mission 4 --save-at 200 --frames 800
+generals f-gen-USA4-450 init --campaign USA --mission 4 --save-at 450 --frames 1050
+generals f-gen-USA4-1300 init --campaign USA --mission 4 --save-at 1300 --frames 1900
+generals f-gen-USA4-4000 init --campaign USA --mission 4 --save-at 4000 --frames 4600
+generals f-gen-USA4-6500 init --campaign USA --mission 4 --save-at 6500 --frames 7100
+generals f-gen-China1-200 init --campaign China --mission 1 --save-at 200 --frames 800
+generals f-gen-China1-450 init --campaign China --mission 1 --save-at 450 --frames 1050
+generals f-gen-China1-1300 init --campaign China --mission 1 --save-at 1300 --frames 1900
+generals f-gen-China1-4000 init --campaign China --mission 1 --save-at 4000 --frames 4600
+generals f-gen-China1-6500 init --campaign China --mission 1 --save-at 6500 --frames 7100
+generals f-gen-China2-200 init --campaign China --mission 2 --save-at 200 --frames 800
+generals f-gen-China2-450 init --campaign China --mission 2 --save-at 450 --frames 1050
+generals f-gen-China2-1300 init --campaign China --mission 2 --save-at 1300 --frames 1900
+generals f-gen-China3-200 init --campaign China --mission 3 --save-at 200 --frames 800
+generals f-gen-China3-450 init --campaign China --mission 3 --save-at 450 --frames 1050
+generals f-gen-China3-1300 init --campaign China --mission 3 --save-at 1300 --frames 1900
+generals f-gen-China3-4000 init --campaign China --mission 3 --save-at 4000 --frames 4600
+generals f-gen-China3-6500 init --campaign China --mission 3 --save-at 6500 --frames 7100
+generals f-gen-China4-200 init --campaign China --mission 4 --save-at 200 --frames 800
+generals f-gen-China4-450 init --campaign China --mission 4 --save-at 450 --frames 1050
+generals f-gen-China4-1300 init --campaign China --mission 4 --save-at 1300 --frames 1900
+generals f-gen-China4-4000 init --campaign China --mission 4 --save-at 4000 --frames 4600
+generals f-gen-China4-6500 init --campaign China --mission 4 --save-at 6500 --frames 7100
+generals f-gen-GLA1-200 init --campaign GLA --mission 1 --save-at 200 --frames 800
+generals f-gen-GLA1-450 init --campaign GLA --mission 1 --save-at 450 --frames 1050
+generals f-gen-GLA1-1300 init --campaign GLA --mission 1 --save-at 1300 --frames 1900
+generals f-gen-GLA1-4000 init --campaign GLA --mission 1 --save-at 4000 --frames 4600
+generals f-gen-GLA1-6500 init --campaign GLA --mission 1 --save-at 6500 --frames 7100
+generals f-gen-GLA2-200 init --campaign GLA --mission 2 --save-at 200 --frames 800
+generals f-gen-GLA2-450 init --campaign GLA --mission 2 --save-at 450 --frames 1050
+generals f-gen-GLA2-1300 init --campaign GLA --mission 2 --save-at 1300 --frames 1900
+generals f-gen-GLA2-4000 init --campaign GLA --mission 2 --save-at 4000 --frames 4600
+generals f-gen-GLA2-6500 init --campaign GLA --mission 2 --save-at 6500 --frames 7100
+generals f-gen-GLA3-200 init --campaign GLA --mission 3 --save-at 200 --frames 800
+generals f-gen-GLA3-450 init --campaign GLA --mission 3 --save-at 450 --frames 1050
+generals f-gen-GLA3-1300 init --campaign GLA --mission 3 --save-at 1300 --frames 1900
+generals f-gen-GLA3-4000 init --campaign GLA --mission 3 --save-at 4000 --frames 4600
+generals f-gen-GLA3-6500 init --campaign GLA --mission 3 --save-at 6500 --frames 7100
+generals f-gen-GLA4-200 init --campaign GLA --mission 4 --save-at 200 --frames 800
+generals f-gen-GLA4-450 init --campaign GLA --mission 4 --save-at 450 --frames 1050
+generals f-gen-GLA4-1300 init --campaign GLA --mission 4 --save-at 1300 --frames 1900
+generals f-gen-GLA4-4000 init --campaign GLA --mission 4 --save-at 4000 --frames 4600
+generals f-gen-GLA4-6500 init --campaign GLA --mission 4 --save-at 6500 --frames 7100
+zh f-zh-ch2-600 init --campaign CHALLENGE_2 --save-at 600 --frames 1200
+zh o-zh-LightsOut-16300 skirmish 'Maps\Lights Out\Lights Out.map' 16800 --save-at 16300 --seed 209 --ai-vs-ai --ai-factions FactionChinaTankGeneral,FactionAmericaAirForceGeneral
+zh o-zh-FloodedPlains-10300 skirmish 'Maps\FloodedPlains\FloodedPlains.map' 10800 --save-at 10300 --seed 204 --ai-vs-ai --ai-factions FactionGLAStealthGeneral,FactionChinaNukeGeneral
+zh o-zh-CairoCommandos-15300 skirmish 'Maps\Cairo Commandos\Cairo Commandos.map' 15800 --save-at 15300 --seed 220 --ai-vs-ai --ai-factions FactionChina,FactionAmerica
+zh o-zh-USA3-750 init --campaign USA --mission 3 --save-at 750 --frames 1050
+zh o-zh-USA2-750 init --campaign USA --mission 2 --save-at 750 --frames 1050
+generals o-gen-China4-500 init --campaign China --mission 4 --save-at 500 --frames 800
+generals o-gen-GLA4-750 init --campaign GLA --mission 4 --save-at 750 --frames 1050
+zh o-zh-LoneEagle-18500 skirmish 'Maps\Lone Eagle\Lone Eagle.map' 19000 --save-at 18500 --seed 33 --ai-vs-ai --ai-factions FactionGLAToxinGeneral,FactionChinaNukeGeneral
+zh o-zh-train-1300 init --campaign TRAINING --save-at 1300 --frames 1700
+generals o-gen-train-1300 init --campaign TRAINING --save-at 1300 --frames 1700
+zh f-zh-China3-6000 init --campaign China --mission 3 --save-at 6000 --frames 6500
+generals f-gen-China2-2500 init --campaign China --mission 2 --save-at 2500 --frames 3000
+zh o-zh-USA0-900 init --campaign USA --save-at 900 --frames 1200

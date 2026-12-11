@@ -7,7 +7,10 @@
 # (the differences by design aside). The setups are what the reviews of
 # batch 46 found and more: saves at the first frames, every campaign
 # mission's first minutes, the training and challenge maps, and AI against AI
-# games of each pair of sides and generals up to frame 18000.
+# games of each pair of sides and generals up to frame 18000. Batch 46c:
+# the review of 46b's fresh setups, and the scripted scenarios of
+# Data/saveload_scenarios.txt (SETUPS; their own tests). Each setup's check
+# includes a second save on the way and its load (save_load.h).
 #
 #   retail_saveload_wide.sh zh|generals EXE ROOT [SETUPS]
 #
@@ -40,7 +43,7 @@ while IFS= read -r line; do
 	sh "$here/retail.sh" "$game" "$exe" "$out/$total" "$@" > "$out/$name.log" 2>&1 < /dev/null
 	rc=$?
 	[ $rc -eq 77 ] && { echo "retail_saveload_wide.sh: $name skipped"; exit 77; }
-	summary=$(grep -E '^saveload: (the in-game load|the main menu.s load): [0-9]+ of' "$out/$name.log" | sed 's/^saveload: //; s/ frame(s) equal the uninterrupted game.s//' | tr '\n' ' ')
+	summary=$(grep -E '^saveload: (the in-game load|the main menu.s load[^:]*|the second save.s load): [0-9]+ of' "$out/$name.log" | sed 's/^saveload: //; s/ frame(s) equal the uninterrupted game.s//' | tr '\n' ' ')
 	if [ $rc -ne 0 ] || ! grep -q '^saveload: PASS' "$out/$name.log"; then
 		failed=$((failed + 1))
 		echo "retail_saveload_wide.sh: FAIL: $name (exit $rc, $(( $(date +%s) - start )) s, see $out/$name.log and $out/$total): $summary"

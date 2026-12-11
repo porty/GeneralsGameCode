@@ -2744,6 +2744,10 @@ int main(int argc, char **argv)
 		}
 		else if (std::strcmp(argv[i], "--campaign") == 0 && i + 1 < argc)
 			saveLoad.campaign = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--saveload-script") == 0 && i + 1 < argc)
+			saveLoad.script = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--second-save-after") == 0 && i + 1 < argc)
+			saveLoad.secondAfter = unsigned(std::strtoul(argv[i + 1], nullptr, 10)), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--mission") == 0 && i + 1 < argc)
 			saveLoad.mission = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc)

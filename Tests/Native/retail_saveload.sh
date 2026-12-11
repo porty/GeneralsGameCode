@@ -19,6 +19,9 @@
 #      flipped bit, a bad size, the block cut, empty or there twice), each
 #      loaded by a new process, which must skip the block for the reason
 #      given, load the rest as a Windows build's save and run 100 frames.
+#      Batch 46c: a version byte of 1 on a later block, and a zeroed side
+#      channel with a valid checksum, whose load must be refused cleanly
+#      (the failed load's cleanup crashed before).
 #
 #   retail_saveload.sh zh|generals EXE ROOT [--damaged] MODE [ARGS...]
 #
@@ -70,6 +73,19 @@ if [ $damaged -eq 1 ]; then
 	for kind in $kinds; do
 		python3 -I "$here/tools/save_blocks.py" --damage "$kind" "$sav" "$out/damaged-$kind.sav" || { echo "retail_saveload.sh: FAIL: damage $kind"; failed=1; continue; }
 		note=$(sed -n "s/^$kind\t//p" "$out/damage-notes.txt")
+		if [ "$note" = refused ]; then
+			# The whole load refused (loadGame's error), cleanly: the engine
+			# exits with its check failure, not a signal.
+			sh "$here/retail.sh" "$game" "$exe" "$out/damaged-$kind" init --load-save "$out/damaged-$kind.sav" --frames $((at + 100)) > "$out/damaged-$kind.log" 2>&1
+			rc=$?
+			grep -E '^saveload: |^engine: (PASS|FAIL|crash)|runtime error|Sanitizer' "$out/damaged-$kind.log" | sed "s/^/damaged-$kind: /"
+			if [ $rc -ne 1 ] || ! grep -q '^saveload: FAIL: the load in a fresh process: loadGame(.*) returned' "$out/damaged-$kind.log" ||
+				grep -qE '^engine: crash|runtime error|Sanitizer' "$out/damaged-$kind.log"; then
+				echo "retail_saveload.sh: FAIL: damaged-$kind: the load was not refused cleanly (exit $rc, see $out/damaged-$kind.log)"
+				failed=1
+			fi
+			continue
+		fi
 		step "damaged-$kind" init --load-save "$out/damaged-$kind.sav" --frames $((at + 100)) || continue
 		if ! grep -F "saveload: the native block was skipped (" "$out/damaged-$kind.log" | grep -qF "$note"; then
 			echo "retail_saveload.sh: FAIL: damaged-$kind: the load did not skip the block for: $note"

@@ -123,7 +123,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # OpenAL manager at run time, RTS_NATIVE_AUDIO=openal.)
   target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl
    native_w3d_platform_${game})
-  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/save_load.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
+  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
    Headless/w3d_display_modes.cpp
    Headless/w3d_movie.cpp
    Headless/main_globals.cpp

@@ -24,10 +24,11 @@
 // D3DXVec4Dot. Row vectors (v * M), as D3DX.
 //
 // D3DXVec4Transform and D3DXVec4Dot evaluate in the order of the port's
-// Utility/d3dx8math_compat.h (the engine's deterministic path uses them:
-// BezierSegment), so code moving between the two gets the same bits. The
-// other functions are written for clarity; D3DX's own results can differ in
-// the last bits (its SSE paths), which nothing pinned depends on.
+// Utility/d3dx8math_compat.h (the engine uses them: BezierSegment, so
+// CRCs; D3DX's SSE order and VC6's inline dot), so code moving between the
+// two gets the same bits. The other functions are written for clarity;
+// D3DX's own results can differ in the last bits (its SSE paths), which
+// nothing pinned depends on.
 
 #pragma once
 
@@ -274,16 +275,16 @@ inline D3DXVECTOR4 *D3DXVec3Transform(D3DXVECTOR4 *out, CONST D3DXVECTOR3 *v, CO
 inline D3DXVECTOR4 *D3DXVec4Transform(D3DXVECTOR4 *out, CONST D3DXVECTOR4 *v, CONST D3DXMATRIX *m)
 {
 	const FLOAT x = v->x, y = v->y, z = v->z, w = v->w;
-	out->x = ((x * m->m[0][0] + y * m->m[1][0]) + z * m->m[2][0]) + w * m->m[3][0];
-	out->y = ((x * m->m[0][1] + y * m->m[1][1]) + z * m->m[2][1]) + w * m->m[3][1];
-	out->z = ((x * m->m[0][2] + y * m->m[1][2]) + z * m->m[2][2]) + w * m->m[3][2];
-	out->w = ((x * m->m[0][3] + y * m->m[1][3]) + z * m->m[2][3]) + w * m->m[3][3];
+	out->x = (x * m->m[0][0] + y * m->m[1][0]) + (z * m->m[2][0] + w * m->m[3][0]);
+	out->y = (x * m->m[0][1] + y * m->m[1][1]) + (z * m->m[2][1] + w * m->m[3][1]);
+	out->z = (x * m->m[0][2] + y * m->m[1][2]) + (z * m->m[2][2] + w * m->m[3][2]);
+	out->w = (x * m->m[0][3] + y * m->m[1][3]) + (z * m->m[2][3] + w * m->m[3][3]);
 	return out;
 }
 
 inline FLOAT D3DXVec4Dot(CONST D3DXVECTOR4 *a, CONST D3DXVECTOR4 *b)
 {
-	return ((a->x * b->x + a->y * b->y) + a->z * b->z) + a->w * b->w;
+	return ((a->w * b->w + a->z * b->z) + a->y * b->y) + a->x * b->x;
 }
 
 inline FLOAT D3DXVec3Dot(CONST D3DXVECTOR3 *a, CONST D3DXVECTOR3 *b)

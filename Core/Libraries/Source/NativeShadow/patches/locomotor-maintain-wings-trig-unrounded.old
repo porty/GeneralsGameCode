@@ -1,0 +1,2 @@
+		desiredPos.x += Cos(angleTowardMaintainPos) * turnRadius;
+		desiredPos.y += Sin(angleTowardMaintainPos) * turnRadius;

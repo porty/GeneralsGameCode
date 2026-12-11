@@ -1,0 +1,1 @@
+			Real leadDistance = (0.5f*(Real)sqrt((delta.y*delta.y + delta.z*delta.z) + delta.x*delta.x)) * goalSpeed / mySpeed; // native shadow (batch 47): as VC6 computes it

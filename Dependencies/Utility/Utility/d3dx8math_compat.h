@@ -18,8 +18,16 @@
 
 // The subset of <d3dx8math.h> engine (non-rendering) code uses, for platforms
 // without DirectX 8: D3DXVECTOR4, D3DXMATRIX and the 4D transform and dot
-// product, evaluated in the order the engine's deterministic path uses.
-// Windows code keeps including <d3dx8math.h>.
+// product. Windows code keeps including <d3dx8math.h>.
+//
+// The retail-compatible engine (BezierSegment, BezFwdIterator: projectile
+// flight paths, so CRCs) calls these where the Windows build calls D3DX 8,
+// so they evaluate as the Windows build does. D3DXVec4Transform is D3DX's
+// SSE/SSE2 path (what d3dx8.lib picks on every CPU with SSE; mulps/addps):
+// (x*row0 + y*row1) + (z*row2 + w*row3), each operation rounded to float.
+// D3DXVec4Dot is inline in the SDK; VC6 evaluates it as
+// ((w*w' + z*z') + y*y') + x*x' (BezierSegment::evaluateBezSegmentAtT,
+// its only engine caller).
 #pragma once
 
 #if !defined(_WIN32)
@@ -47,20 +55,20 @@ struct D3DXMATRIX
 	float m[4][4];
 };
 
-// out = v * m (row vector times matrix, as D3DX).
+// out = v * m (row vector times matrix, as D3DX), in D3DX's SSE order.
 inline D3DXVECTOR4 *D3DXVec4Transform(D3DXVECTOR4 *out, const D3DXVECTOR4 *v, const D3DXMATRIX *m)
 {
 	const float x = v->x, y = v->y, z = v->z, w = v->w;
-	out->x = ((x * m->m[0][0] + y * m->m[1][0]) + z * m->m[2][0]) + w * m->m[3][0];
-	out->y = ((x * m->m[0][1] + y * m->m[1][1]) + z * m->m[2][1]) + w * m->m[3][1];
-	out->z = ((x * m->m[0][2] + y * m->m[1][2]) + z * m->m[2][2]) + w * m->m[3][2];
-	out->w = ((x * m->m[0][3] + y * m->m[1][3]) + z * m->m[2][3]) + w * m->m[3][3];
+	out->x = (x * m->m[0][0] + y * m->m[1][0]) + (z * m->m[2][0] + w * m->m[3][0]);
+	out->y = (x * m->m[0][1] + y * m->m[1][1]) + (z * m->m[2][1] + w * m->m[3][1]);
+	out->z = (x * m->m[0][2] + y * m->m[1][2]) + (z * m->m[2][2] + w * m->m[3][2]);
+	out->w = (x * m->m[0][3] + y * m->m[1][3]) + (z * m->m[2][3] + w * m->m[3][3]);
 	return out;
 }
 
 inline float D3DXVec4Dot(const D3DXVECTOR4 *a, const D3DXVECTOR4 *b)
 {
-	return ((a->x * b->x + a->y * b->y) + a->z * b->z) + a->w * b->w;
+	return ((a->w * b->w + a->z * b->z) + a->y * b->y) + a->x * b->x;
 }
 
 #endif // !_WIN32

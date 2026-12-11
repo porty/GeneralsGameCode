@@ -1,0 +1,2 @@
+	rts_vc6_expr::rotateZUnrounded(mtx, angle); // native shadow (batch 47): VC6 calls out-of-line Rotate_Z and Rotate_Y
+	rts_vc6_expr::rotateYUnrounded(mtx, -pitch); // copies here, fsin and fcos unrounded (Lib/VC6Expr.h)

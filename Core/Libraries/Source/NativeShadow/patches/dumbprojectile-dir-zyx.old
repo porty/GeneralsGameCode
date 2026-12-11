@@ -1,0 +1,1 @@
+curDir.Normalize();	// buildTransformMatrix wants it this way

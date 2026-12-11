@@ -1,0 +1,1 @@
+			dist = (Real)sqrt((forceVector.y*forceVector.y + forceVector.z*forceVector.z) + forceVector.x*forceVector.x); // native shadow (batch 47): as VC6 inlines length()

@@ -1,0 +1,1 @@
+		{ const Real len = (Real)sqrt((x.z*x.z + x.y*x.y) + x.x*x.x); if (len != 0) { x.x /= len; x.y /= len; x.z /= len; } } // native shadow (batch 47): x.normalize() summed z first, as VC6 inlines it here

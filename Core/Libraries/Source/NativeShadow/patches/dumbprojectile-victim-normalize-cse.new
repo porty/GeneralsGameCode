@@ -1,0 +1,1 @@
+				{ const Real len = (Real)sqrt(distVictimMovedSqr); if (len != 0) { delta.x /= len; delta.y /= len; delta.z /= len; } } // native shadow (batch 47): Coord3D::normalize with VC6's reused sum

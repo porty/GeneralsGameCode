@@ -1,0 +1,2 @@
+	Real length0 = p0p3.length();
+	Real length1 = p0p1.length() + p1p2.length() + p2p3.length();

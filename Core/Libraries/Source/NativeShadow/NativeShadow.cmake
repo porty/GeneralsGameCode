@@ -133,6 +133,12 @@ rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-powf)
 # Matrix3D::Rotate_Vector's sums in the order of the VC6 build's one compiled
 # copy (batch 44: a missile's orientation an ulp off for a frame).
 rts_shadow_patch(wwmath matrix3d.cpp 1 matrix3d-rotate-vector)
+# Matrix3D::mul and postMul (batch 47): where the VC6 build calls them, its one
+# compiled copy of each sums every element's three products in its own order
+# (x87sym.py); natively the inline functions compute in that order. Sites where
+# VC6 inlines them in another order are patched where they are.
+rts_shadow_patch(wwmath matrix3d.h 1 matrix3d-mul-vc6)
+rts_shadow_patch(wwmath matrix3d.h 1 matrix3d-postmul-vc6)
 rts_shadow_dir(lib "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/Lib" "${rts_shadow_root}/core/Lib")
 rts_shadow_patch(lib Trig.cpp 1 trig-crt-include)
 rts_shadow_patch(lib Trig.cpp 1 trig-crt-acos)
@@ -865,6 +871,74 @@ endforeach()
 # and UBSan reports it. The patch does the same lookup (Object::findModule's,
 # the first module of that name) and casts from BehaviorModule.
 rts_shadow_patch(generals_aiupdate DeliverPayloadAIUpdate.cpp 1 deliverpayload-minefield-cast)
+# Batch 47: more logic float expressions as VC6 compiles them (the Windows
+# replays' CRCs against a VC6 build under Wine; Lib/VC6Expr.h).
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_game "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine")
+ else()
+  set(rts_shadow_game "${PROJECT_SOURCE_DIR}/Generals/Code/GameEngine")
+ endif()
+ rts_shadow_dir(${game}_dockupdate "${rts_shadow_game}/Source/GameLogic/Object/Update/DockUpdate" "${rts_shadow_root}/${game}/GameLogicDockUpdate")
+ # MissileAIUpdate::projectileFireAtObjectOrPosition: the launch direction's
+ # first Normalize summed z first as VC6 inlines it (the second is in order).
+ rts_shadow_patch(${game}_aiupdate MissileAIUpdate.cpp 1 missile-fire-dir-zyx)
+ # Thing.cpp: Matrix3D::Transform_Vector inlined into convertBonePosToWorldPos
+ # and transformPoint, each row's three products summed in VC6's order (its
+ # inlined mul is as matrix3d-mul-vc6).
+ rts_shadow_patch(${game}_thing Thing.cpp 1 thing-bone-world-pos)
+ rts_shadow_patch(${game}_thing Thing.cpp 1 thing-transform-point)
+ # SlowDeathBehavior.cpp's calcRandomForce (an infantry flung by its death):
+ # VC6 calls out-of-line Rotate_Z and Rotate_Y copies, fsin and fcos unrounded.
+ rts_shadow_patch(${game}_objectbehavior SlowDeathBehavior.cpp 1 slowdeath-random-force-rotate)
+ # PhysicsUpdate.cpp: VC6 sums onCollide's distance, the velocity's squares (getVelocityMagnitude,
+ # inlined in onCollide too) and getForwardSpeed3D's terms z first.
+ rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-velmag-zyx)
+ rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-forward3d-zyx)
+ rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-collide-dist-zyx)
+ # AIStates.cpp's missile lead (AIMoveToState::update): the length summed x last, then
+ # float arithmetic rounded at each step, as VC6 computes it (natively 0.5 made it double).
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 aistates-missile-lead-zyx)
+ # DumbProjectileBehavior.cpp: the flight direction's Normalize (one in Generals,
+ # two in Zero Hour), Length2 summed z first.
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 2 dumbprojectile-dir-zyx)
+ else()
+  rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 dumbprojectile-dir-zyx)
+ endif()
+ # PartitionManager.cpp: the 3D squared distances (calcSqrDist_3D, inlined only in
+ # collideTest_Sphere_Sphere, and distCalcProc_CenterAndCenter_3D) summed z first, as VC6 compiles them.
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-sqrdist3d-zyx)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-center3d-zyx)
+ # DockUpdate::computeApproachPosition and DozerAIUpdate::findGoodBuildOrRepairPosition:
+ # the offset's Normalize, Length2 summed z first as VC6 inlines it.
+ rts_shadow_patch(${game}_dockupdate DockUpdate.cpp 1 dock-approach-dir-zyx)
+ rts_shadow_patch(${game}_aiupdate DozerAIUpdate.cpp 1 dozer-repair-dir-zyx)
+ # NeutronMissileSlowDeathUpdate.cpp's blast: the distance summed x last ((y + z) + x).
+ rts_shadow_patch(${game}_objectupdate NeutronMissileSlowDeathUpdate.cpp 1 neutron-blast-dist-yzx)
+ # Locomotor::locoUpdate_moveTowardsPosition: a braking projectile's 3D distance; VC6
+ # reuses the 2D distance's dx*dx and dy*dy, so the sum is (dz*dz + dx*dx) + dy*dy.
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-projectile-dist-zxy)
+ # maintainCurrentPositionWings: the aim angle (VC6 adds aimDir to fpatan's unrounded
+ # result) and the aim point (it multiplies Cos's and Sin's unrounded results).
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-maintain-wings-atan-unrounded)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-maintain-wings-trig-unrounded)
+ # calcFlightPath's length and direction of the shot: Length2 summed x last
+ # (y first for the length, z first for Normalize), as VC6 inlines both.
+ rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 dumbprojectile-flightpath-yzx)
+ # ToppleUpdate::onCollide's topple speed: the crusher's speed summed z first, as
+ # VC6 inlines Coord3D::length there.
+ rts_shadow_patch(${game}_objectupdate ToppleUpdate.cpp 1 topple-speed-zyx)
+ # update's flight path adjustment for a moving victim: the distance summed z
+ # first, and delta.normalize()'s length the same sum (VC6 reuses it).
+ rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 dumbprojectile-victim-moved-zyx)
+ rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 dumbprojectile-victim-normalize-cse)
+ # Zero Hour's JetTakeoffOrLandingState::update: the takeoff's distance to the runway
+ # end (which scales the jet's lift) summed z first, as VC6 inlines Coord3D::length.
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_aiupdate JetAIUpdate.cpp 1 jet-takeoff-dist-zyx)
+ endif()
+endforeach()
 rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient" "${rts_shadow_root}/core/GameEngineClient")
 rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".
@@ -873,11 +947,30 @@ rts_shadow_patch(core_pathfinderinclude PathfindCell.h 1 pathfindcell-native-sav
 rts_shadow_patch(core_pathfinderinclude PathfindZoneManager.h 1 zonemanager-native-save-friend)
 rts_shadow_patch(core_pathfinderinclude PathfindCellInfo.h 1 pathfindcellinfo-native-save-friend)
 rts_shadow_patch(core_pathfinderinclude ZoneBlock.h 1 zoneblock-native-save-friend)
+# Batch 47: PATHFIND_CELL_SIZE_F divides as VC6 compiles x / 10.0f (a
+# multiplication by 0.1f; the macro is upstream's own way to keep that in VC6)
+# wherever the logic divides by it (Lib/VC6Expr.h's VC6ConstDivisor).
+rts_shadow_patch(core_pathfinderinclude PathfindConstants.h 1 pathfind-cell-size-recip)
 rts_shadow_dir(core_logicinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic" "${rts_shadow_root}/core/GameEngineInclude/GameLogic")
 rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
 list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
 rts_shadow_dir(core_common "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common" "${rts_shadow_root}/core/GameEngineCommon")
 rts_shadow_append(core_common RandomValue.cpp randomvalue)
+# Batch 47: BezFwdIterator::start's forward differences as VC6 compiles them
+# (projectile flight paths: Windows replays' CRCs): c*d + b*d2 first, and
+# 6*a*d3 as (a*d3)*6, a*d3 evaluated once.
+rts_shadow_dir(core_bezier "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Bezier" "${rts_shadow_root}/core/GameEngineCommonBezier")
+rts_shadow_patch(core_bezier BezFwdIterator.cpp 1 bezfwd-start-vc6)
+# getApproximateLength's four lengths (DumbProjectile's flight path segment
+# count): Coord3D::length summed x last, as VC6 inlines it there.
+rts_shadow_patch(core_bezier BezierSegment.cpp 1 bezier-approx-length-x-last)
+# Bridge::getBridgeHeight's plane (the height on a bridge): its distance D
+# summed x last, as VC6 inlines PlaneClass::Set there.
+rts_shadow_dir(core_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/Map" "${rts_shadow_root}/core/GameEngineLogicMap")
+rts_shadow_patch(core_map TerrainLogic.cpp 1 bridge-height-plane-x-last)
+# makeAlignToNormalMatrix: the x axis's normalize summed z first, as VC6 inlines it
+# (objects aligned to the terrain, such as a poison field left by a toxin shell).
+rts_shadow_patch(core_map TerrainLogic.cpp 1 align-normal-x-zyx)
 # Batch 46: Path::xfer writes an obsolete value it never sets: 4 bytes of the
 # stack in every saved path (Windows' saves too; no load reads them). Zero, so
 # two saves of one state are the same bytes (an ASan build's stack differed).

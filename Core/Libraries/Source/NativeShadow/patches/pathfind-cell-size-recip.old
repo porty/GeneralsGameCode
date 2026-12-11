@@ -1,0 +1,3 @@
+// TheSuperHackers @info Avoid mismatches by using a macro to retain
+// VC6's floating-point optimizations (e.g. 10.0f division -> 0.1f multiplication).
+#define PATHFIND_CELL_SIZE_F 10.0f

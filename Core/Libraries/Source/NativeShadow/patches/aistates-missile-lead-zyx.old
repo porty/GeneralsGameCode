@@ -1,0 +1,1 @@
+			Real leadDistance = (0.5*delta.length()) * goalSpeed / mySpeed;

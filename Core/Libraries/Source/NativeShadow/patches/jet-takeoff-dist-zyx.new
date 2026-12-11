@@ -1,0 +1,1 @@
+			Real dist = (Real)sqrt((vector.z*vector.z + vector.y*vector.y) + vector.x*vector.x); // native shadow (batch 47): as VC6 inlines length() here

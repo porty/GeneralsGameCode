@@ -1,0 +1,1 @@
+		abDistSqr = sqr(diff.x) + sqr(diff.y) + sqr(diff.z);

@@ -1,0 +1,24 @@
+	tmpX = rts_vc6_expr::sum3Last<2>(this->Row[0].X * that.Row[0].X, this->Row[0].Y * that.Row[1].X, this->Row[0].Z * that.Row[2].X); // native shadow (batch 47): as the VC6 build's one compiled postMul
+	tmpY = rts_vc6_expr::sum3Last<0>(this->Row[0].X * that.Row[0].Y, this->Row[0].Y * that.Row[1].Y, this->Row[0].Z * that.Row[2].Y);
+	tmpZ = rts_vc6_expr::sum3Last<0>(this->Row[0].X * that.Row[0].Z, this->Row[0].Y * that.Row[1].Z, this->Row[0].Z * that.Row[2].Z);
+	tmpW = rts_vc6_expr::sum3Last<1>(this->Row[0].X * that.Row[0].W, this->Row[0].Y * that.Row[1].W, this->Row[0].Z * that.Row[2].W);
+
+	this->Row[0].X = tmpX;
+	this->Row[0].Y = tmpY;
+	this->Row[0].Z = tmpZ;
+	this->Row[0].W += tmpW;
+
+	tmpX = rts_vc6_expr::sum3Last<0>(this->Row[1].X * that.Row[0].X, this->Row[1].Y * that.Row[1].X, this->Row[1].Z * that.Row[2].X);
+	tmpY = rts_vc6_expr::sum3Last<0>(this->Row[1].X * that.Row[0].Y, this->Row[1].Y * that.Row[1].Y, this->Row[1].Z * that.Row[2].Y);
+	tmpZ = rts_vc6_expr::sum3Last<0>(this->Row[1].X * that.Row[0].Z, this->Row[1].Y * that.Row[1].Z, this->Row[1].Z * that.Row[2].Z);
+	tmpW = rts_vc6_expr::sum3Last<0>(this->Row[1].X * that.Row[0].W, this->Row[1].Y * that.Row[1].W, this->Row[1].Z * that.Row[2].W);
+
+	this->Row[1].X = tmpX;
+	this->Row[1].Y = tmpY;
+	this->Row[1].Z = tmpZ;
+	this->Row[1].W += tmpW;
+
+	tmpX = rts_vc6_expr::sum3Last<0>(this->Row[2].X * that.Row[0].X, this->Row[2].Y * that.Row[1].X, this->Row[2].Z * that.Row[2].X);
+	tmpY = rts_vc6_expr::sum3Last<0>(this->Row[2].X * that.Row[0].Y, this->Row[2].Y * that.Row[1].Y, this->Row[2].Z * that.Row[2].Y);
+	tmpZ = rts_vc6_expr::sum3Last<0>(this->Row[2].X * that.Row[0].Z, this->Row[2].Y * that.Row[1].Z, this->Row[2].Z * that.Row[2].Z);
+	tmpW = rts_vc6_expr::sum3Last<0>(this->Row[2].X * that.Row[0].W, this->Row[2].Y * that.Row[1].W, this->Row[2].Z * that.Row[2].W);

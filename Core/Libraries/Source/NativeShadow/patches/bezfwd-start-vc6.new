@@ -1,0 +1,3 @@
+		(*pD) = (c * d + b * d2) + a * d3; // native shadow (batch 47): as VC6 compiles the three lines (a*d3 once, times 6)
+		(*pDD) = (a * d3) * 6 + (b * d2) * 2;
+		(*pDDD) = (a * d3) * 6;

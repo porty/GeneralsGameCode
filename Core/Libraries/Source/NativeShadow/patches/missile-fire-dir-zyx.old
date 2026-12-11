@@ -1,0 +1,2 @@
+	dir.Normalize();
+	dir.Z += 2*zFactor;

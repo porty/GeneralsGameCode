@@ -1,0 +1,1 @@
+			dist = WWMath::Sqrt((dz*dz+dx*dx)+dy*dy); // native shadow (batch 47): as VC6 computes it (dx*dx and dy*dy reused)

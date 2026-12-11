@@ -1,0 +1,3 @@
+#include "Lib/VC6Expr.h" // native shadow (batch 47): GCC divides by the macro's 10.0f where VC6 multiplies
+// by 0.1f; VC6ConstDivisor (Lib/VC6Expr.h) divides as VC6 and converts to 10.0f elsewhere.
+#define PATHFIND_CELL_SIZE_F (rts_vc6_expr::VC6ConstDivisor{10.0f, 1.0f / 10.0f})

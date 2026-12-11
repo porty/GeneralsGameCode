@@ -1,0 +1,2 @@
+	PlaneClass plane; Vector3::Cross_Product(right1 - left1, left2 - left1, &plane.N); if (plane.N != Vector3(0.0f, 0.0f, 0.0f)) { plane.N.Normalize(); plane.D = (plane.N.Y*left1.Y + plane.N.Z*left1.Z) + plane.N.X*left1.X; } // native shadow (batch 47): PlaneClass::Set
+	const Real factor = 1000.0f; // inlined as VC6 compiles it here (D summed x last; else the default plane, as Set's)

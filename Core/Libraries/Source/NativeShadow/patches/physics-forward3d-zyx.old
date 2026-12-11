@@ -1,0 +1,5 @@
+	Real dot = vx + vy + vz;
+
+	if (useLegacyForwardSpeed())
+	{
+		Real speed = (Real)WWMath::Sqrtf( vx*vx + vy*vy + vz*vz );

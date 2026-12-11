@@ -1,0 +1,2 @@
+	Real targetDistance = WWMath::Sqrt((targetVector.Y*targetVector.Y + targetVector.Z*targetVector.Z) + targetVector.X*targetVector.X); // native shadow (batch 47): x last, as VC6 inlines it here
+	rts_vc6_expr::normalizeZYX(targetVector, WWMath::Inv_Sqrt_Legacy); // native shadow (batch 47): Length2 summed z first, x last

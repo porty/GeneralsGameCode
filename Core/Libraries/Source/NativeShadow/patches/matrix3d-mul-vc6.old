@@ -1,0 +1,27 @@
+	this->Row[0].X = submul(A.Row[0], tmp1, tmp2, tmp3);
+	this->Row[1].X = submul(A.Row[1], tmp1, tmp2, tmp3);
+	this->Row[2].X = submul(A.Row[2], tmp1, tmp2, tmp3);
+
+	tmp1 = B.Row[0].Y;
+	tmp2 = B.Row[1].Y;
+	tmp3 = B.Row[2].Y;
+
+	this->Row[0].Y = submul(A.Row[0], tmp1, tmp2, tmp3);
+	this->Row[1].Y = submul(A.Row[1], tmp1, tmp2, tmp3);
+	this->Row[2].Y = submul(A.Row[2], tmp1, tmp2, tmp3);
+
+	tmp1 = B.Row[0].Z;
+	tmp2 = B.Row[1].Z;
+	tmp3 = B.Row[2].Z;
+
+	this->Row[0].Z = submul(A.Row[0], tmp1, tmp2, tmp3);
+	this->Row[1].Z = submul(A.Row[1], tmp1, tmp2, tmp3);
+	this->Row[2].Z = submul(A.Row[2], tmp1, tmp2, tmp3);
+
+	tmp1 = B.Row[0].W;
+	tmp2 = B.Row[1].W;
+	tmp3 = B.Row[2].W;
+
+	this->Row[0].W = submul(A.Row[0], tmp1, tmp2, tmp3) + A.Row[0].W;
+	this->Row[1].W = submul(A.Row[1], tmp1, tmp2, tmp3) + A.Row[1].W;
+	this->Row[2].W = submul(A.Row[2], tmp1, tmp2, tmp3) + A.Row[2].W;

@@ -1,0 +1,24 @@
+	tmpX = submul(this->Row[0], that.Row[0].X, that.Row[1].X, that.Row[2].X);
+	tmpY = submul(this->Row[0], that.Row[0].Y, that.Row[1].Y, that.Row[2].Y);
+	tmpZ = submul(this->Row[0], that.Row[0].Z, that.Row[1].Z, that.Row[2].Z);
+	tmpW = submul(this->Row[0], that.Row[0].W, that.Row[1].W, that.Row[2].W);
+
+	this->Row[0].X = tmpX;
+	this->Row[0].Y = tmpY;
+	this->Row[0].Z = tmpZ;
+	this->Row[0].W += tmpW;
+
+	tmpX = submul(this->Row[1], that.Row[0].X, that.Row[1].X, that.Row[2].X);
+	tmpY = submul(this->Row[1], that.Row[0].Y, that.Row[1].Y, that.Row[2].Y);
+	tmpZ = submul(this->Row[1], that.Row[0].Z, that.Row[1].Z, that.Row[2].Z);
+	tmpW = submul(this->Row[1], that.Row[0].W, that.Row[1].W, that.Row[2].W);
+
+	this->Row[1].X = tmpX;
+	this->Row[1].Y = tmpY;
+	this->Row[1].Z = tmpZ;
+	this->Row[1].W += tmpW;
+
+	tmpX = submul(this->Row[2], that.Row[0].X, that.Row[1].X, that.Row[2].X);
+	tmpY = submul(this->Row[2], that.Row[0].Y, that.Row[1].Y, that.Row[2].Y);
+	tmpZ = submul(this->Row[2], that.Row[0].Z, that.Row[1].Z, that.Row[2].Z);
+	tmpW = submul(this->Row[2], that.Row[0].W, that.Row[1].W, that.Row[2].W);

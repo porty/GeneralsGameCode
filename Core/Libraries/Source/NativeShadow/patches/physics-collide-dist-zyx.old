@@ -1,0 +1,1 @@
+		distSqr = sqr(delta.x) + sqr(delta.y) + sqr(delta.z);

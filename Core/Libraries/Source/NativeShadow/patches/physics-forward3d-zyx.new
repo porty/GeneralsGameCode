@@ -1,0 +1,5 @@
+	Real dot = vz + vy + vx; // native shadow (batch 47): this sum and the next summed z first, as VC6 compiles them
+
+	if (useLegacyForwardSpeed())
+	{
+		Real speed = (Real)WWMath::Sqrtf( vz*vz + vy*vy + vx*vx );

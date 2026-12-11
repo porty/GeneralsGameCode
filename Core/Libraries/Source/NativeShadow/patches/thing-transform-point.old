@@ -1,0 +1,1 @@
+	m_transform.Transform_Vector( m_transform, vectorIn, &vectorOut );

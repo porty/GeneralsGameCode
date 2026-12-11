@@ -1,0 +1,1 @@
+		m_velMag = (Real)WWMath::Sqrtf( sqr(m_vel.z) + sqr(m_vel.y) + sqr(m_vel.x) ); // native shadow (batch 47): summed z first, as VC6 compiles it

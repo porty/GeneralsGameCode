@@ -1,0 +1,1 @@
+		distSqr = sqr(delta.z) + sqr(delta.y) + sqr(delta.x); // native shadow (batch 47): summed z first, as VC6 compiles it

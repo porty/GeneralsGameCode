@@ -1,0 +1,2 @@
+	Real length0 = (Real)sqrt((p0p3.z*p0p3.z + p0p3.y*p0p3.y) + p0p3.x*p0p3.x); // native shadow (batch 47): Coord3D::length summed x last, as VC6 inlines it here
+	Real length1 = ((Real)sqrt((p0p1.y*p0p1.y + p0p1.z*p0p1.z) + p0p1.x*p0p1.x) + (Real)sqrt((p1p2.y*p1p2.y + p1p2.z*p1p2.z) + p1p2.x*p1p2.x)) + (Real)sqrt((p2p3.y*p2p3.y + p2p3.z*p2p3.z) + p2p3.x*p2p3.x);

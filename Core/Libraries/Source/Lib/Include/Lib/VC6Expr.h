@@ -169,4 +169,68 @@ template <class Matrix> inline void rotateYCosUnrounded(Matrix &m, float theta)
 		m[i][2] = (float)(c * t2) + s * t1;
 	}
 }
+// Three-term sums (dot products, Matrix3D rows) as VC6 associates them at an
+// inlined site (batch 47; the site's asm decides, x87sym.py in the batch's
+// method): LAST names the term added last, ((a + b) + c) for the text's order
+// (LAST 2), ((a + c) + b) for LAST 1, ((c + b) + a) for LAST 0. The other two
+// terms' order does not matter (float addition is commutative).
+template <int LAST> inline float sum3Last(float a, float b, float c)
+{
+	return LAST == 2 ? (a + b) + c : LAST == 1 ? (a + c) + b : (c + b) + a;
+}
+
+// Matrix3D::mul(A, B) (this = A * B) inlined with row r's products summed
+// with LASTr last; the translation column adds A's W after the sum, as the
+// text. B may be the result (each column of B is read before it is written).
+template <int LAST0, int LAST1, int LAST2, class Matrix> inline void mulRows(Matrix &r, const Matrix &A, const Matrix &B)
+{
+	for (int c = 0; c < 4; ++c)
+	{
+		const float t0 = B[0][c], t1 = B[1][c], t2 = B[2][c];
+		float v0 = sum3Last<LAST0>(A[0][0] * t0, A[0][1] * t1, A[0][2] * t2);
+		float v1 = sum3Last<LAST1>(A[1][0] * t0, A[1][1] * t1, A[1][2] * t2);
+		float v2 = sum3Last<LAST2>(A[2][0] * t0, A[2][1] * t1, A[2][2] * t2);
+		if (c == 3)
+		{
+			v0 = v0 + A[0][3];
+			v1 = v1 + A[1][3];
+			v2 = v2 + A[2][3];
+		}
+		r[0][c] = v0;
+		r[1][c] = v1;
+		r[2][c] = v2;
+	}
+}
+
+// Matrix3D::Transform_Vector(A, in, out) inlined with row r's products summed
+// with LASTr last, then A's W added (out may be in).
+template <int LAST0, int LAST1, int LAST2, class Matrix, class Vector> inline void transformRows(const Matrix &A, const Vector &in, Vector *out)
+{
+	const float x = in.X, y = in.Y, z = in.Z;
+	const float ox = sum3Last<LAST0>(A[0][0] * x, A[0][1] * y, A[0][2] * z) + A[0][3];
+	const float oy = sum3Last<LAST1>(A[1][0] * x, A[1][1] * y, A[1][2] * z) + A[1][3];
+	const float oz = sum3Last<LAST2>(A[2][0] * x, A[2][1] * y, A[2][2] * z) + A[2][3];
+	out->X = ox;
+	out->Y = oy;
+	out->Z = oz;
+}
+
+// A float constant divisor as VC6 compiles x / C: a multiplication by C's
+// reciprocal rounded to float (batch 47; the macro PathfindConstants.h keeps
+// for this under RETAIL_COMPATIBLE_CRC, which GCC still divides by). Other
+// uses convert to the float itself. A double dividend has no overload: VC6
+// would multiply it at 24 bits, so such a use must be looked at.
+struct VC6ConstDivisor
+{
+	float value;
+	float reciprocal;
+	constexpr operator float() const { return value; }
+};
+inline float operator/(float x, VC6ConstDivisor d) { return x * d.reciprocal; }
+inline float operator/(int x, VC6ConstDivisor d) { return (float)x * d.reciprocal; }
+inline float operator/(unsigned int x, VC6ConstDivisor d) { return (float)x * d.reciprocal; }
+double operator/(double x, VC6ConstDivisor d) = delete;
+inline float &operator/=(float &x, VC6ConstDivisor d) { x = x * d.reciprocal; return x; }
+// BaseAlgorithm.h's sqr(T) would deduce the divisor type: the float's square.
+inline float sqr(VC6ConstDivisor d) { return d.value * d.value; }
 } // namespace rts_vc6_expr

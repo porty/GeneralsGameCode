@@ -1,0 +1,1 @@
+		getObject()->topple( &toppleVector, (Real)sqrt((vel.z*vel.z + vel.y*vel.y) + vel.x*vel.x), TOPPLE_OPTIONS_NONE ); // native shadow (batch 47): as VC6 inlines length() here

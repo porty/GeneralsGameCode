@@ -1,0 +1,1 @@
+	rts_vc6_expr::transformRows<0, 0, 0>( m_transform, vectorIn, &vectorOut ); // native shadow (batch 47): rows summed z first as VC6 inlines Transform_Vector

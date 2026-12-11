@@ -1,0 +1,1 @@
+			dist = WWMath::Sqrt(dx*dx+dy*dy+dz*dz);

@@ -1,0 +1,2 @@
+	PlaneClass plane(left1, right1, left2);
+	const Real factor = 1000.0f;

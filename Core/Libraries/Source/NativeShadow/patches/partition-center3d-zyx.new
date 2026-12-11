@@ -1,0 +1,1 @@
+		abDistSqr = sqr(diff.z) + sqr(diff.y) + sqr(diff.x); // native shadow (batch 47): summed z first, as VC6 compiles it

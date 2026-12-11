@@ -26,6 +26,8 @@
 //   jointeam REFS                       catch up with the team, as a finished reinforcement does
 //   attack|forceattack REFS REF | combatdrop REF REF | dock REFS REF | resume|repair REFS REF
 //   guardobj REFS REF                   guard an object (it may move: the guard follows it)
+//   guardnp|guardair REFS DX DY         guard without pursuit | guard against flying units only
+//   guardobjnp|guardobjair REFS REF     (the guard modes; air: the jets' "guard air" button)
 //   guardtn REFS                        guard the tunnel network (the REFS inside a tunnel)
 //   minefill N                          every live minefield's detonator history N entries longer
 //                                       (synthetic: object IDs no object has, far off the map)
@@ -73,6 +75,19 @@ namespace
 {
 
 const Object *s_tunnelGuardOrder = nullptr;	///< scriptTunnelGuardOrder
+std::vector<ObjectID> s_joinedTeam;	///< scriptJoinedTeam: the units jointeam was given
+
+// A guard order's mode by its action's suffix (batch 46f): np without
+// pursuit, air flying units only (the jets' "guard air" command button).
+GuardMode guardMode(const std::string &op)
+{
+	const size_t n = op.size();
+	if (n > 2 && op.compare(n - 2, 2, "np") == 0)
+		return GUARDMODE_GUARD_WITHOUT_PURSUIT;
+	if (n > 3 && op.compare(n - 3, 3, "air") == 0)
+		return GUARDMODE_GUARD_FLYING_UNITS_ONLY;
+	return GUARDMODE_NORMAL;
+}
 
 // GameLogic::m_isInUpdate is private: reached through an explicit
 // instantiation (which may name private members).
@@ -362,7 +377,7 @@ bool act(const std::string &line)
 		Object *o = objs[k];
 		AIUpdateInterface *ai = o->getAI();
 		Player *p = o->getControllingPlayer();
-		if (op == "move" || op == "attackmove" || op == "guard")
+		if (op == "move" || op == "attackmove" || op == "guard" || op == "guardnp" || op == "guardair")
 		{
 			if (a.size() < 5 || ai == nullptr)
 				return fail("too few arguments or no AI", line);
@@ -374,7 +389,7 @@ bool act(const std::string &line)
 			else if (op == "attackmove")
 				ai->aiAttackMoveToPosition(&c, NO_MAX_SHOTS_LIMIT, src);
 			else
-				ai->aiGuardPosition(&c, GUARDMODE_NORMAL, src);
+				ai->aiGuardPosition(&c, guardMode(op), src);
 		}
 		else if (op == "exit" && a.size() < 4)
 		{
@@ -382,7 +397,7 @@ bool act(const std::string &line)
 				ai->aiExit(const_cast<Object *>(o->getContainedBy()), src);
 		}
 		else if (op == "moveto" || op == "enter" || op == "attack" || op == "forceattack" || op == "combatdrop" || op == "dock" ||
-			op == "exit" || op == "resume" || op == "repair" || op == "guardobj")
+			op == "exit" || op == "resume" || op == "repair" || op == "guardobj" || op == "guardobjnp" || op == "guardobjair")
 		{
 			if (a.size() < 4 || ai == nullptr)
 				return fail("too few arguments or no AI", line);
@@ -403,8 +418,8 @@ bool act(const std::string &line)
 				ai->aiForceAttackObject(t[0], NO_MAX_SHOTS_LIMIT, src);
 			else if (op == "dock")
 				ai->aiDock(t[0], src);
-			else if (op == "guardobj")
-				ai->aiGuardObject(t[0], GUARDMODE_NORMAL, src);
+			else if (op.compare(0, 8, "guardobj") == 0)
+				ai->aiGuardObject(t[0], guardMode(op), src);
 			else if (op == "exit")
 				ai->aiExit(t[0], src);
 			else if (op == "resume")
@@ -448,7 +463,10 @@ bool act(const std::string &line)
 		else if (op == "idle" && ai)
 			ai->aiIdle(src);
 		else if (op == "jointeam" && ai)
+		{
+			s_joinedTeam.push_back(o->getID());
 			ai->joinTeam(); // AIPlayer's start of a finished reinforcement
+		}
 		else if (op == "guardtn" && ai)
 		{
 			s_tunnelGuardOrder = o;
@@ -561,6 +579,11 @@ void sayScriptObjects(const char *when)
 const Object *scriptTunnelGuardOrder()
 {
 	return s_tunnelGuardOrder;
+}
+
+bool scriptJoinedTeam(const Object *obj)
+{
+	return obj != nullptr && std::find(s_joinedTeam.begin(), s_joinedTeam.end(), obj->getID()) != s_joinedTeam.end();
 }
 
 size_t scriptMadeCount()

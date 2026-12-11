@@ -83,6 +83,9 @@ bool inGameStateCall();
 /// The unit the script is ordering to guard its tunnel network (guardtn),
 /// while the order runs; null otherwise.
 const Object *scriptTunnelGuardOrder();
+/// Whether the script's jointeam order was given to OBJ (by its ID, which a
+/// load keeps) in this process.
+bool scriptJoinedTeam(const Object *obj);
 void scriptForgetMadeAfter(size_t count);
 
 /// Queues a campaign mission's start as the main menu's campaign buttons do.

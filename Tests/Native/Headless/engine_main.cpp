@@ -428,7 +428,8 @@ int s_noCurrentStateAssertions = 0;
 // asserts "State machine has no current state" (about a thousand in a few
 // hundred frames), in any game, saved or not. Allowed only when the update
 // module GameLogic is running is an AI update whose machine has no current
-// state (statelessAiUpdating), counted and reported; anywhere else it fails.
+// state, of a unit the driver's jointeam order was given (statelessAiUpdating),
+// counted and reported; anywhere else it fails.
 const char *const kStatelessUpdateAssertion = "State machine has no current state";
 int s_statelessUpdateAssertions = 0;
 // Generals' DeliverPayloadAIUpdate's DeliveringState approach (batch 46e, the
@@ -486,15 +487,26 @@ template <typename Tag, typename Tag::type Member> struct PrivateMember
 	friend typename Tag::type curUpdateModuleMember(Tag) { return Member; }
 };
 template struct PrivateMember<CurUpdateModuleTag, &GameLogic::m_curUpdateModule>;
+// ObjectModule::getObject (protected), named through a derived class.
+struct ModuleOwner : ObjectModule
+{
+	static const Object *of(const ObjectModule *module)
+	{
+		const Object *(ObjectModule::*get)() const = &ModuleOwner::getObject;
+		return (module->*get)();
+	}
+};
 // Whether GameLogic is running an AI update whose state machine has no
-// current state (kStatelessUpdateAssertion's cause).
+// current state (kStatelessUpdateAssertion's cause), of a unit the driver's
+// jointeam order was given (saveload::scriptJoinedTeam; batch 46f: any other
+// stateless AI machine still fails).
 bool statelessAiUpdating()
 {
 	if (TheGameLogic == nullptr)
 		return false;
 	UpdateModulePtr current = TheGameLogic->*curUpdateModuleMember(CurUpdateModuleTag());
 	const AIUpdateInterface *ai = current ? dynamic_cast<const AIUpdateInterface *>(current) : nullptr;
-	return ai != nullptr && ai->getCurrentStateID() == INVALID_STATE_ID;
+	return ai != nullptr && ai->getCurrentStateID() == INVALID_STATE_ID && saveload::scriptJoinedTeam(ModuleOwner::of(current));
 }
 // Whether GameLogic is running a DeliverPayloadAIUpdate whose AI is idle
 // (kIdleDeliveryAssertion's cause).
@@ -506,15 +518,6 @@ bool idleDeliveryUpdating()
 	const DeliverPayloadAIUpdate *ai = current ? dynamic_cast<const DeliverPayloadAIUpdate *>(current) : nullptr;
 	return ai != nullptr && ai->getAIStateType() == AI_IDLE;
 }
-// ObjectModule::getObject (protected), named through a derived class.
-struct ModuleOwner : ObjectModule
-{
-	static const Object *of(const ObjectModule *module)
-	{
-		const Object *(ObjectModule::*get)() const = &ModuleOwner::getObject;
-		return (module->*get)();
-	}
-};
 // Whether GameLogic is running an update module of an object whose retail
 // draw data names no PRIMARY launch bone (kBonelessLaunchAssertion's cause).
 bool bonelessLauncherUpdating()

@@ -10627,3 +10627,62 @@ records how the new ones were found and checked.
 In the handoff's record: the setups and scenarios on the final engine,
 the revert sweep, v1 and v2 saves, the damaged loads, the matrices,
 arm64 and the Windows text.
+
+## Batch 46d: save and load follow-ups from the batch 46c reviews (2026-12-11)
+
+Branch `t3/saveload-followups` from `port/64bit-review-fixes` (891eb7684).
+Not pushed. The handoff's record lists the items and fixes; this one
+records how they were reproduced.
+
+### The method
+
+- **46c's engine first.** Each item was run on copies of 46c's two
+  headless engines before any fix, then on scratch engines after each
+  round. A sweep around a reported frame found the window where an item
+  shows: the MOAB fails only while the bomb falls (210 to 270), and the
+  victim team only in the frame between the team's change and the
+  attacker's next update.
+- **Revert mutants** (`build/b46d-runs/mut.py`): a fix reverted in the
+  tree's shadow copy and relinked object-first, run on the reproduction.
+  That is how Manic Aggression's divergence was found not to be the victim
+  team: reverting that fix still passed it.
+- **Instrumented engines.** `fprintf` and `backtrace` in a shadow copy:
+  - Manic Aggression: a mine damaged itself (14.5, `MinefieldBehavior::
+    detonateOnce` from `onCollide`) in the first frame after the load only,
+    which led to the detonator list the load cleared.
+  - The victim team: `AIAttackState::update`'s team check printed in each
+    timeline showed the plain attack ending in the same frame by another
+    path, so the scenario uses a force attack.
+  - The bomb truck: `getVelocityMagnitude` called from the client's bind
+    of the drawable during the load (`calcPhysicsXformWheels`), a cache
+    fill and not a logic change.
+- **Code paths to no current state.** A sweep of 399 Zero Hour setups and
+  scenarios with the heal instrumented never reached it. Reading where a
+  machine is cleared without a new state found
+  `AIUpdateInterface::joinTeam`; the driver's `jointeam` calls it.
+- **New driver options.** `--third-ai FACTION` (a third player, so one
+  can be eliminated while the game goes on), script ref `all:WHO`, and
+  actions `forceattack` and `jointeam`.
+
+### Not engine gaps
+
+- Fable's Manic Aggression reproduction for the victim team was the
+  minefield gap (item 12).
+- The Elite start level never runs during a load in the retail data
+  (item 10).
+- The bomb truck's `m_velMag` after the load is a cache fill (item 7).
+
+### Also found by the checks
+
+- **The damaged loads under UBSan** (the Clang ASan tree, 286 loads): a
+  saved override depth in 46c's ScoreKeeper patch counted down with
+  `depth-- > 0` overflowed at INT_MIN; fixed with item 8.
+- **The doors assertion in a debug tree** (a paradrop's door delay found
+  with an instrumented release engine first, frames 71 to 86): the
+  in-game loads that replace a game inside the delay assert too, so the
+  allowance covers GameState's load as well as `clearGameData`.
+
+### Checks
+
+In the handoff's record: the revert sweep, older saves, the damaged loads,
+the matrices, arm64 and the Windows text.

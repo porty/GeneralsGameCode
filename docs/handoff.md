@@ -1951,6 +1951,211 @@ source). Every engine change is a NativeShadow patch,
   scenarios found six gaps beyond the review's, the last one only on the
   arm64 run of a test whose new second save fell at 900.
 
+## Batch 46d: save and load follow-ups from the batch 46c reviews (2026-12-11)
+
+Branch `t3/saveload-followups` from `port/64bit-review-fixes` (891eb7684).
+Not pushed. The two reviews of batch 46c (Astra, Fable) left eleven items.
+Every cause is an upstream gap a Windows build has too, and each is fixed
+natively: NativeShadow patches, the native block or its side channel. The
+block is now **version 4**. Version 4's side fields go through
+`rtsNativeSideXferSince(…, 4)` and its block state is read only from a
+version 4 block, so version 1 to 3 saves still load. Each item was
+reproduced on 46c's engine first. Each reproduction is now a setup or
+scenario, and reverting its fix fails it (the revert sweep below). How the
+reproductions were found is in `headless-milestone.md`, batch 46d.
+
+**The findings.**
+
+1. *Partition membership (Astra).* Version 3 saves whether each object
+   was in the partition. The load put back the ones that were out of it,
+   but left in the ones the load itself had put in. A hijacker inside the
+   vehicle it took is not a contained passenger, so the load made it in
+   the partition; it then looked and was seen. The block's post-process
+   now takes such an object out again. Reproduced in both games: an
+   EMP-disabled Crusader hijacked, saved at 800, diverged at 801
+   (`sc-*-hijackemp-800`).
+2. *A guard's position of the object it guards (Fable).*
+   `AIGuardIdleState::m_guardeePos` was never saved (and the constructor
+   leaves it unset). After a load the unit saw the object "move" and
+   walked back to it. Fixed by `guard-idle-side-pos` (both games).
+   `AITNGuard.cpp`'s and Zero Hour's `AIGuardRetaliate.cpp`'s idle states
+   keep no such position. Generals GLA mission 6 failed at 200, 1300 and
+   4000 and now passes (`d-gen-GLA6-*` in the wide setups). No Zero Hour
+   setup reaches it; the patch is the same code.
+3. *An attack's victim team (Fable).* `AIAttackState::loadPostProcess`
+   took the victim's team at the load, as 46c's TurretAI did. Fixed by
+   `attack-side-victim-team` and `attack-load-victim-team` (both games),
+   the team as a live ID like the turret's.
+   - Fable's reproduction, Manic Aggression saved at 17369, was a
+     different gap (item 12). Reverting this fix still passed it.
+   - A plain attack hides it: another check ends the attack in the same
+     frame. A force attack does not. Tanks force-attack a building whose
+     garrison leaves at 600 (it turns neutral); saved at 602, they kept
+     firing after the load. Reproduced in both games
+     (`sc-*-forceevac-602`). The script driver gained `forceattack`.
+4. *Zero Hour's MOAB stopped homing (Fable).*
+   `SmartBombTargetHomingUpdate` saved neither its target nor whether it
+   had one (`smartbomb-side-target`). It shows only while the bomb falls:
+   saves at 210 to 270 failed, 200 and 280 on passed
+   (`sc-zh-moab-210/240/270`).
+5. *Defeat state (Fable).* `VictoryConditions` has no xfer. After a load,
+   a player already defeated was defeated again: the map revealed for
+   them again, `killPlayer` again, their slot's last frame reset. The
+   block now holds each cached player's defeated and victorious flags, the
+   local player's defeat, whether one alliance is left, and the end frame
+   (`victory-native-save-friend`, `victory-native-save.append`). A load
+   whose players differ from the saved ones is a load problem.
+   - Reproduced in a real three-player skirmish. The driver gained
+     `--third-ai FACTION` (a third player, a brutal AI) and the script ref
+     `all:WHO` (every object a player has).
+   - On Lone Eagle, the China AI, or the local player, is eliminated at
+     60 and the game saved at 200. The CRCs differed from 201 before; both
+     games pass now (`sc-*-defeat-200`, `sc-*-localdefeat-200`).
+6. *A state machine with no current state (Fable).* Reproduced through
+   `AIUpdateInterface::joinTeam`. It is what AIPlayer calls for a
+   finished reinforcement: it clears the machine and sets no state when
+   no other member of the team has an AI. The driver gained `jointeam`.
+   - In Zero Hour, `StateMachine::xfer`'s heal made the default state
+     current while saving. The first save wrote 999999, the next 0 (a
+     round trip failure), and the saving game went on in the default
+     state. `statemachine-save-no-heal` writes the same bytes and leaves
+     the machine without a state; a native load takes the state away
+     again (a side channel flag).
+   - Generals has no heal: the save threw (`xferSnapshot` of null) and
+     `saveGame` returned 7. Generals' load throws on 999999, so
+     `statemachine-save-default-id` and `statemachine-save-no-current`
+     write the default state's ID and snapshot, then do as Zero Hour.
+   - Scenarios: `sc-*-jointeam-100`.
+   - A debug build asserts at that save ("currentState was null on xfer")
+     and at its load ("using state 999999"), as a Windows debug build
+     would. The driver allows these two only within GameState's save or
+     load, counts them and reports them (`kNoCurrentStateAssertions`).
+7. *A disguised bomb truck stopped for a frame after a load (Fable).*
+   `StealthUpdate` reset the truck's physics when it put the disguise back
+   (`stealth-load-keep-physics`: not after a load with the native block).
+   The round trip then showed one more difference: `PhysicsBehavior::
+   m_velMag`, a cached speed (-1 when unset) that the client's bind of a
+   wheeled drawable computes during the load
+   (`Drawable::calcPhysicsXformWheels`). It is by design; `save_load.cpp`
+   now explains it. Scenarios: `sc-*-btruckmove-200`.
+8. *UBSan on crafted blocks (Fable).* The block's reader now refuses a
+   saved boolean that is neither 0 nor 1, and a module index below 0
+   (`n--` overflowed at INT_MIN). Either makes the block unreadable, like
+   any other value out of range. The damage kinds gained booleans of 2,
+   0x80 and 0xff, and INT_MIN, at random places in the side channel and
+   the state.
+   - Run in the Clang ASan and UBSan tree: 143 kinds on a version 4 save
+     of each game, each loaded in a new process (286 loads).
+   - One more overflow of the same kind: 46c's
+     `scorekeeper-side-override-load` counted a saved override depth down
+     with `depth-- > 0`, and INT_MIN overflowed. A depth below 0 now takes
+     no override.
+   - After that fix: 0 sanitizer reports, crashes or timeouts. 95 loads
+     equal the uninterrupted game to the end, 55 are refused cleanly, and
+     136 skip the block with a note.
+9. *`aiupdate-load-goal-cell` on Windows saves (Fable).* The 46b/46c
+   patch now applies only to a load with the native block. A save without
+   the block (a Windows one) runs upstream's code unchanged.
+10. *VeterancyGainCreate during a load.* Guarded like GrantUpgradeCreate
+    (`veterancygain-load`). In the retail data every Elite start level
+    needs a science (the Battlemaster's), and a load makes each object on
+    the neutral team, so the Elite branch never ran at a load. The
+    science-free Veteran start levels did run (the agent, the bomb truck,
+    Generals' pilot, Zero Hour's Infa_ and Tank_ units), and the object's
+    xfer then restored the saved level. Scenarios `sc-zh-elite-300` and
+    `sc-gen-veteran-300` save such units. Their revert survives, as
+    expected.
+11. *The cargo plane doors assertion (Clang ASan flake).* "Not enough
+    time for the doors to open to drop anything!" is now allowed only
+    while the map is torn down: `GameLogic::clearGameData` (a map's end),
+    or GameState's load replacing the game in progress. It is counted and
+    reported; anywhere else it still fails the run.
+    - Checked in the GCC ASan debug tree: a paradrop at 60 waits for its
+      doors at frames 71 to 86, so a run ending at 78 tears the map down
+      inside the delay.
+    - Its in-game loads asserted too: each one replaces a game at 78. With
+      `clearGameData` alone, 2 of the 4 assertions failed the run. With
+      the load included, it passes and reports 4.
+
+**Found on the way.**
+
+12. *Minefields set off again after a load.* `MinefieldBehavior::xfer`
+    cleared the units that had set the field off, and where. A unit still
+    standing on it, not moved far enough, set it off again. Fixed by
+    `minefield-side-detonators` (both games). This was Fable's Manic
+    Aggression divergence at 17369 (`d-zh-manic-17369`). Scenarios:
+    tanks ordered onto a bunker's mines (`sc-*-minestand-270`).
+
+**Tests.**
+- `saveload_setups.txt` holds 277 setups (151 Zero Hour, 126 Generals):
+  46c's 273, plus Generals GLA mission 6 at three frames and Manic
+  Aggression at 17369 (`d-*`).
+- `saveload_scenarios.txt` holds 454 scenarios (260 Zero Hour, 194
+  Generals): 46c's 435, plus 19 for this batch's items at the frames where
+  they showed.
+- The driver gained `--third-ai FACTION`, the script ref `all:WHO`, and
+  the actions `forceattack` and `jointeam`. With `--third-ai` the
+  skirmish check expects three playable players.
+
+**Revert sweep** (`build/b46d-runs/rev3.py`, scratch engines relinked
+object-first; each runs its game's share of the 23 new setups and
+scenarios, its own reproduction first): 18 mutants, each a new patch
+reverted or a block step disabled, one game at a time. 15 are killed:
+- by a CRC difference after a load: the guard (Generals, GLA mission 6 at
+  209), the victim team (both, 603), the MOAB (211), the bomb truck
+  (both, 202), the minefield (both, the second save's load at 346);
+- by a round trip: the victory state (both), the partition flag (both),
+  Zero Hour's state machine;
+- Generals' state machine: the save fails (`saveGame` returned 7)
+  without `statemachine-save-no-current`; the load fails (returned 6)
+  without `statemachine-save-default-id`.
+
+Three survive, with the patch kept: Zero Hour's guard position (no Zero
+Hour setup reaches it; the same code is killed in Generals), and the
+veterancy guard in both games (item 10).
+
+**Older saves.** Saves from batch 46's engine (version 1), 46b's
+(version 2) and 46c's (version 3) load in a new process with every CRC
+equal to the end: Zero Hour and Generals AI 3000, Zero Hour USA 1,
+Generals GLA 2. Only the native block differs in the round trip, as the
+load writes version 4.
+
+**Tests (matrices).** `ctest_matrix.sh -j 4`, x86-64, 0 skipped in every
+tree:
+- `-O2` with `--long`: 260/260. The long save and load tests took Zero
+  Hour wide 1445 s, Generals wide 748 s, Zero Hour scenarios 987 s,
+  Generals scenarios 604 s.
+- GCC ASan: 242/242.
+- default: 102/102.
+- Clang ASan: 242/242.
+
+**arm64** (cross tree `linux-arm64-release`, qemu-user):
+- The six save and load tests that are not long-labelled passed.
+- The 23 new setups and scenarios pass on both architectures. Their
+  per-frame CRC files are byte-identical between the two.
+
+**Windows text.** `windows_epp_hash.py` on b23-mingw and b14-mingw-rel
+(base: a snapshot of da0d31d68; head: this worktree, path swap): 2035
+units each, 0 differ, 0 failed to preprocess. Every engine change is a
+NativeShadow patch, `NativeSaveState.cpp` (native only) or `Tests/Native`.
+
+**Open.**
+- Zero Hour's guard position and the veterancy guard: nothing in the
+  tests fails without them (above).
+- The doors assertion is pinned to a map's teardown, not removed: a plane
+  inside its door delay when a map ends or a save is loaded still
+  asserts in a debug build, as on Windows.
+- Not checked against VC6 again. Version 4 is the same kind of unknown
+  block to a Windows build, and the engine's own blocks keep their
+  layouts.
+- Batch 46b's open items stand: SpectreGunship version 1 is untested with
+  a real save; the native W3D engine's round trip of client blocks; the
+  two unexplained values of a VC6 save loaded natively; China 1's asset
+  errors.
+- More setups may still find more. This batch found one gap beyond the
+  reviews' (the minefield), through a reproduction that turned out to be
+  something else.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and

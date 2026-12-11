@@ -10740,3 +10740,44 @@ they were reproduced.
 
 In the handoff's record: the revert sweep, older saves, the crafted counts,
 the matrices, the scenario lists in a debug tree, arm64 and the Windows text.
+
+## Batch 46f: the guard mode, from the batch 46e review (2026-12-12)
+
+Branch `t3/saveload-46f` from `t3/saveload-46e` (ae7a80cf7). Not pushed.
+The handoff's record lists the fix and its checks; this one records how the
+scenarios were found.
+
+### The method
+
+- **One reverted engine, many candidates.** `build/b46f-runs/mut.py` built a
+  scratch engine per game with both new shadow patches undone (the shadow
+  copies' new text swapped back for the old), linked object-first. Candidate
+  families (`gencand*.py`) ran at six to eleven save frames each on it and on
+  the fixed engine. A family was kept only where the reverted engine failed.
+- **Air only shows at once.** A guard of flying units only that comes back
+  normal attacks the tanks or infantry going by, so nearly every save frame
+  diverged.
+- **No pursuit needs an enemy that leaves.** The guard machine pursues (its
+  outer state) only when the enemy it fights leaves the guard radius alive.
+  Enemies that attack-moved stopped to fight, and slow ones died inside the
+  radius. A setup compared under `guard` and `guardnp` gave identical CRCs,
+  so the mode never mattered there. Enemies on a plain move order across the
+  guard area, against guards too weak to kill them (Rangers against
+  BattleMasters, Crusaders against Humvees), made the mode matter.
+- **The AI's copy cannot show.** `AIUpdateInterface::m_guardMode` is read
+  only when a guard state is entered, and only the guard orders enter one,
+  right after setting it. Its revert survives every scenario.
+- **Older saves** came from a scratch engine with `kBlockVersion` 5 and the
+  patches undone (batch 46e's save code), loaded in a new process by it and
+  by the new engine.
+- **A crafted mode** (7) came from a scratch engine whose
+  `rtsNativeXferGuardMode` wrote 7 on save.
+
+### Not engine gaps
+
+- Fable's debug-tree runs outside the lists: a third AI of China or America
+  raises retail assertions (`UI_AllCheerSound` player restrictions, a second
+  `ChinaCommandCenter` name), and campaign runs end with a LeakSanitizer
+  report from `WeaponStore::newOverride` (a map.ini weapon `Override` parsed
+  into a copy nothing registers). Both are upstream and are recorded in the
+  handoff's open items.

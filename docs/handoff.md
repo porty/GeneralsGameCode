@@ -2339,6 +2339,130 @@ is rewritten as version 5.
   are not in the ctest matrix's ASan run, which skips `long`. A debug-tree
   run of them takes about 45 minutes at 10 scenarios at a time.
 
+## Batch 46f: the guard mode, from the batch 46e review (2026-12-12)
+
+Branch `t3/saveload-46f` from `t3/saveload-46e` (ae7a80cf7). Not pushed.
+Fable's review of batch 46e found one more upstream gap, in both games, and
+two test items. The native block is now **version 6**. Its new side fields
+are read through `rtsNativeSideXferSince(…, 6)`, so version 1 to 5 saves
+still load. How the scenarios were found is in `headless-milestone.md`,
+batch 46f.
+
+**The guard mode (both games).** No version saves a guard's mode. A unit
+ordered to guard flying units only (the Raptor's and MiG's "guard air"
+button, `Command_GuardFlyingUnitsOnly`, in both retail command sets) or to
+guard without pursuit became a normal guard after a load.
+- Causes:
+  - `AIGuardMachine::xfer` does not save `m_guardMode`.
+  - `AIGuardState::xfer` makes a new machine on load, with
+    `GUARDMODE_NORMAL`; only `AIGuardState::onEnter` sets the mode.
+  - `AIUpdateInterface::m_guardMode`, the AI's copy of the last guard
+    order's mode, is not in its xfer either.
+- Fix, natively (NativeShadow, side channel):
+  - `guard-machine-side-mode` adds the machine's mode to
+    `guard-machine-side-idle`'s side record.
+  - `aiupdate-side-guard-mode` adds the AI's copy, after the guarded
+    object's ID.
+  - Both go through `rtsNativeXferGuardMode`. It refuses a value that is not
+    a guard mode, as a boolean that is neither 0 nor 1 is refused.
+- `AITNGuard.cpp`'s machine is not patched. The only tunnel guard order is a
+  script's, with `GUARDMODE_NORMAL`, which is what its load's new machine
+  has.
+- The driver gained `guardnp` and `guardair` (`REFS DX DY`) and
+  `guardobjnp` and `guardobjair` (`REFS REF`).
+- Reproduced on the reverted engine (both patches undone), with saves at
+  100 to 420:
+  - Guard air, in both games: 29 of 30 runs diverged after the load in each
+    game (only the MiGs' or Raptors' save at 400 did not). The families were
+    Raptors, MiGs, Gattling tanks and Missile Defenders guarding a point, and
+    Raptors guarding a tank (`guardobjair`). Tanks or infantry go by, then a
+    Comanche comes.
+  - Without pursuit, in both games: Rangers (`nprangers`) and Crusaders
+    (`nphumvee`) guarding a point while BattleMasters or Humvees cross the
+    guard area on a move order. 22 of 22 diverged in each game. Crusaders
+    against an Overlord (`npoverlord`) diverged in Generals only (11 of
+    11), and Rangers guarding a Humvee (`guardobjnp`) in neither.
+  - The first no-pursuit setups (36 runs a game), where the enemy
+    attack-moved, or stopped or died inside the guard area, passed on the
+    reverted engine. One of them, compared with the same setup under a
+    normal guard, had identical CRCs: the mode never mattered there.
+  - The fixed engine passed all 250 candidate runs.
+- Scenarios, 11 per game:
+  - `sc-*-jetair-150`, `-250`; `sc-*-migair-200`, `-300`;
+    `sc-*-gattair-250`; `sc-*-mdair-250`; `sc-*-gobjair-200`
+  - `sc-*-nprangers-210`, `-330`; `sc-*-nphumvee-240`, `-390`
+
+**`kStatelessUpdateAssertion` pinned to the driver's `jointeam`.** The
+allowance applied to any AI machine without a state. It now applies only to
+a unit the driver's `jointeam` order was given in this process
+(`saveload::scriptJoinedTeam`, by object ID, which a load keeps), the way
+`guardtn`'s loop is pinned to its order.
+- `sc-*-jointeam-100` in the GCC ASan tree: the same counts as batch 46e
+  (1054 Zero Hour, 1014 Generals), all on the units ordered.
+- A scratch driver whose check is never true fails Zero Hour's with 1054
+  unexpected assertions.
+
+**Revert sweep** (scratch engines relinked object-first, `build/b46f-runs/
+mut.py`; the 11 new scenarios of each game, all run):
+- Both patches reverted: 11/11 fail in each game.
+- `guard-machine-side-mode` reverted: 11/11 fail in each game.
+- `aiupdate-side-guard-mode` reverted: survives, 11/11 pass in each game.
+  This is by construction. The AI's copy is read only by
+  `AIGuardState::onEnter` and `AITunnelNetworkGuardState::onEnter`, and only
+  `privateGuard*` enter those states, right after setting it. Nothing reads
+  the copy between a load and the next guard order. It is saved so the
+  loaded state is the saved one (the task asked for both).
+
+**Older saves.** A scratch engine writing block version 5 (both patches
+reverted, `kBlockVersion` 5: batch 46e's save code) saved 10 setups:
+`zh-gla2`, `gen-gla2`, `zh-USA1-2500`, `gen-USA1-2500`, `f-zh-GLA2-1300`,
+`f-gen-USA1-1300` and four guard mode scenarios. Each save was loaded in a
+new process by that engine and by this one.
+- The six setups without guard modes: every frame equal in both engines.
+- The guard mode saves: the two engines' loads are identical: the same
+  frame first differs, by the same count. An older block has no mode, so
+  the guards come back as normal guards there.
+- The only difference between the two engines' loads is the expected one:
+  the round trip rewrites the native block as version 6.
+
+**Crafted mode.** A scratch engine writing every guard mode as 7 saved
+`sc-zh-jetair-300` and `sc-gen-nprangers-120`. Loaded in a new process by
+the -O2 and the GCC ASan engines, each was refused cleanly (`loadGame`
+returned 6), with no sanitizer report.
+
+**Found by Fable outside the repo's lists, not fixed (recorded):**
+- A debug tree with `--third-ai FactionChina` or `FactionAmerica` fails on
+  retail assertions outside save and load: the `UI_AllCheerSound` player
+  restrictions, and a second `ChinaCommandCenter` name. Not allowed in
+  the driver; the scenario lists' third AI is GLA (`--third-ai
+  FactionGLA`), which does not raise them.
+- Campaign runs in the ASan trees end with a LeakSanitizer report from
+  `WeaponStore::newOverride`: a map.ini weapon `Override` is parsed into a
+  copy that nothing registers (both games). The copy shares the original's
+  `m_extraBonus` and points to the original as its next template, so
+  deleting it would free the original twice. A real fix makes the overrides
+  take effect, which changes the game against Windows. Not trivial, so it
+  is not fixed (see "Open items from reviews").
+
+**Checks.**
+- The scenario lists in the GCC ASan debug tree (`build/b46f-runs/
+  chunks.sh`, 10 at a time): Zero Hour 282/282, Generals 216/216.
+- Matrices on x86-64, on the final code: -O2 with `--long` 260/260 (the
+  scenario lists 1179 s and 713 s), GCC ASan 242/242, default 102/102 and
+  Clang ASan 242/242, 0 skips.
+- arm64 (cross-built, qemu-user):
+  - The short save/load tests: 6/6.
+  - The 22 new scenarios: all pass, and their CRC files (8822 lines) are
+    identical to x86-64's.
+- Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
+  b14-mingw-rel): 2035 units each, 0 differ, on the final sources.
+
+**Open.**
+- The AI's copy of the guard mode is saved but no scenario can show it
+  (above).
+- The upstream items above (the third AI's assertions, the weapon override
+  leak), and the debug-tree allowances of batch 46e.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -2441,6 +2565,16 @@ is rewritten as version 5.
   (upstream fixes it only without RETAIL_COMPATIBLE_PATHFINDING); ASan reports
   it in one Windows replay, so the Windows replay tests are not run in ASan
   builds.
+- `WeaponStore::newOverride` (both games): a map.ini weapon `Override`
+  makes a copy of the template that nothing registers or frees, so the
+  override has no effect and leaks (LeakSanitizer at the end of a campaign
+  run in the ASan trees, batch 46f). The copy shares the original's
+  `m_extraBonus` and has the original as its next template, so deleting it
+  frees the original. An upstream fix makes the override take effect, which
+  changes the game.
+- A debug build with a third AI of China or America (`--third-ai`) raises
+  retail assertions (`UI_AllCheerSound` player restrictions, a second
+  `ChinaCommandCenter` name) outside save and load (batch 46f).
 - `BitFlags::toHexString` (non-retail-compatible CRC logging only, not built
   natively in this configuration) still formats with `%I64X`, which glibc does
   not know.

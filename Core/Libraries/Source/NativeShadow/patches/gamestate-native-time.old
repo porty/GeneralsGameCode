@@ -1,0 +1,6 @@
+	char nativeTimeBuffer[ 64 ];
+	if (strftime(nativeTimeBuffer, sizeof(nativeTimeBuffer), "%H:%M", &parts) == 0)
+		nativeTimeBuffer[0] = '\0';
+	UnicodeString nativeDisplayTimeBuffer;
+	nativeDisplayTimeBuffer.translate(nativeTimeBuffer);
+	return nativeDisplayTimeBuffer;

@@ -1,0 +1,2 @@
+		xferSave.close();
+		return SaveResult( SC_ERROR, filename );

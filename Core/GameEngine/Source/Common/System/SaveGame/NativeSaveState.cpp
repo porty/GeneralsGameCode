@@ -196,6 +196,10 @@
 // No version saves either: a guard of flying units only or without pursuit
 // came back as a normal guard.
 //
+// Batch 48 (the save through the in-game menu), block version 7, the same
+// layout: whether the user's input is enabled is the game's, not the paused
+// menu's (collect). An older block's is ignored: enabled.
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -394,7 +398,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 6;
+	const XferVersion kBlockVersion = 7;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -1453,7 +1457,11 @@ void NativeSaveState::collect()
 #else
 	m_fixedPathfinding = m_forceCleanCells = FALSE;
 #endif
-	m_inputEnabled = TheInGameUI ? TheInGameUI->getInputEnabled() : TRUE;
+	// (Batch 48) While the in-game menu has the game paused the input is off
+	// and the value to go back to is the pause's (GameLogic::pauseGameInput):
+	// every save made through the menu had it off, and the loaded game took no
+	// input at all (no selection, no ESC, the control bar gone).
+	m_inputEnabled = TheGameLogic->m_pauseInput ? TheGameLogic->m_inputEnabledMemory : TheInGameUI ? TheInGameUI->getInputEnabled() : TRUE;
 	m_pathCells.clear();
 	for( Int layer = LAYER_GROUND; layer <= LAYER_LAST; ++layer )
 		for( Int x = pathfinder->m_extent.lo.x; x <= pathfinder->m_extent.hi.x; ++x )
@@ -1753,6 +1761,8 @@ void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< Unsig
 	x->xferBool( &m_fixedPathfinding );
 	x->xferBool( &m_forceCleanCells );
 	x->xferBool( &m_inputEnabled );
+	if( version < 7 && x->getXferMode() == XFER_LOAD )
+		m_inputEnabled = TRUE;	// the pause's, not the game's (collect; the menu offers no save during a cinematic)
 
 	count = (Int)m_objects.size();
 	x->xferInt( &count );

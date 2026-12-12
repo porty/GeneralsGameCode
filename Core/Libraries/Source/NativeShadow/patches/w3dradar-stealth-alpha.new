@@ -1,0 +1,3 @@
+				a = (UnsignedByte)(Int)( ((alphaScale - 1.0f) * (255.0f - minAlpha)) + minAlpha ); // native shadow: through Int, as VC6 (__ftol) and x86 convert; a negative float to a byte directly is undefined (arm64 gives 0)
+			else
+				a = (UnsignedByte)(Int)( (alphaScale * (255.0f - minAlpha)) + minAlpha );

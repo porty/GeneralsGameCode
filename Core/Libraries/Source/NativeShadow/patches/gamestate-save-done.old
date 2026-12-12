@@ -1,0 +1,4 @@
+	// close the file
+	xferSave.close();
+
+	return SaveResult( SC_OK, filename );

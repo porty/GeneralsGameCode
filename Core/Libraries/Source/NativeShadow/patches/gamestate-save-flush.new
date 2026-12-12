@@ -1,0 +1,1 @@
+		xferSaveData( &xferSave, which ); { extern Bool rtsNativeSaveFlush( XferSave & ); if( !rtsNativeSaveFlush( xferSave ) ) throw XFER_WRITE_ERROR; } // native shadow: the last, buffered write's failure too (XferSave::close ignores it: "Game saved" was shown)

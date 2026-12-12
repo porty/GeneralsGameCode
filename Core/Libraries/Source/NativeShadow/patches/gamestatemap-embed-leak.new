@@ -1,0 +1,3 @@
+	try { xfer->beginBlock(); // native shadow: the buffer freed when a write fails (a full disk: a map's size leaked a try)
+	xfer->xferUser( buffer, fileSize );
+	xfer->endBlock(); } catch( ... ) { delete [] buffer; throw; }

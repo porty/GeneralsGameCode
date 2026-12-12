@@ -1,0 +1,3 @@
+	xfer->beginBlock();
+	xfer->xferUser( buffer, fileSize );
+	xfer->endBlock();

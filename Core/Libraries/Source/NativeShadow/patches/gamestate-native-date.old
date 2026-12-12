@@ -1,0 +1,6 @@
+	char nativeDateBuffer[ DATE_BUFFER_SIZE ];
+	if (strftime(nativeDateBuffer, sizeof(nativeDateBuffer), "%x", &parts) == 0)
+		nativeDateBuffer[0] = '\0';
+	UnicodeString nativeDisplayDateBuffer;
+	nativeDisplayDateBuffer.translate(nativeDateBuffer);
+	return nativeDisplayDateBuffer;

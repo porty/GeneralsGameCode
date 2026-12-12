@@ -1,0 +1,2 @@
+			UnicodeString msg; msg.format( TheGameText->fetch("GUI:ErrorSavingGame"), getUnicodeSavePath(result.filename).str() ); MessageBoxOk( TheGameText->fetch("GUI:Error"), msg, nullptr ); // native shadow: the box of a failed write, with the path (the message said "Error" only, and nothing on the score screen)
+			break;

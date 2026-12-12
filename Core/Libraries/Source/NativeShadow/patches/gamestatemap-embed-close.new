@@ -1,0 +1,1 @@
+	FILE *fp = fopen( map.str(), "rb" ); struct NativeFile { FILE *&fp; ~NativeFile() { if( fp != nullptr ) fclose( fp ); } } nativeFile{ fp }; // native shadow: closed however this ends (a full disk: a descriptor leaked a try)

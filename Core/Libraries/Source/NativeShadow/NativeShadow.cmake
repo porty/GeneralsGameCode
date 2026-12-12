@@ -57,7 +57,15 @@
 #   <game>/.../Shadow/W3DVolumetricShadow.cpp  a shadow caster cast to HLodClass
 #                       only when it is one (batch 41b)
 #   GameEngine/.../ParticleSys.cpp  a save keeps a finished system whose slave
-#                       still runs (batch 48)
+#                       still runs (batch 48), however long the chain (48b)
+#   GameEngineDevice/.../W3DDisplay.cpp  draw ends for a halted game whose
+#                       script moves the camera (batch 48b)
+#   GameEngineDevice/.../W3DScorch.h, BaseHeightMap.cpp  the scorch marks for
+#                       the native save block (batch 48b)
+#   GameEngine/.../MapUtil.cpp  the user's map cache in the Maps folder (48b)
+#   <game>/.../RailroadGuideAIUpdate.cpp  trains loaded as they were (48b)
+#   <game>/.../SaveGame/GameState.cpp, GameStateMap.cpp  a save is whole or
+#                       not there (batches 48, 48b); and batch 46's state
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
 #   GameEngine/.../INI/INI.cpp  percentages and colors divided as VC6 (batch 44)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
@@ -242,6 +250,17 @@ rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
 # computes the same.
 rts_shadow_patch(w3dparticles BaseHeightMap.cpp 1 baseheightmap-height)
 rts_shadow_patch(w3dparticles BaseHeightMap.cpp 1 baseheightmap-normal)
+# The scorch marks in the native save block (batch 48b): nothing saved them.
+rts_shadow_append(w3dparticles BaseHeightMap.cpp baseheightmap-scorches)
+rts_shadow_dir(core_w3dclientinclude "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Include/W3DDevice/GameClient" "${rts_shadow_root}/core/GameEngineDeviceInclude/W3DDevice/GameClient")
+rts_shadow_patch(core_w3dclientinclude W3DScorch.h 1 w3dscorch-native-save-friend)
+list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Include|${rts_shadow_root}/core/GameEngineDeviceInclude")
+# W3DDisplay::draw (batch 48b): the loop that keeps moving a scripted camera
+# while its movement freezes the time also runs while the game is halted, when
+# the camera's time step is 0, and left it only for a game that was still
+# paused: one unpaused between two updates, or a network game that stalled,
+# drew for ever. (Upstream's, on Windows too.)
+rts_shadow_patch(w3dparticles W3DDisplay.cpp 1 w3ddisplay-halted-loop)
 # The detail level a new install is given (batch 41): an unknown chipset on
 # a GPU's OpenGL device and a CPU cpudetect does not class are mapped to
 # GameLOD.ini's presets, for the recommendation only (the append says why;
@@ -562,18 +581,26 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-load)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-partition-order)
  # (Batch 48, the save through the menus; NativeSaveFile.cpp.) A save is
- # written beside the one it replaces and renamed over it once it is whole on
- # the disk (a full disk left the old save cut short, and the last buffered
- # write's failure passed as "Game saved"); the lists' dates and times in the
- # user's locale, as Windows'. ScoreScreen.cpp: "Game saved" after a mission
- # only when it was.
- rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-part)
- rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-flush)
+ # written to a new file beside the one it replaces and takes its name once it
+ # is whole on the disk and closed (a full disk left the old save cut short,
+ # and the last buffered write's failure passed as "Game saved"); a new save
+ # takes no name that a folder or a link that leads nowhere has (batch 48b).
+ # The lists' dates and times in the user's locale, as Windows'.
+ # ScoreScreen.cpp: "Game saved" after a mission only when it was.
+ # GameStateMap.cpp: no file or buffer left open by a save or load that fails,
+ # and a scratch map cut short by a full disk fails the load.
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-open)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-failed)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-done)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-name)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-date)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-time)
  rts_shadow_patch(${game}_savegame GameStateMap.cpp 2 gamestatemap-embed-leak)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-embed-close)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-embed-closed)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-extract-close)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-extract-read)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-extract-closed)
  rts_shadow_dir(${game}_guimenus "${rts_shadow_game}/Source/GameClient/GUI/GUICallbacks/Menus" "${rts_shadow_root}/${game}/GameEngineMenus")
  rts_shadow_patch(${game}_guimenus ScoreScreen.cpp 1 scorescreen-mission-saved)
  rts_shadow_patch(${game}_object ExperienceTracker.cpp 1 side-experiencetracker)
@@ -592,6 +619,21 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_aiupdate DozerAIUpdate.cpp 1 side-state-machine)
  rts_shadow_patch(${game}_aiupdate WorkerAIUpdate.cpp 1 side-dozer-previous-task)
  rts_shadow_patch(${game}_aiupdate JetAIUpdate.cpp 1 side-jet-landing)
+ # Trains (batch 48b): the last car of a train loaded while its cars still stood
+ # on each other (a Zero Hour USA01 save from the first seconds) took its own
+ # locomotive for a trailer, and getPulled went round that ring for ever; a
+ # locomotive that had lost its cars got new ones at a load, and cars that had
+ # lost their locomotive stopped dead (each now knows its track's first
+ # waypoint, in the field the locomotive's own is saved in). Distances along a
+ # track wrap only while that gets anywhere, and a path into a ring the train
+ # does not start on ends.
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 2 railroad-hitch-track)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-hitch-search)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-load-no-new-cars)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-detached-track)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-wrap-conductor)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-wrap-position)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-track-end)
  rts_shadow_dir(${game}_scriptengine "${rts_shadow_game}/Source/GameLogic/ScriptEngine" "${rts_shadow_root}/${game}/GameLogicScriptEngine")
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 side-script-frame)
  rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 attackpriority-save-order)
@@ -965,6 +1007,12 @@ foreach(game zh generals)
 endforeach()
 rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient" "${rts_shadow_root}/core/GameEngineClient")
 rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
+# The user's map cache (batch 48b): written to "Maps/MapCache.ini", where the
+# next start reads it, not to a file named "Maps\MapCache.ini"; such a file
+# is removed, and so is a cache that could not be written whole.
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-separator)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-close)
+rts_shadow_append(core_gameclient MapUtil.cpp maputil-cache)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".
 rts_shadow_dir(core_pathfinderinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic/Pathfinder" "${rts_shadow_root}/core/GameEngineInclude/GameLogic/Pathfinder")
 rts_shadow_patch(core_pathfinderinclude PathfindCell.h 1 pathfindcell-native-save-friend)
@@ -986,6 +1034,8 @@ rts_shadow_patch(core_guicallbacks SaveLoadFeedback.cpp 1 saveload-feedback-open
 # ParticleSys.cpp (batch 48): a save made while a finished particle system waits
 # for its slave (any vehicle explosion whose flames outlast the smoke) left the
 # master out but kept the slave that names it; no load of that save succeeded.
+# Batch 48b: every system a saved one leads to by master or slave, so a chain
+# of any length (retail data has pairs only).
 rts_shadow_dir(core_clientsystem "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/System" "${rts_shadow_root}/core/GameEngineClientSystem")
 rts_shadow_patch(core_clientsystem ParticleSys.cpp 1 particlesys-save-waiting-master)
 rts_shadow_dir(core_common "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common" "${rts_shadow_root}/core/GameEngineCommon")

@@ -1,2 +1,2 @@
-		xferSave.close(); { extern Bool rtsNativeSaveReplace( const AsciiString &, const AsciiString &, Bool ); rtsNativeSaveReplace( filepath, savedPath, FALSE ); } // native shadow: what was written is removed
+		{ extern Bool rtsNativeSaveClose( XferSave &, Bool ); rtsNativeSaveClose( xferSave, FALSE ); } // native shadow: what was written is removed
 		return SaveResult( SC_ERROR, filename );

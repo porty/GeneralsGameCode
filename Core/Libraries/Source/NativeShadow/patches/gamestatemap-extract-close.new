@@ -1,0 +1,1 @@
+	FILE *fp = fopen( mapToSave.str(), "w+b" ); struct NativeFile { FILE *&fp; ~NativeFile() { if( fp != nullptr ) fclose( fp ); } } nativeFile{ fp }; // native shadow: closed however this ends (a damaged save, a full disk)

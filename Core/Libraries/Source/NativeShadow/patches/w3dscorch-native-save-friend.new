@@ -1,0 +1,4 @@
+private: friend struct NativeScorchAccess; // native shadow: the marks, for a save (baseheightmap-scorches)
+	typedef struct
+	{
+		Vector3 location;

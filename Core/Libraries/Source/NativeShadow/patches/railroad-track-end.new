@@ -1,0 +1,3 @@
+		if ( scanner != anchorWaypoint ) { size_t nativeWaypoints = 1; for( Waypoint *any = TheTerrainLogic->getFirstWaypoint(); any != nullptr && nativeWaypoints < track->size(); any = any->getNext() ) ++nativeWaypoints; if( track->size() > nativeWaypoints ) break; } else // native shadow: a path that leads into a ring the train does not start on was followed for ever
+		{
+			m_track->m_isLooping = TRUE;

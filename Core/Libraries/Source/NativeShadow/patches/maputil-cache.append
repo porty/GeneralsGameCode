@@ -1,0 +1,19 @@
+
+// native shadow (batch 48b): the map cache earlier native builds wrote as a file named
+// "Maps\MapCache.ini" in the user's data folder. Only such a file is removed: a regular one
+// that begins as writeCacheINI begins it.
+void rtsNativeRemoveMisnamedMapCache( const AsciiString &mapDir, const char *cacheName )
+{
+	AsciiString path = mapDir;
+	path.concat( '\\' );
+	path.concat( cacheName );
+	FILE *fp = fopen( path.str(), "rb" );
+	if( fp == nullptr )
+		return;
+	static const char start[] = "; FILE: ";
+	char text[ sizeof( start ) ] = "";
+	const Bool ours = fread( text, 1, sizeof( start ) - 1, fp ) == sizeof( start ) - 1 && strcmp( text, start ) == 0;
+	fclose( fp );
+	if( ours )
+		remove( path.str() );
+}

@@ -1,0 +1,4 @@
+	AsciiString filepath = mapDir;
+	filepath.concat('/'); // native shadow: fopen's own separator (with '\\' the cache was a file named "Maps\MapCache.ini" beside the folder, which no start read)
+	{ extern void rtsNativeRemoveMisnamedMapCache( const AsciiString &, const char * ); rtsNativeRemoveMisnamedMapCache( mapDir, m_mapCacheName ); } // native shadow: and that file goes (batch 48b)
+	TheFileSystem->createDirectory(mapDir);

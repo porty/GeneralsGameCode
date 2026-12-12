@@ -1,0 +1,4 @@
+	fclose(fp);
+}
+
+void MapCache::updateCache()

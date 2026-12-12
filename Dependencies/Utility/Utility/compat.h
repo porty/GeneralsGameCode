@@ -61,22 +61,15 @@
 
 // DeleteFile: nonzero when the file was removed, as the Win32 call. A '\\' of
 // the engine's paths is a separator here (batch 48: a kept replay could be
-// neither deleted nor overwritten, "Replays\\NAME.rep").
-#include <errno.h>
+// neither deleted nor overwritten, "Replays\\NAME.rep"). A folder is refused,
+// an empty one too (unlink, not remove: batch 48b).
+#include "native_path.h"
 #include <stdio.h>
+#include <unistd.h>
 inline int DeleteFile(const char *path)
 {
-	char native[4096];
-	size_t i = 0;
-	for (; path[i] != '\0' && i + 1 < sizeof(native); ++i)
-		native[i] = path[i] == '\\' ? '/' : path[i];
-	native[i] = '\0';
-	if (path[i] != '\0')
-	{
-		errno = ENAMETOOLONG;
-		return 0;
-	}
-	return remove(native) == 0;
+	const RtsNativePath native(path);
+	return native.fits && unlink(native.path) == 0;
 }
 
 // OutputDebugString

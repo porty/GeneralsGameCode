@@ -1,0 +1,4 @@
+	AsciiString filepath = mapDir;
+	filepath.concat('\\');
+
+	TheFileSystem->createDirectory(mapDir);

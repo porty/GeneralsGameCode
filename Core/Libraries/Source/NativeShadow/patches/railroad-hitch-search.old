@@ -1,0 +1,6 @@
+	else
+		closeCarriage = ThePartitionManager->getClosestObject( &myHitchLoc, maxRadius, FROM_CENTER_2D, filters);
+
+
+	if ( closeCarriage )
+	{

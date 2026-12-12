@@ -1,0 +1,2 @@
+	// close the new file
+	const Bool nativeWritten = fclose( fp ) == 0; fp = nullptr; if( !nativeWritten ) { delete [] buffer; throw SC_INVALID_DATA; } // native shadow: the last, buffered write's failure too: a map cut short was loaded

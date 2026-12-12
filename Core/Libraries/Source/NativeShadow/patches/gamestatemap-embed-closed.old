@@ -1,0 +1,2 @@
+	// close the file
+	fclose( fp );

@@ -1,0 +1,1 @@
+		if (TheScriptEngine->isTimeFrozenDebug() || TheScriptEngine->isTimeFrozenScript() || TheGameLogic->isGamePaused() || TheFramePacer->isGameHalted()) // native shadow: halted (a pause that ended since the last update, a network stall), the camera's time step is 0: the movement never finished, nor did this loop

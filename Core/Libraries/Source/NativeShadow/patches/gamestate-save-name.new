@@ -1,0 +1,1 @@
+			extern Bool rtsNativeSaveNameTaken( const AsciiString & ); if( !rtsNativeSaveNameTaken( fullPath ) ) // native shadow: a folder's or a broken link's name is taken too

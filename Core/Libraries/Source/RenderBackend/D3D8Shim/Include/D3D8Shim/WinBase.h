@@ -21,12 +21,13 @@
 // here, inline, with their Windows semantics (lstrcpyn copies at most
 // MAXLENGTH - 1 characters and always terminates; lstrcmpi compares without
 // case; GetFileAttributes answers INVALID_FILE_ATTRIBUTES for a missing
-// path). Paths are passed through as given (the engine's own file layer maps
-// separators; these are the renderer's few direct calls).
+// path). A '\\' in a path is a separator (batch 48b: Utility/native_path.h), as
+// the engine's own file layer has it; these are the renderer's few direct calls.
 
 #pragma once
 
 #include "D3D8Shim/Win32.h"
+#include "Utility/native_path.h"
 
 #include <cctype>
 #include <cmath>
@@ -80,10 +81,11 @@ inline int MulDiv(int number, int numerator, int denominator)
 inline DWORD GetFileAttributesA(LPCSTR path)
 {
 	struct stat st;
-	if (!path || stat(path, &st) != 0)
+	const RtsNativePath native(path);
+	if (!path || !native.fits || stat(native.path, &st) != 0)
 		return INVALID_FILE_ATTRIBUTES;
 	DWORD attributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : 0;
-	if (access(path, W_OK) != 0)
+	if (access(native.path, W_OK) != 0)
 		attributes |= FILE_ATTRIBUTE_READONLY;
 	return attributes ? attributes : FILE_ATTRIBUTE_NORMAL;
 }
@@ -183,7 +185,8 @@ typedef struct _SECURITY_ATTRIBUTES *LPSECURITY_ATTRIBUTES;
 typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID parameter);
 inline BOOL CreateDirectoryA(LPCSTR path, LPSECURITY_ATTRIBUTES)
 {
-	return path && mkdir(path, 0777) == 0 ? TRUE : FALSE;
+	const RtsNativePath native(path);
+	return path && native.fits && mkdir(native.path, 0777) == 0 ? TRUE : FALSE;
 }
 #define CreateDirectory CreateDirectoryA
 HANDLE CreateThread(LPSECURITY_ATTRIBUTES attributes, SIZE_T stackSize, LPTHREAD_START_ROUTINE start, LPVOID parameter,

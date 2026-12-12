@@ -1,0 +1,40 @@
+
+// native shadow (batch 48b): the scorch marks the game's explosions left, for the native save block
+// (Common/System/SaveGame/NativeSaveState.cpp, rtsNativeGetScorches): x, y, z, radius and type each,
+// oldest first. Given back in that order through addScorch, every mark is kept: one that was a duplicate
+// of an older one was never added.
+extern Bool (*rtsNativeGetScorches)( std::vector< Real > *values );
+extern Bool (*rtsNativeSetScorches)( const std::vector< Real > &values );
+
+struct NativeScorchAccess : public BaseHeightMapRenderObjClass
+{
+	static W3DScorch *marks()
+	{
+		W3DScorchInterface *BaseHeightMapRenderObjClass::*scorches = &NativeScorchAccess::m_scorches;
+		return TheTerrainRenderObject ? dynamic_cast< W3DScorch * >( TheTerrainRenderObject->*scorches ) : nullptr;
+	}
+	static Bool get( std::vector< Real > *values )
+	{
+		const W3DScorch *from = marks();
+		if( from == nullptr )
+			return FALSE;
+		for( const W3DScorch::TScorch &s : from->m_scorches )
+		{
+			const Real one[] = { s.location.X, s.location.Y, s.location.Z, s.radius, Real( s.scorchType ) };
+			values->insert( values->end(), one, one + 5 );
+		}
+		return TRUE;
+	}
+	static Bool set( const std::vector< Real > &values )
+	{
+		W3DScorch *to = marks();
+		if( to == nullptr )
+			return FALSE;
+		to->clearAllScorches();
+		for( size_t i = 0; i + 5 <= values.size(); i += 5 )
+			to->addScorch( Vector3( values[ i ], values[ i + 1 ], values[ i + 2 ] ), values[ i + 3 ], Scorches( Int( values[ i + 4 ] ) ) );
+		return TRUE;
+	}
+	static Bool registered;
+};
+Bool NativeScorchAccess::registered = ( rtsNativeGetScorches = &NativeScorchAccess::get, rtsNativeSetScorches = &NativeScorchAccess::set, TRUE );

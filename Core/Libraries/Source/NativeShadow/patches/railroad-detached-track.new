@@ -1,0 +1,3 @@
+	m_trackDataLoaded = FALSE; if( m_hasEverBeenHitched && m_anchorWaypointID != INVALID_WAYPOINT_ID ) loadTrackData(); // native shadow: cars without their locomotive stopped dead (one that is there gives them its track: railroad-hitch-track)
+
+

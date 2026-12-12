@@ -1,0 +1,4 @@
+private:
+	typedef struct
+	{
+		Vector3 location;

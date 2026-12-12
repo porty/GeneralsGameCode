@@ -1,0 +1,3 @@
+		while ( (conductorPullInfo.trackDistance > m_track->m_length) && m_track->m_isLooping && conductorPullInfo.trackDistance - m_track->m_length < conductorPullInfo.trackDistance) // native shadow: while it gets anywhere (a track of no length, a distance from a bad save)
+			conductorPullInfo.trackDistance -= m_track->m_length;
+		while ( (conductorPullInfo.trackDistance < 0.0f ) && m_track->m_isLooping && conductorPullInfo.trackDistance + m_track->m_length > conductorPullInfo.trackDistance)

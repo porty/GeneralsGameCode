@@ -1,0 +1,1 @@
+		{ extern void rtsNativeSaveOpen( XferSave &, const AsciiString & ); rtsNativeSaveOpen( xferSave, filepath ); } // native shadow: written to a new file beside the save, which takes its place once whole (NativeSaveFile.cpp): a save that failed (a full disk) cut the one that was there short

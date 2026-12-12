@@ -1,0 +1,5 @@
+		while ( actualDistance < 0.0f )
+		{
+			actualDistance += length;
+		}
+		while ( actualDistance > length )

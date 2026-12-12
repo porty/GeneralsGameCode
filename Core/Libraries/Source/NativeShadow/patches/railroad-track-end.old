@@ -1,0 +1,3 @@
+		if ( scanner == anchorWaypoint )
+		{
+			m_track->m_isLooping = TRUE;

@@ -1,0 +1,5 @@
+		while ( actualDistance < 0.0f && actualDistance + length > actualDistance ) // native shadow: while it gets anywhere, as in update
+		{
+			actualDistance += length;
+		}
+		while ( actualDistance > length && actualDistance - length < actualDistance )

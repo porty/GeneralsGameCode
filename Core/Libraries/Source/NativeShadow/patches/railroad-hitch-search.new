@@ -1,0 +1,6 @@
+	else if( !nativeLoaded ) // native shadow: a loaded train's last car stays the last (it took its own locomotive, when the cars still stood on each other: a ring, and getPulled never came back)
+		closeCarriage = ThePartitionManager->getClosestObject( &myHitchLoc, maxRadius, FROM_CENTER_2D, filters);
+
+	Int nativeCars = 0; for( Object *next = closeCarriage; nativeCars++ < 10000 && next != nullptr; ) { static NameKeyType nativeKey = NAMEKEY("RailroadBehavior"); const RailroadBehavior *rb = (const RailroadBehavior*)next->findUpdateModule(nativeKey); next = rb ? TheGameLogic->findObjectByID( rb->m_trailerID ) : nullptr; if( next == self ) { closeCarriage = nullptr; m_trailerID = INVALID_ID; break; } } // native shadow: no ring of cars in any other way
+	if ( closeCarriage )
+	{

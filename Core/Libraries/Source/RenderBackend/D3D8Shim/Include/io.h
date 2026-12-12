@@ -22,9 +22,15 @@
 
 #pragma once
 
+#include "Utility/native_path.h"
 #include <fcntl.h>
 #include <unistd.h>
 
 /// _access(PATH, MODE): 0 when PATH exists (MODE 0) or allows MODE (2
-/// write, 4 read, 6 both: the POSIX W_OK / R_OK bits), else -1.
-inline int _access(const char *path, int mode) { return access(path, mode & (R_OK | W_OK)); }
+/// write, 4 read, 6 both: the POSIX W_OK / R_OK bits), else -1. A '\\' is a
+/// separator.
+inline int _access(const char *path, int mode)
+{
+	const RtsNativePath native(path);
+	return native.fits ? access(native.path, mode & (R_OK | W_OK)) : -1;
+}

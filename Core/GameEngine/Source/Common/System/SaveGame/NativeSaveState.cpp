@@ -200,6 +200,14 @@
 // layout: whether the user's input is enabled is the game's, not the paused
 // menu's (collect). An older block's is ignored: enabled.
 //
+// Batch 48b, block version 8: the scorch marks the game's explosions left on
+// the ground (W3DScorch; not the map's own): no engine block holds them, and
+// they were gone after a load. They are the W3D terrain's, drawn only (no
+// logic reads them), reached through the functions it registers
+// (NativeShadow's baseheightmap-scorches); an engine without it (headless)
+// writes a count of -1, which a load takes for "not known" and changes
+// nothing, as an older block's.
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -254,6 +262,12 @@ void rtsNativeGetVictoryState( Int players[ MAX_PLAYER_COUNT ], Bool defeated[ M
 	Bool *localDefeated, Bool *singleAlliance, UnsignedInt *endFrame );
 Bool rtsNativeSetVictoryState( const Int players[ MAX_PLAYER_COUNT ], const Bool defeated[ MAX_PLAYER_COUNT ], const Bool victorious[ MAX_PLAYER_COUNT ],
 	Bool localDefeated, Bool singleAlliance, UnsignedInt endFrame );
+
+// The terrain's scorch marks, oldest first: five values each (x, y, z, radius,
+// type). Null without a W3D client; BaseHeightMap.cpp (NativeShadow's
+// baseheightmap-scorches append) sets them. FALSE: there is no terrain.
+Bool (*rtsNativeGetScorches)( std::vector< Real > *values ) = nullptr;
+Bool (*rtsNativeSetScorches)( const std::vector< Real > &values ) = nullptr;
 
 // RandomValue.cpp (NativeShadow's randomvalue append): the logic generator's
 // six seeds and its base seed.
@@ -398,7 +412,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 7;
+	const XferVersion kBlockVersion = 8;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -823,7 +837,7 @@ class NativeSaveState : public Snapshot
 public:
 	NativeSaveState() : m_loaded( FALSE ), m_partitionPending( FALSE ), m_zonesNextFrame( 0 ), m_mapCells( 0 ), m_fixedPathfinding( FALSE ), m_forceCleanCells( FALSE ), m_inputEnabled( TRUE ),
 		m_hasV2( FALSE ), m_ignoreObstacleID( INVALID_ID ), m_zonesSaved( FALSE ), m_zoneMax( 0 ), m_zoneTables( FALSE ), m_zoneBlocksX( 0 ), m_zoneBlocksY( 0 ),
-		m_hasV3( FALSE ), m_nextFormationID( 0 ), m_hasV4( FALSE ), m_victoryLocalDefeated( FALSE ), m_victorySingleAlliance( FALSE ), m_victoryEndFrame( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
+		m_hasV3( FALSE ), m_nextFormationID( 0 ), m_hasV4( FALSE ), m_scorchCount( -1 ), m_victoryLocalDefeated( FALSE ), m_victorySingleAlliance( FALSE ), m_victoryEndFrame( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
 
 	virtual void crc( Xfer *xfer ) override {}
 	virtual void xfer( Xfer *xfer ) override;
@@ -1057,6 +1071,13 @@ private:
 	void collectV4();
 	void xferV4( Xfer *x );
 	void restoreV4();
+
+	enum { SCORCH_VALUES = 5 };
+	Int m_scorchCount;	///< the terrain's scorch marks, -1 when not known (an older block, no W3D terrain)
+	std::vector< Real > m_scorches;	///< SCORCH_VALUES each
+	void collectV8();
+	void xferV8( Xfer *x );
+	void restoreV8();
 	static void getConditionParams( const std::vector< Condition * > &conditions, std::vector< Parameter * > *params );
 };
 
@@ -1644,6 +1665,7 @@ void NativeSaveState::collect()
 	collectV2();
 	collectV3();
 	collectV4();
+	collectV8();
 }
 
 // The block's contents after its version byte: the side channel (saved: SIDE;
@@ -1958,6 +1980,8 @@ void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< Unsig
 		xferV3( x );
 	if( version >= 4 )
 		xferV4( x );
+	if( version >= 8 )
+		xferV8( x );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -2149,6 +2173,7 @@ void NativeSaveState::loadPostProcess()
 		restoreV3();
 	if( m_hasV4 )
 		restoreV4();
+	restoreV8();
 
 	// The counters: never below an ID in use (objects the load made keep theirs).
 	ObjectID nextObjectID = m_objectIDCounter;
@@ -2609,6 +2634,8 @@ void NativeSaveState::clear()
 	m_thingCaches.clear();
 	m_conditionParams.clear();
 	m_hasV4 = FALSE;
+	m_scorchCount = -1;
+	m_scorches.clear();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -3195,4 +3222,35 @@ void NativeSaveState::restoreV4()
 	if( !rtsNativeSetVictoryState( m_victoryPlayers, m_victoryDefeated, m_victoryVictorious,
 			m_victoryLocalDefeated, m_victorySingleAlliance, m_victoryEndFrame ) )
 		loadProblem( "the victory conditions' players are not the saved ones" );
+}
+
+// ------------------------------------------------------------------------------------------------
+// Version 8 (batch 48b; versions 5 to 7 changed the side channel only)
+// ------------------------------------------------------------------------------------------------
+
+void NativeSaveState::collectV8()
+{
+	m_scorches.clear();
+	m_scorchCount = rtsNativeGetScorches && rtsNativeGetScorches( &m_scorches ) ? (Int)( m_scorches.size() / SCORCH_VALUES ) : -1;
+}
+
+void NativeSaveState::xferV8( Xfer *x )
+{
+	x->xferInt( &m_scorchCount );
+	if( m_scorchCount != -1 )
+		checkCount( x, m_scorchCount, SCORCH_VALUES * sizeof( Real ) );
+	m_scorches.resize( m_scorchCount > 0 ? (size_t)m_scorchCount * SCORCH_VALUES : 0 );
+	for( size_t i = 0; i < m_scorches.size(); ++i )
+	{
+		x->xferReal( &m_scorches[ i ] );
+		// (Also refuses a NaN. The vertices drawn are the terrain's under the mark.)
+		if( !( m_scorches[ i ] > -1.0e6f && m_scorches[ i ] < 1.0e6f ) )
+			throw SC_INVALID_DATA;
+	}
+}
+
+void NativeSaveState::restoreV8()
+{
+	if( m_scorchCount >= 0 && rtsNativeSetScorches )
+		rtsNativeSetScorches( m_scorches );
 }

@@ -1,0 +1,2 @@
+	// read map file
+	try { xfer->xferUser( buffer, dataSize ); } catch( ... ) { delete [] buffer; throw; } // native shadow: as embedInUseMap

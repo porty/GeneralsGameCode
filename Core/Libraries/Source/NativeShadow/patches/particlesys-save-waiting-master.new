@@ -1,5 +1,11 @@
-			// native shadow: but a destroyed system that waits for its slave (update's "Delay destruction": the
-			// slave is not destroyed and names its master, and a load without the master fails); loaded, its
-			// lifetime is over and update destroys it again.
-			const Bool waitsForSlave = system->isDestroyed() && system->getSlave() != nullptr && !system->getSlave()->isDestroyed();
-			if( (system->isDestroyed() == TRUE && !waitsForSlave) || system->isSaveable() == FALSE )	{
+			// native shadow: but a system whose master or slave is saved, at any remove. A load refuses a save whose
+			// systems name one that is not in it, and a destroyed system stays until its slave is gone (update's
+			// "Delay destruction"; batch 48: a vehicle's explosion, its smoke over and its flames still there).
+			// Loaded, its lifetime is over, and update destroys it again. (Batch 48b: a chain of any length.)
+			Bool saved = system->isDestroyed() == FALSE && system->isSaveable();
+			Int links = 0;
+			for( ParticleSystem *master = system->getMaster(); !saved && master != nullptr && links < 1000; master = master->getMaster(), ++links )
+				saved = master->isDestroyed() == FALSE && master->isSaveable();
+			for( ParticleSystem *slave = system->getSlave(); !saved && slave != nullptr && links < 1000; slave = slave->getSlave(), ++links )
+				saved = slave->isDestroyed() == FALSE && slave->isSaveable();
+			if( !saved )	{

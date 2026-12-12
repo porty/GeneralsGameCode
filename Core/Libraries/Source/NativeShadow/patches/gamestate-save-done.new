@@ -1,4 +1,4 @@
 	// close the file
-	xferSave.close(); { extern Bool rtsNativeSaveReplace( const AsciiString &, const AsciiString &, Bool ); if( !rtsNativeSaveReplace( filepath, savedPath, TRUE ) ) return SaveResult( SC_ERROR, filename ); } // native shadow: the save takes its name
+	{ extern Bool rtsNativeSaveClose( XferSave &, Bool ); if( !rtsNativeSaveClose( xferSave, TRUE ) ) return SaveResult( SC_ERROR, filename ); } // native shadow: whole on the disk and closed, it takes the save's name (XferSave::close ignores a failure: "Game saved" was shown)
 
 	return SaveResult( SC_OK, filename );

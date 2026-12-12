@@ -1,1 +1,0 @@
-	AsciiString filepath = getFilePathInSaveDirectory(filename); const AsciiString savedPath = filepath; { extern AsciiString rtsNativeSavePartPath( const AsciiString & ); filepath = rtsNativeSavePartPath( savedPath ); } // native shadow: written beside the save and renamed over it once whole (NativeSaveFile.cpp): a save that failed (a full disk) cut the one that was there short

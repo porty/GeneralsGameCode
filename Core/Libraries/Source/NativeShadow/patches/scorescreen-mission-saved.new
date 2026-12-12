@@ -1,0 +1,2 @@
+			const SaveResult missionSaved = TheGameState->missionSave(); presentSaveResult( missionSaved ); // native shadow: "Game saved" only when it is
+			if(staticTextGameSaved && missionSaved.saveCode == SC_OK)

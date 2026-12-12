@@ -1,0 +1,5 @@
+	// native shadow: in the user's locale (NativeSaveFile.cpp; strftime's, in
+	// the C locale the process runs in, was the US form for everyone)
+	extern UnicodeString rtsNativeDateText( const struct tm & );
+	return rtsNativeDateText( parts );
+

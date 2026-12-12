@@ -1,0 +1,2 @@
+			presentSaveResult( TheGameState->missionSave() );
+			if(staticTextGameSaved)

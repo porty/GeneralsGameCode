@@ -59,9 +59,25 @@
 #define VK_RETURN 0x0D
 #endif
 
-// DeleteFile: nonzero when the file was removed, as the Win32 call.
+// DeleteFile: nonzero when the file was removed, as the Win32 call. A '\\' of
+// the engine's paths is a separator here (batch 48: a kept replay could be
+// neither deleted nor overwritten, "Replays\\NAME.rep").
+#include <errno.h>
 #include <stdio.h>
-inline int DeleteFile(const char *path) { return remove(path) == 0; }
+inline int DeleteFile(const char *path)
+{
+	char native[4096];
+	size_t i = 0;
+	for (; path[i] != '\0' && i + 1 < sizeof(native); ++i)
+		native[i] = path[i] == '\\' ? '/' : path[i];
+	native[i] = '\0';
+	if (path[i] != '\0')
+	{
+		errno = ENAMETOOLONG;
+		return 0;
+	}
+	return remove(native) == 0;
+}
 
 // OutputDebugString
 #ifndef OutputDebugString

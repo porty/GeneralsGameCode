@@ -1204,6 +1204,9 @@ if(NOT WIN32)
     # The save game's native block (batch 46), which NativeShadow's GameState.cpp
     # registers; a Windows build skips the block when it loads a native save.
     target_sources(corei_gameengine_private INTERFACE Source/Common/System/SaveGame/NativeSaveState.cpp)
+    # The save's file written whole or not at all, the lists' dates in the
+    # user's locale (batch 48), called by NativeShadow's GameState.cpp.
+    target_sources(corei_gameengine_private INTERFACE Source/Common/System/SaveGame/NativeSaveFile.cpp)
 endif()
 
 target_include_directories(corei_gameengine_private INTERFACE

@@ -1,0 +1,5 @@
+	// native shadow: the user's locale's 12 or 24 hour form, as Windows'
+	// GetTimeFormatW( LOCALE_USER_DEFAULT ) (NativeSaveFile.cpp)
+	extern UnicodeString rtsNativeTimeText( const struct tm & );
+	return rtsNativeTimeText( parts );
+

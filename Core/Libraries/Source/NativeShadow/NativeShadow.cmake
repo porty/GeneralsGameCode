@@ -50,11 +50,14 @@
 #                       (batch 42: w3dnative::createVideoPlayer)
 #   GameEngine/.../GameMemoryNull.cpp  the nothrow forms of operator new/delete
 #   GameEngineDevice/.../W3DParticleSys.cpp  a particle's angle to uint8 through Int
+#   GameEngineDevice/.../W3DRadar.cpp  a stealthed unit's dot, the same (batch 48)
 #   GameEngineDevice/.../W3DScreenshot.cpp  the Screenshots folder's separator
 #   GameEngineDevice/.../W3DShaderManager.cpp  the detail level's chipset and
 #                       CPU classes and its clock (testMinimumRequirements)
 #   <game>/.../Shadow/W3DVolumetricShadow.cpp  a shadow caster cast to HLodClass
 #                       only when it is one (batch 41b)
+#   GameEngine/.../ParticleSys.cpp  a save keeps a finished system whose slave
+#                       still runs (batch 48)
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
 #   GameEngine/.../INI/INI.cpp  percentages and colors divided as VC6 (batch 44)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
@@ -220,6 +223,10 @@ rts_shadow_append(gamememory LocalFile.cpp localfile)
 # int); through Int it is VC6's and x86's value on every target.
 rts_shadow_dir(w3dparticles "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/GameClient" "${rts_shadow_root}/core/device/W3DDevice/GameClient")
 rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
+# A stealthed unit's blinking radar dot (batch 48; two copies of the text): a
+# negative float to a byte, undefined as above.
+rts_shadow_dir(w3dradar "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/Common/System" "${rts_shadow_root}/core/device/W3DDevice/Common/System")
+rts_shadow_patch(w3dradar W3DRadar.cpp 2 w3dradar-stealth-alpha)
 # The screenshot's folder (batch 38b): W3DScreenshot.cpp appends
 # "Screenshots\\" to the user data directory; natively that made a folder
 # named "Screenshots\\" and wrote the file as "Screenshots\\sshot_...png"
@@ -554,6 +561,21 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-save)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-load)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-partition-order)
+ # (Batch 48, the save through the menus; NativeSaveFile.cpp.) A save is
+ # written beside the one it replaces and renamed over it once it is whole on
+ # the disk (a full disk left the old save cut short, and the last buffered
+ # write's failure passed as "Game saved"); the lists' dates and times in the
+ # user's locale, as Windows'. ScoreScreen.cpp: "Game saved" after a mission
+ # only when it was.
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-part)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-flush)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-failed)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-save-done)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-date)
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-time)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 2 gamestatemap-embed-leak)
+ rts_shadow_dir(${game}_guimenus "${rts_shadow_game}/Source/GameClient/GUI/GUICallbacks/Menus" "${rts_shadow_root}/${game}/GameEngineMenus")
+ rts_shadow_patch(${game}_guimenus ScoreScreen.cpp 1 scorescreen-mission-saved)
  rts_shadow_patch(${game}_object ExperienceTracker.cpp 1 side-experiencetracker)
  rts_shadow_patch(${game}_object FiringTracker.cpp 1 side-firingtracker)
  rts_shadow_patch(${game}_object WeaponSet.cpp 1 side-weaponset-pitch)
@@ -956,6 +978,16 @@ rts_shadow_patch(core_pathfinderinclude PathfindConstants.h 1 pathfind-cell-size
 rts_shadow_dir(core_logicinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic" "${rts_shadow_root}/core/GameEngineInclude/GameLogic")
 rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
 list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
+# SaveLoadFeedback.cpp (batch 48): a save whose file cannot be opened gets the
+# error box with its path that a failed write gets (the message said "Error"
+# only, and the score screen shows no messages).
+rts_shadow_dir(core_guicallbacks "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/GUI/GUICallbacks" "${rts_shadow_root}/core/GameEngineGUICallbacks")
+rts_shadow_patch(core_guicallbacks SaveLoadFeedback.cpp 1 saveload-feedback-open)
+# ParticleSys.cpp (batch 48): a save made while a finished particle system waits
+# for its slave (any vehicle explosion whose flames outlast the smoke) left the
+# master out but kept the slave that names it; no load of that save succeeded.
+rts_shadow_dir(core_clientsystem "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameClient/System" "${rts_shadow_root}/core/GameEngineClientSystem")
+rts_shadow_patch(core_clientsystem ParticleSys.cpp 1 particlesys-save-waiting-master)
 rts_shadow_dir(core_common "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common" "${rts_shadow_root}/core/GameEngineCommon")
 rts_shadow_append(core_common RandomValue.cpp randomvalue)
 # Batch 47: BezFwdIterator::start's forward differences as VC6 compiles them

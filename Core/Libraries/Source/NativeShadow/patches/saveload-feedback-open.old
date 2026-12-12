@@ -1,0 +1,2 @@
+			TheInGameUI->message( "GUI:Error" );
+			break;

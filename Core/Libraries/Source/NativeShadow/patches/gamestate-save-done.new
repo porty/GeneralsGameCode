@@ -1,0 +1,4 @@
+	// close the file
+	xferSave.close(); { extern Bool rtsNativeSaveReplace( const AsciiString &, const AsciiString &, Bool ); if( !rtsNativeSaveReplace( filepath, savedPath, TRUE ) ) return SaveResult( SC_ERROR, filename ); } // native shadow: the save takes its name
+
+	return SaveResult( SC_OK, filename );

@@ -27,8 +27,10 @@
 # guardnp): Raptors and MiGs, Gattling tanks, Missile Defenders and Raptors
 # guarding a tank against flying units only, with tanks and infantry going by
 # and a Comanche coming; Rangers and Crusaders guarding without pursuit while
-# BattleMasters and Humvees cross the guard area on a move order. 282 Zero
-# Hour, 216 Generals (no Zero Hour-only units).
+# BattleMasters and Humvees cross the guard area on a move order. Batch 47b's
+# (badmode): a guard command whose mode argument is no guard mode (guardbad,
+# guardobjbad: 7), which the game plays as a normal guard and which made every
+# later save fail. 283 Zero Hour, 217 Generals (no Zero Hour-only units).
 zh sc-zh-garr-200 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 600 --save-at 200 --second-save-after 150 --saveload-script '50 make neutral GermanTownHall l0 220;52 make local AmericaInfantryRanger 150 0 8;60 garrison #1-8'
 zh sc-zh-garr-330 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 730 --save-at 330 --second-save-after 150 --saveload-script '50 make neutral GermanTownHall l0 220;52 make local AmericaInfantryRanger 150 0 8;60 garrison #1-8'
 zh sc-zh-garrevac-405 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 805 --save-at 405 --second-save-after 150 --saveload-script '50 make neutral GermanTownHall l0 220;52 make local AmericaInfantryRanger 150 0 8;60 garrison #1-8;400 evac #0'
@@ -496,6 +498,7 @@ zh sc-zh-nprangers-210 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 6
 zh sc-zh-nprangers-330 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 730 --save-at 330 --second-save-after 150 --saveload-script '50 make local AmericaInfantryRanger 150 0 6;60 guardnp #0-5 250 0;50 make enemy ChinaTankBattleMaster l250 250 2;100 move #6-7 l250 -500'
 zh sc-zh-nphumvee-240 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 640 --save-at 240 --second-save-after 150 --saveload-script '50 make local AmericaTankCrusader 150 0 2;60 guardnp #0-1 250 0;50 make enemy AmericaVehicleHumvee l250 300 3;100 move #2-4 l250 -600'
 zh sc-zh-nphumvee-390 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 790 --save-at 390 --second-save-after 150 --saveload-script '50 make local AmericaTankCrusader 150 0 2;60 guardnp #0-1 250 0;50 make enemy AmericaVehicleHumvee l250 300 3;100 move #2-4 l250 -600'
+zh sc-zh-badmode-200 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 600 --save-at 200 --second-save-after 150 --saveload-script '50 make local AmericaInfantryRanger 150 0 4;50 make local AmericaTankCrusader 200 60 2;60 guardbad #0-3 250 0;60 guardobjbad #5 #4;50 make enemy ChinaTankBattleMaster l650 0 3;100 attackmove #6-8 l250 0'
 generals form-gen-100 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 500 --save-at 100 --second-save-after 100 --saveload-script '50 make local AmericaTankCrusader 150 0 3;52 make local AmericaTankCrusader 150 150 3;60 formation #0-2;160 formation #3-5;170 groupmove #3-5 450 0;171 groupmove #0-2 450 150'
 generals sc-gen-hijackemp-800 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 1100 --save-at 800 --second-save-after 150 --saveload-script '50 make enemy ChinaCommandCenter 250 0;55 make enemy AmericaTankCrusader l300 450;62 power #0 SuperweaponEMPPulse l300 450;650 make local GLAInfantryHijacker l315 450;651 enter #2 #1;850 move #1 200 300'
 generals sc-gen-btruckmove-200 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 600 --save-at 200 --second-save-after 150 --saveload-script '50 make local GLAVehicleBombTruck 150 0;50 make enemy ChinaTankBattleMaster l200 100;60 powerobj #0 SpecialAbilityDisguiseAsVehicle #1;150 move #0 0 -300'
@@ -527,3 +530,4 @@ generals sc-gen-nprangers-210 skirmish 'Maps\Tournament Desert\Tournament Desert
 generals sc-gen-nprangers-330 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 730 --save-at 330 --second-save-after 150 --saveload-script '50 make local AmericaInfantryRanger 150 0 6;60 guardnp #0-5 250 0;50 make enemy ChinaTankBattleMaster l250 250 2;100 move #6-7 l250 -500'
 generals sc-gen-nphumvee-240 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 640 --save-at 240 --second-save-after 150 --saveload-script '50 make local AmericaTankCrusader 150 0 2;60 guardnp #0-1 250 0;50 make enemy AmericaVehicleHumvee l250 300 3;100 move #2-4 l250 -600'
 generals sc-gen-nphumvee-390 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 790 --save-at 390 --second-save-after 150 --saveload-script '50 make local AmericaTankCrusader 150 0 2;60 guardnp #0-1 250 0;50 make enemy AmericaVehicleHumvee l250 300 3;100 move #2-4 l250 -600'
+generals sc-gen-badmode-200 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 600 --save-at 200 --second-save-after 150 --saveload-script '50 make local AmericaInfantryRanger 150 0 4;50 make local AmericaTankCrusader 200 60 2;60 guardbad #0-3 250 0;60 guardobjbad #5 #4;50 make enemy ChinaTankBattleMaster l650 0 3;100 attackmove #6-8 l250 0'

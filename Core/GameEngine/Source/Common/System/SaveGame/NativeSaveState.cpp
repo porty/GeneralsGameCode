@@ -3035,13 +3035,24 @@ void rtsNativeXferTeamRef( Xfer *xfer, const void *owner, Team **team )
 
 // A guard mode through the side channel (batch 46f, block version 6): a guard
 // machine's (AIGuardMachine::m_guardMode) or the AI's copy of the last guard
-// order's (AIUpdateInterface::m_guardMode). A value that is not a guard mode
-// makes the side channel unreadable, as a boolean that is neither 0 nor 1.
+// order's (AIUpdateInterface::m_guardMode). A loaded value that is not a guard
+// mode makes the side channel unreadable, as a boolean that is neither 0 nor 1.
+// The game can hold one, though: a guard command's mode is its argument as it
+// came (GameLogic::onDoGuardPosition, onDoGuardObject: another client's or a
+// replay's). The engine only compares a mode with the two special ones, so such
+// a guard is a normal one, and is saved as that (batch 47b: it made every save
+// fail). The game's own value stays as it is: saving changes nothing.
 void rtsNativeXferGuardMode( Xfer *xfer, GuardMode *mode )
 {
+	const Bool saving = xfer->getXferMode() == XFER_SAVE;
 	Int value = (Int)*mode;
+	const auto isMode = []( Int v ) { return v >= (Int)GUARDMODE_NORMAL && v <= (Int)GUARDMODE_GUARD_FLYING_UNITS_ONLY; };
+	if( saving && !isMode( value ) )
+		value = (Int)GUARDMODE_NORMAL;
 	xfer->xferInt( &value );
-	if( value < (Int)GUARDMODE_NORMAL || value > (Int)GUARDMODE_GUARD_FLYING_UNITS_ONLY )
+	if( saving )
+		return;
+	if( !isMode( value ) )
 		throw XFER_READ_ERROR;
 	*mode = (GuardMode)value;
 }

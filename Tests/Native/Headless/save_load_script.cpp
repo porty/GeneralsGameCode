@@ -28,6 +28,8 @@
 //   guardobj REFS REF                   guard an object (it may move: the guard follows it)
 //   guardnp|guardair REFS DX DY         guard without pursuit | guard against flying units only
 //   guardobjnp|guardobjair REFS REF     (the guard modes; air: the jets' "guard air" button)
+//   guardbad REFS DX DY | guardobjbad REFS REF   a guard command whose mode argument is 7, no
+//                                       guard mode (another client's or a replay's could be)
 //   guardtn REFS                        guard the tunnel network (the REFS inside a tunnel)
 //   minefill N                          every live minefield's detonator history N entries longer
 //                                       (synthetic: object IDs no object has, far off the map)
@@ -78,7 +80,8 @@ const Object *s_tunnelGuardOrder = nullptr;	///< scriptTunnelGuardOrder
 std::vector<ObjectID> s_joinedTeam;	///< scriptJoinedTeam: the units jointeam was given
 
 // A guard order's mode by its action's suffix (batch 46f): np without
-// pursuit, air flying units only (the jets' "guard air" command button).
+// pursuit, air flying units only (the jets' "guard air" command button), bad
+// no guard mode (batch 47b), as GameLogic::onDoGuardPosition casts its argument.
 GuardMode guardMode(const std::string &op)
 {
 	const size_t n = op.size();
@@ -86,6 +89,8 @@ GuardMode guardMode(const std::string &op)
 		return GUARDMODE_GUARD_WITHOUT_PURSUIT;
 	if (n > 3 && op.compare(n - 3, 3, "air") == 0)
 		return GUARDMODE_GUARD_FLYING_UNITS_ONLY;
+	if (n > 3 && op.compare(n - 3, 3, "bad") == 0)
+		return (GuardMode)7;
 	return GUARDMODE_NORMAL;
 }
 
@@ -377,7 +382,7 @@ bool act(const std::string &line)
 		Object *o = objs[k];
 		AIUpdateInterface *ai = o->getAI();
 		Player *p = o->getControllingPlayer();
-		if (op == "move" || op == "attackmove" || op == "guard" || op == "guardnp" || op == "guardair")
+		if (op == "move" || op == "attackmove" || op == "guard" || op == "guardnp" || op == "guardair" || op == "guardbad")
 		{
 			if (a.size() < 5 || ai == nullptr)
 				return fail("too few arguments or no AI", line);
@@ -397,7 +402,8 @@ bool act(const std::string &line)
 				ai->aiExit(const_cast<Object *>(o->getContainedBy()), src);
 		}
 		else if (op == "moveto" || op == "enter" || op == "attack" || op == "forceattack" || op == "combatdrop" || op == "dock" ||
-			op == "exit" || op == "resume" || op == "repair" || op == "guardobj" || op == "guardobjnp" || op == "guardobjair")
+			op == "exit" || op == "resume" || op == "repair" || op == "guardobj" || op == "guardobjnp" || op == "guardobjair" ||
+			op == "guardobjbad")
 		{
 			if (a.size() < 4 || ai == nullptr)
 				return fail("too few arguments or no AI", line);

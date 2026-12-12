@@ -2463,6 +2463,112 @@ returned 6), with no sanitizer report.
 - The upstream items above (the third AI's assertions, the weapon override
   leak), and the debug-tree allowances of batch 46e.
 
+## Batch 47: the replays that mismatched natively before VC6 (2026-12-12)
+
+Branch `t3/vc6-desync-leads` from `port/64bit-review-fixes` (f8d629e0f). Not
+pushed. Ten Windows replays mismatched natively before the VC6 build did
+(batch 44's table). Every one now mismatches at the VC6 build's own frame,
+with CRCs equal to the VC6 build's at every check before it. Details:
+`headless-milestone.md`, batch 47.
+
+**The fixes** (29 native shadows, in both games where both have the code;
+two header changes):
+- Sum order, as VC6 evaluates inlined `length()`, `Length2`, `normalize()`
+  and squared distances (z first or x last, and CSE of a shared length):
+  `topple-speed-zyx`, `jet-takeoff-dist-zyx` (Zero Hour only),
+  `align-normal-x-zyx`, `bridge-height-plane-x-last`,
+  `dumbprojectile-flightpath-yzx`, `dumbprojectile-dir-zyx`,
+  `dumbprojectile-victim-moved-zyx`, `dumbprojectile-victim-normalize-cse`,
+  `partition-sqrdist3d-zyx`, `partition-center3d-zyx`, `physics-velmag-zyx`,
+  `physics-forward3d-zyx`, `physics-collide-dist-zyx`,
+  `aistates-missile-lead-zyx`, `missile-fire-dir-zyx`,
+  `dock-approach-dir-zyx`, `dozer-repair-dir-zyx`, `neutron-blast-dist-yzx`,
+  `locomotor-projectile-dist-zxy`, `bezier-approx-length-x-last`,
+  `bezfwd-start-vc6`, `thing-bone-world-pos`, `thing-transform-point`.
+- `Matrix3D::mul` and `postMul` (`matrix3d-mul-vc6`, `matrix3d-postmul-vc6`):
+  VC6 compiles one copy of each and every caller gets its row orders.
+- Unrounded `fsin` / `fcos` / `fpatan`: `slowdeath-random-force-rotate`,
+  `locomotor-maintain-wings-atan-unrounded`,
+  `locomotor-maintain-wings-trig-unrounded`.
+- Reciprocal: `pathfind-cell-size-recip` (`PATHFIND_CELL_SIZE_F` divides as
+  VC6's `x * 0.1f`, through `VC6ConstDivisor`).
+- D3DX, not a shadow: `D3DXVec4Transform` and `D3DXVec4Dot` in
+  `Utility/d3dx8math_compat.h` and the D3D8 shim's `d3dx8math.h` evaluate as
+  the VC6 build's D3DX8 (SSE path) and VC6's inline dot product do. Only the
+  Bezier code uses them natively. The Windows builds' preprocessed text is
+  unchanged (text check below).
+- New `VC6Expr.h` helpers: `sum3Last`, `normalizeZYX`, `transformRows`,
+  `VC6ConstDivisor`, the `rotate*Unrounded` family.
+
+**Per replay** (logic frames; native first mismatch before → now, = VC6):
+
+| Replay | Before | Now |
+| --- | --- | --- |
+| ZH !Golden Replay #1 | 8334 | 9724 |
+| ZH 00-31-22 Derky | 6710 | 8310 |
+| ZH 05-01-50 amoor | 6010 | 6210 |
+| ZH 12-11-35 babai | 3210 | 4810 |
+| ZH 15-07-24 Emkill | 4010 | 4210 |
+| Generals 10-54-36 | 4910 | 7510 |
+| Generals 15-00-59 AKAKIY | 4910 | 5310 |
+| Generals 20_17_41 | 2628 | 6431 |
+| Generals 20-49-07 | 2126 | 3630 |
+| Generals 20_51_02 | 2030 | 2830 |
+
+The other six were already equal and still are. The baselines
+(`retail_windows_replays_{zh,generals}.txt`, frame + 2) carry the new
+numbers with a batch 47 note: all 16 replays now match the VC6 build
+through the VC6 build's own mismatch.
+
+**Past the mismatch.** A scratch VC6 build that plays on past a mismatch
+(not committed) shows native equal to VC6 well beyond it (for example Derky
+to 17010, Nic to 8110, Supremac to 10210; Kana to its end). The table is in
+`headless-milestone.md`; those frames are the next leads.
+
+**The audit.** `Tests/Native/tools/vc6_x87_audit.py` (new) sweeps VC6
+objects symbolically and lists 3-term sums in VC6's order, uses of
+unrounded transcendental results, and reciprocal products. 243 flagged
+functions are reached by the 16 replays; the sites fixed are those whose
+results differed before a VC6 mismatch. The remaining reached sites are
+listed in `headless-milestone.md` as the first candidates for later
+desyncs.
+
+**Tests.**
+- `native_shadow_vc6_sites` (`shadow_vc6_sites.py`, `Data/
+  shadow_vc6_sites.json`) has a site for every batch 47 patch (and ZH's
+  second `dumbprojectile-dir-zyx` occurrence), plus direct sites for the two
+  D3DX functions. Each site compiles the shadow's and the original's
+  statement with the unit's flags and runs both on inputs where they differ:
+  the shadow must give the pinned results bit for bit, the original must
+  not. Reverting a patch (checked for `topple-speed-zyx` and the D3DX dot
+  product) fails it.
+- `native_shadow.txt`: 13 new original-file hashes.
+- `native_shadow_sources` passes after deleting objects built before the
+  `PathfindConstants.h` shadow existed: a new header shadow does not make
+  ninja rebuild a tree's existing dependents (stale depfiles), so rebuild
+  or touch them when adding one.
+- Matrices on x86-64, on the final code: -O2 with `--long` 260/260 (the
+  scenario lists 1117 s and 692 s), GCC ASan 242/242, default 102/102 and
+  Clang ASan 242/242, 0 skips. The scenario lists in the GCC ASan debug
+  tree: Zero Hour 282/282, Generals 216/216. No CRC pin, W3D frame pin or save/load pin needed a
+  change: the replay CRC pins are at frames 0, 100 and 200, before any of
+  these expressions changes a result, and the other pins passed as they
+  are.
+- arm64 (cross-built `linux-arm64-release`, qemu-user): per-frame CRCs of
+  the 16 Windows replays and the two flatten replays identical to
+  x86-64's, through each first mismatch (91737 lines) and to each replay's
+  end with `--continue-after-mismatch` (815519 lines).
+- Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
+  b14-mingw-rel): 2035 units each, 0 differ.
+
+**Open.**
+- The frames where native first differs from the VC6 build past its own
+  mismatch (table in `headless-milestone.md`), and the reached audit sites
+  without a shadow.
+- The scratch VC6 build that plays on past a mismatch (a `Recorder.cpp`
+  change under `RTS_REPLAY_CONTINUE`) is not committed; it was a copy of the
+  sources built with preset `vc6`.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -2783,6 +2889,12 @@ estimates) are still the best starting scope. Reasonable ordering:
    done": the ten replays still ahead of VC6's own mismatch, the unreviewed
    x87 and reciprocal sites, the retail exe or Windows' msvcrt.dll for the
    rest; batch 44b fixed its review's findings, the open leads untouched).
+   Batch 47 brought the ten replays to VC6's own mismatch frame (all 16 now
+   equal the VC6 build through it) and added the audit script; its next
+   leads are the frames where native first differs from a VC6 build that
+   plays on past the mismatch (`headless-milestone.md`, batch 47), and the
+   reached unrounded sites it lists. Beyond those, the recordings' own
+   mismatches need the retail exe or Windows' msvcrt.dll.
    What follows is the state before batch 44.
    With native and the x87 reference agreeing
    through frame 111 on two replays, and (batch 40) the W3D engine and the

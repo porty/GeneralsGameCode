@@ -10781,3 +10781,159 @@ scenarios were found.
   report from `WeaponStore::newOverride` (a map.ini weapon `Override` parsed
   into a copy nothing registers). Both are upstream and are recorded in the
   handoff's open items.
+
+## Batch 47: the ten replays that mismatched natively before the VC6 build (2026-12-12)
+
+Branch `t3/vc6-desync-leads` from `port/64bit-review-fixes` (f8d629e0f). Not
+pushed. The task: for each of the ten Windows replays whose native first
+mismatch came before the VC6 build's own (batch 44's table), find the
+expression VC6 evaluates differently, fix it natively, and audit the
+remaining sites of the same kinds with a script.
+
+### Result
+
+Every replay's native first mismatch now equals the VC6 build's, and the
+native CRCs equal the VC6 build's at every check up to it. Logic frames, as
+`native_headless_engine` reports them (the baselines hold these plus two):
+
+| Replay | VC6 under Wine | Native before | Native now | Moved by |
+| --- | --- | --- | --- | --- |
+| ZH !Golden Replay #1 | 9724 | 8334 | 9724 | D3DX's SSE order, the Bezier iterator and the flight path's lengths |
+| ZH 00-31-22 Derky | 8310 | 6710 | 8310 | ToppleUpdate's crusher speed (7010), the jet takeoff's runway distance (8210), maintainCurrentPositionWings' fpatan and fcos/fsin (8310) |
+| ZH 05-01-50 amoor | 6210 | 6010 | 6210 | ToppleUpdate's crusher speed (6210; the CRC there then differed), the projectile's victim tracking and the terrain-aligned x axis (CRC equal) |
+| ZH 12-11-35 babai | 4810 | 3210 | 4810 | PhysicsBehavior's z-first sums (4210), D3DX / Bezier / flight path (4810) |
+| ZH 15-07-24 Emkill | 4210 | 4010 | 4210 | D3DX / Bezier / flight path |
+| Generals 10-54-36 | 7510 | 4910 | 7510 | the round with the bridge plane and the topple speed (the Dragon tank's flame direction, 1 ulp off at 4846, came from earlier state: its launch math matches VC6) |
+| Generals 15-00-59 AKAKIY | 5310 | 4910 | 5310 | Bridge::getBridgeHeight's plane D (a Technical's height on a bridge) |
+| Generals 20_17_41 | 6431 | 2628 | 6431 | the round of z-first sums the reworked audit found (PartitionManager's 3D distances, AIStates' missile lead, the projectile directions, Dock / Dozer, NeutronMissile) |
+| Generals 20-49-07 | 3630 | 2126 | 3630 | the transforms and Matrix3D::mul / postMul, PhysicsBehavior's z-first sums (a Missile Defender missile and debris), Locomotor's projectile distance (CSE) |
+| Generals 20_51_02 | 2830 | 2030 | 2830 | SlowDeathBehavior::calcRandomForce's rotations (fsin / fcos unrounded) |
+
+The other six (00-03-45, Nic, Kana, Supremac, 366648, CW_050307) were
+already equal to the VC6 build and still are.
+
+### The method
+
+- **Per-frame dumps of both builds.** The VC6 dump build of batch 44
+  (`build/b47-vc6`, preset `vc6`, `-DRTS_DEBUG_CRC_WORD_DUMP=ON`, under Wine)
+  and the native engine dumped every frame of a window
+  (`RTS_CRC_DUMP_EVERY_FRAME`, `RTS_CRC_DUMP_FROM`); a script named the first
+  differing word and its object. A scratch diagnostic (not committed) added
+  six physics words per object (velocity, acceleration) to both builds'
+  dumps, since the logic CRC does not cover them and a velocity 2 ulps off
+  shows in the position only frames later. VC6 rebuilds of one unit take
+  about 8 s.
+- **gdb on the native engine** at the first differing frame gave the inputs
+  of the expression; the VC6 objects' disassembly (`llvm-objdump` on the
+  `.obj`) gave its evaluation order. Where the disassembly alone did not
+  settle it (the topple speed), a C program with real x87 instructions
+  (`fldcw` to 24-bit precision, inline `fsin` / `fcos` / `fsqrt`) reproduced
+  VC6's evaluation, and ulp perturbations of each input found which input
+  VC6 had differently.
+- **The scripted audit** (`Tests/Native/tools/vc6_x87_audit.py`, a symbolic x87
+  stack over every VC6 object of both games and Core's libraries) lists each
+  3-term (or longer) sum with the order VC6 evaluates it in, each use of an
+  unrounded `fsin` / `fcos` / `fpatan` result (the inline instructions and
+  the out-of-line `Sin` / `Cos`, which return `fcos`'s register unrounded)
+  in further arithmetic, and each multiplication by a reciprocal constant
+  where the text divides. Counts: sums in 99 (ZH), 87 (Generals) and 74
+  (Core) functions; unrounded uses in 71, 76 and 7 functions; reciprocal
+  products in 171 and 166 functions. A gdb run of all 16 replays (to their
+  VC6 mismatches) with a breakpoint on every flagged function listed the 243
+  flagged functions they reach.
+- **Sites the script misses**: loads through stack copies across a branch
+  merge (ToppleUpdate::onCollide's `vel.length()`), and a sum that reuses
+  stored squares of another expression (Locomotor's projectile distance
+  reuses the 2D distance's `dx*dx` and `dy*dy`). Its stack tracking runs
+  linearly through the function, so an offset can drift across blocks.
+
+### The causes (each a native shadow, both games where both have the code)
+
+- **Sum order (VC6 reassociates or inlines another order):** `length()`,
+  `Length2`, `normalize()` / `Normalize()` and squared distances summed z
+  first or x last: the topple speed, the jet takeoff's distance, the
+  terrain-aligned x axis (`makeAlignToNormalMatrix`), the bridge plane's D
+  (`PlaneClass::Set` inlined), the projectile flight path's length and
+  direction, the victim-tracking adjust (and its `normalize()`, whose length
+  is the same sum, computed once), PartitionManager's 3D distances,
+  PhysicsBehavior's velocity magnitude, forward speed and collision distance,
+  AIStates' missile lead, MissileAIUpdate's fire direction, Dock / Dozer
+  offsets, NeutronMissile's blast distance, the Bezier segment's
+  approximate length, Thing's bone and point transforms. `Matrix3D::mul` and
+  `postMul`: the build compiles one copy of each (COMDAT), and every caller
+  gets its row orders.
+- **D3DX (not a shadow):** the VC6 build links D3DX8's `D3DXVec4Transform`,
+  which on every CPU with SSE computes `(x*row0 + y*row1) + (z*row2 +
+  w*row3)` per lane, and VC6 inlines `D3DXVec4Dot` as `((w*w' + z*z') +
+  y*y') + x*x'`. `Utility/d3dx8math_compat.h` and the D3D8 shim's
+  `d3dx8math.h` now evaluate them so (only the Bezier code uses them).
+  BezFwdIterator::start's differences are VC6's order too (`a*d3` once).
+- **Unrounded transcendental:** SlowDeathBehavior's random force (out-of-line
+  `Rotate_Z` / `Rotate_Y` copies with `fsin` / `fcos` unrounded),
+  maintainCurrentPositionWings (the aim angle is `fpatan` plus `aimDir`,
+  rounded once; the aim point multiplies `Cos`'s and `Sin`'s unrounded
+  results).
+- **Reciprocal:** `PATHFIND_CELL_SIZE_F` (upstream's macro for VC6's
+  `x * 0.1f`) divides as VC6 through `VC6ConstDivisor`.
+
+### Past the VC6 build's own mismatch
+
+A scratch copy of the VC6 build (not committed: `Recorder.cpp` in both games
+skips `setGamePaused` at a mismatch when `RTS_REPLAY_CONTINUE` is set) played
+every replay to its end under Wine, and its CRC at every check was compared
+with the native engine's (which plays on past a mismatch already). The
+native engine equals the VC6 build well past the frame where both leave the
+recording, so these are the next leads (logic frames):
+
+| Replay | Both leave the recording | Native first differs from VC6 | Checks differing / total |
+| --- | --- | --- | --- |
+| ZH !Golden Replay #1 | 9724 | 14426 | 1623 / 1766 |
+| ZH 00-03-45 | 3810 | 4310 | 166 / 208 |
+| ZH 00-31-22 Derky | 8310 | 17010 | 251 / 554 |
+| ZH 00-41-30 Nic | 3310 | 8110 | 290 / 370 |
+| ZH 05-01-50 amoor | 6210 | 7210 | 126 / 197 |
+| ZH 11-25-57 Kana | 110 | none (equal to the end, 7810) | 0 / 78 |
+| ZH 12-11-35 babai | 4810 | 6610 | 926 / 991 |
+| ZH 15-07-24 Emkill | 4210 | 6610 | 790 / 855 |
+| ZH 18-13-02 Supremac | 4510 | 10210 | 259 / 360 |
+| ZH 366648 | 3611 | 10310 | 3 / 134 |
+| Generals 10-54-36 | 7510 | 7910 | 369 / 566 |
+| Generals 15-00-59 AKAKIY | 5310 | 7510 | 109 / 183 |
+| Generals 20_17_41 | 6431 | 8830 | 265 / 352 |
+| Generals 20-49-07 | 3630 | 8331 | 281 / 363 |
+| Generals 20_51_02 | 2830 | 17229 | 19 / 256 |
+| Generals CW_050307 | 5610 | 9610 | 30 / 616 |
+
+Where few checks differ (366648, CW_050307, 20_51_02) the two builds
+differ for a while and then agree again: a short-lived object (a projectile
+or debris) carried the difference and died. Each of these frames is a
+desync the same way as the ten fixed here (the recording itself has already
+diverged, but the simulation is still deterministic), so the per-frame dump
+method above applies to them unchanged.
+
+### Not fixed (recorded)
+
+- Reached flagged functions without a shadow remain (for example
+  GarrisonContain::exitObjectViaDoor, PartitionManager::tryPosition,
+  OpenContain::scatterToNearbyPosition, ParkingPlaceBehavior::reserveSpace,
+  rectToFourPoints, PhysicsBehavior::handleBounce and setAngles: `Cos(a) *
+  r` and the like, unrounded in VC6). The replays reach them with results
+  equal to VC6's up to every VC6 mismatch, so none is pinned by a replay;
+  they are the first candidates when a later replay or match diverges.
+
+### Checks
+
+- `native_shadow_vc6_sites`: a site for every batch 47 patch (ZH's second
+  `dumbprojectile-dir-zyx` occurrence too) and direct sites for the two D3DX
+  functions; reverting `topple-speed-zyx` in the shadow, or the D3DX dot
+  product's order, fails it.
+- Matrices on x86-64: -O2 with `--long` 260/260 (the scenario lists 1117 s
+  and 692 s), GCC ASan 242/242, default 102/102, Clang ASan 242/242, 0
+  skips. The scenario lists in the GCC ASan debug tree: Zero Hour 282/282, Generals 216/216.
+- arm64 (cross-built `linux-arm64-release`, qemu-user): per-frame CRCs
+  (`RTS_REPLAY_CRC_EVERY_FRAME=1`) of all 16 Windows replays and the two
+  flatten replays are identical to x86-64's, both through each replay's
+  first mismatch (91737 lines) and to each replay's end with
+  `--continue-after-mismatch` (815519 lines).
+- Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
+  b14-mingw-rel): 2035 units each, 0 differ.

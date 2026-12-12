@@ -2494,7 +2494,8 @@ two header changes):
   VC6's `x * 0.1f`, through `VC6ConstDivisor`).
 - D3DX, not a shadow: `D3DXVec4Transform` and `D3DXVec4Dot` in
   `Utility/d3dx8math_compat.h` and the D3D8 shim's `d3dx8math.h` evaluate as
-  the VC6 build's D3DX8 (SSE path) and VC6's inline dot product do. Only the
+  the VC6 build's D3DX8 (its 3DNow, SSE2 and SSE code, one order; the x87
+  fallback's is sequential) and VC6's inline dot product do. Only the
   Bezier code uses them natively. The Windows builds' preprocessed text is
   unchanged (text check below).
 - New `VC6Expr.h` helpers: `sum3Last`, `normalizeZYX`, `transformRows`,
@@ -2528,10 +2529,14 @@ to 17010, Nic to 8110, Supremac to 10210; Kana to its end). The table is in
 **The audit.** `Tests/Native/tools/vc6_x87_audit.py` (new) sweeps VC6
 objects symbolically and lists 3-term sums in VC6's order, uses of
 unrounded transcendental results, and reciprocal products. 243 flagged
-functions are reached by the 16 replays; the sites fixed are those whose
-results differed before a VC6 mismatch. The remaining reached sites are
-listed in `headless-milestone.md` as the first candidates for later
-desyncs.
+functions are reached by the 16 replays. The sites fixed are the ones the
+per-frame dumps led to and the audit's others in the same code. Reverted one
+at a time, 11 of the 29 move a replay's first mismatch, so only those are
+shown to matter before a VC6 mismatch; 7 more change a replay's CRC only at
+or past it, and 11 in no replay (batch 47b: their evidence is VC6's own code,
+executed). The
+remaining reached sites are in `headless-milestone.md` as candidates for
+later desyncs.
 
 **Tests.**
 - `native_shadow_vc6_sites` (`shadow_vc6_sites.py`, `Data/
@@ -2568,6 +2573,55 @@ desyncs.
 - The scratch VC6 build that plays on past a mismatch (a `Recorder.cpp`
   change under `RTS_REPLAY_CONTINUE`) is not committed; it was a copy of the
   sources built with preset `vc6`.
+
+## Batch 47b: review fixes for batches 46f and 47 (2026-12-12)
+
+On the worktree branch `t3/fix-47-reviews` from `t3/vc6-desync-leads`
+(8eda46b49). Not pushed, not merged, not reviewed. The full record is
+"Batch 47b" in `headless-milestone.md`.
+
+- **VC6's machine code is now the reference for the shadow sites.**
+  `Tests/Native/Reference/vc6_exec` runs the functions out of the VC6 objects
+  on the CPU's x87 and compares them with the sites test's pins. All
+  84 site and game pairs agree bit for bit, on the pins and on 5000
+  random inputs each. Not covered: `trig-crt-asin` (the C runtime's) and
+  D3DX's 3DNow `D3DXVec4Transform` (read only). Run it by hand after a change
+  to a site: it needs a VC6 build directory, so it is not a ctest test.
+- **`native_shadow_vc6_sites` tells wrong orders apart**: it builds every
+  other order of each site's sums and demands that the pinned inputs separate
+  it from the shadow's. The review's 9 surviving one-row mutants and the
+  `D3DXVec4Dot` swap all fail it now; none of
+  the 60 one-row mutants passes.
+- **New patch `partition-boundary3d-zyx`** (both games):
+  `distCalcProc_BoundaryAndBoundary_3D`, the 3D bounding sphere distance of
+  attack and damage ranges, sums z first. `Locomotor::rotateObjAroundLocoPivot`,
+  the other site the review named, needs no patch: both orders give the same
+  bits (a site pins that).
+- **The Windows replays' CRCs are pinned at every check to the end of each
+  replay** (`retail_windows_replays_{zh,generals}_checks.txt`), each line
+  labelled `vc6` (a VC6 build computes the same; every check through the
+  first mismatch) or `native` (a regression pin only). Same values
+  in GCC -O0 and -O2, Clang -O2 and arm64. A replay test now fails for 18 of
+  batch 47's 29 patches reverted alone (11 before). The other 11 change no
+  CRC of any replay; the sites test and VC6's executed code hold those.
+- **A guard mode that is none** no longer makes native saves fail: it is
+  saved as a normal guard, which is how the engine plays it. Loading still
+  refuses a bad value.
+- `VC6Expr.h` lost its unused helpers; the statements about what batch 47's
+  patches were shown to fix, and how D3DX8 dispatches, are corrected.
+
+**Checks.** x86-64: -O2 with `--long` 262/262, Clang ASan 244/244, default
+103/103, 0 skips. arm64 (qemu-user): the replays' pins, the sites test and the
+guard mode tests. Windows text (base da0d31d68): 2035 units in each of the two
+MinGW trees, 0 differ.
+
+**Open.**
+- Past the first mismatch native and VC6 still part ways in most replays;
+  the frames are in batch 47's table in `headless-milestone.md`.
+- The VC6 build that plays on past a mismatch is described there, not
+  committed: it would change Windows text.
+- `onDoGuardPosition` and `onDoGuardObject` still take any guard mode from a
+  command, as on Windows.
 
 ## What has NOT been verified (be honest about this)
 

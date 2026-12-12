@@ -10862,10 +10862,14 @@ already equal to the VC6 build and still are.
   approximate length, Thing's bone and point transforms. `Matrix3D::mul` and
   `postMul`: the build compiles one copy of each (COMDAT), and every caller
   gets its row orders.
-- **D3DX (not a shadow):** the VC6 build links D3DX8's `D3DXVec4Transform`,
-  which on every CPU with SSE computes `(x*row0 + y*row1) + (z*row2 +
-  w*row3)` per lane, and VC6 inlines `D3DXVec4Dot` as `((w*w' + z*z') +
-  y*y') + x*x'`. `Utility/d3dx8math_compat.h` and the D3D8 shim's
+- **D3DX (not a shadow):** the VC6 build links D3DX8's `D3DXVec4Transform`.
+  The library picks its code at the first call (`D3DXCpuOptimizations`):
+  3DNow, else SSE2, else SSE, else the x87. The first three compute
+  `(x*row0 + y*row1) + (z*row2 + w*row3)` per lane; the x87 fallback sums in
+  sequence, `((x*row0 + y*row1) + z*row2) + w*row3` (a CPU without any of
+  them, or the registry value `DisableD3DXPSGP` = 1). VC6 inlines
+  `D3DXVec4Dot` as `((w*w' + z*z') + y*y') + x*x'`.
+  `Utility/d3dx8math_compat.h` and the D3D8 shim's
   `d3dx8math.h` now evaluate them so (only the Bezier code uses them).
   BezFwdIterator::start's differences are VC6's order too (`a*d3` once).
 - **Unrounded transcendental:** SlowDeathBehavior's random force (out-of-line
@@ -10920,6 +10924,17 @@ method above applies to them unchanged.
   r` and the like, unrounded in VC6). The replays reach them with results
   equal to VC6's up to every VC6 mismatch, so none is pinned by a replay;
   they are the first candidates when a later replay or match diverges.
+- `Locomotor::rotateObjAroundLocoPivot` (both games): VC6 inlines its
+  `Matrix3D::mul` with rows 0 and 1 summed `(z + y) + x`, not as the one
+  compiled `mul` that `matrix3d-mul-vc6` follows. No patch is needed: the
+  left matrix is a rotation about z, so one of the three products is times
+  zero and every order gives the same bits (batch 47b: VC6's code and the
+  native text agree on 40000 random inputs; the site
+  `locomotor-rotate-pivot` pins it).
+- Batch 47 missed `distCalcProc_BoundaryAndBoundary_3D` (PartitionManager.cpp,
+  both games; z first in VC6), the distance of
+  `FROM_BOUNDINGSPHERE_3D`: weapon ranges and radius damage among others.
+  Batch 47b patched it (`partition-boundary3d-zyx`).
 
 ### Checks
 
@@ -10935,5 +10950,164 @@ method above applies to them unchanged.
   flatten replays are identical to x86-64's, both through each replay's
   first mismatch (91737 lines) and to each replay's end with
   `--continue-after-mismatch` (815519 lines).
+- Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
+  b14-mingw-rel): 2035 units each, 0 differ.
+
+## Batch 47b: the review fixes for batches 46f and 47 (2026-12-12)
+
+From the reviews of both batches: what the batch 47 patches rest on, and what
+would notice if one were lost.
+
+### VC6's own code as the reference
+
+Batch 47's patches follow a reading of VC6's asm, and the pins of
+`native_shadow_vc6_sites` are the shadow's own output. Both are now checked
+against VC6's machine code: `Tests/Native/Reference/vc6_exec/vc6_exec.py`
+(a small COFF loader) cuts a function out of the VC6 objects with the
+constants and functions it needs, and `slice.c` (32-bit, `gcc -m32`) runs the
+instructions between two offsets on the CPU's x87 at the game's precision
+(control word 0x007f), the inputs placed where the function has them by then.
+No Wine and no rebuilt function: the bytes are the ones the VC6 executable is
+linked from. A hash of each function's code guards the offsets.
+
+All 84 site and game pairs agree bit for bit, on the pinned inputs and
+on 5000 random inputs each (`shadow_vc6_sites.py ... --random 5000`): the 29
+patches of batch 47, the new one below, batch 44's sites (all but
+`trig-crt-asin`, which is the C runtime's) and D3DX's SSE2 and SSE
+`D3DXVec4Transform`. Its 3DNow one needs a CPU that has it and was only read.
+VC6 does not compute one result the test pins: `calcFlightPath` drops the
+normalized z.
+
+Two test inputs were wrong, not the patches: the aim angle's constant
+(2.7488935 instead of the game's `PI - PI/8` as floats, one ulp up), and the
+Bezier lengths' inputs, which no four points have.
+
+### What the sites test missed
+
+Its inputs told the shadow from the original only, so an order that is
+neither passed (9 of 60 one-row mutants of `Matrix3D::mul`, `postMul` and
+Thing's transforms; `D3DXVec4Dot` with x and y swapped). The test now builds
+every other order of each sum in a site's text itself (each term of a
+three-term sum added last, D3DX's 14 other orders of four terms) and demands
+that the pinned inputs tell each of them from the shadow's. That found more
+sites with a blind order than the review had (the production exit, the
+missile lead, `align-normal-x`, `bezfwd-start`, the Bezier lengths, the
+projectile distance, the collision distance). New inputs cover all; no
+mutant turned out to be equivalent. `postMul`'s last element was not compiled
+into the probe at all (one line short); it is now.
+
+### A patch batch 47 missed
+
+`distCalcProc_BoundaryAndBoundary_3D` (PartitionManager.cpp, both games) is
+the distance of `FROM_BOUNDINGSPHERE_3D`: attack and damage ranges, EMP,
+neutron blasts, mines and more, so it is game logic. VC6 sums z first.
+Patched as `partition-boundary3d-zyx`, with a site and executed VC6 code
+behind it. It changes no CRC of the 16 replays.
+
+### The replays' CRCs, every check, to the end
+
+`retail_windows_replays_{zh,generals}_checks.txt` pin the CRC computed at
+every check of each Windows replay, past the first mismatch too
+(`retail_check_pins.sh` judges; 5513 checks in Zero Hour, 2336 in Generals).
+Each line says what it is worth:
+
+- `vc6`: the VC6 build of this source computes the same CRC there (1079 and
+  1263 lines). Every check up to and including each replay's first mismatch
+  is one.
+- `native VC6CRC`: VC6 computes another CRC; the line only pins what native
+  computes (4434 and 1073 lines).
+
+The VC6 values come from a VC6 build that plays on past a mismatch (below),
+built anew and run twice; its CRCs equal batch 47's scratch build's at every
+check of all 16 replays. The native values are the same in GCC -O2, GCC -O0,
+Clang -O2 and arm64 (GCC -O2, under qemu-user): all 7849 in each.
+
+Reverting one patch at a time and playing all 16 replays to their ends:
+18 of batch 47's 29 patches now fail a replay test, 12 of them at a check up to
+a first mismatch (where the value is VC6's). Before, the 11 that move a
+first mismatch failed one; `align-normal-x-zyx` changes the CRC at amoor's
+mismatch without moving it.
+
+| Reverted | Replays that fail | At or before the first mismatch |
+| --- | --- | --- |
+| `d3dx-transform` | 14 | 4 |
+| `physics-collide-dist-zyx` | 16 | 3 |
+| `locomotor-projectile-dist-zxy` | 14 | 3 |
+| `topple-speed-zyx` | 8 | 3 |
+| `missile-fire-dir-zyx` | 16 | 2 |
+| `physics-velmag-zyx` | 15 | 2 |
+| `slowdeath-random-force-rotate` | 15 | 2 |
+| `aistates-missile-lead-zyx` | 14 | 2 |
+| `matrix3d-mul-vc6` | 7 | 2 |
+| `bridge-height-plane-x-last` | 4 | 2 |
+| `align-normal-x-zyx` | 11 | 1 |
+| `locomotor-maintain-wings-atan-unrounded` | 11 | 1 |
+| `jet-takeoff-dist-zyx` | 7 | 1 |
+| `bezfwd-start-vc6` | 14 | 0 |
+| `dumbprojectile-dir-zyx` | 14 | 0 |
+| `dumbprojectile-flightpath-yzx` | 14 | 0 |
+| `matrix3d-postmul-vc6` | 11 | 0 |
+| `locomotor-maintain-wings-trig-unrounded` | 10 | 0 |
+| `neutron-blast-dist-yzx` | 1 | 0 |
+
+No replay holds the other 11 patches, the new one and `D3DXVec4Dot`:
+`bezier-approx-length-x-last`, `d3dx-dot`, `dock-approach-dir-zyx`,
+`dozer-repair-dir-zyx`, `dumbprojectile-victim-moved-zyx`,
+`dumbprojectile-victim-normalize-cse`, `partition-boundary3d-zyx`,
+`partition-center3d-zyx`, `partition-sqrdist3d-zyx`,
+`pathfind-cell-size-recip`, `physics-forward3d-zyx`, `thing-bone-world-pos`,
+`thing-transform-point`.
+For those the evidence is VC6's executed code and the sites test. (The
+review counted 17 and 12: it compared where native and VC6 first part, and
+`neutron-blast-dist-yzx` shows only later, at frame 49510 of Emkill.)
+
+### How the VC6 build that plays on is made
+
+Not committed, because it would change Windows text; from a worktree:
+
+1. Copy both games' `Code/GameEngine/Source/Common/Recorder.cpp` and change,
+   after the "Pause the game on mismatch" comment, the condition to
+   `if (getenv("RTS_REPLAY_CONTINUE") == 0 && TheWindowManager->winGetFocus()
+   == nullptr)`. The whole block must go: it also sets the flag that makes the
+   headless loop stop.
+2. Build preset `vc6` in the zerohour-build image with
+   `-DRTS_DEBUG_CRC_WORD_DUMP=ON -DRTS_BUILD_GENERALS=ON`, the two copies
+   bind-mounted (read-only) over the originals.
+3. Under Wine, per replay: `RTS_REPLAY_CONTINUE=1 RTS_REPLAY_CRC_LOG=1`,
+   `-headless -replay NAME.rep`.
+4. `Tests/Native/tools/replay_check_pins.py NATIVE_LOGS VC6_LOGS REPLAYS`
+   writes the pins from both builds' logs.
+
+### A guard mode that is none
+
+`onDoGuardPosition` and `onDoGuardObject` cast the command's argument to a
+guard mode unchecked, and the engine plays any value but the two special ones
+as a normal guard. `rtsNativeXferGuardMode` refused such a value when saving
+too, so one bad command (another client's, a replay's) made every later native
+save fail. Saving now writes it as a normal guard, which is how it plays, and
+leaves the game's value alone; loading still refuses a bad value. Shared code
+is untouched. Tests: `native_guard_mode_xfer` (both games) and the scenarios
+`sc-zh-badmode-200` and `sc-gen-badmode-200`, which fail with the old code.
+
+### Also
+
+- `VC6Expr.h`: `mulRows` removed (nothing used it); `VC6ConstDivisor` divides
+  a float only. Its integer, unsigned and `/=` forms had no use and no pin;
+  such a use now does not compile.
+- `D3DXVec4Transform`'s dispatch in D3DX8 described as it is (batch 47's
+  record above and the two headers).
+
+### Checks
+
+- x86-64 on the final code: -O2 with `--long` 262/262, Clang ASan 244/244,
+  default without `--long` 103/103, 0 skips.
+- All 7849 check pins in GCC -O2 (the test), GCC -O0, Clang -O2 and arm64
+  (cross-built, qemu-user). On arm64 also `native_shadow_vc6_sites` and
+  `native_guard_mode_xfer` of both games.
+- Order mutants of the shadow: 0 of the 60 one-row mutants of the
+  three-term sums pass `native_shadow_vc6_sites` (9 did), nor does
+  `D3DXVec4Dot` with x and y swapped.
+- `VC6Expr.h`: an integer, unsigned, double or `/=` use of
+  `VC6ConstDivisor` does not compile.
 - Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
   b14-mingw-rel): 2035 units each, 0 differ.

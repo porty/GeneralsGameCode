@@ -77,6 +77,9 @@
 //   --asset-baseline FILE: with --data, the asset errors the retail data is
 //   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
 //   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
+//   --damaged "KIND:CASES[:SEED[:ONLY]],...": after init, the readers of maps,
+//       map.ini and map.str, MapCache.ini, replays and saves over damaged files
+//       (damaged_files.h; batch 50), over the fixture or with --data the install.
 //   native_headless_engine --run [game options]
 //       the prepared process (the engine reads its command line at startup).
 #include "Utility/compat.h"
@@ -84,6 +87,8 @@
 
 #include "Reference/xfer_crc_inputs.h"
 #include "save_load.h"
+#include "chunk_writer.h"
+#include "damaged_files.h"
 #if defined(RTS_NATIVE_W3D_CLIENT)
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "WW3D2/assetstatus.h"
@@ -176,6 +181,7 @@
 #include <filesystem>
 #include <map>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <fcntl.h>
@@ -756,6 +762,11 @@ void crashHandler(const char *message)
 		}
 	}
 #endif
+#if !defined(RTS_NATIVE_W3D_CLIENT)
+	// The damaged files' cases: an assertion may tell of the damage; counted there.
+	if (assertion && damaged::assertion(message))
+		return;
+#endif
 	if (assertion)
 	{
 		++s_assertions;
@@ -1192,98 +1203,51 @@ void writeFixture(const std::filesystem::path &root)
 	writeFile(root, "Data/INI/Object.ini", kObjects);
 }
 
-// A DataChunk file writer (DataChunkOutput's format without the engine): the
-// "CkMp" table of chunk and key names, then the chunks (id, version, size, data).
-class ChunkWriter
+// The damaged files' fixture (damaged_files.h): what a skirmish needs besides,
+// for a replay to damage: the factions startSkirmish names and their building.
+void writeSkirmishFixture(const std::filesystem::path &root)
 {
-public:
-	void openChunk(const char *name, unsigned short version)
-	{
-		u32(id(name));
-		raw(&version, 2);
-		m_open.push_back(m_body.size());
-		i32(0);
-	}
-	void closeChunk()
-	{
-		const size_t at = m_open.back();
-		m_open.pop_back();
-		const int32_t size = int32_t(m_body.size() - at - 4);
-		std::memcpy(&m_body[at], &size, 4);
-	}
-	void i32(int32_t v) { raw(&v, 4); }
-	void u32(uint32_t v) { raw(&v, 4); }
-	void real(float v) { raw(&v, 4); }
-	void byte(int8_t v) { raw(&v, 1); }
-	void bytes(const void *data, size_t n) { raw(data, n); }
-	void string(const std::string &v)
-	{
-		const uint16_t n = uint16_t(v.size());
-		raw(&n, 2);
-		raw(v.data(), v.size());
-	}
-	// A Dict: pairs of (key name id << 8 | type, value); Dict::DataType values.
-	struct Value { std::string key; int type; int32_t i; float r; std::string s; };
-	static Value boolean(const char *k, bool v) { return { k, 0, v ? 1 : 0, 0, "" }; }
-	static Value integer(const char *k, int32_t v) { return { k, 1, v, 0, "" }; }
-	static Value text(const char *k, const char *v) { return { k, 3, 0, 0, v }; }
-	static Value wide(const char *k, const char *v) { return { k, 4, 0, 0, v }; }
-	void dict(const std::vector<Value> &values)
-	{
-		const uint16_t n = uint16_t(values.size());
-		raw(&n, 2);
-		for (const Value &v : values)
-		{
-			i32(int32_t((id(v.key) << 8) | uint32_t(v.type)));
-			switch (v.type)
-			{
-			case 0: byte(int8_t(v.i)); break;
-			case 1: i32(v.i); break;
-			case 2: real(v.r); break;
-			case 3: string(v.s); break;
-			default:
-			{
-				// UTF-16 units of an ASCII text
-				const uint16_t len = uint16_t(v.s.size());
-				raw(&len, 2);
-				for (char c : v.s)
-				{
-					const uint16_t unit = uint16_t(c);
-					raw(&unit, 2);
-				}
-			}
-			}
-		}
-	}
-	std::string file() const
-	{
-		std::string out("CkMp", 4);
-		const int32_t count = int32_t(m_names.size());
-		out.append(reinterpret_cast<const char *>(&count), 4);
-		for (size_t i = 0; i < m_names.size(); ++i)
-		{
-			out.push_back(char(m_names[i].size()));
-			out += m_names[i];
-			const uint32_t entry = uint32_t(i + 1);
-			out.append(reinterpret_cast<const char *>(&entry), 4);
-		}
-		return out + m_body;
-	}
-
-private:
-	uint32_t id(const std::string &name)
-	{
-		for (size_t i = 0; i < m_names.size(); ++i)
-			if (m_names[i] == name)
-				return uint32_t(i + 1);
-		m_names.push_back(name);
-		return uint32_t(m_names.size());
-	}
-	void raw(const void *data, size_t n) { m_body.append(static_cast<const char *>(data), n); }
-	std::string m_body;
-	std::vector<std::string> m_names;
-	std::vector<size_t> m_open;
-};
+	std::string factions;
+	for (const xfer_crc_inputs::IniFile &file : xfer_crc_inputs::kIniFiles)
+		if (std::strcmp(file.name, "PlayerTemplate.ini") == 0)
+			factions.assign(file.data, file.size);
+	for (const char *name : { "America", "China" })
+		factions += std::string("PlayerTemplate Faction") + name + "\r\n  Side = " + name + "\r\n  BaseSide = " + name +
+			"\r\n  PlayableSide = Yes\r\n  StartMoney = 10000\r\n  PreferredColor = R:0 G:255 B:0\r\n"
+			"  StartingBuilding = NativeCommandCenter\r\n  StartingUnit0 = NativeTestObject\r\nEnd\r\n";
+	writeFile(root, "Data/INI/PlayerTemplate.ini", factions);
+	writeFile(root, "Data/INI/DamageFX.ini", "DamageFX NativeDamageFX\r\n  ThrottleTime = DEFAULT 100\r\nEnd\r\n");
+	// What the game looks up by name: a rally point's check of the way to it.
+	std::string human = kLocomotor;
+	human.replace(human.find("NativeWheels"), std::strlen("NativeWheels"), "BasicHumanLocomotor");
+	writeFile(root, "Data/INI/Locomotor.ini", std::string(kLocomotor) + human);
+	writeFile(root, "Data/INI/Object.ini", std::string(kObjects) +
+		"Object NativeCommandCenter\r\n"
+		"  Side = Native\r\n"
+		"  EditorSorting = STRUCTURE\r\n"
+		"  Scale = 1.0\r\n"
+		"  KindOf = SELECTABLE STRUCTURE IMMOBILE COMMANDCENTER MP_COUNT_FOR_VICTORY SCORE\r\n"
+		"  ArmorSet\r\n"
+		"    Conditions = None\r\n"
+		"    Armor = NativeArmor\r\n"
+		"    DamageFX = NativeDamageFX\r\n"
+		"  End\r\n"
+		"  Draw = W3DModelDraw ModuleTag_01\r\n"
+		"    DefaultConditionState\r\n"
+		"      Model = NVProp\r\n"
+		"    End\r\n"
+		"  End\r\n"
+		"  Body = StructureBody ModuleTag_02\r\n"
+		"    MaxHealth = 1000.0\r\n"
+		"    InitialHealth = 1000.0\r\n"
+		"  End\r\n"
+		"  Geometry = BOX\r\n"
+		"  GeometryMajorRadius = 15.0\r\n"
+		"  GeometryMinorRadius = 15.0\r\n"
+		"  GeometryHeight = 10.0\r\n"
+		"  GeometryIsSmall = No\r\n"
+		"End\r\n");
+}
 
 // The synthetic map. Heights rise 2 per vertex along x (10 + 2x), so the
 // ground height is exact anywhere inside: (10 + 2 * (x / MAP_XY_FACTOR + border)) *
@@ -1295,7 +1259,10 @@ const int kMapBorder = 2;
 const int kCliffCell = 8;
 int mapHeightSample(int x, int /*y*/) { return 10 + 2 * x; }
 
-std::string syntheticMap()
+// FULL (the damaged files' base, damaged_files.h): also a name, a trigger area
+// and a water area, start positions, and SCRIPTS, the chunks in the first
+// player's script list.
+std::string syntheticMap(bool full = false, const std::function<void(ChunkWriter &)> &scripts = {})
 {
 	ChunkWriter w;
 	const int dataSize = kMapSize * kMapSize;
@@ -1337,7 +1304,10 @@ std::string syntheticMap()
 	w.closeChunk();
 
 	w.openChunk("WorldInfo", K_WORLDDICT_VERSION_1);
-	w.dict({ ChunkWriter::integer("weather", 0) });
+	if (full)
+		w.dict({ ChunkWriter::integer("weather", 0), ChunkWriter::wide("mapName", "Native Test") });
+	else
+		w.dict({ ChunkWriter::integer("weather", 0) });
 	w.closeChunk();
 
 	w.openChunk("SidesList", 3 /* K_SIDES_DATA_VERSION_3 */);
@@ -1355,11 +1325,23 @@ std::string syntheticMap()
 		ChunkWriter::boolean("teamIsSingleton", true) });
 	w.dict({ ChunkWriter::text("teamName", "teamThePlayer"), ChunkWriter::text("teamOwner", "ThePlayer"),
 		ChunkWriter::boolean("teamIsSingleton", true) });
+	if (full)
+	{
+		w.openChunk("PlayerScriptsList", 1);
+		for (int side = 0; side < 2; ++side)
+		{
+			w.openChunk("ScriptList", 1);
+			if (side == 1 && scripts)
+				scripts(w);
+			w.closeChunk();
+		}
+		w.closeChunk();
+	}
 	w.closeChunk();
 
 	w.openChunk("ObjectsList", K_OBJECTS_VERSION_3);
 	struct Placed { float x, y; const char *name; std::vector<ChunkWriter::Value> dict; };
-	const Placed objects[] = {
+	std::vector<Placed> objects = {
 		{ 35.0f, 40.0f, "NativeTestObject", { ChunkWriter::text("originalOwner", "teamThePlayer") } },
 		{ 55.0f, 45.0f, "NativeTestProp", { ChunkWriter::text("originalOwner", "team") } },
 		{ 20.0f, 20.0f, "*Waypoints/Waypoint",
@@ -1367,6 +1349,18 @@ std::string syntheticMap()
 		{ 80.0f, 60.0f, "*Waypoints/Waypoint",
 			{ ChunkWriter::integer("waypointID", 2), ChunkWriter::text("waypointName", "NativeWaypointB") } },
 	};
+	if (full)
+	{
+		objects.push_back({ 30.0f, 70.0f, "*Waypoints/Waypoint",
+			{ ChunkWriter::integer("waypointID", 3), ChunkWriter::text("waypointName", "Player_1_Start") } });
+		objects.push_back({ 90.0f, 30.0f, "*Waypoints/Waypoint",
+			{ ChunkWriter::integer("waypointID", 4), ChunkWriter::text("waypointName", "Player_2_Start") } });
+		objects.push_back({ 60.0f, 60.0f, "*Waypoints/Waypoint",
+			{ ChunkWriter::integer("waypointID", 5), ChunkWriter::text("waypointName", "InitialCameraPosition") } });
+		objects.push_back({ 45.0f, 60.0f, "NativeTestObject", { ChunkWriter::text("originalOwner", "teamThePlayer"),
+			ChunkWriter::text("objectName", "NativeUnit"), ChunkWriter::integer("objectInitialHealth", 50),
+			ChunkWriter::integer("objectVeterancy", 1), ChunkWriter::boolean("objectSelectable", true) } });
+	}
 	for (const Placed &o : objects)
 	{
 		w.openChunk("Object", K_OBJECTS_VERSION_3);
@@ -1395,6 +1389,25 @@ std::string syntheticMap()
 				w.real(v == 8 ? -1.0f : 0.5f);
 	w.i32(0x7f000000); // shadow color
 	w.closeChunk();
+	if (full)
+	{
+		w.openChunk("PolygonTriggers", K_TRIGGERS_VERSION_4);
+		w.i32(2);
+		for (int t = 0; t < 2; ++t)
+		{
+			w.string(t == 0 ? "NativeArea" : "NativeWater");
+			w.string("");
+			w.i32(t + 1);
+			w.byte(int8_t(t)); // a water area
+			w.byte(0);
+			w.i32(0);
+			w.i32(4);
+			const int corners[4][2] = { { 10, 10 }, { 50, 10 }, { 50, 50 }, { 10, 50 } };
+			for (const int (&corner)[2] : corners)
+				w.i32(corner[0] + 50 * t), w.i32(corner[1]), w.i32(7);
+		}
+		w.closeChunk();
+	}
 	return w.file();
 }
 
@@ -2878,6 +2891,7 @@ int main(int argc, char **argv)
 	std::string replay;
 	std::string maps;
 	std::vector<std::string> extra;
+	std::string damagedFiles;	// --damaged (damaged_files.h)
 	saveload::Options saveLoad;	// --save-at, --load-save, --saveload-reference, --campaign, --mission (save_load.h)
 	for (int i = 1; i < argc; ++i)
 	{
@@ -2926,6 +2940,8 @@ int main(int argc, char **argv)
 			saveLoad.script = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--second-save-after") == 0 && i + 1 < argc)
 			saveLoad.secondAfter = unsigned(std::strtoul(argv[i + 1], nullptr, 10)), extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--damaged") == 0 && i + 1 < argc)
+			damagedFiles = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--mission") == 0 && i + 1 < argc)
 			saveLoad.mission = std::atoi(argv[i + 1]), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc)
@@ -3225,7 +3241,8 @@ int main(int argc, char **argv)
 					extra.push_back("--load-save"), extra.push_back(leaf.string());
 				}
 				extra.push_back("--retail");
-				if (!skirmish.empty() || !replay.empty() || !saveLoad.campaign.empty() || !saveLoad.loadFile.empty())
+				if (!skirmish.empty() || !replay.empty() || !saveLoad.campaign.empty() || !saveLoad.loadFile.empty() ||
+						!damagedFiles.empty())
 					extra.push_back("-noshellmap");
 				status = launch(argv[0], runDir.string(), overlay.string(), home.string(), extra, parent, install);
 			}
@@ -3236,6 +3253,16 @@ int main(int argc, char **argv)
 		else
 		{
 			writeFixture(runDir);
+			if (!damagedFiles.empty())
+			{
+				writeSkirmishFixture(runDir);
+#if RTS_GENERALS
+				// The player's folder apart from the game's, as retail data has it: a
+				// development build writes the map cache of the game's own at each start.
+				std::ofstream(runDir / "Data/INI/GameData.ini", std::ios::binary | std::ios::app)
+					<< "GameData\r\n  UserDataLeafName = \"" << kUserDataLeaf << "\"\r\nEnd\r\n";
+#endif
+			}
 			if (map)
 				writeFile(runDir, "Maps/NativeTest/NativeTest.map", syntheticMap());
 			status = launch(argv[0], runDir.string(), runDir.string(), runDir.string(), extra, parent, fs::path());
@@ -3608,6 +3635,17 @@ int main(int argc, char **argv)
 		saveLoadFailures += saveload::runSaveAt(saveLoad);
 	else if (saveLoadFailures == 0 && !saveLoad.loadFile.empty())
 		saveLoadFailures += saveload::runLoadSave(saveLoad);
+	int damagedFailures = 0;
+	if (!damagedFiles.empty())
+	{
+#if defined(RTS_NATIVE_W3D_CLIENT)
+		std::printf("engine: FAIL: --damaged is the headless driver's\n");
+		++damagedFailures;
+#else
+		damagedFailures = damaged::run(damagedFiles, s_retail,
+			[](const std::function<void(ChunkWriter &)> &scripts) { return syntheticMap(true, scripts); }, startSkirmish);
+#endif
+	}
 	const int crcFailures = skirmish.empty() ? 0 : finishCrcs();
 	int replayFailures = 0;
 	if (!replay.empty())
@@ -3739,6 +3777,11 @@ int main(int argc, char **argv)
 		std::printf("engine: FAIL: %d CRC check(s)\n", crcFailures);
 		++failures;
 	}
+	if (damagedFailures != 0)
+	{
+		std::printf("engine: FAIL: %d damaged file check(s)\n", damagedFailures);
+		++failures;
+	}
 	if (saveLoadFailures != 0)
 	{
 		std::printf("engine: FAIL: %d save and load check(s)\n", saveLoadFailures);
@@ -3801,7 +3844,8 @@ int main(int argc, char **argv)
 		// RTS_ASSET_BASELINE_RECORD=1 (exactly): print them without judging, to
 		// re-derive the baseline. Otherwise a retail run needs a baseline.
 		const char *recordEnv = std::getenv("RTS_ASSET_BASELINE_RECORD");
-		const bool record = recordEnv != nullptr && std::strcmp(recordEnv, "1") == 0;
+		// A damaged map shows other models than the game's maps do: not judged.
+		const bool record = (recordEnv != nullptr && std::strcmp(recordEnv, "1") == 0) || !damagedFiles.empty();
 		if (!record && s_assetBaseline.empty())
 		{
 			std::printf("engine: FAIL: a retail run needs --asset-baseline (or RTS_ASSET_BASELINE_RECORD=1)\n");

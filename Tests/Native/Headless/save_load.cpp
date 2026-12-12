@@ -515,7 +515,9 @@ const char *explained(const std::vector<unsigned char> &a, long aDelta, const st
 }
 
 /// Compares two save files block by block (the save date excepted). Returns
-/// the number of differing or missing blocks; prints each. With MAPB (the
+/// the number of differing or missing blocks; prints each. The native block
+/// ends in the checksum of the file before it, which the date is in, and its
+/// own checksum over that: left out too (the load checks both). With MAPB (the
 /// second save's values, from MappedSave), a block of the same length whose
 /// differences are all explained() is not counted; the first unexplained
 /// value is named. With CHECK false the differences are only reported (no
@@ -550,7 +552,8 @@ int compareSaves(const AsciiString &a, const AsciiString &b, const char *what, c
 		const Block &p = bx[i], &q = by[i];
 		size_t first = std::string::npos, count = 0;
 		const size_t dateAt = p.token == "CHUNK_GameState" ? saveDateOffset(x, p) : 0;
-		for (size_t k = 0; k < p.size || k < q.size; ++k)
+		const size_t sums = p.token == "CHUNK_NativeLogicState" && p.size == q.size && p.size > 9 && x[p.offset] >= 10 && y[q.offset] >= 10 ? p.size - 8 : std::string::npos;
+		for (size_t k = 0; (k < p.size || k < q.size) && k < sums; ++k)
 		{
 			if (dateAt != 0 && k >= dateAt && k < dateAt + 16)
 				continue;
@@ -579,6 +582,8 @@ int compareSaves(const AsciiString &a, const AsciiString &b, const char *what, c
 					continue;
 				if (dateAt != 0 && f.offset >= long(q.offset + dateAt) && f.offset + f.size <= long(q.offset + dateAt + 16))
 					continue;	// the save date
+				if (sums != std::string::npos && f.offset >= long(q.offset + sums))
+					continue;	// the checksums
 				if (std::memcmp(&y[f.offset], &x[f.offset - aDelta], f.size) == 0)
 					continue;
 				if (const char *why = explained(x, aDelta, y, *mapB, i))

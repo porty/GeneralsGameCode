@@ -1269,6 +1269,68 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// --- 5c. Damaged Targa textures (batch 50) -------------------------------------------
+	// A map's preview: a .tga from the map's folder, which the texture loader
+	// reads as any other. Cut short or with its header's bytes changed it must
+	// come up as the missing texture or as some image (the loader keeps the
+	// texture it made from the header when the pixels are cut short; native_wwlib_64bit
+	// checks Targa itself). The files lie in the run directory's overlay.
+	{
+		const fs::path textures = overlay / "Art" / "Textures";
+		fs::create_directories(textures, ec);
+		uint32_t seed = 1;
+		const auto random = [&seed](unsigned n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+		int loaded = 0, missing = 0, other = 0;
+		for (int i = 0; i < 240; ++i)
+		{
+			// 32 x 16: raw, runs, 24 bits with 256 colors it has no use for.
+			// (Not 8 bits with colors, which the loader does not support: it
+			// asserts and leaves the texture as it is.)
+			const int kind = i % 3;
+			std::string file("\0\0\2\0\0\0\0\0\0\0\0\0\40\0\20\0\40\10", 18);
+			if (kind == 1)
+			{
+				file[2] = 10;
+				for (int n = 0; n < 8; ++n)
+					file += std::string("\xBF", 1) + std::string(4, char(0x40 + n));	// 64 pixels
+			}
+			else if (kind == 2)
+			{
+				file[1] = 1;
+				file[6] = 1;	// 256 colors
+				file[7] = 24;
+				file[16] = 24;
+				file += std::string(256 * 3, '\x55') + std::string(32 * 16 * 3, '\x22');
+			}
+			else
+				file += std::string(32 * 16 * 4, '\x66');
+			if (i >= 3 && i % 4 == 0)
+				file.resize(random(unsigned(file.size())));
+			else if (i >= 3)
+			{
+				for (unsigned n = 1 + random(3); n > 0; --n)
+					file[random(20)] = char(random(256));
+				if (uint8_t(file[13]) > 4) file[13] = char(random(5));	// (time, memory)
+				if (uint8_t(file[15]) > 4) file[15] = char(random(5));
+				if (file[16] == 8) file[16] = 24;
+			}
+			const std::string name = fmt("damaged%03d.tga", i);
+			std::ofstream(textures / name, std::ios::binary) << file;
+			TextureClass *tex = assets->Get_Texture(name.c_str());
+			if (tex)
+				TextureLoader::Request_Foreground_Loading(tex);
+			if (!tex || !tex->Is_Initialized())
+				++other;
+			else
+				++(tex->Is_Missing_Texture() ? missing : loaded);
+			if (i < 3)
+				check(tex && tex->Is_Initialized() && !tex->Is_Missing_Texture() && tex->Get_Width() == 32, "the undamaged " + name + " loads");
+			if (tex)
+				tex->Release_Ref();
+		}
+		check(other == 0 && loaded >= 20 && missing >= 10, fmt("damaged .tga files: %d loaded, %d missing textures, %d neither", loaded, missing, other));
+	}
+
 	// --- 6. Shutdown, as W3DDisplay does it -----------------------------------------------
 	scene->Remove_Render_Object(sun);
 	if (robj)

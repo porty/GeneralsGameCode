@@ -163,6 +163,15 @@ add_executable(native_lan_wire_string_test lan_wire_string.cpp)
 target_include_directories(native_lan_wire_string_test PRIVATE ../../Core/GameEngine/Include ../../Dependencies/Precompiled)
 add_test(NAME native_lan_wire_string COMMAND native_lan_wire_string_test)
 
+# The compressed data readers (maps, batch 50): damaged streams stay within
+# their buffers, whole ones decode as by the engine's decoders.
+add_executable(native_compression_bounds_test compression_bounds.cpp)
+target_link_libraries(native_compression_bounds_test PRIVATE corei_always core_compression)
+add_test(NAME native_compression_bounds COMMAND native_compression_bounds_test)
+set_tests_properties(native_compression_bounds PROPERTIES TIMEOUT 600 FAIL_REGULAR_EXPRESSION "FAIL|ERROR: AddressSanitizer|runtime error:")
+add_test(NAME native_compression_bounds_long COMMAND native_compression_bounds_test long)
+set_tests_properties(native_compression_bounds_long PROPERTIES TIMEOUT 3600 LABELS "long" FAIL_REGULAR_EXPRESSION "FAIL|ERROR: AddressSanitizer|runtime error:")
+
 add_executable(native_compiler_string_compat_test CompilerStringCompatibilityTest.cpp)
 target_link_libraries(native_compiler_string_compat_test PRIVATE deps_utility)
 add_test(NAME native_compiler_string_compat COMMAND native_compiler_string_compat_test)

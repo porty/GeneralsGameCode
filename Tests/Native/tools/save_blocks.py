@@ -56,6 +56,8 @@ DAMAGE = {
     # load once left the sleepy update heap with cleared indices and crashed
     # in GameLogic::reset (batch 46c).
     'side-zero': ('the side channel\'s bytes zero, the checksum made anew', 'refused'),
+    # The block holds the checksum of the file before it (version 10, batch 50).
+    'file-bit': ('a bit of the file before the block flipped', 'refused'),
 }
 
 def damage(kind, src, dst):
@@ -96,6 +98,10 @@ def damage(kind, src, dst):
         del body[len(body) // 2:len(body) // 2 + 100]
     elif kind == 'empty':
         body = bytearray()
+    elif kind == 'file-bit':
+        head = bytearray(head)
+        head[len(head) // 2] ^= 0x10
+        head = bytes(head)
     elif kind != 'twice':
         print('save_blocks.py: no damage kind %s (%s)' % (kind, ', '.join(sorted(DAMAGE))))
         return 2

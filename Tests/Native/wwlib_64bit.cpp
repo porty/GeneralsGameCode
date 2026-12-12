@@ -23,6 +23,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -224,6 +225,127 @@ void targa()
 	}
 }
 
+/// Loads FILE as the texture loader does (its palette, 256 colors of 4 bytes);
+/// whether nothing around the palette changed and an image that loaded can be read.
+bool loadSafely(const std::string &path, const std::vector<uint8_t> &file, long &error)
+{
+	write(path, file);
+	struct
+	{
+		char before[64], palette[256 * 4], after[4096];
+	} b;
+	std::memset(&b, 0x5A, sizeof(b));
+	Targa t;
+	t.SetPalette(b.palette);
+	error = t.Load(path.c_str(), TGAF_IMAGE, false);
+	bool ok = true;
+	for (char c : b.before)
+		ok = ok && c == 0x5A;
+	for (char c : b.after)
+		ok = ok && c == 0x5A;
+	if (error != 0)
+		return ok;
+	const size_t size = size_t(t.Header.Width) * t.Header.Height * ((t.Header.PixelDepth + 7) / 8);
+	unsigned sum = 0;
+	for (size_t i = 0; t.GetImage() && i < size; ++i)
+		sum += uint8_t(t.GetImage()[i]);
+	static volatile unsigned s_sum;
+	s_sum = sum;
+	return ok && t.GetImage() != nullptr;
+}
+
+/// A map's preview is a .tga from the map's folder (batch 50): cut short or
+/// damaged it must give an error. (What an image's run writes past its end
+/// shows with AddressSanitizer only.)
+void damagedTarga()
+{
+	const std::string name = "damaged.tga";
+	long error = 0;
+	// 4 x 2 at 32 bits.
+	const std::vector<uint8_t> image = pixels(8, 32);
+	std::vector<uint8_t> plain = header(2, 4, 2, 32);
+	plain.insert(plain.end(), image.begin(), image.end());
+	std::vector<uint8_t> runs = header(10, 4, 2, 32);
+	for (int i = 0; i < 2; ++i)
+		runs.insert(runs.end(), { 0x83, 1, 2, 3, 4 });
+	runs.resize(runs.size() + 600, 0xFF);	// more runs, after the image's
+	check(loadSafely(name, plain, error) && error == 0 && loadSafely(name, runs, error) && error == 0, "the undamaged files load");
+
+	// The first run 128 pixels long, in an image of 8; then raw pixels.
+	std::vector<uint8_t> file = runs;
+	file[18] = 0xFF;
+	check(loadSafely(name, file, error) && error != 0, "a run past the image's end is an error");
+	file[18] = 0x7F;
+	check(loadSafely(name, file, error) && error != 0, "raw pixels past the image's end are an error");
+
+	// Colors: 8-bit pixels, 256 of 32 bits; then past the palette.
+	const auto colors = [](unsigned start, unsigned count, int depth)
+	{
+		std::vector<uint8_t> v = header(1, 4, 2, 8);
+		v[1] = 1;
+		v[3] = uint8_t(start);
+		v[4] = uint8_t(start >> 8);
+		v[5] = uint8_t(count);
+		v[6] = uint8_t(count >> 8);
+		v[7] = uint8_t(depth);
+		v.resize(v.size() + count * size_t(depth / 8) + 8, 0x33);
+		return v;
+	};
+	check(loadSafely(name, colors(0, 256, 32), error) && error == 0 && loadSafely(name, colors(16, 240, 24), error) && error == 0,
+		"images with up to 256 colors load");
+	check(loadSafely(name, colors(0, 300, 32), error) && error != 0, "300 colors are an error");
+	check(loadSafely(name, colors(255, 2, 32), error) && error != 0, "colors past the 256th are an error");
+	check(loadSafely(name, colors(0, 200, 64), error) && error != 0, "colors of 8 bytes are an error");
+	check(loadSafely(name, colors(0, 0, 248), error) && error != 0, "a color size of 31 bytes is an error without colors too");
+	{
+		// Targa's own palette.
+		write(name, colors(200, 56, 32));
+		Targa t;
+		check(t.Load(name.c_str(), TGAF_IMAGE | TGAF_PAL, false) == 0 && t.GetPalette() != nullptr, "a palette of Targa's own, from color 200 on");
+	}
+
+	// Sizes: the product overflows 32 bits; none; more than 4 bytes a pixel.
+	for (const auto &wh : { std::pair<int, int>{ 65535, 65535 }, { 32768, 32768 }, { 0, 2 }, { 4, 0 }, { 8193, 1 } })
+	{
+		file = runs;
+		file[12] = uint8_t(wh.first);
+		file[13] = uint8_t(wh.first >> 8);
+		file[14] = uint8_t(wh.second);
+		file[15] = uint8_t(wh.second >> 8);
+		check(loadSafely(name, file, error) && error != 0, "an image of " + std::to_string(wh.first) + " x " + std::to_string(wh.second) + " is an error");
+	}
+	file = runs;
+	file[16] = 255;
+	check(loadSafely(name, file, error) && error != 0, "255 bits a pixel are an error");
+
+	// Every length of the files, and bytes changed.
+	int loaded = 0, refused = 0;
+	bool safe = true;
+	const auto load = [&](const std::vector<uint8_t> &f)
+	{
+		safe = loadSafely(name, f, error) && safe;
+		++(error == 0 ? loaded : refused);
+	};
+	const std::vector<std::vector<uint8_t>> good = { plain, runs, colors(0, 8, 24) };
+	for (const std::vector<uint8_t> &g : good)
+		for (size_t n = 0; n < g.size() && n < 60; ++n)
+			load(std::vector<uint8_t>(g.begin(), g.begin() + n));
+	uint32_t seed = 1;
+	const auto random = [&seed](unsigned n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+	for (int i = 0; i < 3000; ++i)
+	{
+		file = good[i % good.size()];
+		for (unsigned n = 1 + random(3); n > 0; --n)
+			file[random(i % 2 ? 18 : unsigned(file.size() < 40 ? file.size() : 40))] = uint8_t(random(256));
+		// (An image of up to 8192 x 8192 takes its time.)
+		if (file[13] > 2 || file[15] > 2)
+			file[13] = file[15] = 0;
+		load(file);
+	}
+	check(safe && loaded > 300 && refused > 300,
+		"files cut short and with bytes changed: " + std::to_string(loaded) + " loaded, " + std::to_string(refused) + " refused");
+}
+
 void wwmath()
 {
 	const float nanf = std::numeric_limits<float>::quiet_NaN();
@@ -263,6 +385,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	targa();
+	damagedTarga();
 	wwmath();
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;

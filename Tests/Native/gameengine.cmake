@@ -72,7 +72,7 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
-add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp)
+add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp Headless/damaged_files.cpp)
 rts_native_like_gameengine(native_headless_engine)
 rts_native_game_version(native_headless_engine zh)
 target_link_libraries(native_headless_engine PRIVATE native_engine)
@@ -184,6 +184,37 @@ add_test(NAME native_headless_lexicon_names
 # working directory), and retail.sh fails if a listing of the install changed.
 set(rts_retail_fail "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
 set(rts_retail_map "Maps\\Tournament Desert\\Tournament Desert.map")
+
+# Files a player may get from elsewhere, cut short and damaged (batch 50,
+# Headless/damaged_files.h): maps, scripts, map.ini and map.str, MapCache.ini,
+# replays, saves. Each is refused or played, and the undamaged map then gives
+# the same logic CRC as before. A refused file may leave memory behind, as the
+# engine's own errors do (no leak check); what UBSan passes over is in the
+# suppressions, with the reasons.
+set(rts_damaged_fail "engine: crash|engine: FAIL|damaged: FAIL|runtime error|ERROR: AddressSanitizer|ThreadSanitizer")
+set(rts_damaged_env "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/damaged_files.supp")
+set(rts_damaged_kinds aimed:100,map:300,scripts:125,ini:60,cache:100,replay:100,save:100)
+set(rts_damaged_kinds_long map:4000:2,scripts:735:2,ini:1000:2,cache:1000:2,replay:2000:2,save:2000:2)
+function(rts_add_damaged_tests game exe)
+ add_test(NAME native_damaged_files_${game}
+  COMMAND ${exe} --damaged ${rts_damaged_kinds} --root ${CMAKE_CURRENT_BINARY_DIR}/damaged_files_${game})
+ set_tests_properties(native_damaged_files_${game} PROPERTIES TIMEOUT 1800)
+ add_test(NAME native_damaged_files_${game}_long
+  COMMAND ${exe} --damaged ${rts_damaged_kinds_long} --root ${CMAKE_CURRENT_BINARY_DIR}/damaged_files_${game}_long)
+ set_tests_properties(native_damaged_files_${game}_long PROPERTIES TIMEOUT 14400 LABELS long)
+ # The retail maps, a skirmish recorded and a game saved on one of them.
+ add_test(NAME native_retail_${game}_damaged_files
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:${exe}>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_damaged_files init --damaged map:8,replay:20,save:6)
+ set_tests_properties(native_retail_${game}_damaged_files PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail)
+ add_test(NAME native_retail_${game}_damaged_files_long
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:${exe}>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_damaged_files_long init --damaged good:1000,map:150:2,scripts:375:2,ini:80:2,replay:200:2,save:60:2)
+ set_tests_properties(native_retail_${game}_damaged_files_long PROPERTIES TIMEOUT 14400 SKIP_RETURN_CODE 77 LABELS "retail;long")
+ set_tests_properties(native_damaged_files_${game} native_damaged_files_${game}_long native_retail_${game}_damaged_files
+  native_retail_${game}_damaged_files_long PROPERTIES ENVIRONMENT "${rts_damaged_env}" FAIL_REGULAR_EXPRESSION "${rts_damaged_fail}")
+endfunction()
+rts_add_damaged_tests(zh native_headless_engine)
 add_test(NAME native_retail_zh_init
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_init init --frames 30 -logAssets)
@@ -335,13 +366,14 @@ if(RTS_BUILD_GENERALS)
  add_library(native_engine_generals STATIC $<TARGET_OBJECTS:g_gameengine> $<TARGET_OBJECTS:native_headless_device_generals>)
  rts_native_like_gameengine(native_engine_generals g_gameengine)
  target_link_libraries(native_engine_generals PUBLIC ${rts_native_engine_link_libraries})
- add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp)
+ add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp Headless/damaged_files.cpp)
  rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
  rts_native_game_version(native_headless_engine_generals generals)
  target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)
  add_test(NAME native_headless_engine_generals
   COMMAND native_headless_engine_generals --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_generals_root --frames 3)
  set_tests_properties(native_headless_engine_generals PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ rts_add_damaged_tests(generals native_headless_engine_generals)
  add_test(NAME native_retail_generals_init
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_init init --frames 30 -logAssets)

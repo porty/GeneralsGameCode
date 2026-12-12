@@ -1,0 +1,19 @@
+# UBSan over the damaged files' tests (Tests/Native/Headless/damaged_files.h).
+# A damaged file's number read into an enumeration: the engine compares it with
+# the values it knows. The compilers the native builds use give a load of an
+# enumeration no range without -fstrict-enums, which no build sets.
+enum:*
+# A script's own numbers (any a map file gives): added to a counter, turned
+# into frames or milliseconds. The result wraps or saturates and is used as a
+# number, not as an index or a size.
+signed-integer-overflow:ScriptActions.cpp
+signed-integer-overflow:ScriptConditions.cpp
+signed-integer-overflow:ScriptEngine.cpp
+float-cast-overflow:ScriptActions.cpp
+float-cast-overflow:ScriptEngine.cpp
+signed-integer-overflow:Player.cpp
+# A trigger area's points: the same, for whether a place is inside it.
+signed-integer-overflow:PolygonTrigger.cpp
+# The center of a team without units is 0 / 0 (AIGroup::getCenter, in any map):
+# its cell is the lowest number, and the cells round it are none of the map's.
+signed-integer-overflow:PartitionManager.cpp

@@ -7,7 +7,10 @@
 # a pinned frame differs (with its first mismatch still at the baseline,
 # which the baseline alone passed), one without pins, or a log without a
 # pinned frame's CRC fails; the observed values are written in the pins
-# format. The fake engine prints what the driver prints for a replay. Skipped
+# format. The pins of every check (retail_check_pins.sh,
+# RTS_WINDOWS_REPLAY_CHECK_PINS; batch 47b): a check whose CRC differs, before
+# or after the first mismatch, one missing or one not pinned fails, and the
+# observed checks keep the VC6 build's values. The fake engine prints what the driver prints for a replay. Skipped
 # (77) without a working bwrap, as the retail scripts are.
 #   retail_windows_replays_test.sh SCRATCH
 set -u
@@ -24,6 +27,7 @@ for r in a b "c d"; do : > "$t/games/Replays/$r.rep"; done
 	echo 'while [ $# -gt 0 ]; do [ "$1" = --replay ] && r=$(basename "$2"); shift; done'
 	echo "f=\$(awk -v n=\"\$r\" '{ f = \$1; sub(/^[0-9-]+ /, \"\"); if (\$0 == n) print f }' \"$t/frames\")"
 	echo "awk -v n=\"\$r\" '{ f = \$1; c = \$2; sub(/^[0-9]+ [^ ]+ /, \"\"); if (\$0 == n) print \"crc: frame \" f \" \" c }' \"$t/crcs\""
+	echo '[ -n "$RTS_REPLAY_CRC_LOG" ] &&' "awk -v n=\"\$r\" '{ f = \$1; c = \$2; r = \$3; sub(/^[0-9]+ [^ ]+ [^ ]+ /, \"\"); if (\$0 == n) print \"crc check: frame \" f \" computed \" c \" recorded \" r }' \"$t/checks\""
 	echo 'echo "replay: played 300 of 300 frames, 3 logic CRCs computed, CRC MISMATCH"'
 	echo '[ "$f" = - ] || echo "replay: first CRC mismatch seen at logic frame $f (played on; assertions after it are counted, not judged)"'
 	echo 'echo "engine: PASS: replay"'
@@ -36,11 +40,24 @@ pins() {
 	for r in a.rep b.rep "c d.rep"; do printf '0 0x0000000A %s\n100 0x000000B0 %s\n200 0x00000C00 %s\n' "$r" "$r" "$r"; done
 }
 pins > "$t/pins"; grep -v '^#' "$t/pins" > "$t/crcs"
+# The check pins (the recording's mismatch at 210; the VC6 build equal to 210,
+# not at 310), and the checks the fake engine prints: FRAME CRC RECORDED NAME.
+check_pins() {
+	echo '# test check pins'
+	for r in a.rep b.rep "c d.rep"; do
+		printf 'replay %s\n110 0000000A vc6\n210 000000B0 vc6\n310 00000C00 native 00000C01\n' "$r"
+	done
+}
+checks() {
+	for r in a.rep b.rep "c d.rep"; do printf '110 0000000A 0000000A %s\n210 000000B0 000000BF %s\n310 00000C00 00000CFF %s\n' "$r" "$r" "$r"; done
+}
+check_pins > "$t/check_pins"; checks > "$t/checks"
 fail=0
 run() {	# run EXPECTED_EXIT PATTERN FRAMES...
 	expected=$1 pattern=$2; shift 2
 	printf '%s\n' "$@" > "$t/frames"
 	RTS_RETAIL_ZH_DIR="$t/install" RTS_WINDOWS_REPLAY_BASELINE="$t/baseline" RTS_WINDOWS_REPLAY_CRC_PINS="$t/pins" \
+		RTS_WINDOWS_REPLAY_CHECK_PINS="$t/check_pins" \
 		sh "$here/retail_windows_replays.sh" zh "$t/engine" "$t/root" "$t/games" > "$t/out.txt" 2>&1
 	rc=$?
 	if [ $rc -eq 77 ]; then
@@ -67,6 +84,33 @@ if [ -z "$obs" ] || ! cmp -s "$obs" "$t/pins"; then
 else
 	echo "retail_windows_replays_test: observed CRCs written in the pins format: ok"
 fi
+obs=$(sed -n 's/^retail_windows_replays.sh: the native checks observed (check pins format): //p' "$t/out.txt")
+if [ -z "$obs" ] || ! cmp -s "$obs" "$t/check_pins"; then
+	echo "retail_windows_replays_test: FAIL: the observed checks ('$obs') are not the check pins"; fail=1
+else
+	echo "retail_windows_replays_test: observed checks written in the check pins format: ok"
+fi
+# The pinned checks: the first mismatch and the frames' pins unchanged.
+runc() { run "$1" "$2" "112 a.rep" "113 b.rep" "166 c d.rep"; }
+runc 0 "checks: 'c d.rep': 3 ok (2 equal the VC6 build's, 1 pin the native simulation only)"
+sed 's/^110 0000000A 0000000A b.rep$/110 0000001A 0000000A b.rep/' "$t/checks" > "$t/checks.new"; mv "$t/checks.new" "$t/checks"
+runc 1 "checks: FAIL: 'b.rep': 1 of 3 pinned checks differ: first the CRC of the check at frame 110 is 0000001A, pinned 0000000A (the VC6 build's value too: a regression"
+checks | sed 's/^310 00000C00 00000CFF a.rep$/310 00000C0F 00000CFF a.rep/' > "$t/checks"
+runc 1 "frame 310 is 00000C0F, pinned 00000C00 (a native pin, the VC6 build computes 00000C01: the simulation changed; after the recording's first mismatch at 210)"
+checks | sed 's/^310 00000C00 00000CFF c d.rep$/310 00000C01 00000CFF c d.rep/' > "$t/checks"
+runc 1 "frame 310 is 00000C01, pinned 00000C00 (now the VC6 build's value: an improvement"
+obs=$(sed -n 's/^retail_windows_replays.sh: the native checks observed (check pins format): //p' "$t/out.txt")
+if [ "$(tail -n 1 "$obs")" != "310 00000C01 vc6" ]; then
+	echo "retail_windows_replays_test: FAIL: the observed checks do not mark the improved one as the VC6 build's: $(tail -n 1 "$obs")"; fail=1
+fi
+checks | grep -v '^310 .* a.rep$' > "$t/checks"
+runc 1 "no check at frame 310 in the log (pinned 00000C00)"
+{ checks; echo '410 0000D000 0000D000 b.rep'; } > "$t/checks"
+runc 1 "the check at frame 410 is not pinned"
+checks > "$t/checks"
+check_pins | sed '/^replay b.rep$/,/^310/d' > "$t/check_pins"
+runc 1 "checks: FAIL: 'b.rep' has no pinned checks"
+check_pins > "$t/check_pins"
 # A pinned CRC changed, the first mismatch still at its baseline.
 sed 's/^100 0x000000B0 c d.rep$/100 0x000000B1 c d.rep/' "$t/pins" | grep -v '^#' > "$t/crcs"
 run 1 "the native CRC of frame 100 is 0x000000B1, pinned 0x000000B0" "112 a.rep" "113 b.rep" "166 c d.rep"

@@ -4,7 +4,7 @@ every replay's pins and first mismatch unchanged), and batch 47's (a replay
 holds some of them only through its first mismatch frame), each pinned by its
 own statement.
 
-    shadow_vc6_sites.py BUILD_DIR WORK_DIR [--search]
+    shadow_vc6_sites.py BUILD_DIR WORK_DIR [--search | --random N]
 
 For each site the statement(s) a patch replaces are taken from the generated
 shadow (BUILD_DIR/native_shadow, named by shadows.txt) and from the original,
@@ -105,19 +105,20 @@ SITES = [
     dict(name='locomotor-cross-zyx', file='/GameLogicObject/Locomotor.cpp',
          anchor=r'^\s*Vector3 objCrossGoal;\s*$', skip=0, take=1,
          games=['zh', 'generals'], ins=6, outs=3,
-         body='static void F(const float *in, float *out) { Vector3 curDir(in[0], in[1], in[2]), goalDir(in[3], in[4], in[5]); curDir.Normalize(); goalDir.Normalize(); Vector3 objCrossGoal;\n%s\n out[0] = objCrossGoal.X; out[1] = objCrossGoal.Y; out[2] = objCrossGoal.Z; }',
-         gen='for (int k = 0; k < 6; ++k) in[k] = uni(-1.0f, 1.0f);'),
+         body='static void F(const float *in, float *out) { Vector3 curDir(in[0], in[1], in[2]), goalDir(in[3], in[4], in[5]); Vector3 objCrossGoal;\n%s\n out[0] = objCrossGoal.X; out[1] = objCrossGoal.Y; out[2] = objCrossGoal.Z; }',
+         gen='for (int k = 0; k < 6; k += 3) { Vector3 d(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)); d.Normalize(); in[k] = d.X; in[k + 1] = d.Y; in[k + 2] = d.Z; }'),  # two directions, normalized
     dict(name='weapon-damage-cone-zyx', file='/GameLogicObject/Weapon.cpp',
          anchor=r'^\s*sourceVector\.Normalize\(\);\s*$', skip=-1, take=7,
-         games=['zh'], ins=7, outs=4, same_outs=[3],  # off the edge only the vector differs; the edge site below pins inside
+         games=['zh'], ins=7, outs=4, same_outs=[3], wrongs=slice(0, 2),  # off the edge only the vector differs; the edge site below pins inside
          body='static void F(const float *in, float *out) { Vector3 sourceVector(in[0], in[1], in[2]); Vector3 damageVector(in[3], in[4], in[5]); Real allowedAngle = in[6]; float inside = 0.0f;\n for (int once = 0; once < 1; ++once) {\n%s\n inside = 1.0f; }\n out[0] = damageVector.X; out[1] = damageVector.Y; out[2] = damageVector.Z; out[3] = inside; }',
          gen='for (int k = 0; k < 3; ++k) in[k] = uni(-1.0f, 1.0f); for (int k = 3; k < 6; ++k) in[k] = uni(-300.0f, 300.0f); in[6] = uni(0.1f, 1.5f);'),
 ]
 # The damage cone's edge: a victim at the allowed angle's edge, where the dot
 # product meets Cos's result (unrounded in VC6's comparison).
-SITES.append(dict(SITES[-1], key='weapon-damage-cone-zyx edge', same_outs=[0, 1, 2],  # pins inside; the vector is the site above's
-                  gen='const float a = uni(0.1f, 1.5f); const float e = a + uni(-2e-7f, 2e-7f); const float r = uni(5.0f, 300.0f); '
-                      'in[0] = 1.0f; in[1] = 0.0f; in[2] = 0.0f; in[3] = (float)(r * cos((double)e)); in[4] = (float)(r * sin((double)e)); in[5] = 0.0f; in[6] = a;'))
+SITES.append(dict(SITES[-1], key='weapon-damage-cone-zyx edge', same_outs=[0, 1, 2], wrongs=slice(2, 4),  # pins inside (the dot); the vector is the site above's
+                  gen='Vector3 u(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)), p, q(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)); u.Normalize(); Vector3::Cross_Product(u, q, &p); p.Normalize(); '
+                      'const float a = uni(0.1f, 1.5f); const double e = a + uni(-2e-7f, 2e-7f), r = uni(5.0f, 300.0f); '
+                      'in[0] = u.X; in[1] = u.Y; in[2] = u.Z; in[3] = (float)(r * (cos(e) * u.X + sin(e) * p.X)); in[4] = (float)(r * (cos(e) * u.Y + sin(e) * p.Y)); in[5] = (float)(r * (cos(e) * u.Z + sin(e) * p.Z)); in[6] = a;'))
 for f in ('DefaultProductionExitUpdate.cpp', 'QueueProductionExitUpdate.cpp', 'SupplyCenterProductionExitUpdate.cpp'):
     SITES.append(dict(name='productionexit-offset-zyx ' + f, file='/GameLogicProductionExit/' + f,
                       anchor=r'^\s*Vector3 offset = p;\s*$', skip=0, take=1, games=['zh', 'generals'], ins=3, outs=3,
@@ -172,7 +173,9 @@ SITES += [
     dict(name='bezier-approx-length-x-last', file='/GameEngineCommonBezier/BezierSegment.cpp',
          anchor=r'^\s*m_controlPoints\[3\]\.z - m_controlPoints\[0\]\.z \};\s*$', skip=1, take=2, games=['core'], ins=12, outs=2,
          body=body(coord('p0p1', 0) + coord('p1p2', 3) + coord('p2p3', 6) + coord('p0p3', 9), 'out[0] = length0; out[1] = length1;'),
-         gen='for (int k = 0; k < 12; k += 3) { in[k] = uni(-300.0f, 300.0f); in[k + 1] = uni(-300.0f, 300.0f); in[k + 2] = uni(-80.0f, 80.0f); }'),
+         # the differences of four points (on a 1/512 grid, so that they are exact), as the function forms them
+         gen='for (int i = 0; i < 3; ++i) { in[9 + i] = 0.0f; for (int k = i; k < 9; k += 3) { in[k] = (float)((int)(rnd() % 300000u) - 150000) * (i == 2 ? 0.25f : 1.0f) / 512.0f; '
+             'in[k] = (float)(int)(in[k] * 512.0f) / 512.0f; in[9 + i] += in[k]; } }'),
     dict(name='bridge-height-plane-x-last', file='/GameEngineLogicMap/TerrainLogic.cpp',
          anchor=r'^Real Bridge::getBridgeHeight\(const Coord3D \*pLoc, Coord3D\* normal\)$', skip=4, take=1, games=['core'],
          ins=9, outs=4, same_outs=[0, 1, 2],  # the normal is Normalize's, as Set computes it
@@ -212,7 +215,7 @@ SITES += [
          body='static Bool isNearlyZero(Real a) { return WWMath::Fabs(a) < 0.001f; }\n'
               + body('Real dx = in[0], dy = in[1]; Real aimDir = in[2]; Real angleTowardMaintainPos = (isNearlyZero(dx) && isNearlyZero(dy)) ? 0.0f : WWMath::Atan2(dy, dx);',
                      'out[0] = angleTowardMaintainPos;'),
-         gen='in[0] = uni(-400.0f, 400.0f); in[1] = uni(-400.0f, 400.0f); in[2] = (rnd() & 1) ? 2.7488935f : -2.7488935f;'),
+         gen='in[0] = uni(-400.0f, 400.0f); in[1] = uni(-400.0f, 400.0f); in[2] = (rnd() & 1) ? (PI - PI/8) : -(PI - PI/8);'),
     dict(name='locomotor-maintain-wings-trig-unrounded', file='/GameLogicObject/Locomotor.cpp',
          anchor=r'^\s*Coord3D desiredPos = m_maintainPos;\s*$', skip=0, take=2, games=['zh', 'generals'], ins=4, outs=2,
          body=body('Coord3D desiredPos = {in[0], in[1], 0.0f}; Real angleTowardMaintainPos = in[2]; Real turnRadius = in[3];', 'out[0] = desiredPos.x; out[1] = desiredPos.y;'),
@@ -232,6 +235,10 @@ SITES += [
     dict(name='partition-center3d-zyx', file='/GameLogicObject/PartitionManager.cpp',
          anchor=r'^\s*diff\.z = posB->z - posA->z;\s*$', skip=3, take=1, games=['zh', 'generals'], ins=3, outs=1,
          body=body(coord('diff', 0) + ' Real abDistSqr;', 'out[0] = abDistSqr;'), gen=GEN3),
+    dict(name='partition-boundary3d-zyx', file='/GameLogicObject/PartitionManager.cpp',
+         anchor=r'^\s*- \(posA->z \+ \(geomA \? geomA->getZDeltaToCenterPosition\(\) : 0\.0f\)\)\);\s*$', skip=1, take=1,
+         games=['zh', 'generals'], ins=3, outs=1,
+         body=body(coord('diff', 0), 'out[0] = actualDistSqr;'), gen=GEN3),
     dict(name='partition-sqrdist3d-zyx', file='/GameLogicObject/PartitionManager.cpp',
          anchor=r'^inline Real calcSqrDist_3D\(const Coord3D \*dist\)$', skip=1, take=1, games=['zh', 'generals'], ins=3, outs=1,
          body='static Real calcSqrDist_3D(const Coord3D *dist) {\n%s\n}\nstatic void F(const float *in, float *out) { ' + coord('c', 0) + ' out[0] = calcSqrDist_3D(&c); }',
@@ -275,7 +282,7 @@ SITES += [
               'static void F(const float *in, float *out) { Mx A, B; MM m; load(A.Row, in); load(B.Row, in + 12); m.mul(A, B); store(m.Row, out); }',
          gen=GEN_MTX24),
     dict(name='matrix3d-postmul-vc6', file='/WWMath/matrix3d.h',
-         anchor=r'^\s*float tmpX, tmpY, tmpZ, tmpW;\s*$', skip=0, take=24, games=['core'], ins=24, outs=12,
+         anchor=r'^\s*float tmpX, tmpY, tmpZ, tmpW;\s*$', skip=0, take=25, games=['core'], ins=24, outs=12,
          same_outs=[0],  # row 0's X is summed in source order
          body=MX + 'struct MM { Vector4 Row[3]; void postMul(const Mx &that) { float tmpX, tmpY, tmpZ, tmpW;\n%s\n this->Row[2].X = tmpX; this->Row[2].Y = tmpY; this->Row[2].Z = tmpZ; this->Row[2].W += tmpW; } };\n'
               'static void F(const float *in, float *out) { Mx that; MM m; load(m.Row, in); load(that.Row, in + 12); m.postMul(that); store(m.Row, out); }',
@@ -284,6 +291,20 @@ SITES += [
          anchor=r'^#if RETAIL_COMPATIBLE_CRC$', count=None, skip=0, take=3, games=['core'], ins=1, outs=1,
          body='\n%s\nstatic void F(const float *in, float *out) { out[0] = in[0] / PATHFIND_CELL_SIZE_F; }\n#undef PATHFIND_CELL_SIZE_F\n',
          gen='in[0] = uni(-5000.0f, 5000.0f);'),
+]
+# Not a shadow either: Locomotor::rotateObjAroundLocoPivot's matrices. VC6
+# inlines its Matrix3D::mul with rows 0 and 1 summed ((z + y) + x), not as the
+# one compiled mul that the shadow follows, and takes row 2 as it is. Its tmp
+# is a rotation about z, though, so one of the three products is times zero and
+# any order gives the same bits; the unpatched text must give the pins.
+SITES += [
+    dict(name='locomotor-rotate-pivot', file='/GameLogicObject/Locomotor.cpp', same=True,
+         anchor=r'there\'s probably a more efficient & more direct way to do this', skip=0, take=7, games=['zh', 'generals'], ins=15, outs=12,
+         body='struct PivotObj { Matrix3D m; const Matrix3D *getTransformMatrix() const { return &m; } };\n'
+              + body('PivotObj o = {Matrix3D(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], in[9], in[10], in[11])}; const PivotObj *obj = &o; '
+                     'Coord3D turnPos = {in[12], in[13], 0.0f}; Real amount = in[14];',
+                     'for (int i = 0; i < 12; ++i) out[i] = mtx[i / 4][i %% 4];'),
+         gen=GEN_MTX + 'in[12] = in[3] + uni(-40.0f, 40.0f); in[13] = in[7] + uni(-40.0f, 40.0f); in[14] = uni(-0.5f, 0.5f);'),
 ]
 # Not a shadow: D3DX's math as Utility/d3dx8math_compat.h (and the D3D8 shim's
 # d3dx8math.h) evaluate it natively, against the order the source text gives it
@@ -306,6 +327,59 @@ SITES += [
          body=body('D3DXVECTOR4 a(in[0], in[1], in[2], in[3]), b(in[4], in[5], in[6], in[7]); float r;', 'out[0] = r;'),
          gen='const float t = uni(0.0f, 1.0f); for (int k = 0; k < 4; ++k) in[k] = uni(-3000.0f, 3000.0f); in[4] = t * t * t; in[5] = t * t; in[6] = t; in[7] = 1.0f;'),
 ]
+
+# The other ways to sum the same terms (batch 47b, from the review of batch 47:
+# an order that is neither the text's nor VC6's passed, when the pinned inputs
+# only told those two apart). Each three-term sum in the shadow's text, one at a
+# time, with each other term added last; the pinned inputs must tell every one
+# of them from the shadow's. Four terms (D3DX's) have 15 orders.
+TERM = r'(?:sqr\([\w.>-]+\)|[\w.]+ ?\* ?[\w.]+|\bv[xyz]\b)'
+SUM3 = re.compile(r'\((%s) ?\+ ?(%s)\) ?\+ ?(%s)(?![\w.(]| ?\*)|(%s) ?\+ ?(%s) ?\+ ?(%s)(?![\w.(]| ?\*)' % ((TERM,) * 6))
+
+
+def orders4(terms):
+    out = []
+    for i in range(4):
+        for j in range(i + 1, 4):
+            k, m = [n for n in range(4) if n not in (i, j)]
+            out.append('((%s + %s) + %s) + %s' % tuple(terms[n] for n in (i, j, k, m)))
+            out.append('((%s + %s) + %s) + %s' % tuple(terms[n] for n in (i, j, m, k)))
+            if i == 0:
+                out.append('(%s + %s) + (%s + %s)' % tuple(terms[n] for n in (i, j, k, m)))
+    return out
+
+
+def wrong_orders(site, text):
+    if site['name'] == 'd3dx-vec4-dot':  # ((w + z) + y) + x is VC6's
+        return ['r = %s;' % e for e in orders4(['a.%s * b.%s' % (c, c) for c in 'xyzw']) if e != '((a.z * b.z + a.w * b.w) + a.y * b.y) + a.x * b.x']
+    if site['name'] == 'd3dx-vec4-transform':  # (x + y) + (z + w) is D3DX's; each result one at a time
+        good = '::D3DXVec4Transform(&o, &v, &m); '
+        return [good + 'o.%s = %s;' % ('xyzw'[c], e) for c in range(4)
+                for e in orders4(['v.%s * m.m[%d][%d]' % ('xyzw'[r], r, c) for r in range(4)])
+                if not e.startswith('(v.x * m.m[0][%d] + v.y' % c)]
+    text = '\n'.join(line.split('// native shadow')[0] for line in text.split('\n'))
+    out = []
+
+    def put(m, new):
+        out.append(text[:m.start()] + new + text[m.end():])
+    for m in SUM3.finditer(text):
+        a, b, c = m.groups()[:3] if m.group(1) else m.groups()[3:]
+        put(m, '((%s + %s) + %s)' % (b, c, a))
+        put(m, '((%s + %s) + %s)' % (a, c, b))
+    for m in re.finditer(r'sum3Last<(\d)>', text):
+        for n in '012':
+            if n != m.group(1):
+                put(m, 'sum3Last<%s>' % n)
+    for m in re.finditer(r'transformRows<(\d), (\d), (\d)>', text):
+        for k in range(3):
+            for n in '012':
+                if n != m.group(k + 1):
+                    put(m, 'transformRows<%s>' % ', '.join(n if i == k else m.group(i + 1) for i in range(3)))
+    for m in re.finditer(r'rts_vc6_expr::(normalizeZYX|normalizedCrossZYX|dotZYX)\(', text):
+        for n in (1, 2):
+            put(m, m.group(1).replace('ZYX', 'Last') + '<%d>(' % n)
+    return out
+
 
 # The pinned inputs and the shadow's results (bits; Data/shadow_vc6_sites.json,
 # from --search): {site: [[inputs], [results]], ...}.
@@ -374,7 +448,11 @@ parts = ['#include "WWMath/vector3.h"', '#include "WWMath/matrix3d.h"', '#includ
          'static unsigned int bits(float f) { unsigned int u; memcpy(&u, &f, 4); return u; }',
          'static float fl(unsigned int u) { float f; memcpy(&f, &u, 4); return f; }',
          'typedef void (*Fn)(const float *, float *);',
-         'struct Site { const char *name; int ins, outs; Fn shadow, original; void (*gen)(float *); int intin; };']
+         '// The shadow helpers of Lib/VC6Expr.h with another term added last (wrong_orders).',
+         'template <int LAST, class V> static float dotLast(const V &a, const V &b) { return rts_vc6_expr::sum3Last<LAST>(a.X * b.X, a.Y * b.Y, a.Z * b.Z); }',
+         'template <int LAST, class V, class I> static void normalizeLast(V &v, I inv) { const float l = dotLast<LAST>(v, v); if (l != 0.0f) { const float o = inv(l); v.X *= o; v.Y *= o; v.Z *= o; } }',
+         'template <int LAST, class V, class I> static void normalizedCrossLast(const V &a, const V &b, V *r, I inv) { r->X = (a.Y * b.Z - a.Z * b.Y); r->Y = (a.Z * b.X - a.X * b.Z); r->Z = (a.X * b.Y - a.Y * b.X); normalizeLast<LAST>(*r, inv); }',
+         'struct Site { const char *name; int ins, outs; Fn shadow, original; void (*gen)(float *); int intin; const Fn *wrong; int wrongs; };']
 table = []
 count = 0
 for site in SITES:
@@ -392,16 +470,23 @@ for site in SITES:
             new, old = extract(shadow, site), extract(original, site)
         if not check(new is not None and old is not None, label + ': one anchor line in the shadow and in the original'):
             continue
-        check(new != old, label + ': the shadow\'s text differs from the original\'s here')
+        if site.get('same'):
+            check(new == old, label + ': the text is the original\'s here')
+        else:
+            check(new != old, label + ': the shadow\'s text differs from the original\'s here')
         n = count
         count += 1
         parts.append('namespace s%d { %s }' % (n, site['body'].replace('F(', 'shadow(', 1) % new))
         parts.append('namespace o%d { %s }' % (n, site['body'].replace('F(', 'original(', 1) % old))
         parts.append('static void gen%d(float *in) { %s }' % (n, site['gen']))
-        table.append((n, label, site))
+        wrong = wrong_orders(site, new)[site.get('wrongs', slice(None))]
+        for k, text in enumerate(wrong):
+            parts.append('namespace w%d_%d { %s }' % (n, k, site['body'].replace('F(', 'wrong(', 1) % text))
+        parts.append('static const Fn wrong%d[] = {%s};' % (n, ', '.join(['w%d_%d::wrong' % (n, k) for k in range(len(wrong))] + ['0'])))
+        table.append((n, label, site, wrong))
 parts.append('static const Site sites[] = {%s};' % ', '.join(
-    '{"%s", %d, %d, s%d::shadow, o%d::original, gen%d, %d}' % (label, s['ins'], s['outs'], n, n, n, 1 if s.get('intin') else 0)
-    for n, label, s in table))
+    '{"%s", %d, %d, s%d::shadow, o%d::original, gen%d, %d, wrong%d, %d}' % (label, s['ins'], s['outs'], n, n, n, 1 if s.get('intin') else 0, n, len(w))
+    for n, label, s, w in table))
 parts.append(r'''
 int main(int argc, char **argv)
 {
@@ -413,7 +498,7 @@ int main(int argc, char **argv)
 			// And per result, the first input where that result differs (review of 44b: a
 			// patch's second line, feeding only the second result, went unpinned).
 			int found = 0;
-			bool covered[32] = {false};
+			bool covered[32] = {false}, seen[128] = {false};
 			for (int t = 0; t < 2000000; ++t)
 			{
 				float in[32], a[32], b[32];
@@ -428,6 +513,17 @@ int main(int argc, char **argv)
 						if (!covered[k])
 							fresh = true;
 					}
+				// And each wrong order of a sum, the first input where its results differ.
+				for (int w = 0; w < s.wrongs; ++w)
+				{
+					if (seen[w])
+						continue;
+					float c[32];
+					s.wrong[w](in, c);
+					for (int k = 0; k < s.outs; ++k)
+						if (bits(a[k]) != bits(c[k]))
+							seen[w] = any = fresh = true;
+				}
 				if (!any || !fresh)
 					continue;
 				for (int k = 0; k < s.outs; ++k)
@@ -442,9 +538,43 @@ int main(int argc, char **argv)
 					printf("%s0x%08x", k ? "," : "", bits(a[k]));
 				printf("\n");
 			}
-			if (!found)
-				printf("%s|none\n", s.name);
+			if (!found)	// a site whose text needs no patch: any 3 inputs
+				for (int t = 0; t < 3; ++t)
+				{
+					float in[32], a[32];
+					s.gen(in);
+					s.shadow(in, a);
+					printf("%s|", s.name);
+					for (int k = 0; k < s.ins; ++k)
+						printf("%s0x%08x", k ? "," : "", bits(in[k]));
+					printf("|");
+					for (int k = 0; k < s.outs; ++k)
+						printf("%s0x%08x", k ? "," : "", bits(a[k]));
+					printf("|no difference\n");
+				}
+			for (int w = 0; w < s.wrongs; ++w)
+				if (!seen[w])
+					printf("%s|wrong order %d|not seen\n", s.name, w);
 		}
+		return 0;
+	}
+	// --random N: per site, N inputs and the shadow's results.
+	if (argc > 2 && strcmp(argv[1], "--random") == 0)
+	{
+		for (const Site &s : sites)
+			for (int t = 0; t < atoi(argv[2]); ++t)
+			{
+				float in[32], a[32];
+				s.gen(in);
+				s.shadow(in, a);
+				printf("%s|", s.name);
+				for (int k = 0; k < s.ins; ++k)
+					printf("%s0x%08x", k ? "," : "", bits(in[k]));
+				printf("|");
+				for (int k = 0; k < s.outs; ++k)
+					printf("%s0x%08x", k ? "," : "", bits(a[k]));
+				printf("\n");
+			}
 		return 0;
 	}
 	// name|input bits: the shadow's and the original's results.
@@ -475,6 +605,16 @@ int main(int argc, char **argv)
 			printf("|");
 			for (int k = 0; k < s.outs; ++k)
 				printf("%s0x%08x", k ? "," : "", bits(b[k]));
+			printf("|");
+			for (int w = 0; w < s.wrongs; ++w)	// 1: this wrong order gives other results here
+			{
+				float c[32];
+				bool other = false;
+				s.wrong[w](in, c);
+				for (int k = 0; k < s.outs; ++k)
+					other = other || bits(a[k]) != bits(c[k]);
+				printf("%d", other ? 1 : 0);
+			}
 			printf("\n");
 		}
 	}
@@ -499,17 +639,19 @@ if not check(r.returncode == 0, 'the probe compiles (%s)' % src):
 if search:
     print(subprocess.run([exe, '--search'], capture_output=True, text=True, check=True).stdout, end='')
     sys.exit(0)
+if '--random' in sys.argv:
+    sys.exit(subprocess.run([exe, '--random', sys.argv[sys.argv.index('--random') + 1]]).returncode)
 
 query = []
-for n, label, site in table:
+for n, label, site, wrong in table:
     for ins, outs in PINS.get(site.get('key', site['name']), []):
         query.append('%s|%s' % (label, ','.join('0x%08x' % v for v in ins)))
 r = subprocess.run([exe], input='\n'.join(query) + '\n', capture_output=True, text=True, check=True)
 results = {}
 for line in r.stdout.splitlines():
-    label, shadow, original = line.split('|')
-    results.setdefault(label, []).append(([int(v, 16) for v in shadow.split(',')], [int(v, 16) for v in original.split(',')]))
-for n, label, site in table:
+    label, shadow, original, others = line.split('|')
+    results.setdefault(label, []).append(([int(v, 16) for v in shadow.split(',')], [int(v, 16) for v in original.split(',')], others))
+for n, label, site, wrong in table:
     pins = PINS.get(site.get('key', site['name']), [])
     got = results.get(label, [])
     if not check(len(pins) > 0 and len(got) == len(pins), label + ': %d pinned inputs run' % len(pins)):
@@ -517,8 +659,10 @@ for n, label, site in table:
     same = all(g[0] == p[1] for g, p in zip(got, pins))
     check(same, label + ': the shadow gives the pinned results')
     if not same:
-        for (shadow, original), (ins, outs) in zip(got, pins):
+        for (shadow, original, _), (ins, outs) in zip(got, pins):
             print('     in %s: shadow %s, pinned %s' % (','.join('0x%08x' % v for v in ins), ','.join('0x%08x' % v for v in shadow), ','.join('0x%08x' % v for v in outs)))
+    if site.get('same'):
+        continue
     check(any(g[1] != p[1] for g, p in zip(got, pins)), label + ': the original gives other results on these inputs')
     # Each result the patch can change must differ on some pinned input, so that reverting any one
     # of a patch's lines is seen (review of 44b). same_outs: results no input changes.
@@ -526,5 +670,10 @@ for n, label, site in table:
         if k in site.get('same_outs', []):
             continue
         check(any(g[1][k] != p[1][k] for g, p in zip(got, pins)), label + ': the original gives another result %d on these inputs' % k)
+    if wrong:
+        unseen = [w for k, w in enumerate(wrong) if not any(g[2][k] == '1' for g in got)]
+        check(not unseen, label + ': each of the %d other orders of its sums gives other results on these inputs' % len(wrong))
+        for w in unseen:
+            print('     not told apart: %s' % ' '.join(w.split()))
 print('FAILED' if failures else 'PASSED')
 sys.exit(1 if failures else 0)

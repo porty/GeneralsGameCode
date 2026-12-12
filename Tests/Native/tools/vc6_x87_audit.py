@@ -143,8 +143,11 @@ def fmt(e, d=0):
     return '(%s %s %s)' % (fmt(e[1], d + 1), k, fmt(e[2], d + 1))
 
 def scan(obj, ffilter=None):
-    out = subprocess.run(['llvm-objdump', '-d', '-r', '--no-show-raw-insn', '--x86-asm-syntax=intel', obj],
-                         capture_output=True, text=True).stdout.splitlines()
+    r = subprocess.run(['llvm-objdump', '-d', '-r', '--no-show-raw-insn', '--x86-asm-syntax=intel', obj],
+                       capture_output=True, text=True)
+    if r.returncode != 0:  # else it would look like an object with no candidates
+        sys.exit('%s: llvm-objdump failed: %s' % (obj, r.stderr.strip()))
+    out = r.stdout.splitlines()
     func = None
     st = []; mem = {}
     reports = []

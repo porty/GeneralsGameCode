@@ -1,0 +1,8 @@
+# LeakSanitizer: the engine leak the native client's save/load runs reach beside
+# w3d_match.lsan.supp's (native_retail_*_w3d_saveload, batch 48), in code both
+# games and every platform share.
+# WeaponStore::parseWeaponTemplateDefinition makes an override of a weapon a
+# mission's map.ini changes (one of Generals' first missions) and never links it
+# to the store: the override has no effect (also in the original game, whose
+# missions were made with that) and is never freed.
+leak:WeaponStore::parseWeaponTemplateDefinition

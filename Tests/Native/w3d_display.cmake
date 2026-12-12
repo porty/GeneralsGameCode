@@ -28,6 +28,11 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp
   ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
  set(rts_w3d_match_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_match_all.supp:print_suppressions=1")
+ # The save/load tests' (batch 48) with the leak of the missions' map.ini beside.
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_saveload.lsan.supp rts_lsan_saveload)
+ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/lsan_w3d_saveload_all.supp CONTENT "${rts_lsan_gl}${rts_lsan_match}${rts_lsan_saveload}" @ONLY)
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_saveload.lsan.supp)
+ string(REPLACE "lsan_w3d_match_all.supp" "lsan_w3d_saveload_all.supp" rts_w3d_saveload_env "${rts_w3d_match_env}")
  set(rts_w3d_client_env "UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_BINARY_DIR}/ubsan_w3d_client_all.supp;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/render_backend_gl.lsan.supp:print_suppressions=0")
  # (batch 45) The client scripts' own limits of real time scaled with ctest's (client_smoke.sh, client_signal.sh);
  # set in every tree (batch 45b, Fable's review: at 1 it was left out, and an ambient value reached the scripts).
@@ -64,7 +69,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   RTS_CRC_DUMP_EVERY_FRAME RTS_CRC_DUMP_FROM
   # (batch 45) The driver's replay CRC after every logic frame; the tests'
   # guards of real time multiplied (RTS_NATIVE_TEST_TIMEOUT_SCALE's value).
-  RTS_REPLAY_CRC_EVERY_FRAME RTS_W3D_TEST_TIME_SCALE)
+  RTS_REPLAY_CRC_EVERY_FRAME RTS_W3D_TEST_TIME_SCALE
+  # (batch 48) Save and load through the menus (w3d_saveload.cpp).
+  RTS_W3D_SAVELOAD RTS_W3D_SAVELOAD_SCRIPT RTS_W3D_SAVELOAD_AT RTS_W3D_SAVELOAD_AFTER RTS_W3D_SAVELOAD_LIST RTS_W3D_SAVES LC_ALL)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -126,6 +133,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
    Headless/w3d_display_modes.cpp
    Headless/w3d_movie.cpp
+   Headless/w3d_saveload.cpp
    Headless/main_globals.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
@@ -553,6 +561,24 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_tests_properties(native_retail_${game}_w3d_campaign PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|lsan_expect.py: FAIL")
   rts_w3d_test_env(native_retail_${game}_w3d_campaign RTS_W3D_MATCH=campaign)
+  # Save and load through the menus (batch 48; w3d_saveload.sh,
+  # Headless/w3d_saveload.cpp): a skirmish and the first mission saved and
+  # loaded by the player's clicks, a new process that loads their saves;
+  # saves that cannot be written; a replay kept, played and deleted.
+  add_test(NAME native_retail_${game}_w3d_saveload
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/w3d_saveload.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_saveload)
+  set_tests_properties(native_retail_${game}_w3d_saveload PROPERTIES TIMEOUT 5400 SKIP_RETURN_CODE 77 LABELS retail
+   ENVIRONMENT "${rts_w3d_saveload_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+  rts_w3d_test_env(native_retail_${game}_w3d_saveload)
+  foreach(kind errors replay)
+   add_test(NAME native_retail_${game}_w3d_saveload_${kind}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_saveload_${kind} init --frames 300)
+   set_tests_properties(native_retail_${game}_w3d_saveload_${kind} PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
+    ENVIRONMENT "${rts_w3d_saveload_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+   rts_w3d_test_env(native_retail_${game}_w3d_saveload_${kind} RTS_W3D_SAVELOAD=${kind})
+  endforeach()
   # The playable client itself (Tests/Native/tools/native_client.sh): from the
   # install, read-only, user data in a scratch directory below the build
   # tree; 600 frames (the main menu), the engine's screenshot at frame 500,

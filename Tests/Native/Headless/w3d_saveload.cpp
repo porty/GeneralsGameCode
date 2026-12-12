@@ -1,0 +1,2129 @@
+// Save and load through the in-game menus of the native W3D client, end to
+// end (w3d_frame.h, checkSaveLoad; batch 48): only synthetic SDL events
+// pushed into the window's queue (as w3d_match.cpp, batch 39) at the
+// positions of the engine's own windows, on SDL's offscreen driver. The
+// scripted scenarios of batches 46 to 46f call GameState::saveGame and
+// loadGame; here the player does: ESC, SAVE/LOAD, a description typed, SAVE,
+// LOAD, DELETE, their confirmations, the main menu's LOAD GAME.
+//
+// What is compared: the logic's CRC after every logic frame of the game that
+// went on after its save (the reference) with each loaded game's; the state
+// headless runs do not see (the camera, the input, the control bar, the
+// radar, the shroud, the control groups, every drawable's model condition,
+// opacity and visibility, the particle systems, the timers) just before the
+// save and just after the load; the frames drawn (PNG files in the run
+// directory, and a grid of cell means).
+//
+// Kinds and variables: see checkSaveLoad in w3d_frame.h.
+#include "Utility/compat.h"
+#include "Precompiled/PreRTSPortable.h"
+
+#include <windows.h>
+
+#include "save_load.h"
+#include "w3d_frame.h"
+#include "W3DNativeDevice/W3DNativeClient.h"
+#include "SDL3Device/GameClient/SDL3Window.h"
+
+#include "Common/FramePacer.h"
+#include "Common/GameAudio.h"
+#include "Common/GameEngine.h"
+#include "Common/GameState.h"
+#include "Common/GlobalData.h"
+#include "Common/NameKeyGenerator.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/PlayerTemplate.h"
+#include "Common/Radar.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/CampaignManager.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Display.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/GadgetComboBox.h"
+#include "GameClient/GadgetListBox.h"
+#include "GameClient/GadgetStaticText.h"
+#include "GameClient/GadgetTextEntry.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/GameText.h"
+#include "GameClient/GameWindow.h"
+#include "GameClient/GameWindowManager.h"
+#include "GameClient/GameWindowTransitions.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/Mouse.h"
+#include "GameClient/ParticleSys.h"
+#include "GameClient/Shell.h"
+#include "GameClient/View.h"
+#include "GameClient/WindowLayout.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Object.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/ScriptActions.h"
+#include "GameLogic/ScriptEngine.h"
+#include "GameLogic/Scripts.h"
+#include "GameLogic/Squad.h"
+#include "GameNetwork/GameInfo.h"
+
+#include <SDL3/SDL.h>
+
+#include <fcntl.h>
+#include <langinfo.h>
+#include <locale.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace w3dframe
+{
+
+namespace
+{
+
+namespace fs = std::filesystem;
+
+int s_failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+	std::printf("saves: %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+	std::fflush(stdout);
+	if (!ok)
+		++s_failures;
+}
+
+void note(const std::string &what)
+{
+	std::printf("saves: %s\n", what.c_str());
+	std::fflush(stdout);
+}
+
+std::string fmt(const char *format, ...) __attribute__((format(printf, 1, 2)));
+std::string fmt(const char *format, ...)
+{
+	char buf[2048];
+	va_list args;
+	va_start(args, format);
+	std::vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	return buf;
+}
+
+std::string envString(const char *name)
+{
+	const char *v = std::getenv(name);
+	return v ? std::string(v) : std::string();
+}
+
+unsigned envNumber(const char *name, unsigned otherwise)
+{
+	const std::string v = envString(name);
+	return v.empty() ? otherwise : unsigned(std::strtoul(v.c_str(), nullptr, 10));
+}
+
+/// A wide string as UTF-8 (the engine's WideChar: a code point natively).
+std::string utf8(const UnicodeString &s)
+{
+	std::string out;
+	for (Int i = 0; i < s.getLength(); ++i)
+	{
+		const unsigned c = unsigned(s.getCharAt(i));
+		if (c < 0x80)
+			out += char(c);
+		else if (c < 0x800)
+			out += char(0xC0 | (c >> 6)), out += char(0x80 | (c & 0x3F));
+		else if (c < 0x10000)
+			out += char(0xE0 | (c >> 12)), out += char(0x80 | ((c >> 6) & 0x3F)), out += char(0x80 | (c & 0x3F));
+		else
+			out += char(0xF0 | (c >> 18)), out += char(0x80 | ((c >> 12) & 0x3F)), out += char(0x80 | ((c >> 6) & 0x3F)), out += char(0x80 | (c & 0x3F));
+	}
+	return out;
+}
+
+bool playing()
+{
+	return TheGameLogic && TheGameLogic->isInGame() && !TheGameLogic->isLoadingMap() && TheGameLogic->getGameMode() != GAME_SHELL
+		&& TheGameLogic->getGameMode() != GAME_NONE;
+}
+
+/// The logic CRC after each logic frame (CRC_RECALC), while recording.
+std::map<UnsignedInt, UnsignedInt> *s_crcs = nullptr;
+std::vector<saveload::ScriptAction> s_script;
+size_t s_scriptNext = 0;
+
+void frames(int n)
+{
+	for (int i = 0; i < n; ++i)
+	{
+		const UnsignedInt before = TheGameLogic ? TheGameLogic->getFrame() : 0;
+		TheGameEngine->update();
+		if (!playing())
+			continue;
+		const UnsignedInt now = TheGameLogic->getFrame();
+		if (now == before)
+			continue;
+		while (s_scriptNext < s_script.size() && s_script[s_scriptNext].frame <= now)
+			check(saveload::runScriptAction(s_script[s_scriptNext]), fmt("the script's \"%s\" at frame %u", s_script[s_scriptNext].text.c_str(), now)),
+				++s_scriptNext;
+		if (s_crcs)
+			(*s_crcs)[now] = TheGameLogic->getCRC(CRC_RECALC);
+	}
+}
+
+template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds)
+{
+	const auto start = std::chrono::steady_clock::now();
+	const double limit = seconds * testTimeScale();
+	while (!cond() && !TheGameEngine->getQuitting() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < limit)
+		frames(1);
+	return cond();
+}
+
+SDL_Window *sdlWindow()
+{
+	SDL3Window *w = w3dnative::inputWindow();
+	return w ? w->getWindow() : nullptr;
+}
+
+SDL_WindowID windowId()
+{
+	return sdlWindow() ? SDL_GetWindowID(sdlWindow()) : 0;
+}
+
+void pushFocus()
+{
+	SDL_Event e = {};
+	e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+	e.window.windowID = windowId();
+	SDL_PushEvent(&e);
+}
+
+void pushMotion(float x, float y)
+{
+	SDL_Event e = {};
+	e.type = SDL_EVENT_MOUSE_MOTION;
+	e.motion.windowID = windowId();
+	e.motion.x = std::floor(x) + 0.5f;
+	e.motion.y = std::floor(y) + 0.5f;
+	SDL_PushEvent(&e);
+}
+
+void pushButton(Uint8 button, bool down, float x, float y)
+{
+	SDL_Event e = {};
+	e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+	e.button.windowID = windowId();
+	e.button.button = button;
+	e.button.down = down;
+	e.button.clicks = 1;
+	e.button.x = std::floor(x) + 0.5f;
+	e.button.y = std::floor(y) + 0.5f;
+	SDL_PushEvent(&e);
+}
+
+void pushKey(SDL_Scancode scancode, bool down)
+{
+	SDL_Event e = {};
+	e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+	e.key.windowID = windowId();
+	e.key.scancode = scancode;
+	e.key.key = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
+	e.key.down = down;
+	SDL_PushEvent(&e);
+}
+
+void tapKey(SDL_Scancode scancode)
+{
+	pushKey(scancode, true);
+	frames(2);
+	pushKey(scancode, false);
+	frames(2);
+}
+
+std::chrono::steady_clock::time_point s_lastClick;
+int s_lastX = -1000, s_lastY = -1000;
+
+void clickAt(int x, int y, Uint8 button = SDL_BUTTON_LEFT)
+{
+	// Never a double click by accident (the list loads on one).
+	if (std::abs(x - s_lastX) < 16 && std::abs(y - s_lastY) < 16)
+		framesUntilSeconds([] { return std::chrono::steady_clock::now() - s_lastClick > std::chrono::milliseconds(700); }, 2.0);
+	pushMotion(float(x), float(y));
+	frames(2);
+	pushButton(button, true, float(x), float(y));
+	pushButton(button, false, float(x), float(y));
+	frames(2);
+	s_lastClick = std::chrono::steady_clock::now();
+	s_lastX = x, s_lastY = y;
+}
+
+GameWindow *windowNamed(const std::string &name)
+{
+	return TheWindowManager->winGetWindowFromId(nullptr, (Int)TheNameKeyGenerator->nameToKey(name.c_str()));
+}
+
+bool shown(GameWindow *window)
+{
+	for (GameWindow *w = window; w; w = w->winGetParent())
+		if (w->winIsHidden())
+			return false;
+	return window != nullptr;
+}
+
+bool shownNamed(const std::string &name)
+{
+	return shown(windowNamed(name));
+}
+
+/// Whether WINDOW takes a click: shown, it and its parents enabled.
+bool enabled(GameWindow *window)
+{
+	for (GameWindow *w = window; w; w = w->winGetParent())
+		if (!w->winGetEnabled())
+			return false;
+	return shown(window);
+}
+
+bool settled()
+{
+	return TheShell && TheShell->isAnimFinished() && (!TheTransitionHandler || TheTransitionHandler->isFinished());
+}
+
+std::string topScreen()
+{
+	WindowLayout *top = TheShell ? TheShell->top() : nullptr;
+	return top ? std::string(top->getFilename().str()) : std::string("(none)");
+}
+
+/// A left click at the centre of the window NAME, once it is shown and the
+/// menus' transitions ended. Not shown or disabled: a failure, false.
+bool clickNamed(const std::string &name, double seconds = 30.0)
+{
+	framesUntilSeconds([&] { return enabled(windowNamed(name)) && settled(); }, seconds);
+	GameWindow *w = windowNamed(name);
+	if (!enabled(w))
+	{
+		check(false, fmt("the window %s is shown and enabled for its click (%s)", name.c_str(), shown(w) ? "disabled" : "not shown"));
+		return false;
+	}
+	Int x = 0, y = 0, width = 0, height = 0;
+	w->winGetScreenPosition(&x, &y);
+	w->winGetSize(&width, &height);
+	const int cx = x + width / 2, cy = y + height / 2;
+	note(fmt("click on %s at (%d, %d)", name.c_str(), cx, cy));
+	pushMotion(float(cx), float(cy));
+	frames(2);
+	framesUntilSeconds([] { return settled(); }, 5.0);
+	clickAt(cx, cy);
+	return true;
+}
+
+/// PNG of the last frame drawn; the pixels.
+std::vector<uint8_t> picture(const std::string &name)
+{
+	std::vector<uint8_t> rgba;
+	int w = 0, h = 0;
+	w3dnative::readBackBuffer(rgba, w, h);
+	savePng(name + ".png", rgba, w, h);
+	return rgba;
+}
+
+Player *localPlayer()
+{
+	return ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+}
+
+/// "База été 試合"
+const char *const kDescription = "\xD0\x91\xD0\xB0\xD0\xB7\xD0\xB0 \xC3\xA9t\xC3\xA9 \xE8\xA9\xA6\xE5\x90\x88";	// "База été 試合"
+
+// ------------------------------------------------------------------ the state
+
+typedef std::map<std::string, std::string> State;
+
+std::string conditionText(const Drawable *draw)
+{
+	AsciiString s;
+	ModelConditionFlags flags = draw->getModelConditionFlags();
+	// A supply dock's load gives it "carrying" (SupplyWarehouseDockUpdate::
+	// loadPostProcess), which its first delivery does in a new game.
+	if (draw->getObject() && draw->getObject()->isKindOf(KINDOF_STRUCTURE))
+		flags.set(MODELCONDITION_CARRYING, 0);
+	flags.buildDescription(&s);
+	return s.str();
+}
+
+const std::string kSystem = "particle system ";
+
+/// What a player sees and the logic CRC does not cover, as text by name.
+State clientState()
+{
+	State s;
+	s["frame"] = fmt("%u", TheGameLogic->getFrame());
+	s["mode"] = fmt("%d", int(TheGameLogic->getGameMode()));
+	s["paused"] = fmt("%d", int(TheGameLogic->isGamePaused()));
+	s["input"] = fmt("%d", int(TheInGameUI->getInputEnabled()));
+	s["mouse visible"] = fmt("%d", int(TheMouse->getVisibility()));
+	s["quit menu"] = fmt("%d", int(TheInGameUI->isQuitMenuVisible()));
+	s["shell"] = fmt("%d", int(TheShell->isShellActive()));
+	s["letterbox"] = fmt("%d", int(TheDisplay->isLetterBoxed()));
+	s["fade"] = TheScriptEngine->getFade() == ScriptEngine::FADE_NONE ? std::string("none")	// (its value is the last one's)
+		: fmt("%d %.3f", int(TheScriptEngine->getFade()), double(TheScriptEngine->getFadeValue()));
+	s["time frozen"] = fmt("%d", int(TheScriptEngine->isTimeFrozenScript()));
+	s["difficulty"] = fmt("%d", int(TheScriptEngine->getGlobalDifficulty()));
+	{
+		// (The load lower-cases the path's directory.)
+		AsciiString map = TheGameState->getPristineMapName();
+		map.toLower();
+		s["map"] = map.str();
+	}
+	s["music"] = fmt("%d", int(TheAudio->isMusicPlaying()));
+	{
+		Coord3D p = TheTacticalView->getPosition();
+		s["camera position"] = fmt("%.2f %.2f %.2f", double(p.x), double(p.y), double(p.z));
+		s["camera angle"] = fmt("%.4f", double(TheTacticalView->getAngle()));
+		s["camera pitch"] = fmt("%.4f", double(TheTacticalView->getPitch()));
+		s["camera zoom"] = fmt("%.4f", double(TheTacticalView->getZoom()));
+		s["camera height"] = fmt("%.2f", double(TheTacticalView->getHeightAboveGround()));
+		s["camera fov"] = fmt("%.4f", double(TheTacticalView->getFieldOfView()));
+		s["camera lock"] = fmt("%u", unsigned(TheTacticalView->getCameraLock()));
+		const Coord3D c = TheTacticalView->get3DCameraPosition();
+		s["camera eye"] = fmt("%.1f %.1f %.1f", double(c.x), double(c.y), double(c.z));
+	}
+	s["control bar"] = fmt("%d", int(shownNamed("ControlBar.wnd:ControlBarParent")));
+	Player *local = localPlayer();
+	const Int index = local ? local->getPlayerIndex() : 0;
+	s["radar"] = fmt("hidden %d forced %d", int(TheRadar->isRadarHidden(index)), int(TheRadar->isRadarForced(index)));
+	if (local)
+	{
+		s["money"] = fmt("%u", local->getMoney()->countMoney());
+		s["player"] = fmt("%s, rank %d, skill %d, sciences %d", local->getPlayerTemplate() ? local->getPlayerTemplate()->getName().str() : "?",
+			local->getRankLevel(), local->getSkillPoints(), local->getSciencePurchasePoints());
+		for (Int i = 0; i < 10; ++i)
+		{
+			std::string members;
+			if (Squad *squad = local->getHotkeySquad(i))
+				for (Object *o : squad->getAllObjects())
+					members += fmt(" %u", unsigned(o->getID()));
+			s[fmt("group %d", int(i))] = members;
+		}
+	}
+	{
+		std::vector<unsigned> ids;
+		if (const DrawableList *selected = TheInGameUI->getAllSelectedDrawables())
+			for (Drawable *d : *selected)
+				ids.push_back(d->getObject() ? unsigned(d->getObject()->getID()) : 0u);
+		std::sort(ids.begin(), ids.end());
+		std::string text;
+		for (unsigned id : ids)
+			text += fmt(" %u", id);
+		s["selection"] = text;
+	}
+	{
+		int shroud[3] = { 0, 0, 0 };
+		for (Int y = 0; y < ThePartitionManager->getCellCountY(); ++y)
+			for (Int x = 0; x < ThePartitionManager->getCellCountX(); ++x)
+			{
+				const int status = int(ThePartitionManager->getShroudStatusForPlayer(index, x, y));
+				if (status >= 0 && status < 3)
+					++shroud[status];
+			}
+		s["shroud"] = fmt("clear %d fogged %d shrouded %d", shroud[0], shroud[1], shroud[2]);
+	}
+	{
+		// (A model's own systems are not saved: the draw modules make them
+		// anew after a load, W3DModelDraw's setSaveable(FALSE).)
+		// The lasting ones apart: when another is over depends on its
+		// particles' random lifetimes (the client's random numbers are not
+		// saved), so those are compared at the save only (checkLoaded).
+		std::map<std::string, int> byName, lasting;
+		for (ParticleSystem *p : TheParticleSystemManager->getAllParticleSystems())
+			if (p->isSaveable() && !p->isDestroyed())
+			{
+				const std::string name = p->getTemplate() ? p->getTemplate()->getName().str() : "?";
+				++byName[name];
+				if (p->isSystemForever())
+					++lasting[name];
+			}
+		for (const auto &n : byName)
+			s[kSystem + n.first] = fmt("%d", n.second);
+		for (const auto &n : lasting)
+			s["lasting particle system " + n.first] = fmt("%d", n.second);
+	}
+	int loose = 0;
+	for (Drawable *d = TheGameClient->firstDrawable(); d; d = d->getNextDrawable())
+	{
+		const Object *o = d->getObject();
+		if (!o)
+		{
+			++loose;
+			continue;
+		}
+		const std::string key = fmt("object %u %s ", unsigned(o->getID()), o->getTemplate()->getName().str());
+		s[key + "condition"] = conditionText(d);
+		s[key + "opacity"] = fmt("%.3f", double(d->getEffectiveOpacity()));
+		s[key + "hidden"] = fmt("%d", int(d->isDrawableEffectivelyHidden()));
+		s[key + "stealth look"] = fmt("%d", int(d->getStealthLook()));
+		s[key + "shadows"] = fmt("%d", int(d->getShadowsEnabled()));
+		s[key + "ambient"] = fmt("%d", int(d->getAmbientSoundEnabled()));
+		const Coord3D *p = d->getPosition();
+		s[key + "at"] = fmt("%.1f %.1f %.1f %.2f", double(p->x), double(p->y), double(p->z), double(d->getOrientation()));
+	}
+	s["drawables without an object"] = fmt("%d", loose);
+	return s;
+}
+
+/// The differences of two states, one line each but the keys that start
+/// with an entry of EXCEPT; at most 40 printed. Their number.
+int compareStates(const State &before, const State &after, const std::vector<std::string> &except, const std::string &what)
+{
+	int differences = 0, excepted = 0;
+	const auto report = [&](const std::string &key, const std::string &a, const std::string &b) {
+		for (const std::string &e : except)
+			if (key.compare(0, e.size(), e) == 0 || (e[0] == '*' && key.size() >= e.size() - 1
+				&& key.compare(key.size() - (e.size() - 1), std::string::npos, e, 1, std::string::npos) == 0))
+			{
+				if (++excepted <= 12)
+					note(fmt("   (expected) %s: \"%s\" -> \"%s\"", key.c_str(), a.c_str(), b.c_str()));
+				return;
+			}
+		if (++differences <= 40)
+			note(fmt("   DIFFERS %s: \"%s\" -> \"%s\"", key.c_str(), a.c_str(), b.c_str()));
+	};
+	for (const auto &a : before)
+	{
+		const auto b = after.find(a.first);
+		if (b == after.end())
+			report(a.first, a.second, "(missing)");
+		else if (a.second != b->second)
+			report(a.first, a.second, b->second);
+	}
+	for (const auto &b : after)
+		if (!before.count(b.first))
+			report(b.first, "(missing)", b.second);
+	check(differences == 0, fmt("%s: %d of %zu state values differ (%d more expected to)", what.c_str(), differences, before.size(), excepted));
+	return differences;
+}
+
+/// The mean absolute difference of two pictures over a 20 x 15 grid: the
+/// average and the worst cell (its place in AT). Left out: the top rows'
+/// clocks and messages, and the general's star button (it blinks in real
+/// time while there are points to spend).
+double pictureDistance(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, double &worst, std::string &at)
+{
+	const int w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
+	worst = 0;
+	Int sx = 0, sy = 0, sw = 0, sh = 0;
+	if (GameWindow *star = windowNamed("ControlBar.wnd:ButtonGeneral"))
+	{
+		star->winGetScreenPosition(&sx, &sy);
+		star->winGetSize(&sw, &sh);
+	}
+	const auto masked = [&](int x, int y) { return y < 30 || (x >= sx - 2 && x < sx + sw + 2 && y >= sy - 2 && y < sy + sh + 2); };
+	if (a.size() != b.size() || a.size() != size_t(w) * h * 4)
+		return 1e9;
+	double all = 0;
+	for (int gy = 0; gy < 15; ++gy)
+		for (int gx = 0; gx < 20; ++gx)
+		{
+			double sum = 0;
+			int n = 0;
+			for (int y = gy * h / 15; y < (gy + 1) * h / 15; ++y)
+				for (int x = gx * w / 20; x < (gx + 1) * w / 20; ++x, ++n)
+					for (int c = 0; c < 3 && !masked(x, y); ++c)
+						sum += std::abs(int(a[(size_t(y) * w + x) * 4 + c]) - int(b[(size_t(y) * w + x) * 4 + c]));
+			sum /= 3.0 * n;
+			all += sum;
+			if (sum > worst)
+				worst = sum, at = fmt("cell %d,%d", gx, gy);
+		}
+	return all / 300.0;
+}
+
+// ------------------------------------------------------------------ the menus
+
+/// The in-game popup's or the main menu's windows by their leaf names.
+std::string s_layout;
+std::string leaf(const char *name)
+{
+	return s_layout + ":" + name;
+}
+
+/// One row of the saves list: its texts (the description, the time and the
+/// date), its file name.
+struct Row
+{
+	std::string description, time, date, file;
+	const AvailableGameInfo *info;
+	Color colour;
+};
+
+std::vector<Row> rows()
+{
+	std::vector<Row> out;
+	GameWindow *list = windowNamed(leaf("ListboxGames"));
+	for (Int i = 0; list && i < GadgetListBoxGetNumEntries(list); ++i)
+	{
+		Row r;
+		Color second = 0;
+		r.description = utf8(GadgetListBoxGetTextAndColor(list, &r.colour, i, 0));
+		r.time = utf8(GadgetListBoxGetTextAndColor(list, &second, i, 1));
+		r.date = utf8(GadgetListBoxGetTextAndColor(list, &second, i, 2));
+		r.info = static_cast<const AvailableGameInfo *>(GadgetListBoxGetItemData(list, i));
+		r.file = r.info ? r.info->filename.str() : "";
+		out.push_back(r);
+	}
+	return out;
+}
+
+void sayRows()
+{
+	for (const Row &r : rows())
+		note(fmt("   row \"%s\" | \"%s\" | \"%s\" | %s%s", r.description.c_str(), r.time.c_str(), r.date.c_str(), r.file.empty() ? "(no file)" : r.file.c_str(),
+			r.info && r.info->saveGameInfo.saveFileType == SAVE_FILE_TYPE_MISSION ? fmt(" (a mission save: %s, %s)",
+				r.info->saveGameInfo.missionMapName.str(), r.info->saveGameInfo.campaignSide.str()).c_str() : ""));
+}
+
+/// The row of the file FILE (-1: none).
+Int rowOf(const std::string &file)
+{
+	const std::vector<Row> list = rows();
+	for (size_t i = 0; i < list.size(); ++i)
+		if (list[i].file == file)
+			return Int(i);
+	return -1;
+}
+
+/// The list's row INDEX clicked; whether it is then the one selected.
+bool clickRow(Int index, bool twice = false)
+{
+	GameWindow *list = windowNamed(leaf("ListboxGames"));
+	if (!enabled(list))
+	{
+		check(false, "the saves list is shown and enabled");
+		return false;
+	}
+	// (A click on the selected row deselects it: GadgetListBox.)
+	Int selected = -1;
+	GadgetListBoxGetSelected(list, &selected);
+	if (selected == index && !twice)
+		return true;
+	Int lx = 0, ly = 0, lw = 0, lh = 0;
+	list->winGetScreenPosition(&lx, &ly);
+	list->winGetSize(&lw, &lh);
+	Int first = -1, last = -1;
+	for (Int y = ly + 1; y < ly + lh - 1; ++y)
+	{
+		Int row = -1, column = -1;
+		GadgetListBoxGetEntryBasedOnXY(list, lx + lw / 3, y, row, column);
+		if (row == index)
+			first = first < 0 ? y : first, last = y;
+	}
+	if (first < 0)
+	{
+		check(false, fmt("the saves list shows its row %d", int(index)));
+		return false;
+	}
+	const int x = lx + lw / 3, y = (first + last) / 2;
+	clickAt(x, y);
+	if (twice)
+	{
+		pushButton(SDL_BUTTON_LEFT, true, float(x), float(y));
+		pushButton(SDL_BUTTON_LEFT, false, float(x), float(y));
+		frames(1);
+	}
+	if (!twice)
+		GadgetListBoxGetSelected(list, &selected);
+	return twice || selected == index;
+}
+
+/// ESC in the game: the in-game menu shown, then SAVE/LOAD: its popup shown.
+bool openSaveMenu()
+{
+	tapKey(SDL_SCANCODE_ESCAPE);
+	const bool menu = framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonSaveLoad") && settled(); }, 60.0);
+	check(menu, "ESC shows the in-game menu");
+	if (!menu || !clickNamed("QuitMenu.wnd:ButtonSaveLoad"))
+		return false;
+	s_layout = "PopupSaveLoad.wnd";
+	const bool popup = framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")) && settled(); }, 60.0);
+	check(popup, "SAVE/LOAD shows the saves");
+	frames(2);
+	return popup;
+}
+
+/// The in-game menu's RETURN: the game goes on.
+bool returnToGame()
+{
+	if (!clickNamed("QuitMenu.wnd:ButtonReturn"))
+		return false;
+	const bool back = framesUntilSeconds([] { return !TheGameLogic->isGamePaused(); }, 30.0);
+	check(back, "RETURN goes on with the game");
+	framesUntilSeconds([] { return !shownNamed("QuitMenu.wnd:ButtonReturn") && settled(); }, 30.0);	// (faded out)
+	return back;
+}
+
+/// TEXT (UTF-8) typed over the description entry's own.
+bool typeInto(const std::string &name, const std::string &text)
+{
+	GameWindow *entry = windowNamed(name);
+	if (!shown(entry))
+	{
+		check(false, name + " is shown");
+		return false;
+	}
+	for (Int i = GadgetTextEntryGetText(entry).getLength(); i > 0; --i)
+	{
+		pushKey(SDL_SCANCODE_BACKSPACE, true);
+		pushKey(SDL_SCANCODE_BACKSPACE, false);
+		frames(1);
+	}
+	frames(2);
+	static std::string s_typed;	// SDL's text events point at it until taken
+	s_typed = text;
+	SDL_Event e = {};
+	e.type = SDL_EVENT_TEXT_INPUT;
+	e.text.windowID = windowId();
+	e.text.text = s_typed.c_str();
+	SDL_PushEvent(&e);
+	frames(4);
+	const std::string got = utf8(GadgetTextEntryGetText(entry));
+	check(got == text, fmt("typed into %s: \"%s\" (it holds \"%s\")", name.c_str(), text.c_str(), got.c_str()));
+	return got == text;
+}
+
+fs::path saveDirectory()
+{
+	std::string p = TheGlobalData->getPath_UserData().str();
+	std::replace(p.begin(), p.end(), '\\', '/');
+	return fs::path(p) / "Save";
+}
+
+/// The files in the Save folder (EXTENSION: of it only; a loaded game's map
+/// is there while it runs, GameStateMap).
+std::vector<std::string> saveFiles(const std::string &extension = "")
+{
+	std::vector<std::string> files;
+	std::error_code ec;
+	for (const auto &e : fs::directory_iterator(saveDirectory(), ec))
+		if (extension.empty() || e.path().extension() == "." + extension)
+			files.push_back(e.path().filename().string());
+	std::sort(files.begin(), files.end());
+	return files;
+}
+
+std::string listed(const std::vector<std::string> &v)
+{
+	std::string s;
+	for (const std::string &x : v)
+		s += (s.empty() ? "" : ", ") + x;
+	return s.empty() ? "(none)" : s;
+}
+
+std::string readFile(const fs::path &p)
+{
+	std::ifstream in(p, std::ios::binary);
+	std::ostringstream s;
+	s << in.rdbuf();
+	return s.str();
+}
+
+bool messageBoxShown()
+{
+	return shownNamed("MessageBox.wnd:ButtonOk");
+}
+
+/// A new save from the popup: its SAVE with the "new game" row selected,
+/// the description typed, OK. The file made ("" when none).
+std::string saveNew(const std::string &description)
+{
+	const std::vector<std::string> before = saveFiles();
+	if (!clickRow(0) || !clickNamed(leaf("ButtonSave")))
+		return "";
+	const bool asks = framesUntilSeconds([] { return shownNamed(leaf("SaveDescParent")); }, 30.0);
+	check(asks, "SAVE asks for a description");
+	if (!asks)
+		return "";
+	note(fmt("the description offered: \"%s\"", utf8(GadgetTextEntryGetText(windowNamed(leaf("EntryDesc")))).c_str()));
+	picture("saves_description");
+	if (!description.empty() && !typeInto(leaf("EntryDesc"), description))
+		return "";
+	if (!clickNamed(leaf("ButtonSaveDescConfirm")))
+		return "";
+	check(framesUntilSeconds([] { return !shownNamed(leaf("ListboxGames")); }, 30.0), "the saves close after the save");
+	std::string made;
+	for (const std::string &f : saveFiles())
+		if (std::find(before.begin(), before.end(), f) == before.end())
+			made += made.empty() ? f : " " + f;
+	note(fmt("the save files: %s", listed(saveFiles()).c_str()));
+	return made;
+}
+
+/// LOAD of the row INDEX in the game, confirmed.
+bool loadRow(Int index)
+{
+	if (!clickRow(index) || !clickNamed(leaf("ButtonLoad")))
+		return false;
+	if (s_layout == "SaveLoad.wnd")	// (the main menu's list: loaded at once)
+		return true;
+	const bool asks = framesUntilSeconds([] { return shownNamed(leaf("LoadConfirmParent")); }, 30.0);
+	check(asks, "LOAD asks for a confirmation in a game");
+	return asks && clickNamed(leaf("ButtonLoadConfirm"));
+}
+
+/// The main menu, its buttons shown (moved out of hiding by the mouse).
+bool mainMenu()
+{
+	const int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
+	pushFocus();
+	frames(2);
+	pushMotion(float(width) * 0.3f, float(height) * 0.5f);
+	frames(2);
+	pushMotion(float(width) * 0.3f + 60.0f, float(height) * 0.5f + 40.0f);
+	frames(2);
+	const bool ready = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonSinglePlayer") && settled(); }, 300.0);
+	check(ready, fmt("the main menu's buttons are shown (%s on top)", topScreen().c_str()));
+	return ready;
+}
+
+/// The main menu's LOAD, LOAD GAME: the full-screen saves list.
+bool openLoadGame()
+{
+	if (!clickNamed("MainMenu.wnd:ButtonLoadReplay"))
+		return false;
+	if (!framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonLoadGame") && settled(); }, 60.0))
+	{
+		check(false, "LOAD shows LOAD GAME");
+		return false;
+	}
+	if (!clickNamed("MainMenu.wnd:ButtonLoadGame"))
+		return false;
+	s_layout = "SaveLoad.wnd";
+	const bool list = framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")) && settled(); }, 60.0);
+	check(list, fmt("LOAD GAME shows the saves (%s on top)", topScreen().c_str()));
+	frames(2);
+	return list;
+}
+
+bool closeLoadGame()
+{
+	if (!clickNamed(leaf("ButtonBack")))
+		return false;
+	const bool back = framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonSinglePlayer") && settled(); }, 60.0);
+	check(back, "BACK returns to the main menu");
+	return back;
+}
+
+// ------------------------------------------------------------------ the games
+
+void chooseFaction(int slot, const char *wanted)
+{
+	GameWindow *combo = windowNamed(fmt("SkirmishGameOptionsMenu.wnd:ComboBoxPlayerTemplate%d", slot));
+	for (Int i = 0; combo && i < GadgetComboBoxGetLength(combo); ++i)
+	{
+		const Int data = Int(intptr_t(GadgetComboBoxGetItemData(combo, i)));
+		const PlayerTemplate *pt = data >= 0 ? ThePlayerTemplateStore->getNthPlayerTemplate(data) : nullptr;
+		if (pt && pt->getName() == wanted)
+		{
+			GadgetComboBoxSetSelectedPos(combo, i);
+			frames(4);
+			break;
+		}
+	}
+	const GameSlot *s = TheSkirmishGameInfo->getConstSlot(slot);
+	const PlayerTemplate *pt = s && s->getPlayerTemplate() >= 0 ? ThePlayerTemplateStore->getNthPlayerTemplate(s->getPlayerTemplate()) : nullptr;
+	check(pt && pt->getName() == wanted, fmt("slot %d plays %s", slot, wanted));
+}
+
+/// From the main menu into a skirmish: USA at the first start against China
+/// at the second, a fixed seed.
+bool startSkirmish()
+{
+	if (!clickNamed("MainMenu.wnd:ButtonSinglePlayer") || !clickNamed("MainMenu.wnd:ButtonSkirmish", 120.0))
+		return false;
+	const bool setup = framesUntilSeconds([] { return shownNamed("SkirmishGameOptionsMenu.wnd:ButtonStart") && settled(); }, 120.0);
+	check(setup, "SKIRMISH shows the skirmish setup");
+	if (!setup)
+		return false;
+	frames(10);
+	chooseFaction(0, "FactionAmerica");
+	chooseFaction(1, "FactionChina");
+	for (int i = 0; i < 2; ++i)
+		if (!clickNamed(fmt("SkirmishGameOptionsMenu.wnd:ButtonMapStartPosition%d", i)))
+			return false;
+	frames(4);
+	TheSkirmishGameInfo->setSeed(1001);
+	if (!clickNamed("SkirmishGameOptionsMenu.wnd:ButtonStart"))
+		return false;
+	const bool loaded = framesUntilSeconds([] { return playing() && TheGameLogic->getGameMode() == GAME_SKIRMISH && TheGameLogic->getFrame() > 0; }, 600.0);
+	check(loaded, fmt("START starts the skirmish (game mode %d)", int(TheGameLogic->getGameMode())));
+	return loaded;
+}
+
+/// From the main menu into the USA campaign's first mission.
+bool startCampaign()
+{
+	if (!clickNamed("MainMenu.wnd:ButtonSinglePlayer") || !clickNamed("MainMenu.wnd:ButtonUSA", 120.0))
+		return false;
+	// (Never "settled" here: w3d_match.cpp's startCampaign.)
+	if (!framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonMedium"); }, 120.0))
+	{
+		check(false, "USA shows the difficulty buttons");
+		return false;
+	}
+	GameWindow *medium = windowNamed("MainMenu.wnd:ButtonMedium");
+	Int x = 0, y = 0, w = 0, h = 0;
+	medium->winGetScreenPosition(&x, &y);
+	medium->winGetSize(&w, &h);
+	pushMotion(float(x + w / 2), float(y + h / 2));
+	frames(2);
+	framesUntilSeconds([] { return settled(); }, 5.0);
+	clickAt(x + w / 2, y + h / 2);
+	const bool loaded = framesUntilSeconds([] { return playing() && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheGameLogic->getFrame() > 0; }, 900.0);
+	check(loaded, fmt("MEDIUM starts the campaign's first mission (%s)", TheGlobalData->m_mapName.str()));
+	return loaded;
+}
+
+/// Logic as fast as the frames are drawn (one logic frame each) while it
+/// lives, where nothing is compared.
+struct FastForward
+{
+	Bool scale, limit;
+	Int fps;
+	FastForward() : scale(TheFramePacer->isLogicTimeScaleEnabled()), limit(TheFramePacer->isFramesPerSecondLimitEnabled()), fps(TheFramePacer->getLogicTimeScaleFps())
+	{
+		TheFramePacer->enableFramesPerSecondLimit(FALSE);
+		TheFramePacer->setLogicTimeScaleFps(1000);
+		TheFramePacer->enableLogicTimeScale(TRUE);
+	}
+	~FastForward()
+	{
+		TheFramePacer->setLogicTimeScaleFps(fps);
+		TheFramePacer->enableLogicTimeScale(scale);
+		TheFramePacer->enableFramesPerSecondLimit(limit);
+	}
+};
+
+bool playUntil(UnsignedInt frame, double seconds = 1800.0)
+{
+	const FastForward fast;
+	return framesUntilSeconds([&] { return TheGameLogic->getFrame() >= frame || !TheGameLogic->isInGame(); }, seconds) && TheGameLogic->isInGame();
+}
+
+/// From the screen a game's end leaves (the score screen, where ONSCORE runs,
+/// then the screen the game was started from) to the main menu. A replay's
+/// list (REPLAY) is where it stops.
+bool backToMainMenu(bool replay = false, const std::function<void()> &onScore = nullptr)
+{
+	const auto main = [] { return shownNamed("MainMenu.wnd:ButtonExit") && settled(); };
+	const auto setup = [] { return shownNamed("SkirmishGameOptionsMenu.wnd:ButtonBack") && settled(); };
+	const auto replays = [] { return shownNamed("ReplayMenu.wnd:ButtonBack") && settled(); };
+	const auto saves = [] { return shownNamed("SaveLoad.wnd:ButtonBack") && settled(); };
+	const auto score = [] { return (shownNamed("ScoreScreen.wnd:ButtonContinue") || shownNamed("ScoreScreen.wnd:ButtonOk")) && settled(); };
+	framesUntilSeconds([&] { return main() || setup() || replays() || saves() || score(); }, 300.0);
+	if (score())
+	{
+		frames(10);
+		if (onScore)
+			onScore();
+		clickNamed(shownNamed("ScoreScreen.wnd:ButtonOk") ? "ScoreScreen.wnd:ButtonOk" : "ScoreScreen.wnd:ButtonContinue");
+		framesUntilSeconds([&] { return main() || setup() || replays() || saves(); }, 300.0);
+	}
+	if (replay && replays())
+		return true;
+	if (saves())	// (a game loaded from the main menu's list goes back to it)
+	{
+		frames(10);
+		clickNamed("SaveLoad.wnd:ButtonBack");
+	}
+	else if (setup())
+	{
+		frames(10);
+		clickNamed("SkirmishGameOptionsMenu.wnd:ButtonBack");
+	}
+	const bool menu = framesUntilSeconds(main, 300.0);
+	check(menu, fmt("the main menu again (%s on top)", topScreen().c_str()));
+	return menu;
+}
+
+/// Out of the game by the in-game menu's EXIT: the main menu in the end.
+/// ONSCORE runs on the score screen, if one comes.
+int s_left = 0;
+bool leaveGame(const std::function<void()> &onScore = nullptr)
+{
+	const bool replay = TheGameLogic->isInReplayGame();	// (no SAVE/LOAD in its menu: another layout)
+	const char *exit = replay ? "QuitNoSave.wnd:ButtonExit" : "QuitMenu.wnd:ButtonExit";
+	if (!shownNamed(exit))
+		tapKey(SDL_SCANCODE_ESCAPE);
+	if (!clickNamed(exit, 60.0) || !clickNamed("QuitMessageBox.wnd:ButtonYes", 60.0))
+		return false;
+	++s_left;
+	return backToMainMenu(replay, onScore);
+}
+
+void exitEngine()
+{
+	if (!clickNamed("MainMenu.wnd:ButtonExit"))
+		return;
+	check(framesUntilSeconds([] { return TheGameEngine->getQuitting(); }, 120.0), "the main menu's EXIT GAME quits the engine");
+}
+
+// ------------------------------------------------------------------ the reference and its comparison
+
+struct Reference
+{
+	std::map<UnsignedInt, UnsignedInt> start;	///< the game's first frames, before any order or script
+	UnsignedInt saveFrame = 0;
+	UnsignedInt pictureFrame = 0;
+	UnsignedInt endFrame = 0;
+	std::map<UnsignedInt, UnsignedInt> crcs;
+	State atSave, atPicture;
+	std::vector<uint8_t> picture;
+	Real height = 0;	///< the camera's at the picture (a load does not keep the zoom)
+};
+
+/// The display gone on with until nothing moves on it but the world: the
+/// in-game menu faded out, the control bar slid in.
+void settleDisplay()
+{
+	GameWindow *bar = windowNamed("ControlBar.wnd:ControlBarParent");
+	Int lastY = -1;
+	Coord3D lastEye = { 0, 0, 0 };
+	auto still = std::chrono::steady_clock::now();
+	framesUntilSeconds([&] {
+		Int x = 0, y = 0;
+		if (bar)
+			bar->winGetScreenPosition(&x, &y);
+		const Coord3D eye = TheTacticalView->get3DCameraPosition();
+		const bool moved = std::fabs(eye.x - lastEye.x) + std::fabs(eye.y - lastEye.y) + std::fabs(eye.z - lastEye.z) > 0.01f;
+		lastEye = eye;
+		if (moved || y != lastY || !settled() || shownNamed("QuitMenu.wnd:ButtonReturn"))
+			still = std::chrono::steady_clock::now();
+		lastY = y;
+		return std::chrono::steady_clock::now() - still > std::chrono::milliseconds(700);
+	}, 30.0);
+	frames(5);
+}
+
+/// Logic stopped at FRAME by the test (the display goes on), the camera at
+/// HEIGHT above the ground (0: where it is), the picture and the state there.
+void pictureAt(UnsignedInt frame, const std::string &name, State &state, std::vector<uint8_t> &rgba, Real height = 0)
+{
+	// (Set at once: the zoom goes there over some frames.)
+	if (height > 0)
+		TheTacticalView->setHeightAboveGround(height);
+	// The pivot on the ground at its place, as after a player's scroll (a
+	// cinematic's or a load's is the map's initial level until then).
+	const Coord3D at = TheTacticalView->getPosition();
+	TheTacticalView->userLookAt(&at);
+	if (!playUntil(frame))
+	{
+		check(false, fmt("the game plays on to frame %u for its picture", frame));
+		return;
+	}
+	TheGameLogic->setGamePaused(TRUE, FALSE, FALSE);
+	// The mouse at one place in every picture.
+	pushMotion(float(TheDisplay->getWidth() / 2), float(TheDisplay->getHeight() / 2));
+	settleDisplay();
+	state = clientState();
+	rgba = picture(name);
+	TheGameLogic->setGamePaused(FALSE, FALSE, FALSE);
+}
+
+/// The CRCs of a loaded game's frames against the reference's.
+bool compareCrcs(const Reference &ref, const std::map<UnsignedInt, UnsignedInt> &crcs, const std::string &what)
+{
+	int compared = 0, differ = 0;
+	UnsignedInt first = 0;
+	for (const auto &c : crcs)
+	{
+		const auto r = ref.crcs.find(c.first);
+		if (r == ref.crcs.end())
+			continue;
+		++compared;
+		if (r->second != c.second && differ++ == 0)
+			first = c.first;
+	}
+	check(differ == 0 && compared >= int(ref.endFrame - ref.saveFrame) - 1,
+		fmt("%s: the logic CRCs of %d frame(s) to frame %u are the uninterrupted game's (%d differ%s)", what.c_str(), compared, ref.endFrame, differ,
+			differ ? fmt(", the first at frame %u", first).c_str() : ""));
+	return differ == 0;
+}
+
+/// The first frames of a game compared with its restart: before the test's
+/// orders and the script's.
+const UnsignedInt kStartFrames = 55;
+
+/// What a load does not keep, in the original game either (docs/handoff.md,
+/// batch 48): the selection, the camera's zoom and pitch.
+const std::vector<std::string> kNotKept = { "selection", "camera zoom", kSystem };	// (the eye is compared: the test sets the height)
+
+/// After a load: the game as it was when saved, then its frames.
+void checkLoaded(const Reference &ref, const std::string &what)
+{
+	const bool in = framesUntilSeconds([] { return playing() && !TheGameLogic->isLoadingSave(); }, 600.0);
+	check(in, fmt("%s: the game is loaded (game mode %d, shell %d)", what.c_str(), int(TheGameLogic->getGameMode()), int(TheShell->isShellActive())));
+	if (!in)
+		return;
+	check(!TheGameLogic->isGamePaused(), what + ": the loaded game runs (not paused)");
+	check(TheInGameUI->getInputEnabled() != FALSE, what + ": the player's input is enabled");
+	check(TheMouse->getVisibility() != FALSE, what + ": the mouse is shown");
+	check(TheGameLogic->getFrame() <= ref.saveFrame + 2, fmt("%s: at logic frame %u (saved at %u)", what.c_str(), TheGameLogic->getFrame(), ref.saveFrame));
+	// The particle systems of the save (at most two of them may have ended in
+	// the frame since).
+	if (ref.atSave.empty())
+		return;	// (saved by another process)
+	const State now = clientState();
+	int systems = 0, differ = 0;
+	for (const State *a : { &ref.atSave, &now })
+	{
+		const State &b = a == &now ? ref.atSave : now;
+		for (const auto &e : *a)
+		{
+			if (e.first.compare(0, kSystem.size(), kSystem) != 0)
+				continue;
+			const auto there = b.find(e.first);
+			const int n = std::atoi(e.second.c_str()), m = there == b.end() ? 0 : std::atoi(there->second.c_str());
+			systems += a == &ref.atSave ? n : 0;
+			if (n <= m)
+				continue;
+			differ += n - m;
+			note(fmt("   %s%s: %d, %s %d", a == &now ? "loaded " : "saved ", e.first.c_str(), n, a == &now ? "saved" : "loaded", m));
+		}
+	}
+	check(differ <= 2, fmt("%s: the %d particle system(s) of the save (%d differ)", what.c_str(), systems, differ));
+}
+
+void comparePlay(const Reference &ref, const std::string &what, const std::string &pictureName)
+{
+	std::map<UnsignedInt, UnsignedInt> crcs;
+	State state;
+	std::vector<uint8_t> rgba;
+	s_crcs = &crcs;
+	pictureAt(ref.pictureFrame, pictureName, state, rgba, ref.height);
+	compareStates(ref.atPicture, state, kNotKept, what + fmt(": at frame %u", ref.pictureFrame));
+	double worst = 0;
+	std::string at;
+	const double mean = pictureDistance(ref.picture, rgba, worst, at);
+	check(mean < 4.0 && worst < 40.0, fmt("%s: the picture at frame %u is the uninterrupted game's (mean difference %.2f, the worst %.1f in %s)", what.c_str(),
+		ref.pictureFrame, mean, worst, at.c_str()));
+	playUntil(ref.endFrame);
+	s_crcs = nullptr;
+	compareCrcs(ref, crcs, what);
+}
+
+/// A unit of the local player's to click: a dozer, or (a campaign mission
+/// without one) a vehicle or a soldier.
+Object *ownUnit()
+{
+	Object *unit = nullptr;
+	int best = 0;
+	for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+	{
+		if (o->getControllingPlayer() != localPlayer() || o->isEffectivelyDead() || !o->getDrawable() || !o->isSelectable() || !o->isMobile() ||
+			o->isContained() || o->isKindOf(KINDOF_AIRCRAFT))
+			continue;
+		const int worth = o->isKindOf(KINDOF_DOZER) ? 3 : o->isKindOf(KINDOF_VEHICLE) ? 2 : o->isKindOf(KINDOF_INFANTRY) ? 1 : 0;
+		if (worth > best)
+			unit = o, best = worth;
+	}
+	return unit;
+}
+
+/// The loaded game takes orders: a click selects a unit, another moves it.
+void checkPlayable(const std::string &what)
+{
+	Object *unit = ownUnit();
+	if (!unit)
+	{
+		check(false, what + ": the local player has a unit to select");
+		return;
+	}
+	const ObjectID id = unit->getID();
+	TheTacticalView->lookAt(unit->getPosition());
+	frames(2);
+	unit = TheGameLogic->findObjectByID(id);
+	Coord3D p = *unit->getPosition();
+	p.z += unit->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
+	ICoord2D s = { 0, 0 };
+	TheTacticalView->worldToScreen(&p, &s);
+	tapKey(SDL_SCANCODE_ESCAPE);
+	const bool menu = framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonReturn") && settled(); }, 30.0);
+	check(menu, what + ": ESC shows the in-game menu again");
+	if (menu)
+		returnToGame();
+	settleDisplay();
+	clickAt(s.x, s.y);
+	unit = TheGameLogic->findObjectByID(id);
+	const bool selected = unit && unit->getDrawable() && unit->getDrawable()->isSelected();
+	check(selected, fmt("%s: a click at (%d, %d) selects %s %u (%d selected)", what.c_str(), s.x, s.y, unit ? unit->getTemplate()->getName().str() : "none",
+		unsigned(id), int(TheInGameUI->getSelectCount())));
+	if (!selected)
+		return;
+	// (A spot can be a building, the shroud or a cliff: the next one then.)
+	double moved = 0;
+	const int w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
+	const int spots[][2] = { { s.x > w / 2 ? s.x - 150 : s.x + 150, s.y }, { w / 4, h / 4 }, { w * 3 / 4, h / 4 }, { w / 2, h / 2 }, { w / 4, h / 2 }, { w * 3 / 4, h / 2 } };
+	for (const auto &spot : spots)
+	{
+		unit = TheGameLogic->findObjectByID(id);
+		if (!unit || moved > 15.0)
+			break;
+		if (!unit->getDrawable()->isSelected())	// (the spot was another of the player's: that one is now)
+		{
+			Coord3D u = *unit->getPosition();
+			u.z += unit->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
+			ICoord2D at = { 0, 0 };
+			TheTacticalView->worldToScreen(&u, &at);
+			clickAt(at.x, at.y);
+		}
+		const Coord3D from = *unit->getPosition();
+		clickAt(spot[0], spot[1]);
+		playUntil(TheGameLogic->getFrame() + 90, 120.0);
+		unit = TheGameLogic->findObjectByID(id);
+		moved = unit ? std::hypot(double(unit->getPosition()->x - from.x), double(unit->getPosition()->y - from.y)) : 0;
+		note(fmt("   ordered to (%d, %d): moved %.1f", spot[0], spot[1], moved));
+	}
+	check(moved > 15.0, fmt("%s: a click on the ground moves it (%.1f world units in 90 frames)", what.c_str(), moved));
+}
+
+void writeCrcs(const Reference &ref)
+{
+	const std::string run = envString("RTS_HEADLESS_RUN_DIR");
+	std::ofstream out(fs::path(run.empty() ? "." : run) / "w3d_saveload_crc.txt");
+	out << "save " << ref.saveFrame << " end " << ref.endFrame << "\n";
+	for (const auto &c : ref.start)
+		out << c.first << " " << c.second << "\n";
+	for (const auto &c : ref.crcs)
+		out << c.first << " " << c.second << "\n";
+}
+
+/// RESTART of a loaded game (the map is the one in the save, the seed the
+/// save's): the first game's first frames again.
+void checkRestart(const Reference &ref, const std::string &what)
+{
+	tapKey(SDL_SCANCODE_ESCAPE);
+	if (!clickNamed("QuitMenu.wnd:ButtonRestart") || !clickNamed("MessageBox.wnd:ButtonYes"))
+		return;
+	++s_left;
+	std::map<UnsignedInt, UnsignedInt> crcs;
+	s_crcs = &crcs;
+	s_scriptNext = s_script.size();
+	const bool again = framesUntilSeconds([] { return playing() && TheGameLogic->getFrame() < 1000 && TheGameLogic->getFrame() > 0 && !TheInGameUI->isQuitMenuVisible(); }, 600.0);
+	check(again, fmt("%s: RESTART starts the game again (map %s, at frame %u)", what.c_str(), TheGlobalData->m_mapName.str(), TheGameLogic->getFrame()));
+	if (again)
+		playUntil(kStartFrames);
+	s_crcs = nullptr;
+	int compared = 0, differ = 0;
+	for (const auto &c : crcs)
+	{
+		const auto r = ref.start.find(c.first);
+		if (r != ref.start.end() && c.first < kStartFrames)
+			++compared, differ += r->second != c.second;
+	}
+	check(compared > int(kStartFrames) / 2 && differ == 0, fmt("%s: restarted, the logic CRCs of %d frame(s) are the first game's (%d differ)", what.c_str(), compared, differ));
+}
+
+/// The time and the date of a row: the locale's of the environment (LC_ALL,
+/// LC_TIME, LANG), as Windows shows its user's: what wcsftime says there (the
+/// hours in the locale's 12 or 24 hour form), checked against the save's own.
+void checkRowDates()
+{
+	locale_t locale = newlocale(LC_TIME_MASK | LC_CTYPE_MASK, "", locale_t(0));
+	const bool own = locale != locale_t(0);
+	if (!own)
+		locale = newlocale(LC_TIME_MASK | LC_CTYPE_MASK, "C", locale_t(0));
+	const bool twelve = own && *nl_langinfo_l(AM_STR, locale) && std::strchr(nl_langinfo_l(T_FMT, locale), 'r') != nullptr
+		? true : own && std::strstr(nl_langinfo_l(T_FMT, locale), "%I") != nullptr;
+	int wrong = 0, dated = 0;
+	std::string example;
+	for (const Row &r : rows())
+	{
+		if (!r.info)
+			continue;
+		const SaveDate &d = r.info->saveGameInfo.date;
+		struct tm t = {};
+		t.tm_year = d.year - 1900, t.tm_mon = d.month - 1, t.tm_mday = d.day, t.tm_wday = d.dayOfWeek, t.tm_hour = d.hour, t.tm_min = d.minute;
+		wchar_t date[256] = {}, time[256] = {};
+		wcsftime_l(date, 256, L"%x", &t, locale);
+		wcsftime_l(time, 256, twelve ? L"%I:%M %p" : L"%H:%M", &t, locale);
+		const std::string wantedDate = utf8(UnicodeString(date));
+		std::string wantedTime = utf8(UnicodeString(time));
+		if (twelve && wantedTime[0] == '0')
+			wantedTime.erase(0, 1);
+		++dated;
+		if (r.date != wantedDate || r.time != wantedTime)
+			++wrong, example = fmt(" (\"%s\" \"%s\", not \"%s\" \"%s\")", r.time.c_str(), r.date.c_str(), wantedTime.c_str(), wantedDate.c_str());
+		else
+			example = " (" + r.time + ", " + r.date + ")";
+	}
+	freelocale(locale);
+	const char *all = std::getenv("LC_ALL");
+	check(dated > 0 && wrong == 0, fmt("the saves' times and dates are in the user's locale (LC_ALL %s, %s): %d of %d%s", all ? all : "unset",
+		own ? "installed" : "not installed", dated - wrong, dated, example.c_str()));
+}
+
+/// The rows' order: the newest first, as the files' dates say.
+void checkRowOrder()
+{
+	const std::vector<Row> list = rows();
+	const AvailableGameInfo *last = nullptr;
+	bool ordered = true;
+	for (const Row &r : list)
+	{
+		if (last && r.info)
+		{
+			SaveDate a = last->saveGameInfo.date, b = r.info->saveGameInfo.date;
+			ordered = ordered && !b.isNewerThan(&a);
+		}
+		last = r.info ? r.info : last;
+	}
+	check(ordered, "the newest save is first in the list");
+}
+
+/// In the running game: a save overwritten (declined, then confirmed), a
+/// second save, its deletion (declined, then confirmed), the list after each;
+/// FILE's contents as they were in the end.
+void checkListActions(const std::string &file)
+{
+	const fs::path path = saveDirectory() / file;
+	const std::string original = readFile(path);
+	const auto closed = [](const char *window) { return framesUntilSeconds([&] { return !shownNamed(leaf(window)); }, 30.0); };
+	if (!openSaveMenu() || !clickRow(rowOf(file)) || !clickNamed(leaf("ButtonSave")))
+		return;
+	const bool asks = framesUntilSeconds([] { return shownNamed(leaf("OverwriteConfirmParent")); }, 30.0);
+	check(asks, "SAVE on a save asks whether to overwrite it");
+	picture("saves_overwrite");
+	if (!asks || !clickNamed(leaf("ButtonOverwriteCancel")))
+		return;
+	check(closed("OverwriteConfirmParent") && readFile(path) == original, "declined: the save is as it was");
+	if (!clickRow(rowOf(file)) || !clickNamed(leaf("ButtonSave")) || !clickNamed(leaf("ButtonOverwriteConfirm")))
+		return;
+	check(closed("ListboxGames"), "confirmed: the saves close");
+	const std::string newer = readFile(path);
+	check(newer != original && newer.size() > 100000 && saveFiles("sav").size() == 1, fmt("the save is written again, under its name (%zu bytes, then %zu; the files: %s)",
+		original.size(), newer.size(), listed(saveFiles("sav")).c_str()));
+	// A second save, under the description offered.
+	if (!clickNamed("QuitMenu.wnd:ButtonSaveLoad") || !framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")); }, 30.0))
+		return;
+	check(rows().size() == 2 && rows()[1].description == kDescription, "the overwritten save keeps its description");
+	const std::string second = saveNew("");
+	check(!second.empty() && second != file, "another save: " + second);
+	if (!clickNamed("QuitMenu.wnd:ButtonSaveLoad") || !framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")); }, 30.0))
+		return;
+	sayRows();
+	checkRowOrder();
+	checkRowDates();
+	check(rows().size() == 3 && rowOf(second) == 1, "the list holds both, the newer one first");
+	if (!clickRow(rowOf(second)) || !clickNamed(leaf("ButtonDelete")))
+		return;
+	const bool sure = framesUntilSeconds([] { return shownNamed(leaf("DeleteConfirmParent")); }, 30.0);
+	check(sure, "DELETE asks for a confirmation");
+	picture("saves_delete");
+	if (!sure || !clickNamed(leaf("ButtonDeleteCancel")))
+		return;
+	check(closed("DeleteConfirmParent") && saveFiles("sav").size() == 2, "declined: the files are as they were");
+	if (!clickRow(rowOf(second)) || !clickNamed(leaf("ButtonDelete")) || !clickNamed(leaf("ButtonDeleteConfirm")))
+		return;
+	check(closed("DeleteConfirmParent") && saveFiles("sav") == std::vector<std::string>(1, file) && rows().size() == 2 && rowOf(second) < 0,
+		"confirmed: the file and its row are gone (" + listed(saveFiles("sav")) + ")");
+	if (clickNamed(leaf("ButtonBack")))
+		returnToGame();
+	// The first save again, for the loads that follow.
+	std::ofstream(path, std::ios::binary) << original;
+}
+
+/// The box with the engine's error: its OK clicked. Whether it was shown.
+bool dismissErrorBox(const std::string &what)
+{
+	const bool box = framesUntilSeconds([] { return messageBoxShown() && settled(); }, 60.0);
+	std::string text;
+	if (box)
+		if (GameWindow *w = windowNamed("MessageBox.wnd:StaticTextMessage"))
+			text = utf8(GadgetStaticTextGetText(w));
+	check(box, what + ": an error box is shown: \"" + text + "\"");
+	if (box)
+		clickNamed("MessageBox.wnd:ButtonOk");
+	return box && framesUntilSeconds([] { return !messageBoxShown(); }, 30.0);
+}
+
+/// The row of a mission's own save (SAVE_FILE_TYPE_MISSION), -1: none.
+Int missionRow()
+{
+	const std::vector<Row> list = rows();
+	for (size_t i = 0; i < list.size(); ++i)
+		if (list[i].info && list[i].info->saveGameInfo.saveFileType == SAVE_FILE_TYPE_MISSION)
+			return Int(i);
+	return -1;
+}
+
+/// MAP starts as a campaign's mission: its first frames' CRCs are CRCS
+/// (RECORD: they become CRCS).
+void checkMissionStart(const std::string &map, std::map<UnsignedInt, UnsignedInt> &crcs, const std::string &what, bool record = false)
+{
+	std::map<UnsignedInt, UnsignedInt> seen;
+	s_crcs = &seen;
+	const bool in = framesUntilSeconds([] { return playing() && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheGameLogic->getFrame() > 0 &&
+		TheGameLogic->getFrame() < 1000 && !shownNamed("ScoreScreen.wnd:ButtonContinue"); }, 900.0);
+	check(in && map == TheGlobalData->m_mapName.str(), fmt("%s: the mission starts (%s at frame %u)", what.c_str(), TheGlobalData->m_mapName.str(),
+		TheGameLogic->getFrame()));
+	if (!in)
+	{
+		s_crcs = nullptr;
+		return;
+	}
+	playUntil(100);
+	s_crcs = nullptr;
+	picture(record ? "campaign_next" : "campaign_next_loaded");
+	if (record)
+	{
+		crcs = seen;
+		check(crcs.size() > 50, fmt("%s: %zu logic CRCs", what.c_str(), crcs.size()));
+		return;
+	}
+	int compared = 0, differ = 0;
+	for (const auto &c : seen)
+	{
+		const auto r = crcs.find(c.first);
+		if (r != crcs.end())
+			++compared, differ += r->second != c.second;
+	}
+	check(compared > 50 && differ == 0, fmt("%s: the logic CRCs of %d frame(s) are the mission's as it started after the score screen (%d differ)", what.c_str(),
+		compared, differ));
+}
+
+/// What the first missions' maps and scripts (retail data) raise in assertion
+/// builds, whether a save is loaded or not.
+void allowCampaignAssertions()
+{
+	// (CameraRadioChatter's is in kRetailAssertions already.)
+	allowAssertion("No player restrictions specified for '", 100);	// (an AudioEvents.ini entry without Type)
+	alsoAllowAssertion("Requested add of 'CameraRadioChatter' multiple times", 100);	// (a script's)
+	alsoAllowAssertion("WARNING: Script doCommandButton for button", 100);	// (MD_USA01's)
+	alsoAllowAssertion("not found in setMuzzleFlashHidden()", 100);	// (models without the muzzle flash their INI names)
+	alsoAllowAssertion("Turret Machine is less sleepy than turret", 100);	// (the game's turrets: at the same frames after a load)
+	alsoAllowAssertion("Could not find texture PMTmbWeed03.tga", 100);	// (MD_USA02's; the data has none)
+}
+
+/// A fresh process, the Save folder RTS_W3D_SAVES names: the main menu's
+/// list, files that are no saves, a load, the reference's CRCs.
+int checkMenuKind()
+{
+	// The damaged files' (each opened twice: the list, and the click on its
+	// row or the list made again), in assertion builds.
+	allowCampaignAssertions();
+	alsoAllowAssertion("' not found", 8);	// (no permission, a folder)
+	alsoAllowAssertion("XferLoad - Error reading from file", 16);
+	alsoAllowAssertion("Warning: Xfer file '", 16);
+	alsoAllowAssertion("Error loading block 'CHUNK_", 1);
+	// A save this user may not read: not listed.
+	std::error_code ec;
+	if (geteuid() == 0)
+		fs::remove(saveDirectory() / "locked.sav", ec);
+	else
+		fs::permissions(saveDirectory() / "locked.sav", fs::perms::none, ec);
+	if (!mainMenu() || !openLoadGame())
+		return s_failures;
+	sayRows();
+	picture("saves_main_list");
+	checkRowOrder();
+	checkRowDates();
+	std::vector<std::string> names;
+	for (const Row &r : rows())
+		names.push_back(r.file);
+	std::sort(names.begin(), names.end());
+	const std::string expected = envString("RTS_W3D_SAVELOAD_LIST");
+	check(listed(names) == expected, fmt("the list holds the saves (%s), not the files that are none (%s; the folder: %s)", expected.c_str(),
+		listed(names).c_str(), listed(saveFiles()).c_str()));
+	// A save cut off after its header: refused with a message, the main menu
+	// afterwards, and the next load works.
+	if (rowOf("cut.sav") >= 0)
+	{
+		if (!loadRow(rowOf("cut.sav")))
+			return s_failures;
+		framesUntilSeconds([] { return messageBoxShown(); }, 300.0);
+		frames(20);
+		picture("saves_cut");
+		dismissErrorBox("a save cut off");
+		check(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame(), "a save cut off: no game runs");
+		const bool list = framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")) && settled(); }, 60.0);
+		frames(10);
+		check(list && rows().size() == names.size(), fmt("a save cut off: the list of saves again (%zu)", rows().size()));
+		picture("saves_after_cut");
+		if (!list)
+			return s_failures;
+	}
+	// The reference written by the process that saved.
+	Reference ref;
+	{
+		std::ifstream in(saveDirectory() / "reference.crc");
+		std::string word;
+		in >> word >> ref.saveFrame >> word >> ref.endFrame;
+		UnsignedInt frame = 0, crc = 0;
+		while (in >> frame >> crc)
+			(frame < kStartFrames ? ref.start : ref.crcs)[frame] = crc;
+		check(ref.crcs.size() > 10, fmt("the reference CRCs of %zu frame(s)", ref.crcs.size()));
+	}
+	const Int row = rowOf("skirmish.sav");
+	check(row >= 0 && rows()[size_t(row)].description == kDescription, "the list has the save under its description");
+	if (row < 0 || !loadRow(row))
+		return s_failures;
+	checkLoaded(ref, "loaded in a new process");
+	std::map<UnsignedInt, UnsignedInt> crcs;
+	s_crcs = &crcs;
+	State state;
+	std::vector<uint8_t> rgba;
+	pictureAt(ref.saveFrame + 60, "saves_loaded_fresh", state, rgba);
+	playUntil(ref.endFrame);
+	s_crcs = nullptr;
+	compareCrcs(ref, crcs, "loaded in a new process");
+	checkPlayable("loaded in a new process");
+	checkRestart(ref, "loaded in a new process");
+	if (!leaveGame())
+		return s_failures;
+	// The campaign kind's saves: the one within the first mission, then the
+	// one the game made for the second, whose mission starts as it did there.
+	if (fs::exists(saveDirectory() / "mission.crc"))
+	{
+		if (!openLoadGame() || !loadRow(rowOf("campaign.sav")))
+			return s_failures;
+		const bool loaded = framesUntilSeconds([] { return playing() && !TheGameLogic->isLoadingSave(); }, 600.0);
+		check(loaded && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheCampaignManager->getCurrentMissionNumber() == 0,
+			fmt("the save within the first mission loaded in a new process (mission %d, %s)", TheCampaignManager->getCurrentMissionNumber() + 1, TheGlobalData->m_mapName.str()));
+		checkPlayable("the save within the first mission loaded in a new process");
+		if (!leaveGame())
+			return s_failures;
+		std::map<UnsignedInt, UnsignedInt> mission;
+		std::string map;
+		std::ifstream in(saveDirectory() / "mission.crc");
+		std::getline(in, map);
+		UnsignedInt frame = 0, crc = 0;
+		while (in >> frame >> crc)
+			mission[frame] = crc;
+		if (!openLoadGame())
+			return s_failures;
+		const Int at = missionRow();
+		check(at >= 0, "the list has the mission's save");
+		if (at < 0 || !loadRow(at))
+			return s_failures;
+		checkMissionStart(map, mission, "the mission's save loaded in a new process");
+		if (!leaveGame())
+			return s_failures;
+	}
+	exitEngine();
+	return s_failures;
+}
+
+/// Saves that cannot be written: each reported, the save that was there
+/// untouched, the game going on.
+int checkErrorsKind()
+{
+	if (!mainMenu() || !startSkirmish())
+		return s_failures;
+	playUntil(60);
+	if (!openSaveMenu())
+		return s_failures;
+	const std::string file = saveNew("good");
+	const fs::path path = saveDirectory() / file;
+	const std::string good = readFile(path);
+	check(good.size() > 100000, fmt("a good save of %zu bytes", good.size()));
+	// What the engine asserts on in assertion builds for each failure below:
+	// a file that cannot be opened (new or old save, read-only save, the
+	// folder's place), a write that failed and the block it was in, the map
+	// of a load that has nowhere to go.
+	allowAssertion("' not found", 4);
+	alsoAllowAssertion("XferSave - Error writing to file", 4);
+	alsoAllowAssertion("Error saving block 'CHUNK_", 4);
+	alsoAllowAssertion("XferSave::~XferSave - m_blockStack was not", 4);
+	alsoAllowAssertion("extractAndSaveMap - Unable to open file", 1);
+	alsoAllowAssertion("Error loading block 'CHUNK_GameStateMap'", 1);
+	const auto popup = [] {
+		return clickNamed("QuitMenu.wnd:ButtonSaveLoad") && framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")); }, 30.0);
+	};
+	const auto overwrite = [&] {
+		return popup() && clickRow(rowOf(file)) && clickNamed(leaf("ButtonSave")) && framesUntilSeconds([] { return shownNamed(leaf("OverwriteConfirmParent")); }, 30.0);
+	};
+	// A full disk, as a limit on a file's size: the writes fail (EFBIG for
+	// ENOSPC) at several points, the buffered last one among them.
+	for (const size_t limit : { size_t(0), size_t(65536), good.size() / 2, good.size() - 1 })
+	{
+		if (!overwrite())
+			return s_failures;
+		struct rlimit old = {};
+		getrlimit(RLIMIT_FSIZE, &old);
+		const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+		std::fflush(stdout);
+		struct rlimit small = old;
+		small.rlim_cur = rlim_t(limit);
+		const int wasOut = dup(1);	// (the log is a file too: not written meanwhile)
+		const int null = open("/dev/null", O_WRONLY);
+		dup2(null, 1);
+		setrlimit(RLIMIT_FSIZE, &small);
+		clickNamed(leaf("ButtonOverwriteConfirm"));
+		framesUntilSeconds([] { return !shownNamed(leaf("ListboxGames")); }, 30.0);
+		setrlimit(RLIMIT_FSIZE, &old);
+		std::fflush(stdout);
+		dup2(wasOut, 1);
+		close(wasOut), close(null);
+		std::signal(SIGXFSZ, handler);
+		const std::string what = fmt("the disk full after %zu bytes", limit);
+		const std::string now = readFile(path);
+		check(now == good, fmt("%s: the save that was there is untouched (%zu bytes now)", what.c_str(), now.size()));
+		check(saveFiles() == std::vector<std::string>(1, file), what + ": nothing else is left in the folder (" + listed(saveFiles()) + ")");
+		dismissErrorBox(what);
+	}
+	const bool root = geteuid() == 0;
+	// A folder that cannot be written: a new save and an old one.
+	if (!root)
+	{
+		fs::permissions(saveDirectory(), fs::perms::owner_read | fs::perms::owner_exec);
+		if (popup())
+			saveNew("new");
+		dismissErrorBox("a read-only folder, a new save");
+		if (overwrite())
+			clickNamed(leaf("ButtonOverwriteConfirm"));
+		dismissErrorBox("a read-only folder, an old save");
+		fs::permissions(saveDirectory(), fs::perms::owner_all);
+		check(readFile(path) == good, "a read-only folder: the save that was there is untouched");
+		// A save that cannot be written.
+		fs::permissions(path, fs::perms::owner_read);
+		if (overwrite())
+			clickNamed(leaf("ButtonOverwriteConfirm"));
+		dismissErrorBox("a read-only save");
+		fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
+		check(readFile(path) == good, "a read-only save is untouched");
+	}
+	else
+		note("(run as root: the read-only folder and file not checked)");
+	// The folder gone meanwhile: made again.
+	fs::rename(saveDirectory(), saveDirectory().string() + ".away");
+	if (popup())
+	{
+		check(rows().size() == 1, "no folder: the list holds no save");
+		const std::string made = saveNew("made again");
+		check(!made.empty() && readFile(saveDirectory() / made).size() > 100000, "no folder: it is made, with the save");
+	}
+	// A file where the folder should be.
+	std::error_code ec;
+	fs::remove_all(saveDirectory(), ec);
+	std::ofstream(saveDirectory()) << "no folder";
+	if (popup())
+		saveNew("nowhere");
+	dismissErrorBox("a file in the folder's place");
+	fs::remove(saveDirectory(), ec);
+	fs::rename(saveDirectory().string() + ".away", saveDirectory());
+	returnToGame();
+	checkPlayable("after the errors");
+	// A load with the folder read-only (the save's map is written there): it
+	// works or says so, with the main menu behind the box.
+	if (!root)
+	{
+		if (!openSaveMenu())
+			return s_failures;
+		fs::permissions(saveDirectory(), fs::perms::owner_read | fs::perms::owner_exec);
+		if (loadRow(rowOf(file)))
+		{
+			framesUntilSeconds([] { return messageBoxShown() || (playing() && TheGameLogic->getFrame() < 70); }, 300.0);
+			frames(20);
+			picture("errors_load");
+			dismissErrorBox("a load with a read-only folder");
+			check(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame(), "a load with a read-only folder: no game runs");
+		}
+		fs::permissions(saveDirectory(), fs::perms::owner_all);
+		allowAssertion(nullptr, 0);
+		if (backToMainMenu())
+			exitEngine();
+		return s_failures;
+	}
+	if (leaveGame())
+		exitEngine();
+	return s_failures;
+}
+
+const char *const kWaitingMaster = "OverlordTankSubExplosionSmoke";
+
+/// The particle system made by makeWaitingMaster, or null.
+ParticleSystem *waitingMaster()
+{
+	for (ParticleSystem *p : TheParticleSystemManager->getAllParticleSystems())
+		if (p->getTemplate() && p->getTemplate()->getName() == kWaitingMaster && p->getSlave())
+			return p;
+	return nullptr;
+}
+
+/// An explosion's smoke that is over while its flames (its slave, 120
+/// frames) are not: the smoke's system waits, destroyed, for the flames'
+/// (ParticleSystem::update). Any exploding vehicle can leave that when the
+/// smoke's particles were skipped or removed; stopped, it has none. A save
+/// made then could not be loaded: it had the slave, not its master.
+void makeWaitingMaster()
+{
+	const ParticleSystemTemplate *t = TheParticleSystemManager->findTemplate(kWaitingMaster);
+	ParticleSystem *p = t ? TheParticleSystemManager->createParticleSystem(t) : nullptr;
+	check(p && p->getSlave(), std::string("made ") + kWaitingMaster + " with its slave");
+	if (!p)
+		return;
+	Coord3D at = TheTacticalView->getPosition();
+	p->setPosition(&at);
+	p->stop();
+	for (int i = 0; i < 30 && (p = waitingMaster()) && !p->isDestroyed(); ++i)
+		playUntil(TheGameLogic->getFrame() + 1);
+	check(p && p->isDestroyed() && !p->getSlave()->isDestroyed(), "it is over and waits for the slave");
+}
+
+int checkSkirmishKind()
+{
+	// No save yet (no Save directory): the main menu's list is empty.
+	std::error_code ec;
+	check(!fs::exists(saveDirectory(), ec) || saveFiles().empty(), "the user data has no save yet: " + saveDirectory().string());
+	if (!mainMenu() || !openLoadGame())
+		return s_failures;
+	sayRows();
+	picture("saves_empty");
+	check(rows().empty(), fmt("the empty list has no row (%zu)", rows().size()));
+	check(!windowNamed(leaf("ButtonLoad"))->winGetEnabled() && !windowNamed(leaf("ButtonDelete"))->winGetEnabled(), "its LOAD and DELETE are disabled");
+	if (!closeLoadGame() || !startSkirmish())
+		return s_failures;
+
+	Reference ref;
+	std::vector<saveload::ScriptAction> script;
+	check(saveload::parseScript(envString("RTS_W3D_SAVELOAD_SCRIPT"), script), "the scenario's script parses");
+	s_script = script;
+	s_scriptNext = 0;
+	const UnsignedInt saveAt = envNumber("RTS_W3D_SAVELOAD_AT", 300);
+	const UnsignedInt after = envNumber("RTS_W3D_SAVELOAD_AFTER", 600);
+	s_crcs = &ref.start;
+	playUntil(kStartFrames);
+	s_crcs = nullptr;
+	playUntil(saveAt > 60 ? saveAt - 60 : 1);
+
+	// A control group: the dozer selected, Ctrl + 1.
+	Object *dozer = nullptr;
+	for (Object *o = TheGameLogic->getFirstObject(); o && !dozer; o = o->getNextObject())
+		if (o->getControllingPlayer() == localPlayer() && o->isKindOf(KINDOF_DOZER))
+			dozer = o;
+	check(dozer != nullptr, "the local player has a dozer");
+	if (dozer)
+	{
+		TheTacticalView->lookAt(dozer->getPosition());
+		frames(2);
+		Coord3D p = *dozer->getPosition();
+		p.z += dozer->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
+		ICoord2D s = { 0, 0 };
+		TheTacticalView->worldToScreen(&p, &s);
+		clickAt(s.x, s.y);
+		pushKey(SDL_SCANCODE_LCTRL, true);
+		frames(2);
+		tapKey(SDL_SCANCODE_1);
+		pushKey(SDL_SCANCODE_LCTRL, false);
+		frames(4);
+		Squad *squad = localPlayer()->getHotkeySquad(1);
+		check(squad && squad->getAllObjects().size() == 1, "Ctrl + 1 makes the dozer control group 1");
+		// Deselected before the save: a load does not keep the selection.
+		clickAt(s.x, s.y, SDL_BUTTON_RIGHT);
+		frames(4);
+		check(TheInGameUI->getSelectCount() == 0, "a right click deselects it");
+	}
+	// The camera somewhere else, turned and lower.
+	{
+		Coord3D c = TheTacticalView->getPosition();
+		c.x += 60.0f, c.y += 40.0f;
+		TheTacticalView->lookAt(&c);
+		TheTacticalView->setAngle(TheTacticalView->getAngle() + 0.6f);
+		TheTacticalView->setHeightAboveGround(TheTacticalView->getHeightAboveGround() * 0.8f);
+	}
+	playUntil(saveAt > 20 ? saveAt - 20 : 1);
+	makeWaitingMaster();
+	playUntil(saveAt);
+
+	// The save.
+	s_crcs = &ref.crcs;
+	check(waitingMaster() != nullptr, "a finished particle system waits for its slave at the save");
+	if (!openSaveMenu())
+		return s_failures;
+	ref.saveFrame = TheGameLogic->getFrame();
+	ref.atSave = clientState();
+	sayRows();
+	picture("saves_popup");
+	const std::string file = saveNew(kDescription);
+	check(file.size() > 4 && file.find(' ') == std::string::npos, "SAVE made one save file: " + file);
+	check(!messageBoxShown(), "no error box");
+	check(TheGameLogic->getFrame() == ref.saveFrame, fmt("the game waited meanwhile (frame %u)", TheGameLogic->getFrame()));
+	if (!returnToGame())
+		return s_failures;
+	// (After the 33 frames a game's start fades in, a loaded one's too; on a
+	// slow machine the in-game menu faded out for longer.)
+	ref.pictureFrame = std::max(ref.saveFrame + 60, TheGameLogic->getFrame() + 5);
+	ref.endFrame = std::max(ref.saveFrame + after, ref.pictureFrame + 60);
+	ref.height = TheTacticalView->getHeightAboveGround();
+	pictureAt(ref.pictureFrame, "saves_reference", ref.atPicture, ref.picture);
+	playUntil(ref.endFrame);
+	s_crcs = nullptr;
+	writeCrcs(ref);
+
+	// The load within the game.
+	const auto loadInGame = [&](const std::string &what, const std::string &pictureName) {
+		if (!openSaveMenu())
+			return false;
+		sayRows();
+		const Int row = rowOf(file);
+		const std::vector<Row> list = rows();
+		check(row >= 0 && list[size_t(row)].description == kDescription, what + ": the list has the save under its description");
+		picture("saves_list");
+		if (row < 0 || !loadRow(row))
+			return false;
+		s_scriptNext = size_t(std::lower_bound(s_script.begin(), s_script.end(), ref.saveFrame + 1,
+			[](const saveload::ScriptAction &a, UnsignedInt f) { return a.frame < f; }) - s_script.begin());
+		checkLoaded(ref, what);
+		check(waitingMaster() != nullptr, what + ": the finished particle system waits for its slave");
+		comparePlay(ref, what, pictureName);
+		return true;
+	};
+	if (!loadInGame("loaded in the game", "saves_loaded"))
+		return s_failures;
+	checkPlayable("loaded in the game");
+	checkListActions(file);
+
+	// Out to the main menu and loaded there.
+	if (!leaveGame() || !openLoadGame())
+		return s_failures;
+	sayRows();
+	picture("saves_main_list");
+	if (!loadRow(rowOf(file)))
+		return s_failures;
+	s_scriptNext = s_script.size();
+	checkLoaded(ref, "loaded from the main menu");
+	comparePlay(ref, "loaded from the main menu", "saves_loaded_main");
+	checkPlayable("loaded from the main menu");
+	checkRestart(ref, "loaded from the main menu");
+	if (leaveGame())
+		exitEngine();
+	return s_failures;
+}
+
+/// The game won, as a mission's script wins it: the score screen.
+bool winMission(const std::string &what)
+{
+	ScriptAction *win = newInstance(ScriptAction)(ScriptAction::VICTORY);
+	TheScriptActions->executeAction(win);
+	deleteInstance(win);
+	++s_left;
+	const bool score = framesUntilSeconds([] { return shownNamed("ScoreScreen.wnd:ButtonContinue") && settled(); }, 300.0);
+	check(score, fmt("%s won: the score screen (%s on top)", what.c_str(), topScreen().c_str()));
+	frames(10);
+	return score;
+}
+
+/// The replay list's rows: the name, the date, the version and the map.
+std::vector<std::vector<std::string>> replayRows(const char *window)
+{
+	std::vector<std::vector<std::string>> out;
+	GameWindow *list = windowNamed(window);
+	for (Int i = 0; list && i < GadgetListBoxGetNumEntries(list); ++i)
+	{
+		std::vector<std::string> row;
+		for (Int c = 0; c < GadgetListBoxGetNumColumns(list); ++c)
+		{
+			Color colour = 0;
+			row.push_back(utf8(GadgetListBoxGetTextAndColor(list, &colour, i, c)));
+		}
+		out.push_back(row);
+		std::string all;
+		for (const std::string &cell : row)
+			all += " \"" + cell + "\"";
+		note("   replay" + all);
+	}
+	return out;
+}
+
+/// A skirmish's replay: kept under a name on the score screen (a second time
+/// under the same name, confirmed), listed, played (the game's CRCs), deleted.
+int checkReplayKind()
+{
+	const std::string name = "Kept replay 1";	// (the entry takes ASCII only: PopupReplay.wnd)
+	if (!mainMenu() || !startSkirmish())
+		return s_failures;
+	std::map<UnsignedInt, UnsignedInt> crcs;
+	s_crcs = &crcs;
+	playUntil(60);
+	checkPlayable("recorded");
+	playUntil(260);
+	s_crcs = nullptr;
+	const fs::path folder = saveDirectory().parent_path() / "Replays";
+	const auto files = [&] {
+		std::vector<std::string> names;
+		std::error_code ec;
+		for (const auto &e : fs::directory_iterator(folder, ec))
+			names.push_back(e.path().filename().string());
+		std::sort(names.begin(), names.end());
+		return names;
+	};
+	const auto saveReplay = [&](bool again) {
+		const std::string what = again ? "the replay saved again" : "the replay saved";
+		if (!clickNamed("ScoreScreen.wnd:ButtonSaveReplay") ||
+			!framesUntilSeconds([] { return shownNamed("PopupReplay.wnd:TextEntryReplayName") && settled(); }, 30.0))
+		{
+			check(false, "SAVE REPLAY shows its popup");
+			return;
+		}
+		replayRows("PopupReplay.wnd:ListboxGames");
+		if (!typeInto("PopupReplay.wnd:TextEntryReplayName", name))
+			return;
+		picture(again ? "replay_popup_again" : "replay_popup");
+		clickNamed("PopupReplay.wnd:ButtonSave");
+		if (again)
+		{
+			const bool asks = framesUntilSeconds([] { return messageBoxShown() && settled(); }, 30.0);
+			check(asks, "a name that is there: asked whether to overwrite it");
+			frames(5);
+			picture("replay_overwrite");
+			if (asks)
+				clickNamed("MessageBox.wnd:ButtonOk");
+			frames(5);
+			picture("replay_overwritten");
+			if (messageBoxShown())
+				note("box: " + utf8(GadgetStaticTextGetText(windowNamed("MessageBox.wnd:StaticTextMessage"))));
+		}
+		check(framesUntilSeconds([] { return !shownNamed("PopupReplay.wnd:TextEntryReplayName") && settled(); }, 30.0) && !messageBoxShown(), what + ": the popup closes");
+		const std::vector<std::string> now = files();
+		check(std::find(now.begin(), now.end(), name + ".rep") != now.end(), what + ": the files: " + listed(now));
+	};
+	bool scored = false;
+	if (!leaveGame([&] { scored = true; saveReplay(false); saveReplay(true); }))
+		return s_failures;
+	check(scored, "the skirmish ends with the score screen");
+	const std::string last = readFile(folder / "00000000.rep"), kept = readFile(folder / (name + ".rep"));
+	check(kept.size() > 500 && kept == last, fmt("the replay kept is the last game's (%zu and %zu bytes)", kept.size(), last.size()));
+
+	const auto openReplays = [&] {
+		if (!clickNamed("MainMenu.wnd:ButtonLoadReplay") || !framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonReplay") && settled(); }, 60.0) ||
+			!clickNamed("MainMenu.wnd:ButtonReplay"))
+			return false;
+		const bool list = framesUntilSeconds([] { return shownNamed("ReplayMenu.wnd:ListboxReplayFiles") && settled(); }, 60.0);
+		check(list, "REPLAY shows the replays");
+		return list;
+	};
+	const auto select = [&] {
+		const auto list = replayRows("ReplayMenu.wnd:ListboxReplayFiles");
+		for (size_t i = 0; i < list.size(); ++i)
+			if (list[i][0] == name)
+			{
+				GadgetListBoxSetSelected(windowNamed("ReplayMenu.wnd:ListboxReplayFiles"), Int(i));
+				frames(2);
+				return true;
+			}
+		return false;
+	};
+	if (!openReplays())
+		return s_failures;
+	const bool there = select();
+	picture("replay_list");
+	check(there && replayRows("ReplayMenu.wnd:ListboxReplayFiles").size() == 2, "the list has the last replay and the one kept under its name");
+	if (!there || !clickNamed("ReplayMenu.wnd:ButtonLoadReplay"))
+		return s_failures;
+	const bool plays = framesUntilSeconds([] { return playing() && TheGameLogic->isInReplayGame() && TheGameLogic->getFrame() > 0; }, 600.0);
+	check(plays, "LOAD REPLAY plays it");
+	if (!plays)
+		return s_failures;
+	std::map<UnsignedInt, UnsignedInt> again;
+	s_crcs = &again;
+	playUntil(crcs.rbegin()->first - 10);
+	s_crcs = nullptr;
+	int compared = 0, differ = 0;
+	for (const auto &c : again)
+	{
+		const auto r = crcs.find(c.first);
+		if (r != crcs.end())
+			++compared, differ += r->second != c.second;
+	}
+	check(compared > 150 && differ == 0, fmt("the replay's logic CRCs of %d frame(s) are the game's (%d differ)", compared, differ));
+	picture("replay_playing");
+	// (Zero Hour's score screen asks for a replay's local slot, for its music:
+	// none; two assertions in assertion builds, on Windows too.)
+	allowAssertion("Looking for local game slot while not in game", 1);
+	alsoAllowAssertion("GameInfo::getSlot - Invalid slot number", 1);
+	if (!leaveGame())
+		return s_failures;
+	allowAssertion(nullptr, 0);
+	if (!shownNamed("ReplayMenu.wnd:ButtonBack") && !openReplays())
+		return s_failures;
+	if (select() && clickNamed("ReplayMenu.wnd:ButtonDeleteReplay"))
+	{
+		const bool asks = framesUntilSeconds([] { return shownNamed("MessageBox.wnd:ButtonYes") && settled(); }, 30.0);
+		check(asks, "DELETE REPLAY asks for a confirmation");
+		if (asks)
+			clickNamed("MessageBox.wnd:ButtonYes");
+		frames(10);
+		check(files() == std::vector<std::string>(1, "00000000.rep") && replayRows("ReplayMenu.wnd:ListboxReplayFiles").size() == 1,
+			"the replay and its row are gone: " + listed(files()));
+	}
+	if (clickNamed("ReplayMenu.wnd:ButtonBack") && framesUntilSeconds([] { return shownNamed("MainMenu.wnd:ButtonExit") && settled(); }, 60.0))
+		exitEngine();
+	return s_failures;
+}
+
+int checkCampaignKind()
+{
+	allowCampaignAssertions();
+	if (!mainMenu() || !startCampaign())
+		return s_failures;
+	const std::string firstMap = TheGlobalData->m_mapName.str();
+	frames(30);
+	// The mission begins with a cinematic: no SAVE/LOAD then (the letterbox
+	// leaves no room for it: QuitMenu.cpp).
+	if (!TheInGameUI->getInputEnabled())
+	{
+		tapKey(SDL_SCANCODE_ESCAPE);
+		if (framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonReturn") && settled(); }, 30.0))
+		{
+			picture("campaign_cinematic");
+			check(!enabled(windowNamed("QuitMenu.wnd:ButtonSaveLoad")), "a cinematic: the in-game menu's SAVE/LOAD is disabled");
+			returnToGame();
+			check(!TheInGameUI->getInputEnabled(), "a cinematic: the input stays disabled after the in-game menu");
+		}
+		else
+			note("(no in-game menu during the cinematic)");
+		const FastForward fast;
+		framesUntilSeconds([] { return TheInGameUI->getInputEnabled() != FALSE; }, 1200.0);
+	}
+	else
+		note("(the mission began without a cinematic)");
+	check(TheInGameUI->getInputEnabled() != FALSE, fmt("the player can play at frame %u", TheGameLogic->getFrame()));
+	playUntil(TheGameLogic->getFrame() + 90);
+	settleDisplay();
+
+	// A save within the mission.
+	Reference ref;
+	ref.saveFrame = TheGameLogic->getFrame();
+	s_crcs = &ref.crcs;
+	if (!openSaveMenu())
+		return s_failures;
+	ref.saveFrame = TheGameLogic->getFrame();
+	ref.atSave = clientState();
+	const std::string file = saveNew(kDescription);
+	check(file.size() > 4, "SAVE made a save file in the mission: " + file);
+	if (!returnToGame())
+		return s_failures;
+	ref.pictureFrame = std::max(ref.saveFrame + 60, TheGameLogic->getFrame() + 5);
+	ref.endFrame = std::max(ref.saveFrame + envNumber("RTS_W3D_SAVELOAD_AFTER", 300), ref.pictureFrame + 60);
+	ref.height = TheTacticalView->getHeightAboveGround();
+	pictureAt(ref.pictureFrame, "campaign_reference", ref.atPicture, ref.picture);
+	playUntil(ref.endFrame);
+	s_crcs = nullptr;
+	if (!openSaveMenu())
+		return s_failures;
+	sayRows();
+	if (!loadRow(rowOf(file)))
+		return s_failures;
+	checkLoaded(ref, "the mission loaded");
+	check(TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheCampaignManager->getCurrentMissionNumber() == 0, fmt("the campaign goes on (mission %d)",
+		TheCampaignManager->getCurrentMissionNumber() + 1));
+	comparePlay(ref, "the mission loaded", "campaign_loaded");
+	checkPlayable("the mission loaded");
+
+	// Won: the save made for the next mission.
+	if (!winMission("the first mission"))
+		return s_failures;
+	picture("campaign_score");
+	check(shownNamed("ScoreScreen.wnd:StaticTextGameSaveComplete"), "the score screen says that the game was saved");
+	check(!messageBoxShown(), "the score screen: no error box");
+	check(saveFiles("sav").size() == 2, "the mission's save is there: " + listed(saveFiles()));
+	const std::string nextMap = TheCampaignManager->getCurrentMap().str();
+	const Int rank = TheCampaignManager->getRankPoints();
+	if (!clickNamed("ScoreScreen.wnd:ButtonContinue"))
+		return s_failures;
+	std::map<UnsignedInt, UnsignedInt> mission;
+	checkMissionStart(nextMap, mission, "the next mission", true);
+	check(nextMap != firstMap, "the next mission is another map (" + firstMap + ", then " + nextMap + ")");
+	{
+		const std::string run = envString("RTS_HEADLESS_RUN_DIR");
+		std::ofstream out(fs::path(run.empty() ? "." : run) / "w3d_saveload_mission.txt");
+		out << nextMap << "\n";
+		for (const auto &c : mission)
+			out << c.first << " " << c.second << "\n";
+	}
+	if (!leaveGame())
+		return s_failures;
+
+	// The mission's save loaded: the mission from its start.
+	if (!openLoadGame())
+		return s_failures;
+	sayRows();
+	picture("campaign_list");
+	const Int at = missionRow();
+	check(at >= 0, "the list has the mission's save");
+	if (at < 0 || !loadRow(at))
+		return s_failures;
+	checkMissionStart(nextMap, mission, "the mission's save loaded");
+	check(TheGameLogic->getRankPointsToAddAtGameStart() == rank, fmt("the mission's save has the rank points (%d, %d won)",
+		TheGameLogic->getRankPointsToAddAtGameStart(), rank));
+
+	// Won again, and the save cannot be written: said so, and the campaign
+	// goes on.
+	if (geteuid() != 0)
+	{
+		fs::permissions(saveDirectory(), fs::perms::owner_read | fs::perms::owner_exec);
+		alsoAllowAssertion("' not found", 1);	// (XferSave::open's, in assertion builds)
+		const bool won = winMission("the second mission");
+		allowCampaignAssertions();
+		frames(20);
+		picture("campaign_score_failed");
+		check(!shownNamed("ScoreScreen.wnd:StaticTextGameSaveComplete"), "the save not written: the score screen does not say that the game was saved");
+		dismissErrorBox("the save not written");
+		fs::permissions(saveDirectory(), fs::perms::owner_all);
+		if (!won || !clickNamed("ScoreScreen.wnd:ButtonContinue"))
+			return s_failures;
+		check(framesUntilSeconds([&] { return playing() && TheGameLogic->getFrame() > 0 && TheGameLogic->getFrame() < 1000 && nextMap != TheGlobalData->m_mapName.str(); }, 900.0),
+			fmt("the third mission starts (%s)", TheGlobalData->m_mapName.str()));
+		frames(10);
+	}
+	if (leaveGame())
+		exitEngine();
+	return s_failures;
+}
+
+} // namespace
+
+int saveLoadMatchesLeft()
+{
+	return s_left;
+}
+
+int checkSaveLoad(const char *kind)
+{
+	s_failures = 0;
+	const std::string what = kind;
+	// The particles the engine leaves out when the machine is slow would
+	// differ between the games compared.
+	TheWritableGlobalData->m_enableDynamicLOD = FALSE;
+	if (what == "skirmish")
+		return checkSkirmishKind();
+	if (what == "campaign")
+		return checkCampaignKind();
+	if (what == "menu")
+		return checkMenuKind();
+	if (what == "replay")
+		return checkReplayKind();
+	if (what == "errors")
+		return checkErrorsKind();
+	check(false, "RTS_W3D_SAVELOAD names a known kind: " + what);
+	return s_failures;
+}
+
+} // namespace w3dframe

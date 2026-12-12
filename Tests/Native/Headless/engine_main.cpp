@@ -537,8 +537,8 @@ bool s_menuRun = false;
 #if defined(RTS_NATIVE_W3D_CLIENT)
 // w3dframe::allowAssertion's (batch 43b): a test's deliberate failure that
 // the engine asserts on in assertion builds (a refused device reset).
-std::string s_allowedAssertion;
-int s_allowedLeft = 0, s_allowedSeen = 0;
+std::vector<std::pair<std::string, int>> s_allowedAssertions;	// (the text, how many more)
+int s_allowedSeen = 0;
 #endif
 int s_shellMapAssertions = 0;
 int s_shellMapPatriot = 0, s_shellMapStateMachine = 0, s_shellMapShroud = 0;
@@ -682,7 +682,7 @@ bool shellMapPin(const char *message)
 		// per match left.
 		const char *text = std::strstr(message, "ASSERTION FAILURE: ");
 		text = text ? text + std::strlen("ASSERTION FAILURE: ") : message;
-		const int left = w3dframe::matchesLeft();
+		const int left = w3dframe::matchesLeft() + w3dframe::saveLoadMatchesLeft();
 		if (!shroudPinAllows(message, TheGameLogic->isLoadingMap(), TheGameLogic->getGameMode(), s_shellMapShroud, left))
 		{
 			std::printf("engine: shell map: frame %u: the shroud assertion not traced: \"%s\" (loading a map %d, game mode %d, "
@@ -734,6 +734,8 @@ const bool kAssertionsCompiled = false;
 
 int s_assertions = 0;
 int s_unexpectedAssertions = 0;
+std::map<std::string, int> s_unexpectedTexts;	///< how often each (the self-tests' too), listed when the run fails
+std::vector<std::string> s_unexpectedOrder;
 bool s_inInit = false;
 
 // Every DEBUG_CRASH and release crash reaches this handler first. An assertion
@@ -772,8 +774,9 @@ void crashHandler(const char *message)
 #if defined(RTS_NATIVE_W3D_CLIENT)
 			if (!expected && s_menuRun && shellMapPin(message))
 				expected = true, ++s_shellMapAssertions;
-			if (!expected && s_allowedLeft > 0 && !s_allowedAssertion.empty() && std::strstr(message, s_allowedAssertion.c_str()) != nullptr)
-				expected = true, --s_allowedLeft, ++s_allowedSeen;
+			for (auto &allowed : s_allowedAssertions)
+				if (!expected && allowed.second > 0 && std::strstr(message, allowed.first.c_str()) != nullptr)
+					expected = true, --allowed.second, ++s_allowedSeen;
 #endif
 			if (!expected && std::strstr(message, kTeardownDoorsAssertion) != nullptr && TheGameLogic != nullptr &&
 				(TheGameLogic->isClearingGameData() || saveload::inGameStateCall()))
@@ -806,6 +809,8 @@ void crashHandler(const char *message)
 				break;
 			}
 		}
+		if (!expected && ++s_unexpectedTexts[message] == 1)
+			s_unexpectedOrder.push_back(message);
 		if (!expected)
 			++s_unexpectedAssertions;
 	}
@@ -2832,11 +2837,17 @@ std::string newestCrcFile(const std::string &path)
 namespace w3dframe
 {
 
+void alsoAllowAssertion(const char *text, int count)
+{
+	s_allowedAssertions.emplace_back(text, count);
+}
+
 void allowAssertion(const char *text, int count)
 {
-	s_allowedAssertion = text ? text : "";
-	s_allowedLeft = count;
+	s_allowedAssertions.clear();
 	s_allowedSeen = 0;
+	if (text)
+		alsoAllowAssertion(text, count);
 }
 
 int allowedAssertionsSeen()
@@ -3184,6 +3195,19 @@ int main(int argc, char **argv)
 					if (!out)
 						std::printf("engine: FAIL: cannot write Options.ini in %s\n", (home / kUserDataLeaf).c_str());
 				}
+				// RTS_W3D_SAVES: a directory copied as the user data's Save
+				// folder (batch 48: the saves of another process).
+				if (const char *saved = std::getenv("RTS_W3D_SAVES"))
+				{
+					std::error_code ec;
+					fs::create_directories(home / kUserDataLeaf, ec);
+					fs::copy(saved, home / kUserDataLeaf / "Save", fs::copy_options::recursive, ec);
+					if (ec)
+					{
+						std::printf("engine: FAIL: cannot copy the saves in %s: %s\n", saved, ec.message().c_str());
+						return 2;
+					}
+				}
 				// --load-save FILE: the file in the user data's Save folder, by
 				// its leaf name for the engine's process (save_load.h).
 				if (!saveLoad.loadFile.empty())
@@ -3523,6 +3547,8 @@ int main(int argc, char **argv)
 			frameFailures += w3dframe::checkMovies();	// init mode: a movie in a window, missing and damaged movies
 		else if (const char *match = std::getenv("RTS_W3D_MATCH"))
 			frameFailures += w3dframe::checkMatch(match);	// init mode: from the main menu into a match
+		else if (const char *saves = std::getenv("RTS_W3D_SAVELOAD"))
+			frameFailures += w3dframe::checkSaveLoad(saves);	// init mode: save and load through the menus (batch 48)
 		else
 			frameFailures += w3dframe::checkMenu();	// init mode: the shell map and the main menu
 		// The pins' self-test: the state machine's assertion raised outside
@@ -3721,6 +3747,8 @@ int main(int argc, char **argv)
 	if (s_unexpectedAssertions != 0)
 	{
 		std::printf("engine: FAIL: %d unexpected assertion(s)\n", s_unexpectedAssertions);
+		for (size_t i = 0; i < s_unexpectedOrder.size() && i < 20; ++i)
+			std::printf("engine: unexpected (%d, the self-tests' with them): %s\n", s_unexpectedTexts[s_unexpectedOrder[i]], s_unexpectedOrder[i].c_str());
 		++failures;
 	}
 	if (s_teardownDoorsAssertions != 0)

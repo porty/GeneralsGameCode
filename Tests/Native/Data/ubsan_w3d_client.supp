@@ -33,6 +33,14 @@ nonnull-attribute:GadgetListBoxSetListLength
 #   no power production yet that is log(0) = -inf: INT_MIN on x86 (cvttss2si,
 #   as VC6's __ftol), a range below zero, no bar drawn.
 float-cast-overflow:W3DPowerDraw
+# - W3DTreeBuffer::xfer writes m_sinkFramesLeft (Real) as UnsignedInt: -1 for a
+#   tree that has sunk and is deleted (batch 48, native_retail_*_w3d_saveload).
+#   No load reads a deleted tree's back; every other tree's is >= 0.
+float-cast-overflow:W3DTreeBuffer::xfer
+# - Random3Class::operator() (WWLib/random.cpp): a hash by wrapping int
+#   arithmetic, as Windows compiles it (batch 48, the campaign's
+#   native_retail_zh_w3d_saveload).
+signed-integer-overflow:Random3Class::operator
 #
 # Not here any more, each fixed natively by a shadow patch
 # (Core/Libraries/Source/NativeShadow) instead:

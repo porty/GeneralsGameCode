@@ -22,9 +22,14 @@
 //
 // The retail-compatible engine (BezierSegment, BezFwdIterator: projectile
 // flight paths, so CRCs) calls these where the Windows build calls D3DX 8,
-// so they evaluate as the Windows build does. D3DXVec4Transform is D3DX's
-// SSE/SSE2 path (what d3dx8.lib picks on every CPU with SSE; mulps/addps):
-// (x*row0 + y*row1) + (z*row2 + w*row3), each operation rounded to float.
+// so they evaluate as the Windows build does. d3dx8.lib picks D3DXVec4Transform's
+// code at its first call (D3DXCpuOptimizations): 3DNow when the CPU has it, else
+// SSE2, else SSE, else the x87. The first three all compute
+// (x*row0 + y*row1) + (z*row2 + w*row3), each operation rounded to float: the
+// order here, and every modern CPU's (batch 47b read all four). The x87 one
+// sums in sequence, ((x*row0 + y*row1) + z*row2) + w*row3: a Windows PC without
+// any of them, or with the registry value DisableD3DXPSGP set to 1, computes other
+// bits (and so mismatches the others there).
 // D3DXVec4Dot is inline in the SDK; VC6 evaluates it as
 // ((w*w' + z*z') + y*y') + x*x' (BezierSegment::evaluateBezSegmentAtT,
 // its only engine caller).

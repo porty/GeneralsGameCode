@@ -25,7 +25,7 @@
 //
 // D3DXVec4Transform and D3DXVec4Dot evaluate in the order of the port's
 // Utility/d3dx8math_compat.h (the engine uses them: BezierSegment, so
-// CRCs; D3DX's SSE order and VC6's inline dot), so code moving between the
+// CRCs; D3DX's 3DNow / SSE order and VC6's inline dot), so code moving between the
 // two gets the same bits. The other functions are written for clarity;
 // D3DX's own results can differ in the last bits (its SSE paths), which
 // nothing pinned depends on.

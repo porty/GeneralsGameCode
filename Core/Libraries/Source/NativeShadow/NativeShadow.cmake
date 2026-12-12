@@ -907,9 +907,11 @@ foreach(game zh generals)
   rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 dumbprojectile-dir-zyx)
  endif()
  # PartitionManager.cpp: the 3D squared distances (calcSqrDist_3D, inlined only in
- # collideTest_Sphere_Sphere, and distCalcProc_CenterAndCenter_3D) summed z first, as VC6 compiles them.
+ # collideTest_Sphere_Sphere, and distCalcProc_CenterAndCenter_3D and _BoundaryAndBoundary_3D)
+ # summed z first, as VC6 compiles them.
  rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-sqrdist3d-zyx)
  rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-center3d-zyx)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-boundary3d-zyx)
  # DockUpdate::computeApproachPosition and DozerAIUpdate::findGoodBuildOrRepairPosition:
  # the offset's Normalize, Length2 summed z first as VC6 inlines it.
  rts_shadow_patch(${game}_dockupdate DockUpdate.cpp 1 dock-approach-dir-zyx)

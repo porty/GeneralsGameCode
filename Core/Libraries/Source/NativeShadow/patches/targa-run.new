@@ -1,0 +1,4 @@
+				count &= 0x7F;
+				count++; if( count > pixel_count ) { error = TGAERR_READ; break; }	// native shadow (batch 50): past the image's end
+
+				/* Read in run pixel. */

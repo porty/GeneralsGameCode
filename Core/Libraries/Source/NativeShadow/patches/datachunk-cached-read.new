@@ -1,0 +1,5 @@
+		if (numBytes > m_size - m_pos) { // native shadow (batch 50): the sum overflowed
+			numBytes=m_size-m_pos;
+		}
+		if (numBytes > 0) {
+			memcpy

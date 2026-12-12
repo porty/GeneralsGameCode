@@ -1,0 +1,2 @@
+	// return the block size
+	return blockSize;

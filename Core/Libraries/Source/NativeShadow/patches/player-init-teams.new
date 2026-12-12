@@ -1,0 +1,1 @@
+("Player::m_playerTeamPrototypes is not empty at game start!")); m_playerTeamPrototypes.clear();	// native shadow (batch 50): freed by now; a damaged save gives a player another's teams

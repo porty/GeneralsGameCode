@@ -1,0 +1,2 @@
+	DEBUG_ASSERTLOG( (way != nullptr), ("Camera shake with No Valid Waypoint") ); if( way == nullptr ) return;	// native shadow (batch 50): as the other actions do
+	Coord3D pos = *way->getLocation();

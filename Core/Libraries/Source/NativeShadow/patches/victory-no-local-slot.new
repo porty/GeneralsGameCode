@@ -1,0 +1,1 @@
+	return m_localSlotNum >= 0 && (hasAchievedVictory(m_players[m_localSlotNum]));	// native shadow (batch 50): a solo game's map script asks too

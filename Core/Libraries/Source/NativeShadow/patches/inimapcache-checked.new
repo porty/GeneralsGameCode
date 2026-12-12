@@ -1,0 +1,1 @@
+	if( !rtsNative::isMapCacheEntry( mdr.m_numPlayers, mdr.m_extent, mdr.m_waypoints, mdr.m_initialCameraPosition ) ) return; md.m_extent = mdr.m_extent;	// native shadow (batch 50): a damaged entry: the map is read from its file again

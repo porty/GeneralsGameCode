@@ -218,6 +218,12 @@
 // became the player's, who is held to the visible map. The block itself says
 // whether Zero Hour's retaliation mode has yet to be switched (restoreV9).
 //
+// Batch 50, block version 10: the length and the checksum of the file before
+// the block. The engine's blocks are read as they come, and a damaged one is
+// seldom noticed by what reads it: a save the disk damaged loaded into another
+// game, or crashed. Such a load is refused now. (A save without the block, a
+// Windows one, has nothing to tell the damage by.)
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -233,6 +239,7 @@
 #include "Common/Snapshot.h"
 #include "Common/StateMachine.h"
 #include "Common/Xfer.h"
+#include "Common/XferSave.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/InGameUI.h"
@@ -422,7 +429,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 9;
+	const XferVersion kBlockVersion = 10;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -434,6 +441,7 @@ namespace
 	std::vector< Int > s_blockSizes;	///< each occurrence's size field (a load skips them in turn)
 	enum BlockState { BLOCK_NONE, BLOCK_LOADED, BLOCK_CONSUMED, BLOCK_NEWER, BLOCK_DAMAGED };
 	BlockState s_blockState = BLOCK_NONE;
+	Bool s_fileDamaged = FALSE;	///< whether the file before the block is not the one that was saved
 	AsciiString s_blockNote;	///< why the last load's block was ignored, empty when it was not
 
 	Bool probeBlock( XferVersion version );
@@ -460,6 +468,30 @@ namespace
 		return crc ^ 0xffffffffu;
 	}
 
+	// The checksum of the first LENGTH bytes of FILE, whose place is kept; whether they could be read.
+	Bool fileChecksum( FILE *file, long length, UnsignedInt &checksum )
+	{
+		const long place = ftell( file );
+		std::vector< UnsignedByte > bytes( length > 0 ? length : 0 );
+		const Bool ok = place >= 0 && length > 0 && fseek( file, 0, SEEK_SET ) == 0 && fread( &bytes[ 0 ], bytes.size(), 1, file ) == 1;
+		clearerr( file );
+		if( fseek( file, place, SEEK_SET ) != 0 )
+			throw SC_INVALID_DATA;
+		checksum = ok ? blockChecksum( bytes, bytes.size() ) : 0;
+		return ok;
+	}
+
+	// The file an Xfer writes (its member is protected: reached through a derived class's name for it).
+	struct SavedFile : public XferSave
+	{
+		static FILE *of( Xfer *xfer )
+		{
+			FILE *XferSave::*file = &SavedFile::m_fileFP;
+			XferSave *save = dynamic_cast< XferSave * >( xfer );
+			return save ? save->*file : nullptr;
+		}
+	};
+
 	// Reads the save file's native block ahead: BLOCK_LOADED with its contents
 	// in s_blockXfer and its side channel's bytes in SIDE; BLOCK_NONE without
 	// one; BLOCK_NEWER or BLOCK_DAMAGED (s_blockNote says why) when it is to be
@@ -478,6 +510,7 @@ namespace
 		const long fileSize = ftell( fp );
 		fseek( fp, 0, SEEK_SET );
 		std::vector< UnsignedByte > &body = s_blockXfer.bytes();
+		s_fileDamaged = FALSE;
 		for( ;; )
 		{
 			UnsignedByte len = 0;
@@ -486,6 +519,7 @@ namespace
 			if( fread( &len, 1, 1, fp ) != 1 || ( len > 0 && fread( token, len, 1, fp ) != 1 ) )
 				break;
 			token[ len ] = 0;
+			const long before = ftell( fp );
 			if( strcmp( token, "SG_EOF" ) == 0 || fread( &size, sizeof( size ), 1, fp ) != 1 || size < 0 || size > fileSize - ftell( fp ) )
 				break;
 			if( strcmp( token, kNativeBlock ) != 0 )
@@ -568,6 +602,13 @@ namespace
 				side.clear();
 				continue;
 			}
+			if( version >= 10 && body.size() >= 8 )
+			{
+				UnsignedInt saved[ 2 ], checksum = 0;
+				memcpy( saved, &body[ body.size() - sizeof( saved ) ], sizeof( saved ) );
+				if( saved[ 0 ] != 0 && ( saved[ 0 ] != (UnsignedInt)before || !fileChecksum( fp, before, checksum ) || checksum != saved[ 1 ] ) )
+					s_fileDamaged = TRUE;
+			}
 			s_loadedBlockVersion = version;
 			s_blockState = BLOCK_LOADED;
 		}
@@ -639,6 +680,11 @@ void rtsNativeSideBegin( Xfer *xfer, Int which )
 		s_sideLoaded.clear();
 		s_teamRefs.clear();
 		preloadBlock( xfer->getIdentifier(), s_side.bytes() );
+		if( s_fileDamaged )
+		{
+			fprintf( stderr, "NativeSaveState: the save '%s' is damaged\n", xfer->getIdentifier().str() );
+			throw SC_INVALID_DATA;	// GameState::loadGame's: the load fails before it reads anything
+		}
 		s_lastLoadNative = s_blockState == BLOCK_LOADED;
 		if( s_lastLoadNative )
 			s_sideMain = xfer;
@@ -922,6 +968,8 @@ private:
 	ObjectID m_objectIDCounter;
 	DrawableID m_drawableIDCounter;
 	Int m_queueHead, m_queueTail;
+	UnsignedInt m_fileBytes = 0;	///< the file's length before the block (batch 50; 0 not known)
+	UnsignedInt m_fileChecksum = 0;	///< and its checksum
 	Int m_cellsExamined;	///< Pathfinder::m_cumulativeCellsAllocated (in the logic CRC; the queue's next update resets it)
 	std::vector< ObjectID > m_queue;
 	std::vector< ObjectState > m_objects;
@@ -1350,6 +1398,14 @@ void NativeSaveState::xfer( Xfer *xfer )
 	clear();	// what a load that was not post-processed left
 	m_loaded = FALSE;
 	collect();
+	// The file up to this block's size field: its other blocks are complete.
+	m_fileBytes = m_fileChecksum = 0;
+	if( FILE *file = SavedFile::of( xfer ) )
+	{
+		const long before = ftell( file ) - (long)( sizeof( version ) + sizeof( XferBlockSize ) );
+		if( fileChecksum( file, before, m_fileChecksum ) )
+			m_fileBytes = (UnsignedInt)before;
+	}
 
 	// The contents twice: into memory for their checksum, then into the file
 	// (value by value, as the save's tracing Xfer maps them).
@@ -2000,6 +2056,11 @@ void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< Unsig
 		xferV8( x );
 	if( version >= 9 )
 		xferV9( x );
+	if( version >= 10 )	// last: preloadBlock finds them by the contents' end
+	{
+		x->xferUnsignedInt( &m_fileBytes );
+		x->xferUnsignedInt( &m_fileChecksum );
+	}
 }
 
 // ------------------------------------------------------------------------------------------------

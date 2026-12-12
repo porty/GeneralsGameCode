@@ -1,0 +1,3 @@
+	TheGameEngine->reset();
+	setGameMode(GAME_NONE); m_startNewGame = FALSE;	// native shadow (batch 50): a replay whose commands end before its map is loaded left the start pending, and the next game began on top of it
+//	m_background->bringForward();

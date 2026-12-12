@@ -1,0 +1,1 @@
+		rtsNative::readMapData( *m_file, &bytes[0], len*WideCharWire::UnitBytes ); // native shadow (batch 50)

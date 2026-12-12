@@ -1,0 +1,1 @@
+	TheTerrainLogic->loadMap( TheGlobalData->m_mapName, false );

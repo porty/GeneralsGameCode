@@ -1,0 +1,1 @@
+	AsciiString nameLookupTag = worldDict.getAsciiString(TheKey_mapName, &exists);

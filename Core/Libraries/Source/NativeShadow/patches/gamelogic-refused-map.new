@@ -1,0 +1,1 @@
+		extern void rtsNativeGameRefused( GameLogic * ); try { tryStartNewGame(loadingSaveGame); } catch (QuitGameException&) { throw; } catch (...) { if (loadingSaveGame) throw; m_startNewGame = FALSE; rtsNativeGameRefused( this ); }	// native shadow (batch 50): a map or map.ini that cannot be read: back to the menu with a message (a load reports its own)

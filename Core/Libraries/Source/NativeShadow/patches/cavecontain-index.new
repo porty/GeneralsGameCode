@@ -1,0 +1,1 @@
+	m_caveIndex = getCaveContainModuleData()->m_caveIndexData; if( m_caveIndex < 0 || m_caveIndex >= 0xFFFF ) m_caveIndex = 0;	// native shadow (batch 50): a map.ini's, as CaveSystem.cpp

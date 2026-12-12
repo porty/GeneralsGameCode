@@ -1,0 +1,1 @@
+			IRegion2D reg = { { 0, 0 }, { 0, 0 } };	// native shadow (batch 50)

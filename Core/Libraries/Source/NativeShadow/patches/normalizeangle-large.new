@@ -1,0 +1,2 @@
+		return 0;// ARGH!!!! Don't assert and then not handle it!  Error bad!  Fix error!
+	if( !(angle > -1.0e8f && angle < 1.0e8f) ) angle = _isnan( angle - angle ) ? 0.0f : (Real)fmod( angle, 2.0*PI ); // native shadow (batch 50): the steps below do not change a number that large, and never ended

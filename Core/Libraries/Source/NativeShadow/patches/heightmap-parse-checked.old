@@ -1,0 +1,5 @@
+	if (!file.parse(this)) {
+
+		throw(ERROR_CORRUPT_FILE_FORMAT);
+	}
+	// patch bad maps.

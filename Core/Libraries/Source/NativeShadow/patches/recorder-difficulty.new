@@ -1,0 +1,1 @@
+	m_file->read(&difficulty, sizeof(difficulty)); if( difficulty < DIFFICULTY_EASY || difficulty > DIFFICULTY_HARD ) difficulty = DIFFICULTY_NORMAL;	// native shadow (batch 50): an index

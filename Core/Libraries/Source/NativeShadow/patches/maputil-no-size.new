@@ -1,0 +1,2 @@
+	m_waypoints = NEW WaypointMap;
+	m_width = m_height = m_borderSize = 0;	// native shadow (batch 50): not the map's before, for a file without its height map

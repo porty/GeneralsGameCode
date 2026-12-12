@@ -1,0 +1,3 @@
+	TheGameEngine->reset();
+	setGameMode(GAME_NONE);
+//	m_background->bringForward();

@@ -1,0 +1,2 @@
+	/// @todo - Verify read in parameters with current action template.  jba.
+	ScriptAction *pLast = pScript->getFalseAction();

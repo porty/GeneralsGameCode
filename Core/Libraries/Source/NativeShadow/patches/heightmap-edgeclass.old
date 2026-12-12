@@ -1,0 +1,1 @@
+			m_edgeTextureClasses[i].width = file.readInt();

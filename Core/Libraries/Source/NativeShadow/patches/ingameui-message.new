@@ -1,0 +1,1 @@
+void InGameUI::messageWithArguments( UnicodeString format, ... )

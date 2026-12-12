@@ -1,0 +1,7 @@
+			s.read( str, len );
+			str[len] = '\000';
+		}
+
+		// read id
+		s.read( (char *)&m->id, sizeof(UnsignedInt) );
+

@@ -1,0 +1,1 @@
+		m_numEdgeTextureClasses	= file.readInt(); rtsNative::requireMapData( m_numEdgeTextureClasses >= 0 && m_numEdgeTextureClasses <= NUM_TEXTURE_CLASSES ); // native shadow (batch 50)

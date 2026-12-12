@@ -1,0 +1,1 @@
+	pCondition->m_numParms =file.readInt(); rtsNative::requireMapData( pCondition->m_numParms >= 0 && pCondition->m_numParms <= MAX_PARMS ); // native shadow (batch 50)

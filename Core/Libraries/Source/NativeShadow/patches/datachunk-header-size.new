@@ -1,0 +1,2 @@
+	if( m_file->read( (char *)&c->dataSize, sizeof(Int) ) != sizeof(Int) ) c->dataSize = 0; // native shadow (batch 50): a few bytes after the last chunk
+	decrementDataLeft( sizeof(Int) );

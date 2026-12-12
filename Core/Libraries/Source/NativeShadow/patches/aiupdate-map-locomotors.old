@@ -1,0 +1,2 @@
+	self->m_locomotorTemplates[set].clear();
+	for (const char* token

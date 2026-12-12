@@ -1,0 +1,1 @@
+	WeaponBonusSet *const bonuses = overrideData->m_weaponBonusSet; *overrideData = *TheWritableGlobalData; *bonuses = *overrideData->m_weaponBonusSet; overrideData->m_weaponBonusSet = bonuses;	// native shadow (batch 50): its own copy: the override's end deleted the original's

@@ -1,0 +1,3 @@
+	m_file->read( (char *)&b, sizeof(Byte) );
+	decrementDataLeft( sizeof(Byte) );
+	return b;

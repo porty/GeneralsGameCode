@@ -1,0 +1,1 @@
+	xfer->xferInt( &m_numCounters ); if( m_numCounters < 0 || m_numCounters > MAX_COUNTERS ) { m_numCounters = 1; throw SC_INVALID_DATA; }	// native shadow (batch 50): a damaged save's

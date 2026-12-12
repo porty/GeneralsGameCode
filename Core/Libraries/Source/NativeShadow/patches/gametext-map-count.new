@@ -1,0 +1,1 @@
+		if( listCount >= m_mapTextCount ) { ok = FALSE; break; } m_mapStringInfo[listCount].label = m_buffer;	// native shadow (batch 50): getStringCount counts a string's label "\"" as its text

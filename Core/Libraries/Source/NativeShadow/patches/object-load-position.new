@@ -1,0 +1,2 @@
+		xfer->xferCoord3D( &pos ); if( xfer->getXferMode() == XFER_LOAD && !( fabs( pos.x ) < 1.0e7f && fabs( pos.y ) < 1.0e7f && fabs( pos.z ) < 1.0e7f ) ) throw SC_INVALID_DATA;	// native shadow (batch 50): the same, of an old version
+		setPosition( &pos );

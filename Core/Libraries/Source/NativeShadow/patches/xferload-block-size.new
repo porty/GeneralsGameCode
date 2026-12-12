@@ -1,0 +1,2 @@
+	{ const long at = ftell( m_fileFP ); fseek( m_fileFP, 0, SEEK_END ); const long end = ftell( m_fileFP ); fseek( m_fileFP, at, SEEK_SET ); if( blockSize < 0 || blockSize > end - at ) throw XFER_READ_ERROR; }	// native shadow (batch 50): past the file's end: a damaged save's, which readers allocate and skip back by
+	return blockSize;

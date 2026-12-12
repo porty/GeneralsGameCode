@@ -1,0 +1,2 @@
+			extern Int rtsNativeGamesRefused; const Int refused = rtsNativeGamesRefused; TheGameEngine->execute();	// native shadow (batch 50): the replay's map did not load
+			if (TheRecorder->sawCRCMismatch() || rtsNativeGamesRefused != refused)

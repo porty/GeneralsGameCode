@@ -1,0 +1,2 @@
+		return 0;// ARGH!!!! Don't assert and then not handle it!  Error bad!  Fix error!
+

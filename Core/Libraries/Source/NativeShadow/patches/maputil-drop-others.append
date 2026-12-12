@@ -1,0 +1,18 @@
+
+// native shadow (batch 50): a map cache of the user's that names maps outside
+// its folder (a damaged name) lists maps that are not there. Only the user's:
+// the game's own cache names the game's maps, which the user's folder never has.
+void rtsNativeDropOtherMaps( MapCache &cache, const AsciiString &mapDir, const AsciiString &userMapDir )
+{
+	if( mapDir != userMapDir )
+		return;
+	AsciiString start = userMapDir;
+	for( MapCache::iterator it = cache.begin(); it != cache.end(); )
+	{
+		MapCache::iterator next = it;
+		++next;
+		if( !it->second.m_isOfficial && !it->first.startsWithNoCase( start.str() ) )
+			cache.erase( it );
+		it = next;
+	}
+}

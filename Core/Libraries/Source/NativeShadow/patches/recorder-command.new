@@ -1,0 +1,1 @@
+	if (type != GameMessage::MSG_BEGIN_NETWORK_MESSAGES && type != GameMessage::MSG_CLEAR_GAME_DATA && !m_doingAnalysis && rtsNative::isRecordedCommand( *msg ))	// native shadow (batch 50): no command updateRecord writes

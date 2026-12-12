@@ -1,0 +1,2 @@
+		char *uncompBuffer = NEW char[uncompLen];
+		Int actualLen = CompressionManager::decompressData(m_buffer, m_size, uncompBuffer, uncompLen);

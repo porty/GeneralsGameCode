@@ -1,0 +1,1 @@
+				rtsNative::requireMapData( pCondition->m_numParms == 2 ); pCondition->m_parms[pCondition->m_numParms] = newInstance(Parameter)(Parameter::SURFACES_ALLOWED, 3); // native shadow (batch 50)

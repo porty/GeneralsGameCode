@@ -1,0 +1,2 @@
+LocomotorStore::LocomotorStore()
+{ extern void rtsNativeRestoreLocomotorSets( Bool ); rtsNativeRestoreLocomotorSets( FALSE );	// native shadow (batch 50): an earlier store's

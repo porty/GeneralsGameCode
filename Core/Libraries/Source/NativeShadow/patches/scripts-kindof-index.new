@@ -1,0 +1,1 @@
+			rtsNative::requireMapData( pParm->m_int >= 0 && pParm->m_int < KINDOF_COUNT ); pParm->m_string = kindofNames[pParm->m_int]; // native shadow (batch 50)

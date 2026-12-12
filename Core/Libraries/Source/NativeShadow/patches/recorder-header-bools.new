@@ -1,0 +1,2 @@
+	const auto readBool = [this]( Bool &value ) { UnsignedByte b = 0; m_file->read( &b, 1 ); value = b != 0; }; readBool( header.desyncGame );	// native shadow (batch 50): a byte that is neither 0 nor 1
+	readBool( header.quitEarly );

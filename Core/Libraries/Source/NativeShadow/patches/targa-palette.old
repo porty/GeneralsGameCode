@@ -1,0 +1,3 @@
+			size = (Header.CMapLength * depth);
+
+			/* Load the palette from

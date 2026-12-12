@@ -1,0 +1,2 @@
+		Int numBorders = file.readInt(); rtsNative::requireMapData( numBorders > 0 && (UnsignedInt)numBorders <= file.getChunkDataSizeLeft() / (2*sizeof(Int)) ); // native shadow (batch 50)
+		m_boundaries.resize(numBorders);

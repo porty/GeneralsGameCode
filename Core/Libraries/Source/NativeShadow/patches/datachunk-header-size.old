@@ -1,0 +1,2 @@
+	m_file->read( (char *)&c->dataSize, sizeof(Int) );
+	decrementDataLeft( sizeof(Int) );

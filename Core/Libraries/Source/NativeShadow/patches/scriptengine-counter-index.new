@@ -1,0 +1,1 @@
+	if (counterNdx <= 0 || counterNdx >= MAX_COUNTERS) { // native shadow (batch 50): a map's word for an index; none is 0

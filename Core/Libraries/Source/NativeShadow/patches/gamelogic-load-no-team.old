@@ -1,0 +1,2 @@
+		Team *defaultTeam = ThePlayerList->getNeutralPlayer()->getDefaultTeam();
+		const ThingTemplate *thingTemplate;

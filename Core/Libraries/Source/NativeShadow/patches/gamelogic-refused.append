@@ -1,0 +1,35 @@
+
+// native shadow (batch 50): GameLogic::startNewGame's game that could not start,
+// its map missing, damaged or with a map.ini that cannot be read. The engine let
+// the exception end the program. Everything the start did is cleared as after a
+// save that could not be loaded (GameState::loadGame), the menus come back and
+// say so. rtsNativeGamesRefused counts them for a replay simulation.
+#include "GameClient/MessageBox.h"
+#include "GameClient/Shell.h"
+Int rtsNativeGamesRefused = 0;
+void rtsNativeGameRefused( GameLogic *logic )
+{
+	++rtsNativeGamesRefused;
+	const Bool shellMap = logic->getGameMode() == GAME_SHELL;
+	printf( "The map \"%s\" is missing or damaged, its game was not started.\n", TheGlobalData->m_mapName.str() );
+	fflush( stdout );
+
+	logic->deleteLoadScreen();
+	logic->setLoadingMap( FALSE );
+	TheWritableGlobalData->m_loadScreenRender = FALSE;
+	if( logic->isInGame() )
+		logic->clearGameData( FALSE );
+	if( !TheGlobalData->m_simulateReplays.empty() )
+		TheGameEngine->setQuitting( TRUE ); // ReplaySimulation goes on to the next one
+	if( TheGlobalData->m_headless || TheShell == nullptr || TheGameEngine->getQuitting() )
+		return;
+	if( shellMap )
+	{
+		TheWritableGlobalData->m_shellMapOn = FALSE; // the menus' picture instead
+		TheShell->showShellMap( FALSE );
+		return;
+	}
+	TheShell->showShell();
+	MessageBoxOk( TheGameText->FETCH_OR_SUBSTITUTE( "GUI:MapLoadFailedTitle", L"CANNOT START THE GAME" ),
+		TheGameText->FETCH_OR_SUBSTITUTE( "GUI:MapLoadFailed", L"The map file is missing or damaged." ), nullptr );
+}

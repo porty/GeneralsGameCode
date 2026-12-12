@@ -1,0 +1,1 @@
+	return (hasBeenDefeated(m_players[m_localSlotNum]));

@@ -1,0 +1,2 @@
+				if( Header.Width < 1 || Header.Width > 8192 || Header.Height < 1 || Header.Height > 8192 || Header.PixelDepth < 1 || Header.PixelDepth > 32 ) { Close(); return( TGAERR_NOTSUPPORTED ); }	// native shadow (batch 50): no image (the callers read it), or sizes that overflow
+				size = ((

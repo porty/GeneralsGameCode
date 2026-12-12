@@ -1,0 +1,1 @@
+	Int size = atoi( fontSize.str() ); if( size < 0 || size > 256 ) size = size < 0 ? 0 : 256;	// native shadow (batch 50): a font is made at it

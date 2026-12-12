@@ -1,0 +1,2 @@
+		Int slen = srcLen - 8;
+		Int ret = HUFF_decode(dest, src+8, &slen);

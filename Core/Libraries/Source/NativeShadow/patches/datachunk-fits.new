@@ -1,0 +1,2 @@
+	m_chunkStack = c;
+	if (rtsNative::requireChunkInFile(*m_file, c->dataSize), this->atEndOfFile()) { // native shadow (batch 50): its data is in the file

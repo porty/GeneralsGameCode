@@ -1,0 +1,1 @@
+	while ( maxBufLen > 1 ) // native shadow (batch 50): room for the text's end

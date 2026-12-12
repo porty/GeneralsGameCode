@@ -1,0 +1,1 @@
+	while (index < 1024 && str[index] != 0) {

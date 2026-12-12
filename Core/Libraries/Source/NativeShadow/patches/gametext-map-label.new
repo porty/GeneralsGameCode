@@ -1,0 +1,13 @@
+						DEBUG_CRASH ( ("String label '%s' has more than one string defined!", m_mapStringInfo[listCount].label.str()));	// native shadow (batch 50): the game's own strings, by the map's count
+				}
+				else
+				{
+					// Copy string into new home
+					translateCopy( m_tbuffer, m_buffer2 );
+					stripSpaces ( m_tbuffer );
+
+					UnicodeString text = UnicodeString(m_tbuffer);
+					if (TheLanguageFilter)
+						TheLanguageFilter->filterLine(text);
+
+					m_mapStringInfo

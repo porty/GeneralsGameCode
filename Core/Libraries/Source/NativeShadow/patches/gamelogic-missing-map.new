@@ -1,0 +1,1 @@
+	if( !TheTerrainLogic->loadMap( TheGlobalData->m_mapName, false ) ) throw ERROR_CORRUPT_FILE_FORMAT;	// native shadow (batch 50): there is no such file (a replay names one)

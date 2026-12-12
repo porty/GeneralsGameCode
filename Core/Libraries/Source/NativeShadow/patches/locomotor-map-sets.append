@@ -1,0 +1,18 @@
+
+// native shadow (batch 50): a map.ini's "Locomotor =" line for an object of the
+// game changes the game's own list, which the object shares with its override,
+// and nothing changed it back when the map went: the next game's units kept
+// it, with freed memory for a locomotor that the map.ini itself defined. Each
+// list is put back as it was before the map, as after a fresh start.
+static std::map<LocomotorTemplateVector *, LocomotorTemplateVector> s_rtsNativeSets;
+void rtsNativeKeepLocomotorSet( LocomotorTemplateVector &set )
+{
+	s_rtsNativeSets.insert( std::make_pair( &set, set ) ); // the first of the map stays
+}
+void rtsNativeRestoreLocomotorSets( Bool restore )
+{
+	std::map<LocomotorTemplateVector *, LocomotorTemplateVector>::iterator set;
+	for( set = s_rtsNativeSets.begin(); restore && set != s_rtsNativeSets.end(); ++set )
+		*set->first = set->second;
+	s_rtsNativeSets.clear();
+}

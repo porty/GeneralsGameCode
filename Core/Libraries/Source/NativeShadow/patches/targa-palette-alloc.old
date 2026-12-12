@@ -1,0 +1,1 @@
+					if ((mPalette = (char *)malloc(size)) != nullptr) {

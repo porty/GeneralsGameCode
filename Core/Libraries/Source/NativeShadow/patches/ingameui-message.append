@@ -1,0 +1,19 @@
+
+// native shadow (batch 50): a message without arguments (InGameUI.h). "%%" is
+// still one percent sign; any other is text.
+void InGameUI::message( const UnicodeString &text )
+{
+	UnicodeString shown;
+	for( const WideChar *c = text.str(); *c; ++c )
+	{
+		shown.concat( *c );
+		if( c[ 0 ] == L'%' && c[ 1 ] == L'%' )
+			++c;
+	}
+	addMessageText( shown );
+}
+
+void InGameUI::message( const AsciiString &label )
+{
+	message( TheGameText->fetch( label.str() ) );
+}

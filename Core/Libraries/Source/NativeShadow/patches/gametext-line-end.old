@@ -1,0 +1,2 @@
+				Int len = strlen(m_buffer);
+				m_buffer[ len ] = '\n';

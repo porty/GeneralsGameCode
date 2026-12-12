@@ -1,0 +1,4 @@
+		if ( ch == '\n' || ch == EOF || ch == 0 || len >= MAX_UITEXT_LENGTH - 2 ) // native shadow (batch 50): the end of the file, and the buffer's
+		{
+			break;
+		}

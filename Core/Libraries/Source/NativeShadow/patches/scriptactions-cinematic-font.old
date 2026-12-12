@@ -1,0 +1,10 @@
+	for (; *c != '\0'; c++)
+	{
+		if( *c != ' ' && *c++ != '-' )
+			fontName.concat(c);
+		else
+			break;
+	}
+	while( *c != ':' )
+		c++;
+	c++;  // eat through " - Size:"

@@ -1,0 +1,17 @@
+
+// native shadow (batch 50): a condition or action read from a map has as many parameters as its
+// template says. Zero Hour's reader makes one with another number a false condition or a no-op;
+// Generals' kept it, and evaluating one with too few followed a null pointer, as copying one with
+// too many did (Condition::duplicate). The missing ones are added empty, which is what a copy gets,
+// and the extra ones go. No map of either install has any.
+void rtsNativeFitScriptParameters( const Template *pTemplate, Parameter *parms[], Int &numParms )
+{
+	const Int wanted = pTemplate->getNumParameters();
+	for( ; numParms > wanted; --numParms )
+	{
+		deleteInstance( parms[ numParms - 1 ] );
+		parms[ numParms - 1 ] = nullptr;
+	}
+	for( ; numParms < wanted; ++numParms )
+		parms[ numParms ] = newInstance( Parameter )( pTemplate->getParameterType( numParms ) );
+}

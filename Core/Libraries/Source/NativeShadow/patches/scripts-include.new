@@ -1,0 +1,2 @@
+#include "GameClient/View.h"
+#include "Common/NativeFileChecks.h" // native shadow (batch 50)

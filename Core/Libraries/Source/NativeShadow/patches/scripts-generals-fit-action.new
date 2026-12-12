@@ -1,0 +1,2 @@
+	{ extern void rtsNativeFitScriptParameters( const Template *, Parameter *[], Int & ); rtsNativeFitScriptParameters( TheScriptEngine->getActionTemplate( pScriptAction->m_actionType ), pScriptAction->m_parms, pScriptAction->m_numParms ); } // native shadow (batch 50)
+	ScriptAction *pLast = pScript->getAction();

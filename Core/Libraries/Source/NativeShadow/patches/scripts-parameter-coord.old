@@ -1,0 +1,2 @@
+		pos.z = file.readReal();
+		pParm->setCoord3D(&pos);

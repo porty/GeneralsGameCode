@@ -1,0 +1,1 @@
+			xfer->xferInt(&gameMode); if( gameMode != GAME_SINGLE_PLAYER && gameMode != GAME_SKIRMISH && gameMode != GAME_REPLAY ) throw SC_INVALID_DATA;	// native shadow (batch 50): no network game is loaded from a save, its start reads the network's game

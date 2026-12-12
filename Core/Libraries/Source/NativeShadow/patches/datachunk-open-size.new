@@ -1,0 +1,2 @@
+		char *uncompBuffer = uncompLen > 0 && uncompLen <= rtsNative::MAX_MAP_FILE_BYTES ? NEW char[uncompLen] : nullptr; // native shadow (batch 50): the length is the file's word
+		Int actualLen = uncompBuffer ? CompressionManager::decompressData(m_buffer, m_size, uncompBuffer, uncompLen) : uncompLen - 1;

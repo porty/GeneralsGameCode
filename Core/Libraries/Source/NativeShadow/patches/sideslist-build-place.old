@@ -1,0 +1,3 @@
+			loc.z = 0; // force to ground level
+			pBuildList->setLocation(loc);
+			pBuildList->setAngle(file.readReal());

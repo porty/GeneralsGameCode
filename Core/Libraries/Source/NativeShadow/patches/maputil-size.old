@@ -1,0 +1,4 @@
+			m_boundaries[i].y = file.readInt();
+		}
+	}
+	return true;

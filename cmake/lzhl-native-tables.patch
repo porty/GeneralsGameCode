@@ -1,0 +1,57 @@
+--- a/Huff.cpp
++++ b/Huff.cpp
+@@ -367,6 +367,7 @@
+     {
+     nBits = 0;
+     bits = 0;
++    memset( buf, 0, LZBUFSIZE );
+     }
+ 
+ LZHLDecompressor::~LZHLDecompressor()
+@@ -411,7 +412,11 @@
+         int symbol;
+         int nBits = group.nBits;
+         if( nBits == 0 )
++            {
++            if( group.pos >= NHUFFSYMBOLS )
++                return FALSE;
+             symbol = symbolTable[ group.pos ];
++            }
+         else
+             {
+             assert( nBits <= 8 );
+@@ -449,15 +454,23 @@
+             for( i=0; i < 16 ; ++i )
+                 {
+                 for( n=0 ;; ++n )
+-                    if( _get( src, endSrc, 1 ) )
++                    {
++                    int bit = _get( src, endSrc, 1 );
++                    if( bit < 0 )
++                        return FALSE;
++                    if( bit )
+                         break;
++                    }
+                 lastNBits += n;
++                if( lastNBits > 8 )
++                    return FALSE;
+ 
+                 groupTable[ i ].nBits = lastNBits;
+                 groupTable[ i ].pos = pos;
+                 pos += 1 << lastNBits;
+                 }
+-            assert( pos < NHUFFSYMBOLS + 255 );
++            if( pos >= NHUFFSYMBOLS + 255 )
++                return FALSE;
+ 
+             continue;//forever
+             }
+@@ -522,6 +535,8 @@
+ 
+         disp += item->disp << (LZBUFBITS - 7);
+         assert( disp >=0 && disp < LZBUFSIZE );
++        if( disp == 0 )
++            return FALSE;
+ 
+         int matchLen = matchOver + LZMIN;
+         if( dst + matchLen > endDst )

@@ -1,0 +1,1 @@
+	xfer->xferInt( &m_numFlags );

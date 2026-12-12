@@ -1,0 +1,1 @@
+	while (index < 1023 && str[index] != 0) {	// native shadow (batch 50): wrote str[1024]

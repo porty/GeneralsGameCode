@@ -1,0 +1,2 @@
+				/* Compute the size of the image data from the targa header. */
+				size = ((

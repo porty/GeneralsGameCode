@@ -1,0 +1,4 @@
+		if ( ch == EOF || ch == 0 ) // native shadow (batch 50): readChar's end of the file is 0: the loop below never ended
+		{
+			*out = 0; *wavefile = 0; return ;
+		}

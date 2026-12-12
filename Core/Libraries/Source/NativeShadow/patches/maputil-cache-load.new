@@ -1,0 +1,1 @@
+		try { ini.load( fname, INI_LOAD_OVERWRITE, nullptr ); } catch (...) { DEBUG_LOG(("MapCache: '%s' is damaged", fname.str())); } { extern void rtsNativeDropOtherMaps( MapCache &, const AsciiString &, const AsciiString & ); rtsNativeDropOtherMaps( *this, mapDir, getUserMapDir() ); }	// native shadow (batch 50): the maps it does not give are read from their files again

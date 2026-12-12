@@ -1,0 +1,2 @@
+		// native shadow (batch 50): within srcLen and destLen (BTREE_decode knows neither)
+		Int ret = NativeDecodeBTree(dest, destLen, src+8, srcLen-8);

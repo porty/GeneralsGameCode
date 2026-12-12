@@ -1,0 +1,3 @@
+	if (!ParseAsciiStringToGameInfo(&m_gameInfo, header.gameOptions))
+	{
+		DEBUG_LOG(("RecorderClass::readReplayHeader

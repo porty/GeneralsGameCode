@@ -1,0 +1,1 @@
+	xfer->xferInt( &m_caveIndex ); if( m_caveIndex < 0 || m_caveIndex >= 0xFFFF ) throw SC_INVALID_DATA;	// native shadow (batch 50): a damaged save's

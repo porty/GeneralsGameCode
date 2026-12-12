@@ -1,0 +1,13 @@
+						DEBUG_CRASH ( ("String label '%s' has more than one string defined!", m_stringInfo[listCount].label.str()));
+				}
+				else
+				{
+					// Copy string into new home
+					translateCopy( m_tbuffer, m_buffer2 );
+					stripSpaces ( m_tbuffer );
+
+					UnicodeString text = UnicodeString(m_tbuffer);
+					if (TheLanguageFilter)
+						TheLanguageFilter->filterLine(text);
+
+					m_mapStringInfo

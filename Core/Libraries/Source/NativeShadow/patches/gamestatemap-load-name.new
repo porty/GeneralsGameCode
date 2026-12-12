@@ -1,0 +1,1 @@
+		if (!TheGameState->isInSaveDirectory(saveGameInfo->saveGameMapName) || !saveGameInfo->saveGameMapName.endsWithNoCase(".map"))	// native shadow (batch 50): written below: a damaged save's name, or one made to, could be another save's

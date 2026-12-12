@@ -1,0 +1,1 @@
+			m_blendedTiles[i].customBlendEdgeClass = file.readInt();

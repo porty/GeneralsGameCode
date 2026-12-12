@@ -1,0 +1,1 @@
+		GlobalData* next = TheWritableGlobalData->m_next;	// native shadow (batch 50): this is the original, whose next is none: the loop never ended (a map.ini with a GameData block)

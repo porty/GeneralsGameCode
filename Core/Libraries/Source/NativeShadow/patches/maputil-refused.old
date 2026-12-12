@@ -1,0 +1,1 @@
+	loadMap(fname); // Just load for querying the data, since we aren't playing this map.

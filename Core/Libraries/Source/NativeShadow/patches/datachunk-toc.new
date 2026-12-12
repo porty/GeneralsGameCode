@@ -1,0 +1,9 @@
+	if( s.read( (char *)&count, sizeof(Int) ) != sizeof(Int) )
+		return; // native shadow (batch 50): cut short in the table, not a map
+	for( i=0; i<count; i++ )
+	{
+		if( s.read( (char *)&len, sizeof(unsigned char) ) != sizeof(unsigned char) )
+			return;
+
+		// allocate new id mapping
+		m = newInstance(Mapping);

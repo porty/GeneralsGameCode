@@ -1,0 +1,1 @@
+			iconIndex = drawableIconNameToIndex( iconIndexName.str() );

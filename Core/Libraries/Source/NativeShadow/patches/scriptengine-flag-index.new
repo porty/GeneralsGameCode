@@ -1,0 +1,1 @@
+	if (flagNdx <= 0 || flagNdx >= MAX_FLAGS) { // native shadow (batch 50)

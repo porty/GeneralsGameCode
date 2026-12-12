@@ -1,0 +1,1 @@
+	pScriptAction->m_numParms =file.readInt(); rtsNative::requireMapData( pScriptAction->m_numParms >= 0 && pScriptAction->m_numParms <= MAX_PARMS ); // native shadow (batch 50)

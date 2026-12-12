@@ -1,0 +1,1 @@
+	if( !rtsNative::isMapCoordinate( loc.x ) || !rtsNative::isMapCoordinate( loc.y ) || !rtsNative::isMapCoordinate( loc.z ) ) {} else if (pThisOne->getProperties()->getType(TheKey_waypointID) == Dict::DICT_INT)	// native shadow (batch 50): no place for the preview

@@ -1,0 +1,1 @@
+	{ extern void rtsNativeCheckMapObjects( const ThingTemplate * ); rtsNativeCheckMapObjects( known ); }	// No error here. There could've just *not* been a map.ini file.

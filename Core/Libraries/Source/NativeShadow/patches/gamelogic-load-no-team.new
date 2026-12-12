@@ -1,0 +1,2 @@
+		Team *defaultTeam = ThePlayerList->getNeutralPlayer()->getDefaultTeam(); if( defaultTeam == nullptr ) throw SC_INVALID_DATA;	// native shadow (batch 50): a damaged save's players
+		const ThingTemplate *thingTemplate;

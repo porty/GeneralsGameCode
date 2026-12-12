@@ -1,0 +1,2 @@
+	if (ini->getLoadType() == INI_LOAD_CREATE_OVERRIDES) { extern void rtsNativeKeepLocomotorSet( LocomotorTemplateVector & ); rtsNativeKeepLocomotorSet(self->m_locomotorTemplates[set]); } self->m_locomotorTemplates[set].clear();	// native shadow (batch 50): Locomotor.cpp puts it back when the map goes
+	for (const char* token

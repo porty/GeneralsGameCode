@@ -14,7 +14,7 @@ endif()
 
 # Apply the checked-in patch to a build-local copy on every configure.
 # Git is preferred; POSIX patch is the fallback. Without either, point
-# LZHL_PATCHED_SOURCE_DIR at a copy that already has lzhl-bounds.patch applied.
+# LZHL_PATCHED_SOURCE_DIR at a copy that already has the patches applied.
 set(LZHL_PATCHED_SOURCE_DIR "" CACHE PATH "Pre-patched LZHL sources to copy instead of patching")
 set(LZHL_PINNED_DIR "${LZHL_DIR}")
 set(LZHL_DIR "${CMAKE_CURRENT_BINARY_DIR}/lzhl-bounded")
@@ -23,6 +23,11 @@ set(LZHL_DIR "${CMAKE_CURRENT_BINARY_DIR}/lzhl-bounded")
 file(REMOVE_RECURSE "${LZHL_DIR}")
 file(MAKE_DIRECTORY "${LZHL_DIR}")
 set(LZHL_PATCH "${CMAKE_CURRENT_LIST_DIR}/lzhl-bounds.patch")
+# Native builds: a damaged stream's code table is refused where the decoder had
+# only assertions (batch 50; a Windows build keeps the library's text).
+if(NOT WIN32)
+    list(APPEND LZHL_PATCH "${CMAKE_CURRENT_LIST_DIR}/lzhl-native-tables.patch")
+endif()
 if(LZHL_PATCHED_SOURCE_DIR)
     file(COPY "${LZHL_PATCHED_SOURCE_DIR}/" DESTINATION "${LZHL_DIR}")
     set(LZHL_PATCH_RESULT 0)
@@ -31,11 +36,16 @@ else()
     find_package(Git QUIET)
     find_program(LZHL_PATCH_EXECUTABLE patch)
     if(GIT_EXECUTABLE)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --unsafe-paths "${LZHL_PATCH}"
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --unsafe-paths ${LZHL_PATCH}
             WORKING_DIRECTORY "${LZHL_DIR}" RESULT_VARIABLE LZHL_PATCH_RESULT)
     elseif(LZHL_PATCH_EXECUTABLE)
-        execute_process(COMMAND "${LZHL_PATCH_EXECUTABLE}" -p1 --batch --forward -i "${LZHL_PATCH}"
-            WORKING_DIRECTORY "${LZHL_DIR}" RESULT_VARIABLE LZHL_PATCH_RESULT)
+        foreach(LZHL_ONE_PATCH ${LZHL_PATCH})
+            execute_process(COMMAND "${LZHL_PATCH_EXECUTABLE}" -p1 --batch --forward -i "${LZHL_ONE_PATCH}"
+                WORKING_DIRECTORY "${LZHL_DIR}" RESULT_VARIABLE LZHL_PATCH_RESULT)
+            if(NOT LZHL_PATCH_RESULT EQUAL 0)
+                break()
+            endif()
+        endforeach()
     else()
         message(FATAL_ERROR "Applying ${LZHL_PATCH} needs Git or patch; alternatively set "
             "LZHL_PATCHED_SOURCE_DIR to already-patched LZHL sources")

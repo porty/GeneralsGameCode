@@ -1,0 +1,1 @@
+	MapMetaDataReader mdr = MapMetaDataReader();	// native shadow (batch 50): fields the file does not give are 0, not what the stack held

@@ -1,0 +1,2 @@
+Bool CaveSystem::canSwitchIndexToIndex( Int oldIndex, Int newIndex )
+{

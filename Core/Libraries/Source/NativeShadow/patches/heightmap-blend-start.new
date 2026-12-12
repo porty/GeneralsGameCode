@@ -1,0 +1,2 @@
+	if (m_dataSize != len || m_data == nullptr || m_tileNdxes != nullptr) { // native shadow (batch 50): after the heights, and once
+		throw

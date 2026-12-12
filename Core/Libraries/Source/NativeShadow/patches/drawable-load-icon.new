@@ -1,0 +1,1 @@
+			iconIndex = drawableIconNameToIndex( iconIndexName.str() ); if( iconIndex < ICON_FIRST || iconIndex >= MAX_ICONS ) throw SC_INVALID_DATA;	// native shadow (batch 50): a damaged save's name, whose index is -1

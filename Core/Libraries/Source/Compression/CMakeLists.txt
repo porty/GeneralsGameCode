@@ -23,6 +23,12 @@ add_library(core_compression STATIC)
 set_target_properties(core_compression PROPERTIES OUTPUT_NAME compression)
 
 target_sources(core_compression PRIVATE ${COMPRESSION_SRC})
+if(NOT WIN32)
+    # The EAC decoders within bounds (batch 50), which NativeShadow's
+    # CompressionManager.cpp calls.
+    target_sources(core_compression PRIVATE NativeDecode.cpp NativeDecode.h)
+    target_include_directories(core_compression PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
 
 target_include_directories(core_compression INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}

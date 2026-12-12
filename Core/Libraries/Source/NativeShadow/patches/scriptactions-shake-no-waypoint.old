@@ -1,0 +1,2 @@
+	DEBUG_ASSERTLOG( (way != nullptr), ("Camera shake with No Valid Waypoint") );
+	Coord3D pos = *way->getLocation();

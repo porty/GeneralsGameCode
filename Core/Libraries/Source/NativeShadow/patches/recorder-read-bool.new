@@ -1,0 +1,2 @@
+			UnsignedByte byte = 0;	// native shadow (batch 50): one that is neither 0 nor 1
+			m_file->read(&byte, sizeof(byte)); const Bool thebool = byte != 0;

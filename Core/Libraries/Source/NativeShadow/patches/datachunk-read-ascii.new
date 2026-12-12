@@ -1,0 +1,2 @@
+		memset( str, 0, len + 1 ); rtsNative::readMapData( *m_file, str, len ); // native shadow (batch 50): a string still, when the file ends in it
+		decrementDataLeft( len );

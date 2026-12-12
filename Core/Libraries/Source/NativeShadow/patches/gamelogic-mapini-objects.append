@@ -1,0 +1,36 @@
+
+// native shadow (batch 50): an object of a map's map.ini with an AI and no
+// body, whose AI reads its body's state as it is made, or with a size that no
+// map holds. Such a map is refused, as one whose map.ini cannot be read.
+#include "Common/ModuleFactory.h"
+void rtsNativeCheckMapObjects( const ThingTemplate *known )
+{
+	Bool added = TRUE;
+	for( const ThingTemplate *first = TheThingFactory->firstTemplate(); first; first = first->friend_getNextTemplate() )
+	{
+		if( first == known )
+			added = FALSE;
+		const ThingTemplate *object = (const ThingTemplate *)first->getFinalOverride();
+		if( !added && object == first )
+			continue; // the game's own, unchanged
+		// a size in the millions took as many gigabytes for the cells it covers
+		const GeometryInfo &geometry = object->getTemplateGeometryInfo();
+		if( !( fabs( geometry.getMajorRadius() ) <= 10000.0f && fabs( geometry.getMinorRadius() ) <= 10000.0f && fabs( geometry.getMaxHeightAbovePosition() ) <= 10000.0f ) )
+		{
+			DEBUG_LOG(( "map.ini: object '%s' is larger than any map", object->getName().str() ));
+			throw INI_INVALID_DATA;
+		}
+		Bool ai = FALSE, body = FALSE;
+		const ModuleInfo &info = object->getBehaviorModuleInfo();
+		for( Int i = 0; i < info.getCount(); ++i )
+		{
+			ai = ai || ( info.getNthData( i ) && info.getNthData( i )->isAiModuleData() );
+			body = body || ( TheModuleFactory->findModuleInterfaceMask( info.getNthName( i ), MODULETYPE_BEHAVIOR ) & MODULEINTERFACE_BODY ) != 0;
+		}
+		if( ai && !body )
+		{
+			DEBUG_LOG(( "map.ini: object '%s' has an AI and no body", object->getName().str() ));
+			throw INI_INVALID_DATA;
+		}
+	}
+}

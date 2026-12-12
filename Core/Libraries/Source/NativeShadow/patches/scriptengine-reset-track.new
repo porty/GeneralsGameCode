@@ -1,0 +1,2 @@
+	m_closeWindowTimer = -1;
+	m_letterBoxActive = FALSE; m_currentTrackName.clear();	// native shadow (batch 50): the next game's save named the last one's music, and its load played it

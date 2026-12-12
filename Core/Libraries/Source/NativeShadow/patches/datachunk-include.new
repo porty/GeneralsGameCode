@@ -1,0 +1,3 @@
+#include "Common/FileSystem.h"
+#include "Common/NativeFileChecks.h" // native shadow (batch 50)
+// If verbose

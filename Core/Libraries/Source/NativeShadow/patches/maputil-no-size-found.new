@@ -1,0 +1,1 @@
+	rtsNative::requireMapData( m_width > 0 ); m_mapDX = m_width  - 2*m_borderSize;

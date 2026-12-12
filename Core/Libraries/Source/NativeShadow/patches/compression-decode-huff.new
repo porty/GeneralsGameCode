@@ -1,0 +1,2 @@
+		// native shadow (batch 50): within srcLen and destLen (HUFF_decode knows neither)
+		Int ret = NativeDecodeHuff(dest, destLen, src+8, srcLen-8);

@@ -1,0 +1,1 @@
+	m_mapDX = m_width  - 2*m_borderSize;

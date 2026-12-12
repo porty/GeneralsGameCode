@@ -1,0 +1,1 @@
+	xfer->xferInt( &m_numAttackInfo ); if( m_numAttackInfo < 0 || m_numAttackInfo > MAX_ATTACK_PRIORITIES ) { m_numAttackInfo = 1; throw SC_INVALID_DATA; }	// native shadow (batch 50): the same

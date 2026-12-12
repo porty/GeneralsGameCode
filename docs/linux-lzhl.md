@@ -80,7 +80,15 @@ uses the real bounded library; sanitizer diagnostics are fatal and tests time ou
 The codec has no checksum: arbitrary bit corruption can still produce accepted
 but incorrect plaintext. Structural rejection is not an integrity guarantee.
 
+Native builds also apply `cmake/lzhl-native-tables.patch` (batch 50): the
+decoder's Huffman tables come from the compressed stream, and the pinned source
+checked them with assertions only. A damaged stream's table is refused now, as
+any other bad stream is. Windows builds keep the source with the first patch
+alone. `native_compression_bounds` (Tests/Native) runs all the engine's
+decoders over cut and changed streams.
+
 Configuration copies the pinned sources and applies `cmake/lzhl-bounds.patch` with
 Git, or with POSIX `patch` when Git is unavailable. Without network or Git, set
 `LZHL_SOURCE_DIR` to an existing checkout of the pinned commit; without either
-patch tool, set `LZHL_PATCHED_SOURCE_DIR` to sources that already carry the patch.
+patch tool, set `LZHL_PATCHED_SOURCE_DIR` to sources that already carry the patch
+(and, for a native build, the second one).

@@ -1,0 +1,1 @@
+	AsciiString nameLookupTag = worldDict.getAsciiString(TheKey_mapName, &exists); for( const char *c = nameLookupTag.str(); *c; ++c ) if( (UnsignedByte)*c <= ' ' || *c == ';' ) { nameLookupTag.clear(); break; }	// native shadow (batch 50): written as it is into MapCache.ini, where a line end in it would start lines of the map's own

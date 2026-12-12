@@ -1,0 +1,4 @@
+		if ( ch == EOF )
+		{
+			return ;
+		}

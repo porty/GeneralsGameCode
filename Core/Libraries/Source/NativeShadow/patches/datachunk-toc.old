@@ -1,0 +1,9 @@
+	s.read( (char *)&count, sizeof(Int) );
+
+	for( i=0; i<count; i++ )
+	{
+		// allocate new id mapping
+		m = newInstance(Mapping);
+
+		// read string length
+		s.read( (char *)&len, sizeof(unsigned char) );

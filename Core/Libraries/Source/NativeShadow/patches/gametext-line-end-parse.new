@@ -1,0 +1,2 @@
+				len = strlen(m_buffer); if( len > (Int)sizeof(m_buffer) - 2 ) len = sizeof(m_buffer) - 2;	// native shadow (batch 50): the same
+				m_buffer[ len ] = '\n';

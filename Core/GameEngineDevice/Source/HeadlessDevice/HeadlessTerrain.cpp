@@ -68,7 +68,10 @@ WorldHeightMap::~WorldHeightMap()
 // is none headless). Reads the same fields in the same order.
 Bool WorldHeightMap::ParseLightingDataChunk(DataChunkInput &file, DataChunkInfo *info, void *userData)
 {
-	TheWritableGlobalData->m_timeOfDay = (TimeOfDay)file.readInt();
+	const Int timeOfDay = file.readInt();
+	if (timeOfDay < TIME_OF_DAY_FIRST || timeOfDay >= TIME_OF_DAY_COUNT)
+		throw ERROR_CORRUPT_FILE_FORMAT; // an index into the lighting (batch 50)
+	TheWritableGlobalData->m_timeOfDay = (TimeOfDay)timeOfDay;
 	GlobalData::TerrainLighting initLightValues = { { 0,0,0},{0,0,0},{0,0,-1.0f}};
 	for (Int i=0; i<4; i++) {
 		for (Int j=0; j<MAX_GLOBAL_LIGHTS; j++) {

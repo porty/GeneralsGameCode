@@ -1,0 +1,4 @@
+		if ( ch == '\n' || ch == EOF )
+		{
+			break;
+		}

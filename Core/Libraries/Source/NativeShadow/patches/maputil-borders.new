@@ -1,0 +1,2 @@
+		Int numBorders = file.readInt();
+		rtsNative::requireMapData(numBorders > 0 && numBorders <= (file.getChunkDataSizeLeft()) / 8); m_boundaries.resize(numBorders);	// native shadow (batch 50): as WorldHeightMapData.cpp's

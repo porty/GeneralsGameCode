@@ -1,0 +1,1 @@
+	xferImplementation( boolData, sizeof( Bool ) );

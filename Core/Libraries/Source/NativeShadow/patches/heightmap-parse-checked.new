@@ -1,0 +1,5 @@
+	Bool nativeOk = FALSE; try { nativeOk = file.parse(this) && m_data != nullptr && (logicalDataOnly || m_tileNdxes != nullptr); } catch (...) { } // native shadow (batch 50): a map without its heights or tiles too, and what was read is freed (a constructor that throws has no destructor)
+	if (!nativeOk) { delete[] m_data; delete[] m_seismicUpdateFlag; delete[] m_seismicZVelocities; delete[] m_tileNdxes; delete[] m_blendTileNdxes; delete[] m_extraBlendTileNdxes; delete[] m_cliffInfoNdxes; delete[] m_cellFlipState; delete[] m_cellCliffState; for (i=0; i<NUM_SOURCE_TILES; i++) { REF_PTR_RELEASE(m_sourceTiles[i]); REF_PTR_RELEASE(m_edgeTiles[i]); }
+		throw(ERROR_CORRUPT_FILE_FORMAT);
+	}
+	// patch bad maps.

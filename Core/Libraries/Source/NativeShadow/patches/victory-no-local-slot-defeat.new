@@ -1,0 +1,1 @@
+	return m_localSlotNum >= 0 && (hasBeenDefeated(m_players[m_localSlotNum]));	// native shadow (batch 50): the same

@@ -1,0 +1,3 @@
+			size = (Header.CMapLength * depth);
+			if( ( palette != nullptr ) && ( (unsigned char)Header.CMapDepth > 32 || (unsigned short)Header.CMapStart + (unsigned short)Header.CMapLength > 256 ) ) { Close(); return( TGAERR_NOTSUPPORTED ); }	// native shadow (batch 50): the callers' palettes are 256 colors of 4 bytes, on the stack
+			/* Load the palette from

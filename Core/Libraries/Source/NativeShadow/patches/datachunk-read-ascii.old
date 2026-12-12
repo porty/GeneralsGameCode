@@ -1,0 +1,2 @@
+		m_file->read( str, len );
+		decrementDataLeft( len );

@@ -1,0 +1,2 @@
+#include <Utility/bit_adapter.h>
+#include "Common/NativeCommandCheck.h"	// native shadow (batch 50)

@@ -1,0 +1,1 @@
+		xfer->xferMatrix3D(&mtx); if( xfer->getXferMode() == XFER_LOAD ) for( Int i = 0; i < 12; ++i ) if( !( mtx[i / 4][i % 4] > -1.0e7f && mtx[i / 4][i % 4] < 1.0e7f ) ) throw SC_INVALID_DATA;	// native shadow (batch 50): a damaged save's, which overflows the cells' numbers (NativeFileChecks.h)

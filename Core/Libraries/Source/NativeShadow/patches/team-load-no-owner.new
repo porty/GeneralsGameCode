@@ -1,0 +1,1 @@
+	if( ThePlayerList->getNthPlayer( owningPlayerIndex ) == nullptr ) throw SC_INVALID_DATA; m_owningPlayer = ThePlayerList->getNthPlayer( owningPlayerIndex );	// native shadow (batch 50): a damaged save's: each team has one

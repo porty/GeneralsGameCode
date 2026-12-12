@@ -1,0 +1,5 @@
+		if ((numBytes+m_pos)>m_size) {
+			numBytes=m_size-m_pos;
+		}
+		if (numBytes) {
+			memcpy

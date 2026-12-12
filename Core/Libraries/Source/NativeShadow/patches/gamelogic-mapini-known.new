@@ -1,0 +1,1 @@
+	const ThingTemplate *known = TheThingFactory->firstTemplate(); snprintf(fullFledgeFilename, ARRAY_SIZE(fullFledgeFilename), "%s\\map.ini", filename);	// native shadow (batch 50): new ones come before it

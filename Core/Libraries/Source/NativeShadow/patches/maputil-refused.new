@@ -1,0 +1,1 @@
+	try { rtsNative::requireMapData( loadMap(fname) ); } catch (...) { DEBUG_LOG(("MapCache::addMap(): '%s' is damaged, left out", fname.str())); resetMap(); return FALSE; }	// native shadow (batch 50): a file that cannot be read stays out of the list (the exception ended the game at startup)

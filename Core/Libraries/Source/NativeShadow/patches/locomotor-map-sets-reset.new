@@ -1,0 +1,4 @@
+			++it;
+		}
+	} extern void rtsNativeRestoreLocomotorSets( Bool ); rtsNativeRestoreLocomotorSets( TRUE );	// native shadow (batch 50): no unit of the game keeps the map's
+}

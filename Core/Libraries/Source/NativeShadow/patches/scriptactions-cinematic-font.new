@@ -1,0 +1,10 @@
+	for (; *c != '\0' && c[1] != '\0'; c++)	// native shadow (batch 50): the two steps went past the end, as did the search for the size below
+	{
+		if( *c != ' ' && *c++ != '-' )
+			fontName.concat(c);
+		else
+			break;
+	}
+	while( *c != ':' && *c != '\0' )
+		c++;
+	if( *c != '\0' ) c++;  // eat through " - Size:"

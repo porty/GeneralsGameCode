@@ -1,0 +1,1 @@
+		(*list)->friend_getObject()->friend_setRadarData( nullptr );

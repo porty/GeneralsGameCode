@@ -1,0 +1,2 @@
+	m_closeWindowTimer = -1;
+	m_letterBoxActive = FALSE;

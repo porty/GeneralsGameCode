@@ -1,0 +1,4 @@
+				count &= 0x7F;
+				count++;
+
+				/* Read in run pixel. */

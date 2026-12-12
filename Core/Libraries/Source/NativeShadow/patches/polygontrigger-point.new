@@ -1,0 +1,2 @@
+			loc.z = file.readInt(); rtsNative::requireMapData( rtsNative::isMapCoordinate(loc.x) && rtsNative::isMapCoordinate(loc.y) && rtsNative::isMapCoordinate(loc.z) ); // native shadow (batch 50)
+			pTrig->addPoint(loc);

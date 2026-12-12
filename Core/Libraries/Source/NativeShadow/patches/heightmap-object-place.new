@@ -1,0 +1,1 @@
+	if (!(loc.z>=minZ && loc.z<=maxZ) || !rtsNative::isMapCoordinate(loc.x) || !rtsNative::isMapCoordinate(loc.y) || !rtsNative::isMapCoordinate(angle)) { // native shadow (batch 50): a number, and on this side of the cells' range

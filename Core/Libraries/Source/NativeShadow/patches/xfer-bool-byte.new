@@ -1,0 +1,1 @@
+	if( getXferMode() != XFER_LOAD ) { xferImplementation( boolData, sizeof( Bool ) ); return; } UnsignedByte byte = 0; xferImplementation( &byte, sizeof( byte ) ); *boolData = byte != 0;	// native shadow (batch 50): a damaged save's, neither 0 nor 1

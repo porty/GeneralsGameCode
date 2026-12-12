@@ -1,0 +1,1 @@
+		if( (*list)->friend_getObject() ) (*list)->friend_getObject()->friend_setRadarData( nullptr );	// native shadow (batch 50): none where a save's load stopped at it

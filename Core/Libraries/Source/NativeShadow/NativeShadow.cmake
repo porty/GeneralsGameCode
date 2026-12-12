@@ -87,6 +87,17 @@
 #                       the Windows replays' CRCs; Lib/VC6Expr.h)
 #   <game>/.../GameLogic/Object/Object.cpp  onDestroy drops the object from a
 #                       contain list that still holds it (batch 44)
+#   Batch 50, files a player may get from elsewhere (maps, replays, saves),
+#   cut short or damaged; which check is for what is said at the patches below:
+#   Compression/CompressionManager.cpp, WWLib/TARGA.cpp, <game>/.../DataChunk.cpp,
+#   GameEngine/.../WorldHeightMapData.cpp, SidesList.cpp, PolygonTrigger.cpp,
+#   MapUtil.cpp, INIMapCache.cpp, GameText.cpp, GameCommon.cpp, Xfer.cpp,
+#   XferLoad.cpp, Radar.cpp, GameLogicDispatch.cpp, ReplaySimulation.cpp,
+#   GameEngineDevice/.../WorldHeightMap.cpp, <game>/.../Scripts.cpp,
+#   ScriptEngine.cpp, ScriptActions.cpp, VictoryConditions.cpp, GameLogic.cpp,
+#   GameStateMap.cpp, GlobalData.cpp, Recorder.cpp, InGameUI.h, InGameUI.cpp,
+#   Drawable.cpp, Object.cpp, Locomotor.cpp, AIUpdate.cpp, Player.cpp, Team.cpp,
+#   CaveSystem.cpp, CaveContain.cpp
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -1085,6 +1096,196 @@ rts_shadow_patch(core_pathfinder Path.cpp 1 path-side-cpop)
 # game's slots, saved not accepted, came back accepted).
 rts_shadow_dir(core_gamenetwork "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameNetwork" "${rts_shadow_root}/core/GameEngineNetwork")
 rts_shadow_patch(core_gamenetwork GameInfo.cpp 1 gameinfo-load-unaccepted)
+# Batch 50: files a player may get from elsewhere, cut short or damaged: maps,
+# their map.ini and map.str, MapCache.ini, replays, saves. The checks throw as
+# the engine's own do; each bug is in the Windows build too.
+rts_shadow_dir(core_compression "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/Compression" "${rts_shadow_root}/core/Compression")
+rts_shadow_dir(core_logicsystem "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/System" "${rts_shadow_root}/core/GameEngineLogicSystem")
+# CompressionManager.cpp: the EAC decoders within the input's and output's
+# bounds (Compression/NativeDecode.h).
+rts_shadow_patch(core_compression CompressionManager.cpp 1 compression-decode-include)
+rts_shadow_patch(core_compression CompressionManager.cpp 1 compression-decode-btree)
+rts_shadow_patch(core_compression CompressionManager.cpp 1 compression-decode-huff)
+rts_shadow_patch(core_compression CompressionManager.cpp 1 compression-decode-refpack)
+# WorldHeightMapData.cpp: the sizes and indexes of the height map and its
+# blend tiles; a map without them is refused, with its arrays freed.
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-include)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-parse-checked)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-weather)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-borders)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-borders-size)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-start)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-arrays)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-counts)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-texclass)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-edgeclasses)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-edgeclass)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-customedge)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-object-place)
+# SidesList.cpp, PolygonTrigger.cpp: places that are none, point counts.
+rts_shadow_patch(core_map SidesList.cpp 1 sideslist-include)
+rts_shadow_patch(core_map SidesList.cpp 1 sideslist-build-place)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-include)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-points)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-point)
+# GameCommon.cpp: normalizeAngle never ended for a large angle.
+rts_shadow_patch(gamememory GameCommon.cpp 1 normalizeangle-large)
+# MapUtil.cpp: the map list without the maps that cannot be read, which
+# ended the game at startup; a damaged MapCache.ini.
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-include)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-borders)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-size)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-positions)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-no-size)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-no-size-found)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-refused)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-name-tag)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-load)
+rts_shadow_append(core_gameclient MapUtil.cpp maputil-drop-others)
+# INIMapCache.cpp: an entry's player count is an array's length.
+rts_shadow_patch(ini INIMapCache.cpp 1 inimapcache-include)
+rts_shadow_patch(ini INIMapCache.cpp 1 inimapcache-empty)
+rts_shadow_patch(ini INIMapCache.cpp 1 inimapcache-checked)
+# GameText.cpp: a map.str cut short inside a string never ended.
+rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-quote-end)
+rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-wave-end)
+rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-map-count)
+rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-map-label)
+rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-line-end)
+rts_shadow_patch(core_gameclient GameText.cpp 2 gametext-line-end-parse)
+rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-text-end)
+# WorldHeightMap.cpp: the time of day, an index (HeadlessTerrain.cpp's too).
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-timeofday)
+rts_shadow_patch(core_common ReplaySimulation.cpp 1 replaysimulation-refused)
+rts_shadow_patch(core_common ReplaySimulation.cpp 1 replaysimulation-refused-window)
+# Xfer.cpp, Radar.cpp, Object.cpp, Team.cpp, Drawable.cpp,
+# XferLoad.cpp, GameStateMap.cpp: what a damaged save (a Windows one, which
+# has no checksum) gives.
+rts_shadow_patch(gamememory Xfer.cpp 1 xfer-bool-byte)
+rts_shadow_patch(gamememory Radar.cpp 1 radar-no-object)
+# GameLogicDispatch.cpp: a start left pending by a replay cut short.
+rts_shadow_patch(core_logicsystem GameLogicDispatch.cpp 1 gamelogicdispatch-pending-start)
+# TARGA.cpp: a map's preview: its colors went past the caller's palette on
+# the stack, its runs past the image.
+rts_shadow_patch(wwlib TARGA.cpp 1 targa-palette)
+rts_shadow_patch(wwlib TARGA.cpp 1 targa-palette-alloc)
+rts_shadow_patch(wwlib TARGA.cpp 1 targa-image-size)
+rts_shadow_patch(wwlib TARGA.cpp 1 targa-run)
+rts_shadow_patch(wwlib TARGA.cpp 1 targa-raw)
+rts_shadow_patch(gamememory XferLoad.cpp 1 xferload-block-size)
+# CaveSystem.cpp, CaveContain.cpp: a cave's index, up to which a vector
+# grows.
+rts_shadow_patch(core_logicsystem CaveSystem.cpp 1 cavesystem-switch)
+rts_shadow_dir(zh_commonsystem "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Source/Common/System" "${rts_shadow_root}/zh/GameEngineSystem")
+foreach(game zh generals)
+ if(game STREQUAL "zh")
+  set(rts_shadow_datachunk zh_commonsystem)
+ else()
+  set(rts_shadow_datachunk generals_qp)
+ endif()
+ # DataChunk.cpp: no read past the file's or the chunk's end, the names and
+ # sizes the file gives within it (NativeFileChecks.h).
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-include)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-open-size)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-cached-read)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-toc)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-toc-name)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-header-size)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-fits)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-real)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-int)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-byte)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-array)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 3 datachunk-read-length)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-ascii)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-unicode)
+ # Scripts.cpp: parameter counts and the kind-of index; Generals did not
+ # compare them with the templates' (Zero Hour does).
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-include)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-parms)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-ver2)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-kindof-index)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-coord)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-real)
+ # ScriptEngine.cpp: a counter's or flag's index comes from the map file.
+ rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 scriptengine-reset-track)
+ # InGameUI.h, InGameUI.cpp: a text of a map's map.str is no format.
+ rts_shadow_patch(${game}_clientinclude InGameUI.h 1 ingameui-h-message)
+ rts_shadow_patch(${game}_ingameui InGameUI.cpp 1 ingameui-message-label)
+ rts_shadow_patch(${game}_ingameui InGameUI.cpp 1 ingameui-message)
+ rts_shadow_append(${game}_ingameui InGameUI.cpp ingameui-message)
+ # GameLogic.cpp: a game whose map cannot be loaded goes back to the menu
+ # with a message; ReplaySimulation.cpp counts it as an error.
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-refused-map)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-missing-map)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-load-no-team)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-mapini-known)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-mapini-objects)
+ rts_shadow_patch(${game}_logicsystem GameLogic.cpp 1 gamelogic-load-frame)
+ rts_shadow_append(${game}_logicsystem GameLogic.cpp gamelogic-refused)
+ rts_shadow_append(${game}_logicsystem GameLogic.cpp gamelogic-mapini-objects)
+ # Recorder.cpp: a replay's header and commands (NativeCommandCheck.h).
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-ascii)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-header-bools)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-header-discons)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-header-interval)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-command)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-difficulty)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-include)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-int)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-real)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-bool)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-object)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-drawable)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-team)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-location)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-pixel)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-region)
+ rts_shadow_patch(${game}_common Recorder.cpp 1 recorder-read-stamp)
+ # GlobalData.cpp: a map.ini's GameData block made the next reset loop for
+ # ever and freed the game's own weapon bonuses.
+ rts_shadow_patch(${game}_common GlobalData.cpp 1 globaldata-reset-next)
+ rts_shadow_patch(${game}_common GlobalData.cpp 1 globaldata-override-bonuses)
+ # VictoryConditions.cpp: a solo game has no local slot to look up.
+ rts_shadow_patch(${game}_scriptengine VictoryConditions.cpp 1 victory-no-local-slot)
+ rts_shadow_patch(${game}_scriptengine VictoryConditions.cpp 1 victory-no-local-slot-defeat)
+ # ScriptActions.cpp: script actions with arguments that lead nowhere.
+ rts_shadow_patch(${game}_scriptengine ScriptActions.cpp 1 scriptactions-cinematic-font)
+ rts_shadow_patch(${game}_scriptengine ScriptActions.cpp 1 scriptactions-cinematic-size)
+ rts_shadow_patch(${game}_scriptengine ScriptActions.cpp 1 scriptactions-all-on-named)
+ rts_shadow_patch(${game}_object Object.cpp 1 object-load-place)
+ rts_shadow_patch(${game}_object Object.cpp 1 object-load-position)
+ rts_shadow_patch(${game}_rts Team.cpp 1 team-load-no-owner)
+ rts_shadow_patch(${game}_ingameui Drawable.cpp 1 drawable-load-icon)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-load-name)
+ rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-load-mode)
+ # Locomotor.cpp, AIUpdate.cpp: the game's units kept a map.ini's locomotors
+ # after the map; Player.cpp: a player kept the teams of a damaged save.
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-map-sets-new)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-map-sets-reset)
+ rts_shadow_append(${game}_object Locomotor.cpp locomotor-map-sets)
+ rts_shadow_patch(${game}_objectupdate AIUpdate.cpp 1 aiupdate-map-locomotors)
+ rts_shadow_patch(${game}_rts Player.cpp 1 player-init-teams)
+ rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-index)
+ rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-load-index)
+endforeach()
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-parms)
+rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 9 scriptengine-counter-index)
+rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 2 scriptengine-flag-index)
+rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-counters)
+rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-flags)
+rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-attack)
+rts_shadow_patch(zh_scriptengine ScriptActions.cpp 1 scriptactions-shake-no-waypoint)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 2 scripts-action-parms-generals)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-generals-fit-action)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-generals-fit-false)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-generals-fit-condition)
+rts_shadow_append(generals_scriptengine Scripts.cpp scripts-generals-fit)
+rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 9 scriptengine-counter-index)
+rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 2 scriptengine-flag-index)
+rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 1 scriptengine-load-counters)
+rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 1 scriptengine-load-flags)
+rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 1 scriptengine-load-attack)
 
 # Include directories that reach a shadowed directory by a path: the shadow
 # root before them ("WWLib/mempool.h" through WWVegas).

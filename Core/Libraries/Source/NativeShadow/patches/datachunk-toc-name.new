@@ -1,0 +1,7 @@
+			const Int got = s.read( str, len ); // native shadow (batch 50): no more than there is
+			str[got] = '\000';
+		}
+
+		if( s.read( (char *)&m->id, sizeof(UnsignedInt) ) != sizeof(UnsignedInt) )
+			m->id = 0; // read id (none: the next name's length is not there either)
+

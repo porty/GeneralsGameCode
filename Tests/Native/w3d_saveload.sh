@@ -8,7 +8,8 @@
 #   2. campaign: the same within the first mission, the mission won, the
 #      save made for the next, loaded;
 #   3. menu: a new process whose Save folder holds those saves and files that
-#      are none: one cut off in the middle (listed, refused with a message),
+#      are none: two cut off, in the middle and within the map (listed,
+#      refused with a message),
 #      an empty one, text, one that cannot be read, a directory, other names
 #      (not listed).
 #
@@ -78,11 +79,12 @@ cp "$mission" "$saves/mission.sav"
 cp "$reference" "$saves/reference.crc"
 cp "$started" "$saves/mission.crc"
 head -c $(($(wc -c < "$skirmish") / 2)) "$skirmish" > "$saves/cut.sav"
+head -c 150000 "$skirmish" > "$saves/cutmap.sav"	# (within its map, the second block)
 : > "$saves/empty.sav"
 echo "not a save" > "$saves/text.sav"
 mkdir "$saves/folder.sav"
 echo "notes" > "$saves/notes.txt"
-step menu RTS_W3D_SAVES="$saves" RTS_W3D_SAVELOAD_LIST="campaign.sav, cut.sav, mission.sav, skirmish.sav"
+step menu RTS_W3D_SAVES="$saves" RTS_W3D_SAVELOAD_LIST="campaign.sav, cut.sav, cutmap.sav, mission.sav, skirmish.sav"
 if [ $failed -ne 0 ]; then
 	echo "w3d_saveload.sh: FAIL"
 	exit 1

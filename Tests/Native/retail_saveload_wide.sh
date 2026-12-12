@@ -9,7 +9,8 @@
 # mission's first minutes, the training and challenge maps, and AI against AI
 # games of each pair of sides and generals up to frame 18000. Batch 46c:
 # the review of 46b's fresh setups, and the scripted scenarios of
-# Data/saveload_scenarios.txt (SETUPS; their own tests). Each setup's check
+# Data/saveload_scenarios.txt and of Data/saveload_trains.txt (batch 48b,
+# trains; not long) (SETUPS; their own tests). Each setup's check
 # includes a second save on the way and its load (save_load.h).
 #
 #   retail_saveload_wide.sh zh|generals EXE ROOT [SETUPS]

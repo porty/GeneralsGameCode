@@ -29,6 +29,7 @@
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
 #include "Common/GameState.h"
+#include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/Player.h"
@@ -50,6 +51,7 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GameWindowTransitions.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/MapUtil.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/Shell.h"
@@ -72,12 +74,14 @@
 #include <locale.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdarg>
 #include <cstdio>
@@ -86,10 +90,16 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+// The scorch marks (the shadow's BaseHeightMap.cpp): five numbers each.
+extern Bool (*rtsNativeGetScorches)(std::vector<Real> *values);
 
 namespace w3dframe
 {
@@ -313,14 +323,16 @@ std::string topScreen()
 }
 
 /// A left click at the centre of the window NAME, once it is shown and the
-/// menus' transitions ended. Not shown or disabled: a failure, false.
-bool clickNamed(const std::string &name, double seconds = 30.0)
+/// menus' transitions ended. Not shown, disabled or still moving after
+/// SECONDS: a failure, false.
+bool clickNamed(const std::string &name, double seconds = 120.0)
 {
-	framesUntilSeconds([&] { return enabled(windowNamed(name)) && settled(); }, seconds);
+	const bool ready = framesUntilSeconds([&] { return enabled(windowNamed(name)) && settled(); }, seconds);
 	GameWindow *w = windowNamed(name);
-	if (!enabled(w))
+	if (!ready)
 	{
-		check(false, fmt("the window %s is shown and enabled for its click (%s)", name.c_str(), shown(w) ? "disabled" : "not shown"));
+		check(false, fmt("the window %s is shown and enabled for its click, the menus still (%s)", name.c_str(),
+			enabled(w) ? "a transition did not end" : shown(w) ? "disabled" : "not shown"));
 		return false;
 	}
 	Int x = 0, y = 0, width = 0, height = 0;
@@ -330,7 +342,11 @@ bool clickNamed(const std::string &name, double seconds = 30.0)
 	note(fmt("click on %s at (%d, %d)", name.c_str(), cx, cy));
 	pushMotion(float(cx), float(cy));
 	frames(2);
-	framesUntilSeconds([] { return settled(); }, 5.0);
+	if (!framesUntilSeconds([] { return settled(); }, seconds))	// (the mouse over it can start one)
+	{
+		check(false, fmt("the menus' transitions end with the mouse over %s", name.c_str()));
+		return false;
+	}
 	clickAt(cx, cy);
 	return true;
 }
@@ -370,6 +386,36 @@ std::string conditionText(const Drawable *draw)
 }
 
 const std::string kSystem = "particle system ";
+const std::string kEye = "camera eye";
+const std::string kScorches = "scorch marks";
+const std::string kScorchTypes = "types of the scorch marks";
+
+/// The eye's place follows from the height the test sets and the ground's
+/// under it, which the view goes to over some drawn frames (as many as the
+/// machine draws): it ends within a few hundredths of a unit, not at the
+/// same bits. Half a unit of some 270 is no difference a player sees.
+const double kEyeTolerance = 0.5;
+
+bool sameEye(const std::string &a, const std::string &b)
+{
+	double p[3] = {}, q[3] = {};
+	if (std::sscanf(a.c_str(), "%lf %lf %lf", p, p + 1, p + 2) != 3 || std::sscanf(b.c_str(), "%lf %lf %lf", q, q + 1, q + 2) != 3)
+		return false;
+	return std::hypot(p[0] - q[0], std::hypot(p[1] - q[1], p[2] - q[2])) <= kEyeTolerance;
+}
+
+/// Whether the particle system P is over and kept for a slave that is not
+/// (ParticleSystem::update; a chain of them too). A save holds it, and a load
+/// gives it back as not destroyed until its next update.
+bool waits(ParticleSystem *p)
+{
+	if (!p->isDestroyed())
+		return false;
+	for (ParticleSystem *slave = p->getSlave(); slave; slave = slave->getSlave())
+		if (!slave->isDestroyed())
+			return true;
+	return false;
+}
 
 /// What a player sees and the logic CRC does not cover, as text by name.
 State clientState()
@@ -404,7 +450,7 @@ State clientState()
 		s["camera fov"] = fmt("%.4f", double(TheTacticalView->getFieldOfView()));
 		s["camera lock"] = fmt("%u", unsigned(TheTacticalView->getCameraLock()));
 		const Coord3D c = TheTacticalView->get3DCameraPosition();
-		s["camera eye"] = fmt("%.1f %.1f %.1f", double(c.x), double(c.y), double(c.z));
+		s[kEye] = fmt("%.2f %.2f %.2f", double(c.x), double(c.y), double(c.z));
 	}
 	s["control bar"] = fmt("%d", int(shownNamed("ControlBar.wnd:ControlBarParent")));
 	Player *local = localPlayer();
@@ -454,7 +500,7 @@ State clientState()
 		// saved), so those are compared at the save only (checkLoaded).
 		std::map<std::string, int> byName, lasting;
 		for (ParticleSystem *p : TheParticleSystemManager->getAllParticleSystems())
-			if (p->isSaveable() && !p->isDestroyed())
+			if (p->isSaveable() && (!p->isDestroyed() || waits(p)))
 			{
 				const std::string name = p->getTemplate() ? p->getTemplate()->getName().str() : "?";
 				++byName[name];
@@ -465,6 +511,19 @@ State clientState()
 			s[kSystem + n.first] = fmt("%d", n.second);
 		for (const auto &n : lasting)
 			s["lasting particle system " + n.first] = fmt("%d", n.second);
+	}
+	{
+		// (Not in the original's saves: the native block's, batch 48b.)
+		std::vector<Real> marks;
+		std::string text = "unknown", types;
+		if (rtsNativeGetScorches && rtsNativeGetScorches(&marks))
+		{
+			text = fmt("%zu", marks.size() / 5);
+			for (size_t i = 0; i < marks.size(); ++i)
+				(i % 5 < 4 ? text : types) += fmt(" %.9g", double(marks[i]));
+		}
+		s[kScorches] = text;
+		s[kScorchTypes] = types;
 	}
 	int loose = 0;
 	for (Drawable *d = TheGameClient->firstDrawable(); d; d = d->getNextDrawable())
@@ -511,7 +570,7 @@ int compareStates(const State &before, const State &after, const std::vector<std
 		const auto b = after.find(a.first);
 		if (b == after.end())
 			report(a.first, a.second, "(missing)");
-		else if (a.second != b->second)
+		else if (a.second != b->second && !(a.first == kEye && sameEye(a.second, b->second)))
 			report(a.first, a.second, b->second);
 	}
 	for (const auto &b : after)
@@ -742,6 +801,34 @@ std::string readFile(const fs::path &p)
 	std::ostringstream s;
 	s << in.rdbuf();
 	return s.str();
+}
+
+/// The regular files this process has open but its log, for leaks.
+std::vector<std::string> openFiles()
+{
+	std::vector<std::string> files;
+	std::error_code ec;
+	for (const auto &e : fs::directory_iterator("/proc/self/fd", ec))
+	{
+		const fs::path to = fs::read_symlink(e.path(), ec);
+		const int fd = std::atoi(e.path().filename().c_str());
+		struct stat info = {};
+		if (!ec && fd > 2 && fstat(fd, &info) == 0 && S_ISREG(info.st_mode))
+			files.push_back(to.string());
+	}
+	std::sort(files.begin(), files.end());
+	return files;
+}
+
+/// WHAT left no file open that BEFORE has not.
+void checkOpenFiles(const std::vector<std::string> &before, const std::string &what)
+{
+	std::vector<std::string> more, now = openFiles();
+	std::set_difference(now.begin(), now.end(), before.begin(), before.end(), std::back_inserter(more));
+	std::string names;
+	for (const std::string &f : more)
+		names += (names.empty() ? ": " : ", ") + fs::path(f).filename().string();
+	check(more.empty(), fmt("%s: %zu more file(s) open than before%s", what.c_str(), more.size(), names.c_str()));
 }
 
 bool messageBoxShown()
@@ -1006,7 +1093,7 @@ void settleDisplay()
 	Int lastY = -1;
 	Coord3D lastEye = { 0, 0, 0 };
 	auto still = std::chrono::steady_clock::now();
-	framesUntilSeconds([&] {
+	const bool done = framesUntilSeconds([&] {
 		Int x = 0, y = 0;
 		if (bar)
 			bar->winGetScreenPosition(&x, &y);
@@ -1017,7 +1104,8 @@ void settleDisplay()
 			still = std::chrono::steady_clock::now();
 		lastY = y;
 		return std::chrono::steady_clock::now() - still > std::chrono::milliseconds(700);
-	}, 30.0);
+	}, 120.0);
+	check(done, "the display comes to rest");
 	frames(5);
 }
 
@@ -1071,13 +1159,26 @@ bool compareCrcs(const Reference &ref, const std::map<UnsignedInt, UnsignedInt> 
 const UnsignedInt kStartFrames = 55;
 
 /// What a load does not keep, in the original game either (docs/handoff.md,
-/// batch 48): the selection, the camera's zoom and pitch.
-const std::vector<std::string> kNotKept = { "selection", "camera zoom", kSystem };	// (the eye is compared: the test sets the height)
+/// batch 48): the selection, the camera's zoom and pitch; and which of its
+/// four pictures an explosion after the save draws its scorch mark with (the
+/// client's random numbers; the saved marks are compared in checkLoaded).
+const std::vector<std::string> kNotKept = { "selection", "camera zoom", kSystem, kScorchTypes };	// (the eye is compared: the test sets the height)
+
+/// Waits for a save's game to run: false with the message when the load was
+/// refused instead (the error box over the main menu).
+bool loadedOrRefused(const std::string &what)
+{
+	const auto in = [] { return playing() && !TheGameLogic->isLoadingSave(); };
+	framesUntilSeconds([&] { return in() || messageBoxShown(); }, 600.0);
+	if (!in() && messageBoxShown())
+		note(fmt("%s: refused: \"%s\"", what.c_str(), utf8(GadgetStaticTextGetText(windowNamed("MessageBox.wnd:StaticTextMessage"))).c_str()));
+	return in();
+}
 
 /// After a load: the game as it was when saved, then its frames.
 void checkLoaded(const Reference &ref, const std::string &what)
 {
-	const bool in = framesUntilSeconds([] { return playing() && !TheGameLogic->isLoadingSave(); }, 600.0);
+	const bool in = loadedOrRefused(what);
 	check(in, fmt("%s: the game is loaded (game mode %d, shell %d)", what.c_str(), int(TheGameLogic->getGameMode()), int(TheShell->isShellActive())));
 	if (!in)
 		return;
@@ -1085,8 +1186,10 @@ void checkLoaded(const Reference &ref, const std::string &what)
 	check(TheInGameUI->getInputEnabled() != FALSE, what + ": the player's input is enabled");
 	check(TheMouse->getVisibility() != FALSE, what + ": the mouse is shown");
 	check(TheGameLogic->getFrame() <= ref.saveFrame + 2, fmt("%s: at logic frame %u (saved at %u)", what.c_str(), TheGameLogic->getFrame(), ref.saveFrame));
-	// The particle systems of the save (at most two of them may have ended in
-	// the frame since).
+	// The particle systems of the save, each of them: the load ends a
+	// GameEngine::update, so nothing has updated them since. (Two might differ
+	// until batch 48b: the count left out the one that waited for its slave
+	// when it was saved, waits().)
 	if (ref.atSave.empty())
 		return;	// (saved by another process)
 	const State now = clientState();
@@ -1107,7 +1210,9 @@ void checkLoaded(const Reference &ref, const std::string &what)
 			note(fmt("   %s%s: %d, %s %d", a == &now ? "loaded " : "saved ", e.first.c_str(), n, a == &now ? "saved" : "loaded", m));
 		}
 	}
-	check(differ <= 2, fmt("%s: the %d particle system(s) of the save (%d differ)", what.c_str(), systems, differ));
+	check(differ == 0, fmt("%s: the %d particle system(s) of the save (%d differ)", what.c_str(), systems, differ));
+	const auto marks = [](const State &s) { return s.at(kScorches) + ";" + s.at(kScorchTypes); };
+	check(marks(now) == marks(ref.atSave), fmt("%s: the scorch marks of the save (%d: %s)", what.c_str(), std::atoi(now.at(kScorches).c_str()), marks(now).c_str()));
 }
 
 void comparePlay(const Reference &ref, const std::string &what, const std::string &pictureName)
@@ -1146,6 +1251,41 @@ Object *ownUnit()
 	return unit;
 }
 
+/// Where UNIT is on the screen now.
+ICoord2D onScreen(const Object *unit)
+{
+	Coord3D p = *unit->getPosition();
+	p.z += unit->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
+	ICoord2D s = { 0, 0 };
+	TheTacticalView->worldToScreen(&p, &s);
+	return s;
+}
+
+/// The unit ID clicked where it is at the click (it may be on its way
+/// somewhere: again, if it left the place while the click was on its own).
+/// AT: the last place clicked.
+bool clickUnit(ObjectID id, ICoord2D &at)
+{
+	for (int i = 0; i < 5; ++i)
+	{
+		Object *unit = TheGameLogic->findObjectByID(id);
+		if (!unit || !unit->getDrawable())
+			return false;
+		if (unit->getDrawable()->isSelected())
+			return true;
+		if (i > 0)
+			frames(5);	// (a place nearer to the middle: the view moves there as it is drawn)
+		TheTacticalView->lookAt(unit->getPosition());
+		frames(2);
+		// (clickAt's pause between two clicks at one place, before it looks.)
+		framesUntilSeconds([] { return std::chrono::steady_clock::now() - s_lastClick > std::chrono::milliseconds(700); }, 2.0);
+		at = onScreen(unit);
+		clickAt(at.x, at.y);
+	}
+	const Object *unit = TheGameLogic->findObjectByID(id);
+	return unit && unit->getDrawable() && unit->getDrawable()->isSelected();
+}
+
 /// The loaded game takes orders: a click selects a unit, another moves it.
 void checkPlayable(const std::string &what)
 {
@@ -1158,20 +1298,15 @@ void checkPlayable(const std::string &what)
 	const ObjectID id = unit->getID();
 	TheTacticalView->lookAt(unit->getPosition());
 	frames(2);
-	unit = TheGameLogic->findObjectByID(id);
-	Coord3D p = *unit->getPosition();
-	p.z += unit->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
-	ICoord2D s = { 0, 0 };
-	TheTacticalView->worldToScreen(&p, &s);
 	tapKey(SDL_SCANCODE_ESCAPE);
-	const bool menu = framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonReturn") && settled(); }, 30.0);
+	const bool menu = framesUntilSeconds([] { return shownNamed("QuitMenu.wnd:ButtonReturn") && settled(); }, 120.0);
 	check(menu, what + ": ESC shows the in-game menu again");
 	if (menu)
 		returnToGame();
 	settleDisplay();
-	clickAt(s.x, s.y);
+	ICoord2D s = { 0, 0 };
+	const bool selected = clickUnit(id, s);
 	unit = TheGameLogic->findObjectByID(id);
-	const bool selected = unit && unit->getDrawable() && unit->getDrawable()->isSelected();
 	check(selected, fmt("%s: a click at (%d, %d) selects %s %u (%d selected)", what.c_str(), s.x, s.y, unit ? unit->getTemplate()->getName().str() : "none",
 		unsigned(id), int(TheInGameUI->getSelectCount())));
 	if (!selected)
@@ -1187,11 +1322,11 @@ void checkPlayable(const std::string &what)
 			break;
 		if (!unit->getDrawable()->isSelected())	// (the spot was another of the player's: that one is now)
 		{
-			Coord3D u = *unit->getPosition();
-			u.z += unit->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
 			ICoord2D at = { 0, 0 };
-			TheTacticalView->worldToScreen(&u, &at);
-			clickAt(at.x, at.y);
+			clickUnit(id, at);
+			unit = TheGameLogic->findObjectByID(id);
+			if (!unit)
+				break;
 		}
 		const Coord3D from = *unit->getPosition();
 		clickAt(spot[0], spot[1]);
@@ -1379,8 +1514,10 @@ void checkMissionStart(const std::string &map, std::map<UnsignedInt, UnsignedInt
 {
 	std::map<UnsignedInt, UnsignedInt> seen;
 	s_crcs = &seen;
-	const bool in = framesUntilSeconds([] { return playing() && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheGameLogic->getFrame() > 0 &&
-		TheGameLogic->getFrame() < 1000 && !shownNamed("ScoreScreen.wnd:ButtonContinue"); }, 900.0);
+	const auto started = [] { return playing() && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheGameLogic->getFrame() > 0 &&
+		TheGameLogic->getFrame() < 1000 && !shownNamed("ScoreScreen.wnd:ButtonContinue"); };
+	framesUntilSeconds([&] { return started() || messageBoxShown(); }, 900.0);
+	const bool in = started();
 	check(in && map == TheGlobalData->m_mapName.str(), fmt("%s: the mission starts (%s at frame %u)", what.c_str(), TheGlobalData->m_mapName.str(),
 		TheGameLogic->getFrame()));
 	if (!in)
@@ -1408,6 +1545,81 @@ void checkMissionStart(const std::string &map, std::map<UnsignedInt, UnsignedInt
 		compared, differ));
 }
 
+/// Ends the process with a failure when it is not gone after SECONDS: for a
+/// step that could draw for ever within one GameEngine::update.
+class Watchdog
+{
+public:
+	Watchdog(const std::string &what, double seconds)
+		: m_thread([this, what, seconds] {
+			std::unique_lock<std::mutex> lock(m_mutex);
+			if (m_wake.wait_for(lock, std::chrono::duration<double>(seconds * testTimeScale()), [this] { return m_over; }))
+				return;
+			std::printf("saves: FAIL %s: the engine does not come back from an update\n", what.c_str());
+			std::fflush(stdout);
+			std::_Exit(1);
+		}) {}
+	~Watchdog()
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			m_over = true;
+		}
+		m_wake.notify_one();
+		m_thread.join();
+	}
+private:
+	std::mutex m_mutex;
+	std::condition_variable m_wake;
+	bool m_over = false;
+	std::thread m_thread;
+};
+
+/// The game paused and going on, by PAUSE, then by RESUME: the logic stops and
+/// moves again.
+void pauseAndResume(const std::string &what, const std::function<void()> &pause, const std::function<void()> &resume)
+{
+	const Watchdog dog(what, 600.0);
+	pause();
+	frames(5);
+	const UnsignedInt at = TheGameLogic->getFrame();
+	frames(10);
+	check(TheGameLogic->isGamePaused() && TheGameLogic->getFrame() == at, fmt("%s: paused at frame %u", what.c_str(), at));
+	resume();
+	const bool on = framesUntilSeconds([&] { return TheGameLogic->getFrame() >= at + 10; }, 300.0);
+	check(on && !TheGameLogic->isGamePaused(), fmt("%s: the game goes on (frame %u, then %u)", what.c_str(), at, TheGameLogic->getFrame()));
+}
+
+/// The pause key (SHIFT + P, the retail CommandMap.ini's).
+void pauseByKey(const std::string &what)
+{
+	const auto key = [] {
+		pushKey(SDL_SCANCODE_LSHIFT, true);
+		frames(2);
+		tapKey(SDL_SCANCODE_P);
+		pushKey(SDL_SCANCODE_LSHIFT, false);
+		frames(2);
+	};
+	pauseAndResume(what, key, key);
+}
+
+/// A mission's intro paused while its script moves the camera: by the in-game
+/// menu, as a player can (the pause key is dead while the input is), and by the
+/// call a pause makes, between two updates: the display drew for ever then
+/// (batch 48b, w3ddisplay-halted-loop: the camera's step is 0 until the next
+/// update, and the draw waited for its movement's end).
+void checkPausedIntro(const std::string &what)
+{
+	{
+		const FastForward fast;
+		framesUntilSeconds([] { return !TheTacticalView->isCameraMovementFinished() || TheGameLogic->getFrame() >= 2000; }, 600.0);
+	}
+	check(!TheGameLogic->isGamePaused() && !TheTacticalView->isCameraMovementFinished(), fmt("%s: its script moves the camera at frame %u", what.c_str(),
+		TheGameLogic->getFrame()));
+	pauseAndResume(what + ", the in-game menu", [] { tapKey(SDL_SCANCODE_ESCAPE); }, [] { returnToGame(); });
+	pauseAndResume(what + ", between two updates", [] { TheGameLogic->setGamePaused(TRUE, FALSE, FALSE); }, [] { TheGameLogic->setGamePaused(FALSE, FALSE, FALSE); });
+}
+
 /// What the first missions' maps and scripts (retail data) raise in assertion
 /// builds, whether a save is loaded or not.
 void allowCampaignAssertions()
@@ -1421,6 +1633,134 @@ void allowCampaignAssertions()
 	alsoAllowAssertion("Could not find texture PMTmbWeed03.tga", 100);	// (MD_USA02's; the data has none)
 }
 
+/// A full disk while it lasts, as a limit on a file's size: a write beyond
+/// LIMIT bytes of a file fails (EFBIG for ENOSPC). The log is a file too: it
+/// is not written meanwhile.
+struct FullDisk
+{
+	explicit FullDisk(size_t limit)
+	{
+		getrlimit(RLIMIT_FSIZE, &m_old);
+		m_handler = std::signal(SIGXFSZ, SIG_IGN);
+		std::fflush(stdout);
+		m_out = dup(1);
+		const int null = open("/dev/null", O_WRONLY);
+		dup2(null, 1);
+		close(null);
+		struct rlimit small = m_old;
+		small.rlim_cur = rlim_t(limit);
+		setrlimit(RLIMIT_FSIZE, &small);
+	}
+	~FullDisk()
+	{
+		setrlimit(RLIMIT_FSIZE, &m_old);
+		std::fflush(stdout);
+		dup2(m_out, 1);
+		close(m_out);
+		std::signal(SIGXFSZ, m_handler);
+	}
+	struct rlimit m_old = {};
+	void (*m_handler)(int) = SIG_DFL;
+	int m_out = -1;
+};
+
+/// The user's maps: their cache is written into the Maps folder and the next
+/// start reads it there. Until batch 48b it was a file named
+/// "Maps\\MapCache.ini" beside the folder (which goes now), and every start
+/// read every map again.
+void checkUserMaps()
+{
+	const fs::path user = saveDirectory().parent_path(), maps = user / "Maps", cache = maps / "MapCache.ini", misnamed = user / "Maps\\MapCache.ini";
+	std::error_code ec;
+	// A map of the game's as the user's own, under two names.
+	const char *const source = "Maps\\Alpine Assault\\Alpine Assault.map";
+	std::vector<char> bytes;
+	if (File *file = TheFileSystem->openFile(source, File::READ | File::BINARY))
+	{
+		bytes.resize(size_t(file->size()));
+		if (file->read(bytes.data(), Int(bytes.size())) != Int(bytes.size()))
+			bytes.clear();
+		file->close();
+	}
+	check(!bytes.empty(), fmt("%s: %zu bytes", source, bytes.size()));
+	const char *const names[] = { "Native Test", "Gel\xc3\xa4nde" };
+	for (const char *name : names)
+	{
+		fs::create_directories(maps / name, ec);
+		std::ofstream(maps / name / (std::string(name) + ".map"), std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+	}
+	// What an earlier build left: the cache under the wrong name.
+	std::ofstream(misnamed) << "; FILE: " << misnamed.string() << " ///\n";
+	const auto text = [&] {
+		std::ifstream in(cache, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), {});
+	};
+	const auto key = [&](const char *name) {
+		AsciiString path = TheMapCache->getUserMapDir();
+		path.concat((std::string("\\") + name + "\\" + name + ".map").c_str());
+		path.toLower();
+		return path;
+	};
+	const auto known = [&](const std::string &what) {
+		for (const char *name : names)
+		{
+			const MapMetaData *map = TheMapCache->findMap(key(name));
+			check(map && map->m_numPlayers == 2 && map->m_filesize == bytes.size() && !map->m_isOfficial, fmt("%s: the user's map \"%s\" is known (%d players)",
+				what.c_str(), name, map ? int(map->m_numPlayers) : -1));
+		}
+	};
+	// Starts, each with a new MapCache (the engine's is left alone): one on a
+	// full disk, one that writes the cache, one that reads it.
+	MapCache *const engines = TheMapCache;
+	{
+		const FullDisk full(1000);
+		MapCache none;
+		TheMapCache = &none;
+		none.updateCache();
+		TheMapCache = engines;
+	}
+	check(!fs::exists(cache), "a cache the disk has no room for is not left cut short");
+	{
+		MapCache first;
+		TheMapCache = &first;
+		first.updateCache();
+		known("the first start");
+		TheMapCache = engines;
+	}
+	const std::string written = text();
+	check(written.find("MapCache ") != std::string::npos, fmt("the cache is written into the Maps folder (%zu bytes)", written.size()));
+	check(!fs::exists(misnamed), "the cache an earlier build wrote under the wrong name is gone");
+	{
+		// Marked, so that a cache written again shows; and the cache alone says
+		// that the first map has this many players: a map read again would not.
+		std::string marked = written;
+		const size_t at = marked.find("numPlayers = 2");
+		if (at != std::string::npos)
+			marked.replace(at, 14, "numPlayers = 1");
+		marked += "; not written again\n";
+		// (Through the engine's file system, which else remembers from the
+		// first start that there was no such file: a new process does not.)
+		AsciiString path = engines->getUserMapDir();
+		path.concat("\\MapCache.ini");
+		if (File *file = TheFileSystem->openFile(path.str(), File::WRITE | File::CREATE | File::TRUNCATE | File::BINARY))
+		{
+			file->write(marked.data(), Int(marked.size()));
+			file->close();
+		}
+		MapCache second;
+		TheMapCache = &second;
+		second.updateCache();
+		int ones = 0;
+		for (const char *name : names)
+			if (const MapMetaData *map = second.findMap(key(name)))
+				ones += map->m_numPlayers == 1;
+		TheMapCache = engines;
+		check(at != std::string::npos && ones == 1, fmt("the next start takes the maps from the cache (%d)", ones));
+		check(text() == marked, "and leaves it as it is");
+	}
+	fs::remove_all(maps, ec);
+}
+
 /// A fresh process, the Save folder RTS_W3D_SAVES names: the main menu's
 /// list, files that are no saves, a load, the reference's CRCs.
 int checkMenuKind()
@@ -1429,16 +1769,19 @@ int checkMenuKind()
 	// row or the list made again), in assertion builds.
 	allowCampaignAssertions();
 	alsoAllowAssertion("' not found", 8);	// (no permission, a folder)
-	alsoAllowAssertion("XferLoad - Error reading from file", 16);
-	alsoAllowAssertion("Warning: Xfer file '", 16);
-	alsoAllowAssertion("Error loading block 'CHUNK_", 1);
+	alsoAllowAssertion("XferLoad - Error reading from file", 24);
+	alsoAllowAssertion("Warning: Xfer file '", 24);
+	alsoAllowAssertion("Error loading block 'CHUNK_", 2);
 	// A save this user may not read: not listed.
 	std::error_code ec;
 	if (geteuid() == 0)
 		fs::remove(saveDirectory() / "locked.sav", ec);
 	else
 		fs::permissions(saveDirectory() / "locked.sav", fs::perms::none, ec);
-	if (!mainMenu() || !openLoadGame())
+	if (!mainMenu())
+		return s_failures;
+	checkUserMaps();
+	if (!openLoadGame())
 		return s_failures;
 	sayRows();
 	picture("saves_main_list");
@@ -1453,21 +1796,27 @@ int checkMenuKind()
 		listed(names).c_str(), listed(saveFiles()).c_str()));
 	// A save cut off after its header: refused with a message, the main menu
 	// afterwards, and the next load works.
-	if (rowOf("cut.sav") >= 0)
+	// (cutmap.sav: in the middle of its map, as that is written to the folder.)
+	for (const std::string cut : { "cut.sav", "cutmap.sav" })
 	{
-		if (!loadRow(rowOf("cut.sav")))
+		if (rowOf(cut) < 0)
+			continue;
+		const std::string what = "a save cut off (" + cut + ")";
+		const std::vector<std::string> open = openFiles();
+		if (!loadRow(rowOf(cut)))
 			return s_failures;
 		framesUntilSeconds([] { return messageBoxShown(); }, 300.0);
 		frames(20);
-		picture("saves_cut");
-		dismissErrorBox("a save cut off");
-		check(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame(), "a save cut off: no game runs");
+		picture("saves_" + fs::path(cut).stem().string());
+		dismissErrorBox(what);
+		check(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame(), what + ": no game runs");
 		const bool list = framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")) && settled(); }, 60.0);
 		frames(10);
-		check(list && rows().size() == names.size(), fmt("a save cut off: the list of saves again (%zu)", rows().size()));
-		picture("saves_after_cut");
+		check(list && rows().size() == names.size(), fmt("%s: the list of saves again (%zu)", what.c_str(), rows().size()));
+		picture("saves_after_" + fs::path(cut).stem().string());
 		if (!list)
 			return s_failures;
+		checkOpenFiles(open, what);
 	}
 	// The reference written by the process that saved.
 	Reference ref;
@@ -1503,7 +1852,7 @@ int checkMenuKind()
 	{
 		if (!openLoadGame() || !loadRow(rowOf("campaign.sav")))
 			return s_failures;
-		const bool loaded = framesUntilSeconds([] { return playing() && !TheGameLogic->isLoadingSave(); }, 600.0);
+		const bool loaded = loadedOrRefused("the save within the first mission");
 		check(loaded && TheGameLogic->getGameMode() == GAME_SINGLE_PLAYER && TheCampaignManager->getCurrentMissionNumber() == 0,
 			fmt("the save within the first mission loaded in a new process (mission %d, %s)", TheCampaignManager->getCurrentMissionNumber() + 1, TheGlobalData->m_mapName.str()));
 		checkPlayable("the save within the first mission loaded in a new process");
@@ -1548,45 +1897,83 @@ int checkErrorsKind()
 	// folder's place), a write that failed and the block it was in, the map
 	// of a load that has nowhere to go.
 	allowAssertion("' not found", 4);
-	alsoAllowAssertion("XferSave - Error writing to file", 4);
-	alsoAllowAssertion("Error saving block 'CHUNK_", 4);
-	alsoAllowAssertion("XferSave::~XferSave - m_blockStack was not", 4);
+	alsoAllowAssertion("XferSave - Error writing to file", 8);
+	alsoAllowAssertion("Error saving block 'CHUNK_", 8);
+	alsoAllowAssertion("XferSave::~XferSave - m_blockStack was not", 8);
 	alsoAllowAssertion("extractAndSaveMap - Unable to open file", 1);
-	alsoAllowAssertion("Error loading block 'CHUNK_GameStateMap'", 1);
+	alsoAllowAssertion("extractAndSaveMap - Error writing to file", 1);
+	alsoAllowAssertion("Error loading block 'CHUNK_GameStateMap'", 2);
 	const auto popup = [] {
 		return clickNamed("QuitMenu.wnd:ButtonSaveLoad") && framesUntilSeconds([] { return shownNamed(leaf("ListboxGames")); }, 30.0);
 	};
 	const auto overwrite = [&] {
 		return popup() && clickRow(rowOf(file)) && clickNamed(leaf("ButtonSave")) && framesUntilSeconds([] { return shownNamed(leaf("OverwriteConfirmParent")); }, 30.0);
 	};
-	// A full disk, as a limit on a file's size: the writes fail (EFBIG for
-	// ENOSPC) at several points, the buffered last one among them.
-	for (const size_t limit : { size_t(0), size_t(65536), good.size() / 2, good.size() - 1 })
-	{
+	// The disk full at several points, the buffered last one among them. KEPT:
+	// what is in the folder afterwards.
+	const fs::path part = path.string() + ".part";
+	const auto fullDisk = [&](size_t limit, const std::string &what, const std::vector<std::string> &kept) {
 		if (!overwrite())
-			return s_failures;
-		struct rlimit old = {};
-		getrlimit(RLIMIT_FSIZE, &old);
-		const auto handler = std::signal(SIGXFSZ, SIG_IGN);
-		std::fflush(stdout);
-		struct rlimit small = old;
-		small.rlim_cur = rlim_t(limit);
-		const int wasOut = dup(1);	// (the log is a file too: not written meanwhile)
-		const int null = open("/dev/null", O_WRONLY);
-		dup2(null, 1);
-		setrlimit(RLIMIT_FSIZE, &small);
-		clickNamed(leaf("ButtonOverwriteConfirm"));
-		framesUntilSeconds([] { return !shownNamed(leaf("ListboxGames")); }, 30.0);
-		setrlimit(RLIMIT_FSIZE, &old);
-		std::fflush(stdout);
-		dup2(wasOut, 1);
-		close(wasOut), close(null);
-		std::signal(SIGXFSZ, handler);
-		const std::string what = fmt("the disk full after %zu bytes", limit);
+			return false;
+		{
+			const FullDisk full(limit);
+			clickNamed(leaf("ButtonOverwriteConfirm"));
+			framesUntilSeconds([] { return !shownNamed(leaf("ListboxGames")); }, 30.0);
+		}
 		const std::string now = readFile(path);
 		check(now == good, fmt("%s: the save that was there is untouched (%zu bytes now)", what.c_str(), now.size()));
-		check(saveFiles() == std::vector<std::string>(1, file), what + ": nothing else is left in the folder (" + listed(saveFiles()) + ")");
-		dismissErrorBox(what);
+		check(saveFiles() == kept, what + ": nothing else is left in the folder (" + listed(saveFiles()) + ")");
+		return dismissErrorBox(what);
+	};
+	for (const size_t limit : { size_t(0), size_t(65536), good.size() / 2, good.size() - 1 })
+	{
+		std::string what = fmt("the disk full after %zu bytes", limit);
+		std::error_code ec;
+		// What an earlier run may have left where the save is written first
+		// (batch 48b): a link to the save itself, which opening emptied.
+		if (limit == 65536)
+			fs::create_symlink(file, part, ec), what += ", a link to the save where it is written";
+		if (!fullDisk(limit, what, { file }))
+			return s_failures;
+	}
+	// The same left by others, the disk with room: a folder (it stays, and the
+	// save takes another name meanwhile), a file that cannot be written (gone).
+	// The save keeps the permissions it had.
+	for (const bool folder : { true, false })
+	{
+		const std::string what = folder ? "a folder where the save is written" : "a read-only file where the save is written";
+		std::error_code ec;
+		if (folder)
+			fs::create_directory(part, ec);
+		else
+			std::ofstream(part) << "left", fs::permissions(part, fs::perms::owner_read, ec);
+		std::ofstream(path, std::ios::binary | std::ios::trunc) << good.substr(0, 100);	// (a short one, to see it replaced)
+		fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, ec);
+		if (overwrite())
+			clickNamed(leaf("ButtonOverwriteConfirm"));
+		framesUntilSeconds([] { return !shownNamed(leaf("ListboxGames")); }, 30.0);
+		const std::string now = readFile(path);
+		check(now.size() > 100000 && !messageBoxShown(), fmt("%s: the save is written (%zu bytes)", what.c_str(), now.size()));
+		check(fs::status(path, ec).permissions() == (fs::perms::owner_read | fs::perms::owner_write), what + ": the save is its user's only, as it was");
+		const std::vector<std::string> left = folder ? std::vector<std::string>{ file, part.filename().string() } : std::vector<std::string>{ file };
+		check(saveFiles() == left, what + ": the folder holds " + listed(saveFiles()));
+		fs::remove(part, ec);
+		std::ofstream(path, std::ios::binary | std::ios::trunc) << good;
+	}
+	// A link that leads nowhere (a disk not mounted) with the name a new save
+	// would have, which the list does not show: the save takes the next.
+	{
+		std::error_code ec;
+		const fs::path link = saveDirectory() / "00000001.sav";
+		fs::create_symlink("/nowhere/00000001.sav", link, ec);
+		const std::string made = popup() ? saveNew("beside a link") : std::string();
+		check(made == "00000002.sav" && !messageBoxShown(), "a link to nowhere with the next save's name: the save is " + made);
+		if (messageBoxShown())
+			dismissErrorBox("a link to nowhere with the next save's name");
+		check(fs::is_symlink(link), "a link to nowhere: kept");
+		fs::remove(link, ec);
+		if (!made.empty())
+			fs::remove(saveDirectory() / made, ec);
 	}
 	const bool root = geteuid() == 0;
 	// A folder that cannot be written: a new save and an old one.
@@ -1630,12 +2017,45 @@ int checkErrorsKind()
 	fs::rename(saveDirectory().string() + ".away", saveDirectory());
 	returnToGame();
 	checkPlayable("after the errors");
-	// A load with the folder read-only (the save's map is written there): it
-	// works or says so, with the main menu behind the box.
+	// The same game loaded, so that its map comes from the folder, and saved
+	// again on a full disk: each failure closes that map (batch 48b).
+	if (!openSaveMenu() || !loadRow(rowOf(file)))
+		return s_failures;
+	check(loadedOrRefused("the good save"), "the good save loads after the errors");
+	{
+		const FastForward fast;
+		frames(30);
+		tapKey(SDL_SCANCODE_ESCAPE);
+		if (!framesUntilSeconds([] { return enabled(windowNamed("QuitMenu.wnd:ButtonSaveLoad")) && settled(); }, 120.0))
+		{
+			check(false, "the good save loaded: ESC shows the in-game menu");
+			return s_failures;
+		}
+		const std::vector<std::string> open = openFiles(), kept = saveFiles();	// (the loaded game's map too)
+		check(kept.size() == 2, "a loaded game's map is in the folder: " + listed(kept));
+		for (const size_t limit : { size_t(65536), good.size() / 4, good.size() / 2, good.size() - 1 })
+			if (!fullDisk(limit, fmt("a loaded game, the disk full after %zu bytes", limit), kept))
+				return s_failures;
+		checkOpenFiles(open, "a loaded game's four saves that failed");
+	}
+	returnToGame();
+	// A load with the folder read-only (the save's map is written there, and
+	// the one the last load left is gone): it says so, with the main menu
+	// behind the box.
+	size_t mapSize = 0;
+	const auto removeMaps = [&] {
+		for (const std::string &name : saveFiles(""))
+			if (fs::path(name).extension() == ".map")
+			{
+				mapSize = size_t(fs::file_size(saveDirectory() / name, ec));
+				fs::remove(saveDirectory() / name, ec);
+			}
+	};
 	if (!root)
 	{
 		if (!openSaveMenu())
 			return s_failures;
+		removeMaps();
 		fs::permissions(saveDirectory(), fs::perms::owner_read | fs::perms::owner_exec);
 		if (loadRow(rowOf(file)))
 		{
@@ -1646,45 +2066,98 @@ int checkErrorsKind()
 			check(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame(), "a load with a read-only folder: no game runs");
 		}
 		fs::permissions(saveDirectory(), fs::perms::owner_all);
-		allowAssertion(nullptr, 0);
-		if (backToMainMenu())
-			exitEngine();
-		return s_failures;
+		if (!backToMainMenu())
+			return s_failures;
 	}
-	if (leaveGame())
+	else
+	{
+		removeMaps();
+		if (!leaveGame())
+			return s_failures;
+	}
+	// A load on a disk with room for all but the last byte of the save's map,
+	// which is written when the file is closed: refused too (batch 48b: the
+	// game was started on the map cut short).
+	if (!openLoadGame())
+		return s_failures;
+	check(mapSize > 1, fmt("the save's map had %zu bytes", mapSize));
+	{
+		const std::vector<std::string> open = openFiles();
+		const Int row = rowOf(file);
+		{
+			const FullDisk full(mapSize - 1);
+			if (loadRow(row))
+				framesUntilSeconds([] { return messageBoxShown() || (playing() && !TheGameLogic->isLoadingSave()); }, 300.0);
+		}
+		frames(20);
+		dismissErrorBox("a load on a full disk");
+		check(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame(), "a load on a full disk: no game runs");
+		checkOpenFiles(open, "a load on a full disk");
+	}
+	allowAssertion(nullptr, 0);
+	if (TheGameLogic->isInGame() && !TheGameLogic->isInShellGame())
+		return s_failures;
+	if (backToMainMenu())
 		exitEngine();
 	return s_failures;
 }
 
 const char *const kWaitingMaster = "OverlordTankSubExplosionSmoke";
 
-/// The particle system made by makeWaitingMaster, or null.
+/// The first particle system of the chain made by makeWaitingChain, or null.
 ParticleSystem *waitingMaster()
 {
 	for (ParticleSystem *p : TheParticleSystemManager->getAllParticleSystems())
-		if (p->getTemplate() && p->getTemplate()->getName() == kWaitingMaster && p->getSlave())
+		if (p->getTemplate() && p->getTemplate()->getName() == kWaitingMaster && p->getSlave() && p->getSlave()->getSlave())
 			return p;
 	return nullptr;
 }
 
-/// An explosion's smoke that is over while its flames (its slave, 120
-/// frames) are not: the smoke's system waits, destroyed, for the flames'
-/// (ParticleSystem::update). Any exploding vehicle can leave that when the
-/// smoke's particles were skipped or removed; stopped, it has none. A save
-/// made then could not be loaded: it had the slave, not its master.
-void makeWaitingMaster()
+/// An explosion's smoke that is over while its flames (its slave) are not:
+/// the smoke's system waits, destroyed, for the flames'
+/// (ParticleSystem::update). It is seen in ordinary play: an Overlord's
+/// explosion a second after the kill. A save made then could not be loaded:
+/// it had the slave, not its master. Here the flames are over too and wait
+/// for a third system (retail data has no such chain; a mod's may): the save
+/// had that one and the flames, not the smoke (batch 48b).
+void makeWaitingChain()
 {
 	const ParticleSystemTemplate *t = TheParticleSystemManager->findTemplate(kWaitingMaster);
 	ParticleSystem *p = t ? TheParticleSystemManager->createParticleSystem(t) : nullptr;
-	check(p && p->getSlave(), std::string("made ") + kWaitingMaster + " with its slave");
-	if (!p)
+	ParticleSystem *flames = p ? p->getSlave() : nullptr;
+	ParticleSystem *last = flames ? TheParticleSystemManager->createParticleSystem(flames->getTemplate(), FALSE) : nullptr;
+	check(last != nullptr, std::string("made ") + kWaitingMaster + " with its slave, and a third system");
+	if (!last)
 		return;
+	flames->setSlave(last);
+	last->setMaster(flames);
 	Coord3D at = TheTacticalView->getPosition();
-	p->setPosition(&at);
-	p->stop();
-	for (int i = 0; i < 30 && (p = waitingMaster()) && !p->isDestroyed(); ++i)
+	const UnsignedInt lifetime[] = { 1, 1, 2000 };
+	int i = 0;
+	for (ParticleSystem *system : { p, flames, last })
+	{
+		system->setPosition(&at);
+		system->stop();
+		system->setSystemLifetime(lifetime[i++]);
+	}
+	for (i = 0; i < 30 && (p = waitingMaster()) && !(p->isDestroyed() && p->getSlave()->isDestroyed()); ++i)
 		playUntil(TheGameLogic->getFrame() + 1);
-	check(p && p->isDestroyed() && !p->getSlave()->isDestroyed(), "it is over and waits for the slave");
+	check(p && p->isDestroyed() && p->getSlave()->isDestroyed() && waits(p), "two of them are over and wait for the third");
+}
+
+/// Scorch marks as explosions leave them, around the camera.
+void makeScorches()
+{
+	const Coord3D at = TheTacticalView->getPosition();
+	const std::string before = clientState()[kScorches];
+	for (int i = 0; i < 3; ++i)
+	{
+		Coord3D p = at;
+		p.x += 30.0f * Real(i), p.y -= 20.0f * Real(i);
+		TheGameClient->addScorch(&p, 12.0f + Real(i), Scorches(SCORCH_1 + i));
+	}
+	const std::string now = clientState()[kScorches];
+	check(std::atoi(now.c_str()) == std::atoi(before.c_str()) + 3, fmt("three more scorch marks (%d, then %d)", std::atoi(before.c_str()), std::atoi(now.c_str())));
 }
 
 int checkSkirmishKind()
@@ -1721,13 +2194,8 @@ int checkSkirmishKind()
 	check(dozer != nullptr, "the local player has a dozer");
 	if (dozer)
 	{
-		TheTacticalView->lookAt(dozer->getPosition());
-		frames(2);
-		Coord3D p = *dozer->getPosition();
-		p.z += dozer->getGeometryInfo().getMaxHeightAbovePosition() * 0.5f;
 		ICoord2D s = { 0, 0 };
-		TheTacticalView->worldToScreen(&p, &s);
-		clickAt(s.x, s.y);
+		check(clickUnit(dozer->getID(), s), "a click selects the dozer");
 		pushKey(SDL_SCANCODE_LCTRL, true);
 		frames(2);
 		tapKey(SDL_SCANCODE_1);
@@ -1749,12 +2217,13 @@ int checkSkirmishKind()
 		TheTacticalView->setHeightAboveGround(TheTacticalView->getHeightAboveGround() * 0.8f);
 	}
 	playUntil(saveAt > 20 ? saveAt - 20 : 1);
-	makeWaitingMaster();
+	makeWaitingChain();
+	makeScorches();
 	playUntil(saveAt);
 
 	// The save.
 	s_crcs = &ref.crcs;
-	check(waitingMaster() != nullptr, "a finished particle system waits for its slave at the save");
+	check(waitingMaster() != nullptr, "two finished particle systems wait for a slave at the save");
 	if (!openSaveMenu())
 		return s_failures;
 	ref.saveFrame = TheGameLogic->getFrame();
@@ -1791,7 +2260,7 @@ int checkSkirmishKind()
 		s_scriptNext = size_t(std::lower_bound(s_script.begin(), s_script.end(), ref.saveFrame + 1,
 			[](const saveload::ScriptAction &a, UnsignedInt f) { return a.frame < f; }) - s_script.begin());
 		checkLoaded(ref, what);
-		check(waitingMaster() != nullptr, what + ": the finished particle system waits for its slave");
+		check(waitingMaster() != nullptr, what + ": the finished particle systems wait for their slave");
 		comparePlay(ref, what, pictureName);
 		return true;
 	};
@@ -2036,6 +2505,7 @@ int checkCampaignKind()
 		TheCampaignManager->getCurrentMissionNumber() + 1));
 	comparePlay(ref, "the mission loaded", "campaign_loaded");
 	checkPlayable("the mission loaded");
+	pauseByKey("the mission loaded, the pause key");
 
 	// Won: the save made for the next mission.
 	if (!winMission("the first mission"))
@@ -2058,6 +2528,7 @@ int checkCampaignKind()
 		for (const auto &c : mission)
 			out << c.first << " " << c.second << "\n";
 	}
+	checkPausedIntro("the next mission's intro");
 	if (!leaveGame())
 		return s_failures;
 

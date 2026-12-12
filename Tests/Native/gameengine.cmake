@@ -255,6 +255,12 @@ add_test(NAME native_retail_zh_saveload_campaign
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_campaign init --campaign USA --save-at 600 --frames 1200)
 set_tests_properties(native_retail_zh_saveload native_retail_zh_saveload_ai native_retail_zh_saveload_campaign PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_saveload_fail}")
+# Trains (batch 48b; Data/saveload_trains.txt).
+add_test(NAME native_retail_zh_saveload_trains
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_trains ${CMAKE_CURRENT_SOURCE_DIR}/Data/saveload_trains.txt)
+set_tests_properties(native_retail_zh_saveload_trains PROPERTIES
+ TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
 # Long (batch 46b): the save and load of each Zero Hour setup in
 # Data/saveload_setups.txt (retail_saveload_wide.sh: early frames, every
 # campaign mission, training and challenge maps, AI against AI of each pair
@@ -365,6 +371,11 @@ if(RTS_BUILD_GENERALS)
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_campaign init --campaign USA --save-at 600 --frames 1200)
  set_tests_properties(native_retail_generals_saveload native_retail_generals_saveload_ai native_retail_generals_saveload_campaign PROPERTIES
   TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_saveload_fail}")
+ add_test(NAME native_retail_generals_saveload_trains
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_trains ${CMAKE_CURRENT_SOURCE_DIR}/Data/saveload_trains.txt)
+ set_tests_properties(native_retail_generals_saveload_trains PROPERTIES
+  TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
  add_test(NAME native_retail_generals_saveload_wide
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_wide)

@@ -146,17 +146,21 @@ int checkMatch(const char *kind);
 ///             the main menu and compared with the game that went on for
 ///             RTS_W3D_SAVELOAD_AFTER (600) frames; overwrite, delete, the
 ///             lists; RESTART of the loaded game. RTS_W3D_SAVELOAD_SCRIPT:
-///             orders and objects (save_load.h's script);
+///             orders and objects (save_load.h's script). A chain of
+///             finished particle systems and scorch marks are in the save;
 ///   campaign  the first mission: no SAVE/LOAD in its cinematic, a save and
 ///             a load within it, won: the mission's own save, the next
-///             mission, that save loaded, won again with the Save folder
-///             read-only;
+///             mission, paused while its script moves the camera, that
+///             save loaded, won again with the Save folder read-only;
 ///   menu      a new process whose Save folder is a copy of RTS_W3D_SAVES
 ///             (w3d_saveload.sh fills it): the main menu's list must be
 ///             RTS_W3D_SAVELOAD_LIST (file names, sorted), damaged saves are
-///             refused, the saves of both kinds above loaded;
-///   errors    a full disk, a read-only or missing Save folder, a read-only
-///             save: reported, the saves that were there untouched.
+///             refused and leave no file open, the saves of both kinds above
+///             loaded; the cache of the user's own maps;
+///   errors    a full disk (also for a loaded game, whose map comes from the
+///             Save folder), a read-only or missing Save folder, a read-only
+///             save, what an earlier run left under the unfinished file's
+///             name: reported, the saves that were there untouched.
 ///   replay    a skirmish, its replay kept under a name on the score screen,
 ///             overwritten, listed, played (the same CRCs) and deleted.
 /// The dates in the lists are checked for the environment's locale (LC_ALL).

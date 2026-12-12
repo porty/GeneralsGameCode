@@ -15,7 +15,8 @@
 // WHO: local (the local player), enemy (the other side with a command
 // centre), neutral, pN (the N-th player). REF: #N (the N-th object the script
 // made), #A-B, cc:WHO (WHO's command centre), dozer:WHO, all:WHO (all WHO
-// has, as in a player's elimination). DX DY: from the
+// has, as in a player's elimination), map:TEMPLATE (the map's own objects of
+// it: a train's locomotive). DX DY: from the
 // owner's base (its command centre, else a structure); lN / eN for DX: from
 // the local player's / the other side's base.
 //   make WHO TEMPLATE DX DY [COUNT]     objects for WHO
@@ -35,7 +36,7 @@
 //                                       (synthetic: object IDs no object has, far off the map)
 //   build TEMPLATE DX DY                the local player's dozer builds
 //   power REF POWER DX DY [optN] | powerobj REF POWER REF [optN] | powernow REF POWER [optN]
-//   science WHO NAME | upgrade REFS NAME | cash WHO N | damage REFS N | sell REFS | say
+//   science WHO NAME | upgrade REFS NAME | cash WHO N | damage REFS N | kill REFS | sell REFS | say
 
 #include "Utility/compat.h"
 #include "Precompiled/PreRTSPortable.h"
@@ -210,6 +211,13 @@ std::vector<Object *> refs(const std::string &s)
 		const bool cc = s[0] == 'c';
 		if (Object *o = firstOf(who(s.substr(cc ? 3 : 6)), cc ? KINDOF_COMMANDCENTER : KINDOF_DOZER))
 			out.push_back(o);
+		return out;
+	}
+	if (s.compare(0, 4, "map:") == 0)
+	{
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (!o->isDestroyed() && o->getTemplate()->getName() == s.c_str() + 4)
+				out.push_back(o);
 		return out;
 	}
 	if (s.compare(0, 4, "all:") == 0)
@@ -492,6 +500,8 @@ bool act(const std::string &line)
 			d.in.m_amount = (Real)std::atof(a[3].c_str());
 			o->attemptDamage(&d);
 		}
+		else if (op == "kill")	// (whatever its armor: a locomotive's lets nothing through)
+			o->kill();
 		else if (op == "sell")
 			TheBuildAssistant->sellObject(o);
 		else if (op == "upgrade")

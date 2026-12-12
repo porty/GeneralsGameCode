@@ -1,0 +1,24 @@
+# Native save and load of trains (batch 48b, the native_retail_{zh,generals}
+# _saveload_trains tests; not long), in the format of saveload_setups.txt.
+# The first Zero Hour mission in its first two seconds, where its train's cars
+# stand on each other and are not yet hitched: the load froze (the last car
+# took its own locomotive as its trailer). Alpine Assault, whose trains run in
+# a skirmish, saved at the first frames; then with every locomotive killed
+# (the cars roll on alone: after a load they stood still) and with every car
+# killed (a locomotive got new ones from a load).
+zh zh-usa1-f10 init --campaign USA --save-at 10 --frames 310
+zh zh-usa1-f32 init --campaign USA --save-at 32 --frames 332
+zh zh-usa1-f34 init --campaign USA --save-at 34 --frames 334
+zh zh-usa1-f60 init --campaign USA --save-at 60 --frames 360
+zh zh-alpine-f2 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 402 --save-at 2
+zh zh-alpine-f20 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 420 --save-at 20
+zh zh-loco-1001 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1301 --save-at 1001 --saveload-script '1000 kill map:TrainEngineAlpine'
+zh zh-loco-1060 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1360 --save-at 1060 --saveload-script '1000 kill map:TrainEngineAlpine'
+zh zh-cars-1001 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1301 --save-at 1001 --saveload-script '1000 kill map:TrainCoal'
+zh zh-cars-1060 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1360 --save-at 1060 --saveload-script '1000 kill map:TrainCoal'
+generals gen-alpine-f2 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 402 --save-at 2
+generals gen-alpine-f20 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 420 --save-at 20
+generals gen-loco-1001 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1301 --save-at 1001 --saveload-script '1000 kill map:TrainEngineAlpine'
+generals gen-loco-1060 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1360 --save-at 1060 --saveload-script '1000 kill map:TrainEngineAlpine'
+generals gen-cars-1001 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1301 --save-at 1001 --saveload-script '1000 kill map:TrainCoal'
+generals gen-cars-1060 skirmish 'Maps\Alpine Assault\Alpine Assault.map' 1360 --save-at 1060 --saveload-script '1000 kill map:TrainCoal'

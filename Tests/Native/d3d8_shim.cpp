@@ -21,6 +21,7 @@
 #include "d3d8.h"
 #include "d3dx8.h"
 #include "windows.h"
+#include <io.h>
 
 #include "alloc_inject.h"
 
@@ -1184,6 +1185,21 @@ void testHandWorked()
 	char buf[8] = "xxxxxxx";
 	check(std::strcmp(lstrcpyn(buf, "hello", 3), "he") == 0 && buf[2] == '\0' && buf[3] == 'x'
 		&& std::strcmp(lstrcpyn(buf, "hi", 8), "hi") == 0, "lstrcpyn copies at most n - 1 characters and terminates");
+	{
+		// Paths as the engine writes them: '\\' separates (batch 48b).
+		const std::string dir = "d3d8_shim_paths." + std::to_string(getpid());
+		std::error_code ec;
+		check(CreateDirectory(dir.c_str(), nullptr) && CreateDirectory((dir + "\\sub").c_str(), nullptr) && std::filesystem::is_directory(dir + "/sub", ec)
+			&& !CreateDirectory((dir + "\\sub").c_str(), nullptr), "CreateDirectory takes '\\' as a separator");
+		std::ofstream(dir + "/sub/a.txt") << "a";
+		const std::string file = dir + "\\sub\\a.txt";
+		check(GetFileAttributes(file.c_str()) == FILE_ATTRIBUTE_NORMAL && GetFileAttributes((dir + "\\sub").c_str()) == FILE_ATTRIBUTE_DIRECTORY
+			&& GetFileAttributes((file + "x").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributes(nullptr) == INVALID_FILE_ATTRIBUTES,
+			"GetFileAttributes takes '\\' as a separator");
+		check(_access(file.c_str(), 0) == 0 && _access(file.c_str(), 6) == 0 && _access((file + "x").c_str(), 0) == -1
+			&& _access(std::string(5000, 'a').c_str(), 0) == -1, "_access takes '\\' as a separator");
+		std::filesystem::remove_all(dir, ec);
+	}
 	check(MulDiv(5, 3, 2) == 8 && MulDiv(-5, 3, 2) == -8 && MulDiv(7, 1, 2) == 4 && MulDiv(7, -1, 2) == -4 && MulDiv(6, 1, 4) == 2
 		&& MulDiv(1, 1, 0) == -1 && MulDiv(0x7fffffff, 4, 1) == -1 && MulDiv(0x7fffffff, 4, 4) == 0x7fffffff,
 		"MulDiv: 7.5 -> 8, -7.5 -> -8, 3.5 -> 4, -3.5 -> -4, 1.5 -> 2 (half away from zero); /0 and overflow -1; 64-bit product");

@@ -2569,6 +2569,130 @@ desyncs.
   change under `RTS_REPLAY_CONTINUE`) is not committed; it was a copy of the
   sources built with preset `vc6`.
 
+## Batch 48: save and load through the in-game menus (2026-12-12)
+
+Branch `t3/saveload-menus` on `t3/vc6-desync-leads` (8eda46b49). Until now
+saves were only tested by calling the GameState API. This batch drives the
+real client (the W3D engine over OpenGL on SDL's offscreen driver, SDL
+input events) through the ESC menu, Save/Load, the score screen, the main
+menu's Load Game and the replay menu, in both games, compares what the
+client shows before a save and after its load, and the logic CRCs of every
+later frame with the uninterrupted game's.
+
+**Bugs found and fixed** (all native only: new files, shadow patches, the
+native part of `compat.h`; the Windows text is unchanged)
+
+1. *A game saved from the ESC menu loaded without input.* The menu pauses
+   the game, and pausing disables the input and remembers the state to
+   return to; the save held "disabled" and nothing restored it: no
+   selection, no ESC menu, no control bar. The native block is now
+   **version 7** (version 6's layout; a paused save writes the remembered
+   state); an older save loads with the input enabled. `NativeSaveState.cpp`.
+   The original's save has no such field and its load leaves the input on.
+2. *A failed save destroyed the good one.* The file was overwritten in
+   place: a full disk left the player's save cut off (0 bytes in the test),
+   and a failure of the last buffered write was not noticed at all ("Game
+   saved"). A save is now written to `NAME.sav.part`, flushed and synced,
+   and renamed over the old one only when complete
+   (`SaveGame/NativeSaveFile.cpp`, `gamestate-save-part/-flush/-failed/-done`).
+3. *A save that no load accepts* (code shared with Windows, upstream's #3238
+   of 2026-08-30): a finished particle system now waits, marked destroyed,
+   for its slave. A save made then left the master out but wrote the slave,
+   whose load throws "m_masterSystem is null or destroyed": the whole save
+   is refused, for good. Any exploding vehicle can cause it when its smoke
+   ends before its flames (particles skipped on a slow machine, or removed
+   at the limit). The save now keeps the waiting master
+   (`particlesys-save-waiting-master`). **Windows builds still have this;
+   report it upstream.**
+4. *A save that could not be opened* (read-only folder or file, the folder
+   missing and not creatable) said only "Error" in the corner, and nothing
+   on the score screen; now the error box with the path that other failed
+   writes show (`saveload-feedback-open`).
+5. *The score screen said "Game saved" after a failed mission save*
+   (`scorescreen-mission-saved`, both games).
+6. *The saves' dates and times* were always the C locale's (12/31/26,
+   24 hours); now the user's locale (`LC_TIME`, as Windows' GetDateFormat
+   and GetTimeFormat): `gamestate-native-date`, `-time`. Where the locale is
+   not installed, as before.
+7. *A kept replay could be neither deleted nor overwritten*: the menus pass
+   `...\Replays\NAME`, and the native `DeleteFile` did not convert the
+   separator (`compat.h`).
+8. *A failed save leaked the map* (`gamestatemap-embed-leak`; shared code).
+9. *The stealth blink of a radar dot* converts a negative float to a byte:
+   undefined, and 0 on arm64 where x86 and VC6 keep the low byte
+   (`w3dradar-stealth-alpha`; found by UBSan in the campaign run).
+
+**The original game's behaviour, kept.** Not saved: the selection, the
+camera's zoom and pitch (the position, angle and control groups are), the
+mission objectives' subtitle text; the fade-in plays again after a load.
+SAVE/LOAD is disabled during a cinematic. A model's own particle systems
+(`setSaveable(FALSE)`: a burning building's smoke) start anew. The map
+extracted from a save stays in `Save/` while the loaded game runs. Clicking
+the selected row of the list deselects it. Leaving a game loaded from the
+main menu returns to the list of saves. A list row whose file has gone
+does nothing. A replay's name takes ASCII only. Generals offers a
+description with ".map" in it. An error box clips a path with a segment
+wider than the box (no space to break at): a usual
+`~/.local/share/Command and Conquer ... Data` path fits. COPY REPLAY writes
+to `$HOME/Desktop`. Chinese or Japanese descriptions are kept and
+compared right, but shown as boxes (no such glyphs in Liberation Sans).
+`WeaponStore`'s unregistered map.ini override leaks (already recorded).
+
+**The tests** (label `retail`, offscreen, not `display`; driver
+`Tests/Native/Headless/w3d_saveload.cpp`):
+- `native_retail_{zh,generals}_w3d_saveload` (`w3d_saveload.sh`): a
+  skirmish with fires, a particle uplink, a moving group and a control
+  group: save with a non-ASCII description, load in the game and from the
+  main menu (every object's model condition, opacity, visibility and
+  position, shroud, radar, control bar, special-power timers, sounds,
+  particle systems, camera; a picture; 599 frames' CRCs), selection and
+  orders after each load, restart, overwrite (declined and confirmed), a
+  second save, order, dates, delete. Then the campaign: a cinematic's
+  disabled SAVE/LOAD, a save and load within the mission, the victory, the
+  mission's own save, the next mission and the same from its save, a
+  victory whose save cannot be written. Then a new process: the list
+  with a cut-off, an empty, a text, an unreadable file and a folder among
+  the saves, the refusal of the cut-off one, and all three real saves.
+- `..._w3d_saveload_errors`: a full disk (`RLIMIT_FSIZE`) at four points, a
+  read-only folder, a read-only save, a file in the folder's place, a
+  missing folder, a load with a read-only folder: the error box, the old
+  save untouched, the game going on.
+- `..._w3d_saveload_replay`: keep the last replay, overwrite, play, delete.
+- `RTS_W3D_SAVELOAD=KIND`, `_SCRIPT`, `_AT`, `_AFTER`, `_LIST` and
+  `RTS_W3D_SAVES` run one by hand (`w3d_frame.h`); the pictures are in the
+  run directory.
+
+**Each test against its reverted fix** (-O2 engines): with version 6's block
+the skirmish fails (no input after both loads, nothing selected); without
+`particlesys-save-waiting-master` the skirmish's load is refused in both
+games; without `-flush` and `-feedback-open` the errors kind fails at the
+last byte's limit and at every file that cannot be opened; without
+`scorescreen-mission-saved` the campaign fails; without the date patches the
+list's dates fail; before the write beside the save and the `DeleteFile` fix
+the errors and replay kinds failed. A version 6 save (its input off) loads
+in the fixed engine with the input on and equal CRCs.
+
+**Results.**
+- -O2 with `--long`: 266/266. Clang ASan (assertions on): 248/248.
+  Default: 102/102. 0 skips.
+- Windows text (`windows_epp_hash.py`, base da0d31d68, b23-mingw and
+  b14-mingw-rel): 2035 units each, 0 differ.
+- A zh campaign and a Generals skirmish also ran with OpenAL on its null
+  device: pass.
+- New for the assertion and sanitizer builds: the driver's list of the
+  campaign maps' own assertions (`allowCampaignAssertions`), two UBSan
+  suppressions with their reasons (`ubsan_w3d_client.supp`: a sunk tree's
+  frame count, `Random3Class`), the map.ini weapon override's leak
+  (`w3d_saveload.lsan.supp`, these tests only), and a failing run now lists
+  its unexpected assertions.
+
+**Open.**
+- A real display, keyboard, mouse and sound card; saves from the Challenge
+  campaign's menus (Zero Hour); a real full disk (a size limit stood in for
+  it); a campaign played rather than won by a script action.
+- Music and ambient sounds after a load were only checked as the engine's
+  state and with OpenAL's null device, not listened to.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -2603,10 +2727,10 @@ desyncs.
   and input methods (tests push SDL events), the OS cursor's look, sound
   through a device (OpenAL only with its null backend), movies, full
   screen on a display (batches 43 and 43b ran display modes on SDL's offscreen driver only).
-- Saving and loading through the native client's menus (the save and
-  load screens, a player's own save folder): batch 46 drove the GameState
-  API headless and in the W3D engine tests only; a VC6 save was loaded
-  natively, and a native one by VC6, by hand under Wine.
+- Saving and loading through the native client's menus on a real display
+  with real input devices: batch 48 drives them by SDL events offscreen. A
+  VC6 save was loaded natively, and a native one by VC6, by hand under Wine
+  (batch 46); none since, and the Challenge campaign's saves were not tried.
 
 ## Open items from reviews
 
@@ -2920,8 +3044,10 @@ estimates) are still the best starting scope. Reasonable ordering:
    partition setup, team and build lists, script engine start). A VC6 build
    writing the same word dump (`CRCWordDump`'s hooks in XferCRC::addCRC and
    getCRC's markers) would name the first differing word directly.
-3. Save/load over retail data: done in batch 46 (to be reviewed). Left: the
-   native W3D engine's round trip in client blocks; a committed check
+3. Save/load over retail data: done in batch 46, through the client's menus
+   in batch 48 (to be reviewed). Left: report upstream the save that a
+   particle system waiting for its slave makes unloadable (batch 48, bug 3;
+   Windows builds have it); the Challenge campaign's saves; a committed check
    against a Windows build (VC6's was by hand); more setups (each new one
    found a gap until the last round).
 4. Delete the duplicated terrain height code.

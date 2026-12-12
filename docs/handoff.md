@@ -2648,14 +2648,16 @@ native part of `compat.h`; the Windows text is unchanged)
    and a failure of the last buffered write was not noticed at all ("Game
    saved"). A save is now written to `NAME.sav.part`, flushed and synced,
    and renamed over the old one only when complete
-   (`SaveGame/NativeSaveFile.cpp`, `gamestate-save-part/-flush/-failed/-done`).
+   (`SaveGame/NativeSaveFile.cpp`; its patches as batch 48b left them:
+   `gamestate-save-open/-failed/-done/-name`).
 3. *A save that no load accepts* (code shared with Windows, upstream's #3238
    of 2026-08-30): a finished particle system now waits, marked destroyed,
    for its slave. A save made then left the master out but wrote the slave,
    whose load throws "m_masterSystem is null or destroyed": the whole save
-   is refused, for good. Any exploding vehicle can cause it when its smoke
-   ends before its flames (particles skipped on a slow machine, or removed
-   at the limit). The save now keeps the waiting master
+   is refused, for good. It needs no slow machine and no particle limit, as
+   this record first said: an explosion whose smoke ends before its flames is
+   ordinary play (the review: `OverlordTankSubExplosionSmoke` waits 27 frames
+   after an Overlord is killed). The save now keeps the waiting master
    (`particlesys-save-waiting-master`). **Windows builds still have this;
    report it upstream.**
 4. *A save that could not be opened* (read-only folder or file, the folder
@@ -2746,6 +2748,163 @@ in the fixed engine with the input on and equal CRCs.
   it); a campaign played rather than won by a script action.
 - Music and ambient sounds after a load were only checked as the engine's
   state and with OpenAL's null device, not listened to.
+
+## Batch 48b: review fixes for batch 48 (2026-12-12)
+
+Branch `t3/fix-48-reviews` on `t3/saveload-menus-rebased` (2ab564040). All
+engine changes are native only (new files, shadow patches, the `_WIN32`-free
+parts of the compat headers); the Windows text is unchanged.
+
+**What a player would notice**
+
+1. *Pausing during a mission's opening scene can no longer hang the game.*
+   A script that moves the camera freezes the game's time, and
+   `W3DDisplay::draw` keeps drawing until the movement ends. While the frame
+   pacer still says "halted" the camera's time step is 0, so when the pause
+   had ended between two updates the loop never did. A player cannot do this
+   with the pause key: the key is dead while a scene has the input (SHIFT + P
+   does nothing in Zero Hour's USA02 and Generals' GLA02), and ESC then
+   RETURN works, because the menu's pause ends with an update. A **stalled
+   network game** halts the pacer the same way, without a pause: a scripted
+   camera movement then would hang, on Windows too (read in the code, which
+   is upstream's, not run; **report it**). `w3ddisplay-halted-loop`: the loop also ends for a halted
+   game.
+2. *A save from the first seconds of Zero Hour's first mission loads.* It
+   froze the game (recursion without an end, which would overflow a stack on
+   Windows).
+   At the start a train's cars stand on each other. A loaded train looks for
+   its cars again, and the last car found its own locomotive within its hitch
+   radius and took it as its trailer: a ring, round which `getPulled` went
+   for ever. (The review's reading, the missing track data, was not the
+   cause: the track comes from the locomotive.) Saves at frames 10, 30, 32,
+   34 and 60 froze; 120 did not. Existing saves load now. Both games'
+   skirmish map with trains, Alpine Assault, never froze (saves at frames 1
+   to 600). **Upstream's bug too: report it.**
+   `railroad-hitch-search`, `-hitch-track`.
+   Found on the way: a train that had lost its cars got new ones from a load
+   (`railroad-load-no-new-cars`), and cars that had lost their locomotive
+   stopped dead (`railroad-detached-track`: each car's track is loaded
+   again from its first waypoint, which goes into a field of the save that
+   only the locomotive used). Distances along a track wrap only while that
+   gets anywhere, and a path into a ring the train does not start on ends
+   (`railroad-wrap-*`, `-track-end`): guards, no known case.
+3. *The user's own maps are read once, not at every start*: their cache was
+   written to a file named `Maps\MapCache.ini` beside the Maps folder, which
+   no start read. It is written to `Maps/MapCache.ini` now, as on Windows; the
+   misnamed file is removed when the new one is written, if it begins as the
+   game's does (`maputil-cache-separator`, `-close`, `maputil-cache.append`).
+4. *Saves are safer* (`NativeSaveFile.cpp`, `gamestate-save-*`): the file a
+   save is written at (`NAME.sav.part`) is always a new one. A link left
+   there that led to the save emptied it, and a folder or read-only file
+   there stopped every later save. What earlier runs left is removed, but for
+   a part another running game has locked. A failed `fclose` is a failed
+   save. An overwritten save keeps its permissions (and group, where that may
+   be set). A save that is a link is written where the link points, and stays
+   a link; a link that leads nowhere (a disk not mounted) is refused, not
+   replaced.
+5. *Scorch marks stay after a load.* The original's saves have none. The
+   native block is now **version 8**: version 7's layout, then the marks.
+   They are the client's, so no CRC changes. Older saves load (versions 6 and
+   7 tried, both games) and have no marks, as before.
+
+**What only shows in unusual conditions**
+
+- Saving a *loaded* game on a full disk left its map file open at each try
+  (`gamestatemap-embed-close`); a load that failed within the map leaked its
+  file and buffer, and a map whose last bytes a full disk refused was loaded
+  and crashed the game (`gamestatemap-extract-*`).
+- The save keeps every particle system that a saved one leads to by master or
+  slave, not only pairs (`particlesys-save-waiting-master`): a mod's chain of
+  three made a save that no load accepted.
+- `DeleteFile`, `_access`, `GetFileAttributes` and `CreateDirectory` all take
+  `\` as a separator (`Utility/native_path.h`); `DeleteFile` refuses folders,
+  as Windows' does (it removed empty ones).
+
+**The tests.** The driver's timing dependencies the review named are gone:
+the camera's eye is compared within half a unit (the height it is set to goes
+through the ground's height, a float that rounds at the boundary: 267.0 and
+267.1); a unit's place on the screen is taken right before the click, and
+taken again after a miss; the wait for a menu's transition and for a load
+fail with a message (a refused load at once). The particle systems are
+compared exactly: the "up to two" that could differ were always the waiting
+master itself, which the count left out before the save and had after the
+load. New in the six menu tests: a chain of three waiting systems, scorch
+marks, a pause in the second mission's opening scene (by the menu and between
+two updates) and by the pause key, a save cut off within its map, descriptors
+before and after each refused load and failed save, the loaded game saved on
+a full disk, and leftovers under the part's name. New tests:
+- `native_save_file`, `native_save_file_generals` (`save_file.cpp`): the
+  writing of a save without the game, with `fclose` made to fail;
+- `native_retail_{zh,generals}_saveload_trains` (`Data/saveload_trains.txt`):
+  USA01 at frames 10 to 60, Alpine Assault at 2 and 20 and with its
+  locomotives or its cars killed (`--saveload-script`'s new `kill` and
+  `map:TEMPLATE`), every later CRC equal;
+- `native_d3d8_shim`: the paths of the compat functions;
+- the menu kind: the user's map cache over two starts.
+
+**Each test against its reverted fix** (a worktree of its own, -O2):
+
+| reverted | its test |
+|---|---|
+| `w3ddisplay-halted-loop` | campaign: "the engine does not come back from an update", after the pause between two updates |
+| `railroad-hitch-search` | trains, zh: the load of frame 10 never ends |
+| `railroad-load-no-new-cars` | trains, both: the cars-killed saves differ at the first frame |
+| `railroad-detached-track` | trains, both: the locomotives-killed saves differ at the first frame |
+| the chain, back to pairs | skirmish: the save is refused by the load |
+| the marks not given back | skirmish: none of the save's marks, twice |
+| `gamestatemap-embed-close(d)` | errors: a map left open at each failed save |
+| `gamestatemap-extract-close(d)` | menu: the map left open after `cutmap.sav`; errors: a load on a disk short of one byte starts the game on the cut map, which crashes |
+| `gamestate-save-name` | errors: the new save is refused (a broken link has its name) |
+| `maputil-cache-separator` | menu: no cache in the folder, the old file still there, the maps read again |
+| `maputil-cache-close` | menu: a cache cut short is left |
+| `NativeSaveFile.cpp`: no exclusive creation, no second name, old parts kept, locked parts removed, `fclose` ignored, permissions lost, a link replaced, a broken link's name free | `native_save_file`, each |
+| `DeleteFile` with `remove`; each of the three other calls with the raw path | `native_save_file`; `native_d3d8_shim`, each |
+
+No test: the guards `railroad-wrap-*` and `-track-end` (no data reaches
+them) and `gamestatemap-extract-read` (a buffer leaked by a damaged save).
+
+**Under load**: the six menu tests three times in a row, `ctest -j 4` at nice
+10 beside 48 busy loops at nice 5 on 32 threads (load average 75, up to 118):
+18 of 18 runs passed. They had also passed once beside two builds.
+
+**The missions the review could not reach.** Two scenarios of the review's
+kind on the fixed engine, for Zero Hour's and Generals' USA, GLA and China.
+The first, in mission 1 and 2: a save during the opening scene and one in
+play, loaded, the picture and the state compared. The second goes through
+the campaign to its last mission: each mission won, its own save loaded from
+the main menu, a save made in play and loaded with the logic CRC of every
+later frame compared, orders given, CONTINUE (5 missions each in Zero Hour, 7 in Generals).
+Nothing is wrong with a save or a load there. Three differences, all looked
+into: the picture after a load within a minute of Zero Hour's USA01 and
+Generals' USA01 opening scenes is a few pixels off (the camera's pitch, which
+no save has); Zero Hour's USA02 offers a battleship as its first unit, which
+does not move; and some Zero Hour missions started from their save have other
+logic CRCs than the same mission reached by CONTINUE (USA 3 to 5, GLA 5,
+China 2 and 5, from the first frames or the 25th). The words behind the CRCs
+(`RTS_CRC_DUMP_*`, five of the six missions) differ only in the running
+numbers of the AI's groups, one higher after the menus, whose selection
+messages make a group more; every object, its place and the picture are the
+same at frame 60. The code is the original's.
+
+**Not changed, the original's behaviour**: as listed in batch 48, less the
+scorch marks. Which of its four pictures a mark made after the load is drawn
+with is the client's random choice, as before.
+
+**Results.**
+`ctest_matrix.sh -j 4`, no skips and no failures: -O2 with `--long`
+272 of 272, Clang with ASan 254 of 254, the default tree 105 of 105. Windows
+text (`windows_epp_hash.py`, base da0d31d68): 2035 units in each of the debug
+and release trees, 0 differ.
+
+**Open.**
+- A compressed `.map` file cut short makes the engine write past a buffer as
+  it reads it (seen in the mutant above: glibc's heap check, under
+  `CachedFileInputStream::open`): a damaged map of the user's own can still
+  crash the game. Shared code, not looked into.
+- The issues to report upstream: the endless draw for a halted game, the
+  loaded train's ring, and batch 48's save that no load accepts.
+- Not tried: a real display, a real full disk, a stalled network game, the
+  Challenge campaign.
 
 ## What has NOT been verified (be honest about this)
 

@@ -6,6 +6,7 @@
 #include "damaged_files.h"
 
 #include "Compression.h"
+#include "Common/Energy.h"
 #include "Common/FileSystem.h"
 #include "Common/file.h"
 #include "Common/GameEngine.h"
@@ -15,20 +16,36 @@
 #include "Common/LocalFileSystem.h"
 #include "Common/MapReaderWriterInfo.h"
 #include "Common/MessageStream.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/Radar.h"
 #include "Common/RandomValue.h"
 #include "Common/Recorder.h"
 #include "Common/ReplaySimulation.h"
+#include "Common/Team.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameClient/Drawable.h"
 #include "GameClient/GameText.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/Line2D.h"
 #include "GameClient/MapUtil.h"
+#include "GameLogic/AIPathfind.h"
+#include "GameLogic/AIPlayer.h"
+#include "GameLogic/CaveSystem.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/Scripts.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameNetwork/GameInfo.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -615,6 +632,8 @@ const char kInjected[] = "MapCacheLineOfTheMaps";
 
 /// One value of the map's that a reader must check, and what must come of the
 /// map. Every native check on a map has a case here that fails without it.
+/// What the Windows game plays is played (batch 50b), and gives the game it
+/// gives there: gameCrc.
 enum class Map
 {
 	plays,	///< still a map
@@ -667,12 +686,12 @@ const std::vector<Aimed> &aimedCases()
 		} },
 		{ "a weather past the last", Map::plays, word("WorldInfo", 0, 6, 1000) },
 		{ "a weather of -1", Map::plays, word("WorldInfo", 0, 6, 0xFFFFFFFFu) },
-		{ "no play area", Map::unlisted, [](std::string &map) {
+		{ "no play area", Map::plays, [](std::string &map) {
 			editChunk(map, "HeightMapData", 0, [](std::string &data) { set32(data, 12, 0); data.erase(16, 8); });
 		} },
 		{ "2^29 play areas", Map::unlisted, word("HeightMapData", 0, 12, 0x20000000u) },
-		{ "a play area of no size", Map::refused, word("HeightMapData", 0, 16, 0) },
-		{ "a play area of 2^31", Map::refused, word("HeightMapData", 0, 16, kMost) },
+		{ "a play area of no size", Map::plays, word("HeightMapData", 0, 16, 0) },
+		{ "a play area of 2^31", Map::unlisted, word("HeightMapData", 0, 16, kMost) },
 		{ "a width of 2^31", Map::unlisted, word("HeightMapData", 0, 0, kMost) },
 		{ "a height of 0", Map::unlisted, word("HeightMapData", 0, 4, 0) },
 		{ "a border as wide as the map", Map::unlisted, word("HeightMapData", 0, 8, 8) },
@@ -692,7 +711,7 @@ const std::vector<Aimed> &aimedCases()
 			map.erase(data - 10, size + 10);
 			map += heights;
 		} },
-		{ "blend tiles twice", Map::refused, [](std::string &map) {
+		{ "blend tiles twice", Map::plays, [](std::string &map) {
 			size_t data = 0;
 			uint32_t size = 0;
 			if (findChunk(map, "BlendTileData", 0, data, size))
@@ -729,19 +748,19 @@ const std::vector<Aimed> &aimedCases()
 				data.insert(kTexture + 4, std::string(18 * 298, '\0'));
 			});
 		} },
-		{ "a texture class past the last tile", Map::refused, word("BlendTileData", 0, kTexture + 4, 2000) },
-		{ "a texture class before the first tile", Map::refused, word("BlendTileData", 0, kTexture + 4, 0xFFFFFF00u) },
-		{ "a texture class of 2^31 tiles", Map::refused, word("BlendTileData", 0, kTexture + 8, kMost) },
+		{ "a texture class past the last tile", Map::plays, word("BlendTileData", 0, kTexture + 4, 2000) },
+		{ "a texture class before the first tile", Map::plays, word("BlendTileData", 0, kTexture + 4, 0xFFFFFF00u) },
+		{ "a texture class of 2^31 tiles", Map::plays, word("BlendTileData", 0, kTexture + 8, kMost) },
 		{ "more edge classes than there is room for", Map::refused, [](std::string &map) {
 			editChunk(map, "BlendTileData", 0, [](std::string &data) { set32(data, data.size() - 4, 300); data.append(14 * 300, '\0'); });
 		} },
-		{ "an edge class past the last tile", Map::refused, [](std::string &map) {
+		{ "an edge class past the last tile", Map::plays, [](std::string &map) {
 			editChunk(map, "BlendTileData", 0, [](std::string &data) {
 				set32(data, data.size() - 4, 1);
 				data += words({ 2000, 1, 1 }) + std::string("\0\0", 2);
 			});
 		} },
-		{ "a blend of an edge class there is not", Map::refused, [=](std::string &map) {
+		{ "a blend of an edge class there is not", Map::plays, [=](std::string &map) {
 			editChunk(map, "BlendTileData", 0, [=](std::string &data) {
 				set32(data, kBlends, 2);
 				data += words({ 0 }) + std::string(6, '\0') + words({ 1000, 0x7ADA0000u });
@@ -751,7 +770,12 @@ const std::vector<Aimed> &aimedCases()
 		{ "a start position nowhere", Map::plays, word("Object", 4, 4, kNaN) },
 		{ "an object at 1e30", Map::plays, word("Object", 1, 0, kHuge) },
 		{ "an object's angle of 1e30", Map::plays, word("Object", 0, 12, kHuge) },
-		{ "a building to build nowhere", Map::refused, [](std::string &map) {
+		{ "an object's angle of 1e8", Map::plays, word("Object", 0, 12, 0x4CBEBC20u) },
+		{ "an object's angle that is no number", Map::plays, word("Object", 0, 12, kNaN) },
+		{ "an object at 2e7", Map::plays, word("Object", 1, 0, 0x4B989680u) },
+		{ "an object 1e9 high", Map::plays, word("Object", 1, 8, 0x4E6E6B28u) },
+		{ "an object at no height", Map::plays, word("Object", 1, 8, kNaN) },
+		{ "a building to build nowhere", Map::plays, [](std::string &map) {
 			editChunk(map, "SidesList", 0, [](std::string &data) {
 				const size_t at = afterSide(data, 1);
 				set32(data, at, 1);
@@ -760,27 +784,39 @@ const std::vector<Aimed> &aimedCases()
 			});
 		} },
 		{ "a trigger area of 2^31 points", Map::refused, word("PolygonTriggers", 0, 28, kMost) },
-		{ "a trigger area of -2 points", Map::refused, word("PolygonTriggers", 0, 28, 0xFFFFFFFEu) },
-		{ "a river from a point there is not", Map::refused, [](std::string &map) {
+		{ "a trigger area of -2 points", Map::plays, [](std::string &map) {
+			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { set32(data, 105, 0xFFFFFFFEu); data.resize(109); });
+		} },
+		{ "a river from a point there is not", Map::plays, [](std::string &map) {
 			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data[23] = 1; set32(data, 24, 1000000); });
 		} },
-		{ "a trigger's point at 2^31", Map::refused, word("PolygonTriggers", 0, 32, kMost) },
+		{ "a trigger's point at 2e7", Map::plays, word("PolygonTriggers", 0, 32, 20000000) },
+		{ "a trigger's point at -2^31", Map::plays, word("PolygonTriggers", 0, 36, 0x80000000u) },
+		{ "a trigger's point 2^31 high", Map::plays, word("PolygonTriggers", 0, 40, kMost) },
+		{ "a trigger's point at 2^31", Map::plays, word("PolygonTriggers", 0, 32, kMost) },
 		{ "a water area of no point", Map::plays, [](std::string &map) {
 			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { set32(data, 105, 0); data.resize(109); });
 		} },
 		{ "no hour at all", Map::plays, word("GlobalLighting", 0, 0, 0) },
-		{ "an hour past the day", Map::refused, word("GlobalLighting", 0, 0, 1000) },
-		{ "an hour of -2", Map::refused, word("GlobalLighting", 0, 0, 0xFFFFFFFEu) },
-		{ "a chunk larger than the file", Map::unlisted, [](std::string &map) {
+		{ "an hour past the day", Map::plays, word("GlobalLighting", 0, 0, 1000) },
+		{ "an hour of -2", Map::plays, word("GlobalLighting", 0, 0, 0xFFFFFFFEu) },
+		{ "a chunk larger than the file", Map::plays, [](std::string &map) {
 			size_t data = 0;
 			uint32_t size = 0;
 			if (findChunk(map, "PolygonTriggers", 0, data, size))
 				set32(map, data - 4, 0x7FFFFFF0u);
 		} },
+		{ "a chunk of size -2^31", Map::plays, [](std::string &map) {
+			size_t data = 0;
+			uint32_t size = 0;
+			if (findChunk(map, "PolygonTriggers", 0, data, size))
+				set32(map, data, 0), set32(map, data - 4, 0x80000002u); // (no trigger: what is in it is read as chunks)
+		} },
 		{ "a table of names that ends in its count", Map::unlisted, [](std::string &map) { map.resize(6); } },
 		{ "a table of 2^31 names", Map::unlisted, [](std::string &map) { set32(map, 4, kMost); } },
 		{ "a table of names that ends in a name", Map::unlisted, [](std::string &map) { map.resize(12); } },
 		{ "a table of names that ends in a number", Map::unlisted, [](std::string &map) { map.resize(8 + 1 + 13 + 2); } },
+		{ "a text after the last chunk", Map::plays, [](std::string &map) { map += "made with a tool of the map's author's, not World Builder\r\n"; } },
 		{ "half a chunk's header at the end", Map::plays, [](std::string &map) { map += std::string("\1\0\0\0\1\0\1", 7); } },
 		{ "a file that ends in a number", Map::refused, cut("PolygonTriggers", 2) },
 		{ "a file that ends in a text's length", Map::refused, cut("PolygonTriggers", 5) },
@@ -799,7 +835,7 @@ const std::vector<Aimed> &aimedCases()
 	return cases;
 }
 
-Map startMap(const AsciiString &path, Counts &counts)
+Map startMap(const AsciiString &path, Counts &counts, UnsignedInt *crc = nullptr)
 {
 	AsciiString key = path;
 	key.toLower();
@@ -807,17 +843,73 @@ Map startMap(const AsciiString &path, Counts &counts)
 	TheMapCache->updateCache();
 	const bool listed = TheMapCache->findMap(path) != nullptr;
 	counts.listed += listed;
-	if (const MapMetaData *md = TheMapCache->findMap(path))
-		for (const auto &waypoint : md->m_waypoints)
-			if (!(std::fabs(waypoint.second.x) < 1e7f && std::fabs(waypoint.second.y) < 1e7f))
-				fail("a map in the list with a start position nowhere");
 	// What the map screens do with a map in the list.
 	isValidMap(path, TRUE);
 	getMapPreviewImage(path);
-	const bool played = startGame(path, kFrames);
+	const bool played = startGame(path, kFrames, crc);
 	++(played ? counts.played : counts.refused);
 	leaveGame();
 	return played ? Map::plays : listed ? Map::refused : Map::unlisted;
+}
+
+/// The logic CRC after kFrames updates (Zero Hour's and Generals') of the maps
+/// that give another game than the undamaged one. They are those of the engine
+/// before batch 50's checks (eff1bcdaa), which is as long as it plays them
+/// the Windows game's; the last three are not its:
+///  - an object at no height is left out by VC6's compares, not by native ones
+///    (batch 50b's maps played by a VC6 build);
+///  - an angle of 1e30 hangs both games;
+///  - a radius of 500000 wants more cells than there is memory for.
+struct GameCrc
+{
+	const char *what;
+	UnsignedInt zeroHour, generals;
+};
+const char kOwnMapIni[] = "a map.ini of the map's";
+const GameCrc kGameCrcs[] = {
+	{ "no play area", 0xD5451686, 0xEA220BC3 },
+	{ "a play area of no size", 0xF4282B2C, 0x95F62A68 },
+	{ "an object nowhere", 0xC923D506, 0x46C02ABB },
+	{ "an object at 1e30", 0x9E68F011, 0x305181DA },
+	{ "an object's angle of 1e8", 0x05F20D74, 0xC060DC97 },
+	{ "an object at 2e7", 0x3AB55968, 0x69E33382 },
+	{ "an object 1e9 high", 0x289D36A6, 0x06AC6D09 },
+	{ kOwnMapIni, 0xF8DBF175, 0x27A6EB6D },
+	{ "an object at no height", 0x289D36A6, 0x06AC6D09 },
+	{ "an object's angle of 1e30", 0x1750760E, 0xA220EDD3 },
+	{ "a radius of 500000", 0x67331B9B, 0xF53BFD7C },
+};
+
+/// Whether the game of the map WHAT, played to CRC, is the one it should be.
+/// RTS_DAMAGED_CRCS=1 prints the CRCs.
+void checkGame(const char *what, UnsignedInt crc)
+{
+	static UnsignedInt undamaged = 0;
+	if (std::getenv("RTS_DAMAGED_CRCS"))
+		std::printf("damaged: crc: %s: 0x%08X\n", s_case, crc);
+	UnsignedInt expected = 0;
+	for (const GameCrc &game : kGameCrcs)
+		if (std::strcmp(game.what, what) == 0)
+#if RTS_GENERALS
+			expected = game.generals;
+#else
+			expected = game.zeroHour;
+#endif
+	if (expected == 0)
+	{
+		if (undamaged == 0)
+		{
+			writeUserFile(userMapFile("Damaged.map"), s_makeMap(ScriptsWriter()));
+			startGame(userMapFile("Damaged.map"), kFrames, &undamaged);
+			leaveGame();
+		}
+		expected = undamaged;
+	}
+	if (crc == expected)
+		return;
+	char text[96];
+	std::snprintf(text, sizeof(text), "its logic CRC is 0x%08X, not 0x%08X", crc, expected);
+	fail(text);
 }
 
 void runAimedCase(int n, Counts &counts)
@@ -830,11 +922,18 @@ void runAimedCase(int n, Counts &counts)
 	const AsciiString path = userMapFile(map.empty() ? "Missing.map" : "Damaged.map");
 	if (!map.empty())
 		writeUserFile(path, map);
-	const Map got = startMap(path, counts);
+	UnsignedInt crc = 0;
+	const Map got = startMap(path, counts, &crc);
 	if ((got == Map::plays) != (aimed.expected == Map::plays))
 		fail(got == Map::plays ? "a damaged map was played" : "a map was refused");
 	else if (aimed.expected == Map::unlisted && got != Map::unlisted)
 		fail("a map that cannot be read is in the list");
+	else if (got == Map::plays)
+	{
+		checkGame(aimed.what, crc);
+		if (TheMapCache->findMap(path) == nullptr)
+			fail("a map that is played is not in the list");
+	}
 	AsciiString cacheFile = TheMapCache->getUserMapDir();
 	cacheFile.concat("\\MapCache.ini");
 	if (readGameFile(cacheFile).find(kInjected) != std::string::npos)
@@ -889,9 +988,9 @@ void runGoodCase(int n, Counts &counts)
 	endCase();
 }
 
-int playCase(Counts &counts, const AsciiString &path)
+bool playCase(Counts &counts, const AsciiString &path, UnsignedInt *crc = nullptr)
 {
-	const bool played = startGame(path, kFrames);
+	const bool played = startGame(path, kFrames, crc);
 	++(played ? counts.played : counts.refused);
 	return played;
 }
@@ -1032,21 +1131,25 @@ struct AimedCall
 const int kOwn = -1000;
 const AimedCall kAimedCalls[] = {
 	{ "a condition of 200 parameters", false, "Condition", 0, Condition::FLAG, 200, Parameter::INT, 0 },
-	{ "a condition of -1 parameters", false, "Condition", 0, Condition::FLAG, -1, Parameter::INT, 0 },
+	{ "a condition of -1 parameters", true, "Condition", 0, Condition::FLAG, -1, Parameter::INT, 0 },
 	{ "an action of 200 parameters", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 200, Parameter::INT, 0 },
 	{ "a false outcome's action of 200 parameters", false, "ScriptActionFalse", 0, ScriptAction::SET_FLAG, 200, Parameter::INT, 0 },
 	{ "an old condition with no room for one more", false, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 12, Parameter::INT, 0 },
 	{ "an old condition of one parameter", false, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 1, Parameter::INT, 0 },
 	{ "an old condition as it should be", true, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 2, Parameter::INT, 0 },
+	{ "an old condition of three parameters", true, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 3, Parameter::INT, 0 },
+	{ "an old condition of four parameters", true, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 4, Parameter::INT, 0 },
 	{ "a kind of object past the last", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::KIND_OF_PARAM, 10000000 },
 	{ "a kind of object of -100000", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::KIND_OF_PARAM, -100000 },
-	{ "a place of 1e30", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::COORD3D, int32_t(kHuge) },
+	{ "a place of 1e30", true, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::COORD3D, int32_t(kHuge) },
+	{ "a place that is no number", true, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::COORD3D, int32_t(kNaN) },
 #if !RTS_GENERALS
 	{ "a camera shake at a waypoint there is not", true, "ScriptAction", 0, ScriptAction::CAMERA_ADD_SHAKER_AT, kOwn, Parameter::INT, 0 },
 #endif
 	{ "a condition without its parameters", true, "Condition", 0, Condition::COUNTER, 0, Parameter::INT, 0 },
 	{ "an action without its parameters", true, "ScriptAction", 0, ScriptAction::CREATE_OBJECT, 0, Parameter::INT, 0 },
 	{ "a false outcome's action without its parameters", true, "ScriptActionFalse", 0, ScriptAction::CREATE_OBJECT, 0, Parameter::INT, 0 },
+	{ "a condition of more parameters than it takes", true, "Condition", 0, Condition::FLAG, 12, Parameter::INT, 0 },
 	{ "an action of more parameters than it takes", true, "ScriptAction", 0, ScriptAction::SET_FLAG, 12, Parameter::INT, 0 },
 };
 const int kAimedCallCount = int(sizeof(kAimedCalls) / sizeof(kAimedCalls[0]));
@@ -1098,10 +1201,255 @@ void runAimedCall(int n, Counts &counts)
 	beginCase("scripts " + std::to_string(n) + ": " + aimed.what);
 	const AsciiString path = userMapFile("Damaged.map");
 	writeUserFile(path, map);
-	if (bool(playCase(counts, path)) != aimed.plays)
+	UnsignedInt crc = 0;
+	const bool played = playCase(counts, path, &crc);
+	if (played != aimed.plays)
 		fail(aimed.plays ? "a map was refused" : "a damaged map was played");
 	leaveGame();
+	if (played && aimed.plays)
+		checkGame(aimed.what, crc);
 	endCase();
+}
+
+/// MAP cut short, and the sizes with it, AT bytes into the data of CHUNK.
+void endIn(std::string &map, const char *chunk, size_t at, const std::vector<const char *> &parents = {})
+{
+	size_t data = 0;
+	uint32_t size = 0;
+	if (!findChunk(map, chunk, 0, data, size))
+	{
+		fail("the synthetic map has no such chunk");
+		return;
+	}
+	map.resize(data + size);
+	editChunk(map, chunk, 0, [=](std::string &d) { d.resize(at); }, parents);
+}
+
+/// Maps with scripts that the file ends after (batch 50b): what was read is
+/// freed, and not the next map's.
+void runScriptFiles(Counts &counts)
+{
+	const AsciiString path = userMapFile("Damaged.map");
+	const auto refused = [&](const char *what, const std::string &map) {
+		beginCase(std::string("scripts: ") + what);
+		writeUserFile(path, map);
+		if (playCase(counts, path))
+			fail("a damaged map was played");
+		leaveGame();
+		endCase();
+	};
+	std::string map = s_makeMap([](ChunkWriter &w) { simpleScripts(w); });
+	endIn(map, "ScriptAction", (kCallNames ? 12 : 8) + 4 + 2);
+	refused("a file that ends in a parameter's number", map);
+
+	// This one's script makes an object, so a game with it is another.
+	map = s_makeMap([](ChunkWriter &w) {
+		Random r(1);
+		openScript(w, "NativeScript0", false, 0);
+		conditionTrue(w, r);
+		w.openChunk("ScriptAction", kActionVersion);
+		w.i32(ScriptAction::CREATE_OBJECT);
+		if (kCallNames)
+			w.nameKey("CREATE_OBJECT");
+		w.i32(4);
+		w.i32(Parameter::OBJECT_TYPE), w.i32(0), w.real(0), w.string("NativeTestObject");
+		w.i32(Parameter::TEAM), w.i32(0), w.real(0), w.string("teamThePlayer");
+		w.i32(Parameter::COORD3D), w.real(50), w.real(50), w.real(0);
+		w.i32(Parameter::ANGLE), w.i32(0), w.real(0), w.string("");
+		w.closeChunk();
+		w.closeChunk();
+	});
+	std::string ends = map;
+	endIn(ends, "GlobalLighting", 10);
+	refused("a file with scripts that ends in the light", ends);
+	// The scripts are read, and the file ends in others before their sides have them.
+	size_t listsAt = 0, sidesAt = 0;
+	uint32_t listsSize = 0, sidesSize = 0;
+	if (findChunk(map, "PlayerScriptsList", 0, listsAt, listsSize))
+	{
+		const std::string lists = map.substr(listsAt - 10, 10 + listsSize);
+		editChunk(map, "SidesList", 0, [&](std::string &data) { data += lists; });
+	}
+	if (findChunk(map, "SidesList", 0, sidesAt, sidesSize))
+		map.resize(sidesAt + sidesSize - 5);
+	refused("a file with scripts twice that ends in the second", map);
+
+	map = s_makeMap(ScriptsWriter());
+	size_t sides = 0, scripts = 0;
+	uint32_t size = 0;
+	if (!findChunk(map, "SidesList", 0, sides, size) || !findChunk(map, "PlayerScriptsList", 0, scripts, size))
+		fail("the synthetic map has no such chunk");
+	editChunk(map, "SidesList", 0, [=](std::string &data) { data.resize(scripts - 10 - sides); });
+	beginCase("scripts: a map without any, after one");
+	writeUserFile(path, map);
+	UnsignedInt crc = 0;
+	const bool played = playCase(counts, path, &crc);
+	leaveGame();
+	if (!played)
+		fail("a map was refused");
+	else
+		checkGame("", crc);
+	endCase();
+}
+
+// Pathfinder::worldToGrid, as newestMessage.
+void gridOf(Pathfinder &pathfinder, const Coord3D *place, ICoord2D *cell);
+template <auto WorldToGrid> struct GridAccess
+{
+	friend void gridOf(Pathfinder &pathfinder, const Coord3D *place, ICoord2D *cell) { (pathfinder.*WorldToGrid)(place, cell); }
+};
+template struct GridAccess<&Pathfinder::worldToGrid>;
+
+/// Places far off the map and none at all, given to what takes one in a running
+/// game (batch 50b): no cell or the one whose number the Windows game's
+/// conversions and sums wrap to, and no undefined result (UBSan).
+void runPlaceChecks(const AsciiString &map)
+{
+	if (!startGame(map, kFrames))
+	{
+		fail("no game for the places");
+		return;
+	}
+	beginCase("places: cells");
+	// 2^32 cells off: the conversion to an Int keeps the low 32 bits.
+	const Coord3D wrapped = { 10.0f * 4294967296.0f, -20.0f * 4294967296.0f, 0.0f };
+	ICoord2D cell = { 1, 1 };
+	gridOf(*TheAI->pathfinder(), &wrapped, &cell);
+	if (cell.x != 0 || cell.y != 0)
+		fail("not the cell that VC6's conversion gives");
+	const float far[] = { 2e7f, -2e7f, 21474836.0f, 3e9f, -3e9f, 1e30f, -1e30f, HUGE_VALF };
+	for (const float x : far)
+	{
+		const Coord3D place = { x, -x, 0.0f };
+		ICoord2D radar;
+		TheRadar->worldToRadar(&place, &radar);
+		if (radar.x < 0 || radar.x >= RADAR_CELL_WIDTH || radar.y < 0 || radar.y >= RADAR_CELL_HEIGHT)
+			fail("a place off the radar");
+		for (const float radius : { 0.0f, 50.0f, 400.0f })
+		{
+			ThePartitionManager->doShroudReveal(x, x, radius, PlayerMaskType(1));
+			ThePartitionManager->undoShroudReveal(x, x, radius, PlayerMaskType(1));
+			ThePartitionManager->doThreatAffect(x, 50.0f, radius, 1, PlayerMaskType(1));
+			ThePartitionManager->undoThreatAffect(x, 50.0f, radius, 1, PlayerMaskType(1));
+		}
+	}
+	endCase();
+
+	beginCase("places: an object's");
+	Object *const object = TheGameLogic->getFirstObject();
+	const Coord3D before = *object->getPosition();
+	for (const float x : far)
+	{
+		const Coord3D place = { x, 50.0f, 0.0f };
+		object->setPosition(&place);
+		if (!object->isOffMap())
+			fail("an object far off the map is on it");
+	}
+	object->setPosition(&before);
+	endCase();
+
+	beginCase("places: the pathfinder's");
+	Pathfinder &pathfinder = *TheAI->pathfinder();
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		const Coord3D was = *obj->getPosition();
+		for (const float x : far)
+		{
+			Coord3D place = { x, -x, 0.0f };
+			obj->setPosition(&place);
+			pathfinder.createAWallFromMyFootprint(obj);
+			pathfinder.removeWallFromMyFootprint(obj);
+			if (obj->getAIUpdateInterface() == nullptr)
+				continue;
+			pathfinder.updateAircraftGoal(obj, &place);
+			pathfinder.removeGoal(obj);
+			pathfinder.updateGoal(obj, &place, LAYER_GROUND);
+			pathfinder.removeGoal(obj);
+			pathfinder.updatePos(obj, &place);
+			pathfinder.adjustDestination(obj, obj->getAIUpdateInterface()->getLocomotorSet(), &place);
+		}
+		obj->setPosition(&was);
+		if (obj->getAIUpdateInterface())
+			pathfinder.updatePos(obj, &was);
+	}
+	for (const Int cellAt : { INT_MIN, 2147483520 }) // the last cell a Real gives
+		pathfinder.clearCellForDiameter(FALSE, cellAt, cellAt, LAYER_GROUND, 3);
+	endCase();
+
+	beginCase("places: an object's that are none");
+	// VC6's "less than" is true of what is no number: within the map (and gone
+	// with the next update, as anywhere else).
+	const Coord3D none = { std::nanf(""), before.y + 20.0f, 0.0f };
+	object->setPosition(&none);
+	if (object->isOffMap())
+		fail("an object nowhere is off the map, which VC6's compares do not say");
+	endCase();
+
+	beginCase("places: an object larger than the cells' numbers");
+	const GeometryInfo geometry = object->getGeometryInfo();
+	GeometryInfo huge = geometry;
+	huge.set(GEOMETRY_CYLINDER, FALSE, 10.0f, 4.0e6f, 4.0e6f);
+	object->setPosition(&before);
+	object->setGeometryInfo(huge);
+	object->setGeometryInfo(geometry);
+	endCase();
+
+	beginCase("places: a move from one");
+	std::vector<ObjectID> movers;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		if (obj->getAIUpdateInterface())
+			movers.push_back(obj->getID());
+	if (movers.empty())
+		fail("nothing moves");
+	for (const float x : far)
+		for (const ObjectID id : movers)
+			for (int order = 0; order < 2; ++order)
+				if (Object *const obj = TheGameLogic->findObjectByID(id))
+				{
+					const Coord3D place = { x, 50.0f, 0.0f }, push = { 0.1f, 0.0f, 0.0f };
+					obj->setPosition(&place);
+					if (obj->getPhysics())
+						obj->getPhysics()->applyMotiveForce(&push);
+					obj->getAIUpdateInterface()->aiMoveToPosition(&before, CMD_FROM_AI);
+					TheGameEngine->update(); // may end it; the second order finds it moving
+				}
+	endCase();
+
+	beginCase("places: a trigger area's");
+	PolygonTrigger *const area = newInstance(PolygonTrigger)(4);
+	if (area->getPoint(0) == nullptr || area->getPoint(0)->x != 0)
+		fail("an area without points has no first one");
+	for (const ICoord3D &point : { ICoord3D{ -2147483647, -2147483647, 0 }, ICoord3D{ 2147483647, 0, 0 }, ICoord3D{ 0, 2147483647, 0 } })
+		area->addPoint(point);
+	Coord3D center;
+	area->getCenterPoint(&center);
+	// The width wraps to -2, the sums to 0: half of each, and the radius is of those.
+	if (center.x != 0.0f || center.y != 0.0f || area->getRadius() != std::sqrt(1.0f + 0.0f))
+		fail("an area from end to end is not what the wrapped numbers give");
+	ICoord3D point = { 1000000, 1000000, 0 };
+	area->pointInTrigger(point);
+	deleteInstance(area);
+	PolygonTrigger *const corner = newInstance(PolygonTrigger)(4);
+	for (int i = 0; i < 3; ++i)
+		corner->addPoint(ICoord3D{ 2147483647, 2147483647, 0 });
+	corner->getCenterPoint(&center);
+	// The bounds begin at 0x7ffff0 (updateBounds).
+	const Real wrappedCenter = Int(0x7ffff0u + 0x7fffffffu) / 2.0f;
+	if (center.x != wrappedCenter || center.y != wrappedCenter)
+		fail("a far area's center is not what the wrapped sums give");
+	deleteInstance(corner);
+	endCase();
+
+	beginCase("places: a line's");
+	IRegion2D window = { { 0, 0 }, { 100, 100 } };
+	for (const Int x : { 2147483647, -2147483647 - 1, 1500000000, -1500000000 })
+		for (const Int y : { 50, 2147483647, -2147483647 - 1 })
+		{
+			ICoord2D from = { 50, 50 }, to = { x, y }, clippedFrom, clippedTo;
+			ClipLine2D(&from, &to, &clippedFrom, &clippedTo, &window);
+		}
+	endCase();
+	leaveGame();
 }
 
 void runScriptsCase(Random &r, int n, Counts &counts)
@@ -1225,13 +1573,24 @@ void runIniCase(Random &r, int n, Counts &counts)
 	else
 		map = plainMap(r);
 	// The first synthetic cases are fixed ones: a map.ini as it should be (the
-	// next game must not keep its locomotor), one whose object has an AI and no
-	// body, one whose object is larger than any map; then texts.
-	const int fixed = s_retail || n > 9 ? -1 : n;
+	// next game must not keep its locomotor), one with an object, not on the
+	// map, that has an AI and no body, one whose object is larger than any map;
+	// then texts.
+	const int fixed = s_retail || n > 12 ? -1 : n;
+	UnsignedInt crc = 0;
 	if (fixed == 0)
 		what += "as it should be";
 	else if (fixed == 1)
-		ini += "Object NativeNoBody\r\n  Behavior = AIUpdateInterface ModuleTag_01\r\n  End\r\nEnd\r\n", what += "an AI and no body";
+		ini += "Object NativeNoBody\r\n  AddModule\r\n    Behavior = AIUpdateInterface ModuleTag_01\r\n    End\r\n  End\r\nEnd\r\n", what += "an AI and no body";
+	// One that is on the map ends the Windows game: no CRC to compare with.
+	else if (fixed == 11)
+	{
+		ini += "Object NativeBodylessAI\r\n  AddModule\r\n    Behavior = AIUpdateInterface ModuleTag_01\r\n    End\r\n  End\r\nEnd\r\n", what += "an AI and no body on the map";
+		const std::string name = "NativeTestObject";
+		map = s_makeMap(ScriptsWriter());
+		const size_t object = map.rfind(name);
+		map.replace(object, name.size(), "NativeBodylessAI");
+	}
 	else if (fixed == 2)
 		ini += "Object NativeTestObject\r\n  GeometryMajorRadius = 500000.0\r\nEnd\r\n", what += "a radius of 500000";
 	// A map.str's ends: inside a text, inside a wave's name, a name longer than
@@ -1243,13 +1602,13 @@ void runIniCase(Random &r, int n, Counts &counts)
 	else if (fixed == 5)
 		str = "MAP:Hello\r\n\"Welcome\r\nto you\" " + std::string(200000, 'W') + "\r\nEND\r\n", what += "a wave's name of 200000 characters";
 	// A cave's number, which a list is made as long as: the map.ini's, a script's.
-	else if (fixed == 8 || fixed == 9)
+	else if ((fixed >= 8 && fixed <= 10) || fixed == 12)
 	{
 		ini = "Object NativeTestObject\r\n  AddModule\r\n    Behavior = CaveContain ModuleTag_Cave\r\n      CaveIndex = ";
-		ini += std::string(fixed == 8 ? "90000000" : "1") + "\r\n    End\r\n  End\r\nEnd\r\n";
-		what += fixed == 8 ? "a cave of number 90000000" : "a script gives a cave the number 90000000";
-		if (fixed == 9)
-			map = s_makeMap([&r](ChunkWriter &w) {
+		ini += std::string(fixed == 8 ? "90000000" : fixed == 10 ? "70000" : "1") + "\r\n    End\r\n  End\r\nEnd\r\n";
+		what += fixed == 8 ? "a cave of number 90000000" : fixed == 10 ? "a cave of number 70000" : "a script gives a cave the number " + std::string(fixed == 9 ? "90000000" : "70000");
+		if (fixed == 9 || fixed == 12)
+			map = s_makeMap([&r, fixed](ChunkWriter &w) {
 				openScript(w, "NativeScript0", false, 0);
 				conditionTrue(w, r);
 				w.openChunk("ScriptAction", kActionVersion);
@@ -1258,7 +1617,7 @@ void runIniCase(Random &r, int n, Counts &counts)
 					w.nameKey("SET_CAVE_INDEX");
 				w.i32(2);
 				w.i32(Parameter::UNIT), w.i32(0), w.real(0), w.string("NativeUnit");
-				w.i32(Parameter::INT), w.i32(90000000), w.real(0), w.string("");
+				w.i32(Parameter::INT), w.i32(fixed == 9 ? 90000000 : 70000), w.real(0), w.string("");
 				w.closeChunk();
 				w.closeChunk();
 			});
@@ -1287,10 +1646,11 @@ void runIniCase(Random &r, int n, Counts &counts)
 	key.toLower();
 	TheMapCache->erase(key);
 	TheMapCache->updateCache();
-	const bool played = playCase(counts, path);
-	const bool refused = fixed == 1 || fixed == 2;
-	if (fixed >= 0 && played == refused)
-		fail(refused ? "a game with this map.ini was played" : "the game was not played");
+	const bool played = playCase(counts, path, &crc);
+	if (fixed >= 0 && !played)
+		fail("the game was not played");
+	if ((fixed == 10 || fixed == 12) && played && TheCaveSystem->getTunnelTrackerForCaveIndex(70000) == nullptr)
+		fail("the cave of number 70000 is another's");
 	if (played)
 	{
 		// The map's texts, as its scripts show them.
@@ -1315,6 +1675,8 @@ void runIniCase(Random &r, int n, Counts &counts)
 		}
 	}
 	leaveGame();
+	if (fixed >= 0 && fixed != 11 && played)
+		checkGame(fixed == 2 ? "a radius of 500000" : fixed < 8 ? kOwnMapIni : "a cave", crc);
 	writeUserFile(userMapFile("map.ini"), std::string("; none\r\n"));
 	writeUserFile(userMapFile("map.str"), std::string("// none\r\n"));
 	endCase();
@@ -1499,7 +1861,7 @@ const AimedReplay kAimedReplays[] = {
 	{ "as it was recorded", 0, [](std::string &) {} },
 	{ "of a map there is not", 1, [](std::string &rep) { replaceText(rep, "maps/good;", "maps/nowhere;"); } },
 	{ "a CRC every 0 frames", 1, [](std::string &rep) { replaceText(rep, ";C=100;", ";C=0;"); } },
-	{ "a CRC every -1 frames", 1, [](std::string &rep) { replaceText(rep, ";C=100;", ";C=-1;"); } },
+	{ "a CRC every -1 frames", 0, [](std::string &rep) { replaceText(rep, ";C=100;", ";C=-1;"); } },
 	{ "options of 5000 characters", 1, [](std::string &rep) { replaceText(rep, "maps/good;", "maps/good" + std::string(5000, 'x') + ";"); } },
 	{ "yes and no as 2 and 255", 0, [](std::string &rep) { rep[18] = 2, rep[19] = char(255); for (int i = 20; i < 28; ++i) rep[i] = char(i); } },
 	{ "no commands", 1, [](std::string &rep) { rep.resize(s_replayBody); } },
@@ -1705,6 +2067,57 @@ ScriptPlaces scriptPlaces(const std::string &save)
 	return places;
 }
 
+/// Objects of the saved game: two on the radar, two with drawables of other
+/// templates, two of other teams. The synthetic game has none on the radar: two
+/// become car bombs, which are.
+struct SavedObjects
+{
+	ObjectID radar[2], drawn[2], team[2];
+} s_savedObjects;
+
+void chooseSavedObjects()
+{
+	s_savedObjects = SavedObjects();
+	Object *drawn = nullptr, *member = nullptr;
+	int radar = 0;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		if (radar < 2 && obj->friend_getRadarData() == nullptr)
+		{
+			obj->setStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_IS_CARBOMB));
+			TheRadar->addObject(obj);
+			s_savedObjects.radar[radar++] = obj->getID();
+		}
+		if (obj->getDrawable() && drawn == nullptr)
+			drawn = obj, s_savedObjects.drawn[0] = obj->getID();
+		else if (obj->getDrawable() && obj->getTemplate() != drawn->getTemplate())
+			s_savedObjects.drawn[1] = obj->getID();
+		if (obj->getTeam() && member == nullptr)
+			member = obj, s_savedObjects.team[0] = obj->getID();
+		else if (obj->getTeam() && obj->getTeam() != member->getTeam())
+			s_savedObjects.team[1] = obj->getID();
+	}
+}
+
+/// Where SAVE's block NAME has ID as IS says (0: nowhere, and the case fails).
+size_t idPlace(const std::string &save, const char *name, ObjectID id, bool (*is)(const std::string &save, size_t at, size_t end))
+{
+	const size_t data = saveBlock(save, name), end = data == std::string::npos ? 0 : data - 1 + get32(save, data - 5);
+	for (size_t at = data; id != INVALID_ID && at + 4 <= end && end <= save.size(); ++at)
+		if (get32(save, at) == id && is(save, at, end))
+			return at;
+	fail("the save has no such object where it should");
+	return 0;
+}
+
+/// Two objects' IDs made one, in one of SAVE's blocks.
+void sameObject(std::string &save, const char *name, const ObjectID (&ids)[2], bool (*is)(const std::string &save, size_t at, size_t end))
+{
+	const size_t place = idPlace(save, name, ids[1], is);
+	if (place != 0 && ids[0] != INVALID_ID)
+		set32(save, place, ids[0]);
+}
+
 /// The first cases: one field of a Windows save changed (nothing in such a save
 /// tells of damage), and whether it still loads.
 struct AimedSave
@@ -1733,7 +2146,77 @@ const AimedSave kAimedSaves[] = {
 		const size_t map = saveBlock(save, "CHUNK_GameStateMap");
 		set32(save, afterText(save, afterText(save, map)) + 4, 0xF0000000u);
 	} },
+	// Each of these left a pointer to what the load's or the game's end frees (batch 50b).
+	{ "an object twice on the radar", false, [](std::string &save) {
+		sameObject(save, "CHUNK_Radar", s_savedObjects.radar, [](const std::string &save, size_t at, size_t) { return save[at - 1] == 1; });
+	} },
+	{ "two drawables of one object", false, [](std::string &save) {
+		sameObject(save, "CHUNK_GameClient", s_savedObjects.drawn, [](const std::string &save, size_t at, size_t end) {
+			const uint32_t size = get32(save, at - 4);	// the drawable's block
+			return size > 100 && size <= end - at;
+		});
+	} },
+	{ "an object in two teams", false, [](std::string &save) {
+		sameObject(save, "CHUNK_TeamFactory", s_savedObjects.team, [](const std::string &, size_t, size_t) { return true; });
+	} },
 };
+
+/// What an engine object's load must not accept: SAVED's bytes, the four at AT
+/// those of VALUE if AT is not 0, loaded into LOADED.
+void checkLoadRefused(const char *what, Snapshot *saved, Snapshot *loaded, long at = 0, uint32_t value = 0)
+{
+	std::snprintf(s_case, sizeof(s_case), "save: %s", what);
+	const std::string file = runFile("snapshot.bin");
+	XferSave save;
+	save.open(AsciiString(file.c_str()));
+	save.xferSnapshot(saved);
+	save.close();
+	if (at != 0)
+		if (FILE *f = std::fopen(file.c_str(), "r+b"))
+		{
+			std::fseek(f, at, SEEK_SET);
+			std::fwrite(&value, 4, 1, f);
+			std::fclose(f);
+		}
+	XferLoad load;
+	load.open(AsciiString(file.c_str()));
+	try
+	{
+		load.xferSnapshot(loaded);
+		fail("it was loaded");
+	}
+	catch (SaveCode)
+	{
+	}
+	catch (XferStatus)
+	{
+	}
+	load.close();
+	std::remove(file.c_str());
+}
+
+/// Names and IDs in a save that are of nothing, which the load took as found
+/// (batch 50b): what used them next read through a null pointer. The synthetic
+/// game has no such orders to save, so the engine's objects are loaded alone.
+void runLoadChecks()
+{
+	s_inCase = true;
+	WorkOrder *const order = newInstance(WorkOrder), *const orderLoaded = newInstance(WorkOrder);
+	checkLoadRefused("an AI's order for nothing", order, orderLoaded);
+	TeamInQueue *const queued = newInstance(TeamInQueue), *const queuedLoaded = newInstance(TeamInQueue);
+	checkLoadRefused("an AI's queued team there is not", queued, queuedLoaded);
+	Script *const script = newInstance(Script);
+	script->setName("NativeNoSuchScript");
+	SequentialScript *const sequence = newInstance(SequentialScript), *const sequenceLoaded = newInstance(SequentialScript);
+	sequence->m_scriptToExecuteSequentially = script;
+	checkLoadRefused("a sequential script there is not", sequence, sequenceLoaded);
+	Energy energy, energyLoaded;
+	energy.init(ThePlayerList->getNthPlayer(0));
+	checkLoadRefused("the power of a player there is not", &energy, &energyLoaded, 1, 77);
+	for (MemoryPoolObject *made : std::initializer_list<MemoryPoolObject *>{ order, orderLoaded, queued, queuedLoaded, sequence, sequenceLoaded, script })
+		deleteInstance(made);
+	s_inCase = false;
+}
 
 void runAimedSave(int n, Counts &counts)
 {
@@ -1799,6 +2282,7 @@ bool makeSave(const AsciiString &map)
 		++s_failures;
 		return false;
 	}
+	chooseSavedObjects();
 	const SaveResult result = TheGameState->saveGame(AsciiString("good.sav"), UnicodeString(L"damaged files"), SAVE_FILE_TYPE_NORMAL);
 	leaveGame();
 	s_save = result.saveCode == SC_OK ? readGameFile(TheGameState->getFilePathInSaveDirectory(result.filename)) : std::string();
@@ -1874,6 +2358,10 @@ int run(const std::string &spec, bool retail, const MapMaker &makeMap, bool (*st
 	s_retail = retail;
 	s_makeMap = makeMap;
 	s_startSkirmish = startSkirmish;
+	// The partition's cells are of the retail games' size: the synthetic game
+	// data's, of one unit, take gigabytes for a map of no more than 600 heights.
+	if (!s_retail)
+		TheWritableGlobalData->m_partitionCellSize = 40.0f;
 	signal(SIGALRM, onAlarm);
 	if (const char *scale = std::getenv("RTS_W3D_TEST_TIME_SCALE"))
 		s_caseSeconds *= unsigned(std::max(1, std::atoi(scale)));
@@ -1951,6 +2439,15 @@ int run(const std::string &spec, bool retail, const MapMaker &makeMap, bool (*st
 			continue;
 		if (kind.name == "save" && !makeSave(good))
 			continue;
+		if (!s_retail && kind.only < 0 && kind.from == 0)
+		{
+			if (kind.name == "save")
+				runLoadChecks();
+			else if (kind.name == "scripts")
+				runScriptFiles(counts);
+			else if (kind.name == "aimed")
+				runPlaceChecks(good);
+		}
 		if (kind.name == "good")
 			kind.cases = std::min(kind.cases, int(s_retailMaps.size()));
 		if (kind.name == "aimed")

@@ -1,0 +1,8 @@
+# LeakSanitizer over the damaged files' tests (Tests/Native/Headless/
+# damaged_files.h): the leaks of the original engine's that are left. What a
+# refused map had read is freed (batch 50b).
+# A weapon of a map.ini: its override is never linked to the store, in an
+# undamaged map too (w3d_saveload.lsan.supp says more).
+leak:WeaponStore::parseWeaponTemplateDefinition
+# A refused save's: what a player's load had just made (a relation, an upgrade).
+leak:Player::xfer

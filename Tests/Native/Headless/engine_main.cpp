@@ -290,6 +290,11 @@ const char *const kRetailAssertions[] = {
 	// Zero Hour's SkirmishScripts.scb names a "Tech Center" template (241 times) that
 	// no retail object definition has; ThingFactory::findTemplate asserts each time.
 	"Failed to find thing template Tech Center",
+	// The same file's scripts give an upgrade's name where a template's goes.
+	"Failed to find thing template Supply Lines - Buildings",
+	// PartitionManager's collisions with an object sent to a place that is no finite
+	// number (Data/zh_far_orders.rep, batch 50b): a Windows debug build's too.
+	"Hmm, this should not be possible.",
 	// RecorderClass::playbackFile on a replay another build recorded (version
 	// strings, executable CRC): always so for a Windows replay played natively.
 	"EXE is different",

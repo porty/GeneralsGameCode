@@ -188,14 +188,30 @@ set(rts_retail_map "Maps\\Tournament Desert\\Tournament Desert.map")
 # Files a player may get from elsewhere, cut short and damaged (batch 50,
 # Headless/damaged_files.h): maps, scripts, map.ini and map.str, MapCache.ini,
 # replays, saves. Each is refused or played, and the undamaged map then gives
-# the same logic CRC as before. A refused file may leave memory behind, as the
-# engine's own errors do (no leak check); what UBSan passes over is in the
-# suppressions, with the reasons.
+# the same logic CRC as before. What a refused file had read is freed (batch
+# 50b; not checked with the install's files, which leak of themselves). What
+# UBSan and LeakSanitizer pass over is in the suppressions, with the reasons.
 set(rts_damaged_fail "engine: crash|engine: FAIL|damaged: FAIL|runtime error|ERROR: AddressSanitizer|ThreadSanitizer")
 set(rts_damaged_env "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/damaged_files.supp")
+set(rts_damaged_synthetic_env "${rts_damaged_env}")
+if(NOT APPLE) # no LeakSanitizer there
+ list(TRANSFORM rts_damaged_synthetic_env REPLACE "detect_leaks=0" "detect_leaks=1")
+ list(APPEND rts_damaged_synthetic_env "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/Data/damaged_files.lsan.supp:print_suppressions=0")
+endif()
 set(rts_damaged_kinds aimed:100,map:300,scripts:125,ini:60,cache:100,replay:100,save:100)
 set(rts_damaged_kinds_long map:4000:2,scripts:735:2,ini:1000:2,cache:1000:2,replay:2000:2,save:2000:2)
 function(rts_add_damaged_tests game exe)
+ # Orders to places far off the map, as a damaged or hand-made replay (or another
+ # player's game) has (batch 50b): a Windows recording from GeneralsReplays cut
+ # at 2500 frames, in every fourth order's place a coordinate of 2e7 to 1e30 or
+ # infinity, in every second number 1e7 or -1e8; the players' names and
+ # addresses are made up. The CRC messages hold what the VC6 build computes
+ # playing it (under Wine, through RTS_REPLAY_CRC_LOG).
+ add_test(NAME native_retail_${game}_far_orders
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:${exe}>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_far_orders replay-file ${CMAKE_CURRENT_SOURCE_DIR}/Data/${game}_far_orders.rep)
+ set_tests_properties(native_retail_${game}_far_orders PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail
+  FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
  add_test(NAME native_damaged_files_${game}
   COMMAND ${exe} --damaged ${rts_damaged_kinds} --root ${CMAKE_CURRENT_BINARY_DIR}/damaged_files_${game})
  set_tests_properties(native_damaged_files_${game} PROPERTIES TIMEOUT 1800)
@@ -211,7 +227,9 @@ function(rts_add_damaged_tests game exe)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:${exe}>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_damaged_files_long init --damaged good:1000,map:150:2,scripts:375:2,ini:80:2,replay:200:2,save:60:2)
  set_tests_properties(native_retail_${game}_damaged_files_long PROPERTIES TIMEOUT 14400 SKIP_RETURN_CODE 77 LABELS "retail;long")
- set_tests_properties(native_damaged_files_${game} native_damaged_files_${game}_long native_retail_${game}_damaged_files
+ set_tests_properties(native_damaged_files_${game} native_damaged_files_${game}_long PROPERTIES
+  ENVIRONMENT "${rts_damaged_synthetic_env}" FAIL_REGULAR_EXPRESSION "${rts_damaged_fail}")
+ set_tests_properties(native_retail_${game}_damaged_files
   native_retail_${game}_damaged_files_long PROPERTIES ENVIRONMENT "${rts_damaged_env}" FAIL_REGULAR_EXPRESSION "${rts_damaged_fail}")
 endfunction()
 rts_add_damaged_tests(zh native_headless_engine)

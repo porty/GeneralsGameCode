@@ -2900,7 +2900,7 @@ and release trees, 0 differ.
 - A compressed `.map` file cut short makes the engine write past a buffer as
   it reads it (seen in the mutant above: glibc's heap check, under
   `CachedFileInputStream::open`): a damaged map of the user's own can still
-  crash the game. Shared code, not looked into.
+  crash the game. Shared code, not looked into. (Fixed natively in batch 50.)
 - The issues to report upstream: the endless draw for a halted game, the
   loaded train's ring, and batch 48's save that no load accepts.
 - Not tried: a real display, a real full disk, a stalled network game, the
@@ -3047,6 +3047,181 @@ and the sanitizers had one complaint, under "Open".
   producer, the carrier saved before its first update, and the command's
   type written twice (`AICommandParmsStorage::doXfer`). All four are the
   original's and are on Windows too.
+
+## Batch 50: damaged maps, replays and saves (2026-12-19)
+
+Branch `t3/damaged-map-files` on eff1bcdaa (batch 48c). Maps come from the
+internet and from other players, replays and saves are passed on: a file that
+is cut short, damaged or made to do harm must be left out or refused, not
+crash the game. All engine changes are native only (`Compression/NativeDecode.*`,
+`Common/NativeFileChecks.h`, `Common/NativeCommandCheck.h`, the "Batch 50" block
+of `NativeShadow.cmake`, the native save block, the headless terrain, a second
+LZHL patch); the Windows text is unchanged. GameNetwork was left alone.
+
+**The reported crash.** Every `.map` is read through `CachedFileInputStream`,
+which takes the uncompressed size from the file and hands a buffer of that
+size to a decoder. The three EAC decoders (RefPack, which the game's own maps
+use, BTree and Huffman) are not told how long the input is nor how large the
+output may be: a cut file read past the one and wrote past the other. LZHL
+("nox") checked its code tables with assertions only. zlib was sound. The
+native decoders stop at both bounds and refuse a stream that does not give
+exactly its size; the size itself is limited by the file's and at most 256 MB.
+
+**What else was wrong.** Every item is in the Windows builds too and is for a
+report upstream, but where it says otherwise.
+
+*Maps (the list, and a game started on one)*
+- A map that could not be read ended the whole game at startup, because the
+  map list lets the reader's exception out; started by a name or a replay it
+  ended the game as well. Such a map now is not in the list, and a game whose
+  map or `map.ini` cannot be loaded goes back to the menu with a message.
+- The table of names and the chunks: counts and sizes past the file, values
+  read past its end used without having been read, a sum that overflows.
+- The height map and its tiles: number of play areas, blended tiles, cliffs,
+  texture and edge classes past their arrays; first tiles and edge classes as
+  indexes; chunks missing, twice, or in the wrong order; arrays an old
+  version's file has no values for.
+- The time of day is an index. A trigger area's point count;
+  a water area without points. Coordinates that are no numbers, or so large
+  that the cells' numbers overflow. `normalizeAngle` never ends for an angle
+  of 1e8 and more (it subtracts 2 pi until it is small).
+- Scripts: more parameters than the 12 there is room for, a condition of
+  version 2, the kind-of index, counter and flag numbers from the file;
+  Generals does not compare a script's parameters with their template (Zero
+  Hour does), so an action read others than it had.
+- Script actions on any arguments: the font string of the cinematic text read
+  past its end; the number of a cave, to which a list grows (a `map.ini`'s and
+  a save's too), never ended for a negative one;
+  TEAM_ALL_USE_COMMANDBUTTON_ON_NAMED reads a third parameter that its template
+  does not have; a camera shake at a waypoint there is not (Zero Hour); the
+  multiplayer victory conditions in a solo game use player -1.
+- The music a map's script chose stayed after the game: the next game's save
+  named it and its load played it, and a name of more than 255 characters
+  made every later save fail. This needs no damage.
+- The map's name went into `MapCache.ini` as it is: one with a line end wrote
+  lines of its own there.
+
+*map.ini and map.str*
+- A `GameData` block made the next reset loop for ever, and freed the weapon
+  bonuses of the game's own data.
+- A `Locomotor =` line for one of the game's objects changes the list that
+  the object and its override share. The map's override is dropped after the
+  game, the list was not: the next games kept it, and a locomotor that the
+  `map.ini` itself had defined was freed memory by then. This needs no
+  damage. Natively the lists go back to what they were (so the next game is
+  that of a fresh start; on Windows it is not, and players with other games
+  behind them would go out of sync).
+- An object with an AI and no body crashed the game; one with a radius of
+  500000 asked for gigabytes. Both refuse the map now.
+- A `map.str` that ends inside a text never ended; a wave's name, the longest
+  line and the longest text went past their buffers; more strings than were
+  counted; the map's texts were used as formats (`%s` in one crashed it).
+
+*MapCache.ini*: the player count is the number of start positions read; the
+entries' fields could be unset. A damaged entry is dropped and its map read.
+
+*Preview images* (`.tga`): a palette that starts past 0 or has more colors
+than 256 went past the callers' 1 KB on the stack; runs past the image's end;
+sizes that overflow; an image reported as loaded without one.
+
+*Replays*: the text reader writes one past its 1024 characters; a CRC
+interval of 0 divides by zero; commands no player can give, and arguments of
+the wrong type or number, reach the logic (checked in
+`NativeCommandCheck.h`); the difficulty is an index; a replay whose commands
+end before its map is loaded left that start pending, and the next replay in
+the same run began on top of it. `-replay` on a map that is not there now
+counts as an error.
+
+*Saves*: a save has nothing to tell damage by, and most of its readers trust
+it. The native block is now **version 10**: version 9's layout, then the length
+and a CRC-32 of the file before it; a damaged native save is refused before
+anything is read. Older saves load as before. For a Windows save (or an old
+one) these are checked: a block's size (4 GB were asked for), the numbers of
+counters, flags and attack priorities, teams without a player, objects at no
+place, an icon's name, a frame after which no update comes (an endless loop),
+a game mode of a network game, the name of the map in it (which could have
+been another save's, and was written over), yes and no as other than 1 and 0, the
+teams a failed load left with a player (freed by the next game's start).
+The other fields are not: such a save can still load into a game that is not
+the saved one.
+
+**What stays the same.** Valid files: every map of both installs (150 of Zero
+Hour's, 55 of Generals') starts, and the replays' pins and all retail CRCs are
+unchanged (the matrix). The limits are above anything the installs have: no
+object of theirs is larger than 1117 (limit 10000), no texture wider than 1024
+(8192).
+A map from a converter (`GeneralsReplays`' Defcon6) has -1 for "no cliffs" and
+"no edge classes"; the first version of the checks refused it, which the
+Windows replays' test showed. Negative counts are none, as in the engine.
+An action with the right parameters keeps any numbers it has.
+
+**The tests.**
+- `native_compression_bounds` (and `_long`): all decoders over every cut and
+  many changed streams, with the buffers' ends guarded; valid streams of each
+  kind come out as before.
+- `native_damaged_files_{zh,generals}` (and `_long`): the engine over damaged
+  files in one process (`native_headless_engine --damaged KIND:CASES[:SEED]`,
+  `Headless/damaged_files.h`). The kind `aimed` has one case per check of the
+  map's readers with what must come of the map; the first cases of `scripts`,
+  `ini`, `replay` and `save` are the same for theirs; the others are cut short,
+  extreme and random changes. After each kind the undamaged map must give the
+  logic CRC it gave before.
+- `native_retail_{zh,generals}_damaged_files` (and `_long`): the same over the
+  install's maps and a skirmish recorded and saved there; `_long` also starts
+  every map as it is (`good`).
+- `.tga` files in `native_wwlib_64bit` and `native_retail_zh_ww3d2_render`; a
+  flipped bit of the file before the native block in the retail save tests.
+- UBSan passes over what `Data/damaged_files.supp` lists, with the reasons
+  (sums of a script's own numbers, mostly).
+
+Times at -O2 (-j4): the `native_damaged_files_*` 9 s each, the retail ones 11
+and 14 s, `native_compression_bounds` 3 s; the long ones 100 and 126 s, 558 and
+727 s, 160 s. Under Clang ASan about 50, 30 and 45, 37 s.
+
+**Each fix against its revert.** Every patch was put back alone in the ASan
+engines of both games (83 of Zero Hour's 112 fail the cases above, 70 of
+Generals' 101); unchanged objects put through the same steps pass. What does not
+fail:
+- a second guard, where the first stops the file already, or a value that was
+  only never set, which ASan and UBSan do not see (`datachunk-read-int` fails
+  or not by what the memory held): `datachunk-cached-read`,
+  `-toc-name`, `-read-int`, `-read-byte`, `-read-array`, `-read-length`,
+  `-read-ascii`, `heightmap-blend-arrays`, `inimapcache-empty`, the
+  `recorder-read-*` and `recorder-header-discons`, `cavecontain-load-index`,
+  `xfer-bool-byte`, `locomotor-map-sets-new`;
+- a write past one array into the next of the same object:
+  `gametext-text-end`, and `gametext-quote-end`, whose loop now ends in
+  `gametext-wave-end`'s check;
+- no test reaches it: `object-load-position` (a layout older than any save of
+  the retail games), `replaysimulation-refused-window` (the window build's
+  copy), `worldheightmap-timeofday` (the W3D engine's copy of the headless
+  terrain's check), `scriptactions-cinematic-size` (the headless client makes
+  no fonts), `scripts-parameter-real` (the values it replaces go into sums);
+- in Generals only: `maputil-name-tag` (its cache has the name itself, encoded),
+  `player-init-teams` and `gamelogic-load-no-team` (Zero Hour's cases find
+  both);
+- `recorder-header-bools` with `recorder-header-discons` (the one does not
+  compile without the other): yes and no as other bytes, which nothing sees.
+
+The patches of `InGameUI.h` and `.cpp` (a map's texts used as formats) do not
+compile alone either. Put back together they went unnoticed at first: the
+synthetic game had no texts of its own (its `Generals.csf` is in
+`Data/English`, the engine looks in the `Data/english` beside it), and without
+any the game does not look up a map's. The damaged runs now have one, the first
+case of `ini` compares the text shown, and both games crash without the
+patches.
+
+**Results.** -O2 with `--long`: 284 tests; Clang ASan and UBSan: 261; default
+tree (Zero Hour only): 108; all passed, 0 skipped, 0 failed. After these runs
+only the damaged-file driver and its fixture changed (the game's own text and
+the comparison above); those tests were run again in all three trees (the long
+ones at -O2) and passed, and the reverts of the text and script patches gave
+the same as before. Windows text: 2035 units per tree, 0 differ, both trees.
+
+**Open.**
+- The report upstream (the list above).
+- Not looked at: `.w3d` models, `.dds` textures, sounds and `.big` files
+  (mods; a map cannot bring them), and what comes over the network.
 
 ## What has NOT been verified (be honest about this)
 

@@ -119,6 +119,10 @@ void beginCase(const std::string &name)
 
 long peakMegabytes();
 
+/// What a case may add to the peak memory: the synthetic game needs a tenth.
+constexpr long kCaseMegabytes = 500;
+long s_caseMegabytes = kCaseMegabytes;
+
 /// Says which case took much memory (a count a file gives, believed).
 void endCase()
 {
@@ -126,14 +130,14 @@ void endCase()
 	alarm(0);
 	s_inCase = false;
 	const long peak = peakMegabytes();
-	if (s_peak != 0 && peak > s_peak + 500)
+	if (s_peak != 0 && peak > s_peak + s_caseMegabytes)
 	{
 		std::printf("damaged: %s: took the peak memory from %ld to %ld MB\n", s_case, s_peak, peak);
-		// The synthetic game needs a tenth of that: a number of the file's
-		// was taken for a size.
+		// A number of the file's was taken for a size.
 		if (!s_retail)
-			fail("took more than 500 MB");
+			fail(("took more than " + std::to_string(s_caseMegabytes) + " MB").c_str());
 	}
+	s_caseMegabytes = kCaseMegabytes;
 	s_peak = peak;
 }
 
@@ -544,9 +548,11 @@ bool findChunk(const std::string &map, const char *name, int nth, size_t &data, 
 {
 	uint32_t id = 0;
 	size_t at = 8;
-	for (uint32_t i = 0, names = get32(map, 4); i < names; ++i)
+	for (uint32_t i = 0, names = map.size() < 8 ? 0 : get32(map, 4); i < names; ++i)
 	{
-		const size_t len = static_cast<unsigned char>(map[at]);
+		const size_t len = at < map.size() ? static_cast<unsigned char>(map[at]) : 0;
+		if (at + 1 + len + 4 > map.size())	// a damaged one's names
+			return false;
 		if (map.compare(at + 1, len, name) == 0)
 			id = get32(map, at + 1 + len);
 		at += 1 + len + 4;
@@ -691,6 +697,9 @@ const std::vector<Aimed> &aimedCases()
 		} },
 		{ "2^29 play areas", Map::unlisted, word("HeightMapData", 0, 12, 0x20000000u) },
 		{ "a play area of no size", Map::plays, word("HeightMapData", 0, 16, 0) },
+		{ "a play area of 24250 zones", Map::plays, [](std::string &map) {
+			editChunk(map, "HeightMapData", 0, [](std::string &data) { set32(data, 16, 2500); set32(data, 20, 970); });
+		} },
 		{ "a play area of 2^31", Map::unlisted, word("HeightMapData", 0, 16, kMost) },
 		{ "a width of 2^31", Map::unlisted, word("HeightMapData", 0, 0, kMost) },
 		{ "a height of 0", Map::unlisted, word("HeightMapData", 0, 4, 0) },
@@ -869,6 +878,7 @@ const char kOwnMapIni[] = "a map.ini of the map's";
 const GameCrc kGameCrcs[] = {
 	{ "no play area", 0xD5451686, 0xEA220BC3 },
 	{ "a play area of no size", 0xF4282B2C, 0x95F62A68 },
+	{ "a play area of 24250 zones", 0x14F14FF4, 0x1AA3C2F0 },
 	{ "an object nowhere", 0xC923D506, 0x46C02ABB },
 	{ "an object at 1e30", 0x9E68F011, 0x305181DA },
 	{ "an object's angle of 1e8", 0x05F20D74, 0xC060DC97 },
@@ -880,12 +890,14 @@ const GameCrc kGameCrcs[] = {
 	{ "a radius of 500000", 0x67331B9B, 0xF53BFD7C },
 };
 
+bool s_oneCase = false;
+
 /// Whether the game of the map WHAT, played to CRC, is the one it should be.
-/// RTS_DAMAGED_CRCS=1 prints the CRCs.
+/// A run of one case alone prints its CRC.
 void checkGame(const char *what, UnsignedInt crc)
 {
 	static UnsignedInt undamaged = 0;
-	if (std::getenv("RTS_DAMAGED_CRCS"))
+	if (s_oneCase)
 		std::printf("damaged: crc: %s: 0x%08X\n", s_case, crc);
 	UnsignedInt expected = 0;
 	for (const GameCrc &game : kGameCrcs)
@@ -941,6 +953,27 @@ void runAimedCase(int n, Counts &counts)
 	endCase();
 }
 
+/// The megabytes of the cells of the play areas MAP gives (34 bytes each were
+/// measured). The Windows game plays 66 million of them, so a damaged number
+/// that makes as many is no fault.
+long playAreaMegabytes(const std::string &map)
+{
+	size_t data = 0;
+	uint32_t size = 0;
+	if (!findChunk(map, "HeightMapData", 0, data, size) || size < 16 || data + size > map.size())
+		return 0;
+	long long width = 0, height = 0;
+	const uint32_t count = std::min(get32(map, data + 12), (size - 16) / 8);
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		width = std::max<long long>(width, int32_t(get32(map, data + 16 + i * 8)));
+		height = std::max<long long>(height, int32_t(get32(map, data + 20 + i * 8)));
+	}
+	// More than the engine takes are refused: nothing is made of them.
+	const long long most = 4LL * MAX_MAP_AREA;
+	return width == 0 || height > most / width ? 0 : long(width * height * 40 / (1024 * 1024));
+}
+
 void runMapCase(Random &r, int n, Counts &counts)
 {
 	AsciiString source;
@@ -949,6 +982,7 @@ void runMapCase(Random &r, int n, Counts &counts)
 	const bool compress = r.chance(3);
 	const CompressionType type = compress ? types[r.below(5)] : COMPRESSION_NONE;
 	std::string data = packed(plain, type), what;
+	long cells = 0;
 	if (compress && !r.chance(3))	// the compressed bytes
 	{
 		Marks header;
@@ -963,8 +997,10 @@ void runMapCase(Random &r, int n, Counts &counts)
 		for (size_t i = 0, times = 1 + r.below(3) / 2; i < times; ++i)
 			what += (i ? "; " : "") + damage(r, inner, marks);
 		data = inner.empty() ? inner : packed(inner, type);
+		cells = playAreaMegabytes(inner);
 	}
 	beginCase("map " + std::to_string(n) + ": " + (source.isEmpty() ? "" : std::string(source.str()) + ": ") + what);
+	s_caseMegabytes += cells;
 	const AsciiString path = userMapFile("Damaged.map");
 	writeUserFile(path, data);
 	startMap(path, counts);
@@ -2452,6 +2488,7 @@ int run(const std::string &spec, bool retail, const MapMaker &makeMap, bool (*st
 			kind.cases = std::min(kind.cases, int(s_retailMaps.size()));
 		if (kind.name == "aimed")
 			kind.cases = s_retail ? 0 : std::min(kind.cases, int(aimedCases().size()));
+		s_oneCase = kind.only >= 0;
 		for (int n = kind.from; n < kind.cases; ++n)
 		{
 			if (kind.only >= 0 && n != kind.only)

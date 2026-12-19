@@ -1166,6 +1166,12 @@ rts_shadow_patch(core_ai AIPathfind.cpp 3 pathfind-loop-cur)
 rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-info)
 rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-check)
 rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-clear)
+# PathfindZoneManager.cpp: more than 24000 zones are past the end of two arrays
+# on the stack (a play area of 1550 x 1550 cells has that many).
+rts_shadow_dir(core_aipathfinder "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/AI/Pathfinder" "${rts_shadow_root}/core/GameEngineLogicAIPathfinder")
+rts_shadow_patch(core_aipathfinder PathfindZoneManager.cpp 1 zonemanager-equivalency)
+rts_shadow_patch(core_aipathfinder PathfindZoneManager.cpp 1 zonemanager-collapse)
+rts_shadow_patch(core_aipathfinder PathfindZoneManager.cpp 1 zonemanager-collapsed)
 rts_shadow_patch(core_common DiscreteCircle.cpp 1 discretecircle-wrap)
 rts_shadow_patch(core_gameclient Line2D.cpp 1 line2d-include)
 rts_shadow_patch(core_gameclient Line2D.cpp 1 line2d-clip-wrap)

@@ -1,0 +1,1 @@
+	Int collapsedZones[maxZones] = {};	// native shadow (batch 50b): cells of before the count wrapped look up later ones

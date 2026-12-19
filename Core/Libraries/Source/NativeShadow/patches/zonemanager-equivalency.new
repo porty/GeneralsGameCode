@@ -1,0 +1,3 @@
+	const Int allZones = 65536; zoneStorageType zoneEquivalency[allZones];	// native shadow (batch 50b): m_maxZone has 16 bits, so that no count of zones is past the end
+	Int i, j;
+	for (i=0; i<allZones; i++) {

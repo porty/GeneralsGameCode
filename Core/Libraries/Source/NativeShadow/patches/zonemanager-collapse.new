@@ -1,0 +1,1 @@
+	Int totalZones = m_maxZone < maxZones ? m_maxZone : maxZones;	// native shadow (batch 50b): a cell has 14 bits for its zone, so every cell's is among these

@@ -1009,6 +1009,26 @@ std::string emptyCsf()
 	return out;
 }
 
+// The game's texts with one text in them (its UTF-16 units are stored
+// inverted). Without any the game has no texts at all, a map's own included.
+std::string oneTextCsf()
+{
+	const std::string label = "GUI:NativeText", text = "Native text";
+	std::string out;
+	const auto number = [&out](UnsignedInt v) {
+		for (int shift = 0; shift < 32; shift += 8)
+			out.push_back(char(v >> shift));
+	};
+	for (UnsignedInt v : { 0x43534620u /* "CSF " */, 3u, 1u, 1u, 0u, 0u, 0x4C424C20u /* "LBL " */, 1u, UnsignedInt(label.size()) })
+		number(v);
+	out += label;
+	number(0x53545220u /* "STR " */);
+	number(UnsignedInt(text.size()));
+	for (char c : text)
+		out.push_back(char(~c)), out.push_back(char(0xFF));
+	return out;
+}
+
 // A .w3d file (little-endian chunks): a hierarchy of three pivots (the root,
 // TURRET at (1, 0, 2) turned 90 degrees about z, WEAPONA01 at (3, 0, 0.5) on
 // the turret), an HLod NAME on it whose one sub-object, the collision box
@@ -3256,6 +3276,7 @@ int main(int argc, char **argv)
 			if (!damagedFiles.empty())
 			{
 				writeSkirmishFixture(runDir);
+				writeFile(runDir, "Data/english/Generals.csf", oneTextCsf());
 #if RTS_GENERALS
 				// The player's folder apart from the game's, as retail data has it: a
 				// development build writes the map cache of the game's own at each start.

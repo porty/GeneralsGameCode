@@ -1140,6 +1140,15 @@ void runScriptsCase(Random &r, int n, Counts &counts)
 	endCase();
 }
 
+// The newest message on the screen (a protected member: an explicit
+// instantiation may name it).
+const UnicodeString &newestMessage(InGameUI &ui);
+template <auto Messages> struct MessagesAccess
+{
+	friend const UnicodeString &newestMessage(InGameUI &ui) { return (ui.*Messages)[0].fullText; }
+};
+template struct MessagesAccess<&InGameUI::m_uiMessages>;
+
 const char kMapIni[] =
 	"; a map's own data\r\n"
 	"Locomotor MapWheels\r\n"
@@ -1287,8 +1296,20 @@ void runIniCase(Random &r, int n, Counts &counts)
 		// The map's texts, as its scripts show them.
 		for (const char *label : { "MAP:Hello", "MAP:Spoken", "MAP:NoSuchText" })
 		{
-			TheInGameUI->message(AsciiString(label));
-			TheInGameUI->message(TheGameText->fetch(label));
+			for (const bool byLabel : { true, false })
+			{
+				if (byLabel)
+					TheInGameUI->message(AsciiString(label));
+				else
+					TheInGameUI->message(TheGameText->fetch(label));
+				// The "%s" in it is text: nobody passed an argument for one.
+				if (fixed != 0 || label != std::string("MAP:Hello"))
+					continue;
+				AsciiString shown;
+				shown.translate(newestMessage(*TheInGameUI));
+				if (shown.compare("Welcome, %s: 100% of it") != 0)
+					fail((std::string("the map's text is shown as '") + shown.str() + "'").c_str());
+			}
 			TheInGameUI->militarySubtitle(AsciiString(label), 30);
 			TheInGameUI->removeMilitarySubtitle();
 		}

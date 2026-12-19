@@ -141,9 +141,10 @@
 // the objects made in the saved frame (the load's partition update did their
 // first cell update a frame early). The block
 // is also read whole before the load and checked (its size, a CRC-32 of its
-// contents): a damaged block, or one of a newer version than this build's, is
-// skipped, as a Windows build skips it, and the save loads as a Windows save
-// does; a version 1 block (batch 46) loads without the version 2 state.
+// contents): one of a newer version than this build's is skipped, as a Windows
+// build skips it, and the save loads as a Windows save does (a damaged one,
+// too, until batch 50b); a version 1 block (batch 46) loads without the version
+// 2 state.
 //
 // Batch 46c (review of batch 46b), block version 3: the side channel carries
 // an EMP pulse's and a leaflet drop's state and wake frame, a Zero Hour cargo
@@ -223,6 +224,23 @@
 // seldom noticed by what reads it: a save the disk damaged loaded into another
 // game, or crashed. Such a load is refused now. (A save without the block, a
 // Windows one, has nothing to tell the damage by.)
+//
+// Batch 50b, block version 11: the block's checksum is over its version byte
+// too. What a load does with a file now (preloadBlock):
+// - no native block and nothing like its name: a Windows build's save (or one
+//   from before batch 46); it loads as on Windows;
+// - a block that is whole: the length and the checksum of the file before it
+//   are compared (from version 10 on), and it loads;
+// - a block that is damaged, twice in the file, or whose name is there but not
+//   where the file's blocks lead to: a native save that is damaged, and the
+//   load is refused (it used to load as a Windows save, so that damage in both
+//   the game's blocks and this one went unnoticed);
+// - a whole block of a newer version: a newer build's save; the block is
+//   skipped and the rest, which its length and checksum cover, loads as on
+//   Windows. So every later version must keep what this takes for granted:
+//   the checksum over the version byte and the contents is the block's last 4
+//   bytes, the file's length and checksum the contents' last 8, and nothing is
+//   in the file before the block that a Windows build does not read.
 //
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
@@ -429,11 +447,11 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 10;
+	const XferVersion kBlockVersion = 11;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
-	// its contents after the version byte (for version 2 without the trailing
+	// its contents after the version byte (from version 2 on without the trailing
 	// checksum), and its size field, by which the load skips the file's copy.
 	NativeSideXfer s_blockXfer;			///< the block's contents: written for the checksum, read on load
 	Xfer *s_inBlock = nullptr;				///< the Xfer writing or reading the block's own state (a group's path)
@@ -446,8 +464,8 @@ namespace
 
 	Bool probeBlock( XferVersion version );
 
-	// CRC-32 (IEEE, reflected) of the block's contents.
-	UnsignedInt blockChecksum( const std::vector< UnsignedByte > &bytes, size_t count )
+	// CRC-32 (IEEE, reflected) of the block's contents; CRC is that of the bytes before them.
+	UnsignedInt blockChecksum( const std::vector< UnsignedByte > &bytes, size_t count, UnsignedInt crc = 0 )
 	{
 		static UnsignedInt table[ 256 ];
 		static Bool made = FALSE;
@@ -462,10 +480,39 @@ namespace
 			}
 			made = TRUE;
 		}
-		UnsignedInt crc = 0xffffffffu;
+		crc ^= 0xffffffffu;
 		for( size_t i = 0; i < count; ++i )
 			crc = table[ ( crc ^ bytes[ i ] ) & 0xff ] ^ ( crc >> 8 );
 		return crc ^ 0xffffffffu;
+	}
+
+	// The checksum a block of VERSION ends with: from version 11 on over the version byte, too.
+	UnsignedInt contentsChecksum( XferVersion version, const std::vector< UnsignedByte > &contents )
+	{
+		const std::vector< UnsignedByte > first( 1, (UnsignedByte)version );
+		return blockChecksum( contents, contents.size(), version >= 11 ? blockChecksum( first, 1 ) : 0 );
+	}
+
+	// Whether the native block's name is in FILE, up to 3 of its bytes changed.
+	Bool hasBlockName( FILE *file )
+	{
+		const size_t length = strlen( kNativeBlock );
+		std::vector< UnsignedByte > bytes;
+		UnsignedByte part[ 65536 ];
+		clearerr( file );
+		if( fseek( file, 0, SEEK_SET ) != 0 )
+			return FALSE;
+		while( size_t got = fread( part, 1, sizeof( part ), file ) )
+			bytes.insert( bytes.end(), part, part + got );
+		for( size_t at = 0; at + length <= bytes.size(); ++at )
+		{
+			Int changed = 0;
+			for( size_t i = 0; i < length && changed <= 3; ++i )
+				changed += bytes[ at + i ] != (UnsignedByte)kNativeBlock[ i ];
+			if( changed <= 3 )
+				return TRUE;
+		}
+		return FALSE;
 	}
 
 	// The checksum of the first LENGTH bytes of FILE, whose place is kept; whether they could be read.
@@ -494,8 +541,8 @@ namespace
 
 	// Reads the save file's native block ahead: BLOCK_LOADED with its contents
 	// in s_blockXfer and its side channel's bytes in SIDE; BLOCK_NONE without
-	// one; BLOCK_NEWER or BLOCK_DAMAGED (s_blockNote says why) when it is to be
-	// skipped, as a Windows build skips it.
+	// one; BLOCK_NEWER when it is to be skipped, as a Windows build skips it;
+	// BLOCK_DAMAGED when the load is to be refused (s_blockNote says why).
 	void preloadBlock( const AsciiString &path, std::vector< UnsignedByte > &side )
 	{
 		s_blockState = BLOCK_NONE;
@@ -503,6 +550,7 @@ namespace
 		s_loadedBlockVersion = 0;
 		s_blockSizes.clear();
 		s_blockXfer.bytes().clear();
+		s_fileDamaged = FALSE;
 		FILE *fp = fopen( path.str(), "rb" );
 		if( fp == nullptr )
 			return;
@@ -510,7 +558,6 @@ namespace
 		const long fileSize = ftell( fp );
 		fseek( fp, 0, SEEK_SET );
 		std::vector< UnsignedByte > &body = s_blockXfer.bytes();
-		s_fileDamaged = FALSE;
 		for( ;; )
 		{
 			UnsignedByte len = 0;
@@ -556,12 +603,6 @@ namespace
 				s_blockNote.format( "the block's version is %d", (Int)version );
 				continue;
 			}
-			if( version > kBlockVersion )
-			{
-				s_blockState = BLOCK_NEWER;
-				s_blockNote.format( "the block's version %d is newer than this build's %d", (Int)version, (Int)kBlockVersion );
-				continue;
-			}
 			if( version >= 2 )
 			{
 				UnsignedInt saved = 0;
@@ -573,12 +614,25 @@ namespace
 				}
 				memcpy( &saved, &body[ body.size() - sizeof( saved ) ], sizeof( saved ) );
 				body.resize( body.size() - sizeof( saved ) );
-				if( blockChecksum( body, body.size() ) != saved )
+				if( contentsChecksum( version, body ) != saved )
 				{
 					s_blockState = BLOCK_DAMAGED;
 					s_blockNote = "the block's checksum does not match its contents";
 					continue;
 				}
+			}
+			if( version >= 10 && body.size() >= 8 )
+			{
+				UnsignedInt saved[ 2 ], checksum = 0;
+				memcpy( saved, &body[ body.size() - sizeof( saved ) ], sizeof( saved ) );
+				if( saved[ 0 ] != 0 && ( saved[ 0 ] != (UnsignedInt)before || !fileChecksum( fp, before, checksum ) || checksum != saved[ 1 ] ) )
+					s_fileDamaged = TRUE;
+			}
+			if( version > kBlockVersion )
+			{
+				s_blockState = BLOCK_NEWER;
+				s_blockNote.format( "the block's version %d is newer than this build's %d", (Int)version, (Int)kBlockVersion );
+				continue;
 			}
 			Int sideSize = -1;
 			if( body.size() >= sizeof( sideSize ) )
@@ -602,15 +656,13 @@ namespace
 				side.clear();
 				continue;
 			}
-			if( version >= 10 && body.size() >= 8 )
-			{
-				UnsignedInt saved[ 2 ], checksum = 0;
-				memcpy( saved, &body[ body.size() - sizeof( saved ) ], sizeof( saved ) );
-				if( saved[ 0 ] != 0 && ( saved[ 0 ] != (UnsignedInt)before || !fileChecksum( fp, before, checksum ) || checksum != saved[ 1 ] ) )
-					s_fileDamaged = TRUE;
-			}
 			s_loadedBlockVersion = version;
 			s_blockState = BLOCK_LOADED;
+		}
+		if( s_blockState == BLOCK_NONE && hasBlockName( fp ) )
+		{
+			s_blockState = BLOCK_DAMAGED;
+			s_blockNote = "the block is not where the file's blocks lead to";
 		}
 		fclose( fp );
 		if( s_blockState != BLOCK_LOADED )
@@ -680,9 +732,9 @@ void rtsNativeSideBegin( Xfer *xfer, Int which )
 		s_sideLoaded.clear();
 		s_teamRefs.clear();
 		preloadBlock( xfer->getIdentifier(), s_side.bytes() );
-		if( s_fileDamaged )
+		if( s_fileDamaged || s_blockState == BLOCK_DAMAGED )
 		{
-			fprintf( stderr, "NativeSaveState: the save '%s' is damaged\n", xfer->getIdentifier().str() );
+			fprintf( stderr, "NativeSaveState: the save '%s' is damaged%s%s\n", xfer->getIdentifier().str(), s_fileDamaged ? "" : ": ", s_fileDamaged ? "" : s_blockNote.str() );
 			throw SC_INVALID_DATA;	// GameState::loadGame's: the load fails before it reads anything
 		}
 		s_lastLoadNative = s_blockState == BLOCK_LOADED;
@@ -700,8 +752,8 @@ Bool rtsNativeLastLoadHadBlock()
 	return s_lastLoadNative;
 }
 
-/// Why the last load skipped the file's native block (a damaged one, or one of
-/// a newer version), or null when it did not.
+/// Why the last load skipped the file's native block (one of a newer version)
+/// or was refused for it (a damaged one), or null when neither.
 const char *rtsNativeLastLoadBlockNote()
 {
 	return s_lastLoadNative || s_blockNote.isEmpty() ? nullptr : s_blockNote.str();
@@ -1419,7 +1471,7 @@ void NativeSaveState::xfer( Xfer *xfer )
 		s_blockXfer.start( XFER_SAVE );
 		InBlock in( &s_blockXfer );
 		xferBody( &s_blockXfer, kBlockVersion, side );
-		checksum = blockChecksum( s_blockXfer.bytes(), s_blockXfer.bytes().size() );
+		checksum = contentsChecksum( kBlockVersion, s_blockXfer.bytes() );
 		s_blockXfer.bytes().clear();
 	}
 	{
@@ -1441,9 +1493,8 @@ void NativeSaveState::xfer( Xfer *xfer )
 
 // The load: the block was read ahead whole and checked (rtsNativeSideBegin's
 // preloadBlock); the file's copy is skipped, and its contents are read from
-// that copy. A block the read-ahead set aside (damaged, of a newer version,
-// in the file twice) is skipped and nothing of it applies: the save loads as
-// a Windows build loads it.
+// that copy. A block of a newer version is skipped and nothing of it applies:
+// the save loads as a Windows build loads it.
 void NativeSaveState::load( Xfer *xfer )
 {
 	const Bool sideOpen = s_sideMain == xfer;

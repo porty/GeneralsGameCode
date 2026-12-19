@@ -6,9 +6,10 @@
 # save_blocks.py --strip-native IN OUT: IN without its CHUNK_NativeLogicState
 # block, the layout a Windows build writes (its blocks are the native ones).
 # save_blocks.py --damage KIND IN OUT: IN with its native block damaged as KIND
-# says (DAMAGE below; batch 46b): a load must skip the block, for the note
-# printed, and load the rest as a Windows build's save; or, for a kind whose
-# note is "refused" (batch 46c), refuse the whole load cleanly (no crash).
+# says (DAMAGE below; batch 46b): a load must refuse the file cleanly (no crash;
+# batch 50b: every kind but one), for the reason printed; or, for a kind whose
+# note begins with "skipped: " (a newer build's save), skip the block for the
+# reason after it and load the rest as a Windows build's save.
 import struct, sys, zlib
 
 def blocks(path):
@@ -37,27 +38,37 @@ def strip(src, dst):
     print('save_blocks.py: %s: %d native block(s) dropped, %d of %d bytes kept' % (dst, dropped, len(keep), len(b)))
     return 0 if dropped == 1 else 1
 
-# Each kind: what it does to the block (version 2 and later: a version byte,
-# the side channel's size and bytes, the block's state, a CRC-32 of all after
-# the version byte), and the words of the note the load prints for it
-# (NativeSaveState.cpp), or "refused".
+# Each kind: what it does to the file (the block, version 2 and later: a version
+# byte, the side channel's size and bytes, the block's state, a CRC-32 of all
+# after the version byte, from version 11 on of that byte too), and the words the
+# load prints for it (NativeSaveState.cpp).
+SKIPPED = 'skipped: '
+NO_MATCH = 'checksum does not match'
+ELSEWHERE = 'not where the file\'s blocks lead to'
 DAMAGE = {
-    'newer': ('the version byte one past the file\'s (this build\'s)', 'is newer than this build'),
+    'newer': ('the next version, the checksum made anew', SKIPPED + 'is newer than this build'),
+    'newer-byte': ('the version byte one more', NO_MATCH),
+    'newer-file-bit': ('the next version, the checksum made anew, and a bit of the file before the block flipped', 'is damaged'),
+    'older-byte': ('the version byte one less', NO_MATCH),
     'version0': ('the version byte 0', 'version is 0'),
     'version1': ('the version byte 1 (a later block called version 1, the checksum kept)', 'do not read as version 1'),
-    'flip-side': ('a bit of the side channel flipped', 'checksum does not match'),
-    'flip-state': ('a bit of the block\'s own state flipped', 'checksum does not match'),
+    'flip-side': ('a bit of the side channel flipped', NO_MATCH),
+    'flip-state': ('a bit of the block\'s own state flipped', NO_MATCH),
+    'flip-both': ('a bit of the block\'s own state and one of the file before it flipped', NO_MATCH),
     'side-size': ('the side channel\'s size past the block, the checksum made anew', 'side channel size is out of range'),
-    'cut': ('the block 100 bytes shorter (its size field too)', 'checksum does not match'),
+    'cut': ('the block 100 bytes shorter (its size field too)', NO_MATCH),
     'empty': ('the block empty', 'the block is empty'),
     'twice': ('the block twice', 'the block is in the file twice'),
+    'name': ('a bit of the block\'s name flipped', ELSEWHERE),
+    'name-file-bit': ('a bit of the block\'s name and one of the file before it flipped', ELSEWHERE),
+    'size-before': ('the size of the block before it 1 more', ELSEWHERE),
     # The block reads as its version (the side channel is only read as the
     # objects load), so the load fails part way and must clean up: a failed
     # load once left the sleepy update heap with cleared indices and crashed
     # in GameLogic::reset (batch 46c).
-    'side-zero': ('the side channel\'s bytes zero, the checksum made anew', 'refused'),
+    'side-zero': ('the side channel\'s bytes zero, the checksum made anew', ''),
     # The block holds the checksum of the file before it (version 10, batch 50).
-    'file-bit': ('a bit of the file before the block flipped', 'refused'),
+    'file-bit': ('a bit of the file before the block flipped', 'is damaged'),
 }
 
 def damage(kind, src, dst):
@@ -71,9 +82,28 @@ def damage(kind, src, dst):
     body = bytearray(data)
     side, = struct.unpack_from('<i', body, 1)
     def checksum():
-        struct.pack_into('<I', body, len(body) - 4, zlib.crc32(bytes(body[1:-4])) & 0xffffffff)
-    if kind == 'newer':
+        struct.pack_into('<I', body, len(body) - 4, zlib.crc32(bytes(body[0 if body[0] >= 11 else 1:-4])) & 0xffffffff)
+    name = len(head) - len(tok)
+    if kind.endswith('file-bit') or kind == 'flip-both':
+        head = bytearray(head)
+        head[len(head) // 2] ^= 0x10
+        head = bytes(head)
+    if kind in ('newer', 'newer-file-bit'):
         body[0] += 1
+        checksum()
+    elif kind == 'newer-byte':
+        body[0] += 1
+    elif kind == 'older-byte':
+        body[0] -= 1
+    elif kind in ('name', 'name-file-bit'):
+        head = bytearray(head)
+        head[name + 9] ^= 0x10
+        head = bytes(head)
+    elif kind == 'size-before':
+        last = [o for t, o, d in blocks(src) if o < off][-1]
+        head = bytearray(head)
+        struct.pack_into('<i', head, last - 4, struct.unpack_from('<i', head, last - 4)[0] + 1)
+        head = bytes(head)
     elif kind == 'version0':
         body[0] = 0
     elif kind == 'version1':
@@ -89,7 +119,7 @@ def damage(kind, src, dst):
             print('save_blocks.py: %s: the side channel is empty' % src)
             return 1
         body[5 + side // 2] ^= 0x10
-    elif kind == 'flip-state':
+    elif kind in ('flip-state', 'flip-both'):
         body[5 + side + (len(body) - 9 - side) // 2] ^= 0x10
     elif kind == 'side-size':
         struct.pack_into('<i', body, 1, len(body))
@@ -98,11 +128,7 @@ def damage(kind, src, dst):
         del body[len(body) // 2:len(body) // 2 + 100]
     elif kind == 'empty':
         body = bytearray()
-    elif kind == 'file-bit':
-        head = bytearray(head)
-        head[len(head) // 2] ^= 0x10
-        head = bytes(head)
-    elif kind != 'twice':
+    elif kind not in ('twice', 'file-bit'):
         print('save_blocks.py: no damage kind %s (%s)' % (kind, ', '.join(sorted(DAMAGE))))
         return 2
     block = head[len(head) - 1 - len(tok):] + struct.pack('<i', len(body)) + bytes(body)

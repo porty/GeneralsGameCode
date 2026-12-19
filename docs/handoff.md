@@ -3417,6 +3417,299 @@ and tests only.
 - The W3D engine asserts in a debug build on a camera at NaN (a start position
   of no number); the -O2 one plays on.
 
+## Batch 49: LAN games between native clients (2026-12-19)
+
+Branch `t3/lan-multiplayer` from `port/64bit-review-fixes` at 2cc0816b4, rebased
+onto 909481802 (batch 50b). Nobody had run two native clients against each
+other. This batch runs two to four of them on one machine, each in a network namespace of its own on a bridge in a
+private one, driven through the real menus, and a VC6 build under Wine among
+them. No datagram left the private namespace: the driver refuses to run
+without its own network (`RTS_HEADLESS_NETWORK=private` checks that the
+namespace belongs to a new user namespace).
+
+**Bugs found and fixed** (native only: new files and shadow patches)
+
+1. *No lobby saw another.* WinSock delivers a network's broadcasts to a
+   socket bound to the machine's address; Linux does not. `UDP` now has a
+   second socket for them (`udp-broadcast-*`, `NativeSocket.cpp`).
+2. *The machine's address was the host name's* line in `/etc/hosts`
+   (127.0.1.1 on Debian; none at all crashed the lobby). Now the interfaces'
+   (`ipenumeration-*`, `getifaddrs`).
+3. *A map transfer never ended*: the progress compares the path the host
+   announced with the one received, by case, and the two differ in it
+   (`connectionmanager-progress-path`).
+4. *A user map's map.ini was not sent*, and the match went out of sync: the
+   path put together again lost its leading "/" (`gameinfo-map-ini-mask`).
+5. *A received file could be written outside a map's folder*, with an
+   allowed extension: `Options.ini`, `MapCache.ini`, through `..`. Now only
+   `Maps\FOLDER\FILE` of the user's data (`connectionmanager-receive-folder`,
+   `NativeNetGuard.cpp`).
+6. *Commands with a slot or a rate out of range*: PLAYERLEAVE,
+   DESTROYPLAYER, DISCONNECTPLAYER and DISCONNECTVOTE for slot 8 and more
+   read and wrote past arrays, RUNAHEAD with 0 frames a second divided by
+   it (`connectionmanager-usable`).
+7. *A received compressed map whose data makes more than its header says*
+   wrote past the buffer when the map cache read it. Batch 50's decoders end
+   that for every map, so a received one is written as Windows writes it and
+   judged by the map's reader (`hostile` sends five such maps and has the list
+   read again).
+8. *Two wrappers that bring one and the same command* (a duplicate with
+   another number) dereferenced null (`netcommandwrapperlist-repeated`).
+9. *Trains ran apart from VC6 from their second frame* on every map that has
+   them (Alpine Assault, the lobby's first map): thirteen places in
+   `RailroadGuideAIUpdate.cpp`, both games, whose sums VC6 adds in another
+   order or keeps unrounded (`railroad-*`, pinned in
+   `shadow_vc6_sites.json` from the VC6 build's own instructions). No replay
+   of the suite had a train. Native clients agreed with each other.
+10. *A building with a particle emitter entering the fog of war crashed the
+   client* (a ten minute match did it in both builds at once): its ghost
+   clones the emitter, whose user string is null, through `_strdup`, which
+   gives null for null in Microsoft's runtime and read address 0 here
+   (`D3D8Shim/WinBase.h`; checked in `ww3d2_render`).
+11. *A Strategy Center's battle plan put native and Windows clients out of
+   sync*: `BitFlags::xfer` gives a bit set to the logic CRC with
+   `sizeof( this )`, the size of a pointer: 4 bytes of it on Windows, 8
+   natively (`bitflags-crc-size`; checked by every retail run of the engine
+   driver, `checkBitSetCRC`).
+12. *A script's timer ran a frame longer than VC6's*: "10 seconds" are
+   `(10 * frames per ms) * 1000` = 300 frames in VC6's order and 301 in the
+   text's, so a beaten computer player sold its buildings a frame late
+   (`scriptengine-timer-frames`). Every skirmish AI script and campaign map
+   with such a timer is concerned.
+13. *Buildings that collapse or topple* fall as VC6 computes it
+   (`structurecollapse-fall-rate`, nine `structuretopple-*`), and the
+   distance to a vehicle's one crush point left (`physics-crush-too-far`):
+   from VC6's instructions, found beside 12; no recording shows them.
+14. *Places on a circle* (`r * Cos(a)`: a game's starting units, units put
+   down around a container, scattered shots, mob members and drones, ...)
+   could be an ulp off from VC6's, which multiplies the unrounded cosine: with
+   one seed on Alpine Assault the first frame's CRC differed. All 24 such
+   statements of the game logic now follow VC6 (`*-trig`,
+   `VC6Expr.h`'s `UnroundedTrig`), and a rectangle's corners and bounds with
+   them.
+15. *A tank whose turning point comes within 0.1 of its goal read an angle
+   nobody had set* (`rotateObjAroundLocoPivot` returns before it sets
+   `relAngle`; the original's bug): its speed followed what the stack held,
+   so two native builds, and the windowed and the headless engine of one
+   build, could part (a 2v2v2 replay at frame 12695, a sentry drone). VC6
+   always finds the locomotor's own address there, as a float nothing; now 0
+   (`locomotor-treads-rel-angle`). An -O2 build with every automatic variable
+   filled with a pattern (`-ftrivial-auto-var-init=pattern`) then computes the
+   pinned CRCs of all 16 Windows replays and both LAN recordings: no other
+   unset local reaches the logic there.
+16. *A lobby message's `Bool` of 121 or chat type of 999* was read as it came,
+   which is undefined (`makeNativeLANMessageUsable`, `lanapi-usable`; a type of
+   message there is none of is dropped). The debug matrix also found the quit
+   menu and the score screen asking the victory conditions for the player in
+   slot -1; batch 50 mends that (`victory-no-local-slot`).
+17. *A guest could start the match with old settings, and so out of sync from
+   frame 1* (the original's bug; the `direct` test met it once): the lobby's
+   loop over the received messages ends at one that changes the screen (a join
+   accepted, the host gone), and the next look ends at the first empty place.
+   What lay behind stayed, and was applied over newer settings once enough
+   messages came together. Now what is left moves to the front and is handled
+   first (`lanapi-left-behind`; `lobby` has a guest hang as it joins).
+
+**What is refused from a peer**, by batch 50b's rule (what the Windows game
+accepts is accepted; only what would crash, hang or write over memory is not),
+and what a Windows client does with it:
+- a slot of 8 and more in the four commands of 6: it reads and writes past its
+  arrays;
+- RUNAHEAD with 0 frames a second, or a run-ahead of 0 or over
+  `MAX_FRAMES_AHEAD`: it divides by 0, or waits for frames that never come. A
+  host computes neither (its least is `MIN_RUNAHEAD`);
+- a file that is not `Maps\FOLDER\FILE` of the user's data: it writes over its
+  own settings. A host sends no other (`WouldMapTransfer`);
+- nothing of a lobby message: a `Bool` that is not 0 is true, as there; an
+  unknown type of message does nothing, as there.
+
+**Orders no interface can give.** Every order of a match, the local player's too,
+goes through one place on the same frame at every client
+(`Network::RelayCommandsToCommandList`). **No order is checked or dropped
+there**: a native client that dropped an order another client carries out would
+go out of sync with it. That is batch 50b's rule for replays too
+(`isRecordedCommand` refuses arguments of another type only, never by value),
+taken one step further: an argument of another type is not refused in a match
+either. It cannot lead astray: an argument is one union, read whole, and a
+missing one is 0; what it holds is a value like any other, though behind a
+shorter type it may differ from client to client, as between two Windows ones.
+None is needed for the values: with 256 orders (16 kinds; NaN, infinite, up to
+1e30; place or angle) from one player, both games' clients live, no read or write
+goes astray (Clang ASan), and GCC -O2 and Clang -O0 clients stay in step (the
+test `orders`; UBSan reports the arithmetic on such numbers, in integers that
+then index nothing). No correct client sends any: every order at a place is
+made from a point of the terrain the mouse hit (`screenToTerrain`, checked by
+each caller). A hostile player can, and then:
+- a Windows client carries them out as native ones do, but an angle of 2^27 and
+  more makes its `normalizeAngle` run for ever (natively mended in batch 50, and
+  without that the native client hangs in the test): the others get the
+  disconnect screen. For the report upstream;
+- with NaN, VC6's and GCC's compares part (batch 50b), and an arm64 client turns
+  NaN into other integers than x86 does: such a game may leave step.
+
+5 to 8 and 17 are in the code shared with Windows, which still has them:
+**report them upstream** (5 and 6 are reachable by anyone who can send a datagram to
+a player in a match: the game looks at no sender's address).
+
+**With Windows players** (the VC6 build of this source under Wine, in the
+same private network; `lan_test.py GAME ENGINE OUT windows exe=...`, by hand,
+needs the VC6 build)
+- *The wire is the same.* Every lobby message and every network command both
+  builds write for the same game has the same bytes: `Data/lan_vc6_packets.json`
+  holds what the VC6 build sent (43 lobby messages, 83 match packets, both
+  games), and `w3d_lan_wire` compares the native layout, size, text (UTF-16),
+  CRC and mask with them, and reads them back in.
+- *Zero Hour works*, native or Windows as host: the lobby sees both, names
+  and chat with Cyrillic and Chinese both ways, joining, setup, a match with
+  computer players, chat and beacons in the game, a killed Windows client
+  ends in the disconnect screen and the vote. A live match with a computer
+  player ran in sync to its end (it beat both after some 12800 frames, seven
+  minutes), both clients on the score screen.
+- *Generals refuses the join*: its host compares the executable's CRC. VC6
+  and the retail patch say the retail CD executable's (a constant, with the
+  version and the scripts' CRC added); every other build says the CRC of its
+  own file, so native and Windows clients, and also any two different native
+  builds (GCC and Clang, x86-64 and arm64), get "JOIN FAILED ... Game has
+  detected a mismatch". The INI CRCs are equal (0xFEAAE3F3 in Zero Hour,
+  2566556871 in Generals). Needed for a join: that native builds say the
+  retail constant as the VC6 build does (`GENERALS_108_CD_EXE_CRC`). That is
+  a promise to simulate as the retail game does and the maintainers' to make,
+  so the check is as it was; the test sets the CRC by a test-only command and
+  then plays Generals too, as host and as guest, live in sync to the end of
+  a match as well (some 13500 frames).
+- *Staying in sync*: native recordings of LAN matches with bots, computer
+  players and a bad network are played by the VC6 build with the CRCs native
+  computes at every check, to their ends: 5 of 5 in Zero Hour (125 to 180
+  checks, up to 18000 frames), 2 of 2 in Generals (99 and 173), and the two
+  Alpine Assault recordings of batch 40 (55 each, the trains). Two are kept as
+  tests (`native_retail_*_lan_replay`).
+- *Further than before*: fixes 12 to 14 also bring the Windows replays played
+  on past their own mismatch far closer to the VC6 build: 4403 of the 5513
+  checks of Zero Hour's ten equal VC6's (1079 before), 2157 of Generals' 2336
+  (1263); every first difference is as late as before or later. One Zero Hour
+  recording agrees for 1733 of 1766 checks. The pins in
+  `retail_windows_replays_*_checks.txt` are refreshed.
+- *Real retail 1.04 / 1.08 players*: not tried (no such build runs here). The
+  VC6 build of this source itself leaves retail recordings at frames 2030 to
+  8334 (batch 44), so a match against the retail executable must be expected
+  to mismatch in a few minutes whatever the native build does, as one
+  between the VC6 build and retail would.
+
+**Tests** (both games, offscreen, skipping with 77 without namespaces or the
+retail data)
+- `native_retail_{zh,generals}_w3d_lan_*` (`lan_test.py`, `lan_net.py`, the
+  client's side `Headless/w3d_lan.cpp`): `lobby` (names, chat, seeing each
+  other, leaving), `match` (a bad network, bots, computer players, machines of
+  different speeds, the CRCs of every frame), `games` (three players and a
+  computer player, alliances, the quit menu, beacons, surrender, victory,
+  score screen, a second game), `drops` (a client that freezes and comes back,
+  one that dies, a dead packet router, votes), `transfer` (a user map with all its files), `direct`, `addresses`
+  (several interfaces, none, Network.ini), `online`, `mismatch`, `hostile`
+  (some 200 datagrams no client sends), `wire` (VC6's packets), `long` (label
+  long: ten minutes of game time).
+- `lan_test.py ... match other=EXE` (GCC -O2 against Clang ASan at -O0: in
+  sync for ten minutes in both games) and `... windows` (VC6) are by hand.
+- In assertion builds each scenario names the original's assertions it
+  provokes (`ALLOWED` in `lan_test.py`); any other fails it. The CRC log of a
+  client ends when it leaves the match.
+- `native_retail_*_lan_replay` runs in every build. Until the rebase onto batch
+  50b it was left out of debug builds, because it failed there by the engine's
+  own assertions, never by a sanitizer's report or a CRC. Now those are pinned
+  by text and number (`--allow-assertion TEXT=COUNT`, `engine_main.cpp`): one
+  more, one less or any other fails. What they are, each from its call stack or
+  its data:
+  - "Couldn't find player SkirmishAmerica" (120, Zero Hour) and the "Player does
+    not exist for mask" it leads to (119): `SkirmishScripts.scb` names the
+    players of all sides and the match has no American computer player;
+  - "We attempted to find a generic script, but couldn't" (1 in each game):
+    teams of `SkirmishScripts.scb` name it as a generic script hook
+    ('China Leave Transports' in Zero Hour, 'China Apply Anti Tank Attack
+    Priority' in Generals), and the file holds no script of that name;
+  - "isCapableOfPurchasingScience" (2, Zero Hour): the test's bot buys what it
+    cannot yet; the order is ignored;
+  - "this routine is not reentrant" (39, Generals): a hunting unit's search
+    (`AIHuntState`) asks its filter whether a weapon reaches the target, which
+    searches for collisions (`Weapon::isWithinAttackRange`). The inner search
+    ends before the outer goes on; they share only the mark of what was seen,
+    so the outer may look at an object twice;
+  - "checkfortransitionsnum is > 20" (52, Generals): rebels that cannot move
+    attack what is out of range, and go from aim to chase to approach to aim
+    until the guard says failure (the loop known from the shell map).
+
+  That this hides no fault of the port: the code that asserts is shared or the
+  game's own, not native; the same frames run under ASan and UBSan without a
+  report; and the VC6 build plays both recordings with equal CRCs at every one
+  of their checks (180 and 173), through all these frames, so it is in the same
+  states there. A Windows debug build was not run.
+- `shadow_vc6_sites` pins the new arithmetic to VC6's instructions.
+
+**Results**
+On the rebased tip (909481802 with this batch):
+- -O2 with `--long`: 314 of 314 passed, 0 skipped (5939 s); Clang ASan and
+  UBSan: 287 of 287, 0 skipped (5297 s); the default tree: 110 of 110, 0
+  skipped.
+- Windows text: 2035 units in each of b23-mingw and b14-mingw-rel against
+  da0d31d68, 0 differ.
+- On the base before (8e2329db8), one run of the -O2 matrix had one failure:
+  `native_retail_zh_w3d_saveload`, with the machine at a load of 25 to 40: a
+  click on the main menu's LOAD did nothing in 60 s, and in another process
+  four effects (a muzzle flash, shells, a lens flare, smoke) were there after
+  the load that were not in the save, one logic frame later. The logic CRCs
+  were equal. It passed the three times it was repeated under such a load, and
+  in both matrices above. Nothing of this batch is in that path; the causes
+  were not traced. The second looks like the check's: a unit that fires in the
+  one frame between the save and the comparison.
+- Live against the VC6 build under Wine, on the final code: Zero Hour with
+  either as host and Generals, 3300 frames each with a computer player, in
+  sync. The two longer ones (to some 12800 and 13500 frames) were played before
+  fix 17 and the rebase; the script calls them failed, as the match was decided
+  before the frame asked for (`frames=`), without a mismatch until then.
+
+**The original's behaviour, kept**
+- Zero Hour's host does not compare the INI and executable CRCs at a join
+  (`#if !RTS_ZEROHOUR`, "@todo Enable CRC checks!"); Generals' does.
+- The lobby's messages are sent once and not acknowledged, the game's start
+  among them: a guest whose datagram is lost stays in the lobby while the
+  others wait for it in the match (the tests make the network bad only when
+  every player has left the lobby).
+- A name holds 12 UTF-16 units: the others see a longer one, or one of more
+  than six characters beyond U+FFFF, cut (at a whole character natively).
+- A full game refuses the next player; a map for fewer players than are in
+  does not start. The lowest address is used when none was chosen.
+- Two user maps with the same name in the list hide one another; `map.str`
+  is not read for the map cache's names; a map of the same folder name is
+  overwritten by a received one; a player who has the same map with another
+  `map.ini` is not sent it, and the match goes out of sync.
+- A network game has no pause: the quit menu opens over the running game.
+- Votes against a player are counted at once; without them the disconnect
+  screen waits 60 s. Each time the screen closes and opens the 60 s start anew.
+- "Direct Connect" with a text that is no address uses an uninitialised one.
+- Generals has no starting cash in the LAN game's setup.
+- GameSpy: ONLINE shows "could not connect" at once (0.7 s) without a network.
+- `ConnectionManager::reset`'s loops past the end are never reached.
+- Having left a decided match, a client's logic runs on without orders until
+  every peer has acknowledged its last packets (`Network::isFrameDataReady` is
+  true for ever once it left): with 3% loss one client ended 470 frames after
+  another. Nothing depends on those frames.
+
+**Not done, open**
+- Real retail players (above), and whether native Generals builds should say
+  the retail executable's CRC (the maintainers').
+- The remaining differences past the recordings' own mismatches: Zero Hour's
+  15-07-24 (first at 6610), 00-03-45 (10010), 366648 (10310); Generals'
+  15-00-59 (7510), 10-54-36 (7910). Only direct `x * Sin(a)` expressions and
+  the rectangles were gone through, not sums and cosines VC6 keeps in
+  registers across statements.
+- A map whose folder has letters outside ASCII goes between native clients
+  (tried by hand: UTF-8); a Windows client reads the name in its code page.
+- Native and Windows clients exchanged no map (native to native only).
+- arm64 played the recordings (equal CRCs, under qemu) but no live match.
+- Upstream: 5 to 8, 15 and 17, the start message sent once, and that a match takes
+  every type of game message from a peer (`isMessageTypeWithinNetworkRange` is
+  only checked without RETAIL_COMPATIBLE_CRC).
+- No real network: namespaces on one machine with delay, loss, duplicates
+  and reordering; no Wi-Fi, no firewall, no router between.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -3431,11 +3724,15 @@ and tests only.
   any Windows run. Windows safety is checked by MinGW i686 `-fsyntax-only` and
   `-E -P` comparisons of every unit against the pre-change tree, plus reasoning
   about VC6.
-- CRC compatibility with Windows: no VC6 build was run, and no Microsoft
+- CRC compatibility with the retail Windows executables: never run here. A
+  VC6 build of this source is (since batch 44, under Wine), and no Microsoft
   msvcrt.dll exists on this machine (Wine's builtin only). The x87 reference
   is GCC under Wine, not VC6.
 - Anything that needs a GPU, a real audio device, real input, a window on
-  a screen or a network peer (the renderer runs natively over the shim's
+  a screen or a peer on a real network. LAN games have run between clients in
+  network namespaces of one machine, and against a VC6 build under Wine there
+  (batch 49), never against a retail game or over a real link.
+  (The renderer runs natively over the shim's
   software device and, since batch 37, the GL device on llvmpipe in a hidden
   window on SDL's offscreen driver: one retail model compared with the
   software device, one retail map drawn by W3DDisplay and compared with
@@ -3741,7 +4038,9 @@ estimates) are still the best starting scope. Reasonable ordering:
    equal the VC6 build through it) and added the audit script; its next
    leads are the frames where native first differs from a VC6 build that
    plays on past the mismatch (`headless-milestone.md`, batch 47), and the
-   reached unrounded sites it lists. Beyond those, the recordings' own
+   reached unrounded sites it lists. Batch 49 (places on a circle, script
+   timers) moved most of those frames far back: its record names what is
+   left. Beyond those, the recordings' own
    mismatches need the retail exe or Windows' msvcrt.dll.
    What follows is the state before batch 44.
    With native and the x87 reference agreeing

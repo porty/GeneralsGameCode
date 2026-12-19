@@ -96,6 +96,9 @@ class UDP
   Int           SetBlocking(Int block);
 
 	Int m_lastError;
+#ifndef _WIN32
+	Int m_broadcastFd; ///< the socket that receives broadcasts, -1: none (GameNetwork/NativeSocket.h; the native shadow of udp.cpp)
+#endif
 
  public:
                    UDP();

@@ -1,0 +1,5 @@
+	if (fd)
+		closesocket(fd);
+	if (m_broadcastFd != -1) // native shadow: the broadcasts' own socket
+		closesocket(m_broadcastFd);
+}

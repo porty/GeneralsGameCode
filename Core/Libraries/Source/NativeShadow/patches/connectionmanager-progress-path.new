@@ -1,0 +1,1 @@
+		if (commandIt->second.compareNoCase(path) == 0) // native shadow: the host's own path of the map is lower case throughout (the map cache's key), the announced file's only below the Maps folder (portableMapPathToRealMapPath): no transfer was ever complete

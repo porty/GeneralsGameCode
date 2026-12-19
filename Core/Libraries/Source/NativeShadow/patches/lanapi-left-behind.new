@@ -1,0 +1,17 @@
+	// native shadow: a message that changes the screen (a join accepted) ends the loop before the ones behind it, and
+	// the next look ends at the first empty place: they stayed, and the old game settings among them were applied
+	// after newer ones once enough came together (a start with them is a mismatch). Now they come first.
+	for (size_t from = 0, to = 0; from < ARRAY_SIZE(m_transport->m_inBuffer); ++from)
+	{
+		if (m_transport->m_inBuffer[from].length <= 0)
+			continue;
+		if (from != to)
+		{
+			m_transport->m_inBuffer[to] = m_transport->m_inBuffer[from];
+			m_transport->m_inBuffer[from].length = 0;
+		}
+		++to;
+	}
+	if(LANbuttonPushed)
+		return;
+	// Send out periodic I'm Here messages

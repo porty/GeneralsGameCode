@@ -1,0 +1,11 @@
+	// construct a list of addresses
+	int numAddresses = 0;
+	char *entry;
+	while ( (entry = hostEnt->h_addr_list[numAddresses++]) != nullptr )
+	{
+		addNewIP(
+			(UnsignedByte)entry[0],
+			(UnsignedByte)entry[1],
+			(UnsignedByte)entry[2],
+			(UnsignedByte)entry[3]);
+	}

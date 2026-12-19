@@ -1,0 +1,2 @@
+	// Early validation checks
+	if (msg->getPlayerID() >= MAX_SLOTS || !isNativeNetCommandUsable(msg)) { // native shadow: no slot out of the arrays, no frame rate of 0 (NativeNetGuard.h)

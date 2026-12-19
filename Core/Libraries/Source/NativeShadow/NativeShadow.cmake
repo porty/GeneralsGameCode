@@ -66,6 +66,11 @@
 #   <game>/.../RailroadGuideAIUpdate.cpp  trains loaded as they were (48b), moved as VC6 does (49)
 #   <game>/.../Include/Common/BitFlagsIO.h  a bit set in a CRC is 4 bytes, as
 #                       sizeof( this ) is on Windows (batch 49)
+#   GameEngine/.../GameNetwork/udp.cpp, IPEnumeration.cpp  LAN broadcasts and
+#                       the machine's addresses (batch 49)
+#   GameEngine/.../GameNetwork/ConnectionManager.cpp, NetCommandWrapperList.cpp,
+#   .../GameInfo.cpp    the map transfer ends and is whole; what a peer may not
+#                       do with it or with a slot number (batch 49)
 #   <game>/.../SaveGame/GameState.cpp, GameStateMap.cpp  a save is whole or
 #                       not there (batches 48, 48b); and batch 46's state
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
@@ -1489,6 +1494,33 @@ rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 2 scriptengine-flag-inde
 rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 1 scriptengine-load-counters)
 rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 1 scriptengine-load-flags)
 rts_shadow_patch(generals_scriptengine ScriptEngine.cpp 1 scriptengine-load-attack)
+# Batch 49, LAN games. A BSD socket bound to an address receives no broadcast
+# (WinSock's does): UDP opens a second one for them when broadcasts are
+# allowed. The local addresses are the network interfaces', not the host
+# name's in /etc/hosts (GameNetwork/NativeSocket.h).
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-include)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-open)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-close)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-read)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-allow)
+rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-include)
+rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-interfaces)
+rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-list)
+# The map transfer: the host never saw a file arrive (it compared two
+# spellings of one path) and never sent a user map's map.ini; a received file
+# goes into a folder of the user's Maps and nowhere else (what a map holds is
+# for the map's reader, batch 50); no received slot indexes out
+# of an array, and two wrappers with the same command crash nothing
+# (GameNetwork/NativeNetGuard.h).
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-include)
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-usable)	# a lobby message's yes or no as 121, its chat type as 999
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-left-behind)	# game settings of a join applied after newer ones
+rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-include)
+rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-usable)
+rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-receive-folder)
+rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-progress-path)
+rts_shadow_patch(core_gamenetwork NetCommandWrapperList.cpp 1 netcommandwrapperlist-repeated)
+rts_shadow_patch(core_gamenetwork GameInfo.cpp 1 gameinfo-map-ini-mask)
 
 # Include directories that reach a shadowed directory by a path: the shadow
 # root before them ("WWLib/mempool.h" through WWVegas).

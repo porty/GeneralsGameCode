@@ -1,0 +1,2 @@
+#include "GameNetwork/IPEnumeration.h"
+#include "GameNetwork/NativeSocket.h" // native shadow

@@ -1209,6 +1209,9 @@ if(NOT WIN32)
     target_sources(corei_gameengine_private INTERFACE Source/Common/System/SaveGame/NativeSaveFile.cpp)
     # Both of its and the user's map cache's writing (batch 48c).
     target_sources(corei_gameengine_private INTERFACE Source/Common/System/NativeFileReplace.cpp)
+    # What WinSock does for the LAN games and BSD sockets do not (batch 49).
+    target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeSocket.cpp)
+    target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeNetGuard.cpp)
 endif()
 
 target_include_directories(corei_gameengine_private INTERFACE

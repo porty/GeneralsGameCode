@@ -1,0 +1,5 @@
+  fd=0;
+  m_broadcastFd=-1; // native shadow
+}
+
+UDP::~UDP()

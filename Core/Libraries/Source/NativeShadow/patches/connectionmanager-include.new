@@ -1,0 +1,2 @@
+#include "GameNetwork/ConnectionManager.h"
+#include "GameNetwork/NativeNetGuard.h" // native shadow

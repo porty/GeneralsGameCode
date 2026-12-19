@@ -1,0 +1,2 @@
+	AsciiString realFileName = msg->getRealFilename();
+	if (realFileName.isEmpty() || !mayReceiveNativeMapFile(msg->getPortableFilename())) // native shadow: into a folder of the user's Maps only (NativeNetGuard.h)

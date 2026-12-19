@@ -1,0 +1,1 @@
+				if (ret != nullptr) ret->setRelay(msg->getRelay()); // native shadow: null when two wrappers brought the same command

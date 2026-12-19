@@ -1,0 +1,5 @@
+	// native shadow: the interfaces' addresses, not the host name's: WinSock
+	// answers with the former, a C library with the name's line in /etc/hosts
+	// (127.0.1.1, or none: no address at all, and the LAN lobby crashed on
+	// its null list). NativeSocket.h.
+	const std::vector<uint32_t> local = NativeSocket::localAddresses();

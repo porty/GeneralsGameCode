@@ -1,0 +1,2 @@
+	// Early validation checks
+	if (msg->getPlayerID() >= MAX_SLOTS) {

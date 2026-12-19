@@ -1,0 +1,5 @@
+	if (retval == 0)
+		return TRUE;
+	else
+		return FALSE;
+}

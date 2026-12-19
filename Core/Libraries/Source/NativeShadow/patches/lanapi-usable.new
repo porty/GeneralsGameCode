@@ -1,0 +1,5 @@
+            LANMessage *msg = (LANMessage *)(m_transport->m_inBuffer[i].data);
+			if (!makeNativeLANMessageUsable(msg)) { // native shadow: no value its type has not (NativeNetGuard.h)
+				m_transport->m_inBuffer[i].length = 0;
+				continue;
+			}

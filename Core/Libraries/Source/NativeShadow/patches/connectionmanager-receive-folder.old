@@ -1,0 +1,2 @@
+	AsciiString realFileName = msg->getRealFilename();
+	if (realFileName.isEmpty())

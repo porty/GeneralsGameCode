@@ -108,7 +108,9 @@ inline DWORD GetCurrentDirectoryA(DWORD bufferLength, LPSTR buffer)
 #define GetCurrentDirectory GetCurrentDirectoryA
 
 // MSVC C runtime names
-inline char *_strdup(const char *s) { return strdup(s); }
+/// Null for null, as Microsoft's: a particle emitter without a user string is
+/// cloned when the fog of war hides a building that has one (batch 49).
+inline char *_strdup(const char *s) { return s ? strdup(s) : nullptr; }
 inline char *_strupr(char *s)
 {
 	for (char *p = s; *p; ++p)

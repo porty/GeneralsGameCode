@@ -1,0 +1,23 @@
+	// get the local machine's host name
+	char hostname[256];
+	if (gethostname(hostname, sizeof(hostname)))
+	{
+		DEBUG_LOG(("Failed call to gethostname; WSAGetLastError returned %d", WSAGetLastError()));
+		return nullptr;
+	}
+	DEBUG_LOG(("Hostname is '%s'", hostname));
+
+	// get host information from the host name
+	struct hostent* hostEnt = gethostbyname(hostname);
+	if (hostEnt == nullptr)
+	{
+		DEBUG_LOG(("Failed call to gethostbyname; WSAGetLastError returned %d", WSAGetLastError()));
+		return nullptr;
+	}
+
+	// sanity-check the length of the IP adress
+	if (hostEnt->h_length != 4)
+	{
+		DEBUG_LOG(("gethostbyname returns oddly-sized IP addresses!"));
+		return nullptr;
+	}

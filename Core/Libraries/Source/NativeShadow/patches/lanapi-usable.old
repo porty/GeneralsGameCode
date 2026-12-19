@@ -1,0 +1,1 @@
+            LANMessage *msg = (LANMessage *)(m_transport->m_inBuffer[i].data);

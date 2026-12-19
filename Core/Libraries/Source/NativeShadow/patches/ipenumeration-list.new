@@ -1,0 +1,9 @@
+	// construct a list of addresses (native shadow: localAddresses's)
+	for (uint32_t address : local)
+	{
+		addNewIP(
+			(UnsignedByte)(address >> 24),
+			(UnsignedByte)(address >> 16),
+			(UnsignedByte)(address >> 8),
+			(UnsignedByte)(address));
+	}

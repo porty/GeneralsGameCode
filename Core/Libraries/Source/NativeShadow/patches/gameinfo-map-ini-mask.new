@@ -1,0 +1,1 @@
+			newMapName = GetINIFromMap(m_mapName); // native shadow: the path put together from its tokens lost the "/" it begins with (a user's map; no drive letter here): the map.ini was not found, so not transferred, and the match went out of sync

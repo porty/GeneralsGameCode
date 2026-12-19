@@ -2797,7 +2797,7 @@ parts of the compat headers); the Windows text is unchanged.
    save is written at (`NAME.sav.part`) is always a new one. A link left
    there that led to the save emptied it, and a folder or read-only file
    there stopped every later save. What earlier runs left is removed, but for
-   a part another running game has locked. A failed `fclose` is a failed
+   a part another running game has locked (and, since batch 48c, links). A failed `fclose` is a failed
    save. An overwritten save keeps its permissions (and group, where that may
    be set). A save that is a link is written where the link points, and stays
    a link; a link that leads nowhere (a disk not mounted) is refused, not
@@ -2861,7 +2861,7 @@ a full disk, and leftovers under the part's name. New tests:
 | `DeleteFile` with `remove`; each of the three other calls with the raw path | `native_save_file`; `native_d3d8_shim`, each |
 
 No test: the guards `railroad-wrap-*` and `-track-end` (no data reaches
-them) and `gamestatemap-extract-read` (a buffer leaked by a damaged save).
+them; batch 48c tests them on made-up tracks) and `gamestatemap-extract-read` (a buffer leaked by a damaged save).
 
 **Under load**: the six menu tests three times in a row, `ctest -j 4` at nice
 10 beside 48 busy loops at nice 5 on 32 threads (load average 75, up to 118):
@@ -2905,6 +2905,148 @@ and release trees, 0 differ.
   loaded train's ring, and batch 48's save that no load accepts.
 - Not tried: a real display, a real full disk, a stalled network game, the
   Challenge campaign.
+
+## Batch 48c: review fixes for batch 48b, older save gaps (2026-12-13)
+
+Branch `t3/fix-48b-reviews` on `port/64bit-review-fixes` (2cc0816b4). All
+engine changes are native only (two new files compiled outside Windows,
+shadow patches, `NativeSave*.cpp`); the Windows text is unchanged. The native
+block is now **version 9**; saves of versions 6 to 8 load as before.
+
+**What a player would notice**
+
+1. *Generals' later missions go on as they should after a load.* Scripts may
+   switch whole groups of scripts on or off. Generals' saves do not say which
+   are on (Zero Hour's do), so a load put every group back as the map has it.
+   In GLA's last mission saved at frame 1351 or 1900 a group was off again
+   and the map it reveals stayed hidden (the shroud counts at frame 2101).
+   `side-script-group-active`: in the native block's side channel.
+2. *A train car destroyed after a load blows up its neighbours as it would
+   have.* A car's maker is the locomotive, and a blast spares its source's
+   maker. A load coupled the cars again and made each one's maker the car
+   ahead of it, over the saved one, so the blast spared that car and hit the
+   locomotive (Generals' China mission 5, `TrainCar01` killed at 100 or 150,
+   then saved). `railroad-load-producer`, both games.
+3. *Zero Hour's aircraft carrier gets its jets* in a game saved in its first
+   frame (USA mission 2). The deck is laid out in its first update; a load
+   before that took the empty layout for a finished one.
+   `flightdeck-load-lazy-info`.
+4. *A scripted aircraft still does what its script said* (found by the survey
+   below: Zero Hour's USA mission 3 saved at 1361). An order that waits until
+   a helicopter has unloaded, a jet has landed or a hacker has packed is
+   saved without who gave it: the original writes the command's type twice
+   and the source never. A loaded order counted as the player's, which,
+   unlike a script's, must stay on the visible map: the helicopter that a
+   script sends off the map stayed at its edge.
+   `side-command-source`, both games; without a saved source (older saves)
+   it is the player's.
+5. *A save is not lost to a second running game, or on unusual file systems.*
+   See the next section.
+6. *A map of one's own that was edited shows its new players and start
+   positions* even if its size is the same, and Generals shows its name, not
+   its file's.
+
+And one nobody sees: Zero Hour posts "switch retaliation mode" into the
+message stream and carries it out a frame later. A save between the two lost
+it, and the mode changed up to a second late (USA mission 5 saved at 1111).
+The block says whether one is waiting.
+
+**Writing a file whole or not at all** is now one class, `NativeFileReplace`
+(`Common/NativeFileReplace.h`), used for saves and for `MapCache.ini`:
+- The lock of the unfinished file (`NAME.part`) is kept on a second
+  descriptor until after the rename, so that `fclose` can still report a late
+  write error. After the lock is got, the name must still be this file's
+  (device and inode); else the next name is tried.
+- Cleanup removes a part only if it could open it, lock it, and the name is
+  still the locked file's. **Not being able to lock means not removing**: on a
+  file system without `flock` old parts stay.
+- `fchmod` refused when saving over an old save (some FUSE and network file
+  systems) no longer refuses the save; nor does `fsync` where there is none
+  (EINVAL, ENOSYS, ENOTSUP). Any other `fsync` error is a failed save.
+- In the folder that a linked save leads to only this save's own parts are
+  removed.
+- **Changed from batch 48b:** a link at the part's name is left there, not
+  removed, as the game never makes one; the save takes the next name.
+
+**The map cache.** The misnamed `Maps\MapCache.ini` is opened without
+following links or blocking, and only a regular file that begins as the
+game's is removed. A cached user map stands only while its file has the time
+the cache has always stored (`maputil-cache-same`); the format is the same.
+Generals' cache keeps no name tags: a user's map whose name there is not its
+file's is read again, so such maps are read at every start, as all were
+before batch 48b. Damaged or hand-edited caches were left to batch 50.
+
+**Looking for relatives.**
+- Every campaign mission of both games and the challenges, saved at frames 1,
+  5, 600, 1111, 1900, 3333, 4100 and 7000 (271 lines; those that name no
+  mission, or a frame after the game's end, do not count): two new finds,
+  items 4 and the retaliation mode. Both are fixed, nothing else differs.
+- Script state: everything else that scripts change is saved. Makers: no
+  other load path sets one. Layouts built in the first
+  update: only the carrier's and the airfield's (the latter was fixed
+  earlier).
+
+**The tests**
+- `native_save_file*`: two games at each of the points above (another game
+  acts right after `fclose` or right before `flock`), `rename`, `fsync`,
+  `fclose`, `fchmod` and `flock` made to fail (`--wrap`), a FIFO and links at
+  the names. A failure is a FAIL line, not an exception.
+- `saveload_setups.txt`: six setups (`g-*`). `saveload_trains.txt`:
+  `zh-train-checks`/`gen-train-checks` (`train_checks.cpp`, script
+  action `trains`): the wrap and track-end guards on made-up tracks, the
+  trailer search that a loaded car skips and its ring check, each alone.
+- `native_retail_{zh,generals}_w3d_saveload_maps`: the user's map cache, taken
+  out of the menu test; 20 s.
+
+**Each test against its reverted fix**, -O2, one at a time:
+
+| reverted | its test |
+|---|---|
+| `side-script-group-active` | both `g-gen-GLA7-*` |
+| `railroad-load-producer` | `g-gen-chi5-cars-151`; both train checks |
+| `flightdeck-load-lazy-info` | `g-zh-USA2-1` |
+| `side-command-source` | `g-zh-USA3-1361` |
+| the retaliation mode (`restoreV9`) | `g-zh-USA5-1111`, and the round trip of `g-zh-USA2-1` |
+| `railroad-hitch-search`: the loaded car's skip | both train checks: "a loaded train's last car takes no new one" |
+| the same: the ring check | both train checks: the engine crashes |
+| `railroad-wrap-conductor`, `-wrap-position`, `-track-end` | both train checks, each with a message of its own |
+| `NativeFileReplace.cpp`, 17 ways | `native_save_file`: 16; the 17th (the cleanup follows links) is guarded twice, and fails without both |
+| `maputil-cache-open` and `-close` | maps: the cache cut short on a full disk, twice |
+| `maputil-cache-same`; its time alone; its Generals name alone | maps: each |
+| `maputil-cache-separator`; the misnamed file's removal alone | maps: each |
+
+Saves made by batch 48b's engine (version 8; Zero Hour's USA mission 5, a
+skirmish between AIs, Generals' China mission 5) load in the new one with
+every later logic CRC equal.
+
+**Results.**
+`ctest_matrix.sh -j 4`, no skips and no failures: -O2 with `--long` 274 of
+274; Clang with ASan 256 of 256 (in two runs: the first met the two hours a
+command may take); the default tree 105 of 105. After the -O2 run one line
+moved, China's cars, from the trains' list to `saveload_setups.txt`; the six
+new setups were run again from there at -O2. Windows text
+(`windows_epp_hash.py`, base da0d31d68): 2035 units in each of the debug and
+release trees, 0 differ.
+
+The long lists (`saveload_setups.txt` and the scenarios) are for -O2 trees:
+tried here under Clang's ASan, they run into ctest's hour, and the missions'
+own data raises assertions in a debug tree (audio events asked for twice,
+templates that do not exist). Over the setups that ran, no load differed
+and the sanitizers had one complaint, under "Open".
+
+**Open.**
+- A mission whose `map.ini` overrides weapons leaks those overrides, some KB
+  each time it starts or is loaded (`WeaponStore::newOverride`; Zero Hour's
+  USA mission 4 and GLA 4, many of Generals'). The original's; ASan over
+  the long list shows it. Not fixed.
+- Other commands that wait in the message stream at the moment of a save (a
+  player's click in that very frame) are not saved, as in the original.
+- On a file system without `flock` the parts of saves cut short stay until
+  the user removes them.
+- To report upstream: the script groups of Generals' saves, the train cars'
+  producer, the carrier saved before its first update, and the command's
+  type written twice (`AICommandParmsStorage::doXfer`). All four are the
+  original's and are on Windows too.
 
 ## What has NOT been verified (be honest about this)
 
@@ -3258,9 +3400,9 @@ estimates) are still the best starting scope. Reasonable ordering:
    writing the same word dump (`CRCWordDump`'s hooks in XferCRC::addCRC and
    getCRC's markers) would name the first differing word directly.
 3. Save/load over retail data: done in batch 46, through the client's menus
-   in batch 48 (to be reviewed). Left: report upstream the save that a
+   in batch 48 (reviewed, 48b and 48c). Left: report upstream the save that a
    particle system waiting for its slave makes unloadable (batch 48, bug 3;
-   Windows builds have it); the Challenge campaign's saves; a committed check
+   Windows builds have it) and the saves' gaps that batch 48c lists; a committed check
    against a Windows build (VC6's was by hand); more setups (each new one
    found a gap until the last round).
 4. Delete the duplicated terrain height code.

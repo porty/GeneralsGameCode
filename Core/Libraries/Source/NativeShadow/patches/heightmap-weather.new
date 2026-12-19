@@ -1,2 +1,0 @@
-	if (exists) { rtsNative::requireMapData( theWeather >= 0 && theWeather < WEATHER_COUNT ); // native shadow (batch 50)
-		TheWritableGlobalData->m_weather = (Weather) theWeather;

@@ -1,1 +1,1 @@
-		{ const Int timeOfDay = file.readInt(); if( timeOfDay < TIME_OF_DAY_FIRST || timeOfDay >= TIME_OF_DAY_COUNT ) throw ERROR_CORRUPT_FILE_FORMAT; TheWritableGlobalData->m_timeOfDay = (TimeOfDay)timeOfDay; }	// native shadow (batch 50): an index into the lighting below
+		{ const Int timeOfDay = file.readInt(); if( timeOfDay < TIME_OF_DAY_INVALID || timeOfDay >= TIME_OF_DAY_COUNT ) throw ERROR_CORRUPT_FILE_FORMAT; TheWritableGlobalData->m_timeOfDay = (TimeOfDay)timeOfDay; }	// native shadow (batch 50): an index into the lighting below

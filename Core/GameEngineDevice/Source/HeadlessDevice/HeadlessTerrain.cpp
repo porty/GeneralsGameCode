@@ -69,7 +69,7 @@ WorldHeightMap::~WorldHeightMap()
 Bool WorldHeightMap::ParseLightingDataChunk(DataChunkInput &file, DataChunkInfo *info, void *userData)
 {
 	const Int timeOfDay = file.readInt();
-	if (timeOfDay < TIME_OF_DAY_FIRST || timeOfDay >= TIME_OF_DAY_COUNT)
+	if (timeOfDay < TIME_OF_DAY_INVALID || timeOfDay >= TIME_OF_DAY_COUNT)
 		throw ERROR_CORRUPT_FILE_FORMAT; // an index into the lighting (batch 50)
 	TheWritableGlobalData->m_timeOfDay = (TimeOfDay)timeOfDay;
 	GlobalData::TerrainLighting initLightValues = { { 0,0,0},{0,0,0},{0,0,-1.0f}};

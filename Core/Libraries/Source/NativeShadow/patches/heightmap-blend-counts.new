@@ -1,2 +1,2 @@
-	rtsNative::requireMapData( m_numBlendedTiles >= 0 && m_numBlendedTiles <= NUM_BLEND_TILES && m_numCliffInfo >= 0 && m_numCliffInfo <= NUM_CLIFF_INFO ); // --> file loading here; native shadow (batch 50): as many as there is room for
-	m_numTextureClasses	= file.readInt(); rtsNative::requireMapData( m_numTextureClasses >= 0 && m_numTextureClasses <= NUM_TEXTURE_CLASSES );
+	rtsNative::requireMapData( m_numBlendedTiles <= NUM_BLEND_TILES && m_numCliffInfo <= NUM_CLIFF_INFO ); // --> file loading here; native shadow (batch 50): as many as there is room for (a converted map has -1 for none)
+	m_numTextureClasses	= file.readInt(); rtsNative::requireMapData( m_numTextureClasses <= NUM_TEXTURE_CLASSES );

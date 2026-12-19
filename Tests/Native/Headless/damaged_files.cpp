@@ -665,8 +665,8 @@ const std::vector<Aimed> &aimedCases()
 				data += name;
 			});
 		} },
-		{ "a weather past the last", Map::refused, word("WorldInfo", 0, 6, 1000) },
-		{ "a weather of -1", Map::refused, word("WorldInfo", 0, 6, 0xFFFFFFFFu) },
+		{ "a weather past the last", Map::plays, word("WorldInfo", 0, 6, 1000) },
+		{ "a weather of -1", Map::plays, word("WorldInfo", 0, 6, 0xFFFFFFFFu) },
 		{ "no play area", Map::unlisted, [](std::string &map) {
 			editChunk(map, "HeightMapData", 0, [](std::string &data) { set32(data, 12, 0); data.erase(16, 8); });
 		} },
@@ -715,7 +715,14 @@ const std::vector<Aimed> &aimedCases()
 		{ "more cliffs than there is room for", Map::refused, [=](std::string &map) {
 			editChunk(map, "BlendTileData", 0, [=](std::string &data) { set32(data, kCliffs, 32384 + 100); data.append(38 * 32500, '\0'); });
 		} },
-		{ "-1 blended tiles", Map::refused, word("BlendTileData", 0, kBlends, 0xFFFFFFFFu) },
+		// A map some tool converted (GeneralsReplays' Defcon6) says -1 for none.
+		{ "-1 cliffs and edge classes", Map::plays, [=](std::string &map) {
+			editChunk(map, "BlendTileData", 0, [=](std::string &data) {
+				set32(data, kCliffs, 0xFFFFFFFFu);
+				set32(data, data.size() - 8, 0xFFFFFFFFu), set32(data, data.size() - 4, 0xFFFFFFFFu);
+			});
+		} },
+		{ "-1 blended tiles", Map::plays, word("BlendTileData", 0, kBlends, 0xFFFFFFFFu) },
 		{ "more texture classes than there is room for", Map::refused, [=](std::string &map) {
 			editChunk(map, "BlendTileData", 0, [=](std::string &data) {
 				set32(data, kTexture, 300);
@@ -761,6 +768,7 @@ const std::vector<Aimed> &aimedCases()
 		{ "a water area of no point", Map::plays, [](std::string &map) {
 			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { set32(data, 105, 0); data.resize(109); });
 		} },
+		{ "no hour at all", Map::plays, word("GlobalLighting", 0, 0, 0) },
 		{ "an hour past the day", Map::refused, word("GlobalLighting", 0, 0, 1000) },
 		{ "an hour of -2", Map::refused, word("GlobalLighting", 0, 0, 0xFFFFFFFEu) },
 		{ "a chunk larger than the file", Map::unlisted, [](std::string &map) {

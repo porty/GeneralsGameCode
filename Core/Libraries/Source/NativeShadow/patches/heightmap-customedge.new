@@ -1,1 +1,1 @@
-			m_blendedTiles[i].customBlendEdgeClass = file.readInt(); rtsNative::requireMapData( m_blendedTiles[i].customBlendEdgeClass >= -1 && m_blendedTiles[i].customBlendEdgeClass < m_numEdgeTextureClasses ); // native shadow (batch 50)
+			m_blendedTiles[i].customBlendEdgeClass = file.readInt(); rtsNative::requireMapData( m_blendedTiles[i].customBlendEdgeClass < 0 || m_blendedTiles[i].customBlendEdgeClass < m_numEdgeTextureClasses ); // native shadow (batch 50)

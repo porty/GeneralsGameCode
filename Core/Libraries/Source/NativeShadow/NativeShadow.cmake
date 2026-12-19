@@ -1111,7 +1111,6 @@ rts_shadow_patch(core_compression CompressionManager.cpp 1 compression-decode-re
 # blend tiles; a map without them is refused, with its arrays freed.
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-include)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-parse-checked)
-rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-weather)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-borders)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-borders-size)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-start)

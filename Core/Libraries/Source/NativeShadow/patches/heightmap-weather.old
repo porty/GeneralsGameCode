@@ -1,2 +1,0 @@
-	if (exists) {
-		TheWritableGlobalData->m_weather = (Weather) theWeather;

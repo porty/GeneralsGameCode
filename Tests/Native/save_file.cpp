@@ -5,7 +5,7 @@
 // program left at that name (a link to the save itself, which opening emptied;
 // a folder; a file that cannot be written or read; another process's, locked),
 // a second game (a forked one) that saves at the two moments where the part
-// was without its lock, a write, fclose, fsync, rename, fchmod or flock that
+// was without its lock, a write, fclose, fsync, rename, fchmod, flock or fcntl that
 // fails (--wrap), the permissions and the link of the save that was there, and
 // the names a new save takes. Also the Win32 file calls' paths
 // (Utility/native_path.h): '\\' separates, and DeleteFile refuses a folder.
@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,7 +48,7 @@ namespace
 // The errno each call fails with (0: it does not fail), and what another game
 // does in the meantime, once: right after the next fclose, right before the
 // next flock.
-int s_failClose = 0, s_failRename = 0, s_failSync = 0, s_failMode = 0, s_failLock = 0;
+int s_failClose = 0, s_failRename = 0, s_failSync = 0, s_failMode = 0, s_failLock = 0, s_failDup = 0;
 std::function<void()> s_afterClose, s_beforeLock;
 
 void once(std::function<void()> &what)
@@ -93,6 +94,16 @@ extern "C" int __wrap_flock(int fd, int how)
 {
 	once(s_beforeLock);
 	return s_failLock ? failed(s_failLock) : __real_flock(fd, how);
+}
+// (The C library calls it fcntl64 where file offsets have 64 bits.)
+extern "C" int __real_fcntl(int fd, int what, long value);
+extern "C" int __wrap_fcntl(int fd, int what, long value)
+{
+	return s_failDup && what == F_DUPFD_CLOEXEC ? failed(s_failDup) : __real_fcntl(fd, what, value);
+}
+extern "C" int __wrap_fcntl64(int fd, int what, long value)
+{
+	return __wrap_fcntl(fd, what, value);
 }
 
 namespace
@@ -370,8 +381,70 @@ void saves(const fs::path &dir)
 		s_failLock = ENOLCK;
 		save(file, "seventh");
 		s_failLock = 0;
-		CHECK(fs::exists(theirs), "where there are no locks no part is removed");
-		fs::remove(theirs);
+		CHECK(fs::exists(theirs), "where there are no locks no new part is removed");
+		// (Batch 50b.) Nor was any ever: after 100 of them the save had no name
+		// left for its own. One that no one wrote to for a day is no one's.
+		const auto age = [](const fs::path &p, int hours) { fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::hours(hours)); };
+		for (const int hours : { 23, 25, -23, -25 })
+		{
+			write(theirs, "left");
+			age(theirs, hours);
+			s_failLock = ENOLCK;
+			save(file, "seventh");
+			s_failLock = 0;
+			CHECK(fs::exists(theirs) == (std::abs(hours) < 24), "without locks a part of " + std::to_string(hours) + " hours ago is " + (std::abs(hours) < 24 ? "kept" : "gone"));
+			fs::remove(theirs);
+		}
+		for (const int error : { ENOSYS, EOPNOTSUPP, EWOULDBLOCK })
+		{
+			write(theirs, "left");
+			age(theirs, 25);
+			s_failLock = error;
+			save(file, "seventh");
+			s_failLock = 0;
+			CHECK(fs::exists(theirs) == (error == EWOULDBLOCK), std::string("an old part, flock says ") + std::strerror(error));
+			fs::remove(theirs);
+		}
+		for (int i = 0; i < 100; ++i)
+		{
+			const fs::path left = part.string() + (i ? std::to_string(i) : "");
+			write(left, "left");
+			age(left, i % 2 ? 48 : 1);
+		}
+		s_failLock = ENOLCK;
+		CHECK(save(file, "after 100") == MADE && read(file) == "after 100", "100 parts left without locks: the old ones make room");
+		const int left = int(std::distance(fs::directory_iterator(dir), fs::directory_iterator())) - 1;
+		CHECK(left == 50, "the 50 new ones stay (" + std::to_string(left) + ")");
+		s_failLock = 0;
+		CHECK(save(file, "seventh") == MADE && files(dir) == "00000000.sav", "with locks again all go (" + files(dir) + ")");
+		// The part of a game that stopped for a day, gone in the meantime.
+		{
+			XferSave one;
+			s_failLock = ENOLCK;
+			rtsNativeSaveOpen(one, file.c_str());
+			fs::remove(part);
+			write(part, "another's");
+			CHECK(!rtsNativeSaveClose(one, TRUE) && read(file) == "seventh" && read(part) == "another's", "a part that was taken away: another's under its name does not become the save");
+			s_failLock = 0;
+			fs::remove(part);
+		}
+	}
+	// (Batch 50b.) No second descriptor, which keeps the lock until the part has
+	// the save's name: the save fails, and the part goes while it is locked. It
+	// was renamed without a lock, with another game's file under its name.
+	{
+		const int held = openFiles();
+		bool gone = false;
+		s_failDup = EMFILE;
+		s_afterClose = [&] { gone = !fs::exists(part); };
+		CHECK(save(file, "unlocked") == NOT_MADE && read(file) == "seventh" && files(dir) == "00000000.sav", "no descriptor for the lock: not saved, the save as it was (" + files(dir) + ")");
+		CHECK(gone, "and its part was removed under the lock");
+		std::unique_ptr<OtherGame> other;
+		s_afterClose = [&] { other = std::make_unique<OtherGame>(file, "unfinished"); };
+		CHECK(save(file, "unlocked") == NOT_MADE && read(file) == "seventh" && files(dir) == "00000000.sav 00000000.sav.part", "another game's part since then is left to it (" + files(dir) + ")");
+		other.reset();
+		s_failDup = 0;
+		CHECK(openFiles() == held && save(file, "seventh") == MADE, "with descriptors again it saves");
 	}
 
 	for (const mode_t m : { 0600, 0640, 0664 })

@@ -34,8 +34,14 @@
 //     first: after locking, the name must still lead to this very file, else the next name is taken.
 //   - The lock is kept, by a second descriptor of the open file, until the file has its new name.
 //     (The first one's close still reports the last write's failure: NFS flushes at every close.)
-//   - The cleanup removes a part only with the lock in its hand: a part it cannot open, or one on a
-//     file system without flock, stays. So does a link: nothing can lock one, and the game makes none.
+//     Without that descriptor the file is given up, and the part removed while it is still locked
+//     (batch 50b: it was renamed without its lock).
+//   - The cleanup removes a part only with the lock in its hand: a part it cannot open stays. So does
+//     a link: nothing can lock one, and the game makes none.
+//   - On a file system without flock no one has a lock. There a part goes once nothing was written to
+//     it for a day: a save takes seconds, and left for good, 100 of them took every name there is
+//     and the save could not be written any more (batch 50b). Should a game be stopped in the middle
+//     of a save for that long, its part is gone and its save fails.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 #ifndef _WIN32
 
@@ -50,6 +56,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace
@@ -76,6 +83,21 @@ namespace
 			&& named.st_dev == opened.st_dev && named.st_ino == opened.st_ino;
 	}
 
+	/// Whether flock's ERROR says that this file system has no locks, not that another has this one.
+	Bool hasNoLocks( Int error )
+	{
+		return error == ENOLCK || error == ENOSYS || error == EOPNOTSUPP || error == EINVAL;
+	}
+
+	/// Whether the file open as FD was last written more than a day ago (or, by a clock that was
+	/// wrong, will be in more than a day).
+	Bool isLongUnwritten( Int fd )
+	{
+		struct stat info;
+		const time_t day = 24 * 60 * 60, now = time( nullptr );
+		return fstat( fd, &info ) == 0 && ( info.st_mtime < now - day || info.st_mtime > now + day );
+	}
+
 	/// Removes the part PATH that no running game writes any more.
 	void removeOldPart( const std::string &path )
 	{
@@ -92,7 +114,7 @@ namespace
 		}
 		if( fd < 0 )
 			return;
-		if( flock( fd, LOCK_EX | LOCK_NB ) == 0 && isFileAt( path, fd ) )
+		if( ( flock( fd, LOCK_EX | LOCK_NB ) == 0 || ( hasNoLocks( errno ) && isLongUnwritten( fd ) ) ) && isFileAt( path, fd ) )
 			unlink( path.c_str() );
 		close( fd );
 	}
@@ -159,7 +181,7 @@ FILE *NativeFileReplace::open( const char *path, const char *sweep )
 		if( fd < 0 )
 			continue;
 		// This game's own from here on, unless another's cleanup was first: it removes the file, or has
-		// done so (and the name may be a third one's by now). Without flock no one removes parts.
+		// done so (and the name may be a third one's by now). Without flock no one removes a new part.
 		const Bool locked = flock( fd, LOCK_EX | LOCK_NB ) == 0;
 		if( locked ? !isFileAt( m_part, fd ) : errno == EWOULDBLOCK )
 		{
@@ -202,9 +224,25 @@ bool NativeFileReplace::close( bool written )
 	if( written && ( fflush( m_file ) != 0 || ferror( m_file ) != 0 || ( fsync( fileno( m_file ) ) != 0 && !hasNoSync( errno ) ) ) )
 		error = errno ? errno : EIO;
 	const Int lock = fcntl( fileno( m_file ), F_DUPFD_CLOEXEC, 0 );
+	if( lock < 0 )
+	{
+		// The close below ends the lock: the part goes before, and the file is not written.
+		if( error == 0 )
+			error = errno ? errno : EMFILE;
+		unlink( m_part.c_str() );
+	}
 	if( fclose( m_file ) != 0 && error == 0 )
 		error = errno ? errno : EIO;
 	m_file = nullptr;
+	// Without locks another game may have removed a part that lay unwritten for a day.
+	struct stat made;
+	if( written && error == 0 && fstat( lock, &made ) == 0 && made.st_nlink == 0 && !isFileAt( m_part, lock ) )
+	{
+		DEBUG_LOG(( "NativeFileReplace::close - '%s' is gone", m_part.c_str() ));
+		::close( lock );
+		m_part.clear();
+		return false;
+	}
 	if( written && error == 0 && rename( m_part.c_str(), m_target.c_str() ) != 0 )
 		error = errno;
 
@@ -212,7 +250,8 @@ bool NativeFileReplace::close( bool written )
 	if( !done )
 	{
 		DEBUG_LOG(( "NativeFileReplace::close - '%s' not written: %s", m_target.c_str(), error ? strerror( error ) : "a write failed" ));
-		unlink( m_part.c_str() );
+		if( lock >= 0 )
+			unlink( m_part.c_str() );
 	}
 	if( lock >= 0 )
 		::close( lock );

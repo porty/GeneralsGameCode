@@ -1,0 +1,1 @@
+value * LOGICFRAMES_PER_MSEC_REAL * 1000.0f /* native shadow (batch 49): the order VC6 multiplies in; 10 seconds are 300 frames, not 301 */

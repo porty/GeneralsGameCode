@@ -1,0 +1,1 @@
+firingOffset.x = scatterRadius * rts_vc6_expr::cosUnrounded( scatterAngleRadian ); // native shadow (batch 49): the product of VC6's unrounded result, rounded once

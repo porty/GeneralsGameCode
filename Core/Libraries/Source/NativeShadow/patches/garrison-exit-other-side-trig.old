@@ -1,0 +1,2 @@
+startPosition.x += 2*offset*Cos(exitAngle);
+				startPosition.y += 2*offset*Sin(exitAngle);

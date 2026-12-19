@@ -1,0 +1,2 @@
+getMinorRadius() * cos((double)angle); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
+	Real majorComponent = building->getGeometryInfo().getMajorRadius() * sin((double)angle);

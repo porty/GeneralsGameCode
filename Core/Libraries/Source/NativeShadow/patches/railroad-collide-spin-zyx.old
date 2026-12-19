@@ -1,0 +1,1 @@
+	Real deviationCOG = cross.x * delta.x + cross.y * delta.y + cross.z * delta.z;

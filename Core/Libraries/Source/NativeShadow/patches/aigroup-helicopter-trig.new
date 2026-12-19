@@ -1,0 +1,2 @@
+tempCtr.x + (rts_vc6_expr::sinUnrounded(angle) * radius); // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+  posOut.y = tempCtr.y + (rts_vc6_expr::cosUnrounded(angle) * radius);

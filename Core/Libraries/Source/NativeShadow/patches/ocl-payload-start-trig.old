@@ -1,0 +1,2 @@
+startPos.x -= Cos(orient) * m_data.m_distToTarget * SLOP;
+				startPos.y -= Sin(orient) * m_data.m_distToTarget * SLOP;

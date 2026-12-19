@@ -1,0 +1,2 @@
+getMinorRadius() * Cos(angle);
+	Real majorComponent = building->getGeometryInfo().getMajorRadius() * Sin(angle);

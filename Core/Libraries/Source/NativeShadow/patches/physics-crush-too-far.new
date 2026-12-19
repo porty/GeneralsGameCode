@@ -1,0 +1,1 @@
+crushPointOffsetDistance * crushPointOffsetDistance * 2.25f; // native shadow (batch 49): as VC6 multiplies them, both products rounded to single

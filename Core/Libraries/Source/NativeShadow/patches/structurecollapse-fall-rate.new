@@ -1,0 +1,1 @@
+(1.0f - d->m_collapseDamping); // native shadow (batch 49): VC6 rounds each step to single (the FPU is at 24 bits), also where 1.0 is a double

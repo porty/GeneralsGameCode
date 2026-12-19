@@ -1,0 +1,2 @@
+	target.x = building->getPosition()->x + jcos + (facingWidth * Sin(toppleAngle));
+	target.y = building->getPosition()->y + jsin + (facingWidth * Cos(toppleAngle));

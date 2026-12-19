@@ -1,0 +1,1 @@
+	Real dot = (delta.z * myDir->z + delta.y * myDir->y) + delta.x * myDir->x; // native shadow (batch 49): summed z first, as VC6 compiles it

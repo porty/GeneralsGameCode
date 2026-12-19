@@ -1,0 +1,2 @@
+nuPos.x += randomRadius * rts_vc6_expr::cosUnrounded( randomDirection ); // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+	nuPos.y += randomRadius * rts_vc6_expr::sinUnrounded( randomDirection );

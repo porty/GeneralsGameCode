@@ -1,0 +1,1 @@
+(deviationCOG * m_pullInfo.speed) * -0.06f); // native shadow (batch 49): the constant last, as VC6 compiles it

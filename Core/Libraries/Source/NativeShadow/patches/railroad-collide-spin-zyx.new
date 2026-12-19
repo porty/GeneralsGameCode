@@ -1,0 +1,1 @@
+	Real deviationCOG = (cross.z * delta.z + cross.y * delta.y) + cross.x * delta.x; // native shadow (batch 49): summed z first, as VC6 compiles it

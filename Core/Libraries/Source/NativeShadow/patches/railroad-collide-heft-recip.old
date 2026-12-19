@@ -1,0 +1,1 @@
+GameLogicRandomValueReal(0.05f, m_pullInfo.speed/10);

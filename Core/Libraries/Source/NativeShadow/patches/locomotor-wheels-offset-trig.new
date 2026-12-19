@@ -1,0 +1,2 @@
+offset.x = rts_vc6_expr::cosUnrounded(targetAngle)*distance; // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+		offset.y = rts_vc6_expr::sinUnrounded(targetAngle)*distance;

@@ -1,0 +1,1 @@
+	Real relAngle = 0.0f; // native shadow (batch 49): rotateObjAroundLocoPivot sets nothing when the pivot is within 0.1 of the goal; VC6 has the Locomotor's address left there, as a float 0 but for rounding

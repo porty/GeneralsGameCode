@@ -1,0 +1,2 @@
+nuPos.x += randomRadius * Cos( randomDirection );
+	nuPos.y += randomRadius * Sin( randomDirection );

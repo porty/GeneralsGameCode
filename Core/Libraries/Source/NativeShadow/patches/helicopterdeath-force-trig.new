@@ -1,0 +1,2 @@
+rts_vc6_expr::cosUnrounded( m_forwardAngle ) * m_forwardSpeed; // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+		force.y = rts_vc6_expr::sinUnrounded( m_forwardAngle ) * m_forwardSpeed;

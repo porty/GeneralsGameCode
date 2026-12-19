@@ -1,0 +1,1 @@
+	Real relAngle = rts_vc6_expr::zRotationDiffUnrounded<normalizeAngle>(desiredAngle, *obj->getTransformMatrix()); // native shadow (batch 49): Get_Z_Rotation returns fpatan's result unrounded

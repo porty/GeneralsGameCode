@@ -1,0 +1,2 @@
+pos.x = dist * Cos( angle ) + containerPos->x;
+	pos.y = dist * Sin( angle ) + containerPos->y;

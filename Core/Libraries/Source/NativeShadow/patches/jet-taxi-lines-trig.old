@@ -1,0 +1,4 @@
+Real bx = ax + Cos(ao);
+	Real by = ay + Sin(ao);
+	Real dx = cx + Cos(co);
+	Real dy = cy + Sin(co);

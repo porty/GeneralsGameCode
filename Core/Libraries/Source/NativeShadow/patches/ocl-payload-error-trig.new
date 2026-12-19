@@ -1,0 +1,2 @@
+targetPos.x += randomRadius * rts_vc6_expr::cosUnrounded( randomAngle ); // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+				targetPos.y += randomRadius * rts_vc6_expr::sinUnrounded( randomAngle );

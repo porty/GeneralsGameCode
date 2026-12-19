@@ -1,0 +1,2 @@
+	m_delayBurstLocation.x = building->getPosition()->x + explosionRadius * Cos(toppleAngle);
+		m_delayBurstLocation.y = building->getPosition()->y + explosionRadius * Sin(toppleAngle);

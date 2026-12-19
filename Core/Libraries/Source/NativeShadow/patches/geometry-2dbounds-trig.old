@@ -1,0 +1,3 @@
+Real c = (Real)WWMath::Cos(angle);
+			Real s = (Real)WWMath::Sin(angle);
+			Real exc

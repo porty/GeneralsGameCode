@@ -1,0 +1,2 @@
+offset.x = Cos(targetAngle)*distance;
+		offset.y = Sin(targetAngle)*distance;

@@ -1,0 +1,1 @@
+pts[1].y = exs + eyc + a->position.y; // native shadow (batch 49): in VC6's order

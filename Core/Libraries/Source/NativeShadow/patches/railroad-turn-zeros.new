@@ -1,0 +1,1 @@
+	tmp.In_Place_Pre_Rotate_Z(relAngle ); tmp[0][2] = 0.0f; tmp[1][2] = 0.0f; // native shadow (batch 49): VC6 folds these products with 0, so no -0 when the car turns by more than a quarter

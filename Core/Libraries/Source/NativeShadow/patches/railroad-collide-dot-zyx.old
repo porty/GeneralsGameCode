@@ -1,0 +1,1 @@
+	Real dot = delta.x * myDir->x + delta.y * myDir->y + delta.z * myDir->z;

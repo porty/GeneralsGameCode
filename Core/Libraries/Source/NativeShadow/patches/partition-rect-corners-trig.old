@@ -1,0 +1,3 @@
+	Real s = (Real)Sin(a->angle);
+
+	Real exc

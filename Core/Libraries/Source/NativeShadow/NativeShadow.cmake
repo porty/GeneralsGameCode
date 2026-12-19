@@ -63,7 +63,9 @@
 #   GameEngineDevice/.../W3DScorch.h, BaseHeightMap.cpp  the scorch marks for
 #                       the native save block (batch 48b)
 #   GameEngine/.../MapUtil.cpp  the user's map cache in the Maps folder (48b)
-#   <game>/.../RailroadGuideAIUpdate.cpp  trains loaded as they were (48b)
+#   <game>/.../RailroadGuideAIUpdate.cpp  trains loaded as they were (48b), moved as VC6 does (49)
+#   <game>/.../Include/Common/BitFlagsIO.h  a bit set in a CRC is 4 bytes, as
+#                       sizeof( this ) is on Windows (batch 49)
 #   <game>/.../SaveGame/GameState.cpp, GameStateMap.cpp  a save is whole or
 #                       not there (batches 48, 48b); and batch 46's state
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
@@ -85,6 +87,11 @@
 #   <game>/.../AI/AISkirmishPlayer.cpp, WWMath/matrix3d.cpp
 #                       logic float expressions as VC6 compiles them (batch 44:
 #                       the Windows replays' CRCs; Lib/VC6Expr.h)
+#   <game>/.../Update/StructureCollapseUpdate.cpp, StructureToppleUpdate.cpp,
+#   .../PhysicsUpdate.cpp  buildings that fall, as VC6 computes it (batch 49)
+#   <game>/.../Common/System/Geometry.cpp, AI/AIGroup.cpp, Object/PartitionManager.cpp,
+#   .../Contain/*.cpp, .../SlavedUpdate.cpp and others  places on a circle from
+#                       unrounded sines and cosines, as VC6 (batch 49)
 #   <game>/.../GameLogic/Object/Object.cpp  onDestroy drops the object from a
 #                       contain list that still holds it (batch 44)
 #   Batch 50, files a player may get from elsewhere (maps, replays, saves),
@@ -665,6 +672,22 @@ foreach(game zh generals)
  # the locomotive that made them all from its list of templates: a blast spares
  # its source's maker, so a car that blew up no longer took the one ahead along.
  rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-load-producer)
+ # The trains again (batch 49): a VC6 build in a network game with a native one
+ # differed from frame 2 on, in the trains alone. VC6 sums every three-term
+ # product of this file z first (as it inlines Coord3D::length), subtracts
+ # Get_Z_Rotation's unrounded result, folds the turn's products with 0 (no -0)
+ # and multiplies by a reciprocal (Lib/VC6Expr.h).
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-collide-dist-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-collide-push-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 3 railroad-normalize-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-collide-dot-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-collide-heft-recip)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-collide-spin-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-collide-spin-rate)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-anchor-dist-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-track-dist-zyx)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-turn-unrounded)
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-turn-zeros)
  rts_shadow_dir(${game}_scriptengine "${rts_shadow_game}/Source/GameLogic/ScriptEngine" "${rts_shadow_root}/${game}/GameLogicScriptEngine")
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 side-script-frame)
  # (Batch 48c) Generals' script groups: whether each is on, which scripts
@@ -747,6 +770,8 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_commoninclude Team.h 1 teamfactory-native-save-friend)
  rts_shadow_patch(${game}_commoninclude Energy.h 1 energy-native-save-friend)
  rts_shadow_patch(${game}_commoninclude Player.h 1 player-native-save-friend)
+ # (batch 49) sizeof( this ) in a logic CRC: a pointer's size.
+ rts_shadow_patch(${game}_commoninclude BitFlagsIO.h 1 bitflags-crc-size)
  rts_shadow_dir(${game}_clientinclude "${rts_shadow_game}/Include/GameClient" "${rts_shadow_root}/${game}/GameEngineInclude/GameClient")
  rts_shadow_patch(${game}_clientinclude GameClient.h 1 gameclient-native-save-friend)
  list(APPEND rts_shadow_device_dir_map "${rts_shadow_game}/Include|${rts_shadow_root}/${game}/GameEngineInclude")
@@ -807,6 +832,9 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_rts Team.cpp 1 team-generic-scripts)
  rts_shadow_patch(${game}_specialpower SpecialPowerModule.cpp 1 specialpower-load-ui-saved)
  rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 seqscript-side-chain)
+ # setTimer and adjustTimer (batch 49): seconds to frames in the order VC6
+ # multiplies (a 10 second timer ran out a frame late natively).
+ rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 2 scriptengine-timer-frames)
  rts_shadow_patch(${game}_contain GarrisonContain.cpp 1 payload-load-garrison)
  rts_shadow_patch(${game}_contain MobNexusContain.cpp 1 payload-load-mobnexus)
  rts_shadow_patch(${game}_objectbehavior DumbProjectileBehavior.cpp 1 side-dumbprojectile-bonus)
@@ -993,6 +1021,60 @@ foreach(game zh generals)
  # inlined mul is as matrix3d-mul-vc6).
  rts_shadow_patch(${game}_thing Thing.cpp 1 thing-bone-world-pos)
  rts_shadow_patch(${game}_thing Thing.cpp 1 thing-transform-point)
+ # Buildings that fall (batch 49): the collapse's speed, rounded at each step (a
+ # double 1.0 made it double natively, and the ruin went a frame late), and the
+ # topple's, its crushed ground (weapons fired along it), its rotations and its
+ # burst: Sin's and Cos's results unrounded, sums in VC6's order. And how near
+ # a crushed vehicle's one crush point has to be.
+ rts_shadow_patch(${game}_objectupdate StructureCollapseUpdate.cpp 1 structurecollapse-fall-rate)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-burst-trig)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-acceleration)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-rotate)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-component-trig)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-max-distance)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-crush-trig)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-crush-last-trig)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-line-trig)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-line-end-trig)
+ rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-crush-too-far)
+ # Places on a circle (batch 49: a starting unit an ulp off in a VC6 build's
+ # first frame): "r * Cos(a)" and the like, whose product VC6 makes from fcos's
+ # unrounded result (Lib/VC6Expr.h, UnroundedTrig), in every game logic file
+ # that has one; and a rectangle's corners and bounds, where one of the two
+ # results stays in its register, with two sums in VC6's order.
+ rts_shadow_dir(${game}_commonsystem "${rts_shadow_game}/Source/Common/System" "${rts_shadow_root}/${game}/GameEngineSystem")
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-findposition-trig)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-points-trig)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-corners-trig)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-corners-sums)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-corners-sums-x)
+ # An angle read without having been set: what VC6 finds there, and no chance
+ # between two native builds.
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-treads-rel-angle)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-wheels-offset-trig)
+ rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-payload-error-trig)
+ rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-payload-start-trig)
+ rts_shadow_patch(${game}_object Weapon.cpp 1 weapon-scatter-cos)
+ rts_shadow_patch(${game}_object Weapon.cpp 1 weapon-scatter-sin)
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 aistates-rappel-trig)
+ rts_shadow_patch(${game}_ai AIGroup.cpp 1 aigroup-helicopter-trig)
+ rts_shadow_patch(${game}_objectupdate HelicopterSlowDeathUpdate.cpp 1 helicopterdeath-force-trig)
+ rts_shadow_patch(${game}_objectupdate MobMemberSlavedUpdate.cpp 1 mobmember-catchup-trig)
+ rts_shadow_patch(${game}_objectupdate SlavedUpdate.cpp 5 slaved-guard-offset-cos)
+ rts_shadow_patch(${game}_objectupdate SlavedUpdate.cpp 5 slaved-guard-offset-sin)
+ rts_shadow_patch(${game}_contain OpenContain.cpp 1 contain-scatter-trig)
+ rts_shadow_patch(${game}_contain TunnelContain.cpp 1 contain-scatter-trig)
+ rts_shadow_patch(${game}_contain GarrisonContain.cpp 1 garrison-exit-trig)
+ rts_shadow_patch(${game}_contain GarrisonContain.cpp 1 garrison-exit-other-side-trig)
+ rts_shadow_patch(${game}_objectbehavior GenerateMinefieldBehavior.cpp 1 minefield-circle-trig)
+ rts_shadow_patch(${game}_objectbehavior ParkingPlaceBehavior.cpp 1 parking-offset-trig)
+ rts_shadow_patch(${game}_aiupdate JetAIUpdate.cpp 1 jet-taxi-lines-trig)
+ rts_shadow_patch(${game}_commonsystem Geometry.cpp 1 geometry-2dbounds-trig)
+ rts_shadow_patch(${game}_commonsystem Geometry.cpp 1 geometry-2dbounds-sums)
+ rts_shadow_patch(${game}_commonsystem Geometry.cpp 1 geometry-2dbounds-sums-x)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_objectbehavior FlightDeckBehavior.cpp 1 flightdeck-offset-trig)
+ endif()
  # SlowDeathBehavior.cpp's calcRandomForce (an infantry flung by its death):
  # VC6 calls out-of-line Rotate_Z and Rotate_Y copies, fsin and fcos unrounded.
  rts_shadow_patch(${game}_objectbehavior SlowDeathBehavior.cpp 1 slowdeath-random-force-rotate)
@@ -1242,7 +1324,6 @@ rts_shadow_patch(gamememory XferLoad.cpp 1 xferload-block-size)
 # CaveSystem.cpp, CaveContain.cpp: a cave's index, up to which a vector
 # grows.
 rts_shadow_patch(core_logicsystem CaveSystem.cpp 1 cavesystem-switch)
-rts_shadow_dir(zh_commonsystem "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Source/Common/System" "${rts_shadow_root}/zh/GameEngineSystem")
 foreach(game zh generals)
  if(game STREQUAL "zh")
   set(rts_shadow_datachunk zh_commonsystem)

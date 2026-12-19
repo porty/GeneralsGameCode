@@ -192,6 +192,42 @@ template <int LAST0, int LAST1, int LAST2, class Matrix, class Vector> inline vo
 	out->Z = oz;
 }
 
+// Coord3D::length and normalize (batch 49, RailroadGuideAIUpdate.cpp) as VC6
+// inlines them: the squares summed z first, then the text's root and divisions.
+template <class Coord> inline float lengthZYX(const Coord &c)
+{
+	return sqrtf((c.z * c.z + c.y * c.y) + c.x * c.x);
+}
+
+template <class Coord> inline void coordNormalizeZYX(Coord &c)
+{
+	const float len = lengthZYX(c);
+	if (len != 0.0f)
+	{
+		c.x /= len;
+		c.y /= len;
+		c.z /= len;
+	}
+}
+
+// stdAngleDiff(a, m.Get_Z_Rotation()): VC6's Get_Z_Rotation returns fpatan's
+// result unrounded, and the caller subtracts it before any store rounds it.
+template <float (*Normalize)(float), class Matrix> inline float zRotationDiffUnrounded(float a, const Matrix &m)
+{
+	return Normalize((float)((double)a - atan2((double)m[1][0], (double)m[0][0])));
+}
+
+// Sin and Cos where the expression that calls them uses their result (batch
+// 49): fsin's and fcos's results stay in the register, so VC6 rounds only the
+// product or sum they go into. Elsewhere (a variable of type Real) the result
+// may be stored or not; those are not these.
+struct UnroundedTrig { double value; };
+inline UnroundedTrig sinUnrounded(float x) { return { sin((double)x) }; }
+inline UnroundedTrig cosUnrounded(float x) { return { cos((double)x) }; }
+inline float operator*(float a, UnroundedTrig t) { return (float)(a * t.value); }
+inline float operator*(UnroundedTrig t, float a) { return (float)(t.value * a); }
+inline float operator+(float a, UnroundedTrig t) { return (float)(a + t.value); }
+
 // A float constant divisor as VC6 compiles x / C: a multiplication by C's
 // reciprocal rounded to float (batch 47; the macro PathfindConstants.h keeps
 // for this under RETAIL_COMPATIBLE_CRC, which GCC still divides by). Other

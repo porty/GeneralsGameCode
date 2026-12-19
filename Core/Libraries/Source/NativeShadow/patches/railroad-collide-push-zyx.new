@@ -1,0 +1,1 @@
+	rts_vc6_expr::coordNormalizeZYX(dlt); // native shadow (batch 49): its length summed z first, as VC6 inlines it

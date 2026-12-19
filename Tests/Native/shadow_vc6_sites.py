@@ -39,6 +39,11 @@ projectile's victim-tracking normalize), unrounded fsin / fcos / fpatan
 the pathfinder's reciprocal cell size, and (not shadows) D3DX's
 D3DXVec4Transform / D3DXVec4Dot as Utility/d3dx8math_compat.h evaluates them;
 
+and batch 49's (a native client and the VC6 build in one network game): the
+trains' distances, directions and turns (RailroadGuideAIUpdate.cpp), a script
+timer's seconds as frames, buildings that collapse or topple, the distance to
+a vehicle's last crush point, places on a circle, a rectangle's corners;
+
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
 shadow's results: how the pinned values were chosen (also, per result, the
@@ -292,6 +297,191 @@ SITES += [
          body='\n%s\nstatic void F(const float *in, float *out) { out[0] = in[0] / PATHFIND_CELL_SIZE_F; }\n#undef PATHFIND_CELL_SIZE_F\n',
          gen='in[0] = uni(-5000.0f, 5000.0f);'),
 ]
+# Batch 49: the trains (a VC6 build and a native one in the same network game
+# differed in them from frame 2 on).
+RAIL = dict(file='/GameLogicAIUpdate/RailroadGuideAIUpdate.cpp', games=['zh', 'generals'], skip=0, take=1)
+SITES += [
+    dict(RAIL, name='railroad-collide-dist-zyx', ins=3, outs=1,
+         anchor=r'^\s*m_whistleSound\.setPlayingHandle\(TheAudio->addAudioEvent\( &m_whistleSound \)\);\s*$', count=None, skip=2,
+         body=body(coord('dlt', 0), 'out[0] = dist;'), gen=GEN3),
+    dict(RAIL, name='railroad-collide-push-zyx', ins=3, outs=3,
+         anchor=r'^\s*Real overlap = \(\(usRadius \+ themRadius\) - dist\) \+ 1;',
+         body=body(coord('dlt', 0), outs3('dlt')), gen=GEN3),
+    dict(RAIL, name='railroad-normalize-zyx', key='railroad-normalize-zyx slam', ins=3, outs=3,
+         anchor=r'^\s*delta\.sub\( \*myLoc \);\s*$', body=body(coord('delta', 0), outs3('delta')), gen=GEN3),
+    dict(RAIL, name='railroad-normalize-zyx', key='railroad-normalize-zyx spin', ins=3, outs=3,
+         anchor=r'^\s*myDir->crossProduct\( \*myDir, up, cross \);\s*$', skip=1, body=body(coord('delta', 0), outs3('delta')),
+         gen='in[0] = uni(-1.4f, 1.4f); in[1] = uni(-1.4f, 1.4f); in[2] = uni(-0.6f, 0.6f);'),
+    dict(RAIL, name='railroad-normalize-zyx', key='railroad-normalize-zyx track', ins=3, outs=3,
+         anchor=r'^\s*delta\.sub\( thisPointPos \);\s*$', body=body(coord('delta', 0), outs3('delta')), gen=GEN3),
+    dict(RAIL, name='railroad-collide-dot-zyx', ins=6, outs=1,
+         anchor=r'^\s*delta\.sub\( \*myLoc \);\s*$', skip=1,
+         body=body(coord('delta', 0) + coord('dir', 3) + ' const Coord3D *myDir = &dir;', 'out[0] = dot;'),
+         gen='for (int k = 0; k < 6; ++k) in[k] = uni(-1.0f, 1.0f);'),
+    dict(RAIL, name='railroad-collide-heft-recip', ins=1, outs=1,
+         anchor=r'^\s*other->setPosition\(&heft\);\s*$', skip=1,
+         body='static Real GameLogicRandomValueReal(Real, Real hi) { return hi; }\n' + body('struct { Real speed; } m_pullInfo = {in[0]}; Coord3D delta;', 'out[0] = delta.z;'),
+         gen='in[0] = uni(0.0f, 10.0f);'),
+    dict(RAIL, name='railroad-collide-spin-zyx', ins=6, outs=1,
+         anchor=r'^\s*myDir->crossProduct\( \*myDir, up, cross \);\s*$', skip=2,
+         body=body(coord('cross', 0) + coord('delta', 3), 'out[0] = deviationCOG;'), gen='for (int k = 0; k < 6; ++k) in[k] = uni(-1.0f, 1.0f);'),
+    dict(RAIL, name='railroad-collide-spin-rate', ins=2, outs=1,
+         anchor=r'^\s*if \(dot > 0\)\s*$',
+         body='struct Phys { float rate; void setYawRate(float r) { rate = r; } };\n' + body('Phys p; Phys *theirPhys = &p; Real deviationCOG = in[0]; struct { Real speed; } m_pullInfo = {in[1]};', 'out[0] = p.rate;'),
+         gen='in[0] = uni(-1.0f, 1.0f); in[1] = uni(0.0f, 10.0f);'),
+    dict(RAIL, name='railroad-anchor-dist-zyx', ins=3, outs=1, wrongs=slice(2, 4),  # (the first call only decides)
+         anchor=r'^\s*delta\.z = myPos->z - anyWaypoint->getLocation\(\)->z;\s*$', take=3,
+         body=body(coord('delta', 0) + ' Real closestDistance = 99999.9f;', '} out[0] = closestDistance;'), gen=GEN3),
+    dict(RAIL, name='railroad-track-dist-zyx', ins=3, outs=1,
+         anchor=r'^\s*fromToDelta\.z = fromPos\.z - toPos\.z;\s*$',
+         body=body(coord('fromToDelta', 0) + ' Real distFromTo;', 'out[0] = distFromTo;'), gen=GEN3),
+    dict(RAIL, name='railroad-turn-unrounded', ins=3, outs=1,
+         anchor=r'^\s*Real desiredAngle = WWMath::Atan2\(dy, dx\);\s*$', skip=2,
+         body='static Real normalizeAngle(Real a) { return a; }\nstatic Real stdAngleDiff(Real a, Real b) { return normalizeAngle(a - b); }\n'
+              'struct Rot : Matrix3D { float Get_Z_Rotation() const { return WWMath::Atan2((*this)[1][0], (*this)[0][0]); } };\n'  # as matrix3d.cpp's
+              'struct Car { Rot m; const Rot *getTransformMatrix() const { return &m; } };\n'
+              + body('Car car; car.m.Make_Identity(); car.m[0][0] = in[0]; car.m[1][0] = in[1]; const Car *obj = &car; Real desiredAngle = in[2];', 'out[0] = relAngle;'),
+         gen='const float a = uni(-3.1415927f, 3.1415927f); in[0] = (float)cos(a); in[1] = (float)sin(a); in[2] = a + uni(-0.05f, 0.05f);'),
+    dict(RAIL, name='railroad-turn-zeros', ins=3, outs=12,
+         same_outs=[0, 1, 3, 4, 5, 7, 8, 9, 10, 11],
+         anchor=r'^\s*tmp\.Translate\(trackPosDelta\.x, trackPosDelta\.y, 0\);\s*$',
+         body=body('Matrix3D tmp(1); tmp.Translate(in[0], in[1], 0); Real relAngle = in[2];', 'for (int i = 0; i < 12; ++i) out[i] = tmp[i / 4][i %% 4];'),
+         gen='in[0] = uni(0.0f, 3000.0f); in[1] = uni(0.0f, 3000.0f); in[2] = uni(-3.1415927f, 3.1415927f);'),
+]
+# And what the recordings of such games showed next: seconds to frames for a
+# script's timer, buildings that collapse or topple, and the distance to a
+# vehicle's one crush point left.
+BLDG = ('struct Geo { float r; Real getMinorRadius() const { return r; } Real getMajorRadius() const { return r; } };\n'
+        'struct Bldg { Coord3D p; Geo g; const Coord3D *getPosition() const { return &p; } const Geo &getGeometryInfo() const { return g; } };\n')
+TOPPLE = dict(file='/GameLogicObjectUpdate/StructureToppleUpdate.cpp', games=['zh', 'generals'])
+# GameCommon.h's
+FRAMES = ('const Real LOGICFRAMES_PER_MSEC_REAL = 30.0f / 1000.0f;\n'
+          'static Real ConvertDurationFromMsecsToFrames(Real msec) { return msec * LOGICFRAMES_PER_MSEC_REAL; }\n')
+ANGLE = 'uni(-3.1415927f, 3.1415927f)'
+SITES += [
+    dict(name='scriptengine-timer-frames', key='scriptengine-timer-frames set', file='/GameLogicScriptEngine/ScriptEngine.cpp', games=['zh', 'generals'],
+         anchor=r'^void ScriptEngine::setTimer\(', skip=13, take=1, ins=1, outs=1,
+         body=FRAMES + body('struct { Int value; } m_counters[1] = {{0}}; const Int counterNdx = 0; Real value = in[0];', 'out[0] = (float)m_counters[0].value;'),
+         gen='in[0] = (float)(1 + rnd() % 400) * 0.5f;'),
+    dict(name='scriptengine-timer-frames', key='scriptengine-timer-frames adjust', file='/GameLogicScriptEngine/ScriptEngine.cpp', games=['zh', 'generals'],
+         anchor=r'^void ScriptEngine::adjustTimer\(', skip=11, take=1, ins=1, outs=1,
+         body=FRAMES + body('struct { Int value; } m_counters[1] = {{7}}; const Int counterNdx = 0; Real value = in[0];', 'out[0] = (float)m_counters[0].value;'),
+         gen='in[0] = (float)((int)(rnd() % 800) - 400) * 0.5f;'),
+    dict(name='structurecollapse-fall-rate', file='/GameLogicObjectUpdate/StructureCollapseUpdate.cpp', games=['zh', 'generals'],
+         anchor=r'^\s*m_currentHeight -= m_collapseVelocity;\s*$', skip=0, take=1, ins=3, outs=1,
+         body=body('struct { Real m_gravity; } gd = {in[0]}, *TheGlobalData = &gd; struct { Real m_collapseDamping; } md = {in[1]}, *d = &md; Real m_collapseVelocity = in[2];', 'out[0] = m_collapseVelocity;'),
+         gen='in[0] = uni(-0.1f, -0.01f); in[1] = uni(0.0f, 1.0f); in[2] = uni(0.0f, 5.0f);'),
+    dict(TOPPLE, name='structuretopple-acceleration', ins=2, outs=1,
+         anchor=r'^\s*//\s*DEBUG_LOG\(\("toppleAcceleration = %f", toppleAcceleration\)\);\s*$', skip=-2, take=1,
+         body=body('const Real TOPPLE_ACCELERATION_FACTOR = 0.02f; Real m_accumulatedAngle = in[0], m_structuralIntegrity = in[1];', 'out[0] = toppleAcceleration;'),
+         gen='in[0] = uni(0.0f, 1.5707964f); in[1] = uni(0.0f, 1.0f);'),
+    dict(TOPPLE, name='structuretopple-rotate', ins=15, outs=12, same_outs=[3, 7, 11],  # (the place stays)
+         anchor=r'^\s*// The building is now flat on the ground and done with all the crushing', skip=-6, take=2,
+         body=body('Matrix3D xfrm(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], in[9], in[10], in[11]); Real m_toppleVelocity = in[12]; struct { Real x, y; } m_toppleDirection = {in[13], in[14]};',
+                   'for (int i = 0; i < 12; ++i) out[i] = xfrm[i / 4][i %% 4];'),
+         gen=GEN_MTX + 'in[12] = uni(0.0f, 0.2f); const float t = ' + ANGLE + '; in[13] = (float)cos(t); in[14] = (float)sin(t);'),
+    dict(TOPPLE, name='structuretopple-burst-trig', ins=4, outs=2,
+         anchor=r'^\s*Real explosionRadius = averageRadius \* 0\.90;\s*$', skip=1, take=2,
+         body=BLDG + body('const Bldg b = {{in[0], in[1], 0.0f}, {0.0f}}, *building = &b; Real explosionRadius = in[2], toppleAngle = in[3]; Coord3D m_delayBurstLocation;', 'out[0] = m_delayBurstLocation.x; out[1] = m_delayBurstLocation.y;'),
+         gen='in[0] = uni(0.0f, 60.0f); in[1] = uni(0.0f, 60.0f); in[2] = uni(5.0f, 100.0f); in[3] = ' + ANGLE + ';'),
+    dict(TOPPLE, name='structuretopple-component-trig', ins=2, outs=2,
+         anchor=r'^\s*Real angle = orientationAngle - toppleAngle;\s*$', skip=0, take=2,
+         body=BLDG + body('const Bldg b = {{0.0f, 0.0f, 0.0f}, {in[0]}}, *building = &b; Real angle = in[1];', 'out[0] = minorComponent; out[1] = majorComponent;'),
+         gen='in[0] = uni(5.0f, 100.0f); in[1] = ' + ANGLE + ';'),
+    dict(TOPPLE, name='structuretopple-max-distance', ins=2, outs=1,
+         anchor=r'^\s*// The furthest away from the base of the building to explode on\.\s*$', skip=0, take=1,
+         body=body('Real m_buildingHeight = in[0], theta = in[1];', 'out[0] = maxDistance;'),
+         gen='in[0] = uni(10.0f, 200.0f); in[1] = uni(0.0f, 0.5235988f);'),
+    dict(TOPPLE, name='structuretopple-crush-trig', ins=2, outs=2,
+         anchor=r'^\s*for \(; j < maxDistance; j \+= WEAPON_SPACING_PERPENDICULAR\) \{\s*$', skip=0, take=2,
+         body=body('Real j = in[0], toppleAngle = in[1], jcos, jsin;', 'out[0] = jcos; out[1] = jsin;'),
+         gen='in[0] = uni(1.0f, 200.0f); in[1] = ' + ANGLE + ';'),
+    dict(TOPPLE, name='structuretopple-crush-last-trig', ins=2, outs=2,
+         anchor=r'^\s*m_lastCrushedLocation = j;\s*$', skip=-5, take=2,
+         body=body('Real maxDistance = in[0], toppleAngle = in[1], jcos, jsin;', 'out[0] = jcos; out[1] = jsin;'),
+         gen='in[0] = uni(1.0f, 200.0f); in[1] = ' + ANGLE + ';'),
+    dict(TOPPLE, name='structuretopple-line-trig', ins=6, outs=2,
+         anchor=r'^\s*for \(Real i = -facingWidth; i < facingWidth; i \+= WEAPON_SPACING_PARALLEL\)\s*$', skip=1, take=2,
+         body=BLDG + body('const Bldg b = {{in[0], in[1], 0.0f}, {0.0f}}, *building = &b; Real jcos = in[2], jsin = in[3], i = in[4], toppleAngle = in[5]; Coord3D target;', 'out[0] = target.x; out[1] = target.y;'),
+         gen='in[0] = uni(0.0f, 3000.0f); in[1] = uni(0.0f, 3000.0f); in[2] = uni(-200.0f, 200.0f); in[3] = uni(-200.0f, 200.0f); in[4] = uni(-80.0f, 80.0f); in[5] = ' + ANGLE + ';'),
+    dict(TOPPLE, name='structuretopple-line-end-trig', ins=6, outs=2,
+         anchor=r'^\s*// Make sure there are weapons fired and FX done on the edge of the building\.\s*$', skip=0, take=2,
+         body=BLDG + body('const Bldg b = {{in[0], in[1], 0.0f}, {0.0f}}, *building = &b; Real jcos = in[2], jsin = in[3], facingWidth = in[4], toppleAngle = in[5]; Coord3D target;', 'out[0] = target.x; out[1] = target.y;'),
+         gen='in[0] = uni(0.0f, 3000.0f); in[1] = uni(0.0f, 3000.0f); in[2] = uni(-200.0f, 200.0f); in[3] = uni(-200.0f, 200.0f); in[4] = uni(5.0f, 80.0f); in[5] = ' + ANGLE + ';'),
+    dict(name='physics-crush-too-far', file='/GameLogicObjectUpdate/PhysicsUpdate.cpp', games=['zh', 'generals'], ins=1, outs=1,
+         anchor=r'^\s*// And just because there is only one crush point left doesn\'t\s*$', skip=-2, take=1,
+         body=body('Real crushPointOffsetDistance = in[0];', 'out[0] = distanceTooFarSquared;'), gen='in[0] = uni(1.0f, 40.0f);'),
+]
+# Places on a circle: the product made from the unrounded sine or cosine
+# (VC6Expr.h's UnroundedTrig); and a rectangle's corners and bounds.
+P2 = 'struct P2 { Real x, y; };\n'
+GEN_AT = 'in[0] = uni(0.0f, 3000.0f); in[1] = uni(0.0f, 3000.0f); in[2] = uni(1.0f, 200.0f); in[3] = ' + ANGLE + ';'
+
+
+def circle(name, file, anchor, skip, pre, post, games=('zh', 'generals'), **more):
+    return dict(dict(name=name, file=file, games=list(games), anchor=anchor, skip=skip, take=2, ins=4, outs=2, body=P2 + body(pre, post), gen=GEN_AT), **more)
+
+
+GEOM = ('struct Geom { float r, q; int getGeomType() const { return 0; } Real getMajorRadius() const { return r; } Real getMinorRadius() const { return q; } };\n'
+        'struct Info { Coord3D position; Geom geom; float angle; };\n')
+GEN_RECT = 'in[0] = uni(0.0f, 60.0f); in[1] = uni(0.0f, 60.0f); in[2] = uni(1.0f, 60.0f); in[3] = uni(1.0f, 60.0f); in[4] = ' + ANGLE + ';'
+SITES += [
+    circle('partition-findposition-trig', '/GameLogicObject/PartitionManager.cpp', r"^\s*// compute the spot on the terrain we've picked\s*$", 1,
+           'P2 c = {in[0], in[1]}, *center = &c, pos; Real dist = in[2], angle = in[3];', 'out[0] = pos.x; out[1] = pos.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('contain-scatter-trig', '/GameLogicContain/OpenContain.cpp', r'^\s*pos\.z = TheTerrainLogic->getLayerHeight\( pos\.x, pos\.y, theContainer->getLayer\(\) \);\s*$', -3,
+           'P2 c = {in[0], in[1]}, *containerPos = &c, pos; Real dist = in[2], angle = in[3];', 'out[0] = pos.x; out[1] = pos.y;', key='contain-scatter-trig open', gen=GEN_AT.replace('3000', '60')),
+    circle('contain-scatter-trig', '/GameLogicContain/TunnelContain.cpp', r'^\s*const Coord3D \*containerPos = theContainer->getPosition\(\);\s*$', 3,
+           'P2 c = {in[0], in[1]}, *containerPos = &c, pos; Real dist = in[2], angle = in[3];', 'out[0] = pos.x; out[1] = pos.y;', key='contain-scatter-trig tunnel', gen=GEN_AT.replace('3000', '60')),
+    circle('garrison-exit-trig', '/GameLogicContain/GarrisonContain.cpp', r'^\s*// try front & back\.\s*$', 1,
+           'P2 startPosition = {in[0], in[1]}; Real offset = in[2], exitAngle = in[3];', 'out[0] = startPosition.x; out[1] = startPosition.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('garrison-exit-other-side-trig', '/GameLogicContain/GarrisonContain.cpp', r'^\s*// try front & back\.\s*$', 4,
+           'P2 startPosition = {in[0], in[1]}; Real offset = in[2], exitAngle = in[3];', 'out[0] = startPosition.x; out[1] = startPosition.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('aistates-rappel-trig', '/GameLogicAI/AIStates.cpp', r'^\s*Real angle = GameLogicRandomValueReal\( PI, 2\*PI \);//Downish\.\s*$', 1,
+           'P2 startPosition = {in[0], in[1]}; Real offset = in[2], angle = in[3];', 'out[0] = startPosition.x; out[1] = startPosition.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('aigroup-helicopter-trig', '/GameLogicAI/AIGroup.cpp', r'^\s*Coord3D tempCtr = posOut;\s*$', 0,
+           'P2 tempCtr = {in[0], in[1]}, posOut; Real radius = in[2], angle = in[3];', 'out[0] = posOut.x; out[1] = posOut.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('minefield-circle-trig', '/GameLogicObjectBehavior/GenerateMinefieldBehavior.cpp', r'^\s*for \(Real angle = 0; angle < angleLim; angle \+= angleInc\)\s*$', 2,
+           'P2 pos = {in[0], in[1]}, pt; Real radius = in[2], angle = in[3];', 'out[0] = pt.x; out[1] = pt.y;', gen=GEN_AT.replace('3000', '60')),
+] + [
+    circle(name, '/GameLogicObjectBehavior/' + leaf, r'^\s*if \(parkingOffset != 0\.0f\)\s*$', 1,
+           'struct { P2 parkingSpace; } i = {{in[0], in[1]}}, *info = &i; struct { Real m_orientation; } o = {in[3]}, *ppi = &o; Real parkingOffset = in[2];',
+           'out[0] = i.parkingSpace.x; out[1] = i.parkingSpace.y;', games=games, gen=GEN_AT.replace('3000', '60'))
+    for name, leaf, games in (('parking-offset-trig', 'ParkingPlaceBehavior.cpp', ('zh', 'generals')), ('flightdeck-offset-trig', 'FlightDeckBehavior.cpp', ('zh',)))
+] + [
+    circle('locomotor-wheels-offset-trig', '/GameLogicObject/Locomotor.cpp', r'^\s*targetAngle \+= turnAmount;\s*$', 2,
+           'P2 offset; Real distance = in[2], targetAngle = in[3];', 'out[0] = offset.x; out[1] = offset.y;'),
+    circle('ocl-payload-error-trig', '/GameLogicObject/ObjectCreationList.cpp', r'^\s*Real randomAngle = GameLogicRandomValueReal\(0, PI\*2 \);\s*$', 0,
+           'P2 targetPos = {in[0], in[1]}; Real randomRadius = in[2], randomAngle = in[3];', 'out[0] = targetPos.x; out[1] = targetPos.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('ocl-payload-start-trig', '/GameLogicObject/ObjectCreationList.cpp', r'^\s*const Real SLOP = 1\.5f;\s*$', 0,
+           'P2 startPos = {in[0], in[1]}; struct { Real m_distToTarget; } m_data = {in[2]}; const Real SLOP = 1.5f; Real orient = in[3];', 'out[0] = startPos.x; out[1] = startPos.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('weapon-scatter-cos', '/GameLogicObject/Weapon.cpp', r'^\s*firingOffset\.zero\(\);\s*$', 0,
+           'P2 firingOffset; Real scatterRadius = in[2], scatterAngleRadian = in[3];', 'out[0] = firingOffset.x; out[1] = firingOffset.y;'),
+    circle('helicopterdeath-force-trig', '/GameLogicObjectUpdate/HelicopterSlowDeathUpdate.cpp', r'^\s*// is \*NOT\* the angle the object is facing\s*$', 2,
+           'P2 force; Real m_forwardSpeed = in[2], m_forwardAngle = in[3];', 'out[0] = force.x; out[1] = force.y;'),
+    circle('mobmember-catchup-trig', '/GameLogicObjectUpdate/MobMemberSlavedUpdate.cpp', r'^\s*nuPos\.set\(\*pos\);\s*$', 0,
+           'P2 nuPos = {in[0], in[1]}; Real randomRadius = in[2], randomDirection = in[3];', 'out[0] = nuPos.x; out[1] = nuPos.y;', gen=GEN_AT.replace('3000', '60')),
+    circle('slaved-guard-offset-cos', '/GameLogicObjectUpdate/SlavedUpdate.cpp', r'^\s*m_guardPointOffset\.set\( \*master->getPosition\(\) \);\s*$', 0,
+           'P2 m_guardPointOffset = {in[0], in[1]}; struct { Int m_repairRange; } md = {(Int)in[2]}, *data = &md; Real randomDirection = in[3];',
+           'out[0] = m_guardPointOffset.x; out[1] = m_guardPointOffset.y;', gen=GEN_AT.replace('3000', '60')),
+    dict(name='jet-taxi-lines-trig', file='/GameLogicAIUpdate/JetAIUpdate.cpp', games=['zh', 'generals'], ins=6, outs=4,
+         anchor=r'^static Bool intersectInfiniteLine2D\s*$', skip=6, take=4,
+         body=body('Real ax = in[0], ay = in[1], ao = in[2], cx = in[3], cy = in[4], co = in[5];', 'out[0] = bx; out[1] = by; out[2] = dx; out[3] = dy;'),
+         gen='for (int k = 0; k < 6; ++k) in[k] = (k % 3 == 2) ? uni(-3.1415927f, 3.1415927f) : uni(0.0f, 2.0f);'),
+    dict(name='partition-rect-points-trig', file='/GameLogicObject/PartitionManager.cpp', games=['zh', 'generals'], ins=5, outs=2,
+         anchor=r'^\s*Real minor = \(a->geom\.getGeomType\(\) == GEOMETRY_SPHERE\) \? a->geom\.getMajorRadius\(\) : a->geom\.getMinorRadius\(\);\s*$', skip=0, take=13,
+         body=P2 + GEOM + body('Info info = {{in[2], in[3], 0.0f}, {1.0f, 1.0f}, in[4]}, *a = &info; P2 at[4] = {{in[0], in[1]}, {in[0], in[1]}, {in[0], in[1]}, {in[0], in[1]}}, *pts = at;',
+                               'out[0] = ptx_new; out[1] = pty_new; }'),
+         gen=GEN_RECT),
+    dict(name='partition-rect-corners-trig', file='/GameLogicObject/PartitionManager.cpp', games=['zh', 'generals'], ins=5, outs=8,
+         anchor=r'^\s*Real c = \(Real\)Cos\(a->angle\);\s*$', skip=-1, take=23,
+         body=P2 + GEOM + body('Info info = {{in[0], in[1], 0.0f}, {in[2], in[3]}, in[4]}, *a = &info; P2 pts[4];', 'for (int i = 0; i < 4; ++i) { out[2 * i] = pts[i].x; out[2 * i + 1] = pts[i].y; }'),
+         gen=GEN_RECT),
+    dict(name='geometry-2dbounds-trig', file='/GameEngineSystem/Geometry.cpp', games=['zh', 'generals'], ins=5, outs=4,
+         anchor=r'^\s*bounds\.hi\.y = geomCenter\.y \+ m_majorRadius;\s*$', skip=5, take=34,
+         body=P2 + body('P2 geomCenter = {in[0], in[1]}; struct { P2 lo, hi; } bounds; Real m_majorRadius = in[2], m_minorRadius = in[3], angle = in[4];',
+                        'out[0] = bounds.lo.x; out[1] = bounds.lo.y; out[2] = bounds.hi.x; out[3] = bounds.hi.y;'),
+         gen=GEN_RECT),
+]
 # Not a shadow either: Locomotor::rotateObjAroundLocoPivot's matrices. VC6
 # inlines its Matrix3D::mul with rows 0 and 1 summed ((z + y) + x), not as the
 # one compiled mul that the shadow follows, and takes row 2 as it is. Its tmp
@@ -378,6 +568,9 @@ def wrong_orders(site, text):
     for m in re.finditer(r'rts_vc6_expr::(normalizeZYX|normalizedCrossZYX|dotZYX)\(', text):
         for n in (1, 2):
             put(m, m.group(1).replace('ZYX', 'Last') + '<%d>(' % n)
+    for m in re.finditer(r'rts_vc6_expr::(lengthZYX|coordNormalizeZYX)\(', text):
+        for n in (1, 2):
+            put(m, m.group(1).replace('ZYX', 'Last') + '<%d>(' % n)
     return out
 
 
@@ -452,6 +645,8 @@ parts = ['#include "WWMath/vector3.h"', '#include "WWMath/matrix3d.h"', '#includ
          'template <int LAST, class V> static float dotLast(const V &a, const V &b) { return rts_vc6_expr::sum3Last<LAST>(a.X * b.X, a.Y * b.Y, a.Z * b.Z); }',
          'template <int LAST, class V, class I> static void normalizeLast(V &v, I inv) { const float l = dotLast<LAST>(v, v); if (l != 0.0f) { const float o = inv(l); v.X *= o; v.Y *= o; v.Z *= o; } }',
          'template <int LAST, class V, class I> static void normalizedCrossLast(const V &a, const V &b, V *r, I inv) { r->X = (a.Y * b.Z - a.Z * b.Y); r->Y = (a.Z * b.X - a.X * b.Z); r->Z = (a.X * b.Y - a.Y * b.X); normalizeLast<LAST>(*r, inv); }',
+         'template <int LAST, class C> static float lengthLast(const C &c) { return sqrtf(rts_vc6_expr::sum3Last<LAST>(c.x * c.x, c.y * c.y, c.z * c.z)); }',
+         'template <int LAST, class C> static void coordNormalizeLast(C &c) { const float l = lengthLast<LAST>(c); if (l != 0.0f) { c.x /= l; c.y /= l; c.z /= l; } }',
          'struct Site { const char *name; int ins, outs; Fn shadow, original; void (*gen)(float *); int intin; const Fn *wrong; int wrongs; };']
 table = []
 count = 0

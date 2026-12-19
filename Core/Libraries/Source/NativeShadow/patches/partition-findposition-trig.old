@@ -1,0 +1,2 @@
+pos.x = dist * Cos( angle ) + center->x;
+	pos.y = dist * Sin( angle ) + center->y;

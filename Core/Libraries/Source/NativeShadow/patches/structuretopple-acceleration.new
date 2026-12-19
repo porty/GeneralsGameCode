@@ -1,0 +1,1 @@
+Real toppleAcceleration = TOPPLE_ACCELERATION_FACTOR * (Real)(sin((double)m_accumulatedAngle) * (double)(1.0f - m_structuralIntegrity)); // native shadow (batch 49): as VC6 computes it, Sin's result unrounded, the rest rounded at each step

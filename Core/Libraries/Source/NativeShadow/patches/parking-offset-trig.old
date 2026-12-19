@@ -1,0 +1,2 @@
+info->parkingSpace.x += parkingOffset * Cos(ppi->m_orientation);
+			info->parkingSpace.y += parkingOffset * Sin(ppi->m_orientation);

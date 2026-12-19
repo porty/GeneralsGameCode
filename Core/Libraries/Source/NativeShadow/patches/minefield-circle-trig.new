@@ -1,0 +1,2 @@
+pt.x = pos.x + radius * rts_vc6_expr::cosUnrounded(angle); // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+		pt.y = pos.y + radius * rts_vc6_expr::sinUnrounded(angle);

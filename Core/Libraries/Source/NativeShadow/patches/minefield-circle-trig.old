@@ -1,0 +1,2 @@
+pt.x = pos.x + radius * Cos(angle);
+		pt.y = pos.y + radius * Sin(angle);

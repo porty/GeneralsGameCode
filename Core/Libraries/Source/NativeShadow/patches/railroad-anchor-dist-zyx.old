@@ -1,0 +1,3 @@
+if (closestDistance > delta.length() )
+			{
+				closestDistance = delta.length();

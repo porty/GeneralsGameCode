@@ -1,0 +1,1 @@
+Real maxDistance = m_buildingHeight * (1.0 - Sin(theta));

@@ -1,0 +1,1 @@
+firingOffset.x = scatterRadius * Cos( scatterAngleRadian );

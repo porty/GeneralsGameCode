@@ -1,0 +1,2 @@
+	jcos = maxDistance * Cos(toppleAngle);
+	jsin = maxDistance * Sin(toppleAngle);

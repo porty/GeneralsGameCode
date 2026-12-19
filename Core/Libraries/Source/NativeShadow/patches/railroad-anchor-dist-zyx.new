@@ -1,0 +1,3 @@
+if (closestDistance > rts_vc6_expr::lengthZYX(delta) ) // native shadow (batch 49): summed z first, as VC6 inlines it
+			{
+				closestDistance = rts_vc6_expr::lengthZYX(delta);

@@ -1,0 +1,2 @@
+		rts_vc6_expr::preRotateXSinUnrounded(xfrm, -m_toppleVelocity * m_toppleDirection.y); // native shadow (batch 49): as ToppleUpdate's, VC6 multiplies fsin's result unrounded here (Lib/VC6Expr.h)
+		rts_vc6_expr::preRotateYSinUnrounded(xfrm, m_toppleVelocity * m_toppleDirection.x);

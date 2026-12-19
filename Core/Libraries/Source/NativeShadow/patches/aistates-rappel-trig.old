@@ -1,0 +1,2 @@
+startPosition.x += offset * Cos( angle );
+					startPosition.y += offset * Sin( angle );

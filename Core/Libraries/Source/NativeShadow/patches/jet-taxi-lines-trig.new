@@ -1,0 +1,4 @@
+Real bx = ax + rts_vc6_expr::cosUnrounded(ao); // native shadow (batch 49): the product of VC6's unrounded result, rounded once
+	Real by = ay + rts_vc6_expr::sinUnrounded(ao);
+	Real dx = cx + rts_vc6_expr::cosUnrounded(co);
+	Real dy = cy + rts_vc6_expr::sinUnrounded(co);

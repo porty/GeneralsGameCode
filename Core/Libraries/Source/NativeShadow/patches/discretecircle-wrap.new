@@ -1,0 +1,1 @@
+		hl.xStart = (Int)((UnsignedInt)xCenter - (UnsignedInt)x); // native shadow (batch 50b): around a place far off; no cell, as on Windows

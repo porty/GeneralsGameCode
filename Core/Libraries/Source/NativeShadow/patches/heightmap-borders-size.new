@@ -1,3 +1,3 @@
 		m_boundaries[0].y = m_height - 2 * m_borderSize;
 	}
-	for (size_t nb = 0; nb < m_boundaries.size(); ++nb) rtsNative::requireMapData( rtsNative::isMapBoundary( m_boundaries[nb], nb == 0 ) ); rtsNative::requireMapData( m_data == nullptr ); // native shadow (batch 50): and the heights come once
+	rtsNative::requireMapData( rtsNative::areMapBoundaries( m_boundaries ) && (m_tileNdxes == nullptr || (m_width <= widthBefore && m_height <= heightBefore && m_width * m_height <= dataBefore)) ); delete[] m_data; m_data = nullptr; delete[] m_seismicUpdateFlag; m_seismicUpdateFlag = nullptr; delete[] m_seismicZVelocities; m_seismicZVelocities = nullptr; // native shadow (batch 50b): heights that come twice: the second are the map's, over as many tiles as there are already

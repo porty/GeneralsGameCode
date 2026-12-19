@@ -1,0 +1,1 @@
+		{ m_thing = TheThingFactory->findTemplate( thingTemplateName ); if( m_thing == nullptr ) throw SC_INVALID_DATA; } // native shadow (batch 50b): a damaged save's: an order is for something

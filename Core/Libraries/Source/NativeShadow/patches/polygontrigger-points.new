@@ -1,1 +1,2 @@
-		numPoints = file.readInt(); rtsNative::requireMapData( numPoints >= 0 && (UnsignedInt)numPoints <= file.getChunkDataSizeLeft() / (3*sizeof(Int)) && (!isRiver || (riverStart >= 0 && riverStart <= numPoints + 1)) ); if (numPoints == 0) isWater = isRiver = false; // native shadow (batch 50): no area without a point to take its height from
+		numPoints = file.readInt(); if( numPoints < 0 ) numPoints = 0; // native shadow (batch 50b): none, as the loop below has it
+		PolygonTrigger *pTrig = newInstance(PolygonTrigger)((numPoints < 1024 ? numPoints : 1024)+1); MemoryPoolObjectHolder triggerHold( pTrig ); // the number is the file's word: addPoint makes room for those there are

@@ -1,1 +1,0 @@
-	if (pThisOne->getProperties()->getType(TheKey_waypointID) == Dict::DICT_INT)

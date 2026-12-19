@@ -1,0 +1,1 @@
+		if( bridge == nullptr ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's: a bridge object away from its bridge

@@ -1,0 +1,2 @@
+	const Int widthBefore = m_width, heightBefore = m_height, dataBefore = m_dataSize; m_width = file.readInt(); // native shadow (batch 50b): of the heights before, where a map has them twice
+	m_height = file.readInt();

@@ -1,1 +1,0 @@
-		pParm->m_real = file.readReal(); if( !( pParm->m_real >= -FLT_MAX && pParm->m_real <= FLT_MAX ) ) pParm->m_real = 0.0f;	// native shadow (batch 50): infinity or no number at all

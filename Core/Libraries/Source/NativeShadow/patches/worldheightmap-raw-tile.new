@@ -1,0 +1,1 @@
+	if (tileNdx >= 0 && tileNdx/4 < NUM_SOURCE_TILES) { // native shadow (batch 50b)

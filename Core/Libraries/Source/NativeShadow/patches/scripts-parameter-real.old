@@ -1,1 +1,0 @@
-		pParm->m_real = file.readReal();

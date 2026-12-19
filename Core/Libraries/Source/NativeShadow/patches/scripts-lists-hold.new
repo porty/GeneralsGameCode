@@ -1,0 +1,1 @@
+	readInfo.numLists = 0; struct ListHold { TScriptListReadInfo &info; ~ListHold() { while( info.numLists > 0 ) deleteInstance( info.readLists[--info.numLists] ); } } listHold = { readInfo };	// native shadow (batch 50b): the lists read when the file ends in one

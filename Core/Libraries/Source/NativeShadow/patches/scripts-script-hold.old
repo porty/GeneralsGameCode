@@ -1,0 +1,3 @@
+	Script *pScript = newInstance(Script);
+
+	pScript->m_scriptName = file.readAsciiString();

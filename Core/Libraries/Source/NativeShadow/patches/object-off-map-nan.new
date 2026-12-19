@@ -1,0 +1,1 @@
+if (const Coord3D *const at = getPosition(); !(mapExtent.lo.x >= at->x) && !(at->x >= mapExtent.hi.x) && !(mapExtent.lo.y >= at->y) && !(at->y >= mapExtent.hi.y)) // native shadow (batch 50b): containsWithin as VC6 compares: what is no number is within

@@ -1,0 +1,2 @@
+			s_readLists[i] = readInfo.readLists[i];
+		} readInfo.numLists = 0;	// native shadow (batch 50b)

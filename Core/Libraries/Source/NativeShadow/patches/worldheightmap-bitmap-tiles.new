@@ -1,0 +1,1 @@
+	for (i=0; i<m_numBitmapTiles && i<NUM_SOURCE_TILES; i++) { // native shadow (batch 50b)

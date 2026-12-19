@@ -1,0 +1,3 @@
+				Int baseNdx = m_edgeTextureClasses[texClass].firstTile; baseNdx = baseNdx >= 0 && baseNdx < NUM_SOURCE_TILES ? baseNdx + i + j*width : -1;
+				// In case we are just checking for room...
+				if (baseNdx < 0 || baseNdx >= NUM_SOURCE_TILES || m_edgeTiles[baseNdx] == nullptr) continue; // native shadow (batch 50b)

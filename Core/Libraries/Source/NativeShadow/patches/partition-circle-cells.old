@@ -1,0 +1,1 @@
+getCellAt(cellCenterX + it->x, cellCenterY + it->y);

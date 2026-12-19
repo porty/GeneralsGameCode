@@ -1,0 +1,24 @@
+
+// native shadow (batch 50b): an object of a map's map.ini with an AI and no
+// body, whose AI reads its body's state as it is made: on Windows that ends
+// the game, when such an object is made and not before. It gets the body that
+// takes no damage, made before the AI.
+#include "Common/ModuleFactory.h"
+#include "GameLogic/Module/InactiveBody.h"
+BehaviorModule *rtsNativeBodyForAI( Object *object, const ModuleInfo &info )
+{
+	Bool ai = FALSE;
+	for( Int i = 0; i < info.getCount(); ++i )
+	{
+		if( info.getNthName( i ).isEmpty() )
+			continue;
+		if( ( TheModuleFactory->findModuleInterfaceMask( info.getNthName( i ), MODULETYPE_BEHAVIOR ) & MODULEINTERFACE_BODY ) != 0 )
+			return nullptr;
+		ai = ai || ( info.getNthData( i ) && info.getNthData( i )->isAiModuleData() );
+	}
+	if( !ai )
+		return nullptr;
+	static BehaviorModuleData data;
+	data.setModuleTagNameKey( NAMEKEY( "ModuleTag_NativeInactiveBody" ) );
+	return newInstance( InactiveBody )( object, &data );
+}

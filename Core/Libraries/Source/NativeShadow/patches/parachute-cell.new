@@ -1,0 +1,2 @@
+	Int cellX = simulationRealToInt( rider->getPosition()->x / PATHFIND_CELL_SIZE ); // native shadow (batch 50b): VC6's _ftol
+	Int cellY = simulationRealToInt( rider->getPosition()->y / PATHFIND_CELL_SIZE );

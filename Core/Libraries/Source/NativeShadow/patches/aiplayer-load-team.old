@@ -1,0 +1,1 @@
+		m_team = TheTeamFactory->findTeamByID( teamID );

@@ -1,2 +1,0 @@
-		pos.z = file.readReal(); rtsNative::requireMapData( rtsNative::isMapCoordinate( pos ) );	// native shadow (batch 50): 
-		pParm->setCoord3D(&pos);

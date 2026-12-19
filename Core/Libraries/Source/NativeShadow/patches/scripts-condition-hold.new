@@ -1,0 +1,2 @@
+	Condition	*pCondition = newInstance(Condition); MemoryPoolObjectHolder conditionHold( pCondition );	// native shadow (batch 50b)
+	OrCondition *pOr

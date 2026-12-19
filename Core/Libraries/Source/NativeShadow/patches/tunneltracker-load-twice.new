@@ -1,0 +1,1 @@
+		if( std::find( m_containList.begin(), m_containList.end(), obj ) != m_containList.end() ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's: one unit in the network twice

@@ -1,0 +1,4 @@
+			dec = sum(dec, (Int)((UnsignedInt)(1 - y) << 2));	// native shadow (batch 50b)
+			--y;
+		}
+		dec = sum(dec, (Int)(((UnsignedInt)x << 2) + 6));

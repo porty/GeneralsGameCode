@@ -1,1 +1,1 @@
-			m_edgeTextureClasses[i].width = file.readInt(); rtsNative::requireMapData( m_edgeTextureClasses[i].firstTile >= 0 && m_edgeTextureClasses[i].numTiles >= 0 && m_edgeTextureClasses[i].firstTile <= NUM_SOURCE_TILES && m_edgeTextureClasses[i].numTiles <= NUM_SOURCE_TILES - m_edgeTextureClasses[i].firstTile ); // native shadow (batch 50)
+			m_edgeTextureClasses[i].width = file.readInt(); rtsNative::fitTileNumbers( m_edgeTextureClasses[i].firstTile, m_edgeTextureClasses[i].numTiles ); // native shadow (batch 50b)

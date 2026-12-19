@@ -1,0 +1,3 @@
+			TheSidesList->getSideInfo(i)->addToBuildList(pBuildList, j);
+		}
+	}

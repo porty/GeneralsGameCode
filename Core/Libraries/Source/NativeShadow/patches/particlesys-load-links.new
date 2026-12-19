@@ -1,0 +1,2 @@
+	if( ( m_slaveSystem && m_slaveSystem->m_masterSystemID != m_systemID ) || ( m_masterSystem && m_masterSystem->m_slaveSystemID != m_systemID ) ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's: a system deleted tells only its own master and slave, and others kept pointing at it
+	if( m_attachedToDrawableID != INVALID_DRAWABLE_ID && m_attachedToObjectID != INVALID_ID )

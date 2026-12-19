@@ -1,0 +1,1 @@
+		Int width = m_edgeTextureClasses[texClass].width;

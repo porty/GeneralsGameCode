@@ -1,0 +1,1 @@
+		m_textureClasses[i].width = file.readInt(); rtsNative::fitTileNumbers( m_textureClasses[i].firstTile, m_textureClasses[i].numTiles ); // native shadow (batch 50b)

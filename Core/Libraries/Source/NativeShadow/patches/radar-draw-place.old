@@ -1,0 +1,15 @@
+		radar.x = m_mapExtent.width() / ratioWidth;
+		radar.y = m_mapExtent.height()/ ratioWidth;
+		ul->x = 0;
+		ul->y = (height - radar.y) / 2.0f;
+		lr->x = radar.x;
+		lr->y = height - ul->y;
+	}
+	else
+	{
+		radar.x = m_mapExtent.width() / ratioHeight;
+		radar.y = m_mapExtent.height()/ ratioHeight;
+		ul->x = (width - radar.x ) / 2.0f;
+		ul->y = 0;
+		lr->x = width - ul->x;
+		lr->y = radar.y;

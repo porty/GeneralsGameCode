@@ -1,0 +1,1 @@
+if (mapExtent.containsWithin(getPosition()->asCoord2D()))

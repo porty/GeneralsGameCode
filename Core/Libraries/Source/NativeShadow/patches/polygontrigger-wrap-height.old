@@ -1,0 +1,1 @@
+	Real halfHeight = (m_bounds.hi.y + m_bounds.lo.y) / 2.0f;

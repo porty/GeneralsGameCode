@@ -1,0 +1,1 @@
+		m_textureClasses[i].width = file.readInt();

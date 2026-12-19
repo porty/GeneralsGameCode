@@ -1,0 +1,2 @@
+		for (i=goalCell.x-radius; i<goalCell.x+numCellsAbove; i++) {
+			for (j=goalCell.y-radius; j<goalCell.y+numCellsAbove; j++) {

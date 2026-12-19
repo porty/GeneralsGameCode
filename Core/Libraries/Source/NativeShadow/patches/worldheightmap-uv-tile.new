@@ -1,0 +1,1 @@
+	if (baseNdx < 0 || baseNdx >= NUM_SOURCE_TILES || m_sourceTiles[baseNdx] == nullptr) { // native shadow (batch 50b)

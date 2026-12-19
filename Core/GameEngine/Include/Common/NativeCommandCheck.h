@@ -23,7 +23,9 @@
 // commands between MSG_BEGIN_NETWORK_MESSAGES and MSG_END_NETWORK_MESSAGES and
 // GameLogicDispatch.cpp reads their arguments by place. It answers a missing
 // argument with 0 and looks every object, player and template up; what is left
-// to check here are positions and angles, which become cells and table rows.
+// to check here is that positions and angles are read from arguments of their
+// type: Windows reads what memory holds behind another's (batch 50b: the values
+// themselves may be any, and the order does what it does on Windows).
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #pragma once
@@ -71,16 +73,6 @@ inline Bool isRecordedCommand(const GameMessage &msg)
 
 	// (Not by getArgumentCount, which is the count's low byte.)
 	const Int count = msg.getArgumentCount();
-	for (Int i = 0; msg.getArgumentDataType(i) != ARGUMENTDATATYPE_UNKNOWN; ++i)
-	{
-		const GameMessageArgumentType *arg = msg.getArgument(i);
-		const GameMessageArgumentDataType argType = msg.getArgumentDataType(i);
-		if (argType == ARGUMENTDATATYPE_LOCATION && !isMapCoordinate(arg->location))
-			return false;
-		if (argType == ARGUMENTDATATYPE_REAL && !isMapCoordinate(arg->real))
-			return false;
-	}
-
 	const Int position = commandPositionArgument(type);
 	if (position >= 0 && msg.getArgumentDataType(position) != ARGUMENTDATATYPE_LOCATION)
 		return false;

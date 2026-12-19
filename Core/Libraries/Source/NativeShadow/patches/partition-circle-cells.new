@@ -1,0 +1,1 @@
+getCellAt((Int)((UnsignedInt)cellCenterX + (UnsignedInt)it->x), (Int)((UnsignedInt)cellCenterY + (UnsignedInt)it->y)); // native shadow (batch 50b)

@@ -1,0 +1,1 @@
+		Int width = m_edgeTextureClasses[texClass].width; if (width < 0) width = 0; // native shadow (batch 50b): the rows below go to tilesPerRow-width

@@ -1,0 +1,8 @@
+		if (pPrevTrig) {
+			pPrevTrig->setNextPoly(pTrig);
+		} else {
+			PolygonTrigger::addPolygonTrigger(pTrig);
+		}
+		pPrevTrig = pTrig;
+	}
+	if (info

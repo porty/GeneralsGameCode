@@ -1,0 +1,2 @@
+ 	ulRadar.x = simulationRealToInt(ulWorld.x / (m_mapExtent.width() / RADAR_CELL_WIDTH)); // native shadow (batch 50b): x / 0 for a map without an area, converted as VC6 does
+ 	ulRadar.y = simulationRealToInt(ulWorld.y / (m_mapExtent.height() / RADAR_CELL_HEIGHT));

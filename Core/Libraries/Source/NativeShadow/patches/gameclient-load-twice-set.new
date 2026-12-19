@@ -1,0 +1,2 @@
+		const ThingTemplate *thingTemplate; std::set<ObjectID> rtsNativeDrawn; // native shadow (batch 50b)
+		Int dataSize;

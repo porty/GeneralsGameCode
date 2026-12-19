@@ -1,0 +1,2 @@
+	Int innerNdx = pTrig->getRiverStart() > -0x40000000 ? pTrig->getRiverStart() : -0x40000000; // native shadow (batch 50b): any start is in the file; getPoint holds the index, the count below must not overflow
+	Int outerNdx = innerNdx < INT_MAX ? innerNdx+1 : innerNdx; // native shadow (batch 50b): returns below

@@ -1,3 +1,4 @@
+	delete[] m_tileNdxes; delete[] m_blendTileNdxes; delete[] m_extraBlendTileNdxes; delete[] m_cliffInfoNdxes; delete[] m_cellFlipState; delete[] m_cellCliffState; m_tileNdxes = m_blendTileNdxes = m_extraBlendTileNdxes = m_cliffInfoNdxes = nullptr; m_cellFlipState = m_cellCliffState = nullptr; m_tileNdxes = MSGNEW("WorldHeightMap_ParseBlendTileData") Short[m_dataSize]; // native shadow (batch 50b): tiles that come twice: the second are the map's
 	m_cliffInfoNdxes = MSGNEW("WorldHeightMap_ParseBlendTileData") Short[m_dataSize](); // native shadow (batch 50): an old version's file has no values for these
 	m_blendTileNdxes = MSGNEW("WorldHeightMap_ParseBlendTileData") Short[m_dataSize]();
 	m_extraBlendTileNdxes = MSGNEW("WorldHeightMap_ParseBlendTileData") Short[m_dataSize]();

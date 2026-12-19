@@ -1,0 +1,2 @@
+			bottomRight.x = topLeft.x + 2*size + 2;
+			bottomRight.y = topLeft.y + 2*size + 2;

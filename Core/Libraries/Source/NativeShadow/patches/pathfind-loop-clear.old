@@ -1,0 +1,4 @@
+	for (i=cellX-radius; i<cellX+numCellsAbove; i++) {
+		Bool xMinOrMax = (i==cellX-radius) || (i==cellX+numCellsAbove-1);
+		for (j=cellY-radius; j<cellY+numCellsAbove; j++) {
+			Bool yMinOrMax = (j==cellY-radius) ||

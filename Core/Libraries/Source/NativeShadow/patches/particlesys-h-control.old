@@ -1,0 +1,1 @@
+	void detachControlParticle( Particle *p ) { m_controlParticle = nullptr; }

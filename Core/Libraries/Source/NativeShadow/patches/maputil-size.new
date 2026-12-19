@@ -1,4 +1,4 @@
 			m_boundaries[i].y = file.readInt();
 		}
 	}
-	rtsNative::requireMapData(rtsNative::isMapSize(m_width, m_height, m_borderSize)); return true;	// native shadow (batch 50): a size the game can start, as WorldHeightMapData.cpp's
+	rtsNative::requireMapData(rtsNative::isMapSize(m_width, m_height, m_borderSize) && rtsNative::areMapBoundaries(m_boundaries)); return true;	// native shadow (batch 50): a size the game can start, as WorldHeightMapData.cpp's

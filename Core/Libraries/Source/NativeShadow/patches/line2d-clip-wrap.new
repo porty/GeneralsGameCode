@@ -1,0 +1,2 @@
+	NativeWrapInt x1, y1, x2, y2; // native shadow (batch 50b): a move far off the map clips to what x86's wrapped sums give
+	Int clipLeft;

@@ -1,0 +1,3 @@
+	Script *pScript = newInstance(Script); MemoryPoolObjectHolder scriptHold( pScript );	// native shadow (batch 50b): deleted with what it has when the file ends in it
+
+	pScript->m_scriptName = file.readAsciiString();

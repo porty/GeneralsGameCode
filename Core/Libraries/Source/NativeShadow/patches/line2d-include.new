@@ -1,0 +1,2 @@
+#include "GameClient/Line2D.h"
+#include "Common/NativeWrapInt.h" // native shadow (batch 50b)

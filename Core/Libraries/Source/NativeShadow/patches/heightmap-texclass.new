@@ -1,2 +1,1 @@
-	/*	Int legacy = */ file.readInt();
-		rtsNative::requireMapData( m_textureClasses[i].firstTile >= 0 && m_textureClasses[i].numTiles >= 0 && m_textureClasses[i].firstTile <= NUM_SOURCE_TILES && m_textureClasses[i].numTiles <= NUM_SOURCE_TILES - m_textureClasses[i].firstTile ); // native shadow (batch 50)
+			rtsNative::requireMapData( width <= 0 || (texClass->firstTile >= 0 && texClass->firstTile <= NUM_SOURCE_TILES - width*width) ); WorldHeightMap::readTiles(pStr, tileData+texClass->firstTile, width); // native shadow (batch 50b): room for them

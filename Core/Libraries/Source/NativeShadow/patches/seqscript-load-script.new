@@ -1,0 +1,2 @@
+		if( m_scriptToExecuteSequentially == nullptr ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's, or of a map that changed
+		DEBUG_ASSERTCRASH( m_scriptToExecuteSequentially != nullptr,

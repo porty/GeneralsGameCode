@@ -1,0 +1,2 @@
+	groupHold.release(); pList->addGroup(pGroup, AT_END);	// native shadow (batch 50b)
+	file.registerParser

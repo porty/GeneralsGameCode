@@ -1,0 +1,2 @@
+	Int innerNdx = pTrig->getRiverStart();
+	Int outerNdx = innerNdx+1;

@@ -1,0 +1,4 @@
+#include "WWDownload/Registry.h"
+#include "Common/NativeFileChecks.h" // native shadow (batch 50b)
+
+SkirmishGameInfo

@@ -1,0 +1,4 @@
+	cellBounds.lo.x = NativeWrapInt(cellBounds.lo.x) - 2; // native shadow (batch 50b): a place far off has the cell INT_MIN, and x86 wraps; so below
+	cellBounds.lo.y = NativeWrapInt(cellBounds.lo.y) - 2;
+	cellBounds.hi.x = NativeWrapInt(cellBounds.hi.x) + 2;
+	cellBounds.hi.y = NativeWrapInt(cellBounds.hi.y) + 2;

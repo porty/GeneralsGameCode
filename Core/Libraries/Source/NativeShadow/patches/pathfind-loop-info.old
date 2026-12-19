@@ -1,0 +1,2 @@
+	for (i=info.cell.x-info.radius; i<info.cell.x+numCellsAbove; i++) {
+		for (j=info.cell.y-info.radius; j<info.cell.y+numCellsAbove; j++) {

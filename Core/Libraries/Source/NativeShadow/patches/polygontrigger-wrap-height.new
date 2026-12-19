@@ -1,0 +1,1 @@
+	Real halfHeight = (Int)((UnsignedInt)m_bounds.hi.y + (UnsignedInt)m_bounds.lo.y) / 2.0f; // native shadow (batch 50b)

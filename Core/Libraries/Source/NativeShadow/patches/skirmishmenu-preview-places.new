@@ -1,0 +1,1 @@
+		MapMetaData mmd = it->second; rtsNative::fitPreviewPlaces( mmd.m_waypoints, mmd.m_supplyPositions, mmd.m_techPositions );	// native shadow (batch 50b): a place far off the map or none at all is no place in the window

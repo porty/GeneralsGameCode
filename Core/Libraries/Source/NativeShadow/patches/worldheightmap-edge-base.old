@@ -1,0 +1,3 @@
+				Int baseNdx = m_edgeTextureClasses[texClass].firstTile + i + j*width;
+				// In case we are just checking for room...
+				if (m_edgeTiles[baseNdx] == nullptr) continue;

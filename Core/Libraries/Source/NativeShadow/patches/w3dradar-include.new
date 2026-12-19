@@ -1,0 +1,2 @@
+#include "Common/PlayerList.h"
+#include "Common/SimulationRealToInt.h" // native shadow (batch 50b)

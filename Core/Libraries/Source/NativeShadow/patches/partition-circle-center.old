@@ -1,0 +1,2 @@
+	Int y = cellRadius - 1;
+	Int dec = 3 - 2*cellRadius;

@@ -1,0 +1,2 @@
+	for (i=cellX-iRadius; i<cellX+numCellsAbove; i++) {
+		for (j=cellY-iRadius; j<cellY+numCellsAbove; j++) {

@@ -1,0 +1,2 @@
+		if( obj->getContainedBy() && obj->getContainedBy()->getContain() && obj->getContainedBy()->getContain()->getContainedItemsList() ) { const ContainedItemsList &held = *obj->getContainedBy()->getContain()->getContainedItemsList(); if( std::find( held.begin(), held.end(), obj ) != held.end() ) throw SC_INVALID_DATA; } // native shadow (batch 50b): a damaged save's: one unit in two containers, or twice in one
+		addToContainList( obj );

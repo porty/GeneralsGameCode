@@ -1,0 +1,4 @@
+		Int dy = pt2.y-pt1.y;
+		Int dx = pt2.x-pt1.x;
+
+		Real intersectionX = pt1.x + (dx * (point.y-pt1.y)) / ((Real)dy);

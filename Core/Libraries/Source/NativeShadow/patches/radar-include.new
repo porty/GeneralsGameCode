@@ -1,0 +1,3 @@
+#include "Common/SimulationRealToInt.h" // native shadow (batch 50b)
+#include "Common/GameAudio.h"
+#include "Common/GameState.h"

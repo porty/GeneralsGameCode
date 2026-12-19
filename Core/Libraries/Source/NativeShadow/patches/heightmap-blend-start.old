@@ -1,2 +1,1 @@
 	if (m_dataSize != len) {
-		throw

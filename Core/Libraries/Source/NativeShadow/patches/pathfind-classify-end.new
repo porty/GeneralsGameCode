@@ -1,0 +1,2 @@
+			bottomRight.x = simulationRealToInt(topLeft.x + 2*size + 2); // native shadow (batch 50b)
+			bottomRight.y = simulationRealToInt(topLeft.y + 2*size + 2);

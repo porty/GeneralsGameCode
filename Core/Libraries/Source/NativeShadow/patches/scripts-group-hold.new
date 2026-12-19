@@ -1,0 +1,3 @@
+	ScriptGroup *pGroup = newInstance(ScriptGroup); MemoryPoolObjectHolder groupHold( pGroup );	// native shadow (batch 50b)
+
+	pGroup->m_groupName

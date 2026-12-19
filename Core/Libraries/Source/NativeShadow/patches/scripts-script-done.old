@@ -1,0 +1,4 @@
+		return nullptr;
+	}
+	DEBUG_ASSERTCRASH(file.atEndOfChunk(), ("Unexpected data left over."));
+	return pScript;

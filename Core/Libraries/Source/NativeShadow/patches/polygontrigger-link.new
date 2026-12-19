@@ -1,0 +1,8 @@
+		if (pPrevTrig) {
+			pPrevTrig->setNextPoly(pTrig);
+		} else {
+			PolygonTrigger::addPolygonTrigger(pTrig);
+		}
+		pPrevTrig = pTrig; triggerHold.release();	// native shadow (batch 50b): the list has it
+	}
+	if (info

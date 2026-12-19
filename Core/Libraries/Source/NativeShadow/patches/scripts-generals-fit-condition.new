@@ -1,3 +1,3 @@
 			break;
 	} { extern void rtsNativeFitScriptParameters( const Template *, Parameter *[], Int & ); rtsNativeFitScriptParameters( TheScriptEngine->getConditionTemplate( pCondition->m_conditionType ), pCondition->m_parms, pCondition->m_numParms ); } // native shadow (batch 50)
-	Condition *pLast = pOr->getFirstAndCondition();
+	conditionHold.release(); Condition *pLast = pOr->getFirstAndCondition();	// native shadow (batch 50b)

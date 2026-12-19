@@ -1,0 +1,3 @@
+	if (m_disableRiver) return;
+
+	//allocate 2 triangles per side

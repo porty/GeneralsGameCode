@@ -1,2 +1,0 @@
-		xfer->xferCoord3D( &pos );
-		setPosition( &pos );

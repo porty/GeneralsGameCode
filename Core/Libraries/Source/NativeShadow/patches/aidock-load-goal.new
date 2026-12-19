@@ -1,0 +1,3 @@
+void AIDockMachine::loadPostProcess()
+{
+	StateMachine::loadPostProcess(); if( getGoalObject() && getGoalObject()->getDockUpdateInterface() == nullptr ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's: no dock, which its states take for granted

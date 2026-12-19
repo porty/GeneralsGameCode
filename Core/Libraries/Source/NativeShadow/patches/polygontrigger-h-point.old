@@ -1,0 +1,1 @@
+	const ICoord3D *getPoint(Int ndx) const {if (ndx<0)

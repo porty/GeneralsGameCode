@@ -1,0 +1,4 @@
+		Int dy = (Int)((UnsignedInt)pt2.y-(UnsignedInt)pt1.y); // native shadow (batch 50b): wraps as on x86 for points far off
+		Int dx = (Int)((UnsignedInt)pt2.x-(UnsignedInt)pt1.x); // native shadow (batch 50b)
+
+		Real intersectionX = pt1.x + (Int)((UnsignedInt)dx * ((UnsignedInt)point.y-(UnsignedInt)pt1.y)) / ((Real)dy); // native shadow (batch 50b)

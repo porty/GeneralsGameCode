@@ -1,0 +1,1 @@
+		c->dataLeft = (Int)((UnsignedInt)c->dataLeft - (UnsignedInt)size); // native shadow (batch 50b): a chunk's size may be any number

@@ -1,1 +1,2 @@
 		numPoints = file.readInt();
+		PolygonTrigger *pTrig = newInstance(PolygonTrigger)(numPoints+1);

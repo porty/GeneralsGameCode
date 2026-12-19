@@ -1,0 +1,1 @@
+		if( m_object->friend_getRadarData() != nullptr ) { m_object = nullptr; throw SC_INVALID_DATA; } // native shadow (batch 50b): of a damaged save: an object named twice; with it gone the first entry pointed at nothing

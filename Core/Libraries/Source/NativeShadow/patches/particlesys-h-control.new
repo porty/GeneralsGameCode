@@ -1,0 +1,1 @@
+	void detachControlParticle( Particle *p ) { m_controlParticle = nullptr; } Bool rtsNativeHasControlParticle() const { return m_controlParticle != nullptr; } // native shadow (batch 50b)

@@ -1,0 +1,2 @@
+		pos.x -= ((Int)pos.x)%23;
+		pos.y -= ((Int)pos.y)%23;

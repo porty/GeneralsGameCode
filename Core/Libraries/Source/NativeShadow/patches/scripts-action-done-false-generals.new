@@ -1,0 +1,1 @@
+	actionHold.release(); ScriptAction *pLast = pScript->getFalseAction();	// native shadow (batch 50b)

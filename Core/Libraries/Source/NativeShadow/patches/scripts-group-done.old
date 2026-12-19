@@ -1,0 +1,2 @@
+	pList->addGroup(pGroup, AT_END);
+	file.registerParser

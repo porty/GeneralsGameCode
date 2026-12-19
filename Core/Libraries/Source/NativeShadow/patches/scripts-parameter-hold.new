@@ -1,0 +1,1 @@
+	const Int paramType = file.readInt(); Parameter *pParm = newInstance(Parameter)( (ParameterType)paramType ); MemoryPoolObjectHolder paramHold( pParm ); // native shadow (batch 50b): deleted when the file ends in it

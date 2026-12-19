@@ -1,3 +1,1 @@
-			loc.z = 0; rtsNative::requireMapData( rtsNative::isMapCoordinate(loc.x) && rtsNative::isMapCoordinate(loc.y) ); // force to ground level; native shadow (batch 50): x and y are numbers
-			pBuildList->setLocation(loc);
-			pBuildList->setAngle(file.readReal()); rtsNative::requireMapData( rtsNative::isMapCoordinate(pBuildList->getAngle()) );
+			pBuildList = newInstance( BuildListInfo ); MemoryPoolObjectHolder buildHold( pBuildList );	// native shadow (batch 50b): until the side has it

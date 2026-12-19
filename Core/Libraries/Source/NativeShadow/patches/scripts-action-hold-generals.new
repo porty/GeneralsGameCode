@@ -1,0 +1,3 @@
+	ScriptAction	*pScriptAction = newInstance(ScriptAction); for( Int none = 0; none < MAX_PARMS; ++none ) pScriptAction->m_parms[none] = nullptr; MemoryPoolObjectHolder actionHold( pScriptAction );	// native shadow (batch 50b): its destructor deletes those it counts
+
+	pScriptAction->m_actionType

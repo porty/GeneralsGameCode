@@ -1,0 +1,3 @@
+	if (result > ThePartitionManager->getCellCountX() * ThePartitionManager->getCellCountY()) result = ThePartitionManager->getCellCountX() * ThePartitionManager->getCellCountY(); if (result < 4) // native shadow (batch 50b): each cell is in it once: no more than there are, whatever a map.ini says of a size
+		result = 4;
+	return result;

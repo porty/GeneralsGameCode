@@ -1,0 +1,4 @@
+	for (i=NativeWrapInt(cellX)-radius; i<cellX+numCellsAbove; i++) { // native shadow (batch 50b)
+		Bool xMinOrMax = (i==NativeWrapInt(cellX)-radius) || (i==cellX+numCellsAbove-1);
+		for (j=NativeWrapInt(cellY)-radius; j<cellY+numCellsAbove; j++) {
+			Bool yMinOrMax = (j==NativeWrapInt(cellY)-radius) ||

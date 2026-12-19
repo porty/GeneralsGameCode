@@ -1,0 +1,1 @@
+simulationRealToInt(pos->x/PATHFIND_CELL_SIZE); // native shadow (batch 50b): a place far off the map, as VC6 converts it

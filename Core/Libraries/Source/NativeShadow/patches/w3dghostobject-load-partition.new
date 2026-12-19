@@ -1,0 +1,2 @@
+				if( object->friend_getPartitionData() == nullptr || object->friend_getPartitionData()->getGhostObject() != nullptr ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's: an object named twice, or one that is not in the world
+				ghostObject = addGhostObject( object, object->friend_getPartitionData() );

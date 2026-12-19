@@ -1,0 +1,2 @@
+	iPos.x = REAL_TO_INT(pos.x);
+	iPos.y = REAL_TO_INT(pos.y);

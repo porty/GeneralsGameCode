@@ -1,0 +1,4 @@
+		return nullptr;
+	}
+	DEBUG_ASSERTCRASH(file.atEndOfChunk(), ("Unexpected data left over."));
+	scriptHold.release(); return pScript;	// native shadow (batch 50b)

@@ -1,0 +1,4 @@
+		hLineCircle(sum(cellCenterX, -x), sum(cellCenterX, x), sum(cellCenterY, y));	// native shadow (batch 50b)
+		hLineCircle(sum(cellCenterX, -x), sum(cellCenterX, x), sum(cellCenterY, -y));
+		hLineCircle(sum(cellCenterX, -y), sum(cellCenterX, y), sum(cellCenterY, x));
+		hLineCircle(sum(cellCenterX, -y), sum(cellCenterX, y), sum(cellCenterY, -x));

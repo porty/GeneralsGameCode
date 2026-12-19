@@ -1,2 +1,3 @@
 		Int numBorders = file.readInt();
 		m_boundaries.resize(numBorders);
+		for (int i = 0; i < numBorders; ++i) {

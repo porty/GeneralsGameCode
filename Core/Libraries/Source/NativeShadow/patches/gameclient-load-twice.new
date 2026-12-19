@@ -1,0 +1,3 @@
+			if( objectID != INVALID_ID )
+			{	if( !rtsNativeDrawn.insert( objectID ).second ) throw SC_INVALID_DATA; // native shadow (batch 50b): a damaged save's: two drawables of one object: the first, read already, was freed
+				Object *object = TheGameLogic->findObjectByID( objectID );

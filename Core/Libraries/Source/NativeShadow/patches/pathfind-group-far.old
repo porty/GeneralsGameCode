@@ -1,0 +1,3 @@
+				Int dx = IABS(groupDest->x-adjustDest.x);
+				Int dy = IABS(groupDest->y-adjustDest.y);
+				if (1.4f*(dx+dy)<cost) {

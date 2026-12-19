@@ -1,0 +1,2 @@
+		for (i=curCell.x-radius; i<curCell.x+numCellsAbove; i++) {
+			for (j=curCell.y-radius; j<curCell.y+numCellsAbove; j++) {

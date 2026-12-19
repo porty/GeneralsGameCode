@@ -1,0 +1,1 @@
+	if( m_attachedToDrawableID != INVALID_DRAWABLE_ID && m_attachedToObjectID != INVALID_ID )

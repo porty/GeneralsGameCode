@@ -1,0 +1,2 @@
+				// create ghost object
+				ghostObject = addGhostObject( object, object->friend_getPartitionData() );

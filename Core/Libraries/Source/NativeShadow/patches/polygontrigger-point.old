@@ -1,2 +1,0 @@
-			loc.z = file.readInt();
-			pTrig->addPoint(loc);

@@ -1,0 +1,3 @@
+				Int dx = IABS(simulationRealToInt(groupDest->x-adjustDest.x)); // native shadow (batch 50b): as VC6 converts a group's place far off the map
+				Int dy = IABS(simulationRealToInt(groupDest->y-adjustDest.y));
+				if (1.4f*(Int)((UnsignedInt)dx+(UnsignedInt)dy)<cost) {

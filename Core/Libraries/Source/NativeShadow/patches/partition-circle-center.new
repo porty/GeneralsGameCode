@@ -1,0 +1,2 @@
+	Int y = cellRadius - 1; const auto sum = []( Int a, Int b ) { return (Int)((UnsignedInt)a + (UnsignedInt)b); };	// native shadow (batch 50b): as it wraps on Windows, for a place off the cells' numbers
+	Int dec = (Int)(3u - 2u*(UnsignedInt)cellRadius);

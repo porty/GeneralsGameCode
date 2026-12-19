@@ -1,0 +1,1 @@
+	m_behaviors = MSGNEW("ModulePtrs") BehaviorModule*[totalModules + 1];

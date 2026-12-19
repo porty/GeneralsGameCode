@@ -1,10 +1,13 @@
 
-// native shadow (batch 50): an object of a map's map.ini with an AI and no
-// body, whose AI reads its body's state as it is made, or with a size that no
-// map holds. Such a map is refused, as one whose map.ini cannot be read.
-#include "Common/ModuleFactory.h"
+// native shadow (batch 50, 50b): an object of a map's map.ini with a size in
+// the hundreds of thousands. The list of the cells one of them covers takes
+// more memory than a Windows game has, so making one ends it; a map that only
+// says so and never makes one plays. Natively the list is no longer than the
+// map has cells (PartitionManager.cpp), and the size is kept to what the loops
+// over it end for.
 void rtsNativeCheckMapObjects( const ThingTemplate *known )
 {
+	const Real most = 200000.0f;
 	Bool added = TRUE;
 	for( const ThingTemplate *first = TheThingFactory->firstTemplate(); first; first = first->friend_getNextTemplate() )
 	{
@@ -13,24 +16,13 @@ void rtsNativeCheckMapObjects( const ThingTemplate *known )
 		const ThingTemplate *object = (const ThingTemplate *)first->getFinalOverride();
 		if( !added && object == first )
 			continue; // the game's own, unchanged
-		// a size in the millions took as many gigabytes for the cells it covers
-		const GeometryInfo &geometry = object->getTemplateGeometryInfo();
-		if( !( fabs( geometry.getMajorRadius() ) <= 10000.0f && fabs( geometry.getMinorRadius() ) <= 10000.0f && fabs( geometry.getMaxHeightAbovePosition() ) <= 10000.0f ) )
-		{
-			DEBUG_LOG(( "map.ini: object '%s' is larger than any map", object->getName().str() ));
-			throw INI_INVALID_DATA;
-		}
-		Bool ai = FALSE, body = FALSE;
-		const ModuleInfo &info = object->getBehaviorModuleInfo();
-		for( Int i = 0; i < info.getCount(); ++i )
-		{
-			ai = ai || ( info.getNthData( i ) && info.getNthData( i )->isAiModuleData() );
-			body = body || ( TheModuleFactory->findModuleInterfaceMask( info.getNthName( i ), MODULETYPE_BEHAVIOR ) & MODULEINTERFACE_BODY ) != 0;
-		}
-		if( ai && !body )
-		{
-			DEBUG_LOG(( "map.ini: object '%s' has an AI and no body", object->getName().str() ));
-			throw INI_INVALID_DATA;
-		}
+		GeometryInfo &geometry = const_cast< GeometryInfo & >( object->getTemplateGeometryInfo() );
+		const Real major = geometry.getMajorRadius(), minor = geometry.getMinorRadius();
+		if( fabs( major ) <= most && fabs( minor ) <= most )
+			continue;
+		DEBUG_LOG(( "map.ini: object '%s' is larger than any map", object->getName().str() ));
+		const auto fit = [most]( Real r ) { return fabs( r ) <= most ? r : r > 0.0f ? most : 0.0f; };
+		geometry.setMajorRadius( fit( major ) );
+		geometry.setMinorRadius( fit( minor ) );
 	}
 }

@@ -1,0 +1,2 @@
+#include "GameLogic/Object.h"
+#include "Common/GameState.h" // native shadow (batch 50b)

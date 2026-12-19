@@ -1,0 +1,1 @@
+		m_thing = TheThingFactory->findTemplate( thingTemplateName );

@@ -1,0 +1,2 @@
+	radar->x = simulationRealToInt( world->x / m_xSample ); // native shadow (batch 50b): a script's place far off the map, as VC6 converts it
+	radar->y = simulationRealToInt( world->y / m_ySample );

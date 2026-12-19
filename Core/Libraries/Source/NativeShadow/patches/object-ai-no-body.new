@@ -1,0 +1,1 @@
+	{ extern BehaviorModule *rtsNativeBodyForAI( Object *, const ModuleInfo & ); if( BehaviorModule *body = rtsNativeBodyForAI( this, tt->getBehaviorModuleInfo() ) ) { *curB++ = body; m_body = body->getBody(); } }	// native shadow (batch 50b): below

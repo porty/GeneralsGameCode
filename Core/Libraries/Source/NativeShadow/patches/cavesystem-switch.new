@@ -1,2 +1,2 @@
 Bool CaveSystem::canSwitchIndexToIndex( Int oldIndex, Int newIndex )
-{	if( newIndex < 0 || newIndex >= 0xFFFF || oldIndex < 0 || (size_t)oldIndex >= m_tunnelTrackerVector.size() || m_tunnelTrackerVector[oldIndex] == nullptr ) return FALSE;	// native shadow (batch 50): a script's number: the vector grows to it (a save counts it in 16 bits), and a cave not yet built has no tracker to leave
+{	if( newIndex < 0 || newIndex >= 0x1000000 || oldIndex < 0 || (size_t)oldIndex >= m_tunnelTrackerVector.size() || m_tunnelTrackerVector[oldIndex] == nullptr ) return FALSE;	// native shadow (batch 50): a script's number: the vector grows to it (by 128 MB here at the most, batch 50b), and a cave not yet built has no tracker to leave

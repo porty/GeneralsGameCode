@@ -1,0 +1,1 @@
+	const ICoord3D *getPoint(Int ndx) const {if (m_numPoints<1) { static const ICoord3D none = { 0, 0, 0 }; return &none; } if (ndx<0)

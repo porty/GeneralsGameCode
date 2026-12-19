@@ -1,0 +1,2 @@
+	radar->x = world->x / m_xSample;
+	radar->y = world->y / m_ySample;

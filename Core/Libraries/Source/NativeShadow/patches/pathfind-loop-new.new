@@ -1,0 +1,2 @@
+	for (i=NativeWrapInt(newCell.x)-radius; i<newCell.x+numCellsAbove; i++) { // native shadow (batch 50b)
+		for (j=NativeWrapInt(newCell.y)-radius; j<newCell.y+numCellsAbove; j++) {

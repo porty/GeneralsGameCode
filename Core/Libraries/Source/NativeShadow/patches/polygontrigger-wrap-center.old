@@ -1,0 +1,2 @@
+	(*pOutCoord).x = (m_bounds.lo.x + m_bounds.hi.x) / 2.0f;
+	(*pOutCoord).y = (m_bounds.lo.y + m_bounds.hi.y) / 2.0f;

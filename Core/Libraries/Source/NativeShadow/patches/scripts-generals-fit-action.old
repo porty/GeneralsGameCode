@@ -1,2 +1,2 @@
 	/// @todo - Verify read in parameters with current action template.  jba.
-	ScriptAction *pLast = pScript->getAction();
+	actionHold.release(); ScriptAction *pLast = pScript->getAction();	// native shadow (batch 50b)

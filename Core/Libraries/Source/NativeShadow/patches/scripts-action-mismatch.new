@@ -1,0 +1,1 @@
+	if (at->getNumParameters() != pScriptAction->getNumParameters()) { while( pScriptAction->m_numParms > 0 ) deleteInstance( pScriptAction->m_parms[--pScriptAction->m_numParms] ); // native shadow (batch 50b)

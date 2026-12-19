@@ -1,0 +1,2 @@
+		ulRadar.x = pos->x / (m_mapExtent.width() / RADAR_CELL_WIDTH);
+		ulRadar.y = pos->y / (m_mapExtent.height() / RADAR_CELL_HEIGHT);

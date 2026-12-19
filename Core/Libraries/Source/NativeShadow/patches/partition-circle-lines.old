@@ -1,0 +1,4 @@
+		hLineCircle(cellCenterX - x, cellCenterX + x, cellCenterY + y);
+		hLineCircle(cellCenterX - x, cellCenterX + x, cellCenterY - y);
+		hLineCircle(cellCenterX - y, cellCenterX + y, cellCenterY + x);
+		hLineCircle(cellCenterX - y, cellCenterX + y, cellCenterY - x);

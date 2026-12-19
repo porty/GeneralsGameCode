@@ -20,7 +20,9 @@
 // Native checks on what a map file says (batch 50), used by the engine's map
 // readers through NativeShadow's patches. Players install maps from the
 // internet and get them from other players: a map file may be cut short,
-// damaged or made to do harm. What fails a check throws
+// damaged or made to do harm. Only what the Windows game could not play fails a
+// check (batch 50b): a map it plays with one bad field in it, as World Builder
+// and other tools leave them, gives the same game here. What fails a check throws
 // ERROR_CORRUPT_FILE_FORMAT, as the engine's own checks do; the map list
 // leaves such a map out, and a game on it is not started.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -31,6 +33,10 @@
 #include "Common/MapReaderWriterInfo.h"
 #include "Common/WorldHeightMap.h"
 #include "GameNetwork/NetworkDefs.h"
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <vector>
 
 namespace rtsNative
 {
@@ -50,25 +56,6 @@ inline void readMapData(InputStream &stream, void *data, Int size)
 	requireMapData(size >= 0 && stream.read(data, size) == size);
 }
 
-// A chunk's data, size bytes from here, lies within the file.
-inline void requireChunkInFile(ChunkInputStream &stream, Int size)
-{
-	requireMapData(size >= 0);
-	const UnsignedInt start = stream.tell();
-	stream.absoluteSeek(start + (UnsignedInt)size); // stops at the end
-	const Bool fits = stream.tell() == start + (UnsignedInt)size;
-	stream.absoluteSeek(start);
-	requireMapData(fits);
-}
-
-// A coordinate: no NaN or infinity, and not so far off that the logic's
-// conversions to cells overflow (the largest map is 81920 across; objects
-// of the game's own maps lie up to 940000 off).
-inline Bool isMapCoordinate(Real value)
-{
-	return value > -1.0e7f && value < 1.0e7f;
-}
-
 // A map's size with its border: WorldHeightMap::isValidTotalMapSize's answer,
 // not called from the map list (MapUtil.cpp), which the tests of the real
 // renderer link without the height map.
@@ -79,34 +66,61 @@ inline Bool isMapSize(Int width, Int height, Int borderSize)
 		&& width * height <= MAX_MAP_AREA;
 }
 
-// One of a map's boundaries: its play areas' sizes, the first in use from the
-// start (some of the retail maps' others are 0 or less, which scripts cannot
-// switch to; the partition's cells are made for it).
-inline Bool isMapBoundary(const ICoord2D &size, Bool first)
+// A map's boundaries: its play areas' sizes, of which the logic takes the
+// first from the start (some of the retail maps' others are 0 or less, which
+// scripts cannot switch to; the partition makes one cell of such a first one).
+// The pathfinder's cells are made for the largest width and height of all:
+// four times as many as the largest map's take a gigabyte in a Windows game,
+// which has two at most.
+inline Bool areMapBoundaries(const std::vector<ICoord2D> &sizes)
 {
-	if (first && (size.x <= 0 || size.y <= 0))
-		return false;
-	if (size.x < -MAX_MAP_DIMENSION || size.x > MAX_MAP_DIMENSION || size.y < -MAX_MAP_DIMENSION || size.y > MAX_MAP_DIMENSION)
-		return false;
-	return size.x <= 0 || size.y <= 0 || size.x * size.y <= MAX_MAP_AREA;
+	long long width = 0, height = 0;
+	for (size_t i = 0; i < sizes.size(); ++i)
+	{
+		width = std::max<long long>(width, sizes[i].x);
+		height = std::max<long long>(height, sizes[i].y);
+	}
+	return width * height <= 4LL * MAX_MAP_AREA;
 }
 
-inline Bool isMapCoordinate(const Coord3D &pos)
+// A texture class's tiles, compared as firstTile <= tile < firstTile + numTiles:
+// a sum past the numbers' end wraps on Windows, and no tile is below it.
+inline void fitTileNumbers(Int firstTile, Int &numTiles)
 {
-	return isMapCoordinate(pos.x) && isMapCoordinate(pos.y) && isMapCoordinate(pos.z);
+	const long long end = (long long)firstTile + numTiles;
+	if (end > INT_MAX || end < INT_MIN)
+		numTiles = 0;
 }
 
 // What MapCache.ini says of a map: its start positions (one array's elements
 // are read by the number of players) and its area, which the map preview
-// divides by.
-inline Bool isMapCacheEntry(Int numPlayers, const Region3D &extent, const Coord3D *starts, const Coord3D &camera)
+// divides by. A start position may be anywhere, as in the map.
+inline Bool isMapCacheEntry(Int numPlayers, const Region3D &extent)
 {
-	if (numPlayers < 1 || numPlayers > MAX_SLOTS || !isMapCoordinate(extent.lo) || !isMapCoordinate(extent.hi))
-		return false;
-	for (Int i = 0; i < numPlayers; ++i)
-		if (!isMapCoordinate(starts[i]))
-			return false;
-	return extent.hi.x > extent.lo.x && extent.hi.y > extent.lo.y && isMapCoordinate(camera);
+	const Real width = extent.hi.x - extent.lo.x, height = extent.hi.y - extent.lo.y;
+	const Real most = MAX_MAP_DIMENSION * MAP_XY_FACTOR;
+	return numPlayers >= 1 && numPlayers <= MAX_SLOTS && width > 0.0f && width <= most && height > 0.0f && height <= most
+		&& fabs(extent.lo.x) <= most && fabs(extent.lo.y) <= most;
+}
+
+// The map preview's places, made whole numbers of the window's: one far off the
+// map or none at all is off the window.
+inline void fitPreviewPlace(Coord3D &place)
+{
+	const Real most = 1.0e6f;
+	place.x = place.x > -most && place.x < most ? place.x : most;
+	place.y = place.y > -most && place.y < most ? place.y : most;
+}
+
+template<class Waypoints, class Places>
+void fitPreviewPlaces(Waypoints &waypoints, Places &supplies, Places &techs)
+{
+	for (typename Waypoints::iterator w = waypoints.begin(); w != waypoints.end(); ++w)
+		fitPreviewPlace(w->second);
+	for (typename Places::iterator s = supplies.begin(); s != supplies.end(); ++s)
+		fitPreviewPlace(*s);
+	for (typename Places::iterator t = techs.begin(); t != techs.end(); ++t)
+		fitPreviewPlace(*t);
 }
 
 } // namespace rtsNative

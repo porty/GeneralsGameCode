@@ -1,0 +1,3 @@
+		if( system && system->rtsNativeHasControlParticle() ) system = nullptr; // native shadow (batch 50b): a damaged save's: another particle has it; deleted, it told only one of the two
+		m_systemUnderControl = system;
+		// sanity

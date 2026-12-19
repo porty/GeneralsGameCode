@@ -1,0 +1,1 @@
+result = (Int)((UnsignedInt)cells * (UnsignedInt)cells); // native shadow (batch 50b): as it wraps on Windows

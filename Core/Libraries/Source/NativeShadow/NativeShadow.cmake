@@ -98,6 +98,17 @@
 #   GameStateMap.cpp, GlobalData.cpp, Recorder.cpp, InGameUI.h, InGameUI.cpp,
 #   Drawable.cpp, Object.cpp, Locomotor.cpp, AIUpdate.cpp, Player.cpp, Team.cpp,
 #   CaveSystem.cpp, CaveContain.cpp
+#   Batch 50b: such a file is refused only where the Windows game ends, hangs or
+#   writes past its arrays; one it plays is played with its logic. What cannot
+#   cope with a place far off the map (or none) is made to, as x86 does it:
+#   PolygonTrigger.h, AIPathfind.h, AIPathfind.cpp, Path.cpp, DiscreteCircle.cpp,
+#   Line2D.cpp, W3DWater.cpp, <game>/.../PartitionManager.cpp, AIStates.cpp,
+#   DynamicShroudClearingRangeUpdate.cpp, SkirmishGameOptionsMenu.cpp, Zero
+#   Hour's ObjectCreationList.cpp and ParachuteContain.cpp. What a save names
+#   that is not there, or twice: ParticleSys.cpp, ParticleSys.h, <game>/.../
+#   Energy.cpp, AIPlayer.cpp, AIDock.cpp, TunnelTracker.cpp, OpenContain.cpp,
+#   GameClient.cpp, BridgeBehavior.cpp, W3DGhostObject.cpp. A map without an
+#   area: W3DRadar.cpp
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -246,6 +257,11 @@ rts_shadow_patch(w3dparticles W3DParticleSys.cpp 1 w3dparticlesys-angle)
 # negative float to a byte, undefined as above.
 rts_shadow_dir(w3dradar "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/Common/System" "${rts_shadow_root}/core/device/W3DDevice/Common/System")
 rts_shadow_patch(w3dradar W3DRadar.cpp 2 w3dradar-stealth-alpha)
+rts_shadow_patch(w3dradar W3DRadar.cpp 1 w3dradar-include)
+rts_shadow_patch(w3dradar W3DRadar.cpp 1 w3dradar-view-corners)
+rts_shadow_patch(w3dradar W3DRadar.cpp 1 w3dradar-hero-icon)
+rts_shadow_patch(w3dradar W3DRadar.cpp 1 w3dradar-view-origin)
+rts_shadow_patch(w3dradar W3DRadar.cpp 2 w3dradar-point)
 # The screenshot's folder (batch 38b): W3DScreenshot.cpp appends
 # "Screenshots\\" to the user data directory; natively that made a folder
 # named "Screenshots\\" and wrote the file as "Screenshots\\sshot_...png"
@@ -1055,6 +1071,8 @@ rts_shadow_patch(core_pathfinderinclude ZoneBlock.h 1 zoneblock-native-save-frie
 rts_shadow_patch(core_pathfinderinclude PathfindConstants.h 1 pathfind-cell-size-recip)
 rts_shadow_dir(core_logicinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic" "${rts_shadow_root}/core/GameEngineInclude/GameLogic")
 rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
+# Batch 50b: a water area without a point (Generals keeps one) has a first one.
+rts_shadow_patch(core_logicinclude PolygonTrigger.h 1 polygontrigger-h-point)
 list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
 # SaveLoadFeedback.cpp (batch 48): a save whose file cannot be opened gets the
 # error box with its path that a failed write gets (the message said "Error"
@@ -1091,6 +1109,7 @@ rts_shadow_patch(core_map TerrainLogic.cpp 1 align-normal-x-zyx)
 rts_shadow_dir(core_pathfinder "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/AI/Pathfinder" "${rts_shadow_root}/core/GameEngineLogicPathfinder")
 rts_shadow_patch(core_pathfinder Path.cpp 1 path-obsolete-zero)
 rts_shadow_patch(core_pathfinder Path.cpp 1 path-side-cpop)
+rts_shadow_patch(core_pathfinder Path.cpp 2 path-far-step)
 # Batch 46b: SkirmishGameInfo::xfer's load put back a slot's accepted flag only
 # when set (GameSlot::setState accepts every slot but a player's: a challenge
 # game's slots, saved not accepted, came back accepted).
@@ -1111,22 +1130,50 @@ rts_shadow_patch(core_compression CompressionManager.cpp 1 compression-decode-re
 # blend tiles; a map without them is refused, with its arrays freed.
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-include)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-parse-checked)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-size)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-borders)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 2 heightmap-borders-size)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-start)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-arrays)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-blend-counts)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-texclass)
+rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-texclass-first)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-edgeclasses)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-edgeclass)
-rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-customedge)
 rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-object-place)
-# SidesList.cpp, PolygonTrigger.cpp: places that are none, point counts.
-rts_shadow_patch(core_map SidesList.cpp 1 sideslist-include)
+# SidesList.cpp, PolygonTrigger.cpp: point counts, and what is read is deleted
+# when the file ends in it (batch 50b: places may be any, as on Windows).
 rts_shadow_patch(core_map SidesList.cpp 1 sideslist-build-place)
-rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-include)
+rts_shadow_patch(core_map SidesList.cpp 1 sideslist-build-add)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-points)
-rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-point)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-link)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-delete)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-bounds)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-height)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-center)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-cross)
+# AIPathfind.cpp, DiscreteCircle.cpp, Line2D.cpp: cells of places far off the
+# map, whose numbers overflow (Common/NativeWrapInt.h).
+rts_shadow_dir(core_ai "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/AI" "${rts_shadow_root}/core/GameEngineLogicAI")
+rts_shadow_patch(core_logicinclude AIPathfind.h 2 pathfindh-grid-x)
+rts_shadow_patch(core_logicinclude AIPathfind.h 2 pathfindh-grid-y)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-modify-bounds)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-group-far)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-classify-end)
+rts_shadow_patch(core_ai AIPathfind.cpp 3 pathfind-loop-new)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-goal)
+rts_shadow_patch(core_ai AIPathfind.cpp 3 pathfind-loop-cur)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-info)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-check)
+rts_shadow_patch(core_ai AIPathfind.cpp 1 pathfind-loop-clear)
+rts_shadow_patch(core_common DiscreteCircle.cpp 1 discretecircle-wrap)
+rts_shadow_patch(core_gameclient Line2D.cpp 1 line2d-include)
+rts_shadow_patch(core_gameclient Line2D.cpp 1 line2d-clip-wrap)
+# W3DWater.cpp: a river's start may be any number (the original returns or
+# takes the first point), and one of 2 or 3 points has nothing to draw.
+rts_shadow_dir(core_w3dwater "${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DDevice/GameClient/Water" "${rts_shadow_root}/core/device/W3DDevice/GameClient/Water")
+rts_shadow_patch(core_w3dwater W3DWater.cpp 1 w3dwater-river-none)
+rts_shadow_patch(core_w3dwater W3DWater.cpp 1 w3dwater-river-start)
 # GameCommon.cpp: normalizeAngle never ended for a large angle.
 rts_shadow_patch(gamememory GameCommon.cpp 1 normalizeangle-large)
 # MapUtil.cpp: the map list without the maps that cannot be read, which
@@ -1134,7 +1181,6 @@ rts_shadow_patch(gamememory GameCommon.cpp 1 normalizeangle-large)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-include)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-borders)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-size)
-rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-positions)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-no-size)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-no-size-found)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-refused)
@@ -1155,6 +1201,13 @@ rts_shadow_patch(core_gameclient GameText.cpp 2 gametext-line-end-parse)
 rts_shadow_patch(core_gameclient GameText.cpp 1 gametext-text-end)
 # WorldHeightMap.cpp: the time of day, an index (HeadlessTerrain.cpp's too).
 rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-timeofday)
+# and the tiles that texture classes and cells name (batch 50b).
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 2 worldheightmap-bitmap-tiles)
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-source-base)
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-edge-base)
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-edge-width)
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-uv-tile)
+rts_shadow_patch(w3dparticles WorldHeightMap.cpp 1 worldheightmap-raw-tile)
 rts_shadow_patch(core_common ReplaySimulation.cpp 1 replaysimulation-refused)
 rts_shadow_patch(core_common ReplaySimulation.cpp 1 replaysimulation-refused-window)
 # Xfer.cpp, Radar.cpp, Object.cpp, Team.cpp, Drawable.cpp,
@@ -1162,6 +1215,14 @@ rts_shadow_patch(core_common ReplaySimulation.cpp 1 replaysimulation-refused-win
 # has no checksum) gives.
 rts_shadow_patch(gamememory Xfer.cpp 1 xfer-bool-byte)
 rts_shadow_patch(gamememory Radar.cpp 1 radar-no-object)
+rts_shadow_patch(gamememory Radar.cpp 1 radar-load-twice)
+rts_shadow_patch(gamememory Radar.cpp 1 radar-include)
+rts_shadow_patch(gamememory Radar.cpp 1 radar-cell)
+rts_shadow_patch(gamememory Radar.cpp 1 radar-draw-place)
+rts_shadow_patch(core_clientsystem ParticleSys.cpp 1 particlesys-load-control)
+rts_shadow_patch(core_clientsystem ParticleSys.cpp 1 particlesys-load-links)
+rts_shadow_dir(core_clientinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameClient" "${rts_shadow_root}/core/GameEngineInclude/GameClient")
+rts_shadow_patch(core_clientinclude ParticleSys.h 1 particlesys-h-control)
 # GameLogicDispatch.cpp: a start left pending by a replay cut short.
 rts_shadow_patch(core_logicsystem GameLogicDispatch.cpp 1 gamelogicdispatch-pending-start)
 # TARGA.cpp: a map's preview: its colors went past the caller's palette on
@@ -1190,7 +1251,7 @@ foreach(game zh generals)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-toc)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-toc-name)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-header-size)
- rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-fits)
+ rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-data-left)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-real)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-int)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-byte)
@@ -1204,8 +1265,16 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-parms)
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-ver2)
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-kindof-index)
- rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-coord)
- rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-real)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-hold)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-done)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-script-hold)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-script-done)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-lists-hold)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-lists-done)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-group-hold)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-group-done)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-hold)
+ rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-done)
  # ScriptEngine.cpp: a counter's or flag's index comes from the map file.
  rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 scriptengine-reset-track)
  # InGameUI.h, InGameUI.cpp: a text of a map's map.str is no format.
@@ -1252,9 +1321,50 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_scriptengine ScriptActions.cpp 1 scriptactions-cinematic-font)
  rts_shadow_patch(${game}_scriptengine ScriptActions.cpp 1 scriptactions-cinematic-size)
  rts_shadow_patch(${game}_scriptengine ScriptActions.cpp 1 scriptactions-all-on-named)
- rts_shadow_patch(${game}_object Object.cpp 1 object-load-place)
- rts_shadow_patch(${game}_object Object.cpp 1 object-load-position)
+ # Batch 50b: an object far off the map, or at no number at all, stays in the
+ # game as on Windows. Object.cpp: one with an AI and no body.
+ rts_shadow_patch(${game}_object Object.cpp 1 object-ai-no-body-room)
+ rts_shadow_patch(${game}_object Object.cpp 1 object-ai-no-body)
+ rts_shadow_append(${game}_object Object.cpp object-ai-no-body)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 2 partition-coi-count)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-coi-cells)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-circle-center)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-circle-lines)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-circle-dec)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-circle-clip)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-circle-cells)
+ rts_shadow_patch(${game}_object Object.cpp 1 object-trigger-place)
+ rts_shadow_patch(${game}_object Object.cpp 2 object-off-map-nan)
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 aistates-cell-in)
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 aistates-cell)
+ rts_shadow_patch(${game}_objectupdate DynamicShroudClearingRangeUpdate.cpp 1 dynamicshroud-include)
+ rts_shadow_patch(${game}_objectupdate DynamicShroudClearingRangeUpdate.cpp 1 dynamicshroud-place)
+ if(game STREQUAL "zh")
+  rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-cell)
+  rts_shadow_patch(${game}_contain ParachuteContain.cpp 1 parachute-cell)
+ endif()
+ # SkirmishGameOptionsMenu.cpp: such a start position on the map's preview.
+ rts_shadow_patch(${game}_guimenus SkirmishGameOptionsMenu.cpp 1 skirmishmenu-include)
+ rts_shadow_patch(${game}_guimenus SkirmishGameOptionsMenu.cpp 1 skirmishmenu-preview-places)
  rts_shadow_patch(${game}_rts Team.cpp 1 team-load-no-owner)
+ # What else a save names by an ID or a name and the load took as found, with
+ # an assertion or none (batch 50b): such a save is refused.
+ rts_shadow_patch(${game}_rts Energy.cpp 1 energy-include)
+ rts_shadow_patch(${game}_rts Energy.cpp 1 energy-load-owner)
+ rts_shadow_patch(${game}_rts Player.cpp 1 player-load-team)
+ rts_shadow_patch(${game}_rts TunnelTracker.cpp 1 tunneltracker-load-twice)
+ rts_shadow_patch(${game}_ai AIPlayer.cpp 1 aiplayer-load-team)
+ rts_shadow_patch(${game}_ai AIPlayer.cpp 1 aiplayer-load-thing)
+ rts_shadow_patch(${game}_ai AIDock.cpp 1 aidock-include)
+ rts_shadow_patch(${game}_ai AIDock.cpp 1 aidock-load-goal)
+ rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 seqscript-load-script)
+ rts_shadow_patch(${game}_objectbehavior BridgeBehavior.cpp 1 bridgebehavior-include)
+ rts_shadow_patch(${game}_objectbehavior BridgeBehavior.cpp 2 bridgebehavior-load-bridge)
+ rts_shadow_patch(${game}_contain OpenContain.cpp 1 opencontain-load-twice)
+ rts_shadow_patch(${game}_ingameui GameClient.cpp 1 gameclient-load-twice-set)
+ rts_shadow_patch(${game}_ingameui GameClient.cpp 1 gameclient-load-twice)
+ rts_shadow_patch(${game}_w3dghost W3DGhostObject.cpp 1 w3dghostobject-include)
+ rts_shadow_patch(${game}_w3dghost W3DGhostObject.cpp 1 w3dghostobject-load-partition)
  rts_shadow_patch(${game}_ingameui Drawable.cpp 1 drawable-load-icon)
  rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-load-name)
  rts_shadow_patch(${game}_savegame GameStateMap.cpp 1 gamestatemap-load-mode)
@@ -1269,6 +1379,10 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-load-index)
 endforeach()
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-parms)
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-hold)
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-done)
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-condition-mismatch)
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-mismatch)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 9 scriptengine-counter-index)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 2 scriptengine-flag-index)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-counters)
@@ -1276,6 +1390,9 @@ rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-flags)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-attack)
 rts_shadow_patch(zh_scriptengine ScriptActions.cpp 1 scriptactions-shake-no-waypoint)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 2 scripts-action-parms-generals)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 2 scripts-action-hold-generals)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-action-done-generals)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-action-done-false-generals)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-generals-fit-action)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-generals-fit-false)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-generals-fit-condition)

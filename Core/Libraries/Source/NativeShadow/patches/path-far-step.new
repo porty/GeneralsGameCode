@@ -1,0 +1,2 @@
+				Int dx = simulationRealToInt(node->getPosition()->x - anchor->getPosition()->x); // native shadow (batch 50b): from an object far off the map, as VC6 converts it
+				Int dy = simulationRealToInt(node->getPosition()->y - anchor->getPosition()->y);

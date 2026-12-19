@@ -1,0 +1,1 @@
+	m_behaviors = MSGNEW("ModulePtrs") BehaviorModule*[totalModules + 2];	// native shadow (batch 50b): and rtsNativeBodyForAI's

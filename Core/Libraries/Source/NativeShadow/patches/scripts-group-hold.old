@@ -1,0 +1,3 @@
+	ScriptGroup *pGroup = newInstance(ScriptGroup);
+
+	pGroup->m_groupName

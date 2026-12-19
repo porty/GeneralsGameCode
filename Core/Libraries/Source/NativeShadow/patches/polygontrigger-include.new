@@ -1,4 +1,0 @@
-#include "Common/Xfer.h"
-#include "GameLogic/PolygonTrigger.h"
-#include "GameLogic/TerrainLogic.h"
-#include "Common/NativeFileChecks.h" // native shadow (batch 50)

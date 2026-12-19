@@ -1,0 +1,3 @@
+			if( objectID != INVALID_ID )
+			{
+				Object *object = TheGameLogic->findObjectByID( objectID );

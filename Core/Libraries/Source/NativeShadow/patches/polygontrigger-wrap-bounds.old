@@ -1,0 +1,1 @@
+	Real halfWidth = m_bounds.width() / 2.0f;

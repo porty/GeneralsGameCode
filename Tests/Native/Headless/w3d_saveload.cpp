@@ -25,6 +25,8 @@
 #include "W3DNativeDevice/W3DNativeClient.h"
 #include "SDL3Device/GameClient/SDL3Window.h"
 
+#include "Compression.h"
+
 #include "Common/FramePacer.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
@@ -1667,14 +1669,18 @@ struct FullDisk
 /// The user's maps: their cache is written into the Maps folder and the next
 /// start reads it there. Until batch 48b it was a file named
 /// "Maps\\MapCache.ini" beside the folder (which goes now), and every start
-/// read every map again.
+/// read every map again. Batch 48c: the cache is replaced whole or not at all,
+/// a map changed without a change of its size is read again, and one with a
+/// name tag keeps its name (Generals' cache does not hold the tag).
 void checkUserMaps()
 {
 	const fs::path user = saveDirectory().parent_path(), maps = user / "Maps", cache = maps / "MapCache.ini", misnamed = user / "Maps\\MapCache.ini";
 	std::error_code ec;
-	// A map of the game's as the user's own, under two names.
+	// A map of the game's as the user's own, three times: without a name tag
+	// (its key renamed, in a copy that is not compressed), with one, and with
+	// one that no string file has.
 	const char *const source = "Maps\\Alpine Assault\\Alpine Assault.map";
-	std::vector<char> bytes;
+	std::string bytes;
 	if (File *file = TheFileSystem->openFile(source, File::READ | File::BINARY))
 	{
 		bytes.resize(size_t(file->size()));
@@ -1683,17 +1689,46 @@ void checkUserMaps()
 		file->close();
 	}
 	check(!bytes.empty(), fmt("%s: %zu bytes", source, bytes.size()));
-	const char *const names[] = { "Native Test", "Gel\xc3\xa4nde" };
-	for (const char *name : names)
+	std::string plain = bytes;
+	if (!bytes.empty() && CompressionManager::isDataCompressed(bytes.data(), Int(bytes.size())))
 	{
-		fs::create_directories(maps / name, ec);
-		std::ofstream(maps / name / (std::string(name) + ".map"), std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+		plain.resize(size_t(CompressionManager::getUncompressedSize(bytes.data(), Int(bytes.size()))));
+		check(CompressionManager::decompressData(bytes.data(), Int(bytes.size()), plain.data(), Int(plain.size())) == Int(plain.size()),
+			fmt("... %zu bytes uncompressed", plain.size()));
 	}
-	// What an earlier build left: the cache under the wrong name.
-	std::ofstream(misnamed) << "; FILE: " << misnamed.string() << " ///\n";
+	const auto swapped = [&](const std::string &text, const char *from, const char *to) {
+		std::string out = text;
+		size_t at = out.find(from), found = 0;
+		for (; at != std::string::npos; at = out.find(from, at + std::strlen(to)), ++found)
+			out.replace(at, std::strlen(to), to);
+		check(found > 0, fmt("the map has \"%s\" (%zu times)", from, found));
+		return out;
+	};
+	struct UserMap { const char *name; std::string bytes; bool tag; } own[] = {
+		{ "Native Test", swapped(plain, "mapName", "mapNone"), false },
+		{ "Gel\xc3\xa4nde", bytes, true },
+		{ "Own Name", swapped(plain, "MAP:", "MAQ:"), true },
+	};
+	const auto put = [&](const UserMap &map) {
+		fs::create_directories(maps / map.name, ec);
+		std::ofstream(maps / map.name / (std::string(map.name) + ".map"), std::ios::binary) << map.bytes;
+	};
+	for (const UserMap &map : own)
+		put(map);
+	// What an earlier build left: the cache under the wrong name. At the first
+	// start below it is a link to a file that begins so: neither goes.
+	const fs::path linked = user / "linked.txt";
+	std::ofstream(linked) << "; FILE: the user's\n";
+	fs::create_symlink("linked.txt", misnamed, ec);
 	const auto text = [&] {
 		std::ifstream in(cache, std::ios::binary);
 		return std::string(std::istreambuf_iterator<char>(in), {});
+	};
+	const auto parts = [&] {
+		size_t n = 0;
+		for (const auto &entry : fs::directory_iterator(maps, ec))
+			n += entry.path().filename().string().find(".part") != std::string::npos;
+		return n;
 	};
 	const auto key = [&](const char *name) {
 		AsciiString path = TheMapCache->getUserMapDir();
@@ -1701,42 +1736,55 @@ void checkUserMaps()
 		path.toLower();
 		return path;
 	};
-	const auto known = [&](const std::string &what) {
-		for (const char *name : names)
-		{
-			const MapMetaData *map = TheMapCache->findMap(key(name));
-			check(map && map->m_numPlayers == 2 && map->m_filesize == bytes.size() && !map->m_isOfficial, fmt("%s: the user's map \"%s\" is known (%d players)",
-				what.c_str(), name, map ? int(map->m_numPlayers) : -1));
-		}
-	};
-	// Starts, each with a new MapCache (the engine's is left alone): one on a
-	// full disk, one that writes the cache, one that reads it.
+	// A start: a new MapCache (the engine's is left alone) that reads the cache
+	// and the maps. What it knows of each map of the user's.
+	struct Known { bool there = false; int players = 0; UnsignedInt size = 0, crc = 0; UnicodeString shown; };
 	MapCache *const engines = TheMapCache;
+	const auto start = [&] {
+		MapCache one;
+		TheMapCache = &one;
+		one.updateCache();
+		std::vector<Known> out;
+		for (const UserMap &map : own)
+		{
+			Known k;
+			if (const MapMetaData *md = one.findMap(key(map.name)))
+			{
+				k.there = !md->m_isOfficial;
+				k.players = md->m_numPlayers;
+				k.size = md->m_filesize;
+				k.crc = md->m_CRC;
+				k.shown = md->m_displayName;
+			}
+			out.push_back(k);
+		}
+		TheMapCache = engines;
+		return out;
+	};
 	{
 		const FullDisk full(1000);
-		MapCache none;
-		TheMapCache = &none;
-		none.updateCache();
-		TheMapCache = engines;
+		start();
 	}
-	check(!fs::exists(cache), "a cache the disk has no room for is not left cut short");
-	{
-		MapCache first;
-		TheMapCache = &first;
-		first.updateCache();
-		known("the first start");
-		TheMapCache = engines;
-	}
+	check(!fs::exists(cache) && parts() == 0, "a cache the disk has no room for is not left cut short");
+	check(fs::is_symlink(misnamed) && fs::exists(linked), "a link of the misnamed cache's name stays");
+	fs::remove(misnamed, ec);
+	fs::remove(linked, ec);
+	std::ofstream(misnamed) << "; FILE: " << misnamed.string() << " ///\n";
+
+	const std::vector<Known> first = start();
+	for (size_t i = 0; i < first.size(); ++i)
+		check(first[i].there && first[i].players == 2 && first[i].size == own[i].bytes.size() && first[i].crc > 1,
+			fmt("the first start: the user's map \"%s\" is known (%d players, shown as \"%s\")", own[i].name, first[i].players, utf8(first[i].shown).c_str()));
 	const std::string written = text();
-	check(written.find("MapCache ") != std::string::npos, fmt("the cache is written into the Maps folder (%zu bytes)", written.size()));
+	check(written.find("MapCache ") != std::string::npos && parts() == 0, fmt("the cache is written into the Maps folder (%zu bytes)", written.size()));
 	check(!fs::exists(misnamed), "the cache an earlier build wrote under the wrong name is gone");
 	{
 		// Marked, so that a cache written again shows; and the cache alone says
-		// that the first map has this many players: a map read again would not.
-		std::string marked = written;
-		const size_t at = marked.find("numPlayers = 2");
-		if (at != std::string::npos)
-			marked.replace(at, 14, "numPlayers = 1");
+		// that each map's CRC is 1: a map read again has its own.
+		std::string marked;
+		std::istringstream in(written);
+		for (std::string line; std::getline(in, line);)
+			marked += (line.find("  fileCRC = ") == 0 ? std::string("  fileCRC = 1") : line) + "\n";
 		marked += "; not written again\n";
 		// (Through the engine's file system, which else remembers from the
 		// first start that there was no such file: a new process does not.)
@@ -1747,16 +1795,39 @@ void checkUserMaps()
 			file->write(marked.data(), Int(marked.size()));
 			file->close();
 		}
-		MapCache second;
-		TheMapCache = &second;
-		second.updateCache();
-		int ones = 0;
-		for (const char *name : names)
-			if (const MapMetaData *map = second.findMap(key(name)))
-				ones += map->m_numPlayers == 1;
-		TheMapCache = engines;
-		check(at != std::string::npos && ones == 1, fmt("the next start takes the maps from the cache (%d)", ones));
-		check(text() == marked, "and leaves it as it is");
+		const std::vector<Known> second = start();
+#if RTS_GENERALS
+		const bool tags = false;	// (its cache holds no tags: a map with one is read for its name, at every start)
+#else
+		const bool tags = true;
+#endif
+		for (size_t i = 0; i < second.size(); ++i)
+		{
+			const bool cached = !own[i].tag || tags;
+			check(second[i].crc == (cached ? 1 : first[i].crc), fmt("the next start %s \"%s\" (CRC %08X)", cached ? "takes from the cache" : "reads", own[i].name, second[i].crc));
+			check(second[i].shown.compare(first[i].shown) == 0, fmt("... and shows it as \"%s\"", utf8(second[i].shown).c_str()));
+		}
+		if (tags)
+			check(text() == marked, "and leaves the cache as it is");
+	}
+	{
+		// The first map changed, its size the same: a start position gone. On a
+		// full disk the cache that is there stays as it is, whole.
+		own[0].bytes = swapped(own[0].bytes, "Player_2_Start", "Player_9_Start");
+		put(own[0]);
+		const fs::path map = maps / own[0].name / (std::string(own[0].name) + ".map");
+		fs::last_write_time(map, fs::last_write_time(map, ec) + std::chrono::seconds(10), ec);
+		const std::string before = text();
+		std::vector<Known> third;
+		{
+			const FullDisk full(1000);
+			third = start();
+		}
+		check(third[0].players == 1 && third[0].crc > 1 && third[0].crc != first[0].crc, fmt("a map changed without a change of its size is read again (%d player(s), CRC %08X)",
+			third[0].players, third[0].crc));
+		check(text() == before && parts() == 0, "on a full disk the cache that is there stays whole");
+		start();
+		check(text().find("numPlayers = 1") != std::string::npos && parts() == 0, "with room it is replaced");
 	}
 	fs::remove_all(maps, ec);
 }
@@ -1780,7 +1851,6 @@ int checkMenuKind()
 		fs::permissions(saveDirectory() / "locked.sav", fs::perms::none, ec);
 	if (!mainMenu())
 		return s_failures;
-	checkUserMaps();
 	if (!openLoadGame())
 		return s_failures;
 	sayRows();
@@ -1929,12 +1999,16 @@ int checkErrorsKind()
 	{
 		std::string what = fmt("the disk full after %zu bytes", limit);
 		std::error_code ec;
-		// What an earlier run may have left where the save is written first
-		// (batch 48b): a link to the save itself, which opening emptied.
-		if (limit == 65536)
+		// What may be there where the save is written first (batch 48b): a link
+		// to the save itself, which opening emptied. It stays: the game makes
+		// no links there, and cannot tell whose it is (batch 48c).
+		const bool link = limit == 65536;
+		if (link)
 			fs::create_symlink(file, part, ec), what += ", a link to the save where it is written";
-		if (!fullDisk(limit, what, { file }))
+		if (!fullDisk(limit, what, link ? std::vector<std::string>{ file, part.filename().string() } : std::vector<std::string>{ file }))
 			return s_failures;
+		if (link)
+			fs::remove(part, ec);
 	}
 	// The same left by others, the disk with room: a folder (it stays, and the
 	// save takes another name meanwhile), a file that cannot be written (gone).
@@ -2569,6 +2643,19 @@ int checkCampaignKind()
 	return s_failures;
 }
 
+// ----------------------------------------------------------------------------
+// Kind maps
+// ----------------------------------------------------------------------------
+
+int checkMapsKind()
+{
+	if (!mainMenu())
+		return s_failures;
+	checkUserMaps();
+	exitEngine();
+	return s_failures;
+}
+
 } // namespace
 
 int saveLoadMatchesLeft()
@@ -2589,6 +2676,8 @@ int checkSaveLoad(const char *kind)
 		return checkCampaignKind();
 	if (what == "menu")
 		return checkMenuKind();
+	if (what == "maps")
+		return checkMapsKind();
 	if (what == "replay")
 		return checkReplayKind();
 	if (what == "errors")

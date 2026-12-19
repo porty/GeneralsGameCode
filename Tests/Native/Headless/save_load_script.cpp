@@ -32,6 +32,7 @@
 //   guardbad REFS DX DY | guardobjbad REFS REF   a guard command whose mode argument is 7, no
 //                                       guard mode (another client's or a replay's could be)
 //   guardtn REFS                        guard the tunnel network (the REFS inside a tunnel)
+//   trains                              trains put together by hand (train_checks.cpp), on a map with one
 //   minefill N                          every live minefield's detonator history N entries longer
 //                                       (synthetic: object IDs no object has, far off the map)
 //   build TEMPLATE DX DY                the local player's dozer builds
@@ -332,6 +333,8 @@ bool act(const std::string &line)
 		std::printf("saveload: script: frame %u: #%zu is %s %u, being built\n", TheGameLogic->getFrame(), s_made.size() - 1, a[2].c_str(), (unsigned)o->getID());
 		return true;
 	}
+	if (op == "trains")
+		return trainChecks() ? true : fail("a train check", line);
 	if (op == "minefill")
 	{
 		if (a.size() < 3)

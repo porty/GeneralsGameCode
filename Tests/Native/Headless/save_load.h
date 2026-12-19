@@ -83,6 +83,9 @@ bool inGameStateCall();
 /// The unit the script is ordering to guard its tunnel network (guardtn),
 /// while the order runs; null otherwise.
 const Object *scriptTunnelGuardOrder();
+/// The script action "trains" (train_checks.cpp): each of the railroad's native
+/// guards on cars put together by hand; false (and a FAIL line) if one fails.
+bool trainChecks();
 /// Whether the script's jointeam order was given to OBJ (by its ID, which a
 /// load keeps) in this process.
 bool scriptJoinedTeam(const Object *obj);

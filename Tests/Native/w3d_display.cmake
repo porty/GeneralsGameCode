@@ -130,7 +130,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # OpenAL manager at run time, RTS_NATIVE_AUDIO=openal.)
   target_link_libraries(native_w3d_device_${game} PUBLIC ${i}_always ${i}_main corei_gameenginedevice_public ${p}_gameengine rts_d3d8_shim_gl
    native_w3d_platform_${game})
-  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
+  add_executable(native_w3d_engine${suffix} Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp Headless/w3d_frame.cpp Headless/w3d_input.cpp Headless/w3d_match.cpp
    Headless/w3d_display_modes.cpp
    Headless/w3d_movie.cpp
    Headless/w3d_saveload.cpp
@@ -571,7 +571,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_tests_properties(native_retail_${game}_w3d_saveload PROPERTIES TIMEOUT 5400 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_saveload_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   rts_w3d_test_env(native_retail_${game}_w3d_saveload)
-  foreach(kind errors replay)
+  # And (batches 48b and 48c) the cache of the user's own maps.
+  foreach(kind errors replay maps)
    add_test(NAME native_retail_${game}_w3d_saveload_${kind}
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
      ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_saveload_${kind} init --frames 300)

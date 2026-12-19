@@ -11,8 +11,13 @@
 # frames; the o- ones are the frames where 46c's causes showed); the d- ones
 # by batch 46d (the reviews of 46c: Generals' last GLA mission, whose guard
 # orders lost the guarded object's position, and an AI game on Manic
-# Aggression saved while a unit stood on a minefield it had set off). 111 +
-# 162 + 4 setups: 151 Zero Hour, 126 Generals. Scripted scenarios are in
+# Aggression saved while a unit stood on a minefield it had set off); the g-
+# ones by batch 48c (an aircraft carrier saved before its first update, whose
+# jets never came; script groups switched on by a mission's scripts, off again
+# after a load; a scripted order whose giver was lost; the retaliation order
+# of a mission's start still waiting in the message stream; a train whose cars
+# blow each other up, each one's maker lost, whom a blast spares). 111 + 162 +
+# 4 + 6 setups: 154 Zero Hour, 129 Generals. Scripted scenarios are in
 # saveload_scenarios.txt.
 zh zh-f1 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 1
 zh zh-f2 skirmish 'Maps\Tournament Desert\Tournament Desert.map' 300 --save-at 2
@@ -292,3 +297,9 @@ generals d-gen-GLA6-200 init --campaign GLA --mission 6 --save-at 200 --frames 7
 generals d-gen-GLA6-1300 init --campaign GLA --mission 6 --save-at 1300 --frames 1800
 generals d-gen-GLA6-4000 init --campaign GLA --mission 6 --save-at 4000 --frames 4500
 zh d-zh-manic-17369 skirmish 'Maps\Manic Aggression\Manic Aggression.map' 17500 --save-at 17369 --seed 99 --ai-vs-ai --ai-factions FactionChina,FactionGLA
+zh g-zh-USA2-1 init --campaign USA --mission 1 --save-at 1 --frames 401
+zh g-zh-USA3-1361 init --campaign USA --mission 2 --save-at 1361 --frames 1661
+zh g-zh-USA5-1111 init --campaign USA --mission 4 --save-at 1111 --frames 1411
+generals g-gen-GLA7-1351 init --campaign GLA --mission 6 --save-at 1351 --frames 2251
+generals g-gen-GLA7-1900 init --campaign GLA --mission 6 --save-at 1900 --frames 2300
+generals g-gen-chi5-cars-151 init --campaign China --mission 4 --save-at 151 --frames 351 --saveload-script '150 kill map:TrainCar01'

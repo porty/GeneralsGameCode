@@ -72,7 +72,7 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
-add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp)
+add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp)
 rts_native_like_gameengine(native_headless_engine)
 rts_native_game_version(native_headless_engine zh)
 target_link_libraries(native_headless_engine PRIVATE native_engine)
@@ -335,7 +335,7 @@ if(RTS_BUILD_GENERALS)
  add_library(native_engine_generals STATIC $<TARGET_OBJECTS:g_gameengine> $<TARGET_OBJECTS:native_headless_device_generals>)
  rts_native_like_gameengine(native_engine_generals g_gameengine)
  target_link_libraries(native_engine_generals PUBLIC ${rts_native_engine_link_libraries})
- add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp)
+ add_executable(native_headless_engine_generals Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp)
  rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
  rts_native_game_version(native_headless_engine_generals generals)
  target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)

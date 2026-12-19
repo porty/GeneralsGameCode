@@ -215,11 +215,11 @@ rts_native_engine_test(native_guard_mode_xfer_test)
 add_test(NAME native_guard_mode_xfer COMMAND native_guard_mode_xfer_test)
 set_tests_properties(native_guard_mode_xfer PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 
-# The save game's file (NativeSaveFile.cpp; batch 48b): written beside the save
+# The save game's file (NativeFileReplace.cpp; batches 48b, 48c): written beside the save
 # and renamed over it, whatever is at that name already.
 add_executable(native_save_file_test save_file.cpp)
 rts_native_engine_test(native_save_file_test)
-target_link_options(native_save_file_test PRIVATE "-Wl,--wrap=fclose")
+target_link_options(native_save_file_test PRIVATE "-Wl,--wrap=fclose,--wrap=rename,--wrap=fsync,--wrap=fchmod,--wrap=flock")
 add_test(NAME native_save_file COMMAND native_save_file_test)
 set_tests_properties(native_save_file PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 
@@ -257,7 +257,7 @@ if(TARGET native_engine_generals)
  add_executable(native_save_file_generals_test save_file.cpp)
  rts_native_like_gameengine(native_save_file_generals_test g_gameengine)
  target_link_libraries(native_save_file_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
- target_link_options(native_save_file_generals_test PRIVATE "-Wl,--wrap=fclose")
+ target_link_options(native_save_file_generals_test PRIVATE "-Wl,--wrap=fclose,--wrap=rename,--wrap=fsync,--wrap=fchmod,--wrap=flock")
  add_test(NAME native_save_file_generals COMMAND native_save_file_generals_test)
  set_tests_properties(native_save_file_generals PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 endif()

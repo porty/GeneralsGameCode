@@ -156,13 +156,14 @@ int checkMatch(const char *kind);
 ///             (w3d_saveload.sh fills it): the main menu's list must be
 ///             RTS_W3D_SAVELOAD_LIST (file names, sorted), damaged saves are
 ///             refused and leave no file open, the saves of both kinds above
-///             loaded; the cache of the user's own maps;
+///             loaded;
 ///   errors    a full disk (also for a loaded game, whose map comes from the
 ///             Save folder), a read-only or missing Save folder, a read-only
 ///             save, what an earlier run left under the unfinished file's
 ///             name: reported, the saves that were there untouched.
 ///   replay    a skirmish, its replay kept under a name on the score screen,
-///             overwritten, listed, played (the same CRCs) and deleted.
+///             overwritten, listed, played (the same CRCs) and deleted;
+///   maps      the cache of the user's own maps (Maps/MapCache.ini).
 /// The dates in the lists are checked for the environment's locale (LC_ALL).
 int checkSaveLoad(const char *kind);
 /// matchesLeft, of checkSaveLoad.

@@ -3042,7 +3042,7 @@ and the sanitizers had one complaint, under "Open".
 - Other commands that wait in the message stream at the moment of a save (a
   player's click in that very frame) are not saved, as in the original.
 - On a file system without `flock` the parts of saves cut short stay until
-  the user removes them.
+  the user removes them. (Batch 50b: for a day.)
 - To report upstream: the script groups of Generals' saves, the train cars'
   producer, the carrier saved before its first update, and the command's
   type written twice (`AICommandParmsStorage::doXfer`). All four are the
@@ -3222,6 +3222,200 @@ the same as before. Windows text: 2035 units per tree, 0 differ, both trees.
 - The report upstream (the list above).
 - Not looked at: `.w3d` models, `.dds` textures, sounds and `.big` files
   (mods; a map cannot bring them), and what comes over the network.
+
+## Batch 50b: review fixes for batches 48c and 50 (2026-12-20)
+
+Branch `t3/fix-50-reviews`. Both reviews of batch 50 found maps that the
+Windows game plays and the native one refused or played another way. The rule
+now, for maps, `map.ini`, replays and the orders in them: **what the Windows
+game accepts and plays is accepted and gives the same game; a file is refused
+only where the Windows game ends, hangs or writes over memory. One bad field it
+tolerates does what it does there.** Native clients are to play against Windows
+ones, and one that leaves out an object is out of sync from frame 0. Everything
+is native only; the Windows text is unchanged.
+
+**How it was checked.** The oracle is the VC6 build of this source under Wine
+(batch 44), and the native engine of eff1bcdaa, from before batch 50's checks.
+- 358 synthetic maps (179 per game: a small map of the install's with one field
+  changed) were recorded as skirmishes by the old native engine, played by VC6
+  and started by the new one: 338 have VC6's logic CRCs, the other 20 are
+  listed under "Where native and Windows still differ".
+- 57 replays with orders to places and angles far off the map, infinite or no
+  number at all (and their controls): equal to VC6 at every check but for the
+  four with NaN below.
+- `native_retail_{zh,generals}_far_orders` keep one such replay of each game
+  (recordings from `GeneralsReplays`, cut at frame 2500, places and angles
+  changed; the CRC messages in them are what VC6 computed). VC6 hangs on an
+  angle of 3e9, so the fixtures stay below 1e8.
+- The cases of the damaged-file driver that must play have the CRCs of the old
+  engine as pins (`kGameCrcs`).
+
+**A. Maps that are accepted again**
+- An object at any place and angle, NaN too. Batch 50 dropped those beyond
+  1e7. The object is made where the file says and what cannot cope is made
+  safe: the partition's and the pathfinder's cells, shroud and threat circles,
+  the radar, trigger areas, lines, paths. The sums wrap and the conversions
+  keep the low 32 bits, as x86 and VC6 do (`Common/NativeWrapInt.h`,
+  `simulationRealToInt`). VC6's `<` is true of NaN: an object at no number is
+  on the map there, and so it is here.
+- A river's start that is no point of it any more, as World Builder leaves
+  one. The other readers of `riverStart`: `W3DWater.cpp`'s drawing (guarded
+  against a start past the end; a negative or huge one is now, too), World
+  Builder's, and the writers.
+- A point of a trigger area anywhere, and an area with no point.
+- A time of day that is none: the game keeps the one it has, as
+  `setTimeOfDay` does. It is an index in the lighting all the same, so it is
+  read as "invalid" there.
+- An edge class or texture class with odd first tiles, widths and counts: what
+  is not used as an index may be anything. One whose tiles would be written
+  outside the array is refused still.
+- Anything after the last chunk, and a chunk of any size: past the file's end,
+  smaller than what is in it, or negative (the original reads on).
+- Script coordinates and build lists anywhere; a list of play areas that is
+  empty, or with a first one of no size.
+- `map.ini`: an object without a body but with an AI, and objects larger than
+  any map. The first gets an inactive body if one is made (Windows crashes
+  then); a radius counts as 200000 at most, more than the diagonal of the
+  largest map (115852), so every cell is in it as on Windows.
+- `normalizeAngle` gives what VC6 does between 1e8 and 2^27; from there on the
+  subtraction does not change the number and Windows hangs.
+- Script actions with fewer parameters than Generals' template has read what
+  memory held; the missing ones are there now, empty. A chunk that comes twice
+  is the second one, as on Windows.
+- Recorded orders with any place or angle; a replay with a CRC interval below
+  0 (only 0 divides).
+- A cave's number up to 2^24 (it was 65535); the list is as long as the number.
+- A play area of any shape up to batch 50's area. From 24000 pathfinding zones on
+  (10 x 10 cells each at least, so 1550 x 1550 will do) the original writes past
+  two arrays on its stack; it was there before batch 50 and the long damaged-file
+  run found it ("stack smashing detected" in Generals). The zones are counted in
+  16 bits, so Zero Hour plays some far larger ones again: of eight with 7 to 66
+  million cells VC6 played six, with native's CRCs (it ended or hung on two), so
+  they are not refused. Such a map takes 34 bytes a cell natively, which the
+  damaged-file driver now allows a map case (it failed above 500 MB).
+
+**Where native and Windows still differ, and why**
+- Orders with NaN for an angle or an x (`gena-angnan`, `zha-angnan`,
+  `zha-xnan`, `zhb-xnan`, of the 57): VC6's and GCC's compares with NaN branch
+  apart in too many places of the AI. No player can give such an order.
+- A start position whose x is NaN: the same; VC6 makes one unit less (2 maps).
+- An angle of 2^27 and more: Windows hangs, native plays with 0 (8 of the 20
+  maps).
+- An object with an AI and no body *on* the map: Windows crashes.
+- A play area of 24000 to 65535 zones: both Windows games end while loading
+  (Generals above that too); native plays.
+- A radius above 200000, and a cave number from 2^24 on (the list would take
+  more than 128 MB).
+- Five maps in each game that neither plays (a second play area of
+  100000 x 100000, a second and smaller height map, three compressed headers
+  with a wrong size): Windows ends, native refuses.
+- Refused, as Windows writes or reads outside its arrays there, or never ends:
+  more blend, edge, cliff or texture classes than the arrays hold and tiles
+  written outside them; more than 12 parameters in a script's call, a
+  kind-of number that is none, the old condition without room for the one it
+  adds; files cut short inside a value; a map that is not there; pictures
+  wider than 8192; the replay header's and the texts' lengths of batch 50.
+- A map's name with a line end, `;` or spaces at its ends is shown as its
+  file's name, as `MapCache.ini` cannot hold it.
+
+**B. Saves.** A save names objects, teams and scripts by number or name, and the
+loads looked them up with an assertion only. Refused now, in a Windows save
+too (a native one's checksum finds it first): an object twice on the radar; a
+team, a unit's template, a player's own team, an energy's owner, a running
+script or a bridge that is not there; a unit twice in a container or the
+tunnels, or in two teams; a drawable named twice; a ghost object's object
+twice; a unit docking at what is no dock; particle systems whose master and
+slave do not agree. Found by reading every `loadPostProcess`, then with 1600
+saves in which one to three IDs were replaced by those of other live objects:
+three kinds still crashed and are fixed, and those files and the review's
+three are refused. The undamaged saves they were made of load as before.
+
+**C. Damaged native saves.** The block is **version 11** (its checksum covers the
+version byte). What a load does:
+
+| the file | the load |
+|---|---|
+| no native block, nor its name | a Windows save: as on Windows |
+| a whole block, the file before it as saved | loads |
+| a whole block, the file before it changed | refused |
+| a block that is damaged, there twice, cut, or not where the blocks lead to | refused (was: loaded as a Windows save) |
+| a whole block of a later version | the block is skipped, the rest (which its checksum covers) loads as on Windows |
+
+The name counts as there with up to 3 of its 22 bytes changed. Later versions
+must keep the block's end as it is (`NativeSaveState.cpp` says what).
+
+**D. `NativeFileReplace`.** Without a second descriptor for the lock the write
+fails and the part goes while the lock is held. Where there is no `flock`, a part
+nobody wrote to for a day is removed; 100 of them used up the names. (Batch
+48c's "stay until the user removes them" no longer holds.)
+
+**E. Leaks of refused maps.** Scripts, conditions, actions, parameters, groups,
+lists, build lists and trigger areas belong to a holder until they are
+attached. The synthetic damaged-file tests run with LeakSanitizer
+(`Data/damaged_files.lsan.supp` has the two leaks that are the engine's own).
+
+**F. Saves of block versions 5 and 6 made in a cinematic** still load with the
+input on. The only sign of a cinematic in those saves is the letter box, and a
+wrong guess is worse than none: an input that is off by mistake stays off for
+good if no script turns it on again, where one that is on lets the player click
+during the cinematic. The menu offers no save during one, so few such saves can
+exist.
+
+**G. `ClipLine2D`** computes with `NativeWrapInt`: x86's bits, no undefined
+overflow.
+
+**Batch 50's record, corrected.** "Objects at no place", coordinates and the time
+of day are no longer refused; the limit of 10000 is gone; the two `map.ini`
+refusals are gone; the patches `datachunk-fits`, `heightmap-customedge`,
+`maputil-positions`, `object-load-place`, `object-load-position`,
+`polygontrigger-point` and `scripts-parameter-coord`/`-real` no longer exist.
+
+**Tests.** `native_damaged_files_*` has new kinds of fixed cases: places (the
+cells, radar, shroud, pathfinder, trigger areas, lines, moves from a place far
+off), files that end inside a script, loads that must be refused one block at
+a time, and maps that are played must be in the map list.
+
+**Each fix against its revert**, one at a time, in the ASan and UBSan engines of
+both games: each patch put back to the original's text, or to batch 50's where
+it had one. The damaged-file driver fails for all but these:
+- `worldheightmap-*`, `w3dwater-river-start`, `radar-draw-place` and the
+  `w3dradar-*` are in the W3D engine only, which no test runs on a damaged map.
+  They were reverted in it by hand over 51 of the synthetic maps: 10 of the 16
+  crash or report. Not shown: `worldheightmap-edge-width` (needs a full edge
+  texture), `-raw-tile` (the flat terrain's textures), `w3dradar-hero-icon` and
+  `-point` (no hero, no radar yet), `w3dwater-river-none` (a river of one point
+  draws 65535 triangles of nothing) and `heightmap-edgeclass` there (the driver
+  has it).
+- `bridgebehavior-load-bridge`, `opencontain-load-twice`,
+  `tunneltracker-load-twice`, `player-load-team`,
+  `w3dghostobject-load-partition` and the `particlesys-*`: by reading; 800 saves
+  with wrong IDs did not reach them with all of them reverted. (That run crashed
+  on 28 files for `team-member-order` and `gameclient-load-twice`, and gave
+  `aidock-load-goal`.)
+- `aistates-cell`, `ocl-cell`, `parachute-cell` and `dynamicshroud-place`:
+  conversions of a place beyond 2^31 cells, as in the patches that a test does
+  reach; they need retail objects there.
+- `zonemanager-collapsed`: memory never written, read only after the zones' count
+  has wrapped.
+- `inimapcache-checked` (the entry is dropped and the map read again: the same
+  list) and `sideslist-build-place` (the maps of the VC6 comparison have it).
+- `skirmishmenu-preview-places`: the menu's preview of a map with a start
+  position far off; not driven.
+
+**Results.** `ctest_matrix.sh -j 4`, 0 skips: Clang ASan and UBSan 263 of 263,
+default tree 109 of 109. `-O2` with `--long` 285 of 286: the one failure was the
+driver's own 500 MB limit on `native_damaged_files_generals_long` (above); with
+that changed, in the driver only, it, the nine other damaged-file tests and
+`native_w3d_env_pinned` pass, and the rest was not run again. Windows text
+(`windows_epp_hash.py`, base da0d31d68): 2035 units in each of the debug and
+release trees, 0 differ, 0 failed; the one commit after it changes shadow patches
+and tests only.
+
+**Open.**
+- For upstream, besides batch 50's list: everything under B, and a river's
+  negative start.
+- The W3D engine asserts in a debug build on a camera at NaN (a start position
+  of no number); the -O2 one plays on.
 
 ## What has NOT been verified (be honest about this)
 

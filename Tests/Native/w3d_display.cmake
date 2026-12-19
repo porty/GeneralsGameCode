@@ -71,7 +71,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # guards of real time multiplied (RTS_NATIVE_TEST_TIMEOUT_SCALE's value).
   RTS_REPLAY_CRC_EVERY_FRAME RTS_W3D_TEST_TIME_SCALE
   # (batch 48) Save and load through the menus (w3d_saveload.cpp).
-  RTS_W3D_SAVELOAD RTS_W3D_SAVELOAD_SCRIPT RTS_W3D_SAVELOAD_AT RTS_W3D_SAVELOAD_AFTER RTS_W3D_SAVELOAD_LIST RTS_W3D_SAVES LC_ALL)
+  RTS_W3D_SAVELOAD RTS_W3D_SAVELOAD_SCRIPT RTS_W3D_SAVELOAD_AT RTS_W3D_SAVELOAD_AFTER RTS_W3D_SAVELOAD_LIST RTS_W3D_SAVES LC_ALL
+  # (batch 49) The clients of a LAN game (w3d_lan.cpp); lan_net.py sets them for each.
+  RTS_W3D_LAN RTS_W3D_LAN_DELAY RTS_W3D_LAN_SHELLMAP RTS_W3D_USER_DATA RTS_HEADLESS_NETWORK)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})
@@ -134,6 +136,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    Headless/w3d_display_modes.cpp
    Headless/w3d_movie.cpp
    Headless/w3d_saveload.cpp
+   Headless/w3d_lan.cpp
    Headless/main_globals.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/Audio/AudioManagerDummy.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFile.cpp
@@ -579,6 +582,65 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    set_tests_properties(native_retail_${game}_w3d_saveload_${kind} PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS retail
     ENVIRONMENT "${rts_w3d_saveload_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
    rts_w3d_test_env(native_retail_${game}_w3d_saveload_${kind} RTS_W3D_SAVELOAD=${kind})
+  endforeach()
+  # LAN games (batch 49; lan_test.py, lan_net.py, Headless/w3d_lan.cpp): two
+  # to four clients, each in a network namespace of its own on a bridge in a
+  # private one (never the host's network), through the real menus:
+  #   lobby       names and chat (non-ASCII), a game made, joined, set up, left
+  #   match       two and three players with AIs at different frame rates, a
+  #               network that delays, loses, doubles and reorders; each logic CRC
+  #   games       allies, a beacon, chat, the quit menu, surrender, victory,
+  #               the score screens, the lobby again, a second game
+  #   drops       a frozen client, a vote, a killed one, the packet router gone
+  #   transfer    a custom map (map.ini, preview, strings) to who lacks it
+  #   direct      Direct Connect by address; the lobby's host gone
+  #   addresses   several interfaces, none, the saved address (Network.ini)
+  #   online      the Online button without a network
+  #   mismatch    one client's logic made different: both are told
+  #   hostile     datagrams and commands no client sends
+  #   wire        the packets of a VC6 build (Data/lan_vc6_packets.json)
+  #   orders      a player's orders at places and angles that are no numbers:
+  #               every client carries them out and stays in step (not under
+  #               assertions and UBSan, which the original's arithmetic on
+  #               such numbers fails)
+  # (scenario "windows", a Windows build under Wine, is run by hand.) 77
+  # without unprivileged user namespaces, ip or bwrap.
+  set(rts_lan_lobby 900)
+  set(rts_lan_match 1800)
+  set(rts_lan_games 1800)
+  set(rts_lan_drops 1800)
+  set(rts_lan_transfer 1200)
+  set(rts_lan_direct 1200)
+  set(rts_lan_addresses 900)
+  set(rts_lan_online 600)
+  set(rts_lan_mismatch 900)
+  set(rts_lan_hostile 1200)
+  set(rts_lan_wire 900)
+  set(rts_lan_orders 1200)
+  set(rts_lan_kinds lobby match games drops transfer direct addresses online mismatch hostile wire long)
+  if(NOT RTS_BUILD_OPTION_DEBUG AND NOT RTS_BUILD_OPTION_ASAN)
+   list(APPEND rts_lan_kinds orders)
+  endif()
+  foreach(kind ${rts_lan_kinds})
+   set(rts_lan_args ${kind})
+   set(rts_lan_labels retail)
+   if(kind STREQUAL "long")	# ten minutes of game time, the bad network, three players
+    set(rts_lan_args match players=3 ai=2 bad=1 frames=18000)
+    set(rts_lan_labels "retail;long")
+    set(rts_lan_long 7200)
+   elseif(kind STREQUAL "match")
+    set(rts_lan_args match bad=1)
+   endif()
+   add_test(NAME native_retail_${game}_w3d_lan_${kind}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lan_test.py ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
+     ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_lan ${rts_lan_args})
+   set_tests_properties(native_retail_${game}_w3d_lan_${kind} PROPERTIES TIMEOUT ${rts_lan_${kind}} SKIP_RETURN_CODE 77 LABELS "${rts_lan_labels}"
+    PROCESSORS 2 ENVIRONMENT "${rts_w3d_match_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}|lan: FAIL")
+   if(RTS_BUILD_OPTION_ASAN AND RTS_NATIVE_TEST_TIMEOUT_SCALE EQUAL 1)	# (several slow clients that wait for each other)
+    rts_w3d_test_env(native_retail_${game}_w3d_lan_${kind} RTS_W3D_TEST_TIME_SCALE=3)
+   else()
+    rts_w3d_test_env(native_retail_${game}_w3d_lan_${kind})
+   endif()
   endforeach()
   # The playable client itself (Tests/Native/tools/native_client.sh): from the
   # install, read-only, user data in a scratch directory below the build

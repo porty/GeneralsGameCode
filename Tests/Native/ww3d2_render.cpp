@@ -56,6 +56,7 @@
 #include "camera.h"
 #include "dx8wrapper.h"
 #include "light.h"
+#include "part_emt.h"
 #include "rendobj.h"
 #include "scene.h"
 #include "texture.h"
@@ -66,6 +67,7 @@
 #include "WWMath/aabox.h"
 #include "WWMath/matrix3d.h"
 #include "WWMath/vector2.h"
+#include "WWMath/v3_rnd.h"
 #include "WWMath/vector3.h"
 
 #include "D3D8Shim/Shim.h"
@@ -1341,6 +1343,22 @@ int main(int argc, char **argv)
 	sun->Release_Ref();
 	scene->Release_Ref();
 	camera->Release_Ref();
+	{
+		// A particle emitter's copy, as the fog of war makes one of a building
+		// (W3DGhostObject, batch 49): its user string, null unless a level
+		// editor sets one, is copied by _strdup, which is null for null.
+		ParticlePropertyStruct<Vector3> colour = { Vector3(1.0f, 1.0f, 1.0f), Vector3(0.0f, 0.0f, 0.0f), 0, nullptr, nullptr };
+		ParticlePropertyStruct<float> one = { 1.0f, 0.0f, 0, nullptr, nullptr };
+		ParticlePropertyStruct<float> zero = { 0.0f, 0.0f, 0, nullptr, nullptr };
+		ParticleEmitterClass *emitter = new ParticleEmitterClass(10.0f, 1, nullptr, Vector3(0.0f, 0.0f, 1.0f), new Vector3SolidBoxRandomizer(Vector3(1.0f, 1.0f, 1.0f)),
+			0.0f, 0.0f, colour, one, one, zero, 0.0f, zero, zero, Vector3(0.0f, 0.0f, 0.0f), 1.0f, 0.0f, nullptr,
+			ShaderClass::_PresetAdditiveSpriteShader, 10, 10, false, 0, 0, nullptr);
+		emitter->Set_Name("smoke");
+		RenderObjClass *copy = emitter->Clone();
+		check(copy && std::string(copy->Get_Name()) == "smoke", "a particle emitter without a user string is copied");
+		REF_PTR_RELEASE(copy);
+		REF_PTR_RELEASE(emitter);
+	}
 	assets->Free_Assets();
 	delete assets;
 	check(WW3D::Shutdown() == WW3D_ERROR_OK, "WW3D::Shutdown");

@@ -139,6 +139,12 @@ int checkDetailSweep(const char *list);
 /// (w3d_match.cpp's header lists the variables). Returns the failures.
 int checkMatch(const char *kind);
 
+/// One client of a network game (w3d_lan.cpp; the driver's init mode with
+/// RTS_W3D_LAN=FD, batch 49): the engine's frames, and the commands that
+/// arrive on the socket FD between them (Tests/Native/lan_test.py sends
+/// them), until "done". Returns the failures.
+int checkLan(const char *fd);
+
 /// Save and load through the menus (w3d_saveload.cpp; the driver's init
 /// mode with RTS_W3D_SAVELOAD=KIND, batch 48). Returns the failures. KIND:
 ///   skirmish  the empty list, a skirmish, a save by ESC and SAVE/LOAD at

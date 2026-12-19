@@ -259,7 +259,8 @@ set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_reta
 # Batch 44 changed the native simulation (the VC6 build's float evaluation):
 # the CRC messages now hold what native_w3d_engine computes playing the same
 # commands (each old value checked, then replaced; the W3D engine plays them
-# clean). Not re-checked: that they still fail without batch 40's fix.
+# clean). Not re-checked: that they still fail without batch 40's fix. Batch 49
+# did so again (the CRCs then held what the trains computed before that batch).
 foreach(frame 2202 3802)
  add_test(NAME native_retail_zh_flatten_replay_${frame}
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
@@ -267,6 +268,22 @@ foreach(frame 2202 3802)
  set_tests_properties(native_retail_zh_flatten_replay_${frame} PROPERTIES
   TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 endforeach()
+# Ten minute LAN matches of native clients (batch 49; lan_test.py's "match" on a
+# bad network: GCC -O2 against Clang, two computer players; in Zero Hour three
+# clients). The VC6 build plays both with the CRCs they hold, at every check, to
+# their ends. Zero Hour's fails without the fix of the script timers (a computer
+# player that sells off).
+# Assertion builds: the original's own, pinned by text and number (docs/handoff.md,
+# batch 49, says where each comes from); one more, one less or another fails.
+add_test(NAME native_retail_zh_lan_replay
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_lan_replay replay-file ${CMAKE_CURRENT_SOURCE_DIR}/Data/lan_match_zh.rep
+  --allow-assertion "Couldn't find player SkirmishAmerica=120"
+  --allow-assertion "Player does not exist for mask=119"
+  --allow-assertion "find a generic script, but couldn't. ('China Leave Transports3')=1"
+  --allow-assertion "isCapableOfPurchasingScience: need other prereqs=2")
+set_tests_properties(native_retail_zh_lan_replay PROPERTIES
+ TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 # Several maps (snow and night among them) and seeds, an AI against AI game,
 # run-to-run determinism and each recording played back
 # (Tests/Native/retail_coverage.sh; its .crc files serve retail_crc_compare.sh
@@ -405,6 +422,15 @@ if(RTS_BUILD_GENERALS)
  set_tests_properties(native_retail_generals_replay PROPERTIES FIXTURES_REQUIRED retail_generals_replay)
  set_tests_properties(native_retail_generals_init native_retail_generals_skirmish native_retail_generals_replay PROPERTIES
   TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
+ # (as native_retail_zh_lan_replay)
+ add_test(NAME native_retail_generals_lan_replay
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_lan_replay replay-file ${CMAKE_CURRENT_SOURCE_DIR}/Data/lan_match_generals.rep
+   --allow-assertion "find a generic script, but couldn't. ('China Apply Anti Tank Attack Priority3')=1"
+   --allow-assertion "sorry, this routine is not reentrant=39"
+   --allow-assertion "checkfortransitionsnum is > 20=52")
+ set_tests_properties(native_retail_generals_lan_replay PROPERTIES
+  TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
  add_test(NAME native_retail_generals_coverage
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_coverage.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_coverage 2000)

@@ -74,6 +74,8 @@
 //   same frame, when a frame of this run is not in it, or when fewer than 3
 //   were compared (the W3D client's logic against the headless engine's:
 //   rendering must not change the simulation; batch 37b).
+//   --allow-assertion TEXT=COUNT: with --data, exactly so many assertions with
+//     TEXT (assertion builds; another number fails).
 //   --asset-baseline FILE: with --data, the asset errors the retail data is
 //   known to raise (retail.sh passes Tests/Native/retail_asset_errors_<game>.txt);
 //   any other fails the run (RTS_ASSET_BASELINE_RECORD=1: printed, not judged).
@@ -130,6 +132,7 @@
 #include "Common/Recorder.h"
 #include "Common/Science.h"
 #include "Common/SpecialPower.h"
+#include "Common/XferCRC.h"
 #include "Common/Team.h"
 #include "Common/TerrainTypes.h"
 #include "Common/ThingFactory.h"
@@ -198,6 +201,7 @@
 #include <strings.h>
 #if defined(__linux__)
 #include <linux/fs.h>
+#include <linux/nsfs.h>
 #include <sys/ioctl.h>
 #elif defined(__APPLE__)
 #include <sys/clonefile.h>
@@ -748,6 +752,13 @@ int s_unexpectedAssertions = 0;
 std::map<std::string, int> s_unexpectedTexts;	///< how often each (the self-tests' too), listed when the run fails
 std::vector<std::string> s_unexpectedOrder;
 bool s_inInit = false;
+// --allow-assertion (batch 49): the retail data's own in one recorded game.
+struct PinnedAssertion
+{
+	std::string text;
+	int count, seen;
+};
+std::vector<PinnedAssertion> s_pinnedAssertions;
 
 // Every DEBUG_CRASH and release crash reaches this handler first. An assertion
 // (DEBUG_CRASHING builds) is logged and counted, and the engine continues; a
@@ -787,6 +798,9 @@ void crashHandler(const char *message)
 		{
 			for (const char *e : kRetailAssertions)
 				expected = expected || std::strstr(message, e) != nullptr;
+			for (PinnedAssertion &pin : s_pinnedAssertions)
+				if (!expected && std::strstr(message, pin.text.c_str()) != nullptr)
+					expected = ++pin.seen <= pin.count;
 #if defined(RTS_NATIVE_W3D_CLIENT)
 			if (!expected && s_menuRun && shellMapPin(message))
 				expected = true, ++s_shellMapAssertions;
@@ -1832,6 +1846,33 @@ int runProcess(std::vector<std::string> args, const std::string &cwd = std::stri
 // isolating it, does not pass. Off with RTS_HEADLESS_ISOLATION=off; required
 // (no run without it) with RTS_HEADLESS_ISOLATION=require. Empty when not used.
 // Called before launch() points TMPDIR and the others into the run directory.
+#if defined(__linux__)
+/// Whether this process's network namespace belongs to its own user
+/// namespace, and that is not the machine's first: made with it (unshare
+/// --user --net), so never the host's network (batch 49). The host's own
+/// belongs to the first user namespace, which an unprivileged process in a
+/// new one cannot name (ioctl_ns(2): EPERM).
+bool privateNetwork()
+{
+	struct stat net = {}, user = {}, owner = {};
+	const int fd = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	const int ownerFd = ioctl(fd, NS_GET_USERNS);
+	close(fd);
+	if (ownerFd < 0)
+		return false;
+	const bool known = fstat(ownerFd, &owner) == 0 && stat("/proc/self/ns/user", &user) == 0;
+	close(ownerFd);
+	if (!known || owner.st_ino != user.st_ino || owner.st_dev != user.st_dev)
+		return false;
+	// (The first user namespace maps every ID to itself: 0 0 4294967295.)
+	std::ifstream map("/proc/self/uid_map");
+	unsigned long long inside = 0, outside = 0, count = 0;
+	return bool(map >> inside >> outside >> count) && count < 4294967295ull;
+}
+#endif
+
 std::vector<std::string> isolationPrefix(const std::string &writable, const std::string &probe)
 {
 	const char *mode = std::getenv("RTS_HEADLESS_ISOLATION");
@@ -1901,6 +1942,19 @@ std::vector<std::string> isolationPrefix(const std::string &writable, const std:
 	{
 		prefix = { bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", writable, writable,
 			"--die-with-parent", "--unshare-net", "--" };
+		// RTS_HEADLESS_NETWORK=private (batch 49): the network namespace this
+		// process is in, when it is a private one; another is refused.
+		if (const char *network = std::getenv("RTS_HEADLESS_NETWORK"))
+		{
+			if (std::strcmp(network, "private") != 0 || !privateNetwork())
+			{
+				std::printf("engine: FAIL: RTS_HEADLESS_NETWORK=%s: not in a private network namespace\n", network);
+				rmdir(own.c_str());
+				return { std::string() };	// refuse to run
+			}
+			prefix.erase(std::find(prefix.begin(), prefix.end(), "--unshare-net"));
+			std::printf("engine: network: the private namespace the driver was started in\n");
+		}
 #if defined(RTS_NATIVE_W3D_CLIENT)
 		// A hardware GL driver (RTS_W3D_ANY_DRIVER; w3d_frame.h) needs the GPU's
 		// device nodes in the box's minimal /dev (the DRM render nodes, NVIDIA's).
@@ -1972,6 +2026,10 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	// tests (batch 42, RTS_W3D_INTRO: w3d_frame.h's checkIntro).
 	if (!std::getenv("RTS_W3D_INTRO"))
 		args.push_back("-nologo");
+	// RTS_W3D_LAN (batch 49; w3d_lan.cpp): several clients at once, so
+	// without the shell map's battle behind the menus.
+	if (std::getenv("RTS_W3D_LAN") && !std::getenv("RTS_W3D_LAN_SHELLMAP"))
+		args.push_back("-noshellmap");
 	// RTS_W3D_DISPLAY (batch 43; w3d_display_modes.cpp): the menus without
 	// the shell map (a still background: the frames compare with a grid),
 	// full screen for the kinds that start so.
@@ -2004,6 +2062,29 @@ int launch(const char *self, const std::string &runDir, const std::string &cwd, 
 	// Started in its working directory: the debug log, opened before the command
 	// line's -setCwd applies, lands there and not in the caller's directory.
 	return runProcess(prefix, cwd);
+}
+
+/// A bit set in a logic CRC (a Strategy Center's battle plan; batch 49): the
+/// Windows build hashes the first sizeof( this ) bytes of it, four, so bits 32
+/// and up do not count and the lower ones do. Returns the failures.
+int checkBitSetCRC()
+{
+	const auto crcOf = [](KindOfMaskType mask) {
+		XferCRC xfer;
+		xfer.open("bit set");
+		mask.xfer(&xfer);
+		xfer.close();
+		return xfer.getCRC();
+	};
+	KindOfMaskType none, low, high;
+	low.set(31);
+	high.set(32);
+	high.set(63);
+	if (crcOf(high) == crcOf(none) && crcOf(low) != crcOf(none))
+		return 0;
+	std::printf("engine: FAIL: a bit set's logic CRC is not of its first 4 bytes, as the Windows build's: none 0x%08X, bit 31 0x%08X, bits 32 and 63 0x%08X\n",
+		crcOf(none), crcOf(low), crcOf(high));
+	return 1;
 }
 
 // What the retail data loaded: the INI CRC GameEngine::init computed and counts.
@@ -3032,6 +3113,19 @@ int main(int argc, char **argv)
 			s_assetBaseline = run ? std::string(argv[i + 1]) : fs::absolute(argv[i + 1], ec).string();
 			extra.push_back(argv[i]), extra.push_back(s_assetBaseline), ++i;
 		}
+		else if (std::strcmp(argv[i], "--allow-assertion") == 0 && i + 1 < argc)
+		{
+			const std::string pin = argv[i + 1];
+			const size_t at = pin.rfind('=');
+			const int count = at == std::string::npos ? 0 : std::atoi(pin.c_str() + at + 1);
+			if (at == 0 || count <= 0)
+			{
+				std::printf("engine: FAIL: --allow-assertion needs TEXT=COUNT, not '%s'\n", argv[i + 1]);
+				return 2;
+			}
+			s_pinnedAssertions.push_back({ pin.substr(0, at), count, 0 });
+			extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		}
 		else if (run)
 			continue; // game options, parsed by CommandLine
 		else
@@ -3235,6 +3329,20 @@ int main(int argc, char **argv)
 					out << options;
 					if (!out)
 						std::printf("engine: FAIL: cannot write Options.ini in %s\n", (home / kUserDataLeaf).c_str());
+				}
+				// RTS_W3D_USER_DATA: a directory whose contents are the user
+				// data before the run (batch 49: Network.ini, Maps, what
+				// another run left).
+				if (const char *userData = std::getenv("RTS_W3D_USER_DATA"))
+				{
+					std::error_code ec;
+					fs::create_directories(home / kUserDataLeaf, ec);
+					fs::copy(userData, home / kUserDataLeaf, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+					if (ec)
+					{
+						std::printf("engine: FAIL: cannot copy the user data in %s: %s\n", userData, ec.message().c_str());
+						return 2;
+					}
 				}
 				// RTS_W3D_SAVES: a directory copied as the user data's Save
 				// folder (batch 48: the saves of another process).
@@ -3520,7 +3628,7 @@ int main(int argc, char **argv)
 	const int created = countCreated();
 	if (s_retail)
 		reportRetailData();
-	int skirmishFailures = 0;
+	int skirmishFailures = checkBitSetCRC();
 	if (!skirmish.empty() && !startSkirmish(AsciiString(skirmish.c_str())))
 		++skirmishFailures;
 	// The save and load checks (batch 46, save_load.h) run the engine's frames themselves.
@@ -3600,6 +3708,8 @@ int main(int argc, char **argv)
 			frameFailures += w3dframe::checkMovies();	// init mode: a movie in a window, missing and damaged movies
 		else if (const char *match = std::getenv("RTS_W3D_MATCH"))
 			frameFailures += w3dframe::checkMatch(match);	// init mode: from the main menu into a match
+		else if (const char *lan = std::getenv("RTS_W3D_LAN"))
+			frameFailures += w3dframe::checkLan(lan);	// init mode: one client of a network game (batch 49)
 		else if (const char *saves = std::getenv("RTS_W3D_SAVELOAD"))
 			frameFailures += w3dframe::checkSaveLoad(saves);	// init mode: save and load through the menus (batch 48)
 		else
@@ -3819,6 +3929,13 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < s_unexpectedOrder.size() && i < 20; ++i)
 			std::printf("engine: unexpected (%d, the self-tests' with them): %s\n", s_unexpectedTexts[s_unexpectedOrder[i]], s_unexpectedOrder[i].c_str());
 		++failures;
+	}
+	for (const PinnedAssertion &pin : s_pinnedAssertions)
+	{
+		const bool right = pin.seen == (kAssertionsCompiled ? pin.count : 0);
+		std::printf("engine: %s%d assertion(s) with \"%s\" (--allow-assertion: %d%s)\n", right ? "" : "FAIL: ", pin.seen, pin.text.c_str(),
+			pin.count, kAssertionsCompiled ? "" : "; none is compiled in");
+		failures += right ? 0 : 1;
 	}
 	if (s_teardownDoorsAssertions != 0)
 		std::printf("engine: %d cargo plane door assertion(s) while the map was torn down (allowed: kTeardownDoorsAssertion)\n",

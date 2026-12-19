@@ -1,0 +1,6 @@
+		; // native shadow: built below, and only when the save had it built (spaces counted): buildInfo is lazy, and the first one makes the deck's jets
+	}
+
+	// spaces info count and data
+	UnsignedByte spacesCount = m_spaces.size();
+	xfer->xferUnsignedByte( &spacesCount ); if( xfer->getXferMode() == XFER_LOAD && spacesCount != 0 ) buildInfo( FALSE ); // native shadow: the planes are in the save; a carrier saved before its first update had none, and never got any

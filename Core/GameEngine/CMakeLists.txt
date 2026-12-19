@@ -1207,6 +1207,8 @@ if(NOT WIN32)
     # The save's file written whole or not at all, the lists' dates in the
     # user's locale (batch 48), called by NativeShadow's GameState.cpp.
     target_sources(corei_gameengine_private INTERFACE Source/Common/System/SaveGame/NativeSaveFile.cpp)
+    # Both of its and the user's map cache's writing (batch 48c).
+    target_sources(corei_gameengine_private INTERFACE Source/Common/System/NativeFileReplace.cpp)
 endif()
 
 target_include_directories(corei_gameengine_private INTERFACE

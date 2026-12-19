@@ -1,0 +1,3 @@
+#include "GameNetwork/NetworkDefs.h"
+#include "Common/NativeFileReplace.h" // native shadow
+static Bool nativeIsCachedMap( const MapMetaData &md, const FileInfo &fileInfo, const AsciiString &fname, Bool isOfficial ); // native shadow: at the end

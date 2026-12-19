@@ -1,19 +1,33 @@
 
-// native shadow (batch 48b): the map cache earlier native builds wrote as a file named
-// "Maps\MapCache.ini" in the user's data folder. Only such a file is removed: a regular one
-// that begins as writeCacheINI begins it.
-void rtsNativeRemoveMisnamedMapCache( const AsciiString &mapDir, const char *cacheName )
+// native shadow (batch 48c): whether MD, a user's map in the cache, can stand for the file FNAME of
+// the same size. Until batch 48b no start read the user's cache, and every map was read at each start;
+// since then:
+//   - a map edited without a change of its size kept its old players, positions and CRC (which other
+//     players' are compared with): its time must be the cached one too. The cache has always had it,
+//     and nothing looked at it.
+//   - Generals' cache holds the name that was shown, not the tag it comes from, and the map would
+//     be named by its file from the second start on: a map with a tag, whose cached name is not its
+//     file's, is read for it.
+static Bool nativeIsCachedMap( const MapMetaData &md, const FileInfo &fileInfo, const AsciiString &fname, Bool isOfficial )
 {
-	AsciiString path = mapDir;
-	path.concat( '\\' );
-	path.concat( cacheName );
-	FILE *fp = fopen( path.str(), "rb" );
-	if( fp == nullptr )
-		return;
-	static const char start[] = "; FILE: ";
-	char text[ sizeof( start ) ] = "";
-	const Bool ours = fread( text, 1, sizeof( start ) - 1, fp ) == sizeof( start ) - 1 && strcmp( text, start ) == 0;
-	fclose( fp );
-	if( ours )
-		remove( path.str() );
+	if( isOfficial )
+		return TRUE;
+	if( Int( md.m_timestamp.m_highTimeStamp ) != Int( fileInfo.timestampHigh ) || Int( md.m_timestamp.m_lowTimeStamp ) != Int( fileInfo.timestampLow ) )
+		return FALSE;
+#if RTS_GENERALS
+	if( md.m_nameLookupTag.isEmpty() )
+	{
+		// As addMap names a map without a tag.
+		UnicodeString name;
+		name.translate( AsciiString( getFileName( fname.str() ) ) );
+		if( md.m_numPlayers >= 2 )
+		{
+			UnicodeString players;
+			players.format( L" (%d)", md.m_numPlayers );
+			name.concat( players );
+		}
+		return name.compare( md.m_displayName ) == 0;
+	}
+#endif
+	return TRUE;
 }

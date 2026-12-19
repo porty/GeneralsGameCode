@@ -23,18 +23,10 @@
 // GameState::saveGame opens the save itself for writing, which empties it, and
 // XferSave::close ignores what fclose says. With the disk full, the save that
 // was there was cut short and, when the last write was the one that failed, the
-// game said "Game saved". Natively the save is written beside it, flushed to
-// the disk, closed, and renamed over it only then: a save that fails leaves the
-// one that was there, and says so.
-//
-// (Batch 48b, the reviews of batch 48.) The file beside it, NAME.sav.part, is
-// always a new one: what an earlier run left there (the game ended while it
-// saved) is removed first, a link too, never opened (a link to the save itself
-// was: opening it emptied the save), and where it cannot be removed (a folder)
-// the next name is taken, NAME.sav.part1 and so on. A part another process is
-// writing is locked, and left alone. Closing the file is a write too: its
-// failure is the save's. The new file has the old one's permissions. A save
-// that is a link is written where the link points, and the link stays.
+// game said "Game saved". Natively the save is written beside it, as
+// NAME.sav.part, and takes its place once it is whole on the disk: a save that
+// fails leaves the one that was there, and says so (NativeFileReplace.cpp, since
+// batch 48c the map cache's too).
 //
 // The save and replay lists' dates and times: in the user's locale, as the
 // Windows build shows its user's (GetDateFormatW and GetTimeFormatW with
@@ -46,22 +38,16 @@
 
 #include "Precompiled/PreRTSPortable.h"
 
+#include "Common/NativeFileReplace.h"
 #include "Common/UnicodeString.h"
 #include "Common/XferSave.h"
 
-#include <dirent.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <langinfo.h>
 #include <locale.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <string>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 #include <wchar.h>
 
 namespace
@@ -76,41 +62,7 @@ namespace
 		}
 	};
 
-	std::string s_target;	///< the file the save being written is to become
-	std::string s_part;		///< the file it is written at
-
-	/// Whether NAME is one rtsNativeSaveOpen makes: "*.sav.part" and at most two digits.
-	Bool isPartName( const std::string &name )
-	{
-		const size_t at = name.rfind( ".sav.part" );
-		const size_t digits = at == std::string::npos ? 0 : at + strlen( ".sav.part" );
-		return digits > 0 && name.size() - digits <= 2 && name.find_first_not_of( "0123456789", digits ) == std::string::npos;
-	}
-
-	/// Removes the parts that a game which ended while it saved left in FOLDER: files and links by such
-	/// a name, but for one another process has locked. (What cannot be removed stays.)
-	void removeOldParts( const std::string &folder )
-	{
-		DIR *dir = opendir( folder.c_str() );
-		if( dir == nullptr )
-			return;
-		while( const struct dirent *entry = readdir( dir ) )
-		{
-			if( !isPartName( entry->d_name ) )
-				continue;
-			const std::string path = folder + entry->d_name;
-			struct stat info;
-			if( lstat( path.c_str(), &info ) != 0 || !( S_ISREG( info.st_mode ) || S_ISLNK( info.st_mode ) ) )
-				continue;
-			const Int fd = S_ISREG( info.st_mode ) ? open( path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK ) : -1;
-			const Bool inUse = fd >= 0 && flock( fd, LOCK_EX | LOCK_NB ) != 0 && errno == EWOULDBLOCK;
-			if( !inUse )
-				unlink( path.c_str() );
-			if( fd >= 0 )
-				close( fd );
-		}
-		closedir( dir );
-	}
+	NativeFileReplace s_save;	///< the save being written (there is one at a time)
 
 	/// The user's locale for dates (LC_ALL, LC_TIME, LANG); null when it is not installed.
 	locale_t dateLocale()
@@ -144,59 +96,11 @@ Bool rtsNativeSaveNameTaken( const AsciiString &path )
 // ------------------------------------------------------------------------------------------------
 void rtsNativeSaveOpen( XferSave &xfer, const AsciiString &path )
 {
-	s_part.clear();
-	s_target = path.str();
-	struct stat old;
-	const Bool exists = lstat( s_target.c_str(), &old ) == 0;
-	if( exists && S_ISLNK( old.st_mode ) )
-	{
-		// Where the link leads; a link that leads nowhere (a disk not mounted) is not replaced.
-		char *real = realpath( s_target.c_str(), nullptr );
-		if( real == nullptr || stat( real, &old ) != 0 )
-		{
-			free( real );
-			throw XFER_FILE_NOT_FOUND;
-		}
-		s_target = real;
-		free( real );
-	}
-	if( exists && ( !S_ISREG( old.st_mode ) || access( s_target.c_str(), W_OK ) != 0 ) )
-		throw XFER_FILE_NOT_FOUND;
-
-	removeOldParts( s_target.substr( 0, s_target.rfind( '/' ) + 1 ) );
-
-	Int fd = -1;
-	for( Int i = 0; i < 100 && fd < 0; ++i )
-	{
-		s_part = s_target + ".part" + ( i ? std::to_string( i ) : "" );
-		fd = open( s_part.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, exists ? 0600 : 0666 );
-		if( fd < 0 && errno != EEXIST )
-			break;
-	}
-	// Locked while it is written (removeOldParts of another process leaves it), with the save's own
-	// group and permissions before anything is in it.
-	FILE *file = nullptr;
-	if( fd >= 0 )
-	{
-		flock( fd, LOCK_EX | LOCK_NB );
-		struct stat made;
-		if( exists && fstat( fd, &made ) == 0 && made.st_gid != old.st_gid && fchown( fd, uid_t( -1 ), old.st_gid ) != 0 )
-			DEBUG_LOG(( "rtsNativeSaveOpen - '%s' keeps its own group", s_part.c_str() ));
-		if( !exists || fchmod( fd, old.st_mode & 0777 ) == 0 )
-			file = fdopen( fd, "w+b" );
-	}
+	// (What earlier runs left of any save in the folder goes.)
+	FILE *file = s_save.open( path.str(), ".sav" );
 	if( file == nullptr )
-	{
-		DEBUG_LOG(( "rtsNativeSaveOpen - no file for '%s': %s", s_target.c_str(), strerror( errno ) ));
-		if( fd >= 0 )
-		{
-			close( fd );
-			unlink( s_part.c_str() );
-		}
-		s_part.clear();
 		throw XFER_FILE_NOT_FOUND;
-	}
-	xfer.Xfer::open( s_part.c_str() );
+	xfer.Xfer::open( path );
 	XferSaveFile::of( xfer ) = file;
 }
 
@@ -209,30 +113,8 @@ Bool rtsNativeSaveClose( XferSave &xfer, Bool written )
 	FILE *&file = XferSaveFile::of( xfer );
 	if( file == nullptr )
 		return FALSE;
-	// (fsync refuses some file systems' files: EINVAL is not a lost write.)
-	Bool ok = written && fflush( file ) == 0 && ferror( file ) == 0 && ( fsync( fileno( file ) ) == 0 || errno == EINVAL || errno == ENOSYS );
-	if( fclose( file ) != 0 )
-		ok = FALSE;
 	file = nullptr;
-	if( ok && rename( s_part.c_str(), s_target.c_str() ) != 0 )
-		ok = FALSE;
-	if( ok )
-	{
-		// The new name on the disk too, as far as the file system can.
-		const Int folder = open( s_target.substr( 0, s_target.rfind( '/' ) + 1 ).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC );
-		if( folder >= 0 )
-		{
-			fsync( folder );
-			close( folder );
-		}
-	}
-	else
-	{
-		DEBUG_LOG(( "rtsNativeSaveClose - '%s' not written: %s", s_target.c_str(), written ? strerror( errno ) : "a write failed" ));
-		unlink( s_part.c_str() );
-	}
-	s_part.clear();
-	return ok;
+	return s_save.close( written ) ? TRUE : FALSE;
 }
 
 // ------------------------------------------------------------------------------------------------

@@ -208,6 +208,16 @@
 // writes a count of -1, which a load takes for "not known" and changes
 // nothing, as an older block's.
 //
+// Batch 48c, block version 9: the side channel carries whether each of
+// Generals' script groups is on (ScriptGroup::m_isGroupActive, which scripts
+// switch; Zero Hour's own version 2 saves it). After a load every group was
+// as the map has it: a mission's later scripts did not run, or ran again. And
+// who gave a command that waits (AICommandParmsStorage::m_cmdSource; its xfer
+// writes the command's type twice instead): a helicopter's next order while
+// it unloads, a jet's while it lands, a hacker's while it packs. A script's
+// became the player's, who is held to the visible map. The block itself says
+// whether Zero Hour's retaliation mode has yet to be switched (restoreV9).
+//
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
 // so it is loaded, and post-processed, last: its state is put back after
@@ -412,7 +422,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 8;
+	const XferVersion kBlockVersion = 9;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -837,7 +847,7 @@ class NativeSaveState : public Snapshot
 public:
 	NativeSaveState() : m_loaded( FALSE ), m_partitionPending( FALSE ), m_zonesNextFrame( 0 ), m_mapCells( 0 ), m_fixedPathfinding( FALSE ), m_forceCleanCells( FALSE ), m_inputEnabled( TRUE ),
 		m_hasV2( FALSE ), m_ignoreObstacleID( INVALID_ID ), m_zonesSaved( FALSE ), m_zoneMax( 0 ), m_zoneTables( FALSE ), m_zoneBlocksX( 0 ), m_zoneBlocksY( 0 ),
-		m_hasV3( FALSE ), m_nextFormationID( 0 ), m_hasV4( FALSE ), m_scorchCount( -1 ), m_victoryLocalDefeated( FALSE ), m_victorySingleAlliance( FALSE ), m_victoryEndFrame( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
+		m_hasV3( FALSE ), m_nextFormationID( 0 ), m_hasV4( FALSE ), m_scorchCount( -1 ), m_retaliationOrder( 0 ), m_victoryLocalDefeated( FALSE ), m_victorySingleAlliance( FALSE ), m_victoryEndFrame( 0 ) { m_logicalExtent.lo.x = m_logicalExtent.lo.y = m_logicalExtent.hi.x = m_logicalExtent.hi.y = 0; }
 
 	virtual void crc( Xfer *xfer ) override {}
 	virtual void xfer( Xfer *xfer ) override;
@@ -1078,6 +1088,11 @@ private:
 	void collectV8();
 	void xferV8( Xfer *x );
 	void restoreV8();
+	// Version 9 (batch 48c).
+	UnsignedByte m_retaliationOrder;	///< a MSG_ENABLE_RETALIATION_MODE the next frame has yet to carry out: 0 none, 1 off, 2 on
+	void collectV9();
+	void xferV9( Xfer *x );
+	void restoreV9();
 	static void getConditionParams( const std::vector< Condition * > &conditions, std::vector< Parameter * > *params );
 };
 
@@ -1666,6 +1681,7 @@ void NativeSaveState::collect()
 	collectV3();
 	collectV4();
 	collectV8();
+	collectV9();
 }
 
 // The block's contents after its version byte: the side channel (saved: SIDE;
@@ -1982,6 +1998,8 @@ void NativeSaveState::xferBody( Xfer *x, XferVersion version, std::vector< Unsig
 		xferV4( x );
 	if( version >= 8 )
 		xferV8( x );
+	if( version >= 9 )
+		xferV9( x );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -2345,6 +2363,7 @@ void NativeSaveState::loadPostProcess()
 		}
 	}
 #endif
+	restoreV9();
 
 	// The AI's groups, in their saved order, with their members in theirs.
 	if( !TheAI->m_groupList.empty() )
@@ -2636,6 +2655,7 @@ void NativeSaveState::clear()
 	m_hasV4 = FALSE;
 	m_scorchCount = -1;
 	m_scorches.clear();
+	m_retaliationOrder = 0;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -3253,4 +3273,50 @@ void NativeSaveState::restoreV8()
 {
 	if( m_scorchCount >= 0 && rtsNativeSetScorches )
 		rtsNativeSetScorches( m_scorches );
+}
+
+// ------------------------------------------------------------------------------------------------
+// Version 9 (batch 48c)
+// ------------------------------------------------------------------------------------------------
+
+// Player::update posts the order once a second while the mode is not the one
+// of the user's options; the next frame carries it out. (The commands of the
+// user wait in the same lists, but for no longer than a click on the menu that
+// saves.)
+void NativeSaveState::collectV9()
+{
+	m_retaliationOrder = 0;
+#if !RTS_GENERALS
+	for( GameMessageList *list : { (GameMessageList *)TheCommandList, (GameMessageList *)TheMessageStream } )
+	{
+		for( GameMessage *msg = list ? list->getFirstMessage() : nullptr; msg; msg = msg->next() )
+		{
+			if( msg->getType() == GameMessage::MSG_ENABLE_RETALIATION_MODE && msg->getArgumentCount() > 0 )
+				m_retaliationOrder = msg->getArgument( msg->getArgumentCount() - 1 )->boolean ? 2 : 1;
+		}
+	}
+#endif
+}
+
+void NativeSaveState::xferV9( Xfer *x )
+{
+	x->xferUnsignedByte( &m_retaliationOrder );
+	if( m_retaliationOrder > 2 )
+		throw SC_INVALID_DATA;
+}
+
+// After the order that the load itself left was taken out (loadPostProcess).
+void NativeSaveState::restoreV9()
+{
+#if !RTS_GENERALS
+	if( m_retaliationOrder == 0 || ThePlayerList->getLocalPlayer() == nullptr )
+		return;
+	GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_ENABLE_RETALIATION_MODE );
+	if( msg == nullptr )
+		return;
+#if RETAIL_COMPATIBLE_CRC
+	msg->appendIntegerArgument( ThePlayerList->getLocalPlayer()->getPlayerIndex() );
+#endif
+	msg->appendBooleanArgument( m_retaliationOrder == 2 );
+#endif
 }

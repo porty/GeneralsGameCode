@@ -1,0 +1,1 @@
+		if( xferCarriage == nullptr ) closeCarriage->setProducer(self); // native shadow: not a saved train's car, which keeps its maker (the locomotive's template list: the locomotive), for a blast spares its source's maker

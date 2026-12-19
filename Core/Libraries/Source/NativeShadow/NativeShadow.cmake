@@ -634,8 +634,17 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-wrap-conductor)
  rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-wrap-position)
  rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-track-end)
+ # (Batch 48c) The load's hitch made each car's maker the car ahead of it, not
+ # the locomotive that made them all from its list of templates: a blast spares
+ # its source's maker, so a car that blew up no longer took the one ahead along.
+ rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-load-producer)
  rts_shadow_dir(${game}_scriptengine "${rts_shadow_game}/Source/GameLogic/ScriptEngine" "${rts_shadow_root}/${game}/GameLogicScriptEngine")
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 side-script-frame)
+ # (Batch 48c) Generals' script groups: whether each is on, which scripts
+ # change and no Generals save says (Zero Hour's does).
+ if(game STREQUAL "generals")
+  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 side-script-group-active)
+ endif()
  rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 attackpriority-save-order)
  rts_shadow_patch(${game}_ai TurretAI.cpp 1 side-state-machine)
  rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-substates-outer)
@@ -766,6 +775,8 @@ endforeach()
 foreach(game zh generals)
  rts_shadow_patch(${game}_ai AIGuard.cpp 1 guard-return-base)
  rts_shadow_patch(${game}_ai AIStates.cpp 1 side-attackmove-command-source)
+ # (Batch 48c) Who gave a command that waits (AICommandParmsStorage::doXfer).
+ rts_shadow_patch(${game}_ai AIStates.cpp 1 side-command-source)
  rts_shadow_patch(${game}_rts Team.cpp 1 team-generic-scripts)
  rts_shadow_patch(${game}_specialpower SpecialPowerModule.cpp 1 specialpower-load-ui-saved)
  rts_shadow_patch(${game}_scriptengine ScriptEngine.cpp 1 seqscript-side-chain)
@@ -780,6 +791,9 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_logicinclude WeaponSet.h 1 weaponset-native-save-friend)
  rts_shadow_patch(${game}_logicinclude AIStateMachine.h 1 aimove-native-save-friend)
  if(game STREQUAL "zh")
+  # (Batch 48c) Zero Hour's aircraft carrier, likewise: a save from before its
+  # first update had none of its jets, and they never came after the load.
+  rts_shadow_patch(${game}_objectbehavior FlightDeckBehavior.cpp 1 flightdeck-load-lazy-info)
   rts_shadow_patch(${game}_ai AIGuardRetaliate.cpp 1 guard-return-base)
   rts_shadow_patch(${game}_contain OverlordContain.cpp 1 payload-load-overlord)
   rts_shadow_patch(${game}_contain HelixContain.cpp 1 payload-load-helix)
@@ -1009,9 +1023,14 @@ rts_shadow_dir(core_gameclient "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Gam
 rts_shadow_patch(core_gameclient RadiusDecal.cpp 1 radiusdecal-no-shadow-manager)
 # The user's map cache (batch 48b): written to "Maps/MapCache.ini", where the
 # next start reads it, not to a file named "Maps\MapCache.ini"; such a file
-# is removed, and so is a cache that could not be written whole.
+# is removed. (Batch 48c) It takes the old one's place only once it is whole,
+# and it stands for a map only while the map's time is the cached one too (and,
+# in Generals, whose cache has no name tags, only for a map without one).
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-include)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-separator)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-open)
 rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-close)
+rts_shadow_patch(core_gameclient MapUtil.cpp 1 maputil-cache-same)
 rts_shadow_append(core_gameclient MapUtil.cpp maputil-cache)
 # Before GameLogic's: its AIPathfind.h includes these by "Pathfinder/NAME.h".
 rts_shadow_dir(core_pathfinderinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/GameLogic/Pathfinder" "${rts_shadow_root}/core/GameEngineInclude/GameLogic/Pathfinder")

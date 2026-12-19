@@ -1,4 +1,4 @@
-	if( const Bool nativeFailed = ferror( fp ) != 0; fclose( fp ) != 0 || nativeFailed ) remove( filepath.str() ); // native shadow: a cache cut short (a full disk) would be read at the next start
+	nativeCache.close( true ); // native shadow
 }
 
 void MapCache::updateCache()

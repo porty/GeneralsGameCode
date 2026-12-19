@@ -1,0 +1,7 @@
+		// first, build our info, so it won't be overwritten later.
+		buildInfo(FALSE); // False, because the planes are going to save themselves.  We don't re-create them
+	}
+
+	// spaces info count and data
+	UnsignedByte spacesCount = m_spaces.size();
+	xfer->xferUnsignedByte( &spacesCount );

@@ -1,0 +1,1 @@
+		if (md.m_filesize == fileInfo.sizeLow && md.m_CRC != 0 && nativeIsCachedMap( md, fileInfo, fname, isOfficial )) // native shadow: the size alone does not tell a changed map

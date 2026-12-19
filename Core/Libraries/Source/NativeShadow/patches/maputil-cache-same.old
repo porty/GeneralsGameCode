@@ -1,0 +1,1 @@
+		if (md.m_filesize == fileInfo.sizeLow && md.m_CRC != 0)

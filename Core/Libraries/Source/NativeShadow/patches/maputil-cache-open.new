@@ -1,0 +1,1 @@
+	NativeFileReplace nativeCache; FILE *fp = nativeCache.open( filepath.str() ); // native shadow: the old cache until the new one is whole (NativeFileReplace.h): one cut short ends the next start

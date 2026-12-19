@@ -1,0 +1,7 @@
+void ScriptGroup::xfer( Xfer *xfer )
+{
+
+	// version
+	XferVersion currentVersion = 1;
+	XferVersion version = currentVersion;
+	xfer->xferVersion( &version, currentVersion ); { extern Xfer *rtsNativeSideXferSince( Xfer *, XferVersion, XferVersion, Int ); if( Xfer *x2 = rtsNativeSideXferSince( xfer, version, currentVersion + 1, 9 ) ) x2->xferBool( &m_isGroupActive ); } // native shadow: scripts switch groups on and off (Zero Hour's version 2 saves it); a load went back to the map's own state (the save's native block carries it, NativeSaveState.cpp)

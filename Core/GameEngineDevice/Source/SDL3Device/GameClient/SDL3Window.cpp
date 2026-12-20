@@ -23,6 +23,7 @@
 #include "SDL3Device/GameClient/SDL3Keyboard.h"
 #include "SDL3Device/GameClient/SDL3Mouse.h"
 
+#include "Common/AudioSettings.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
 #include "Common/MessageStream.h"
@@ -296,7 +297,7 @@ void SDL3Window::onFocus(Bool gained)
 	{
 		if (gained)
 			TheAudio->unmuteAudio(AudioManager::MuteAudioReason_WindowFocus);
-		else
+		else if (!TheAudio->getAudioSettings()->m_playAudioInBackground)
 			TheAudio->muteAudio(AudioManager::MuteAudioReason_WindowFocus);
 	}
 	if (gained && m_mouse)

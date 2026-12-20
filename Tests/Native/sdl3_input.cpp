@@ -10,6 +10,7 @@
 #include "Headless/headless_startup.h"
 #include "Reference/xfer_crc_inputs.h"
 
+#include "Common/AudioSettings.h"
 #include "Common/AudioAffect.h"
 #include "Common/AudioManagerDummy.h"
 #include "Common/GameEngine.h"
@@ -604,6 +605,16 @@ void testFocusCaptureCursor(SDL3Window &window, TestKeyboard &keyboard, TestMous
 	check(window.hasFocus() && !mouse.hasLostFocus() && mouse.isCursorInside(), "showing it: focus and the cursor back (the driver's events)");
 	check(mouse.isCursorCaptured() && SDL_GetWindowMouseGrab(w), "captured again");
 	check(TheAudio->getVolume(AudioAffect_Sound) == soundVolume, "the audio unmuted");
+	// PlayAudioInBackground (upstream's #3692): heard while another window has the focus.
+	TheAudio->friend_getAudioSettings()->m_playAudioInBackground = TRUE;
+	SDL_HideWindow(w);
+	window.pumpEvents();
+	check(!window.hasFocus() && TheAudio->getVolume(AudioAffect_Sound) == soundVolume, "PlayAudioInBackground: not muted without the focus");
+	SDL_ShowWindow(w);
+	window.pumpEvents();
+	TheAudio->friend_getAudioSettings()->m_playAudioInBackground = FALSE;
+	check(window.hasFocus() && TheAudio->getVolume(AudioAffect_Sound) == soundVolume, "and the focus back");
+	clearStream();
 	check(mouse.isOSCursorShown() && mouse.getOSCursor() == mouse.getMouseCursor(), "the game's cursor restored");
 
 	// The cursor leaving the window releases the capture; it is taken again when it enters.

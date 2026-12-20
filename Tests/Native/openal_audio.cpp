@@ -725,6 +725,15 @@ void testManager(OpenALAudioManager &audio)
 	audio.setVolume(0.4f, AudioAffect(AudioAffect_Sound3D | AudioAffect_SystemSetting));
 	audio.update();
 	check(near(audio.getSourceGain(music), 0.5, 1e-5) && near(audio.getSourceGain(world), 0.4, 1e-5), "music and 3D volumes");
+	// The fade towards MaxRange follows the listener while the sound plays (upstream's #3511).
+	setListener(1520, 0, 0, 1);
+	audio.update();
+	const double faded = 0.4 * (1.0 - std::pow((1500.0 - 50.0) / (2000.0 - 50.0), 4.0));
+	std::printf("3D gain at 1500 of 2000: %.4f (expected %.4f)\n", double(audio.getSourceGain(world)), faded);
+	check(near(audio.getSourceGain(world), faded, 1e-4), "a playing 3D sound fades as the listener moves away");
+	setListener(0, 0, 0, 1);
+	audio.update();
+	check(near(audio.getSourceGain(world), 0.4, 1e-5), "and is as loud as before when it returns");
 	audio.setVolume(0.8f, AudioAffect(AudioAffect_All | AudioAffect_SystemSetting));
 	audio.update();
 
@@ -805,6 +814,15 @@ void testManager(OpenALAudioManager &audio)
 		l = frame(audio, 15);
 		check(l.total() > 500 && !audio.isCurrentlyPlaying(line) && !audio.getDisallowSpeech() && audio.getPlayingStreamCount() == 0,
 			"it is heard, ends, and speech is allowed again");
+		// Stopped before its end, it must not keep other speech out (upstream's #3600).
+		AudioEventRTS cut("NativeSpeech");
+		cut.setUninterruptible(TRUE);
+		line = audio.addAudioEvent(&cut);
+		audio.update();
+		const Bool locked = audio.getDisallowSpeech();
+		audio.killAudioEventImmediately(line);
+		audio.update();
+		check(locked && !audio.isCurrentlyPlaying(line) && !audio.getDisallowSpeech(), "speech stopped halfway allows other speech again");
 	}
 
 	// Loops and portions (MilesAudioManager::notifyOfAudioCompletion's rules).

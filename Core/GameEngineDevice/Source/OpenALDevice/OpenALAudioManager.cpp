@@ -1148,6 +1148,9 @@ void OpenALAudioManager::releaseSource(OpenALPlayingAudio *playing)
 				delete stream->m_decoder;
 				delete stream;
 				playing->m_stream = nullptr;
+				// The speech lock ends when the stream that set it is released (upstream's #3600).
+				if (playing->soundType() == AT_Streaming && playing->m_audioEventRTS->getUninterruptible())
+					setDisallowSpeech(FALSE);
 			}
 			break;
 		default:
@@ -1522,9 +1525,6 @@ void OpenALAudioManager::completed(OpenALPlayingAudio *playing)
 {
 	++m_stats.completions;
 	AudioEventRTS *event = playing->m_audioEventRTS.Peek();
-	if (getDisallowSpeech() && playing->soundType() == AT_Streaming)
-		setDisallowSpeech(FALSE);
-
 	if (playing->m_type != OAT_Stream)
 	{
 		if (event->getAudioEventInfo()->m_control & AC_LOOP)
@@ -2153,13 +2153,18 @@ void OpenALAudioManager::processPlayingList()
 			}
 			// (Miles divides by the 2D sound volume here; a zero divisor kept the sound.)
 			const Real divisor = m_sound3DVolume > 0.0f ? m_soundVolume : 1.0f;
-			const Real volForConsideration = divisor != 0.0f ? getEffectiveVolume(event) / divisor : m_audioSettings->m_minVolume;
+			const Real effectiveVolume = getEffectiveVolume(event);
+			const Real volForConsideration = divisor != 0.0f ? effectiveVolume / divisor : m_audioSettings->m_minVolume;
 			const Bool playAnyways = BitIsSet(event->getAudioEventInfo()->m_type, ST_GLOBAL)
 				|| event->getAudioEventInfo()->m_priority == AP_CRITICAL;
 			if (volForConsideration < m_audioSettings->m_minVolume && !playAnyways)
 				stopPlayingAudio(playing);
 			else if (playing->m_source)
+			{
 				alSource3f(playing->m_source, AL_POSITION, pos->x, pos->y, pos->z);
+				// The range's fade every frame, not only when the sound starts (upstream's #3511).
+				applyVolume(playing, effectiveVolume);
+			}
 		}
 	}
 

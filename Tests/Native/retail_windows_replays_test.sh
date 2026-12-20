@@ -37,7 +37,7 @@ printf '%s\n' '# test baseline' '112 a.rep' '113 b.rep' '166 c d.rep' > "$t/base
 # The pins, and the CRCs the fake engine prints (the same unless a case changes them).
 pins() {
 	echo '# test pins'
-	for r in a.rep b.rep "c d.rep"; do printf '0 0x0000000A %s\n100 0x000000B0 %s\n200 0x00000C00 %s\n' "$r" "$r" "$r"; done
+	for r in a.rep b.rep "c d.rep"; do printf '100 0x000000B0 %s\n200 0x00000C00 %s\n' "$r" "$r"; done
 }
 pins > "$t/pins"; grep -v '^#' "$t/pins" > "$t/crcs"
 # The check pins (the recording's mismatch at 210; the VC6 build equal to 210,

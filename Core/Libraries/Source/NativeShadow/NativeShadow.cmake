@@ -32,10 +32,10 @@
 #                       without CPUID (arm64, batch 45); a CPU
 #                       signature for the detail level's tests (batch 41c)
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
-#   WWMath/wwmath.h     Is_Valid_Float / Is_Valid_Double read 4 / the high 4 bytes
-#                       (and Pow / Powf, with Lib/Trig.cpp's ACos / ASin: the C
-#                       runtime's pow, acos and asin as the VC6 build gets them
-#                       under Wine, Lib/VC6CrtMath.h; batch 44)
+#   WWMath/wwmath.h     Is_Valid_Double's 64-bit type (batch 51), Pow / Powf (with
+#                       Lib/Trig.cpp's ACos / ASin: the C runtime's pow, acos
+#                       and asin as the VC6 build gets them under Wine,
+#                       Lib/VC6CrtMath.h; batch 44)
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
 #   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR, signed)
 #   WW3D2/dx8renderer.cpp, .../Draw/W3DTank(Truck)Draw.cpp  the texture mapper
@@ -175,6 +175,7 @@ rts_shadow_dir(wwmath "${rts_wwvegas}/WWMath" "${rts_shadow_root}/core/WWMath")
 rts_shadow_append(wwmath wwmath.h wwmath)
 # The C runtime's acos, asin and pow as the VC6 build gets them (batch 44,
 # Lib/VC6CrtMath.h): WWMath::Pow / Powf here, ACos / ASin in Lib/Trig.cpp.
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-double-bits)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-include)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-pow)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-powf)

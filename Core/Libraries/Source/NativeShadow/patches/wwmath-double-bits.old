@@ -1,0 +1,1 @@
+	unsigned int high = (unsigned int)(std::bit_cast<unsigned __int64>(x) >> 32);

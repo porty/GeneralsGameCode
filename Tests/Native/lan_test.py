@@ -49,9 +49,14 @@ ALLOWED = {
     '': (('isCapableOfPurchasingScience: need other prereqs', 1000),                  # (the bot buys what it cannot)
          ("No player restrictions specified for 'UI_AllCheerSound'", 10),             # (the bot cheers; AudioEvents.ini)
          ('Connection to packet router is null', 100000),                             # (a client that has left, until its peers acknowledge it)
-         ("I don't know who the packet router is", 100000)),                          # (the same)
+         ("I don't know who the packet router is", 100000),                          # (the same)
+         ("Attempting to assign the name '", 1000)),                                  # (two computer players of one side, at random: their
+                                                                                      # scripts name the same buildings, as a Windows debug build says)
     'transfer': (('Message lost!', 100000),),                                         # (the receive buffer is full: sent again, unacknowledged)
+    'inbox': (('Message lost!', 1000000),),                                           # (more sent than the buffer holds, on purpose)
     'lobby': (('GameInfo::getSlot - Invalid slot number', 4),),                       # (updateGameOptions of a guest just put out, or not yet in)
+    'lobbies': (('GameInfo::getSlot - Invalid slot number', 4),                       # (the same)
+                ('Could not bind to 0x', 2)),                                         # (the sockets this scenario refuses)
     'direct': (('AsciiString::format_va failed with code:-1 format:"Object %d [', 1000000),),  # (DebugDescribeObject: a Cyrillic name, %ls)
     'mismatch': (('CRC mismatch!', 1),),
     'hostile': (('SmallNetPacketCommandBase::constructNetCommandMsg: Unexpected command type', 1000),

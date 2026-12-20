@@ -1,0 +1,3 @@
+	// (native: the ranges overlap, and the original's last one is read behind the list)
+	memmove( &list->selections[i], &list->selections[(i+1)],
+						((list->listLength - i - 1) * sizeof(Int)) );

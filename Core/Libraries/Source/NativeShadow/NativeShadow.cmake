@@ -74,6 +74,7 @@
 #   <game>/.../SaveGame/GameState.cpp, GameStateMap.cpp  a save is whole or
 #                       not there (batches 48, 48b); and batch 46's state
 #   GameEngine/.../GadgetVerticalSlider.cpp  float to Int as VC6 (NaN ticks)
+#   GameEngine/.../GadgetListBox.cpp  rows moved within a list (batch 49b)
 #   GameEngine/.../INI/INI.cpp  percentages and colors divided as VC6 (batch 44)
 #   <game>/.../W3DGhostObject.cpp  the texture mapper as its base class
 #   GameEngine/.../GameWindowTransitionsStyles.cpp  a debug log's %hs as %s
@@ -362,6 +363,11 @@ rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-drag)
 rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-set)
 rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-clamp)
 rts_shadow_patch(gadgets GadgetVerticalSlider.cpp 1 slider-ftol-range)
+# A full list box (the lobby's chat after 100 lines) moves its rows up with
+# memcpy over itself, undefined where VC6's copies it right (batch 49b, AddressSanitizer).
+rts_shadow_patch(gadgets GadgetListBox.cpp 1 listbox-selection-move)
+rts_shadow_patch(gadgets GadgetListBox.cpp 1 listbox-delete-move)
+rts_shadow_patch(gadgets GadgetListBox.cpp 1 listbox-scroll-move)
 # W3DGhostObject.cpp's disableUVAnimations (batch 38b): every texture mapper
 # cast to LinearOffsetTextureMapperClass before its ID is asked, a downcast to
 # the wrong type for other mappers (UBSan's vptr check); the mapper taken as

@@ -1,0 +1,2 @@
+	memcpy( &list->selections[i], &list->selections[(i+1)],
+						((list->listLength - i) * sizeof(Int)) );

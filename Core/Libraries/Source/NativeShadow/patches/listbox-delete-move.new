@@ -1,0 +1,1 @@
+			memmove( &list->listData[mData1], &list->listData[(mData1+1)],	// (native: the ranges overlap)

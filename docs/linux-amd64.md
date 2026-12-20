@@ -24,16 +24,16 @@ The investigation found Windows platform and DirectX dependencies in the game bu
 
 ## Foundation implemented
 
-The native `core_debug` and `core_profile_legacy` library targets build independently of the game. Native logging supports stderr (`con` and `ods`), flat/split files, bounded ring buffers, timestamps, log copying, and current-stack traces with module/symbol names. Debug addresses and numeric formatting preserve 64-bit values. Native assertions terminate with a diagnostic by default; `RTS_ASSERT_POLICY=log` continues past every hit ("ignore once") and `RTS_ASSERT_POLICY=ignore` continues and skips that site afterwards ("ignore always"). Unset or unknown values abort, which is what CI and the tests rely on. The policy covers `DASSERT`/non-fatal `DCRASH` in the debug library and `DEBUG_CRASH` in `Lib/Debug.cpp`; Windows keeps its dialog. Fatal errors (`DCRASH_RELEASE`) flush bounded logs and exit regardless of the policy.
+The native `core_debug` library target builds independently of the game (upstream removed `core_profile_legacy` and its profiler, #3728; Tracy is the profiler now, off by default and not used natively). Native logging supports stderr (`con` and `ods`), flat/split files, bounded ring buffers, timestamps, log copying, and current-stack traces with module/symbol names. Debug addresses and numeric formatting preserve 64-bit values. Native assertions terminate with a diagnostic by default; `RTS_ASSERT_POLICY=log` continues past every hit ("ignore once") and `RTS_ASSERT_POLICY=ignore` continues and skips that site afterwards ("ignore always"). Unset or unknown values abort, which is what CI and the tests rely on. The policy covers `DASSERT`/non-fatal `DCRASH` in the debug library and `DEBUG_CRASH` in `Lib/Debug.cpp`; Windows keeps its dialog. Fatal errors (`DCRASH_RELEASE`) flush bounded logs and exit regardless of the policy.
 
-High-level profile counters, ranges and elapsed-time blocks use steady-clock nanoseconds. The old function-entry instrumentation, Windows named-pipe logger, interactive console input, Windows exception-context decoding and source-line symbol resolution are unavailable. Native faults use the operating system's normal core/debugger handling. Memory dumps require readable input buffers. Legacy profiling block display scaling and labels are unchanged.
+The Windows named-pipe logger, interactive console input, Windows exception-context decoding and source-line symbol resolution are unavailable. Native faults use the operating system's normal core/debugger handling. Memory dumps require readable input buffers.
 
 The targeted Linux tests can be built without building the game or fetching Google Test:
 
 ```sh
 cmake --preset linux-amd64-experimental -B build/linux-foundation \
   -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON \
-  -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_OPTION_PROFILE=ON
+  -DRTS_BUILD_OPTION_DEBUG=ON
 cmake --build build/linux-foundation --target native_tests --parallel 2
 ctest --test-dir build/linux-foundation --output-on-failure -R '^native_'
 ```
@@ -68,7 +68,7 @@ Create a separate native entry point and a bounded simulation target rather than
 
 The integrated suite now has nine tests (eight executables, with the foundation executable also exercising `default.dbgcmd`). All nine passed with debug/profile ON under ASan/UBSan and with debug/profile OFF. Leak detection remains excluded as described above. Tests now cover startup commands after static registration, a known exported stack frame, thread-service fail-fast behavior, HRESULT width, recursive common logging, failed unlimited-log writes, copy collisions, native filename expansion and assertion aborts.
 
-GCC applications must call `Debug::Initialize()` after command-group registration; relevant existing entrypoints have been updated. Initialization is idempotent. Native executable symbol exports allow `dladdr` to identify exported application frames, but hidden/stripped symbols, inline frames and source-line resolution remain limitations.
+GCC applications that use `core_debug` must call `Debug::Initialize()` after command-group registration (the tests do; the games no longer link that library). Initialization is idempotent. Native executable symbol exports allow `dladdr` to identify exported application frames, but hidden/stripped symbols, inline frames and source-line resolution remain limitations.
 
 Native flat-log `*e` intentionally expands to the executable basename, placing default logs in the working directory; Windows retains its full-module-path behavior. The common `Lib` logger retains executable-relative logs and now reports open failures to stderr. Installed programs should select writable paths explicitly rather than assume their installation directory is writable. A failed native flat-log stream reports its I/O error once; lost unlimited output is discarded safely so later writes cannot overrun the buffer.
 

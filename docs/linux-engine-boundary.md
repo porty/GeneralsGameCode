@@ -94,7 +94,7 @@ window helper does not implement those services or authorize shared writable roo
 
 Next minimal link target: an excluded-from-ALL diagnostic executable linking these
 two actual objects plus production foundation libraries (core_libraries,
-core_profile_legacy, core_debug, core_config, deps_utility and Threads), with a
+core_debug, core_config, deps_utility and Threads), with a
 clearly diagnostic entry point. Capture the residual linker errors before adding
 actual subsystem implementations in initialization order. It must not be presented
 as an engine: filesystem/archive/configuration, subsystem lifecycle, client/model,

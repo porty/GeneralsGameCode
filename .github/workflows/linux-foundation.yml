@@ -16,13 +16,13 @@ concurrency:
 
 jobs:
   native:
-    name: Native foundation (debug/profile ${{ matrix.profile }})
+    name: Native foundation (debug ${{ matrix.debug }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        profile: ['ON', 'OFF']
+        debug: ['ON', 'OFF']
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Install dependencies
@@ -31,8 +31,7 @@ jobs:
         run: >-
           cmake --preset linux-amd64-experimental
           -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON
-          -DRTS_BUILD_OPTION_DEBUG=${{ matrix.profile }}
-          -DRTS_BUILD_OPTION_PROFILE=${{ matrix.profile }}
+          -DRTS_BUILD_OPTION_DEBUG=${{ matrix.debug }}
           -DRTS_BUILD_OPTION_ASAN=ON
           -DCMAKE_CXX_FLAGS=-fsanitize=undefined
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined
@@ -76,7 +75,6 @@ jobs:
         run: >-
           cmake --preset ${{ matrix.preset }}
           -DRTS_BUILD_OPTION_DEBUG=ON
-          -DRTS_BUILD_OPTION_PROFILE=ON
       - name: Build tests
         run: cmake --build --preset ${{ matrix.preset }} --parallel 3
       - name: Run tests
@@ -107,12 +105,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686
       - name: Configure
         # GameMath uses SSE2 intrinsics; i686 GCC does not enable SSE2 by default.
-        # Legacy Windows profiling uses MSVC inline assembly; keep it off for MinGW.
-        run: cmake --preset mingw-w64-i686 -DCMAKE_C_FLAGS=-msse2 -DCMAKE_CXX_FLAGS=-msse2 -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_OPTION_PROFILE=OFF -DRTS_BUILD_CORE_TOOLS=OFF -DRTS_BUILD_ZEROHOUR_TOOLS=OFF
+        run: cmake --preset mingw-w64-i686 -DCMAKE_C_FLAGS=-msse2 -DCMAKE_CXX_FLAGS=-msse2 -DRTS_BUILD_OPTION_DEBUG=ON -DRTS_BUILD_CORE_TOOLS=OFF -DRTS_BUILD_ZEROHOUR_TOOLS=OFF
       - name: Compile core targets
         run: >-
           cmake --build build/mingw-w64-i686 --parallel 2 --target
-          core_libraries core_debug core_profile_legacy core_wwdebug core_wwmath core_wwlib
+          core_libraries core_debug core_wwdebug core_wwmath core_wwlib
 
   lzhl:
     runs-on: ubuntu-latest

@@ -902,7 +902,9 @@ it (the `-E -P` comparison, `headless-milestone.md` batch 33).
   `Render` empty). Since batch 35: `animatedsoundmgr.cpp` is compiled
   (against empty WWAudio stand-ins), `DX8WebBrowser` and three more native
   units come from `RenderBackend/WW3D2Native`, and debug builds leave out
-  `sphereobj.cpp` (section "The link of the renderer").
+  `sphereobj.cpp` (section "The link of the renderer"). Upstream has since
+  removed the embedded browser from every build (`dx8webbrowser.cpp`,
+  `bwrender.cpp`, `W3DWebBrowser`), and the native `DX8WebBrowser` went with it.
 
 ### Headers
 

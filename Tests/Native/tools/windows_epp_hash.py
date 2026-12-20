@@ -5,11 +5,10 @@
 # preprocess), sorted. Run it on a debug and a release tree at the base commit
 # and at the new one (the same tree, its compile_commands.json unchanged) and
 # diff the two files: only the WinMain units may differ, by __TIME__.
-# 23 units of a debug tree need generated files first (the browser IDL
-# headers and resources/gitinfo.cpp):
-#   cmake --build TREE --target check_git core_browserdispatchwin core_browserenginewin
+# resources/gitinfo.cpp has to be generated first:
+#   cmake --build TREE --target check_git
 # gitinfo.cpp holds the commit, so generate it once and compare both commits
-# with that one file.
+# with that one file. Across an upstream merge: windows_epp_upstream.py.
 import concurrent.futures as cf
 import hashlib
 import json

@@ -1,0 +1,2 @@
+	if (pCondition->m_numParms < 0 || pCondition->m_numParms > MAX_PARMS)
+		throw ERROR_CORRUPT_FILE_FORMAT;

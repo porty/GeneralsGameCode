@@ -676,6 +676,11 @@ ChunkEdit putWord(size_t at, uint32_t value)
 /// The height map's, the blend tiles', the world's... layouts: engine_main.cpp's syntheticMap.
 const std::vector<Aimed> &aimedCases()
 {
+#if RTS_GENERALS && RETAIL_COMPATIBLE_DATA
+	const size_t kLayer = 0; // version 3 triggers
+#else
+	const size_t kLayer = 2; // a trigger area's (empty) layer name
+#endif
 	const size_t kTexture = 2096, kBlends = 2088, kCliffs = 2092; // BlendTileData's counts (a 16 x 16 map)
 	const auto word = [](const char *chunk, int nth, size_t at, uint32_t value) {
 		return [=](std::string &map) { editChunk(map, chunk, nth, putWord(at, value)); };
@@ -805,19 +810,30 @@ const std::vector<Aimed> &aimedCases()
 				data.insert(at + 4, name + name + words({ kNaN, 0, 0, 0 }) + std::string(1, '\0') + words({ 0 }) + std::string(2, '\0') + words({ 100 }) + std::string(3, '\0'));
 			});
 		} },
-		{ "a trigger area of 2^31 points", Map::refused, word("PolygonTriggers", 0, 28, kMost) },
+		{ "a trigger area of 2^31 points", Map::refused, word("PolygonTriggers", 0, 26 + kLayer, kMost) },
 		{ "a trigger area of -2 points", Map::plays, [](std::string &map) {
-			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { set32(data, 105, 0xFFFFFFFEu); data.resize(109); });
+			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { set32(data, 101 + 2 * kLayer, 0xFFFFFFFEu); data.resize(105 + 2 * kLayer); });
 		} },
 		{ "a river from a point there is not", Map::plays, [](std::string &map) {
-			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data[23] = 1; set32(data, 24, 1000000); });
+			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { data[21 + kLayer] = 1; set32(data, 22 + kLayer, 1000000); });
 		} },
-		{ "a trigger's point at 2e7", Map::plays, word("PolygonTriggers", 0, 32, 20000000) },
-		{ "a trigger's point at -2^31", Map::plays, word("PolygonTriggers", 0, 36, 0x80000000u) },
-		{ "a trigger's point 2^31 high", Map::plays, word("PolygonTriggers", 0, 40, kMost) },
-		{ "a trigger's point at 2^31", Map::plays, word("PolygonTriggers", 0, 32, kMost) },
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+		// Not damaged: Zero Hour's World Builder names each area's layer (version 4),
+		// which the retail Generals does not know and reads past the file's end for.
+		{ "a Zero Hour map's trigger areas", Map::plays, [](std::string &map) {
+			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); }, {}, K_TRIGGERS_VERSION_4);
+		} },
+		{ "a Zero Hour map's trigger areas in layers", Map::plays, [](std::string &map) {
+			const std::string layer("\5\0Layer", 7);
+			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { data.insert(91, layer); data.insert(16, layer); }, {}, K_TRIGGERS_VERSION_4);
+		} },
+#endif
+		{ "a trigger's point at 2e7", Map::plays, word("PolygonTriggers", 0, 30 + kLayer, 20000000) },
+		{ "a trigger's point at -2^31", Map::plays, word("PolygonTriggers", 0, 34 + kLayer, 0x80000000u) },
+		{ "a trigger's point 2^31 high", Map::plays, word("PolygonTriggers", 0, 38 + kLayer, kMost) },
+		{ "a trigger's point at 2^31", Map::plays, word("PolygonTriggers", 0, 30 + kLayer, kMost) },
 		{ "a water area of no point", Map::plays, [](std::string &map) {
-			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { set32(data, 105, 0); data.resize(109); });
+			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { set32(data, 101 + 2 * kLayer, 0); data.resize(105 + 2 * kLayer); });
 		} },
 		{ "no hour at all", Map::plays, word("GlobalLighting", 0, 0, 0) },
 		{ "an hour past the day", Map::plays, word("GlobalLighting", 0, 0, 1000) },
@@ -1178,16 +1194,24 @@ struct AimedCall
 	int32_t value;	///< each parameter's number, or the bits of a coordinate's
 };
 const int kOwn = -1000;
+// Zero Hour refuses a map whose conditions and actions have fewer than no
+// parameters, and an old condition of any but two (upstream's #3578); Generals
+// plays them.
+#if RTS_GENERALS
+const bool kLenientCounts = true;
+#else
+const bool kLenientCounts = false;
+#endif
 const AimedCall kAimedCalls[] = {
 	{ "a condition of 200 parameters", false, "Condition", 0, Condition::FLAG, 200, Parameter::INT, 0 },
-	{ "a condition of -1 parameters", true, "Condition", 0, Condition::FLAG, -1, Parameter::INT, 0 },
+	{ "a condition of -1 parameters", kLenientCounts, "Condition", 0, Condition::FLAG, -1, Parameter::INT, 0 },
 	{ "an action of 200 parameters", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 200, Parameter::INT, 0 },
 	{ "a false outcome's action of 200 parameters", false, "ScriptActionFalse", 0, ScriptAction::SET_FLAG, 200, Parameter::INT, 0 },
 	{ "an old condition with no room for one more", false, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 12, Parameter::INT, 0 },
 	{ "an old condition of one parameter", false, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 1, Parameter::INT, 0 },
 	{ "an old condition as it should be", true, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 2, Parameter::INT, 0 },
-	{ "an old condition of three parameters", true, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 3, Parameter::INT, 0 },
-	{ "an old condition of four parameters", true, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 4, Parameter::INT, 0 },
+	{ "an old condition of three parameters", kLenientCounts, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 3, Parameter::INT, 0 },
+	{ "an old condition of four parameters", kLenientCounts, "Condition", 1, Condition::TEAM_INSIDE_AREA_PARTIALLY, 4, Parameter::INT, 0 },
 	{ "a kind of object past the last", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::KIND_OF_PARAM, 10000000 },
 	{ "a kind of object of -100000", false, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::KIND_OF_PARAM, -100000 },
 	{ "a place of 1e30", true, "ScriptAction", 0, ScriptAction::SET_FLAG, 1, Parameter::COORD3D, int32_t(kHuge) },

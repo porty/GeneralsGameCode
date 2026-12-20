@@ -1,0 +1,8 @@
+			const Bool ended = misread && file.atEndOfFile(); // native shadow (batch 51)
+			loc.x = readPoint();
+			loc.y = readPoint();
+			loc.z = readPoint();
+			pTrig->addPoint(loc);
+			if (ended)
+				break;
+		}

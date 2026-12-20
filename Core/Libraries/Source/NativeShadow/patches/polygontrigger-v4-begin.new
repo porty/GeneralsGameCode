@@ -1,0 +1,25 @@
+	// Native shadow (batch 51): a retail compatible Generals reads a Zero Hour map's
+	// triggers from the wrong bytes (below), past the end of the file. The Windows
+	// game plays such a map: past the end its readInt gives what the stack slot
+	// held, the address of the file's reader, so every further point is that one
+	// (misreadEnd stands in for the address, which no two games share). One such
+	// point makes the same area as the hundred thousands read there.
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+	const Bool misread = info->version >= K_TRIGGERS_VERSION_4;
+#else
+	const Bool misread = false;
+#endif
+	const Int misreadEnd = 0x0012F900;
+	const auto readPoint = [&file, misread]() -> Int {
+		if (!misread)
+			return file.readInt();
+		Int value = misreadEnd;
+		for (size_t b = 0; b < sizeof(value) && !file.atEndOfFile(); ++b)
+			reinterpret_cast<Byte *>(&value)[b] = file.readByte();
+		return value;
+	};
+	while (count>0) try {
+		count--;
+		if (misread && file.atEndOfFile())
+			break;
+		triggerName = file.readAsciiString();

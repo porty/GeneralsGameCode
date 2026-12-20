@@ -1,0 +1,2 @@
+	if (pCondition->m_numParms < 0 || pCondition->m_numParms > MAX_PARMS)
+		{ pCondition->m_numParms = 0; throw ERROR_CORRUPT_FILE_FORMAT; }	// native shadow (batch 51): the object is deleted then (the hold above), with as many as it counts

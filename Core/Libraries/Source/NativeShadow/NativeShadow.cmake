@@ -106,7 +106,7 @@
 #                       contain list that still holds it (batch 44)
 #   Batch 50, files a player may get from elsewhere (maps, replays, saves),
 #   cut short or damaged; which check is for what is said at the patches below:
-#   Compression/CompressionManager.cpp, WWLib/TARGA.cpp, <game>/.../DataChunk.cpp,
+#   Compression/CompressionManager.cpp, <game>/.../DataChunk.cpp,
 #   GameEngine/.../WorldHeightMapData.cpp, SidesList.cpp, PolygonTrigger.cpp,
 #   MapUtil.cpp, INIMapCache.cpp, GameText.cpp, GameCommon.cpp, Xfer.cpp,
 #   XferLoad.cpp, Radar.cpp, GameLogicDispatch.cpp, ReplaySimulation.cpp,
@@ -1241,6 +1241,8 @@ rts_shadow_patch(core_common WorldHeightMapData.cpp 1 heightmap-object-place)
 # when the file ends in it (batch 50b: places may be any, as on Windows).
 rts_shadow_patch(core_map SidesList.cpp 1 sideslist-build-place)
 rts_shadow_patch(core_map SidesList.cpp 1 sideslist-build-add)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-v4-begin)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-v4-points)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-points)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-link)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-delete)
@@ -1473,6 +1475,8 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-index)
  rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-load-index)
 endforeach()
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-condition-parms-none)
+rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-parms-none)
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-hold)
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-done)
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-condition-mismatch)
@@ -1484,7 +1488,7 @@ rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-flags)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-attack)
 rts_shadow_patch(zh_scriptengine ScriptActions.cpp 1 scriptactions-shake-no-waypoint)
 # Generals' parameter counts and kind-of index; Zero Hour's are upstream's
-# own checks since #3578.
+# own checks since #3578 (scripts-*-parms-none: what they refuse is deleted).
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-condition-parms)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-condition-ver2)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-kindof-index)

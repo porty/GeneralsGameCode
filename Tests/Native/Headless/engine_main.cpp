@@ -1430,12 +1430,19 @@ std::string syntheticMap(bool full = false, const std::function<void(ChunkWriter
 	w.closeChunk();
 	if (full)
 	{
+#if RTS_GENERALS && RETAIL_COMPATIBLE_DATA
+		const bool layers = false; // as the game writes them: a retail Generals misreads version 4
+		w.openChunk("PolygonTriggers", K_TRIGGERS_VERSION_3);
+#else
+		const bool layers = true;
 		w.openChunk("PolygonTriggers", K_TRIGGERS_VERSION_4);
+#endif
 		w.i32(2);
 		for (int t = 0; t < 2; ++t)
 		{
 			w.string(t == 0 ? "NativeArea" : "NativeWater");
-			w.string("");
+			if (layers)
+				w.string("");
 			w.i32(t + 1);
 			w.byte(int8_t(t)); // a water area
 			w.byte(0);

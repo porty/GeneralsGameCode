@@ -1,0 +1,2 @@
+	if (pScriptAction->m_numParms < 0 || pScriptAction->m_numParms > MAX_PARMS)
+		throw ERROR_CORRUPT_FILE_FORMAT;

@@ -4,5 +4,9 @@
 			PolygonTrigger::addPolygonTrigger(pTrig);
 		}
 		pPrevTrig = pTrig; triggerHold.release();	// native shadow (batch 50b): the list has it
+	} catch (ErrorCode) { // native shadow (batch 51): a trigger's head past the end
+		if (!misread)
+			throw;
+		break;
 	}
 	if (info

@@ -72,6 +72,7 @@
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/LANGameInfo.h"
+#include "GameNetwork/NativeNetGuard.h"
 #include "GameNetwork/NetCommandList.h"
 #include "GameNetwork/NetPacket.h"
 #include "GameNetwork/NetworkInterface.h"
@@ -1294,6 +1295,30 @@ bool run(const std::vector<std::string> &a)
 			}
 			deleteInstance(list);
 			++number;
+		}
+		result = listOf(out);
+	}
+	else if (op == "lanmessages")	// the lobby messages (hex, a line each) of file 1 as the client reads them: usable, and the bytes then
+	{
+		std::vector<std::string> out;
+		std::ifstream file(arg(1));
+		std::string line;
+		while (std::getline(file, line))
+		{
+			std::vector<UnsignedByte> bytes(sizeof(LANMessage));
+			for (size_t i = 0; i < bytes.size() && i * 2 + 1 < line.size(); ++i)
+				bytes[i] = (UnsignedByte)std::strtoul(line.substr(i * 2, 2).c_str(), nullptr, 16);
+			Json j;
+			j.flag("usable", makeNativeLANMessageUsable(reinterpret_cast<LANMessage *>(bytes.data())));
+			std::string hex;
+			for (const UnsignedByte value : bytes)
+			{
+				char byte[3];
+				std::snprintf(byte, sizeof(byte), "%02x", value);
+				hex += byte;
+			}
+			j.str("again", hex);
+			out.push_back(j.done());
 		}
 		result = listOf(out);
 	}

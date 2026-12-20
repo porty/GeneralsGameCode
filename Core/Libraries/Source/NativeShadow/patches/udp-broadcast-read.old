@@ -1,3 +1,1 @@
-  if (from!=nullptr)
-  {
     retval=recvfrom(fd,(char *)msg,len,0,(struct sockaddr *)from,&alen);

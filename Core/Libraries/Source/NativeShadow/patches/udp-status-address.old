@@ -1,0 +1,4 @@
+    case EBADF:
+      return BADF;
+    default:
+      return UNKNOWN;

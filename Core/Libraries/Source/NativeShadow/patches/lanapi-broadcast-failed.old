@@ -1,0 +1,3 @@
+	m_transport->allowBroadcasts(true);
+
+	return retval;

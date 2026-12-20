@@ -26,6 +26,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -162,6 +163,31 @@ class Host:
     def forward(self):
         """A router between its links."""
         run(['sh', '-c', 'echo 1 > /proc/sys/net/ipv4/ip_forward'], self.fd)
+
+    def readdress(self, old, new, index=0):
+        """The link INDEX given the address NEW in place of OLD, as by a new lease."""
+        name = self.links[index][1]
+        ip('addr', 'del', old, 'dev', name, fd=self.fd)
+        ip('addr', 'add', new, 'broadcast', '+', 'dev', name, fd=self.fd)
+
+    def udp(self, address, port):
+        """A datagram socket of this machine's, bound to ADDRESS (for nobody else: no SO_REUSEADDR)."""
+        made = []
+
+        def make():     # (a thread of its own: a network namespace is a thread's)
+            try:
+                _call('setns', self.fd, CLONE_NEWNET)
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.bind((address, port))
+                made.append(s)
+            except OSError as error:
+                made.append(error)
+        t = threading.Thread(target=make)
+        t.start()
+        t.join()
+        if isinstance(made[0], OSError):
+            raise made[0]
+        return made[0]
 
     def cable(self, plugged, index=0):
         ip('link', 'set', self.links[index][0], 'up' if plugged else 'down')

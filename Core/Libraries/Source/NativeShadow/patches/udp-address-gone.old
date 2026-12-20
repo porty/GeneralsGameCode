@@ -1,0 +1,6 @@
+    retval=-1;
+		m_lastError = WSAGetLastError();
+#ifdef DEBUG_LOGGING
+		static Int errCount = 0;
+#endif
+		DEBUG_ASSERTLOG(errCount++ > 100, ("UDP::Write()

@@ -1,0 +1,6 @@
+    case EBADF:
+      return BADF;
+    case EADDRNOTAVAIL: // native shadow: what the lobby's check for a lost socket asks for (Transport::update)
+      return ADDRNOTAVAIL;
+    default:
+      return UNKNOWN;

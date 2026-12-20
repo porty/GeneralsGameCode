@@ -1,0 +1,9 @@
+	if (!m_transport->allowBroadcasts(true)) // native shadow: without it the lobby hears nobody (udp-broadcast-allow)
+	{
+		// (On stderr in every build: the lobby's "socket error" does not say which.)
+		if (retval)
+			fprintf(stderr, "LAN: no broadcasts are received at %d.%d.%d.%d, port %d: %s\n", PRINTF_IP_AS_4_INTS(m_localIP), lobbyPort, strerror(errno));
+		retval = FALSE;
+	}
+
+	return retval;

@@ -1,0 +1,2 @@
+			// Mark it as read
+			m_transport->m_inBuffer[i].length = 0;

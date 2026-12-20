@@ -1,0 +1,8 @@
+    retval=-1;
+		m_lastError = WSAGetLastError();
+		if (!NativeSocket::isLocalAddress(myIP)) // native shadow: the socket's own address is gone; the kernel says "unreachable"
+			m_lastError = EADDRNOTAVAIL;
+#ifdef DEBUG_LOGGING
+		static Int errCount = 0;
+#endif
+		DEBUG_ASSERTLOG(errCount++ > 100, ("UDP::Write()

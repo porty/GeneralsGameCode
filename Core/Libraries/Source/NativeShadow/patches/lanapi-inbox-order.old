@@ -1,0 +1,17 @@
+	for (size_t i = 0; i < ARRAY_SIZE(m_transport->m_inBuffer) && !LANbuttonPushed; ++i)
+	{
+		if (m_transport->m_inBuffer[i].length > 0)
+		{
+			// Process the new message
+			UnsignedInt senderIP = m_transport->m_inBuffer[i].addr;
+			if (senderIP == m_localIP)
+			{
+				m_transport->m_inBuffer[i].length = 0;
+				continue;
+			}
+
+			if (m_transport->m_inBuffer[i].length < sizeof(LANMessage)) {
+                m_transport->m_inBuffer[i].length = 0;
+                continue;
+            }
+            LANMessage *msg = (LANMessage *)(m_transport->m_inBuffer[i].data);

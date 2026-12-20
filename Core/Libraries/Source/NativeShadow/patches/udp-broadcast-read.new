@@ -1,9 +1,5 @@
-  if (from!=nullptr)
-  {
-    retval=recvfrom(fd,(char *)msg,len,0,(struct sockaddr *)from,&alen);
-    // native shadow: nothing (more) sent to the socket's own address: what was broadcast (NativeSocket.h)
-    if (retval == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK && m_broadcastFd != -1)
-    {
-      alen=sizeof(sockaddr_in);
-      retval=recvfrom(m_broadcastFd,(char *)msg,len,0,(struct sockaddr *)from,&alen);
-    }
+    // native shadow: what was sent to the socket's own address and what was broadcast, in the order it came (NativeSocket.h)
+    if (m_broadcastFd != -1)
+      retval=NativeSocket::receiveFirst(fd,m_broadcastFd,msg,len,from);
+    else
+      retval=recvfrom(fd,(char *)msg,len,0,(struct sockaddr *)from,&alen);

@@ -1,0 +1,19 @@
+	// native shadow: each message is taken out of the buffer before it is handled, the rest moved up. A join accepted
+	// ends the loop (LANbuttonPushed), and it receives once more on its way (RequestLobbyLeave): with handled messages'
+	// places empty in front of those left, what came later was put before them, and the old game settings among them
+	// were applied after newer ones (a start with them is a mismatch).
+	TransportMessage message;
+	for (size_t i = 0; i < ARRAY_SIZE(m_transport->m_inBuffer) && !LANbuttonPushed; ++i)
+	{
+		if (takeNativeLANMessage(*m_transport, message))
+		{
+			// Process the new message
+			UnsignedInt senderIP = message.addr;
+			if (senderIP == m_localIP)
+				continue;
+
+			if (message.length < (Int)sizeof(LANMessage))
+				continue;
+			LANMessage *msg = (LANMessage *)(message.data);
+			if (!makeNativeLANMessageUsable(msg)) // native shadow: no value its type has not (NativeNetGuard.h)
+				continue;

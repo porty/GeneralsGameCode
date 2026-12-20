@@ -11,6 +11,8 @@
 #include <netinet/in.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -65,9 +67,90 @@ std::string interfaceOf(uint32_t ip)
 	return std::string();
 }
 
+/// Has the kernel keep each datagram's time of arrival.
+void stampArrivals(int fd)
+{
+	const int on = 1;
+#ifdef SO_TIMESTAMPNS
+	setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on));
+#else
+	setsockopt(fd, SOL_SOCKET, SO_TIMESTAMP, &on, sizeof(on));
+#endif
+}
+
+/// When the next datagram of FD came, in nanoseconds (0: unknown); -1: there is none, or an error (errno).
+int64_t nextArrival(int fd)
+{
+	char byte = 0;
+	alignas(cmsghdr) char control[256];
+	iovec part = { &byte, 1 };
+	msghdr message = {};
+	message.msg_iov = &part;
+	message.msg_iovlen = 1;
+	message.msg_control = control;
+	message.msg_controllen = sizeof(control);
+	if (recvmsg(fd, &message, MSG_PEEK) < 0)
+		return -1;
+	for (cmsghdr *c = CMSG_FIRSTHDR(&message); c; c = CMSG_NXTHDR(&message, c))
+	{
+		if (c->cmsg_level != SOL_SOCKET)
+			continue;
+#ifdef SO_TIMESTAMPNS
+		if (c->cmsg_type == SCM_TIMESTAMPNS)
+		{
+			timespec t = {};
+			memcpy(&t, CMSG_DATA(c), sizeof(t));
+			return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+		}
+#else
+		if (c->cmsg_type == SCM_TIMESTAMP)
+		{
+			timeval t = {};
+			memcpy(&t, CMSG_DATA(c), sizeof(t));
+			return int64_t(t.tv_sec) * 1000000000 + int64_t(t.tv_usec) * 1000;
+		}
+#endif
+	}
+	return 0;
+}
+
 } // namespace
 
-int openBroadcastReceiver(uint32_t ip, uint16_t port)
+int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from)
+{
+	const int64_t toUs = nextArrival(own);
+	if (toUs < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+		return -1;	// (an error of the socket, which the look has taken from it)
+	const int64_t toAll = nextArrival(broadcast);
+	if (toAll < 0 && errno != EAGAIN && errno != EWOULDBLOCK && toUs < 0)
+		return -1;
+	socklen_t length = sizeof(*from);
+	return int(recvfrom(toUs < 0 || (toAll >= 0 && toAll < toUs) ? broadcast : own, data, size, 0, reinterpret_cast<sockaddr *>(from), &length));
+}
+
+bool isLocalAddress(uint32_t ip)
+{
+	if (ip == INADDR_ANY)
+		return true;
+	ifaddrs *list = nullptr;
+	if (getifaddrs(&list) != 0)
+		return true;
+	bool found = (ip >> 24) == 127;
+	for (const ifaddrs *i = list; i && !found; i = i->ifa_next)
+	{
+		// (Of any interface, up or not: one without its cable keeps the address.)
+		sockaddr_in address = {};
+		if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET)
+		{
+			memcpy(&address, i->ifa_addr, sizeof(address));
+			found = ntohl(address.sin_addr.s_addr) == ip;
+		}
+	}
+	freeifaddrs(list);
+	return found;
+}
+
+int openBroadcastReceiver(int own, uint32_t ip, uint16_t port)
 {
 	const int fd = socket(AF_INET, SOCK_DGRAM, 0);
 	if (fd < 0)
@@ -104,6 +187,8 @@ int openBroadcastReceiver(uint32_t ip, uint16_t port)
 		errno = error;
 		return -1;
 	}
+	stampArrivals(own);
+	stampArrivals(fd);
 	return fd;
 }
 

@@ -1,9 +1,18 @@
 	// native shadow: WinSock's socket, bound to the local address, receives the
 	// broadcasts of that address's network; this one needs a second socket for
-	// them (NativeSocket.h), without which no LAN lobby saw another.
+	// them (NativeSocket.h), without which no LAN lobby saw another. Without it
+	// nobody is heard: the call fails, as if the socket allowed no broadcasts.
 	if (m_broadcastFd != -1)
 		closesocket(m_broadcastFd);
-	m_broadcastFd = status && retval == 0 && myIP != INADDR_ANY ? NativeSocket::openBroadcastReceiver(myIP, myPort) : -1;
+	m_broadcastFd = -1;
+	if (status && retval == 0 && myIP != INADDR_ANY)
+	{
+		m_broadcastFd = NativeSocket::openBroadcastReceiver(fd, myIP, myPort);
+		if (m_broadcastFd == -1)
+			retval = -1;
+	}
+	if (retval != 0)
+		m_lastError = WSAGetLastError();
 	if (retval == 0)
 		return TRUE;
 	else

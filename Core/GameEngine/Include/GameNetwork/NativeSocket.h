@@ -5,8 +5,11 @@
 
 #ifndef _WIN32
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
+
+struct sockaddr_in;
 
 namespace NativeSocket
 {
@@ -17,7 +20,17 @@ namespace NativeSocket
 /// what is sent to that address, so the LAN lobby needs this second one.
 /// Other sockets may bind the same (another game, another instance): each
 /// gets every broadcast. Not for sending. Non-blocking; -1: none (errno).
-int openBroadcastReceiver(uint32_t ip, uint16_t port);
+/// OWN is the socket bound to IP itself: the datagrams of both are stamped with
+/// the time of their arrival, for receiveFirst.
+int openBroadcastReceiver(int own, uint32_t ip, uint16_t port);
+
+/// recvfrom on whichever of the two non-blocking sockets has the datagram that
+/// came first: one WinSock socket would hold both in that order (batch 49b).
+int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from);
+
+/// Whether IP (host byte order) still is an address of this machine, or one it
+/// answers to (127/8); also when that cannot be told.
+bool isLocalAddress(uint32_t ip);
 
 /// This machine's IPv4 addresses (host byte order), as WinSock's
 /// gethostbyname(gethostname()) lists them: one or more per network

@@ -1,3 +1,0 @@
-	if(LANbuttonPushed)
-		return;
-	// Send out periodic I'm Here messages

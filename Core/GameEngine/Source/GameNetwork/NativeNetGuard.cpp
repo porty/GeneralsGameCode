@@ -8,6 +8,7 @@
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/NetCommandMsg.h"
 #include "GameNetwork/NetworkDefs.h"
+#include "GameNetwork/Transport.h"
 
 #include <string_view>
 
@@ -24,10 +25,8 @@ Bool isNativeNetCommandUsable(const NetCommandMsg *msg)
 	case NETCOMMANDTYPE_DISCONNECTVOTE:
 		return static_cast<const NetDisconnectVoteCommandMsg *>(msg)->getSlot() < MAX_SLOTS;
 	case NETCOMMANDTYPE_RUNAHEAD:
-	{
-		const NetRunAheadCommandMsg *runAhead = static_cast<const NetRunAheadCommandMsg *>(msg);
-		return runAhead->getFrameRate() > 0 && runAhead->getRunAhead() > 0 && runAhead->getRunAhead() <= MAX_FRAMES_AHEAD;
-	}
+		// The rate divides. Any run-ahead, none or one past the frames kept, is obeyed as on Windows.
+		return static_cast<const NetRunAheadCommandMsg *>(msg)->getFrameRate() > 0;
 	default:
 		return TRUE;
 	}
@@ -78,6 +77,32 @@ Bool makeNativeLANMessageUsable(LANMessage *msg)
 		break;
 	}
 	return type <= LANMessage::MSG_REQUEST_GAME_INFO;
+}
+
+Bool takeNativeLANMessage(Transport &transport, TransportMessage &message)
+{
+	Bool taken = FALSE;
+	size_t to = 0;
+	for (size_t from = 0; from < ARRAY_SIZE(transport.m_inBuffer); ++from)
+	{
+		TransportMessage &next = transport.m_inBuffer[from];
+		if (next.length <= 0)
+			continue;
+		if (!taken)
+		{
+			message = next;
+			taken = TRUE;
+			next.length = 0;
+			continue;
+		}
+		if (from != to)
+		{
+			transport.m_inBuffer[to] = next;
+			next.length = 0;
+		}
+		++to;
+	}
+	return taken;
 }
 
 Bool mayReceiveNativeMapFile(const AsciiString &portable)

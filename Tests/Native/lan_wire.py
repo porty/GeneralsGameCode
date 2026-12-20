@@ -265,6 +265,10 @@ class Wire:
 
     def send(self, payload, target, source, port=GAME_PORT, raw=False):
         """PAYLOAD (sealed, unless RAW) to TARGET as if from SOURCE, at the link: no socket of SOURCE's is asked."""
+        self.socket.send(self.frame(payload, target, source, port, raw))
+
+    def frame(self, payload, target, source, port=GAME_PORT, raw=False):
+        """What send() puts on the link (self.socket sends many of them at once faster than send())."""
         data = payload if raw else seal(payload)
         udp = struct.pack('>HHHH', port, port, 8 + len(data), 0) + data
         head = struct.pack('>BBHHHBBH4s4s', 0x45, 0, 20 + len(udp), 0, 0, 64, socket.IPPROTO_UDP, 0, socket.inet_aton(source), socket.inet_aton(target))
@@ -275,7 +279,7 @@ class Wire:
         with self.lock:
             mac = self.seen.get(target, b'\xff' * 6)
             me = self.seen.get(source, b'\x02\0\0\0\0\x01')
-        self.socket.send(mac + me + b'\x08\x00' + head + udp)
+        return mac + me + b'\x08\x00' + head + udp
 
     def close(self):
         self.stop = True

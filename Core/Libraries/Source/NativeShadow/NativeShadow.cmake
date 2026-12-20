@@ -1508,6 +1508,8 @@ rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-open)
 rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-close)
 rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-read)
 rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-allow)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-address-gone)	# the local address taken away with the lobby open (batch 49b)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-status-address)
 rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-include)
 rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-interfaces)
 rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-list)
@@ -1518,8 +1520,9 @@ rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-list)
 # of an array, and two wrappers with the same command crash nothing
 # (GameNetwork/NativeNetGuard.h).
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-include)
-rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-usable)	# a lobby message's yes or no as 121, its chat type as 999
-rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-left-behind)	# game settings of a join applied after newer ones
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-inbox-order)	# game settings of a join applied after newer ones (batch 49b: those received meanwhile, too); a lobby message's yes or no as 121, its chat type as 999
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-inbox-taken)
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-broadcast-failed)	# a lobby that hears nobody (batch 49b)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-include)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-usable)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-receive-folder)

@@ -19,7 +19,7 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lan_net import Client, LanError, Net, big_file, enter, install, until  # noqa: E402
+from lan_net import Client, LanError, Net, big_file, descendants, enter, install, ip, until  # noqa: E402
 import lan_wire  # noqa: E402
 
 failures = 0
@@ -854,6 +854,173 @@ def addresses(test):
     check(soon(lambda: a.players_seen() == ['alpha', 'bravo'] == b.players_seen(), 60), 'and back with it (%s, %s)' % (a.players_seen(), b.players_seen()))
 
 
+def lobbies(test):
+    """The lobby's sockets: none for the broadcasts, an address lost with the lobby open, the lobby closed and
+    opened again, two clients on one machine with one address and with two (batch 49b)."""
+    net = test.net
+    ha, hb = net.host('alpha', '10.77.0.1/24'), net.host('bravo', '10.77.0.2/24')
+    a, b = players = [Player(test, h) for h in (ha, hb)]
+    for p in players:
+        p.ready()
+
+    def refused(p, what):
+        """The message of a lobby without its socket, and the main menu."""
+        told = soon(lambda: p.state()['box'], 20)
+        if check(told, '%s: %s: the lobby says so (%s)' % (p.label, what, p.state()['box'])):
+            p.click('MessageBox.wnd:ButtonOk')
+        p.at('Menus/MainMenu.wnd')
+
+    def enter_lobby(p):
+        p.click('MainMenu.wnd:ButtonMultiplayer')
+        p.click('MainMenu.wnd:ButtonNetwork')
+    # The port for broadcasts is taken by another program that shares it with nobody.
+    taken = ha.udp('255.255.255.255', lan_wire.LOBBY_PORT)
+    enter_lobby(a)
+    refused(a, 'no socket for broadcasts')
+    with open(a.log, 'rb') as f:
+        said = [line for line in f.read().decode('utf-8', 'replace').splitlines() if line.startswith('LAN: ')]
+    check(len(said) == 1 and '10.77.0.1, port %d' % lan_wire.LOBBY_PORT in said[0], 'and the log which and why (%s)' % said)
+    taken.close()
+    for p in players:
+        p.to_lobby()
+        p.name = p.label
+        p.rename(p.name)
+    both = ['alpha', 'bravo']
+    check(soon(lambda: a.players_seen() == both == b.players_seen(), 30), 'once it is free the lobby works (%s, %s)' % (a.players_seen(), b.players_seen()))
+
+    # Closed and opened again: the same sockets, no more.
+    def sockets(p):
+        most = 0
+        for pid in descendants(p.process.pid):
+            try:
+                most = max(most, sum(os.readlink('/proc/%d/fd/%s' % (pid, fd)).startswith('socket:') for fd in os.listdir('/proc/%d/fd' % pid)))
+            except OSError:
+                pass
+        return most
+    had = sockets(a)
+    for _ in range(4):
+        a.back()
+        a.at('Menus/MainMenu.wnd')
+        a.to_lobby()
+    check(soon(lambda: a.players_seen() == both == b.players_seen(), 30), 'opened again four times it still does (%s, %s)' % (a.players_seen(), b.players_seen()))
+    check(had > 0 and sockets(a) == had, 'with as many sockets as before (%d, %d)' % (had, sockets(a)))
+    # A new lease, another address: the old one's lobby is over, the next has the new one.
+    hb.readdress('10.77.0.2/24', '10.77.0.22/24')
+    refused(b, "its address is gone")
+    b.to_lobby()
+    check(soon(lambda: a.players_seen() == both == b.players_seen(), 60), 'with its new address bravo is back (%s, %s)' % (a.players_seen(), b.players_seen()))
+    b.host_game()
+    check(soon(lambda: b.setup()['slots'][0]['ip'] == 0x0A4D0016), 'which its game has (%08X)' % b.setup()['slots'][0]['ip'])
+    a.join('bravo')
+    check(soon(lambda: b.slot(1)['name'] == 'alpha'), 'alpha joins it')
+    a.back(GAME)
+    b.back(GAME)
+    for p in players:
+        p.at('Menus/LanLobbyMenu.wnd')
+    # A second client on alpha's machine: the port of that address is the first one's, as with two Windows clients.
+    c = Player(test, ha, 'charlie')
+    c.ready()
+    enter_lobby(c)
+    refused(c, "the first client's address")
+    a.chat('still here')
+    check(soon(lambda: any('still here' in line for line in b.chat_seen())) and soon(lambda: 'bravo' in a.players_seen()), 'the first one notices nothing')
+    c.done()
+    # With an address of its own it has a lobby of its own: all three hear each other.
+    ip('addr', 'add', '10.77.0.33/24', 'broadcast', '+', 'dev', 'eth0', fd=ha.fd)
+    own = os.path.join(test.root, 'user-delta')
+    os.makedirs(own)
+    with open(os.path.join(own, 'Options.ini'), 'w') as f:
+        f.write('IPAddress = 10.77.0.33\r\n')
+    d = Player(test, ha, 'delta', user_data=own)
+    d.ready()
+    d.to_lobby('delta')
+    three = ['alpha', 'bravo', 'delta']
+    check(soon(lambda: a.players_seen() == three and b.players_seen() == three and d.players_seen() == three, 60),
+          'two clients on one machine, each with its address, and a third (%s, %s, %s)' % (a.players_seen(), b.players_seen(), d.players_seen()))
+    d.host_game()
+    a.join('delta')
+    check(soon(lambda: d.slot(1)['name'] == 'alpha'), 'one joins the other')
+
+
+def inbox(test):
+    """Lobby messages are handled in the order they came: sent to the client and to all by turns, and received
+    while the answer to a join is handled, with messages in front of it and behind (batch 49b)."""
+    with open(lan_wire.GOLDEN) as f:
+        golden = json.load(f)[test.game]
+    told = [(lan_wire.read_lan_message(bytes.fromhex(h)), bytes.fromhex(h)) for h in golden['lobby']]
+
+    def theirs(kind):
+        return [d for m, d in told if m['type'] == kind][0]
+    THEM, US, ALL = '10.77.0.9', '10.77.0.1', '255.255.255.255'
+    air = lan_wire.Wire()
+    count = [0]
+
+    def say(data, to=US):
+        air.send(data, to, THEM, lan_wire.LOBBY_PORT)
+
+    def number(game='', to=US):
+        count[0] += 1
+        say(lan_wire.lan_message('CHAT', name='wina', game=game, chatType=0, message='no. %05d' % count[0]), to)
+
+    def frame(game):
+        count[0] += 1
+        return air.frame(lan_wire.lan_message('CHAT', name='wina', game=game, chatType=0, message='no. %05d' % count[0]), US, THEM, lan_wire.LOBBY_PORT)
+
+    def numbers():
+        return [int(line.split('no. ')[1][:5]) for line in a.chat_seen() if 'no. ' in line]
+    a, = test.start(['alpha'])
+    a.to_lobby('Алфа')
+    say(theirs('LOBBY_ANNOUNCE'))
+    say(theirs('GAME_ANNOUNCE'))
+    check(soon(lambda: a.players_seen() == ['wina', 'Алфа'] and a.games_seen()), 'a player and its game (%s, %s)' % (a.players_seen(), a.games_seen()))
+    a.start('freeze', 1500)
+    time.sleep(0.2)
+    for i in range(40):
+        number(to=ALL if i % 3 == 1 else US)
+    a.finish()
+    check(soon(lambda: len(numbers()) == 40), 'all of 40 lines of chat arrive, some sent to all (%d)' % len(numbers()))
+    check(numbers() == sorted(numbers()), 'in the order they were sent (%s)' % numbers())
+    game = lan_wire.read_lan_message(theirs('GAME_ANNOUNCE'))['game']
+    for attempt in range(3):
+        say(theirs('GAME_ANNOUNCE'))
+        until('the game', a.games_seen, 30)
+        a.do('row', LOBBY + 'ListboxGames', 0)
+        a.start('freeze', 2500)     # (the button's click is seen after it)
+        a.finish()
+        a.click(LOBBY + 'ButtonJoin')
+        a.start('freeze', 2000)
+        wakes = time.monotonic() + 2.0
+        time.sleep(0.2)
+        for _ in range(100):
+            number('not this game')
+        say(theirs('JOIN_ACCEPT'))
+        first = count[0] + 1
+        for _ in range(20):
+            number(game)
+        # As fast as they go, from before it wakes until after: those that come between its look and the second one that
+        # the accepted join makes went into the places of the 100 in front, before the 20. (More than it can hold are
+        # lost. The list keeps 100 lines, so one in 20 is the game's.)
+        flood = [frame(game) for _ in range(5000)]
+        rest = frame('not this game')
+        time.sleep(wakes - 0.1 - time.monotonic())
+        for f in flood:
+            air.socket.send(f)
+            for _ in range(19):
+                air.socket.send(rest)
+            if time.monotonic() > wakes + 0.1:
+                break
+        a.finish()
+        a.at('Menus/LanGameOptionsMenu.wnd')
+        soon(lambda: len([n for n in numbers() if n >= first]) > 20)
+        time.sleep(1)
+        got = [n for n in numbers() if n >= first]
+        check(20 < len(got) < 100 and got[0] == first and got == sorted(got), 'attempt %d: %d lines of chat of the game in the order they were sent (%s)' % (
+            attempt, len(got), [(x, y) for x, y in zip(got, got[1:]) if x > y]))
+        a.back(GAME)
+        a.at('Menus/LanLobbyMenu.wnd')
+    air.close()
+
+
 def online(test):
     """The Online button with no network: a message, soon, and the menu again."""
     a, = test.start(['alpha'])
@@ -1013,6 +1180,13 @@ def hostile(test):
             to_both(struct.pack('<I', kind) + b'A' * (lan_wire.LAN_SIZE - 4))
             time.sleep(0.25)    # (the client keeps 128 until its next look, each 200 ms)
     storm()
+    usable_messages(a, test)
+    # (Their fields' other values, where the client reads them: UBSan judges it in the sanitizer tree.)
+    good_options = b'M=00maps/tournament desert;MC=0;MS=0;SD=0;C=100;SR=0;SC=0;O=N;S=HEvil,0A4D0042,8088,TT,0,0,0,0,0:X:X:X:X:X:X:X:;'
+    to_both(lan_wire.lan_message('GAME_ANNOUNCE', name='Evil', game='Evil', inProgress=121, direct=99, options=good_options))
+    for kind in (3, 999, 0xFFFFFFFF):
+        to_both(lan_wire.lan_message('CHAT', name='Evil', game='', chatType=kind, message='type %d' % (kind & 0xFFFF)))
+    time.sleep(0.25)
     # Game settings no host sends: from a "host", slots, colours, map names and numbers out of range.
     for options in ('M=00maps/x;MC=0;MS=0;SD=0;C=100;SR=0;SC=0;O=N;S=HEvil,0A4D0042,8088,TT,99,99,99,99,99:X:X:X:X:X:X:X:;',
                     'M=ffmaps/../../x;MC=zz;MS=-1;SD=-1;C=-5;SR=9;SC=4294967295;O=?;S=HEvil,0A4D0042,8088,FF,-9,-99,-99,-9,-9:C9,9,9,9,9:CE:C:H:HX:HY,,,,,,,,:O,O,O;',
@@ -1045,8 +1219,7 @@ def hostile(test):
         as_bravo('DISCONNECTPLAYER', struct.pack('<BI', slot, 0))
         as_bravo('DISCONNECTVOTE', struct.pack('<BI', slot, 0))
         as_bravo('DESTROYPLAYER', struct.pack('<I', slot * 4000000), soon_frame)
-    for ahead, rate in ((20, 0), (0, 30), (60000, 30)):
-        as_bravo('RUNAHEAD', struct.pack('<HB', ahead, rate), soon_frame)
+    run_ahead(wire, a, b, ident)
     for kind in range(31, 256, 13):
         as_bravo(kind, b'')
     # (a wrapper's numbers: no chunk, too many, past the end, huge)
@@ -1064,7 +1237,8 @@ def hostile(test):
     for name in ('UserData\\Maps\\.\\MapCache.ini', 'UserData\\Maps\\MapCache.ini', 'UserData\\Maps\\..\\Options.ini', 'UserData\\Options.ini',
                  'UserData\\Maps\\x\\..\\..\\Network.ini', 'UserData\\Maps\\x/../../y\\map.ini', 'UserData\\Maps\\\\map.ini', 'UserData\\Maps\\x\\..',
                  'Maps\\Tournament Desert\\map.ini', 'Save\\00000001.ini', 'C:\\map.ini', '/tmp/map.ini', '..\\map.ini', 'map.ini', '', 'x' * 259,
-                 'UserData\\Maps\\x\\run.exe', 'UserData\\Maps\\x\\y\\map.ini'):
+                 'UserData\\Maps\\x\\run.exe', 'UserData\\Maps\\x\\y\\map.ini', 'UserData\\Maps\\x:y\\map.ini', 'UserData\\Maps\\x\\a:map.ini',
+                 'UserData\\Maps\\x\x01y\\map.ini', 'UserData\\Maps\\x\\a\x1f.map', 'UserData\\Maps\\x\\a\nb.ini'):
         file(name, text)
     copy = bytes([0x1C, 0x00])    # 10 bytes copied from 1 back
     bad = 'UserData\\Maps\\Bad%d\\Bad%d.map'
@@ -1099,6 +1273,65 @@ def hostile(test):
     maps = a.do('maps')
     bad = [m['path'] for m in maps if any('\\bad%d\\' % i in m['path'].lower() for i in range(5))]
     check(len(maps) > 20 and not bad, 'the map list is read again without the damaged maps (%d maps; %s)' % (len(maps), bad))
+
+
+def usable_messages(player, test):
+    """A lobby message's yes-or-no bytes and its enumerations, as PLAYER's client takes them."""
+    cases = [   # what is sent; its usable fields (none: no message at all)
+        ('GAME_ANNOUNCE', dict(inProgress=121, direct=2, options=b'S=x'), dict(inProgress=1, direct=1)),
+        ('GAME_ANNOUNCE', dict(inProgress=0, direct=255), dict(direct=1)), ('GAME_ANNOUNCE', dict(inProgress=1, direct=0), {}),
+        ('JOIN_DENY', dict(gameIP=0x01020304, reason=999), dict(reason=10)), ('JOIN_DENY', dict(reason=11), dict(reason=10)),
+        ('JOIN_DENY', dict(reason=0xFFFFFFFF), dict(reason=10)), ('JOIN_DENY', dict(reason=9), {}), ('JOIN_DENY', dict(reason=2), {}),
+        ('SET_ACCEPT', dict(game='g', accepted=200), dict(accepted=1)), ('SET_ACCEPT', dict(accepted=0), {}),
+        ('MAP_AVAILABILITY', dict(mapCRC=0x7A7B7C7D, hasMap=77), dict(hasMap=1)), ('MAP_AVAILABILITY', dict(hasMap=1), {}),
+        ('CHAT', dict(chatType=999, message='x'), dict(chatType=0)), ('CHAT', dict(chatType=3), dict(chatType=0)),
+        ('CHAT', dict(chatType=0xFFFFFFFE), dict(chatType=0)), ('CHAT', dict(chatType=2), {}), ('CHAT', dict(chatType=1), {}),
+        ('REQUEST_GAME_INFO', dict(ip=0xFFFFFFFF), {}), (16, {}, None), (0xFFFFFFFF, {}, None)]
+    path = os.path.join(test.root, 'lobby_messages.txt')
+    with open(path, 'w') as f:
+        f.write(''.join(lan_wire.lan_message(kind, name='n', **fields).hex() + '\n' for kind, fields, _ in cases))
+    seen = player.do('lanmessages', path)
+    wrong = []
+    for (kind, fields, changed), o in zip(cases, seen):
+        expected = changed is not None and lan_wire.lan_message(kind, name='n', **dict(fields, **changed)).hex()
+        if o['usable'] != (changed is not None) or (expected and o['again'] != expected):
+            wrong.append((kind, fields, o['usable']))
+    check(len(seen) == len(cases) and not wrong, 'the fields of %d lobby messages become values their types have: %s' % (len(cases), wrong))
+
+
+def run_ahead(wire, player, other, ident):
+    """The router's order of a run-ahead and frame rate, in bravo's name to PLAYER (alpha). A frame's orders are
+    carried out where their number is the one its owner told, else they are asked for again: so a FRAMEINFO goes with it.
+    It replaces bravo's own for the frame, so never in the frames that have bravo's CRC (each 100th, and the run-ahead after it)."""
+    def free_frame():
+        until('a frame without a CRC', lambda: 45 <= player.frame() % 100 <= 85, 30)
+        return player.frame() + 2
+
+    def order(ahead, rate, frame, count=1):
+        ident[0] += 64
+        data = lan_wire.command('FRAMEINFO', struct.pack('<H', count), player=1, frame=frame, relay=1)
+        if count:
+            data += lan_wire.command('RUNAHEAD', struct.pack('<HB', ahead, rate), player=1, ident=ident[0], frame=frame, relay=1)
+        wire.send(data, '10.77.0.1', '10.77.0.2')
+
+    # One that is usable is obeyed: this way in works. (Bravo's own FRAMEINFO of the frame must have come, and the
+    # frame not. The run-ahead stays what it is: where it is not the same for both, their CRCs come in different
+    # frames, and that is a mismatch on Windows too.)
+    def obeyed():
+        order(other.state()['net']['runAhead'], 27, free_frame())
+        return soon(lambda: player.state()['net']['fps'] == 27, 0.6)
+    check(any(obeyed() for _ in range(40)), 'a frame rate of 27 in a player\'s name is obeyed')
+    def same():     # (the router may have changed it meanwhile)
+        return player.state()['net']['runAhead'] == other.state()['net']['runAhead']
+    check(any(soon(same, 0.3) or obeyed() and False for _ in range(40)), 'the run-ahead is the same for both again')
+    # No rate: it would divide by 0.
+    def refused():
+        frame = free_frame()
+        order(20, 0, frame)
+        stuck = soon(lambda: player.frame() == frame, 0.6) and not soon(lambda: player.frame() != frame, 0.5)
+        order(0, 0, frame, 0)   # (the frame has no such order after all: the match goes on)
+        return stuck and soon(lambda: player.frame() > frame, 10)
+    check(any(refused() for _ in range(40)), 'a frame rate of 0 is not obeyed: the frame it was for waits, and goes on without it')
 
 
 def ours_again(player, test, who, packets):
@@ -1294,7 +1527,7 @@ def soon(condition, seconds=15):
         return False
 
 
-SCENARIOS = {f.__name__: f for f in (lobby, match, games, drops, transfer, direct, addresses, online, mismatch, hostile, orders, wire, windows)}
+SCENARIOS = {f.__name__: f for f in (lobby, match, games, drops, transfer, direct, addresses, lobbies, inbox, online, mismatch, hostile, orders, wire, windows)}
 
 
 def main():

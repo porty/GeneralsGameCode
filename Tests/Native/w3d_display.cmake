@@ -595,6 +595,10 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   #   transfer    a custom map (map.ini, preview, strings) to who lacks it
   #   direct      Direct Connect by address; the lobby's host gone
   #   addresses   several interfaces, none, the saved address (Network.ini)
+  #   lobbies     the lobby's sockets: none for the broadcasts, an address lost
+  #               with the lobby open, closed and opened again, two clients on
+  #               one machine (batch 49b)
+  #   inbox       lobby messages handled in the order they came (batch 49b)
   #   online      the Online button without a network
   #   mismatch    one client's logic made different: both are told
   #   hostile     datagrams and commands no client sends
@@ -612,12 +616,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set(rts_lan_transfer 1200)
   set(rts_lan_direct 1200)
   set(rts_lan_addresses 900)
+  set(rts_lan_lobbies 1200)
+  set(rts_lan_inbox 900)
   set(rts_lan_online 600)
   set(rts_lan_mismatch 900)
   set(rts_lan_hostile 1200)
   set(rts_lan_wire 900)
   set(rts_lan_orders 1200)
-  set(rts_lan_kinds lobby match games drops transfer direct addresses online mismatch hostile wire long)
+  set(rts_lan_kinds lobby match games drops transfer direct addresses lobbies inbox online mismatch hostile wire long)
   if(NOT RTS_BUILD_OPTION_DEBUG AND NOT RTS_BUILD_OPTION_ASAN)
    list(APPEND rts_lan_kinds orders)
   endif()

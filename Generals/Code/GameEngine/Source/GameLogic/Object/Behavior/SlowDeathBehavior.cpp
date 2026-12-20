@@ -53,6 +53,8 @@
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/Weapon.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 const Real BEGIN_MIDPOINT_RATIO = 0.35f;
 const Real END_MIDPOINT_RATIO = 0.65f;
@@ -191,7 +193,7 @@ Int SlowDeathBehavior::getProbabilityModifier( const DamageInfo *damageInfo ) co
 	Int overkillModifier = simulationRealToInt(overkillPercent * getSlowDeathBehaviorModuleData()->m_modifierBonusPerOverkillPercent);
 #endif
 
-	return max( getSlowDeathBehaviorModuleData()->m_probabilityModifier + overkillModifier, 1 );
+	return std::max( 1, getSlowDeathBehaviorModuleData()->m_probabilityModifier + overkillModifier );
 }
 
 //-------------------------------------------------------------------------------------------------

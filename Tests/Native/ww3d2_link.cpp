@@ -10,7 +10,6 @@
 //   render2dsentence   FontCharsClass's glyphs through the shim's GDI
 //   FramGrab.cpp       FrameGrabClass's AVI through the shim's AVIFile calls
 //   animatedsoundmgr   the real unit, natively (no INI, no sound library)
-//   DX8WebBrowser.cpp  no browser
 //
 //   native_ww3d2_link_<game>_test DIR   (DIR: a new directory for files)
 
@@ -19,7 +18,6 @@
 #include <d3dx8math.h>
 
 #include "animatedsoundmgr.h"
-#include "dx8webbrowser.h"
 #include "framgrab.h"
 #include "render2dsentence.h"
 #include "WWLib/registry.h"
@@ -317,16 +315,6 @@ void sounds()
 	AnimatedSoundMgrClass::Shutdown();
 }
 
-void browser()
-{
-	check(!DX8WebBrowser::Initialize(), "DX8WebBrowser::Initialize: no browser natively");
-	DX8WebBrowser::CreateBrowser("native", "about:blank", 0, 0, 10, 10);
-	check(!DX8WebBrowser::Is_Browser_Open("native"), "no browser opens");
-	DX8WebBrowser::Update();
-	DX8WebBrowser::Render(0);
-	DX8WebBrowser::Shutdown();
-}
-
 } // namespace
 
 int main(int argc, char **argv)
@@ -343,7 +331,6 @@ int main(int argc, char **argv)
 	movie(argv[1]);
 	frameConvert(argv[1]);
 	sounds();
-	browser();
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

@@ -18,17 +18,13 @@ g_gameenginedevice units 103
 # (D3D8Shim.cmake, RTS_D3D8_SHIM_DEVICE_EXCLUDED, passed to the probe as
 # excluded), as is W3DMouse.cpp (it compiles, but derives from Win32Mouse;
 # W3DGameClient.h's native shadow creates the SDL3 mouse). Their reasons:
-#   W3DWebBrowser.cpp all the embedded browser through COM/ATL (CComQIIDPtr, I_ID): no browser natively, as dx8webbrowser.cpp
 #   MilesAudioManager.cpp all the Miles SDK and DirectSound (dsound.h): natively the OpenAL audio device
 #   Win32GameEngine.cpp all Win32 and Miles (mss.h's __stdcall prototypes): natively the headless / SDL3 game engine
 #   Win32LocalFileSystem.cpp all Win32 file finding (WIN32_FIND_DATA): natively StdLocalFileSystem
-#   Win32OSDisplay.cpp all Win32 message boxes (MB_OK): natively the platform layer
 #   Win32DIKeyboard.cpp all DirectInput: natively SDL3Keyboard
 #   Win32Mouse.cpp all Win32 window messages (WM_LBUTTONDOWN): natively SDL3Mouse
-#   W3DWebBrowser.cpp all the embedded browser through COM/ATL, as Zero Hour's
 #   MilesAudioManager.cpp all the Miles SDK and DirectSound, as Zero Hour's
 #   Win32GameEngine.cpp all Win32 and Miles, as Zero Hour's
 #   Win32LocalFileSystem.cpp all Win32 file finding, as Zero Hour's
-#   Win32OSDisplay.cpp all Win32 message boxes, as Zero Hour's
 #   Win32DIKeyboard.cpp all DirectInput, as Zero Hour's
 #   Win32Mouse.cpp all Win32 window messages, as Zero Hour's

@@ -6,7 +6,7 @@
 # layer below replaces.
 set(rts_native_engine_link_libraries
  z_wwdownload core_wwmath core_wwlib core_wwdebug core_compression gamespy
- core_libraries core_debug core_profile_legacy core_config deps_utility
+ core_libraries core_debug core_config deps_icu deps_utility
  Threads::Threads ${CMAKE_DL_LIBS})
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../Core/GameEngineDevice/HeadlessDevice.cmake)
@@ -24,9 +24,9 @@ endfunction()
 # writes into its build directory (Zero Hour: GeneralsMD, Generals: Generals).
 function(rts_native_game_version target game)
  if(game STREQUAL "zh")
-  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/GeneralsMD/Code/Main)
+  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/GeneralsMD/Code/Main/fileinfo/z_generals)
  else()
-  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/Generals/Code/Main)
+  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/Generals/Code/Main/fileinfo/g_generals)
  endif()
 endfunction()
 

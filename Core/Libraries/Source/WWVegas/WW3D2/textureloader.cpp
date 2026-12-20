@@ -34,8 +34,6 @@
  *                                                                                             *
  * 06/27/02 KM Texture class abstraction																			*
  * 08/05/02 KM Texture class redesign (revisited)
- *---------------------------------------------------------------------------------------------*
- * Functions:                                                                                  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "textureloader.h"
@@ -49,6 +47,7 @@
 #include "ww3d.h"
 #include "assetmgr.h"
 #include "dx8wrapper.h"
+#include "Renderer.h"
 #include "dx8caps.h"
 #include "missingtexture.h"
 #include "WWLib/TARGA.h"
@@ -284,7 +283,7 @@ static bool Is_Format_Compressed(WW3DFormat texture_format,bool allow_compressio
 
 	bool compressed=false;
 	if (texture_format!=WW3D_FORMAT_UNKNOWN) {
-		if (!DX8Wrapper::Get_Current_Caps()->Support_DXTC() || !allow_compression) {
+		if (!Renderer::Supports_DXTC() || !allow_compression) {
 			WWASSERT(texture_format!=WW3D_FORMAT_DXT1);
 			WWASSERT(texture_format!=WW3D_FORMAT_DXT2);
 			WWASSERT(texture_format!=WW3D_FORMAT_DXT3);
@@ -304,7 +303,7 @@ static bool Is_Format_Compressed(WW3DFormat texture_format,bool allow_compressio
 	// defined as non-compressed.
 	compressed|=(
 		texture_format==WW3D_FORMAT_UNKNOWN &&
-		DX8Wrapper::Get_Current_Caps()->Support_DXTC() &&
+		Renderer::Supports_DXTC() &&
 		allow_compression);
 
 	return compressed;
@@ -564,7 +563,7 @@ IDirect3DSurface8* TextureLoader::Load_Surface_Immediate(
 
 	// NOTE: We load the palette but we do not yet support paletted textures!
 	char palette[256*4];
-	targa.SetPalette(palette);
+	targa.SetPalette(palette, sizeof(palette));
 	if (TARGA_ERROR_HANDLER(targa.Load(filename, TGAF_IMAGE, false),filename)) return MissingTexture::_Create_Missing_Surface();
 
 	unsigned char* src_surface=(unsigned char*)targa.GetImage();
@@ -835,6 +834,8 @@ void TextureLoader::Flush_Pending_Load_Tasks()
 // Nework update macro for texture loader.
 #pragma warning(disable:4201) // warning C4201: nonstandard extension used : nameless struct/union
 #include <mmsystem.h>
+
+#include <Utility/algorithm_adapter.h>
 #define UPDATE_NETWORK 											\
 	if (network_callback) {                            \
 		unsigned long time2 = timeGetTime();            \
@@ -1307,7 +1308,7 @@ static unsigned Get_Requested_Reduction(unsigned width, unsigned height, unsigne
 	unsigned reqReduction = WW3D::Get_Texture_Reduction();
 
 	// Leave only the lowest level
-	if (reqReduction >= max(mip_count, 1u))
+	if (reqReduction >= std::max(1u, mip_count))
 		reqReduction = mip_count-1;
 
 	// Clamp reduction
@@ -1433,8 +1434,8 @@ static void Apply_Dim_Reduction(unsigned& width, unsigned& height, unsigned& red
 
 	for (unsigned r = reduction; r < mip_count; ++r)
 	{
-		unsigned w = max(width >> r, MinTextureDim);
-		unsigned h = max(height >> r, MinTextureDim);
+		unsigned w = std::max(MinTextureDim, width >> r);
+		unsigned h = std::max(MinTextureDim, height >> r);
 		unsigned tmp_w = w;
 		unsigned tmp_h = h;
 
@@ -1456,9 +1457,9 @@ static void Apply_Dim_Reduction_With_Depth(unsigned& width, unsigned& height, un
 {
 	for (unsigned r = reduction; r < mip_count; ++r)
 	{
-		unsigned w = max(width >> r, MinTextureDim);
-		unsigned h = max(height >> r, MinTextureDim);
-		unsigned d = max(depth >> r, MinTextureDepth);
+		unsigned w = std::max(MinTextureDim, width >> r);
+		unsigned h = std::max(MinTextureDim, height >> r);
+		unsigned d = std::max(MinTextureDepth, depth >> r);
 		unsigned tmp_w = w;
 		unsigned tmp_h = h;
 		unsigned tmp_d = d;
@@ -1736,7 +1737,7 @@ bool TextureLoadTaskClass::Load_Uncompressed_Mipmap()
 	dest_format = Get_Format();	// Texture can be requested in different format than the most obvious from the TGA
 
 	char palette[256*4];
-	targa.SetPalette(palette);
+	targa.SetPalette(palette, sizeof(palette));
 
 	unsigned int src_width	= targa.Header.Width;
 	unsigned int src_height	= targa.Header.Height;
@@ -2526,7 +2527,7 @@ bool VolumeTextureLoadTaskClass::Load_Compressed_Mipmap()
 
 		width >>= 1;
 		height >>= 1;
-		depth = max(depth >> 1, MinTextureDepth);
+		depth = std::max(MinTextureDepth, depth >> 1);
 	}
 
 	return true;

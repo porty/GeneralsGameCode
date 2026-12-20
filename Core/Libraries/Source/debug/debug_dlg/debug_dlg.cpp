@@ -28,7 +28,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #define STRICT
 #include <windows.h>
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 #include <commctrl.h>
 #include <stdio.h>
 

@@ -35,6 +35,7 @@
 
 #ifndef RTS_PRERTS_WINDOWS_SYSTEM_HEADERS
 #include <assert.h>
+#include <Utility/cmath_adapter.h>
 #include <ctype.h>
 #include <float.h>
 #include <limits.h>

@@ -141,7 +141,6 @@ protected:
 	virtual ThingFactory *createThingFactory() override;
 	virtual ::FunctionLexicon *createFunctionLexicon() override;
 	virtual Radar *createRadar(Bool dummy) override;
-	virtual WebBrowser *createWebBrowser() override;
 	virtual ParticleSystemManager* createParticleSystemManager(Bool dummy) override;
 	virtual AudioManager *createAudioManager(Bool dummy) override;
 };

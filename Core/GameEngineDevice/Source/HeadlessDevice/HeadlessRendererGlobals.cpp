@@ -21,10 +21,6 @@ class SmudgeManager;
 ProjectedShadowManager *TheProjectedShadowManager = nullptr;
 SmudgeManager *TheSmudgeManager = nullptr;
 
-// W3DDevice/GameClient/W3DAssetManagerExposed.cpp: the script action reloading
-// every texture. No textures are loaded.
-void ReloadAllTextures() {}
-
 // W3DDevice/GameClient/Water/W3DWater.cpp: the script action showing the sky box.
 void doSkyBoxSet(Bool startDraw) {}
 
@@ -34,18 +30,6 @@ void oversizeTheTerrain(Int amount) {}
 
 // W3DDevice/GameClient/W3DDebugIcons.cpp: the AI/pathfinding debug markers.
 void addIcon(const Coord3D *pos, Real width, Int numFramesDuration, RGBColor color) {}
-
-// Win32Device/Common/Win32OSDisplay.cpp: keeps Windows from blanking the screen
-// or sleeping during a long load; nothing to tell the OS headless.
-void OSDisplaySetBusyState(Bool busyDisplay, Bool busySystem) {}
-
-// W3DDevice/GameClient/GUI/GUICallbacks/W3DMOTD.cpp: the message-of-the-day
-// window's system callback, which FunctionLexiconTables names. No window exists
-// headless (GameWindowManagerDummy), so it never receives a message.
-WindowMsgHandledType MOTDSystem( GameWindow *window, UnsignedInt msg, WindowMsgData mData1, WindowMsgData mData2 )
-{
-	return MSG_IGNORED;
-}
 
 // W3DDevice/GameClient/W3DDisplay.cpp: the mouse position the debug picking in
 // WindowXlat records, and the debug statistics display page (RTS_DEBUG builds;

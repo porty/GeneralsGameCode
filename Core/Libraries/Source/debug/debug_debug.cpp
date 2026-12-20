@@ -27,7 +27,7 @@
 // Debug class implementation
 //////////////////////////////////////////////////////////////////////////////
 
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 #include "internal.h"
 #ifdef _WIN32
 #include "internal_except.h"
@@ -1661,7 +1661,7 @@ void Debug::WriteBuildInfo()
     (*this) << " internal " << m_intVersion;
   #if defined(RTS_DEBUG)
     operator<<(" debug");
-  #elif defined(RTS_PROFILE_LEGACY) || defined(RTS_PROFILE_TRACY)
+  #elif defined(RTS_PROFILE_TRACY)
     operator<<(" profile");
   #else
     operator<<(" release");

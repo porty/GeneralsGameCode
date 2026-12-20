@@ -7,8 +7,6 @@
 #   WWMathD3D.cpp      WWMath's To_D3DMATRIX / To_D3DXMATRIX / To_Matrix4x4
 #                      (matrix4.cpp / matrix3d.cpp define them under _WIN32)
 #   Registry.cpp       RegistryClass (WWLib's registry.cpp is Windows-only)
-#   DX8WebBrowser.cpp  DX8WebBrowser without a browser (dx8webbrowser.cpp is
-#                      left out natively)
 #   SphereLoaderDebug.cpp  the sphere loader where sphereobj.cpp is left out
 #                      (debug builds: its pointer-to-int assertion)
 #
@@ -26,7 +24,6 @@ function(rts_ww3d2_native_attach target)
  target_sources(${target} PRIVATE
   ${rts_ww3d2_native_root}/WWMathD3D.cpp
   ${rts_ww3d2_native_root}/Registry.cpp
-  ${rts_ww3d2_native_root}/DX8WebBrowser.cpp
   ${rts_ww3d2_native_root}/SphereLoaderDebug.cpp)
  # sphereobj.cpp is left out of debug builds (D3D8Shim.cmake): the stand-in
  # loader there, an empty unit otherwise (the same unit count either way).

@@ -109,7 +109,6 @@ protected:
 	virtual ThingFactory *createThingFactory() override { return nullptr; }
 	virtual FunctionLexicon *createFunctionLexicon() override { return nullptr; }
 	virtual Radar *createRadar(Bool) override { return nullptr; }
-	virtual WebBrowser *createWebBrowser() override { return nullptr; }
 	virtual ParticleSystemManager *createParticleSystemManager(Bool) override { return nullptr; }
 	virtual AudioManager *createAudioManager(Bool) override { return nullptr; }
 };

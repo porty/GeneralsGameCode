@@ -27,7 +27,7 @@
 // entry point (WinMain's role) calls around it. Free of D3D8 and SDL types:
 // the engine's entry point compiles like the game engine.
 //
-// Not natively: the embedded browser (W3DWebBrowser), Miles (MilesAudioManager;
+// Not natively: Miles (MilesAudioManager;
 // the platform layer's OpenAL Soft manager with RTS_NATIVE_AUDIO=openal),
 // W3DMouse (its base, Win32Mouse, is the Windows device: W3DNativeMouse.h
 // keeps its retail cursors), the Win32 devices. The entry point:

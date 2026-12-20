@@ -58,7 +58,7 @@
 #endif
 #include <cwctype>
 #include "Common/CriticalSection.h"
-#include "WWLib/utf8.h"
+#include "ICU/utf8.h"
 
 
 // -----------------------------------------------------

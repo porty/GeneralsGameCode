@@ -36,6 +36,8 @@
 #include <VFW.h>
 #include "WWLib/rcfile.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 ////////////////////////////////////////////////////////////////////////////
 //
@@ -254,8 +256,8 @@ Update_Spinner_Buddy (CSpinButtonCtrl &ctrl, int delta)
 			ctrl.GetRange32 (int_min, int_max);
 			float float_min = ((float)int_min) / 100;
 			float float_max = ((float)int_max) / 100;
-			value = max (float_min, value);
-			value = min (float_max, value);
+			value = std::max (value, float_min);
+			value = std::min (value, float_max);
 
 			// Pass the value onto the buddy window
 			::SetWindowFloat (*buddy, value);
@@ -290,8 +292,8 @@ Update_Spinner_Buddy (HWND hspinner, int delta)
 			SendMessage (hspinner, UDM_GETRANGE32, (WPARAM)&int_min, (LPARAM)&int_max);
 			float float_min = ((float)int_min) / 100;
 			float float_max = ((float)int_max) / 100;
-			value = max (float_min, value);
-			value = min (float_max, value);
+			value = std::max (value, float_min);
+			value = std::min (value, float_max);
 
 			// Pass the value onto the buddy window
 			::SetWindowFloat (hbuddy_wnd, value);
@@ -750,7 +752,7 @@ Load_RC_Texture (LPCTSTR resource_name)
 void
 Resolve_Path (CString &filename)
 {
-	if (getLastPathSeparator (filename) == nullptr) {
+	if (getLastPathSeparator ((LPCTSTR)filename) == nullptr) {
 		char path[MAX_PATH];
 		::GetCurrentDirectory (MAX_PATH, path);
 		::Delimit_Path (path);

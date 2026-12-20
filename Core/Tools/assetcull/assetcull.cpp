@@ -27,7 +27,6 @@
 // simple recursive directory compare tool for asset culling
 //////////////////////////////////////////////////////////////////////////////
 #include <string>
-#include "debug/debug.h"
 #include <vector>
 #include <sys/stat.h>
 #include <stdio.h>
@@ -156,7 +155,6 @@ static int recursiveCull(FILE *batchFile,
 
 int main(int argc, char *argv[])
 {
-  Debug::Initialize();
   if (argc!=4)
   {
     printf("Usage: assetcull <dir1> <dir2> <bat-file>\n\n"

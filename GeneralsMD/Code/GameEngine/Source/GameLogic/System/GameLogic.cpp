@@ -50,7 +50,6 @@
 #include "Common/LatchRestore.h"
 #include "Common/MapObject.h"
 #include "Common/MultiplayerSettings.h"
-#include "Common/OSDisplay.h"
 #include "Common/PerfTimer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -1120,7 +1119,7 @@ void GameLogic::updateDisplayBusyState()
 	const Bool busySystem = isInInteractiveGame() && !isGamePaused();
 	const Bool busyDisplay = busySystem && !TheGlobalData->m_headless;
 
-	OSDisplaySetBusyState(busyDisplay, busySystem);
+	TheGameEngine->setBusyState(busyDisplay, busySystem);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1415,11 +1414,6 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			if (pt)
 			{
 				d.setAsciiString(TheKey_playerFaction, KEYNAME(pt->getNameKey()));
-			}
-
-			if (TheGameInfo->isPlayerPreorder(i))
-			{
-				d.setBool(TheKey_playerIsPreorder, TRUE);
 			}
 
 			AsciiString enemiesString, alliesString;
@@ -2549,7 +2543,7 @@ void GameLogic::processDestroyList()
 {
 	//USE_PERF_TIMER(processDestroyList)
 
-#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_CRC
+#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_PATHFINDING
 	// TheSuperHackers @info Set m_classifyFenceZeroInit to true for the first object. It's set to false when this function exits.
 	// Pathfinder::classifyFence may be called indirectly from Object::~Object.
 	TheAI->pathfinder()->m_classifyFenceZeroInit = !m_objectsToDestroy.empty();
@@ -2614,7 +2608,7 @@ void GameLogic::processDestroyList()
 
 		Object::friend_deleteInstance(currentObject);//actual delete
 
-#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_CRC
+#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_PATHFINDING
 		TheAI->pathfinder()->m_classifyFenceZeroInit = false;
 #endif
 	}
@@ -3726,13 +3720,7 @@ void GameLogic::update()
 		Total_Load_3D_Assets=0;
 	#endif
 
-#ifdef RTS_PROFILE_LEGACY
-    Profile::StartRange("map_load");
-#endif
 		startNewGame( FALSE );
-#ifdef RTS_PROFILE_LEGACY
-    Profile::StopRange("map_load");
-#endif
 		m_startNewGame = FALSE;
 
 	#ifdef DUMP_PERF_STATS
@@ -3751,6 +3739,33 @@ void GameLogic::update()
 	TheGameClient->setFrame(now);
 
 	PROFILER_PLOT("LogicFrame", static_cast<int64_t>(now));
+
+#if defined(RTS_DEBUG)
+	// Save before scripts and object updates so loading does not repeat part of a frame.
+	if (TheGlobalData->m_saveAtFrame > 0 && m_frame >= static_cast<UnsignedInt>(TheGlobalData->m_saveAtFrame)
+		&& isInInteractiveGame())
+	{
+		if (isInMultiplayerGame() || isInReplayGame())
+		{
+			DEBUG_LOG(("Command line save is not supported in multiplayer or replay games"));
+			TheWritableGlobalData->m_saveAtFrame = 0;
+			TheGameEngine->setExitCode(1);
+			TheGameEngine->setQuitting(TRUE);
+			return;
+		}
+
+		if (TheInGameUI->getInputEnabled())
+		{
+			const AsciiString &saveName = TheGlobalData->m_saveToFile;
+			const SaveResult saveResult = TheGameState->saveGame(saveName, UnicodeString(L"Command line save"), SAVE_FILE_TYPE_NORMAL);
+			DEBUG_LOG(("Command line save to '%s' at frame %d returned %d", saveName.str(), m_frame, (Int)saveResult.saveCode));
+			TheWritableGlobalData->m_saveAtFrame = 0;
+			TheGameEngine->setExitCode(saveResult.saveCode == SC_OK ? 0 : 1);
+			TheGameEngine->setQuitting(TRUE);
+			return;
+		}
+	}
+#endif
 
 	// update (execute) scripts
 	{
@@ -3774,6 +3789,12 @@ void GameLogic::update()
 	Bool isMPGameOrReplay = (TheRecorder && TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
 	Bool isSoloGameOrReplay = (TheRecorder && !TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
 	Bool generateForMP = (isMPGameOrReplay && (m_frame % TheGameInfo->getCRCInterval()) == 0); CRC_DUMP_EVERY_FRAME(this, isMPGameOrReplay || isSoloGameOrReplay)
+#if RETAIL_COMPATIBLE_CRC
+	// TheSuperHackers @info The local player of a network game only goes in game on logic frame 1.
+	// Retail clients therefore never sent the CRC of logic frame 0, and their replays do not contain it.
+	if (generateForMP && m_frame == 0 && rts::isMultiplayerGame(TheRecorder->getGameMode()))
+		generateForMP = FALSE;
+#endif
 #ifdef DEBUG_CRC
 	Bool generateForSolo = isSoloGameOrReplay && ((m_frame && (m_frame%100 == 0)) ||
 		(getFrame() >= TheCRCFirstFrameToLog && getFrame() < TheCRCLastFrameToLog && ((m_frame % REPLAY_CRC_INTERVAL) == 0)));

@@ -30,8 +30,6 @@
  *                                                                                             *
  *                    $Revision:: 2                                                           $*
  *                                                                                             *
- *---------------------------------------------------------------------------------------------*
- * Functions:                                                                                  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 //
 // MBL Update for CNC3 INCURSION - 10.23.2002 - Expanded param handling, Added STOP command
@@ -491,7 +489,6 @@ AnimatedSoundMgrClass::Trigger_Sound
 
 	float retval = old_frame;
 
-#ifndef W3D_MAX4
 	//
 	//	Lookup the sound list for this animation
 	//
@@ -547,7 +544,6 @@ AnimatedSoundMgrClass::Trigger_Sound
 
 		//retval = true;
 	}
-#endif
 
 	return retval;
 }

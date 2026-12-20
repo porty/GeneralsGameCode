@@ -75,18 +75,6 @@
 // skip frames while it is minimized).
 HWND ApplicationHWnd = nullptr;
 
-// Win32OSDisplay.cpp's: keeps the display awake during a long load.
-void OSDisplaySetBusyState(Bool busyDisplay, Bool busySystem)
-{
-	if (SDL_WasInit(SDL_INIT_VIDEO))
-	{
-		if (busyDisplay)
-			SDL_DisableScreenSaver();
-		else
-			SDL_EnableScreenSaver();
-	}
-}
-
 namespace
 {
 
@@ -174,6 +162,18 @@ public:
 		bindInput();
 		w3dnative::pumpEvents();
 	}
+	/// Win32GameEngine's SetThreadExecutionState: SDL's screen saver off while
+	/// a game runs.
+	virtual void setBusyState(Bool busyDisplay, Bool busySystem) override
+	{
+		if (SDL_WasInit(SDL_INIT_VIDEO))
+		{
+			if (busyDisplay)
+				SDL_DisableScreenSaver();
+			else
+				SDL_EnableScreenSaver();
+		}
+	}
 
 protected:
 	virtual GameLogic *createGameLogic() override { return NEW W3DGameLogic; }
@@ -189,8 +189,6 @@ protected:
 			return NEW RadarDummy;
 		return NEW W3DRadar;
 	}
-	// No embedded browser natively (W3DWebBrowser is COM/ATL).
-	virtual WebBrowser *createWebBrowser() override { return nullptr; }
 	// The device-free audio manager; with RTS_NATIVE_AUDIO=openal, in a build
 	// with the platform layer's OpenAL Soft device, that one (-noaudio, as
 	// Win32GameEngine's dummy, keeps the device-free one).

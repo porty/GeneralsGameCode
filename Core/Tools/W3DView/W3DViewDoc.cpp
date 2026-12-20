@@ -61,6 +61,8 @@
 #include "WW3D2/soundrobj.h"
 #include "WW3D2/dazzle.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 #ifdef RTS_DEBUG
 #define new DEBUG_NEW
@@ -1135,9 +1137,9 @@ CW3DViewDoc::GenerateLOD
 				if (Is_Model_Part_of_LOD (pszItemName, pszLODBaseName, type)) {
 					lod_count ++;
 					if (type == TYPE_COMMANDO) {
-						iStartingIndex = min (iStartingIndex, ::atoi (&pszItemName[::lstrlen (pszItemName)-1]));
+						iStartingIndex = std::min (::atoi (&pszItemName[::lstrlen (pszItemName)-1]), iStartingIndex);
 					} else {
-						starting_char = min (starting_char, (char)::toupper (pszItemName[::lstrlen (pszItemName)-1]));
+						starting_char = std::min ((char)::toupper (pszItemName[::lstrlen (pszItemName)-1]), starting_char);
 					}
 				}
 			}
@@ -1446,11 +1448,7 @@ CW3DViewDoc::SaveSettings
             TCHAR szPath[MAX_PATH] = { 0 };
             ::GetCurrentDirectory (sizeof (szPath), szPath);
 
-            if (!isPathSeparator (szPath[::lstrlen (szPath)-1]))
-            {
-                // Ensure the path is directory delimited
-                strlcat(szPath, "\\", ARRAY_SIZE(szPath));
-            }
+            ensureTrailingSeparatorInPath (szPath, ARRAY_SIZE (szPath));
 
             // Prepend the filename with its new path
             stringCompleteFilename = CString (szPath) + stringCompleteFilename;

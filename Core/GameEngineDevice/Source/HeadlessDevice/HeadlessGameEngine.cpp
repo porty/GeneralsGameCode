@@ -330,7 +330,6 @@ ArchiveFileSystem *GameEngine::createArchiveFileSystem() { return NEW BIGFileSys
 ThingFactory *GameEngine::createThingFactory() { return NEW ThingFactory; }
 ::FunctionLexicon *GameEngine::createFunctionLexicon() { return NEW headless::FunctionLexicon; }
 Radar *GameEngine::createRadar(Bool dummy) { return NEW RadarDummy; }
-WebBrowser *GameEngine::createWebBrowser() { return nullptr; }
 ParticleSystemManager* GameEngine::createParticleSystemManager(Bool dummy) { return NEW ParticleSystemManagerDummy; }
 AudioManager *GameEngine::createAudioManager(Bool dummy) { return NEW AudioManagerDummy; }
 

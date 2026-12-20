@@ -32,7 +32,6 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <windows.h>
-#include "debug/debug.h"
 #include <stdlib.h>
 #include <crtdbg.h>
 #include <eh.h>
@@ -41,6 +40,7 @@
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "WinMain.h"
+#include "Common/AudioSettings.h"
 #include "Common/CommandLine.h"
 #include "Common/CriticalSection.h"
 #include "Common/GlobalData.h"
@@ -491,7 +491,7 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 
 				if( active == WA_INACTIVE )
 				{
-					if (TheAudio)
+					if (TheAudio && !TheAudio->getAudioSettings()->m_playAudioInBackground)
 						TheAudio->muteAudio(AudioManager::MuteAudioReason_WindowFocus);
 				}
 				else
@@ -797,12 +797,7 @@ static LONG WINAPI UnHandledExceptionFilter( struct _EXCEPTION_POINTERS* e_info 
 Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 {
-  Debug::Initialize();
 	Int exitcode = 1;
-
-#ifdef RTS_PROFILE_LEGACY
-  Profile::StartRange("init");
-#endif
 
 	try {
 
@@ -842,7 +837,7 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
 
 // Force "splash image" to be loaded from a file, not a resource so same exe can be used in different localizations.
-#if defined(RTS_DEBUG) || defined RTS_PROFILE_LEGACY
+#if defined(RTS_DEBUG)
 
 			// check both localized directory and root dir
 		char filePath[_MAX_PATH];

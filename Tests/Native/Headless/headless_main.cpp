@@ -68,7 +68,7 @@
 #include "GameClient/Water.h"
 #include "Common/version.h"
 #include "Common/file.h"
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 
 #include <cmath>
 #include <cstdio>

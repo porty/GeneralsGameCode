@@ -1,8 +1,5 @@
-#include "profile/profile.h"
-#include "debug/debug.h"
-#include <chrono>
+#include "rtsdebug/debug.h"
 #include <cstring>
-#include <thread>
 #include <fstream>
 #include <sstream>
 #include <limits>
@@ -11,12 +8,12 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
-// Startup must find the profile group registered in another translation unit.
+// Startup runs these where there is no default.dbgcmd.
 static bool defaultCommandsUsed = false;
 const char *DebugGetDefaultCommands()
 {
     defaultCommandsUsed = true;
-    return "profile.add + native-frame";
+    return "debug.add l + default-test";
 }
 
 static bool contains(const char *file, const std::string &text)
@@ -50,7 +47,7 @@ int main(int argc, char **argv)
     const bool fromFile = argc > 1 && std::strcmp(argv[1], "--dbgcmd") == 0;
     if (fromFile) {
         std::ofstream commands("default.dbgcmd");
-        commands << "profile.add + native-frame\n";
+        commands << "debug.add l + default-test\n";
         REQUIRE(commands.good());
     }
     Debug::Initialize();
@@ -91,37 +88,6 @@ int main(int argc, char **argv)
     DebugStackwalk::Signature::GetSymbol(trace.GetAddress(0),symbol,sizeof(symbol));
     REQUIRE(symbol[0]);
 
-    auto count=ProfileHighLevel::AddProfile("native.count","test counter","items",6);
-    count.Increment(7);
-    count.Increment(5);
-    REQUIRE(std::strtod(count.GetTotalValue(),nullptr)==12);
-    Debug::Command("debug.io con add");
-    Profile::StartRange("native-frame");
-    count.Increment(3);
-    Profile::StopRange("native-frame");
-    REQUIRE(Profile::GetFrameCount()==1);
-    REQUIRE(std::strtod(count.GetValue(0),nullptr)==3);
-    Profile::AppendRange("native-frame");
-    count.Increment(4);
-    Profile::StopRange("native-frame");
-    REQUIRE(Profile::GetFrameCount()==1);
-    REQUIRE(std::strtod(count.GetValue(0),nullptr)==7);
-    const auto start=std::chrono::steady_clock::now();
-    {
-        ProfileHighLevel::Block block("native.elapsed");
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    }
-    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-    ProfileHighLevel::Id time;
-    REQUIRE(ProfileHighLevel::FindProfile("native.elapsed",time));
-    // Legacy Block exposes seconds scaled by 10^4 (including its legacy label).
-    const double measured=std::strtod(time.GetTotalValue(),nullptr)/10000.0;
-    REQUIRE(measured>=0.020 && measured<=elapsed+0.005);
-    REQUIRE(Profile::GetClockCyclesPerSecond()==1000000000LL);
-    Debug::Command("profile.caller +");
-    ProfileFuncLevel::Thread thread;
-    REQUIRE(!ProfileFuncLevel::EnumThreads(0,thread));
-
     // Fatal diagnostics must exit, and flush even bounded/ring log output.
     const pid_t child=fork();
     REQUIRE(child>=0);
@@ -136,8 +102,8 @@ int main(int argc, char **argv)
     REQUIRE(waitpid(child,&status,0)==child);
     REQUIRE(WIFEXITED(status) && WEXITSTATUS(status)==1);
     REQUIRE(contains("fatal.log","fatal-native-marker"));
-    puts("Native logging, ring buffer, stack addresses, profiling and fatal-output checks passed");
-    // Keep output for inspection; shutdown writes profile-high.csv here.
+    puts("Native logging, ring buffer, stack addresses and fatal-output checks passed");
+    // Keep output for inspection; the logs are here.
     printf("Test output: %s\n",directory);
     return 0;
 }

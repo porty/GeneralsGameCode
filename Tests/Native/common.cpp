@@ -1,5 +1,5 @@
 #include "Lib/Debug.h"
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 #include <Utility/assert_policy.h>
 #include <cstdio>
 #include <cstdlib>

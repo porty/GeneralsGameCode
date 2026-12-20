@@ -13,8 +13,7 @@
 #    (Tests/Native/Reference/x87/x87math.c, linked into the game executables);
 #  - -fexcess-precision=fast (float constants not in long double), -msse2 for
 #    the C sources (GameMath's intrinsics);
-#  - the link inside --start-group/--end-group, ws2_32, and stubs for three
-#    device symbols a headless replay never calls.
+#  - the link inside --start-group/--end-group, ws2_32.
 # A stub d3dx8d.dll for Wine is built from Tests/Native/Reference/x87/d3dx8stub.c.
 option(RTS_REFERENCE_X87 "MinGW i686 only: build the x87 reference for CRC comparisons" OFF)
 
@@ -28,6 +27,5 @@ if(RTS_REFERENCE_X87)
     set(CMAKE_CXX_LINK_EXECUTABLE
         "<CMAKE_CXX_COMPILER> <FLAGS> <CMAKE_CXX_LINK_FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> -Wl,--start-group <LINK_LIBRARIES> -Wl,--end-group")
     set(RTS_REFERENCE_X87_SOURCES
-        ${CMAKE_SOURCE_DIR}/Tests/Native/Reference/x87/x87math.c
-        ${CMAKE_SOURCE_DIR}/Tests/Native/Reference/x87/stubs.cpp)
+        ${CMAKE_SOURCE_DIR}/Tests/Native/Reference/x87/x87math.c)
 endif()

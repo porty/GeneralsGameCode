@@ -16,7 +16,7 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 #include "internal.h"
 #include "internal_io.h"
 #include <new>

@@ -18,7 +18,6 @@
 
 
 #include <Utility/iostream_adapter.h>
-#include "debug/debug.h"
 
 #include <signal.h>
 #ifdef _WIN32
@@ -77,7 +76,6 @@ void DisplayHelp(const char *prog)
 
 int main(int argc, char **argv)
 {
-  Debug::Initialize();
 	ConfigFile config;
 	FILE*	conf;
 

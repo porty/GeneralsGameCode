@@ -30,41 +30,6 @@
  *																			*
  *                   Last Update : October 15, 2001  [MML]					*
  *																			*
- *--------------------------------------------------------------------------*
- * Functions:																*
- *		WinMain																*
- *		Main::MessageLoop													*
- *		MainWindow::Register												*
- *		MainWindow::MainWindow												*
- *		MainWindow::Window_Proc												*
- *		MainWindow::Is_Product_Registered									*
- *		MainWindow::Run_Explorer											*
- *		MainWindow::Run_Game												*
- *		MainWindow::Run_Setup												*
- *		MainWindow::Run_New_Account											*
- *		MainWindow::Run_Register											*
- *		MainWindow::Run_Auto_Update											*
- *		MainWindow::Run_Uninstall											*
- *		MainWindow::Create_Buttons											*
- *		Wnd_Proc															*
- *		Dialog_Box_Proc														*
- *		Stop_Sound_Playing													*
- *		Options																*
- *		Valid_Environment													*
- *		LoadResourceBitmap													*
- *		CreateDIBPalette													*
- *		LoadResourceButton													*
- *		Cant_Find_MessageBox												*
- *		Error_Message														*
- *		Path_Add_Back_Slash													*
- *		Path_Remove_Back_Slash												*
- *		PlugInProductName													*
- *		Fix_Single_Ampersands												*
- *		Fix_Double_Ampersands												*
- *		LaunchObjectClass::LaunchObjectClass								*
- *		LaunchObjectClass::SetPath											*
- *		LaunchObjectClass::SetArgs											*
- *		LaunchObjectClass::Launch											*
  *--------------------------------------------------------------------------*/
 
 
@@ -122,6 +87,8 @@
 #include "Win32Device/Common/Win32LocalFileSystem.h"
 #include "Common/BIGFileSystem.h"
 #endif
+
+#include <Utility/algorithm_adapter.h>
 
 //-----------------------------------------------------------------------------
 //  DEFINES
@@ -2893,10 +2860,10 @@ BOOL CALLBACK  Dialog_Box_Proc( HWND window_handle, UINT message, WPARAM w_param
 
 				for( j = 0; j < NUM_BUTTONS; j++ ) {
 					if ( ButtonList[j] != nullptr ) {
-						buttons_rect.left	= __min( ButtonSizes[j].left							, buttons_rect.left	 );
-						buttons_rect.top  	= __min( ButtonSizes[j].top								, buttons_rect.top 	 );
-						buttons_rect.right	= __max( ButtonSizes[j].left + ButtonSizes[j].right		, buttons_rect.right  );
-						buttons_rect.bottom	= __max( ButtonSizes[j].top  + ButtonSizes[j].bottom	, buttons_rect.bottom );
+						buttons_rect.left	= std::min( buttons_rect.left, ButtonSizes[j].left );
+						buttons_rect.top  	= std::min( buttons_rect.top, ButtonSizes[j].top );
+						buttons_rect.right	= std::max( buttons_rect.right, ButtonSizes[j].left + ButtonSizes[j].right );
+						buttons_rect.bottom	= std::max( buttons_rect.bottom, ButtonSizes[j].top  + ButtonSizes[j].bottom );
 					}
 				}
 
@@ -5109,19 +5076,6 @@ void Cant_Find_MessageBox ( HINSTANCE hInstance, const char *szPath )
 
 }
 
-
-/******************************************************************************
- * Error_Message --
- *
- * INPUT:
- *
- * OUTPUT:
- *
- * WARNINGS:   none
- *
- * HISTORY:
- *   08/14/1998 MML : Created.
- *============================================================================*/
 
 void Error_Message ( HINSTANCE hInstance, const char * title, const char * string, const char *path )
 {

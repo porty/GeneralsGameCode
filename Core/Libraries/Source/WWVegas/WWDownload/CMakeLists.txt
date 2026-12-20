@@ -19,3 +19,9 @@ target_sources(corei_wwdownload INTERFACE ${WWDOWNLOAD_SRC})
 target_link_libraries(corei_wwdownload INTERFACE
     core_wwcommon
 )
+
+if(WIN32 OR "${CMAKE_SYSTEM}" MATCHES "Windows")
+    target_link_libraries(corei_wwdownload INTERFACE
+        ws2_32
+    )
+endif()

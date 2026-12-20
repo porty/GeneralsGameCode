@@ -28,7 +28,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #define STRICT
 #include <windows.h>
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 #include <malloc.h>
 
 // Note: This implementation is quick'n'ugly. I've developed this

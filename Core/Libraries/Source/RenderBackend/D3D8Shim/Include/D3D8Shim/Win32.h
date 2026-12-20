@@ -240,8 +240,6 @@ interface IUnknown
 };
 typedef IUnknown *LPUNKNOWN;
 DEFINE_GUID(IID_IUnknown, 0x00000000, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-interface IDispatch;	// OLE automation: only named (dx8webbrowser.h's callback signature)
-typedef IDispatch *LPDISPATCH;
 
 // ---------------------------------------------------------------------------
 // Dynamic libraries. The renderer loads D3D8.DLL and looks up Direct3DCreate8

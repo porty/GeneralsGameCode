@@ -236,7 +236,7 @@ bool loadSafely(const std::string &path, const std::vector<uint8_t> &file, long 
 	} b;
 	std::memset(&b, 0x5A, sizeof(b));
 	Targa t;
-	t.SetPalette(b.palette);
+	t.SetPalette(b.palette, sizeof(b.palette));
 	error = t.Load(path.c_str(), TGAF_IMAGE, false);
 	bool ok = true;
 	for (char c : b.before)

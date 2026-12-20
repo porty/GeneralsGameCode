@@ -285,6 +285,10 @@ void GameLogic::clearGameData( Bool showScoreScreen )
 		destroyQuitMenu();
 	}
 
+#if defined(RTS_DEBUG)
+	const Bool commandLineSavePending = showScoreScreen && TheGlobalData->m_saveAtFrame > 0 && isInInteractiveGame();
+#endif
+
 	TheGameEngine->reset();
 	setGameMode(GAME_NONE);
 //	m_background->bringForward();
@@ -296,6 +300,15 @@ void GameLogic::clearGameData( Bool showScoreScreen )
 		TheGameEngine->setQuitting(TRUE);
 		m_quitToDesktopAfterMatch = FALSE;
 	}
+
+#if defined(RTS_DEBUG)
+	// TheSuperHackers @feature bobtista 17/12/2026 Quit when the game ends before the command line save frame, so unattended runs do not wait in the shell.
+	if (commandLineSavePending)
+	{
+		DEBUG_LOG(("Game ended before command line save at frame %d", TheGlobalData->m_saveAtFrame));
+		TheGameEngine->setQuitting(TRUE);
+	}
+#endif
 
 	HideControlBar();
 	closeWindows();
@@ -419,7 +432,7 @@ void GameLogic::logicMessageDispatcher( GameMessage *msg, void *userData )
 		commandName = " (CRC message!)";
 	}
 #if 0
-	if (commandName.isNotEmpty() /*&& msg->getType() != GameMessage::MSG_FRAME_TICK*/)
+	if (commandName.isNotEmpty())
 	{
 		DEBUG_LOG(("Frame %d: GameLogic::logicMessageDispatcher() saw a %s from player %d (%ls)", getFrame(), commandName.str(),
 			msgPlayer->getPlayerIndex(), msgPlayer->getPlayerDisplayName().str()));

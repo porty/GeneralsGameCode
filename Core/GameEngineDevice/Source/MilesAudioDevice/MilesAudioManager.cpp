@@ -1053,6 +1053,11 @@ void MilesAudioManager::releaseMilesHandles( PlayingAudio *playing )
 				AIL_register_stream_callback(playing->m_stream, nullptr);
 				AIL_close_stream(playing->m_stream);
 				playing->m_stream = nullptr;
+				// TheSuperHackers @bugfix arcticdolphin 25/10/2026 The speech lock ends when the stream that set it is released.
+				if (playing->m_audioEventRTS->getAudioEventInfo()->m_soundType == AT_Streaming
+					&& playing->m_audioEventRTS->getUninterruptible()) {
+					setDisallowSpeech(FALSE);
+				}
 			}
 			break;
 		}
@@ -1533,10 +1538,6 @@ void MilesAudioManager::notifyOfAudioCompletion( UnsignedInt handle, UnsignedInt
 	if (!playing) {
 		DEBUG_CRASH(("Audio has completed playing, but we can't seem to find it. - jkmcd"));
 		return;
-	}
-
-	if (getDisallowSpeech() && playing->m_audioEventRTS->getAudioEventInfo()->m_soundType == AT_Streaming) {
-		setDisallowSpeech(FALSE);
 	}
 
 	if (playing->m_audioEventRTS->getAudioEventInfo()->m_control & AC_LOOP) {
@@ -2348,7 +2349,8 @@ void MilesAudioManager::processPlayingList()
 			}
 			else
 			{
-				Real volForConsideration = getEffectiveVolume(playing->m_audioEventRTS.Peek());
+				const Real effectiveVolume = getEffectiveVolume(playing->m_audioEventRTS.Peek());
+				Real volForConsideration = effectiveVolume;
 				volForConsideration /= (m_sound3DVolume > 0.0f ? m_soundVolume : 1.0f);
 				Bool playAnyways = BitIsSet( playing->m_audioEventRTS->getAudioEventInfo()->m_type, ST_GLOBAL) ||
 					playing->m_audioEventRTS->getAudioEventInfo()->m_priority == AP_CRITICAL;
@@ -2363,6 +2365,8 @@ void MilesAudioManager::processPlayingList()
 					Real z = pos->z;
 					DEBUG_ASSERTCRASH(playing->m_3DSample, ("3D Sample is not expected to be null"));
 					AIL_set_3D_position( playing->m_3DSample, x, y, z );
+					// TheSuperHackers @bugfix arcticdolphin 13/10/2026 Apply the range volume fade every frame, not only when the sound starts.
+					AIL_set_3D_sample_volume(playing->m_3DSample, effectiveVolume);
 				}
 			}
 		}

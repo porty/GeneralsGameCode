@@ -172,8 +172,6 @@ rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-keycolor)
 rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-offsets)
 rts_shadow_append(wwlib TARGA.h wwlib-targa)
 rts_shadow_dir(wwmath "${rts_wwvegas}/WWMath" "${rts_shadow_root}/core/WWMath")
-rts_shadow_patch(wwmath wwmath.h 1 wwmath-valid-float)
-rts_shadow_patch(wwmath wwmath.h 1 wwmath-valid-double)
 rts_shadow_append(wwmath wwmath.h wwmath)
 # The C runtime's acos, asin and pow as the VC6 build gets them (batch 44,
 # Lib/VC6CrtMath.h): WWMath::Pow / Powf here, ACos / ASin in Lib/Trig.cpp.
@@ -1329,13 +1327,6 @@ rts_shadow_dir(core_clientinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include
 rts_shadow_patch(core_clientinclude ParticleSys.h 1 particlesys-h-control)
 # GameLogicDispatch.cpp: a start left pending by a replay cut short.
 rts_shadow_patch(core_logicsystem GameLogicDispatch.cpp 1 gamelogicdispatch-pending-start)
-# TARGA.cpp: a map's preview: its colors went past the caller's palette on
-# the stack, its runs past the image.
-rts_shadow_patch(wwlib TARGA.cpp 1 targa-palette)
-rts_shadow_patch(wwlib TARGA.cpp 1 targa-palette-alloc)
-rts_shadow_patch(wwlib TARGA.cpp 1 targa-image-size)
-rts_shadow_patch(wwlib TARGA.cpp 1 targa-run)
-rts_shadow_patch(wwlib TARGA.cpp 1 targa-raw)
 rts_shadow_patch(gamememory XferLoad.cpp 1 xferload-block-size)
 # CaveSystem.cpp, CaveContain.cpp: a cave's index, up to which a vector
 # grows.
@@ -1362,12 +1353,8 @@ foreach(game zh generals)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 3 datachunk-read-length)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-ascii)
  rts_shadow_patch(${rts_shadow_datachunk} DataChunk.cpp 1 datachunk-read-unicode)
- # Scripts.cpp: parameter counts and the kind-of index; Generals did not
- # compare them with the templates' (Zero Hour does).
+ # Scripts.cpp: what a damaged script leaves is freed.
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-include)
- rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-parms)
- rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-condition-ver2)
- rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-kindof-index)
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-hold)
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-parameter-done)
  rts_shadow_patch(${game}_scriptengine Scripts.cpp 1 scripts-script-hold)
@@ -1486,7 +1473,6 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-index)
  rts_shadow_patch(${game}_contain CaveContain.cpp 1 cavecontain-load-index)
 endforeach()
-rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-parms)
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-hold)
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-action-done)
 rts_shadow_patch(zh_scriptengine Scripts.cpp 1 scripts-condition-mismatch)
@@ -1497,6 +1483,11 @@ rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-counters)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-flags)
 rts_shadow_patch(zh_scriptengine ScriptEngine.cpp 1 scriptengine-load-attack)
 rts_shadow_patch(zh_scriptengine ScriptActions.cpp 1 scriptactions-shake-no-waypoint)
+# Generals' parameter counts and kind-of index; Zero Hour's are upstream's
+# own checks since #3578.
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-condition-parms)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-condition-ver2)
+rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-kindof-index)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 2 scripts-action-parms-generals)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 2 scripts-action-hold-generals)
 rts_shadow_patch(generals_scriptengine Scripts.cpp 1 scripts-action-done-generals)

@@ -22,7 +22,6 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <windows.h>
-#include "debug/debug.h"
 #include <lmcons.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -94,7 +93,6 @@ int APIENTRY WinMain(HINSTANCE hInstance,
                      LPSTR     lpCmdLine,
                      int       nCmdShow)
 {
-  Debug::Initialize();
 	/*
 	** Convert WinMain arguments to simple main argc and argv
 	*/

@@ -52,20 +52,17 @@ target_compile_features(rts_d3d8_shim PUBLIC cxx_std_17)
 # the targets' own), so <windows.h>, <d3d8.h>, <d3dx8*.h>, <ddraw.h> and the
 # other headers listed in Include/ resolve to the shim's.
 #
-# Two of the renderer's units are left out natively (docs/renderer-backend-
-# design.md, section 9, says why and what replaces them): soundrobj.cpp plays
-# sounds through WWAudio, which is the Miles SDK's (natively: the OpenAL audio
-# device's, a later step; nothing the renderer links names its class), and
-# dx8webbrowser.cpp embeds Internet Explorer through COM (comutil.h, comip.h,
-# the EABrowserEngine type library); natively there is no browser, as in the
-# device layer (W3DWebBrowser): WW3D2Native/DX8WebBrowser.cpp answers its
-# calls. animatedsoundmgr.cpp (batch 33 left it out too) compiles natively
-# against empty WWAudio headers (WW3D2Native.cmake).
+# One of the renderer's units is left out natively (docs/renderer-backend-
+# design.md, section 9, says why): soundrobj.cpp plays sounds through WWAudio,
+# which is the Miles SDK's (natively: the OpenAL audio device's, a later step;
+# nothing the renderer links names its class). animatedsoundmgr.cpp (batch 33
+# left it out too) compiles natively against empty WWAudio headers
+# (WW3D2Native.cmake).
 # In debug builds (RTS_BUILD_OPTION_DEBUG) sphereobj.cpp is left out too: its
 # WWASSERT at line 1673 casts pointers to int, an error on 64-bit targets that
 # only builds with RTS_DEBUG compile (engine text, an upstream fix);
 # WW3D2Native/SphereLoaderDebug.cpp gives the asset manager its loader.
-set(rts_d3d8_shim_excluded soundrobj.cpp dx8webbrowser.cpp)
+set(rts_d3d8_shim_excluded soundrobj.cpp)
 if(RTS_BUILD_OPTION_DEBUG)
  list(APPEND rts_d3d8_shim_excluded sphereobj.cpp)
 endif()
@@ -114,14 +111,14 @@ cmake_language(EVAL CODE
  "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL rts_d3d8_shim_attach_renderer [[${rts_d3d8_shim_root}]])")
 
 # The W3D device libraries (z_gameenginedevice, g_gameenginedevice), batch 37:
-# the shim's include directory first, the seven units that need Win32
-# messages, DirectInput, COM/ATL or Miles left out (Tests/Native/Data/
+# the shim's include directory first, the units that need Win32 messages,
+# DirectInput or Miles left out (Tests/Native/Data/
 # w3d_device_expected.txt says why; natively the SDL3, OpenAL and Std devices
 # do their jobs), and W3DMouse, which compiles but derives from Win32Mouse
 # (W3DGameClient.h's native shadow creates the SDL3 mouse instead). Not part of a native build's default link either: the native
 # W3D client test links them (Tests/Native/w3d_display.cmake).
-set(RTS_D3D8_SHIM_DEVICE_EXCLUDED W3DWebBrowser.cpp MilesAudioManager.cpp Win32GameEngine.cpp Win32LocalFileSystem.cpp
- Win32OSDisplay.cpp Win32DIKeyboard.cpp Win32Mouse.cpp W3DMouse.cpp
+set(RTS_D3D8_SHIM_DEVICE_EXCLUDED MilesAudioManager.cpp Win32GameEngine.cpp Win32LocalFileSystem.cpp
+ Win32DIKeyboard.cpp Win32Mouse.cpp W3DMouse.cpp
  CACHE INTERNAL "z_gameenginedevice / g_gameenginedevice units not compiled natively")
 function(rts_d3d8_shim_attach_device root)
  foreach(target z_gameenginedevice g_gameenginedevice)

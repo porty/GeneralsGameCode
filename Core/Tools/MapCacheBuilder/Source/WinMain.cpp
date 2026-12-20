@@ -39,7 +39,6 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <windows.h>
-#include "debug/debug.h"
 #include <stdlib.h>
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
@@ -150,7 +149,6 @@ const Char *g_csfFile = "data\\%s\\Generals.csf";
 Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 {
-  Debug::Initialize();
 
 	// initialize the memory manager early
 	initMemoryManager();

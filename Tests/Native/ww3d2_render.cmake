@@ -35,7 +35,7 @@ function(rts_add_ww3d2_render game renderer engine_target engine_archive game_di
  add_executable(native_ww3d2_link_${game}_test ww3d2_link.cpp)
  rts_native_like_renderer(native_ww3d2_link_${game}_test ${renderer})
  target_link_libraries(native_ww3d2_link_${game}_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${renderer}>" rts_d3d8_shim
-  core_wwstub core_wwlib core_wwmath core_wwdebug core_libraries core_debug core_profile_legacy core_compression)
+  core_wwstub core_wwlib core_wwmath core_wwdebug core_libraries core_debug core_compression)
  # Run inside its scratch directory: debug builds write WW3D2's asset_report.txt
  # (AssetStatusClass, at exit) to the working directory.
  add_test(NAME native_ww3d2_link_${game} COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && cd \"$1\" && exec \"$0\" \"$1\""
@@ -128,7 +128,7 @@ add_executable(native_ww3d2_registry_test ww3d2_registry.cpp
  ${PROJECT_SOURCE_DIR}/Core/Libraries/Source/RenderBackend/WW3D2Native/Registry.cpp)
 rts_native_like_renderer(native_ww3d2_registry_test ${rts_registry_renderer})
 target_link_libraries(native_ww3d2_registry_test PRIVATE core_wwstub core_wwlib core_wwdebug core_libraries core_debug
- core_profile_legacy core_compression)
+ core_compression)
 add_test(NAME native_ww3d2_registry COMMAND sh -c "rm -rf \"$1\" && mkdir -p \"$1\" && exec \"$0\" \"$1\""
  $<TARGET_FILE:native_ww3d2_registry_test> ${CMAKE_CURRENT_BINARY_DIR}/ww3d2_registry)
 set_tests_properties(native_ww3d2_registry PROPERTIES TIMEOUT 300 ENVIRONMENT "${rts_ww3d2_ubsan}"

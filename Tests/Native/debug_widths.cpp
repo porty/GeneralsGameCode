@@ -1,4 +1,4 @@
-#include "debug/debug.h"
+#include "rtsdebug/debug.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

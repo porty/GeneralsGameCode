@@ -127,6 +127,7 @@
 extern Int NET_CRC_INTERVAL;
 extern Int REPLAY_CRC_INTERVAL;
 extern Bool TheDebugIgnoreSyncErrors;
+extern Bool TheDebugIgnoreReplaySyncErrors;
 
 // The native CRC word dump's hooks in GameLogic::getCRC and Recorder.cpp
 // (Common/CRCWordDump.h, batch 25). Windows builds do not include that header

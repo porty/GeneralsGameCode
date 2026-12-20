@@ -19,6 +19,9 @@
 
 #include <stddef.h>
 
-// Shared project wide-character type, currently using the native representation.
-// Changing it also requires adapting wide literals, character traits, and CRT/platform APIs.
+// Shared project wide-character type, a UTF-16 code unit on Windows. It matches ICU's UChar there.
+// Windows keeps wchar_t, which is 16-bit there, so wide literals and Win32 APIs work unchanged.
+// The native (Linux, macOS) engine keeps wchar_t too, a 32-bit codepoint there: its wide literals
+// and the C library's wide functions need it, and what leaves the process is UTF-16
+// (Common/WideCharWire.h). Upstream's char16_t (#3732) has never been compiled with the engine.
 typedef wchar_t unichar;

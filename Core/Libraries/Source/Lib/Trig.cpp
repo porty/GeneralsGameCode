@@ -33,7 +33,7 @@
 #include "Lib/trig.h"
 
 #if USE_DETERMINISTIC_MATH
-#include "gmath.h"
+#include <gmath.h>
 #endif
 
 // Native builds compute the float functions through the double ones, as VC6's

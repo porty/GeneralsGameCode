@@ -17,7 +17,6 @@
 */
 
 #include <string>
-#include "debug/debug.h"
 #include <Utility/stdio_adapter.h>
 #include <cstdarg>
 #include "Compression.h"
@@ -52,7 +51,6 @@ void dumpHelp(const char *exe)
 
 int main(int argc, char **argv)
 {
-  Debug::Initialize();
 	std::string inFile;
 	std::string outFile;
 	CompressionType compressType = CompressionManager::getPreferredCompression();

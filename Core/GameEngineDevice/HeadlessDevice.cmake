@@ -60,9 +60,9 @@ function(rts_add_headless_device target engine game)
   ${root}/Core/Libraries/Source/WWVegas/WW3D2/w3dexclusionlist.cpp
   ${root}/${game}/Code/Libraries/Source/WWVegas/WW3D2/htreemgr.cpp
   ${root}/${game}/Code/Libraries/Source/WWVegas/WW3D2/hanimmgr.cpp
-  ${root}/${game}/Code/Libraries/Source/WWVegas/WW3D2/hrawanim.cpp
-  ${root}/${game}/Code/Libraries/Source/WWVegas/WW3D2/hmorphanim.cpp
-  ${root}/${game}/Code/Libraries/Source/WWVegas/WW3D2/motchan.cpp
+  ${root}/Core/Libraries/Source/WWVegas/WW3D2/hrawanim.cpp
+  ${root}/Core/Libraries/Source/WWVegas/WW3D2/hmorphanim.cpp
+  ${root}/Core/Libraries/Source/WWVegas/WW3D2/motchan.cpp
   ${root}/${game}/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DFileSystem.cpp)
  rts_headless_like_engine(${target} ${engine})
  target_include_directories(${target} PRIVATE

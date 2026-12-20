@@ -44,7 +44,7 @@
 #include "GameNetwork/LANAPI.h"						// for testing packet size
 #include "GameNetwork/LANAPICallbacks.h"	// for testing packet size
 #include "WWLib/strtok_r.h"
-#include "WWLib/utf8.h"
+#include "ICU/utf8.h"
 
 
 
@@ -332,21 +332,6 @@ void GameInfo::reset()
 		if (m_slot[i])
 			m_slot[i]->reset();
 	}
-
-	m_preorderMask = 0;
-}
-
-Bool GameInfo::isPlayerPreorder(Int index)
-{
-	if (index >= 0 && index < MAX_SLOTS)
-		return ((m_preorderMask & (1 << index)) != 0);
-	return FALSE;
-}
-
-void GameInfo::markPlayerAsPreorder(Int index)
-{
-	if (index >= 0 && index < MAX_SLOTS)
-		m_preorderMask |= 1 << index;
 }
 
 
@@ -386,13 +371,10 @@ Int GameInfo::getMaxPlayers() const
 	if (!TheMapCache)
 		return -1;
 
-	AsciiString lowerMap = m_mapName;
-	lowerMap.toLower();
-	MapCache::iterator it = TheMapCache->find(lowerMap);
-	if (it == TheMapCache->end())
+	const MapMetaData *mapData = TheMapCache->findMap(m_mapName);
+	if (mapData == nullptr)
 		return -1;
-	MapMetaData data = it->second;
-	return data.m_numPlayers;
+	return mapData->m_numPlayers;
 }
 
 void GameInfo::enterGame()
@@ -629,11 +611,9 @@ void GameInfo::setMapCRC( UnsignedInt mapCRC )
 	if (m_inGame && getLocalSlotNum() >= 0)
 	{
 		//TheMapCache->updateCache();
-		AsciiString lowerMap = m_mapName;
-		lowerMap.toLower();
 		//DEBUG_LOG(("GameInfo::setMapCRC - looking for map file \"%s\" in the map cache", lowerMap.str()));
-		std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(lowerMap);
-		if (it == TheMapCache->end())
+		const MapMetaData *mapData = TheMapCache->findMap(m_mapName);
+		if (mapData == nullptr)
 		{
 			/*
 			DEBUG_LOG(("GameInfo::setMapCRC - could not find map file."));
@@ -646,9 +626,9 @@ void GameInfo::setMapCRC( UnsignedInt mapCRC )
 			*/
 			getSlot(getLocalSlotNum())->setMapAvailability(false);
 		}
-		else if (m_mapCRC != it->second.m_CRC)
+		else if (m_mapCRC != mapData->m_CRC)
 		{
-			DEBUG_LOG(("GameInfo::setMapCRC - map CRC's do not match (%X/%X).", m_mapCRC, it->second.m_CRC));
+			DEBUG_LOG(("GameInfo::setMapCRC - map CRC's do not match (%X/%X).", m_mapCRC, mapData->m_CRC));
 			getSlot(getLocalSlotNum())->setMapAvailability(false);
 		}
 		else
@@ -669,15 +649,13 @@ void GameInfo::setMapSize( UnsignedInt mapSize )
 	if (m_inGame && getLocalSlotNum() >= 0)
 	{
 		//TheMapCache->updateCache();
-		AsciiString lowerMap = m_mapName;
-		lowerMap.toLower();
-		std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(lowerMap);
-		if (it == TheMapCache->end())
+		const MapMetaData *mapData = TheMapCache->findMap(m_mapName);
+		if (mapData == nullptr)
 		{
 			DEBUG_LOG(("GameInfo::setMapSize - could not find map file."));
 			getSlot(getLocalSlotNum())->setMapAvailability(false);
 		}
-		else if (m_mapCRC != it->second.m_CRC)
+		else if (m_mapCRC != mapData->m_CRC)
 		{
 			DEBUG_LOG(("GameInfo::setMapSize - map CRC's do not match."));
 			getSlot(getLocalSlotNum())->setMapAvailability(false);
@@ -1649,7 +1627,9 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
 	xfer->xferVersion( &version, currentVersion );
 
 
-	xfer->xferInt(&m_preorderMask);
+	// TheSuperHackers @info The preorder mask is no longer used, but remains in the save data for compatibility.
+	Int obsoletePreorderMask = 0;
+	xfer->xferInt(&obsoletePreorderMask);
 	xfer->xferInt(&m_crcInterval);
 	xfer->xferBool(&m_inGame);
 	xfer->xferBool(&m_inProgress);

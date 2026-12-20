@@ -45,7 +45,6 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <stdlib.h>
-#include "debug/debug.h"
 #include <windows.h>
 #include <commctrl.h>
 
@@ -181,7 +180,6 @@ Int APIENTRY WinMain(HINSTANCE hInstance,
                      LPSTR     lpCmdLine,
                      int       nCmdShow)
 {
-  Debug::Initialize();
 	MSG msg;
 	Int returnValue;
 	HACCEL hAccelTable;

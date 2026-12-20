@@ -30,8 +30,6 @@
  *                                                                                             *
  *                    $Revision:: 64                                                          $*
  *                                                                                             *
- *---------------------------------------------------------------------------------------------*
- * Functions:                                                                                  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #pragma once
@@ -74,7 +72,8 @@
 #endif
 
 #if USE_DETERMINISTIC_MATH
-#include "gmath.h"
+#include <gmath.h>
+#include <Utility/algorithm_adapter.h>
 #endif
 
 /*
@@ -1060,8 +1059,7 @@ WWINLINE double WWMath::Inverse_Lerp(double a, double b, float v)
 
 WWINLINE bool WWMath::Is_Valid_Float(float x)
 {
-	unsigned long * plong = (unsigned long *)(&x);
-	unsigned long exponent = ((*plong) & 0x7F800000) >> (32-9);
+	unsigned int exponent = (std::bit_cast<unsigned int>(x) & 0x7F800000) >> (32-9);
 
 	// if exponent is 0xFF, this is a NAN
 	if (exponent == 0xFF) {
@@ -1072,8 +1070,8 @@ WWINLINE bool WWMath::Is_Valid_Float(float x)
 
 WWINLINE bool WWMath::Is_Valid_Double(double x)
 {
-	unsigned long * plong = (unsigned long *)(&x) + 1;
-	unsigned long exponent = ((*plong) & 0x7FF00000) >> (32-12);
+	unsigned int high = (unsigned int)(std::bit_cast<unsigned __int64>(x) >> 32);
+	unsigned int exponent = (high & 0x7FF00000) >> (32-12);
 
 	// if exponent is 0x7FF, this is a NAN
 	if (exponent == 0x7FF) {
@@ -1201,7 +1199,7 @@ WWINLINE float WWMath::Normalize_Angle(float angle)
 WWINLINE float WWMath::Div_Safe(float dividend, float divisor, float epsilon)
 {
 #if USE_DETERMINISTIC_MATH
-	return dividend / max(divisor, epsilon);
+	return dividend / std::max(epsilon, divisor);
 #else
 	return dividend / divisor;
 #endif
@@ -1210,7 +1208,7 @@ WWINLINE float WWMath::Div_Safe(float dividend, float divisor, float epsilon)
 WWINLINE double WWMath::Div_Safe(double dividend, double divisor, double epsilon)
 {
 #if USE_DETERMINISTIC_MATH
-	return dividend / max(divisor, epsilon);
+	return dividend / std::max(epsilon, divisor);
 #else
 	return dividend / divisor;
 #endif

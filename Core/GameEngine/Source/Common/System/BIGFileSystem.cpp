@@ -47,6 +47,8 @@
 
 #include "Utility/endian_compat.h"
 
+#include <vector>
+
 
 static const char BIGFileIdentifier[] = { 'B', 'I', 'G', 'F' };
 
@@ -92,18 +94,24 @@ void BIGFileSystem::init() {
 
 	loadArchiveFilesFromDirectory("", "*.big");
 
+	// TheSuperHackers @feature CryoTheRenegade 17/10/2026 Load the -dataDir folders in the listed order.
+	// Files in the working directory take priority over those in any -dataDir folder, and earlier folders take priority over later ones.
+	if (TheGlobalData != nullptr)
+	{
+		const std::vector<AsciiString>& dataDirs = TheGlobalData->m_dataDirs;
+		for (std::vector<AsciiString>::const_iterator it = dataDirs.begin(); it != dataDirs.end(); ++it)
+		{
+			if (!loadArchiveFilesFromDirectory(*it, "*.big"))
+			{
+				DEBUG_LOG(("Data dir '%s' has no .big files. Skipping it.", it->str()));
+			}
+		}
+	}
+
 #if RTS_ZEROHOUR
     // load original Generals assets
     AsciiString installPath;
     GetStringFromGeneralsRegistry("", "InstallPath", installPath );
-#ifdef _WIN32
-    //@todo this will need to be ramped up to a crash for release
-    DEBUG_ASSERTCRASH(!installPath.isEmpty(), ("Be 1337! Go install Generals!"));
-#else
-    // Native builds have no registry, so the Generals install path is always unknown
-    // until a native install-root policy exists. Not finding it is expected here.
-    DEBUG_ASSERTLOG(!installPath.isEmpty(), ("BIGFileSystem::init - no Generals install path; base Generals archives not loaded"));
-#endif
     if (!installPath.isEmpty())
       loadArchiveFilesFromDirectory(installPath, "*.big");
 #endif
@@ -256,6 +264,18 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 			continue;
 		}
 #endif
+
+		// An archive that is already loaded is not opened again, which would replace and leak the loaded one.
+		// An overwrite still puts its files ahead of the files of the other archives.
+		ArchiveFileMap::iterator loaded = m_archiveFileMap.find(*it);
+		if (loaded != m_archiveFileMap.end()) {
+			if (overwrite) {
+				loadIntoDirectoryTree(loaded->second, TRUE);
+				actuallyAdded = TRUE;
+			}
+			it++;
+			continue;
+		}
 
 		ArchiveFile *archiveFile = openArchiveFile((*it).str());
 

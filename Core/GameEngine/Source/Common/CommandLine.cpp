@@ -43,10 +43,14 @@
 #include "GameClient/GameText.h"
 #include "GameNetwork/NetworkDefs.h"
 
+#include <errno.h>
+#include <limits.h>
+
 
 
 
 Bool TheDebugIgnoreSyncErrors = FALSE;
+Bool TheDebugIgnoreReplaySyncErrors = FALSE;
 extern Int DX8Wrapper_PreserveFPU;
 
 #ifdef DEBUG_CRC
@@ -482,6 +486,25 @@ Int parseSetCwd(char *args[], int num)
 	return 1;
 }
 
+Int parseDataDir(char* args[], int num)
+{
+	if (num > 1)
+	{
+		// An empty folder would load the game folder a second time.
+		AsciiString dataDir = args[1];
+		if (dataDir.isNotEmpty())
+		{
+			// The archive loader appends the file mask straight to the folder, so it needs the separator.
+			FileSystem::ensureTrailingPathSeparatorInPath(dataDir);
+			TheWritableGlobalData->m_dataDirs.push_back(dataDir);
+		}
+
+		return 2;
+	}
+
+	return 1;
+}
+
 Int parseXRes(char *args[], int num)
 {
 	if (num > 1)
@@ -698,6 +721,88 @@ Int parseDisplayDebug(char *args[], int)
 	return 1;
 }
 
+static Bool s_hasSaveTo = FALSE;
+
+static Bool isReservedSaveFilename(const char *filename)
+{
+	const char *reservedNames[] = {
+		"CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+	};
+	// Windows reserves device names even when followed by an extension.
+	size_t baseLength = strcspn(filename, ".");
+	while (baseLength > 0 && filename[baseLength - 1] == ' ')
+	{
+		--baseLength;
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(reservedNames); ++i)
+	{
+		if (baseLength == strlen(reservedNames[i]) && strnicmp(filename, reservedNames[i], baseLength) == 0)
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+Int parseSaveAtFrame(char *args[], int num)
+{
+	if (num <= 1)
+	{
+		printf("Missing frame number for -saveatframe\n");
+		exit(1);
+	}
+
+	if (!TheGlobalData->m_simulateReplays.empty())
+	{
+		printf("-saveatframe cannot be used with -replay\n");
+		exit(1);
+	}
+
+	char *end;
+	errno = 0;
+	const long frame = strtol(args[1], &end, 10);
+	if (errno == ERANGE || end == args[1] || *end != '\0' || frame <= 0 || frame > INT_MAX)
+	{
+		printf("Invalid frame number for -saveatframe: '%s'\n", args[1]);
+		exit(1);
+	}
+
+	TheWritableGlobalData->m_saveAtFrame = static_cast<Int>(frame);
+	return 2;
+}
+
+Int parseSaveTo(char *args[], int num)
+{
+	if (num <= 1 || args[1][0] == '\0' || args[1][0] == '-')
+	{
+		printf("Missing filename for -saveto\n");
+		exit(1);
+	}
+
+	if (strpbrk(args[1], "/\\:") != nullptr || strcmp(args[1], ".") == 0 || strcmp(args[1], "..") == 0)
+	{
+		printf("-saveto requires a filename without a directory\n");
+		exit(1);
+	}
+
+	if (isReservedSaveFilename(args[1]))
+	{
+		printf("-saveto cannot use a reserved Windows device name\n");
+		exit(1);
+	}
+
+	AsciiString filename = args[1];
+	if (!filename.endsWithNoCase(".sav"))
+	{
+		filename.concat(".sav");
+	}
+	TheWritableGlobalData->m_saveToFile = filename;
+	s_hasSaveTo = TRUE;
+	return 2;
+}
+
 Int parseFile(char *args[], int num)
 {
 	if (num > 1)
@@ -763,6 +868,13 @@ Int parseLoadReplay(char *args[], int num)
 
 		return 2;
 	}
+	return 1;
+}
+
+Int parseIgnoreReplaySyncErrors(char *args[], int)
+{
+	TheDebugIgnoreReplaySyncErrors = true;
+
 	return 1;
 }
 
@@ -1223,6 +1335,11 @@ static CommandLineParam paramsForStartup[] =
 	// The last successful selection wins; otherwise use the executable directory.
 	{ "-setCwd", parseSetCwd },
 	{ "-useCwd", parseUseCwd },
+
+	// TheSuperHackers @feature CryoTheRenegade 17/10/2026
+	// Load .big files from this folder after the game folder. Repeat it for more folders. Earlier folders take priority.
+	// In Zero Hour, the Generals InstallPath registry folder loads after them. Relative paths are resolved from the working directory.
+	{ "-dataDir", parseDataDir },
 };
 
 // These Params are parsed during Engine Init before INI data is loaded
@@ -1247,6 +1364,9 @@ static CommandLineParam paramsForEngineInit[] =
 
 	// TheSuperHackers @feature bobtista 08/08/2026 Play a replay file from the command line.
 	{ "-loadreplay", parseLoadReplay },
+
+	// TheSuperHackers @feature bobtista 08/08/2026 Continue replay playback on CRC mismatches and only log them.
+	{ "-ignoreReplaySyncErrors", parseIgnoreReplaySyncErrors },
 
 	// TheSuperHackers @feature xezon 03/08/2025 Force full viewport for 'Control Bar Pro' Addons like GenTool did it.
 	{ "-forcefullviewport", parseFullViewport },
@@ -1342,6 +1462,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-munkee", parseMunkee },
 	{ "-displayDebug", parseDisplayDebug },
 	{ "-file", parseFile },
+	// TheSuperHackers @feature bobtista 14/08/2026 Save at a chosen logic frame and quit for unattended save/load tests.
+	{ "-saveatframe", parseSaveAtFrame },
+	{ "-saveto", parseSaveTo },
 
 //	{ "-preload", parsePreload },
 
@@ -1545,4 +1668,12 @@ void CommandLine::parseCommandLineForEngineInit()
 
 	parseCommandLine(paramsForEngineInit, ARRAY_SIZE(paramsForEngineInit),
 		TheWritableGlobalData->m_commandLineData.m_parsedArguments);
+
+#if defined(RTS_DEBUG)
+	if (s_hasSaveTo && TheGlobalData->m_saveAtFrame <= 0)
+	{
+		printf("-saveto requires -saveatframe\n");
+		exit(1);
+	}
+#endif
 }

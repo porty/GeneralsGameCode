@@ -1,2 +1,0 @@
-				count++; if( count > pixel_count ) { error = TGAERR_READ; break; }	// native shadow (batch 50): the same
-				size = (count * depth);

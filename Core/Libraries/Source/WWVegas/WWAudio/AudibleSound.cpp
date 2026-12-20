@@ -30,8 +30,6 @@
  *                                                                                             *
  *                    $Revision:: 27                                                          $*
  *                                                                                             *
- *---------------------------------------------------------------------------------------------*
- * Functions:                                                                                  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 
@@ -46,6 +44,8 @@
 #include "LogicalSound.h"
 #include "soundstreamhandle.h"
 #include "sound2dhandle.h"
+
+#include <Utility/algorithm_adapter.h>
 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////
@@ -601,8 +601,8 @@ AudibleSoundClass::Set_Pan (float pan)
 	//
 	// Cache the normalized pan value
 	//
-	m_Pan = min (pan, 1.0F);
-	m_Pan = max (m_Pan, 0.0F);
+	m_Pan = std::min (1.0F, pan);
+	m_Pan = std::max (0.0F, m_Pan);
 
 	//
 	// Do we have a valid sample handle from miles?
@@ -712,8 +712,8 @@ AudibleSoundClass::Set_Volume (float volume)
 	MMSLockClass lock;
 
 	// Cache the normalized volume value
-	m_Volume = min (volume, 1.0F);
-	m_Volume = max (m_Volume, 0.0F);
+	m_Volume = std::min (1.0F, volume);
+	m_Volume = std::max (0.0F, m_Volume);
 
 	// Do we have a valid sample handle from miles?
 	if (m_SoundHandle != nullptr) {
@@ -769,8 +769,8 @@ AudibleSoundClass::Set_Priority (float priority)
 	MMSLockClass lock;
 
 	// Cache the normalized priority
-	m_Priority = min (priority, 1.0F);
-	m_Priority = max (m_Priority, 0.0F);
+	m_Priority = std::min (1.0F, priority);
+	m_Priority = std::max (0.0F, m_Priority);
 }
 
 

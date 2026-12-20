@@ -67,7 +67,7 @@ def pair_one(name):
         return name, 'PORTONLY', 0
     old, new = text(UP[name], up_tree, up_src), text(PORT[name], port_tree, port_src)
     if old is None or new is None:
-        return name, 'FAIL' + ('UP' if old is None else '') + ('PORT' if new is None else ''), 0
+        return name, 'FAIL' + ('-UP' if old is None else '') + ('-PORT' if new is None else ''), 0
     if old == new:
         return name, 'SAME', 0
     with tempfile.TemporaryDirectory() as d:

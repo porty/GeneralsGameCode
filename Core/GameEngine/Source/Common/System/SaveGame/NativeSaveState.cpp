@@ -288,6 +288,7 @@
 #include <string.h>
 #include <set>
 #include <utility>
+#include <algorithm>
 #include <vector>
 
 // VictoryConditions.cpp (NativeShadow's victory-native-save append): its state
@@ -493,10 +494,31 @@ namespace
 		return blockChecksum( contents, contents.size(), version >= 11 ? blockChecksum( first, 1 ) : 0 );
 	}
 
-	// Whether the native block's name is in FILE, up to 3 of its bytes changed.
-	Bool hasBlockName( FILE *file )
+	// Whether the native block's name is at AT, up to 3 of its bytes changed.
+	Bool isBlockName( const std::vector< UnsignedByte > &bytes, size_t at )
 	{
 		const size_t length = strlen( kNativeBlock );
+		if( at + length > bytes.size() )
+			return FALSE;
+		Int changed = 0;
+		for( size_t i = 0; i < length; ++i )
+			changed += bytes[ at + i ] != (UnsignedByte)kNativeBlock[ i ];
+		return changed <= 3;
+	}
+
+	// Whether FILE has a damaged native block that its chain of blocks (each a
+	// name after its length, a size and that many bytes; "SG_EOF" ends the file)
+	// does not lead to. The name alone says nothing (batch 49b): any text of a
+	// save may be it, a map's folder or a script's name in a Windows build's
+	// save, too, so it counts only where a block's header is:
+	//  - where the chain is at (a damaged name, or size), or
+	//  - in a file whose chain is broken, where the block, the file's last, would
+	//    end at the file's end: by its size, or by the checksum of its contents.
+	Bool hasLostBlock( FILE *file )
+	{
+		const size_t length = strlen( kNativeBlock );
+		static const char kEnd[] = "\006SG_EOF";
+		const size_t endLength = sizeof( kEnd ) - 1;
 		std::vector< UnsignedByte > bytes;
 		UnsignedByte part[ 65536 ];
 		clearerr( file );
@@ -504,13 +526,41 @@ namespace
 			return FALSE;
 		while( size_t got = fread( part, 1, sizeof( part ), file ) )
 			bytes.insert( bytes.end(), part, part + got );
-		for( size_t at = 0; at + length <= bytes.size(); ++at )
+		const size_t end = std::find_end( bytes.begin(), bytes.end(), kEnd, kEnd + endLength ) - bytes.begin();
+		const Bool ended = end < bytes.size();
+		for( size_t at = 0; at < bytes.size(); )
 		{
-			Int changed = 0;
-			for( size_t i = 0; i < length && changed <= 3; ++i )
-				changed += bytes[ at + i ] != (UnsignedByte)kNativeBlock[ i ];
-			if( changed <= 3 )
+			if( ended && at == end )
+				return FALSE;
+			if( isBlockName( bytes, at + 1 ) )
 				return TRUE;
+			const size_t data = at + 1 + bytes[ at ] + sizeof( Int );
+			Int size = -1;
+			if( data <= bytes.size() )
+				memcpy( &size, &bytes[ data - sizeof( size ) ], sizeof( size ) );
+			if( size < 0 || (size_t)size > bytes.size() - data )
+				break;
+			at = data + size;
+		}
+		if( !ended )
+			return FALSE;	// cut short, or its end overwritten: the load fails at its end
+		for( size_t at = 1; at + length + sizeof( Int ) <= end; ++at )
+		{
+			if( !isBlockName( bytes, at ) )
+				continue;
+			const size_t data = at + length + sizeof( Int );
+			Int size = -1;
+			memcpy( &size, &bytes[ data - sizeof( size ) ], sizeof( size ) );
+			if( size >= 0 && (size_t)size == end - data )
+				return TRUE;
+			if( end - data > sizeof( UnsignedInt ) )
+			{
+				const std::vector< UnsignedByte > contents( bytes.begin() + data + 1, bytes.begin() + end - sizeof( UnsignedInt ) );
+				UnsignedInt saved = 0;
+				memcpy( &saved, &bytes[ end - sizeof( saved ) ], sizeof( saved ) );
+				if( contentsChecksum( bytes[ data ], contents ) == saved )
+					return TRUE;
+			}
 		}
 		return FALSE;
 	}
@@ -659,7 +709,7 @@ namespace
 			s_loadedBlockVersion = version;
 			s_blockState = BLOCK_LOADED;
 		}
-		if( s_blockState == BLOCK_NONE && hasBlockName( fp ) )
+		if( s_blockState == BLOCK_NONE && hasLostBlock( fp ) )
 		{
 			s_blockState = BLOCK_DAMAGED;
 			s_blockNote = "the block is not where the file's blocks lead to";

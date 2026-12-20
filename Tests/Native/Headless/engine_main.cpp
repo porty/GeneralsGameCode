@@ -1480,6 +1480,18 @@ int checkMap()
 		"the terrain logic loaded the map");
 	if (TheTerrainLogic == nullptr)
 		return failures;
+	// Map names in saves, replays and on the network: the Windows game's, whatever this platform's separator.
+	const AsciiString official = TheGameState->realMapPathToPortableMapPath("maps/foo/foo.map");
+	AsciiString userMap;
+	userMap.format("%s/Foo/Foo.map", TheMapCache->getUserMapDir().str());
+	const AsciiString own = TheGameState->realMapPathToPortableMapPath(userMap);
+	userMap.format("%s/foo/foo.map", TheMapCache->getUserMapDir().str());
+	std::printf("map: portable names '%s' and '%s'\n", official.str(), own.str());
+	check(official == "maps\\foo\\foo.map" && own == "userdata\\maps\\foo\\foo.map", "portable map names have backslashes only");
+	const AsciiString officialBack = TheGameState->portableMapPathToRealMapPath(official);
+	const AsciiString ownBack = TheGameState->portableMapPathToRealMapPath(own);
+	std::printf("map: and back '%s' and '%s'\n", officialBack.str(), ownBack.str());
+	check(officialBack == "Maps/foo/foo.map" && ownBack == userMap, "and back, the map cache's separators");
 	Region3D extent;
 	TheTerrainLogic->getExtent(&extent);
 	const Real playable = (kMapSize - 2 * kMapBorder) * MAP_XY_FACTOR;

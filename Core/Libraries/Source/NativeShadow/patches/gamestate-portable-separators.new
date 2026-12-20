@@ -1,0 +1,7 @@
+			// Native shadow (batch 51): in a portable path (saves, replays, the network) it is
+			// maps\foo\foo.map on every platform, as the Windows game writes and expects it;
+			// the map cache's names have this platform's separators since upstream's #3109.
+			AsciiString portable;
+			for (const char* c = p2 + 1; *c; ++c)
+				portable.concat(isPathSeparator(*c) ? '\\' : *c);
+			return portable;

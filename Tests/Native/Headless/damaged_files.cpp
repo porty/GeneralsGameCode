@@ -2271,9 +2271,10 @@ const AimedSave kAimedSaves[] = {
 	} },
 };
 
-/// What an engine object's load must not accept: SAVED's bytes, the four at AT
-/// (from the end, if below 0) those of VALUE if AT is not 0, loaded into LOADED.
-void checkLoadRefused(const char *what, Snapshot *saved, Snapshot *loaded, long at = 0, uint32_t value = 0)
+/// An engine object's load that must be refused, or with LOADS must not be: SAVED's
+/// bytes, the four at AT (from the end, if below 0) those of VALUE if AT is not 0,
+/// loaded into LOADED.
+void checkLoad(const char *what, Snapshot *saved, Snapshot *loaded, long at = 0, uint32_t value = 0, bool loads = false)
 {
 	std::snprintf(s_case, sizeof(s_case), "save: %s", what);
 	const std::string file = runFile("snapshot.bin");
@@ -2293,13 +2294,18 @@ void checkLoadRefused(const char *what, Snapshot *saved, Snapshot *loaded, long 
 	try
 	{
 		load.xferSnapshot(loaded);
-		fail("it was loaded");
+		if (!loads)
+			fail("it was loaded");
 	}
 	catch (SaveCode)
 	{
+		if (loads)
+			fail("it was refused");
 	}
 	catch (XferStatus)
 	{
+		if (loads)
+			fail("it was refused");
 	}
 	load.close();
 	std::remove(file.c_str());
@@ -2312,20 +2318,33 @@ void runLoadChecks()
 {
 	s_inCase = true;
 	WorkOrder *const order = newInstance(WorkOrder), *const orderLoaded = newInstance(WorkOrder);
-	checkLoadRefused("an AI's order for nothing", order, orderLoaded);
+	checkLoad("an AI's order for nothing", order, orderLoaded);
 	TeamInQueue *const queued = newInstance(TeamInQueue), *const queuedLoaded = newInstance(TeamInQueue);
-	checkLoadRefused("an AI's queued team there is not", queued, queuedLoaded);
+	checkLoad("an AI's queued team there is not", queued, queuedLoaded);
 	Script *const script = newInstance(Script);
 	script->setName("NativeNoSuchScript");
 	SequentialScript *const sequence = newInstance(SequentialScript), *const sequenceLoaded = newInstance(SequentialScript);
 	sequence->m_scriptToExecuteSequentially = script;
-	checkLoadRefused("a sequential script there is not", sequence, sequenceLoaded);
+	checkLoad("a sequential script there is not", sequence, sequenceLoaded);
 	Energy energy, energyLoaded;
 	energy.init(ThePlayerList->getNthPlayer(0));
-	checkLoadRefused("the power of a player there is not", &energy, &energyLoaded, 1, 77);
+	checkLoad("the power of a player there is not", &energy, &energyLoaded, 1, 77);
 	// (no game's: no cells, and the queue's length comes last)
-	checkLoadRefused("a place to be hidden that is not in the file", ThePartitionManager, ThePartitionManager, -4, 1);
-	for (MemoryPoolObject *made : std::initializer_list<MemoryPoolObject *>{ order, orderLoaded, queued, queuedLoaded, sequence, sequenceLoaded, script })
+	checkLoad("a place to be hidden that is not in the file", ThePartitionManager, ThePartitionManager, -4, 1);
+	// A save's polygon trigger has its own number of points, whatever the map's had
+	// (batch 51): more than there is room for were written past it.
+	PolygonTrigger *const area = newInstance(PolygonTrigger)(4), *const areaLoaded = newInstance(PolygonTrigger)(4);
+	for (Int i = 0; i < 3000; ++i)
+		area->addPoint({ i, 2 * i, -i });
+	checkLoad("an area of -1 points", area, areaLoaded, 1, 0xFFFFFFFFu);
+	checkLoad("an area of more points than the file has", area, areaLoaded, 1, 0x40000000u);
+	checkLoad("an area of 3000 points", area, areaLoaded, 0, 0, true);
+	bool same = areaLoaded->getNumPoints() == 3000;
+	for (Int i = 0; same && i < 3000; ++i)
+		same = areaLoaded->getPoint(i)->x == i && areaLoaded->getPoint(i)->y == 2 * i && areaLoaded->getPoint(i)->z == -i;
+	if (!same)
+		fail("the area's points are not those saved");
+	for (MemoryPoolObject *made : std::initializer_list<MemoryPoolObject *>{ area, areaLoaded, order, orderLoaded, queued, queuedLoaded, sequence, sequenceLoaded, script })
 		deleteInstance(made);
 	s_inCase = false;
 }

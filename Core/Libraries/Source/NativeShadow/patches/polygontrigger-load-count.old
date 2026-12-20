@@ -1,0 +1,2 @@
+	// bounds
+	xfer->xferIRegion2D( &m_bounds );

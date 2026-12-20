@@ -1,0 +1,22 @@
+	Int numPoints = m_numPoints;
+	xfer->xferInt( &numPoints );
+	// Native shadow (batch 51): the save's number, which need not be the map's. A
+	// damaged save has any, and a Windows save of a game on a Zero Hour map in
+	// Generals has more than the misread points kept above.
+	const Bool load = xfer->getXferMode() == XFER_LOAD;
+	if( load && numPoints < 0 )
+		throw XFER_READ_ERROR;
+
+	// xfer all data points
+	ICoord3D *point;
+	for( Int i = 0; i < numPoints; ++i )
+	{
+		if( load )
+		{
+			m_numPoints = i; // those there are, should the file end here
+			if( i == m_sizePoints )
+				reallocate();
+		}
+
+		// get this point
+		point = &m_points[ i ];

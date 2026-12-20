@@ -1,0 +1,9 @@
+	xfer->xferInt( &m_numPoints );
+
+	// xfer all data points
+	ICoord3D *point;
+	for( Int i = 0; i < m_numPoints; ++i )
+	{
+
+		// get this point
+		point = &m_points[ i ];

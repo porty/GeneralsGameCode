@@ -1,0 +1,4 @@
+	m_numPoints = numPoints; // native shadow (batch 51)
+
+	// bounds
+	xfer->xferIRegion2D( &m_bounds );

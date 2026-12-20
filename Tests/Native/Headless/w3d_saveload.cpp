@@ -175,10 +175,52 @@ bool playing()
 		&& TheGameLogic->getGameMode() != GAME_NONE;
 }
 
+/// What a player sees, as text by name (clientState).
+typedef std::map<std::string, std::string> State;
+
 /// The logic CRC after each logic frame (CRC_RECALC), while recording.
 std::map<UnsignedInt, UnsignedInt> *s_crcs = nullptr;
 std::vector<saveload::ScriptAction> s_script;
 size_t s_scriptNext = 0;
+
+/// A load that was asked for: no logic frame runs from there until the engine's
+/// update that loaded ended, and the state is taken then (batch 49b). A unit
+/// that fires in the first logic frame after the load adds effects, as it does
+/// in the game that was saved: the save's are to be compared before it.
+struct AwaitedLoad
+{
+	bool awaited = false;
+	bool wasPlaying = false;
+	UnsignedInt wasFrame = 0;	///< the old game's (no logic frame changes it)
+	Bool scale = FALSE;
+	Int fps = 0;
+	UnsignedInt frame = 0;		///< the loaded game's, at the end of that update
+	State state;				///< ... and its state (empty: none was loaded)
+} s_load;
+
+State clientState();
+bool messageBoxShown();
+
+void awaitLoad()
+{
+	s_load = AwaitedLoad();
+	s_load.awaited = true;
+	s_load.wasPlaying = playing();
+	s_load.wasFrame = TheGameLogic->getFrame();
+	s_load.scale = TheFramePacer->isLogicTimeScaleEnabled();
+	s_load.fps = TheFramePacer->getLogicTimeScaleFps();
+	TheFramePacer->setLogicTimeScaleFps(0);
+	TheFramePacer->enableLogicTimeScale(TRUE);
+}
+
+void endAwaitedLoad()
+{
+	if (!s_load.awaited)
+		return;
+	s_load.awaited = false;
+	TheFramePacer->setLogicTimeScaleFps(s_load.fps);
+	TheFramePacer->enableLogicTimeScale(s_load.scale);
+}
 
 void frames(int n)
 {
@@ -186,6 +228,18 @@ void frames(int n)
 	{
 		const UnsignedInt before = TheGameLogic ? TheGameLogic->getFrame() : 0;
 		TheGameEngine->update();
+		if (s_load.awaited && playing() && !TheGameLogic->isLoadingSave() && !(s_load.wasPlaying && TheGameLogic->getFrame() == s_load.wasFrame))
+		{
+			s_load.frame = TheGameLogic->getFrame();
+			s_load.state = clientState();
+			endAwaitedLoad();
+		}
+		else if (s_load.awaited && messageBoxShown())
+			endAwaitedLoad();	// (refused)
+		// As GameEngine::execute does: the menus' transitions and fades go on by
+		// the time it measures (they went on by the last fade's of the last map
+		// load, frame after frame, until batch 49b: 30 to 800 frames each).
+		TheFramePacer->update();
 		if (!playing())
 			continue;
 		const UnsignedInt now = TheGameLogic->getFrame();
@@ -199,11 +253,16 @@ void frames(int n)
 	}
 }
 
+/// The frames a second of the pacer's limit (checkSaveLoad).
+const Int kFps = 60;
+
+/// Frames until COND holds, as many as SECONDS have at kFps. (Frames, not a
+/// clock: on a busy machine each takes longer, and what they wait for, the
+/// menus' transitions, needs as many of them or fewer. ctest's limit ends a
+/// hung test.)
 template <typename Cond> bool framesUntilSeconds(Cond cond, double seconds)
 {
-	const auto start = std::chrono::steady_clock::now();
-	const double limit = seconds * testTimeScale();
-	while (!cond() && !TheGameEngine->getQuitting() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < limit)
+	for (double left = seconds * kFps; !cond() && !TheGameEngine->getQuitting() && left > 0; --left)
 		frames(1);
 	return cond();
 }
@@ -272,11 +331,18 @@ void tapKey(SDL_Scancode scancode)
 std::chrono::steady_clock::time_point s_lastClick;
 int s_lastX = -1000, s_lastY = -1000;
 
+/// The time in which a second click would make a double click, which the engine tells by the clock.
+void pauseAfterClick()
+{
+	while (std::chrono::steady_clock::now() - s_lastClick <= std::chrono::milliseconds(700))
+		frames(1);
+}
+
 void clickAt(int x, int y, Uint8 button = SDL_BUTTON_LEFT)
 {
 	// Never a double click by accident (the list loads on one).
 	if (std::abs(x - s_lastX) < 16 && std::abs(y - s_lastY) < 16)
-		framesUntilSeconds([] { return std::chrono::steady_clock::now() - s_lastClick > std::chrono::milliseconds(700); }, 2.0);
+		pauseAfterClick();
 	pushMotion(float(x), float(y));
 	frames(2);
 	pushButton(button, true, float(x), float(y));
@@ -327,7 +393,8 @@ std::string topScreen()
 /// A left click at the centre of the window NAME, once it is shown and the
 /// menus' transitions ended. Not shown, disabled or still moving after
 /// SECONDS: a failure, false.
-bool clickNamed(const std::string &name, double seconds = 120.0)
+/// BEFORE runs just before the click.
+bool clickNamed(const std::string &name, double seconds = 120.0, void (*before)() = nullptr)
 {
 	const bool ready = framesUntilSeconds([&] { return enabled(windowNamed(name)) && settled(); }, seconds);
 	GameWindow *w = windowNamed(name);
@@ -349,6 +416,8 @@ bool clickNamed(const std::string &name, double seconds = 120.0)
 		check(false, fmt("the menus' transitions end with the mouse over %s", name.c_str()));
 		return false;
 	}
+	if (before)
+		before();
 	clickAt(cx, cy);
 	return true;
 }
@@ -373,8 +442,6 @@ const char *const kDescription = "\xD0\x91\xD0\xB0\xD0\xB7\xD0\xB0 \xC3\xA9t\xC3
 
 // ------------------------------------------------------------------ the state
 
-typedef std::map<std::string, std::string> State;
-
 std::string conditionText(const Drawable *draw)
 {
 	AsciiString s;
@@ -393,10 +460,15 @@ const std::string kScorches = "scorch marks";
 const std::string kScorchTypes = "types of the scorch marks";
 
 /// The eye's place follows from the height the test sets and the ground's
-/// under it, which the view goes to over some drawn frames (as many as the
-/// machine draws): it ends within a few hundredths of a unit, not at the
-/// same bits. Half a unit of some 270 is no difference a player sees.
-const double kEyeTolerance = 0.5;
+/// under it, which the view goes to over some drawn frames. It stops short:
+/// the zoom once it is within 0.001 of the one wanted
+/// (W3DView::zoomCameraToDesiredHeight), with the eye some 520 units from its
+/// pivot at zoom 1 0.52 units of the eye; the pivot once within 0.1 of the
+/// ground (movePivotToGround), along the view 0.16. Where in there depends on
+/// the way it came, and a load comes another way than the game played: two
+/// eyes at rest are up to twice 0.68 apart. 1.4 of some 420 is no difference
+/// a player sees.
+const double kEyeTolerance = 1.4;
 
 bool sameEye(const std::string &a, const std::string &b)
 {
@@ -528,12 +600,14 @@ State clientState()
 		s[kScorchTypes] = types;
 	}
 	int loose = 0;
+	std::map<std::string, int> looseByName;
 	for (Drawable *d = TheGameClient->firstDrawable(); d; d = d->getNextDrawable())
 	{
 		const Object *o = d->getObject();
 		if (!o)
 		{
 			++loose;
+			++looseByName[d->getTemplate()->getName().str()];
 			continue;
 		}
 		const std::string key = fmt("object %u %s ", unsigned(o->getID()), o->getTemplate()->getName().str());
@@ -547,6 +621,8 @@ State clientState()
 		s[key + "at"] = fmt("%.1f %.1f %.1f %.2f", double(p->x), double(p->y), double(p->z), double(d->getOrientation()));
 	}
 	s["drawables without an object"] = fmt("%d", loose);
+	for (const auto &n : looseByName)
+		s["drawable without an object " + n.first] = fmt("%d", n.second);
 	return s;
 }
 
@@ -867,13 +943,20 @@ std::string saveNew(const std::string &description)
 /// LOAD of the row INDEX in the game, confirmed.
 bool loadRow(Int index)
 {
-	if (!clickRow(index) || !clickNamed(leaf("ButtonLoad")))
+	if (!clickRow(index))
 		return false;
-	if (s_layout == "SaveLoad.wnd")	// (the main menu's list: loaded at once)
+	const bool atOnce = s_layout == "SaveLoad.wnd";	// (the main menu's list: no question)
+	// (A mission's start is a new game, which the logic starts.)
+	const std::vector<Row> list = rows();
+	const bool mission = list[size_t(index)].info && list[size_t(index)].info->saveGameInfo.saveFileType == SAVE_FILE_TYPE_MISSION;
+	void (*const before)() = mission ? nullptr : awaitLoad;
+	if (!clickNamed(leaf("ButtonLoad"), 120.0, atOnce ? before : nullptr))
+		return false;
+	if (atOnce)
 		return true;
 	const bool asks = framesUntilSeconds([] { return shownNamed(leaf("LoadConfirmParent")); }, 30.0);
 	check(asks, "LOAD asks for a confirmation in a game");
-	return asks && clickNamed(leaf("ButtonLoadConfirm"));
+	return asks && clickNamed(leaf("ButtonLoadConfirm"), 120.0, before);
 }
 
 /// The main menu, its buttons shown (moved out of hiding by the mouse).
@@ -1094,18 +1177,20 @@ void settleDisplay()
 	GameWindow *bar = windowNamed("ControlBar.wnd:ControlBarParent");
 	Int lastY = -1;
 	Coord3D lastEye = { 0, 0, 0 };
-	auto still = std::chrono::steady_clock::now();
+	const int kStill = 45;	// (frames: 0.75 s at kFps)
+	int still = 0;
 	const bool done = framesUntilSeconds([&] {
 		Int x = 0, y = 0;
 		if (bar)
 			bar->winGetScreenPosition(&x, &y);
 		const Coord3D eye = TheTacticalView->get3DCameraPosition();
-		const bool moved = std::fabs(eye.x - lastEye.x) + std::fabs(eye.y - lastEye.y) + std::fabs(eye.z - lastEye.z) > 0.01f;
+		// (The camera goes a twentieth of what is left in each frame, to within kEyeTolerance's bounds.)
+		const bool moved = std::fabs(eye.x - lastEye.x) + std::fabs(eye.y - lastEye.y) + std::fabs(eye.z - lastEye.z) > 0.001f;
 		lastEye = eye;
 		if (moved || y != lastY || !settled() || shownNamed("QuitMenu.wnd:ButtonReturn"))
-			still = std::chrono::steady_clock::now();
+			still = 0;
 		lastY = y;
-		return std::chrono::steady_clock::now() - still > std::chrono::milliseconds(700);
+		return ++still > kStill;
 	}, 120.0);
 	check(done, "the display comes to rest");
 	frames(5);
@@ -1171,7 +1256,8 @@ const std::vector<std::string> kNotKept = { "selection", "camera zoom", kSystem,
 bool loadedOrRefused(const std::string &what)
 {
 	const auto in = [] { return playing() && !TheGameLogic->isLoadingSave(); };
-	framesUntilSeconds([&] { return in() || messageBoxShown(); }, 600.0);
+	framesUntilSeconds([&] { return (in() && !s_load.awaited) || messageBoxShown(); }, 600.0);
+	endAwaitedLoad();
 	if (!in() && messageBoxShown())
 		note(fmt("%s: refused: \"%s\"", what.c_str(), utf8(GadgetStaticTextGetText(windowNamed("MessageBox.wnd:StaticTextMessage"))).c_str()));
 	return in();
@@ -1187,14 +1273,13 @@ void checkLoaded(const Reference &ref, const std::string &what)
 	check(!TheGameLogic->isGamePaused(), what + ": the loaded game runs (not paused)");
 	check(TheInGameUI->getInputEnabled() != FALSE, what + ": the player's input is enabled");
 	check(TheMouse->getVisibility() != FALSE, what + ": the mouse is shown");
-	check(TheGameLogic->getFrame() <= ref.saveFrame + 2, fmt("%s: at logic frame %u (saved at %u)", what.c_str(), TheGameLogic->getFrame(), ref.saveFrame));
-	// The particle systems of the save, each of them: the load ends a
-	// GameEngine::update, so nothing has updated them since. (Two might differ
-	// until batch 48b: the count left out the one that waited for its slave
-	// when it was saved, waits().)
+	check(s_load.frame == ref.saveFrame && !s_load.state.empty(), fmt("%s: at logic frame %u (saved at %u)", what.c_str(), s_load.frame, ref.saveFrame));
+	// The particle systems of the save, each of them: taken at the end of the
+	// update that loaded, before a logic frame (AwaitedLoad), so nothing has
+	// added or updated one since.
 	if (ref.atSave.empty())
 		return;	// (saved by another process)
-	const State now = clientState();
+	const State &now = s_load.state;
 	int systems = 0, differ = 0;
 	for (const State *a : { &ref.atSave, &now })
 	{
@@ -1280,7 +1365,7 @@ bool clickUnit(ObjectID id, ICoord2D &at)
 		TheTacticalView->lookAt(unit->getPosition());
 		frames(2);
 		// (clickAt's pause between two clicks at one place, before it looks.)
-		framesUntilSeconds([] { return std::chrono::steady_clock::now() - s_lastClick > std::chrono::milliseconds(700); }, 2.0);
+		pauseAfterClick();
 		at = onScreen(unit);
 		clickAt(at.x, at.y);
 	}
@@ -2550,6 +2635,7 @@ int checkCampaignKind()
 	check(TheInGameUI->getInputEnabled() != FALSE, fmt("the player can play at frame %u", TheGameLogic->getFrame()));
 	playUntil(TheGameLogic->getFrame() + 90);
 	settleDisplay();
+	playUntil(envNumber("RTS_W3D_SAVELOAD_AT", 0));	// (to save at a given frame, by hand)
 
 	// A save within the mission.
 	Reference ref;
@@ -2670,6 +2756,11 @@ int checkSaveLoad(const char *kind)
 	// The particles the engine leaves out when the machine is slow would
 	// differ between the games compared.
 	TheWritableGlobalData->m_enableDynamicLOD = FALSE;
+	// The frames paced as the client's are (FastForward apart): what the menus
+	// wait for takes the same number of them, on a fast machine and a busy one.
+	TheWritableGlobalData->m_useFpsLimit = TRUE;
+	TheFramePacer->setFramesPerSecondLimit(kFps);
+	TheFramePacer->enableFramesPerSecondLimit(TRUE);
 	if (what == "skirmish")
 		return checkSkirmishKind();
 	if (what == "campaign")

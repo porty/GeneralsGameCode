@@ -1,0 +1,2 @@
+		Real amount = (body->getMaxHealth() * TheGlobalData->m_baseRegenHealthPercentPerSecond) * // native shadow (batch 49b): VC6 gathers the constants (0.1)
+														 ((Real)HEAL_RATE / LOGICFRAMES_PER_SECOND);

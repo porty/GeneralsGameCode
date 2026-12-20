@@ -1,0 +1,2 @@
+			CWx = dx * c + dy * -s + dx;
+			CWy = dx * s + dy * c + dy;

@@ -1,0 +1,3 @@
+			Real angle = WWMath::Atan2(dir.y, dir.x);
+			dir.x = (Real)Cos(angle + angleOffset);
+			dir.y = (Real)Sin(angle + angleOffset);

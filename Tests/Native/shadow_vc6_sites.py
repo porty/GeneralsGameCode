@@ -44,6 +44,15 @@ trains' distances, directions and turns (RailroadGuideAIUpdate.cpp), a script
 timer's seconds as frames, buildings that collapse or topple, the distance to
 a vehicle's last crush point, places on a circle, a rectangle's corners;
 
+and batch 49b's, from a sweep of every length() and normalize() of the logic
+against the objects and the sites the reviews of 49 and 50b named: the neutron
+missile's flight, the wheeled and climbing locomotors, footprints in the
+pathfinder, building placement, flattened ground, scaffolds, production exits,
+distances and directions site by site; amounts per second or percent whose
+constant divisor VC6 multiplies by (healing, draining, speeds, script and AI
+percentages: found from the health words of the Windows replays); and products
+below 2^-126, of which the x87 keeps 24 bits (tilts that decay: "tiny");
+
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
 shadow's results: how the pinned values were chosen (also, per result, the
@@ -496,6 +505,315 @@ SITES += [
                      'for (int i = 0; i < 12; ++i) out[i] = mtx[i / 4][i %% 4];'),
          gen=GEN_MTX + 'in[12] = in[3] + uni(-40.0f, 40.0f); in[13] = in[7] + uni(-40.0f, 40.0f); in[14] = uni(-0.5f, 0.5f);'),
 ]
+# The same matrices with products below 2^-126, where the x87's 24 bits are more than a
+# float's (Lib/VC6Expr.h, round24; batch 49b): a vehicle's tilt that decays. One factor is
+# tiny, so that every product of it is; (the sums' orders are the sites' above).
+TINY = 'ldexpf(uni(-1.0f, 1.0f), -120 - (int)(rnd() >> 9) % 12)'
+for n in ('matrix3d-mul-vc6', 'matrix3d-postmul-vc6'):
+    SITES.append(dict(next(s for s in SITES if s['name'] == n), key=n + ' tiny', wrongs=slice(0, 0), same_outs=[3, 7, 11],  # (the place is no tiny value)
+                      gen='for (int k = 0; k < 24; ++k) in[k] = k == 3 || k == 7 || k == 11 ? uni(-3000.0f, 3000.0f) : k >= 12 ? uni(-1.0f, 1.0f) : ' + TINY + ';'))
+PHYSICS = dict(name='physics-rotate-unrounded', file='/GameLogicObjectUpdate/PhysicsUpdate.cpp', games=['zh', 'generals'], ins=15, outs=12, same_outs=[3, 7, 11],
+               anchor=r"^\s*// since we want to add our mods to the existing matrix\.\s*$", skip=0, take=3,
+               body=body('Matrix3D mtx(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], in[9], in[10], in[11]); Real rollRateToUse = in[12], pitchRateToUse = in[13], yawRateToUse = in[14];',
+                         'for (int i = 0; i < 12; ++i) out[i] = mtx[i / 4][i %% 4];'),
+               gen=GEN_MTX + 'in[12] = uni(-0.3f, 0.3f); in[13] = uni(-0.3f, 0.3f); in[14] = uni(-0.3f, 0.3f);')
+SITES += [PHYSICS, dict(PHYSICS, key='physics-rotate-unrounded tiny', same_outs=[3, 7, 10, 11],
+                        gen='const float a = uni(-3.1415927f, 3.1415927f); for (int k = 0; k < 12; ++k) in[k] = ' + TINY + '; in[0] = (float)cos(a); in[1] = (float)-sin(a); in[4] = (float)sin(a); in[5] = (float)cos(a); in[10] = 1.0f; '
+                            'in[12] = ' + TINY + '; in[13] = ' + TINY + '; in[14] = uni(-0.3f, 0.3f);'),
+          # (two tiny factors: the x87 keeps a product of 2^-250, whose sign is that of the zero stored)
+          dict(PHYSICS, key='physics-rotate-unrounded tiniest', same_outs=[0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11],
+               gen='const float a = uni(-3.1415927f, 3.1415927f); for (int k = 0; k < 12; ++k) in[k] = 0.0f; in[0] = (float)cos(a); in[1] = (float)-sin(a); in[4] = (float)sin(a); in[5] = (float)cos(a); in[10] = 1.0f; '
+                   'in[12] = ' + TINY + '; in[13] = 0.0f; in[14] = ' + TINY + ';')]
+SITES += [
+    dict(name='physics-ypr-damping-round', file='/GameLogicObjectUpdate/PhysicsUpdate.cpp', games=['zh', 'generals'], ins=4, outs=3,
+         anchor=r'^void PhysicsBehavior::applyYPRDamping\(Real factor\)\s*$', skip=1, take=3,
+         body=body('Real m_pitchRate = in[0], m_rollRate = in[1], m_yawRate = in[2], factor = in[3];', 'out[0] = m_pitchRate; out[1] = m_rollRate; out[2] = m_yawRate;'),
+         gen='for (int k = 0; k < 3; ++k) in[k] = ' + TINY + '; in[3] = uni(0.5f, 1.0f);'),
+]
+
+# Batch 49b: what was left of the logic (the reviews of batches 49 and 50b, and a
+# sweep of every length() and normalize() against the objects). Each is found by
+# the whole line before it (LINE), not by a pattern.
+def near(name, file, line, skip, take, ins, outs, pre, post, gen, games=('zh', 'generals'), key=None, types='', **more):
+    return dict(name=name, key=key or name, file=file, anchor=r'^\s*' + re.escape(line) + r'\s*$', skip=skip, take=take, games=list(games),
+                ins=ins, outs=outs, body=('\n' if types.startswith('#') else '') + types + body(pre, post), gen=gen, **more)
+
+
+def dist(name, file, line, skip, var, result, take=1, games=('zh', 'generals'), key=None, gen=GEN3, pre='', **more):
+    """One length() of VAR into RESULT."""
+    return near(name, file, line, skip, take, 3, 1, coord(var, 0) + ' ' + pre, 'out[0] = %s;' % result, gen, games, key, **more)
+
+
+def unit(name, file, line, skip, var, games=('zh', 'generals'), key=None, gen=GEN3):
+    """One normalize() of VAR."""
+    return near(name, file, line, skip, 1, 3, 3, coord(var, 0), outs3(var), gen, games, key)
+
+
+# A comparison with a limit: the limit is the length, summed in one of the
+# orders, so the comparison's result depends on the order.
+GEN_LIMIT = GEN3 + (' const float a = in[0] * in[0], b = in[1] * in[1], c = in[2] * in[2]; const int o = (int)(rnd() >> 8) % 3; '
+                    'const float q = o == 0 ? (a + b) + c : o == 1 ? (a + c) + b : (c + b) + a; ')
+
+
+def limit(name, file, line, skip, var, scale, pre, games=('zh', 'generals'), take=1, key=None, post='', outs=1, gen=''):
+    """if (VAR.length() > LIMIT) {: in[3] is the limit as the text has it."""
+    return near(name, file, line, skip, take, 4, outs, coord(var, 0) + ' float r = 0.0f; ' + pre, (post or 'r = 1.0f; }') + ' out[0] = r;',
+                GEN_LIMIT + (gen or 'in[3] = sqrtf(q) * %s;' % scale), games, key)
+
+
+OU, AU, OB = '/GameLogicObjectUpdate/', '/GameLogicAIUpdate/', '/GameLogicObjectBehavior/'
+DU, PX, MAP = '/GameLogicDockUpdate/', '/GameLogicProductionExit/', '/GameEngineLogicMap/TerrainLogic.cpp'
+PFC, LOCO, WEAPON = '/GameEngineLogicAI/AIPathfind.cpp', '/GameLogicObject/Locomotor.cpp', '/GameLogicObject/Weapon.cpp'
+ZH = ('zh',)
+ANGLES = 'static Real normalizeAngle(Real a) { while (a > PI) a -= 2*PI; while (a < -PI) a += 2*PI; return a; } static Real stdAngleDiff(Real a, Real b) { return normalizeAngle(a - b); }\n'
+PTS = 'struct Pt { Coord3D p; const Coord3D *getPosition() const { return &p; } };\n'
+TWO = 'Coord3D a = {in[0], in[1], in[2]}, b = {in[3], in[4], in[5]}; auto f = [&]() -> Real {'
+GEN_TWO = 'for (int k = 0; k < 6; ++k) in[k] = (k % 3 == 2) ? uni(0.0f, 100.0f) : uni(0.0f, 1500.0f);'
+CEIL = '#define REAL_TO_INT_CEIL(x) ((x) * 1.0f)\n#define PATHFIND_CELL_SIZE_F (rts_vc6_expr::VC6ConstDivisor{10.0f, 1.0f / 10.0f})\n'
+GEN_DIRS = 'for (int k = 0; k < 6; k += 3) { Vector3 d(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)); d.Normalize(); in[k] = d.X; in[k + 1] = d.Y; in[k + 2] = d.Z; } '
+
+
+def rows(name, file, line, skip, var='loc', games=('zh', 'generals'), key=None, pre='const Matrix3D *transform = &m_transform;', same=(2,)):
+    """One Transform_Vector of VAR (its third row is in the text's order everywhere)."""
+    return near(name, file, line, skip, 1, 15, 3, SET_MTX + ' ' + pre + ' Vector3 %s(in[12], in[13], in[14]);' % var,
+                outs3(var, 'X', 'Y', 'Z'), GEN_MTX + 'in[12] = uni(-60.0f, 60.0f); in[13] = uni(-60.0f, 60.0f); in[14] = uni(-40.0f, 40.0f);', games, key, same_outs=list(same))
+
+
+SITES += [
+    near('neutron-truedir-zyx', OU + 'NeutronMissileUpdate.cpp', 'Vector3 trueDir = mx.Get_X_Vector();', 0, 1, 3, 3,
+         vec('trueDir', 0), outs3('trueDir', 'X', 'Y', 'Z'), GEN3U),
+    near('neutron-launch-rotate', OU + 'NeutronMissileUpdate.cpp', 'worldPos.z = tmp.Z;', 7, 1, 12, 12, SET_MTX + ' Matrix3D &worldTransform = m_transform;',
+         'for (int i = 0; i < 12; ++i) out[i] = m_transform[i / 4][i %% 4];', GEN_MTX + 'for (int k = 0; k < 3; ++k) in[4 * k + 1 + (rnd() >> 9 & 1)] *= 1e-7f;', same_outs=[0, 3, 4, 7, 8, 11]),
+    near('neutron-turn-dot', OU + 'NeutronMissileUpdate.cpp', 'otherDir.Normalize();', 2, 1, 6, 1, vec('objDir', 0) + vec('otherDir', 3), 'out[0] = c;', GEN_DIRS),
+    near('neutron-turn-axis', OU + 'NeutronMissileUpdate.cpp', 'Vector3::Normalized_Cross_Product(objDir, otherDir, &objCrossOther);', 2, 1, 4, 9,
+         vec('objCrossOther', 0) + ' Real angle = in[3];', 'for (int i = 0; i < 9; ++i) out[i] = rotMtx[i / 3][i %% 3];',
+         'Vector3 d(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)); d.Normalize(); in[0] = d.X; in[1] = d.Y; in[2] = d.Z; in[3] = uni(0.0f, 1.0f);'),
+    dist('neutron-intermediate-speed', OU + 'NeutronMissileUpdate.cpp', 'getObject()->setPosition(&m_intermedPos);', 0, 'm_vel', 'vel'),
+    near('neutron-noturn-dist-zyx', OU + 'NeutronMissileUpdate.cpp', 'Coord3D newPos = *getObject()->getPosition();', 0, 1, 6, 1,
+         coord('newPos', 0) + coord('oldPos', 3), 'out[0] = distThisTurn;', GEN_TWO),
+] + [
+    near('locomotor-%s-rel-angle' % which, LOCO, line, skip, 1, 5, 1,
+         coord('goalPos', 0) + ' Pt pt = {{in[3], in[4], 0.0f}}, *obj = &pt; Real angle = in[2]; Real desiredAngle = WWMath::Atan2(goalPos.y - obj->getPosition()->y, goalPos.x - obj->getPosition()->x); (void)desiredAngle;',
+         'out[0] = relAngle;', 'for (int k = 0; k < 5; ++k) in[k] = uni(0.0f, 2000.0f); in[2] = uni(-3.1415927f, 3.1415927f);', types=ANGLES + PTS)
+    for which, line, skip in (('wheels', 'Real turnSpeed = getMinTurnSpeed();', 4), ('climb', 'setFlag(MOVING_BACKWARDS, moveBackwards);', 8))
+] + [
+    # (A Real that is given nothing is what the stack had: here a value that shows.)
+    near('locomotor-treads-rel-angle', LOCO, 'PhysicsTurningType rotating = rotateTowardsPosition(obj, goalPos, &relAngle);', -2, 1, 1, 1, '', 'out[0] = relAngle.f;', 'in[0] = 1.0f;',
+         types='struct Left { float f; Left() : f(0.06f) {} Left(float v) : f(v) {} };\n#define Real Left\n', tail='#undef Real\n'),
+    near('locomotor-wheels-turn-amount', LOCO, 'Real turnFactor = ((goalSpeed+actualSpeed)/2.0f)/turnSpeed;', 2, 1, 2, 1,
+         'const Real PROJECT_FRAMES = 15; Real turnFactor = in[0], maxTurnRate = in[1];', 'out[0] = turnAmount;', 'in[0] = uni(0.0f, 1.0f); in[1] = uni(0.0f, 0.3f);'),
+    near('locomotor-thrust-near-zyx', LOCO, 'Vector3 vecToGoal = goalPos - objPos;', 0, 1, 3, 1, vec('vecToGoal', 0) + ' float r = 0.0f;', 'r = 1.0f; out[0] = r;',
+         'const float n = sqrtf(0.001f); Vector3 d(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)); d.Normalize(); in[0] = d.X * n; in[1] = d.Y * n; in[2] = d.Z * n;',
+         types='static bool isNearlyZero(Real a) { return fabsf(a) < 0.001f; }\n'),
+] + [
+    near('pathfind-footprint-steps', PFC, line, 5, 7, 3, 6, 'const Real STEP_SIZE = PATHFIND_CELL_SIZE_F * 0.5f; Real angle = in[0], halfsizeX = in[1], halfsizeY = in[2], c = Cos(angle), s = Sin(angle);',
+         'out[0] = ydx; out[1] = ydy; out[2] = xdx; out[3] = xdy; out[4] = numStepsX; out[5] = numStepsY;',
+         'in[0] = uni(-3.1415927f, 3.1415927f); in[1] = uni(1.0f, 120.0f); in[2] = uni(1.0f, 120.0f);', ('core',), key='pathfind-footprint-steps ' + which,
+         types=CEIL + '#define Int float\n', tail='#undef Int\n#undef REAL_TO_INT_CEIL\n#undef PATHFIND_CELL_SIZE_F\n', same_outs=[1, 2])
+    for which, line in (('fence', 'Real fenceOffset = obj->getTemplate()->getFenceXOffset();'), ('building', 'Real halfsizeY = obj->getGeometryInfo().getMinorRadius();'))
+] + [
+    near('pathfindlayer-wall-x', '/GameEngineLogicPathfinder/PathfindLayer.cpp', 'Real pty = pt->y - obj->getPosition()->y;', 2, 2, 3, 2,
+         'struct O { Real a; Real getOrientation() const { return a; } } o = {in[2]}, *obj = &o; Real c = (Real)Cos(-in[2]), s = (Real)Sin(-in[2]); Real ptx = in[0], pty = in[1];',
+         'out[0] = ptx_new; out[1] = pty_new;', 'in[0] = uni(-60.0f, 60.0f); in[1] = uni(-60.0f, 60.0f); in[2] = uni(-3.1415927f, 3.1415927f);', ('core',)),
+    unit('pathfindlayer-bridge-dir-zyx', '/GameEngineLogicPathfinder/PathfindLayer.cpp', 'bridgeDir.z -= info.from.z;', 0, 'bridgeDir', ('core',)),
+    near('buildassistant-my-exit-cos', '/GameEngineSystem/BuildAssistant.cpp', 'Real offset = build->getTemplateGeometryInfo().getMajorRadius() + myFactoryExitWidth/2.0f;', 0, 1, 3, 1,
+         'P2 myExitPos = {in[0], 0.0f}; Real offset = in[1], angle = in[2], c = (Real)WWMath::Cos(angle); (void)c;', 'out[0] = myExitPos.x;',
+         'in[0] = uni(0.0f, 60.0f); in[1] = uni(10.0f, 100.0f); in[2] = uni(-3.1415927f, 3.1415927f);', types=P2),
+    near('buildassistant-his-exit-cos', '/GameEngineSystem/BuildAssistant.cpp', 'Real offset = them->getGeometryInfo().getMajorRadius() + themFactoryExitWidth/2.0f;', 0, 1, 3, 1,
+         'P2 hisExitPos = {in[0], 0.0f}; struct O { Real a; Real getOrientation() const { return a; } } o = {in[2]}, *them = &o; (void)them; Real offset = in[1], c = (Real)WWMath::Cos(in[2]); (void)c;', 'out[0] = hisExitPos.x;',
+         'in[0] = uni(0.0f, 60.0f); in[1] = uni(10.0f, 100.0f); in[2] = uni(-3.1415927f, 3.1415927f);', types=P2),
+    near('buildassistant-move-cos', '/GameEngineSystem/BuildAssistant.cpp', 'vec.Rotate_Z(dir);', 1, 1, 3, 1,
+         'P2 at = {in[0], 0.0f}, destPos; const P2 *pos = &at; Real variedRadius = in[1], dir = in[2]; Vector3 vec(variedRadius, 0, 0); vec.Rotate_Z(dir);', 'out[0] = destPos.x;',
+         'in[0] = uni(0.0f, 60.0f); in[1] = uni(10.0f, 100.0f); in[2] = uni(-3.1415927f, 3.1415927f);', types=P2),
+    near('geometry-bounding-sphere-sum', '/GameEngineSystem/Geometry.cpp', 'm_boundingCircleRadius = WWMath::Sqrt(sqr(m_majorRadius) + sqr(m_minorRadius));', 0, 1, 3, 1,
+         'Real m_majorRadius = in[0], m_minorRadius = in[1], m_height = in[2], m_boundingSphereRadius;', 'out[0] = m_boundingSphereRadius;',
+         'in[0] = uni(1.0f, 100.0f); in[1] = uni(1.0f, 100.0f); in[2] = uni(1.0f, 100.0f);'),
+    near('terrainlogic-map-recip', MAP, 'pt->y<=clipRegion->hi.y);', 3, 2, 1, 1, '', 'Real x = in[0]; out[0] = x/MAP_XY_FACTOR;', 'in[0] = uni(0.0f, 5000.0f);', ('core',),
+         types='#define MAP_XY_FACTOR (10.0f)\n', tail='#undef MAP_XY_FACTOR\n'),
+    near('terrainlogic-height-recip', MAP, 'if (PointInRegion2D(&toRight, cell)) return false; */', 14, 2, 1, 1, '', 'Real x = in[0]; out[0] = x/MAP_HEIGHT_SCALE;', 'in[0] = uni(0.0f, 160.0f);', ('core',),
+         types='#define MAP_XY_FACTOR (10.0f)\n#define MAP_HEIGHT_SCALE (MAP_XY_FACTOR/16.0f)\n', tail='#undef MAP_HEIGHT_SCALE\n#undef MAP_XY_FACTOR\n'),
+] + [
+    unit('bridge-end-vector-zyx', MAP, 'Bool Bridge::%s(const Region2D *cell)' % f, 5, 'endVector', ('core',), key='bridge-end-vector-zyx ' + f)
+    for f in ('isCellOnEnd', 'isCellOnSide', 'isCellEntryPoint')
+] + [
+    unit('bridge-entry-vector-zyx', MAP, 'bridgeVector.z = m_bridgeInfo.to.z - m_bridgeInfo.from.z;', 0, 'bridgeVector', ('core',)),
+    unit('bridge-attack-delta-zyx', MAP, 'delta.z = info->to.z - info->from.z;', 0, 'delta', ('core',)),
+    dist('bridge-attack-width-zyx', MAP, 'width.z = info->fromRight.z - info->fromLeft.z;', 0, 'width', 'len', games=('core',)),
+    near('flatten-sin-unrounded', MAP, 'Real halfsizeY = obj->getGeometryInfo().getMinorRadius();', 5, 4, 5, 8,
+         'P2 at = {in[0], in[1]}; const P2 *pos = &at; Real halfsizeX = in[2], halfsizeY = in[3], angle = in[4], c = (Real)Cos(angle), s = (Real)Sin(angle); (void)s;',
+         'out[0] = topLeft.X; out[1] = topLeft.Y; out[2] = topRight.X; out[3] = topRight.Y; out[4] = bottomRight.X; out[5] = bottomRight.Y; out[6] = bottomLeft.X; out[7] = bottomLeft.Y;',
+         'in[0] = uni(0.0f, 300.0f); in[1] = uni(0.0f, 300.0f); in[2] = uni(10.0f, 100.0f); in[3] = uni(10.0f, 100.0f); in[4] = uni(-3.1415927f, 3.1415927f);', ('core',), types=P2),
+    # Generals' order of the third corner (the shadow of this file is compiled as Zero Hour's here).
+    dict(name='flatten-corner-generals', direct=('r = rts_vc6_expr::flattenCornerXGenerals(in[0], in[1], in[2]);', 'r = in[0] + in[1] + in[2];'), games=['core'], ins=3, outs=1,
+         body=body('float r;', 'out[0] = r;'), gen='in[0] = uni(0.0f, 300.0f); in[1] = uni(-100.0f, 100.0f); in[2] = uni(-100.0f, 100.0f);'),
+    unit('railroad-align-x-zyx', AU + 'RailroadGuideAIUpdate.cpp', 'x.z = -(x.x*z.x + x.y*z.y) / z.z;', 0, 'x',
+         gen='const float a = uni(-3.1415927f, 3.1415927f); in[0] = (float)cos(a); in[1] = (float)sin(a); in[2] = uni(-0.6f, 0.6f);'),
+    dist('turret-pitch-zyx', '/GameLogicAI/TurretAI.cpp', 'Real actualPitch;', 0, 'v', 'actualPitch', take=2, games=ZH, pre='Real actualPitch = 0.0f;', wrongs=slice(2, 4)),
+    dist('turret-pitch-zyx-generals', '/GameLogicAI/TurretAI.cpp', 'Real actualPitch;', 0, 'v', 'actualPitch', take=2, games=('generals',), pre='Real actualPitch = 0.0f;', wrongs=slice(2, 4)),
+    dist('bridge-scaffold-buildup-zyx', OB + 'BridgeBehavior.cpp', 'riseToPosToBridgeCenter.z = bridgeCenter->z - riseToPos->z;', 0, 'buildUpPosToBridgeCenter', 'distBuildUpPosToBridgeCenter'),
+    dist('bridge-scaffold-riseto-zyx', OB + 'BridgeBehavior.cpp', 'riseToPosToBridgeCenter.z = bridgeCenter->z - riseToPos->z;', 1, 'riseToPosToBridgeCenter', 'distRiseToPosToBridgeCenter'),
+    dist('bridge-scaffold-tiles-zyx', OB + 'BridgeBehavior.cpp', 'rightVector.z = leftStart.z - rightStart.z;', 5, 'leftVector', 'tileDistance'),
+    near('bridge-scaffold-vectors-zyx', OB + 'BridgeBehavior.cpp', 'Int numIterations = REAL_TO_INT_CEIL( INT_TO_REAL( numObjects ) / 2.0f );', 7, 2, 6, 6,
+         coord('leftVector', 0) + coord('rightVector', 3), outs3('leftVector') + outs3('rightVector', k=3), GEN3 + ' ' + GEN3.replace('[2]', '[5]').replace('[1]', '[4]').replace('[0]', '[3]')),
+    unit('scaffold-move-dir-zyx', OB + 'BridgeScaffoldBehavior.cpp', 'Coord3D v = dirV;', 0, 'v'),
+    dist('scaffold-total-dist-zyx', OB + 'BridgeScaffoldBehavior.cpp', 'speedVector.z = end->z - start->z;', 0, 'speedVector', 'totalDistance'),
+    dist('scaffold-our-dist-zyx', OB + 'BridgeScaffoldBehavior.cpp', 'speedVector.z = end->z - ourPos->z;', 0, 'speedVector', 'ourDistance'),
+] + [
+    near(name, file, line, 1, 1, 6, 1, TWO, '}; out[0] = f();', GEN_TWO)
+    for name, file, line in (('chinook-dist-zyx', AU + 'ChinookAIUpdate.cpp', 'static Real calcDistSqr(const Coord3D& a, const Coord3D& b)'),
+                             ('jet-heli-dist-zyx', AU + 'JetAIUpdate.cpp', 'static Real calcDistSqr(const Coord3D& a, const Coord3D& b)'),
+                             ('garrison-point-dist-zyx', '/GameLogicContain/GarrisonContain.cpp', 'inline Real calcDistSqr(const Coord3D& a, const Coord3D& b)'),
+                             ('minefield-immune-dist-y-last', OB + 'MinefieldBehavior.cpp', 'static Real calcDistSquared(const Coord3D& a, const Coord3D& b)'))
+] + [
+    dist(name, OB + leaf, 'vector.sub( info->runwayEnd );', 0, 'vector', 'i.runwayTakeoffDist', games=ZH, pre='struct { Real runwayTakeoffDist; } i, *info = &i;')
+    for name, leaf in (('flightdeck-runway-zyx', 'FlightDeckBehavior.cpp'), ('parking-runway-zyx', 'ParkingPlaceBehavior.cpp'))
+] + [
+    dist('object-shockwave-lift-zyx', '/GameLogicObject/Object.cpp', 'shockWaveForce.scale( damageInfo->in.m_shockWaveAmount * shockTaperMult );', 0, 'shockWaveForce', 'shockWaveForce.z', games=ZH),
+    near('partition-reject-behind-zyx', '/GameLogicObject/PartitionManager.cpp', 'Vector3 dir = m_obj->getTransformMatrix()->Get_X_Vector();', 0, 1, 3, 3,
+         vec('dir', 0), outs3('dir', 'X', 'Y', 'Z'), GEN3U),
+    near('partition-reject-behind-dot', '/GameLogicObject/PartitionManager.cpp', 'ThePartitionManager->getVectorTo( m_obj, other, FROM_CENTER_3D, v );', 1, 1, 6, 1,
+         vec('dir', 0) + coord('v', 3), 'out[0] = dot;', GEN_DIRS + 'in[3] *= 200.0f; in[4] *= 200.0f; in[5] *= 200.0f;'),
+    limit('missile-miss-dist-yzx', AU + 'MissileAIUpdate.cpp', 'if (delta.z > PATHFIND_CELL_SIZE_F) {', 1, 'delta', '(1.0f / 3)', 'const Real PATHFIND_CELL_SIZE_F = in[3];'),
+    dist('railedtransport-waypoint-zyx', AU + 'RailedTransportAIUpdate.cpp', 'v.z = waypoint->getLocation()->z - ourPos->z;', 2, 'v', 'dist'),
+    dist('railedtransport-waypoint-zyx', AU + 'RailedTransportAIUpdate.cpp', 'v.z = end->z - start->z;', 0, 'v', 'dist', key='railedtransport-waypoint-zyx path'),
+    dist('raileddock-pull-dist-zyx', DU + 'RailedTransportDockUpdate.cpp', 'if( m_dockingObjectID != docker->getID() )', 13, 'v', 'mag', games=ZH),
+    dist('raileddock-pull-dist-zyx', DU + 'RailedTransportDockUpdate.cpp', 'docker->setDisabled( DISABLED_HELD );', 13, 'v', 'mag', games=('generals',), key='raileddock-pull-dist-zyx generals'),
+    dist('raileddock-pull-dist-zyx', DU + 'RailedTransportDockUpdate.cpp', 'v.z = dockPosition.z - unloaderPos->z;', 0, 'v', 'mag', key='raileddock-pull-dist-zyx unload'),
+    unit('raileddock-pull-dir-zyx', DU + 'RailedTransportDockUpdate.cpp', 'if( docker )', 9, 'v'),
+    unit('raileddock-pull-dir-zyx', DU + 'RailedTransportDockUpdate.cpp', 'v.z = destPos.z - unloaderPos->z;', 0, 'v', key='raileddock-pull-dir-zyx push'),
+] + [
+    limit(name, AU + leaf, 'delta.sub( *bestWarehouse->getPosition() );', 0, 'delta', '4.0f', 'const Real d = in[3]; auto getWarehouseScanDistance = [d]() { return d; };', post='r = 1.0f;')
+    for name, leaf in (('supplytruck-scan-zyx', 'SupplyTruckAIUpdate.cpp'), ('worker-scan-zyx', 'WorkerAIUpdate.cpp'))
+] + [
+    near('emp-intended-dist-zyx', OU + 'EMPUpdate.cpp', 'coord.sub( *pos );', 1, 1, 3, 1, coord('coord', 0), 'out[0] = lengthSqr;', GEN3, ZH),
+    near('mobmember-origin-zyx', OU + 'MobMemberSlavedUpdate.cpp', 'Coord3D nuPos = *masterAI->getGoalPosition();', 1, 1, 3, 1, coord('nuPos', 0) + ' float r = 0.0f;', 'r = 1.0f; out[0] = r;',
+         'Vector3 d(uni(-1.0f, 1.0f), uni(-1.0f, 1.0f), uni(-1.0f, 1.0f)); d.Normalize(); in[0] = d.X; in[1] = d.Y; in[2] = d.Z;'),
+    limit('mobmember-goal-y-last', OU + 'MobMemberSlavedUpdate.cpp', 'goalDelta.sub( nuPos );', 1, 'goalDelta', '(1.0f / 5)', 'const Real PATHFIND_CELL_SIZE_F = in[3];', post='r = 1.0f;'),
+    unit('slaved-stay-near-zyx', OU + 'SlavedUpdate.cpp', 'vector.set( *targetPos );', 1, 'vector'),
+    unit('slaved-stay-near-zyx', OU + 'SlavedUpdate.cpp', 'vector.set( *mastersDestination );', 1, 'vector', key='slaved-stay-near-zyx destination'),
+    limit('stealth-vision-zyx', OU + 'StealthUpdate.cpp', 'srcpos.sub(dstpos);', 0, 'srcpos', '1.0f', 'const Real vision = in[3];', post='r = 1.0f;'),
+    near('spectre-deploy-dist-zyx', OU + 'SpectreGunshipDeploymentUpdate.cpp', 'deltaToCreationPoint.sub( creationCoord );', 0, 2, 3, 4,
+         coord('deltaToCreationPoint', 0), outs3('deltaToCreationPoint') + ' out[3] = distanceFromTarget;', GEN3, ZH),
+    near('spectre-constraint-zyx', OU + 'SpectreGunshipUpdate.cpp', 'overrideTargetDelta.sub( m_overrideTargetDestination );', 0, 3, 4, 4,
+         coord('overrideTargetDelta', 0) + ' const Real constraintRadius = in[3]; float r = 0.0f;', 'r = 1.0f; }' + outs3('overrideTargetDelta') + ' out[3] = r;',
+         GEN_LIMIT + 'in[3] = sqrtf(q);', ZH),
+    dist('spectre-gattling-dist-zyx', OU + 'SpectreGunshipUpdate.cpp', 'delta.sub( m_gattlingTargetPosition );', 0, 'delta', 'dist', games=ZH),
+    unit('spectre-gattling-dir-zyx', OU + 'SpectreGunshipUpdate.cpp', 'm_okToFireHowitzerCounter = ZERO;', 0, 'delta', ZH),
+    dist('tensile-link-dist-zyx', OU + 'TensileFormationUpdate.cpp', 'Coord3D delta = { theirPos->x - myPos->x, theirPos->y - myPos->y, theirPos->z - myPos->z };', 1, 'delta', 'thisDistance', pre='Real thisDistance;'),
+    unit('tensile-tensor-zyx', OU + 'TensileFormationUpdate.cpp', 'newPos.z = MIN( m_lowestSlideElevation, TheTerrainLogic->getGroundHeight(newPos.x, newPos.y) );//rest on surface here', 1, 'tensor'),
+    unit('tensile-tensor-sum-zyx', OU + 'TensileFormationUpdate.cpp', 'tensorSum.add( tensor );', 5, 'tensorSum'),
+    unit('tensile-inertia-zyx', OU + 'TensileFormationUpdate.cpp', 'Coord3D inertiaNormal = m_inertia;', 0, 'inertiaNormal'),
+    dist('weapon-approach-dist-zyx', WEAPON, 'approachTargetPos.zero();', 3, 'dir', 'dist'),
+    near('weapon-approach-turnaround', WEAPON, 'Real angle = WWMath::Atan2(-dir.y, -dir.x);', 0, 1, 3, 1,
+         'P2 dir = {in[0], in[1]}; struct O { Real a; Real getOrientation() const { return a; } } o = {in[2]}, *source = &o; Real angle = WWMath::Atan2(-dir.y, -dir.x); (void)angle;', 'out[0] = relAngle;',
+         'in[0] = uni(-1.0f, 1.0f); in[1] = uni(-1.0f, 1.0f); in[2] = uni(-3.1415927f, 3.1415927f);', types=P2),
+] + [
+    near('weapon-approach-offset', WEAPON, line, skip, 3, 3, 2, 'P2 dir = {in[0], in[1]}; Real angleOffset = in[2];', 'out[0] = dir.x; out[1] = dir.y;',
+         'in[0] = uni(-1.0f, 1.0f); in[1] = uni(-1.0f, 1.0f); in[2] = uni(-1.5f, 1.5f);', key=key, types=P2)
+    for key, line, skip in (('weapon-approach-offset', 'if (WWMath::Fabs(relAngle)<PI/2) {', 8), ('weapon-approach-offset near', 'dir.z /= dist;', 3))
+] + [
+    dist('weapon-fire-dist-yzx', WEAPON, 'v.z = victimPos->z - sourcePos->z;', 1, 'v', 'delayInFrames', games=('generals',), pre='auto getWeaponSpeed = []() { return 1.0f; };'),
+    near('aiupdate-quickpath-zyx', OU + 'AIUpdate.cpp', 'dzSqr *= dzSqr;', 0, 1, 3, 1, 'Real dxSqr = in[0], dySqr = in[1], dzSqr = in[2]; float r = 0.0f;', 'r = 1.0f; } out[0] = r;',
+         'in[0] = uni(0.0f, 0.12f); in[1] = uni(0.0f, 0.12f); in[2] = 0.25f - in[0] - in[1];'),
+    limit('aiupdate-attackpath-y-last', OU + 'AIUpdate.cpp', 'goal.sub(objPos);', 0, 'goal', '(1.0f / 3)', 'const Real PATHFIND_CELL_SIZE_F = in[3];', ZH),
+    near('deliverpayload-offmap-dot', AU + 'DeliverPayloadAIUpdate.cpp', 'owner->getUnitDirectionVector3D( currentDirection );', 0, 3, 6, 1,
+         coord('facingDirectionUponDelivery', 0) + coord('currentDirection', 3), 'out[0] = dot;', GEN_DIRS, ZH),
+    near('jet-taxi-orient', AU + 'JetAIUpdate.cpp', 'Real orient = WWMath::Atan2(ppinfo.runwayPrep.y - ppinfo.parkingSpace.y, ppinfo.runwayPrep.x - ppinfo.parkingSpace.x);', 0, 1, 5, 1,
+         'struct { P2 runwayPrep, parkingSpace; Real parkingOrientation; } ppinfo = {{in[0], in[1]}, {in[2], in[3]}, in[4]}; Real orient = WWMath::Atan2(ppinfo.runwayPrep.y - ppinfo.parkingSpace.y, ppinfo.runwayPrep.x - ppinfo.parkingSpace.x); (void)orient; float r = 0.0f;',
+         'r = 1.0f; out[0] = r;', 'for (int k = 0; k < 4; ++k) in[k] = uni(0.0f, 2000.0f); in[4] = (float)(atan2((double)(in[1] - in[3]), (double)(in[0] - in[2])) + (PI / 128)); if (rnd() & 256) in[4] = (float)(in[4] - 2 * (PI / 128));', types=ANGLES + P2),
+] + [
+    near('ocl-payload-formation-' + way, '/GameLogicObject/ObjectCreationList.cpp', line, 0, 2, 2, 2,
+         'Real dx = in[0], dy = in[1], %sx, %sy; Real radians = 90.0f * PI / 180.0f; Real s = Sin(%sradians), c = Cos(%sradians); (void)c;' % (way.upper(), way.upper(), sign, sign), 'out[0] = %sx; out[1] = %sy;' % (way.upper(), way.upper()),
+         'const float a = uni(-3.1415927f, 3.1415927f); in[0] = (float)cos(a); in[1] = (float)sin(a);')
+    for way, line, sign in (('ccw', 'Real c = Cos( radians );', ''), ('cw', 'c = Cos( -radians );', '-'))
+] + [
+    near('uplink-swath-sin', OU + 'ParticleUplinkCannonUpdate.cpp', 'Real height = WWMath::Sin( radians );', 0, 1, 2, 1,
+         'struct { Real m_swathOfDeathAmplitude; } d = {in[1]}, *data = &d; Real radians = in[0], height = WWMath::Sin( radians ); (void)height;', 'out[0] = cxHeight;',
+         'in[0] = uni(-3.1415927f, 3.1415927f); in[1] = uni(5.0f, 100.0f);'),
+    # The shadow sums again after the text's own sum (an #if of the two games).
+    near('uplink-target-dist-zyx', OU + 'ParticleUplinkCannonUpdate.cpp', 'Real targetDistance = buildingToInitialTargetVector.length();', 2, 1, 3, 1,
+         coord('buildingToInitialTargetVector', 0) + ' Real targetDistance = buildingToInitialTargetVector.length();', '\n out[0] = targetDistance;', GEN3),
+    near('uplink-target-rotate', OU + 'ParticleUplinkCannonUpdate.cpp', 'mtx.Rotate_Z( -angle );', 1, 1, 2, 2,
+         'Real targetDistance = in[0], angle = in[1]; Matrix3D mtx( Vector3( 1.0f, 0.0f, 0.0f ) ); mtx.Scale( targetDistance ); mtx.Rotate_Z( -angle );', 'out[0] = v.X; out[1] = v.Y;',
+         'in[0] = uni(100.0f, 3000.0f); in[1] = uni(-3.1415927f, 3.1415927f);', same_outs=[0]),
+    near('physics-angles-unrounded', OU + 'PhysicsUpdate.cpp', 'xfrm.In_Place_Pre_Rotate_X( -roll );', 0, 2, 3, 9,
+         'Real yaw = in[0], pitch = in[1], roll = in[2]; Matrix3D xfrm(1); xfrm.In_Place_Pre_Rotate_X( -roll );', 'for (int i = 0; i < 9; ++i) out[i] = xfrm[i / 3][i %% 3];',
+         'in[0] = uni(-3.1415927f, 3.1415927f); in[1] = uni(-1.5f, 1.5f); in[2] = uni(-3.1415927f, 3.1415927f);', same_outs=[6]),
+]
+for leaf, line in (('DefaultProductionExitUpdate.cpp', 'Default'), ('QueueProductionExitUpdate.cpp', 'Queue'), ('SupplyCenterProductionExitUpdate.cpp', 'SupplyCenter')):
+    SITES += [
+        rows('productionexit-create-rows', PX + leaf, 'Coord3D createPoint;', 7, key='productionexit-create-rows ' + leaf, same=(1, 2)),
+        rows('productionexit-position-rows', PX + leaf, 'const %sProductionExitUpdateModuleData *md = get%sProductionExitUpdateModuleData();' % (line, line), 3, key='productionexit-position-rows ' + leaf),
+        rows('productionexit-rally-rows', PX + leaf, 'const Matrix3D *transform = getObject()->getTransformMatrix();', 0, var='p', key='productionexit-rally-rows ' + leaf)]
+SITES += [
+    rows('productionexit-supply-rally-rows', PX + 'SupplyCenterProductionExitUpdate.cpp', 'p.Z = md->m_naturalRallyPoint.z;', 2, var='p'),
+    rows('boobytrap-place-rows', '/GameLogicScriptEngine/ScriptActions.cpp', 'void ScriptActions::doNamedSetBoobytrapped( const AsciiString& thingTemplateName, const AsciiString& unitName )', 21, var='pos', games=ZH),
+    rows('boobytrap-place-rows', '/GameLogicScriptEngine/ScriptActions.cpp', 'void ScriptActions::doTeamSetBoobytrapped( const AsciiString& thingTemplateName, const AsciiString& teamName )', 28, var='pos', games=ZH, key='boobytrap-place-rows team'),
+    rows('water-grid-corner-rows', MAP, 'v.Set( p[ i ].x, p[ i ].y, p[ i ].z );', 0, var='v', games=('core',), pre='const Matrix3D &transform = m_transform;'),
+]
+# Amounts whose constant divisor VC6 multiplies by, and products it takes in
+# another order (batch 49b; the health words of the Windows replays showed the
+# first ones): a fixed max health and a rate from the INI.
+AMOUNT = ('enum { LOGICFRAMES_PER_SECOND = 30 }; static const Real SECONDS_PER_LOGICFRAME_REAL = 1.0f / 30.0f; static const Int HEAL_RATE_FRAMES = LOGICFRAMES_PER_SECOND / 5;\n'
+          'struct Bd { Real m; Real getMaxHealth() const { return m; } }; struct Ob { Bd b; const Bd *getBodyModule() const { return &b; } };\n'
+          'struct Md { Real m_healthRegen, m_holeHealthRegenPercentPerSecond, m_healthPercentToDrainPerSecond, m_repairRatePerSecond, m_selfSpinUpdateAmount, m_healAmount, m_baseRegenHealthPercentPerSecond, m_oclLifetimePerSecond; };\n'
+          'struct Amount { Real m_amount; }; struct Info { Amount in; };\n')
+AMOUNT_PRE = 'const Real k = in[1]; const Md md = {k, k, k, k, k, k, k, k}; const Md *data = &md, *modData = &md, *moduleData = &md, *d = &md, *TheGlobalData = &md; const Ob ob = {{in[0]}}, *obj = &ob; const Bd *body = &ob.b; (void)data; (void)modData; (void)moduleData; (void)d; (void)TheGlobalData; (void)obj; (void)body; '
+CONTAIN, OBH, SE, GAI = '/GameLogicContain/', '/GameLogicObjectBehavior/', '/GameLogicScriptEngine/', '/GameLogicAI/'
+
+
+def amount(name, file, line, skip, result, lo=0.001, hi=5.0, pre='', take=1, games=('zh', 'generals'), gen='', **more):
+    return near(name, file, line, skip, take, 2, 1, AMOUNT_PRE + pre, 'out[0] = %s;' % result,
+                gen or 'in[0] = (float)(int)uni(50.0f, 5000.0f); in[1] = uni(%rf, %rf);' % (lo, hi), games, types=AMOUNT, **more)
+
+
+def heal(name, file, line, skip, **more):
+    """One DamageInfo's amount (the info's name is the text's)."""
+    return amount(name, file, line, skip, 'healInfo.in.m_amount + healingInfo.in.m_amount + damageInfo.in.m_amount', pre='Info healInfo = {{0}}, healingInfo = {{0}}, damageInfo = {{0}};', **more)
+
+
+SITES += [
+    near('activebody-initial-recip', '/GameLogicObjectBody/ActiveBody.cpp', 'void ActiveBody::setInitialHealth(Int initialPercent)', 5, 1, 1, 1,
+         'const Int initialPercent = (Int)in[0];', 'out[0] = factor;', 'in[0] = (float)(int)uni(0.0f, 101.0f);'),
+    near('locomotor-fix-kill-velocity-order', LOCO, 'dot = WWMath::Sqrt(-dot);', 0, 2, 4, 2, 'Physics ph = {in[0]}; Physics *physics = &ph; Coord3D correctionNormalized = {in[1], in[2], 0.0f}; const Real dot = in[3];',
+         'out[0] = correctionNormalized.x; out[1] = correctionNormalized.y;', 'in[0] = (float)(int)uni(5.0f, 100.0f); const float a = uni(-3.1415927f, 3.1415927f); in[1] = (float)cos(a); in[2] = (float)sin(a); in[3] = uni(0.01f, 2.0f);'),
+    amount('transport-regen-recip', CONTAIN + 'TransportContain.cpp', '//Calculate the health to be regenerated on each unit.', 0, 'regen'),
+    amount('mobnexus-regen-recip', CONTAIN + 'MobNexusContain.cpp', '//Calculate the health to be regenerated on each unit.', 0, 'regen'),
+    amount('propaganda-heal-recip', OBH + 'PropagandaTowerBehavior.cpp', 'healthPercent = modData->m_autoHealPercentPerSecond;', 1, 'amount', pre='const Real healthPercent = in[1];'),
+    heal('rebuildhole-heal-recip', OBH + 'RebuildHoleBehavior.cpp', '// do some healing', 0, take=2),
+    heal('minefield-drain-recip', OBH + 'MinefieldBehavior.cpp', 'damageInfo.in.m_sourceID = obj->getID();', -2),
+    heal('overcharge-drain-recip', OBH + 'OverchargeBehavior.cpp', 'BodyModuleInterface *body = us->getBodyModule();', 1),
+    amount('slaved-repair-recip', OU + 'SlavedUpdate.cpp', '//Calculate the repair rate per frame.', 0, 'repairAmount'),
+    amount('helicopterdeath-spin-up-recip', OU + 'HelicopterSlowDeathUpdate.cpp', "// we're going towards the max self spin, increase it", 0, 'm_selfSpin', pre='Real m_selfSpin = in[0];',
+           gen='in[0] = uni(0.0f, 1.0f); in[1] = uni(0.01f, 1.0f);'),
+    amount('helicopterdeath-spin-down-recip', OU + 'HelicopterSlowDeathUpdate.cpp', "// we're going towards the min self spin, decrease it", 0, 'm_selfSpin', pre='Real m_selfSpin = in[0];',
+           gen='in[0] = uni(0.0f, 1.0f); in[1] = uni(0.01f, 1.0f);'),
+    heal('parking-heal-order', OBH + 'ParkingPlaceBehavior.cpp', 'healInfo.in.m_sourceID = getObject()->getID();', 0, hi=50.0),
+    heal('flightdeck-heal-order', OBH + 'FlightDeckBehavior.cpp', 'healInfo.in.m_sourceID = getObject()->getID();', 0, hi=50.0, games=ZH),
+    amount('baseregen-heal-recip', OU + 'BaseRenerateUpdate.cpp', '// do some healing', 0, 'amount', hi=0.05, pre='const Int HEAL_RATE = 3;', take=2),
+    amount('fireocl-lifetime-order', OU + 'FireOCLAfterWeaponCooldownUpdate.cpp', 'Real seconds = (now - m_startFrame) * SECONDS_PER_LOGICFRAME_REAL;', 0, 'seconds', pre='Real seconds = in[0] * SECONDS_PER_LOGICFRAME_REAL;',
+           gen='in[0] = (float)(int)uni(1.0f, 900.0f); in[1] = (float)(int)uni(1.0f, 3000.0f);'),
+    amount('uplink-drive-speed-recip', OU + 'ParticleUplinkCannonUpdate.cpp', '//Convert speed to speed per frame.', 0, 'speed', pre='Real speed = in[0];', gen='in[0] = uni(5.0f, 60.0f); in[1] = 0.0f;'),
+    near('scripts-power-percent-recip', SE + 'ScriptConditions.cpp', 'Real powerRatio = pPlayer->getEnergy()->getEnergySupplyRatio();', 0, 1, 1, 1,
+         'struct { Real r; Int getInt() const { return (Int)r; } } parm = {in[0]}, *pPercentParm = &parm;', 'out[0] = testRatio;', 'in[0] = (float)(int)uni(0.0f, 301.0f);'),
+    # The share of a team, before its Int (Zero Hour) or ceiling (Generals).
+    near('scripts-partial-button-recip', SE + 'ScriptActions.cpp', 'if (commandButton->isValidToUseOn(obj, nullptr, nullptr, CMD_FROM_SCRIPT)) {', 4, 1, 2, 1,
+         'struct { Real n; int size() const { return (int)n; } } objList = {in[0]}; const Real percentage = in[1];', 'out[0] = numObjs;',
+         'in[0] = (float)(int)uni(1.0f, 60.0f); in[1] = (float)(int)uni(1.0f, 101.0f);', types='#define Int Real\n#define REAL_TO_INT_CEIL(x) (x)\n', tail='\n#undef Int\n#undef REAL_TO_INT_CEIL\n'),
+    # Comparisons: a limit at or next to the text's.
+    near('aistates-pursue-speed-recip', GAI + 'AIStates.cpp', "return false; // we can't catch them.", 1, 1, 2, 1, 'const Real ourMaxSpeed = in[0], victimSpeed = in[1]; float r = 0.0f;', 'r = 1.0f; } out[0] = r;',
+         'in[0] = uni(0.3f, 4.0f); in[1] = in[0] * 0.1f; in[1] = nextafterf(in[1], (rnd() & 256) ? 0.0f : 9.0f);'),
+] + [
+    near('aiskirmish-grid-%s-%s' % (a, n), GAI + 'AISkirmishPlayer.cpp', 'Int gridIndex = 0;', skip, 1, 3, 1,
+         'struct Pt { Real x, y; }; struct { Pt lo; Real w; Real width() const { return w; } Real height() const { return w; } } bounds = {{in[0], in[0]}, in[1]}; const Pt startPos = {in[2], in[2]}; float r = 0.0f;', 'r = 1.0f; } out[0] = r;',
+         'in[0] = uni(0.0f, 100.0f); in[1] = uni(500.0f, 5000.0f); in[2] = in[0] + in[1] * (%s / 3); in[2] = nextafterf(in[2], (rnd() & 256) ? 0.0f : 9999.0f);' % f)
+    for a, n, skip, f in (('x', 'third', 0, '1.0f'), ('x', 'two-thirds', 3, '2.0f'), ('y', 'third', 7, '1.0f'), ('y', 'two-thirds', 10, '2.0f'))
+] + [
+    near('aiplayer-superweapon-step-recip', GAI + 'AIPlayer.cpp', line, skip, 2, 5, 2, 'struct { Real x, y; } pos, bestPos = {in[0], in[1]}; const Real weaponRadius = in[2]; const Int %s = (Int)in[3], %s = (Int)in[4]; (void)%s;' % (x, y, y),
+         'out[0] = pos.x; out[1] = pos.y;', 'in[0] = uni(0.0f, 100.0f); in[1] = uni(0.0f, 100.0f); in[2] = uni(50.0f, 300.0f); in[3] = (float)(int)uni(0.0f, 11.0f); in[4] = (float)(int)uni(0.0f, 11.0f);',
+         (game,), key='aiplayer-superweapon-step-recip ' + game)
+    for game, line, skip, x, y in (('zh', 'for( y = 0; y < yCount; y++ )', 1, 'x', 'y'), ('generals', 'xCount = 11;', 5, 'i', 'j'))
+]
 # Not a shadow: D3DX's math as Utility/d3dx8math_compat.h (and the D3D8 shim's
 # d3dx8math.h) evaluate it natively, against the order the source text gives it
 # (BezierSegment.h's USE_DETERMINISTIC_MATH branch); the pins are the Windows
@@ -556,10 +874,10 @@ def wrong_orders(site, text):
         a, b, c = m.groups()[:3] if m.group(1) else m.groups()[3:]
         put(m, '((%s + %s) + %s)' % (b, c, a))
         put(m, '((%s + %s) + %s)' % (a, c, b))
-    for m in re.finditer(r'sum3Last<(\d)>', text):
+    for m in re.finditer(r'(sum3Last|products3Last)<(\d)>', text):
         for n in '012':
-            if n != m.group(1):
-                put(m, 'sum3Last<%s>' % n)
+            if n != m.group(2):
+                put(m, '%s<%s>' % (m.group(1), n))
     for m in re.finditer(r'transformRows<(\d), (\d), (\d)>', text):
         for k in range(3):
             for n in '012':
@@ -568,6 +886,10 @@ def wrong_orders(site, text):
     for m in re.finditer(r'rts_vc6_expr::(normalizeZYX|normalizedCrossZYX|dotZYX)\(', text):
         for n in (1, 2):
             put(m, m.group(1).replace('ZYX', 'Last') + '<%d>(' % n)
+    for m in re.finditer(r'rts_vc6_expr::lengthLast<(\d)>\(', text):
+        for n in '012':
+            if n != m.group(1):
+                put(m, 'lengthLast<%s>(' % n)
     for m in re.finditer(r'rts_vc6_expr::(lengthZYX|coordNormalizeZYX)\(', text):
         for n in (1, 2):
             put(m, m.group(1).replace('ZYX', 'Last') + '<%d>(' % n)
@@ -671,12 +993,13 @@ for site in SITES:
             check(new != old, label + ': the shadow\'s text differs from the original\'s here')
         n = count
         count += 1
-        parts.append('namespace s%d { %s }' % (n, site['body'].replace('F(', 'shadow(', 1) % new))
-        parts.append('namespace o%d { %s }' % (n, site['body'].replace('F(', 'original(', 1) % old))
+        tail = '\n' + site.get('tail', '')
+        parts.append('namespace s%d { %s }' % (n, site['body'].replace('F(', 'shadow(', 1) % new) + tail)
+        parts.append('namespace o%d { %s }' % (n, site['body'].replace('F(', 'original(', 1) % old) + tail)
         parts.append('static void gen%d(float *in) { %s }' % (n, site['gen']))
         wrong = wrong_orders(site, new)[site.get('wrongs', slice(None))]
         for k, text in enumerate(wrong):
-            parts.append('namespace w%d_%d { %s }' % (n, k, site['body'].replace('F(', 'wrong(', 1) % text))
+            parts.append('namespace w%d_%d { %s }' % (n, k, site['body'].replace('F(', 'wrong(', 1) % text) + tail)
         parts.append('static const Fn wrong%d[] = {%s};' % (n, ', '.join(['w%d_%d::wrong' % (n, k) for k in range(len(wrong))] + ['0'])))
         table.append((n, label, site, wrong))
 parts.append('static const Site sites[] = {%s};' % ', '.join(

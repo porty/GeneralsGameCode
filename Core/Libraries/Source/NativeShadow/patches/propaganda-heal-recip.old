@@ -1,0 +1,1 @@
+Real amount = healthPercent / LOGICFRAMES_PER_SECOND * body->getMaxHealth();

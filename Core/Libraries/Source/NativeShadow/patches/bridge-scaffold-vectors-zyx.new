@@ -1,0 +1,2 @@
+	rts_vc6_expr::coordNormalizeZYX(leftVector); // native shadow (batch 49b): summed x last, as VC6 inlines it here (Lib/VC6Expr.h)
+	rts_vc6_expr::coordNormalizeZYX(rightVector);

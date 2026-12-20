@@ -1,0 +1,1 @@
+modData->m_healthPercentToDrainPerSecond) / LOGICFRAMES_PER_SECOND;

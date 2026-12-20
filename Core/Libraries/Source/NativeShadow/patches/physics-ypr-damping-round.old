@@ -1,0 +1,3 @@
+	m_pitchRate *= factor;
+	m_rollRate *= factor;
+	m_yawRate *= factor;

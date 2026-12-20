@@ -1,0 +1,1 @@
+		Real turnAmount = PROJECT_FRAMES*turnFactor*maxTurnRate/4.0f;

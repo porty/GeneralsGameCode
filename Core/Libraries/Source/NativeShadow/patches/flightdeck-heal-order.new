@@ -1,0 +1,1 @@
+healInfo.in.m_amount = SECONDS_PER_LOGICFRAME_REAL * data->m_healAmount * HEAL_RATE_FRAMES; // native shadow (batch 49b): VC6 multiplies in this order

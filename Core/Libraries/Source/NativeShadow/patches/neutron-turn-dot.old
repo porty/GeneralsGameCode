@@ -1,0 +1,1 @@
+	Real c = Vector3::Dot_Product(objDir, otherDir);

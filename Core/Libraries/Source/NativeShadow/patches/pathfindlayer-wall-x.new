@@ -1,0 +1,2 @@
+		Real ptx_new = (Real)WWMath::Fabs(ptx*c - pty*rts_vc6_expr::sinUnrounded(-obj->getOrientation())); // native shadow (batch 49b): Sin's result unrounded
+		Real pty_new = (Real)WWMath::Fabs(ptx*rts_vc6_expr::sinUnrounded(-obj->getOrientation()) + pty*c);

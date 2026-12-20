@@ -1,0 +1,1 @@
+	return sqr(a.x-b.x) + sqr(a.y-b.y) + sqr(a.z-b.z);

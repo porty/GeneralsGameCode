@@ -1,0 +1,1 @@
+			Real relAngle = (Real)((double)source->getOrientation() - atan2((double)-dir.y, (double)-dir.x)); // native shadow (batch 49b): VC6 subtracts fpatan's unrounded result

@@ -1,0 +1,1 @@
+			Real dist = rts_vc6_expr::lengthZYX(v); // native shadow (batch 49b): summed x last, as VC6 inlines it here (Lib/VC6Expr.h)

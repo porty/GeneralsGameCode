@@ -1,0 +1,1 @@
+			Real vel = rts_vc6_expr::lengthLast<1>(m_vel); // native shadow (batch 49b): VC6 adds y last

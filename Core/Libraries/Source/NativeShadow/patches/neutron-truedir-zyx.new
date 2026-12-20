@@ -1,0 +1,1 @@
+	rts_vc6_expr::normalizeZYX(trueDir, WWMath::Inv_Sqrt_Legacy); // native shadow (batch 49b): Length2 summed x last, as VC6 inlines it here (Lib/VC6Expr.h)

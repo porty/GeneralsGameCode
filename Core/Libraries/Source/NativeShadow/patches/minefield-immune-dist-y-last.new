@@ -1,0 +1,1 @@
+	return rts_vc6_expr::sum3Last<1>(sqr(a.x - b.x), sqr(a.y - b.y), sqr(a.z - b.z)); // native shadow (batch 49b): VC6 adds y last

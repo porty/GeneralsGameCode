@@ -1,0 +1,4 @@
+	Real desiredAngle = WWMath::Atan2(goalPos.y - obj->getPosition()->y, goalPos.x - obj->getPosition()->x);
+	Real relAngle = rts_vc6_expr::atan2DiffUnrounded<normalizeAngle>(goalPos.y - obj->getPosition()->y, goalPos.x - obj->getPosition()->x, angle); // native shadow (batch 49b): VC6 subtracts from fpatan's unrounded result
+
+	Bool moveBackwards = false;

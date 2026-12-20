@@ -1,0 +1,1 @@
+				Real cxHeight = rts_vc6_expr::sinUnrounded( radians ) * data->m_swathOfDeathAmplitude; // native shadow (batch 49b): the product of fsin's unrounded result, rounded once

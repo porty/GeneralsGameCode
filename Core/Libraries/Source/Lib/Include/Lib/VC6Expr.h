@@ -33,6 +33,21 @@
 
 namespace rts_vc6_expr
 {
+// A result as the x87 holds it at 24 bits: below 2^-126 a float has fewer (it is
+// denormal there), the x87's register has not. A tilt that decays passes through
+// such values for some 80 frames, and the logic CRC sees a matrix's bits (batch 49b).
+// The sum of two such values is exact enough in double to round once more.
+inline double round24(double v)
+{
+	return fabs(v) < 0x1p-126 ? (double)(float)(v * 0x1p172) * 0x1p-172 : (double)(float)v;
+}
+
+// A product that is stored: rounded to 24 bits, then to the float, which is twice below 2^-126.
+inline float product24(float a, float b)
+{
+	return (float)round24((double)a * b);
+}
+
 // Matrix3D::In_Place_Pre_Rotate_X / _Y as ToppleUpdate::update gets them: the
 // cosine stored as a float, the sine (fsin's result) multiplied unrounded.
 template <class Matrix> inline void preRotateXSinUnrounded(Matrix &m, float theta)
@@ -123,8 +138,8 @@ template <class Matrix> inline void rotateXUnrounded(Matrix &m, float theta)
 	{
 		const float t1 = m[i][1];
 		const float t2 = m[i][2];
-		m[i][1] = (float)(c * t1) + (float)(s * t2);
-		m[i][2] = (float)(c * t2) - (float)(s * t1);
+		m[i][1] = (float)round24(round24(c * t1) + round24(s * t2));
+		m[i][2] = (float)round24(round24(c * t2) - round24(s * t1));
 	}
 }
 
@@ -136,8 +151,8 @@ template <class Matrix> inline void rotateYUnrounded(Matrix &m, float theta)
 	{
 		const float t1 = m[i][0];
 		const float t2 = m[i][2];
-		m[i][0] = (float)(c * t1) - (float)(s * t2);
-		m[i][2] = (float)(c * t2) + (float)(s * t1);
+		m[i][0] = (float)round24(round24(c * t1) - round24(s * t2));
+		m[i][2] = (float)round24(round24(c * t2) + round24(s * t1));
 	}
 }
 
@@ -149,8 +164,8 @@ template <class Matrix> inline void rotateZUnrounded(Matrix &m, float theta)
 	{
 		const float t1 = m[i][0];
 		const float t2 = m[i][1];
-		m[i][0] = (float)(c * t1) + (float)(s * t2);
-		m[i][1] = (float)(c * t2) - (float)(s * t1);
+		m[i][0] = (float)round24(round24(c * t1) + round24(s * t2));
+		m[i][1] = (float)round24(round24(c * t2) - round24(s * t1));
 	}
 }
 
@@ -177,6 +192,22 @@ template <class Matrix> inline void rotateYCosUnrounded(Matrix &m, float theta)
 template <int LAST> inline float sum3Last(float a, float b, float c)
 {
 	return LAST == 2 ? (a + b) + c : LAST == 1 ? (a + c) + b : (c + b) + a;
+}
+
+// The same sum of the products a*x, b*y, c*z, with the products below 2^-126 as the
+// x87 holds them (round24; batch 49b): the sum of three floats is the same either way.
+inline bool isTinyProduct(float p, float a, float x)
+{
+	return fabsf(p) < 0x1p-126f && a != 0.0f && x != 0.0f;
+}
+
+template <int LAST> inline float products3Last(float a, float x, float b, float y, float c, float z)
+{
+	const float p = a * x, q = b * y, r = c * z;
+	if (!isTinyProduct(p, a, x) && !isTinyProduct(q, b, y) && !isTinyProduct(r, c, z))
+		return sum3Last<LAST>(p, q, r);
+	const double t[3] = { round24((double)a * x), round24((double)b * y), round24((double)c * z) };
+	return (float)round24(round24(t[LAST == 2 ? 0 : 2] + t[LAST == 2 || LAST == 0 ? 1 : 0]) + t[LAST]);
 }
 
 // Matrix3D::Transform_Vector(A, in, out) inlined with row r's products summed
@@ -208,6 +239,76 @@ template <class Coord> inline void coordNormalizeZYX(Coord &c)
 		c.y /= len;
 		c.z /= len;
 	}
+}
+
+// Coord3D::length with the term LAST added last (batch 49b; lengthLast<1> is the
+// (x*x + z*z) + y*y of a few sites).
+template <int LAST, class Coord> inline float lengthLast(const Coord &c)
+{
+	return sqrtf(sum3Last<LAST>(c.x * c.x, c.y * c.y, c.z * c.z));
+}
+
+// stdAngleDiff(WWMath::Atan2(y, x), a) (batch 49b): VC6 subtracts a from
+// fpatan's unrounded result.
+template <float (*Normalize)(float)> inline float atan2DiffUnrounded(float y, float x, float a)
+{
+	return Normalize((float)(atan2((double)y, (double)x) - (double)a));
+}
+
+// Matrix3D::In_Place_Pre_Rotate_Y / _Z with fsin's and fcos's results both
+// unrounded (batch 49b, PhysicsBehavior::setAngles, a bounce's new angles).
+template <class Matrix> inline void preRotateYUnrounded(Matrix &m, float theta)
+{
+	const double s = sin((double)theta);
+	const double c = cos((double)theta);
+	for (int j = 0; j < 3; ++j)
+	{
+		const float t1 = m[0][j];
+		const float t2 = m[2][j];
+		m[0][j] = (float)(c * t1) + (float)(s * t2);
+		m[2][j] = (float)(c * t2) - (float)(s * t1);
+	}
+}
+
+template <class Matrix> inline void preRotateZUnrounded(Matrix &m, float theta)
+{
+	const double s = sin((double)theta);
+	const double c = cos((double)theta);
+	for (int j = 0; j < 3; ++j)
+	{
+		const float t1 = m[0][j];
+		const float t2 = m[1][j];
+		m[0][j] = (float)(c * t1) - (float)(s * t2);
+		m[1][j] = (float)(c * t2) + (float)(s * t1);
+	}
+}
+
+// The rotation about a unit axis as NeutronMissileUpdate.cpp's calcTransform
+// gets it (batch 49b): as axisRotationTryToRotate, but (y*x)*(1 - c).
+template <class Matrix, class Vector> inline void axisRotationNeutron(Matrix &m, const Vector &axis, float angle)
+{
+	axisRotationTryToRotate(m, axis, angle);
+	const float x = axis[0], y = axis[1], z = axis[2];
+	const float t1 = (y * x) * (float)(1.0 - cos((double)angle));
+	const float t2 = (float)(z * sin((double)angle));
+	m[0][1] = t1 - t2;
+	m[1][0] = t2 + t1;
+}
+
+// The third corner's x of a building's footprint (TerrainLogic::flattenTerrain,
+// batch 49b): the two games' VC6 builds add its three terms in another order.
+inline float flattenCornerXGenerals(float x, float xc, float ys)
+{
+	return (ys + xc) + x;
+}
+
+inline float flattenCornerX(float x, float xc, float ys)
+{
+#if RTS_GENERALS
+	return flattenCornerXGenerals(x, xc, ys);
+#else
+	return (ys + x) + xc;
+#endif
 }
 
 // stdAngleDiff(a, m.Get_Z_Rotation()): VC6's Get_Z_Rotation returns fpatan's

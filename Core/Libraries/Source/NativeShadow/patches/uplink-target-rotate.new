@@ -1,0 +1,1 @@
+				Vector3 v( targetDistance * (Real)Cos( -angle ), targetDistance * rts_vc6_expr::sinUnrounded( -angle ), 0.0f ); // native shadow (batch 49b): the rotation with fcos's result rounded and fsin's not

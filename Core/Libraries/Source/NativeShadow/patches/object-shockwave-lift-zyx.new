@@ -1,0 +1,1 @@
+			shockWaveForce.z = rts_vc6_expr::lengthZYX(shockWaveForce);

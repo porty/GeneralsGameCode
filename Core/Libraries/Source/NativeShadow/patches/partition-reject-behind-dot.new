@@ -1,0 +1,1 @@
+	Real dot = rts_vc6_expr::sum3Last<0>(dir.X * v.x, dir.Y * v.y, dir.Z * v.z);

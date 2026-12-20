@@ -1,0 +1,2 @@
+	rts_vc6_expr::preRotateYUnrounded(xfrm, pitch); // native shadow (batch 49b): fsin's and fcos's results unrounded
+	rts_vc6_expr::preRotateZUnrounded(xfrm, yaw);

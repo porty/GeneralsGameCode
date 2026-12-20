@@ -1,0 +1,3 @@
+  	Real dot = facingDirectionUponDelivery.x * currentDirection.x
+             + facingDirectionUponDelivery.y * currentDirection.y
+             + facingDirectionUponDelivery.z * currentDirection.z;

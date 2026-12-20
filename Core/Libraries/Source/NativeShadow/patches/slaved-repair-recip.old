@@ -1,0 +1,1 @@
+Real repairAmount = data->m_repairRatePerSecond / LOGICFRAMES_PER_SECOND;

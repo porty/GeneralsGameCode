@@ -1,0 +1,2 @@
+#undef MAP_XY_FACTOR // native shadow (batch 49b): VC6 divides by this constant as a multiplication by 0.1f
+#define MAP_XY_FACTOR (rts_vc6_expr::VC6ConstDivisor{10.0f, 0.1f})

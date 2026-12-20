@@ -1,0 +1,2 @@
+			correctionNormalized.x *= dot*physics->getMass();
+			correctionNormalized.y *= dot*physics->getMass();

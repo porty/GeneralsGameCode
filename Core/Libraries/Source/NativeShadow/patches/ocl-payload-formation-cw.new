@@ -1,0 +1,2 @@
+			CWx = (1.0f + rts_vc6_expr::cosUnrounded(-radians)) * dx - s * dy; // native shadow (batch 49b): VC6 gathers dx and adds 1 to Cos's unrounded result
+			CWy = (1.0f + rts_vc6_expr::cosUnrounded(-radians)) * dy + s * dx;

@@ -1,0 +1,1 @@
+		rts_vc6_expr::rotateXUnrounded(worldTransform, (PI / 2.0f)); // native shadow (batch 49b): fsin's and fcos's results unrounded

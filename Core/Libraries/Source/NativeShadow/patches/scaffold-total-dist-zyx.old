@@ -1,0 +1,1 @@
+	Real totalDistance = speedVector.length() * 0.25f;

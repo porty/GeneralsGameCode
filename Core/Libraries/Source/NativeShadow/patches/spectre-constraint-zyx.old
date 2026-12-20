@@ -1,0 +1,3 @@
+        if ( overrideTargetDelta.length() > constraintRadius )
+        {
+          overrideTargetDelta.normalize();

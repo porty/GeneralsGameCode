@@ -1,0 +1,4 @@
+	Real desiredAngle = WWMath::Atan2(goalPos.y - obj->getPosition()->y, goalPos.x - obj->getPosition()->x);
+	Real relAngle = stdAngleDiff(desiredAngle, angle);
+
+	Bool moveBackwards = false;

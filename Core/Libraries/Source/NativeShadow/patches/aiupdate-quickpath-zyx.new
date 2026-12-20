@@ -1,0 +1,1 @@
+			if (rts_vc6_expr::sum3Last<0>(dxSqr, dySqr, dzSqr)<0.25f) { // native shadow (batch 49b): summed x last, as VC6 inlines it here (Lib/VC6Expr.h)

@@ -1,0 +1,4 @@
+			const Real xs = halfsizeX*rts_vc6_expr::sinUnrounded(angle), ys = halfsizeY*rts_vc6_expr::sinUnrounded(angle); Vector3 topLeft(pos->x-halfsizeX*c-ys, pos->y + halfsizeY*c - xs, 0); // native shadow (batch 49b): the products of Sin's unrounded result, and two sums with pos last
+			Vector3 topRight(pos->x+halfsizeX*c-ys, (xs + halfsizeY*c) + pos->y, 0);
+			Vector3 bottomRight(rts_vc6_expr::flattenCornerX(pos->x, halfsizeX*c, ys), pos->y - halfsizeY*c + xs, 0);
+			Vector3 bottomLeft(pos->x-halfsizeX*c+ys, pos->y - halfsizeY*c - xs, 0);

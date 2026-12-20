@@ -1,1 +1,1 @@
-	Real relAngle = 0.0f; // native shadow (batch 49): rotateObjAroundLocoPivot sets nothing when the pivot is within 0.1 of the goal; VC6 has the Locomotor's address left there, as a float 0 but for rounding
+	Real relAngle = 0.0f; // native shadow (batch 49): rotateObjAroundLocoPivot sets nothing when the pivot is within 0.1 of the goal; VC6 reads its caller's saved register there, the Locomotor's address as a float: 0 but for rounding below 0x3D20D97C, more than the 0.05 that slows a turn above (docs/handoff.md, batch 49b)

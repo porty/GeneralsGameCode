@@ -1,0 +1,1 @@
+healingInfo.in.m_amount = (modData->m_holeHealthRegenPercentPerSecond * (1.0f / LOGICFRAMES_PER_SECOND)) * /* native shadow (batch 49b): VC6 multiplies by the reciprocal */

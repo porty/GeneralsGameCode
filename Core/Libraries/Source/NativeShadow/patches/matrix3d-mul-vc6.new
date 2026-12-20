@@ -1,27 +1,27 @@
-	this->Row[0].X = rts_vc6_expr::sum3Last<1>(A.Row[0].X * tmp1, A.Row[0].Y * tmp2, A.Row[0].Z * tmp3); // native shadow (batch 47): each row summed as the VC6 build's one compiled mul (Lib/VC6Expr.h)
-	this->Row[1].X = rts_vc6_expr::sum3Last<0>(A.Row[1].X * tmp1, A.Row[1].Y * tmp2, A.Row[1].Z * tmp3);
-	this->Row[2].X = rts_vc6_expr::sum3Last<0>(A.Row[2].X * tmp1, A.Row[2].Y * tmp2, A.Row[2].Z * tmp3);
+	this->Row[0].X = rts_vc6_expr::products3Last<1>(A.Row[0].X, tmp1, A.Row[0].Y, tmp2, A.Row[0].Z, tmp3); // native shadow (batch 47): each row summed as the VC6 build's one compiled mul (Lib/VC6Expr.h)
+	this->Row[1].X = rts_vc6_expr::products3Last<0>(A.Row[1].X, tmp1, A.Row[1].Y, tmp2, A.Row[1].Z, tmp3);
+	this->Row[2].X = rts_vc6_expr::products3Last<0>(A.Row[2].X, tmp1, A.Row[2].Y, tmp2, A.Row[2].Z, tmp3);
 
 	tmp1 = B.Row[0].Y;
 	tmp2 = B.Row[1].Y;
 	tmp3 = B.Row[2].Y;
 
-	this->Row[0].Y = rts_vc6_expr::sum3Last<1>(A.Row[0].X * tmp1, A.Row[0].Y * tmp2, A.Row[0].Z * tmp3);
-	this->Row[1].Y = rts_vc6_expr::sum3Last<0>(A.Row[1].X * tmp1, A.Row[1].Y * tmp2, A.Row[1].Z * tmp3);
-	this->Row[2].Y = rts_vc6_expr::sum3Last<0>(A.Row[2].X * tmp1, A.Row[2].Y * tmp2, A.Row[2].Z * tmp3);
+	this->Row[0].Y = rts_vc6_expr::products3Last<1>(A.Row[0].X, tmp1, A.Row[0].Y, tmp2, A.Row[0].Z, tmp3);
+	this->Row[1].Y = rts_vc6_expr::products3Last<0>(A.Row[1].X, tmp1, A.Row[1].Y, tmp2, A.Row[1].Z, tmp3);
+	this->Row[2].Y = rts_vc6_expr::products3Last<0>(A.Row[2].X, tmp1, A.Row[2].Y, tmp2, A.Row[2].Z, tmp3);
 
 	tmp1 = B.Row[0].Z;
 	tmp2 = B.Row[1].Z;
 	tmp3 = B.Row[2].Z;
 
-	this->Row[0].Z = rts_vc6_expr::sum3Last<1>(A.Row[0].X * tmp1, A.Row[0].Y * tmp2, A.Row[0].Z * tmp3);
-	this->Row[1].Z = rts_vc6_expr::sum3Last<0>(A.Row[1].X * tmp1, A.Row[1].Y * tmp2, A.Row[1].Z * tmp3);
-	this->Row[2].Z = rts_vc6_expr::sum3Last<0>(A.Row[2].X * tmp1, A.Row[2].Y * tmp2, A.Row[2].Z * tmp3);
+	this->Row[0].Z = rts_vc6_expr::products3Last<1>(A.Row[0].X, tmp1, A.Row[0].Y, tmp2, A.Row[0].Z, tmp3);
+	this->Row[1].Z = rts_vc6_expr::products3Last<0>(A.Row[1].X, tmp1, A.Row[1].Y, tmp2, A.Row[1].Z, tmp3);
+	this->Row[2].Z = rts_vc6_expr::products3Last<0>(A.Row[2].X, tmp1, A.Row[2].Y, tmp2, A.Row[2].Z, tmp3);
 
 	tmp1 = B.Row[0].W;
 	tmp2 = B.Row[1].W;
 	tmp3 = B.Row[2].W;
 
-	this->Row[0].W = rts_vc6_expr::sum3Last<1>(A.Row[0].X * tmp1, A.Row[0].Y * tmp2, A.Row[0].Z * tmp3) + A.Row[0].W;
-	this->Row[1].W = rts_vc6_expr::sum3Last<0>(A.Row[1].X * tmp1, A.Row[1].Y * tmp2, A.Row[1].Z * tmp3) + A.Row[1].W;
-	this->Row[2].W = rts_vc6_expr::sum3Last<0>(A.Row[2].X * tmp1, A.Row[2].Y * tmp2, A.Row[2].Z * tmp3) + A.Row[2].W;
+	this->Row[0].W = rts_vc6_expr::products3Last<1>(A.Row[0].X, tmp1, A.Row[0].Y, tmp2, A.Row[0].Z, tmp3) + A.Row[0].W;
+	this->Row[1].W = rts_vc6_expr::products3Last<0>(A.Row[1].X, tmp1, A.Row[1].Y, tmp2, A.Row[1].Z, tmp3) + A.Row[1].W;
+	this->Row[2].W = rts_vc6_expr::products3Last<0>(A.Row[2].X, tmp1, A.Row[2].Y, tmp2, A.Row[2].Z, tmp3) + A.Row[2].W;

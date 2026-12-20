@@ -1,0 +1,1 @@
+	seconds *= data->m_oclLifetimePerSecond * 0.001f;

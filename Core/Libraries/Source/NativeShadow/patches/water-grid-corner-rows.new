@@ -1,0 +1,1 @@
+			rts_vc6_expr::transformRows<0, 1, 2>(transform, v, &v); // native shadow (batch 49b): each row's sum as VC6 inlines Transform_Vector here

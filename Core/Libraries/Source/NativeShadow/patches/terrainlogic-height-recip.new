@@ -1,0 +1,2 @@
+#undef MAP_HEIGHT_SCALE // native shadow (batch 49b): and by this one as a multiplication by 1.6f
+#define MAP_HEIGHT_SCALE (rts_vc6_expr::VC6ConstDivisor{10.0f / 16.0f, 1.6f})

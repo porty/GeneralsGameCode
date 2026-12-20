@@ -1,0 +1,2 @@
+		Real amount = HEAL_RATE * (body->getMaxHealth() * TheGlobalData->m_baseRegenHealthPercentPerSecond) /
+														 LOGICFRAMES_PER_SECOND;

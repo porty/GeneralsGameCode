@@ -1,0 +1,1 @@
+					transform->Transform_Vector( *transform, *(Vector3*)(&pos), (Vector3*)(&pos) );

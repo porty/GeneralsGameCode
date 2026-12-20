@@ -1,0 +1,3 @@
+	m_pitchRate = rts_vc6_expr::product24(m_pitchRate, factor); // native shadow (batch 49b): rounded to 24 bits, then stored, as VC6: below 2^-126 that is another float
+	m_rollRate = rts_vc6_expr::product24(m_rollRate, factor);
+	m_yawRate = rts_vc6_expr::product24(m_yawRate, factor);

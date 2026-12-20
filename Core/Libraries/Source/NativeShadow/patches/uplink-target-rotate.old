@@ -1,0 +1,1 @@
+				Vector3 v = mtx.Get_X_Vector();

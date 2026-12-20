@@ -1,0 +1,1 @@
+		Real distThisTurn = WWMath::Sqrt(rts_vc6_expr::sum3Last<0>(sqr(newPos.x-oldPos.x), sqr(newPos.y-oldPos.y), sqr(newPos.z-oldPos.z))); // native shadow (batch 49b): summed x last, as VC6 inlines it here (Lib/VC6Expr.h)

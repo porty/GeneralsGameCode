@@ -1,0 +1,1 @@
+	Real c = rts_vc6_expr::sum3Last<1>(objDir.X * otherDir.X, objDir.Y * otherDir.Y, objDir.Z * otherDir.Z); // native shadow (batch 49b): VC6 adds y last

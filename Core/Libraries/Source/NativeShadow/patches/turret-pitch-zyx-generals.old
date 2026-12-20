@@ -1,0 +1,2 @@
+			if( v.length() > 0 )
+				actualPitch = ASin( v.z / v.length() );

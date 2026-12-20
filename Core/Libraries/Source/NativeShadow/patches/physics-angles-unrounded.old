@@ -1,0 +1,2 @@
+	xfrm.In_Place_Pre_Rotate_Y( pitch );
+	xfrm.In_Place_Pre_Rotate_Z( yaw );

@@ -1,0 +1,2 @@
+
+	transform->Transform_Vector( *transform, loc, &loc );

@@ -1,0 +1,1 @@
+Real amount = body->getMaxHealth() * healthPercent * (1.0f / LOGICFRAMES_PER_SECOND); // native shadow (batch 49b): VC6 multiplies by the reciprocal, and in this order

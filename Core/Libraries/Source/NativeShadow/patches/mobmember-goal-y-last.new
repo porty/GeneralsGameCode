@@ -1,0 +1,1 @@
+				if ( rts_vc6_expr::lengthLast<1>(goalDelta) > 5.0f * PATHFIND_CELL_SIZE_F )

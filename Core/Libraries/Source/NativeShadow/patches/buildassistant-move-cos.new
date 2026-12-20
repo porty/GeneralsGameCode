@@ -1,0 +1,1 @@
+					destPos.x = pos->x + rts_vc6_expr::cosUnrounded(dir)*variedRadius; // native shadow (batch 49b): the product of fcos's unrounded result, rounded once

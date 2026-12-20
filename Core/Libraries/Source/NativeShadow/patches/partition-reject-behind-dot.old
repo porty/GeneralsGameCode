@@ -1,0 +1,1 @@
+	Real dot = dir.X * v.x + dir.Y * v.y + dir.Z * v.z;

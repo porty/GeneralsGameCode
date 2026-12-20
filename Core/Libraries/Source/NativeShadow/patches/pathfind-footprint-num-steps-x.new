@@ -1,0 +1,1 @@
+Int numStepsX = REAL_TO_INT_CEIL(halfsizeX * (2.0f * 0.2f)); // native shadow (batch 49b): VC6 gathers the constants

@@ -1,0 +1,1 @@
+				if (rts_vc6_expr::lengthLast<1>(goal)<3*PATHFIND_CELL_SIZE_F) { // native shadow (batch 49b): VC6 adds y last

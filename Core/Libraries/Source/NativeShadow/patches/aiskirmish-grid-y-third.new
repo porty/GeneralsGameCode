@@ -1,0 +1,1 @@
+bounds.lo.y + bounds.height() * (1.0f / 3)) { // native shadow (batch 49b): VC6 multiplies by the reciprocal, and in this order

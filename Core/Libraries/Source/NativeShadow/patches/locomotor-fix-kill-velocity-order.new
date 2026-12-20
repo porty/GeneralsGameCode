@@ -1,0 +1,2 @@
+			correctionNormalized.x = physics->getMass() * correctionNormalized.x * dot; // native shadow (batch 49b): VC6 multiplies in this order
+			correctionNormalized.y = physics->getMass() * correctionNormalized.y * dot;

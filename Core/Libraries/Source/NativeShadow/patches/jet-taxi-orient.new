@@ -1,0 +1,1 @@
+		if (WWMath::Fabs(rts_vc6_expr::atan2DiffUnrounded<normalizeAngle>(ppinfo.runwayPrep.y - ppinfo.parkingSpace.y, ppinfo.runwayPrep.x - ppinfo.parkingSpace.x, ppinfo.parkingOrientation)) > PI/128) // native shadow (batch 49b): VC6 subtracts from fpatan's unrounded result

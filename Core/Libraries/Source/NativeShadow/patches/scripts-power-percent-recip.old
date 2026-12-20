@@ -1,0 +1,1 @@
+	Real testRatio = pPercentParm->getInt()/100.0f;

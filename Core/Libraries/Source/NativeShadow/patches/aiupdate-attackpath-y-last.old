@@ -1,0 +1,1 @@
+				if (goal.length()<3*PATHFIND_CELL_SIZE_F) {

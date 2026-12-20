@@ -278,14 +278,31 @@ def _(v, g):  # (bonePos, boneTransform, worldPos, worldTransform = null)
     return [Run(0, None, dict(ecx=THIS, esp=SP), at(SP, 0, P1, P2, OBJ, 0) + at(THIS + 8, *v[:12]) + at(P1, *v[12:]), out=words(OBJ, 3))]
 
 
+@site('matrix3d-mul-vc6 tiny', 'Object.cpp', '?mul@Matrix3D@@QAEXABV1@0@Z', exact=True)
 @site('matrix3d-mul-vc6', 'Object.cpp', '?mul@Matrix3D@@QAEXABV1@0@Z', exact=True)
 def _(v, g):
     return [Run(0, None, dict(ecx=OBJ, esp=SP), at(SP, 0, P1, P2) + at(P1, *v[:12]) + at(P2, *v[12:]), out=words(OBJ, 12))]
 
 
+@site('matrix3d-postmul-vc6 tiny', 'Weapon.cpp', '?postMul@Matrix3D@@QAEXABV1@@Z', exact=True)
 @site('matrix3d-postmul-vc6', 'Weapon.cpp', '?postMul@Matrix3D@@QAEXABV1@@Z', exact=True)
 def _(v, g):
     return [Run(0, None, dict(ecx=OBJ, esp=SP), at(SP, 0, P2) + at(OBJ, *v[:12]) + at(P2, *v[12:]), out=words(OBJ, 12))]
+
+
+# PhysicsBehavior::update's three rotations, the matrix on its stack.
+@site('physics-rotate-unrounded tiniest', 'PhysicsUpdate.cpp', '?update@PhysicsBehavior')
+@site('physics-rotate-unrounded tiny', 'PhysicsUpdate.cpp', '?update@PhysicsBehavior')
+@site('physics-rotate-unrounded', 'PhysicsUpdate.cpp', '?update@PhysicsBehavior')
+def _(v, g):
+    if g == 'generals':
+        return [Run(0x2dc, 0x45e, dict(esp=SP), at(SP + 0x20, *v[:12]) + [(SP + 0x80, v[12]), (SP + 0x14, v[13]), (SP + 0x1c, v[14])], out=words(SP + 0x20, 12))]
+    return [Run(0x340, 0x4c2, dict(esp=SP), at(SP + 0x1c, *v[:12]) + [(SP + 0x90, v[12]), (SP + 0x14, v[13]), (SP + 0x7c, v[14])], out=words(SP + 0x1c, 12))]
+
+
+@site('physics-ypr-damping-round', 'PhysicsUpdate.cpp', '?applyYPRDamping@PhysicsBehavior')
+def _(v, g):  # up to the last store
+    return [Run(0, 0x27, dict(ecx=THIS, esp=SP), [(SP + 4, v[3]), (THIS + 0x2c, v[0]), (THIS + 0x28, v[1]), (THIS + 0x24, v[2])], out=[THIS + 0x2c, THIS + 0x28, THIS + 0x24])]
 
 
 @site('pathfind-cell-size-recip', 'AIPathfind.cpp', '?worldToCell@Pathfinder')
@@ -446,11 +463,160 @@ for _name in ('weapon-damage-cone-zyx', 'weapon-damage-cone-zyx edge'):
                 lambda prev: prev[:3] + [ONE if prev[3] & 0x4100 else 0]]
 
 
+# Batch 49's trains and falling buildings, and 49b's missile. (Generals' offsets, where
+# its function is other code, follow Zero Hour's.)
+RGA, STU, NMU = 'RailroadGuideAIUpdate.cpp', 'StructureToppleUpdate.cpp', 'NeutronMissileUpdate.cpp'
+COLLIDE, TRACK = '?onCollide@RailroadBehavior', '?loadTrackData@RailroadBehavior'
+
+
+@site('railroad-collide-dist-zyx', RGA, COLLIDE)
+def _(v, g):
+    if g == 'generals':
+        return [Run(0x285, 0x2ab, dict(esp=SP), at(SP + 0x2c, *v), out=['st0'])]
+    return [Run(0x2a9, 0x2cd, dict(esp=SP), at(SP + 0x24, *v), out=['st0'])]
+
+
+@site('railroad-collide-push-zyx', RGA, COLLIDE)
+def _(v, g):  # with the length it starts from (ebx, esi: the two objects)
+    if g == 'generals':  # the results stay on the x87 stack
+        return [Run(0x285, 0x2fc, dict(esi=OBJ, esp=SP), at(SP + 0x2c, *v) + [(SP + 0x24, OBJ)], out=['st3', 'st0', 'st2'])]
+    return [Run(0x2a9, 0x318, dict(esi=OBJ, esp=SP), at(SP + 0x24, *v) + [(SP + 0x20, OBJ)], out=words(SP + 0x24, 3))]
+
+
+@site('railroad-normalize-zyx slam', RGA, COLLIDE)
+def _(v, g):
+    return [Run(*((0x3de, 0x423) if g == 'zh' else (0x485, 0x4ca)), dict(esp=SP), at(SP + 0x10, *v), st=[v[2]], out=words(SP + 0x10, 3))]
+
+
+@site('railroad-normalize-zyx spin', RGA, COLLIDE)
+def _(v, g):
+    return [Run(*((0x772, 0x7bb) if g == 'zh' else (0x834, 0x87d)), dict(esp=SP), at(SP + 0x10, *v), out=words(SP + 0x10, 3))]
+
+
+@site('railroad-collide-dot-zyx', RGA, COLLIDE)
+def _(v, g):  # delta, the train's direction
+    return [Run(*((0x429, 0x448) if g == 'zh' else (0x4d0, 0x4ef)), dict(eax=P1, esi=OBJ, esp=SP), at(SP + 0x10, *v[:3]) + at(P1, *v[3:]), out=['st0'])]
+
+
+@site('railroad-collide-heft-recip', RGA, COLLIDE)
+def _(v, g):
+    if g == 'generals':
+        return [Run(0x79e, 0x7aa, dict(ebp=OBJ, esp=SP), [(OBJ + 0x98, v[0])], out=['st0'])]
+    return [Run(0x6e0, 0x6ec, dict(edi=OBJ, esp=SP), [(OBJ + 0x9c, v[0])], out=['st0'])]
+
+
+@site('railroad-collide-spin-zyx', RGA, COLLIDE)
+def _(v, g):  # the cross product (its z is VC6's constant 0, loaded here), delta; a speed of 1
+    if g == 'generals':
+        return [Run(0x890, 0x8af, dict(ebp=OBJ, esi=P1, esp=SP), [(SP + 0x2c, v[0]), (OBJ + 0x98, ONE)] + at(SP + 0x10, *v[3:]), st=[v[1], v[2]], out=['st0'])]
+    return [Run(0x7ce, 0x7ed, dict(edi=OBJ, ebx=P1, esp=SP), [(SP + 0x4c, v[0]), (OBJ + 0x9c, ONE)] + at(SP + 0x10, *v[3:]), st=[v[1], v[2]], out=['st0'])]
+
+
+@site('railroad-collide-spin-rate', RGA, COLLIDE)
+def _(v, g):
+    if g == 'generals':
+        return [Run(0x8a9, 0x8b5, dict(ebp=OBJ, esp=SP), [(OBJ + 0x98, v[1])], st=[v[0]], out=['st0'])]
+    return [Run(0x7e7, 0x7f3, dict(edi=OBJ, esp=SP), [(OBJ + 0x9c, v[1])], st=[v[0]], out=['st0'])]
+
+
+@site('railroad-anchor-dist-zyx', RGA, TRACK)
+def _(v, g):  # the object's place, a waypoint at 0
+    return [Run(0x65, 0x8f, dict(edi=OBJ, ecx=P1, esp=SP), at(OBJ + 0x38, *v) + at(P1 + 0xc, 0, 0, 0), out=['st0'])]
+
+
+@site('railroad-track-dist-zyx', RGA, TRACK)
+def _(v, g):  # the z difference is on the x87 stack by then, below the others
+    return [Run(0x2eb, 0x2fd, dict(esp=SP), st=list(v), out=['st0'])]
+
+
+@site('railroad-turn-unrounded', RGA, '?updatePositionTrackDistance@RailroadBehavior', also=['matrix3d.cpp'])
+def _(v, g):  # up to normalizeAngle's call, its argument (the pins' normalizeAngle does nothing)
+    return [Run(0x114, 0x125, dict(ecx=OBJ, esp=SP), [(OBJ, v[0]), (OBJ + 0x10, v[1]), (SP + 0x10, v[2])], out=[SP - 4])]
+
+
+@site('railroad-turn-zeros', RGA, '?updatePositionTrackDistance@RailroadBehavior')
+def _(v, g):  # the matrix is written while its first factor is made: its zeros and row 2 are there
+    return [Run(0x199, 0x20e, dict(esp=SP), at(SP + 0x24, ONE, 0, 0, v[0], 0, ONE, 0, v[1], 0, 0, ONE, 0) + [(SP + 0x10, v[2])], out=words(SP + 0x24, 12))]
+
+
+@site('structurecollapse-fall-rate', 'StructureCollapseUpdate.cpp', '?update@StructureCollapseUpdate')
+def _(v, g):  # gravity, damping, speed; TheWritableGlobalData is loaded at 0x15d, so it starts behind that
+    return [Run(0x163, 0x175, dict(edx=P1, edi=P2, esi=THIS, esp=SP), [(P1 + 0x1b8, v[0])], st=[v[2], v[1]], out=['st0'])]
+
+
+@site('structuretopple-acceleration', STU, '?update@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):
+    return [Run(0x94, 0xb8, dict(esi=THIS, ecx=P1, esp=SP), [(THIS + 0x24, v[0]), (THIS + 0x28, v[1])], out=['st0'])]
+
+
+@site('structuretopple-rotate', STU, '?update@StructureToppleUpdate')
+def _(v, g):  # the object's matrix, the speed, the direction
+    return [Run(0x290, 0x408, dict(esi=THIS, esp=SP), at(OBJ + 8, *v[:12]) + [(THIS + 0x20, v[12]), (THIS + 0x14, v[13]), (THIS + 0x18, v[14]), (THIS - 8, OBJ)],
+                out=words(SP + 0x30, 12))]
+
+
+@site('structuretopple-burst-trig', STU, '?beginStructureTopple@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):  # the building's place, the radius, the angle (the first push is the Cos's)
+    return [Run(*((0x1df, 0x1fe) if g == 'zh' else (0x1e8, 0x207)), dict(esi=THIS, edi=OBJ, ebp=OBJ + 0x38, ebx=v[3], esp=SP), at(OBJ + 0x38, *v[:2]) + [(SP, v[3]), (SP + 0x30, v[2])], out=[THIS + 0x48, 'st0'])]
+
+
+@site('structuretopple-component-trig', STU, '?applyCrushingDamage@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):
+    return [Run(*((0xef, 0x111) if g == 'zh' else (0xf8, 0x11a)), dict(esi=v[1], ebx=OBJ, esp=SP), [(SP + 0x18, v[0]), (OBJ + 0x98, v[0])], out=[SP + 0x18, 'st0'])]
+
+
+@site('structuretopple-max-distance', STU, '?applyCrushingDamage@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):
+    return [Run(*((0x14b, 0x15a) if g == 'zh' else (0x154, 0x163)), dict(eax=v[1], edx=v[1], edi=THIS, esp=SP), [(THIS + 0x54, v[0])], out=['st0'])]
+
+
+@site('structuretopple-crush-trig', STU, '?applyCrushingDamage@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):
+    return [Run(*((0x177, 0x18f) if g == 'zh' else (0x180, 0x198)), dict(esi=v[1], esp=SP), [(SP + (0x24 if g == 'zh' else 0x28), v[0])], out=[SP + 0x18, 'st0'])]
+
+
+@site('structuretopple-crush-last-trig', STU, '?applyCrushingDamage@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):
+    return [Run(*((0x1c8, 0x1e0) if g == 'zh' else (0x1d1, 0x1e9)), dict(esi=v[1], esp=SP), [(SP + (0x14 if g == 'zh' else 0x10), v[0])], out=[SP + 0x18, 'st0'])]
+
+
+@site('structuretopple-line-trig', STU, '?doDamageLine@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):  # the building's place, jcos, jsin, i, the angle
+    return [Run(0x41, 0x72, dict(edi=v[5], esi=OBJ, esp=SP), at(OBJ + 0x38, *v[:2]) + [(SP + 0x38, v[2]), (SP + 0x3c, v[3]), (SP + 0x10, v[4])], out=[SP + 0x20, 'st0'])]
+
+
+@site('structuretopple-line-end-trig', STU, '?doDamageLine@StructureToppleUpdate', also=['Trig.cpp'])
+def _(v, g):
+    return [Run(0x115, 0x14e, dict(esi=OBJ, esp=SP), at(OBJ + 0x38, *v[:2]) + [(SP + 0x38, v[2]), (SP + 0x3c, v[3]), (SP + 0x40, v[4]), (SP + 0x44, v[5])],
+                out=[SP + 0x20, 'st0'])]
+
+
+@site('neutron-truedir-zyx', NMU, '?doAttack@NeutronMissileUpdate')
+def _(v, g):  # the matrix's x axis
+    return [Run(0x325, 0x3d1, dict(ebp=BP, esp=SP), [(BP - 0xd0 + 16 * k, v[k]) for k in range(3)], out=[BP - 0x10, BP - 0xc, 'st0'])]
+
+
+@site('neutron-turn-dot', NMU, '?doAttack@NeutronMissileUpdate')
+def _(v, g):
+    return [Run(0x14d, 0x166, dict(ebp=BP, esp=SP), at(BP - 0x24, *v[:3]) + at(BP - 0x4c, *v[3:]), out=[BP - 0x14])]
+
+
+@site('neutron-turn-axis', NMU, '?doAttack@NeutronMissileUpdate')
+def _(v, g):
+    return [Run(0x20f, 0x2f8, dict(ebp=BP, esp=SP), at(BP - 0x10, *v), out=[BP - 0x94 + 16 * i + 4 * j for i in range(3) for j in range(3)])]
+
+
+@site('neutron-launch-rotate', NMU, '?doLaunch@NeutronMissileUpdate')
+def _(v, g):
+    return [Run(0x168, 0x1f8, dict(esp=SP), at(SP + 0x18, *v), out=words(SP + 0x18, 12))]
+
+
 GAME_DIRS = {'zh': 'GeneralsMD/Code/GameEngine', 'generals': 'Generals/Code/GameEngine', 'core': 'GeneralsMD/Code/GameEngine'}
 
 
 # The functions' code (Image.hash) the offsets are for.
 HASHES = {(name, game): code for name, codes in {
+    'physics-ypr-damping-round': {'927fffc0ea7296c6': 'zh generals'},
     'partition-center3d-zyx': {'01b0fc70c5871200': 'zh generals'},
     'partition-boundary3d-zyx': {'54dfa31c04c31034': 'zh generals'},
     'partition-sqrdist3d-zyx': {'9b2a07147d5c552c': 'zh generals'},
@@ -497,6 +663,37 @@ HASHES = {(name, game): code for name, codes in {
     'locomotor-cross-zyx': {'78fa39c6c2346a77': 'zh generals'},
     'weapon-damage-cone-zyx': {'2471f401e18ba0fc': 'zh'},
     'weapon-damage-cone-zyx edge': {'2471f401e18ba0fc': 'zh'},
+    'railroad-collide-dist-zyx': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-collide-push-zyx': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-normalize-zyx slam': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-normalize-zyx spin': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-collide-dot-zyx': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-collide-heft-recip': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-collide-spin-zyx': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-collide-spin-rate': {'e217a98256062b78': 'zh', '46b279e50900d8e6': 'generals'},
+    'railroad-anchor-dist-zyx': {'f8ca625a384bfe60': 'zh', '3a7081a78c315da4': 'generals'},
+    'railroad-track-dist-zyx': {'f8ca625a384bfe60': 'zh', '3a7081a78c315da4': 'generals'},
+    'railroad-turn-unrounded': {'3550caacce650b10': 'zh', '13088bcf02228f60': 'generals'},
+    'railroad-turn-zeros': {'3550caacce650b10': 'zh', '13088bcf02228f60': 'generals'},
+    'structurecollapse-fall-rate': {'7a1903ba7ff5660d': 'zh', 'e6a7711cc824d7b2': 'generals'},
+    'structuretopple-acceleration': {'6b44697a09363f39': 'zh', 'a0826c368538f8b9': 'generals'},
+    'structuretopple-rotate': {'6b44697a09363f39': 'zh', 'a0826c368538f8b9': 'generals'},
+    'structuretopple-burst-trig': {'7191c45b98a53c86': 'zh', '7de9c53df43abd30': 'generals'},
+    'structuretopple-component-trig': {'53a1f35da1a2cb3b': 'zh', 'e9034192b49666c2': 'generals'},
+    'structuretopple-max-distance': {'53a1f35da1a2cb3b': 'zh', 'e9034192b49666c2': 'generals'},
+    'structuretopple-crush-trig': {'53a1f35da1a2cb3b': 'zh', 'e9034192b49666c2': 'generals'},
+    'structuretopple-crush-last-trig': {'53a1f35da1a2cb3b': 'zh', 'e9034192b49666c2': 'generals'},
+    'structuretopple-line-trig': {'3c6435af618c075e': 'zh', '0cc61afba1938173': 'generals'},
+    'structuretopple-line-end-trig': {'3c6435af618c075e': 'zh', '0cc61afba1938173': 'generals'},
+    'neutron-truedir-zyx': {'5dd1610036b6ca68': 'zh generals'},
+    'neutron-turn-dot': {'5dd1610036b6ca68': 'zh generals'},
+    'neutron-turn-axis': {'5dd1610036b6ca68': 'zh generals'},
+    'neutron-launch-rotate': {'eef9908988697378': 'zh', 'b76e5f5e004b3d9c': 'generals'},
+    'matrix3d-mul-vc6 tiny': {'2e39fe155f31149d': 'zh generals'},
+    'matrix3d-postmul-vc6 tiny': {'5ea8a74d89daa341': 'zh generals'},
+    'physics-rotate-unrounded': {'f33aa443539c5757': 'zh', '3cec5a29feb3eb40': 'generals'},
+    'physics-rotate-unrounded tiny': {'f33aa443539c5757': 'zh', '3cec5a29feb3eb40': 'generals'},
+    'physics-rotate-unrounded tiniest': {'f33aa443539c5757': 'zh', '3cec5a29feb3eb40': 'generals'},
     'locomotor-rotate-pivot': {'b0ce67d9a8521cb7': 'zh generals'},
 }.items() for code, games in codes.items() for game in games.split()}
 

@@ -1,0 +1,1 @@
+	Real testRatio = pPercentParm->getInt() * 0.01f; // native shadow (batch 49b): VC6 multiplies by the reciprocal, and in this order

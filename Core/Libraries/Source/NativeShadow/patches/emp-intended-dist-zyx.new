@@ -1,0 +1,1 @@
+			Real lengthSqr = rts_vc6_expr::sum3Last<0>(sqr(coord.x), sqr(coord.y), sqr(coord.z)); // native shadow (batch 49b): summed x last, as VC6 inlines it here (Lib/VC6Expr.h)

@@ -1,0 +1,2 @@
+ 			if( rts_vc6_expr::lengthZYX(v) > 0 ) // native shadow (batch 49b): summed x last, as VC6 inlines it here (Lib/VC6Expr.h)
+ 				actualPitch = ASin( v.z / rts_vc6_expr::lengthZYX(v) );

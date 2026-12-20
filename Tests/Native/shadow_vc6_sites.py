@@ -954,7 +954,7 @@ while i < len(argv):
     i += 1
 cxx = argv[0]
 
-parts = ['#include "WWMath/vector3.h"', '#include "WWMath/matrix3d.h"', '#include "WWMath/plane.h"', '#include <Utility/d3dx8math_compat.h>', '#include "Lib/VC6Expr.h"', '#include "Lib/VC6CrtMath.h"',
+parts = ['#include "Precompiled/CppMacros.h"', '#include "Precompiled/unichar.h"', '#include <stdint.h>', '#include "Lib/BaseType.h"', '#include "WWMath/vector3.h"', '#include "WWMath/matrix3d.h"', '#include "WWMath/plane.h"', '#include <Utility/d3dx8math_compat.h>', '#include "Lib/VC6Expr.h"', '#include "Lib/VC6CrtMath.h"',
          '#include <math.h>', '#include <stdio.h>', '#include <string.h>', '#include <stdlib.h>',
          '// Coord3D, RGBColor, Real and Int: Lib/BaseType.h (through vector3.h); Sin and Cos: the shadowed Trig.cpp, linked in.',
          'struct Physics { Real mass; Real getMass() const { return mass; } };',

@@ -9,7 +9,7 @@
 # a replay without a baseline, fails. Until batch 44 that baseline was each
 # replay's first recorded check itself (the earliest frame a mismatch can be
 # seen); since, most replays match the recording for thousands of frames. The
-# native CRCs of frames 0, 100 and 200 are pinned too
+# native CRCs of frames 100 and 200 are pinned too
 # (retail_windows_replays_<game>_crcs.txt, retail_crc_pins.sh; RTS_WINDOWS_REPLAY_CRC_PINS overrides the file), and any
 # difference fails; the values observed are written to crc_pins_observed.txt
 # in the output directory, in that file's format. So is the CRC of every check
@@ -67,7 +67,7 @@ for rep in "$dir"/Replays/*.rep; do
 	checked=$(sh "$here/retail_check_pins.sh" "$check_pins" "$(basename "$rep")" "$out_dir/$name.log" "$out_dir/$name.checks")
 	checked_rc=$?
 	cat "$out_dir/$name.checks" >> "$check_observed"
-	for f in 0 100 200; do
+	for f in 100 200; do
 		c=$(sed -n "s/^crc: frame $f \\(0x[0-9A-Fa-f]*\\)\$/\\1/p" "$out_dir/$name.log" | head -n 1)
 		printf '%s %s %s\n' "$f" "${c:-missing}" "$(basename "$rep")" >> "$observed"
 	done

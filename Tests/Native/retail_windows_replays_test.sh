@@ -3,7 +3,7 @@
 # fake install (RTS_RETAIL_ZH_DIR): a replay whose first CRC mismatch comes
 # earlier than its baseline fails, as does one without a baseline line; at or
 # after the baseline, or no mismatch, passes. The pinned native CRCs of
-# frames 0, 100 and 200 (RTS_WINDOWS_REPLAY_CRC_PINS): a replay whose CRC at
+# frames 100 and 200 (RTS_WINDOWS_REPLAY_CRC_PINS): a replay whose CRC at
 # a pinned frame differs (with its first mismatch still at the baseline,
 # which the baseline alone passed), one without pins, or a log without a
 # pinned frame's CRC fails; the observed values are written in the pins

@@ -1,5 +1,5 @@
 # The native logic CRCs ("crc: frame F 0x...", native_headless_engine) of the
-# Windows replays of GeneralsReplays/Generals/1.08 at frames 0, 100 and 200, pinned:
+# Windows replays of GeneralsReplays/Generals/1.08 at frames 100 and 200, pinned:
 # retail_windows_replays.sh fails a replay whose CRC at one of these frames
 # differs, in either direction, or that has no lines here (retail_crc_pins.sh).
 # The first-mismatch baseline (retail_windows_replays_generals.txt) is each replay's
@@ -22,22 +22,18 @@
 # recorded check). Measured in GCC -O2; the same in Clang -O2 (all) and
 # GCC -O0 (ZH 366648 and Kana). The
 # first-mismatch baseline is no longer each replay's first check either.
+# Batch 51 (2026-12-21) took frame 0 out: since upstream's #3615 no build, VC6's
+# neither, computes a network game's CRC there. No other pin changed.
 # Format: FRAME CRC FILE NAME.
-0 0xD4F19DD6 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
 100 0x2EC035F0 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
 200 0x22F178C1 10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep
-0 0xD700A7B2 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
 100 0x10739A1E 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
 200 0x2E4265EF 15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep
-0 0x9BDE39FE 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
 100 0x762314C3 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
 200 0x027D8EEC 20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep
-0 0x6A21A437 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
 100 0x49536FA6 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
 200 0x3F72CBDB 20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep
-0 0xF9CE3BBD 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
 100 0xCD9C7DC2 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
 200 0x6479BEB5 20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep
-0 0x792D2F16 CW_050307_OoE_Silver_CvC_awesome.rep
 100 0xAE9B0FCB CW_050307_OoE_Silver_CvC_awesome.rep
 200 0x08612B10 CW_050307_OoE_Silver_CvC_awesome.rep

@@ -511,7 +511,9 @@ State clientState()
 		// (The load lower-cases the path's directory.)
 		AsciiString map = TheGameState->getPristineMapName();
 		map.toLower();
-		s["map"] = map.str();
+		// The campaign's INI has backslashes, a loaded game the map cache's separators (upstream's
+		// #3109); they name the same map (MapCache::findMap takes either).
+		s["map"] = FileSystem::normalizePathSeparators(map).str();
 	}
 	s["music"] = fmt("%d", int(TheAudio->isMusicPlaying()));
 	{

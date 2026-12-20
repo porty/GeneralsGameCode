@@ -3377,7 +3377,9 @@ a time, and maps that are played must be in the map list.
 
 **Each fix against its revert**, one at a time, in the ASan and UBSan engines of
 both games: each patch put back to the original's text, or to batch 50's where
-it had one. The damaged-file driver fails for all but these:
+it had one. The damaged-file driver fails for all but these (batch 49b
+found twelve more that failed in one build or game only, or in none, and
+added cases: its record has the table):
 - `worldheightmap-*`, `w3dwater-river-start`, `radar-draw-place` and the
   `w3dradar-*` are in the W3D engine only, which no test runs on a damaged map.
   They were reverted in it by hand over 51 of the synthetic maps: 10 of the 16
@@ -3498,7 +3500,7 @@ namespace belongs to a new user namespace).
    pinned CRCs of all 16 Windows replays and both LAN recordings: no other
    unset local reaches the logic there.
 16. *A lobby message's `Bool` of 121 or chat type of 999* was read as it came,
-   which is undefined (`makeNativeLANMessageUsable`, `lanapi-usable`; a type of
+   which is undefined (`makeNativeLANMessageUsable`, `lanapi-inbox-order`; a type of
    message there is none of is dropped). The debug matrix also found the quit
    menu and the score screen asking the victory conditions for the player in
    slot -1; batch 50 mends that (`victory-no-local-slot`).
@@ -3508,16 +3510,18 @@ namespace belongs to a new user namespace).
    accepted, the host gone), and the next look ends at the first empty place.
    What lay behind stayed, and was applied over newer settings once enough
    messages came together. Now what is left moves to the front and is handled
-   first (`lanapi-left-behind`; `lobby` has a guest hang as it joins).
+   first (`lobby` has a guest hang as it joins). That still put messages that
+   came during the join before older ones; batch 49b takes each message out
+   of the buffer before it is handled (`lanapi-inbox-*`).
 
 **What is refused from a peer**, by batch 50b's rule (what the Windows game
 accepts is accepted; only what would crash, hang or write over memory is not),
 and what a Windows client does with it:
 - a slot of 8 and more in the four commands of 6: it reads and writes past its
   arrays;
-- RUNAHEAD with 0 frames a second, or a run-ahead of 0 or over
-  `MAX_FRAMES_AHEAD`: it divides by 0, or waits for frames that never come. A
-  host computes neither (its least is `MIN_RUNAHEAD`);
+- RUNAHEAD with 0 frames a second: it divides by 0. (A run-ahead of 0 or over
+  `MAX_FRAMES_AHEAD` was refused too until batch 49b. A Windows client obeys
+  it, so a native one does);
 - a file that is not `Maps\FOLDER\FILE` of the user's data: it writes over its
   own settings. A host sends no other (`WouldMapTransfer`);
 - nothing of a lobby message: a `Bool` that is not 0 is true, as there; an
@@ -3658,7 +3662,8 @@ On the rebased tip (909481802 with this batch):
   were equal. It passed the three times it was repeated under such a load, and
   in both matrices above. Nothing of this batch is in that path; the causes
   were not traced. The second looks like the check's: a unit that fires in the
-  one frame between the save and the comparison.
+  one frame between the save and the comparison. (Both were the driver's:
+  batch 49b.)
 - Live against the VC6 build under Wine, on the final code: Zero Hour with
   either as host and Generals, 3300 frames each with a computer player, in
   sync. The two longer ones (to some 12800 and 13500 frames) were played before
@@ -3695,7 +3700,8 @@ On the rebased tip (909481802 with this batch):
 **Not done, open**
 - Real retail players (above), and whether native Generals builds should say
   the retail executable's CRC (the maintainers').
-- The remaining differences past the recordings' own mismatches: Zero Hour's
+- (Batch 49b: all but the Scorpion's, 00-03-45 and 15-00-59, are gone.) The
+  remaining differences past the recordings' own mismatches: Zero Hour's
   15-07-24 (first at 6610), 00-03-45 (10010), 366648 (10310); Generals'
   15-00-59 (7510), 10-54-36 (7910). Only direct `x * Sin(a)` expressions and
   the rectangles were gone through, not sums and cosines VC6 keeps in
@@ -3709,6 +3715,189 @@ On the rebased tip (909481802 with this batch):
   only checked without RETAIL_COMPATIBLE_CRC).
 - No real network: namespaces on one machine with delay, loss, duplicates
   and reordering; no Wi-Fi, no firewall, no router between.
+
+## Batch 49b: review fixes for batches 49 and 50b (2026-12-20)
+
+Branch `t3/fix-49-reviews` from f80aed257. Two independent reviews (Fable,
+Astra). Native only: new files' code, shadow patches and tests; the Windows
+text is unchanged.
+
+**A. The nuclear missile.** `NeutronMissileUpdate::doAttack`'s
+`trueDir.Normalize()` is compiled by VC6 with the squares added z, y, x
+(`neutron-truedir-zyx`; both games' objects hold the same code). Check 95310 of
+replay 12-11-35 is now VC6's ADDB2145 (native had E35E4AF7), and so are all 991
+of that replay.
+
+**B. Every other such site.** The objects of both games were gone through for
+each `length()`, `normalize()`, distance, inlined `Transform_Vector` and
+rotation of the logic, then for divisions by a constant (VC6 multiplies by the
+reciprocal), by the audit of batch 47, a list of every call and by hand. 110
+shadow patches, each read from VC6's instructions, pinned in
+`shadow_vc6_sites.json`, most of them also executed: `Reference/vc6_exec`
+now runs VC6's own bytes for 148 site and game pairs and gives the shadows' bits at the pins
+and at 3000 random inputs each.
+- The review's named sites: all patched, except `handleBounce` (the native
+  expression gives the same bits) and, of `TerrainLogic::flattenTerrain`, all
+  but one sine.
+- Found beside them: the bridges' and scaffolds' vectors, railed transports
+  and docks, production exits (the place and rally point of a built unit),
+  the tensile bridge parts, spectre gunships, missiles, mines, drones, garrison
+  points, supply trucks, turret pitch, jets' taxi lines, hulls' first health,
+  healing, repair and drain amounts, the computer player's base grid.
+- *Numbers below 2^-126* (`VC6Expr.h`, `round24`): the x87 keeps 24 bits of
+  them, a float has fewer. A vehicle's tilt that decays passes through them for
+  some 80 frames, and the logic CRC sees the matrix's bits, even the sign of a
+  zero. Matrix products, `PhysicsBehavior::update`'s rotations and
+  `applyYPRDamping` follow the x87 there (sites `... tiny`, `... tiniest`).
+- *Result*: played on past their recordings' own mismatches, 14 of the 16
+  Windows replays now have the VC6 build's CRC at every check to their ends.
+  Zero Hour 5404 of 5513 checks (4403 before), Generals 2227 of 2336 (2157). No
+  check that was equal was lost; the first-mismatch frames are as they were.
+- *The two others* part at a **Scorpion tank** (00-03-45 at frame 9906,
+  15-00-59 at 7406), and no build can follow VC6 there. It is batch 49's item
+  15, whose explanation was half right: `relAngle`, read before it is set,
+  holds a register saved by the caller, the address of the tank's `Locomotor`,
+  as a float. Batch 49 took that for nothing. Below 0x3D20D97C it is (the
+  angle's share of the speed is then under 0.05); an address above, some 1 GB
+  into the process, makes the tank slow down to 60%. **So two Windows clients
+  whose memory is laid out differently can go out of sync there by
+  themselves.** Native computes what the lower address gives. For upstream.
+- *Looked at, and VC6 computes what the text says* (no patch): the functions
+  `Coord3D::length` and `Vector3::Normalize` that are called and not inlined
+  (findAttackPath, moveTowardsPositionOther, applyTopplingForce, Generals'
+  finishAbility; getBridgeHeight, moveTowardsPositionThrust, doAttack's
+  otherDir); inlined in the text's order: AIFollowWaypointPathState,
+  playImpactSound, the partition's collision normals, SmartBomb,
+  adjustToppleDirection, Zero Hour's Weapon.cpp 1031 and 1507, MissileAI 246,
+  TurretAI 1155, Object 1931 and 1939, the guide's y axis of trains,
+  ParticleUplink 558 and 600, TensileFormation 300; a constant z of 0, where
+  the order cannot matter (computeNormalRadialOffset, AIGuard,
+  guardSupplyCenter, DozerAI, ProjectileStream, checkForOverlapCollision,
+  wave guides, DeliverPayload 212, the gunship's orbit); compares of an
+  ACos, which the runtime returns at 24 bits; a weapon's recoil; threat and
+  value lines. What only the client computes (particles, drawables, sound,
+  picked bridges) was left.
+
+**C. Save files holding the text "CHUNK_NativeLogicState".** The search for a
+damaged native block took the name anywhere in the file, so a Windows save with
+a map folder or a script of that name was refused. Now it counts only where a
+block's header is (`NativeSaveState.cpp`, `hasLostBlock`): where the file's
+chain of blocks (a name after its length, a size, that many bytes) leads to; or,
+in a file whose chain is broken, where the block would end at the file's end by
+its size or its checksum. The damaged-file driver saves complete games that hold
+the name in eleven ways (a map, a script, a team, a player, and so on) and
+loads them back; the damaged native saves are refused as before.
+
+**D. The lobby's order of messages.** Reproduced: 121 messages wait, the
+accepted join among them, and more come while it is handled: one line of chat
+in 4194 was shown before number 141. With settings instead of chat that is a
+match started with old settings. `lanapi-inbox-order` takes each message out of
+the buffer before it is handled and moves the rest up, whatever receives
+meanwhile. `w3d_lan_inbox` fails three times of three with batch 49's patch.
+
+Found by the same test under AddressSanitizer: a list box that is full (the
+lobby's chat after 100 lines) moved its rows up with `memcpy` over itself, and
+one of its moves read an entry behind the list. Native builds use `memmove`
+and the right length (`listbox-*`, three patches).
+
+**E. The lobby's second socket.** `UDP::AllowBroadcasts` now returns FALSE
+with the error code when that socket cannot be opened, `LANAPI::SetLocalIP`
+with it, and the lobby shows the game's own "socket error" message as it does
+for its first socket and goes back; a line on stderr names address, port and
+reason. The other callers: `LANAPI::init`, before an address is chosen (the
+lobby's SetLocalIP follows), and Direct Connect, which ignores the result for
+the first socket as well and needs no broadcasts. Also found: an address taken away with
+the lobby open was never noticed (the kernel says "network unreachable" where
+WinSock says the address is not available): `udp-address-gone`,
+`udp-status-address`. `w3d_lan_lobbies` has: no socket for broadcasts; the
+lobby closed and opened again four times (as many sockets as before); an
+address replaced with the lobby open; two clients on one machine with one
+address (the second cannot have the port and says so, as on Windows) and with
+two (all hear each other). Several interfaces are in `w3d_lan_addresses` since
+batch 49.
+
+**F. The save and load driver.** The causes of the failure now and then were its
+own, three of them.
+- The effects were compared after a logic frame had run, in which a unit may
+  fire. Now no logic frame runs between the load and the comparison. "Drawables
+  without an object: 1 -> 0" was a `GenericTracer` (a shot's trail, shown by a
+  client random number, gone after a few frames): a save made while one is
+  there passes. USA01 saved at frames 2881 (4 times), 2981 (3), 3021 and 3041
+  (2): all pass; 2881 failed each time before.
+- It never called `TheFramePacer->update()`, so a menu's fade took as many
+  frames as the last one's time said, 30 to 800. It calls it now, at 60 frames
+  a second, and waits by frames, not by the clock.
+- The view comes to rest short of its goal: the zoom within 0.001 of the one
+  wanted (0.52 units of the eye), the pivot within 0.1 of the ground (0.16).
+  Where in there depends on the frames drawn on the way. The reference ended at
+  zoom 0.8121 to 0.8124, the loaded game at 0.8114: 0.50 to 0.54 units between
+  the eyes, with 0.5 allowed. This failed Generals once in three loaded runs,
+  and both games in this batch's first -O2 matrix. 1.4 is allowed now, twice
+  what the view leaves.
+- Under heavy load (40 busy loops beside the two tests on 32 threads, load
+  average 45) the tip passes 3 times of 3 in each game: Zero Hour in 680 to
+  699 s, Generals in 554 to 557 s. Without load 3 of 3 each, 404 and 520 s.
+
+**G. Tests that did not hold their fix.** Each reverted alone, in -O2 (GCC) and
+in the sanitizers' tree (Clang):
+
+| fix | fails when reverted |
+|---|---|
+| RUNAHEAD with a rate of 0 | -O2 and ASan (`w3d_lan_hostile`: the client dies). The command of the old test never got there: a frame whose commands are not as many as its FRAMEINFO says is dropped and asked for again, whoever sent them |
+| ':' and control characters in a map's path | both (`hostile`) |
+| `makeNativeLANMessageUsable` | its values: both; its call: UBSan only |
+| trains, topple and collapse patches | both, since batch 49 (`shadow_vc6_sites`), and now against VC6's bytes |
+| `locomotor-treads-rel-angle` | both (a new site) |
+| `object-trigger-place` | both (a new case: an object 2^32 off is inside the area around 0) |
+| `partition-circle-clip` | -O2 (a new time limit; it is speed only) |
+| `pathfind-group-far` | UBSan only (a new case; -O2 gives the same result) |
+| `scripts-condition-mismatch` | ASan tree, Zero Hour (a leak; the patch is Zero Hour's) |
+| `zonemanager-equivalency` | ASan tree, Generals only (its zones overflow; one shared file) |
+| `pathfind-modify-bounds` | UBSan, Zero Hour only (one shared file) |
+| `path-far-step`, `pathfind-classify-end`, `partition-coi-count`, `polygontrigger-wrap-bounds`, `datachunk-data-left`, `discretecircle-wrap` | UBSan in both games; in -O2 nothing: the overflow wraps there as on Windows |
+
+So batch 50b's "fails for all but these" was true of the sanitizers' tree for
+ten of the twelve, not of `object-trigger-place`'s value, `pathfind-group-far`
+and `partition-circle-clip`.
+
+**H. The long damaged-file tests under sanitizers.** A locomotor of a refused
+`map.ini` and a shroud entry of a refused save are freed
+(`locomotor-template-*`, `partition-load-sighting`; each leak has a case). The
+module data of a refused `map.ini` stays a suppression: `Module.h`'s macro
+makes it in every module's class. The limit of a case is 1200 s in an
+instrumented build, 120 s else.
+
+**I. For upstream** (unchanged here)
+- *A datagram from an address that is no player can end or stall a match*: a
+  command is trusted by the player number inside it
+  (`ConnectionManager::processNetCommand` and what it calls; the sender's
+  address is not looked at). The check was not added: behind NAT, or with a
+  router that changes the source port, it can refuse a player.
+- The Scorpion's uninitialised angle (B above; `Locomotor::
+  rotateTowardsPosition`'s `relAngle` where `rotateObjAroundLocoPivot` returns
+  early): initialise it, which changes the simulation.
+- The lobby's order of messages (D) and a lost address (E) are Windows' too as
+  far as the shared code goes; the second socket is not.
+
+**Results** on the branch's tip:
+- `ctest_matrix.sh`: -O2 with `--long` 318 of 318, Clang ASan/UBSan 291 of 291
+  (and its two `native_damaged_files_*_long`), the default tree 110 of 110, no
+  skips. The first runs failed, all in tests: both `w3d_saveload` at -O2 (F,
+  the view's rest) and five LAN tests in the sanitizers' tree, which had not
+  run there before. Two of these were the list box (D); the others met the
+  original's debug assertions, which their scenarios now name: a port refused
+  on purpose, more messages than the buffer holds, a guest not yet in the slot
+  list, and two computer players of one side whose scripts name the same
+  buildings.
+- `native_retail_movie_audio_sync` runs with its own HOME and finds the install
+  by `RTS_RETAIL_ZH_DIR` only: without it in the environment it is skipped.
+- Windows text: 2035 units in each of b23-mingw and b14-mingw-rel, 0 differ
+  against da0d31d68.
+
+**Not shown**: no retail Windows client was in the LAN tests of this batch, and
+no real network; a run-ahead of 0 or over the limit is known to be obeyed by
+Windows from its code only; the Scorpion's difference stays.
+
 
 ## What has NOT been verified (be honest about this)
 
@@ -4039,8 +4228,9 @@ estimates) are still the best starting scope. Reasonable ordering:
    leads are the frames where native first differs from a VC6 build that
    plays on past the mismatch (`headless-milestone.md`, batch 47), and the
    reached unrounded sites it lists. Batch 49 (places on a circle, script
-   timers) moved most of those frames far back: its record names what is
-   left. Beyond those, the recordings' own
+   timers) moved most of those frames far back, and batch 49b brought 14 of
+   the 16 replays to VC6's CRC at every check to their ends; the two others
+   part at a Scorpion tank, by VC6's own uninitialised angle. Beyond those, the recordings' own
    mismatches need the retail exe or Windows' msvcrt.dll.
    What follows is the state before batch 44.
    With native and the x87 reference agreeing

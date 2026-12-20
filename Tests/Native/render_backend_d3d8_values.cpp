@@ -10,6 +10,10 @@
 #include <cstddef>
 
 #include "RenderBackend/Types.h"
+// What the game force-includes; ww3dformat.h reaches PathUtil.h through wwstring.h.
+#include "Precompiled/CppMacros.h"
+#include "Precompiled/unichar.h"
+#include "Lib/BaseType.h"
 #include "WW3D2/ww3dformat.h"
 
 #define SAME(rb_name, d3d_name) static_assert(uint32_t(rb::rb_name) == uint32_t(d3d_name), #rb_name " != " #d3d_name)

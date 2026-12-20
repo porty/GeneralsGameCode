@@ -211,12 +211,11 @@ void targa()
 		check(t.Save(saved.c_str(), TGAF_IMAGE, true) == 0, "Targa::Save with the 2.0 extension area");
 		const std::vector<uint8_t> out = read(saved);
 		const size_t n = out.size();
-		// The footer's extension offset is 0: Targa::Save takes it from
-		// RawFileClass::Seek, whose Raw_Seek returns fseek's result (0), not the
-		// position, on every platform (upstream WWLib; Windows writes 0 too).
+		// The footer's extension offset comes from RawFileClass::Seek: the
+		// position (Raw_Seek returned fseek's 0 until upstream's #3679).
 		check(n == 18 + 32 + 495 + 26 && std::memcmp(&out[n - 18], "TRUEVISION-XFILE.", 18) == 0 && out[50] == 0xef && out[51] == 0x01
-				&& (out[n - 26] | out[n - 25] << 8 | out[n - 24] << 16 | uint32_t(out[n - 23]) << 24) == 0,
-			"the saved file: image, a 495-byte extension at 50, a 26-byte footer (its offset 0, as on Windows) (" + std::to_string(n) + " bytes)");
+				&& (out[n - 26] | out[n - 25] << 8 | out[n - 24] << 16 | uint32_t(out[n - 23]) << 24) == 50,
+			"the saved file: image, a 495-byte extension at 50, a 26-byte footer that gives its offset (" + std::to_string(n) + " bytes)");
 		Targa back;
 		// Save writes truecolor pixels with their bytes reversed (Load's
 		// invert_image undoes it).
@@ -296,7 +295,7 @@ void damagedTarga()
 	check(loadSafely(name, colors(0, 300, 32), error) && error != 0, "300 colors are an error");
 	check(loadSafely(name, colors(255, 2, 32), error) && error != 0, "colors past the 256th are an error");
 	check(loadSafely(name, colors(0, 200, 64), error) && error != 0, "colors of 8 bytes are an error");
-	check(loadSafely(name, colors(0, 0, 248), error) && error != 0, "a color size of 31 bytes is an error without colors too");
+	check(loadSafely(name, colors(0, 0, 248), error) && error == 0, "a color size of 31 bytes is harmless without colors");
 	{
 		// Targa's own palette.
 		write(name, colors(200, 56, 32));

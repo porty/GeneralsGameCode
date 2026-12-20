@@ -9,8 +9,8 @@
 # device layer").
 #
 # TARGET units N
-z_gameenginedevice units 103
-g_gameenginedevice units 103
+z_gameenginedevice units 99
+g_gameenginedevice units 99
 #
 # TARGET UNIT CONFIG REASON
 # None since batch 37: the units below, which do not compile against the

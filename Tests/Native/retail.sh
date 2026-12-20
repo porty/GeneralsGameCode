@@ -6,6 +6,7 @@
 # run directory below ROOT.
 #
 #   retail.sh zh|generals EXE ROOT init [driver options]
+#   retail.sh zh|generals EXE ROOT data-dir ARCHIVE [driver options]
 #   retail.sh zh|generals EXE ROOT skirmish MAP FRAMES [driver options]
 #   retail.sh zh|generals EXE ROOT replay RECORDING_ROOT [driver options]
 #   retail.sh zh|generals EXE ROOT replay-file FILE [driver options]
@@ -32,6 +33,27 @@ set -- "$@" --asset-baseline "$baseline"
 
 case $mode in
 init) "$exe" --data "$data" --root "$root" "$@" ;;
+data-dir)
+	# The engine's -dataDir: the install without ARCHIVE (links to the rest),
+	# and ARCHIVE alone in another folder. The game starts with that folder
+	# named, and does not without it.
+	archive=$1
+	shift
+	[ -f "$data/$archive" ] || { echo "retail.sh: FAIL: no $archive in the install"; exit 1; }
+	split=$(retail_output_dir "$root") || exit 2
+	mkdir "$split/game" "$split/more" "$split/run"
+	for f in "$data"/*; do
+		[ "$(basename "$f")" = "$archive" ] || ln -s "$f" "$split/game/"
+	done
+	ln -s "$data/$archive" "$split/more/"
+	# (Zero Hour's Generals archives, in a folder of the install: a linked folder is not searched.)
+	[ -d "$data/ZH_Generals" ] && set -- -dataDir "$data/ZH_Generals" "$@"
+	if "$exe" --data "$split/game" --root "$split/run" "$@" > "$split/without.log" 2>&1; then
+		echo "retail.sh: FAIL: the game starts without $archive: this shows nothing"
+		exit 1
+	fi
+	grep -q "^engine: crash during GameEngine::init" "$split/without.log" || { echo "retail.sh: FAIL: without $archive: $(tail -n 1 "$split/without.log")"; exit 1; }
+	"$exe" --data "$split/game" --root "$split/run" -dataDir "$split/more" "$@" ;;
 skirmish)
 	map=$1 frames=$2
 	shift 2

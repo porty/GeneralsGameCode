@@ -242,9 +242,13 @@ add_test(NAME native_retail_zh_skirmish
 add_test(NAME native_retail_zh_replay
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_skirmish)
+# The engine's -dataDir (batch 51, upstream's): the game's INI archive in a folder of its own.
+add_test(NAME native_retail_zh_data_dir
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh zh $<TARGET_FILE:native_headless_engine>
+  ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_data_dir data-dir INIZH.big --frames 30)
 set_tests_properties(native_retail_zh_skirmish PROPERTIES FIXTURES_SETUP retail_zh_replay)
 set_tests_properties(native_retail_zh_replay PROPERTIES FIXTURES_REQUIRED retail_zh_replay)
-set_tests_properties(native_retail_zh_init native_retail_zh_skirmish native_retail_zh_replay PROPERTIES
+set_tests_properties(native_retail_zh_init native_retail_zh_data_dir native_retail_zh_skirmish native_retail_zh_replay PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
 # Two Zero Hour skirmishes recorded by the W3D client (batch 39's match test),
 # played by the headless engine with the recorder's CRC check (batch 40). A
@@ -418,9 +422,12 @@ if(RTS_BUILD_GENERALS)
  add_test(NAME native_retail_generals_replay
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_replay replay ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_skirmish)
+ add_test(NAME native_retail_generals_data_dir
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_data_dir data-dir INI.big --frames 30)
  set_tests_properties(native_retail_generals_skirmish PROPERTIES FIXTURES_SETUP retail_generals_replay)
  set_tests_properties(native_retail_generals_replay PROPERTIES FIXTURES_REQUIRED retail_generals_replay)
- set_tests_properties(native_retail_generals_init native_retail_generals_skirmish native_retail_generals_replay PROPERTIES
+ set_tests_properties(native_retail_generals_init native_retail_generals_data_dir native_retail_generals_skirmish native_retail_generals_replay PROPERTIES
   TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
  # (as native_retail_zh_lan_replay)
  add_test(NAME native_retail_generals_lan_replay

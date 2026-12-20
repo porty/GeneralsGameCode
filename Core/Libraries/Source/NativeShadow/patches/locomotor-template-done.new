@@ -1,0 +1,2 @@
+	templateHold.release(); if (!isOverride)	// native shadow (batch 49b)
+		TheLocomotorStore->m_locomotorTemplates[namekey] = loco;

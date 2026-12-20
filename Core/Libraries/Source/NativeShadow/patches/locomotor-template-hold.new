@@ -1,0 +1,2 @@
+	MemoryPoolObjectHolder templateHold; Bool isOverride = false;	// native shadow (batch 49b): freed if a refused map.ini ends in it
+	// read the Locomotor name

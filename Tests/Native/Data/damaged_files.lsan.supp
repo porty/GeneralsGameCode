@@ -6,3 +6,7 @@
 leak:WeaponStore::parseWeaponTemplateDefinition
 # A refused save's: what a player's load had just made (a relation, an upgrade).
 leak:Player::xfer
+# A refused map.ini's: the module data whose fields it was reading. It is made
+# and read in the factory that Module.h's macro writes into every module class,
+# so that a fix would shadow that header for the whole engine; one per refusal.
+leak:ThingTemplate::parseModuleName

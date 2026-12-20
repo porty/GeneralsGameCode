@@ -1,0 +1,2 @@
+				MemoryPoolObjectHolder infoHold(newInfo); xfer->xferSnapshot(newInfo); infoHold.release();	// native shadow (batch 49b): freed if a damaged save ends in it
+				m_pendingUndoShroudReveals.push(newInfo);

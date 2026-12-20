@@ -1,0 +1,2 @@
+		loco = newInstance(LocomotorTemplate);
+		if (

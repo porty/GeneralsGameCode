@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -76,7 +77,19 @@ bool s_inRun = false;
 char s_case[256] = "";
 std::map<std::string, int> s_assertionTexts;
 int s_failures = 0;
+// An instrumented engine without optimization takes up to ten times as long.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define RTS_DAMAGED_SLOW_BUILD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define RTS_DAMAGED_SLOW_BUILD 1
+#endif
+#endif
+#ifdef RTS_DAMAGED_SLOW_BUILD
+unsigned s_caseSeconds = 1200;
+#else
 unsigned s_caseSeconds = 120;
+#endif
 
 bool s_retail = false;
 
@@ -1403,6 +1416,11 @@ void runPlaceChecks(const AsciiString &map)
 			pathfinder.removeGoal(obj);
 			pathfinder.updatePos(obj, &place);
 			pathfinder.adjustDestination(obj, obj->getAIUpdateInterface()->getLocomotorSet(), &place);
+			// A group's place far off, the unit's own on the map.
+			const Coord3D group = { x, -x, 0.0f };
+			Coord3D own = was;
+			obj->setPosition(&was);
+			pathfinder.adjustDestination(obj, obj->getAIUpdateInterface()->getLocomotorSet(), &own, &group);
 		}
 		obj->setPosition(&was);
 		if (obj->getAIUpdateInterface())
@@ -1421,13 +1439,42 @@ void runPlaceChecks(const AsciiString &map)
 		fail("an object nowhere is off the map, which VC6's compares do not say");
 	endCase();
 
+	beginCase("places: an object's in a trigger area");
+	// 2^32 off: in the area around 0 for VC6's conversion, which keeps the low
+	// 32 bits.
+	{
+		PolygonTrigger *const around = newInstance(PolygonTrigger)(4);
+		for (const ICoord3D &point : { ICoord3D{ -60, -60, 0 }, ICoord3D{ 60, -60, 0 }, ICoord3D{ 60, 60, 0 }, ICoord3D{ -60, 60, 0 } })
+			around->addPoint(point);
+		PolygonTrigger::addPolygonTrigger(around); // goes with the map
+		Object *mover = TheGameLogic->getFirstObject();
+		while (mover && (mover->isKindOf(KINDOF_IMMOBILE) || mover->getAIUpdateInterface() == nullptr))
+			mover = mover->getNextObject();
+		if (mover)
+		{
+			const Coord3D was = *mover->getPosition(), off = { 4294967296.0f, -4294967296.0f, 0.0f };
+			const Bool wasIn = mover->isInside(around);
+			mover->setPosition(&off);
+			if (wasIn || !mover->isInside(around))
+				fail("an object 2^32 off the map is not in the area that VC6's conversion gives");
+			mover->setPosition(&was);
+		}
+		else
+			fail("nothing moves into an area");
+	}
+	endCase();
+
 	beginCase("places: an object larger than the cells' numbers");
 	const GeometryInfo geometry = object->getGeometryInfo();
 	GeometryInfo huge = geometry;
 	huge.set(GEOMETRY_CYLINDER, FALSE, 10.0f, 4.0e6f, 4.0e6f);
 	object->setPosition(&before);
+	// (A tenth of the limit: the cells off the map are not gone through one by one.)
+	alarm(std::max(1u, s_caseSeconds / 10));
 	object->setGeometryInfo(huge);
+	ThePartitionManager->update(); // which finds the cells it is in
 	object->setGeometryInfo(geometry);
+	ThePartitionManager->update();
 	endCase();
 
 	beginCase("places: a move from one");
@@ -1612,7 +1659,7 @@ void runIniCase(Random &r, int n, Counts &counts)
 	// next game must not keep its locomotor), one with an object, not on the
 	// map, that has an AI and no body, one whose object is larger than any map;
 	// then texts.
-	const int fixed = s_retail || n > 12 ? -1 : n;
+	const int fixed = s_retail || n > 13 ? -1 : n;
 	UnsignedInt crc = 0;
 	if (fixed == 0)
 		what += "as it should be";
@@ -1658,6 +1705,9 @@ void runIniCase(Random &r, int n, Counts &counts)
 				w.closeChunk();
 			});
 	}
+	// What the parser had made of a refused map.ini is freed (the sanitizers' tree).
+	else if (fixed == 13)
+		ini = "Locomotor NativeNewWheels\r\n  Speed = fast\r\nEnd\r\n", what += "a new locomotor whose speed is no number";
 	else if (fixed == 7)
 		str = "MAP:Hello\r\n\"" + std::string(10239, 'T') + "\r\nMAP:Next\r\n\"" + std::string(30000, 'T') + "\r\n", what += "texts longer than any";
 	else if (fixed == 6)
@@ -1683,8 +1733,8 @@ void runIniCase(Random &r, int n, Counts &counts)
 	TheMapCache->erase(key);
 	TheMapCache->updateCache();
 	const bool played = playCase(counts, path, &crc);
-	if (fixed >= 0 && !played)
-		fail("the game was not played");
+	if (fixed >= 0 && played != (fixed != 13))
+		fail(played ? "a broken map.ini was accepted" : "the game was not played");
 	if ((fixed == 10 || fixed == 12) && played && TheCaveSystem->getTunnelTrackerForCaveIndex(70000) == nullptr)
 		fail("the cave of number 70000 is another's");
 	if (played)
@@ -2052,7 +2102,7 @@ bool loadSave(const AsciiString &leaf)
 /// to tell the damage by.
 std::string windowsSave(const std::string &save)
 {
-	const size_t at = save.find("CHUNK_NativeLogicState");
+	const size_t at = save.rfind("CHUNK_NativeLogicState"); // the last block (a text before it may be the same)
 	if (at == std::string::npos)
 		return save;
 	const size_t name = static_cast<unsigned char>(save[at - 1]);
@@ -2198,7 +2248,7 @@ const AimedSave kAimedSaves[] = {
 };
 
 /// What an engine object's load must not accept: SAVED's bytes, the four at AT
-/// those of VALUE if AT is not 0, loaded into LOADED.
+/// (from the end, if below 0) those of VALUE if AT is not 0, loaded into LOADED.
 void checkLoadRefused(const char *what, Snapshot *saved, Snapshot *loaded, long at = 0, uint32_t value = 0)
 {
 	std::snprintf(s_case, sizeof(s_case), "save: %s", what);
@@ -2210,7 +2260,7 @@ void checkLoadRefused(const char *what, Snapshot *saved, Snapshot *loaded, long 
 	if (at != 0)
 		if (FILE *f = std::fopen(file.c_str(), "r+b"))
 		{
-			std::fseek(f, at, SEEK_SET);
+			std::fseek(f, at, at < 0 ? SEEK_END : SEEK_SET);
 			std::fwrite(&value, 4, 1, f);
 			std::fclose(f);
 		}
@@ -2249,6 +2299,8 @@ void runLoadChecks()
 	Energy energy, energyLoaded;
 	energy.init(ThePlayerList->getNthPlayer(0));
 	checkLoadRefused("the power of a player there is not", &energy, &energyLoaded, 1, 77);
+	// (no game's: no cells, and the queue's length comes last)
+	checkLoadRefused("a place to be hidden that is not in the file", ThePartitionManager, ThePartitionManager, -4, 1);
 	for (MemoryPoolObject *made : std::initializer_list<MemoryPoolObject *>{ order, orderLoaded, queued, queuedLoaded, sequence, sequenceLoaded, script })
 		deleteInstance(made);
 	s_inCase = false;
@@ -2285,7 +2337,7 @@ void runSaveCase(Random &r, int n, Counts &counts)
 	}
 	const bool windows = n % 4 != 0;
 	std::string save = windows ? windowsSave(s_save) : s_save;
-	const size_t before = std::min(s_save.find("CHUNK_NativeLogicState"), s_save.size());
+	const size_t before = std::min(s_save.rfind("CHUNK_NativeLogicState"), s_save.size());
 	const std::string was = save;
 	const std::string what = damage(r, save, windows ? saveMarks(save) : s_saveMarks);
 	// Only what comes before the native block was changed.
@@ -2308,6 +2360,93 @@ void runSaveCase(Random &r, int n, Counts &counts)
 	if (TheGameLogic->isInGame())
 		leaveGame();
 	endCase();
+}
+
+/// Saves that hold the native block's name, or nearly so, as text (batch 49b):
+/// complete ones load, with the native block or (a Windows build's) without it,
+/// and one whose native block is damaged is refused as ever. GOOD's map, in a
+/// folder of that name, and counters of such names.
+void runNamedSaves(const AsciiString &good, Counts &counts)
+{
+	const std::string name = "CHUNK_NativeLogicState";
+	AsciiString map = TheMapCache->getUserMapDir();
+	map.concat(("\\" + name).c_str());
+	TheFileSystem->createDirectory(map);
+	map.concat(("\\" + name + ".map").c_str());
+	writeUserFile(map, readGameFile(good));
+	TheMapCache->updateCache();
+	std::snprintf(s_case, sizeof(s_case), "a map called %s", name.c_str());
+	if (!startGame(map, kFrames))
+	{
+		std::printf("damaged: FAIL: %s does not start\n", s_case);
+		++s_failures;
+		return;
+	}
+	const SaveResult result = TheGameState->saveGame(AsciiString("named.sav"), UnicodeString(L"named"), SAVE_FILE_TYPE_NORMAL);
+	leaveGame();
+	const std::string saved = result.saveCode == SC_OK ? readGameFile(TheGameState->getFilePathInSaveDirectory(result.filename)) : std::string();
+	// The counters' texts, each after its length as a block's name is, and one
+	// more: the third has a size's bytes after it, as long as what follows.
+	const auto withCounters = [&](std::string save)
+	{
+		const size_t data = saveBlock(save, "CHUNK_ScriptEngine"), end = scriptPlaces(save).counters;
+		size_t count = data + 2;
+		uint16_t n = 0;
+		std::memcpy(&n, &save[count], 2);
+		std::string more;
+		for (const std::string &text : { name, std::string("CHUNK_NativeLogicStat2"), "CHUNK_" + name + "s" })
+			more += std::string("\1\0\0\0", 4) + char(text.size()) + text + '\0';
+		n += 3;
+		std::memcpy(&save[count], &n, 2);
+		set32(save, data - 5, get32(save, data - 5) + uint32_t(more.size()));
+		set32(save, end, get32(save, end) + 3);
+		save.insert(end, more);
+		return save;
+	};
+	const auto nativeName = [&](const std::string &save) { return save.rfind(name); };
+	const auto sizeBefore = [&](std::string save)	// of the script engine's block: no load reads it
+	{
+		const size_t at = saveBlock(save, "CHUNK_ScriptEngine") - 5;
+		set32(save, at, get32(save, at) + 1);
+		return save;
+	};
+	struct Named
+	{
+		const char *what;
+		bool windows, loads;
+		std::function<std::string(std::string)> edit;
+	} const cases[] = {
+		{ "the map's folder", true, true, [](std::string save) { return save; } },
+		{ "the map's folder, with the native block", false, true, [](std::string save) { return save; } },
+		{ "counters' names", true, true, withCounters },
+		{ "counters' names, a block's size wrong (which no load reads)", true, true, [&](std::string save) { return sizeBefore(withCounters(save)); } },
+		{ "the native block after a wrong size", false, false, sizeBefore },
+		{ "the native block's name damaged", false, false, [&](std::string save) { save[nativeName(save) + 9] ^= 0x10; return save; } },
+		{ "the native block's name damaged after a wrong size", false, false, [&](std::string save) { save[nativeName(save) + 9] ^= 0x10; return sizeBefore(save); } },
+		{ "the native block's name's length damaged", false, false, [&](std::string save) { save[nativeName(save) - 1] ^= 0x10; return save; } },
+		{ "the native block's name's length 0", false, false, [&](std::string save) { save[nativeName(save) - 1] = 0; return save; } },
+		{ "the native block's size damaged", false, false, [&](std::string save) { save[nativeName(save) + name.size() + 2] ^= 0x10; return save; } },
+		{ "the native block's size damaged after a wrong size", false, false, [&](std::string save) { save[nativeName(save) + name.size() + 2] ^= 0x10; return sizeBefore(save); } },
+	};
+	for (const Named &named : cases)
+	{
+		beginCase(std::string("save with the native block's name: ") + named.what);
+		const std::string save = named.edit(named.windows ? windowsSave(saved) : saved);
+		if (named.loads && save.find(name) == std::string::npos)
+			fail("the save does not hold the name");
+		const AsciiString leaf("damaged.sav");
+		writeUserFile(TheGameState->getFilePathInSaveDirectory(leaf), save);
+		const bool loaded = loadSave(leaf);
+		++(loaded ? counts.played : counts.refused);
+		if (loaded != named.loads)
+			fail(loaded ? "a damaged save was loaded" : "the save was refused");
+		for (int i = 0; i < kFrames && TheGameLogic->isInGame(); ++i)
+			TheGameEngine->update();
+		if (TheGameLogic->isInGame())
+			leaveGame();
+		endCase();
+	}
+	std::printf("damaged: save: %zu save(s) with the native block's name as text\n", sizeof(cases) / sizeof(cases[0]));
 }
 
 bool makeSave(const AsciiString &map)
@@ -2478,7 +2617,10 @@ int run(const std::string &spec, bool retail, const MapMaker &makeMap, bool (*st
 		if (!s_retail && kind.only < 0 && kind.from == 0)
 		{
 			if (kind.name == "save")
+			{
 				runLoadChecks();
+				runNamedSaves(good, counts);
+			}
 			else if (kind.name == "scripts")
 				runScriptFiles(counts);
 			else if (kind.name == "aimed")

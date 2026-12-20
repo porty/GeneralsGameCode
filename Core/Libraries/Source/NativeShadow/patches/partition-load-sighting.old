@@ -1,0 +1,2 @@
+				xfer->xferSnapshot(newInfo);
+				m_pendingUndoShroudReveals.push(newInfo);

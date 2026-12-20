@@ -1,0 +1,2 @@
+	if (!isOverride)
+		TheLocomotorStore->m_locomotorTemplates[namekey] = loco;

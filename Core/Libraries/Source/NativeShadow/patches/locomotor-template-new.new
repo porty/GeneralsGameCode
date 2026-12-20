@@ -1,0 +1,2 @@
+		loco = newInstance(LocomotorTemplate); templateHold.hold(loco);	// native shadow (batch 49b)
+		if (

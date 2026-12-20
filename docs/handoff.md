@@ -3899,6 +3899,150 @@ no real network; a run-ahead of 0 or over the limit is known to be obeyed by
 Windows from its code only; the Scorpion's difference stays.
 
 
+## Batch 51: upstream's main branch merged (2026-12-21)
+
+Branch `t3/merge-upstream-dec` from c81853506: a merge commit (20b090624) of
+upstream's 023c9b3ca, 150 commits after the last merge base (afc2a103f), then
+commits for what had to follow. The merge commit's message says how each of
+the 36 conflicts was resolved. No switch changed: the `RETAIL_COMPATIBLE_*`
+switches are on in the native, VC6 and MinGW builds, as before.
+
+**A. The simulation did not move.** The VC6 reference was built again from the
+merged tree and played all 16 Windows replays past their mismatches.
+- VC6's own CRCs: equal before and after the merge at each of the 7849 checks.
+  Upstream's pathfinder changes (#3714, #3715, #3716, #3669), the Overlord's
+  passengers (#3668), the command center powers (#3744) and the look merge
+  (#3798) are behind switches our builds have on, or do not occur in these
+  replays.
+- Native against VC6: equal at every check in 14 of 16, before and after. The
+  two others part where they did (00-03-45 at frame 10010, 109 of 208 checks;
+  15-00-59 at 7510, 109 of 183): the Scorpion's uninitialised angle
+  (batch 49b). No pin of a recorded check changed. The pins of frame 0 are
+  gone: since #3615 no build computes a network game's CRC there (it read 0).
+- The shadows that follow VC6's code: the new objects were compared with the
+  old ones by their x87 instructions. The logic's functions differ by
+  `std::min` / `std::max` in place of the macros and by two changes upstream
+  made on purpose (`Bridge::isPointOnBridgeRetailInit`, #3669, and Generals'
+  floor in `getHeightMapHeight`, #3644); no order of operations changed at a
+  shadowed site. `vc6_exec` runs all 148 site and game pairs in the new code:
+  the pins and 300 random inputs each give the shadows' bits. 36 of the 38
+  changed function hashes are member offsets only (Generals' Object grew).
+
+**B. Shadow patches.** About 120 patched originals changed upstream; each
+patch was compared with its original's change, not only re-applied.
+- Dropped, upstream has the same: targa-palette, targa-palette-alloc,
+  targa-image-size, targa-run, targa-raw (#3572); wwmath-valid-float,
+  wwmath-valid-double (#3639); in Zero Hour scripts-condition-parms,
+  scripts-condition-ver2, scripts-kindof-index, scripts-action-parms (#3578).
+- Kept: the four script patches in Generals, which has no such checks
+  upstream; NativeSaveState's restore of the AI's attack priorities, which
+  overlaps #3780 but is part of the save block's layout.
+- New: scripts-*-parms-none (what #3578 refuses is deleted);
+  wwmath-double-bits (upstream's `unsigned __int64`, which Clang refuses
+  natively, where `__int64` is `int64_t`);
+  polygontrigger-v4-begin and -points (below);
+  gamestate-portable-separators (below).
+- Zero Hour now refuses a map whose condition or action has a parameter count
+  its template does not know; the port read such maps before (batch 50b).
+  This is upstream's rule, so every build does the same.
+
+**C. Zero Hour's maps in Generals.** Upstream's #3634 makes Generals read
+version 4 polygon triggers as the retail game does: as if they were version 3,
+misreading the names that follow. That runs past the end of the data, where
+VC6 and native would read different things. VC6 reads nothing into a
+coordinate there and goes on with what was on its stack, an address; the
+shadow gives the same bits, once, and stops. Checked by playing a replay on a
+map converted to version 4: native has VC6's CRC at all 211 checks made.
+A save has each trigger's points again, with their own number, and
+`PolygonTrigger::xfer` wrote them into the map's room (polygontrigger-load-*):
+a damaged save wrote past it, and a Windows save of such a game would have.
+
+**D. Map names.** The map cache's names have the platform's separator since
+#3109. Native saves and LAN messages took them over, so that a name was
+`maps/foo/foo.map` on the wire and in the save, where Windows writes and
+expects `maps\foo\foo.map`; and a native host found no map to send. The
+portable name has backslashes again on every platform. Found by the LAN lobby
+and the windowed save tests.
+
+**E. Upstream's audio changes in the native devices.** The Miles manager and
+the Win32 window are Windows only; their changes were made in the OpenAL
+manager and SDL3Window too: the range fade of playing 3D sounds (#3511), the
+speech lock of a stopped stream (#3600), `PlayAudioInBackground` (#3692).
+
+**F. New upstream code natively.**
+- `unichar` stays `wchar_t` (#3732 makes it char16_t off Windows). The native
+  engine's wide literals and C library calls need it, and what it writes is
+  UTF-16 already. So ICU4C (#3187) is not used: `Dependencies/ICU/ICU/
+  utf8_native.cpp` has the converter. Tracy is off by default and not used.
+  GameSpy is pinned to a newer revision by upstream (#3745): a fresh configure
+  fetches that one; nothing else is new to fetch.
+- `-dataDir` (#3534): works in both games, `native_retail_*_data_dir`.
+- `-saveatframe` / `-saveto` (#3135), debug builds only, run by hand in a debug
+  tree: a save at frames 200 and 600 in each game, loaded by a new process,
+  has the uninterrupted game's CRC at every frame to 900. A refused argument
+  prints its message and then aborts instead of exiting with 1: the engine's
+  locks are gone when `exit` runs the last destructors. `-jobs 0` did so
+  before; unchanged.
+- `-ignoreReplaySyncErrors` (#3152): plays on, natively too.
+- Shore waves after a load (#3493): the loaded game finds the original map's
+  .wak file.
+
+**G. Saves.** Block version stays 11: upstream adds no saved state with these
+switches. Saves of c81853506 load in the merged build and the other way round,
+in both games (a skirmish, two games between computer players, the USA and
+China campaigns), with the reference's CRCs.
+
+**H. Windows text: the new base.** The port was compared with upstream before
+(c81853506 against afc2a103f) and after (the merge against 023c9b3ca) with
+`tools/windows_epp_upstream.py`, all units of a debug and a release MinGW
+tree: 1527 units have the same differences as before (271 of them none). Those whose
+set changed, the same in both trees:
+- 320: the order of declarations in the C library's headers
+  (`stringex.h` includes `<bit>` upstream, `<wchar.h>` in the port). 7 more
+  of the debug library, Usp10Loader and Download: the same, fewer than before.
+- 104: one line, the port's two-byte character count in NetPacketStructs.h,
+  now beside upstream's `std::min`.
+- W3DWaterTracks (2): includes GameState.h now, whose port version has the
+  calendar type. WorldHeightMap (2), ModuleFactory, INI (2): upstream's
+  changes to lines that the port keeps in another file, where they were made
+  too. PreorderCreate (2): upstream removed the code.
+- 27 units are gone with the files upstream removed, 6 are new, and 12 that
+  did not preprocess before (the browser's headers) do now.
+- **The base for later checks is the merge, 20b090624**; da0d31d68 no longer
+  applies. Every commit after it is native only. The MinGW trees of the main
+  checkout (b23-mingw, b14-mingw-rel) need to be configured again first: the
+  list of units changed (2016 with the two resource files).
+
+**Results** on the branch's tip:
+- `ctest_matrix.sh`: the default tree 111 of 111, Clang ASan/UBSan 293 of 293
+  (on aa900e546), -O2 with `--long` 319 of 320 on 95b42a673; the one that
+  failed, the replay pins' self-test (its fixture still had frame 0), passes
+  in all three trees after aa900e546, which changes nothing else. No skips.
+  Before: three failures at -O2 (the frame 0 pins of both games' replays,
+  and the Generals long damage test: C), a Clang build error (B, wwmath),
+  the windowed save and LAN lobby tests (D).
+- The long damage tests under ASan (both games): pass, with no sanitizer report.
+- Windows text: as in H, the same on the final tip (Tests/Native/tools/
+  windows_epp_upstream.py, debug and release); every commit after the merge is
+  native only.
+- VC6 (docker, Wine): both games and their tools built from the merge commit
+  with 0 errors, and again from the final tip (only resources relinked).
+
+**For upstream** (unchanged here)
+- `PolygonTrigger::xfer` trusts the save's number of points (C above).
+- `WaterTracksRenderSystem::loadTracks` reads past the end of a .wak file that
+  names more tracks than it has: at the end it finds the last track again and
+  again and never leaves the `tryagain` loop. A map from elsewhere can bring
+  one.
+- Upstream has an AI policy now (`AI_POLICY.md`): LLM-generated code must be
+  disclosed and understood by the person who submits it, and agents may not
+  open pull requests or write in them.
+
+**Not shown**: no Windows run of the merged build besides VC6's replays under
+Wine; upstream's renderer changes were seen through the native client's frames
+only; the retail Windows game was not given a map name or save of this build.
+
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -4066,18 +4210,14 @@ skipped (named) and failed per tree, and report all three. Tests labelled
 debug tree and a release tree (here build/b23-mingw and
 build/b14-mingw-rel), `python3 -I Tests/Native/tools/windows_epp_hash.py
 TREE/compile_commands.json OUT.tsv` at the base commit and at the new one,
-then diff the two files: -E -P of every unit (2035), one sha256 each; only
-the two WinMain units may differ, by `__TIME__`. 23 units of a debug tree
-do not preprocess until generated files exist (the browser IDL headers
-BrowserDispatch.h / BrowserEngine.h and their _i.c, made by widl, and
-resources/gitinfo.cpp): `cmake --build TREE --target check_git
-core_browserdispatchwin core_browserenginewin`; gitinfo.cpp holds the
-commit, so generate it once and hash both commits against that one file.
-Batches up to 26 compared the 2012 debug units that preprocess without
-them; Fable 5.2 verified all 2035 units of both trees after generating
-them, and batch 27 compares all 2035. Check that the trees'
-compile_commands.json did not change (a reconfigure after a CMake change):
-a unit added or dropped on Windows is a difference too.
+then diff the two files: -E -P of every unit, one sha256 each; only
+the two WinMain units may differ, by `__TIME__`. The base is the merge of
+batch 51, 20b090624 (2014 units; before it, da0d31d68 and 2035), and the two
+trees must be configured from it. resources/gitinfo.cpp has to be generated
+first (`cmake --build TREE --target check_git`); it holds the commit, so
+generate it once and hash both commits against that one file. Check that the
+trees' compile_commands.json did not change (a reconfigure after a CMake
+change): a unit added or dropped on Windows is a difference too.
 
 From a worktree (batches 39-39b), the preprocessed text holds the source
 path (`__FILE__`), so hashes of another checkout cannot be reused: take
@@ -4090,6 +4230,10 @@ at 3-4 jobs). A native-only edit inside `#ifndef _WIN32` still changes the
 Windows text when it adds lines: `__LINE__` after it moves (batch 39b's
 WWLib/thread.cpp: same size, another hash in the debug tree); put such an
 edit on lines that already exist.
+
+Across an upstream merge the hashes all change; `tools/windows_epp_upstream.py`
+compares the differences between the port and upstream before and after it
+(batch 51).
 
 Standalone suites: `Tests/Memory`, `Tests/Unicode`, `Tests/LZHL`. Wine
 references: `sh Tests/Native/Reference/reference.sh <scratch-dir>` (needs

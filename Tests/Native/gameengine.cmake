@@ -388,12 +388,17 @@ set_tests_properties(native_retail_zh_saveload_scenarios PROPERTIES
 # nothing is reported, and with the quarantine on, where that read must be the
 # only report, a heap-use-after-free in Object::onDestroy, and every check
 # before it the pinned CRC (RTS_WINDOWS_REPLAY_EXPECT_REPORT; the playback
-# stops at the report). Long: up to 40 minutes a replay, 12-11-35 about three
-# hours.
+# stops at the report). Batch 51d pins the report exactly: a READ of size 8,
+# Object::onDestroy at frame #1, in the 848-byte region Object::~Object
+# freed, after the check of frame 24630, and nothing else reported (no
+# sanitizer output, crash or FAIL; the debug build's own assertions are not
+# judged, as in every replay of this tree). Long:
+# up to 40 minutes a replay, 12-11-35 about three hours.
 set(rts_asan_replays_env "RTS_WINDOWS_REPLAY_CHECKS_ONLY=1")
 set(rts_asan_quarantine_on "ASAN_OPTIONS=halt_on_error=1:detect_leaks=0")
 set(rts_asan_quarantine_off "ASAN_OPTIONS=halt_on_error=1:detect_leaks=0:quarantine_size_mb=0:thread_local_quarantine_size_kb=0")
-# rts_add_asan_replay(GAME EXE TAG REPLAY [TIMEOUT] [QUARANTINE_OFF] [EXPECT "KIND FUNCTION"])
+# rts_add_asan_replay(GAME EXE TAG REPLAY [TIMEOUT] [QUARANTINE_OFF]
+#   [EXPECT "KIND|ACCESS|FUNCTION|SIZE|FREED_IN|FRAME"]) (retail_windows_replays.sh)
 function(rts_add_asan_replay game exe tag replay)
  cmake_parse_arguments(PARSE_ARGV 4 arg "QUARANTINE_OFF" "TIMEOUT;EXPECT" "")
  set(timeout 7200)
@@ -580,7 +585,7 @@ if(RTS_BUILD_GENERALS)
   rts_add_asan_replay(generals native_headless_engine_generals 20-49-07 "20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep")
   rts_add_asan_replay(generals native_headless_engine_generals 20_51_02 "20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep" QUARANTINE_OFF)
   rts_add_asan_replay(generals native_headless_engine_generals 20_51_02_quarantine "20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep"
-   EXPECT "heap-use-after-free Object::onDestroy")
+   EXPECT "heap-use-after-free|READ of size 8|Object::onDestroy|848|Object::~Object|24630")
   rts_add_asan_replay(generals native_headless_engine_generals CW_050307 "CW_050307_OoE_Silver_CvC_awesome.rep")
  endif()
 endif()

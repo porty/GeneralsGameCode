@@ -11,10 +11,12 @@
 # RTS_WINDOWS_REPLAY_CHECK_PINS; batch 47b): a check whose CRC differs, before
 # or after the first mismatch, one missing or one not pinned fails, and the
 # observed checks keep the VC6 build's values. RTS_WINDOWS_REPLAY_EXPECT_REPORT
-# (batch 51c): a playback that ends with exactly the expected sanitizer report,
-# its checks before it pinned, passes; another kind, another function, a second
-# report, a UBSan line, no report, or a wrong check before it fails; without
-# it any report fails. The fake engine prints what the driver prints for a replay. Skipped
+# (batch 51c; exact since 51d): a playback that ends with exactly the expected
+# sanitizer report, its checks before it pinned, passes; another kind or
+# access, the function at another frame, another region size or free site,
+# another last check, a second report, a UBSan line, an assertion (unless
+# CHECKS_ONLY=1, a debug build's) or FAIL line,
+# no report, or a wrong check before it fails; without it any report fails. The fake engine prints what the driver prints for a replay. Skipped
 # (77) without a working bwrap, as the retail scripts are.
 #   retail_windows_replays_test.sh SCRATCH
 set -u
@@ -128,29 +130,59 @@ grep -v '^#' "$t/pins" > "$t/crcs"
 grep -v ' b.rep$' "$t/pins" > "$t/pins.new"; mv "$t/pins.new" "$t/pins"
 run 1 "'b.rep' has no pinned CRCs" "112 a.rep" "113 b.rep" "166 c d.rep"
 pins > "$t/pins"
-# The expected report (batch 51c): an AddressSanitizer error ends each
-# playback after its check at 210 (the fake engine stops there).
-report() {	# report KIND FUNCTION [MORE]: one report as ASan prints it
+# The expected report (batch 51c; exact since 51d): an AddressSanitizer error
+# ends each playback after its check at 210 (the fake engine stops there).
+# The crafted logs of the 51c review are among the failing ones: a WRITE,
+# the function at another frame of the stack, assertion (without
+# CHECKS_ONLY=1) and FAIL lines before the report, and the report after another check.
+report() {	# report KIND FRAME1 SIZE FREED_IN [ACCESS] [MORE]: one report as ASan prints it
 	printf '==7==ERROR: AddressSanitizer: %s on address 0x6020 at pc 0x55 bp 0x7f sp 0x7f\n' "$1"
-	printf 'READ of size 8 at 0x6020 thread T0\n    #0 0x55 in Thing::getContain() /src/Thing.h:1\n    #1 0x56 in %s() /src/Object.cpp:725\n    #2 0x57 in main /src/main.cpp:1\n\n' "$2"
-	printf '0x6020 is located 8 bytes inside of 200-byte region\nfreed by thread T0 here:\n    #0 0x58 in operator delete(void*)\n    #1 0x59 in Other::free() /src/Other.cpp:1\n'
-	[ -z "${3:-}" ] || printf '%s\n' "$3"
+	printf '%s at 0x6020 thread T0\n    #0 0x55 in Thing::getContain() const /src/Thing.h:1\n    #1 0x56 in %s() /src/Object.cpp:725\n' "${5:-READ of size 8}" "$2"
+	printf '    #2 0x57 in Object::onDestroy() /src/Object.cpp:700\n    #3 0x58 in main /src/main.cpp:1\n\n'
+	printf '0x6020 is located 8 bytes inside of %s-byte region [0x6000,0x6350)\nfreed by thread T0 here:\n    #0 0x58 in operator delete(void*)\n    #1 0x59 in %s() /src/Object.cpp:1\n\n' "$3" "$4"
+	printf 'previously allocated by thread T0 here:\n    #0 0x60 in operator new(unsigned long)\n    #1 0x61 in Object::Object() /src/Object.cpp:2\n\n'
+	printf 'SUMMARY: AddressSanitizer: %s /src/Object.cpp:725 in %s()\n' "$1" "$2"
+	[ -z "${6:-}" ] || printf '%s\n' "$6"
 }
+good() { report heap-use-after-free Object::onDestroy 848 Object::~Object "READ of size 8" "${1:-}"; }
 checks_only=1
-expect="heap-use-after-free Object::onDestroy"
-report heap-use-after-free Object::onDestroy > "$t/report"
+expect="heap-use-after-free|READ of size 8|Object::onDestroy|848|Object::~Object|210"
+good > "$t/report"
 runc 0 "checks: 'c d.rep': 2 of 3 ok, to the log's end at frame 210"
-report heap-buffer-overflow Object::onDestroy > "$t/report"
-runc 1 "expected exactly one report: heap-use-after-free Object::onDestroy"
-report heap-use-after-free Object::onDie > "$t/report"
-runc 1 "expected exactly one report"
-{ report heap-use-after-free Object::onDestroy; report heap-use-after-free Object::onDestroy; } > "$t/report"
-runc 1 "expected exactly one report"
-report heap-use-after-free Object::onDestroy "/src/a.cpp:1:2: runtime error: load of misaligned address" > "$t/report"
-runc 1 "expected exactly one report"
+report heap-buffer-overflow Object::onDestroy 848 Object::~Object > "$t/report"
+runc 1 "not a heap-use-after-free"
+report heap-use-after-free Object::onDestroy 848 Object::~Object "WRITE of size 8" > "$t/report"
+runc 1 'the access is not "READ of size 8"'
+report heap-use-after-free Object::onDestroy 848 Object::~Object "READ of size 4" > "$t/report"
+runc 1 'the access is not "READ of size 8"'
+report heap-use-after-free Object::onDie 848 Object::~Object > "$t/report"
+runc 1 "frame #1 is not Object::onDestroy"
+report heap-use-after-free Object::onDestroy 840 Object::~Object > "$t/report"
+runc 1 "the region is 840 bytes, not 848"
+report heap-use-after-free Object::onDestroy 848 Other::free > "$t/report"
+runc 1 "not freed in Object::~Object"
+{ good; good; } > "$t/report"
+runc 1 "not exactly one AddressSanitizer error"
+good "/src/a.cpp:1:2: runtime error: load of misaligned address" > "$t/report"
+runc 1 "another report, an assertion or a FAIL: /src/a.cpp:1:2: runtime error"
+{ echo 'engine: assertion after GameEngine::init: some check (Object.cpp:1)'; good; } > "$t/report"
+runc 0 "checks: 'c d.rep': 2 of 3 ok, to the log's end at frame 210"
+checks_only=
+runc 1 "another report, an assertion or a FAIL: engine: assertion after GameEngine::init"
+checks_only=1
+{ good; echo 'engine: FAIL: 1 unexpected assertion(s)'; } > "$t/report"
+runc 1 "another report, an assertion or a FAIL: engine: FAIL"
+good "==7==WARNING: AddressSanitizer failed to allocate 0x1000 bytes" > "$t/report"
+runc 1 "another report, an assertion or a FAIL: ==7==WARNING: AddressSanitizer"
+expect="heap-use-after-free|READ of size 8|Object::onDestroy|848|Object::~Object|110"
+good > "$t/report"
+runc 1 "the last check before it is at frame 210, not 110"
+expect="heap-use-after-free Object::onDestroy"
+runc 1 "RTS_WINDOWS_REPLAY_EXPECT_REPORT is not KIND|ACCESS|FUNCTION|SIZE|FREED_IN|FRAME"
+expect="heap-use-after-free|READ of size 8|Object::onDestroy|848|Object::~Object|210"
 rm "$t/report"
-runc 1 "expected exactly one report"
-report heap-use-after-free Object::onDestroy > "$t/report"
+runc 1 "not exactly one AddressSanitizer error"
+good > "$t/report"
 checks | sed 's/^110 0000000A 0000000A b.rep$/110 0000001A 0000000A b.rep/' > "$t/checks"
 runc 1 "'b.rep': 1 of 2 pinned checks differ: first the CRC of the check at frame 110"
 checks > "$t/checks"

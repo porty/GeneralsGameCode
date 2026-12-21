@@ -27,11 +27,16 @@
 # CHECKS_ONLY=1: a replay is judged by its CRC lines (the baseline and both
 # pin files) and by crashes and sanitizer reports only, not by the engine's
 # verdict on assertions (a debug build's: the AddressSanitizer trees).
-# RTS_WINDOWS_REPLAY_EXPECT_REPORT="KIND FUNCTION" (batch 51c): the one
-# sanitizer report the playback is to end with, e.g. "heap-use-after-free
-# Object::onDestroy" (an AddressSanitizer error of that kind with that
-# function in its stack): any other report, or a second, fails, and so does a
-# playback that ends without it; the checks before it must have their pins
+# RTS_WINDOWS_REPLAY_EXPECT_REPORT="KIND|ACCESS|FUNCTION|SIZE|FREED_IN|FRAME"
+# (batch 51c, exact since 51d): the one sanitizer report the playback is to
+# end with, e.g. "heap-use-after-free|READ of size 8|Object::onDestroy|848|
+# Object::~Object|24630": an AddressSanitizer error of KIND, whose access line
+# begins with ACCESS, whose stack's frame #1 is FUNCTION, in a SIZE-byte
+# region that FREED_IN freed (in the stack of "freed by"), after the check of
+# FRAME as the log's last "crc check" line. Anything else fails: another
+# report or a second, a sanitizer's other output, an assertion line (unless
+# CHECKS_ONLY=1: a debug build's assertions), the engine's FAIL, a crash, or
+# no report; and the checks before it must have their pins
 # (retail_check_pins.sh with RTS_CHECK_PINS_PREFIX=1).
 #
 #   retail_windows_replays.sh zh|generals EXE ROOT REPLAY_DIR
@@ -67,17 +72,42 @@ early=0
 only=${RTS_WINDOWS_REPLAY_ONLY:-}
 checks_only=${RTS_WINDOWS_REPLAY_CHECKS_ONLY:-0}
 expect=${RTS_WINDOWS_REPLAY_EXPECT_REPORT:-}
-# report_is_expected LOG: whether LOG's sanitizer reports are exactly the one
-# expected: one AddressSanitizer error, of the kind, with the function in its
-# stack, and nothing else a sanitizer prints as a report.
+# report_is_expected LOG: whether LOG's sanitizer report is exactly the one
+# expected (above), and nothing else a sanitizer, an assertion or the
+# engine's verdict prints is in it. Prints why not.
 report_is_expected() {
-	[ "$(grep -c 'ERROR: AddressSanitizer' "$1")" -eq 1 ] || return 1
-	! grep -qE 'runtime error|LeakSanitizer|ThreadSanitizer|engine: crash' "$1" || return 1
-	awk -v kind="${expect%% *}" -v fn="${expect#* }" '
-		/ERROR: AddressSanitizer: / { inside = 1; if (index($0, "AddressSanitizer: " kind " ")) kinds = 1; next }
-		inside && /^ *#[0-9]+ / { if (index($0, " in " fn "(") || index($0, " in " fn " ")) found = 1; next }
-		inside && NF == 0 { inside = 0 }
-		END { exit !(kinds && found) }' "$1"
+	[ "$(grep -c 'ERROR: AddressSanitizer' "$1")" -eq 1 ] || { echo "not exactly one AddressSanitizer error"; return 1; }
+	others='runtime error|LeakSanitizer|ThreadSanitizer|engine: crash|engine: FAIL|WARNING: AddressSanitizer|SUMMARY: (UndefinedBehavior|Leak|Thread)Sanitizer'
+	# A debug build's own assertions (thousands in a replay, the engine
+	# carries on) are not judged with RTS_WINDOWS_REPLAY_CHECKS_ONLY=1, as
+	# without a report; else an assertion line fails too.
+	[ "$checks_only" = 1 ] || others="$others|^engine: assertion"
+	if grep -qE "$others" "$1"; then
+		echo "another report, an assertion or a FAIL: $(grep -m 1 -E "$others" "$1")"
+		return 1
+	fi
+	awk -v spec="$expect" '
+		BEGIN { n = split(spec, f, "[|]"); kind = f[1]; access = f[2]; fn = f[3]; size = f[4]; freed = f[5]; frame = f[6]
+			if (n != 6) { why = "RTS_WINDOWS_REPLAY_EXPECT_REPORT is not KIND|ACCESS|FUNCTION|SIZE|FREED_IN|FRAME"; bad = 1 } }
+		function named(line, name) { return index(line, " in " name "(") || index(line, " in " name " ") || substr(line, length(line) - length(name) - 3) == " in " name }
+		/^crc check: frame / && !seen { last = $4 }
+		/ERROR: AddressSanitizer: / { seen = 1; part = "access"; if (index($0, "AddressSanitizer: " kind " on ")) kinds = 1; lines = 0; next }
+		seen && part == "access" && lines == 0 { lines = 1; if (index($0, access " at ") == 1) accessed = 1 }
+		seen && part == "access" && /^ *#1 / { if (named($0, fn)) first = 1 }
+		seen && /is located .* inside of [0-9]+-byte region/ { s = $0; sub(/.* inside of /, "", s); sub(/-byte region.*/, "", s); region = s }
+		seen && /^freed by thread / { part = "freed"; next }
+		seen && /^previously allocated by thread / { part = "allocated"; next }
+		seen && part == "freed" && /^ *#[0-9]+ / { if (named($0, freed)) wasFreed = 1 }
+		END {
+			if (bad) { print why; exit 1 }
+			if (!kinds) why = why " not a " kind ";"
+			if (!accessed) why = why " the access is not \"" access "\";"
+			if (!first) why = why " frame #1 is not " fn ";"
+			if (region != size) why = why " the region is " (region == "" ? "not given" : region " bytes") ", not " size ";"
+			if (!wasFreed) why = why " not freed in " freed ";"
+			if (last != frame) why = why " the last check before it is " (last == "" ? "none" : "at frame " last) ", not " frame ";"
+			if (why != "") { print "the report is not the expected one:" why; exit 1 }
+		}' "$1"
 }
 skipped=0
 for rep in "$dir"/Replays/*.rep; do
@@ -108,8 +138,8 @@ for rep in "$dir"/Replays/*.rep; do
 	verdict_ok=1
 	reports=0
 	if [ -n "$expect" ]; then
-		report_is_expected "$out_dir/$name.log" || verdict_ok=0
-		summary="$summary(ended by the expected report: $expect) "
+		why=$(report_is_expected "$out_dir/$name.log") || { verdict_ok=0; summary="$summary($why) "; }
+		[ $verdict_ok -eq 1 ] && summary="$summary(ended by the expected report: $expect) "
 	elif [ "$checks_only" = 1 ]; then
 		grep -q '^replay: played' "$out_dir/$name.log" || verdict_ok=0
 	elif [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log"; then

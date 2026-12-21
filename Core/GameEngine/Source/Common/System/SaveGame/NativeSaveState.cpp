@@ -544,9 +544,18 @@ namespace
 	//  - where the chain is at a block whose name no Windows build writes and
 	//    whose contents end with their checksum (a name damaged in 4 or more
 	//    bytes, which isBlockName does not see; batch 51b), or
+	//  - where the chain is at its last block, whose name has the native
+	//    block's length and is no Windows block's, whatever its contents (batch
+	//    51c: such a name and one more damaged byte of the contents, the
+	//    version or the checksum loaded as a Windows save). The native block is
+	//    the last a native build writes. A Windows build skips a block it does
+	//    not know, so a save of some other build whose last block has an
+	//    unknown name of 22 characters is refused here, where Windows loads it;
+	//    no build of this source writes one. Or
 	//  - in a file whose chain is broken, where the block, the file's last, would
-	//    end at the file's end: by its size, or by the checksum of its contents;
-	//    with a name damaged in 4 or more bytes, by both (batch 51b).
+	//    end at the file's end: by its size, or by the checksum of its contents
+	//    (batch 51c: with a name damaged in 4 or more bytes too, where 51b
+	//    wanted both).
 	Bool hasLostBlock( FILE *file )
 	{
 		const size_t length = strlen( kNativeBlock );
@@ -575,6 +584,8 @@ namespace
 				break;
 			if( !isWindowsBlockName( bytes, at ) && isNativeContents( bytes, data, size ) )
 				return TRUE;	// its name damaged in more bytes than isBlockName allows (batch 51b)
+			if( ended && data + size == end && bytes[ at ] == length && !isWindowsBlockName( bytes, at ) )
+				return TRUE;	// the last block, with such a name, and its contents damaged too (batch 51c)
 			at = data + size;
 		}
 		if( !ended )
@@ -590,8 +601,11 @@ namespace
 			if( !named )
 			{
 				// A name of the native block's length damaged in 4 or more bytes: its
-				// size and its contents' checksum both reach the file's end (batch 51b).
-				if( size >= 0 && (size_t)size == end - data && isNativeContents( bytes, data, size ) )
+				// size, or its contents' checksum, reaches the file's end (batch 51c;
+				// 51b wanted both, so that one more damaged byte made a Windows save).
+				if( size >= 0 && (size_t)size == end - data )
+					return TRUE;
+				if( isNativeContents( bytes, data, (Int)( end - data ) ) )
 					return TRUE;
 				continue;
 			}

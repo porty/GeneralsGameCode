@@ -2476,12 +2476,74 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 			return save;
 		};
 	};
+	// The native block's bytes: its version byte (after the name and the
+	// size), its contents, its checksum (the last four).
+	const auto blockData = [&](const std::string &save) { return nativeName(save) + name.size() + 4; };
+	const auto blockEnd = [&](const std::string &save) { return blockData(save) + get32(save, nativeName(save) + name.size()); };
+	// The block's checksum made anew (NativeSaveState.cpp's contentsChecksum:
+	// a CRC-32 of the contents after the version byte, from version 11 on
+	// after the version byte itself).
+	const auto rechecked = [&](std::string save)
+	{
+		uint32_t table[256];
+		for (uint32_t n = 0; n < 256; ++n)
+		{
+			uint32_t c = n;
+			for (int k = 0; k < 8; ++k)
+				c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
+			table[n] = c;
+		}
+		const size_t data = blockData(save), end = blockEnd(save);
+		uint32_t crc = 0xffffffffu;
+		for (size_t i = (unsigned char)save[data] >= 11 ? data : data + 1; i < end - 4; ++i)
+			crc = table[(crc ^ (unsigned char)save[i]) & 0xff] ^ (crc >> 8);
+		set32(save, end - 4, crc ^ 0xffffffffu);
+		return save;
+	};
+	// A block NAME with SIZE bytes, put before the block BEFORE (or before
+	// "SG_EOF"), its version 1: a block a Windows build does not know, which it
+	// skips (GameState::xferSaveData).
+	const auto extraBlock = [&](const std::string &extra, const char *before)
+	{
+		return [&, extra, before](std::string save)
+		{
+			const size_t at = before ? save.rfind(before) - 1 : save.rfind("SG_EOF") - 1;
+			std::string block(1, char(extra.size()));
+			block += extra;
+			block += std::string("\x08\0\0\0\x01" "extra..", 12);
+			save.insert(at, block);
+			return save;
+		};
+	};
+	// Batch 51c: a name changed in 4 or more bytes and one more damaged byte:
+	// a Windows build's save until then, as no checksum told the block.
+	const auto plus = [&](std::function<std::string(std::string)> first, int which)
+	{
+		return [&, first, which](std::string save)
+		{
+			const size_t data = blockData(save), end = blockEnd(save);	// (before the name is changed)
+			save = first(save);
+			switch (which)
+			{
+			case 0: save[data] ^= 0x01; break;			// the version, 10
+			case 1: save[data] = 12; break;				// the version, a newer one
+			case 2: save[data + 1] ^= 0x10; break;		// the side channel's size
+			case 3: save[(data + end) / 2] ^= 0x10; break;	// the middle of the contents
+			case 4: save[end - 5] ^= 0x10; break;		// their last byte
+			default: save[end - 4 + (which - 5)] ^= 0x10; break;	// the checksum's bytes
+			}
+			return save;
+		};
+	};
+	static const char *const kSecond[] = { "the version 10", "the version 12", "the side channel's size", "the middle of the contents",
+		"the contents' last byte", "the checksum's first byte", "the checksum's second byte", "the checksum's third byte", "the checksum's last byte" };
 	struct Named
 	{
-		const char *what;
+		std::string what;
 		bool windows, loads;
 		std::function<std::string(std::string)> edit;
-	} const cases[] = {
+	};
+	std::vector<Named> cases = {
 		{ "the map's folder", true, true, [](std::string save) { return save; } },
 		{ "the map's folder, with the native block", false, true, [](std::string save) { return save; } },
 		{ "counters' names", true, true, withCounters },
@@ -2500,7 +2562,36 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		{ "the native block's name, 4 bytes changed, after a wrong size", false, false, [&](std::string save) { return sizeBefore(flipped(4)(save)); } },
 		{ "the native block's name zeroed", false, false, renamed([](char) { return '\0'; }) },
 		{ "the native block's name in lower case", false, false, renamed([](char c) { return char(std::tolower((unsigned char)c)); }) },
+		// Batch 51c's controls: what still loads.
+		{ "a Windows build's save, a block it does not know in the middle", true, true, extraBlock("CHUNK_ModExtra", "CHUNK_TerrainVisual") },
+		{ "a Windows build's save, a block it does not know last", true, true, extraBlock("CHUNK_ModExtra", nullptr) },
+		{ "a Windows build's save, a block of the native name's length it does not know, not last", true, true,
+		  extraBlock("CHUNK_ModExtraOf22Char", "CHUNK_TerrainVisual") },
+		{ "the native block, a block it does not know before it (the file the block checks changed)", false, false,
+		  extraBlock("CHUNK_ModExtra", "CHUNK_NativeLogicState") },
+		{ "the native block, a block it does not know after it", false, true, extraBlock("CHUNK_ModExtraOf22Char", nullptr) },
+		{ "the native block's version 12, its checksum made anew (skipped: a newer build's)", false, true,
+		  [&](std::string save) { save[blockData(save)] = 12; return rechecked(save); } },
+		// And what no longer does: the last block of a Windows build's save with
+		// an unknown name of the native block's length (no build writes one;
+		// NativeSaveState.cpp's hasLostBlock).
+		{ "a Windows build's save, a block of the native name's length it does not know, last", true, false,
+		  extraBlock("CHUNK_ModExtraOf22Char", nullptr) },
 	};
+	const std::function<std::string(std::string)> names[] = { flipped(4), flipped(8), renamed([](char) { return '\0'; }) };
+	static const char *const kNames[] = { "4 bytes changed", "8 bytes changed", "zeroed" };
+	for (int n = 0; n < 3; ++n)
+		for (int k = 0; k < int(sizeof(kSecond) / sizeof(kSecond[0])); ++k)
+			cases.push_back({ std::string("the native block's name, ") + kNames[n] + ", and " + kSecond[k], false, false, plus(names[n], k) });
+	// The same where the chain of blocks is broken before them (by its size,
+	// or by the checksum of its contents, to the file's end).
+	for (int n = 0; n < 3; ++n)
+	{
+		const int k = n == 0 ? 8 : n == 1 ? 0 : 3;
+		const auto damaged = plus(names[n], k);
+		cases.push_back({ std::string("the native block's name, ") + kNames[n] + ", and " + kSecond[k] + ", after a wrong size", false, false,
+			[&, damaged](std::string save) { return sizeBefore(damaged(save)); } });
+	}
 	for (const Named &named : cases)
 	{
 		beginCase(std::string("save with the native block's name: ") + named.what);
@@ -2519,7 +2610,7 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 			leaveGame();
 		endCase();
 	}
-	std::printf("damaged: save: %zu save(s) with the native block's name as text\n", sizeof(cases) / sizeof(cases[0]));
+	std::printf("damaged: save: %zu save(s) with the native block's name as text\n", cases.size());
 }
 
 bool makeSave(const AsciiString &map)

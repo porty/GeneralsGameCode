@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# vc6_x87_audit.py [--func SUBSTR] [--kinds sum3,unrnd,recip] [--all] OBJ...: symbolic linear sweep
+# vc6_x87_audit.py [--func SUBSTR] [--kinds sum3,unrnd,recip,nan] [--all] OBJ...: symbolic linear sweep
 # of the x87 code of VC6 objects (batch 47's audit). OBJ are the .obj files of a VC6 build (preset
 # vc6, e.g. build/<tree>/GeneralsMD/Code/GameEngine/CMakeFiles/z_gameengine.dir/**/*.cpp.obj); needs
 # llvm-objdump. One line per finding: object, function, offset, kind, expression.
@@ -11,6 +11,16 @@
 #  unrnd  an fsin/fcos/fpatan/fptan result (or a float function's st(0) return, e.g. Sin/Cos)
 #         used in arithmetic or a comparison before any store rounds it.
 #  recip  a multiplication by a constant (the reciprocal of a divisor folded by VC6).
+#  nan-c0, nan-c3, nan-c0c3 (batch 51b)  a compare whose status word VC6 tests for C0 alone
+#         (test ah,1: "less"), C3 alone (test ah,0x40: "equal") or both (test ah,0x41), never
+#         for C2: an unordered compare (a NaN) sets all three, so it reads as "less" and
+#         "equal" at once. The line gives ST(0) and the operand it is compared with, the mask
+#         and the jump (taken for a NaN when it is jne, not taken when je). Whether that
+#         differs from the native code depends on the source's relation: a > b compiled as
+#         b < a (C0) is true for a NaN in VC6, false in C++; a >= b compiled as !(a < b) is
+#         false in both; a == b (C3) is true in VC6, false in C++; a != b the reverse.
+#         Only nan-c0 and nan-c3 are listed by default with --kinds nan; nan-c0c3 with
+#         --kinds nan-c0c3 (or --kinds nan --all).
 # Linear sweep, approximate: values carried across branches are kept as the sweep sees them, so
 # loads through stack copies across a branch merge, sums reusing stored squares of another
 # expression (CSE), and offsets after esp changes in other blocks can be missed or misnamed.
@@ -164,7 +174,7 @@ def scan(obj, ffilter=None):
         if m: lines.append(('ins', m.group(1), (m.group(2), m.group(3)), []))
     seen = set()
     def report(kind, off, text):
-        key = (func, kind, text)
+        key = (func, kind, text, off if kind.startswith('nan') else None)
         if key in seen: return
         seen.add(key); reports.append((func, off, kind, text))
     def get(i):
@@ -234,14 +244,33 @@ def scan(obj, ffilter=None):
             for y in x[1:]:
                 if isinstance(y, tuple): walk(y, x[0] != '+' , d + 1)
         walk(e, True)
+    fcmp = [None]  # the last x87 compare: (offset, text), then its status word's mask
     for kind, a, b, relocs in lines:
         if kind == 'func':
             if a.startswith('$'): continue
-            func = a; st = []; mem = {}; espd[0] = 0; regs.clear(); pushes[0] = 0
+            func = a; st = []; mem = {}; espd[0] = 0; regs.clear(); pushes[0] = 0; fcmp[0] = None
             continue
         if ffilter and (func is None or ffilter not in func): continue
         off = a; ins, args = b
         ops = [x.strip() for x in args.split(',')] if args else []
+        if fcmp[0] is not None:
+            # fnstsw ax; test ah, MASK; jcc (an fstp st(0) may come between)
+            c = fcmp[0]
+            if ins == 'fnstsw': c['sw'] = True
+            elif ins == 'test' and c.get('sw') and ops and ops[0] == 'ah':
+                try: c['mask'] = int(ops[1], 16)
+                except ValueError: c['mask'] = None
+            elif ins.startswith('j') and 'mask' in c:
+                m = c['mask']
+                k = {0x1: 'nan-c0', 0x40: 'nan-c3', 0x41: 'nan-c0c3'}.get(m, 'nan-mask%s' % (hex(m) if m is not None else '?'))
+                report(k, c['off'], '%s; test ah,%#x; %s (a NaN %s)' % (c['text'], m or 0, ins, 'jumps' if ins == 'jne' else 'falls through' if ins == 'je' else '?'))
+                fcmp[0] = None
+            elif not (ins == 'fstp' and ops == ['st(0)']) and ins not in ('fnstsw', 'test'):
+                if 'mask' in c:  # the mask used without a jump (a set of flags kept): listed as such
+                    m = c['mask']
+                    k = {0x1: 'nan-c0', 0x40: 'nan-c3', 0x41: 'nan-c0c3'}.get(m, 'nan-mask%s' % (hex(m) if m is not None else '?'))
+                    report(k, c['off'], '%s; test ah,%#x; then %s %s' % (c['text'], m or 0, ins, args))
+                fcmp[0] = None
         if cdecl_fix[0] is not None:
             if ins == 'add' and ops and ops[0] == 'esp':
                 ops2 = ops[1]
@@ -338,6 +367,7 @@ def scan(obj, ffilter=None):
                 if x is not None:
                     if has_T(x): report('unrnd', off, 'cmp ' + fmt(x) + ' vs ' + (fmt(other) if x is v and other else fmt(v)))
                     check(x, off, 'cmp')
+            fcmp[0] = dict(off=off, text='%s %s vs %s' % (ins, fmt(v), fmt(other) if other is not None else '0' if ins == 'ftst' else '?'))
             if ins in ('fcomp', 'fucomp', 'fcomip', 'fucomip'): pop()
             if ins in ('fcompp', 'fucompp'): pop(); pop()
             continue
@@ -380,4 +410,6 @@ if __name__ == '__main__':
     for o in args:
         for f, off, k, t in scan(o, ff):
             if kinds and not any(k.startswith(x) for x in kinds): continue
+            if k == 'nan-c0c3' and kinds and 'nan-c0c3' not in kinds and not SHOW_OK: continue
+            if k.startswith('nan') and not kinds: continue  # the older kinds only, as before
             print('%s\t%s\t+%s\t%s\t%s' % (o.split('.dir/')[-1], f, off, k, t))

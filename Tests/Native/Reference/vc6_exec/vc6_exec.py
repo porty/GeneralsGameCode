@@ -611,11 +611,54 @@ def _(v, g):
     return [Run(0x168, 0x1f8, dict(esp=SP), at(SP + 0x18, *v), out=words(SP + 0x18, 12))]
 
 
+# Batch 51b: compares that meet a NaN (VC6 tests C0 or C3 alone). The six force
+# clamps (mass 1, so the force needed is the speed delta; "other" keeps the
+# force in st0 and stores the force needed over the mass), the lift's brake
+# distance (maxAccel 1 on the stack: the result is 1 when VC6 takes the full
+# acceleration; with no climb speed 0 and a speed limit of -1 the other branch
+# gives -1) and one point of a rectangle (cos 1, sin 0, the rectangle at 0: the
+# point's coordinates are the distances; the count of points inside).
+for _which, _func, _start, _end, _mass, _delta, _force in (
+        ('treads', '?moveTowardsPositionTreads@', 0x364, 0x38b, 0x44, 0x34, 0x40),
+        ('wheels', '?moveTowardsPositionWheels@', 0x7cc, 0x7f3, 0x78, 0x74, 0x68),
+        ('legs', '?moveTowardsPositionLegs@', 0x32d, 0x354, 0x2c, 0x30, 0x38),
+        ('climb', '?moveTowardsPositionClimb@', 0x45f, 0x486, 0x40, 0x44, 0x4c),
+        ('hover', '?maintainCurrentPositionHover@', 0x12b, 0x152, 0xc, 0x24, 0x28)):
+    @site('locomotor-force-clamp-nan ' + _which, 'Locomotor.cpp', _func)
+    def _(v, g, start=_start, end=_end, mass=_mass, delta=_delta, force=_force):
+        return [Run(start, end, dict(esp=SP), [(SP + mass, ONE), (SP + delta, v[1]), (SP + force, v[0])], out=[SP + force])]
+
+
+@site('locomotor-force-clamp-nan other', 'Locomotor.cpp', '?moveTowardsPositionOther@')
+def _(v, g):
+    return [Run(0x30c, 0x335, dict(esp=SP), [(SP + 0x44, ONE), (SP + 0x34, v[1])], st=[v[0]], out=['st0'])]
+
+
+@site('locomotor-lift-brake-nan', 'Locomotor.cpp', '?calcLiftToUseAtPt@')
+def _(v, g):  # from the brake distance's fabs: (brakeDist, deltaZ)
+    return [Run(0xf2, 0x165, dict(esi=P1, esp=SP), [(SP + 0x1c, v[1]), (SP + 0x10, 0), (P1, P2), (P2 + 4, 0), (P2 + 0x4c, bits(-1.0))],
+                st=[ONE, v[0]], out=['st0'])]
+
+
+@site('partition-rect-points-nan', 'PartitionManager.cpp', '?testRotatedPointsAgainstRect@')
+def _(v, g):  # one turn of the loop: (ptx_new, pty_new, major, minor)
+    return [Run(0x57, 0xaa, dict(ecx=P1, esi=P2, edx=OBJ + 16, edi=OBJ, ebx=4, esp=SP),
+                at(P1, v[0], v[1]) + at(P2, 0, 0) + [(SP + 0x1c, ONE), (SP + 0xc, v[2]), (SP + 0x10, v[3]), (OBJ, 0)] + at(OBJ + 16, 0, 0),
+                st=[0], out=[OBJ])]
+
 GAME_DIRS = {'zh': 'GeneralsMD/Code/GameEngine', 'generals': 'Generals/Code/GameEngine', 'core': 'GeneralsMD/Code/GameEngine'}
 
 
 # The functions' code (Image.hash) the offsets are for.
 HASHES = {(name, game): code for name, codes in {
+    'locomotor-force-clamp-nan treads': {'6ba224549edbbef3': 'zh', 'a4cab2faa36b1827': 'generals'},
+    'locomotor-force-clamp-nan wheels': {'a8085cc964a3d48c': 'zh', '3dfd0e7dcfe52862': 'generals'},
+    'locomotor-force-clamp-nan legs': {'8a8bbbccadd2ef75': 'zh', 'bc2b7a77aa71b2cf': 'generals'},
+    'locomotor-force-clamp-nan climb': {'5ddbcf6a11483d3f': 'zh', 'ab6bcb1a12e35009': 'generals'},
+    'locomotor-force-clamp-nan other': {'b0741adbe86694d9': 'zh', '9d9925bd3160174b': 'generals'},
+    'locomotor-force-clamp-nan hover': {'d404a4ef2237e69e': 'zh', 'aedff628c8482d06': 'generals'},
+    'locomotor-lift-brake-nan': {'ce2843608ab92860': 'zh', 'e20c94bc8b27a805': 'generals'},
+    'partition-rect-points-nan': {'323095141b338d15': 'zh generals'},
     'physics-ypr-damping-round': {'927fffc0ea7296c6': 'zh generals'},
     'partition-center3d-zyx': {'01b0fc70c5871200': 'zh generals'},
     'partition-boundary3d-zyx': {'54dfa31c04c31034': 'zh generals'},

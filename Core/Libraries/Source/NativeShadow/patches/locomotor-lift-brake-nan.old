@@ -1,0 +1,1 @@
+if (WWMath::Fabs(brakeDist) > WWMath::Fabs(deltaZ))

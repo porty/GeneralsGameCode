@@ -1,0 +1,1 @@
+if (!(WWMath::Fabs(brakeDist) <= WWMath::Fabs(deltaZ))) // native shadow (batch 51b): VC6 tests C0 alone (fcompp; test ah,1), set when unordered, so a NaN distance takes the full acceleration

@@ -1,0 +1,1 @@
+if (!(WWMath::Fabs(accelForce) <= WWMath::Fabs(maxForceNeeded))) // native shadow (batch 51b): VC6 tests C0 alone (fcompp; test ah,1), set when unordered, so a NaN force (m_brakingFactor 0/0) is clamped too

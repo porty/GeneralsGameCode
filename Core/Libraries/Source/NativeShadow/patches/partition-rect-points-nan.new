@@ -1,0 +1,1 @@
+		if (!(ptx_new > major) && !(pty_new > minor)) // native shadow (batch 51b): VC6 tests C0|C3 (fcomp; test ah,0x41; je past), both set when unordered, so a NaN distance counts the point as inside

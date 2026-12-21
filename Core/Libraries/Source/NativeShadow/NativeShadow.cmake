@@ -126,6 +126,8 @@
 #   Energy.cpp, AIPlayer.cpp, AIDock.cpp, TunnelTracker.cpp, OpenContain.cpp,
 #   GameClient.cpp, BridgeBehavior.cpp, W3DGhostObject.cpp. A map without an
 #   area: W3DRadar.cpp
+#   <game>/.../Locomotor.cpp, PartitionManager.cpp  compares that meet a NaN,
+#                       which VC6 takes for "less" and "equal" (batch 51b)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -1064,8 +1066,12 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-corners-trig)
  rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-corners-sums)
  rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-corners-sums-x)
- # An angle read without having been set: what VC6 finds there, and no chance
- # between two native builds.
+ # An angle read without having been set (rotateObjAroundLocoPivot returns
+ # before it sets relAngle): 0, no chance between two native builds. VC6 finds
+ # a heap address there as a float, a number so small that the tank's speed is
+ # what 0 gives as long as the address is below 0x32C90FDB (batch 51b; batch
+ # 49b took it for the locomotor's address and the cause of two replays'
+ # difference, which was a NaN compare, locomotor-force-clamp-nan below).
  rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-treads-rel-angle)
  rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-wheels-offset-trig)
  rts_shadow_patch(${game}_object ObjectCreationList.cpp 1 ocl-payload-error-trig)
@@ -1669,6 +1675,32 @@ foreach(game zh generals)
   rts_shadow_patch(${game}_ai TurretAI.cpp 1 turret-pitch-zyx-generals)
   rts_shadow_patch(${game}_object Weapon.cpp 1 weapon-fire-dist-yzx)
  endif()
+endforeach()
+# Compares that meet a NaN in play (batch 51b). VC6 compares on the x87 and
+# tests C0 or C3 of the status word alone (fnstsw ax; test ah,1 / 0x40 / 0x41,
+# never C2), so an unordered compare reads as "less" and "equal" at once: an
+# "a > b" compiled as "b < a" is TRUE for a NaN, where IEEE (and native code)
+# says false. Each patch writes the comparison so that native code takes
+# VC6's branch for a NaN too, and is the same for every other value
+# (Tests/Native/tools/vc6_x87_audit.py --kinds nan lists such compares;
+# docs/handoff.md, batch 51b, says which meet a NaN and why the rest cannot).
+# The tracked-vehicle, wheeled, legged, climbing, other and hovering
+# locomotors' force clamp: m_brakingFactor is 0/0 when a braking unit stands
+# on its goal (slowDownDist = onPathDistToGoal = 0), so the braking force is
+# NaN; VC6 clamps it to the force needed, native let the NaN through to the
+# physics, which drops it (Zero Hour 00-03-45, Generals 15-00-59). And the
+# lift's brake distance, of the same form.
+# testRotatedPointsAgainstRect's "point inside the rectangle": a sphere whose
+# centre is just within its radius below or above a box or cylinder is cut
+# to a circle of radius sqrt(r*r - d*d), and r*r - d*d can round below 0 (in
+# both builds: the game runs the x87 at 24 bits, GameLogic.cpp _PC_24), so
+# the radius is NaN. VC6 then counts the box's corners as inside the NaN
+# circle and the two collide; native code said outside (Zero Hour 05-01-50,
+# Generals CW_050307).
+foreach(game zh generals)
+ rts_shadow_patch(${game}_object Locomotor.cpp 6 locomotor-force-clamp-nan)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-lift-brake-nan)
+ rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-points-nan)
 endforeach()
 
 # Include directories that reach a shadowed directory by a path: the shadow

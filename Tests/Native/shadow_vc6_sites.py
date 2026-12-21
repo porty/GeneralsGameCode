@@ -53,6 +53,11 @@ constant divisor VC6 multiplies by (healing, draining, speeds, script and AI
 percentages: found from the health words of the Windows replays); and products
 below 2^-126, of which the x87 keeps 24 bits (tilts that decay: "tiny");
 
+and batch 51b's: compares that meet a NaN in play, which VC6 tests by C0 or
+C3 alone (true when unordered): the six locomotors' force clamp, the lift's
+brake distance, a rectangle's "point inside" (vc6_exec runs VC6's code on the
+same inputs);
+
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
 shadow's results: how the pinned values were chosen (also, per result, the
@@ -836,6 +841,29 @@ SITES += [
          gen='const float t = uni(0.0f, 1.0f); for (int k = 0; k < 4; ++k) in[k] = uni(-3000.0f, 3000.0f); in[4] = t * t * t; in[5] = t * t; in[6] = t; in[7] = 1.0f;'),
 ]
 
+# Batch 51b's: compares that meet a NaN in play. VC6 tests C0 or C3 of the x87
+# status word alone, both set when unordered, so its "a > b" (b < a) is true
+# for a NaN where native code's is false: the six locomotors' force clamp
+# (m_brakingFactor 0/0), the lift's brake distance and a rectangle's "point
+# inside" (a sphere sliced to a NaN radius). The inputs: a NaN in one place or
+# another (x87's default NaN 0xffc00000 and the plain 0x7fc00000), else numbers.
+# The results as vc6_exec reads them from VC6's code: the clamped force; the
+# lift's 1 (the full acceleration) or -1 (another branch); the count of
+# points inside (an Int's bits).
+SITES += [
+    near('locomotor-force-clamp-nan', LOCO, 'Real maxForceNeeded = mass * speedDelta;', 0, 2, 2, 1, 'Real accelForce = in[0], maxForceNeeded = in[1];',
+         'out[0] = accelForce;', 'in[0] = nanOr(uni(-400.0f, 400.0f)); in[1] = nanOr(uni(-400.0f, 400.0f));',
+         key='locomotor-force-clamp-nan ' + which, nth=nth)
+    for nth, which in enumerate(('treads', 'wheels', 'legs', 'climb', 'other', 'hover'))
+] + [
+    near('locomotor-lift-brake-nan', LOCO, 'Real brakeDist = (sqr(curVelZ) / WWMath::Fabs(maxAccel));', 0, 1, 2, 1,
+         'Real brakeDist = in[0], deltaZ = in[1]; float r = -1.0f;', 'r = 1.0f; out[0] = r;',
+         'in[0] = nanOr(uni(0.0f, 40.0f)); in[1] = nanOr(uni(-40.0f, 40.0f));'),
+    near('partition-rect-points-nan', '/GameLogicObject/PartitionManager.cpp', 'Real pty_new = (Real)WWMath::Fabs(ptx*s + pty*c);', 7, 1, 4, 1,
+         'Real ptx_new = in[0], pty_new = in[1], major = in[2], minor = in[3]; Int avgTot = 0;', '++avgTot; memcpy(out, &avgTot, 4);',
+         'for (int k = 0; k < 4; ++k) in[k] = nanOr(uni(0.0f, 40.0f));'),
+]
+
 # The other ways to sum the same terms (batch 47b, from the review of batch 47:
 # an order that is neither the text's nor VC6's passed, when the pinned inputs
 # only told those two apart). Each three-term sum in the shadow's text, one at a
@@ -924,6 +952,8 @@ def extract(path, site):
     at = [i for i, line in enumerate(lines) if re.search(site['anchor'], line)]
     if site.get('count', 1) is None:
         at = at[:1]
+    if 'nth' in site:	# the anchor's NTH line (one of several copies of the statement)
+        at = at[site['nth']:site['nth'] + 1]
     if len(at) != 1:
         return None
     start = at[0] + 1 + site['skip']
@@ -962,6 +992,7 @@ parts = ['#include "Precompiled/CppMacros.h"', '#include "Precompiled/unichar.h"
          'static float uni(float lo, float hi) { return lo + (hi - lo) * (float)((rnd() >> 8) * (1.0 / 16777216.0)); }',
          'static unsigned int bits(float f) { unsigned int u; memcpy(&u, &f, 4); return u; }',
          'static float fl(unsigned int u) { float f; memcpy(&f, &u, 4); return f; }',
+         'static float nanOr(float v) { switch ((rnd() >> 8) % 4) { case 0: return fl(0xffc00000u); case 1: return fl(0x7fc00000u); default: return v; } }',
          'typedef void (*Fn)(const float *, float *);',
          '// The shadow helpers of Lib/VC6Expr.h with another term added last (wrong_orders).',
          'template <int LAST, class V> static float dotLast(const V &a, const V &b) { return rts_vc6_expr::sum3Last<LAST>(a.X * b.X, a.Y * b.Y, a.Z * b.Z); }',

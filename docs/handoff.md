@@ -3494,7 +3494,9 @@ namespace belongs to a new user namespace).
    `relAngle`; the original's bug): its speed followed what the stack held,
    so two native builds, and the windowed and the headless engine of one
    build, could part (a 2v2v2 replay at frame 12695, a sentry drone). VC6
-   always finds the locomotor's own address there, as a float nothing; now 0
+   finds a heap address there, what its caller's stack slot held, as a float
+   nothing (batch 51b: not the locomotor's own address; 0x06B41D48 to
+   0x0A49AAD0 in the Windows replays, the same as 0 up to 0x32C90FDB); now 0
    (`locomotor-treads-rel-angle`). An -O2 build with every automatic variable
    filled with a pattern (`-ftrivial-auto-var-init=pattern`) then computes the
    pinned CRCs of all 16 Windows replays and both LAN recordings: no other
@@ -3700,7 +3702,8 @@ On the rebased tip (909481802 with this batch):
 **Not done, open**
 - Real retail players (above), and whether native Generals builds should say
   the retail executable's CRC (the maintainers').
-- (Batch 49b: all but the Scorpion's, 00-03-45 and 15-00-59, are gone.) The
+- (Batch 49b: all but two, 00-03-45 and 15-00-59, are gone; batch 51b: those
+  too, a NaN compare, not the Scorpion's angle batch 49b named.) The
   remaining differences past the recordings' own mismatches: Zero Hour's
   15-07-24 (first at 6610), 00-03-45 (10010), 366648 (10310); Generals'
   15-00-59 (7510), 10-54-36 (7910). Only direct `x * Sin(a)` expressions and
@@ -3754,14 +3757,21 @@ and at 3000 random inputs each.
   Zero Hour 5404 of 5513 checks (4403 before), Generals 2227 of 2336 (2157). No
   check that was equal was lost; the first-mismatch frames are as they were.
 - *The two others* part at a **Scorpion tank** (00-03-45 at frame 9906,
-  15-00-59 at 7406), and no build can follow VC6 there. It is batch 49's item
-  15, whose explanation was half right: `relAngle`, read before it is set,
-  holds a register saved by the caller, the address of the tank's `Locomotor`,
-  as a float. Batch 49 took that for nothing. Below 0x3D20D97C it is (the
-  angle's share of the speed is then under 0.05); an address above, some 1 GB
-  into the process, makes the tank slow down to 60%. **So two Windows clients
-  whose memory is laid out differently can go out of sync there by
-  themselves.** Native computes what the lower address gives. For upstream.
+  15-00-59 at 7406). **Corrected by batch 51b: this explanation was wrong.**
+  The tank's braking force there is NaN (`m_brakingFactor` is 0/0 when it
+  stands on its goal) and VC6's force clamp, `fcompp; test ah,1`, takes a NaN
+  for "greater" and clamps it, where native code let the NaN through
+  (`locomotor-force-clamp-nan`); both replays now hold VC6's CRC to the end.
+  What follows was batch 49b's reading: `relAngle`, read before it is set,
+  holds the address of the tank's `Locomotor` as a float, and an address
+  above 0x3D20D97C (some 1 GB into the process) makes the tank slow down, so
+  two Windows clients whose memory is laid out differently could part there.
+  The angle is set at those frames. VC6 leaves it unset once in the 16
+  replays (Zero Hour 15-07-24, between frames 12610 and 12710), where its
+  slot holds a heap address, 0x09716ED0; the speed is 0's as long as the bits
+  are at most 0x32C90FDB (about 813 MB into the process), and the slot held
+  0x06B41D48 to 0x0A49AAD0 throughout. That two Windows clients could part
+  there with a heap that high is still so, and still for upstream.
 - *Looked at, and VC6 computes what the text says* (no patch): the functions
   `Coord3D::length` and `Vector3::Normalize` that are called and not inlined
   (findAttackPath, moveTowardsPositionOther, applyTopplingForce, Generals'
@@ -3873,9 +3883,10 @@ instrumented build, 120 s else.
   (`ConnectionManager::processNetCommand` and what it calls; the sender's
   address is not looked at). The check was not added: behind NAT, or with a
   router that changes the source port, it can refuse a player.
-- The Scorpion's uninitialised angle (B above; `Locomotor::
-  rotateTowardsPosition`'s `relAngle` where `rotateObjAroundLocoPivot` returns
-  early): initialise it, which changes the simulation.
+- The uninitialised angle (B above; `Locomotor::rotateTowardsPosition`'s
+  `relAngle` where `rotateObjAroundLocoPivot` returns early): initialise it.
+  (Batch 51b: it did not part the two replays, and with today's heaps it
+  gives what 0 gives; see B.)
 - The lobby's order of messages (D) and a lost address (E) are Windows' too as
   far as the shared code goes; the second socket is not.
 
@@ -3896,7 +3907,8 @@ instrumented build, 120 s else.
 
 **Not shown**: no retail Windows client was in the LAN tests of this batch, and
 no real network; a run-ahead of 0 or over the limit is known to be obeyed by
-Windows from its code only; the Scorpion's difference stays.
+Windows from its code only; the Scorpion's difference stays (batch 51b: it
+was a NaN compare, and is gone).
 
 
 ## Batch 51: upstream's main branch merged (2026-12-21)
@@ -3916,8 +3928,8 @@ merged tree and played all 16 Windows replays past their mismatches.
   replays.
 - Native against VC6: equal at every check in 14 of 16, before and after. The
   two others part where they did (00-03-45 at frame 10010, 109 of 208 checks;
-  15-00-59 at 7510, 109 of 183): the Scorpion's uninitialised angle
-  (batch 49b). No pin of a recorded check changed. The pins of frame 0 are
+  15-00-59 at 7510, 109 of 183): batch 49b's "Scorpion's uninitialised
+  angle", in fact a NaN compare (batch 51b). No pin of a recorded check changed. The pins of frame 0 are
   gone: since #3615 no build computes a network game's CRC there (it read 0).
 - The shadows that follow VC6's code: the new objects were compared with the
   old ones by their x87 instructions. The logic's functions differ by
@@ -4374,7 +4386,8 @@ estimates) are still the best starting scope. Reasonable ordering:
    reached unrounded sites it lists. Batch 49 (places on a circle, script
    timers) moved most of those frames far back, and batch 49b brought 14 of
    the 16 replays to VC6's CRC at every check to their ends; the two others
-   part at a Scorpion tank, by VC6's own uninitialised angle. Beyond those, the recordings' own
+   part at a Scorpion tank, by a NaN compare that batch 51b follows (batch 49b
+   had named VC6's own uninitialised angle). Beyond those, the recordings' own
    mismatches need the retail exe or Windows' msvcrt.dll.
    What follows is the state before batch 44.
    With native and the x87 reference agreeing

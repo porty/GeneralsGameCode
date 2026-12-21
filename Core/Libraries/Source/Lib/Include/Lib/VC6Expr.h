@@ -36,10 +36,21 @@ namespace rts_vc6_expr
 // A result as the x87 holds it at 24 bits: below 2^-126 a float has fewer (it is
 // denormal there), the x87's register has not. A tilt that decays passes through
 // such values for some 80 frames, and the logic CRC sees a matrix's bits (batch 49b).
-// The sum of two such values is exact enough in double to round once more.
+// The sum of two such values is exact enough in double to round once more. From
+// 2^127 on a float's exponent ends (a value rounding to 2^128 is its infinity),
+// the register's does not: 24 bits at the value's own exponent (batch 51b; no
+// site that uses this sees such values from the game's: products of a float and
+// a sine or cosine, of a rate and its damping, and the matrix products whose
+// sum takes this path only when one of them is below 2^-126).
 inline double round24(double v)
 {
-	return fabs(v) < 0x1p-126 ? (double)(float)(v * 0x1p172) * 0x1p-172 : (double)(float)v;
+	if (fabs(v) < 0x1p-126)
+		return (double)(float)(v * 0x1p172) * 0x1p-172;
+	if (fabs(v) < 0x1p127)
+		return (double)(float)v;
+	int e = 0;
+	const double m = frexp(v, &e);	// (infinities and NaN as they are)
+	return ldexp((double)(float)m, e);
 }
 
 // A product that is stored: rounded to 24 bits, then to the float, which is twice below 2^-126.

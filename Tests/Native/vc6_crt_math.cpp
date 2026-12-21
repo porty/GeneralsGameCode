@@ -285,6 +285,32 @@ int main(int argc, char **argv)
 	printf("against the x87: not an x86 host, not checked\n");
 #endif
 
+	// Lib/VC6Expr.h's round24, a float product as the x87 holds it at precision
+	// 24: below 2^-126 and from 2^127 on too, where a float has no exponent left
+	// (batch 51b: it gave the infinity there, the x87 a number). Against the x87
+	// over all finite floats, and by hand: two products past 2^128 that cancel
+	// in a sum of three with one below 2^-126 (products3Last's slow path).
+	check(rts_vc6_expr::round24(0x1p200) == 0x1p200 && rts_vc6_expr::round24(0x1.0000018p130) == 0x1.000002p130
+			&& rts_vc6_expr::round24(-0x1.ffffffp127) == -0x1p128 && rts_vc6_expr::round24(0x1.0000008p-140) == 0x1p-140,
+		"round24 keeps 24 bits past the float's range: 2^200, 1.0000018p130 up, -1.ffffffp127 to -2^128, 1.0000008p-140 down");
+	check(rts_vc6_expr::products3Last<2>(0x1p100f, 0x1p100f, -0x1p100f, 0x1p100f, 0x1p-80f, 0x1p-60f) == 0x1p-140f,
+		"products3Last: 2^200 - 2^200 + 2^-140 is 2^-140 (not infinity - infinity)");
+#if RTS_HAVE_X87
+	{
+		long wrong = 0;
+		for (int i = 0; i < 1000000; ++i)
+		{
+			const float a = fl(rnd()), b = fl(rnd());
+			if (!std::isfinite(a) || !std::isfinite(b))
+				continue;
+			const double r = x87(1, a, b), e = rts_vc6_expr::round24((double)a * b);
+			if (!same(r, e) && wrong++ < 3)
+				printf("round24(%a * %a): x87 %a, round24 %a\n", (double)a, (double)b, r, e);
+		}
+		check(wrong == 0, "round24 of a float product equals the x87's at precision 24 over all finite floats");
+	}
+#endif
+
 	// The cache: the same argument twice, and colliding arguments, give the uncached result.
 	for (int i = 0; i < 5000; ++i)
 	{

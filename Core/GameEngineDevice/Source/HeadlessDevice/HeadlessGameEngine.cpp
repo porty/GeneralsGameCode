@@ -236,8 +236,11 @@ private:
 		}
 	}
 	// BaseHeightMapRenderObjClass::xfer (load only): version 1, W3DTreeBuffer's
-	// (version, count, per tree its model and texture names and 112 bytes),
-	// W3DPropBuffer's (version only).
+	// (version, count, per tree its model and texture names, 60 bytes, the
+	// matrix as Xfer::xferMatrix3D writes it, with its own version byte, and 4
+	// bytes), W3DPropBuffer's (version only). Batch 51c: the matrix's version
+	// byte was missed (112 bytes a tree), so no save the W3D client made on a
+	// map with trees loaded here.
 	static void skipTreesAndProps( Xfer *xfer )
 	{
 		XferVersion version = 1;
@@ -253,10 +256,14 @@ private:
 			xfer->xferAsciiString( &model );
 			xfer->xferAsciiString( &texture );
 			// location, scale, sin, cos, drawable ID, angular velocity and
-			// acceleration, topple direction, state, accumulation, options,
-			// matrix, sink frames: 4 * 28 bytes in both tree versions
-			UnsignedByte fixed[ 112 ];
+			// acceleration, topple direction, state, accumulation, options
+			// (4 * 15 bytes), the matrix, the sink frames (4 bytes, an
+			// UnsignedInt in version 1, a Real in 2)
+			UnsignedByte fixed[ 60 ], sink[ 4 ];
+			Matrix3D matrix( true );
 			xfer->xferUser( fixed, sizeof( fixed ) );
+			xfer->xferMatrix3D( &matrix );
+			xfer->xferUser( sink, sizeof( sink ) );
 		}
 		xfer->xferVersion( &version, 1 );
 	}

@@ -567,10 +567,11 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # Save and load through the menus (batch 48; w3d_saveload.sh,
   # Headless/w3d_saveload.cpp): a skirmish and the first mission saved and
   # loaded by the player's clicks, a new process that loads their saves;
-  # saves that cannot be written; a replay kept, played and deleted.
+  # saves that cannot be written; a replay kept, played and deleted; and
+  # (batch 51c) the headless engine loading them.
   add_test(NAME native_retail_${game}_w3d_saveload
    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/w3d_saveload.sh ${game} $<TARGET_FILE:native_w3d_engine${suffix}>
-    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_saveload)
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_w3d_saveload $<TARGET_FILE:native_headless_engine${suffix}>)
   set_tests_properties(native_retail_${game}_w3d_saveload PROPERTIES TIMEOUT 5400 SKIP_RETURN_CODE 77 LABELS retail
    ENVIRONMENT "${rts_w3d_saveload_env}" FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   rts_w3d_test_env(native_retail_${game}_w3d_saveload)

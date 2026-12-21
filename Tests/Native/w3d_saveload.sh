@@ -12,12 +12,17 @@
 #      refused with a message),
 #      an empty one, text, one that cannot be read, a directory, other names
 #      (not listed).
+#   4. with HEADLESS (batch 51c), the headless engine of the same build: the
+#      three saves loaded by it (the W3D client's terrain visual, trees and
+#      all, read by the headless device), the skirmish's with the W3D run's
+#      CRC at its frame and at every later one. Until batch 51c a save the
+#      W3D client made on a map with trees did not load there.
 #
-#   w3d_saveload.sh zh|generals EXE ROOT
+#   w3d_saveload.sh zh|generals EXE ROOT [HEADLESS]
 #
 # Skipped (77) without the retail data, as retail.sh is.
 set -u
-game=$1 exe=$2 root=$3
+game=$1 exe=$2 root=$3 headless=${4:-}
 here=$(dirname "$0")
 . "$here/retail_guard.sh"
 retail_find_data "$game"
@@ -85,6 +90,31 @@ echo "not a save" > "$saves/text.sav"
 mkdir "$saves/folder.sav"
 echo "notes" > "$saves/notes.txt"
 step menu RTS_W3D_SAVES="$saves" RTS_W3D_SAVELOAD_LIST="campaign.sav, cut.sav, cutmap.sav, mission.sav, skirmish.sav"
+if [ -n "$headless" ]; then
+	# The W3D run's list ("save S end E", then frame and CRC in decimal) as
+	# the driver's --saveload-reference: the save's frame first.
+	ref=$out/headless-reference.txt
+	end=$(awk 'NR == 1 { print $4 }' "$reference")
+	awk 'NR == 1 { at = $2; next } $1 >= at { print $1, $2 }' "$reference" | sort -n -u -k1,1 |
+		awk '{ printf "saveload: frame %u 0x%08X\n", $1, $2 }' > "$ref"
+	for name in skirmish campaign mission; do
+		if [ $name = skirmish ]; then
+			set -- --saveload-reference "$ref" --frames "$end"
+		else
+			set -- --frames 5
+		fi
+		sh "$here/retail.sh" "$game" "$headless" "$out/headless-$name" init --load-save "$saves/$name.sav" "$@" > "$out/headless-$name.log" 2>&1
+		grep -E '^saveload: (FAIL|loaded at|the loaded state|the load in a fresh)|^engine: crash|runtime error|Sanitizer' "$out/headless-$name.log" | sed "s/^/headless-$name: /"
+		# (Its round trip is not the W3D client's: the headless device writes
+		# its own terrain visual, version 2.)
+		if ! grep -q '^saveload: loaded at frame' "$out/headless-$name.log" ||
+				grep -qE '^engine: crash|runtime error|Sanitizer|^saveload: FAIL: the load in a fresh process' "$out/headless-$name.log" ||
+				{ [ $name = skirmish ] && ! grep -q '^saveload: the loaded state: .*: ok$' "$out/headless-$name.log"; }; then
+			echo "w3d_saveload.sh: FAIL: the headless engine's load of $name.sav (see $out/headless-$name.log)"
+			failed=1
+		fi
+	done
+fi
 if [ $failed -ne 0 ]; then
 	echo "w3d_saveload.sh: FAIL"
 	exit 1

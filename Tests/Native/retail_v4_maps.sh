@@ -39,16 +39,17 @@ rc=$?
 export RTS_REPLAY_CRC_LOG=1	# "crc check" lines: each of the recording's CRCs compared
 export RTS_PRINT_TRIGGER_AREAS=1	# "area N ..." lines after the playback
 fail=0
-# The map reader's own assertions about the misread, as a Windows debug build
-# raises them (none in a build without assertions): the shipped map's areas
-# read past their chunk; the cut head reads past it and leaves the file's
-# length wrong.
+# The map reader's own assertions about the misread in a build with
+# assertions (none without): the shipped map's areas read past their chunk
+# into the next one. Past the end of the file (water, head) the shadow reads
+# nothing and takes the stand-in values (batch 51c), so no reader asserts
+# there; a Windows debug build would assert at each of those reads, more than
+# a million times on these maps.
 past="Read past end of chunk"
 for kind in shipped water head; do
 	case $kind in
 	shipped) set -- --allow-assertion "$past=1" ;;
-	water) set -- ;;
-	head) set -- --allow-assertion "$past=1" --allow-assertion "Incorrect data file length=1" ;;
+	water|head) set -- ;;
 	esac
 	sh "$here/retail.sh" generals "$exe" "$out/$kind" replay-file "$here/Data/generals_v4_$kind.rep" --maps "$out/Maps" "$@" \
 		> "$out/$kind.log" 2>&1

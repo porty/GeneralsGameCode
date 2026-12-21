@@ -27,6 +27,9 @@ int openBroadcastReceiver(int own, uint32_t ip, uint16_t port);
 /// recvfrom on whichever of the two non-blocking sockets has the datagram that
 /// came first: one WinSock socket would hold both in that order (batch 49b).
 /// BROADCAST -1: OWN alone. As receive, a datagram longer than SIZE is an error.
+/// A pending error of either socket (an ICMP error such as ECONNREFUSED, which
+/// looking at the socket takes from it) is returned at once (-1, errno), the
+/// other socket's datagram left queued for the next call (batch 51c).
 int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from);
 
 /// Whether receiveFirst reads the broadcast socket's next datagram first, from

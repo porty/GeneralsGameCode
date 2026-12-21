@@ -150,8 +150,8 @@ int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *f
 	if (toUs < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
 		return -1;	// (an error of the socket, which the look has taken from it)
 	const int64_t toAll = nextArrival(broadcast);
-	if (toAll < 0 && errno != EAGAIN && errno != EWOULDBLOCK && toUs < 0)
-		return -1;
+	if (toAll < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+		return -1;	// (the same, of the broadcast socket: now, as one WinSock socket would report it, the own datagram left queued; batch 51c)
 	return receive(broadcastFirst(toUs, toAll) ? broadcast : own, data, size, from);
 }
 

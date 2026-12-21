@@ -2,7 +2,8 @@
 // loopback interface, datagrams both ways, the non-blocking empty read, the
 // WinSock-style status codes and the socket options; a datagram longer than the
 // buffer, an error as in WinSock, and receiveFirst's order of two sockets'
-// datagrams (GameNetwork/NativeSocket.h, batch 51b).
+// datagrams (GameNetwork/NativeSocket.h, batch 51b), and a pending error of
+// either before the other's datagram (batch 51c).
 #include "Utility/compat.h"
 #include "Headless/headless_startup.h"
 #include "Precompiled/BasePrecomp.h"
@@ -15,11 +16,37 @@
 #include <cstdlib>
 #include <cstring>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
 // The engine's WinMain memory setup: critical sections, then initMemoryManager
 // with the production pool tables and GameDebugInit (headless::Startup).
 
 static const UnsignedInt LOOPBACK = 0x7f000001; // host order, as the engine passes it
+
+// A non-blocking UDP socket of the loopback's on a port of its own.
+static int rawLoopbackSocket()
+{
+ const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+ sockaddr_in at = {};
+ at.sin_family = AF_INET;
+ at.sin_addr.s_addr = htonl(LOOPBACK);
+ if (fd < 0 || bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) != 0 || fcntl(fd, F_SETFL, O_NONBLOCK) != 0)
+  return -1;
+ return fd;
+}
+
+static sockaddr_in boundTo(int fd)
+{
+ sockaddr_in at = {};
+ socklen_t length = sizeof(at);
+ CHECK(getsockname(fd, reinterpret_cast<sockaddr *>(&at), &length) == 0);
+ return at;
+}
 
 static Int readWithin(UDP &socket, unsigned char *buffer, UnsignedInt size, sockaddr_in *from)
 {
@@ -94,6 +121,46 @@ int main()
   CHECK(!NativeSocket::broadcastFirst(5, 0) && NativeSocket::broadcastFirst(0, 5));
   CHECK(!NativeSocket::broadcastFirst(0, 0));
   CHECK(NativeSocket::broadcastFirst(6, 5) && !NativeSocket::broadcastFirst(5, 6) && !NativeSocket::broadcastFirst(5, 5));
+
+  // A pending error of the second socket (batch 51c): an ICMP port
+  // unreachable on a connected UDP socket is ECONNREFUSED, which looking at
+  // the socket takes. With a datagram waiting on the first one, receiveFirst
+  // returns the error at once, as one WinSock socket would, and the datagram
+  // at the next call; with none, the error alike.
+  for (int withDatagram = 1; withDatagram >= 0; --withDatagram)
+  {
+   const int own = rawLoopbackSocket(), other = rawLoopbackSocket(), closed = rawLoopbackSocket();
+   CHECK(own >= 0 && other >= 0 && closed >= 0);
+   const sockaddr_in closedAt = boundTo(closed);
+   close(closed); // (nothing listens there now)
+   CHECK(connect(other, reinterpret_cast<const sockaddr *>(&closedAt), sizeof(closedAt)) == 0);
+   CHECK(send(other, hello, sizeof(hello), 0) == (ssize_t)sizeof(hello));
+   if (withDatagram)
+   {
+    const sockaddr_in ownAt = boundTo(own);
+    UDP sender;
+    CHECK(sender.Bind(LOOPBACK, 0) == UDP::OK);
+    CHECK(sender.Write(reply, sizeof(reply), LOOPBACK, ntohs(ownAt.sin_port)) == (Int)sizeof(reply));
+   }
+   pollfd waits[2] = { { own, POLLIN, 0 }, { other, POLLIN, 0 } };
+   for (int i = 0; i < 200; ++i)
+   {
+    poll(waits, 2, 5);
+    if ((waits[1].revents & POLLERR) && (!withDatagram || (waits[0].revents & POLLIN)))
+     break;
+   }
+   CHECK((waits[1].revents & POLLERR) && (!withDatagram || (waits[0].revents & POLLIN)));
+   errno = 0;
+   CHECK(NativeSocket::receiveFirst(own, other, buffer, sizeof(buffer), &from) == -1 && errno == ECONNREFUSED);
+   errno = 0;
+   const int next = NativeSocket::receiveFirst(own, other, buffer, sizeof(buffer), &from);
+   if (withDatagram)
+    CHECK(next == (int)sizeof(reply) && memcmp(buffer, reply, sizeof(reply)) == 0);
+   else
+    CHECK(next == -1 && (errno == EAGAIN || errno == EWOULDBLOCK));
+   close(own);
+   close(other);
+  }
 
   // No address or port: refused before sending, as on Windows.
   CHECK(a.Write(reply, sizeof(reply), 0, bPort) == UDP::ADDRNOTAVAIL);

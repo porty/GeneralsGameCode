@@ -141,28 +141,34 @@ static size_t Utf8_Decode(const char* src, size_t srcLen, unsigned int& cp)
 }
 
 // Read one codepoint at src, with srcLen wide characters remaining. Returns the number of wide
-// characters consumed (1-2) and sets cp. Combines UTF-16 surrogate pairs where unichar is 16-bit;
-// treats each element as a whole codepoint where unichar is 32-bit. Wide data that has no UTF-8
-// representation is reported as U+FFFD, so the encoder never emits a sequence that the decoder
-// would reject.
+// characters consumed (1-2) and sets cp. Combines UTF-16 surrogate pairs, also where unichar is
+// 32-bit: there text read from Windows' bytes unit by unit (a .str or .csf file, a map's or a
+// save's strings, the network) holds a character above U+FFFF as two elements, a high surrogate
+// and a low one, and is one character, as on Windows, not two U+FFFD. Each other element is a
+// whole codepoint. Wide data that has no UTF-8 representation (a lone surrogate, a value above
+// U+10FFFF) is reported as U+FFFD, so the encoder never emits a sequence that the decoder would
+// reject.
 static size_t Wide_Read(const unichar* src, size_t srcLen, unsigned int& cp)
 {
 	size_t consumed = 1;
 #if UTF8_WCHAR_IS_UTF16
 	cp = (unsigned int)src[0] & 0xFFFF;
+#else
+	cp = (unsigned int)src[0];
+#endif
 	if (cp >= UTF8_SURROGATE_MIN && cp <= 0xDBFF && srcLen > 1)
 	{
+#if UTF8_WCHAR_IS_UTF16
 		const unsigned int low = (unsigned int)src[1] & 0xFFFF;
+#else
+		const unsigned int low = (unsigned int)src[1];
+#endif
 		if (low >= 0xDC00 && low <= UTF8_SURROGATE_MAX)
 		{
 			cp = 0x10000 + ((cp - UTF8_SURROGATE_MIN) << 10) + (low - 0xDC00);
 			consumed = 2;
 		}
 	}
-#else
-	(void)srcLen;
-	cp = (unsigned int)src[0];
-#endif
 	if (cp > UTF8_CODEPOINT_MAX || (cp >= UTF8_SURROGATE_MIN && cp <= UTF8_SURROGATE_MAX))
 	{
 		cp = UTF8_REPLACEMENT_CHAR;

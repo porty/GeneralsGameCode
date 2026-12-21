@@ -21,9 +21,17 @@
 //   string "(null)" as MSVC's, also for LocalFile::writeFormat of a WideChar
 //   format (39b wrote 2 bytes for writeFormat(L"%s", L"Hello"), Windows 10).
 //
+// - AsciiString::translate (Wide_To_Utf8, utf8_native.cpp) took each native
+//   character as a whole code point: a character above U+FFFF held as two
+//   elements, a high and a low surrogate (as text read unit by unit from
+//   Windows' bytes holds it), became two U+FFFD. Since batch 51b (the review
+//   of batch 51) the pair is one character, as Windows' UTF-16 converter takes
+//   it; a lone or reversed surrogate is still U+FFFD.
+//
 // Every expectation is Windows' bytes or Windows' tokens.
 #include "Headless/headless_startup.h"
 
+#include "Common/AsciiString.h"
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/UnicodeString.h"
@@ -240,6 +248,40 @@ void localFile()
 	}
 }
 
+void utf8()
+{
+	struct Case { std::vector<unsigned> wide; std::string utf8; const char *what; };
+	const Case cases[] = {
+		{ { 'a', 0xD83D, 0xDE00, 'z' }, "a\xF0\x9F\x98\x80z", "a surrogate pair held as two characters is one, U+1F600" },
+		{ { 0xD800, 0xDC00 }, "\xF0\x90\x80\x80", "the first pair, U+10000" },
+		{ { 0xDBFF, 0xDFFF }, "\xF4\x8F\xBF\xBF", "the last pair, U+10FFFF" },
+		{ { 0x1F600 }, "\xF0\x9F\x98\x80", "U+1F600 held whole" },
+		{ { 0xD83D, 0xDE00, 0xD83D, 0xDE00 }, "\xF0\x9F\x98\x80\xF0\x9F\x98\x80", "two pairs" },
+		{ { 0xD83D }, "\xEF\xBF\xBD", "a lone high surrogate is U+FFFD" },
+		{ { 0xDE00, 'x' }, "\xEF\xBF\xBDx", "a lone low surrogate is U+FFFD" },
+		{ { 0xDE00, 0xD83D }, "\xEF\xBF\xBD\xEF\xBF\xBD", "a reversed pair is two U+FFFD" },
+		{ { 0xD83D, 0xD83D, 0xDE00 }, "\xEF\xBF\xBD\xF0\x9F\x98\x80", "a high surrogate before a pair" },
+		{ { 0xD83D, 0x1F600 }, "\xEF\xBF\xBD\xF0\x9F\x98\x80", "a high surrogate before a whole U+1F600" },
+		{ { 0x110000 }, "\xEF\xBF\xBD", "above U+10FFFF is U+FFFD" },
+	};
+	for (const Case &c : cases)
+	{
+		std::wstring text;
+		for (unsigned u : c.wide)
+			text += static_cast<wchar_t>(u);
+		AsciiString got;
+		got.translate(UnicodeString(text.c_str()));
+		std::string hex;
+		for (const char *p = got.str(); *p; ++p)
+		{
+			char b[4];
+			std::snprintf(b, sizeof(b), "%02X ", unsigned(static_cast<unsigned char>(*p)));
+			hex += b;
+		}
+		check(std::string(got.str()) == c.utf8, std::string("UTF-8: ") + c.what + " (" + hex + ")");
+	}
+}
+
 } // namespace
 
 int main()
@@ -253,6 +295,7 @@ int main()
 		formats();
 		narrowFormats();
 		localFile();
+		utf8();
 	}
 	std::printf("%s: %d failure(s)\n", s_failures ? "FAIL" : "PASS", s_failures);
 	return s_failures ? 1 : 0;

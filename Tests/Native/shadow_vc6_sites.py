@@ -861,7 +861,12 @@ SITES += [
          'in[0] = nanOr(uni(0.0f, 40.0f)); in[1] = nanOr(uni(-40.0f, 40.0f));'),
     near('partition-rect-points-nan', '/GameLogicObject/PartitionManager.cpp', 'Real pty_new = (Real)WWMath::Fabs(ptx*s + pty*c);', 7, 1, 4, 1,
          'Real ptx_new = in[0], pty_new = in[1], major = in[2], minor = in[3]; Int avgTot = 0;', '++avgTot; memcpy(out, &avgTot, 4);',
-         'for (int k = 0; k < 4; ++k) in[k] = nanOr(uni(0.0f, 40.0f));'),
+         # (ptx_new and pty_new NaN together or not at all, batch 51c: vc6_exec
+         # runs the loop from the point before its rotation, cos 1 and sin 0,
+         # where a NaN in either coordinate makes both rotated ones NaN, the
+         # only states the game's code can reach from a NaN point)
+         'in[0] = nanOr(uni(0.0f, 40.0f)); in[1] = in[0] != in[0] ? ((rnd() & 1) ? fl(0xffc00000u) : fl(0x7fc00000u)) : uni(0.0f, 40.0f); '
+         'in[2] = nanOr(uni(0.0f, 40.0f)); in[3] = nanOr(uni(0.0f, 40.0f));'),
 ]
 
 # The other ways to sum the same terms (batch 47b, from the review of batch 47:

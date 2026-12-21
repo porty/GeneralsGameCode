@@ -641,7 +641,10 @@ def _(v, g):  # from the brake distance's fabs: (brakeDist, deltaZ)
 
 
 @site('partition-rect-points-nan', 'PartitionManager.cpp', '?testRotatedPointsAgainstRect@')
-def _(v, g):  # one turn of the loop: (ptx_new, pty_new, major, minor)
+def _(v, g):  # one turn of the loop: (ptx_new, pty_new, major, minor), as the point (ptx, pty) before
+    # its rotation by cos 1, sin 0: ptx_new = |ptx - pty * 0|, pty_new = |ptx * 0 + pty|, so a NaN in
+    # either makes both NaN, the only NaN states the code reaches (shadow_vc6_sites.py --random makes
+    # no other; batch 51c)
     return [Run(0x57, 0xaa, dict(ecx=P1, esi=P2, edx=OBJ + 16, edi=OBJ, ebx=4, esp=SP),
                 at(P1, v[0], v[1]) + at(P2, 0, 0) + [(SP + 0x1c, ONE), (SP + 0xc, v[2]), (SP + 0x10, v[3]), (OBJ, 0)] + at(OBJ + 16, 0, 0),
                 st=[0], out=[OBJ])]

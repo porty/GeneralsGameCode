@@ -4055,6 +4055,204 @@ Wine; upstream's renderer changes were seen through the native client's frames
 only; the retail Windows game was not given a map name or save of this build.
 
 
+## Batch 51b: review fixes for batches 49b and 51 (2026-12-21)
+
+Branch `t3/fix-51-reviews` from 899a794ee. Fable's review found the items
+below; Astra's found nothing. Everything is native only (new files, native
+shadow patches, `#ifndef _WIN32` code, tests), apart from the Pathfinder
+files' lines (G): the Windows text differs from the base 20b090624 in one
+`__LINE__` of Path.cpp, which is now upstream's.
+
+**A. Every Windows replay equals VC6 now.** The two replays batch 49b could
+not match (Zero Hour 00-03-45, Generals 15-00-59) did not part at a Scorpion's
+unset turn angle. They parted at a compare that meets a NaN. VC6 tests one
+flag of the x87 status word (`fnstsw ax; test ah,1`, C0; or 0x40, C3; or
+0x41), and an unordered compare sets C0, C2 and C3, so VC6 reads a NaN as
+"less" and "equal" at once: an `a > b` it compiles as `b < a` is true for a
+NaN. Native code says false.
+- The force clamp of six locomotors, `if (Fabs(accelForce) >
+  Fabs(maxForceNeeded))` (treads, wheels, legs, climb, other, hover;
+  `locomotor-force-clamp-nan`): `m_brakingFactor` is 0/0 when a braking unit
+  stands on its goal, and VC6 clamped the NaN force where native code passed
+  it on. Like it, the lift's brake distance (`locomotor-lift-brake-nan`).
+- `PartitionManager`'s `testRotatedPointsAgainstRect` (`partition-rect-points-
+  nan`): a sphere just above or below a box is cut to a circle of radius
+  sqrt(r*r - d*d), NaN when that rounds below 0 (both builds, at precision
+  24); VC6 counts the box's corners inside it.
+- Each read from VC6's object code, pinned with NaN inputs in
+  `shadow_vc6_sites.json`, and run in VC6's own bytes by `vc6_exec` (the
+  HASHES of both games).
+- **Result:** all 16 replays have the VC6 build's CRC at each of their 7849
+  checks, to their ends; the 218 `native` pins are `vc6` pins.
+- **The other NaNs, and why they are safe.** Two traces of the 16 replays
+  (a preload that traps every relational compare on a NaN, then a copy of the
+  engine with `ucomis*` made `comis*`, so that == and != trap too) found these
+  NaN producers: the locomotor's 0/0 above; the sphere's sqrt above;
+  `AIGroup::getCenter` and `getMinMaxAndCenter` of a group with no member
+  counted (their callers skip the same members; `groupCreateFormation` would
+  store NaN offsets for held members, not reached); `SpawnBehavior`'s health
+  box offset and `DynamicShroud`'s decal opacity (drawing only);
+  `SlowDeathBehavior`'s `Div_Safe` 0/0, which `simulationRealToInt` makes 0 as
+  VC6 does; `Fast_Slerp`'s 0 x infinity in animation (VC6 runs the same C
+  code; its matrices' `isTinyProduct` is NaN-safe). The compares these reach
+  were read in VC6's code and give the same answer: `xy_collideTest_Circle_
+  Circle` (C0, jne: false), `AIFollowWaypointPathState::update` (not close),
+  the locomotor's braking factor above 5 (keeps it). No == or != met a NaN.
+- `tools/vc6_x87_audit.py --kinds nan` lists every C0-only, C3-only and C0|C3
+  compare of a VC6 object, for the next such hunt.
+- `locomotor-treads-rel-angle` stays, with its account corrected: the angle
+  is left unset in one replay only (ZH 15-07-24, frames 12610-12710), and VC6
+  then reads its caller's stack slot, which holds a heap address (0x06B41D48
+  to 0x0A49AAD0 in these replays). As a float that is below 0x32C90FDB, where
+  it gives the speed 0 gives. Shown in a VC6 build that logs the slot and by
+  a native mutant with 1.0 there (it parts at check 12710). Batch 49b's text,
+  both pin files' headers and `NativeShadow.cmake` are corrected.
+
+**B. Saves whose native block's name is damaged.** `hasLostBlock` knew the
+block by a name at most 3 bytes off; with 4 or more the save loaded as a
+Windows one and lost the native state silently. Now a block on the chain
+whose name no Windows build writes and whose contents end in their checksum
+is the native block, and so is, where the chain is broken, a header of the
+native name's length whose size and checksum reach the end of the file.
+`native_damaged_files_*` refuse the name with 3, 4 and 8 bytes changed (4
+also after a wrong size), zeroed and in lower case, and the size one more;
+an unmodified save and a Windows save still load. Block version stays 11.
+
+**C. A freed Weapon's address (upstream's; the engine is unchanged).**
+`AIAttackState::update` (ZH AIStates.cpp 5721, Generals 5508) compares the
+Weapon it locked on entering with the current one, and `WeaponSet::
+updateWeaponSet` (WeaponSet.cpp 337-344) deletes each slot's Weapon and makes
+it again at once. The game's pools, and VC6's heap, give the new one the old
+address, so the state goes on; ASan's quarantine gives another, and the
+attack fails. With `ASAN_OPTIONS=quarantine_size_mb=0:thread_local_quarantine_
+size_kb=0` the ASan engine has VC6's CRC at every check of 14 replays to
+their ends, and of ZH 12-11-35 through check 974 of 991 (a run stopped there
+by a time limit; it needs about 3.5 hours under load).
+- The ASan trees now have one test per replay
+  (`native_retail_<game>_windows_replay_asan_<tag>`, long), judged by the CRC
+  lines and sanitizer reports, not by the debug build's assertions
+  (`retail_windows_replays.sh`: `RTS_WINDOWS_REPLAY_ONLY`, `RTS_WINDOWS_
+  REPLAY_CHECKS_ONLY`).
+- Left out: ZH 15-07-24. `Pathfinder::moveAllies` reads a path node that a
+  nested move order freed (`RETAIL_COMPATIBLE_PATHFINDING`; upstream fixes it
+  only without retail compatibility). With the quarantine off the block is
+  handed out again at once, and ASan reports a heap-buffer-overflow at check
+  502 of 855.
+
+**D. Generals' `Object::onDestroy` reads a freed tunnel (upstream's).** The
+shadow of Object.cpp 725 reads `m_containedBy->getContain()` and its ID after
+`processDestroyList` freed the tunnel (replay 20_51_02 near frame 24630;
+upstream's comment calls the check "a limited workaround", which "cannot
+detect reuse of the freed memory"). VC6 reads the freed pool block, and so
+does native code: the pools keep the memory, and the block holds the old
+tunnel until it is handed out again, and then the object that took it, in
+both builds. No guard was added: one would have to choose one of those two
+outcomes, and would differ from VC6 in the other. ASan with its quarantine
+reports it; without, the block is the new object's and 20_51_02 holds.
+
+**E. Targa files too large for 32 bits.** `TGAHeader::ImageBufferSize`
+refuses pixels x bytes over `LONG_MAX`, 2^31 - 1 on Windows; natively long has
+64 bits and a 32767 x 32767 image at 32 bits got through to malloc and to
+`File_Read`'s int. The shadow `wwlib-targa-size` keeps Windows' limit;
+`native_wwlib_64bit` checks four sizes at the edge, plain and run-length
+encoded.
+
+**F. Tests that were missing.**
+- `native_retail_generals_v4_maps`: Zero Hour's Twilight Flame in a retail
+  compatible Generals (upstream's #3634), written at test time from the Zero
+  Hour install (`retail_v4_maps.py`): as shipped, and two variants with the
+  area chunk last, a water area that the point read past the end of the file
+  makes, and an area whose head the end of the file cuts. Each played from a
+  recording made natively (`Data/generals_v4_*.rep`, 1000 frames, two
+  computer players) whose ten CRC messages VC6 computes too (under Wine).
+  `misreadEnd = 0` (it floods both bases from frame 100) and the catch
+  removed (the map does not load) fail it. The two end-of-file stops cannot
+  change a game VC6 plays: VC6 adds the point read past the end as many times
+  as the misread count says (a build that logs the area showed 65536 equal
+  points), and one copy makes the same area; a count it cannot hold (2^28)
+  ends VC6 while it loads. Without the stop at an area's head the next read
+  throws, and the catch stops there. As Zero Hour ships them, Twilight Flame
+  and Whiteout change no CRC for any of the three (30 checks each).
+- **The stand-in address.** The point read past the end is a stack object's
+  address, so it depends on where the system puts the main thread's stack.
+  The shadow keeps 0x0012F900, the classic Windows layout (stack top
+  0x00130000); the VC6 build under this machine's Wine reads 0x0026F8C0 there
+  (the build that logs the area). Same object, same depth. On the shipped maps
+  tried, every such address gives what 0 gives; a map can be made where two
+  of them differ (the area test's products wrap: the first water design here
+  flooded part of the map at 0x0012F900 and nothing at 0x0026F8C0), and
+  there two Windows machines would part as well.
+- `native_retail_{zh,generals}_saveatframe` (debug trees): the game saves
+  itself with `-saveatframe 600 -saveto` (#3135), a new process loads the save
+  and has the uninterrupted game's CRC at frame 600 and at every frame to
+  900. The driver's save after a load keeps the loaded save's description, so
+  that a save the game made round-trips. `--skirmish` takes a map in the user
+  data folder by its portable name (`UserData\Maps\...`).
+
+**G. Small items.**
+- Path.cpp, PathfindLayer.cpp, PathfindCell.cpp: every line where upstream
+  has it (`__LINE__` in Windows asserts). PathfindCell.cpp includes PreRTS.h
+  on the blank line upstream has there: builds without precompiled headers
+  need it.
+- `NativeSocket`: a datagram longer than the buffer is an error (EMSGSIZE),
+  as WinSock's WSAEMSGSIZE, for both of `UDP::Read`'s reads (`udp-read-
+  truncated`). `receiveFirst`'s order is one function, `broadcastFirst`: a
+  datagram before none, a known arrival before an unknown one (0), the
+  earlier, the socket's own on a tie. The stamps are CLOCK_REALTIME's (Linux
+  has no monotonic socket stamp outside hardware time stamping), so a clock
+  step between two waiting datagrams can order them wrong; the header says so.
+- `VC6Expr.h` `round24`: products from 2^128 keep 24 bits as the x87 does,
+  not infinity (no site sees them from the game's data). Checked against the
+  x87 over a million random float pairs.
+- The native UTF-8 converter (`utf8_native.cpp`) combines a surrogate pair
+  held as two wchar_t into one character, as Windows' converter does; lone
+  and reversed surrogates stay U+FFFD (`native_wide_text`).
+
+**For upstream** (unchanged here)
+- `AIAttackState::update`'s locked-weapon compare depends on a freed Weapon's
+  address being handed out again (C).
+- `Object::onDestroy` in Generals reads a freed tunnel (D).
+- `Pathfinder::moveAllies` with `RETAIL_COMPATIBLE_PATHFINDING` reads a freed
+  path node (C).
+- A Zero Hour map in a retail compatible Generals depends on a stack address
+  (F); the shipped maps tried do not show it.
+
+**Results** on the branch's tip:
+- `ctest_matrix.sh`, 0 skips everywhere: -O2 with `--long` 321 of 321
+  (89 min), Clang ASan/UBSan 296 of 296 (71 min), the default tree 111 of 111. The
+  trees had every option on, as batch 51's (`-DRTS_BUILD_GENERALS=ON
+  -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+  -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON
+  -DRTS_BUILD_RENDER_BACKEND_GL=ON -DRTS_BUILD_FFMPEG_VIDEO=ON`); the
+  default tree only the foundation tests. A first ASan run failed
+  `native_shadow_sources`: the record lacked TARGA.cpp and the two
+  Pathfinder files' new hashes (4369db6a3).
+- The ASan replay tests (C), run alone: 14 of 14 pass (43 min at -j4). With
+  ASan's quarantine on, 366648 fails at check 9611 (39 of 134 checks
+  differ), so the tests see the difference.
+- VC6 built again at the tip (both games, docker, Wine): its CRCs are those
+  of the earlier VC6 build at all 7849 checks; the native -O2 engines have
+  them at all 7849, and so do arm64 engines (cross container, qemu-user;
+  equal to x86-64 too).
+- The three v4-map recordings: VC6 and native agree at 10 of 10 checks each.
+  Mutants of the misread's handling: `misreadEnd = 0` and the catch removed
+  fail the test; the two end-of-file stops survive, for the reasons in F.
+- `native_retail_{zh,generals}_saveatframe` pass in the ASan (debug) tree.
+- Windows text (base 20b090624, `windows_epp_upstream.py pair`): release
+  2014 units, all the same; debug 2014 units, 1952 the same, 61 differ only
+  in the absolute path of a dependency outside the base snapshot (gamespy,
+  stb: the build's own path, not text the port changed), and Path.cpp's one
+  `__LINE__`, now upstream's (G).
+
+**Not shown**
+- ZH 12-11-35 under ASan past check 974, and its ctest (`..._asan_12-11-35`,
+  timeout 4 h) was never run.
+- The stand-in address on a real Windows machine: only Wine's VC6 was run
+  (F). The two end-of-file stops of #3634 are shown equivalent by argument
+  and by VC6's logged area, not by a failing test.
+- arm64: the 16 replays only, not a ctest matrix; no GCC ASan or TSan tree
+  this batch.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -4384,10 +4582,10 @@ estimates) are still the best starting scope. Reasonable ordering:
    leads are the frames where native first differs from a VC6 build that
    plays on past the mismatch (`headless-milestone.md`, batch 47), and the
    reached unrounded sites it lists. Batch 49 (places on a circle, script
-   timers) moved most of those frames far back, and batch 49b brought 14 of
-   the 16 replays to VC6's CRC at every check to their ends; the two others
-   part at a Scorpion tank, by a NaN compare that batch 51b follows (batch 49b
-   had named VC6's own uninitialised angle). Beyond those, the recordings' own
+   timers) moved most of those frames far back, batch 49b brought 14 of
+   the 16 replays to VC6's CRC at every check to their ends, and batch 51b
+   the last two (a NaN compare at a Scorpion tank; batch 49b had named VC6's
+   own uninitialised angle). Beyond those, the recordings' own
    mismatches need the retail exe or Windows' msvcrt.dll.
    What follows is the state before batch 44.
    With native and the x87 reference agreeing

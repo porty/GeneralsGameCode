@@ -22,6 +22,12 @@
 # sooner). Skipped (exit 77) without the retail data or without the submodule's
 # files (git submodule update --init GeneralsReplays).
 #
+# RTS_WINDOWS_REPLAY_ONLY (batch 51b): the replays to play, file names
+# separated by "|" (the others are left out and counted). RTS_WINDOWS_REPLAY_
+# CHECKS_ONLY=1: a replay is judged by its CRC lines (the baseline and both
+# pin files) and by crashes and sanitizer reports only, not by the engine's
+# verdict on assertions (a debug build's: the AddressSanitizer trees).
+#
 #   retail_windows_replays.sh zh|generals EXE ROOT REPLAY_DIR
 set -u
 game=$1 exe=$2 root=$3 dir=$4
@@ -52,7 +58,16 @@ export RTS_REPLAY_CRC_LOG=1
 fail=0
 count=0
 early=0
+only=${RTS_WINDOWS_REPLAY_ONLY:-}
+checks_only=${RTS_WINDOWS_REPLAY_CHECKS_ONLY:-0}
+skipped=0
 for rep in "$dir"/Replays/*.rep; do
+	if [ -n "$only" ]; then
+		case "|$only|" in
+		*"|$(basename "$rep")|"*) ;;
+		*) skipped=$((skipped + 1)); continue ;;
+		esac
+	fi
 	name=$(basename "$rep" .rep | tr -c 'A-Za-z0-9_.\n-' '_')
 	sh "$here/retail.sh" "$game" "$exe" "$out_dir/$name" replay-file "$rep" --maps "$dir/Maps" --continue-after-mismatch \
 		> "$out_dir/$name.log" 2>&1
@@ -71,7 +86,13 @@ for rep in "$dir"/Replays/*.rep; do
 		c=$(sed -n "s/^crc: frame $f \\(0x[0-9A-Fa-f]*\\)\$/\\1/p" "$out_dir/$name.log" | head -n 1)
 		printf '%s %s %s\n' "$f" "${c:-missing}" "$(basename "$rep")" >> "$observed"
 	done
-	if [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log" \
+	verdict_ok=1
+	if [ "$checks_only" = 1 ]; then
+		grep -q '^replay: played' "$out_dir/$name.log" || verdict_ok=0
+	elif [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log"; then
+		verdict_ok=0
+	fi
+	if [ $verdict_ok -eq 0 ] \
 		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log"; then
 		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
 		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$out_dir/$name.log" | head -5
@@ -86,5 +107,6 @@ for rep in "$dir"/Replays/*.rep; do
 done
 echo "retail_windows_replays.sh: the native CRCs observed (pins format): $observed"
 echo "retail_windows_replays.sh: the native checks observed (check pins format): $check_observed"
-[ $fail -eq 0 ] && echo "retail_windows_replays.sh: PASS: $count replay(s) played, $((count - early)) to their ends, $early stopped early after their mismatch"
+[ $count -gt 0 ] || { echo "retail_windows_replays.sh: FAIL: no replay played (RTS_WINDOWS_REPLAY_ONLY '$only')"; fail=1; }
+[ $fail -eq 0 ] && echo "retail_windows_replays.sh: PASS: $count replay(s) played, $((count - early)) to their ends, $early stopped early after their mismatch${only:+, $skipped left out}"
 exit $fail

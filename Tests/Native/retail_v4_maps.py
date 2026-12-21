@@ -18,18 +18,16 @@ written as a version 3 reader takes it:
     run out at the end of the file: three of the file's, north of the map, and
     then the point read where there is no byte left, which the VC6 game takes
     from its stack (the shadow's misreadEnd; 0x0026F8C0 in the VC6 build
-    under Wine, 65532 times). At any stack address no place on the map is in
+    under Wine, 65533 times). At any stack address no place on the map is in
     the area; at 0 both players' bases are under water.
   NativeV4 Head: an area with its three points, then a second area whose
-    number the file cuts: its head ends past the end of the file, which the
-    native reader throws for and the shadow ends the areas at.
-
-Of the reader's special cases, the stop after the first point read past the
-end (VC6 reads the same point count-many times, which makes the same area; a
-count it cannot hold, 2^28, ends the VC6 game while it loads) and the stop at
-an area's head at the end (the next read throws, and the catch stops there
-too) cannot change a game VC6 plays.
-
+    number the file cuts: its ID is the file's one byte over the stack's word.
+In each the VC6 game goes on past the end of the file to make every area the
+count says, each further one with the stack's word for its ID, river start
+and number of points, every point that word, and no name (batch 51c: the
+shadow makes the same list; Data/generals_v4_areas.txt). A count it cannot
+hold ends the VC6 game while it loads (2^28 points; the shadow refuses a map
+whose areas past the end would hold more than 1 GiB).
 Each map is written uncompressed (the game reads both). The replays of
 Tests/Native/Data/generals_v4_*.rep were recorded on these maps by a native
 Generals, computer players only, and their CRC messages are what the VC6

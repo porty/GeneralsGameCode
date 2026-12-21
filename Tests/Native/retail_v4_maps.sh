@@ -10,8 +10,13 @@
 #   water    a water area that the point read past the end of the file makes
 #            (misreadEnd): at 0 instead of a stack address it floods both
 #            players' bases, from frame 100 on another game
-#   head     an area whose head the end of the file cuts: the native reader
-#            throws there, and the shadow ends the areas as VC6 plays on
+#   head     an area whose head the end of the file cuts: VC6 reads its ID's
+#            one byte and goes on with its stack's word
+#
+# Each playback also prints the map's trigger areas (RTS_PRINT_TRIGGER_AREAS),
+# which must be Data/generals_v4_areas.txt's, area for area: their count, heads
+# and point counts, and where the points read past the end of the file start
+# (batch 51c: the list VC6 makes, with the shadow's misreadEnd).
 #
 #   retail_v4_maps.sh EXE ROOT [PYTHON]
 #
@@ -32,6 +37,7 @@ rc=$?
 [ $rc -eq 77 ] && exit 77
 [ $rc -eq 0 ] || { echo "retail_v4_maps.sh: FAIL: the maps were not written"; exit 1; }
 export RTS_REPLAY_CRC_LOG=1	# "crc check" lines: each of the recording's CRCs compared
+export RTS_PRINT_TRIGGER_AREAS=1	# "area N ..." lines after the playback
 fail=0
 # The map reader's own assertions about the misread, as a Windows debug build
 # raises them (none in a build without assertions): the shipped map's areas
@@ -56,6 +62,15 @@ for kind in shipped water head; do
 		fail=1
 	else
 		echo "retail_v4_maps.sh: $kind: $checks CRC checks equal to VC6's; $summary"
+	fi
+	grep "^$kind area " "$here/Data/generals_v4_areas.txt" | cut -d' ' -f2- > "$out/$kind.areas.expected"
+	grep '^area ' "$out/$kind.log" > "$out/$kind.areas"
+	if [ ! -s "$out/$kind.areas.expected" ] || ! cmp -s "$out/$kind.areas" "$out/$kind.areas.expected"; then
+		echo "retail_v4_maps.sh: FAIL: $kind: the trigger areas are not Data/generals_v4_areas.txt's ($(wc -l < "$out/$kind.areas") of $(wc -l < "$out/$kind.areas.expected") areas)"
+		diff "$out/$kind.areas.expected" "$out/$kind.areas" | cut -c1-200 | head -6
+		fail=1
+	else
+		echo "retail_v4_maps.sh: $kind: $(wc -l < "$out/$kind.areas") trigger areas as pinned, points $(sed 's/.* points \([0-9]*\) .*/\1/' "$out/$kind.areas" | tr '\n' ' ')"
 	fi
 done
 [ $fail -eq 0 ] && echo "retail_v4_maps.sh: PASS"

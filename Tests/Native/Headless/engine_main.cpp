@@ -152,6 +152,7 @@
 #include "GameLogic/CaveSystem.h"
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/DeliverPayloadAIUpdate.h"
 #include "GameLogic/Module/UpdateModule.h"
@@ -2414,6 +2415,41 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 			s_continueAfterMismatch ? " (played on; assertions after it are counted, not judged)" : "");
 	if (s_assertionsAfterMismatch != 0)
 		std::printf("replay: %d assertion(s) after the mismatch\n", s_assertionsAfterMismatch);
+	if (std::getenv("RTS_PRINT_TRIGGER_AREAS"))
+	{
+		// The map's trigger areas (batch 51c, native_retail_generals_v4_maps),
+		// one line each, as the VC6 build's logging overlay of PolygonTrigger.cpp
+		// writes them (docs/handoff.md, batch 51c): the name's bytes, the head,
+		// the first three points, and the last point with the index where the
+		// run of points equal to it starts and the point before that run.
+		Int index = 0;
+		for (PolygonTrigger *t = PolygonTrigger::getFirstPolygonTrigger(); t; t = t->getNext(), ++index)
+		{
+			const AsciiString &name = t->getTriggerName();
+			std::printf("area %d namelen %d name", index, name.getLength());
+			for (Int b = 0; b < name.getLength() && b < 12; ++b)
+				std::printf(" %02X", (unsigned char)name.str()[b]);
+			std::printf(" id 0x%08X water %d river %d riverStart 0x%08X points %d", (unsigned)t->getID(), t->isWaterArea() ? 1 : 0,
+				t->isRiver() ? 1 : 0, (unsigned)t->getRiverStart(), t->getNumPoints());
+			const Int n = t->getNumPoints();
+			for (Int q = 0; q < n && q < 3; ++q)
+				std::printf(" p%d=(%d,%d,%d)", q, t->getPoint(q)->x, t->getPoint(q)->y, t->getPoint(q)->z);
+			if (n > 0)
+			{
+				const ICoord3D last = *t->getPoint(n - 1);
+				Int from = n - 1;
+				while (from > 0 && t->getPoint(from - 1)->x == last.x && t->getPoint(from - 1)->y == last.y && t->getPoint(from - 1)->z == last.z)
+					--from;
+				std::printf(" last=(0x%08X,0x%08X,0x%08X) from %d", (unsigned)last.x, (unsigned)last.y, (unsigned)last.z, from);
+				if (from > 0)
+				{
+					const ICoord3D *before = t->getPoint(from - 1);
+					std::printf(" before=(0x%08X,0x%08X,0x%08X)", (unsigned)before->x, (unsigned)before->y, (unsigned)before->z);
+				}
+			}
+			std::printf("\n");
+		}
+	}
 	if (s_dumpObjectsAt >= 0 && !dumpedObjects)
 	{
 		std::printf("replay: FAIL: --dump-objects-at %d: the playback ended after logic frame %d; nothing dumped\n",

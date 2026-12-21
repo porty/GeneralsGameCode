@@ -38,7 +38,9 @@
 #include <typeinfo>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
@@ -718,6 +720,18 @@ AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = null
 		return AsciiString::TheEmptyString;
 	}
 	std::printf("saveload: %s: saved %s at logic frame %u\n", what, r.filename.str(), TheGameLogic->getFrame());
+	// A save past 64 MB (batch 51c: Zero Hour's maps in Generals, whose trigger
+	// areas past the end of the file hold millions of points) is compared by
+	// its bytes alone: the map of its values would take gigabytes.
+	{
+		std::error_code error;
+		const std::uintmax_t bytes = std::filesystem::file_size(TheGameState->getFilePathInSaveDirectory(r.filename).str(), error);
+		if (map != nullptr && !error && bytes > (64u << 20))
+		{
+			std::printf("saveload: %s: %ju bytes, compared without the map of its values\n", what, bytes);
+			map = nullptr;
+		}
+	}
 	// The copy that maps the values writes GameState's blocks again, as the
 	// save did (its assertions, a machine with no current state's among them,
 	// are the save's; batch 46e).

@@ -1,31 +1,60 @@
-	// Native shadow (batch 51): a retail compatible Generals reads a Zero Hour map's
-	// triggers from the wrong bytes (below), past the end of the file. The Windows
-	// game plays such a map: past the end its readInt gives what the stack slot
-	// held, the address of the file's reader, so every further point is that one
-	// (misreadEnd stands in for the address). One such point makes the same area
-	// as the hundred thousands read there. The address is a stack object's, so it
-	// depends on where the system puts the main thread's stack: 0x0012F900 is the
-	// classic Windows layout (stack top 0x00130000); the VC6 build under the Wine
-	// of batch 51b reads 0x0026F8C0 (docs/handoff.md, batch 51b). On the maps
-	// tried every such address gives the game 0 gives too; a map can be made
-	// where two of them differ (the area test's products wrap), and there two
-	// Windows machines would part as well.
+	// Native shadow (batch 51, 51c): a retail compatible Generals reads a Zero Hour
+	// map's triggers from the wrong bytes (below), past the end of the file. The
+	// Windows game plays such a map: past the end its readInt gives what the stack
+	// slot held, the address of the file's reader (misreadEnd stands in for it),
+	// and its readByte and the name's length 0, so it goes on to make every area
+	// the count says: each further area with no name, that ID, that river start
+	// and that many points, every one of them that point. The address is a stack
+	// object's, so it depends on where the system puts the main thread's stack:
+	// 0x0012F900 is the classic Windows layout (stack top 0x00130000); the VC6
+	// build under the Wine of batch 51b reads 0x0026F8C0, and with it this list
+	// is VC6's, area for area and point for point (docs/handoff.md, batch 51c).
+	// On the maps tried every such address gives the game 0 gives too; a map can
+	// be made where two of them differ (the area test's products wrap), and there
+	// two Windows machines would part as well. The points past the end take
+	// memory (an area past the end has misreadEnd of them: 15 MB here, 31 MB at
+	// the Wine address); past 400 MiB of them the map is refused, where a
+	// 32-bit VC6 game, short of address space, may end while it loads.
 #if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
 	const Bool misread = info->version >= K_TRIGGERS_VERSION_4;
 #else
 	const Bool misread = false;
 #endif
 	const Int misreadEnd = 0x0012F900;
-	const auto readPoint = [&file, misread]() -> Int {
+	const auto readOver = [&file](void *value, size_t size) {
+		for (size_t b = 0; b < size && !file.atEndOfFile(); ++b)
+			static_cast<Byte *>(value)[b] = file.readByte();
+	};
+	const auto readMisreadInt = [&file, &readOver, misread]() -> Int {
 		if (!misread)
 			return file.readInt();
 		Int value = misreadEnd;
-		for (size_t b = 0; b < sizeof(value) && !file.atEndOfFile(); ++b)
-			reinterpret_cast<Byte *>(&value)[b] = file.readByte();
+		readOver(&value, sizeof(value));
 		return value;
 	};
+	const auto readMisreadByte = [&file, &readOver, misread]() -> Byte {
+		if (!misread)
+			return file.readByte();
+		Byte value = 0;
+		readOver(&value, sizeof(value));
+		return value;
+	};
+	const auto readMisreadName = [&file, &readOver, misread]() -> AsciiString {
+		if (!misread)
+			return file.readAsciiString();
+		UnsignedShort len = 0;
+		readOver(&len, sizeof(len));
+		AsciiString name;
+		if (len > 0) {
+			char *str = name.getBufferForRead(len);
+			memset(str, 0, len + 1);
+			file.readArrayOfBytes(str, len);	// throws when the file cuts the name (VC6 keeps what its heap held)
+		}
+		return name;
+	};
+	const long long misreadLimit = 400LL << 20;	// bytes of points past the end
+	long long pastEndPoints = 0;
+	Bool tooManyPoints = false;
 	while (count>0) try {
 		count--;
-		if (misread && file.atEndOfFile())
-			break;
-		triggerName = file.readAsciiString();
+		triggerName = readMisreadName();

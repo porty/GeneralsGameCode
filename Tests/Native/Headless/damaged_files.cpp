@@ -824,7 +824,12 @@ const std::vector<Aimed> &aimedCases()
 		{ "a Zero Hour map's trigger areas", Map::plays, [](std::string &map) {
 			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); }, {}, K_TRIGGERS_VERSION_4);
 		} },
-		{ "a Zero Hour map's trigger areas in layers", Map::plays, [](std::string &map) {
+		// Named layers ("Layer"): the misread gives the second area 0x07000000 points
+		// (117,440,512, the bytes of a point), most of them past the file's end,
+		// which VC6 allocates at once (1.4 GB, more than a 32-bit game has room
+		// for). The shadow refuses a map past 400 MiB of such points (batch 51c;
+		// batch 51b stopped at the end of the file and played it).
+		{ "a Zero Hour map's trigger areas in layers", Map::refused, [](std::string &map) {
 			const std::string layer("\5\0Layer", 7);
 			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { data.insert(91, layer); data.insert(16, layer); }, {}, K_TRIGGERS_VERSION_4);
 		} },

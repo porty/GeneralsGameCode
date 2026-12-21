@@ -1,2 +1,3 @@
-		numPoints = file.readInt(); if( numPoints < 0 ) numPoints = 0; // native shadow (batch 50b): none, as the loop below has it
+		numPoints = readMisreadInt(); if( numPoints < 0 ) numPoints = 0; // native shadow (batch 50b): none, as the loop below has it
 		PolygonTrigger *pTrig = newInstance(PolygonTrigger)((numPoints < 1024 ? numPoints : 1024)+1); MemoryPoolObjectHolder triggerHold( pTrig ); // the number is the file's word: addPoint makes room for those there are
+		Bool pastEnd = false;	// native shadow (batch 51c): the points from here on are misreadEnd

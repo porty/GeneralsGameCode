@@ -1,0 +1,11 @@
+		triggerID = readMisreadInt(); // native shadow (batch 51c): these four too
+		isWater = false;
+		if (info->version >= K_TRIGGERS_VERSION_2) {
+			isWater = readMisreadByte();
+		}
+		isRiver = false;
+		riverStart = 0;
+		if (info->version >= K_TRIGGERS_VERSION_3) {
+			isRiver = readMisreadByte();
+			riverStart = readMisreadInt();
+		}

@@ -4,8 +4,8 @@
 			PolygonTrigger::addPolygonTrigger(pTrig);
 		}
 		pPrevTrig = pTrig; triggerHold.release();	// native shadow (batch 50b): the list has it
-	} catch (ErrorCode) { // native shadow (batch 51): a trigger's head past the end
-		if (!misread)
+	} catch (ErrorCode) { // native shadow (batch 51, 51c): a name the end of the file cuts, which VC6 fills from its heap: the areas end there
+		if (!misread || tooManyPoints)
 			throw;
 		break;
 	}

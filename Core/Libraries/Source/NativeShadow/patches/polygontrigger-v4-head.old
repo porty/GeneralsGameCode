@@ -1,0 +1,11 @@
+		triggerID = file.readInt();
+		isWater = false;
+		if (info->version >= K_TRIGGERS_VERSION_2) {
+			isWater = file.readByte();
+		}
+		isRiver = false;
+		riverStart = 0;
+		if (info->version >= K_TRIGGERS_VERSION_3) {
+			isRiver = file.readByte();
+			riverStart = file.readInt();
+		}

@@ -128,6 +128,8 @@
 #   area: W3DRadar.cpp
 #   <game>/.../Locomotor.cpp, PartitionManager.cpp  compares that meet a NaN,
 #                       which VC6 takes for "less" and "equal" (batch 51b)
+#   GameEngine/.../GameNetwork/udp.cpp  (also) a datagram longer than the
+#                       buffer is an error, as in WinSock (batch 51b)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -1526,6 +1528,7 @@ rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-read)
 rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-broadcast-allow)
 rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-address-gone)	# the local address taken away with the lobby open (batch 49b)
 rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-status-address)
+rts_shadow_patch(core_gamenetwork udp.cpp 1 udp-read-truncated)	# a datagram longer than the buffer (batch 51b)
 rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-include)
 rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-interfaces)
 rts_shadow_patch(core_gamenetwork IPEnumeration.cpp 1 ipenumeration-list)

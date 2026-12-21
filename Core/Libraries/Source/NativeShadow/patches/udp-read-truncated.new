@@ -1,0 +1,1 @@
+    retval=NativeSocket::receive(fd,msg,len,nullptr); // native shadow (batch 51b): a datagram longer than LEN is an error, as in WinSock (NativeSocket.h)

@@ -26,7 +26,22 @@ int openBroadcastReceiver(int own, uint32_t ip, uint16_t port);
 
 /// recvfrom on whichever of the two non-blocking sockets has the datagram that
 /// came first: one WinSock socket would hold both in that order (batch 49b).
+/// BROADCAST -1: OWN alone. As receive, a datagram longer than SIZE is an error.
 int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from);
+
+/// Whether receiveFirst reads the broadcast socket's next datagram first, from
+/// the two arrival times (nanoseconds; -1: no datagram, 0: none known, as a
+/// kernel that did not stamp it): a datagram before none, a known time before
+/// an unknown one, the earlier of two known times, and the socket's own on a
+/// tie (batch 51b). The kernel stamps them by CLOCK_REALTIME (no monotonic
+/// stamp exists for sockets outside hardware time stamping): a step of the
+/// clock between two arrivals that wait unread together can order them wrong.
+bool broadcastFirst(int64_t toUs, int64_t toAll);
+
+/// recvfrom (FROM may be null) as WinSock's: a datagram longer than SIZE is an
+/// error, EMSGSIZE (WSAEMSGSIZE), and is gone from the socket, where a BSD
+/// socket returns its first SIZE bytes as a whole datagram (batch 51b).
+int receive(int fd, void *data, size_t size, sockaddr_in *from);
 
 /// Whether IP (host byte order) still is an address of this machine, or one it
 /// answers to (127/8); also when that cannot be told.

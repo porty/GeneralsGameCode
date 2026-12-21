@@ -116,16 +116,43 @@ int64_t nextArrival(int fd)
 
 } // namespace
 
+bool broadcastFirst(int64_t toUs, int64_t toAll)
+{
+	if (toAll < 0 || toUs < 0)
+		return toUs < 0 && toAll >= 0;	// the socket that has one
+	if (toUs == 0 || toAll == 0)
+		return toUs == 0 && toAll != 0;	// a known time before an unknown one
+	return toAll < toUs;	// (on a tie, the socket's own)
+}
+
+int receive(int fd, void *data, size_t size, sockaddr_in *from)
+{
+	iovec part = { data, size };
+	msghdr message = {};
+	message.msg_name = from;
+	message.msg_namelen = from ? socklen_t(sizeof(*from)) : 0;
+	message.msg_iov = &part;
+	message.msg_iovlen = 1;
+	const ssize_t got = recvmsg(fd, &message, 0);
+	if (got >= 0 && (message.msg_flags & MSG_TRUNC))
+	{
+		errno = EMSGSIZE;
+		return -1;
+	}
+	return int(got);
+}
+
 int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from)
 {
+	if (broadcast < 0)
+		return receive(own, data, size, from);
 	const int64_t toUs = nextArrival(own);
 	if (toUs < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
 		return -1;	// (an error of the socket, which the look has taken from it)
 	const int64_t toAll = nextArrival(broadcast);
 	if (toAll < 0 && errno != EAGAIN && errno != EWOULDBLOCK && toUs < 0)
 		return -1;
-	socklen_t length = sizeof(*from);
-	return int(recvfrom(toUs < 0 || (toAll >= 0 && toAll < toUs) ? broadcast : own, data, size, 0, reinterpret_cast<sockaddr *>(from), &length));
+	return receive(broadcastFirst(toUs, toAll) ? broadcast : own, data, size, from);
 }
 
 bool isLocalAddress(uint32_t ip)

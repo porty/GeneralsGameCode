@@ -1,6 +1,8 @@
 // Production udp.cpp natively over Utility/socket_compat.h: two sockets on the
 // loopback interface, datagrams both ways, the non-blocking empty read, the
-// WinSock-style status codes and the socket options.
+// WinSock-style status codes and the socket options; a datagram longer than the
+// buffer, an error as in WinSock, and receiveFirst's order of two sockets'
+// datagrams (GameNetwork/NativeSocket.h, batch 51b).
 #include "Utility/compat.h"
 #include "Headless/headless_startup.h"
 #include "Precompiled/BasePrecomp.h"
@@ -8,6 +10,7 @@
 #include "Common/GameMemory.h"
 #include "Common/CriticalSection.h"
 #include "GameNetwork/udp.h"
+#include "GameNetwork/NativeSocket.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -61,6 +64,36 @@ int main()
   CHECK(b.Write(reply, sizeof(reply), ntohl(from.sin_addr.s_addr), ntohs(from.sin_port)) == (Int)sizeof(reply));
   CHECK(readWithin(a, buffer, sizeof(buffer), nullptr) == (Int)sizeof(reply));
   CHECK(memcmp(buffer, reply, sizeof(reply)) == 0);
+
+  // A datagram longer than the buffer: WinSock's recvfrom fails (WSAEMSGSIZE)
+  // and drops it, where a BSD socket hands out its first bytes as a whole
+  // one; the next datagram is read whole. With and without the sender.
+  unsigned char longer[64];
+  memset(longer, 0x5a, sizeof(longer));
+  for (int withFrom = 0; withFrom < 2; ++withFrom)
+  {
+   CHECK(a.Write(longer, sizeof(longer), LOOPBACK, bPort) == (Int)sizeof(longer));
+   CHECK(a.Write((const unsigned char *)hello, sizeof(hello), LOOPBACK, bPort) == (Int)sizeof(hello));
+   sockaddr_in *at = withFrom ? &from : nullptr;
+   Int n = 0;
+   for (int i = 0; i < 200 && (n = b.Read(buffer, 16, at)) == 0; ++i)
+    usleep(5000);
+   CHECK(n == -1 && b.GetStatus() == UDP::UNKNOWN); // (EMSGSIZE, which GetStatus has no name for natively)
+   b.ClearStatus();
+   memset(buffer, 0, sizeof(buffer));
+   CHECK(readWithin(b, buffer, 16, at) == (Int)sizeof(hello) && memcmp(buffer, hello, sizeof(hello)) == 0);
+  }
+  b.ClearStatus();
+
+  // receiveFirst's choice (-1: no datagram, 0: no time known): a datagram
+  // before none, a known time before an unknown one, the earlier of two, the
+  // socket's own on a tie.
+  CHECK(!NativeSocket::broadcastFirst(-1, -1));
+  CHECK(!NativeSocket::broadcastFirst(5, -1) && !NativeSocket::broadcastFirst(0, -1));
+  CHECK(NativeSocket::broadcastFirst(-1, 5) && NativeSocket::broadcastFirst(-1, 0));
+  CHECK(!NativeSocket::broadcastFirst(5, 0) && NativeSocket::broadcastFirst(0, 5));
+  CHECK(!NativeSocket::broadcastFirst(0, 0));
+  CHECK(NativeSocket::broadcastFirst(6, 5) && !NativeSocket::broadcastFirst(5, 6) && !NativeSocket::broadcastFirst(5, 5));
 
   // No address or port: refused before sending, as on Windows.
   CHECK(a.Write(reply, sizeof(reply), 0, bPort) == UDP::ADDRNOTAVAIL);

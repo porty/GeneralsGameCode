@@ -1,0 +1,1 @@
+	if ((depth_bytes == 0) || (pixel_count > (0x7FFFFFFFL / depth_bytes))) { // native shadow (batch 51b): the limit of Windows' 32-bit long, which a 64-bit long would raise (32767 x 32767 x 4 bytes passed)

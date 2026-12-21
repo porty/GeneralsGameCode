@@ -175,6 +175,7 @@ rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-footer)
 rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-keycolor)
 rts_shadow_patch(wwlib TARGA.h 1 wwlib-targa-offsets)
 rts_shadow_append(wwlib TARGA.h wwlib-targa)
+rts_shadow_patch(wwlib TARGA.cpp 1 wwlib-targa-size)	# an image too large for a 32-bit size (batch 51b)
 rts_shadow_dir(wwmath "${rts_wwvegas}/WWMath" "${rts_shadow_root}/core/WWMath")
 rts_shadow_append(wwmath wwmath.h wwmath)
 # The C runtime's acos, asin and pow as the VC6 build gets them (batch 44,

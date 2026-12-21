@@ -6,6 +6,8 @@
 //                      natively 34 and 511 bytes, so Targa::Open read past a
 //                      file's end and refused every .tga (TGAERR_READ), and
 //                      the extension's fields came from the wrong offsets
+//   WWLib/TARGA.cpp    an image's size, limited to what a 32-bit long holds
+//                      (batch 51b: a 64-bit one let 4 GB images through)
 //   WWMath/wwmath.h    Is_Valid_Float / Is_Valid_Double read the value
 //                      through an unsigned long * (8 bytes natively): past a
 //                      float, and the 8 bytes after a double
@@ -17,6 +19,7 @@
 #include "WWMath/vector3.h"
 #include "WWMath/wwmath.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -313,6 +316,24 @@ void damagedTarga()
 		file[15] = uint8_t(wh.second >> 8);
 		check(loadSafely(name, file, error) && error != 0, "an image of " + std::to_string(wh.first) + " x " + std::to_string(wh.second) + " is an error");
 	}
+	// Too large for Windows' 32-bit size (pixels x bytes over 2^31 - 1): refused
+	// before any memory is taken, as there (batch 51b: a 64-bit long let them
+	// through, 4 GB for 32767 x 32767 at 32 bits).
+	// (32767 x 21846 at 24 bits, 2^31 - 2 bytes, and 32767 x 32767 at 16 are
+	// allowed there: 2 GB taken, so not tried here.)
+	for (const auto &whd : { std::array<int, 3>{ 32767, 32767, 32 }, { 32767, 32767, 24 }, { 32767, 16385, 32 }, { 32767, 21847, 24 } })
+		for (const std::vector<uint8_t> *g : { &plain, &runs })
+		{
+			file = *g;
+			file[12] = uint8_t(whd[0]);
+			file[13] = uint8_t(whd[0] >> 8);
+			file[14] = uint8_t(whd[1]);
+			file[15] = uint8_t(whd[1] >> 8);
+			file[16] = uint8_t(whd[2]);
+			const bool untouched = loadSafely(name, file, error);
+			check(untouched && error == TGAERR_NOTSUPPORTED, "an image of " + std::to_string(whd[0]) + " x " + std::to_string(whd[1]) + " at "
+				+ std::to_string(whd[2]) + " bits is refused by its size (" + std::to_string(error) + ")");
+		}
 	file = runs;
 	file[16] = 255;
 	check(loadSafely(name, file, error) && error != 0, "255 bits a pixel are an error");

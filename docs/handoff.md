@@ -4173,6 +4173,11 @@ encoded.
   ends VC6 while it loads. Without the stop at an area's head the next read
   throws, and the catch stops there. As Zero Hour ships them, Twilight Flame
   and Whiteout change no CRC for any of the three (30 checks each).
+  **Corrected in batch 51c:** the two stops did change the game's state.
+  VC6 does not stop at the end of the file. It makes every area its count
+  says (17 on the shipped map, where this batch made one), so the trigger
+  list and every save on such a map differed from VC6's. The CRC checks
+  above do not cover the trigger list. See "Batch 51c", A.
 - **The stand-in address.** The point read past the end is a stack object's
   address, so it depends on where the system puts the main thread's stack.
   The shadow keeps 0x0012F900, the classic Windows layout (stack top
@@ -4252,6 +4257,280 @@ encoded.
   and by VC6's logged area, not by a failing test.
 - arm64: the 16 replays only, not a ctest matrix; no GCC ASan or TSan tree
   this batch.
+
+## Batch 51c: review fixes for batch 51b (2026-12-22)
+
+Branch `t3/fix-51b-reviews` from `port/64bit-review-fixes` at 1013b7ae2.
+Fable's and Astra's reviews of batch 51b found the items below. Everything
+is native only (new files, native shadow patches, `#ifndef _WIN32` code,
+tests); the block version stays 11.
+
+**A. Zero Hour maps in a retail compatible Generals (#3634): VC6's trigger
+list.** Batch 51b's section F was wrong: the two end-of-file stops did change
+the game's state. VC6 does not stop at the end of the file. Every read there
+returns a stale stack value (`readInt` the stand-in address, `readByte` and
+the name length 0), and VC6 goes on to make every area its count says, each
+with the stand-in's points. The shipped Twilight Flame has 17 areas in VC6
+(CombatZone with 524288 points, then 16 nameless areas of 1243392 points
+each at 0x0012F900), where 51b made one. Saves made on such a map therefore
+differed from VC6's, and so did any script that names an area by ID.
+- The shadows (`polygontrigger-v4-begin`, the new `polygontrigger-v4-head`,
+  `-v4-points`, `-points`, `-link`) keep VC6's list: one area per count
+  left, its ID, river start and point count the stand-in, its flags and name
+  length 0, its points the stand-in. A name that the end of the file cuts
+  ends the list, because VC6 raises there and its catch stops. The head stop of batch 51
+  is gone (the catch covers it).
+- Points past the end are reserved once at their count. More than 400 MiB
+  of them refuses the map (code 6). That is about 28 areas at 0x0012F900;
+  the shipped map needs 245 MB. Between 400 MiB and what a 32-bit process
+  can allocate, VC6 may load a map that the native build refuses.
+  `native_damaged_files_*`'s "trigger areas in layers" map (an area of
+  117,440,512 points, 1.4 GB) is now refused, where 51b played it.
+- **Checked:**
+  - `native_retail_generals_v4_maps` prints the list
+    (`RTS_PRINT_TRIGGER_AREAS`) and compares it with
+    `Data/generals_v4_areas.txt`. That covers the count, each area's head,
+    point count, first three points, last point and the point the run starts
+    from: 17, 2 and 2 areas for the shipped, water and head maps.
+  - Three mutants fail the test: the head stop put back, the old one-point
+    stop, and `readByte` giving 1.
+  - A scratch engine with Wine's stand-in (0x0026F8C0) prints, for all three
+    maps, the very lines the VC6 build logs under Wine (the logging overlay
+    of 51b).
+  - The ten CRC checks of each recording are VC6's as before.
+  - In a build with assertions, nothing is read past the end of the file
+    now, so the head map no longer raises the two reader assertions the
+    test pinned in 51b. A Windows debug build would assert at each of its
+    million past-end reads. The test expects none for the water and head
+    maps, and one ("Read past end of chunk") for the shipped map, whose
+    areas read into the next chunk.
+- **Saves.** A save on the shipped map is 251,577,402 bytes, with about 1 GB
+  RSS. It loads in-game, from the menu and in a fresh process: the CRC is
+  equal at the load, and 200 of 200 frames after it are equal. `save_load`
+  compares a save over 64 MB without its value map, because the map alone
+  took 4 GB.
+  - VC6's save is the same apart from the stand-in's value: 0x0012F900 here,
+    0x0026F8C0 under this machine's Wine.
+  - Areas found by ID: every stand-in area has the ID 0x0012F900, so
+    `getPolygonTriggerByID` finds the first, as in VC6.
+  - Not shown: a native save of such a map loaded by VC6.
+
+**B. ASan replay tests with the quarantine on.** Ten of the 14 ASan replay
+tests now run with ASan's quarantine (the default).
+- Only ZH 00-03-45, 00-41-30 and 366648 (the freed Weapon's address, 51b C)
+  and Generals 20_51_02 keep `QUARANTINE_OFF`.
+- 20_51_02 also runs with the quarantine on
+  (`..._asan_20_51_02_quarantine`). There the use-after-free in
+  `Object::onDestroy` (51b D) must be the only report:
+  `RTS_WINDOWS_REPLAY_EXPECT_REPORT="heap-use-after-free Object::onDestroy"`.
+  Another kind, another function, a second report, a UBSan line or no report
+  fails, and so does any check before the report that does not hold its pin.
+- ZH 12-11-35 runs with the quarantine on. It holds all 991 of its pins
+  with no report (1 h 56 min under load; the test's limit is 4 h).
+
+**C. Native saves known by their place, not their checksum.**
+`hasLostBlock` treats the last block of the chain as the native block when
+its name has the native name's length and is no Windows block's, whatever
+its contents. A native build writes that block last. Where the chain is
+broken, a header of that length whose size or checksum reaches the end of
+the file counts.
+- So a save whose native block has a damaged name and damaged contents is
+  refused. It no longer loads as a Windows save without its native state.
+- `native_damaged_files_*` cover the 27 damages the review crafted (each of
+  them loaded before), three after a wrong size, and the controls that still
+  load:
+  - Windows saves with unknown blocks in the middle, last, and of 22
+    characters but not last;
+  - an unknown block after the native one;
+  - a version-12 block;
+  - saves of block versions 5 to 11 of both games (17 files made by older
+    commits).
+- The format is unchanged.
+
+**D. `NativeSocket::receiveFirst`.** It now returns the broadcast socket's
+pending error (ECONNREFUSED from an ICMP port unreachable) at once and leaves
+the socket's own datagram queued for the next call. Before, the peek consumed
+the error and dropped it. `native_udp_loopback` checks both orders.
+
+**E. `shadow_vc6_sites.py --random` and `partition-rect-points-nan`.** The
+random states are now the ones vc6_exec can express: both rotated
+coordinates NaN or neither, as the loop's start point makes them. 4000 of
+4000 per game agree.
+
+**F. NaN compares.**
+- **The locomotors' braking.** The treads' and wheels' braking compares
+  (`locomotor-brake-start-nan`, `-brake-stop-nan`, `-brake-half-nan`,
+  `-wheels-slowdown-floor-nan`) and every locomotor's `speedDelta != 0`
+  (`locomotor-speed-delta-nan`, C3) are written so that a NaN takes VC6's
+  branch.
+  - `slowDownDist` is 0/0 only for a tracked or wheeled unit with Braking 0
+    that stands still. None ships: every retail Braking-0 locomotor is THRUST
+    or HOVER, whose `calcSlowDownDist` gives infinity, not NaN.
+  - Each site is pinned in VC6's bytes with NaN inputs (vc6_exec, 186 pins),
+    and 8000 random inputs per site agree, 56% of them NaN.
+- **The audit tool.** `vc6_x87_audit.py` missed compares whose status word
+  is tested through a register (`mov ecx,1; fnstsw ax; test cl,ah`), or
+  after integer instructions or jumps on other flags. It now finds 153 more
+  per game: ZH 1371 (911 C0, 460 C3), Generals 1265. Four of the braking
+  sites above were among the missed ones.
+- **Which compares meet a NaN in play.** The NaN trap of 51b had logged
+  nothing for the engine itself: the engine runs in a bwrap box where the
+  log's directory is read-only. The trap now writes through an inherited
+  descriptor. Run on:
+  - the 16 Windows replays;
+  - every other retail test of the -O2 tree (skirmishes, campaigns, saves,
+    damaged files, LAN, v4 maps, far orders). That is 161 tests: the 70
+    headless ones pass under the trap. The 91 W3D, client and render tests
+    fail under it inside Mesa and add no logic site.
+
+  The replays meet NaN at exactly the sites 51b named, all patched or
+  answered the same by VC6:
+  - the treads' braking factor 0/0;
+  - the sphere's sqrt in `testRotatedPointsAgainstRect`;
+  - `xy_collideTest_Circle_Circle`;
+  - `AIGroup::getCenter` / `getMinMaxAndCenter`;
+  - `AIFollowWaypointPathState::update`;
+  - `SlowDeathBehavior`'s `Div_Safe`;
+  - `SpawnBehavior`'s health box;
+  - `DynamicShroudClearingRangeUpdate`'s decals;
+  - `Fast_Slerp`;
+  - `Matrix3D`'s NaN-safe `isTinyProduct`.
+
+  None of the braking compares patched here is reached: the replays' braking
+  distance is 0, not NaN. Beyond the replays, only two kinds of test add
+  sites (each test group was re-run alone under the trap to tell them
+  apart):
+  - The damaged files (`native_retail_*_damaged_files*`):
+    - NaN positions: batch 50b's off-map shadow, then the partition's and
+      the height map's float-to-int conversions;
+    - a NaN script timer (`ScriptEngine::setTimer`'s `REAL_TO_INT_CEIL`);
+    - a NaN script volume (`ScriptActions::doAudioSetVolume`: VC6's C0
+      compare clamps it to 0, native code passes it to the audio manager;
+      sound only);
+    - the script fades and a drawable's ambient sound (client);
+    - Generals' `ActiveBody::setCorrectDamageState` 0/0 (same answer,
+      below).
+  - Zero Hour's far orders (positions near 1e19): the inf/inf shrink factor
+    of `distCalcProc_BoundaryAndBoundary_3D`. VC6 computes the same, and
+    no compare meets it.
+- **The rest, ranked by how a NaN could reach it** (ZH; Generals is the same
+  less two functions plus `MinefieldBehavior::detonateOnce`):
+  1. Met in play: the list above. All are patched, or VC6 gives the same
+     answer.
+  2. A NaN producer inside the compared expression (a division, an acos, a
+     sqrt of a difference): 68 sites in 48 functions of game logic (ZH).
+     The list: `vc6_x87_audit.py --kinds nan` on the VC6 objects, the
+     expressions with ` / `, `ACos` or `sqrt(… - …)`. Read so far:
+     - **Patched:** the treads' and wheels' braking (51c), and
+       `calcLiftToUseAtPt` (the lift brake, 51b).
+     - **Guarded, or no NaN from finite inputs:**
+       - `PartitionManager::getRelativeAngle2D` (`dist == 0` returns);
+       - the four `hLine*` threat and value painters (the radius is at least
+         2 cells);
+       - `SpawnBehavior::maySpawnSelfTaskAI` (a spawn count of 0 returns);
+       - `MissileAIUpdate::projectileFireAtObjectOrPosition` (`xyDist` at
+         least 1);
+       - `NeutronMissileSlowDeathBehavior::doBlast` (+0.01);
+       - `PhysicsBehavior::update` (`TINY_DELTA` is tested first);
+       - `StealthUpdate::update` (a counter of 0 skips the block);
+       - the legs', climb's, thrust's and other locomotors' slow-down
+         distance (`calcSlowDownDist`: 0 or more, infinity at Braking 0);
+       - `tryToRotateVector3D` (acos of a clamped value).
+     - **Not logic:** `LaserRadiusUpdate::updateRadius` (a client update
+       module).
+     - **Same answer in VC6:** `ActiveBody::attemptDamage` (the fear sound:
+       with max health 0 the previous ratio is infinite or NaN, and
+       `m_currentHealth > 0` decides).
+     - **VC6 differs if reached:** `AssaultTransportAIUpdate::isMemberWounded`
+       (`health / maxHealth < ratio`, C0: a member with max health 0 counts
+       as wounded in VC6). It needs a passenger without max health, and none
+       ships; not patched.
+     - **Unread:**
+       - `Bridge::Bridge`, `AIPlayer::buildBySupplies`,
+         `AIPlayer::guardSupplyCenter`,
+         `AIUpdateInterface::calculateMaxBlockedSpeed`, `alignToTerrain`,
+         `makeAlignToNormalMatrix`;
+       - `AssaultTransportAIUpdate::update`,
+         `BridgeBehavior::createScaffolding`,
+         `BridgeScaffoldBehavior::update`,
+         `DozerActionPickActionPosState::update`,
+         `DynamicShroudClearingRangeUpdate::update`,
+         `GarrisonContain::trackTargets`;
+       - `GenerateMinefieldBehavior::placeMinesAroundCircle`,
+         `JetTakeoffOrLandingState::update`, `LineInRegion`,
+         `NeutronMissileUpdate::doAttack`, `Object::attemptDamage`,
+         `Path::computeFlightDistToGoal`;
+       - `ProductionUpdate::update`, `RailedTransportDockUpdate::action`,
+         `SpecialAbilityUpdate::finishAbility`, the three
+         `StructureToppleUpdate` functions,
+         `TerrainLogic::createCraterInTerrain`, `WaveGuideUpdate`.
+  3. A compare of a function's result (`call:`): 182 sites. A NaN only if
+     the callee returns one.
+  4. Plain loads, products and sums: 764 sites. A NaN only if one is
+     stored. The trap would show where it is made.
+  5. Client, audio, GUI and network: 211 sites. They never reach the
+     simulation's CRC.
+- **ActiveBody.cpp 100-115** (Generals; `calcDamageState`): an object whose
+  max health is 0 has a 0/0 ratio. VC6's `setCorrectDamageState` compiles
+  its three compares to `test ah,0x41` (C0|C3), which a NaN fails as C++
+  does, so both builds give `BODY_RUBBLE` (read in the VC6 object). The
+  review saw it in China campaign maps; the trap saw it in the damaged
+  files. Same answer; nothing to patch.
+
+**G. Menu-made saves of block versions 6 and 7 refused (code 6).** These
+were W3D client saves on maps with trees. The headless terrain visual skipped
+112 bytes per tree where `W3DTreeBuffer` writes 113, because
+`Xfer::xferMatrix3D` writes a version byte first. So the prop buffer's
+version was read from the wrong byte. This was ours (batch 48's headless
+device). `skipTreesAndProps` now reads the matrix as the W3D client writes
+it. `w3d_saveload.sh` loads the W3D run's three saves in the headless engine
+of the same build, the skirmish's with the W3D run's CRCs.
+
+**For upstream** (unchanged here)
+- A Zero Hour map in a retail compatible Generals makes every area its count
+  says from a stack address, and so it depends on where that stack is (A).
+
+**Results** on the branch's tip:
+- **Final tip** `ctest_matrix.sh -j 4`, 0 skips in every tree. The trees
+  had batch 51's options (GL and FFmpeg on); the default tree had only the
+  foundation tests.
+  - -O2 with `--long`: 321 of 321 (83 min).
+  - Clang ASan/UBSan: 295 of 296. `native_retail_generals_w3d_lan_games`
+    failed once: the beacon's text never reached alpha's own beacon, the
+    client that typed it. No socket error was logged. It ran beside the ASan
+    replays; run alone twice, it passed both times (248 s, 260 s).
+  - Default: 111 of 111.
+- **The first round, one commit earlier,** found what 8fb3d8e42 and
+  52b9c7c79 fix:
+  - `native_retail_generals_v4_maps` in the ASan tree: the head map's
+    reader assertions (A);
+  - `native_w3d_env_pinned` in both trees: the new
+    `RTS_PRINT_TRIGGER_AREAS`.
+
+  Also `native_retail_zh_w3d_lan_match` (ASan): upstream's
+  `BuildAssistant::isRemovableForConstruction` debug check, "should not
+  have gotten here", in a real-time LAN game. It passed alone.
+- **The ASan replay tests (B):** 16 of 16 at -j4. ZH 12-11-35 took 8013 s
+  with the quarantine on; the 20_51_02 quarantine test passed.
+- **VC6:** built again from the tip (docker, `-DRTS_DEBUG_CRC_WORD_DUMP=ON`)
+  and run under Wine. All 16 replays have the pinned CRC at 7849 of 7849
+  checks, and the -O2 engines hold the same pins.
+- **Windows text** (base 20b090624, `windows_epp_upstream.py pair`, fresh
+  MinGW trees):
+  - release: 2014 units, all the same;
+  - debug: 1952 the same, 60 that differ only in a dependency's absolute
+    path, and Path.cpp in both games (51b's `__LINE__`, now upstream's).
+- **The NaN trap runs and the v4 checks:** see A and F.
+
+**Not shown**
+- A native save of a v4 map loaded by VC6, and the stand-in address on a
+  real Windows machine (A).
+- The ranked NaN compares of tiers 2-4 in data that reaches them (F); 25
+  functions of tier 2 are unread.
+- The trap's view of W3D-driven games (the W3D matches, LAN games, client
+  tests): they fail under the trap inside Mesa, so only headless games were
+  traced.
+- arm64: nothing was run this batch.
 
 ## What has NOT been verified (be honest about this)
 

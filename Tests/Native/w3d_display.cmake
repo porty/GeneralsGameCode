@@ -73,7 +73,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # (batch 48) Save and load through the menus (w3d_saveload.cpp).
   RTS_W3D_SAVELOAD RTS_W3D_SAVELOAD_SCRIPT RTS_W3D_SAVELOAD_AT RTS_W3D_SAVELOAD_AFTER RTS_W3D_SAVELOAD_LIST RTS_W3D_SAVES LC_ALL
   # (batch 49) The clients of a LAN game (w3d_lan.cpp); lan_net.py sets them for each.
-  RTS_W3D_LAN RTS_W3D_LAN_DELAY RTS_W3D_LAN_SHELLMAP RTS_W3D_USER_DATA RTS_HEADLESS_NETWORK)
+  RTS_W3D_LAN RTS_W3D_LAN_DELAY RTS_W3D_LAN_SHELLMAP RTS_W3D_USER_DATA RTS_HEADLESS_NETWORK
+  # (batch 51c) The trigger areas after a playback (engine_main.cpp, retail_v4_maps.sh).
+  RTS_PRINT_TRIGGER_AREAS)
  function(rts_w3d_test_env test)
   set(mods)
   foreach(var ${rts_w3d_test_vars})

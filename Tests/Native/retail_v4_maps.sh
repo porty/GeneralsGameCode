@@ -17,6 +17,17 @@
 # which must be Data/generals_v4_areas.txt's, area for area: their count, heads
 # and point counts, and where the points read past the end of the file start
 # (batch 51c: the list VC6 makes, with the shadow's misreadEnd).
+# Batch 51d: the areas past the end are kept as one point and its count;
+# after the area lines the engine compares each such area with a copy that has
+# every point ("areas: compact N, checks K, differ D"): what the game asks of
+# an area and its edits must give the same, D = 0.
+#
+# Then each map is saved and loaded natively (retail_saveload.sh: a skirmish
+# of computer players saved at frame 200, loaded in game, from the menu and by
+# a new process, each continuing with the uninterrupted game's CRCs). Such a
+# save does not load in the Windows game, nor a Windows save here: the stack
+# address VC6 reads past the end differs by call path (docs/handoff.md, batch
+# 51d).
 #
 #   retail_v4_maps.sh EXE ROOT [PYTHON]
 #
@@ -72,6 +83,36 @@ for kind in shipped water head; do
 		fail=1
 	else
 		echo "retail_v4_maps.sh: $kind: $(wc -l < "$out/$kind.areas") trigger areas as pinned, points $(sed 's/.* points \([0-9]*\) .*/\1/' "$out/$kind.areas" | tr '\n' ' ')"
+	fi
+	compact=$(grep '^areas: compact ' "$out/$kind.log")
+	if ! echo "$compact" | grep -qE '^areas: compact [1-9][0-9]*, checks [1-9][0-9]*, differ 0$'; then
+		echo "retail_v4_maps.sh: FAIL: $kind: the compact areas against copies with every point: ${compact:-no line}"
+		fail=1
+	else
+		echo "retail_v4_maps.sh: $kind: $compact"
+	fi
+done
+# The save and load of each map (the reader's assertions as above: the shipped
+# map raises one per load of the map, the first run loads it three times).
+for kind in water head shipped; do
+	case $kind in
+	shipped) map='UserData\Maps\NativeV4 Shipped\NativeV4 Shipped.map'
+		set -- --later-assertion "$past=1" skirmish "$map" 400 --save-at 200 --allow-assertion "$past=3" ;;
+	water) map='UserData\Maps\NativeV4 Water\NativeV4 Water.map'
+		set -- skirmish "$map" 400 --save-at 200 ;;
+	head) map='UserData\Maps\NativeV4 Head\NativeV4 Head.map'
+		set -- skirmish "$map" 400 --save-at 200 ;;
+	esac
+	sh "$here/retail_saveload.sh" generals "$exe" "$out/saveload-$kind" --maps "$out/Maps" "$@" > "$out/saveload-$kind.log" 2>&1
+	rc=$?
+	[ $rc -eq 77 ] && exit 77
+	sav=$(ls "$out/saveload-$kind"/run.*/save/run-*/home/*/Save/00000000.sav 2> /dev/null | head -1)
+	if [ $rc -ne 0 ] || ! grep -q '^retail_saveload.sh: PASS' "$out/saveload-$kind.log"; then
+		echo "retail_v4_maps.sh: FAIL: $kind: the save and load (exit $rc, see $out/saveload-$kind.log)"
+		grep -E 'FAIL' "$out/saveload-$kind.log" | head -5
+		fail=1
+	else
+		echo "retail_v4_maps.sh: $kind: saved and loaded, $(wc -c < "$sav") bytes; $(grep '^retail_saveload.sh: PASS' "$out/saveload-$kind.log")"
 	fi
 done
 [ $fail -eq 0 ] && echo "retail_v4_maps.sh: PASS"

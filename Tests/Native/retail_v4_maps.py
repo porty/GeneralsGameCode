@@ -27,7 +27,9 @@ count says, each further one with the stack's word for its ID, river start
 and number of points, every point that word, and no name (batch 51c: the
 shadow makes the same list; Data/generals_v4_areas.txt). A count it cannot
 hold ends the VC6 game while it loads (2^28 points; the shadow refuses a map
-whose areas past the end would hold more than 1 GiB).
+whose arrays of points, as VC6 allocates them, pass 2 GiB, all a 32-bit
+process has). Natively each area past the end is one point and how often it
+repeats (batch 51d), in memory and in a native save.
 Each map is written uncompressed (the game reads both). The replays of
 Tests/Native/Data/generals_v4_*.rep were recorded on these maps by a native
 Generals, computer players only, and their CRC messages are what the VC6

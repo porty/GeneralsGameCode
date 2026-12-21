@@ -22,14 +22,26 @@
 #      batch 46c). A block of a newer version must be skipped, the rest load as
 #      a Windows build's save and run 100 frames.
 #
-#   retail_saveload.sh zh|generals EXE ROOT [--damaged] MODE [ARGS...]
+#   retail_saveload.sh zh|generals EXE ROOT [--damaged] [--maps DIR]
+#                      [--later-assertion TEXT=COUNT] MODE [ARGS...]
+#
+# --maps DIR: the user maps folder of every run (batch 51d: the version-4 maps
+# of retail_v4_maps.sh); --later-assertion: the --allow-assertion of each run
+# after the first (each loads the map once; the first run's own is in ARGS).
 #
 # Skipped (77) without the retail data, as retail.sh is.
 set -u
 game=$1 exe=$2 root=$3
 shift 3
-damaged=0
-[ "${1:-}" = --damaged ] && { damaged=1; shift; }
+damaged=0 maps= later=
+while :; do
+	case "${1:-}" in
+	--damaged) damaged=1; shift ;;
+	--maps) maps=$2; shift 2 ;;
+	--later-assertion) later=$2; shift 2 ;;
+	*) break ;;
+	esac
+done
 here=$(dirname "$0")
 . "$here/retail_guard.sh"
 retail_find_data "$game"
@@ -42,6 +54,8 @@ failed=0
 step() {
 	name=$1
 	shift
+	[ -n "$maps" ] && set -- "$@" --maps "$maps"
+	[ -n "$later" ] && [ "$name" != save ] && set -- "$@" --allow-assertion "$later"
 	sh "$here/retail.sh" "$game" "$exe" "$out/$name" "$@" > "$out/$name.log" 2>&1
 	rc=$?
 	grep -E '^saveload: |^engine: (PASS|FAIL|crash)|runtime error|Sanitizer' "$out/$name.log" | sed "s/^/$name: /"
@@ -83,7 +97,10 @@ if [ $damaged -eq 1 ]; then
 		esac
 		# The whole load refused (loadGame's error), cleanly: the engine exits
 		# with its check failure, not a signal.
-		sh "$here/retail.sh" "$game" "$exe" "$out/damaged-$kind" init --load-save "$out/damaged-$kind.sav" --frames $((at + 100)) > "$out/damaged-$kind.log" 2>&1
+		set -- init --load-save "$out/damaged-$kind.sav" --frames $((at + 100))
+		[ -n "$maps" ] && set -- "$@" --maps "$maps"
+		[ -n "$later" ] && set -- "$@" --allow-assertion "$later"
+		sh "$here/retail.sh" "$game" "$exe" "$out/damaged-$kind" "$@" > "$out/damaged-$kind.log" 2>&1
 		rc=$?
 		grep -E '^saveload: |^NativeSaveState: |^engine: (PASS|FAIL|crash)|runtime error|Sanitizer' "$out/damaged-$kind.log" | sed "s/^/damaged-$kind: /"
 		if [ $rc -ne 1 ] || ! grep -q '^saveload: FAIL: the load in a fresh process: loadGame(.*) returned' "$out/damaged-$kind.log" ||

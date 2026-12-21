@@ -1458,6 +1458,208 @@ std::string syntheticMap(bool full = false, const std::function<void(ChunkWriter
 	return w.file();
 }
 
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+namespace
+{
+/// Batch 51d: an area the misread made past the end of the file keeps its
+/// repeated last point once with a count (PolygonTrigger's m_repeats). Each
+/// such area of the map against a copy with every point made: what the game
+/// asks of an area (the points, their count, validity, radius, center, and
+/// whether points are inside), and the edits (TerrainLogic::setWaterHeight's
+/// heights, a point set, added, inserted, deleted) on both. One line:
+/// "areas: compact N, checks K, differ D" (retail_v4_maps.sh wants D = 0).
+struct AreaCompare
+{
+	long long checks = 0, differ = 0;
+	char first[200] = "";
+	void check(bool same, const char *what, Int area)
+	{
+		++checks;
+		if (!same && differ++ == 0)
+			std::snprintf(first, sizeof(first), "area %d: %s", area, what);
+	}
+};
+
+PolygonTrigger *copyArea(const PolygonTrigger &from, bool expanded)
+{
+	PolygonTrigger *to = newInstance(PolygonTrigger)(16);
+	const Int n = expanded ? from.getNumPoints() : from.getStoredPointsNative();
+	for (Int i = 0; i < n; ++i)
+		to->addPoint(*from.getPoint(i));
+	if (!expanded)
+		to->setRepeatsNative(from.getRepeatsNative());
+	return to;
+}
+
+bool samePoint(const ICoord3D &a, const ICoord3D &b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+void compareAreas(const PolygonTrigger &c, const PolygonTrigger &e, Int area, const char *step, AreaCompare &out)
+{
+	char what[160];
+	std::snprintf(what, sizeof(what), "%s: the number of points", step);
+	out.check(c.getNumPoints() == e.getNumPoints(), what, area);
+	const Int n = e.getNumPoints();
+	bool points = true;
+	for (Int i = -2; i < n + 2 && points; ++i)
+		points = samePoint(*c.getPoint(i), *e.getPoint(i));
+	std::snprintf(what, sizeof(what), "%s: a point", step);
+	out.check(points, what, area);
+	std::snprintf(what, sizeof(what), "%s: isValid", step);
+	out.check(c.isValid() == e.isValid(), what, area);
+	const Real rc = c.getRadius(), re = e.getRadius();
+	std::snprintf(what, sizeof(what), "%s: the radius", step);
+	out.check(std::memcmp(&rc, &re, sizeof(rc)) == 0, what, area);
+	Coord3D cc, ce;
+	c.getCenterPoint(&cc);
+	e.getCenterPoint(&ce);
+	std::snprintf(what, sizeof(what), "%s: the center", step);
+	out.check(std::memcmp(&cc, &ce, sizeof(cc)) == 0, what, area);
+	// Points to test: each stored point and its neighbours, the corners of the
+	// points' box and past them, and points across the box (an LCG).
+	std::vector<ICoord3D> probes;
+	ICoord3D lo = *c.getPoint(0), hi = lo;
+	for (Int i = 0; i < c.getStoredPointsNative() && i < 12; ++i)
+	{
+		const ICoord3D p = *c.getPoint(i);
+		for (int d = 0; d < 5; ++d)
+		{
+			ICoord3D q = p;
+			q.x += d == 1 ? 1 : d == 2 ? -1 : 0;
+			q.y += d == 3 ? 1 : d == 4 ? -1 : 0;
+			probes.push_back(q);
+		}
+	}
+	for (Int i = 0; i < c.getStoredPointsNative(); ++i)
+	{
+		const ICoord3D p = *c.getPoint(i);
+		lo.x = std::min(lo.x, p.x), lo.y = std::min(lo.y, p.y), hi.x = std::max(hi.x, p.x), hi.y = std::max(hi.y, p.y);
+	}
+	for (Int k = 0; k < 4; ++k)
+		for (Int d = -1; d <= 1; ++d)
+		{
+			ICoord3D q = { (k & 1 ? hi.x : lo.x) + d, (k & 2 ? hi.y : lo.y) + d, 0 };
+			probes.push_back(q);
+		}
+	UnsignedInt seed = 0x51D0u + UnsignedInt(area);
+	const long long w = (long long)hi.x - lo.x + 3, h = (long long)hi.y - lo.y + 3;
+	for (int k = 0; k < 24; ++k)
+	{
+		seed = seed * 1103515245u + 12345u;
+		const long long rx = (long long)(seed >> 8) % w;
+		seed = seed * 1103515245u + 12345u;
+		const long long ry = (long long)(seed >> 8) % h;
+		ICoord3D q = { Int(lo.x - 1 + rx), Int(lo.y - 1 + ry), 0 };
+		probes.push_back(q);
+	}
+	bool inside = true;
+	for (ICoord3D &q : probes)
+	{
+		ICoord3D q2 = q;
+		inside = inside && c.pointInTrigger(q) == e.pointInTrigger(q2);
+	}
+	std::snprintf(what, sizeof(what), "%s: pointInTrigger", step);
+	out.check(inside, what, area);
+}
+
+void checkCompactAreas()
+{
+	AreaCompare out;
+	Int index = 0, compact = 0;
+	for (PolygonTrigger *t = PolygonTrigger::getFirstPolygonTrigger(); t; t = t->getNext(), ++index)
+	{
+		if (t->getRepeatsNative() <= 0)
+			continue;
+		++compact;
+		PolygonTrigger *e = copyArea(*t, true);
+		compareAreas(*t, *e, index, "as read", out);
+		deleteInstance(e);
+		// The edits, each on a fresh pair.
+		for (int edit = 0; edit < 7; ++edit)
+		{
+			PolygonTrigger *c = copyArea(*t, false);
+			e = copyArea(*t, true);
+			const Int n = e->getNumPoints();
+			const ICoord3D last = *e->getPoint(n - 1);
+			ICoord3D other = last;
+			other.x += 5;
+			const char *step = "";
+			switch (edit)
+			{
+			case 0:	// TerrainLogic::setWaterHeight's loop, and the shadow's
+				step = "the heights set";
+				c->setAllHeightsNative(77);
+				for (Int i = 0; i < n; ++i)
+				{
+					ICoord3D p = *e->getPoint(i);
+					p.z = 77;
+					e->setPoint(p, i);
+				}
+				break;
+			case 1: step = "the last point set to itself"; c->setPoint(last, n - 1); e->setPoint(last, n - 1); break;
+			case 2:
+			{
+				step = "a repeat set to itself";
+				const Int m = c->getStoredPointsNative() + (n - c->getStoredPointsNative()) / 2;
+				c->setPoint(last, m);
+				e->setPoint(last, m);
+				break;
+			}
+			case 3: step = "a repeat set to another point"; c->setPoint(other, n - 3); e->setPoint(other, n - 3); break;
+			case 4: step = "a point added"; c->addPoint(other); e->addPoint(other); break;
+			case 5: step = "a point inserted"; c->insertPoint(other, 1); e->insertPoint(other, 1); break;
+			case 6: step = "a point deleted"; c->deletePoint(n - 2); e->deletePoint(n - 2); break;
+			}
+			compareAreas(*c, *e, index, step, out);
+			deleteInstance(c);
+			deleteInstance(e);
+		}
+	}
+	std::printf("areas: compact %d, checks %lld, differ %lld%s%s\n", compact, out.checks, out.differ, out.differ ? ", the first: " : "", out.first);
+}
+}
+#endif
+
+/// RTS_PRINT_TRIGGER_AREAS: after a playback, and (batch 51d) when a skirmish
+/// has started (a map without two start positions ends there).
+void printTriggerAreas()
+{
+	// The map's trigger areas (batch 51c, native_retail_generals_v4_maps),
+	// one line each, as the VC6 build's logging overlay of PolygonTrigger.cpp
+	// writes them (docs/handoff.md, batch 51c): the name's bytes, the head,
+	// the first three points, and the last point with the index where the
+	// run of points equal to it starts and the point before that run.
+	Int index = 0;
+	for (PolygonTrigger *t = PolygonTrigger::getFirstPolygonTrigger(); t; t = t->getNext(), ++index)
+	{
+		const AsciiString &name = t->getTriggerName();
+		std::printf("area %d namelen %d name", index, name.getLength());
+		for (Int b = 0; b < name.getLength() && b < 12; ++b)
+			std::printf(" %02X", (unsigned char)name.str()[b]);
+		std::printf(" id 0x%08X water %d river %d riverStart 0x%08X points %d", (unsigned)t->getID(), t->isWaterArea() ? 1 : 0,
+			t->isRiver() ? 1 : 0, (unsigned)t->getRiverStart(), t->getNumPoints());
+		const Int n = t->getNumPoints();
+		for (Int q = 0; q < n && q < 3; ++q)
+			std::printf(" p%d=(%d,%d,%d)", q, t->getPoint(q)->x, t->getPoint(q)->y, t->getPoint(q)->z);
+		if (n > 0)
+		{
+			const ICoord3D last = *t->getPoint(n - 1);
+			Int from = n - 1;
+			while (from > 0 && t->getPoint(from - 1)->x == last.x && t->getPoint(from - 1)->y == last.y && t->getPoint(from - 1)->z == last.z)
+				--from;
+			std::printf(" last=(0x%08X,0x%08X,0x%08X) from %d", (unsigned)last.x, (unsigned)last.y, (unsigned)last.z, from);
+			if (from > 0)
+			{
+				const ICoord3D *before = t->getPoint(from - 1);
+				std::printf(" before=(0x%08X,0x%08X,0x%08X)", (unsigned)before->x, (unsigned)before->y, (unsigned)before->z);
+			}
+		}
+		std::printf("\n");
+	}
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+	checkCompactAreas();
+#endif
+}
+
 #if defined(RTS_NATIVE_W3D_CLIENT)
 // The W3D client's driver runs retail data only (the synthetic map's checks
 // read the headless model bones).
@@ -2416,40 +2618,7 @@ int playReplay(const AsciiString &file, UnsignedInt frameLimit)
 	if (s_assertionsAfterMismatch != 0)
 		std::printf("replay: %d assertion(s) after the mismatch\n", s_assertionsAfterMismatch);
 	if (std::getenv("RTS_PRINT_TRIGGER_AREAS"))
-	{
-		// The map's trigger areas (batch 51c, native_retail_generals_v4_maps),
-		// one line each, as the VC6 build's logging overlay of PolygonTrigger.cpp
-		// writes them (docs/handoff.md, batch 51c): the name's bytes, the head,
-		// the first three points, and the last point with the index where the
-		// run of points equal to it starts and the point before that run.
-		Int index = 0;
-		for (PolygonTrigger *t = PolygonTrigger::getFirstPolygonTrigger(); t; t = t->getNext(), ++index)
-		{
-			const AsciiString &name = t->getTriggerName();
-			std::printf("area %d namelen %d name", index, name.getLength());
-			for (Int b = 0; b < name.getLength() && b < 12; ++b)
-				std::printf(" %02X", (unsigned char)name.str()[b]);
-			std::printf(" id 0x%08X water %d river %d riverStart 0x%08X points %d", (unsigned)t->getID(), t->isWaterArea() ? 1 : 0,
-				t->isRiver() ? 1 : 0, (unsigned)t->getRiverStart(), t->getNumPoints());
-			const Int n = t->getNumPoints();
-			for (Int q = 0; q < n && q < 3; ++q)
-				std::printf(" p%d=(%d,%d,%d)", q, t->getPoint(q)->x, t->getPoint(q)->y, t->getPoint(q)->z);
-			if (n > 0)
-			{
-				const ICoord3D last = *t->getPoint(n - 1);
-				Int from = n - 1;
-				while (from > 0 && t->getPoint(from - 1)->x == last.x && t->getPoint(from - 1)->y == last.y && t->getPoint(from - 1)->z == last.z)
-					--from;
-				std::printf(" last=(0x%08X,0x%08X,0x%08X) from %d", (unsigned)last.x, (unsigned)last.y, (unsigned)last.z, from);
-				if (from > 0)
-				{
-					const ICoord3D *before = t->getPoint(from - 1);
-					std::printf(" before=(0x%08X,0x%08X,0x%08X)", (unsigned)before->x, (unsigned)before->y, (unsigned)before->z);
-				}
-			}
-			std::printf("\n");
-		}
-	}
+		printTriggerAreas();
 	if (s_dumpObjectsAt >= 0 && !dumpedObjects)
 	{
 		std::printf("replay: FAIL: --dump-objects-at %d: the playback ended after logic frame %d; nothing dumped\n",
@@ -3730,7 +3899,11 @@ int main(int argc, char **argv)
 		if (!skirmish.empty())
 		{
 			if (TheGameLogic->isInGame() && TheGameLogic->getGameMode() == GAME_SKIRMISH)
+			{
+				if (!skirmishStarted && std::getenv("RTS_PRINT_TRIGGER_AREAS"))
+					printTriggerAreas();
 				skirmishStarted = true;
+			}
 			else if (skirmishStarted)
 			{
 				skirmishEnded = logicFrame;

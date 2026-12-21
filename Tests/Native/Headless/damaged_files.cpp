@@ -45,6 +45,7 @@
 #include "GameNetwork/GameInfo.h"
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -2453,6 +2454,28 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		set32(save, at, get32(save, at) + 1);
 		return save;
 	};
+	// The native block's name with N of its bytes changed (batch 51b: from 4 on,
+	// the name is no longer "nearly" the block's, and only its contents tell).
+	const auto flipped = [&](int n)
+	{
+		return [&, n](std::string save)
+		{
+			const size_t at = nativeName(save);
+			for (int i = 0; i < n; ++i)
+				save[at + 1 + 2 * i] ^= 0x10;
+			return save;
+		};
+	};
+	const auto renamed = [&](char (*to)(char))
+	{
+		return [&, to](std::string save)
+		{
+			const size_t at = nativeName(save);
+			for (size_t i = 0; i < name.size(); ++i)
+				save[at + i] = to(save[at + i]);
+			return save;
+		};
+	};
 	struct Named
 	{
 		const char *what;
@@ -2470,6 +2493,13 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		{ "the native block's name's length 0", false, false, [&](std::string save) { save[nativeName(save) - 1] = 0; return save; } },
 		{ "the native block's size damaged", false, false, [&](std::string save) { save[nativeName(save) + name.size() + 2] ^= 0x10; return save; } },
 		{ "the native block's size damaged after a wrong size", false, false, [&](std::string save) { save[nativeName(save) + name.size() + 2] ^= 0x10; return sizeBefore(save); } },
+		{ "the native block's size one more", false, false, [&](std::string save) { const size_t at = nativeName(save) + name.size(); set32(save, at, get32(save, at) + 1); return save; } },
+		{ "the native block's name, 3 bytes changed", false, false, flipped(3) },
+		{ "the native block's name, 4 bytes changed", false, false, flipped(4) },
+		{ "the native block's name, 8 bytes changed", false, false, flipped(8) },
+		{ "the native block's name, 4 bytes changed, after a wrong size", false, false, [&](std::string save) { return sizeBefore(flipped(4)(save)); } },
+		{ "the native block's name zeroed", false, false, renamed([](char) { return '\0'; }) },
+		{ "the native block's name in lower case", false, false, renamed([](char c) { return char(std::tolower((unsigned char)c)); }) },
 	};
 	for (const Named &named : cases)
 	{

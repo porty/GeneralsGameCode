@@ -506,14 +506,47 @@ namespace
 		return changed <= 3;
 	}
 
+	// Whether the block header at AT names one of the blocks a Windows build
+	// writes (GameState.cpp's SNAPSHOT_SAVELOAD list, the same in both games).
+	Bool isWindowsBlockName( const std::vector< UnsignedByte > &bytes, size_t at )
+	{
+		static const char *const kNames[] = { "CHUNK_GameState", "CHUNK_Campaign", "CHUNK_GameStateMap", "CHUNK_TerrainLogic",
+			"CHUNK_TeamFactory", "CHUNK_Players", "CHUNK_GameLogic", "CHUNK_Radar", "CHUNK_ScriptEngine", "CHUNK_SidesList",
+			"CHUNK_TacticalView", "CHUNK_GameClient", "CHUNK_InGameUI", "CHUNK_Partition", "CHUNK_ParticleSystem",
+			"CHUNK_TerrainVisual", "CHUNK_GhostObject" };
+		const size_t length = bytes[ at ];
+		for( size_t i = 0; i < sizeof( kNames ) / sizeof( kNames[ 0 ] ); ++i )
+			if( strlen( kNames[ i ] ) == length && at + 1 + length <= bytes.size() && memcmp( &bytes[ at + 1 ], kNames[ i ], length ) == 0 )
+				return TRUE;
+		return FALSE;
+	}
+
+	// Whether the SIZE bytes at DATA are a native block's: a version from 2 on
+	// (the first with a checksum), a side channel size, and the checksum of
+	// the contents after the version byte as its last four bytes.
+	Bool isNativeContents( const std::vector< UnsignedByte > &bytes, size_t data, Int size )
+	{
+		if( size < 1 + 2 * (Int)sizeof( UnsignedInt ) || bytes[ data ] < 2 )
+			return FALSE;
+		const size_t end = data + size;
+		const std::vector< UnsignedByte > contents( bytes.begin() + data + 1, bytes.begin() + end - sizeof( UnsignedInt ) );
+		UnsignedInt saved = 0;
+		memcpy( &saved, &bytes[ end - sizeof( saved ) ], sizeof( saved ) );
+		return contentsChecksum( bytes[ data ], contents ) == saved;
+	}
+
 	// Whether FILE has a damaged native block that its chain of blocks (each a
 	// name after its length, a size and that many bytes; "SG_EOF" ends the file)
 	// does not lead to. The name alone says nothing (batch 49b): any text of a
 	// save may be it, a map's folder or a script's name in a Windows build's
 	// save, too, so it counts only where a block's header is:
 	//  - where the chain is at (a damaged name, or size), or
+	//  - where the chain is at a block whose name no Windows build writes and
+	//    whose contents end with their checksum (a name damaged in 4 or more
+	//    bytes, which isBlockName does not see; batch 51b), or
 	//  - in a file whose chain is broken, where the block, the file's last, would
-	//    end at the file's end: by its size, or by the checksum of its contents.
+	//    end at the file's end: by its size, or by the checksum of its contents;
+	//    with a name damaged in 4 or more bytes, by both (batch 51b).
 	Bool hasLostBlock( FILE *file )
 	{
 		const size_t length = strlen( kNativeBlock );
@@ -540,17 +573,28 @@ namespace
 				memcpy( &size, &bytes[ data - sizeof( size ) ], sizeof( size ) );
 			if( size < 0 || (size_t)size > bytes.size() - data )
 				break;
+			if( !isWindowsBlockName( bytes, at ) && isNativeContents( bytes, data, size ) )
+				return TRUE;	// its name damaged in more bytes than isBlockName allows (batch 51b)
 			at = data + size;
 		}
 		if( !ended )
 			return FALSE;	// cut short, or its end overwritten: the load fails at its end
 		for( size_t at = 1; at + length + sizeof( Int ) <= end; ++at )
 		{
-			if( !isBlockName( bytes, at ) )
+			const Bool named = isBlockName( bytes, at );
+			if( !named && ( bytes[ at - 1 ] != length || isWindowsBlockName( bytes, at - 1 ) ) )
 				continue;
 			const size_t data = at + length + sizeof( Int );
 			Int size = -1;
 			memcpy( &size, &bytes[ data - sizeof( size ) ], sizeof( size ) );
+			if( !named )
+			{
+				// A name of the native block's length damaged in 4 or more bytes: its
+				// size and its contents' checksum both reach the file's end (batch 51b).
+				if( size >= 0 && (size_t)size == end - data && isNativeContents( bytes, data, size ) )
+					return TRUE;
+				continue;
+			}
 			if( size >= 0 && (size_t)size == end - data )
 				return TRUE;
 			if( end - data > sizeof( UnsignedInt ) )

@@ -56,7 +56,8 @@ below 2^-126, of which the x87 keeps 24 bits (tilts that decay: "tiny");
 and batch 51b's: compares that meet a NaN in play, which VC6 tests by C0 or
 C3 alone (true when unordered): the six locomotors' force clamp, the lift's
 brake distance, a rectangle's "point inside" (vc6_exec runs VC6's code on the
-same inputs);
+same inputs); and batch 51c's of that kind: the tracked and wheeled
+locomotors' braking compares and every locomotor's "speedDelta != 0";
 
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
@@ -867,6 +868,41 @@ SITES += [
          # only states the game's code can reach from a NaN point)
          'in[0] = nanOr(uni(0.0f, 40.0f)); in[1] = in[0] != in[0] ? ((rnd() & 1) ? fl(0xffc00000u) : fl(0x7fc00000u)) : uni(0.0f, 40.0f); '
          'in[2] = nanOr(uni(0.0f, 40.0f)); in[3] = nanOr(uni(0.0f, 40.0f));'),
+]
+
+# Batch 51c's: the tracked and wheeled locomotors' braking compares (a NaN
+# slowDownDist, 0/0 for a unit with Braking 0 at speed 0) and every
+# locomotor's "speedDelta != 0" (C3 alone). The inputs (onPathDistToGoal,
+# slowDownDist), (effectiveSlowDownDist) or (speedDelta): a NaN or a number,
+# the numbers often on the compare's edge; the result 1 when the code enters
+# the statement, -1 when not (vc6_exec reads VC6's branch from the status
+# word). The stop's VC6 run starts after "onPathDistToGoal > 10", so its
+# distance is a number above 10.
+BRAKE_PRE = 'Real onPathDistToGoal = in[0], slowDownDist = in[1]; float r = -1.0f;'
+BRAKE_TYPES = '#define getFlag(x) false\n#define PATHFIND_CELL_SIZE_F 10.0f\n#define PATHFIND_CELL_SIZE 10u\n'
+BRAKE_TAIL = '#undef getFlag\n#undef PATHFIND_CELL_SIZE_F\n#undef PATHFIND_CELL_SIZE\n'
+SITES += [
+    near('locomotor-brake-start-nan', LOCO, 'goalSpeed = actualSpeed*0.6f;', 2, 2, 2, 1, BRAKE_PRE, 'r = 1.0f; } out[0] = r;',
+         'in[0] = nanOr(uni(0.0f, 400.0f)); in[1] = nanOr((rnd() & 256) ? in[0] : uni(0.0f, 400.0f));', types=BRAKE_TYPES, tail=BRAKE_TAIL),
+] + [
+    near('locomotor-brake-stop-nan', LOCO, 'm_brakingFactor = 1.1f;', skip, 2, 2, 1, BRAKE_PRE, 'r = 1.0f; } out[0] = r;',
+         'in[0] = uni(10.5f, 400.0f); in[1] = nanOr((rnd() & 256) ? in[0] * 0.5f : uni(0.0f, 300.0f));', types=BRAKE_TYPES, tail=BRAKE_TAIL,
+         key='locomotor-brake-stop-nan ' + which, nth=nth)
+    for nth, which, skip in ((0, 'treads', 2), (1, 'wheels', 3))
+] + [
+    near('locomotor-brake-half-nan', LOCO, 'if (goalSpeed<0.0f) goalSpeed= 0.0f;', 0, 1, 2, 1, BRAKE_PRE + ' if (false) {', 'r = 1.0f; } out[0] = r;',
+         'in[0] = nanOr(uni(0.0f, 400.0f)); in[1] = nanOr((rnd() & 256) ? in[0] * 0.75f : uni(0.0f, 300.0f));', types=BRAKE_TYPES, tail=BRAKE_TAIL,
+         key='locomotor-brake-half-nan ' + which, nth=nth)
+    for nth, which in enumerate(('treads', 'wheels'))
+] + [
+    near('locomotor-wheels-slowdown-floor-nan', LOCO, 'Real effectiveSlowDownDist = slowDownDist;', 0, 1, 1, 1,
+         'Real effectiveSlowDownDist = in[0]; float r = -1.0f;', 'r = 1.0f; } out[0] = r;',
+         'in[0] = nanOr((rnd() & 256) ? 10.0f : uni(0.0f, 30.0f));', types=BRAKE_TYPES, tail=BRAKE_TAIL),
+] + [
+    near('locomotor-speed-delta-nan', LOCO, 'Real speedDelta = goalSpeed - actualSpeed;', skip, 2, 1, 1, 'Real speedDelta = in[0]; float r = -1.0f;',
+         'r = 1.0f; } out[0] = r;', 'in[0] = nanOr((rnd() & 256) ? ((rnd() & 512) ? -0.0f : 0.0f) : uni(-5.0f, 5.0f));',
+         key='locomotor-speed-delta-nan ' + which, nth=nth)
+    for nth, which, skip in ((0, 'treads', 0), (1, 'wheels', 3), (2, 'legs', 0), (3, 'climb', 3), (4, 'other', 0))
 ]
 
 # The other ways to sum the same terms (batch 47b, from the review of batch 47:

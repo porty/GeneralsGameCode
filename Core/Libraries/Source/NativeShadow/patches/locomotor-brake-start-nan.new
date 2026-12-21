@@ -1,0 +1,1 @@
+if (!(onPathDistToGoal >= slowDownDist) && !getFlag(IS_BRAKING) && !getFlag(NO_SLOW_DOWN_AS_APPROACHING_DEST)) // native shadow (batch 51c): VC6 tests C0 alone (fcomp; mov ecx,1; fnstsw ax; test cl,ah), so a NaN slowDownDist starts the braking

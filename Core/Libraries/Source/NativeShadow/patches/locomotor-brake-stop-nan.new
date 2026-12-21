@@ -1,0 +1,1 @@
+!(onPathDistToGoal <= 2.0*slowDownDist)) // native shadow (batch 51c): VC6 tests C0 alone (fcompp; test ah,1), so a NaN slowDownDist (0/0: Braking 0 at speed 0) ends the braking

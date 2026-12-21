@@ -1694,7 +1694,12 @@ endforeach()
 # on its goal (slowDownDist = onPathDistToGoal = 0), so the braking force is
 # NaN; VC6 clamps it to the force needed, native let the NaN through to the
 # physics, which drops it (Zero Hour 00-03-45, Generals 15-00-59). And the
-# lift's brake distance, of the same form.
+# lift's brake distance, of the same form. Batch 51c: the tracked and wheeled
+# locomotors' braking, whose slowDownDist is 0/0 when a unit with Braking 0
+# (none in the retail INIs; a mod's) stands still: VC6 starts the braking
+# (treads), takes the floor of the distance (wheels), ends the braking at a
+# distance and brakes by half near it; and every locomotor's "speedDelta !=
+# 0" (C3: a NaN delta applies no force in VC6).
 # testRotatedPointsAgainstRect's "point inside the rectangle": a sphere whose
 # centre is just within its radius below or above a box or cylinder is cut
 # to a circle of radius sqrt(r*r - d*d), and r*r - d*d can round below 0 (in
@@ -1705,6 +1710,11 @@ endforeach()
 foreach(game zh generals)
  rts_shadow_patch(${game}_object Locomotor.cpp 6 locomotor-force-clamp-nan)
  rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-lift-brake-nan)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-brake-start-nan)
+ rts_shadow_patch(${game}_object Locomotor.cpp 2 locomotor-brake-stop-nan)
+ rts_shadow_patch(${game}_object Locomotor.cpp 2 locomotor-brake-half-nan)
+ rts_shadow_patch(${game}_object Locomotor.cpp 1 locomotor-wheels-slowdown-floor-nan)
+ rts_shadow_patch(${game}_object Locomotor.cpp 5 locomotor-speed-delta-nan)
  rts_shadow_patch(${game}_object PartitionManager.cpp 1 partition-rect-points-nan)
 endforeach()
 

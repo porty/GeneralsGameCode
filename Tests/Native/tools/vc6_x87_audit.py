@@ -245,31 +245,57 @@ def scan(obj, ffilter=None):
                 if isinstance(y, tuple): walk(y, x[0] != '+' , d + 1)
         walk(e, True)
     fcmp = [None]  # the last x87 compare: (offset, text), then its status word's mask
+    rconst = {}  # byte registers' constants as the sweep sees them (mov bl, 1 / mov ebx, 0x41; batch 51c)
+    BYTE_REGS = {'eax': 'al', 'ebx': 'bl', 'ecx': 'cl', 'edx': 'dl', 'ax': 'al', 'bx': 'bl', 'cx': 'cl', 'dx': 'dl',
+                 'al': 'al', 'bl': 'bl', 'cl': 'cl', 'dl': 'dl', 'ah': 'ah', 'bh': 'bh', 'ch': 'ch', 'dh': 'dh'}
     for kind, a, b, relocs in lines:
         if kind == 'func':
             if a.startswith('$'): continue
-            func = a; st = []; mem = {}; espd[0] = 0; regs.clear(); pushes[0] = 0; fcmp[0] = None
+            func = a; st = []; mem = {}; espd[0] = 0; regs.clear(); pushes[0] = 0; fcmp[0] = None; rconst.clear()
             continue
         if ffilter and (func is None or ffilter not in func): continue
         off = a; ins, args = b
         ops = [x.strip() for x in args.split(',')] if args else []
+        if ins == 'call':
+            for r in ('al', 'cl', 'dl', 'ah', 'ch', 'dh'): rconst.pop(r, None)
+        elif ops and ins not in ('test', 'cmp', 'push') and not ins.startswith('j') and not ins.startswith('f') and ops[0] in BYTE_REGS:
+            low = BYTE_REGS[ops[0]]
+            kills = (low, low[0] + 'h') if ops[0].startswith('e') or len(ops[0]) == 2 and ops[0][1] == 'x' else (low,)
+            for r in kills: rconst.pop(r, None)
+            if ins == 'mov' and len(ops) == 2 and re.match(r'^(0x)?[0-9a-f]+$', ops[1]):
+                rconst[low] = int(ops[1], 16) & 0xff
         if fcmp[0] is not None:
-            # fnstsw ax; test ah, MASK; jcc (an fstp st(0) may come between)
+            # fnstsw ax; test ah, MASK; jcc (an fstp st(0) may come between). Batch 51c: so
+            # may other instructions that leave ax and the x87 alone (VC6 schedules a mov, a
+            # test of another register and its jcc there), and the mask may be a byte
+            # register's constant (mov ecx, 1; ...; test cl, ah).
             c = fcmp[0]
-            if ins == 'fnstsw': c['sw'] = True
-            elif ins == 'test' and c.get('sw') and ops and ops[0] == 'ah':
-                try: c['mask'] = int(ops[1], 16)
-                except ValueError: c['mask'] = None
+            def byte_const(r):
+                return rconst.get(r)
+            if ins == 'fnstsw' and ops and ops[0] == 'ax':
+                c['sw'] = True
+            elif ins == 'test' and c.get('sw') and len(ops) == 2 and 'ah' in ops and 'mask' not in c:
+                other = ops[1] if ops[0] == 'ah' else ops[0]
+                try: c['mask'] = int(other, 16)
+                except ValueError: c['mask'] = byte_const(other)
             elif ins.startswith('j') and 'mask' in c:
                 m = c['mask']
                 k = {0x1: 'nan-c0', 0x40: 'nan-c3', 0x41: 'nan-c0c3'}.get(m, 'nan-mask%s' % (hex(m) if m is not None else '?'))
                 report(k, c['off'], '%s; test ah,%#x; %s (a NaN %s)' % (c['text'], m or 0, ins, 'jumps' if ins == 'jne' else 'falls through' if ins == 'je' else '?'))
                 fcmp[0] = None
-            elif not (ins == 'fstp' and ops == ['st(0)']) and ins not in ('fnstsw', 'test'):
+            elif ins.startswith('j') and 'mask' not in c and ins != 'jmp':
+                pass  # a jump on another test's flags (test bl, bl; fnstsw ax; je): the status word waits
+            elif (ins == 'fstp' and ops == ['st(0)']) or ins == 'fnstsw':
+                pass
+            elif not ins.startswith('f') and ins not in ('call', 'jmp', 'ret', 'sahf', 'lahf') and not (ops and re.match(r'^(e?ax|ah|al)$', ops[0])):
+                pass  # leaves the status word (and ah) as it is
+            else:
                 if 'mask' in c:  # the mask used without a jump (a set of flags kept): listed as such
                     m = c['mask']
                     k = {0x1: 'nan-c0', 0x40: 'nan-c3', 0x41: 'nan-c0c3'}.get(m, 'nan-mask%s' % (hex(m) if m is not None else '?'))
                     report(k, c['off'], '%s; test ah,%#x; then %s %s' % (c['text'], m or 0, ins, args))
+                elif c.get('sw'):  # the status word kept some other way (sahf, a store of ax): unread
+                    report('nan-mask?', c['off'], '%s; fnstsw ax; then %s %s' % (c['text'], ins, args))
                 fcmp[0] = None
         if cdecl_fix[0] is not None:
             if ins == 'add' and ops and ops[0] == 'esp':

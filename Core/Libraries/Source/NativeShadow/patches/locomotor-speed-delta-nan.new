@@ -1,0 +1,1 @@
+if (speedDelta < 0.0f || speedDelta > 0.0f) // native shadow (batch 51c): VC6 tests C3 alone (fcomp; test ah,0x40; jne), set when unordered, so a NaN delta is no delta

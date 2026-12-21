@@ -649,6 +649,44 @@ def _(v, g):  # one turn of the loop: (ptx_new, pty_new, major, minor), as the p
                 at(P1, v[0], v[1]) + at(P2, 0, 0) + [(SP + 0x1c, ONE), (SP + 0xc, v[2]), (SP + 0x10, v[3]), (OBJ, 0)] + at(OBJ + 16, 0, 0),
                 st=[0], out=[OBJ])]
 
+# Batch 51c: the tracked and wheeled locomotors' braking compares and every
+# locomotor's "speedDelta != 0". Each run ends at the compare's jump, and its
+# eax (fnstsw ax) gives VC6's branch: 1 when it enters the statement, -1 when
+# not. The jump tests C0 (ah & 1, je past the statement) for the braking
+# compares and C3 (ah & 0x40, jne past it) for the speed delta. The treads keep
+# onPathDistToGoal at esp+0x40 and slowDownDist at esp+0x34; the wheels at
+# esp+0x74 and esp+0x20 (effectiveSlowDownDist there too); the speed delta is
+# st0 at its fcomp.
+MINUS_ONE = bits(-1.0)
+
+
+def branch(start, end, mask, enters_when_set, mem=(), st=()):
+    return [Run(start, end, dict(esp=SP), list(mem), st=list(st), out=['eax']),
+            lambda prev: [ONE if (((prev[0] >> 8) & mask) != 0) == enters_when_set else MINUS_ONE]]
+
+
+for _name, _func, _start, _end, _on, _slow in (
+        ('locomotor-brake-start-nan', 'Treads', 0x1d0, 0x1e5, 0x40, 0x34),  # fcomp; mov ecx,1; fnstsw ax; test cl,ah
+        ('locomotor-brake-stop-nan treads', 'Treads', 0x215, 0x226, 0x40, 0x34),
+        ('locomotor-brake-stop-nan wheels', 'Wheels', 0x520, 0x531, 0x74, 0x20),
+        ('locomotor-brake-half-nan treads', 'Treads', 0x2ad, 0x2c0, 0x40, 0x34),
+        ('locomotor-brake-half-nan wheels', 'Wheels', 0x61a, 0x62d, 0x74, 0x20)):
+    @site(_name, 'Locomotor.cpp', '?moveTowardsPosition%s@' % _func)
+    def _(v, g, start=_start, end=_end, on=_on, slow=_slow):  # (onPathDistToGoal, slowDownDist)
+        return branch(start, end, 1, True, [(SP + on, v[0]), (SP + slow, v[1])])
+
+
+@site('locomotor-wheels-slowdown-floor-nan', 'Locomotor.cpp', '?moveTowardsPositionWheels@')
+def _(v, g):  # fld; fcomp 10; mov [esp+0x34],eax; fnstsw ax; test ah,1
+    return branch(0x342, 0x355, 1, True, [(SP + 0x20, v[0])])
+
+
+for _which, _func, _at in (('treads', 'Treads', 0x2fb), ('wheels', 'Wheels', 0x72e), ('legs', 'Legs', 0x2c8),
+                           ('climb', 'Climb', 0x3c7), ('other', 'Other', 0x2ad)):
+    @site('locomotor-speed-delta-nan ' + _which, 'Locomotor.cpp', '?moveTowardsPosition%s@' % _func)
+    def _(v, g, at=_at):  # fcomp 0; fnstsw ax; test ah,0x40; jne past the statement
+        return branch(at, at + 0xb, 0x40, False, st=[v[0]])
+
 GAME_DIRS = {'zh': 'GeneralsMD/Code/GameEngine', 'generals': 'Generals/Code/GameEngine', 'core': 'GeneralsMD/Code/GameEngine'}
 
 
@@ -661,6 +699,17 @@ HASHES = {(name, game): code for name, codes in {
     'locomotor-force-clamp-nan other': {'b0741adbe86694d9': 'zh', '9d9925bd3160174b': 'generals'},
     'locomotor-force-clamp-nan hover': {'d404a4ef2237e69e': 'zh', 'aedff628c8482d06': 'generals'},
     'locomotor-lift-brake-nan': {'ce2843608ab92860': 'zh', 'e20c94bc8b27a805': 'generals'},
+    'locomotor-brake-start-nan': {'6ba224549edbbef3': 'zh', 'a4cab2faa36b1827': 'generals'},
+    'locomotor-brake-stop-nan treads': {'6ba224549edbbef3': 'zh', 'a4cab2faa36b1827': 'generals'},
+    'locomotor-brake-stop-nan wheels': {'a8085cc964a3d48c': 'zh', '3dfd0e7dcfe52862': 'generals'},
+    'locomotor-brake-half-nan treads': {'6ba224549edbbef3': 'zh', 'a4cab2faa36b1827': 'generals'},
+    'locomotor-brake-half-nan wheels': {'a8085cc964a3d48c': 'zh', '3dfd0e7dcfe52862': 'generals'},
+    'locomotor-wheels-slowdown-floor-nan': {'a8085cc964a3d48c': 'zh', '3dfd0e7dcfe52862': 'generals'},
+    'locomotor-speed-delta-nan treads': {'6ba224549edbbef3': 'zh', 'a4cab2faa36b1827': 'generals'},
+    'locomotor-speed-delta-nan wheels': {'a8085cc964a3d48c': 'zh', '3dfd0e7dcfe52862': 'generals'},
+    'locomotor-speed-delta-nan legs': {'8a8bbbccadd2ef75': 'zh', 'bc2b7a77aa71b2cf': 'generals'},
+    'locomotor-speed-delta-nan climb': {'5ddbcf6a11483d3f': 'zh', 'ab6bcb1a12e35009': 'generals'},
+    'locomotor-speed-delta-nan other': {'b0741adbe86694d9': 'zh', '9d9925bd3160174b': 'generals'},
     'partition-rect-points-nan': {'323095141b338d15': 'zh generals'},
     'physics-ypr-damping-round': {'927fffc0ea7296c6': 'zh generals'},
     'partition-center3d-zyx': {'01b0fc70c5871200': 'zh generals'},

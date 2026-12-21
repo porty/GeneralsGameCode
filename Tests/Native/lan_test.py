@@ -519,10 +519,17 @@ def games(test):
     a.click('ControlBar.wnd:ButtonPlaceBeacon')
     a.do('clickat', 170, 330)
     check(soon(lambda: a.do('objects', 'Beacon')), 'alpha places a beacon')
-    a.do('clickat', 170, 330)
-    check(soon(lambda: a.window('ControlBar.wnd:EditBeaconText')['enabled']), 'a click selects the beacon: its text field')
-    a.do('append', 'ControlBar.wnd:EditBeaconText', 'Сюда é')
-    a.do('key', 'Return')
+    # Any refresh of the control bar wipes the beacon's text field (upstream's
+    # ControlBarBeacon.cpp, from ControlBar::update): the text is typed and
+    # Return pressed in one frame ('enter'), and the beacon selected and the
+    # text entered again while its caption is not alpha's (batch 51d).
+    for attempt in range(5):
+        a.do('clickat', 170, 330)
+        check(soon(lambda: a.window('ControlBar.wnd:EditBeaconText')['enabled']), 'a click selects the beacon: its text field')
+        a.do('enter', 'ControlBar.wnd:EditBeaconText', 'Сюда é')
+        if soon(lambda: [o['caption'] for o in a.do('objects', 'Beacon')] == ['Сюда é'], 10):
+            break
+        print('lan_test: the beacon text did not arrive (attempt %d): %s' % (attempt + 1, a.do('objects', 'Beacon')), flush=True)
     for p, hidden in ((a, False), (b, False), (c, True)):
         check(soon(lambda: [(o['hidden'], o['caption']) for o in p.do('objects', 'Beacon')] == [(hidden, 'Сюда é')]), '%s %s the beacon and its text (%s)' % (
             p.label, 'does not see' if hidden else 'sees', p.do('objects', 'Beacon')))

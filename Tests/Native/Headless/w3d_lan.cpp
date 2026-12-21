@@ -66,6 +66,8 @@
 #include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/ObjectIter.h"
+#include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/VictoryConditions.h"
 #include "GameNetwork/GameInfo.h"
@@ -501,7 +503,13 @@ std::string pickCombo(const std::string &name, Int index)
 	return clickRow(list, name + "'s list", index);
 }
 
-std::string typeInto(const std::string &name, const std::string &text, bool clear)
+/// Types TEXT into the text field NAME (CLEAR: what it holds first removed).
+/// ENTER (batch 51d): Return pressed in the same frame as the text arrives.
+/// The beacon's text field is wiped by any refresh of the control bar
+/// (ControlBarBeacon.cpp's populateBeaconContext, from ControlBar::update),
+/// upstream's behaviour: between a frame that types and a later one that
+/// presses Return the typed text can be gone.
+std::string typeInto(const std::string &name, const std::string &text, bool clear, bool enter = false)
 {
 	GameWindow *entry = windowNamed(name);
 	if (entry && BitIsSet(entry->winGetStyle(), GWS_COMBO_BOX))	// its edit box
@@ -532,7 +540,15 @@ std::string typeInto(const std::string &name, const std::string &text, bool clea
 	e.text.windowID = windowId();
 	e.text.text = s_typed.c_str();
 	SDL_PushEvent(&e);
-	frames(4);
+	if (enter)
+	{
+		pushKey(SDL_SCANCODE_RETURN, true);	// the same frame's events, in order
+		frames(2);
+		pushKey(SDL_SCANCODE_RETURN, false);
+		frames(2);
+	}
+	else
+		frames(4);
 	return std::string();
 }
 
@@ -718,6 +734,32 @@ void sendSelection(const std::vector<Object *> &objects)
 		m->appendObjectIDArgument(o->getID());
 }
 
+/// Whether an inert object (a radiation field, a beacon, a projectile
+/// stream) is where WHAT would stand at AT, or among the structures near it
+/// that BuildAssistant::isLocationClearOfObjects looks at (batch 51d). That
+/// function asks isRemovableForConstruction of each object before it skips
+/// the inert ones, and isRemovableForConstruction's debug check
+/// (BuildAssistant.cpp, "should not have gotten here.") fires for an inert
+/// one: upstream's order, which a player placing a building over a radiation
+/// field meets too. The bot places nowhere near one.
+bool inertInTheWay(const Coord3D &at, const ThingTemplate *what, Real angle)
+{
+	ObjectIterator *iter = ThePartitionManager->iteratePotentialCollisions(&at, what->getTemplateGeometryInfo(), angle);
+	MemoryPoolObjectHolder hold(iter);
+	for (Object *them = iter->first(); them; them = iter->next())
+		if (them->isKindOf(KINDOF_INERT))
+			return true;
+	const Real range = 2 * (what->getTemplateGeometryInfo().getMajorRadius() + what->getTemplateGeometryInfo().getMinorRadius());
+	PartitionFilterAcceptByKindOf structures(MAKE_KINDOF_MASK(KINDOF_STRUCTURE), KINDOFMASK_NONE);
+	PartitionFilter *filters[] = { &structures, nullptr };
+	ObjectIterator *near = ThePartitionManager->iterateObjectsInRange(&at, range, FROM_BOUNDINGSPHERE_2D, filters);
+	MemoryPoolObjectHolder holdNear(near);
+	for (Object *them = near->first(); them; them = near->next())
+		if (them->isKindOf(KINDOF_INERT))
+			return true;
+	return false;
+}
+
 Coord3D pointNear(const Coord3D &c, double radius)
 {
 	Region3D extent;
@@ -900,6 +942,8 @@ void botOrder()
 		{
 			const Coord3D at = pointNear(home, 500);
 			const Real angle = what->getPlacementViewAngle();
+			if (inertInTheWay(at, what, angle))
+				continue;
 			if (TheBuildAssistant->isLocationLegalToBuild(&at, what, angle, BuildAssistant::USE_QUICK_PATHFIND | BuildAssistant::TERRAIN_RESTRICTIONS
 					| BuildAssistant::CLEAR_PATH | BuildAssistant::NO_OBJECT_OVERLAP | BuildAssistant::SHROUD_REVEALED, dozer, nullptr) != LBC_OK)
 				continue;
@@ -1195,6 +1239,8 @@ bool run(const std::vector<std::string> &a)
 		why = pickCombo(arg(1), Int(number(2, -1)));
 	else if (op == "type" || op == "append")
 		why = typeInto(arg(1), arg(2), op == "type");
+	else if (op == "enter")	// (typed anew and Return pressed in one frame)
+		why = typeInto(arg(1), arg(2), true, true);
 	else if (op == "key")
 	{
 		const SDL_Scancode s = SDL_GetScancodeFromName(arg(1).c_str());

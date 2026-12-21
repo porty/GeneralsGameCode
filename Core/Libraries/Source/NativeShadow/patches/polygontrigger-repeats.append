@@ -1,0 +1,42 @@
+
+// Native shadow (batch 51d): an area of a Zero Hour map that a retail
+// compatible Generals reads past the end of the file has, from some point on,
+// one point repeated (the shadow's misreadEnd), up to millions of times. It is
+// kept as that point and its count (m_repeats); getNumPoints and getPoint give
+// every point as before, and what reads the points (updateBounds,
+// pointInTrigger, which skips the horizontal edges between equal points) reads
+// those it has: the same answers. An edit makes the repeats points first.
+void PolygonTrigger::setRepeatsNative(Int repeats)
+{
+	m_repeats = m_numPoints > 0 && repeats > 0 ? repeats : 0;
+	m_boundsNeedsUpdate = true;
+}
+
+void PolygonTrigger::expandRepeatsNative()
+{
+	if (m_repeats <= 0)
+		return;
+	const Int total = m_numPoints + m_repeats;
+	if (total > m_sizePoints) {
+		ICoord3D *points = NEW ICoord3D[total];
+		for (Int i = 0; i < m_numPoints; ++i)
+			points[i] = m_points[i];
+		delete [] m_points;
+		m_points = points;
+		m_sizePoints = total;
+	}
+	for (Int i = m_numPoints; i < total; ++i)
+		m_points[i] = m_points[m_numPoints - 1];
+	m_numPoints = total;
+	m_repeats = 0;
+}
+
+// TerrainLogic::setWaterHeight's loop over every point (setPoint with each
+// point's height changed), done once for the repeated point.
+void PolygonTrigger::setAllHeightsNative(Int z)
+{
+	for (Int i = 0; i < m_numPoints; ++i)
+		m_points[i].z = z;
+	if (m_numPoints > 0)
+		m_boundsNeedsUpdate = true;
+}

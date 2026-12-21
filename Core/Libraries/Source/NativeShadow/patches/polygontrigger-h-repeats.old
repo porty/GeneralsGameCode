@@ -1,0 +1,1 @@
+	Int								m_sizePoints; ///< Space allocated for m_points.

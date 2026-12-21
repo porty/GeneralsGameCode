@@ -1,0 +1,2 @@
+		Int numPoints = water->m_polygon->getNumPoints(); water->m_polygon->setAllHeightsNative( height ); numPoints = 0; // native shadow (batch 51d): every point's height, a repeated point's once (PolygonTrigger.cpp)
+		for( Int i = 0; i < numPoints; ++i )

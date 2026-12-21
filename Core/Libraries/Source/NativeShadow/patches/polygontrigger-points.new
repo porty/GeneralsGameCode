@@ -1,3 +1,3 @@
 		numPoints = readMisreadInt(); if( numPoints < 0 ) numPoints = 0; // native shadow (batch 50b): none, as the loop below has it
 		PolygonTrigger *pTrig = newInstance(PolygonTrigger)((numPoints < 1024 ? numPoints : 1024)+1); MemoryPoolObjectHolder triggerHold( pTrig ); // the number is the file's word: addPoint makes room for those there are
-		Bool pastEnd = false;	// native shadow (batch 51c): the points from here on are misreadEnd
+		vc6PointBytes += ((long long)numPoints + 1 < 2 ? 2 : (long long)numPoints + 1) * (long long)sizeof(ICoord3D); if (misread && vc6PointBytes > misreadLimit) { tooManyPoints = true; throw ERROR_OUT_OF_MEMORY; } // native shadow (batch 51d): what VC6 allocates

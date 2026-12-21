@@ -1,0 +1,2 @@
+void PolygonTrigger::deletePoint(Int ndx)
+{

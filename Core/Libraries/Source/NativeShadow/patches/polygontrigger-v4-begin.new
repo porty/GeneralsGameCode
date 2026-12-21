@@ -11,10 +11,17 @@
 	// is VC6's, area for area and point for point (docs/handoff.md, batch 51c).
 	// On the maps tried every such address gives the game 0 gives too; a map can
 	// be made where two of them differ (the area test's products wrap), and there
-	// two Windows machines would part as well. The points past the end take
-	// memory (an area past the end has misreadEnd of them: 15 MB here, 31 MB at
-	// the Wine address); past 400 MiB of them the map is refused, where a
-	// 32-bit VC6 game, short of address space, may end while it loads.
+	// two Windows machines would part as well. The stack address differs by call
+	// path too (Wine: 0x0026F8C0 in a replay, 0x0026F8D8 in a new game,
+	// 0x0026F720 loading a save), so a save of such a map does not load in the
+	// Windows game itself, nor across platforms (docs/handoff.md, batch 51d).
+	// Batch 51d: the points from the end of the file on are all misreadEnd, so
+	// the area keeps that point once and how often it repeats (m_repeats; 51c
+	// made each of them, 15 MB an area, and refused a map past 400 MiB, where
+	// VC6 plays eight of Zero Hour's maps). A map is refused only where VC6
+	// cannot make its areas: their arrays of points (numPoints+1 each, as the
+	// constructor makes them) past 2 GiB, all the address space a 32-bit process
+	// linked without /LARGEADDRESSAWARE has (the VC6 build is).
 #if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
 	const Bool misread = info->version >= K_TRIGGERS_VERSION_4;
 #else
@@ -52,8 +59,8 @@
 		}
 		return name;
 	};
-	const long long misreadLimit = 400LL << 20;	// bytes of points past the end
-	long long pastEndPoints = 0;
+	const long long misreadLimit = 2LL << 30;	// bytes of VC6's arrays of points: more than its process can hold
+	long long vc6PointBytes = 0;
 	Bool tooManyPoints = false;
 	while (count>0) try {
 		count--;

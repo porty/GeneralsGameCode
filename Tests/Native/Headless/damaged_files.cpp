@@ -51,6 +51,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <set>
@@ -826,12 +827,23 @@ const std::vector<Aimed> &aimedCases()
 		} },
 		// Named layers ("Layer"): the misread gives the second area 0x07000000 points
 		// (117,440,512, the bytes of a point), most of them past the file's end,
-		// which VC6 allocates at once (1.4 GB, more than a 32-bit game has room
-		// for). The shadow refuses a map past 400 MiB of such points (batch 51c;
-		// batch 51b stopped at the end of the file and played it).
-		{ "a Zero Hour map's trigger areas in layers", Map::refused, [](std::string &map) {
+		// which VC6 allocates at once (1.4 GB, which a 32-bit game may not find
+		// room for). Batch 51c refused a map past 400 MiB of such points; batch
+		// 51d keeps the points past the end as one point and its count, and
+		// refuses only past 2 GiB, where no 32-bit VC6 game has room: it plays.
+		{ "a Zero Hour map's trigger areas in layers", Map::plays, [](std::string &map) {
 			const std::string layer("\5\0Layer", 7);
 			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { data.insert(91, layer); data.insert(16, layer); }, {}, K_TRIGGERS_VERSION_4);
+		} },
+		// Batch 51d: the count of areas says how many more the misread makes past
+		// the file's end, each of 0x0012F900 points (15 MB of VC6's arrays): 100
+		// of them (1.5 GB) VC6 has room for, and the game plays; 300 (4.5 GB) no
+		// 32-bit process has, and the map is refused.
+		{ "a Zero Hour map's trigger areas, 100 of them", Map::plays, [](std::string &map) {
+			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); set32(data, 0, 100); }, {}, K_TRIGGERS_VERSION_4);
+		} },
+		{ "a Zero Hour map's trigger areas, 300 of them", Map::refused, [](std::string &map) {
+			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); set32(data, 0, 300); }, {}, K_TRIGGERS_VERSION_4);
 		} },
 #endif
 		{ "a trigger's point at 2e7", Map::plays, word("PolygonTriggers", 0, 30 + kLayer, 20000000) },
@@ -2128,17 +2140,40 @@ bool loadSave(const AsciiString &leaf)
 	return TheGameState->loadGame(info) == SC_OK;
 }
 
-/// SAVE without its native block: as a Windows build writes it, with nothing
-/// to tell the damage by.
-std::string windowsSave(const std::string &save)
+/// Where the chain of SAVE's blocks has the block NAME (its length byte), or npos.
+size_t chainBlock(const std::string &save, const char *name)
 {
-	const size_t at = save.rfind("CHUNK_NativeLogicState"); // the last block (a text before it may be the same)
+	for (size_t at = 0; at < save.size();)
+	{
+		const size_t length = static_cast<unsigned char>(save[at]);
+		if (at + 1 + length + 4 > save.size())
+			break;
+		if (save.compare(at + 1, length, name) == 0 && std::strlen(name) == length)
+			return at;
+		if (save.compare(at + 1, length, "SG_EOF") == 0 && length == 6)
+			break;
+		at += 1 + length + 4 + get32(save, at + 1 + length);
+	}
+	return std::string::npos;
+}
+
+/// SAVE without the block NAME.
+std::string withoutBlock(const std::string &save, const char *name)
+{
+	const size_t at = chainBlock(save, name);
 	if (at == std::string::npos)
 		return save;
-	const size_t name = static_cast<unsigned char>(save[at - 1]);
+	const size_t length = static_cast<unsigned char>(save[at]);
 	std::string out = save;
-	out.erase(at - 1, 1 + name + 4 + get32(save, at + name));
+	out.erase(at, 1 + length + 4 + get32(save, at + 1 + length));
 	return out;
+}
+
+/// SAVE without its native block and its marker (batch 51d): as a Windows
+/// build writes it, with nothing to tell the damage by.
+std::string windowsSave(const std::string &save)
+{
+	return withoutBlock(withoutBlock(save, "CHUNK_NativeLogicState"), "CHUNK_NativeSave");
 }
 
 /// Where the data of SAVE's block NAME begins (after its version).
@@ -2390,7 +2425,7 @@ void runSaveCase(Random &r, int n, Counts &counts)
 	const std::string was = save;
 	const std::string what = damage(r, save, windows ? saveMarks(save) : s_saveMarks);
 	// Only what comes before the native block was changed.
-	const std::string block = was.substr(before);
+	const std::string block = s_save.substr(before);	// (the native save's: a Windows one is shorter)
 	const bool mustRefuse = !windows && save != was && save.size() >= block.size() &&
 		save.compare(save.size() - block.size(), block.size(), block) == 0;
 	beginCase("save " + std::to_string(n) + (windows ? " (no native block): " : ": ") + what);
@@ -2530,8 +2565,8 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 			save = first(save);
 			switch (which)
 			{
-			case 0: save[data] ^= 0x01; break;			// the version, 10
-			case 1: save[data] = 12; break;				// the version, a newer one
+			case 0: save[data] -= 1; break;				// the version, 11
+			case 1: save[data] = 13; break;				// the version, a newer one
 			case 2: save[data + 1] ^= 0x10; break;		// the side channel's size
 			case 3: save[(data + end) / 2] ^= 0x10; break;	// the middle of the contents
 			case 4: save[end - 5] ^= 0x10; break;		// their last byte
@@ -2540,7 +2575,7 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 			return save;
 		};
 	};
-	static const char *const kSecond[] = { "the version 10", "the version 12", "the side channel's size", "the middle of the contents",
+	static const char *const kSecond[] = { "the version 11", "the version 13", "the side channel's size", "the middle of the contents",
 		"the contents' last byte", "the checksum's first byte", "the checksum's second byte", "the checksum's third byte", "the checksum's last byte" };
 	struct Named
 	{
@@ -2575,16 +2610,84 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		{ "the native block, a block it does not know before it (the file the block checks changed)", false, false,
 		  extraBlock("CHUNK_ModExtra", "CHUNK_NativeLogicState") },
 		{ "the native block, a block it does not know after it", false, true, extraBlock("CHUNK_ModExtraOf22Char", nullptr) },
-		{ "the native block's version 12, its checksum made anew (skipped: a newer build's)", false, true,
-		  [&](std::string save) { save[blockData(save)] = 12; return rechecked(save); } },
-		// And what no longer does: the last block of a Windows build's save with
-		// an unknown name of the native block's length (no build writes one;
-		// NativeSaveState.cpp's hasLostBlock).
-		{ "a Windows build's save, a block of the native name's length it does not know, last", true, false,
+		{ "the native block's version 13, its checksum made anew (skipped: a newer build's)", false, true,
+		  [&](std::string save) { save[blockData(save)] = 13; return rechecked(save); } },
+		// Batch 51d: a Windows build skips any block it does not know, so its
+		// save loads whatever blocks follow (51c refused one whose last block's
+		// unknown name had the native block's length).
+		{ "a Windows build's save, a block of the native name's length it does not know, last", true, true,
 		  extraBlock("CHUNK_ModExtraOf22Char", nullptr) },
+		{ "a Windows build's save, three blocks it does not know last (of 22, 16 and 14 characters)", true, true,
+		  [&](std::string save) { return extraBlock("CHUNK_ModExtra", nullptr)(extraBlock("CHUNK_ModExtraOf16", nullptr)(extraBlock("CHUNK_ModExtraOf22Char", nullptr)(save))); } },
+		{ "a Windows build's save, a last block of the native name's length whose contents look like a native block's", true, true,
+		  [&](std::string save) {
+			  std::string block = std::string(1, char(22)) + "CHUNK_ModExtraOf22Char" + std::string("\x09\0\0\0", 4) + std::string("\x0b\0\0\0\0", 5) + "1234";
+			  save.insert(save.rfind("SG_EOF") - 1, block);
+			  return save;
+		  } },
 	};
 	const std::function<std::string(std::string)> names[] = { flipped(4), flipped(8), renamed([](char) { return '\0'; }) };
 	static const char *const kNames[] = { "4 bytes changed", "8 bytes changed", "zeroed" };
+	// Batch 51d: the marker (CHUNK_NativeSave, the save's second block) tells a
+	// native build's save, whatever becomes of its native block.
+	const auto markerName = [&](const std::string &save) { return chainBlock(save, "CHUNK_NativeSave") + 1; };
+	const auto markerBytes = [&](const std::string &save) { return markerName(save) + 16 + 4 + 1; };
+	const auto filler = [&](size_t n) {
+		return [n](std::string save) { save.insert(save.rfind("SG_EOF") - 1, std::string(n, '\x16')); return save; };
+	};
+	// A block of N bytes a Windows build skips, before the terrain visual's,
+	// and the size of the map's block one more (Fable's broken chain).
+	const auto bigThenBrokenChain = [&](size_t n) {
+		return [&, n](std::string save) {
+			std::string block = std::string(1, char(14)) + "CHUNK_ModExtra";
+			char size[4];
+			const uint32_t s = uint32_t(n);
+			std::memcpy(size, &s, 4);
+			block += std::string(size, 4) + std::string(n, '\x16');
+			save.insert(save.rfind("CHUNK_TerrainVisual") - 1, block);
+			const size_t at = saveBlock(save, "CHUNK_GameStateMap") - 5;
+			set32(save, at, get32(save, at) + 1);
+			return save;
+		};
+	};
+	const auto zeroName = renamed([](char) { return '\0'; });
+	const auto nameAndMiddle = [&](std::string save) { return plus(zeroName, 3)(save); };
+	const auto noMarker = [&](std::string save) { return withoutBlock(save, "CHUNK_NativeSave"); };
+	std::vector<Named> more = {
+		{ "the marker's name, 1 byte changed", false, false, [&](std::string save) { save[markerName(save) + 9] ^= 0x10; return save; } },
+		{ "the marker taken out (the file the block checks changed)", false, false, noMarker },
+		{ "the marker's name zeroed, the native block's name zeroed and its contents damaged (the marker's sixteen bytes tell)", false, false,
+		  [&](std::string save) { save = nameAndMiddle(save); for (int i = 0; i < 16; ++i) save[markerName(save) + i] = 0; return save; } },
+		{ "the marker's sixteen bytes damaged, the native block's name zeroed and its contents damaged (the marker's name tells)", false, false,
+		  [&](std::string save) { save = nameAndMiddle(save); save[markerBytes(save) + 7] ^= 0x10; return save; } },
+		// What nothing tells: the marker's name and bytes and the native block's
+		// name all gone, its contents damaged. It loads as a Windows build's save.
+		{ "the marker's name and sixteen bytes zeroed, the native block's name zeroed and its contents damaged (nothing tells: a Windows build's save)", false, true,
+		  [&](std::string save) { save = nameAndMiddle(save); const size_t m = markerName(save); for (int i = 0; i < 16 + 4 + 1 + 16; ++i) if (i < 16 || i >= 21) save[m + i] = 0; return save; } },
+		// Astra: 0x16 filler before the end, and Fable: a broken chain in a big
+		// save (each took minutes in batch 51c: hasLostBlock was quadratic).
+		{ "the native block's name zeroed and its contents damaged, 32 MiB of 0x16 before the end (timed)", false, false,
+		  [&](std::string save) { return filler(32u << 20)(nameAndMiddle(save)); } },
+		{ "no marker (a native save before batch 51d), the native block's name zeroed and its contents damaged, 32 MiB of 0x16 before the end (timed)", false, false,
+		  [&](std::string save) { return filler(32u << 20)(noMarker(nameAndMiddle(save))); } },
+		{ "a Windows build's save, 32 MiB of 0x16 before the end (timed)", true, false, filler(32u << 20) },
+		{ "a block of 64 MiB a Windows build skips, then the map block's size wrong (timed)", false, false, bigThenBrokenChain(64u << 20) },
+		{ "no marker (a native save before batch 51d), a block of 64 MiB a Windows build skips, then the map block's size wrong (timed)", false, false,
+		  [&](std::string save) { return bigThenBrokenChain(64u << 20)(noMarker(save)); } },
+		{ "a Windows build's save, a block of 64 MiB it skips (timed)", true, true,
+		  [&](std::string save) { std::string s = bigThenBrokenChain(64u << 20)(save); const size_t at = saveBlock(s, "CHUNK_GameStateMap") - 5; set32(s, at, get32(s, at) - 1); return s; } },
+	};
+	// Astra: a damaged native block followed by a block a Windows build skips
+	// (51c loaded it as a Windows save: the native block was not the last).
+	for (int n = 0; n < 3; ++n)
+		for (int k : { 0, 3, 8 })
+		{
+			const auto damaged = plus(names[n], k);
+			more.push_back({ std::string("the native block's name, ") + kNames[n] + ", and " + kSecond[k] + ", a block it does not know after it", false, false,
+				[&, damaged](std::string save) { return extraBlock("CHUNK_ModExtraOf22Char", nullptr)(damaged(save)); } });
+		}
+	more.push_back({ "the native block's name zeroed and its contents damaged, two blocks it does not know after it", false, false,
+		[&](std::string save) { return extraBlock("CHUNK_ModExtra", nullptr)(extraBlock("CHUNK_ModExtraOf22Char", nullptr)(nameAndMiddle(save))); } });
 	for (int n = 0; n < 3; ++n)
 		for (int k = 0; k < int(sizeof(kSecond) / sizeof(kSecond[0])); ++k)
 			cases.push_back({ std::string("the native block's name, ") + kNames[n] + ", and " + kSecond[k], false, false, plus(names[n], k) });
@@ -2597,6 +2700,7 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		cases.push_back({ std::string("the native block's name, ") + kNames[n] + ", and " + kSecond[k] + ", after a wrong size", false, false,
 			[&, damaged](std::string save) { return sizeBefore(damaged(save)); } });
 	}
+	cases.insert(cases.end(), more.begin(), more.end());
 	for (const Named &named : cases)
 	{
 		beginCase(std::string("save with the native block's name: ") + named.what);
@@ -2605,10 +2709,20 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 			fail("the save does not hold the name");
 		const AsciiString leaf("damaged.sav");
 		writeUserFile(TheGameState->getFilePathInSaveDirectory(leaf), save);
+		const auto start = std::chrono::steady_clock::now();
 		const bool loaded = loadSave(leaf);
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 		++(loaded ? counts.played : counts.refused);
 		if (loaded != named.loads)
 			fail(loaded ? "a damaged save was loaded" : "the save was refused");
+		// Batch 51d: telling a save is linear in its size (51c's broken chain
+		// took 329 s for 251 MB). A generous bound for a sanitizer build.
+		if (named.what.find("(timed)") != std::string::npos)
+		{
+			std::printf("damaged: %s: %.2f s for %zu bytes\n", s_case, seconds, save.size());
+			if (seconds > 30.0)
+				fail("telling the save took more than 30 s");
+		}
 		for (int i = 0; i < kFrames && TheGameLogic->isInGame(); ++i)
 			TheGameEngine->update();
 		if (TheGameLogic->isInGame())

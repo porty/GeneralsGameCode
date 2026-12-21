@@ -1,0 +1,1 @@
+	addSnapshotBlock( GAME_STATE_BLOCK_STRING,				TheGameState,							SNAPSHOT_SAVELOAD ); { extern Snapshot *rtsNativeSaveMarker(); addSnapshotBlock( "CHUNK_NativeSave", rtsNativeSaveMarker(), SNAPSHOT_SAVELOAD ); } // native shadow (batch 51d): the marker of a native build's save, second (Common/System/SaveGame/NativeSaveState.cpp)

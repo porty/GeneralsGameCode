@@ -43,10 +43,12 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 Snapshot *rtsNativeSaveState();	// Common/System/SaveGame/NativeSaveState.cpp
+Snapshot *rtsNativeSaveMarker();	// the same (batch 51d)
 Bool rtsNativeLastLoadHadBlock();	// the same: whether the last load's file had the native block
 const char *rtsNativeLastLoadBlockNote();	// the same: why the last load skipped the file's native block, or null
 const char *rtsNativeLastLoadProblems();	// the same: what the last load's restore could not put back, or null
@@ -129,12 +131,15 @@ private:
 	std::vector<std::string> m_path;
 };
 
-/// A value a save holds: the snapshots it is in (Trace's path) and its place in the file.
+/// A value a save holds: the snapshots it is in (Trace's path) and its place in
+/// the file. The paths are kept once each (batch 51d: a save of millions of
+/// values, as batch 51c's 251 MB saves were, is mapped in 24 bytes a value).
 struct Field
 {
-	std::string path;
+	const std::string *p = nullptr;
 	long offset = 0;
 	Int size = 0;
+	const std::string &path() const { return *p; }
 };
 typedef std::vector<Field> FieldMap;
 
@@ -146,8 +151,9 @@ public:
 protected:
 	virtual void xferImplementation(void *data, Int dataSize) override
 	{
+		static std::set<std::string> s_paths;
 		Field f;
-		f.path = pathString();
+		f.p = &*s_paths.insert(pathString()).first;
 		f.offset = std::ftell(m_fileFP);
 		f.size = dataSize;
 		m_map->push_back(f);
@@ -224,7 +230,7 @@ std::string traceSave(const AsciiString &leaf, FieldMap *map)
 	// whose xfer is disabled), as saveGame writes them; friend_xferSaveDataForCRC
 	// would clear the save info (the pristine map's name among it) first.
 	const std::pair<const char *, Snapshot *> blocks[] = {
-		{ "CHUNK_GameState", TheGameState }, { "CHUNK_Campaign", TheCampaignManager }, { "CHUNK_GameStateMap", TheGameStateMap },
+		{ "CHUNK_GameState", TheGameState }, { "CHUNK_NativeSave", rtsNativeSaveMarker() }, { "CHUNK_Campaign", TheCampaignManager }, { "CHUNK_GameStateMap", TheGameStateMap },
 		{ "CHUNK_TerrainLogic", TheTerrainLogic }, { "CHUNK_TeamFactory", TheTeamFactory }, { "CHUNK_Players", ThePlayerList },
 		{ "CHUNK_GameLogic", TheGameLogic }, { "CHUNK_Radar", TheRadar }, { "CHUNK_ScriptEngine", TheScriptEngine },
 		{ "CHUNK_SidesList", TheSidesList }, { "CHUNK_TacticalView", TheTacticalView }, { "CHUNK_GameClient", TheGameClient },
@@ -447,46 +453,46 @@ size_t saveDateOffset(const std::vector<unsigned char> &bytes, const Block &b)
 const char *explained(const std::vector<unsigned char> &a, long aDelta, const std::vector<unsigned char> &b, const FieldMap &fields, size_t i)
 {
 	const Field &f = fields[i];
-	if (f.path == "GameState")
+	if (f.path() == "GameState")
 	{
 		bool caseOnly = f.offset - aDelta >= 0 && size_t(f.offset - aDelta + f.size) <= a.size();
 		for (Int k = 0; k < f.size && caseOnly; ++k)
 			caseOnly = std::tolower(a[f.offset - aDelta + k]) == std::tolower(b[f.offset + k]);
 		return caseOnly ? "the mission map's name lowercased (the load's map path, as on Windows)" : nullptr;
 	}
-	const std::string::size_type slash = f.path.rfind('/');
-	if (f.path.compare(slash == std::string::npos ? 0 : slash + 1, std::string::npos, "SwayClientUpdate") == 0)
+	const std::string::size_type slash = f.path().rfind('/');
+	if (f.path().compare(slash == std::string::npos ? 0 : slash + 1, std::string::npos, "SwayClientUpdate") == 0)
 		return "the sway drawn again (SwayClientUpdate::loadPostProcess)";
-	if (f.path == "GameClient/Drawable" && f.size == 4 && i > 0 && fields[i - 1].path == f.path && fields[i - 1].size == 4)
+	if (f.path() == "GameClient/Drawable" && f.size == 4 && i > 0 && fields[i - 1].path() == f.path() && fields[i - 1].size == 4)
 	{
 		const long at = f.offset - aDelta, tintAt = fields[i - 1].offset - aDelta;
 		static const unsigned char zero[4] = { 0, 0, 0, 0 };
 		static const int after[4] = { 4, 4, 4, 1 };
 		bool match = i + 4 < fields.size();
 		for (int k = 0; k < 4 && match; ++k)
-			match = fields[i + 1 + k].path == f.path && fields[i + 1 + k].size == after[k];
+			match = fields[i + 1 + k].path() == f.path() && fields[i + 1 + k].size == after[k];
 		if (match && at >= 0 && tintAt >= 0 && size_t(at) + 4 <= a.size() && std::memcmp(&b[f.offset], zero, 4) == 0
 			&& std::memcmp(&a[tintAt], &b[fields[i - 1].offset], 4) == 0)
 			return "the previous tint status cleared (Drawable::xfer, so that the tint is applied again)";
 	}
-	if (f.path == "GameClient/Drawable" && f.size == 4 && i + 7 < fields.size())
+	if (f.path() == "GameClient/Drawable" && f.size == 4 && i + 7 < fields.size())
 	{
 		static const int after[7] = { 4, 4, 1, 1, 4, 1, 48 };
 		bool match = true;
 		for (int k = 0; k < 7 && match; ++k)
-			match = fields[i + 1 + k].path == f.path && fields[i + 1 + k].size == after[k];
+			match = fields[i + 1 + k].path() == f.path() && fields[i + 1 + k].size == after[k];
 		static const unsigned char zero[4] = { 0, 0, 0, 0 };
 		if (match && std::memcmp(&b[f.offset], zero, 4) == 0)
 			return "the stealth look cleared (Drawable::xfer; the next stealth update sets it)";
 	}
-	if (f.path.size() >= 15 && f.path.compare(f.path.size() - 15, 15, "PhysicsBehavior") == 0 && f.size == 4 && i >= 12 &&
-		(i + 1 == fields.size() || fields[i + 1].path != f.path))
+	if (f.path().size() >= 15 && f.path().compare(f.path().size() - 15, 15, "PhysicsBehavior") == 0 && f.size == 4 && i >= 12 &&
+		(i + 1 == fields.size() || fields[i + 1].path() != f.path()))
 	{
 		const long at = f.offset - aDelta;
 		float was = 0, now = 0, v[3] = { 0, 0, 0 };
 		bool match = at >= 0 && size_t(at) + 4 <= a.size();
 		for (int k = 0; k < 3 && match; ++k)
-			match = fields[i - 12 + k].path == f.path && fields[i - 12 + k].size == 4;
+			match = fields[i - 12 + k].path() == f.path() && fields[i - 12 + k].size == 4;
 		if (match)
 		{
 			std::memcpy(&was, &a[at], 4);
@@ -499,7 +505,7 @@ const char *explained(const std::vector<unsigned char> &a, long aDelta, const st
 		}
 	}
 	static const unsigned char fadeIn[8][4] = { { 4, 0, 0, 0 }, { 0, 0, 0x80, 0x3f }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 33, 0, 0, 0 } };
-	if (f.path != "ScriptEngine")
+	if (f.path() != "ScriptEngine")
 		return nullptr;
 	for (size_t j = i >= 7 ? i - 7 : 0; j <= i && j + 8 <= fields.size(); ++j)
 	{
@@ -507,13 +513,28 @@ const char *explained(const std::vector<unsigned char> &a, long aDelta, const st
 		for (size_t k = 0; k < 8 && match; ++k)
 		{
 			const Field &g = fields[j + k];
-			match = g.path == "ScriptEngine" && g.size == 4 && std::memcmp(&b[g.offset], fadeIn[k], 4) == 0;
+			match = g.path() == "ScriptEngine" && g.size == 4 && std::memcmp(&b[g.offset], fadeIn[k], 4) == 0;
 		}
 		const long at = fields[j].offset - aDelta;
 		if (match && at >= 0 && size_t(at) + 4 <= a.size() && a[at] == 0 && a[at + 1] == 0 && a[at + 2] == 0 && a[at + 3] == 0)
 			return "the fade in from black a load starts (ScriptEngine::xfer)";
 	}
 	return nullptr;
+}
+
+/// The version of the native block of the save file PATH (0: none, or the
+/// file cannot be read).
+int nativeBlockVersion(const AsciiString &path)
+{
+	std::vector<unsigned char> bytes;
+	std::vector<Block> blocks;
+	std::string why;
+	if (!readFile(path, bytes) || !parseBlocks(bytes, blocks, why))
+		return 0;
+	for (const Block &block : blocks)
+		if (block.token == "CHUNK_NativeLogicState" && block.size > 0)
+			return bytes[block.offset];
+	return 0;
 }
 
 /// Compares two save files block by block (the save date excepted). Returns
@@ -606,10 +627,10 @@ int compareSaves(const AsciiString &a, const AsciiString &b, const char *what, c
 			{
 				// Its index among the values its snapshot wrote before it (the n-th xfer call).
 				size_t index = 0;
-				for (const Field *f = unexplained; f != &(*mapB)[0] && (f - 1)->path == unexplained->path; --f)
+				for (const Field *f = unexplained; f != &(*mapB)[0] && (f - 1)->path() == unexplained->path(); --f)
 					++index;
 				std::printf("saveload: %s: block %s: the first unexplained value is %s, value %zu (%d byte(s) at offset %ld)\n", what,
-					p.token.c_str(), unexplained->path.c_str(), index, unexplained->size, unexplained->offset - long(q.offset));
+					p.token.c_str(), unexplained->path().c_str(), index, unexplained->size, unexplained->offset - long(q.offset));
 			}
 		}
 		++differ;
@@ -720,18 +741,6 @@ AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = null
 		return AsciiString::TheEmptyString;
 	}
 	std::printf("saveload: %s: saved %s at logic frame %u\n", what, r.filename.str(), TheGameLogic->getFrame());
-	// A save past 64 MB (batch 51c: Zero Hour's maps in Generals, whose trigger
-	// areas past the end of the file hold millions of points) is compared by
-	// its bytes alone: the map of its values would take gigabytes.
-	{
-		std::error_code error;
-		const std::uintmax_t bytes = std::filesystem::file_size(TheGameState->getFilePathInSaveDirectory(r.filename).str(), error);
-		if (map != nullptr && !error && bytes > (64u << 20))
-		{
-			std::printf("saveload: %s: %ju bytes, compared without the map of its values\n", what, bytes);
-			map = nullptr;
-		}
-	}
 	// The copy that maps the values writes GameState's blocks again, as the
 	// save did (its assertions, a machine with no current state's among them,
 	// are the save's; batch 46e).
@@ -754,7 +763,7 @@ AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = null
 			if (FILE *f = std::fopen((copy + ".fields").c_str(), "wx"))
 			{
 				for (const Field &field : *map)
-					std::fprintf(f, "%ld %d %s\n", field.offset, field.size, field.path.c_str());
+					std::fprintf(f, "%ld %d %s\n", field.offset, field.size, field.path().c_str());
 				std::fclose(f);
 			}
 	}
@@ -977,10 +986,20 @@ int runLoadSave(const Options &options)
 		++failures;
 	else
 	{
+		// An older native block (batch 51d: a save of an older build) is written
+		// anew in this build's version, with what the older one did not hold and
+		// (from version 12) the marker block: its round trip is reported too.
+		const int loadedVersion = native ? nativeBlockVersion(TheGameState->getFilePathInSaveDirectory(leaf)) : 0;
+		const int savedVersion = nativeBlockVersion(TheGameState->getFilePathInSaveDirectory(again));
+		const bool older = native && loadedVersion < savedVersion;
+		if (older)
+			std::printf("saveload: the loaded file's native block is version %d, this build's %d: its round trip is reported, not checked\n",
+				loadedVersion, savedVersion);
 		const int differ = compareSaves(TheGameState->getFilePathInSaveDirectory(leaf), TheGameState->getFilePathInSaveDirectory(again),
-			native ? "the round trip (the loaded file against the save right after loading it)" : "the Windows-layout round trip (reported)", &againMap,
-			native);
-		failures += native && differ != 0;
+			native && !older ? "the round trip (the loaded file against the save right after loading it)" :
+				older ? "the older version's round trip (reported)" : "the Windows-layout round trip (reported)", &againMap,
+			native && !older);
+		failures += native && !older && differ != 0;
 	}
 	CrcList run;
 	if (options.endFrame > start && !advanceTo(options.endFrame, &run, "the loaded game"))

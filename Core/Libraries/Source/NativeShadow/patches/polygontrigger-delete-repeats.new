@@ -1,0 +1,2 @@
+void PolygonTrigger::deletePoint(Int ndx)
+{ if (m_repeats > 0) expandRepeatsNative(); // native shadow (batch 51d)

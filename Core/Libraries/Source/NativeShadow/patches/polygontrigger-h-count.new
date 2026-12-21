@@ -1,0 +1,1 @@
+	Int getNumPoints() const {return m_numPoints + m_repeats;} /* native shadow (batch 51d): the repeats too */ Int getStoredPointsNative() const {return m_numPoints;} Int getRepeatsNative() const {return m_repeats;} void setRepeatsNative(Int repeats); void expandRepeatsNative(); void setAllHeightsNative(Int z);

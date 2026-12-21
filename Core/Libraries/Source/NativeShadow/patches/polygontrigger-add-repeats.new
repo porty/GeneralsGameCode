@@ -1,0 +1,2 @@
+void PolygonTrigger::addPoint(const ICoord3D &point)
+{ if (m_repeats > 0) expandRepeatsNative(); // native shadow (batch 51d): after the repeats

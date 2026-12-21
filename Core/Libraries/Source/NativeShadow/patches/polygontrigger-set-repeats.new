@@ -1,0 +1,2 @@
+void PolygonTrigger::setPoint(const ICoord3D &point, Int ndx)
+{ if (m_repeats > 0 && ndx >= m_numPoints - 1 && ndx <= m_numPoints + m_repeats) { const ICoord3D &last = m_points[m_numPoints - 1]; if (ndx < m_numPoints + m_repeats && point.x == last.x && point.y == last.y && point.z == last.z) { m_boundsNeedsUpdate = true; return; } expandRepeatsNative(); } // native shadow (batch 51d): one of the repeats changed

@@ -240,7 +240,24 @@
 //   Windows. So every later version must keep what this takes for granted:
 //   the checksum over the version byte and the contents is the block's last 4
 //   bytes, the file's length and checksum the contents' last 8, and nothing is
-//   in the file before the block that a Windows build does not read.
+//   in the file before the block that a Windows build does not read or skip
+//   (the marker below is a block it skips, as builds before 51d do).
+//
+// Batch 51d, block version 12: a marker block, "CHUNK_NativeSave", the
+// save's second (after the game state's: a Windows build's save menu reads
+// the blocks up to that one and refuses one it does not know), says that the
+// file is a native build's: a version byte and sixteen fixed bytes. A save
+// with the marker, found where the chain of blocks leads or its sixteen bytes
+// anywhere in the file, is refused unless its native block is whole where
+// the chain leads (or a newer build's, skipped as before); the native block
+// need not be the last one, nor its name nearly intact. A save without the
+// marker (a Windows build's, or a native one of block version 5 to 11) is
+// judged as before, in linear time (hasLostBlock). A Windows build skips the
+// marker as an unknown block. The side channel also carries, for each trigger
+// area (PolygonTrigger::xfer; NativeShadow's polygontrigger-load-* patches),
+// how often its last saved point repeats: a retail compatible Generals' area
+// past the end of a Zero Hour map's file is one point and that count, in
+// memory and in the save, where version 11 wrote every point (251 MB saves).
 //
 // The block, "CHUNK_NativeLogicState", is registered after every block of the
 // engine's own (NativeShadow's gamestate-native-block patch of GameState::init),
@@ -448,7 +465,7 @@ namespace
 	NativeSideXfer s_side;
 	Xfer *s_sideMain = nullptr;		///< the save's or load's Xfer while the side channel is open
 	const char *const kNativeBlock = "CHUNK_NativeLogicState";
-	const XferVersion kBlockVersion = 11;
+	const XferVersion kBlockVersion = 12;
 
 	// The native block of the file being loaded, read ahead whole (it is the
 	// last block, and its side channel is read by the engine's earlier blocks):
@@ -465,8 +482,8 @@ namespace
 
 	Bool probeBlock( XferVersion version );
 
-	// CRC-32 (IEEE, reflected) of the block's contents; CRC is that of the bytes before them.
-	UnsignedInt blockChecksum( const std::vector< UnsignedByte > &bytes, size_t count, UnsignedInt crc = 0 )
+	// CRC-32 (IEEE, reflected) of COUNT bytes at P; CRC is that of the bytes before them.
+	UnsignedInt crcOf( const UnsignedByte *p, size_t count, UnsignedInt crc = 0 )
 	{
 		static UnsignedInt table[ 256 ];
 		static Bool made = FALSE;
@@ -483,8 +500,14 @@ namespace
 		}
 		crc ^= 0xffffffffu;
 		for( size_t i = 0; i < count; ++i )
-			crc = table[ ( crc ^ bytes[ i ] ) & 0xff ] ^ ( crc >> 8 );
+			crc = table[ ( crc ^ p[ i ] ) & 0xff ] ^ ( crc >> 8 );
 		return crc ^ 0xffffffffu;
+	}
+
+	// CRC-32 of the block's contents; CRC is that of the bytes before them.
+	UnsignedInt blockChecksum( const std::vector< UnsignedByte > &bytes, size_t count, UnsignedInt crc = 0 )
+	{
+		return count > 0 ? crcOf( &bytes[ 0 ], count, crc ) : crc;
 	}
 
 	// The checksum a block of VERSION ends with: from version 11 on over the version byte, too.
@@ -494,131 +517,228 @@ namespace
 		return blockChecksum( contents, contents.size(), version >= 11 ? blockChecksum( first, 1 ) : 0 );
 	}
 
-	// Whether the native block's name is at AT, up to 3 of its bytes changed.
-	Bool isBlockName( const std::vector< UnsignedByte > &bytes, size_t at )
+	// The marker (batch 51d): a block of its own, the second of every save a
+	// native build writes (after "CHUNK_GameState": the save menu of a Windows
+	// build reads the blocks up to that one and refuses one it does not know;
+	// NativeShadow's gamestate-native-marker), that says the file is a native
+	// build's whatever happens to its native block. A Windows build skips it as
+	// an unknown block. Its contents: a version (1) and sixteen bytes that no
+	// file holds by chance.
+	const char *const kMarkerBlock = "CHUNK_NativeSave";
+	const UnsignedByte kMarkerMagic[ 16 ] = { 0x46, 0x1B, 0xFC, 0xE2, 0x2F, 0xFA, 0x74, 0x40, 0xE6, 0xA5, 0x14, 0x59, 0x26, 0xA9, 0x82, 0x4D };
+
+	// Whether the LENGTH bytes at NAME are WANTED's, up to 3 of them changed.
+	Bool isNearName( const UnsignedByte *name, size_t length, const char *wanted )
 	{
-		const size_t length = strlen( kNativeBlock );
-		if( at + length > bytes.size() )
+		if( length != strlen( wanted ) )
 			return FALSE;
 		Int changed = 0;
-		for( size_t i = 0; i < length; ++i )
-			changed += bytes[ at + i ] != (UnsignedByte)kNativeBlock[ i ];
+		for( size_t i = 0; i < length && changed <= 3; ++i )
+			changed += name[ i ] != (UnsignedByte)wanted[ i ];
 		return changed <= 3;
 	}
 
-	// Whether the block header at AT names one of the blocks a Windows build
-	// writes (GameState.cpp's SNAPSHOT_SAVELOAD list, the same in both games).
-	Bool isWindowsBlockName( const std::vector< UnsignedByte > &bytes, size_t at )
+	// Whether the name of LENGTH bytes at NAME is one of the blocks a Windows
+	// build writes (GameState.cpp's SNAPSHOT_SAVELOAD list, the same in both games).
+	Bool isWindowsBlockName( const UnsignedByte *name, size_t length )
 	{
 		static const char *const kNames[] = { "CHUNK_GameState", "CHUNK_Campaign", "CHUNK_GameStateMap", "CHUNK_TerrainLogic",
 			"CHUNK_TeamFactory", "CHUNK_Players", "CHUNK_GameLogic", "CHUNK_Radar", "CHUNK_ScriptEngine", "CHUNK_SidesList",
 			"CHUNK_TacticalView", "CHUNK_GameClient", "CHUNK_InGameUI", "CHUNK_Partition", "CHUNK_ParticleSystem",
 			"CHUNK_TerrainVisual", "CHUNK_GhostObject" };
-		const size_t length = bytes[ at ];
 		for( size_t i = 0; i < sizeof( kNames ) / sizeof( kNames[ 0 ] ); ++i )
-			if( strlen( kNames[ i ] ) == length && at + 1 + length <= bytes.size() && memcmp( &bytes[ at + 1 ], kNames[ i ], length ) == 0 )
+			if( strlen( kNames[ i ] ) == length && memcmp( name, kNames[ i ], length ) == 0 )
 				return TRUE;
 		return FALSE;
 	}
 
-	// Whether the SIZE bytes at DATA are a native block's: a version from 2 on
-	// (the first with a checksum), a side channel size, and the checksum of
-	// the contents after the version byte as its last four bytes.
-	Bool isNativeContents( const std::vector< UnsignedByte > &bytes, size_t data, Int size )
+	// FILE read from AT in pieces of at most 1 MiB, each with the KEEP bytes
+	// before it again (a text that crosses two pieces is whole in the second):
+	// EACH( offset of the piece's first byte, bytes, count ) until it returns
+	// FALSE or the file ends. The file is read once.
+	template< typename Each >
+	void eachPiece( FILE *file, long at, size_t keep, Each each )
 	{
-		if( size < 1 + 2 * (Int)sizeof( UnsignedInt ) || bytes[ data ] < 2 )
-			return FALSE;
-		const size_t end = data + size;
-		const std::vector< UnsignedByte > contents( bytes.begin() + data + 1, bytes.begin() + end - sizeof( UnsignedInt ) );
-		UnsignedInt saved = 0;
-		memcpy( &saved, &bytes[ end - sizeof( saved ) ], sizeof( saved ) );
-		return contentsChecksum( bytes[ data ], contents ) == saved;
+		std::vector< UnsignedByte > piece( ( 1u << 20 ) + keep );
+		size_t have = 0;
+		long first = at;
+		clearerr( file );
+		if( fseek( file, at, SEEK_SET ) != 0 )
+			return;
+		for( ;; )
+		{
+			const size_t got = fread( &piece[ have ], 1, piece.size() - have, file );
+			if( got == 0 )
+				return;
+			have += got;
+			if( !each( first, &piece[ 0 ], have ) )
+				return;
+			const size_t kept = have < keep ? have : keep;
+			memmove( &piece[ 0 ], &piece[ have - kept ], kept );
+			first += (long)( have - kept );
+			have = kept;
+		}
 	}
 
-	// Whether FILE has a damaged native block that its chain of blocks (each a
-	// name after its length, a size and that many bytes; "SG_EOF" ends the file)
-	// does not lead to. The name alone says nothing (batch 49b): any text of a
-	// save may be it, a map's folder or a script's name in a Windows build's
-	// save, too, so it counts only where a block's header is:
-	//  - where the chain is at (a damaged name, or size), or
+	// The CRC-32 of COUNT bytes of FILE from AT (crcOf's CRC before them); whether they could be read.
+	Bool fileCrc( FILE *file, long at, long count, UnsignedInt &crc )
+	{
+		std::vector< UnsignedByte > piece( 1u << 20 );
+		clearerr( file );
+		if( count < 0 || fseek( file, at, SEEK_SET ) != 0 )
+			return FALSE;
+		while( count > 0 )
+		{
+			const size_t want = (size_t)count < piece.size() ? (size_t)count : piece.size();
+			if( fread( &piece[ 0 ], want, 1, file ) != 1 )
+				return FALSE;
+			crc = crcOf( &piece[ 0 ], want, crc );
+			count -= (long)want;
+		}
+		return TRUE;
+	}
+
+	// Whether the SIZE bytes of FILE at DATA are a native block's: a version
+	// from 2 on (the first with a checksum) and the checksum of the contents
+	// after the version byte as their last four bytes. Read once, in pieces.
+	Bool isNativeContents( FILE *file, long data, Int size )
+	{
+		UnsignedByte version = 0;
+		UnsignedInt saved = 0;
+		clearerr( file );
+		if( size < 1 + 2 * (Int)sizeof( UnsignedInt ) || fseek( file, data, SEEK_SET ) != 0 || fread( &version, 1, 1, file ) != 1 || version < 2 )
+			return FALSE;
+		UnsignedInt crc = version >= 11 ? crcOf( &version, 1 ) : 0;
+		if( !fileCrc( file, data + 1, size - 1 - (long)sizeof( saved ), crc ) || fread( &saved, sizeof( saved ), 1, file ) != 1 )
+			return FALSE;
+		return crc == saved;
+	}
+
+	// Where the file's last "SG_EOF" is (after its length byte), or -1.
+	long findEnd( FILE *file )
+	{
+		static const char kEnd[] = "\006SG_EOF";
+		const size_t length = sizeof( kEnd ) - 1;
+		long end = -1;
+		eachPiece( file, 0, length - 1, [&]( long first, const UnsignedByte *bytes, size_t count )
+		{
+			for( const UnsignedByte *p = bytes; count >= length && p + length <= bytes + count; ++p )
+			{
+				p = (const UnsignedByte *)memmem( p, bytes + count - p, kEnd, length );
+				if( p == nullptr )
+					break;
+				end = first + (long)( p - bytes );
+			}
+			return TRUE;
+		} );
+		return end;
+	}
+
+	// Whether FILE holds the marker's sixteen bytes anywhere (batch 51d): a
+	// marker whose name or size is damaged still says what the file is.
+	Bool hasMarkerBytes( FILE *file )
+	{
+		Bool found = FALSE;
+		eachPiece( file, 0, sizeof( kMarkerMagic ) - 1, [&]( long, const UnsignedByte *bytes, size_t count )
+		{
+			found = memmem( bytes, count, kMarkerMagic, sizeof( kMarkerMagic ) ) != nullptr;
+			return !found;
+		} );
+		return found;
+	}
+
+	// Whether FILE, a save without the marker (a Windows build's, or a native
+	// one of block version 5 to 11, from before batch 51d), has a damaged native
+	// block that its chain of blocks (each a name after its length, a size and
+	// that many bytes; "SG_EOF" ends the file) does not lead to. The name alone
+	// says nothing (batch 49b): any text of a save may be it, a map's folder or
+	// a script's name in a Windows build's save, too, so it counts only where a
+	// block's header is:
+	//  - where the chain is at a block whose name is the native block's, up to
+	//    3 bytes changed; or
 	//  - where the chain is at a block whose name no Windows build writes and
 	//    whose contents end with their checksum (a name damaged in 4 or more
-	//    bytes, which isBlockName does not see; batch 51b), or
-	//  - where the chain is at its last block, whose name has the native
-	//    block's length and is no Windows block's, whatever its contents (batch
-	//    51c: such a name and one more damaged byte of the contents, the
-	//    version or the checksum loaded as a Windows save). The native block is
-	//    the last a native build writes. A Windows build skips a block it does
-	//    not know, so a save of some other build whose last block has an
-	//    unknown name of 22 characters is refused here, where Windows loads it;
-	//    no build of this source writes one. Or
-	//  - in a file whose chain is broken, where the block, the file's last, would
-	//    end at the file's end: by its size, or by the checksum of its contents
-	//    (batch 51c: with a name damaged in 4 or more bytes too, where 51b
-	//    wanted both).
+	//    bytes; batch 51b); or
+	//  - in a file whose chain is broken before "SG_EOF": where the native
+	//    block's name, up to 3 bytes changed, is followed by a size that
+	//    reaches the file's end, or (the last such name only) by contents that
+	//    end with their checksum there.
+	// Batch 51d: in linear time (51c's search of a broken chain checksummed the
+	// rest of the file at every byte of the native name's length, 329 s for a
+	// 251 MB save), and without 51c's guesses by a name's length: a Windows
+	// build's save whose last block has an unknown name of 22 characters loads
+	// again. An old native save whose block's name is damaged in 4 or more
+	// bytes and its contents too loads as a Windows save, as before batch 51c;
+	// a save with the marker never gets here (preloadBlock).
 	Bool hasLostBlock( FILE *file )
 	{
 		const size_t length = strlen( kNativeBlock );
-		static const char kEnd[] = "\006SG_EOF";
-		const size_t endLength = sizeof( kEnd ) - 1;
-		std::vector< UnsignedByte > bytes;
-		UnsignedByte part[ 65536 ];
 		clearerr( file );
-		if( fseek( file, 0, SEEK_SET ) != 0 )
+		if( fseek( file, 0, SEEK_END ) != 0 )
 			return FALSE;
-		while( size_t got = fread( part, 1, sizeof( part ), file ) )
-			bytes.insert( bytes.end(), part, part + got );
-		const size_t end = std::find_end( bytes.begin(), bytes.end(), kEnd, kEnd + endLength ) - bytes.begin();
-		const Bool ended = end < bytes.size();
-		for( size_t at = 0; at < bytes.size(); )
+		const long fileSize = ftell( file );
+		const long end = findEnd( file );
+		if( end < 0 )
+			return FALSE;	// cut short, or its end overwritten: the load fails at its end
+		for( long at = 0; at < fileSize; )
 		{
-			if( ended && at == end )
+			if( at == end )
 				return FALSE;
-			if( isBlockName( bytes, at + 1 ) )
-				return TRUE;
-			const size_t data = at + 1 + bytes[ at ] + sizeof( Int );
-			Int size = -1;
-			if( data <= bytes.size() )
-				memcpy( &size, &bytes[ data - sizeof( size ) ], sizeof( size ) );
-			if( size < 0 || (size_t)size > bytes.size() - data )
+			UnsignedByte header[ 1 + 255 + sizeof( Int ) ];
+			clearerr( file );
+			if( fseek( file, at, SEEK_SET ) != 0 || fread( header, 1, 1, file ) != 1 )
 				break;
-			if( !isWindowsBlockName( bytes, at ) && isNativeContents( bytes, data, size ) )
-				return TRUE;	// its name damaged in more bytes than isBlockName allows (batch 51b)
-			if( ended && data + size == end && bytes[ at ] == length && !isWindowsBlockName( bytes, at ) )
-				return TRUE;	// the last block, with such a name, and its contents damaged too (batch 51c)
+			const size_t nameLength = header[ 0 ];
+			if( fread( header + 1, nameLength + sizeof( Int ), 1, file ) != 1 )
+				break;
+			if( isNearName( header + 1, nameLength, kNativeBlock ) )
+				return TRUE;
+			Int size = -1;
+			memcpy( &size, header + 1 + nameLength, sizeof( size ) );
+			const long data = at + 1 + (long)nameLength + (long)sizeof( Int );
+			if( size < 0 || size > fileSize - data )
+				break;
+			if( !isWindowsBlockName( header + 1, nameLength ) && isNativeContents( file, data, size ) )
+				return TRUE;	// its name damaged in more bytes than isNearName allows (batch 51b)
 			at = data + size;
 		}
-		if( !ended )
-			return FALSE;	// cut short, or its end overwritten: the load fails at its end
-		for( size_t at = 1; at + length + sizeof( Int ) <= end; ++at )
+		// The chain is broken: the native block's name where a header's would be.
+		// By the pigeonhole, a name with at most 3 bytes changed has one of these
+		// four parts unchanged.
+		static const size_t kParts[ 5 ] = { 0, 6, 12, 17, 22 };
+		long last = -1;
+		Bool found = FALSE;
+		eachPiece( file, 0, length + sizeof( Int ) - 1, [&]( long first, const UnsignedByte *bytes, size_t count )
 		{
-			const Bool named = isBlockName( bytes, at );
-			if( !named && ( bytes[ at - 1 ] != length || isWindowsBlockName( bytes, at - 1 ) ) )
-				continue;
-			const size_t data = at + length + sizeof( Int );
-			Int size = -1;
-			memcpy( &size, &bytes[ data - sizeof( size ) ], sizeof( size ) );
-			if( !named )
+			for( Int part = 0; part < 4 && !found; ++part )
 			{
-				// A name of the native block's length damaged in 4 or more bytes: its
-				// size, or its contents' checksum, reaches the file's end (batch 51c;
-				// 51b wanted both, so that one more damaged byte made a Windows save).
-				if( size >= 0 && (size_t)size == end - data )
-					return TRUE;
-				if( isNativeContents( bytes, data, (Int)( end - data ) ) )
-					return TRUE;
-				continue;
+				const size_t from = kParts[ part ], partLength = kParts[ part + 1 ] - from;
+				for( const UnsignedByte *p = bytes + from; !found && p + partLength <= bytes + count; ++p )
+				{
+					p = (const UnsignedByte *)memmem( p, bytes + count - p, kNativeBlock + from, partLength );
+					if( p == nullptr )
+						break;
+					const UnsignedByte *name = p - from;
+					const long at = first + (long)( name - bytes );
+					if( name + length + sizeof( Int ) > bytes + count || at + (long)( length + sizeof( Int ) ) > end || !isNearName( name, length, kNativeBlock ) )
+						continue;
+					Int size = -1;
+					memcpy( &size, name + length, sizeof( size ) );
+					const long data = at + (long)( length + sizeof( Int ) );
+					if( size >= 0 && size == end - data )
+						found = TRUE;
+					else if( at > last )
+						last = at;
+				}
 			}
-			if( size >= 0 && (size_t)size == end - data )
-				return TRUE;
-			if( end - data > sizeof( UnsignedInt ) )
-			{
-				const std::vector< UnsignedByte > contents( bytes.begin() + data + 1, bytes.begin() + end - sizeof( UnsignedInt ) );
-				UnsignedInt saved = 0;
-				memcpy( &saved, &bytes[ end - sizeof( saved ) ], sizeof( saved ) );
-				if( contentsChecksum( bytes[ data ], contents ) == saved )
-					return TRUE;
-			}
+			return !found;
+		} );
+		if( found )
+			return TRUE;
+		if( last >= 0 )
+		{
+			const long data = last + (long)( length + sizeof( Int ) );
+			return isNativeContents( file, data, (Int)( end - data ) );
 		}
 		return FALSE;
 	}
@@ -627,12 +747,12 @@ namespace
 	Bool fileChecksum( FILE *file, long length, UnsignedInt &checksum )
 	{
 		const long place = ftell( file );
-		std::vector< UnsignedByte > bytes( length > 0 ? length : 0 );
-		const Bool ok = place >= 0 && length > 0 && fseek( file, 0, SEEK_SET ) == 0 && fread( &bytes[ 0 ], bytes.size(), 1, file ) == 1;
+		UnsignedInt crc = 0;
+		const Bool ok = place >= 0 && length > 0 && fileCrc( file, 0, length, crc );
 		clearerr( file );
 		if( fseek( file, place, SEEK_SET ) != 0 )
 			throw SC_INVALID_DATA;
-		checksum = ok ? blockChecksum( bytes, bytes.size() ) : 0;
+		checksum = ok ? crc : 0;
 		return ok;
 	}
 
@@ -666,6 +786,7 @@ namespace
 		const long fileSize = ftell( fp );
 		fseek( fp, 0, SEEK_SET );
 		std::vector< UnsignedByte > &body = s_blockXfer.bytes();
+		Bool marked = FALSE;	// the marker's name where the chain is at (batch 51d)
 		for( ;; )
 		{
 			UnsignedByte len = 0;
@@ -679,6 +800,8 @@ namespace
 				break;
 			if( strcmp( token, kNativeBlock ) != 0 )
 			{
+				if( isNearName( (const UnsignedByte *)token, len, kMarkerBlock ) )
+					marked = TRUE;
 				if( fseek( fp, size, SEEK_CUR ) != 0 )
 					break;
 				continue;
@@ -767,7 +890,15 @@ namespace
 			s_loadedBlockVersion = version;
 			s_blockState = BLOCK_LOADED;
 		}
-		if( s_blockState == BLOCK_NONE && hasLostBlock( fp ) )
+		// No native block where the chain leads (batch 51d): a native build's
+		// save, known by its marker, has lost it; one without the marker (a
+		// Windows build's, or an older native one) is judged by hasLostBlock.
+		if( s_blockState == BLOCK_NONE && ( marked || hasMarkerBytes( fp ) ) )
+		{
+			s_blockState = BLOCK_DAMAGED;
+			s_blockNote = "the save is a native build's (its marker), but its native block is damaged or not where the file's blocks lead to";
+		}
+		else if( s_blockState == BLOCK_NONE && hasLostBlock( fp ) )
 		{
 			s_blockState = BLOCK_DAMAGED;
 			s_blockNote = "the block is not where the file's blocks lead to";
@@ -1482,6 +1613,34 @@ Snapshot *rtsNativeSaveState()
 {
 	static NativeSaveState state;
 	return &state;
+}
+
+// The marker block (batch 51d; kMarkerBlock, preloadBlock): registered right
+// after the game state's block (NativeShadow's gamestate-native-marker), so a
+// native build's save is known as one whatever becomes of its native block.
+// Its layout is fixed: a version byte (1) and the sixteen bytes; a later
+// build that has more to say says it in the native block.
+class NativeSaveMarker : public Snapshot
+{
+protected:
+	virtual void crc( Xfer *xfer ) override {}
+	virtual void xfer( Xfer *xfer ) override
+	{
+		XferVersion version = 1;
+		xfer->xferVersion( &version, 1 );
+		UnsignedByte magic[ sizeof( kMarkerMagic ) ];
+		memcpy( magic, kMarkerMagic, sizeof( magic ) );
+		xfer->xferUser( magic, sizeof( magic ) );
+		if( xfer->getXferMode() == XFER_LOAD && memcmp( magic, kMarkerMagic, sizeof( magic ) ) != 0 )
+			throw SC_INVALID_DATA;
+	}
+	virtual void loadPostProcess() override {}
+};
+
+Snapshot *rtsNativeSaveMarker()
+{
+	static NativeSaveMarker marker;
+	return &marker;
 }
 
 // Every script condition, in the sides' order (their scripts, then their

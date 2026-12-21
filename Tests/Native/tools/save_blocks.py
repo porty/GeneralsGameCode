@@ -4,7 +4,8 @@
 # with each block's version byte and size; with FILE2, the blocks compared byte by
 # byte (the first differing offsets). Batch 46.
 # save_blocks.py --strip-native IN OUT: IN without its CHUNK_NativeLogicState
-# block, the layout a Windows build writes (its blocks are the native ones).
+# block and its marker, CHUNK_NativeSave (batch 51d), the layout a Windows build
+# writes (its blocks are the native ones).
 # save_blocks.py --damage KIND IN OUT: IN with its native block damaged as KIND
 # says (DAMAGE below; batch 46b): a load must refuse the file cleanly (no crash;
 # batch 50b: every kind but one), for the reason printed; or, for a kind whose
@@ -31,6 +32,8 @@ def strip(src, dst):
         start = off - 4 - 1 - len(tok)
         if tok == 'CHUNK_NativeLogicState':
             dropped += 1
+        elif tok == 'CHUNK_NativeSave':
+            pass
         elif not tok.startswith('<'):
             keep += b[start:off + len(data)]
     keep += bytes([6]) + b'SG_EOF'
@@ -69,6 +72,12 @@ DAMAGE = {
     'side-zero': ('the side channel\'s bytes zero, the checksum made anew', ''),
     # The block holds the checksum of the file before it (version 10, batch 50).
     'file-bit': ('a bit of the file before the block flipped', 'is damaged'),
+    # The marker (batch 51d, CHUNK_NativeSave): the save is a native build's
+    # whatever becomes of the native block.
+    'marker-gone': ('the marker block taken out', 'is damaged'),
+    'marker-name': ('a bit of the marker\'s name flipped', 'is damaged'),
+    'marker-and-name': ('the marker\'s name zeroed (its sixteen bytes tell it), the native block\'s name zeroed and its middle byte flipped', ELSEWHERE),
+    'marker-bytes-and-name': ('a bit of the marker\'s sixteen bytes flipped, the native block\'s name zeroed and its middle byte flipped', ELSEWHERE),
 }
 
 def damage(kind, src, dst):
@@ -79,6 +88,10 @@ def damage(kind, src, dst):
         return 1
     tok, off, data = found[0]
     head, tail = b[:off - 4], b[off + len(data):]
+    markers = [(t, o, d) for t, o, d in blocks(src) if t == 'CHUNK_NativeSave']
+    if kind.startswith('marker') and len(markers) != 1:
+        print('save_blocks.py: %s: no marker block' % src)
+        return 1
     body = bytearray(data)
     side, = struct.unpack_from('<i', body, 1)
     def checksum():
@@ -128,6 +141,22 @@ def damage(kind, src, dst):
         del body[len(body) // 2:len(body) // 2 + 100]
     elif kind == 'empty':
         body = bytearray()
+    elif kind.startswith('marker'):
+        mtok, moff, mdata = markers[0]
+        head = bytearray(head)
+        if kind == 'marker-gone':
+            del head[moff - 4 - 1 - len(mtok):moff + len(mdata)]
+        elif kind == 'marker-bytes-and-name':
+            head[moff + 1 + 8] ^= 0x10
+        elif kind == 'marker-and-name':
+            head[moff - 4 - len(mtok):moff - 4] = bytes(len(mtok))
+        else:
+            head[moff - 4 - len(mtok) + 9] ^= 0x10
+        if kind.endswith('and-name'):
+            name = len(head) - len(tok)
+            head[name:name + len(tok)] = bytes(len(tok))
+            body[len(body) // 2] ^= 0x10
+        head = bytes(head)
     elif kind not in ('twice', 'file-bit'):
         print('save_blocks.py: no damage kind %s (%s)' % (kind, ', '.join(sorted(DAMAGE))))
         return 2

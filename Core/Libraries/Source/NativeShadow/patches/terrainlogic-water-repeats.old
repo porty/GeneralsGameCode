@@ -1,0 +1,2 @@
+		Int numPoints = water->m_polygon->getNumPoints();
+		for( Int i = 0; i < numPoints; ++i )

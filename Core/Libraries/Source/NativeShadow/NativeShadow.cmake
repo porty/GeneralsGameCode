@@ -632,6 +632,11 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-map-path-case)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-portable-separators)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-block)
+ # Batch 51d: the marker block, "CHUNK_NativeSave", right after the game state's
+ # (a Windows build's save menu reads up to that block and refuses one it does
+ # not know; its load skips it): a native build's save is known as one
+ # whatever becomes of its native block (NativeSaveState.cpp).
+ rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-native-marker)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-save)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-side-load)
  rts_shadow_patch(${game}_savegame GameState.cpp 1 gamestate-partition-order)
@@ -1180,6 +1185,8 @@ rts_shadow_dir(core_logicinclude "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include/
 rts_shadow_patch(core_logicinclude AIPathfind.h 1 pathfinder-native-save-friend)
 # Batch 50b: a water area without a point (Generals keeps one) has a first one.
 rts_shadow_patch(core_logicinclude PolygonTrigger.h 1 polygontrigger-h-point)
+rts_shadow_patch(core_logicinclude PolygonTrigger.h 1 polygontrigger-h-repeats)
+rts_shadow_patch(core_logicinclude PolygonTrigger.h 1 polygontrigger-h-count)
 list(APPEND rts_shadow_device_dir_map "${PROJECT_SOURCE_DIR}/Core/GameEngine/Include|${rts_shadow_root}/core/GameEngineInclude")
 # SaveLoadFeedback.cpp (batch 48): a save whose file cannot be opened gets the
 # error box with its path that a failed write gets (the message said "Error"
@@ -1264,6 +1271,17 @@ rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-bounds)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-height)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-center)
 rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-wrap-cross)
+# Batch 51d: an area's last point repeated (an area of a Zero Hour map read past
+# the end of its file by a retail compatible Generals) is kept once with its
+# count, in memory and in the native block's side channel (polygontrigger-
+# load-points); an edit makes the repeats points first; TerrainLogic.cpp's
+# water height sets every point's height through setAllHeightsNative.
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-add-repeats)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-set-repeats)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-insert-repeats)
+rts_shadow_patch(core_map PolygonTrigger.cpp 1 polygontrigger-delete-repeats)
+rts_shadow_append(core_map PolygonTrigger.cpp polygontrigger-repeats)
+rts_shadow_patch(core_map TerrainLogic.cpp 1 terrainlogic-water-repeats)
 # AIPathfind.cpp, DiscreteCircle.cpp, Line2D.cpp: cells of places far off the
 # map, whose numbers overflow (Common/NativeWrapInt.h).
 rts_shadow_dir(core_ai "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameLogic/AI" "${rts_shadow_root}/core/GameEngineLogicAI")

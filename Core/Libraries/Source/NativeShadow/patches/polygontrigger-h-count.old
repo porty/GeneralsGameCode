@@ -1,0 +1,1 @@
+	Int getNumPoints() const {return m_numPoints;}

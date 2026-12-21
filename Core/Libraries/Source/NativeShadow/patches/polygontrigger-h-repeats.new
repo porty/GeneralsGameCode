@@ -1,0 +1,1 @@
+	Int								m_sizePoints; Int m_repeats = 0; Bool m_pastEnd = false; ///< Space allocated for m_points. Native shadow (batch 51d): m_repeats, how often the last of the m_numPoints points repeats after them, and m_pastEnd, whether the map's reader made them so (an area of a Zero Hour map past the end of its file, PolygonTrigger.cpp).

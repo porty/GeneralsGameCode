@@ -1,18 +1,8 @@
-			if (misread && !pastEnd && file.atEndOfFile()) { // native shadow (batch 51c): the rest are misreadEnd, room made for them at once
-				pastEnd = true;
-				pastEndPoints += numPoints - i;
-				if (pastEndPoints * (long long)sizeof(ICoord3D) > misreadLimit) {
-					tooManyPoints = true;
-					throw ERROR_OUT_OF_MEMORY;
-				}
-				if (pTrig->m_sizePoints < numPoints) {
-					ICoord3D *points = NEW ICoord3D[numPoints];
-					for (Int k = 0; k < pTrig->m_numPoints; ++k)
-						points[k] = pTrig->m_points[k];
-					delete [] pTrig->m_points;
-					pTrig->m_points = points;
-					pTrig->m_sizePoints = numPoints;
-				}
+			if (misread && file.atEndOfFile()) { // native shadow (batch 51c, 51d): the rest are misreadEnd: one point and its repeats
+				loc.x = loc.y = loc.z = misreadEnd;
+				pTrig->addPoint(loc);
+				pTrig->m_repeats = numPoints - i - 1; pTrig->m_pastEnd = true;
+				break;
 			}
 			loc.x = readMisreadInt(); // native shadow (batch 51, 51c)
 			loc.y = readMisreadInt();

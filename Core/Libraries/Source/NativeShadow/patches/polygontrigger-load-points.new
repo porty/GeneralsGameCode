@@ -1,22 +1,38 @@
-	Int numPoints = m_numPoints;
-	xfer->xferInt( &numPoints );
-	// Native shadow (batch 51): the save's number, which need not be the map's. A
-	// damaged save has any, and a Windows save of a game on a Zero Hour map in
-	// Generals has more than the misread points kept above.
+	// Native shadow (batch 51, 51d): the save's number of points, which need not
+	// be the map's. A damaged save has any, and a Windows save of a game on a
+	// Zero Hour map in Generals has more than the points the reader kept. An area
+	// with repeats (m_repeats, an area past the end of such a map's file) is
+	// saved natively as its points and their count in the native block's side
+	// channel (block version 12 on); elsewhere (a CRC, a Windows build's save or
+	// an older native one) as every point, as VC6 has them, and the repeats of
+	// such an area's last point are counted as they are read.
+	extern Xfer *rtsNativeSideXferSince( Xfer *xfer, XferVersion version, XferVersion needed, Int since );
+	Xfer *side = rtsNativeSideXferSince( xfer, version, 2, 12 );
 	const Bool load = xfer->getXferMode() == XFER_LOAD;
+	Int numPoints = side ? m_numPoints : m_numPoints + m_repeats;
+	xfer->xferInt( &numPoints );
 	if( load && numPoints < 0 )
 		throw XFER_READ_ERROR;
+	if( load )
+		m_numPoints = m_repeats = 0;	// those there are, should the file end
+	const auto append = [ this, side ]( const ICoord3D &p )
+	{
+		if( side == nullptr && m_pastEnd && m_numPoints > 0 && p.x == m_points[ m_numPoints - 1 ].x &&
+				p.y == m_points[ m_numPoints - 1 ].y && p.z == m_points[ m_numPoints - 1 ].z )
+			++m_repeats;
+		else
+			addPoint( p );	// after the repeats (polygontrigger-add-repeats)
+	};
+	ICoord3D copy;
 
 	// xfer all data points
 	ICoord3D *point;
 	for( Int i = 0; i < numPoints; ++i )
 	{
-		if( load )
-		{
-			m_numPoints = i; // those there are, should the file end here
-			if( i == m_sizePoints )
-				reallocate();
-		}
+		if( load && i > 0 )
+			append( copy );	// the one read before
+		else if( !load )
+			copy = *getPoint( i );
 
 		// get this point
-		point = &m_points[ i ];
+		point = &copy;

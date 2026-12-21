@@ -1,0 +1,2 @@
+void PolygonTrigger::setPoint(const ICoord3D &point, Int ndx)
+{

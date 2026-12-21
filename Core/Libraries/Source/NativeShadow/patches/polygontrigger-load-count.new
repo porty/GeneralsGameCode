@@ -1,4 +1,14 @@
-	m_numPoints = numPoints; // native shadow (batch 51)
+	if( load && numPoints > 0 ) // native shadow (batch 51, 51d): the last point read; the repeats from the side channel
+		append( copy );
+	if( side )
+	{
+		Int repeats = m_repeats;
+		side->xferInt( &repeats );
+		if( load && ( repeats < 0 || ( repeats > 0 && ( m_numPoints == 0 || !m_pastEnd ) ) || repeats > 0x7fffffff - m_numPoints ) )
+			throw XFER_READ_ERROR;
+		if( load )
+			m_repeats = repeats;
+	}
 
 	// bounds
 	xfer->xferIRegion2D( &m_bounds );

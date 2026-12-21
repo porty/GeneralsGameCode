@@ -2187,8 +2187,13 @@ int finishCrcs()
 // SkirmishGameOptionsMenu's start (skirmish setup, then reallyDoStart) without
 // the menu: two slots (the idle local player and a brutal AI, which attacks it,
 // so combat and deaths run), fixed factions, start positions and seed.
-bool startSkirmish(const AsciiString &map)
+bool startSkirmish(const AsciiString &given)
 {
+	// A map in the user data's Maps folder (--maps) by its portable name,
+	// "UserData\\Maps\\NAME\\NAME.map" (batch 51b), as replays and saves name it.
+	AsciiString map = given;
+	if (TheGameState && given.startsWithNoCase("UserData\\Maps\\"))
+		map = TheGameState->portableMapPathToRealMapPath(given);
 	const MapMetaData *md = TheMapCache ? TheMapCache->findMap(map) : nullptr;
 	if (md == nullptr)
 	{

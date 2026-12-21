@@ -2,8 +2,14 @@
 	// triggers from the wrong bytes (below), past the end of the file. The Windows
 	// game plays such a map: past the end its readInt gives what the stack slot
 	// held, the address of the file's reader, so every further point is that one
-	// (misreadEnd stands in for the address, which no two games share). One such
-	// point makes the same area as the hundred thousands read there.
+	// (misreadEnd stands in for the address). One such point makes the same area
+	// as the hundred thousands read there. The address is a stack object's, so it
+	// depends on where the system puts the main thread's stack: 0x0012F900 is the
+	// classic Windows layout (stack top 0x00130000); the VC6 build under the Wine
+	// of batch 51b reads 0x0026F8C0 (docs/handoff.md, batch 51b). On the maps
+	// tried every such address gives the game 0 gives too; a map can be made
+	// where two of them differ (the area test's products wrap), and there two
+	// Windows machines would part as well.
 #if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
 	const Bool misread = info->version >= K_TRIGGERS_VERSION_4;
 #else

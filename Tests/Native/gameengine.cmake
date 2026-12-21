@@ -325,6 +325,17 @@ add_test(NAME native_retail_zh_saveload_campaign
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveload_campaign init --campaign USA --save-at 600 --frames 1200)
 set_tests_properties(native_retail_zh_saveload native_retail_zh_saveload_ai native_retail_zh_saveload_campaign PROPERTIES
  TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_saveload_fail}")
+# The game's own command line save (-saveatframe / -saveto, upstream's #3135;
+# RTS_DEBUG builds only): saved by the game at frame 600, loaded by a new
+# process, equal to the uninterrupted game at every frame to 900
+# (retail_saveatframe.sh; batch 51b).
+if(RTS_BUILD_OPTION_DEBUG)
+ add_test(NAME native_retail_zh_saveatframe
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveatframe.sh zh $<TARGET_FILE:native_headless_engine>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_saveatframe ${rts_retail_map} 600 900)
+ set_tests_properties(native_retail_zh_saveatframe PROPERTIES
+  TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_saveatframe.sh: FAIL|${rts_saveload_fail}")
+endif()
 # Trains (batch 48b; Data/saveload_trains.txt).
 add_test(NAME native_retail_zh_saveload_trains
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh zh $<TARGET_FILE:native_headless_engine>
@@ -454,6 +465,27 @@ if(RTS_BUILD_GENERALS)
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_campaign init --campaign USA --save-at 600 --frames 1200)
  set_tests_properties(native_retail_generals_saveload native_retail_generals_saveload_ai native_retail_generals_saveload_campaign PROPERTIES
   TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_saveload_fail}")
+ # (as native_retail_zh_saveatframe)
+ if(RTS_BUILD_OPTION_DEBUG)
+  add_test(NAME native_retail_generals_saveatframe
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveatframe.sh generals $<TARGET_FILE:native_headless_engine_generals>
+    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveatframe ${rts_retail_map} 600 900)
+  set_tests_properties(native_retail_generals_saveatframe PROPERTIES
+   TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_saveatframe.sh: FAIL|${rts_saveload_fail}")
+ endif()
+ # Zero Hour's maps in Generals (upstream's #3634, batch 51b): a retail
+ # compatible Generals reads their trigger areas (version 4) from the wrong
+ # bytes and past the end of the file, where the VC6 game takes a point from
+ # its stack (the shadow's misreadEnd). Twilight Flame from the Zero Hour
+ # install as shipped, and two variants with the area chunk last
+ # (retail_v4_maps.py): a water area that the point read past the end makes,
+ # and an area whose head the end of the file cuts. Each played back from a
+ # recording made natively whose CRC messages are the VC6 build's (under Wine).
+ add_test(NAME native_retail_generals_v4_maps
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_v4_maps.sh $<TARGET_FILE:native_headless_engine_generals>
+   ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_v4_maps ${Python3_EXECUTABLE})
+ set_tests_properties(native_retail_generals_v4_maps PROPERTIES
+  TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "retail_v4_maps.sh: FAIL|${rts_retail_fail}")
  add_test(NAME native_retail_generals_saveload_trains
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_saveload_wide.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_saveload_trains ${CMAKE_CURRENT_SOURCE_DIR}/Data/saveload_trains.txt)

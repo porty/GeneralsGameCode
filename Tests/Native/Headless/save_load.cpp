@@ -662,6 +662,7 @@ CrcList slice(const CrcList &crcs, UnsignedInt from, UnsignedInt to)
 }
 
 int s_inGameState = 0;	///< within GameState::saveGame or loadGame, or the save's mapped copy (inGameStateCall)
+UnicodeString s_loadedDescription;	///< the description of the save load() read last
 
 /// The save file's info and GameState::loadGame, as PopupSaveLoad's doLoadGame
 /// does (from the main menu: prepareNewGame first).
@@ -679,6 +680,7 @@ bool load(const AsciiString &leaf, bool fromShell, const char *what)
 		std::printf("saveload: FAIL: %s: cannot read the save info of %s\n", what, leaf.str());
 		return false;
 	}
+	s_loadedDescription = info.saveGameInfo.description;
 	std::printf("saveload: %s: %s: map label '%s', campaign '%s' mission %d, type %d\n", what, leaf.str(), info.saveGameInfo.mapLabel.str(),
 		info.saveGameInfo.campaignSide.str(), info.saveGameInfo.missionNumber, int(info.saveGameInfo.saveFileType));
 	if (fromShell)
@@ -704,10 +706,11 @@ bool load(const AsciiString &leaf, bool fromShell, const char *what)
 /// GameState::saveGame as the save menu calls it. Returns the file's leaf name,
 /// or empty. With MAP, the save's values' places (traceSave), the copy checked
 /// against the save first.
-AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = nullptr)
+AsciiString save(const AsciiString &leaf, const char *what, FieldMap *map = nullptr,
+	const UnicodeString &description = UnicodeString(L"native save check"))
 {
 	++s_inGameState;
-	const SaveResult r = TheGameState->saveGame(leaf, UnicodeString(L"native save check"), SAVE_FILE_TYPE_NORMAL);
+	const SaveResult r = TheGameState->saveGame(leaf, description, SAVE_FILE_TYPE_NORMAL);
 	--s_inGameState;
 	if (r.saveCode != SC_OK || r.filename.isEmpty())
 	{
@@ -945,7 +948,9 @@ int runLoadSave(const Options &options)
 	const UnsignedInt startCrc = TheGameLogic->getCRC(CRC_RECALC);
 	std::printf("saveload: loaded at frame %u, CRC 0x%08X\n", start, startCrc);
 	FieldMap againMap;
-	const AsciiString again = save(AsciiString("loaded.sav"), "the save after the load", &againMap);
+	// With the loaded save's description: a save the game made (-saveto,
+	// "Command line save"; batch 51b) has its own, which the round trip keeps.
+	const AsciiString again = save(AsciiString("loaded.sav"), "the save after the load", &againMap, s_loadedDescription);
 	// A save without the native block (a Windows build's layout) loads as on
 	// Windows: the state the block restores, and the fields a retail-format
 	// save leaves out, are not there, so its round trip is reported, not checked.

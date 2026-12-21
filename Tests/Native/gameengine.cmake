@@ -366,29 +366,48 @@ set_tests_properties(native_retail_zh_saveload_scenarios PROPERTIES
 #
 # In AddressSanitizer builds (batch 51b) each replay is its own test, judged by
 # its CRC lines (the pins, all VC6's) and by sanitizer reports, not by the
-# debug build's assertions (RTS_WINDOWS_REPLAY_CHECKS_ONLY), and with ASan's
-# quarantine off: the simulation depends on a freed block's address being
-# handed out again, as the game's pools and VC6's heap do. AIAttackState::
-# update (ZH AIStates.cpp 5721, Generals 5508) compares the Weapon it locked
-# on entering with the current one, and WeaponSet::updateWeaponSet
-# (WeaponSet.cpp 337-344) deletes and at once makes each slot's Weapon again:
-# with reuse the new one has the old address and the state goes on; ASan's
-# quarantine gives another, and the attack fails (ZH 00-03-45 left its pins at
-# frame 8761, 366648 at 9611). Upstream's code; VC6 shares it. Two reads of
-# freed memory remain, both upstream's, which the pools hide (docs/handoff.md,
-# batch 51b): Pathfinder::moveAllies reads a path node that a nested move
-# order freed (RETAIL_COMPATIBLE_PATHFINDING; upstream fixes it only without
-# retail compatibility), and ASan reports it in 15-07-24, which is left out;
+# debug build's assertions (RTS_WINDOWS_REPLAY_CHECKS_ONLY): any report fails.
+# ASan's quarantine is on (batch 51c), as in every other test, except where
+# the simulation depends on a freed block's address being handed out again,
+# as the game's pools and VC6's heap do: AIAttackState::update (ZH
+# AIStates.cpp 5721, Generals 5508) compares the Weapon it locked on entering
+# with the current one, and WeaponSet::updateWeaponSet (WeaponSet.cpp 337-344)
+# deletes and at once makes each slot's Weapon again: with reuse the new one
+# has the old address and the state goes on; the quarantine gives another,
+# and the attack fails. Upstream's code; VC6 shares it. That parts three
+# replays from their pins (by CRC only, no report): ZH 00-03-45 (from check
+# 8810), 00-41-30 (10010) and 366648 (9611), which run with the quarantine
+# off (rts_add_asan_replay's QUARANTINE_OFF). Two reads of freed memory
+# remain, both upstream's, which the pools hide (docs/handoff.md, batches 51b
+# and 51c): Pathfinder::moveAllies reads a path node that a nested move order
+# freed (RETAIL_COMPATIBLE_PATHFINDING; upstream fixes it only without retail
+# compatibility), and ASan reports it in ZH 15-07-24, which is left out; and
 # Generals' Object::onDestroy reads the tunnel it was in after the tunnel was
-# freed (20_51_02 near frame 24630), which with the quarantine off reads the
-# block that took the tunnel's place and is not reported. Long: up to 40
-# minutes a replay, 12-11-35 about three hours.
-set(rts_asan_replays_env
- "ASAN_OPTIONS=halt_on_error=1:detect_leaks=0:quarantine_size_mb=0:thread_local_quarantine_size_kb=0;RTS_WINDOWS_REPLAY_CHECKS_ONLY=1")
+# freed (20_51_02 near frame 24630). 20_51_02 runs twice: to its end with the
+# quarantine off, where the block that took the tunnel's place is read and
+# nothing is reported, and with the quarantine on, where that read must be the
+# only report, a heap-use-after-free in Object::onDestroy, and every check
+# before it the pinned CRC (RTS_WINDOWS_REPLAY_EXPECT_REPORT; the playback
+# stops at the report). Long: up to 40 minutes a replay, 12-11-35 about three
+# hours.
+set(rts_asan_replays_env "RTS_WINDOWS_REPLAY_CHECKS_ONLY=1")
+set(rts_asan_quarantine_on "ASAN_OPTIONS=halt_on_error=1:detect_leaks=0")
+set(rts_asan_quarantine_off "ASAN_OPTIONS=halt_on_error=1:detect_leaks=0:quarantine_size_mb=0:thread_local_quarantine_size_kb=0")
+# rts_add_asan_replay(GAME EXE TAG REPLAY [TIMEOUT] [QUARANTINE_OFF] [EXPECT "KIND FUNCTION"])
 function(rts_add_asan_replay game exe tag replay)
+ cmake_parse_arguments(PARSE_ARGV 4 arg "QUARANTINE_OFF" "TIMEOUT;EXPECT" "")
  set(timeout 7200)
- if(ARGC GREATER 4)
-  set(timeout ${ARGV4})
+ if(arg_TIMEOUT)
+  set(timeout ${arg_TIMEOUT})
+ endif()
+ set(env "${rts_asan_replays_env};RTS_WINDOWS_REPLAY_ONLY=${replay}")
+ if(arg_QUARANTINE_OFF)
+  list(APPEND env "${rts_asan_quarantine_off}")
+ else()
+  list(APPEND env "${rts_asan_quarantine_on}")
+ endif()
+ if(arg_EXPECT)
+  list(APPEND env "RTS_WINDOWS_REPLAY_EXPECT_REPORT=${arg_EXPECT}")
  endif()
  if(game STREQUAL "zh")
   set(dir ${CMAKE_CURRENT_SOURCE_DIR}/../../GeneralsReplays/GeneralsZH/1.04)
@@ -400,7 +419,7 @@ function(rts_add_asan_replay game exe tag replay)
    ${CMAKE_CURRENT_BINARY_DIR}/retail_${game}_windows_replay_asan_${tag} ${dir})
  set_tests_properties(native_retail_${game}_windows_replay_asan_${tag} PROPERTIES
   TIMEOUT ${timeout} SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL"
-  ENVIRONMENT "${rts_asan_replays_env};RTS_WINDOWS_REPLAY_ONLY=${replay}")
+  ENVIRONMENT "${env}")
 endfunction()
 if(NOT RTS_BUILD_OPTION_ASAN)
 add_test(NAME native_retail_zh_windows_replays
@@ -409,14 +428,14 @@ add_test(NAME native_retail_zh_windows_replays
 set_tests_properties(native_retail_zh_windows_replays PROPERTIES
  TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
 else()
- rts_add_asan_replay(zh native_headless_engine 00-03-45 "00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep")
+ rts_add_asan_replay(zh native_headless_engine 00-03-45 "00-03-45_2v6_PC03_ss_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep" QUARANTINE_OFF)
  rts_add_asan_replay(zh native_headless_engine 00-31-22 "00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep")
- rts_add_asan_replay(zh native_headless_engine 00-41-30 "00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep")
+ rts_add_asan_replay(zh native_headless_engine 00-41-30 "00-41-30_2v2_Nic_BOMD2MAS_HardAI_HardAI.rep" QUARANTINE_OFF)
  rts_add_asan_replay(zh native_headless_engine 05-01-50 "05-01-50_2v2_amoor123_beshr_HardAI_HardAI.rep")
  rts_add_asan_replay(zh native_headless_engine 11-25-57 "11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep")
- rts_add_asan_replay(zh native_headless_engine 12-11-35 "12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep" 14400) # (about 3 hours)
+ rts_add_asan_replay(zh native_headless_engine 12-11-35 "12-11-35_2v2_babai_ILnur_HardAI_HardAI.rep" TIMEOUT 14400) # (about 3 hours)
  rts_add_asan_replay(zh native_headless_engine 18-13-02 "18-13-02_3v3_Supremac_Loonen_JB_HardAI_HardAI_HardAI.rep")
- rts_add_asan_replay(zh native_headless_engine 366648 "366648.rep")
+ rts_add_asan_replay(zh native_headless_engine 366648 "366648.rep" QUARANTINE_OFF)
  rts_add_asan_replay(zh native_headless_engine golden1 "!Golden Replay #1.rep")
 endif()
 
@@ -553,12 +572,15 @@ if(RTS_BUILD_GENERALS)
  set_tests_properties(native_retail_generals_windows_replays PROPERTIES
   TIMEOUT 7200 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_windows_replays.sh: FAIL")
  else()
-  # (as the Zero Hour replays in ASan builds above: all six hold)
+  # (as the Zero Hour replays in ASan builds above: all six hold, five with
+  # the quarantine on; 20_51_02 twice)
   rts_add_asan_replay(generals native_headless_engine_generals 10-54-36 "10-54-36_2v4_1_02_HardAI_HardAI_HardAI_HardAI.rep")
   rts_add_asan_replay(generals native_headless_engine_generals 15-00-59 "15-00-59_2v6_AKAKIY_umar_HardAI_HardAI_HardAI_HardAI_HardAI_HardAI.rep")
   rts_add_asan_replay(generals native_headless_engine_generals 20_17_41 "20_17_41_1v1v1v1v1v1_Scotsman_JoKeR_jas_DooM_Viking_mp3.rep")
   rts_add_asan_replay(generals native_headless_engine_generals 20-49-07 "20-49-07_1v1v1v1v1v1v1_Scotsman_Viking_LoMMiKwA_DooM_Mr_jas_RDR.rep")
-  rts_add_asan_replay(generals native_headless_engine_generals 20_51_02 "20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep")
+  rts_add_asan_replay(generals native_headless_engine_generals 20_51_02 "20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep" QUARANTINE_OFF)
+  rts_add_asan_replay(generals native_headless_engine_generals 20_51_02_quarantine "20_51_02_2v2v2_mp3_jas_Scotsman_Viking_DooM_JoKeR.rep"
+   EXPECT "heap-use-after-free Object::onDestroy")
   rts_add_asan_replay(generals native_headless_engine_generals CW_050307 "CW_050307_OoE_Silver_CvC_awesome.rep")
  endif()
 endif()

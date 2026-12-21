@@ -27,6 +27,12 @@
 # CHECKS_ONLY=1: a replay is judged by its CRC lines (the baseline and both
 # pin files) and by crashes and sanitizer reports only, not by the engine's
 # verdict on assertions (a debug build's: the AddressSanitizer trees).
+# RTS_WINDOWS_REPLAY_EXPECT_REPORT="KIND FUNCTION" (batch 51c): the one
+# sanitizer report the playback is to end with, e.g. "heap-use-after-free
+# Object::onDestroy" (an AddressSanitizer error of that kind with that
+# function in its stack): any other report, or a second, fails, and so does a
+# playback that ends without it; the checks before it must have their pins
+# (retail_check_pins.sh with RTS_CHECK_PINS_PREFIX=1).
 #
 #   retail_windows_replays.sh zh|generals EXE ROOT REPLAY_DIR
 set -u
@@ -60,6 +66,19 @@ count=0
 early=0
 only=${RTS_WINDOWS_REPLAY_ONLY:-}
 checks_only=${RTS_WINDOWS_REPLAY_CHECKS_ONLY:-0}
+expect=${RTS_WINDOWS_REPLAY_EXPECT_REPORT:-}
+# report_is_expected LOG: whether LOG's sanitizer reports are exactly the one
+# expected: one AddressSanitizer error, of the kind, with the function in its
+# stack, and nothing else a sanitizer prints as a report.
+report_is_expected() {
+	[ "$(grep -c 'ERROR: AddressSanitizer' "$1")" -eq 1 ] || return 1
+	! grep -qE 'runtime error|LeakSanitizer|ThreadSanitizer|engine: crash' "$1" || return 1
+	awk -v kind="${expect%% *}" -v fn="${expect#* }" '
+		/ERROR: AddressSanitizer: / { inside = 1; if (index($0, "AddressSanitizer: " kind " ")) kinds = 1; next }
+		inside && /^ *#[0-9]+ / { if (index($0, " in " fn "(") || index($0, " in " fn " ")) found = 1; next }
+		inside && NF == 0 { inside = 0 }
+		END { exit !(kinds && found) }' "$1"
+}
 skipped=0
 for rep in "$dir"/Replays/*.rep; do
 	if [ -n "$only" ]; then
@@ -79,7 +98,7 @@ for rep in "$dir"/Replays/*.rep; do
 	judged_rc=$?
 	pinned=$(sh "$here/retail_crc_pins.sh" "$pins" "$(basename "$rep")" "$out_dir/$name.log")
 	pinned_rc=$?
-	checked=$(sh "$here/retail_check_pins.sh" "$check_pins" "$(basename "$rep")" "$out_dir/$name.log" "$out_dir/$name.checks")
+	checked=$(RTS_CHECK_PINS_PREFIX=$([ -n "$expect" ] && echo 1 || echo 0) sh "$here/retail_check_pins.sh" "$check_pins" "$(basename "$rep")" "$out_dir/$name.log" "$out_dir/$name.checks")
 	checked_rc=$?
 	cat "$out_dir/$name.checks" >> "$check_observed"
 	for f in 100 200; do
@@ -87,14 +106,18 @@ for rep in "$dir"/Replays/*.rep; do
 		printf '%s %s %s\n' "$f" "${c:-missing}" "$(basename "$rep")" >> "$observed"
 	done
 	verdict_ok=1
-	if [ "$checks_only" = 1 ]; then
+	reports=0
+	if [ -n "$expect" ]; then
+		report_is_expected "$out_dir/$name.log" || verdict_ok=0
+		summary="$summary(ended by the expected report: $expect) "
+	elif [ "$checks_only" = 1 ]; then
 		grep -q '^replay: played' "$out_dir/$name.log" || verdict_ok=0
 	elif [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log"; then
 		verdict_ok=0
 	fi
-	if [ $verdict_ok -eq 0 ] \
-		|| grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log"; then
-		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary"
+	[ -z "$expect" ] && grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log" && reports=1
+	if [ $verdict_ok -eq 0 ] || [ $reports -ne 0 ]; then
+		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary${expect:+(expected exactly one report: $expect)}"
 		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$out_dir/$name.log" | head -5
 		fail=1
 	elif [ $judged_rc -ne 0 ] || [ $pinned_rc -ne 0 ] || [ $checked_rc -ne 0 ]; then

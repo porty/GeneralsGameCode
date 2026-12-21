@@ -10,7 +10,11 @@
 # format. The pins of every check (retail_check_pins.sh,
 # RTS_WINDOWS_REPLAY_CHECK_PINS; batch 47b): a check whose CRC differs, before
 # or after the first mismatch, one missing or one not pinned fails, and the
-# observed checks keep the VC6 build's values. The fake engine prints what the driver prints for a replay. Skipped
+# observed checks keep the VC6 build's values. RTS_WINDOWS_REPLAY_EXPECT_REPORT
+# (batch 51c): a playback that ends with exactly the expected sanitizer report,
+# its checks before it pinned, passes; another kind, another function, a second
+# report, a UBSan line, no report, or a wrong check before it fails; without
+# it any report fails. The fake engine prints what the driver prints for a replay. Skipped
 # (77) without a working bwrap, as the retail scripts are.
 #   retail_windows_replays_test.sh SCRATCH
 set -u
@@ -27,7 +31,8 @@ for r in a b "c d"; do : > "$t/games/Replays/$r.rep"; done
 	echo 'while [ $# -gt 0 ]; do [ "$1" = --replay ] && r=$(basename "$2"); shift; done'
 	echo "f=\$(awk -v n=\"\$r\" '{ f = \$1; sub(/^[0-9-]+ /, \"\"); if (\$0 == n) print f }' \"$t/frames\")"
 	echo "awk -v n=\"\$r\" '{ f = \$1; c = \$2; sub(/^[0-9]+ [^ ]+ /, \"\"); if (\$0 == n) print \"crc: frame \" f \" \" c }' \"$t/crcs\""
-	echo '[ -n "$RTS_REPLAY_CRC_LOG" ] &&' "awk -v n=\"\$r\" '{ f = \$1; c = \$2; r = \$3; sub(/^[0-9]+ [^ ]+ [^ ]+ /, \"\"); if (\$0 == n) print \"crc check: frame \" f \" computed \" c \" recorded \" r }' \"$t/checks\""
+	echo '[ -n "$RTS_REPLAY_CRC_LOG" ] &&' "awk -v n=\"\$r\" -v stop=\$([ -f \"$t/report\" ] && echo 300 || echo 0) '{ f = \$1; c = \$2; r = \$3; sub(/^[0-9]+ [^ ]+ [^ ]+ /, \"\"); if (\$0 == n && (stop == 0 || f + 0 < stop)) print \"crc check: frame \" f \" computed \" c \" recorded \" r }' \"$t/checks\""
+	echo "if [ -f \"$t/report\" ]; then cat \"$t/report\"; exit 1; fi"
 	echo 'echo "replay: played 300 of 300 frames, 3 logic CRCs computed, CRC MISMATCH"'
 	echo '[ "$f" = - ] || echo "replay: first CRC mismatch seen at logic frame $f (played on; assertions after it are counted, not judged)"'
 	echo 'echo "engine: PASS: replay"'
@@ -53,11 +58,12 @@ checks() {
 }
 check_pins > "$t/check_pins"; checks > "$t/checks"
 fail=0
+expect= checks_only=
 run() {	# run EXPECTED_EXIT PATTERN FRAMES...
 	expected=$1 pattern=$2; shift 2
 	printf '%s\n' "$@" > "$t/frames"
-	RTS_RETAIL_ZH_DIR="$t/install" RTS_WINDOWS_REPLAY_BASELINE="$t/baseline" RTS_WINDOWS_REPLAY_CRC_PINS="$t/pins" \
-		RTS_WINDOWS_REPLAY_CHECK_PINS="$t/check_pins" \
+	env RTS_RETAIL_ZH_DIR="$t/install" RTS_WINDOWS_REPLAY_BASELINE="$t/baseline" RTS_WINDOWS_REPLAY_CRC_PINS="$t/pins" \
+		RTS_WINDOWS_REPLAY_CHECK_PINS="$t/check_pins" ${expect:+RTS_WINDOWS_REPLAY_EXPECT_REPORT="$expect"} ${checks_only:+RTS_WINDOWS_REPLAY_CHECKS_ONLY=1} \
 		sh "$here/retail_windows_replays.sh" zh "$t/engine" "$t/root" "$t/games" > "$t/out.txt" 2>&1
 	rc=$?
 	if [ $rc -eq 77 ]; then
@@ -122,6 +128,36 @@ grep -v '^#' "$t/pins" > "$t/crcs"
 grep -v ' b.rep$' "$t/pins" > "$t/pins.new"; mv "$t/pins.new" "$t/pins"
 run 1 "'b.rep' has no pinned CRCs" "112 a.rep" "113 b.rep" "166 c d.rep"
 pins > "$t/pins"
+# The expected report (batch 51c): an AddressSanitizer error ends each
+# playback after its check at 210 (the fake engine stops there).
+report() {	# report KIND FUNCTION [MORE]: one report as ASan prints it
+	printf '==7==ERROR: AddressSanitizer: %s on address 0x6020 at pc 0x55 bp 0x7f sp 0x7f\n' "$1"
+	printf 'READ of size 8 at 0x6020 thread T0\n    #0 0x55 in Thing::getContain() /src/Thing.h:1\n    #1 0x56 in %s() /src/Object.cpp:725\n    #2 0x57 in main /src/main.cpp:1\n\n' "$2"
+	printf '0x6020 is located 8 bytes inside of 200-byte region\nfreed by thread T0 here:\n    #0 0x58 in operator delete(void*)\n    #1 0x59 in Other::free() /src/Other.cpp:1\n'
+	[ -z "${3:-}" ] || printf '%s\n' "$3"
+}
+checks_only=1
+expect="heap-use-after-free Object::onDestroy"
+report heap-use-after-free Object::onDestroy > "$t/report"
+runc 0 "checks: 'c d.rep': 2 of 3 ok, to the log's end at frame 210"
+report heap-buffer-overflow Object::onDestroy > "$t/report"
+runc 1 "expected exactly one report: heap-use-after-free Object::onDestroy"
+report heap-use-after-free Object::onDie > "$t/report"
+runc 1 "expected exactly one report"
+{ report heap-use-after-free Object::onDestroy; report heap-use-after-free Object::onDestroy; } > "$t/report"
+runc 1 "expected exactly one report"
+report heap-use-after-free Object::onDestroy "/src/a.cpp:1:2: runtime error: load of misaligned address" > "$t/report"
+runc 1 "expected exactly one report"
+rm "$t/report"
+runc 1 "expected exactly one report"
+report heap-use-after-free Object::onDestroy > "$t/report"
+checks | sed 's/^110 0000000A 0000000A b.rep$/110 0000001A 0000000A b.rep/' > "$t/checks"
+runc 1 "'b.rep': 1 of 2 pinned checks differ: first the CRC of the check at frame 110"
+checks > "$t/checks"
+expect=
+runc 1 "FAIL: a (exit 1)"
+rm "$t/report"
+checks_only=
 printf '%s\n' '112 a.rep' '113 b.rep' > "$t/baseline"
 run 1 "'c d.rep' has no first-mismatch baseline" "112 a.rep" "113 b.rep" "166 c d.rep"
 [ $fail -eq 0 ] && echo "retail_windows_replays_test: ok" && rm -rf "$t"

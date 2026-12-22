@@ -66,6 +66,7 @@
 #include <unistd.h>
 
 extern Int rtsNativeGamesRefused;	///< games not started for their map (gamelogic-refused.append)
+Bool rtsNativeLastLoadHadBlock();	///< whether the last load found the native block (NativeSaveState.cpp)
 
 namespace damaged
 {
@@ -89,8 +90,14 @@ int s_failures = 0;
 #endif
 #ifdef RTS_DAMAGED_SLOW_BUILD
 unsigned s_caseSeconds = 1200;
+const double kTimeScale = 10.0;	///< a timed case's bound, against an -O2 build's (batch 51e)
 #else
 unsigned s_caseSeconds = 120;
+#ifdef NDEBUG
+const double kTimeScale = 1.0;
+#else
+const double kTimeScale = 4.0;
+#endif
 #endif
 
 bool s_retail = false;
@@ -2523,7 +2530,7 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 	// The block's checksum made anew (NativeSaveState.cpp's contentsChecksum:
 	// a CRC-32 of the contents after the version byte, from version 11 on
 	// after the version byte itself).
-	const auto rechecked = [&](std::string save)
+	const auto crc32 = [](const std::string &bytes, size_t from, size_t to)	// CRC-32 of bytes [FROM, TO)
 	{
 		uint32_t table[256];
 		for (uint32_t n = 0; n < 256; ++n)
@@ -2533,11 +2540,15 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 				c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
 			table[n] = c;
 		}
-		const size_t data = blockData(save), end = blockEnd(save);
 		uint32_t crc = 0xffffffffu;
-		for (size_t i = (unsigned char)save[data] >= 11 ? data : data + 1; i < end - 4; ++i)
-			crc = table[(crc ^ (unsigned char)save[i]) & 0xff] ^ (crc >> 8);
-		set32(save, end - 4, crc ^ 0xffffffffu);
+		for (size_t i = from; i < to; ++i)
+			crc = table[(crc ^ (unsigned char)bytes[i]) & 0xff] ^ (crc >> 8);
+		return crc ^ 0xffffffffu;
+	};
+	const auto rechecked = [&](std::string save)
+	{
+		const size_t data = blockData(save), end = blockEnd(save);
+		set32(save, end - 4, crc32(save, (unsigned char)save[data] >= 11 ? data : data + 1, end - 4));
 		return save;
 	};
 	// A block NAME with SIZE bytes, put before the block BEFORE (or before
@@ -2653,17 +2664,63 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 	const auto zeroName = renamed([](char) { return '\0'; });
 	const auto nameAndMiddle = [&](std::string save) { return plus(zeroName, 3)(save); };
 	const auto noMarker = [&](std::string save) { return withoutBlock(save, "CHUNK_NativeSave"); };
+	// Batch 51e: a native save as builds before 51d wrote it (block versions 5
+	// to 11, no marker): the marker taken out, and the words that end the
+	// native block's contents (the offset of its size field, the checksum of
+	// the file before it) and its checksum made anew. Only hasLostBlock tells
+	// such a save's damaged block (51d's tests had none it decided).
+	const auto oldSave = [&](std::string save)
+	{
+		save = noMarker(save);
+		const uint32_t before = uint32_t(nativeName(save) + name.size());
+		const size_t end = blockEnd(save);
+		set32(save, end - 12, before);
+		set32(save, end - 8, crc32(save, 0, before));
+		return rechecked(save);
+	};
+	// The native block's last 12 bytes (the two words and the checksum), each damaged.
+	const auto endWords = [&](std::string save)
+	{
+		const size_t end = blockEnd(save);
+		for (size_t i = end - 12; i < end; i += 4)
+			save[i] ^= 0x10;
+		return save;
+	};
+	const auto name4 = flipped(4);
 	std::vector<Named> more = {
 		{ "the marker's name, 1 byte changed", false, false, [&](std::string save) { save[markerName(save) + 9] ^= 0x10; return save; } },
 		{ "the marker taken out (the file the block checks changed)", false, false, noMarker },
 		{ "the marker's name zeroed, the native block's name zeroed and its contents damaged (the marker's sixteen bytes tell)", false, false,
 		  [&](std::string save) { save = nameAndMiddle(save); for (int i = 0; i < 16; ++i) save[markerName(save) + i] = 0; return save; } },
-		{ "the marker's sixteen bytes damaged, the native block's name zeroed and its contents damaged (the marker's name tells)", false, false,
+		// (Batch 51e: the marker is its bytes only; the end of the native
+		// block's contents, its offset, tells this one.)
+		{ "the marker's sixteen bytes damaged, the native block's name zeroed and its contents damaged (the native block's offset word tells)", false, false,
 		  [&](std::string save) { save = nameAndMiddle(save); save[markerBytes(save) + 7] ^= 0x10; return save; } },
 		// What nothing tells: the marker's name and bytes and the native block's
-		// name all gone, its contents damaged. It loads as a Windows build's save.
-		{ "the marker's name and sixteen bytes zeroed, the native block's name zeroed and its contents damaged (nothing tells: a Windows build's save)", false, true,
-		  [&](std::string save) { save = nameAndMiddle(save); const size_t m = markerName(save); for (int i = 0; i < 16 + 4 + 1 + 16; ++i) if (i < 16 || i >= 21) save[m + i] = 0; return save; } },
+		// name all gone, its contents and the words at their end damaged. It
+		// loads as a Windows build's save.
+		{ "the marker's name and sixteen bytes zeroed, the native block's name zeroed, its contents and their end damaged (nothing tells: a Windows build's save)", false, true,
+		  [&](std::string save) { save = nameAndMiddle(endWords(save)); const size_t m = markerName(save); for (int i = 0; i < 16 + 4 + 1 + 16; ++i) if (i < 16 || i >= 21) save[m + i] = 0; return save; } },
+		// Astra: a block whose name is close to the marker's, with a payload of
+		// its own, is a Windows build's extension, which it skips.
+		{ "a Windows build's save, a block it does not know named CHUNK_NativeSafe in the middle", true, true, extraBlock("CHUNK_NativeSafe", "CHUNK_TerrainVisual") },
+		{ "a Windows build's save, a block it does not know named CHUNK_NativeSave with 1 byte more", true, true, extraBlock("CHUNK_NativeSave1", nullptr) },
+		{ "the marker's name 1 byte changed (CHUNK_NativeSafe), the native block's name zeroed and its contents damaged (the marker's sixteen bytes tell)", false, false,
+		  [&](std::string save) { save = nameAndMiddle(endWords(save)); save[markerName(save) + 15] = 'f'; return save; } },
+		// Batch 51e: old saves (no marker): only hasLostBlock tells them.
+		{ "an old save (no marker), whole (with its block)", false, true, oldSave },
+		{ "an old save, the native block's name, 1 byte changed", false, false, [&](std::string save) { save = oldSave(save); save[nativeName(save) + 9] ^= 0x10; return save; } },
+		{ "an old save, the native block's name, 3 bytes changed", false, false, [&](std::string save) { return flipped(3)(oldSave(save)); } },
+		{ "an old save, the native block's name, 4 bytes changed", false, false, [&](std::string save) { return name4(oldSave(save)); } },
+		{ "an old save, the native block's name, 8 bytes changed", false, false, [&](std::string save) { return flipped(8)(oldSave(save)); } },
+		{ "an old save, the native block's name zeroed", false, false, [&](std::string save) { return zeroName(oldSave(save)); } },
+		{ "an old save, the native block after a wrong size (a broken chain)", false, false, [&](std::string save) { return sizeBefore(oldSave(save)); } },
+		{ "an old save, the native block's name, 3 bytes changed, after a wrong size", false, false, [&](std::string save) { return sizeBefore(flipped(3)(oldSave(save))); } },
+		{ "an old save, the native block's name, 1 byte changed, and its size, after a wrong size", false, false,
+		  [&](std::string save) { save = oldSave(save); save[nativeName(save) + name.size() + 2] ^= 0x10; save[nativeName(save) + 9] ^= 0x10; return sizeBefore(save); } },
+		// The documented limit: name, contents, both words and the checksum damaged.
+		{ "an old save, the native block's name, 4 bytes changed, its contents and their end damaged (nothing tells: a Windows build's save)", false, true,
+		  [&](std::string save) { return name4(plus([](std::string s) { return s; }, 3)(endWords(oldSave(save)))); } },
 		// Astra: 0x16 filler before the end, and Fable: a broken chain in a big
 		// save (each took minutes in batch 51c: hasLostBlock was quadratic).
 		{ "the native block's name zeroed and its contents damaged, 32 MiB of 0x16 before the end (timed)", false, false,
@@ -2674,6 +2731,18 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		{ "a block of 64 MiB a Windows build skips, then the map block's size wrong (timed)", false, false, bigThenBrokenChain(64u << 20) },
 		{ "no marker (a native save before batch 51d), a block of 64 MiB a Windows build skips, then the map block's size wrong (timed)", false, false,
 		  [&](std::string save) { return bigThenBrokenChain(64u << 20)(noMarker(save)); } },
+		// Batch 51e (Fable): a million small blocks a Windows build skips, each
+		// with contents that might be a native block's (a version from 2 on),
+		// so each is checksummed (51d allocated 1 MiB for each: 12.7 s).
+		{ "a Windows build's save, a million small blocks it does not know (timed 4 s)", true, true,
+		  [&](std::string save) {
+			  std::string blocks;
+			  const std::string one = std::string("\x01X\x09\0\0\0\x02", 7) + std::string(8, '\x16');
+			  for (int i = 0; i < 1000000; ++i)
+				  blocks += one;
+			  save.insert(save.rfind("SG_EOF") - 1, blocks);
+			  return save;
+		  } },
 		{ "a Windows build's save, a block of 64 MiB it skips (timed)", true, true,
 		  [&](std::string save) { std::string s = bigThenBrokenChain(64u << 20)(save); const size_t at = saveBlock(s, "CHUNK_GameStateMap") - 5; set32(s, at, get32(s, at) - 1); return s; } },
 	};
@@ -2691,6 +2760,24 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 	for (int n = 0; n < 3; ++n)
 		for (int k = 0; k < int(sizeof(kSecond) / sizeof(kSecond[0])); ++k)
 			cases.push_back({ std::string("the native block's name, ") + kNames[n] + ", and " + kSecond[k], false, false, plus(names[n], k) });
+	// Astra (batch 51e): an old save whose name is damaged in 4 or more bytes
+	// and one more byte damaged (51d loaded it as a Windows build's save): the
+	// end of the contents tells it. And each of the two words damaged.
+	for (int n = 0; n < 3; ++n)
+	{
+		for (int k = 0; k < int(sizeof(kSecond) / sizeof(kSecond[0])); ++k)
+		{
+			const auto damaged = plus(names[n], k);
+			more.push_back({ std::string("an old save, the native block's name, ") + kNames[n] + ", and " + kSecond[k], false, false,
+				[&, damaged](std::string save) { return damaged(oldSave(save)); } });
+		}
+		for (int word = 0; word < 2; ++word)
+		{
+			const auto rename = names[n];
+			more.push_back({ std::string("an old save, the native block's name, ") + kNames[n] + ", and " + (word ? "the file checksum word" : "the offset word"),
+				false, false, [&, rename, word](std::string save) { save = oldSave(save); save[blockEnd(save) - 12 + 4 * word] ^= 0x10; return rename(save); } });
+		}
+	}
 	// The same where the chain of blocks is broken before them (by its size,
 	// or by the checksum of its contents, to the file's end).
 	for (int n = 0; n < 3; ++n)
@@ -2715,13 +2802,21 @@ void runNamedSaves(const AsciiString &good, Counts &counts)
 		++(loaded ? counts.played : counts.refused);
 		if (loaded != named.loads)
 			fail(loaded ? "a damaged save was loaded" : "the save was refused");
+		else if (loaded && named.what.find("(with its block)") != std::string::npos && !rtsNativeLastLoadHadBlock())
+			fail("the save was loaded without its native block");
 		// Batch 51d: telling a save is linear in its size (51c's broken chain
 		// took 329 s for 251 MB). A generous bound for a sanitizer build.
-		if (named.what.find("(timed)") != std::string::npos)
+		// Batch 51e: "(timed N s)" bounds it by N seconds of an -O2 build
+		// (kTimeScale times that in a sanitizer or unoptimized build).
+		const size_t timed = named.what.find("(timed");
+		if (timed != std::string::npos)
 		{
-			std::printf("damaged: %s: %.2f s for %zu bytes\n", s_case, seconds, save.size());
-			if (seconds > 30.0)
-				fail("telling the save took more than 30 s");
+			double bound = 30.0;
+			if (named.what.compare(timed, 7, "(timed ") == 0)
+				bound = std::atof(named.what.c_str() + timed + 7) * kTimeScale;
+			std::printf("damaged: %s: %.2f s for %zu bytes (bound %.0f s)\n", s_case, seconds, save.size(), bound);
+			if (seconds > bound)
+				fail("telling the save took longer than its bound");
 		}
 		for (int i = 0; i < kFrames && TheGameLogic->isInGame(); ++i)
 			TheGameEngine->update();

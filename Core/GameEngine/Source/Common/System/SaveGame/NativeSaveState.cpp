@@ -581,12 +581,15 @@ namespace
 	}
 
 	// The CRC-32 of COUNT bytes of FILE from AT (crcOf's CRC before them); whether they could be read.
+	// Batch 51e: its buffer the size of the bytes, up to 1 MiB (51d's 1 MiB
+	// for each call: a Windows save of a million small unknown blocks took
+	// 12.7 s instead of 2.7 s).
 	Bool fileCrc( FILE *file, long at, long count, UnsignedInt &crc )
 	{
-		std::vector< UnsignedByte > piece( 1u << 20 );
 		clearerr( file );
 		if( count < 0 || fseek( file, at, SEEK_SET ) != 0 )
 			return FALSE;
+		std::vector< UnsignedByte > piece( (size_t)( count < ( 1L << 20 ) ? count : ( 1L << 20 ) ) );
 		while( count > 0 )
 		{
 			const size_t want = (size_t)count < piece.size() ? (size_t)count : piece.size();
@@ -667,9 +670,30 @@ namespace
 	// rest of the file at every byte of the native name's length, 329 s for a
 	// 251 MB save), and without 51c's guesses by a name's length: a Windows
 	// build's save whose last block has an unknown name of 22 characters loads
-	// again. An old native save whose block's name is damaged in 4 or more
-	// bytes and its contents too loads as a Windows save, as before batch 51c;
-	// a save with the marker never gets here (preloadBlock).
+	// again. A save with the marker never gets here (preloadBlock).
+	//
+	// Batch 51e: where the chain is at a block whose name has the native
+	// block's length (22) but is no Windows build's, the end of its contents
+	// tells it too (block versions 10 on: the contents end with the offset of
+	// the block's size field and the checksum of the file before it, then the
+	// checksum of the contents): the checksum of the file before the block,
+	// with the native block's name in place of its own; or the offset, with a
+	// version byte of 10 to this build's. Each is 32 bits that an unknown
+	// block of a Windows build holds only by a chance of about 1 in 4 billion.
+	// So a name damaged in 4 or more bytes and one more damaged byte anywhere
+	// (the file before the block, the contents, either word, the checksum) is
+	// still refused.
+	//
+	// What is not told, and loads as a Windows build's save (in general it
+	// cannot be told from a block a Windows build's extension wrote, which a
+	// Windows build skips): an old save (no marker) whose native block's name
+	// is damaged in 4 or more bytes and
+	//  - whose block is of version 5 to 9 (no offset or file checksum) and
+	//    whose contents are damaged too; or
+	//  - whose contents' checksum, the file checksum word and the offset word
+	//    (or the version byte) are all damaged; or
+	//  - whose name's length byte is damaged too, or whose chain of blocks is
+	//    broken before it (no block header to start from).
 	Bool hasLostBlock( FILE *file )
 	{
 		const size_t length = strlen( kNativeBlock );
@@ -680,6 +704,25 @@ namespace
 		const long end = findEnd( file );
 		if( end < 0 )
 			return FALSE;	// cut short, or its end overwritten: the load fails at its end
+		// The checksum of the file up to crcTo (the chain only goes forward:
+		// each byte is read once).
+		long crcTo = 0;
+		UnsignedInt crcBefore = 0;
+		const auto endTells = [&]( long at, long data, Int size ) -> Bool
+		{
+			UnsignedByte version = 0;
+			UnsignedInt words[ 2 ] = { 0, 0 };	// the offset of the size field, the file's checksum before it
+			clearerr( file );
+			if( size < 1 + (Int)sizeof( words ) + (Int)sizeof( UnsignedInt ) || fseek( file, data, SEEK_SET ) != 0 || fread( &version, 1, 1, file ) != 1 ||
+					fseek( file, data + size - (long)( sizeof( words ) + sizeof( UnsignedInt ) ), SEEK_SET ) != 0 || fread( words, sizeof( words ), 1, file ) != 1 )
+				return FALSE;
+			if( words[ 0 ] == (UnsignedInt)( data - (long)sizeof( Int ) ) && version >= 10 && version <= kBlockVersion )
+				return TRUE;
+			if( !fileCrc( file, crcTo, at + 1 - crcTo, crcBefore ) )
+				return FALSE;
+			crcTo = at + 1;
+			return words[ 1 ] == crcOf( (const UnsignedByte *)kNativeBlock, length, crcBefore );
+		};
 		for( long at = 0; at < fileSize; )
 		{
 			if( at == end )
@@ -700,6 +743,8 @@ namespace
 				break;
 			if( !isWindowsBlockName( header + 1, nameLength ) && isNativeContents( file, data, size ) )
 				return TRUE;	// its name damaged in more bytes than isNearName allows (batch 51b)
+			if( nameLength == length && !isWindowsBlockName( header + 1, nameLength ) && endTells( at, data, size ) )
+				return TRUE;	// and its contents damaged too (batch 51e)
 			at = data + size;
 		}
 		// The chain is broken: the native block's name where a header's would be.
@@ -786,7 +831,6 @@ namespace
 		const long fileSize = ftell( fp );
 		fseek( fp, 0, SEEK_SET );
 		std::vector< UnsignedByte > &body = s_blockXfer.bytes();
-		Bool marked = FALSE;	// the marker's name where the chain is at (batch 51d)
 		for( ;; )
 		{
 			UnsignedByte len = 0;
@@ -800,8 +844,6 @@ namespace
 				break;
 			if( strcmp( token, kNativeBlock ) != 0 )
 			{
-				if( isNearName( (const UnsignedByte *)token, len, kMarkerBlock ) )
-					marked = TRUE;
 				if( fseek( fp, size, SEEK_CUR ) != 0 )
 					break;
 				continue;
@@ -893,7 +935,11 @@ namespace
 		// No native block where the chain leads (batch 51d): a native build's
 		// save, known by its marker, has lost it; one without the marker (a
 		// Windows build's, or an older native one) is judged by hasLostBlock.
-		if( s_blockState == BLOCK_NONE && ( marked || hasMarkerBytes( fp ) ) )
+		// Batch 51e: the marker is known by its sixteen bytes only, wherever
+		// they are, never by a name like its own (51d took a block whose name
+		// was within 3 bytes of "CHUNK_NativeSave" for it, and refused a
+		// Windows save with an unknown block "CHUNK_NativeSafe").
+		if( s_blockState == BLOCK_NONE && hasMarkerBytes( fp ) )
 		{
 			s_blockState = BLOCK_DAMAGED;
 			s_blockNote = "the save is a native build's (its marker), but its native block is damaged or not where the file's blocks lead to";

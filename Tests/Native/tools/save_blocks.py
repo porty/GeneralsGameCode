@@ -77,6 +77,8 @@ DAMAGE = {
     'marker-gone': ('the marker block taken out', 'is damaged'),
     'marker-name': ('a bit of the marker\'s name flipped', 'is damaged'),
     'marker-and-name': ('the marker\'s name zeroed (its sixteen bytes tell it), the native block\'s name zeroed and its middle byte flipped', ELSEWHERE),
+    # (Batch 51e: the marker is its sixteen bytes only; the native block's
+    # offset at the end of its contents tells this one.)
     'marker-bytes-and-name': ('a bit of the marker\'s sixteen bytes flipped, the native block\'s name zeroed and its middle byte flipped', ELSEWHERE),
 }
 

@@ -33,11 +33,14 @@
 # Object::~Object|24630": an AddressSanitizer error of KIND, whose access line
 # begins with ACCESS, whose stack's frame #1 is FUNCTION, in a SIZE-byte
 # region that FREED_IN freed (in the stack of "freed by"), after the check of
-# FRAME as the log's last "crc check" line. Anything else fails: another
+# FRAME as the log's last "crc check" line (a check after the report fails:
+# the report ends the process). Anything else fails: another
 # report or a second, a sanitizer's other output, an assertion line (unless
 # CHECKS_ONLY=1: a debug build's assertions), the engine's FAIL, a crash, or
 # no report; and the checks before it must have their pins
-# (retail_check_pins.sh with RTS_CHECK_PINS_PREFIX=1).
+# (retail_check_pins.sh with RTS_CHECK_PINS_PREFIX=1). With CHECKS_ONLY=1 an
+# assertion of the port's own code (its text begins with "Native") still
+# fails (batch 51e).
 #
 #   retail_windows_replays.sh zh|generals EXE ROOT REPLAY_DIR
 set -u
@@ -77,20 +80,26 @@ expect=${RTS_WINDOWS_REPLAY_EXPECT_REPORT:-}
 # engine's verdict prints is in it. Prints why not.
 report_is_expected() {
 	[ "$(grep -c 'ERROR: AddressSanitizer' "$1")" -eq 1 ] || { echo "not exactly one AddressSanitizer error"; return 1; }
-	others='runtime error|LeakSanitizer|ThreadSanitizer|engine: crash|engine: FAIL|WARNING: AddressSanitizer|SUMMARY: (UndefinedBehavior|Leak|Thread)Sanitizer'
-	# A debug build's own assertions (thousands in a replay, the engine
-	# carries on) are not judged with RTS_WINDOWS_REPLAY_CHECKS_ONLY=1, as
-	# without a report; else an assertion line fails too.
+	# Any other line a sanitizer prints (batch 51e: every line that names a
+	# sanitizer, but the error's own first line and its SUMMARY), UBSan's
+	# runtime errors, a crash or the engine's FAIL. A debug build's own
+	# assertions (thousands in a replay, the engine carries on) are judged
+	# with RTS_WINDOWS_REPLAY_CHECKS_ONLY=1 as without a report (native_
+	# assertions); else an assertion line fails too.
+	others='Sanitizer|runtime error|engine: crash|engine: FAIL'
 	[ "$checks_only" = 1 ] || others="$others|^engine: assertion"
-	if grep -qE "$others" "$1"; then
-		echo "another report, an assertion or a FAIL: $(grep -m 1 -E "$others" "$1")"
+	other=$(grep -E "$others" "$1" | grep -vE '^==[0-9]+==ERROR: AddressSanitizer: |^SUMMARY: AddressSanitizer: ' | head -n 1)
+	if [ -n "$other" ]; then
+		echo "another report, an assertion or a FAIL: $other"
 		return 1
 	fi
+	native_assertions "$1" || return 1
 	awk -v spec="$expect" '
 		BEGIN { n = split(spec, f, "[|]"); kind = f[1]; access = f[2]; fn = f[3]; size = f[4]; freed = f[5]; frame = f[6]
 			if (n != 6) { why = "RTS_WINDOWS_REPLAY_EXPECT_REPORT is not KIND|ACCESS|FUNCTION|SIZE|FREED_IN|FRAME"; bad = 1 } }
 		function named(line, name) { return index(line, " in " name "(") || index(line, " in " name " ") || substr(line, length(line) - length(name) - 3) == " in " name }
 		/^crc check: frame / && !seen { last = $4 }
+		/^crc check: frame / && seen && after == "" { after = $4 }
 		/ERROR: AddressSanitizer: / { seen = 1; part = "access"; if (index($0, "AddressSanitizer: " kind " on ")) kinds = 1; lines = 0; next }
 		seen && part == "access" && lines == 0 { lines = 1; if (index($0, access " at ") == 1) accessed = 1 }
 		seen && part == "access" && /^ *#1 / { if (named($0, fn)) first = 1 }
@@ -106,8 +115,17 @@ report_is_expected() {
 			if (region != size) why = why " the region is " (region == "" ? "not given" : region " bytes") ", not " size ";"
 			if (!wasFreed) why = why " not freed in " freed ";"
 			if (last != frame) why = why " the last check before it is " (last == "" ? "none" : "at frame " last) ", not " frame ";"
+			if (after != "") why = why " a check at frame " after " after it;"
 			if (why != "") { print "the report is not the expected one:" why; exit 1 }
 		}' "$1"
+}
+# native_assertions LOG (batch 51e): with RTS_WINDOWS_REPLAY_CHECKS_ONLY=1 the
+# debug build's own assertions are not judged, but the port's own are: an
+# assertion whose text begins with "Native" (NativeSaveState's and the
+# other Native* files') fails. Prints the first.
+native_assertions() {
+	native=$(grep -m 1 -E '^engine: assertion (during|after) GameEngine::init: Native' "$1")
+	[ -z "$native" ] || { echo "a native assertion: $native"; return 1; }
 }
 skipped=0
 for rep in "$dir"/Replays/*.rep; do
@@ -142,10 +160,11 @@ for rep in "$dir"/Replays/*.rep; do
 		[ $verdict_ok -eq 1 ] && summary="$summary(ended by the expected report: $expect) "
 	elif [ "$checks_only" = 1 ]; then
 		grep -q '^replay: played' "$out_dir/$name.log" || verdict_ok=0
+		why=$(native_assertions "$out_dir/$name.log") || { verdict_ok=0; summary="$summary($why) "; }
 	elif [ $rc -ne 0 ] || ! grep -q '^engine: PASS' "$out_dir/$name.log"; then
 		verdict_ok=0
 	fi
-	[ -z "$expect" ] && grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$out_dir/$name.log" && reports=1
+	[ -z "$expect" ] && grep -qE 'Sanitizer|runtime error|engine: crash' "$out_dir/$name.log" && reports=1
 	if [ $verdict_ok -eq 0 ] || [ $reports -ne 0 ]; then
 		echo "retail_windows_replays.sh: FAIL: $name (exit $rc) $summary${expect:+(expected exactly one report: $expect)}"
 		grep -E 'engine: (FAIL|crash)|runtime error|Sanitizer' "$out_dir/$name.log" | head -5

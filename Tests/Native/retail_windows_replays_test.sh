@@ -16,7 +16,17 @@
 # access, the function at another frame, another region size or free site,
 # another last check, a second report, a UBSan line, an assertion (unless
 # CHECKS_ONLY=1, a debug build's) or FAIL line,
-# no report, or a wrong check before it fails; without it any report fails. The fake engine prints what the driver prints for a replay. Skipped
+# no report, or a wrong check before it fails; without it any report fails.
+# Batch 51e (the 51d review's surviving script mutants): a crash line among
+# the reports, another sanitizer's ERROR or SUMMARY line, the function at #1
+# of the free or allocation stack only, the free function in another stack
+# only, names that only begin with the expected ones, the expected access on
+# a later line, a check after the report, a sanitizer line in a playback
+# played to its end with CHECKS_ONLY=1 and no expected report, and an
+# assertion of the port's own (text beginning "Native") even with
+# CHECKS_ONLY=1 all fail; the function named without its parameters or last
+# on its line passes. The fake engine prints what the driver prints for a
+# replay ($t/extra: lines before its verdict). Skipped
 # (77) without a working bwrap, as the retail scripts are.
 #   retail_windows_replays_test.sh SCRATCH
 set -u
@@ -35,6 +45,7 @@ for r in a b "c d"; do : > "$t/games/Replays/$r.rep"; done
 	echo "awk -v n=\"\$r\" '{ f = \$1; c = \$2; sub(/^[0-9]+ [^ ]+ /, \"\"); if (\$0 == n) print \"crc: frame \" f \" \" c }' \"$t/crcs\""
 	echo '[ -n "$RTS_REPLAY_CRC_LOG" ] &&' "awk -v n=\"\$r\" -v stop=\$([ -f \"$t/report\" ] && echo 300 || echo 0) '{ f = \$1; c = \$2; r = \$3; sub(/^[0-9]+ [^ ]+ [^ ]+ /, \"\"); if (\$0 == n && (stop == 0 || f + 0 < stop)) print \"crc check: frame \" f \" computed \" c \" recorded \" r }' \"$t/checks\""
 	echo "if [ -f \"$t/report\" ]; then cat \"$t/report\"; exit 1; fi"
+	echo "[ -f \"$t/extra\" ] && cat \"$t/extra\""
 	echo 'echo "replay: played 300 of 300 frames, 3 logic CRCs computed, CRC MISMATCH"'
 	echo '[ "$f" = - ] || echo "replay: first CRC mismatch seen at logic frame $f (played on; assertions after it are counted, not judged)"'
 	echo 'echo "engine: PASS: replay"'
@@ -174,6 +185,43 @@ checks_only=1
 runc 1 "another report, an assertion or a FAIL: engine: FAIL"
 good "==7==WARNING: AddressSanitizer failed to allocate 0x1000 bytes" > "$t/report"
 runc 1 "another report, an assertion or a FAIL: ==7==WARNING: AddressSanitizer"
+# Batch 51e: the 51d review's surviving mutants.
+good "engine: crash: signal 11" > "$t/report"
+runc 1 "another report, an assertion or a FAIL: engine: crash: signal 11"
+good "SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/a.cpp:1:2" > "$t/report"
+runc 1 "another report, an assertion or a FAIL: SUMMARY: UndefinedBehaviorSanitizer"
+good "==7==ERROR: LeakSanitizer: detected memory leaks" > "$t/report"
+runc 1 "another report, an assertion or a FAIL: ==7==ERROR: LeakSanitizer"
+# Object::onDestroy at #1 of the free stack (freed in Object::~Object at
+# #2) or of the allocation stack only, the access's #1 another function.
+good | sed 's/^    #1 0x56 in Object::onDestroy()/    #1 0x56 in Object::onDie()/; s|^    #1 0x59 in Object::~Object() .*|    #1 0x59 in Object::onDestroy() /src/Object.cpp:3\n    #2 0x5a in Object::~Object() /src/Object.cpp:1|' > "$t/report"
+runc 1 "the report is not the expected one: frame #1 is not Object::onDestroy;)"
+good | sed 's/^    #1 0x56 in Object::onDestroy()/    #1 0x56 in Object::onDie()/; s/^    #1 0x61 in Object::Object()/    #1 0x61 in Object::onDestroy()/' > "$t/report"
+runc 1 "the report is not the expected one: frame #1 is not Object::onDestroy;)"
+# Object::~Object in the access or the allocation stack, not the free stack.
+report heap-use-after-free Object::onDestroy 848 Other::free | sed 's/^    #1 0x61 in Object::Object()/    #1 0x61 in Object::~Object()/' > "$t/report"
+runc 1 "the report is not the expected one: not freed in Object::~Object;)"
+report heap-use-after-free Object::onDestroy 848 Other::free | sed 's/^    #3 0x58 in main /    #3 0x58 in Object::~Object() /' > "$t/report"
+runc 1 "the report is not the expected one: not freed in Object::~Object;)"
+# Names that only begin with the expected ones.
+report heap-use-after-free Object::onDestroyAll 848 Object::~Object > "$t/report"
+runc 1 "the report is not the expected one: frame #1 is not Object::onDestroy;)"
+report heap-use-after-free Object::onDestroy 848 Object::~ObjectHelper > "$t/report"
+runc 1 "the report is not the expected one: not freed in Object::~Object;)"
+# The function without its parameters, or last on its line, is named.
+good | sed 's|^\(    #1 0x56 in Object::onDestroy\)() |\1 |' > "$t/report"
+runc 0 "checks: 'c d.rep': 2 of 3 ok, to the log's end at frame 210"
+good | sed 's|^\(    #1 0x56 in Object::onDestroy\)() .*|\1|; s|^\(    #1 0x59 in Object::~Object\)() .*|\1|' > "$t/report"
+runc 0 "checks: 'c d.rep': 2 of 3 ok, to the log's end at frame 210"
+# The expected access on a later line only.
+report heap-use-after-free Object::onDestroy 848 Object::~Object "WRITE of size 8" "READ of size 8 at 0x6020 thread T0" > "$t/report"
+runc 1 'the report is not the expected one: the access is not "READ of size 8";)'
+# A check after the report.
+good "crc check: frame 310 computed 00000C00 recorded 00000CFF" > "$t/report"
+runc 1 "the report is not the expected one: a check at frame 310 after it;)"
+# An assertion of the port's own, before the report, with CHECKS_ONLY=1.
+{ echo 'engine: assertion after GameEngine::init: NativeSaveState: a lost block (NativeSaveState.cpp:1)'; good; } > "$t/report"
+runc 1 "a native assertion: engine: assertion after GameEngine::init: NativeSaveState"
 expect="heap-use-after-free|READ of size 8|Object::onDestroy|848|Object::~Object|110"
 good > "$t/report"
 runc 1 "the last check before it is at frame 210, not 110"
@@ -189,6 +237,18 @@ checks > "$t/checks"
 expect=
 runc 1 "FAIL: a (exit 1)"
 rm "$t/report"
+# Batch 51e: played to its end with CHECKS_ONLY=1 and no expected report, a
+# sanitizer line or an assertion of the port's own fails; another assertion
+# is a debug build's and passes.
+echo '/src/a.cpp:1:2: runtime error: load of misaligned address' > "$t/extra"
+runc 1 "retail_windows_replays.sh: FAIL: a (exit 0)"
+echo '==7==WARNING: LeakSanitizer: something' > "$t/extra"
+runc 1 "retail_windows_replays.sh: FAIL: a (exit 0)"
+echo 'engine: assertion after GameEngine::init: NativeSaveState: a lost block (NativeSaveState.cpp:1)' > "$t/extra"
+runc 1 "retail_windows_replays.sh: FAIL: a (exit 0) .*(a native assertion: engine: assertion after GameEngine::init: NativeSaveState"
+echo 'engine: assertion after GameEngine::init: some check (Object.cpp:1)' > "$t/extra"
+runc 0 "checks: 'c d.rep': 3 ok"
+rm "$t/extra"
 checks_only=
 printf '%s\n' '112 a.rep' '113 b.rep' > "$t/baseline"
 run 1 "'c d.rep' has no first-mismatch baseline" "112 a.rep" "113 b.rep" "166 c d.rep"

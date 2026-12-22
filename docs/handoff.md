@@ -4648,8 +4648,13 @@ areas.**
     recording.
     - VC6 under Wine reads a script condition with 15,363 to 18,947
       parameters (`MAX_PARMS` is 12; the overlay logs each). It runs past
-      `m_parms`, takes an access violation (a read at address 4) while
-      loading, and exits 1.
+      `m_parms`, takes an access violation while loading, and exits 1.
+      (Corrected in batch 51e: not "a read at address 4" for all seven.
+      The faulting address is each map's own and the same in every run:
+      a write at 0x4 for GC_LaserGeneral, MD_CHI05_END and MD_GLA05; reads
+      at 0x5 (MD_GLA02_CINE), 0x6 (USA07-TaskForces), 0x656E6E4D, which is
+      text, (MD_GLA05_END) and 0x41000D04 (MD_GLA05_INTRO); the
+      instruction at 0x634468 or 0x634465. `WINEDEBUG=+seh`, two runs each.)
     - The native build refuses the map at that same read (Scripts.cpp:1658,
       batch 50's check), with or without the 2 GiB limit.
     - Neither build gets as far as the trigger areas. 51c's review counted
@@ -4767,6 +4772,246 @@ suite (B).
 - The ASan replay tests other than the 20_51_02 quarantine run: the
   matrix's ASan tree runs without `--long`.
 - arm64: nothing was run this batch.
+
+## Batch 51e: review fixes for batch 51d (2026-12-22)
+
+Branch `t3/fix-51d-reviews` from `port/64bit-review-fixes` at e515c03b7.
+Fable's and Astra's reviews of batch 51d found the items below; this is the
+last batch of that review cycle. Everything is native only (native shadow
+patches, `NativeSaveState.cpp`, tests). The native block stays version 12.
+Commits: 3e0f8ed9a (saves), 7612b2e38 (v4 maps), 06e7287db (the ASan report
+test), 2fc82464c (LAN test), 8da153a24 (the v4 maps test's assertion count
+in assertion builds, found by the ASan matrix), then the VC6 tools and this
+record.
+
+**A. A v4 map whose area past the end shares an earlier area's ID (Fable;
+a regression of 51d).**
+- A save names trigger areas by ID, and `GameLogic::xfer` loads each into
+  the first area with that ID (`getPolygonTriggerByID`), which need not be
+  the one saved. 51d's `polygontrigger-load-count` refused repeats for an
+  area not past the end of the file, so the tip could not load its own save
+  of such a map (`loadGame` returned 6).
+- Now the area gets the saved points and repeats: the list VC6 reads into
+  it (past its array). The range checks stay: a negative count, repeats on
+  an area of no points, more than 2^31 points in all.
+- `retail_v4_maps`: two new maps, "NativeV4 SameID" ("NativeArea", ID 1,
+  three points; then "Second", ID 1, eight points of which the file holds
+  two) and "SameID3" (a third area past the end). Their areas are pinned in
+  `Data/generals_v4_areas.txt` from the native skirmish print. VC6's areas
+  for these two maps were not dumped (no VC6 recording of them).
+- The driver (`save_load.cpp`) knows that such a round trip moves the
+  second area's points into the first. It checks the areas after the
+  in-game load against that expectation (FNV hash of each area's points),
+  reports the first round trip, and checks a second one: the loaded game
+  saved again and loaded in a fresh process, 0 differences.
+- A bad repeat count in the side channel (-1 and 2^31-1, put in by
+  `save_blocks.py --side-int`, the block's checksum made anew) is refused.
+- Mutants: `!m_pastEnd` back and the range check removed both fail the
+  test.
+- Found by the ASan matrix: the second round trip loads the map again in the
+  fresh run, and the shipped map raises its "Read past end of chunk"
+  assertion once per read. Its fresh run therefore raises two, against one
+  allowed. `retail_saveload.sh` now has `--fresh-assertion TEXT=COUNT` for
+  that run, and the shipped map passes 2. The -O2 tree compiles no
+  assertions, so it did not show this.
+
+**B. Old saves: `hasLostBlock` held by a test, and more of it (Fable,
+Astra).**
+- A save without the marker (Windows, or native of block versions 2 to 11)
+  is judged by `hasLostBlock`. No test held it in 51d (its "never lost"
+  mutant passed everything).
+- New in it: where the chain is at a block whose name is 22 characters and
+  no Windows build's, the end of the contents is read (versions 10 on). It
+  is the native block if the offset word gives that block's size field (with
+  a version byte of 10 to 12), or if the file checksum word equals the CRC
+  of the file before the block with the native name in place of its own.
+  Each is 32 bits that an unknown block holds by a chance of about 1 in 4
+  billion. So a name damaged in 4 or more bytes plus one more damaged byte
+  anywhere is still refused.
+- **The exact limit** (loads as a Windows save, and in general cannot be
+  told from a block a Windows build's extension wrote): an old save whose
+  native block's name is damaged in 4 or more bytes and
+  - whose block is of version 5 to 9 and whose contents are damaged too
+    (no end words before version 10); or
+  - whose contents' checksum, the file checksum word and the offset word
+    (or the version byte) are all damaged; or
+  - whose name's length byte is damaged too, or whose chain of blocks is
+    broken before the block.
+- `native_damaged_files`: old saves made from the tip's (the marker taken
+  out, the end words made anew). Refused: the name with 1, 3, 4 or 8 bytes
+  changed, or zeroed; the chain broken before it, alone and with 3 name
+  bytes or 1 name byte and the size; and the name 4 or 8 bytes changed or
+  zeroed together with each of nine second damages (the version 11 or 13,
+  the side channel's size, the contents' middle or last byte, each byte of
+  the checksum) or with either end word. Whole: loads, with its block. The
+  name 4 bytes changed, the contents and both end words damaged: loads as
+  a Windows save (the limit above). Mutant: the end check removed fails.
+
+**C. The marker by its bytes only (Astra).**
+- 51d took any block whose name was within 3 bytes of "CHUNK_NativeSave"
+  for the marker, so a Windows save with an unknown block "CHUNK_NativeSafe"
+  and an ordinary payload was refused.
+- The marker is now known by its 16 magic bytes only. A damaged marker that
+  keeps them is still refused; one without them is a Windows block.
+- `native_damaged_files`: CHUNK_NativeSafe in the middle and
+  CHUNK_NativeSave1 last load as Windows saves. A marker named with an `f`
+  at its end, with the native block damaged, is refused (its bytes tell).
+  Fable's survivor (exact name compare instead of near) is moot: the test
+  decides; the near-name mutant fails it, and so does "no magic check".
+
+**D. The compact form pinned (Fable).**
+- `retail_v4_maps`, shipped map: the save must be at most 8,000,000 bytes
+  (6,557,824). Each load must add at most 160 MiB of peak memory
+  (`/proc/self/clear_refs` 5 and VmHWM; 137 from 85 MiB) and keep at most
+  10000 of the areas' points in memory (253 of 20,418,560).
+- A save in a Windows build's layout (`--windows-layout-save`: no side
+  channel, the marker and native block taken out; 251,567,938 bytes, every
+  point) must load as a Windows save. It must keep the areas compact (252
+  points, peak 134 from 84 MiB).
+- Mutants: saving every point fails (251 MB); expanding on a Windows-layout
+  load fails (1,767,695 points kept, peak +97 MiB). The peak bound alone
+  did not catch the second: the layout's 16 past-end areas share one ID, so
+  the load puts them all into the first of them, which expanded is only
+  1.24 million points. The kept-points line does.
+
+**E. The limit: VC6's measured boundary (Astra).**
+- Maps with N areas past the end (Head with the count raised), played by
+  the VC6 build under Wine through the head recording: 58 play (10 of 10
+  checks), 59 fail while the map loads (C++ exceptions, exit 1), every run
+  (3 runs of 58/59/60). With Wine's 0x0026F8C0 points an area, the arrays
+  VC6 allocates ((points + 1) x 12 bytes) total 1,776,905,448 bytes at 58
+  and 1,807,541,748 at 59.
+- The native limit is now 1,792,000,000 bytes (was 2 GiB), between the two
+  (`polygontrigger-v4-begin.new`). It counts with the native stand-in
+  0x0012F900 (14,920,716 bytes an area), so natively 120 such areas of the
+  test map play and 121 are refused. On a real Windows machine the room is
+  not the same (other DLLs, another stack address): the limit is
+  approximate there.
+- `native_damaged_files`: the 100/300 cases became 120 (plays) and 121
+  (refused). A limit 15 MB off fails; the 2 GiB and 1.7 GB mutants fail.
+
+**F. `fileCrc` (Astra).** It allocated and zeroed 1 MiB on every call: a
+Windows save of a million small unknown blocks (9 bytes each) took 11.9 s to
+judge at -O2. The buffer is now the size of the data up to 1 MiB: 1.0 s.
+`native_damaged_files` times that case with a bound of 4 s at -O2 (x4
+unoptimized, x10 under sanitizers); the 1 MiB mutant fails it.
+
+**G. The ASan report test (Astra).** 9 of 28 script mutants of
+`retail_windows_replays.sh` survived its self-test.
+- The judgement is simpler: any line naming a sanitizer, a UBSan runtime
+  error, `engine: crash` or `engine: FAIL` fails, except the expected
+  error's own first line and its SUMMARY. A check after the report fails.
+- With `RTS_WINDOWS_REPLAY_CHECKS_ONLY=1` the debug build's own assertions
+  are still not judged (20_51_02 prints 4491), but an assertion whose text
+  begins with "Native" (the port's own code) fails, with or without an
+  expected report. The set of assertion texts per replay is not pinned.
+- `retail_windows_replays_test.sh` (54 cases) adds a case for each
+  survivor: a crash line; another sanitizer's ERROR or SUMMARY; the
+  function at #1 of the free or the allocation stack only; the free
+  function in the access or allocation stack only; names that only begin
+  with the expected ones; the function without parameters or last on its
+  line (passes); the access on a later line; a check after the report; a
+  native assertion; a sanitizer line or UBSan error in a playback played to
+  its end with CHECKS_ONLY=1.
+
+**H. The LAN test (Astra).**
+- A match decided early (the computer players beat every human) was judged
+  by the recordings only. `w3d_lan.cpp` now keeps, while its player plays,
+  each player's defeat frame, the human players, the local result, the end
+  frame and whether a mismatch was seen (`lastGame` in the state). A human
+  player's client leaves when it is defeated, so each sees the defeats up to
+  its own; VictoryConditions' end frame stays 0 while two enemy AIs remain.
+  `match` requires: no mismatch anywhere, the same human players, each
+  client's own player defeated, and each defeat at the same frame at every
+  client that saw it.
+- `games` checks the same record after its surrender (end frame and
+  charlie's defeat frame equal at all three), so the record is exercised
+  on every run, not only when the long match happens to be decided early.
+- The beacon text is entered at most three times (two retries); the count
+  is noted. Both games' `games` runs needed 0 retries.
+
+**I. `RTS_PRINT_TRIGGER_AREAS` at skirmish start (Fable).** It printed
+before the map's areas existed (0 areas). It now prints after the first
+logic frame of the skirmish; the sameid maps' pins come from it.
+
+**J. Handoff notes.**
+- **A Windows-layout load gives another CRC on each run** (the same file
+  and engine; 0x6AB4F388, 0xFAFA8D19, 0x74344816 for the shipped map;
+  Tournament Desert too). Upstream's `InitRandom()` seeds the logic's
+  random numbers from `time()` at engine start (RandomValue.cpp), and the
+  retail save format does not hold the logic seed, which is in the CRC.
+  With a fixed `time()` (an LD_PRELOAD) two runs agree. Windows behaves
+  the same; a native save holds the seed in its block, so native loads
+  repeat. Not ours; not changed.
+- **The seven Zero Hour mission maps** (51d, B): the faulting address
+  differs by map and is the same in every run; the 51d record is corrected
+  in place.
+
+**K. The VC6 comparison as committed tools** (for whoever comes next; batches
+44-51d ran it from scratch scripts). `Tests/Native/tools/vc6_wine_replay.sh`
+plays one recording with the VC6 build headless under Wine, in bwrap without
+network; `vc6_replays.sh VC6_BUILD_DIR OUT_DIR [JOBS]` plays the 16 replays
+and the three v4 recordings and compares every check with its pin (exit 1
+on any other; shown by a log with one CRC changed). At the tip: PASS, 7849
+of 7849, the v4 recordings 10 of 10 each, 5.4 minutes.
+
+**What players would notice.** Saves of a Zero Hour map in Generals whose
+areas past the end share an ID now load again. A Windows build's save with
+an unusual extension block no longer gets refused. Huge Windows saves with
+many small unknown blocks load in a second, not twelve. A Zero Hour map
+needing 1.79 to 2 GB of VC6 arrays is now refused (VC6 cannot play it
+either). Nothing else changes in play.
+
+**Results** on the branch's tip:
+- Matrices (`ctest_matrix.sh -j 4`), 0 skipped in each:
+  - Clang ASan/UBSan: 296 of 296, rerun whole at 8da153a24 (74 min). The
+    first run failed `native_retail_generals_v4_maps` (A above).
+  - -O2 `--long`: 321 of 321 (89 min).
+  - Default: 111 of 111.
+  - The -O2 and default runs began before 8da153a24, which changes only
+    `retail_saveload.sh`'s options. Their save/load and v4 map tests were
+    run again at the tip: -O2 21 of 21, default 4 of 4.
+- Windows text (`windows_epp_upstream.py`, fresh MinGW trees of the tip and
+  of 20b090624): release 2014 of 2014 the same; debug 1952 the same and 62
+  differing as in 51d (60 by the dependency directory's path, Path.cpp in
+  both games by `__LINE__` 656 vs 655).
+- VC6 (both games built in the zerohour-build image with
+  `-DRTS_DEBUG_CRC_WORD_DUMP=ON`, played under Wine): all 16 replays equal
+  their pins at 7849 of 7849 checks; the three v4 recordings 10 of 10 each;
+  `vc6_replays.sh` PASS.
+- Old saves: one of each (game, block version) found in other worktrees'
+  scratch runs (versions 1 to 9 of both games; none of 10 to 12 existed),
+  loaded for 100 frames by the base engine (e515c03b7) and the tip: the same
+  result and CRCs for all 18. 16 load: 14 pass; one challenge save at frame
+  0 cannot be saved again (saveGame 7); one Generals save raises asset errors
+  outside the baseline (a map's house animations), the same in both engines.
+  The other 2, crafted scorch-block test saves of batch 48b, are refused by
+  both.
+- Versions 10 and 11: no saves of them were left anywhere, so the engines
+  were built from e3071bcde^ (version 10) and 2d7d52132^ (version 11).
+  - Each saved Lone Eagle (AI against AI, seed 31337) at frame 2500, in both
+    games. The tip loads all four, and runs to 3000 with exactly the old
+    engine's uninterrupted CRCs (`--saveload-reference`).
+  - The same saves with 1, 4 or 8 bytes of the native block's name changed:
+    the tip refuses all 12 ("the block is not where the file's blocks lead
+    to"). So did the base, so this shows that old saves are still judged,
+    not something 51e adds.
+  - Version 12 is the tip's own save, which every save/load test uses.
+- Mutants (each fails its test, the source restored byte for byte after):
+  A `!m_pastEnd`, A range check removed, B end check removed, C near-name
+  marker, C no magic check, D save every point, D expand on a Windows-layout
+  load, E 2 GiB, E 1.7 GB, F 1 MiB buffer; G's nine script survivors.
+
+**Not shown**
+- VC6's area lists for the SameID maps (no VC6 recording on them).
+- The VC6 limit on a real Windows machine (only Wine's).
+- The `match` test's decided-early branch was not exercised by a run (the
+  -O2 matrix's long LAN match decides early only sometimes); the same record
+  is checked by `games` on every run.
+- The set of the debug build's own assertion texts per ASan replay is not
+  pinned (only native ones fail).
+- The ASan replays' long tests (20_51_02 with quarantine on) were not run:
+  the Clang matrix, as in batch 51, leaves out `long`.
 
 ## What has NOT been verified (be honest about this)
 
@@ -5167,3 +5412,169 @@ timer faults, thread use-after-free, missing macOS headers, tests that
 enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
+
+## State of the port (2026-12-22, after batch 51e)
+
+Read this section alone first. The batch records above are the history and
+the evidence; the section names below point into them.
+
+**What it is.** TheSuperHackers' GeneralsGameCode (Generals 1.08 and Zero
+Hour 1.04) built as a 64-bit native Linux program, with the Windows 32-bit
+builds (VC6, MSVC, MinGW) kept as they were. Branch
+`port/64bit-review-fixes` and the batch branches on top of it; never pushed
+to upstream, never run on hosted CI.
+
+**What works on Linux x86-64** (and arm64 under qemu-user, batch 45)
+- The headless engine of both games over the retail Steam installs: the
+  shell map, skirmishes against the AI to their end, the campaigns' maps,
+  replays recorded and played with every CRC check, saves made and loaded.
+- The playable client (`generalszh-native`, `generals-native`; batches
+  36-43): an SDL3 window, the game's renderer over an OpenGL 3.3 core device
+  (through a D3D8 compatibility shim), the game's cursors, TrueType text
+  (Arial or the Liberation fonts), display modes and full screen, OpenAL
+  sound, the Bink movies through FFmpeg, and the menus (skirmish, save and
+  load, options, LAN). It has run on a real Wayland display (NVIDIA) and on
+  llvmpipe; real input devices and a sound card were never used by a test.
+- LAN games between native clients (each in its own network namespace) and
+  against the VC6 build under Wine (batch 49).
+- Saves: native saves carry the original blocks plus a native block (version
+  12) and a marker; Windows saves load natively, and VC6 loads native saves
+  as Windows saves (batch 46 on; 51d/51e for the detection of damage).
+- Damaged and hostile files: maps, `map.ini`/`map.str`, `MapCache.ini`,
+  replays and saves are refused or played, never crash (batches 50-50b).
+- Zero Hour maps in Generals (version 4 trigger areas, upstream's #3634):
+  read as VC6 reads them, past the end of the file, kept compact (51c-51e).
+
+**What matches VC6, and how that is proven.** The oracle is the VC6 build
+of this source (docker image `zerohour-build`), run headless under Wine,
+not the retail executables.
+- The 16 Windows replays of the `GeneralsReplays` submodule (10 Zero Hour,
+  6 Generals): the native engines compute VC6's CRC at every one of 7849
+  checks (to each replay's end, past the recordings' own mismatches). The
+  values are pinned in `Tests/Native/retail_windows_replays_<game>_checks.txt`
+  (every line "vc6" since batch 51b) and held by
+  `native_retail_<game>_windows_replays` (label long). The x87 sites are pinned against VC6's own bytes
+  (`Tests/Native/tools/shadow_vc6_sites.py`, `native_shadow_vc6_sites`).
+- The three Generals v4 recordings (`Data/generals_v4_*.rep`), the far-off
+  orders replays (`Data/*_far_orders.rep`), LAN recordings (batch 49) and
+  338 of 358 synthetic maps (batch 50b) give VC6's CRCs.
+- The recordings themselves were made by the retail executables; the VC6
+  build and native both mismatch them at the same check of each replay and
+  play on with the recorded commands (`-ignoreReplaySyncErrors`). Going
+  further needs the retail executable or Windows' msvcrt.dll.
+- Windows' own text is checked instead of run: every Windows unit
+  preprocessed (MinGW i686, debug and release) equals upstream's at
+  20b090624, apart from the known differences (below).
+
+**Known differences from Windows** (each deliberate, with its reason)
+- Where Windows crashes, hangs or reads outside its arrays, native refuses
+  the file or plays on: the list "Where native and Windows still differ,
+  and why" in batch 50b, with what batches 51b-51c changed (the NaN compares
+  that play meets now take VC6's branch).
+- Zero Hour maps in Generals: VC6's stand-in for the bytes past the end of
+  the file is a stack address (Wine: 0x0026F8C0 in a replay, 0x0026F8D8 for
+  a new game, 0x0026F720 loading a save); native uses 0x0012F900. A map
+  whose game depends on that address can part two Windows machines too.
+  Saves of such maps are not portable in either direction (51d B). The
+  "too many points" limit is VC6's measured room under Wine (51e E).
+- A save loaded in the Windows layout (no native block) gives another CRC on
+  each run, as on Windows (time-seeded logic random numbers; 51e J).
+- `WideChar` is 4 bytes natively and crosses files and the wire as UTF-16
+  (`WideCharWire.h`); INI integers of 2^32 or more are refused natively.
+- Debug-only: Windows units' `__LINE__` in the debug tree differs at
+  Path.cpp (both games) only.
+
+**Upstream bugs found** (in Windows builds too; none reported yet. Upstream's
+`AI_POLICY.md` bars autonomous agents from pull requests and from comments in
+issues: a person has to report them)
+- Saves: a particle system waiting for its slave makes a save no load
+  accepts; the loaded train's car ring (endless `getPulled`); the endless
+  draw of a halted game (batch 48b, "Batch 48b"'s list and 48's bug 3); the
+  script groups of Generals' saves, the train cars' producer, the carrier
+  saved before its first update, `AICommandParmsStorage::doXfer`'s type
+  written twice (batch 48c); a save's lookups trusted with assertions only
+  (batch 50b, B); `PolygonTrigger::xfer` trusts the saved number of points
+  (batch 51).
+- Files: the EAC decoders (RefPack, BTree, Huffman) not bounded, LZHL's
+  tables checked by assertions only, and the rest of batch 50's list;
+  a river's negative start (batch 50b); `WaterTracksRenderSystem::loadTracks`
+  never ends on a short `.wak` (batch 51); Zero Hour mission maps crash
+  Generals by script conditions past `MAX_PARMS` (51d B; 51e's addresses).
+- Network: a datagram is trusted by the player number inside it; the lobby's
+  order of messages and a lost address (batch 49b, I); `normalizeAngle`
+  never ends on an angle of 2^27 and more (batch 49).
+- Logic: `Locomotor::rotateTowardsPosition`'s uninitialised `relAngle`
+  (49b I); `AIAttackState::update` compares a freed weapon's address,
+  Generals' `Object::onDestroy` reads a freed tunnel,
+  `Pathfinder::moveAllies` reads a freed path node with
+  `RETAIL_COMPATIBLE_PATHFINDING` (batch 51b); `WeaponStore::newOverride`'s
+  copy that does nothing and leaks; the `TheGameResultsQueue` start race;
+  MilesAudioManager's cache pointers ("Open items from reviews").
+- Interface: the beacon caption wiped by any `markUIDirty`;
+  `BuildAssistant::isRemovableForConstruction`'s `DEBUG_CRASH` on inert
+  objects before its callers' skip (51d C); two engine leaks and the
+  shroud's double initialization (`headless-milestone.md`, batch 39b,
+  finding 9).
+
+**Open leads**
+- The recordings' own mismatches (beyond the VC6 build): need the retail
+  executable or Windows' msvcrt.dll ("Suggested next steps", 2).
+- A real Windows machine: the v4 stand-in address and the VC6 area limit
+  (only Wine's were measured); a VC6 save of a v4 map loaded by VC6.
+- Saves: a committed check against a Windows build (VC6's was by hand,
+  batch 46); more setups (each round found a gap until 46f); the Challenge
+  campaign's saves.
+- The client on real hardware: input devices and methods, a sound card,
+  other GPUs ("What has NOT been verified").
+- macOS (never compiled on a Mac) and a real arm64 machine.
+- Duplicate terrain height code; memory-pool sizes for 64-bit objects.
+- The debug build's own assertion texts in the ASan replays are not pinned
+  (51e G).
+
+**How to run things**
+- *The play build*: `cmake --preset linux-amd64-play` then
+  `cmake --build build/linux-amd64-play --target native_tests -j8` (or
+  `--target native_client_zh native_client_generals`), and
+  `sh Tests/Native/tools/native_client.sh build/linux-amd64-play`
+  (`--generals`, `--audio openal`; the install is read-only for the game,
+  user files go to a scratch directory). Needs SDL3, OpenAL Soft, libmpg123
+  and FFmpeg's development packages.
+- *The matrix*: trees configured with
+  `-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
+  -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON
+  -DRTS_BUILD_RENDER_BACKEND_GL=ON -DRTS_BUILD_FFMPEG_VIDEO=ON` from the
+  presets `linux-amd64-release` (-O2), `linux-amd64-clang-asan` and
+  `linux-amd64-experimental` (the default tree: the foundation tests only),
+  built with `--target native_tests`; then
+  `sh Tests/Native/ctest_matrix.sh -j 4 [--long] TREE...` with HOME, XDG_*
+  and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
+  `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
+  Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
+  with `--long` about 90 min, ASan about 75 min at -j 4. At 51e's tip: -O2
+  `--long` 321 tests, ASan 296, default 111. Assertion counts
+  (`--allow-assertion`) are checked only in builds with assertions (ASan,
+  default), so run a changed retail test in the ASan tree too. Give a
+  backgrounded matrix a long enough time limit; a stopped run counts for
+  nothing.
+- *The Windows text check*: configure MinGW i686 trees (`--preset
+  mingw-w64-i686-debug` and `mingw-w64-i686`) from the tip and from a
+  `git archive` of 20b090624, build `check_git` in each, then
+  `python3 -I Tests/Native/tools/windows_epp_upstream.py pair TIP_TREE TIP_SRC
+  BASE_TREE BASE_SRC OUT 6` for each pair (about 2.5 min each). Expected:
+  release all the same; debug the same but Path.cpp (both games) and units
+  whose dependency paths differ (deps under the tip's source root).
+  Offline, give `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` and
+  `-DFETCHCONTENT_SOURCE_DIR_<DX8|GAMESPY|STB|STLPORT|GAMEMATH>=…`, and copy
+  lzhl and zlib into the tree's `_deps` first (51e's record).
+- *The VC6 comparison*: `scripts/docker-build.sh` builds VC6 into
+  `build/docker` (the image `zerohour-build`; the first configure fetches
+  the dependencies); configure it again with `-DRTS_DEBUG_CRC_WORD_DUMP=ON`
+  and build `z_generals g_generals` (the command is in
+  `vc6_replays.sh`'s header; offline, as in 51e, with
+  `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`, the `FETCHCONTENT_SOURCE_DIR_*`
+  and `LZHL_SOURCE_DIR` of local copies, and zlib's URL redirected by
+  `GIT_CONFIG_*`). Then, with the installs named,
+  `sh Tests/Native/tools/vc6_replays.sh build/docker OUT_DIR 5`: the 16
+  replays and the three v4 recordings under Wine in bwrap without network,
+  each check against its pin (about 5 minutes at 5 at once on 32 cores;
+  `vc6_wine_replay.sh` plays one recording).

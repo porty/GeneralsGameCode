@@ -475,6 +475,11 @@ def match(test):
     in_step(players, frames, frames)
     # (The computer players may have beaten every player before: then the match is over for all at once.)
     over = not any(p.playing() for p in players)
+    if not over and not all(p.playing() for p in players):
+        # (One has left: the others play on without orders until its last packets are acknowledged,
+        # hundreds of frames with this loss. The match is over when they have all left.)
+        over = soon(lambda: not any(p.playing() for p in players), 180)
+        note('a player left the match: %s' % ('all have left' if over else 'the others still play'))
     for p in players:
         s = p.state()
         if over:

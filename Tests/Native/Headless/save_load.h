@@ -56,6 +56,7 @@ struct Options
 	int mission = 0;				///< --mission N (0: the campaign's first)
 	std::string script;				///< --saveload-script "FRAME ACTION ARGS;..." (save_load_script.cpp)
 	unsigned secondAfter = 0;		///< --second-save-after N: the second save N frames after the first (0: halfway to END)
+	bool windowsLayout = false;		///< --windows-layout-save: also windows-layout.sav at --save-at, written as a Windows build lays it out (batch 51e)
 };
 
 /// One --saveload-script action: run once the game has done logic frame

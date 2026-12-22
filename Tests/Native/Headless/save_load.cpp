@@ -26,6 +26,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/View.h"
 #include "GameLogic/GhostObject.h"
+#include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/SidesList.h"
 #include "GameLogic/TerrainLogic.h"
@@ -50,6 +51,7 @@
 Snapshot *rtsNativeSaveState();	// Common/System/SaveGame/NativeSaveState.cpp
 Snapshot *rtsNativeSaveMarker();	// the same (batch 51d)
 Bool rtsNativeLastLoadHadBlock();	// the same: whether the last load's file had the native block
+void rtsNativeSetWindowsLayoutSave(Bool on);	// a save without the side channel (batch 51e)
 const char *rtsNativeLastLoadBlockNote();	// the same: why the last load skipped the file's native block, or null
 const char *rtsNativeLastLoadProblems();	// the same: what the last load's restore could not put back, or null
 void rtsNativeSideBegin(Xfer *xfer, Int which);
@@ -689,6 +691,47 @@ UnicodeString s_loadedDescription;	///< the description of the save load() read 
 
 /// The save file's info and GameState::loadGame, as PopupSaveLoad's doLoadGame
 /// does (from the main menu: prepareNewGame first).
+/// Each trigger area's ID and a hash of its points (getNumPoints, getPoint:
+/// a compact area's as its expanded list's), in the map's order.
+std::vector<std::pair<Int, uint64_t>> triggerAreas()
+{
+	std::vector<std::pair<Int, uint64_t>> areas;
+	for (PolygonTrigger *t = PolygonTrigger::getFirstPolygonTrigger(); t; t = t->getNext())
+	{
+		uint64_t h = 1469598103934665603ull;
+		const auto mix = [&h](uint32_t v) { for (int b = 0; b < 4; ++b) h = (h ^ ((v >> (8 * b)) & 0xff)) * 1099511628211ull; };
+		const Int n = t->getNumPoints();
+		mix(uint32_t(n));
+		for (Int i = 0; i < n; ++i)
+			mix(uint32_t(t->getPoint(i)->x)), mix(uint32_t(t->getPoint(i)->y)), mix(uint32_t(t->getPoint(i)->z));
+		areas.emplace_back(t->getID(), h);
+	}
+	return areas;
+}
+
+/// Batch 51e: the trigger areas a load of a save of AREAS makes. A save names
+/// each area by its ID and the load puts it into the first area with that ID
+/// (upstream's GameLogic::xfer, PolygonTrigger::getPolygonTriggerByID): where
+/// areas share an ID (a Zero Hour map in a retail compatible Generals, an
+/// area past the end of the file with an earlier one's), the first gets the
+/// last one's points, the others keep theirs. VC6 does the same (it reads the
+/// saved count of points into the first one's array).
+std::vector<std::pair<Int, uint64_t>> triggerAreasAfterLoad(const std::vector<std::pair<Int, uint64_t>> &areas)
+{
+	std::vector<std::pair<Int, uint64_t>> after = areas;
+	for (size_t i = 0; i < after.size(); ++i)
+		for (size_t j = i + 1; j < areas.size(); ++j)
+			if (areas[j].first == areas[i].first)
+			{
+				bool first = true;
+				for (size_t k = 0; k < i && first; ++k)
+					first = areas[k].first != areas[i].first;
+				if (first)
+					after[i].second = areas[j].second;
+			}
+	return after;
+}
+
 bool load(const AsciiString &leaf, bool fromShell, const char *what)
 {
 	AvailableGameInfo info;
@@ -853,9 +896,21 @@ int runSaveAt(const Options &options)
 	const UnsignedInt saveCrc = TheGameLogic->getCRC(CRC_RECALC);
 	std::printf("saveload: frame %u, CRC 0x%08X before the save\n", options.saveAt, saveCrc);
 	traceCrc("saved");
+	const auto areasSaved = triggerAreas(), areasLoaded = triggerAreasAfterLoad(areasSaved);
+	const bool areasMoved = areasLoaded != areasSaved;
 	const AsciiString first = save(AsciiString::TheEmptyString, "the first save");
 	if (first.isEmpty())
 		return 1;
+	if (options.windowsLayout)
+	{
+		// (batch 51e) The same game saved as a Windows build lays it out:
+		// retail_v4_maps.sh takes the native blocks out and loads it.
+		rtsNativeSetWindowsLayoutSave(TRUE);
+		const AsciiString windows = save(AsciiString("windows-layout.sav"), "the save in a Windows build's layout");
+		rtsNativeSetWindowsLayoutSave(FALSE);
+		if (windows.isEmpty())
+			return 1;
+	}
 	const UnsignedInt afterSave = TheGameLogic->getCRC(CRC_RECALC);
 	if (afterSave != saveCrc)
 	{
@@ -880,10 +935,26 @@ int runSaveAt(const Options &options)
 			options.saveAt, ok ? "ok" : "FAIL");
 		failures += ok ? 0 : 1;
 	}
+	// Trigger areas that share an ID (batch 51e): the load puts the last
+	// one's points into the first (triggerAreasAfterLoad). Then the first
+	// round trip differs there (in the game logic's block and the native
+	// block's side channel) and is reported, not checked; the areas are
+	// checked against what the load is to make, and the second round trip
+	// (a save of the loaded game, loaded again) is checked as ever.
+	if (areasMoved)
+	{
+		const bool ok = triggerAreas() == areasLoaded;
+		std::printf("saveload: the in-game load: %zu trigger area(s), some sharing an ID: the first of each such ID has the last one's points (upstream's lookup by ID): %s\n",
+			areasSaved.size(), ok ? "ok" : "FAIL");
+		failures += ok ? 0 : 1;
+	}
 	FieldMap againMap;
 	const AsciiString again = save(AsciiString("reload.sav"), "the save after the load", &againMap);
 	if (again.isEmpty())
 		++failures;
+	else if (areasMoved)
+		compareSaves(TheGameState->getFilePathInSaveDirectory(first), TheGameState->getFilePathInSaveDirectory(again),
+			"the round trip (first save against the save right after loading it; reported: trigger areas share an ID)", &againMap, false);
 	else
 		failures += compareSaves(TheGameState->getFilePathInSaveDirectory(first), TheGameState->getFilePathInSaveDirectory(again),
 			"the round trip (first save against the save right after loading it)", &againMap) != 0;
@@ -957,6 +1028,25 @@ int runSaveAt(const Options &options)
 	return failures;
 }
 
+/// The process's resident memory, now and at its peak (VmRSS, VmHWM), in KiB.
+std::pair<long, long> residentKiB()
+{
+	std::pair<long, long> kib(-1, -1);
+	if (FILE *f = std::fopen("/proc/self/status", "r"))
+	{
+		char line[256];
+		while (std::fgets(line, sizeof(line), f))
+		{
+			if (std::strncmp(line, "VmRSS:", 6) == 0)
+				kib.first = std::atol(line + 6);
+			else if (std::strncmp(line, "VmHWM:", 6) == 0)
+				kib.second = std::atol(line + 6);
+		}
+		std::fclose(f);
+	}
+	return kib;
+}
+
 int runLoadSave(const Options &options)
 {
 	int failures = 0;
@@ -964,8 +1054,27 @@ int runLoadSave(const Options &options)
 	for (int i = 0; i < 5; ++i)
 		TheGameEngine->update();
 	const AsciiString leaf(options.loadFile.c_str());
+	// The load's own peak memory (batch 51e; retail_v4_maps.sh bounds it): the
+	// peak reset to the resident memory before it (/proc/self/clear_refs 5).
+	const long before = residentKiB().first;
+	bool reset = false;
+	if (FILE *f = std::fopen("/proc/self/clear_refs", "w"))
+		reset = std::fputs("5", f) >= 0, reset = std::fclose(f) == 0 && reset;
 	if (!load(leaf, true, "the load in a fresh process"))
 		return 1;
+	if (reset)
+		std::printf("saveload: the load's peak memory: %ld MiB, %ld MiB before it\n", residentKiB().second / 1024, before / 1024);
+	else
+		std::printf("saveload: the load's peak memory: not known (no /proc/self/clear_refs)\n");
+	{
+		// The trigger areas' points as kept in memory (batch 51e; retail_v4_maps.sh
+		// bounds them): an area past the end of a Zero Hour map's file keeps one
+		// point and its repeats, a save of any layout loaded or not.
+		long long kept = 0, all = 0;
+		for (PolygonTrigger *t = PolygonTrigger::getFirstPolygonTrigger(); t; t = t->getNext())
+			kept += t->getStoredPointsNative(), all += t->getNumPoints();
+		std::printf("saveload: the loaded trigger areas keep %lld of their %lld points\n", kept, all);
+	}
 	traceCrc("fresh-load");
 	const UnsignedInt start = TheGameLogic->getFrame();
 	const UnsignedInt startCrc = TheGameLogic->getCRC(CRC_RECALC);
@@ -995,11 +1104,44 @@ int runLoadSave(const Options &options)
 		if (older)
 			std::printf("saveload: the loaded file's native block is version %d, this build's %d: its round trip is reported, not checked\n",
 				loadedVersion, savedVersion);
+		// Trigger areas that share an ID (batch 51e): the load may have put
+		// one's points into another (triggerAreasAfterLoad), which a fresh
+		// process cannot tell from the map's own. The round trip is reported,
+		// and the loaded game's save is loaded and saved again: that round
+		// trip (where nothing moves) is checked.
+		const auto areas = triggerAreas();
+		std::set<Int> ids;
+		bool shared = false;
+		for (const auto &area : areas)
+			shared = !ids.insert(area.first).second || shared;
+		const bool checked = native && !older && !shared;
+		if (native && !older && shared)
+			std::printf("saveload: trigger areas share an ID: the round trip is reported; the loaded game's save is loaded and saved again\n");
 		const int differ = compareSaves(TheGameState->getFilePathInSaveDirectory(leaf), TheGameState->getFilePathInSaveDirectory(again),
-			native && !older ? "the round trip (the loaded file against the save right after loading it)" :
-				older ? "the older version's round trip (reported)" : "the Windows-layout round trip (reported)", &againMap,
-			native && !older);
-		failures += native && !older && differ != 0;
+			checked ? "the round trip (the loaded file against the save right after loading it)" :
+				older ? "the older version's round trip (reported)" : native ? "the round trip (reported: trigger areas share an ID)" :
+				"the Windows-layout round trip (reported)", &againMap, checked);
+		failures += checked && differ != 0;
+		if (native && !older && shared)
+		{
+			const bool consistent = triggerAreasAfterLoad(areas) == areas;
+			std::printf("saveload: the loaded trigger areas: the first of each shared ID has the last one's points: %s\n", consistent ? "ok" : "FAIL");
+			failures += consistent ? 0 : 1;
+			if (!load(again, false, "the load of the loaded game's save"))
+				return failures + 1;
+			const UnsignedInt crc = TheGameLogic->getCRC(CRC_RECALC);
+			const bool same = TheGameLogic->getFrame() == start && crc == startCrc && triggerAreas() == areas;
+			std::printf("saveload: the load of the loaded game's save: frame %u, CRC 0x%08X, the trigger areas %s: %s\n", TheGameLogic->getFrame(), crc,
+				triggerAreas() == areas ? "the same" : "changed", same ? "ok" : "FAIL");
+			failures += same ? 0 : 1;
+			FieldMap again2Map;
+			const AsciiString again2 = save(AsciiString("loaded2.sav"), "the save after that load", &again2Map, s_loadedDescription);
+			if (again2.isEmpty())
+				++failures;
+			else
+				failures += compareSaves(TheGameState->getFilePathInSaveDirectory(again), TheGameState->getFilePathInSaveDirectory(again2),
+					"the round trip of the loaded game's save", &again2Map) != 0;
+		}
 	}
 	CrcList run;
 	if (options.endFrame > start && !advanceTo(options.endFrame, &run, "the loaded game"))

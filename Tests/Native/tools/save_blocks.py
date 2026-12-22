@@ -11,6 +11,10 @@
 # batch 50b: every kind but one), for the reason printed; or, for a kind whose
 # note begins with "skipped: " (a newer build's save), skip the block for the
 # reason after it and load the rest as a Windows build's save.
+# save_blocks.py --side-int OLD NEW IN OUT: IN with the one 32-bit value OLD in
+# its native block's side channel (it must be there exactly once, at any
+# byte) made NEW and the block's checksum made anew
+# (batch 51e: a trigger area's repeat count, retail_v4_maps.sh).
 import struct, sys, zlib
 
 def blocks(path):
@@ -168,7 +172,28 @@ def damage(kind, src, dst):
     print('save_blocks.py: %s: %s (the load must say: %s)' % (dst, DAMAGE[kind][0], DAMAGE[kind][1]))
     return 0
 
+def side_int(old, new, src, dst):
+    b = open(src, 'rb').read()
+    found = [(tok, off, data) for tok, off, data in blocks(src) if tok == 'CHUNK_NativeLogicState']
+    if len(found) != 1 or len(found[0][2]) < 9 or found[0][2][0] < 2:
+        print('save_blocks.py: %s: no native block of version 2 or later' % src)
+        return 1
+    tok, off, data = found[0]
+    body = bytearray(data)
+    side, = struct.unpack_from('<i', body, 1)
+    at = [5 + i for i in range(side - 3) if struct.unpack_from('<i', body, 5 + i)[0] == old]
+    if len(at) != 1:
+        print('save_blocks.py: %s: the value %d is %d times in the side channel, not once' % (src, old, len(at)))
+        return 1
+    struct.pack_into('<i', body, at[0], new)
+    struct.pack_into('<I', body, len(body) - 4, zlib.crc32(bytes(body[0 if body[0] >= 11 else 1:-4])) & 0xffffffff)
+    open(dst, 'wb').write(b[:off] + bytes(body) + b[off + len(data):])
+    print('save_blocks.py: %s: the side channel\'s %d at %d made %d' % (dst, old, at[0] - 5, new))
+    return 0
+
 def main():
+    if sys.argv[1] == '--side-int':
+        sys.exit(side_int(int(sys.argv[2], 0), int(sys.argv[3], 0), sys.argv[4], sys.argv[5]))
     if sys.argv[1] == '--strip-native':
         sys.exit(strip(sys.argv[2], sys.argv[3]))
     if sys.argv[1] == '--damage':

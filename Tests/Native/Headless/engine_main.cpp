@@ -1619,8 +1619,9 @@ void checkCompactAreas()
 }
 #endif
 
-/// RTS_PRINT_TRIGGER_AREAS: after a playback, and (batch 51d) when a skirmish
-/// has started (a map without two start positions ends there).
+/// RTS_PRINT_TRIGGER_AREAS: after a playback, and (batch 51d) in a skirmish
+/// once the map is loaded (batch 51e: its first logic frame; a map without two
+/// start positions ends there).
 void printTriggerAreas()
 {
 	// The map's trigger areas (batch 51c, native_retail_generals_v4_maps),
@@ -3273,6 +3274,8 @@ int main(int argc, char **argv)
 			saveLoad.campaign = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--saveload-script") == 0 && i + 1 < argc)
 			saveLoad.script = argv[i + 1], extra.push_back(argv[i]), extra.push_back(argv[++i]);
+		else if (std::strcmp(argv[i], "--windows-layout-save") == 0)
+			saveLoad.windowsLayout = true, extra.push_back(argv[i]);
 		else if (std::strcmp(argv[i], "--second-save-after") == 0 && i + 1 < argc)
 			saveLoad.secondAfter = unsigned(std::strtoul(argv[i + 1], nullptr, 10)), extra.push_back(argv[i]), extra.push_back(argv[++i]);
 		else if (std::strcmp(argv[i], "--damaged") == 0 && i + 1 < argc)
@@ -3866,7 +3869,7 @@ int main(int argc, char **argv)
 	int saveLoadFailures = 0;
 	if (!saveLoad.campaign.empty() && !saveload::startCampaign(saveLoad))
 		++saveLoadFailures;
-	bool skirmishStarted = false;
+	bool skirmishStarted = false, areasPrinted = false;
 	UnsignedInt skirmishEnded = 0; // the last logic frame, once the game has ended
 	// With --replay, --frames limits the playback instead.
 #if defined(RTS_NATIVE_W3D_CLIENT)
@@ -3900,8 +3903,10 @@ int main(int argc, char **argv)
 		{
 			if (TheGameLogic->isInGame() && TheGameLogic->getGameMode() == GAME_SKIRMISH)
 			{
-				if (!skirmishStarted && std::getenv("RTS_PRINT_TRIGGER_AREAS"))
-					printTriggerAreas();
+				// Batch 51e: the game is in before its map is: the areas exist
+				// once the logic has run its first frame (51d printed none).
+				if (!areasPrinted && TheGameLogic->getFrame() > 0 && !TheGameLogic->isLoadingMap() && std::getenv("RTS_PRINT_TRIGGER_AREAS"))
+					printTriggerAreas(), areasPrinted = true;
 				skirmishStarted = true;
 			}
 			else if (skirmishStarted)

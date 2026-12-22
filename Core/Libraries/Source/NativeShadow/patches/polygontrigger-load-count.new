@@ -4,7 +4,13 @@
 	{
 		Int repeats = m_repeats;
 		side->xferInt( &repeats );
-		if( load && ( repeats < 0 || ( repeats > 0 && ( m_numPoints == 0 || !m_pastEnd ) ) || repeats > 0x7fffffff - m_numPoints ) )
+		// Batch 51e: not only into an area past the end of the file. A save
+		// names areas by ID, and the load puts each into the first area with
+		// that ID (GameLogic::xfer, getPolygonTriggerByID), which need not be
+		// the one saved: a map may have an area past the end with an earlier
+		// area's ID. VC6 reads the saved count of points into that area (past
+		// its array); here it gets those points and repeats, the same list.
+		if( load && ( repeats < 0 || ( repeats > 0 && m_numPoints == 0 ) || repeats > 0x7fffffff - m_numPoints ) )
 			throw XFER_READ_ERROR;
 		if( load )
 			m_repeats = repeats;

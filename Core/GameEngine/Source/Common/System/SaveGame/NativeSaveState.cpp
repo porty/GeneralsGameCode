@@ -999,10 +999,23 @@ static std::set< const void * > s_sideLoaded;
 // sweep's mutant that does so survives every setup.
 static std::vector< std::pair< Team **, TeamID > > s_teamRefs;
 
+// A save without the side channel (batch 51e, for the tests' driver): each
+// block as a Windows build writes it (a Zero Hour map's areas in Generals with
+// every point), the native block without the side channel's state; with that
+// block and the marker taken out, the layout of a Windows build's save.
+static Bool s_windowsLayoutSave = FALSE;
+
+void rtsNativeSetWindowsLayoutSave( Bool on )
+{
+	s_windowsLayoutSave = on;
+}
+
 void rtsNativeSideBegin( Xfer *xfer, Int which )
 {
 	s_sideMain = nullptr;
 	if( which != SNAPSHOT_SAVELOAD )
+		return;
+	if( xfer->getXferMode() == XFER_SAVE && s_windowsLayoutSave )
 		return;
 	if( xfer->getXferMode() == XFER_SAVE )
 	{

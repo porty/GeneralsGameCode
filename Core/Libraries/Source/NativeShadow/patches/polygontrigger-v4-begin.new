@@ -20,8 +20,14 @@
 	// made each of them, 15 MB an area, and refused a map past 400 MiB, where
 	// VC6 plays eight of Zero Hour's maps). A map is refused only where VC6
 	// cannot make its areas: their arrays of points (numPoints+1 each, as the
-	// constructor makes them) past 2 GiB, all the address space a 32-bit process
-	// linked without /LARGEADDRESSAWARE has (the VC6 build is).
+	// constructor makes them) past what a 32-bit process linked without
+	// /LARGEADDRESSAWARE (the VC6 build is) finds room for in its 2 GiB. Batch
+	// 51e measured it: the VC6 build under Wine plays a map with 58 areas past
+	// the end (1,776,905,448 bytes of such arrays at its 0x0026F8C0 points an
+	// area) and fails with 59 (1,807,541,748: C++ exceptions while the map
+	// loads, exit 1), every run; the limit is between the two. On a real
+	// Windows machine the room is not the same (other DLLs, another stack
+	// address), so it is approximate there (docs/handoff.md, batch 51e).
 #if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
 	const Bool misread = info->version >= K_TRIGGERS_VERSION_4;
 #else
@@ -59,7 +65,7 @@
 		}
 		return name;
 	};
-	const long long misreadLimit = 2LL << 30;	// bytes of VC6's arrays of points: more than its process can hold
+	const long long misreadLimit = 1792000000LL;	// bytes of VC6's arrays of points: more than its process finds room for (above)
 	long long vc6PointBytes = 0;
 	Bool tooManyPoints = false;
 	while (count>0) try {

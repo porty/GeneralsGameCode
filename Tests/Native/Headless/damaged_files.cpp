@@ -837,20 +837,23 @@ const std::vector<Aimed> &aimedCases()
 		// which VC6 allocates at once (1.4 GB, which a 32-bit game may not find
 		// room for). Batch 51c refused a map past 400 MiB of such points; batch
 		// 51d keeps the points past the end as one point and its count, and
-		// refuses only past 2 GiB, where no 32-bit VC6 game has room: it plays.
+		// refuses only where the VC6 game finds no room (below): it plays.
 		{ "a Zero Hour map's trigger areas in layers", Map::plays, [](std::string &map) {
 			const std::string layer("\5\0Layer", 7);
 			editChunk(map, "PolygonTriggers", 0, [=](std::string &data) { data.insert(91, layer); data.insert(16, layer); }, {}, K_TRIGGERS_VERSION_4);
 		} },
 		// Batch 51d: the count of areas says how many more the misread makes past
-		// the file's end, each of 0x0012F900 points (15 MB of VC6's arrays): 100
-		// of them (1.5 GB) VC6 has room for, and the game plays; 300 (4.5 GB) no
-		// 32-bit process has, and the map is refused.
-		{ "a Zero Hour map's trigger areas, 100 of them", Map::plays, [](std::string &map) {
-			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); set32(data, 0, 100); }, {}, K_TRIGGERS_VERSION_4);
+		// the file's end, each of 0x0012F900 points (14,920,716 bytes of VC6's
+		// arrays; the first two areas 18,066,456). Batch 51e: VC6 under
+		// Wine finds room for 1,776,905,448 bytes and not for 1,807,541,748, and
+		// the limit (1,792,000,000) is between: 120 areas (1,778,710,944) play,
+		// 121 (1,793,631,660) are refused. One area either side, so a limit off
+		// by more than 15 MB fails here.
+		{ "a Zero Hour map's trigger areas, 120 of them", Map::plays, [](std::string &map) {
+			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); set32(data, 0, 120); }, {}, K_TRIGGERS_VERSION_4);
 		} },
-		{ "a Zero Hour map's trigger areas, 300 of them", Map::refused, [](std::string &map) {
-			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); set32(data, 0, 300); }, {}, K_TRIGGERS_VERSION_4);
+		{ "a Zero Hour map's trigger areas, 121 of them", Map::refused, [](std::string &map) {
+			editChunk(map, "PolygonTriggers", 0, [](std::string &data) { data.insert(91, 2, '\0'); data.insert(16, 2, '\0'); set32(data, 0, 121); }, {}, K_TRIGGERS_VERSION_4);
 		} },
 #endif
 		{ "a trigger's point at 2e7", Map::plays, word("PolygonTriggers", 0, 30 + kLayer, 20000000) },

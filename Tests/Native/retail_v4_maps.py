@@ -22,13 +22,18 @@ written as a version 3 reader takes it:
     the area; at 0 both players' bases are under water.
   NativeV4 Head: an area with its three points, then a second area whose
     number the file cuts: its ID is the file's one byte over the stack's word.
+  NativeV4 SameID, SameID3 (batch 51e): an area with its three points, then
+    "Second" with the same ID, eight points of which the file holds two (and
+    in SameID3 a third area past the end): a save loads the second area into
+    the first (upstream's lookup by ID).
 In each the VC6 game goes on past the end of the file to make every area the
 count says, each further one with the stack's word for its ID, river start
 and number of points, every point that word, and no name (batch 51c: the
 shadow makes the same list; Data/generals_v4_areas.txt). A count it cannot
-hold ends the VC6 game while it loads (2^28 points; the shadow refuses a map
-whose arrays of points, as VC6 allocates them, pass 2 GiB, all a 32-bit
-process has). Natively each area past the end is one point and how often it
+hold ends the VC6 game while it loads (under Wine 59 such areas of the
+replay's 0x0026F8C0 points, 1.81 GB of arrays, where 58 play; the shadow
+refuses a map whose arrays of points, as VC6 allocates them, pass 1.792 GB,
+batch 51e). Natively each area past the end is one point and how often it
 repeats (batch 51d), in memory and in a native save.
 Each map is written uncompressed (the game reads both). The replays of
 Tests/Native/Data/generals_v4_*.rep were recorded on these maps by a native
@@ -169,10 +174,21 @@ def main():
         + ints(-500, 9000, 400, 4500, 9000, 400, 4500, 8000, 400)
     head = name("NativeArea") + ints(1) + bytes([0, 0]) + ints(0, 3) \
         + ints(2450, 2450, 0, 2750, 2450, 0, 2750, 2750, 0) + name("") + b"\x02"
+    # Batch 51e (Fable): an area past the end of the file with the ID of an
+    # area before it. A save names areas by ID and the load puts each into the
+    # first area with it, so the second's points and repeats go to the first
+    # (as VC6 reads the saved count of points into the first's array): the
+    # first area's three points, then "Second", whose eight points the file
+    # cuts after two; and the same with a third area past the end.
+    first = name("NativeArea") + ints(1) + bytes([0, 0]) + ints(0, 3) \
+        + ints(2450, 2450, 0, 2750, 2450, 0, 2750, 2750, 0)
+    second = name("Second") + ints(1) + bytes([0, 0]) + ints(0, 8) + ints(3000, 3000, 0, 3300, 3000, 0)
     maps = {
         "NativeV4 Shipped": data,
         "NativeV4 Water": areas_last(table, names, chunks, ints(2) + water),
         "NativeV4 Head": areas_last(table, names, chunks, ints(2) + head),
+        "NativeV4 SameID": areas_last(table, names, chunks, ints(2) + first + second),
+        "NativeV4 SameID3": areas_last(table, names, chunks, ints(3) + first + second),
     }
     for title, content in maps.items():
         folder = os.path.join(sys.argv[2], title)

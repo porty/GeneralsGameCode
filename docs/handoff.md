@@ -4532,6 +4532,242 @@ of the same build, the skirmish's with the W3D run's CRCs.
   traced.
 - arm64: nothing was run this batch.
 
+## Batch 51d: review fixes for batch 51c (2026-12-22)
+
+Branch `t3/fix-51c-reviews` from `port/64bit-review-fixes` at a02d07462.
+Fable's and Astra's reviews of batch 51c found the items below. Everything
+is native only (new files, native shadow patches, `#ifndef _WIN32` code,
+tests). The native block's version is now 12.
+
+**A. Native saves: a marker block, linear detection (block version 12).**
+- **What changed.** A native save now has a second block, `CHUNK_NativeSave`
+  (a version byte and 16 fixed bytes), right after `CHUNK_GameState`.
+  - A Windows build skips it as an unknown block. Its save menu reads the
+    blocks only up to the game state's, so it lists the save too.
+  - A file with the marker is a native save. Its native block must be whole
+    where the chain of blocks leads, or the save is refused as damaged.
+    This catches 51c's silent case: a damaged native block followed by a
+    valid extension block.
+  - The marker is found either where the chain leads or by its 16 bytes
+    anywhere in the file, so a damaged marker name is still caught. The
+    native block need not be the last block, and its name need not be
+    nearly intact.
+- **Saves without the marker** (Windows saves, and native saves of block
+  versions 2 to 11) are judged as in 51c, minus its guesses by a name's
+  length, in one linear pass (`hasLostBlock`): no CRC of the rest of the
+  file at each candidate byte.
+  - Fable's 251 MB save with one damaged size byte was refused after
+    303.6 s (580 MiB) at a02d07462. Now it is refused in 2.12 s.
+  - A Windows save whose last block has an unknown 22-character name loads
+    again; 51c refused it.
+  - Kept loss (as before 51c): an old, markerless native save whose block
+    name is damaged in 4 or more bytes, and its contents too, loads as a
+    Windows save.
+- **Old saves.** Saves of block versions 2 to 11 of both games (20 files;
+  9 and 10 made from 11) load at the tip with the same CRC for each of 100
+  frames as with the a02d07462 engines.
+  - The other way: a02d07462's engines load the tip's version-12 saves of
+    both games as Windows saves ("the block's version 12 is newer than this
+    build's 11"; saveload PASS). Without the native state the game is then
+    not the native load's (ZH: CRC 0xEF04E3FD at the load, against
+    0x9B529F4D), as with any Windows save.
+  - `save_load` reports, and does not check, the round trip of a save whose
+    loaded native block is older than this build's. Saving it again writes
+    version 12, with the marker and in this build's block order.
+- **Tests.** `native_damaged_files_*`:
+  - the 55 cases of 51c, Astra's three, and the marker cases (gone, its
+    name damaged, both, its bytes and name);
+  - Windows saves with unknown trailing blocks, which must load;
+  - Fable's broken chain on a 64 MiB save, timed: it fails over 30 s and
+    takes 0.00 to 0.11 s.
+  
+  `save_blocks.py` strips and damages the marker.
+
+**B. Zero Hour (version-4) maps in a retail compatible Generals: compact
+areas.**
+- **The compact form.** An area that VC6 makes past the end of the file is
+  kept as the points read up to there, plus one point and how often it
+  repeats (`m_repeats`, `m_pastEnd`). This holds in memory and in the native
+  block's side channel (version 12; v11 wrote every point).
+  - `getNumPoints` and `getPoint` answer as the expanded list would.
+    `getPoint` clamps to the stored last point.
+  - Every edit (`setPoint`, add, insert, delete) first expands the area.
+  - TerrainLogic's water-height loop sets every height at once
+    (`setAllHeightsNative`).
+  - Patches: `polygontrigger-h-repeats`, `-h-count`, `-add-/-insert-/
+    -delete-/-set-repeats`, `polygontrigger-repeats.append`,
+    `terrainlogic-water-repeats`; 51c's `-v4-*`, `-points` and `-load-*`
+    were changed.
+- **Engine uses.** Every use goes through `getNumPoints` and `getPoint`
+  (TerrainLogic's water functions, W3DWater), so each answer equals the
+  expanded list's.
+  - The loops still run over the full count: up to 2.5 million iterations
+    for a past-end area. On a water area only the W3D client's water drawing
+    does this, as VC6 does over its real array.
+- **The limit.** 51c refused a map over 400 MiB of points. That limit is
+  gone. A map is now refused (code 6) only when VC6's arrays, as it
+  allocates them ((points + 1) x 12 bytes each), would pass 2 GiB, which is
+  all a 32-bit process has.
+  - This is an approximation: VC6's real limit depends on its address space
+    (fragmentation, Wine or Windows, large-address-aware or not).
+  - `native_damaged_files`: a 100-area map plays (peak 215 MB) and a
+    300-area map is refused.
+- **Measured** (-O2, a02d07462 → tip):
+
+  | | before | after |
+  |---|---|---|
+  | shipped v4 recording, playback | 1.77 s, 370 MiB | 1.49 s, 136 MiB |
+  | `retail_saveload` (600 frames, save at 300) | 13.19 s, 1043 MiB, FAIL | 7.02 s, 184 MiB, PASS |
+  | that save's size | 251,577,831 bytes | 6,558,253 bytes |
+  | loading 51c's v11 save of it | 4.30 s, 1041 MiB | 2.94 s, 563 MiB |
+
+  The v11 save loads with the same CRCs in both.
+- **Checked:**
+  - `native_retail_generals_v4_maps`:
+    - The driver compares each compact area with an expanded copy: counts,
+      every point in [-2, n+2), validity, radius, center, and
+      `pointInTrigger` over probes. It then applies seven edits to both (set
+      all heights, set the last point to itself, set a repeat to itself and
+      to another point, add, insert, delete).
+    - Pinned: "areas: compact 17, checks 816, differ 0" (shipped), 2/96/0
+      (water) and 1/48/0 (head).
+    - Each recording's 10 CRC checks are VC6's.
+    - The water, head and shipped maps are saved and loaded in a fresh
+      process (`retail_saveload.sh --maps`): 6.5 MB saves, PASS.
+    - In a build with assertions, the shipped map raises "Read past end of
+      chunk" once per read of it: 4 in the save run and 1 in each later
+      run (pinned; counted in the ASan tree).
+  - VC6 under Wine (the overlay method, now with one area dump per map) logs
+    the same areas, line for line, as a native scratch engine with Wine's
+    stand-in (0x0026F8C0). This holds for the shipped, water and head maps
+    and for Red Rock (29 areas). Red Rock's recording (1000 frames) has
+    VC6's 10 CRC checks.
+  - **The other seven maps** (GC_LaserGeneral, MD_CHI05_END, MD_GLA02_CINE,
+    MD_GLA05, MD_GLA05_END, MD_GLA05_INTRO, USA07-TaskForces) cannot be
+    played in Generals by either build. Each played under Red Rock's
+    recording.
+    - VC6 under Wine reads a script condition with 15,363 to 18,947
+      parameters (`MAX_PARMS` is 12; the overlay logs each). It runs past
+      `m_parms`, takes an access violation (a read at address 4) while
+      loading, and exits 1.
+    - The native build refuses the map at that same read (Scripts.cpp:1658,
+      batch 50's check), with or without the 2 GiB limit.
+    - Neither build gets as far as the trigger areas. 51c's review counted
+      these maps among those its 400 MiB limit refused. Only Red Rock was
+      ever playable.
+- **Saves of v4 maps are not portable, in either direction.**
+  - VC6's stand-in for a past-end area is a stack address. Under Wine it is
+    0x0026F8C0 in `-replay` simulation, 0x0026F8D8 for a new game in the
+    normal loop and 0x0026F720 in `-loadsave`. The native build uses
+    0x0012F900.
+  - A save names areas by their ID, so a save of such a map does not load
+    across those call paths. That includes Windows loading its own save.
+  - A native save of such a map does not load in VC6, and VC6's does not
+    load natively.
+
+**C. LAN tests.**
+- `generals_w3d_lan_games`, the beacon text: any control bar refresh
+  (`markUIDirty`: any player's finished structure, an ally's beacon) re-runs
+  `populateBeacon`, which resets the edit box to the beacon's caption
+  (upstream). Players meet it on Windows too.
+  - The test now types the text and presses Return in the same frame (the
+    new `enter` operation of `w3d_lan.cpp`).
+  - It tries up to five times, each time checking that the caption arrives
+    at alpha's beacon within 10 s.
+- `zh_w3d_lan_match`: upstream's `BuildAssistant::isRemovableForConstruction`
+  has a `DEBUG_CRASH` on `KINDOF_INERT` objects. The callers' own inert skip
+  comes later (BuildAssistant.cpp:697 vs 706). The test bot's client-side
+  placement probe reached it. The bot now skips a footprint that holds an
+  inert object (`inertInTheWay`).
+- Run 20 times each in the ASan tree, four at once, under load (load average
+  38 to 44 on 32 cores): `zh_w3d_lan_match` 20 of 20,
+  `generals_w3d_lan_games` 20 of 20.
+- `generals_w3d_lan_long` (found by this batch's -O2 matrix): the computer
+  players beat all three players at frame 17287 of 18000.
+  - The host left at once. Bravo and charlie played on without orders until
+    the host's last packets were acknowledged. So the match check saw one
+    client gone and two still playing, and failed "alpha still plays".
+  - The logic CRCs agreed at all 17252 common frames.
+  - The check now waits up to 180 s for every client to leave once one has.
+    One still playing after that fails as before.
+  - The test passed when run again (845 s), but that run was not decided
+    early, so the new wait was not exercised. Whether the bot's inert skip
+    makes such defeats likelier is not known.
+
+**D. The expected ASan report (`retail_windows_replays.sh`).**
+- `RTS_WINDOWS_REPLAY_EXPECT_REPORT` is now
+  `KIND|ACCESS|FUNCTION|SIZE|FREED_IN|FRAME`. The quarantine run of
+  20_51_02 pins `heap-use-after-free|READ of size 8|Object::onDestroy|848|
+  Object::~Object|24630`. It requires:
+  - exactly one AddressSanitizer error;
+  - its access line starting with `READ of size 8`, and `Object::onDestroy`
+    at frame #1;
+  - an 848-byte region freed in `Object::~Object`;
+  - the check of frame 24630 as the last check before it;
+  - no other sanitizer output, no `engine: crash` and no `engine: FAIL`.
+- **Assertions:** an assertion line fails, unless
+  `RTS_WINDOWS_REPLAY_CHECKS_ONLY=1`. The ASan tree is a debug build, and
+  its replays print thousands of the engine's own assertions; 20_51_02
+  printed 4491, four of them after the last check. A blanket "no
+  assertion" rule cannot pass there. Those assertions are judged nowhere
+  else in that tree either.
+- `retail_windows_replays_test.sh` fails each crafted log of the 51c review
+  and more: buffer-overflow, a WRITE, a READ of size 4, onDie at frame #1,
+  an 840-byte region, `Other::free`, two reports, a runtime error, an
+  assertion line (without CHECKS_ONLY), an `engine: FAIL` line, an ASan
+  WARNING, a wrong last check, the old format, no report, and a pinned
+  check that differs.
+- The real run passes (388 s).
+
+**E. `save_load` and saves over 64 MB.** 51c compared such saves without
+their value map. They are now compared with it: paths are interned, so the
+map no longer takes 4 GB. A v4 map's save and load round trip is in the
+suite (B).
+
+**For upstream** (unchanged here)
+- The beacon caption wipe: `ControlBarBeacon`'s `populateBeacon`, run by any
+  `markUIDirty` (C).
+- `BuildAssistant::isRemovableForConstruction`'s `DEBUG_CRASH` on inert
+  objects, which runs before its callers' inert skip (C).
+- A Zero Hour map in a retail compatible Generals (51c A). Also, ZH mission
+  maps crash Generals by script conditions with more than `MAX_PARMS`
+  parameters (B).
+
+**Results** on the branch's tip:
+- **`ctest_matrix.sh -j 4`**, 0 skips in every tree. The trees had batch
+  51's options (GL and FFmpeg on); the default tree had only the foundation
+  tests.
+  - -O2 with `--long` (at 2f68b5c7a): 320 of 321 (88 min). The failure,
+    `native_retail_generals_w3d_lan_long`, was the decided match of C
+    (fixed in dd4f06aa8). It passed when run again (845 s).
+  - Clang ASan/UBSan (at dd4f06aa8): 295 of 296 (73 min). The failure,
+    `native_retail_generals_v4_maps`: the shipped map's save run raised 4
+    reader assertions where the test allowed 3 (B; fixed in 9a03c43ad). It
+    then passed in the ASan tree (285 s) and the -O2 tree.
+  - Default: 111 of 111.
+  - At the final tip, the -O2 tree's tests matching `lan`: 34 of 34, both
+    `_long` ones included (generals 829 s, zh 974 s).
+- **ASan replays:** the 20_51_02 quarantine test passes with the exact
+  report (388 s). The other ASan replay tests (long) were not run.
+- **VC6** (built this batch from the working tree, `-DRTS_DEBUG_CRC_WORD_DUMP=ON`,
+  under Wine): all 16 replays have the pinned CRC at 7849 of 7849 checks.
+  The three v4 recordings and Red Rock's have VC6's 10 checks each.
+- **Windows text** (base 20b090624, `windows_epp_upstream.py pair`, fresh
+  MinGW trees at the tip and at a02d07462):
+  - release: 2014 units, all the same as upstream's;
+  - debug: 1952 the same, 60 that differ only in a dependency's absolute
+    path, and Path.cpp in both games (the same diff as at a02d07462);
+    `compare` against a02d07462's pair: 1954 unchanged, the rest the
+    dependency path.
+- **LAN under load:** see C (20 of 20 each).
+
+**Not shown**
+- A v4 map in a real Windows Generals; the 2 GiB rule against VC6's real
+  allocation limit (B).
+- The ASan replay tests other than the 20_51_02 quarantine run: the
+  matrix's ASan tree runs without `--long`.
+- arm64: nothing was run this batch.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and

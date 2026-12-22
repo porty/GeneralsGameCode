@@ -118,6 +118,19 @@ int s_games = 0;					///< the network games of this process
 bool s_inNetGame = false;
 FILE *s_crcFile = nullptr;
 bool s_played = false;	///< whether the local player was in the network game at the last frame
+/// The last network game as this client saw it while it played (batch 51e:
+/// the match test judges a match the computer players won after the score
+/// screens, where the game's own state is gone). A human player's client
+/// leaves when its player is defeated, so each sees the defeats up to its
+/// own; those it saw must be at the same frames as everywhere else.
+struct LastGame
+{
+	UnsignedInt endFrame = 0;	///< VictoryConditions' frame a single alliance remained (0: none)
+	bool mismatch = false;		///< a CRC mismatch seen
+	bool victory = false, defeat = false;	///< the local player's
+	std::map<Int, std::pair<UnsignedInt, bool>> defeated;	///< player index: the logic frame its defeat was first seen, human
+	std::vector<Int> humans;	///< the human players' indices
+} s_lastGame;
 std::deque<std::string> s_messages;	///< the in-game messages shown (chat and others), newest last
 std::string s_lastMessages[8];
 
@@ -273,6 +286,7 @@ void frames(int n)
 			++s_games;
 			s_crcFile = std::fopen(runFile(fmt("lan_crc_%d.txt", s_games)).c_str(), "w");
 			s_lastFrame = 0;
+			s_lastGame = LastGame();
 			note(fmt("network game %d begins", s_games));
 		}
 		else if (!net && s_inNetGame)
@@ -296,6 +310,25 @@ void frames(int n)
 		if (net && TheGameLogic->getFrame() != s_lastFrame)
 		{
 			s_lastFrame = TheGameLogic->getFrame();
+			s_lastGame.mismatch = s_lastGame.mismatch || (TheNetwork && TheNetwork->sawCRCMismatch());
+			if (plays && TheVictoryConditions)	// (not the frames run on alone after leaving)
+			{
+				s_lastGame.endFrame = TheVictoryConditions->getEndFrame();
+				s_lastGame.victory = TheVictoryConditions->isLocalAlliedVictory();
+				s_lastGame.defeat = TheVictoryConditions->isLocalDefeat();
+				s_lastGame.humans.clear();
+				for (Int i = 0; ThePlayerList && i < ThePlayerList->getPlayerCount(); ++i)
+				{
+					Player *p = ThePlayerList->getNthPlayer(i);
+					if (!p || !p->getPlayerTemplate() || !p->getPlayerTemplate()->isPlayableSide())
+						continue;
+					const bool human = p->getPlayerType() == PLAYER_HUMAN;
+					if (human)
+						s_lastGame.humans.push_back(i);
+					if (TheVictoryConditions->hasSinglePlayerBeenDefeated(p) && !s_lastGame.defeated.count(i))
+						s_lastGame.defeated[i] = std::make_pair(s_lastFrame, human);
+				}
+			}
 			if (s_crcFile)
 			{
 				std::fprintf(s_crcFile, "%u %08X\n", s_lastFrame, TheGameLogic->getCRC(CRC_RECALC));
@@ -647,6 +680,21 @@ std::string stateJson()
 	if (TheVictoryConditions && TheGameLogic->isInGame())
 		j.flag("victory", TheVictoryConditions->isLocalAlliedVictory()).flag("defeat", TheVictoryConditions->isLocalDefeat())
 			.num("endFrame", TheVictoryConditions->getEndFrame());
+	{
+		std::vector<std::string> humans, defeated;
+		for (Int i : s_lastGame.humans)
+			humans.push_back(fmt("%d", int(i)));
+		for (const auto &d : s_lastGame.defeated)
+		{
+			Json e;
+			e.num("index", d.first).num("frame", d.second.first).flag("human", d.second.second);
+			defeated.push_back(e.done());
+		}
+		Json g;
+		g.num("endFrame", s_lastGame.endFrame).flag("mismatch", s_lastGame.mismatch).flag("victory", s_lastGame.victory)
+			.flag("defeat", s_lastGame.defeat).add("humans", listOf(humans)).add("defeated", listOf(defeated));
+		j.add("lastGame", g.done());
+	}
 	return j.done();
 }
 

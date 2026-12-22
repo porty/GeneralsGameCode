@@ -491,6 +491,25 @@ def match(test):
         note('%s: %s' % (p.label, [(q['name'], q['money'], q['objects'], q['structures'], q['defeated']) for q in p.do('players')]))
     last = test.agree(players, 1, 0 if over else frames)
     if over:
+        # Batch 51e: decided early, it was decided the same everywhere. Each client saw the
+        # defeats up to its own player's (then it left): each player's defeat at the same
+        # frame at every client that saw it, every human player defeated (each at its own
+        # client at least), no client a winner, none a CRC mismatch.
+        ends = [p.state()['lastGame'] for p in players]
+        note('the match was decided early: %s' % ends)
+        check(not any(e['mismatch'] for e in ends), 'no player saw a CRC mismatch (%s)' % [e['mismatch'] for e in ends])
+        humans = ends[0]['humans']
+        check(len(humans) == len(players) and all(e['humans'] == humans for e in ends),
+              'every client has the same %d human players (%s)' % (len(players), [e['humans'] for e in ends]))
+        check(all(e['defeat'] and not e['victory'] for e in ends), 'every human player was defeated at its own client (%s)' % [
+            (e['defeat'], e['victory']) for e in ends])
+        seen = {}
+        for e in ends:
+            for d in e['defeated']:
+                seen.setdefault(d['index'], set()).add(d['frame'])
+        check(all(i in seen for i in humans) and all(len(f) == 1 for f in seen.values()),
+              'each defeat at the same frame at every client that saw it, every human player\'s among them (%s)' % {
+                  i: sorted(f) for i, f in seen.items()})
         # (Having left, a client's logic runs on without orders until every other has acknowledged its
         # last packets (Network::isFrameDataReady), hundreds of frames with this loss: not the last
         # frames are compared but the recordings, all but their headers and the local command at the end.)
@@ -527,14 +546,18 @@ def games(test):
     # Any refresh of the control bar wipes the beacon's text field (upstream's
     # ControlBarBeacon.cpp, from ControlBar::update): the text is typed and
     # Return pressed in one frame ('enter'), and the beacon selected and the
-    # text entered again while its caption is not alpha's (batch 51d).
-    for attempt in range(5):
+    # text entered again while its caption is not alpha's (batch 51d). At most two
+    # retries (batch 51e): a third would hide a text that never arrives.
+    for attempt in range(3):
         a.do('clickat', 170, 330)
         check(soon(lambda: a.window('ControlBar.wnd:EditBeaconText')['enabled']), 'a click selects the beacon: its text field')
         a.do('enter', 'ControlBar.wnd:EditBeaconText', 'Сюда é')
-        if soon(lambda: [o['caption'] for o in a.do('objects', 'Beacon')] == ['Сюда é'], 10):
+        arrived = soon(lambda: [o['caption'] for o in a.do('objects', 'Beacon')] == ['Сюда é'], 10)
+        if arrived:
             break
         print('lan_test: the beacon text did not arrive (attempt %d): %s' % (attempt + 1, a.do('objects', 'Beacon')), flush=True)
+    check(arrived, 'the beacon text arrives within two retries (%d attempt(s))' % (attempt + 1))
+    note('the beacon text: %d retr%s' % (attempt, 'y' if attempt == 1 else 'ies'))
     for p, hidden in ((a, False), (b, False), (c, True)):
         check(soon(lambda: [(o['hidden'], o['caption']) for o in p.do('objects', 'Beacon')] == [(hidden, 'Сюда é')]), '%s %s the beacon and its text (%s)' % (
             p.label, 'does not see' if hidden else 'sees', p.do('objects', 'Beacon')))
@@ -554,6 +577,14 @@ def games(test):
         check(soon(lambda: any('хорошая игра' in ' '.join(r) for r in p.rows(score + 'ListboxChatWindowScoreScreen'))),
               '%s reads the chat at the score screen' % p.label)
     last = test.agree(players, 1, 400)
+    # Batch 51e: what each client kept of the game (lastGame, as match() reads it after a
+    # match the computer players won): charlie's defeat at the same frame everywhere,
+    # alpha and bravo the winners, the end frame the same, no mismatch.
+    ends = [p.state()['lastGame'] for p in players]
+    defeats = [{d['index']: d['frame'] for d in e['defeated'] if d['human']} for e in ends]
+    check(not any(e['mismatch'] for e in ends) and [(e['victory'], e['defeat']) for e in ends] == [(True, False), (True, False), (False, True)] and
+          len(defeats[0]) == 1 and defeats.count(defeats[0]) == 3 and ends[0]['endFrame'] > 0 and all(e['endFrame'] == ends[0]['endFrame'] for e in ends),
+          'every client kept the same end of the game: %s' % ends)
     check(a.window(score + 'ButtonSaveReplay')['enabled'], 'the replay can be saved')
     for p in players:
         p.click(score + 'ButtonOk')

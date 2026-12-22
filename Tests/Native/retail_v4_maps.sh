@@ -127,12 +127,13 @@ for kind in shipped water head; do
 	fi
 done
 # The save and load of each map (the reader's assertions as above: the shipped
-# map raises one per read of the map: four in the first run, one in each later
-# one; counted in the ASan tree).
+# map raises one per read of the map: four in the first run, two in the fresh
+# one, which loads the loaded game's save again as its areas share an ID, one
+# in the Windows-layout one; counted in the ASan tree).
 for kind in water head sameid sameid3 shipped; do
 	case $kind in
 	shipped) map='UserData\Maps\NativeV4 Shipped\NativeV4 Shipped.map'
-		set -- --later-assertion "$past=1" skirmish "$map" 400 --save-at 200 --windows-layout-save --allow-assertion "$past=4" ;;
+		set -- --later-assertion "$past=1" --fresh-assertion "$past=2" skirmish "$map" 400 --save-at 200 --windows-layout-save --allow-assertion "$past=4" ;;
 	sameid) map='UserData\Maps\NativeV4 SameID\NativeV4 SameID.map'
 		set -- skirmish "$map" 400 --save-at 200 ;;
 	sameid3) map='UserData\Maps\NativeV4 SameID3\NativeV4 SameID3.map'

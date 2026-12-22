@@ -23,22 +23,27 @@
 #      a Windows build's save and run 100 frames.
 #
 #   retail_saveload.sh zh|generals EXE ROOT [--damaged] [--maps DIR]
-#                      [--later-assertion TEXT=COUNT] MODE [ARGS...]
+#                      [--later-assertion TEXT=COUNT] [--fresh-assertion TEXT=COUNT]
+#                      MODE [ARGS...]
 #
 # --maps DIR: the user maps folder of every run (batch 51d: the version-4 maps
 # of retail_v4_maps.sh); --later-assertion: the --allow-assertion of each run
-# after the first (each loads the map once; the first run's own is in ARGS).
+# after the first (each loads the map once; the first run's own is in ARGS);
+# --fresh-assertion: the fresh run's instead (batch 51e: when trigger areas
+# share an ID, save_load.cpp loads the loaded game's save again in that run,
+# which reads the map a second time).
 #
 # Skipped (77) without the retail data, as retail.sh is.
 set -u
 game=$1 exe=$2 root=$3
 shift 3
-damaged=0 maps= later=
+damaged=0 maps= later= fresh=
 while :; do
 	case "${1:-}" in
 	--damaged) damaged=1; shift ;;
 	--maps) maps=$2; shift 2 ;;
 	--later-assertion) later=$2; shift 2 ;;
+	--fresh-assertion) fresh=$2; shift 2 ;;
 	*) break ;;
 	esac
 done
@@ -55,7 +60,9 @@ step() {
 	name=$1
 	shift
 	[ -n "$maps" ] && set -- "$@" --maps "$maps"
-	[ -n "$later" ] && [ "$name" != save ] && set -- "$@" --allow-assertion "$later"
+	allow=$later
+	[ "$name" = fresh ] && [ -n "$fresh" ] && allow=$fresh
+	[ -n "$allow" ] && [ "$name" != save ] && set -- "$@" --allow-assertion "$allow"
 	sh "$here/retail.sh" "$game" "$exe" "$out/$name" "$@" > "$out/$name.log" 2>&1
 	rc=$?
 	grep -E '^saveload: |^engine: (PASS|FAIL|crash)|runtime error|Sanitizer' "$out/$name.log" | sed "s/^/$name: /"

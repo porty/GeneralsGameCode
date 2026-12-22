@@ -93,11 +93,12 @@ for kind in shipped water head; do
 	fi
 done
 # The save and load of each map (the reader's assertions as above: the shipped
-# map raises one per load of the map, the first run loads it three times).
+# map raises one per read of the map: four in the first run, one in each later
+# one; counted in the ASan tree).
 for kind in water head shipped; do
 	case $kind in
 	shipped) map='UserData\Maps\NativeV4 Shipped\NativeV4 Shipped.map'
-		set -- --later-assertion "$past=1" skirmish "$map" 400 --save-at 200 --allow-assertion "$past=3" ;;
+		set -- --later-assertion "$past=1" skirmish "$map" 400 --save-at 200 --allow-assertion "$past=4" ;;
 	water) map='UserData\Maps\NativeV4 Water\NativeV4 Water.map'
 		set -- skirmish "$map" 400 --save-at 200 ;;
 	head) map='UserData\Maps\NativeV4 Head\NativeV4 Head.map'

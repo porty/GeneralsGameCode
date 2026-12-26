@@ -129,7 +129,9 @@ set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)
 add_executable(native_ini_retail_crc_test ini_retail_crc.cpp)
 rts_native_engine_test(native_ini_retail_crc_test)
 add_test(NAME native_ini_retail_crc COMMAND native_ini_retail_crc_test)
-set_tests_properties(native_ini_retail_crc PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+# ("FAIL " with its space: in builds with assertions the engine's log prints the
+# reader's own assertions, which the test meets on purpose, as "ASSERTION FAILURE".)
+set_tests_properties(native_ini_retail_crc PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL |FAILED|runtime error|AddressSanitizer|LeakSanitizer")
 
 # The CRC word dump's files (Common/CRCWordDump.h, CRCWordDump.cpp; batch 27):
 # links planted at a dump's name are not written through, a second dump of a

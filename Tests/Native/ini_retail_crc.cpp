@@ -499,6 +499,6 @@ int main(int argc, char **argv)
 	}
 	DebugSetCrashHandler(nullptr);
 	startup.shutdownMemory();
-	std::printf("%d checks, %d failed: %s\n", s_checks, s_failures, s_failures ? "FAIL" : "ok");
+	std::printf("%d checks, %d failed: %s\n", s_checks, s_failures, s_failures ? "FAILED" : "ok");
 	return s_failures ? 1 : 0;
 }

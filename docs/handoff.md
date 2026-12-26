@@ -5052,10 +5052,13 @@ path: `LANAPI::RequestGameJoin`, `handleRequestJoin`, `handleJoinAccept` and
   no executable of theirs was seen here.
 - The INI CRC is the same for native and VC6 builds of this source (Zero
   Hour 0xFEAAE3F3, Generals 0x98FA8CC7, batch 49). The Generals 1.08
-  replays of `GeneralsReplays` hold 0x772766FB: real retail Generals 1.08
-  players have other game data than this source reads from the Steam
-  install, and stay refused by the INI rule below, as the VC6 build of this
-  source is refused by them.
+  replays of `GeneralsReplays` hold 0x772766FB. *(Corrected in batch 52b:
+  the data is the same; this source's INI reader takes other bytes into the
+  CRC since upstream #2143, 9be5485a4. The original reader gives 0x772766FB
+  from the same Steam files. See "Batch 52b" and `docs/upstream-bugs.md`
+  NET-11.)* This batch wrongly put it down to other game data: real retail
+  Generals 1.08 players stayed refused by the INI rule below, as the VC6
+  build of this source is refused by them.
 
 **The rule** (native clients, both games; `GameNetwork/NativeLANBuild.h`):
 1. The INI CRC must be the host's, as before. Other game data (a mod, other
@@ -5152,7 +5155,8 @@ only):
   check shown; `native_shadow_sources` holds the new patched file's hash.
 
 **Not done, not shown**
-- **The live check against the VC6 build under Wine was not run.** The VC6
+- **The live check against the VC6 build under Wine was not run** (batch
+  52b ran it: both games, both directions, in sync). The VC6
   tree (`build/docker`) and its offline dependencies (min-dx8-sdk, STLport,
   zlib) were deleted with the last clean-up, and fetching them is not
   allowed in this batch; the docker image alone holds none. What stands in:
@@ -5162,8 +5166,8 @@ only):
   what the native client computes; batch 49 had already played Generals
   live in sync with the CRC set by hand. To run it:
   `lan_test.py generals ENGINE OUT windows exe=VC6_GENERALS host=native|windows`.
-- **The Windows text check was not run** for the same reason (MinGW trees
-  need min-dx8-sdk and zlib). Instead: no file a Windows build compiles or
+- **The Windows text check was not run** (batch 52b ran it) for the same
+  reason (MinGW trees need min-dx8-sdk and zlib). Instead: no file a Windows build compiles or
   includes changed. The branch changes `Core/GameEngine/CMakeLists.txt`
   inside `if(NOT WIN32)`, `NativeShadow.cmake` (which returns at once for
   WIN32) and its patches, a new header and source that only native targets
@@ -5172,7 +5176,8 @@ only):
   e8e8bb7bf's (`git diff --stat e8e8bb7bf -- ':!Tests' ':!docs'`).
 - Real retail executables (CD, Steam, EA app) were never run: Steam's and
   the EA app's CRCs are computed from upstream's constants only, and real
-  retail Generals 1.08 data has another INI CRC (above).
+  retail Generals 1.08 data has another INI CRC (above; the cause was found
+  in batch 52b, and the Steam constants were stale, also batch 52b).
 - MSVC and MinGW Windows builds of this source say their own file's CRC
   (and Generals 1.8): a native host refuses them, as Generals' VC6 host
   does; a native client of an earlier batch (no marker) with another
@@ -5180,6 +5185,234 @@ only):
 - In a game a native client hosts, a native guest learns of a Windows guest
   only through the host's line; nothing is shown in the match itself.
 - GameSpy (online) checks were not touched.
+
+## Batch 52b: review fixes for batch 52 (2026-12-27)
+
+Branch `t3/fix-52-reviews` from f565407fb (batch 52's tip). Two reviews of
+batch 52 (Fable's, with probes on its review branch, and Astra's) found that
+the rule was right in shape but wrong in several places; the owner decided
+each point. Everything is native only again: `NativeLANBuild.cpp`, a new
+`NativeINIRetailCRC.cpp`, shadow patches of `LANAPI.cpp`,
+`LANAPIhandlers.cpp`, `INI.cpp` and Generals' `GameEngine.cpp`, tests and
+docs. Commits 9dc9fedc1 (code and tests), 8a4928bca
+(`docs/upstream-bugs.md`), then this record.
+
+**A. The rule as the owner set it** (`GameNetwork/NativeLANBuild.h`):
+- The INI CRC must still be the host's (in Generals: or retail 1.08's, B).
+- The same executable CRC (or a marker naming it): in, no warning.
+- A known Windows build of this version and scripts, or another native
+  build of this version (its marker): in, with "NAME is running a different
+  build (WHICH); the game may go out of sync."
+- Anything else: a **Zero Hour** native host now lets it in with a stronger
+  warning, "NAME is running an unknown build; the game may go out of sync."
+  (`LAN:UnknownBuildWarning`), as a Windows Zero Hour host lets in anyone.
+  **Generals** still refuses it, as a Windows Generals host does. A native
+  marker of another version is "unknown" in Zero Hour, refused in Generals.
+
+**B. Generals' INI CRC and retail 1.08** (`docs/upstream-bugs.md` NET-11).
+Batch 52 put retail's 0x772766FB down to other game data. Fable's review
+found the cause: upstream's 9be5485a4 (#2143) gave Generals Zero Hour's
+`INI::readLine`. Generals' old reader turned the newline into a trailing
+space in the CRC'd line (unless the line had a comment) and changed only
+`isspace` characters to spaces; the merged one cuts the line at the newline
+and changes every character from 1 to 31. The values parsed are the same;
+the bytes CRC'd are not. So this source, its VC6 build too, says 0x98FA8CC7
+on the Steam install where retail 1.08 says 0x772766FB.
+- Natively Generals now computes both. `ini-retail-crc-start` and
+  `ini-retail-crc-line` (in `INI::readLine`, kept on their lines) hand each
+  raw line to `nativeINIRetailLine`, which CRCs it as the original reader
+  gave it (`NativeINIRetailCRC.cpp`): up to a `;` or the end, the newline as
+  one space, `\t \v \f \r` as spaces. `gameengine-ini-retail-begin/-end`
+  open and close that second XferCRC exactly where Generals' `GameEngine`
+  opens and closes `lightCRC`. `m_iniCRC`, parsing, replays, saves and
+  GameSpy are unchanged; Zero Hour computes no second CRC (0).
+- Result on the Steam install: **0x772766FB**, the header of all six
+  Generals 1.08 replays of `GeneralsReplays` (pinned in `builds`). The 134
+  INI files of the Steam archives have no byte above 127 and no other
+  control character outside comments, so the two readers differ there only
+  by the newline (checked file by file).
+- As host (Generals): a join with retail 1.08's INI CRC is let in only from
+  a known Windows build's executable CRC, with the warning naming it
+  ("Windows, retail 1.08" for the CD's; Steam's and the EA app's names
+  otherwise). A marker with retail's INI CRC, or an unknown executable with
+  it, is refused.
+- As guest (Generals): a host without a marker that refuses for the CRCs is
+  asked again as each Windows build, first with this INI CRC, then with
+  retail 1.08's (eight more requests at most).
+
+**C. The Windows builds' constants** (`NativeLANBuild.cpp`, the table and
+its comment).
+- Steam's `Game.dat` (what Steam's `generals.exe` starts) was updated in
+  February 2025: built "Feb 19 2025", it sets version 1.5 (Zero Hour) / 1.9
+  (Generals) in `WinMain` and CRCs **its own file**, not upstream's
+  constant. Re-derived read-only from `steamapps/common`: file CRCs Zero
+  Hour 0xAE434482 (6545984 bytes), Generals 0x6736396A (12169792 bytes);
+  with the version and the install's scripts the executable CRCs are Zero
+  Hour **0x8F0FB815**, Generals **0x41BDE945** (Fable's values too).
+  Computed, not seen on the wire: `Game.dat` does not start without Steam.
+- How to take them again after another Steam update: (1) the engine's CRC
+  (`crc = (crc << 1) + byte + (crc >> 31)`, from 0) over the whole
+  `Game.dat` of each install; (2) the version from `WinMain`'s call to
+  `Version::setVersion`: the pushes before the call whose arguments include
+  the build date string (find the date string's reference, then the call; on
+  this build `push 0x0c/0x28/0x09/0x01` for Generals, `0x09/0x2d/0x05/0x01`
+  for Zero Hour, major and minor are the last two pushed); (3) put both in
+  `WINDOWS_BUILDS` and run `builds`, which prints the four executable CRCs
+  and pins them: update the pins. The STEAM row's comment says so too.
+- Upstream's Steam and EA app constants (9a1b76171, #965) stay, as
+  "Steam, before 2025" and "EA app", with version 1.7 / 1.4: upstream added
+  them as those stores' executables; neither store's old executable is here
+  to check, and they only let in a joiner that says exactly that CRC with
+  this INI CRC, so keeping them costs nothing. **Unverified.**
+
+**D. Warnings kept per slot.** Batch 52 queued a warning when the request
+was accepted, and only for that moment's joiners: a refused request's
+warning could be shown for the next joiner, a player who left could still
+be named, and later joiners never heard of those already in the game.
+Now:
+- the verdict of the request being answered is kept only until the reply
+  goes out, and `lanapihandlers-join-admitted` stores it for the slot the
+  host fills (with its address and name); a refusal or an exact-CRC join
+  leaves nothing;
+- each lobby update drops an entry whose slot no longer holds that human
+  with that address and name, and a new player in any slot makes the host
+  tell the game the whole current list two seconds later (the joiner sees
+  it too). A native guest of a host without a marker tells the game that it
+  is native the same way, again on each later join;
+- the table is one entry per slot (`MAX_SLOTS`), forgotten when there is no
+  game, the game starts, or another game is joined. Names are copied, no
+  engine string is kept in a static.
+
+**E. The guest's retries.** A deny is now taken as the answer only when it
+comes from the host asked, names that game, and arrives in the second lobby
+update after the request went out or later (the lobby takes in, then sends;
+an earlier deny was sent before the request). Otherwise it is ignored (a
+duplicate deny no longer ends the join or leaves the host with a ghost
+slot). The handler resets the action's expiry on each retry. The marker is
+now version 2, 24 bytes, with a **direction** byte (1 request, 2 reply): a
+host that echoes a request's tail is not taken for a native host. Version 1
+markers are not read (an earlier native build counts as an unknown one).
+
+**F. Lobby messages zeroed** (`docs/upstream-bugs.md` NET-12).
+`lanapi-zero-msg` (17 places in `LANAPI.cpp`) and `lanapi-zero-reply` (2 in
+`LANAPI.cpp`, 4 in `LANAPIhandlers.cpp`) zero every `LANMessage` where it is
+declared, natively. Before, up to 308 bytes of a native `LOBBY_ANNOUNCE`
+carried heap, stack and library addresses; the VC6 build under Wine sends
+134 to 204 nonzero bytes in a join's tail. `NativeLANBuild.h` now says so
+(batch 52 said the VC6 build sends zeros), and the marker's `exeCRC` is used:
+it decides "the same build" when a native build asks again with a Windows
+CRC.
+
+**G. Tests** (`lan_test.py builds`, both games; ctest
+`native_retail_{zh,generals}_w3d_lan_builds`):
+- Pins: Zero Hour DA2B4B18 8F0FB815 A7471E47 044645BB (CD, Steam, Steam
+  before 2025, EA app); Generals FCD27C0E 41BDE945 C304ABA8 D9FC3DD9;
+  Generals' retail INI CRC 772766FB, Zero Hour's 0.
+- Host (a 4-player map; the wire guests come from 10.77.0.20 on): each
+  Windows build (warning with its name), the CD's CRC with another INI CRC
+  (refused), a mod's executable with this INI CRC (Zero Hour: "unknown";
+  Generals: refused), this executable with another INI CRC (refused), an
+  unknown executable (Zero Hour in with the unknown warning, Generals
+  refused), native markers (same version: "Linux"/"macOS"; stale: Zero Hour
+  unknown, Generals refused; with other data: refused), this build (no
+  warning, twice), garbage and a bad check in the tail (taken as none), a v1
+  marker (none), a reply-direction marker in a request (none); in Generals
+  also retail 1.08's INI CRC with the CD's, Steam's, an unknown executable,
+  this executable and a native marker. Every answer carries a reply marker;
+  every warning comes more than 1.5 s after the join and is shown.
+- Stale: refused for its name, then the same build joins (no warning); a
+  Windows guest leaves and this build joins under its name within 2 s (no
+  warning); a later joiner hears the current list again; after the Windows
+  guest leaves, the next join (into a lower slot freed before) hears
+  nothing.
+- Guest: refused every time (after its own CRCs all the pairs, in order:
+  Zero Hour four, Generals eight, each build with this INI CRC and then
+  retail's), "JOIN FAILED"; a native
+  host's refusal is final; a full game's refusal is final; an echoed
+  request marker is not a native host (retry, then in as the CD's); another
+  host's deny is ignored; the first deny twice (Steam accepted, the second
+  copy ignored, no failure, the slot taken once); a slow host (1.2 s) is
+  waited for; a Generals retail 1.08 host lets in (CD, 772766FB); a native
+  host's accept (alpha says nothing); a host that compares nothing (alpha
+  tells, then again when another player joins).
+- Every message alpha sent is zero past its fields (`lan_wire.used`), but a
+  join message's marker.
+- `windows` (by hand, VC6 under Wine) now also notes how many of the Windows
+  client's lobby messages carry nonzero bytes past their fields and checks
+  the native client's carry none.
+
+**H. Mutants** (one substituted source compiled with the object's ninja
+command, the engine relinked object-first, `builds` run on it; -O2, 38
+mutants, both games). Fable's survivors of batch 52 are all covered: the
+Steam/EA constants swapped or off by one (both games), the retry's reason,
+sender and expiry checks, `joined-always`, the delay at 0 and the marker's
+version are now **killed**; the human-slot check and the drop when the game
+starts still survive (below). Also killed: the marker's magic and direction,
+the duplicate-deny window at 0, the zeroing removed (each file), Zero Hour's
+unknown and stale native builds refused, the admission hook removed, the
+departure check removed (killed after a test change: a join into another
+slot than the one the Windows guest left), the same build named again,
+no tell on a later join, the same executable accepted before the INI check
+(both games), and in Generals the retail INI CRC off, an unknown executable
+with it let in, any executable with it, the guest's retail asks off or in
+the wrong order, and the legacy line without its trailing space.
+Survivors, with reasons:
+- `exe-zero` (both games): `windowsBuildOf` skips an executable CRC of 0;
+  none of the computed CRCs is 0. Equivalent.
+- `retry-unmarked`: the retry does not mark the request again; the copied
+  request already has the same request marker (the Windows CRC and its own
+  executable CRC do not change). Equivalent.
+- `not-human`: departure without the human test; a slot that stops being
+  human always gets address 0 and another name (`GameSlot::setState`).
+  Equivalent.
+- `reply-keeps-verdict`, `entry-reset-off`: the verdict is cleared both
+  when the reply goes out and when the next request is judged; either
+  alone suffices, as every admission follows a judgement in the same
+  handler. Defence in depth.
+- `admit-other-ip`: the admission's address test; the judgement and the
+  admission take the same sender in one handler call. Equivalent.
+- `no-progress-drop`: the table kept when the game starts. Killing it needs
+  a match started within the 2 s before a warning; `builds` starts none.
+
+**I. Live check against the VC6 build under Wine** (the VC6 build of
+f565407fb in the `zerohour-build` image, the declared dependencies fetched;
+`lan_test.py GAME ENGINE OUT windows exe=VC6 host=native|windows`, the -O2
+engines of this branch). All four pass, in sync to the end of the run:
+- Zero Hour, native host: the VC6 guest is let in, "wina is running a
+  different build (Windows)…" shown to the game; in sync to frame 1977.
+- Zero Hour, VC6 host: alpha's own CRCs let in at once (Zero Hour's host
+  compares nothing); alpha tells the game it runs Linux; frame 1972.
+- Generals, native host: as Zero Hour's; frame 1991.
+- Generals, VC6 host: refused once with alpha's own executable CRC
+  (F6EBA7A5), asked again as the CD's (FCD27C0E, this INI CRC 98FA8CC7, the
+  VC6 build's), let in; alpha tells the game; frame 1977.
+- In every run all 4 of the VC6 client's lobby messages carry nonzero bytes
+  past their fields (at most 250 to 263); the native client's 12 carry none.
+
+**J. Results** at 9dc9fedc1 (the code; the docs after it), 0 skips in
+every tree (trees with batch 51's options; the default tree with the
+foundation tests only):
+- `ctest_matrix.sh -j 4`: -O2 with `--long` 323 of 323 (91 min); Clang
+  ASan/UBSan 298 of 298 (76 min); the default tree 111 of 111. The same counts as
+  batch 52: no test was added, `builds` grew.
+- `builds` alone before the matrices: -O2 Zero Hour 155 checks, Generals
+  174; ASan both pass (400 s for the two).
+- Windows text (`windows_epp_upstream.py pair`, fresh MinGW i686 trees of
+  the branch's code and of 20b090624, the dependencies fetched into each
+  tree): release 2014 of 2014 the same; debug 2012 the same and Path.cpp in
+  both games by `__LINE__` (656 vs 655), as expected. (The dependencies in
+  each tree's own `_deps` leave no path differences, unlike 51e's.)
+
+**Not done, not shown**
+- Steam's values are computed, not seen: Steam's `Game.dat` needs Steam.
+  The EA app's and old Steam's constants are upstream's, unverified.
+- A duplicate deny delayed by more than about 400 ms (two lobby updates)
+  after the next request went out cannot be told from that request's
+  answer; it then counts as one (one Windows build skipped).
+- Nothing tests a game started within the two seconds before a warning:
+  the table is dropped when the game starts (the warning is not shown).
+- Real retail Generals 1.08 against a native client: the INI CRC is shown
+  equal on the Steam data, the join is tested by wire only.
 
 ## What has NOT been verified (be honest about this)
 
@@ -5581,7 +5814,7 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-26, after batch 52)
+## State of the port (2026-12-27, after batch 52b)
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
@@ -5606,10 +5839,13 @@ to upstream, never run on hosted CI.
 - LAN games between native clients (each in its own network namespace) and
   against the VC6 build under Wine (batch 49). Since batch 52 a native
   client lets in, and joins, a Windows build of the same version (the
-  retail CD's, which is also the VC6 build's, Steam's or the EA app's
-  executable CRC, and the same INI data) and another native build, with a
-  warning in the game setup's chat; other data or executables are refused,
-  also by a Zero Hour native host ("Batch 52", the rule).
+  retail CD's, which is also the VC6 build's, today's Steam build's, and
+  upstream's older Steam and EA app values) and another native build, with
+  a warning in the game setup's chat. The INI data must be the same; in
+  Generals retail 1.08's INI CRC is accepted too (this source computes
+  another since upstream's #2143). An unknown executable is let in with a
+  stronger warning by a Zero Hour host, refused by a Generals host, as
+  their Windows hosts do ("Batch 52b", A-E).
 - Saves: native saves carry the original blocks plus a native block (version
   12) and a marker; Windows saves load natively, and VC6 loads native saves
   as Windows saves (batch 46 on; 51d/51e for the detection of damage).
@@ -5652,9 +5888,10 @@ not the retail executables.
   "too many points" limit is VC6's measured room under Wine (51e E).
 - A save loaded in the Windows layout (no native block) gives another CRC on
   each run, as on Windows (time-seeded logic random numbers; 51e J).
-- A native LAN host refuses an unknown executable or other INI data in Zero
-  Hour too, where a Windows host lets everyone in; a native client marks its
-  join messages in their unused tail (batch 52).
+- A native Zero Hour LAN host refuses other INI data, where a Windows host
+  lets everyone in (an unknown executable gets a warning); a native client
+  marks its join messages in their unused tail and zeroes the rest of every
+  lobby message, where Windows sends stack bytes (batches 52, 52b).
 - `WideChar` is 4 bytes natively and crosses files and the wire as UTF-16
   (`WideCharWire.h`); INI integers of 2^32 or more are refused natively.
 - Debug-only: Windows units' `__LINE__` in the debug tree differs at
@@ -5679,7 +5916,9 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   Generals by script conditions past `MAX_PARMS` (51d B; 51e's addresses).
 - Network: a datagram is trusted by the player number inside it; the lobby's
   order of messages and a lost address (batch 49b, I); `normalizeAngle`
-  never ends on an angle of 2^27 and more (batch 49).
+  never ends on an angle of 2^27 and more (batch 49); Generals' INI CRC is
+  no longer retail 1.08's since #2143, and lobby messages broadcast
+  uninitialised stack bytes (batch 52b, NET-11 and NET-12).
 - Logic: `Locomotor::rotateTowardsPosition`'s uninitialised `relAngle`
   (49b I); `AIAttackState::update` compares a freed weapon's address,
   Generals' `Object::onDestroy` reads a freed tunnel,
@@ -5694,9 +5933,13 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   finding 9).
 
 **Open leads**
-- Batch 52's live LAN check against the VC6 build under Wine (Generals and
-  Zero Hour, either side hosting) and its Windows text check: not run, the
-  offline VC6 and MinGW dependencies were gone ("Batch 52", not done).
+- Cross-platform LAN against real retail executables: today's Steam build's
+  CRCs are computed from its file (it does not start without Steam), the EA
+  app's and old Steam's are upstream's, unverified; retail Generals 1.08's
+  INI CRC is shown equal on the Steam data, the join tested by wire only
+  ("Batch 52b", not done). A Steam update changes the Steam values ("Batch
+  52b", C, says how to take them again). Upstream's #2143 INI CRC change
+  (NET-11) needs a person to report it.
 - The recordings' own mismatches (beyond the VC6 build): need the retail
   executable or Windows' msvcrt.dll ("Suggested next steps", 2).
 - A real Windows machine: the v4 stand-in address and the VC6 area limit
@@ -5730,7 +5973,7 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
   `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
   Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
-  with `--long` about 90 min, ASan about 75 min at -j 4. At batch 52's tip: -O2
+  with `--long` about 90 min, ASan about 75 min at -j 4. At batch 52b's tip: -O2
   `--long` 323 tests, ASan 298, default 111. Assertion counts
   (`--allow-assertion`) are checked only in builds with assertions (ASan,
   default), so run a changed retail test in the ASan tree too. Give a

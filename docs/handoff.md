@@ -5532,7 +5532,7 @@ let in with a warning since batch 52.
 **F. Mutants** (-O2; scratch scripts: each mutant compiled with the
 object's own command and linked into a copy of the engine or the test, the
 tree untouched).
-- `builds`, 10 mutants of `NativeLANBuild.cpp`: the answer window at
+- `builds`, 9 mutants of `NativeLANBuild.cpp` (12 runs over the two games): the answer window at
   `s_cycle + 1` (killed in both games: the 180 ms case in Zero Hour, the
   150 ms in Generals, and the at-once case in both in a second run; the
   fixed 150/180 ms offsets land before or after the window depending on the

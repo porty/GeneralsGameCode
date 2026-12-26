@@ -102,6 +102,8 @@ Upstream's `AI_POLICY.md` (at `023c9b3ca`) sets the rules:
 | NET-8 | The lobby applies old messages over newer ones | both | desync | no | not reported |
 | NET-9 | The game-start message is sent once, without a resend | both | stall | no | not reported |
 | NET-10 | `UDP::GetStatus` never reports a lost address | both | lobby goes deaf | no | not reported |
+| NET-11 | Generals' INI CRC is no longer retail 1.08's (#2143): LAN joins refused both ways | Gen | retail incompatibility | no | not reported |
+| NET-12 | Lobby messages carry uninitialised stack bytes, broadcast | both | information leak | no (a listener on the LAN reads them) | not reported |
 | LOG-1 | `Locomotor::moveTowardsPositionTreads` reads `relAngle` unset | both | uninitialised read (desync risk) | no | not reported |
 | LOG-2 | `AIAttackState::update` compares a freed Weapon's address | both | allocator-dependent logic | no | not reported |
 | LOG-3 | `Object::onDestroy` reads a freed tunnel | both (cause: Gen) | use after free | no | not reported |
@@ -121,8 +123,8 @@ Upstream's `AI_POLICY.md` (at `023c9b3ca`) sets the rules:
 | OTH-3 | `ThingTemplate` does not initialise `m_assetScale` | both | uninitialised member (mods) | mod data | not reported |
 | OTH-4 | Static init order: `_CPU_Detect_Init` before `StringClass::m_Mutex` | both | formal, benign | no | not reported |
 
-Count: Saves 12, Files/maps 24, Network 10, Logic 7, Interface/UI 6,
-Audio 1, Other 4 (64 entries); "Fixed upstream" 5; "Not listed" 9.
+Count: Saves 12, Files/maps 24, Network 12, Logic 7, Interface/UI 6,
+Audio 1, Other 4 (66 entries); "Fixed upstream" 5; "Not listed" 9.
 
 ---
 
@@ -581,9 +583,11 @@ transfer (`LANAPICallbacks.cpp` 242 `TheMapCache->updateCache()`).
   with `heightmap-*`; the W3D engine's `worldheightmap-{bitmap-tiles,source-base,edge-base,edge-width,uv-tile,raw-tile}`.
   Native refuses only the maps where Windows writes outside the arrays;
   the rest play as on Windows.
-- **Partly fixed upstream:** #3501 (6b28d0c6d) checks the map's width,
-  height, border and data size (`isValidTotalMapSize` 859-875,
-  `isValidHeightDataSize` 892-895). The rest above is still there.
+- **Partly fixed upstream:** #3486 (5d69c00a8) checks the map's width,
+  height, border and data size (then `isValidMapSize`, and
+  `isValidHeightDataSize` 892-895); #3501 (6b28d0c6d) renamed the first
+  `isValidTotalMapSize` (859-875) and added `isValidPlayableMapSize` for
+  WorldBuilder's new and resized maps. The rest above is still there.
 - **Severity:** heap overflow, out-of-bounds reads, null dereference.
   **Untrusted input:** maps, LAN transfer. **Security.**
 - **Handoff:** batch 50, "What else was wrong", *Maps*; batch 50b, "A" and
@@ -701,7 +705,9 @@ transfer (`LANAPICallbacks.cpp` 242 `TheMapCache->updateCache()`).
 
 ### MAP-11. Generals' script reader: parameter counts, old conditions, kind-of index
 - **Games / builds:** Generals, all builds. Zero Hour was fixed by #3578
-  (d2900c927), which changed only Zero Hour's `Scripts.cpp`.
+  (d2900c927), which changed only Zero Hour's `Scripts.cpp` (the parameter
+  bounds, the old condition, the kind-of index; Zero Hour's comparisons with
+  the template are the original's).
 - **Upstream code:** `Gen/GameLogic/ScriptEngine/Scripts.cpp`:
   - `Condition::ParseConditionDataChunk` 1658
     `pCondition->m_numParms =file.readInt();`, then 1660-1663 fill
@@ -729,7 +735,8 @@ transfer (`LANAPICallbacks.cpp` 242 `TheMapCache->updateCache()`).
   with no room for one more", "a kind of object past the last", "an action
   without its parameters"). The seven maps were run by hand under Wine
   (batch 51d); no committed test plays them.
-- **Suggested fix:** port #3578's checks to Generals' `Scripts.cpp`.
+- **Suggested fix:** port #3578's checks and Zero Hour's template
+  comparisons to Generals' `Scripts.cpp`.
   **Native fix:** `scripts-condition-parms`, `scripts-condition-ver2`,
   `scripts-kindof-index`, `scripts-action-parms-generals`,
   `scripts-generals-fit-{condition,action,false}` with
@@ -1214,6 +1221,79 @@ non-ASan trees only.
 - **Severity:** low. **Untrusted input:** no.
 - **Handoff:** batch 49b, "E" and "I".
 
+### NET-11. Generals' INI CRC is no longer retail 1.08's (#2143): LAN joins refused both ways
+- **Games / builds:** Generals, all builds (VC6 too). Zero Hour is not
+  affected: its reader was already the one #2143 kept.
+- **Upstream code:** `Core/GameEngine/Source/Common/INI/INI.cpp`
+  `INI::readLine` 454-520: the line it hands out is CRC'd as it is
+  (`s_xfer->xferUser( m_buffer, strlen( m_buffer ) )`, 518); the INI CRC
+  is that XferCRC over the files Generals' `GameEngine::init` loads with it
+  (`Gen/Common/GameEngine.cpp` 502). Upstream's 9be5485a4 (#2143, "Simplify,
+  optimize and merge INI read line buffer implementation", 2026-01-23) gave
+  Generals Zero Hour's reader. Generals' own (`9be5485a4^`) ran `isspace`
+  over each character, so the newline became a space that stayed at the
+  end of the CRC'd line (only a comment's characters became terminators),
+  and changed only `isspace`'s characters to spaces; the merged one ends
+  the line at the newline and changes every character from 1 to 31
+  (496). The parsed values are the same; the CRC'd bytes are not.
+- **Symptom:** on the retail data (the Steam install) this source computes
+  0x98FA8CC7, and so does its VC6 build, where retail Generals 1.08 sends
+  0x772766FB (the header of all six Generals 1.08 replays of
+  `GeneralsReplays`). A Generals LAN host compares the joiner's INI CRC
+  (`LANAPIhandlers.cpp` `handleRequestJoin` 291): a retail 1.08 player and a
+  build of this source refuse each other ("Game has detected a mismatch").
+  GameSpy greys the other's games and rooms (`LobbyUtils.cpp` 290, 528), and
+  a retail replay plays with the "different INI" warning (`Gen/Common/Recorder.cpp`
+  1066, 1153). Since #965 (9a1b76171) VC6 builds fake the retail
+  executable's CRC to join retail players; #2143 undid that for Generals.
+- **Reproduce:** the INI CRC of a VC6 build against a retail replay's
+  header (or a LAN join of retail 1.08). The port computes both: its
+  `NativeINIRetailCRC.cpp` CRCs each line as the original reader gave it and
+  gets 0x772766FB on the Steam install (`native_retail_generals_w3d_lan_builds`
+  pins it); a Python emulation of both readers over the archives agrees
+  file by file (batch 52 review).
+- **Suggested fix:** in Generals, CRC the line as the original reader did
+  (append a space for the newline unless the line had a comment; change
+  only `isspace`'s characters), at least under `RETAIL_COMPATIBLE_CRC`.
+  No INI file of the retail data has a byte above 127 or another control
+  character outside a comment, so that is the only difference there.
+- **Native fix:** `ini-retail-crc-start`, `ini-retail-crc-line`,
+  `gameengine-ini-retail-{begin,end}` with `NativeINIRetailCRC.cpp`: the
+  second CRC, which a native LAN host accepts from a known Windows build
+  and a native guest asks with (`NativeLANBuild.cpp`). `m_iniCRC`, replays
+  and GameSpy are unchanged.
+- **Severity:** retail incompatibility. **Untrusted input:** no.
+- **Handoff:** batch 52b, "B" (found by the batch 52 review).
+
+### NET-12. Lobby messages carry uninitialised stack bytes, broadcast
+- **Games / builds:** both (Core), all builds.
+- **Upstream code:** `Core/GameEngine/Source/GameNetwork/LANAPI.cpp` and
+  `LANAPIhandlers.cpp`: each lobby message is a `LANMessage` local (LANAPI.cpp
+  142, 520, 536, 615, 635, 668, 682, 718, 737, 750, 789, 805, 829, 848, 1048,
+  1087, 1300; LANAPIhandlers.cpp 47, 64, 200, 268), filled field by field
+  (`fillInLANMessage` 1075-1083 copies strings with `wcslcpy` and
+  `strlcpy`, which stop at the terminator), and
+  `LANAPI::sendMessage` (180-205) sends all `sizeof(LANMessage)` (471)
+  bytes: the union past the member used, every string past its end, the
+  padding.
+- **Symptom:** whatever the stack held goes out, most of it by broadcast to
+  the whole LAN. The VC6 build under Wine sent 134 to 204 nonzero bytes in
+  a join request's tail (batch 52 review, live). Natively, before the fix,
+  up to 308 bytes of a `LOBBY_ANNOUNCE`, with addresses of the heap, the
+  stack and loaded libraries (it defeats address randomisation); no stack
+  canary was seen.
+- **Reproduce:** listen on the lobby port (8086) and look at the bytes
+  past each message's fields (`lan_wire.used`); LAN test `builds` checks
+  every message the native client sends, and `windows` notes what a VC6
+  client sends.
+- **Suggested fix:** zero each `LANMessage` before filling it (or give it a
+  constructor that does).
+- **Native fix:** `lanapi-zero-msg`, `lanapi-zero-reply` (every message
+  zeroed when declared).
+- **Severity:** information leak. **Untrusted input:** no; anyone on the
+  LAN receives the broadcasts.
+- **Handoff:** batch 52b, "F" (found by the batch 52 review).
+
 ---
 
 ## Logic
@@ -1572,10 +1652,10 @@ patches for them were dropped at the batch 51 merge unless noted.
 | Bug | Upstream fix | Handoff |
 |---|---|---|
 | Preview `.tga`: a palette past 0 or of more than 256 colours overflowed the callers' 1 KB stack buffer; runs past the image; overflowing sizes; an image reported as loaded without one | 42804212d (#3572) | batch 50, *Preview images*; batch 51, "B" |
-| Zero Hour's script reader: more than 12 parameters, the old condition, the kind-of index, parameter counts against the template | d2900c927 (#3578), Zero Hour only; Generals is MAP-11 | batch 50, *Maps*; batch 51, "B" |
+| Zero Hour's script reader: more than 12 parameters, the old condition, the kind-of index (its comparisons of parameter counts with the template are older: the original's, "Invalid script [3/20/2003]", in `d2900c927^` 1741 and 2592) | d2900c927 (#3578), Zero Hour only; Generals is MAP-11 | batch 50, *Maps*; batch 51, "B" |
 | `DISCONNECTVOTE` with a slot of 8 or more wrote `m_playerVotes` out of bounds | ccb2e1626 (#3756, 2026-12-18) | batch 49, "Bugs found and fixed" 6 |
 | A transferred file named with `..` (e.g. `Options.ini`) | 887892d4f (#1058, 2025-06-19), `portableMapPathToRealMapPath`; the rest is NET-2 | batch 49, "Bugs found and fixed" 5 |
-| Height map width, height, border and data size | 6b28d0c6d (#3501), partial; the rest is MAP-5 | batch 50, *Maps* |
+| Height map width, height, border and data size | 5d69c00a8 (#3486), partial (renamed and extended for WorldBuilder by 6b28d0c6d, #3501); the rest is MAP-5 | batch 50, *Maps* |
 
 Batch 49's "Bugs found and fixed" 6 also names `DESTROYPLAYER` and
 `DISCONNECTPLAYER`. Upstream's code has checked their slots since the

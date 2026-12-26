@@ -1392,11 +1392,11 @@ def builds(test):
     # Its own CRCs, then each Windows build; in Generals the CD's with this INI CRC (the VC6 build of this source),
     # then each with retail 1.08's (the retail executables run the original INI reader; batch 52c).
     pairs = [(exe, ini)] + ([(windows[0], ini)] + [(w, retail_ini) for w in windows] if generals else [(w, ini) for w in windows])
-    since = {'chat': 0, 'seen': [], 'answers': []}     # (before the last attempt: the lobby's chat lines; its requests', answers' times)
+    since = {'chat': 0, 'seen': [], 'answers': [], 'reaction': []}     # (before the last attempt: the lobby's chat lines; its requests', answers' times; refusal to next request, s)
 
     def attempt(answer, what, delay=0.0, extra=None):
-        """Alpha asks to join; ANSWER(n, crcs) is what the host sends back DELAY seconds after alpha's n-th request,
-        asked with CRCS (executable, INI): [datagram or (datagram, source)]; EXTRA(now, seen, answers), each pass,
+        """Alpha asks to join; ANSWER(n, crcs) is what the host sends back DELAY seconds (or DELAY(n)) after alpha's
+        n-th request, asked with CRCS (executable, INI): [datagram or (datagram, source)]; EXTRA(now, seen, answers), each pass,
         may send more (the times each request was heard, each answer sent). The (executable, INI) pairs asked with."""
         asked = len(heard('REQUEST_JOIN'))
         since['chat'] = len(heard('CHAT'))
@@ -1413,8 +1413,8 @@ def builds(test):
             requests = [m for m, r in heard('REQUEST_JOIN')[asked:]]
             while len(seen) < len(requests):
                 seen.append(time.monotonic())
-                quiet = time.monotonic() + 3 + delay
-            while answered < len(requests) and time.monotonic() >= seen[answered] + delay:
+                quiet = time.monotonic() + 3 + (delay(len(seen) - 1) if callable(delay) else delay)
+            while answered < len(requests) and time.monotonic() >= seen[answered] + (delay(answered) if callable(delay) else delay):
                 for d in answer(answered, (requests[answered]['exeCRC'], requests[answered]['iniCRC'])) or []:
                     say(*(d if isinstance(d, tuple) else (d,)))
                 answers.append(time.monotonic())
@@ -1464,6 +1464,9 @@ def builds(test):
         a.click(GAME + 'ButtonBack')
         a.at('Menus/LanLobbyMenu.wnd')
     asked = attempt(lambda n, c: [deny()], 'refused every time')
+    # How long alpha takes from a refusal to the next request: one or two lobby updates (it takes the refusal in
+    # at the first update after it came, the retry goes out at the next).
+    since['reaction'] = [since['seen'][k + 1] - since['answers'][k] for k in range(len(since['seen']) - 1)]
     check(asked == pairs, 'refused every time: alpha asks as itself, then as each Windows build%s (%s)' % (
         ' (the CD\'s with this INI CRC, then each with retail 1.08\'s)' if generals else '', ['%08X/%08X' % p for p in asked]))
     # (The last request's answer may still be on its way, a refusal delivered twice having counted as the one
@@ -1513,8 +1516,15 @@ def builds(test):
     # host's accept of it still lets alpha in (52b gave up at the last refusal it counted, the slot held by the
     # host). One sent before the retry left is no answer to it (the window of two lobby updates): alpha asks
     # nothing before the host's answer to the request before.
-    for after, offset in (('request', 0.0), ('request', 0.05), ('refusal', 0.15), ('refusal', 0.18)):
-        what = 'the first refusal again %d ms after the %s' % (offset * 1000, 'second request' if after == 'request' else 'first refusal')
+    # A third time: the first request answered at once, as in 'refused every time' (an answer sent as soon as a
+    # request is heard comes just after one of alpha's lobby updates: it is taken in at the next, and the retry goes
+    # out at the one after, REACTION after the answer, about two updates), the duplicate at 0.65 of that: between the
+    # update that took the refusal in and the one that sends the retry, where only a window of one update counts it.
+    reaction = sorted(since['reaction'])[len(since['reaction']) // 2] if since['reaction'] else 0.4
+    note('alpha\'s reaction to a refusal answered at once: %s s' % ' '.join('%.2f' % r for r in since['reaction']))
+    for after, offset in (('request', 0.0), ('request', 0.05), ('refusal', 0.15), ('refusal', 0.18), ('at once', round(0.65 * reaction, 2))):
+        what = 'the first refusal again %d ms after the %s' % (offset * 1000, {
+            'request': 'second request', 'refusal': 'first refusal', 'at once': 'first refusal, sent at once'}[after])
         dup = []
 
         def extra(now, seen, answers):
@@ -1522,7 +1532,8 @@ def builds(test):
             if not dup and base is not None and now >= base + offset:
                 say(deny())
                 dup.append(time.monotonic())
-        asked = attempt(lambda n, c: [accept()] if c == pairs[-1] else [deny()], what, delay=1.0, extra=extra)
+        asked = attempt(lambda n, c: [accept()] if c == pairs[-1] else [deny()], what,
+                        delay=(lambda n: 0.0 if n == 0 else 1.0) if after == 'at once' else 1.0, extra=extra)
         seen, answers = since['seen'], since['answers']
         early = [k for k in range(1, len(seen)) if k - 1 < len(answers) and seen[k] < answers[k - 1]]
         before = bool(dup) and len(seen) > 1 and dup[0] < seen[1] - 0.06

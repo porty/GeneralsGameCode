@@ -1905,6 +1905,11 @@ def windows(test):
         a.at('Menus/LanGameOptionsMenu.wnd')    # (Generals' Windows host refuses this build's executable CRC once: asked again as the CD's, batch 52)
         check(soon(lambda: any(line.startswith(a.name + ' is running a different build (Linux)') for line in a.chat_seen()), 10),
               'the native guest tells the game it is native (%s)' % a.chat_seen()[-2:])
+        told = [lan_wire.read_lan_message(p[3]) for p in wire.packets('10.77.0.1', lan_wire.LOBBY_PORT)]
+        answers = [lan_wire.read_lan_message(p[3]) for p in wire.packets('10.77.0.9', lan_wire.LOBBY_PORT)]
+        note('the native guest asked with %s; the Windows host answered %s' % (
+            ' '.join('%08X/%08X' % (m['exeCRC'], m['iniCRC']) for m in told if m and m['type'] == 'REQUEST_JOIN'),
+            ' '.join(m['type'] for m in answers if m and m['type'] in ('JOIN_ACCEPT', 'JOIN_DENY'))))
         w.shot('joined')
         a.click(GAME + 'ButtonStart')
         time.sleep(3)

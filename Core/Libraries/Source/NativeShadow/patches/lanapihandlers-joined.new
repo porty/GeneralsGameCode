@@ -1,0 +1,1 @@
+				OnGameJoin(RET_OK, m_currentGame); nativeLANJoined(msg, m_localIP); // native shadow (batch 52): a host of another build is told to the game

@@ -1,0 +1,3 @@
+		if (m_pendingAction == ACT_JOIN) // Are we trying to join?
+		{
+			OnGameJoin(msg->GameNotJoined.reason, LookupGame(LANWireString::read(msg->GameNotJoined.gameName)));

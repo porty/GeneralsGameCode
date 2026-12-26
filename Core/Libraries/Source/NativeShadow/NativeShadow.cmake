@@ -130,6 +130,8 @@
 #                       which VC6 takes for "less" and "equal" (batch 51b)
 #   GameEngine/.../GameNetwork/udp.cpp  (also) a datagram longer than the
 #                       buffer is an error, as in WinSock (batch 51b)
+#   GameEngine/.../GameNetwork/LANAPI.cpp, LANAPIhandlers.cpp  a Windows build
+#                       of the same version joins with a warning (batch 52)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -1562,6 +1564,18 @@ rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-include)
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-inbox-order)	# game settings of a join applied after newer ones (batch 49b: those received meanwhile, too); a lobby message's yes or no as 121, its chat type as 999
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-inbox-taken)
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-broadcast-failed)	# a lobby that hears nobody (batch 49b)
+# Batch 52: a native client and a Windows build of the same game version join
+# each other's games, with a warning in the lobby's chat; the rule (INI CRC as
+# before; the executable's as before, or a known build of this version) and
+# the marker in the join messages' unused tail: GameNetwork/NativeLANBuild.h.
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-join-mark)
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-join-kept)
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-build-warnings)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-include)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-crcs)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-reply)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-joined)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-retry)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-include)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-usable)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-receive-folder)

@@ -1,0 +1,1 @@
+	msg.GameToJoin.iniCRC = TheGlobalData->m_iniCRC; nativeLANMark(&msg); // native shadow (batch 52): this build marked, for a native host (NativeLANBuild.h)

@@ -1,0 +1,3 @@
+		if (m_pendingAction == ACT_JOIN && nativeLANJoinRetry(msg, senderIP)) { sendMessage(nativeLANRetryMessage(), nativeLANRetryAddress()); m_expiration = timeGetTime() + m_actionTimeout; } else if (m_pendingAction == ACT_JOIN) // Are we trying to join? (native shadow, batch 52: a Windows host that refused our executable CRC is asked again as each Windows build of this version)
+		{
+			OnGameJoin(msg->GameNotJoined.reason, LookupGame(LANWireString::read(msg->GameNotJoined.gameName)));

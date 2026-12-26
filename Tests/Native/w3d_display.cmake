@@ -606,6 +606,11 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   #   mismatch    one client's logic made different: both are told
   #   hostile     datagrams and commands no client sends
   #   wire        the packets of a VC6 build (Data/lan_vc6_packets.json)
+  #   builds      another build of the version: a Windows build's executable
+  #               CRC and another native build let in with a warning in the
+  #               chat, other game data and unknown executables refused; as
+  #               guest, a Windows host asked again as each Windows build
+  #               (batch 52)
   #   orders      a player's orders at places and angles that are no numbers:
   #               every client carries them out and stays in step (not under
   #               assertions and UBSan, which the original's arithmetic on
@@ -625,8 +630,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set(rts_lan_mismatch 900)
   set(rts_lan_hostile 1200)
   set(rts_lan_wire 900)
+  set(rts_lan_builds 900)
   set(rts_lan_orders 1200)
-  set(rts_lan_kinds lobby match games drops transfer direct addresses lobbies inbox online mismatch hostile wire long)
+  set(rts_lan_kinds lobby match games drops transfer direct addresses lobbies inbox online mismatch hostile wire builds long)
   if(NOT RTS_BUILD_OPTION_DEBUG AND NOT RTS_BUILD_OPTION_ASAN)
    list(APPEND rts_lan_kinds orders)
   endif()

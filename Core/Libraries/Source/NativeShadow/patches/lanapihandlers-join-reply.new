@@ -1,0 +1,1 @@
+	nativeLANMark(&reply); sendMessage(&reply, responseIP); // native shadow (batch 52): this build marked, for a native guest

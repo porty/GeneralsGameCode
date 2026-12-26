@@ -77,6 +77,30 @@ LAN_FIELDS = {
 }
 _HEAD = [('name', 4, 'w13'), ('user', 30, 's2'), ('host', 32, 's2')]
 
+# A native build's marker in a join message's unused tail (batch 52; GameNetwork/NativeLANBuild.h):
+# "RTSNAT", version 1, platform (1 Linux, 2 macOS, 3 other), the Windows-equivalent executable CRC,
+# the sender's own, and crc() of those 16 bytes. Windows clients leave their stack there.
+MARKER_AT, MARKER_SIZE = 429, 20
+
+
+def marker(windows_crc, exe_crc, platform=1):
+    body = b'RTSNAT' + bytes([1, platform]) + struct.pack('<II', windows_crc & 0xFFFFFFFF, exe_crc & 0xFFFFFFFF)
+    return body + struct.pack('<I', crc(body))
+
+
+def marked(message, mark):
+    """MESSAGE with MARK (marker()) in its tail."""
+    return message[:MARKER_AT] + mark + message[MARKER_AT + MARKER_SIZE:]
+
+
+def read_marker(message):
+    """{'platform', 'windows', 'exe'} of MESSAGE's marker, or None."""
+    m = message[MARKER_AT:MARKER_AT + MARKER_SIZE]
+    if len(m) < MARKER_SIZE or m[:7] != b'RTSNAT\x01' or struct.unpack_from('<I', m, 16)[0] != crc(m[:16]):
+        return None
+    windows, exe = struct.unpack_from('<II', m, 8)
+    return {'platform': m[7], 'windows': windows, 'exe': exe}
+
 
 def _get(data, at, what):
     if what == 'I':

@@ -1,0 +1,2 @@
+#include "GameNetwork/LANWireString.h"
+#include "GameNetwork/NativeLANBuild.h" // native shadow (batch 52)

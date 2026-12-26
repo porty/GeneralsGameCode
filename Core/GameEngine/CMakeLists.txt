@@ -1209,6 +1209,8 @@ if(NOT WIN32)
     # What WinSock does for the LAN games and BSD sockets do not (batch 49).
     target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeSocket.cpp)
     target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeNetGuard.cpp)
+    # Windows builds of the same game version in a LAN game (batch 52).
+    target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeLANBuild.cpp)
 endif()
 
 target_include_directories(corei_gameengine_private INTERFACE

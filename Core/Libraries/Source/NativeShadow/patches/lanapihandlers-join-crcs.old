@@ -1,0 +1,3 @@
+#if !RTS_ZEROHOUR
+			if (msg->GameToJoin.iniCRC != TheGlobalData->m_iniCRC ||
+					msg->GameToJoin.exeCRC != TheGlobalData->m_exeCRC)

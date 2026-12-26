@@ -74,6 +74,7 @@
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/LANGameInfo.h"
+#include "GameNetwork/NativeLANBuild.h"
 #include "GameNetwork/NativeNetGuard.h"
 #include "GameNetwork/NetCommandList.h"
 #include "GameNetwork/NetPacket.h"
@@ -1415,6 +1416,17 @@ bool run(const std::vector<std::string> &a)
 			out.push_back(j.done());
 		}
 		result = listOf(out);
+	}
+	else if (op == "buildcrcs")	// this client's executable and INI CRCs, and the Windows builds' of this version (batch 52)
+	{
+		Json j;
+		j.num("exe", TheGlobalData->m_exeCRC);
+		j.num("ini", TheGlobalData->m_iniCRC);
+		std::vector<std::string> windows;
+		for (Int build = 0; build < NATIVE_LAN_WINDOWS_COUNT; ++build)
+			windows.push_back(fmt("%u", nativeLANWindowsExeCRC(build)));
+		j.add("windows", listOf(windows));
+		result = j.done();
 	}
 	else if (op == "execrc")	// this client's executable CRC as another build's (arg 1): Generals' host refuses a join otherwise
 	{

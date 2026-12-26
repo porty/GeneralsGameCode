@@ -5013,6 +5013,174 @@ either). Nothing else changes in play.
 - The ASan replays' long tests (20_51_02 with quarantine on) were not run:
   the Clang matrix, as in batch 51, leaves out `long`.
 
+## Batch 52: cross-platform LAN joins with a warning (2026-12-26)
+
+Branch `t3/cross-platform-lan-warning` from `port/64bit-review-fixes` at
+e8e8bb7bf. The owner decided that native clients and Windows clients should
+join each other's LAN games, in both games, with a warning for now instead
+of a refusal. Everything is native only: a new `NativeLANBuild.cpp` and
+shadow patches of `LANAPI.cpp` and `LANAPIhandlers.cpp`; tests. Commit
+847396dac (code and tests), then this record.
+
+**What refused or hid a peer of the other platform** (read from the join
+path: `LANAPI::RequestGameJoin`, `handleRequestJoin`, `handleJoinAccept` and
+`handleJoinDeny`, the game list, `GlobalData::generateExeCRC`):
+- Only one check: Generals' host compares the joiner's INI CRC and
+  executable CRC with its own and denies with `RET_CRC_MISMATCH` ("Game has
+  detected a mismatch"). Zero Hour's host compares neither (`#if
+  !RTS_ZEROHOUR`, "@todo Enable CRC checks!"). Nothing hides a game: the
+  LAN game list is not filtered by CRC or version, and no version string is
+  compared. (GameSpy's lobby greys rooms by both CRCs, `LobbyUtils.cpp` and
+  `WOLLobbyMenu.cpp`; online only, not touched.) The map's CRC and size are
+  about the map. A replay's header CRCs only make a warning on playback.
+- The executable CRC is the CRC of a file, then the version number, then
+  `Data\Scripts\SkirmishScripts.scb` and `MultiplayerScripts.scb`. The VC6
+  build starts from the retail CD executable's file CRC (a constant,
+  `GENERALS_108_CD_EXE_CRC` / `GENERALSMD_104_CD_EXE_CRC`), a retail
+  executable from its own file's, any other build (native, MSVC, MinGW) from
+  its own file's. **The version differs too in Generals**: the VC6 build
+  says 1.7, as the 1.08 CD executable does (`Generals/CMakeLists.txt`,
+  `IS_VS6_BUILD`), every other build 1.8. So a native build never had a
+  Windows build's executable CRC, and two native builds (GCC and Clang,
+  x86-64 and arm64) not each other's either.
+- Values, from the Steam installs' scripts: the CD's result is Zero Hour
+  0xDA2B4B18 (what the VC6 build sent in batch 49's packets, and the header
+  of every Zero Hour 1.04 replay of `GeneralsReplays`) and Generals
+  0xFCD27C0E (the header of every Generals 1.08 replay there). Steam's and
+  the EA app's (0xA7471E47 and 0x044645BB in Zero Hour, 0xC304ABA8 and
+  0xD9FC3DD9 in Generals) are computed the same way from their constants;
+  no executable of theirs was seen here.
+- The INI CRC is the same for native and VC6 builds of this source (Zero
+  Hour 0xFEAAE3F3, Generals 0x98FA8CC7, batch 49). The Generals 1.08
+  replays of `GeneralsReplays` hold 0x772766FB: real retail Generals 1.08
+  players have other game data than this source reads from the Steam
+  install, and stay refused by the INI rule below, as the VC6 build of this
+  source is refused by them.
+
+**The rule** (native clients, both games; `GameNetwork/NativeLANBuild.h`):
+1. The INI CRC must be the host's, as before. Other game data (a mod, other
+   INI files) is refused.
+2. The executable CRC the host's: let in as before, no warning.
+3. Otherwise let in, **with a warning**, only a known build of this very
+   version and these scripts:
+   - one of the three retail Windows executables' CRCs, computed by the host
+     from the retail file CRC constant, the retail version number (Generals
+     1.7, Zero Hour 1.4) and its own two script files: the CD's (which is
+     also the VC6 build's), Steam's, the EA app's;
+   - another native build, recognised by its **marker** (below), whose
+     Windows-equivalent CRC (the CD's, as it computes it) is the host's.
+4. Anything else is refused (`RET_CRC_MISMATCH`), **also by a Zero Hour
+   native host**, which until now let in anything: an unknown executable or
+   other data is no longer let in silently. (A Zero Hour Windows host still
+   lets in everything, as upstream.)
+5. As guest: a host that refuses this client's CRCs without a marker (a
+   Windows host) is asked again with each retail Windows CRC in turn (CD,
+   Steam, EA app); a refusal that carries a marker (a native host) is final.
+   The join request keeps everything else (name, serial).
+
+So scripts, version and game data are still guarded: a peer let in has the
+same INI data, and either the same executable or one that a retail build of
+the same version with the same scripts would report.
+
+**The warning.** Whoever finds the other build tells the whole game, two
+seconds after the join (when the joiner shows the game's screen), as a
+system line of the game setup's chat (`RequestChat(..., LANCHAT_SYSTEM)`),
+which Windows clients show as it is, without a name:
+- a native host about a guest: "wincd is running a different build
+  (Windows); the game may go out of sync." ("Windows, Steam", "Windows, EA
+  app"; "Linux"/"macOS" for another native build);
+- a native guest of a host without a marker (a Windows host, which cannot
+  tell): "Алфа is running a different build (Linux); the game may go out of
+  sync." In Zero Hour this is the only way a Windows-hosted game learns of
+  it, as that host compares nothing.
+
+The text is `LAN:DifferentBuildWarning` with the build from
+`LAN:BuildWindows`, `LAN:BuildWindowsSteam`, `LAN:BuildWindowsEAApp`,
+`LAN:BuildLinux`, `LAN:BuildMacOS`, `LAN:BuildOtherNative`; no CSF has them,
+so the English fallbacks are shown (`FETCH_OR_SUBSTITUTE*`). A chat line
+holds 100 UTF-16 units: a 12-character name with "Windows, EA app" fits.
+Nothing is shown when the same build joins.
+
+**The marker.** 20 bytes at offset 429 of the 471-byte lobby message, in the
+unused tail of REQUEST_JOIN, JOIN_ACCEPT and JOIN_DENY (the union's longest
+member is the game list's options string; the join messages end at byte
+80): "RTSNAT", version 1, platform (1 Linux, 2 macOS, 3 other), the sender's
+Windows-equivalent CRC, its own executable CRC, and the engine's CRC of
+those 16 bytes. Windows clients never read those bytes; the VC6 build sends
+its stack there (batch 49's `_clean`), so a marker that fails its check is
+taken as none (the test sends such one).
+
+**What is kept.** The in-game CRC checks and the desync report are not
+touched (`mismatch` passes); replays, saves and the network commands are
+unchanged; the lobby's other refusals (full, duplicate name, game started)
+as before. `lan_test.py match other=EXE` still sets the Generals CRC by the
+test command; it is no longer needed between two builds of this batch.
+
+**Tests** (`lan_test.py`, scenario `builds`; ctest
+`native_retail_{zh,generals}_w3d_lan_builds`, both games, -O2 and ASan):
+- The client's three Windows CRCs differ from its own; the CD's equals the
+  retail recordings' (0xDA2B4B18, 0xFCD27C0E) and, in Zero Hour, the VC6
+  build's own join from `Data/lan_vc6_packets.json`.
+- Alpha hosts; a machine that is only the test (`lan_wire.Wire`) asks to
+  join from ten addresses: the three Windows builds (let in, the warning in
+  alpha's chat and as a system line to the game), the CD's CRC with another
+  INI CRC (refused), an unknown executable (refused), a native marker of the
+  same version (let in, "Linux"), a stale native marker (refused), a native
+  marker with other data (refused), this build's own CRC (let in, no
+  warning), and a Windows CRC with a marker that fails its check (let in as
+  Windows). Every answer of alpha's carries its marker. Each guest let in
+  leaves again.
+- Alpha joins the Windows build's game (its packets from batch 49): refused
+  four times without a marker, it asks with its own CRC, then the CD's,
+  Steam's and the EA app's, and shows "JOIN FAILED"; refused with a marker,
+  it asks once; refused twice and then let in (a Steam host), it asks three
+  times, is in, and tells the game it is native; let in at once by a host
+  that compares nothing (Zero Hour's), it tells the game too.
+- Mutants (Zero Hour, -O2): the INI check removed and the marker never read
+  each fail it.
+- `windows` (by hand, a VC6 build under Wine) now checks the native host's
+  warning and the native guest's line; it was **not run** (below).
+
+**Results** at 847396dac, `ctest_matrix.sh -j 4`, 0 skips in every tree
+(trees with batch 51's options; the default tree with the foundation tests
+only):
+- -O2 with `--long`: 323 of 323 (90 min; two more than 51e: the `builds`
+  scenario of each game).
+- Clang ASan/UBSan: 298 of 298 (75 min).
+- The default tree: 111 of 111.
+- `builds` also passed alone in both trees before the matrices, with every
+  check shown; `native_shadow_sources` holds the new patched file's hash.
+
+**Not done, not shown**
+- **The live check against the VC6 build under Wine was not run.** The VC6
+  tree (`build/docker`) and its offline dependencies (min-dx8-sdk, STLport,
+  zlib) were deleted with the last clean-up, and fetching them is not
+  allowed in this batch; the docker image alone holds none. What stands in:
+  the Zero Hour VC6 build's own REQUEST_JOIN (batch 49) carries exactly the
+  CRC the native host now lets in, and in Generals the VC6 build says the
+  retail CD's CRC (version 1.7), which equals the retail recordings' and is
+  what the native client computes; batch 49 had already played Generals
+  live in sync with the CRC set by hand. To run it:
+  `lan_test.py generals ENGINE OUT windows exe=VC6_GENERALS host=native|windows`.
+- **The Windows text check was not run** for the same reason (MinGW trees
+  need min-dx8-sdk and zlib). Instead: no file a Windows build compiles or
+  includes changed. The branch changes `Core/GameEngine/CMakeLists.txt`
+  inside `if(NOT WIN32)`, `NativeShadow.cmake` (which returns at once for
+  WIN32) and its patches, a new header and source that only native targets
+  and the shadow copies name, and files under `Tests/Native`;
+  `LANAPI.cpp`, `LANAPIhandlers.cpp` and every existing header are byte for byte
+  e8e8bb7bf's (`git diff --stat e8e8bb7bf -- ':!Tests' ':!docs'`).
+- Real retail executables (CD, Steam, EA app) were never run: Steam's and
+  the EA app's CRCs are computed from upstream's constants only, and real
+  retail Generals 1.08 data has another INI CRC (above).
+- MSVC and MinGW Windows builds of this source say their own file's CRC
+  (and Generals 1.8): a native host refuses them, as Generals' VC6 host
+  does; a native client of an earlier batch (no marker) with another
+  executable is refused too (new in Zero Hour).
+- In a game a native client hosts, a native guest learns of a Windows guest
+  only through the host's line; nothing is shown in the match itself.
+- GameSpy (online) checks were not touched.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -5413,7 +5581,7 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-22, after batch 51e)
+## State of the port (2026-12-26, after batch 52)
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
@@ -5436,7 +5604,12 @@ to upstream, never run on hosted CI.
   load, options, LAN). It has run on a real Wayland display (NVIDIA) and on
   llvmpipe; real input devices and a sound card were never used by a test.
 - LAN games between native clients (each in its own network namespace) and
-  against the VC6 build under Wine (batch 49).
+  against the VC6 build under Wine (batch 49). Since batch 52 a native
+  client lets in, and joins, a Windows build of the same version (the
+  retail CD's, which is also the VC6 build's, Steam's or the EA app's
+  executable CRC, and the same INI data) and another native build, with a
+  warning in the game setup's chat; other data or executables are refused,
+  also by a Zero Hour native host ("Batch 52", the rule).
 - Saves: native saves carry the original blocks plus a native block (version
   12) and a marker; Windows saves load natively, and VC6 loads native saves
   as Windows saves (batch 46 on; 51d/51e for the detection of damage).
@@ -5479,6 +5652,9 @@ not the retail executables.
   "too many points" limit is VC6's measured room under Wine (51e E).
 - A save loaded in the Windows layout (no native block) gives another CRC on
   each run, as on Windows (time-seeded logic random numbers; 51e J).
+- A native LAN host refuses an unknown executable or other INI data in Zero
+  Hour too, where a Windows host lets everyone in; a native client marks its
+  join messages in their unused tail (batch 52).
 - `WideChar` is 4 bytes natively and crosses files and the wire as UTF-16
   (`WideCharWire.h`); INI integers of 2^32 or more are refused natively.
 - Debug-only: Windows units' `__LINE__` in the debug tree differs at
@@ -5517,6 +5693,9 @@ issues: a person has to report them)
   finding 9).
 
 **Open leads**
+- Batch 52's live LAN check against the VC6 build under Wine (Generals and
+  Zero Hour, either side hosting) and its Windows text check: not run, the
+  offline VC6 and MinGW dependencies were gone ("Batch 52", not done).
 - The recordings' own mismatches (beyond the VC6 build): need the retail
   executable or Windows' msvcrt.dll ("Suggested next steps", 2).
 - A real Windows machine: the v4 stand-in address and the VC6 area limit
@@ -5550,8 +5729,8 @@ issues: a person has to report them)
   and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
   `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
   Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
-  with `--long` about 90 min, ASan about 75 min at -j 4. At 51e's tip: -O2
-  `--long` 321 tests, ASan 296, default 111. Assertion counts
+  with `--long` about 90 min, ASan about 75 min at -j 4. At batch 52's tip: -O2
+  `--long` 323 tests, ASan 298, default 111. Assertion counts
   (`--allow-assertion`) are checked only in builds with assertions (ASan,
   default), so run a changed retail test in the ASan tree too. Give a
   backgrounded matrix a long enough time limit; a stopped run counts for

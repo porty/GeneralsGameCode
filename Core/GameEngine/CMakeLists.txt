@@ -1211,6 +1211,8 @@ if(NOT WIN32)
     target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeNetGuard.cpp)
     # Windows builds of the same game version in a LAN game (batch 52).
     target_sources(corei_gameengine_private INTERFACE Source/GameNetwork/NativeLANBuild.cpp)
+    # The INI CRC retail Generals 1.08 computes (batch 52b).
+    target_sources(corei_gameengine_private INTERFACE Source/Common/INI/NativeINIRetailCRC.cpp)
 endif()
 
 target_include_directories(corei_gameengine_private INTERFACE

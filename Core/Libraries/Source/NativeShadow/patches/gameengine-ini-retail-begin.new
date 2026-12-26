@@ -1,0 +1,1 @@
+		xferCRC.open("lightCRC"); { extern void nativeINIRetailBegin(Xfer *); nativeINIRetailBegin(&xferCRC); } // native shadow (batch 52b): the INI CRC as retail 1.08 computes it too (Common/NativeINIRetailCRC.h)

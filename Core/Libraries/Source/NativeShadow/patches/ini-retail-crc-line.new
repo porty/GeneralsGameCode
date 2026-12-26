@@ -1,0 +1,1 @@
+		s_xfer->xferUser( m_buffer, sizeof( char ) * strlen( m_buffer ) ); { extern void nativeINIRetailLine(Xfer *, const char *, Int); nativeINIRetailLine(s_xfer, m_readBuffer + nativeLineStart, Int(m_readBufferNext - nativeLineStart)); } // native shadow (batch 52b): also as the original Generals reader gave the line (Common/NativeINIRetailCRC.h)

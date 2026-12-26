@@ -1,0 +1,1 @@
+	DEBUG_ASSERTCRASH( m_readBuffer, ("readLine(), read buffer is null") );

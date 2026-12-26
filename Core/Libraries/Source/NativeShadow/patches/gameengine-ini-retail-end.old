@@ -1,0 +1,1 @@
+		TheWritableGlobalData->m_iniCRC = xferCRC.getCRC();

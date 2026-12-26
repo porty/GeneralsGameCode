@@ -1,1 +1,1 @@
-	nativeLANMark(&reply); sendMessage(&reply, responseIP); // native shadow (batch 52): this build marked, for a native guest
+	nativeLANJoinReplied(&reply); sendMessage(&reply, responseIP); // native shadow (batch 52, 52b): this build marked, for a native guest; the request done with

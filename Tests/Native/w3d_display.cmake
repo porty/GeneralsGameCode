@@ -608,9 +608,13 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   #   wire        the packets of a VC6 build (Data/lan_vc6_packets.json)
   #   builds      another build of the version: a Windows build's executable
   #               CRC and another native build let in with a warning in the
-  #               chat, other game data and unknown executables refused; as
-  #               guest, a Windows host asked again as each Windows build
-  #               (batch 52)
+  #               chat (by slot: again for a later joiner, gone with the
+  #               player), other game data refused, unknown executables
+  #               refused (Generals) or let in with a stronger warning (Zero
+  #               Hour), retail Generals 1.08's INI CRC let in; as guest, a
+  #               Windows host asked again as each Windows build, refusals
+  #               that answer nothing ignored; every lobby message zero past
+  #               its fields (batch 52, 52b)
   #   orders      a player's orders at places and angles that are no numbers:
   #               every client carries them out and stays in step (not under
   #               assertions and UBSan, which the original's arithmetic on

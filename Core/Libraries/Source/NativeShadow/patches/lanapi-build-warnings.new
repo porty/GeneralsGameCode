@@ -1,1 +1,1 @@
-	nativeLANBuildUpdate(this); // Time out old actions (native shadow, batch 52: first the warnings of another build that are due)
+	nativeLANBuildUpdate(this); // Let the UDP socket breathe (native shadow, batch 52b: first what the game is to be told of other builds, and the count of updates that tells which refusal answers which request)

@@ -1,0 +1,1 @@
+					m_currentGame->setSlot(player,newSlot); nativeLANAdmitted(m_currentGame, player, senderIP, LANWireString::read(msg->name)); // native shadow (batch 52b): what the game is told of this player's build, by slot

@@ -132,6 +132,12 @@
 #                       buffer is an error, as in WinSock (batch 51b)
 #   GameEngine/.../GameNetwork/LANAPI.cpp, LANAPIhandlers.cpp  a Windows build
 #                       of the same version joins with a warning (batch 52)
+#                       (52b: by slot, with a marker direction, retries only
+#                       for an answer to the request in flight; every lobby
+#                       message zeroed before it is filled)
+#   GameEngine/.../INI/INI.cpp, Generals' Common/GameEngine.cpp  the INI CRC
+#                       retail Generals 1.08 computes, beside this one's
+#                       (batch 52b)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -205,6 +211,12 @@ rts_shadow_patch(lib Trig.cpp 1 trig-crt-asin)
 rts_shadow_dir(ini "${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/Common/INI" "${rts_shadow_root}/core/GameEngineINI")
 rts_shadow_patch(ini INI.cpp 1 ini-percent)
 rts_shadow_patch(ini INI.cpp 1 ini-rgb)
+# Batch 52b: each line the INI CRC takes is also CRC'd as Generals' original
+# readLine gave it (upstream's #2143 changed those bytes): the INI CRC retail
+# Generals 1.08 sends, Common/NativeINIRetailCRC.h. Only Generals' GameEngine
+# asks for it (generals_common GameEngine.cpp below).
+rts_shadow_patch(ini INI.cpp 1 ini-retail-crc-start)
+rts_shadow_patch(ini INI.cpp 1 ini-retail-crc-line)
 rts_shadow_dir(ww3d2 "${rts_wwvegas}/WW3D2" "${rts_shadow_root}/core/WW3D2")
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-image)
 rts_shadow_patch(ww3d2 FramGrab.cpp 1 ww3d2-framgrab-rows)
@@ -740,6 +752,11 @@ foreach(game zh generals)
  endif()
  rts_shadow_dir(${game}_common "${rts_shadow_game}/Source/Common" "${rts_shadow_root}/${game}/GameEngineCommon")
  rts_shadow_patch(${game}_common StateMachine.cpp 1 statemachine-side-idle-states)
+ if(game STREQUAL "generals")
+  # The INI CRC retail 1.08 computes, beside this one's (batch 52b; ini INI.cpp above).
+  rts_shadow_patch(generals_common GameEngine.cpp 1 gameengine-ini-retail-begin)
+  rts_shadow_patch(generals_common GameEngine.cpp 1 gameengine-ini-retail-end)
+ endif()
  rts_shadow_dir(${game}_specialpower "${rts_shadow_game}/Source/GameLogic/Object/SpecialPower" "${rts_shadow_root}/${game}/GameLogicSpecialPower")
  rts_shadow_patch(${game}_specialpower SpecialPowerModule.cpp 1 specialpower-load-timer)
  rts_shadow_dir(${game}_upgrade "${rts_shadow_game}/Source/GameLogic/Object/Upgrade" "${rts_shadow_root}/${game}/GameLogicUpgrade")
@@ -1573,9 +1590,17 @@ rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-join-kept)
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-build-warnings)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-include)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-crcs)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-admitted)	# batch 52b: what the game is told, by slot, at the admission
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-reply)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-joined)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-retry)
+# Batch 52b: every lobby message zeroed before it is filled. The originals send
+# what the stack held in the bytes their fields leave (strings past their end,
+# the union past its member): addresses of the process, broadcast
+# (docs/upstream-bugs.md). The copies in comments are patched too (harmless).
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 17 lanapi-zero-msg)
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 2 lanapi-zero-reply)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 4 lanapi-zero-reply)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-include)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-usable)
 rts_shadow_patch(core_gamenetwork ConnectionManager.cpp 1 connectionmanager-receive-folder)

@@ -1181,106 +1181,220 @@ def wire(test):
 
 
 def builds(test):
-    """Another build of the same game version (batch 52; GameNetwork/NativeLANBuild.h), by a machine that is only
-    this test: as host, alpha lets in a Windows build's executable CRC and another native build's marker, each with
-    a warning in the game's chat sent to all, and refuses other game data (the INI CRC) and an unknown executable;
-    as guest, a host that refuses its CRC without a marker (a Windows one) is asked again as each Windows build,
-    and alpha tells the game it is native once in."""
+    """Another build of the same game version (batch 52, review fixes 52b; GameNetwork/NativeLANBuild.h), by a
+    machine that is only this test. As host, alpha lets in the Windows builds' executable CRCs and another native
+    build's marker, each with a warning in the game's chat sent to all, a moment after the join and again after
+    each later join, for as long as that player stays; it refuses other game data (the INI CRC, before anything
+    else) and, in Generals, an unknown executable, which Zero Hour lets in with a stronger warning; Generals also
+    takes retail 1.08's INI CRC from a Windows build. As guest, a host that refuses its CRCs without a native
+    host's marker is asked again as each Windows build (Generals: with each INI CRC), refusals that answer no
+    request in flight are ignored, and alpha tells the game it is native once in. No message alpha sends has
+    anything but zeros past its fields."""
     with open(lan_wire.GOLDEN) as f:
         golden = json.load(f)[test.game]
     told = [(lan_wire.read_lan_message(bytes.fromhex(h)), bytes.fromhex(h)) for h in golden['lobby']]
 
     def theirs(kind, **like):
         return [d for m, d in told if m['type'] == kind and all(like[k] in (m[k] or '') for k in like)][0]
-    US = '10.77.0.1'
+    US, US_IP = '10.77.0.1', 0x0A4D0001
+    REQUEST, REPLY = lan_wire.MARKER_REQUEST, lan_wire.MARKER_REPLY
     air = lan_wire.Wire()
 
     def heard(kind, source=US):
         return [(m, p[3]) for m, p in ((lan_wire.read_lan_message(p[3]), p) for p in air.packets(source, lan_wire.LOBBY_PORT)) if m and m['type'] == kind]
+
+    def system_lines(since=0, game=None):
+        return [m['message'] for m, r in heard('CHAT')[since:] if m['chatType'] == 2 and (game is None or m['game'] == game)]
+    generals = test.game == 'generals'
     a, = test.start(['alpha'])
     crcs = a.do('buildcrcs')
-    windows = crcs['windows']
-    note('alpha: executable %08X, INI %08X; Windows builds of this version: %s' % (crcs['exe'], crcs['ini'], ' '.join('%08X' % w for w in windows)))
-    check(len(set(windows)) == 3 and crcs['exe'] not in windows, 'three Windows CRCs, none of them this build\'s')
+    windows, exe, ini, retail_ini = crcs['windows'], crcs['exe'], crcs['ini'], crcs['iniRetail']
+    note('alpha: executable %08X, INI %08X (retail 1.08: %08X); Windows builds of this version: %s' % (
+        exe, ini, retail_ini, ' '.join('%08X' % w for w in windows)))
+    check(len(set(windows)) == 4 and exe not in windows, "four Windows CRCs, none of them this build's")
     # The CD executable's CRC as retail recordings hold it (GeneralsReplays: every Zero Hour 1.04 and Generals 1.08
-    # replay there), from the same scripts; Zero Hour's VC6 build sent the same in its join (Data/lan_vc6_packets.json).
-    retail = {'zh': 0xDA2B4B18, 'generals': 0xFCD27C0E}[test.game]
-    check(windows[0] == retail, "the CD build's CRC is the retail recordings' (%08X)" % retail)
+    # replay there), from the same scripts; Steam's as its Game.dat of February 2025 computes it (its file's CRC and
+    # version, read from the install; NativeLANBuild.cpp); Steam's before that and the EA app's from upstream's
+    # constants. Another Steam update changes the second (docs/handoff.md, batch 52b).
+    pins = {'zh': [0xDA2B4B18, 0x8F0FB815, 0xA7471E47, 0x044645BB], 'generals': [0xFCD27C0E, 0x41BDE945, 0xC304ABA8, 0xD9FC3DD9]}[test.game]
+    check(windows == pins, "the CD's, Steam's, Steam's before 2025 and the EA app's CRCs are %s (%s)" % (
+        ' '.join('%08X' % w for w in pins), ' '.join('%08X' % w for w in windows)))
     vc6 = [lan_wire.read_lan_message(d)['exeCRC'] for m, d in told if m['type'] == 'REQUEST_JOIN']
     if vc6:
-        check(vc6[0] == windows[0], "and the one the VC6 build sent (%08X)" % vc6[0])
+        check(vc6[0] == windows[0], "and the CD's is the one the VC6 build sent (%08X)" % vc6[0])
+    if generals:
+        # The six Generals 1.08 replays of GeneralsReplays hold 0x772766FB; this source computes another
+        # (upstream's #2143, Common/NativeINIRetailCRC.h).
+        check(retail_ini == 0x772766FB and ini != retail_ini, "retail 1.08's INI CRC is the retail recordings' (772766FB): %08X; this build's another" % retail_ini)
+    else:
+        check(retail_ini == 0, 'Zero Hour computes no second INI CRC (%08X)' % retail_ini)
     a.to_lobby('Алфа')
 
-    # ---- alpha hosts
+    # ---- alpha hosts (a map for four: several guests at once)
     a.host_game()
-    for i in range(10):     # (alpha's refusals go to the asker alone: its address must have a link address)
+    a.pick_map(4)
+    game = a.setup()['name']
+    for i in range(50):     # (alpha's refusals go to the asker alone: its address must have a link address)
         ip('neigh', 'replace', '10.77.0.%d' % (20 + i), 'lladdr', '02:00:00:00:00:01', 'dev', a.host.links[0][1], fd=a.host.fd)
-    warning = 'is running a different build (%s); the game may go out of sync.'
-    cases = [   # (name, executable CRC, INI CRC, marker, accepted, build in the warning)
-        ('wincd', windows[0], crcs['ini'], None, True, 'Windows'),
-        ('winsteam', windows[1], crcs['ini'], None, True, 'Windows, Steam'),
-        ('winea', windows[2], crcs['ini'], None, True, 'Windows, EA app'),
-        ('winmod', windows[0], crcs['ini'] ^ 0x10, None, False, None),               # other game data
-        ('unknown', 0x12345678, crcs['ini'], None, False, None),                      # no build of this version
-        ('native', 0x0BADF00D, crcs['ini'], lan_wire.marker(windows[0], 0x0BADF00D), True, 'Linux'),
-        ('oldnative', 0x0BADF00D, crcs['ini'], lan_wire.marker(windows[0] ^ 1, 0x0BADF00D), False, None),   # other scripts
-        ('nativemod', 0x0BADF00D, crcs['ini'] ^ 1, lan_wire.marker(windows[0], 0x0BADF00D), False, None),
-        ('same', crcs['exe'], crcs['ini'], None, True, None),                          # this build: no warning
-        ('garbage', windows[1], crcs['ini'], b'RTSNAT\x01\x01' + bytes(12), True, 'Windows, Steam'),    # a marker that fails its check: a Windows stack
-    ]
-    for i, (name, exe, ini, mark, accepted, build) in enumerate(cases):
-        them = '10.77.0.%d' % (20 + i)
-        request = lan_wire.lan_message('REQUEST_JOIN', name=name, gameIP=0x0A4D0001, exeCRC=exe, iniCRC=ini)
+
+    def answers_to(them):   # (in the order heard)
+        want = struct.unpack('>I', socket.inet_aton(them))[0]
+        every = ((lan_wire.read_lan_message(p[3]), p[3]) for p in air.packets(US, lan_wire.LOBBY_PORT))
+        return [(m, r) for m, r in every if m and m['type'] in ('JOIN_ACCEPT', 'JOIN_DENY') and m['playerIP'] == want]
+
+    def ask(them, name, exe_crc, ini_crc, mark=None):
+        """NAME asks from THEM: alpha's answer (message, datagram), or (None, None)."""
+        request = lan_wire.lan_message('REQUEST_JOIN', name=name, gameIP=US_IP, exeCRC=exe_crc, iniCRC=ini_crc)
         if mark is not None:
             request = lan_wire.marked(request, mark)
-        before = len(heard('CHAT'))
+        before = len(answers_to(them))
         air.send(request, US, them, lan_wire.LOBBY_PORT)
-        kind = 'JOIN_ACCEPT' if accepted else 'JOIN_DENY'
+        soon(lambda: len(answers_to(them)) > before, 10)
+        got = answers_to(them)[before:]
+        return got[0] if got else (None, None)
 
-        def answer():
-            return [m for m, raw in heard('JOIN_ACCEPT') + heard('JOIN_DENY') if m['playerIP'] == struct.unpack('>I', socket.inet_aton(them))[0]]
-        soon(answer, 10)
-        got = answer()
-        if not check(bool(got) and got[-1]['type'] == kind and (accepted or got[-1]['reason'] == 4),
-                     '%s (executable %08X, INI %08X, %s): %s (%s)' % (name, exe, ini, 'marked' if mark else 'no marker', kind, got[-1:] if got else None)):
+    def has_slot(name):
+        return any(s['name'] == name for s in a.setup()['slots'])
+
+    def leave(them, name):
+        air.send(lan_wire.lan_message('REQUEST_GAME_LEAVE', name=name, game=game), US, them, lan_wire.LOBBY_PORT)
+        return check(soon(lambda: not has_slot(name)), '%s leaves again' % name)
+    different = 'is running a different build (%s); the game may go out of sync.'
+    unknown = 'is running an unknown build; the game may go out of sync.'
+
+    def line(name, build):
+        return '%s %s' % (name, unknown if build == 'unknown' else different % build)
+
+    def mk(windows_crc, exe_crc, **how):
+        return lan_wire.marker(windows_crc, exe_crc, **how)
+    cases = [   # (name, executable CRC, INI CRC, marker, what alpha does: False refuses, None lets in silently, else the build it names)
+        ('wincd', windows[0], ini, None, 'Windows'),
+        ('winsteam', windows[1], ini, None, 'Windows, Steam'),
+        ('winsteamold', windows[2], ini, None, 'Windows, Steam'),
+        ('winea', windows[3], ini, None, 'Windows, EA app'),
+        ('winmod', windows[0], ini ^ 0x10, None, False),                    # other game data
+        ('samemod', exe, ini ^ 0x10, None, False),                          # this executable, other game data: the INI CRC comes first
+        ('unknown', 0x12345678, ini, None, False if generals else 'unknown'),     # no build of this version: Zero Hour as its Windows hosts
+        ('native', 0x0BADF00D, ini, mk(windows[0], 0x0BADF00D), 'Linux'),
+        ('nativemac', 0x0BADF00D, ini, mk(windows[0], 0x0BADF00D, platform=2), 'macOS'),
+        ('oldnative', 0x0BADF00D, ini, mk(windows[0] ^ 1, 0x0BADF00D), False if generals else 'unknown'),  # other scripts
+        ('nativemod', 0x0BADF00D, ini ^ 1, mk(windows[0], 0x0BADF00D), False),
+        ('same', exe, ini, None, None),                                     # this build: no warning
+        ('sameagain', windows[0], ini, mk(windows[0], exe), None),          # this build asking again as the CD's: its marker says it is
+        ('garbage', windows[1], ini, b'RTSNAT\x02\x01\x01' + bytes(17), 'Windows, Steam'),   # a marker that fails its check: a Windows stack
+        ('badmagic', windows[1], ini, mk(windows[0], 0x0BADF00D, magic=b'RTSNAU'), 'Windows, Steam'),
+        ('v1marker', windows[1], ini, mk(windows[0], 0x0BADF00D, version=1), 'Windows, Steam'),
+        ('replymark', windows[0], ini, mk(windows[0], 0x0BADF00D, direction=REPLY), 'Windows'),   # a reply's marker sent back: no native request
+    ]
+    if generals:
+        cases += [
+            ('retail108', windows[0], retail_ini, None, 'Windows, retail 1.08'),
+            ('retailsteam', windows[1], retail_ini, None, 'Windows, Steam'),
+            ('retailunk', 0x12345678, retail_ini, None, False),
+            ('retailsame', exe, retail_ini, None, False),
+            ('retailnat', 0x0BADF00D, retail_ini, mk(windows[0], 0x0BADF00D), False),
+        ]
+    for i, (name, exe_crc, ini_crc, mark, build) in enumerate(cases):
+        them = '10.77.0.%d' % (20 + i)
+        before = len(heard('CHAT'))
+        got, raw = ask(them, name, exe_crc, ini_crc, mark)
+        answered = time.monotonic()
+        kind = 'JOIN_DENY' if build is False else 'JOIN_ACCEPT'
+        if not check(got is not None and got['type'] == kind and (build is not False or got['reason'] == 4),
+                     '%s (executable %08X, INI %08X, %s): %s (%s)' % (name, exe_crc, ini_crc, 'marked' if mark else 'no marker', kind, got)):
             continue
-        raw = [r for m, r in heard(kind) if m['playerIP'] == got[-1]['playerIP']][-1]
-        check(lan_wire.read_marker(raw) == {'platform': 1, 'windows': windows[0], 'exe': crcs['exe']}, "alpha's answer carries its marker (%s)" % lan_wire.read_marker(raw))
-        if accepted:
-            check(soon(lambda: any(s['name'] == name for s in a.setup()['slots'])), '%s has a slot' % name)
-            if build:
-                text = '%s %s' % (name, warning % build)
-                check(soon(lambda: any(text in line for line in a.chat_seen()), 8), 'alpha shows: %s (%s)' % (text, a.chat_seen()[-2:]))
-                def sent():
-                    return [m['message'] for m, r in heard('CHAT')[before:] if m['chatType'] == 2 and m['game'] == a.setup()['name']]
-                check(soon(lambda: sent() == [text], 5), 'and sends it to the game as a system line (%s)' % sent())
-            else:
-                time.sleep(3)
-                check(not any(line.startswith(name + ' ') for line in a.chat_seen()) and not [m for m, r in heard('CHAT')[before:] if m['chatType'] == 2],
-                      'the same build: no warning (%s)' % a.chat_seen()[-2:])
-            air.send(lan_wire.lan_message('REQUEST_GAME_LEAVE', name=name, game=a.setup()['name']), US, them, lan_wire.LOBBY_PORT)
-            check(soon(lambda: not any(s['name'] == name for s in a.setup()['slots'])), '%s leaves again' % name)
-        else:
+        check(lan_wire.read_marker(raw) == {'platform': 1, 'direction': REPLY, 'windows': windows[0], 'exe': exe},
+              "alpha's answer carries its marker, as a reply (%s)" % lan_wire.read_marker(raw))
+        if build is False:
             time.sleep(1)
-            check(not any(s['name'] == name for s in a.setup()['slots']), '%s has no slot' % name)
+            check(not has_slot(name), '%s has no slot' % name)
+            continue
+        check(soon(lambda: has_slot(name)), '%s has a slot' % name)
+        if build:
+            text = line(name, build)
+            if soon(lambda: text in system_lines(before, game), 8):
+                waited = time.monotonic() - answered
+                check(system_lines(before, game) == [text] and waited > 1.5,
+                      'alpha tells the game %.1f s after the join: %s (%s)' % (waited, text, system_lines(before, game)))
+            else:
+                check(False, 'alpha tells the game: %s (%s)' % (text, system_lines(before, game)))
+            check(soon(lambda: any(text in s for s in a.chat_seen()), 5), 'and shows it (%s)' % a.chat_seen()[-2:])
+        else:
+            time.sleep(3.5)
+            check(not system_lines(before) and not any(s.startswith(name + ' ') for s in a.chat_seen()),
+                  '%s: the same build, no warning (%s)' % (name, system_lines(before)))
+        leave(them, name)
+
+    # ---- what the game is told is the slot's player's, from the join that filled it
+    # A request that passes the CRC rule and is refused after it (the host's own name) leaves nothing behind for
+    # the next join from that address.
+    them = '10.77.0.60'
+    before = len(heard('CHAT'))
+    got, raw = ask(them, 'Алфа', windows[0], ini)
+    check(got is not None and got['type'] == 'JOIN_DENY' and got['reason'] == 3, 'a Windows build under the host\'s name is refused for the name (%s)' % got)
+    got, raw = ask(them, 'stale', exe, ini)
+    check(got is not None and got['type'] == 'JOIN_ACCEPT', 'and this build from the same address let in (%s)' % got)
+    time.sleep(4)
+    check(not system_lines(before), 'nothing is told of it (%s)' % system_lines(before))
+    leave(them, 'stale')
+    # A Windows guest that leaves within the delay, and this build in its place, from its address, under its name.
+    them = '10.77.0.61'
+    before = len(heard('CHAT'))
+    got, raw = ask(them, 'gone', windows[0], ini)
+    check(got is not None and got['type'] == 'JOIN_ACCEPT', 'a Windows guest is let in (%s)' % got)
+    leave(them, 'gone')
+    got, raw = ask(them, 'gone', exe, ini)
+    check(got is not None and got['type'] == 'JOIN_ACCEPT', 'it leaves at once, and this build joins from its address under its name (%s)' % got)
+    time.sleep(4)
+    check(not system_lines(before), 'nothing is told of either (%s)' % system_lines(before))
+    leave(them, 'gone')
+    # A later joiner hears of the Windows guest already there; once that guest has left, nobody does, also when
+    # the next joiner takes another slot than the one it left (a slot below it, freed first: 'filler').
+    got, raw = ask('10.77.0.65', 'filler', exe, ini)
+    check(got is not None and got['type'] == 'JOIN_ACCEPT', 'this build takes the first slot (%s)' % got)
+    time.sleep(2.5)
+    before = len(heard('CHAT'))
+    ask('10.77.0.62', 'early', windows[0], ini)
+    first = line('early', 'Windows')
+    check(soon(lambda: system_lines(before, game) == [first], 8), 'a Windows guest joins: %s' % system_lines(before, game))
+    mid = len(heard('CHAT'))
+    got, raw = ask('10.77.0.63', 'later', exe, ini)
+    check(got is not None and got['type'] == 'JOIN_ACCEPT' and soon(lambda: system_lines(mid, game) == [first], 8),
+          'this build joins later: the game is told again (%s)' % system_lines(mid, game))
+    leave('10.77.0.65', 'filler')
+    leave('10.77.0.62', 'early')
+    mid = len(heard('CHAT'))
+    got, raw = ask('10.77.0.64', 'last', exe, ini)
+    time.sleep(4)
+    check(got is not None and got['type'] == 'JOIN_ACCEPT' and not system_lines(mid), 'the Windows guest gone, the next join (in the first slot) hears nothing (%s)' % system_lines(mid))
+    leave('10.77.0.63', 'later')
+    leave('10.77.0.64', 'last')
     a.back(GAME)
     a.at('Menus/LanLobbyMenu.wnd')
 
-    # ---- alpha joins: a host (the Windows build's packets, 10.77.0.9) that refuses
+    # ---- alpha joins: a host (the Windows build's packets, 10.77.0.9) that answers as each case says
     THEM = '10.77.0.9'
-    game = lan_wire.read_lan_message(theirs('GAME_ANNOUNCE'))['game']
+    other = lan_wire.read_lan_message(theirs('GAME_ANNOUNCE'))['game']
+    ip('neigh', 'replace', '10.77.0.8', 'lladdr', '02:00:00:00:00:01', 'dev', a.host.links[0][1], fd=a.host.fd)
 
-    def say(data):
-        air.send(data, US, THEM, lan_wire.LOBBY_PORT)
+    def say(data, source=THEM):
+        air.send(data, US, source, lan_wire.LOBBY_PORT)
 
-    def deny(mark=None):
-        d = lan_wire.lan_message('JOIN_DENY', name='wina', game=game, gameIP=0x0A4D0009, playerIP=0x0A4D0001, reason=4)
+    def deny(mark=None, reason=4, host_ip=0x0A4D0009):
+        d = lan_wire.lan_message('JOIN_DENY', name='wina', game=other, gameIP=host_ip, playerIP=US_IP, reason=reason)
         return lan_wire.marked(d, mark) if mark else d
 
-    def attempt(answers, what):
-        """Alpha asks to join; the host answers each request with the next of ANSWERS (None: no more):
-        the executable CRCs alpha asked with."""
+    def accept(mark=None):
+        d = theirs('JOIN_ACCEPT')
+        return lan_wire.marked(d, mark) if mark else d
+    pairs = [(exe, ini)] + [(w, n) for w in windows for n in ([ini, retail_ini] if generals else [ini])]
+    since = {'chat': 0}     # (the lobby's chat lines heard before the last attempt)
+
+    def attempt(answer, what, delay=0.0):
+        """Alpha asks to join; ANSWER(n, crcs) is what the host sends back DELAY seconds after alpha's n-th request,
+        asked with CRCS (executable, INI): [datagram or (datagram, source)]. The (executable, INI) pairs asked with."""
         asked = len(heard('REQUEST_JOIN'))
+        since['chat'] = len(heard('CHAT'))
         say(theirs('GAME_ANNOUNCE'))
         until('the game', a.games_seen, 30)
         for _ in range(3):      # (the game's row may still be selected from the last attempt: a click takes that back)
@@ -1288,48 +1402,121 @@ def builds(test):
             a.click(LOBBY + 'ButtonJoin')
             if soon(lambda: len(heard('REQUEST_JOIN')) > asked, 3):
                 break
-        for n, reply in enumerate(answers):
-            if not soon(lambda: len(heard('REQUEST_JOIN')) > asked + n, 10):
-                break
-            say(reply)
-        time.sleep(2)
-        requests = [m for m, r in heard('REQUEST_JOIN')[asked:]]
-        marked = all(lan_wire.read_marker(r) for m, r in heard('REQUEST_JOIN')[asked:])
-        note('%s: asked with %s' % (what, ' '.join('%08X' % m['exeCRC'] for m in requests)))
-        check(marked, '%s: every request carries the marker' % what)
-        return [m['exeCRC'] for m in requests]
-    asked = attempt([deny(), deny(), deny(), deny()], 'refused every time')
-    check(asked == [crcs['exe']] + windows, 'refused every time: alpha asks as itself and then as each Windows build (%s)' % ['%08X' % x for x in asked])
-    check(soon(lambda: a.state()['box'] is not None), 'and says the join failed (%s)' % a.state()['box'])
-    if a.state()['box'] is not None:
-        a.click('MessageBox.wnd:ButtonOk')
-        soon(lambda: a.state()['box'] is None, 10)
-    asked = attempt([deny(lan_wire.marker(0x1111, 0x2222))], 'refused by a native host')
-    check(asked == [crcs['exe']], 'a native host\'s refusal is final (%s)' % ['%08X' % x for x in asked])
-    check(soon(lambda: a.state()['box'] is not None), 'and alpha says the join failed (%s)' % a.state()['box'])
-    if a.state()['box'] is not None:
-        a.click('MessageBox.wnd:ButtonOk')
-        soon(lambda: a.state()['box'] is None, 10)
-    before = len(heard('CHAT'))
-    asked = attempt([deny(), deny(), theirs('JOIN_ACCEPT')], 'a Windows host of the Steam build')
-    check(asked == [crcs['exe'], windows[0], windows[1]], 'alpha asks again as the CD and the Steam build, and is let in (%s)' % ['%08X' % x for x in asked])
-    a.at('Menus/LanGameOptionsMenu.wnd')
-    say([d for m, d in told if m['type'] == 'GAME_OPTIONS' and 'Алфа'.encode() in d][0])
-    text = 'Алфа ' + warning % 'Linux'
-    check(soon(lambda: any(text in line for line in a.chat_seen()), 8), 'alpha shows: %s (%s)' % (text, a.chat_seen()[-2:]))
-    def sent():
-        return [m['message'] for m, r in heard('CHAT')[before:] if m['chatType'] == 2 and m['game'] == game]
-    check(soon(lambda: sent() == [text], 5), 'and tells the game (%s)' % sent())
-    a.click(GAME + 'ButtonBack')
-    a.at('Menus/LanLobbyMenu.wnd')
-    # A host that lets in what it is sent (Zero Hour's compares no CRC) and has no marker: alpha tells the game too.
-    before = len(heard('CHAT'))
-    asked = attempt([theirs('JOIN_ACCEPT')], 'a host that compares nothing')
-    check(asked == [crcs['exe']], 'let in at once (%s)' % ['%08X' % x for x in asked])
-    a.at('Menus/LanGameOptionsMenu.wnd')
-    check(soon(lambda: [m for m, r in heard('CHAT')[before:] if m['chatType'] == 2 and m['message'] == text], 8), 'and alpha tells the game it is native')
-    a.click(GAME + 'ButtonBack')
-    a.at('Menus/LanLobbyMenu.wnd')
+        answered, seen, quiet = 0, [], time.monotonic() + 3
+        while time.monotonic() < quiet:
+            requests = [m for m, r in heard('REQUEST_JOIN')[asked:]]
+            while len(seen) < len(requests):
+                seen.append(time.monotonic())
+                quiet = time.monotonic() + 3 + delay
+            while answered < len(requests) and time.monotonic() >= seen[answered] + delay:
+                for d in answer(answered, (requests[answered]['exeCRC'], requests[answered]['iniCRC'])) or []:
+                    say(*(d if isinstance(d, tuple) else (d,)))
+                answered += 1
+            time.sleep(0.02)
+        requests = heard('REQUEST_JOIN')[asked:]
+        got = [(m['exeCRC'], m['iniCRC']) for m, r in requests]
+        note('%s: asked with %s' % (what, ' '.join('%08X/%08X' % p for p in got)))
+        check(all(lan_wire.read_marker(r) == {'platform': 1, 'direction': REQUEST, 'windows': windows[0], 'exe': exe} for m, r in requests),
+              '%s: every request carries the marker, as a request' % what)
+        return got
+
+    def failed(what):
+        box = soon(lambda: a.state()['box'] is not None)
+        check(box, '%s: alpha says the join failed (%s)' % (what, a.state()['box']))
+        if box:
+            a.click('MessageBox.wnd:ButtonOk')
+            soon(lambda: a.state()['box'] is None, 10)
+
+    def joined(what, tells):
+        """Alpha is in the game (no box); it tells the game it is native when TELLS. Back to the lobby."""
+        ok = soon(lambda: a.top() == 'menus/langameoptionsmenu.wnd' and a.state()['box'] is None, 10)
+        check(ok, '%s: alpha is in the game (%s, %s)' % (what, a.top_now(), a.state()['box']))
+        if not ok:
+            return
+        before = since['chat']
+        say([d for m, d in told if m['type'] == 'GAME_OPTIONS' and 'Алфа'.encode() in d][0])
+        mine = 'Алфа ' + different % 'Linux'
+        if tells:
+            check(soon(lambda: system_lines(before, other) == [mine], 8), '%s: alpha tells the game it is native (%s)' % (what, system_lines(before, other)))
+            check(soon(lambda: any(mine in s for s in a.chat_seen()), 5), '%s: and shows it (%s)' % (what, a.chat_seen()[-2:]))
+        else:
+            time.sleep(4)
+            check(not system_lines(before), '%s: alpha tells the game nothing (%s)' % (what, system_lines(before)))
+        return before
+
+    def back():
+        a.click(GAME + 'ButtonBack')
+        a.at('Menus/LanLobbyMenu.wnd')
+    asked = attempt(lambda n, c: [deny()], 'refused every time')
+    check(asked == pairs, 'refused every time: alpha asks as itself, then as each Windows build%s (%s)' % (
+        ', with each INI CRC' if generals else '', ['%08X/%08X' % p for p in asked]))
+    failed('refused every time')
+    asked = attempt(lambda n, c: [deny(mk(0x1111, 0x2222, direction=REPLY))], 'refused by a native host')
+    check(asked == pairs[:1], "a native host's refusal is final (%s)" % ['%08X/%08X' % p for p in asked])
+    failed('refused by a native host')
+    asked = attempt(lambda n, c: [deny(reason=2)], 'refused for a full game')
+    check(asked == pairs[:1], 'a refusal for another reason is final (%s)' % ['%08X/%08X' % p for p in asked])
+    failed('refused for a full game')
+    # A host without a marker that sends back the marker it was sent (its stack held the request): not a native host.
+    echo = mk(windows[0], exe, direction=REQUEST)
+    asked = attempt(lambda n, c: [accept() if n == 1 else deny(echo)], 'a host that sends back the request\'s marker')
+    check(asked == pairs[:2], 'its refusal is no native host\'s: alpha asks again, and is let in as the CD build (%s)' % ['%08X/%08X' % p for p in asked])
+    joined('a host that sends back the request\'s marker', True)
+    back()
+    # Another host's refusal (to this client, of the same game name) answers nothing alpha asked.
+    asked = attempt(lambda n, c: [(deny(host_ip=0x0A4D0008), '10.77.0.8'), accept()] if n == 0 else [], 'another host\'s refusal first')
+    check(asked == pairs[:1], 'it is ignored: alpha is let in as it asked (%s)' % ['%08X/%08X' % p for p in asked])
+    joined('another host\'s refusal first', True)
+    back()
+    # The first refusal twice (two interfaces, a doubling network): one answer. A host of the Steam build.
+    steam = pairs.index((windows[1], ini))
+    asked = attempt(lambda n, c: [accept()] if n == steam else [deny(), deny()] if n == 0 else [deny()], 'the first refusal twice')
+    check(asked == pairs[:steam + 1], 'alpha asks each build once, and is let in as the Steam build (%s)' % ['%08X/%08X' % p for p in asked])
+    joined('the first refusal twice', True)
+    back()
+    # A slow host of the EA app build: each answer 1.2 s late; the join's 5 s time limit starts again at each request.
+    ea = pairs.index((windows[3], ini))
+    asked = attempt(lambda n, c: [accept()] if n == ea else [deny()], 'a slow host', delay=1.2)
+    check(asked == pairs[:ea + 1], 'alpha keeps asking, and is let in as the EA app build (%s)' % ['%08X/%08X' % p for p in asked])
+    joined('a slow host', True)
+    back()
+    if generals:
+        # Retail Generals 1.08: its executable and its INI CRC.
+        cd108 = pairs.index((windows[0], retail_ini))
+        asked = attempt(lambda n, c: [accept()] if c == (windows[0], retail_ini) else [deny()], 'a retail 1.08 host')
+        check(asked == pairs[:cd108 + 1], "alpha is let in with the CD's CRC and retail 1.08's INI CRC (%s)" % ['%08X/%08X' % p for p in asked])
+        joined('a retail 1.08 host', True)
+        back()
+    # A native host lets alpha in: the host tells the game, not alpha.
+    asked = attempt(lambda n, c: [accept(mk(0x1111, 0x2222, direction=REPLY))], 'a native host')
+    check(asked == pairs[:1], 'let in at once (%s)' % ['%08X/%08X' % p for p in asked])
+    joined('a native host', False)
+    back()
+    # A host that lets in what it is sent (Zero Hour's compares no CRC) and has no marker: alpha tells the game,
+    # and again when someone joins after it.
+    asked = attempt(lambda n, c: [accept()], 'a host that compares nothing')
+    check(asked == pairs[:1], 'let in at once (%s)' % ['%08X/%08X' % p for p in asked])
+    if joined('a host that compares nothing', True) is not None:
+        options = [d for m, d in told if m['type'] == 'GAME_OPTIONS' and 'Алфа'.encode() in d][0]
+        text = lan_wire.read_lan_message(options)['options']
+        more = text.replace(b',1:X:', b',1:Hnewb,A4D0007,8088,FT,-1,-1,-1,-1,1:', 1)
+        before = len(heard('CHAT'))
+        say(lan_wire.lan_message('GAME_OPTIONS', name='wina', options=more))
+        check(soon(lambda: any(s['name'] == 'newb' for s in a.setup()['slots']), 10), 'someone joins after alpha (%s)' % [s['name'] for s in a.setup()['slots']])
+        mine = 'Алфа ' + different % 'Linux'
+        check(soon(lambda: system_lines(before, other) == [mine], 8), 'alpha tells the game again (%s)' % system_lines(before, other))
+        back()
+
+    # ---- nothing but zeros past the fields of whatever alpha sent (but a join message's marker)
+    leaks = {}
+    for s_, t, d, data in air.packets(US, lan_wire.LOBBY_PORT):
+        m = lan_wire.read_lan_message(data)
+        if m:
+            n = lan_wire.leftover(data)
+            if n:
+                leaks[m['type']] = max(leaks.get(m['type'], 0), n)
+    kinds = sorted({lan_wire.read_lan_message(p[3])['type'] for p in air.packets(US, lan_wire.LOBBY_PORT) if lan_wire.read_lan_message(p[3])})
+    check(not leaks, 'every message alpha sent (%s) is zero past its fields (%s)' % (' '.join(kinds), leaks))
     air.close()
 
 
@@ -1594,6 +1781,14 @@ def windows(test):
     a.chat('Привет é 世界')
     time.sleep(2)
     w.shot('chat')
+    # What each sends past its messages' fields (docs/upstream-bugs.md NET-12): the Windows build its stack, the
+    # native client zeros (batch 52b).
+    def leftovers(source):
+        return [lan_wire.leftover(p[3]) for p in wire.packets(source, lan_wire.LOBBY_PORT) if lan_wire.read_lan_message(p[3])]
+    theirs, ours = leftovers('10.77.0.9'), leftovers('10.77.0.1')
+    note('the Windows client\'s lobby messages: %d of %d with nonzero bytes past their fields, at most %d'
+         % (sum(1 for n in theirs if n), len(theirs), max(theirs, default=0)))
+    check(ours and not any(ours), 'the native client\'s %d lobby messages are zero past their fields (%s)' % (len(ours), sorted(set(ours))))
     if test.options.get('host', 'native') == 'native':
         a.host_game()
         if test.options.get('map') or test.option('ai', 0):

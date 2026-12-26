@@ -1,0 +1,1 @@
+LANMessage reply; memset(&reply, 0, sizeof(reply)); // native shadow (batch 52b): no stack bytes on the wire

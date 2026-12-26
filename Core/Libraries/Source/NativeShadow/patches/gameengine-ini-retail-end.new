@@ -1,0 +1,1 @@
+		TheWritableGlobalData->m_iniCRC = xferCRC.getCRC(); { extern void nativeINIRetailEnd(); nativeINIRetailEnd(); } // native shadow (batch 52b)

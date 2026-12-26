@@ -75,6 +75,7 @@
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/LANGameInfo.h"
 #include "GameNetwork/NativeLANBuild.h"
+#include "Common/NativeINIRetailCRC.h"
 #include "GameNetwork/NativeNetGuard.h"
 #include "GameNetwork/NetCommandList.h"
 #include "GameNetwork/NetPacket.h"
@@ -1417,11 +1418,12 @@ bool run(const std::vector<std::string> &a)
 		}
 		result = listOf(out);
 	}
-	else if (op == "buildcrcs")	// this client's executable and INI CRCs, and the Windows builds' of this version (batch 52)
+	else if (op == "buildcrcs")	// this client's executable and INI CRCs (and retail Generals 1.08's INI CRC), and the Windows builds' of this version (batch 52, 52b)
 	{
 		Json j;
 		j.num("exe", TheGlobalData->m_exeCRC);
 		j.num("ini", TheGlobalData->m_iniCRC);
+		j.num("iniRetail", nativeINIRetailCRC());	// (Generals: retail 1.08's, batch 52b; Zero Hour 0)
 		std::vector<std::string> windows;
 		for (Int build = 0; build < NATIVE_LAN_WINDOWS_COUNT; ++build)
 			windows.push_back(fmt("%u", nativeLANWindowsExeCRC(build)));

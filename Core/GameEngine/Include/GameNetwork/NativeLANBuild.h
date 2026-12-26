@@ -1,6 +1,7 @@
 // LAN games between a native client and Windows builds of the same game
-// version (batch 52): native builds only, called by the native shadows of
-// LANAPI.cpp and LANAPIhandlers.cpp (Core/Libraries/Source/NativeShadow).
+// version (batch 52, review fixes 52b): native builds only, called by the
+// native shadows of LANAPI.cpp and LANAPIhandlers.cpp
+// (Core/Libraries/Source/NativeShadow).
 //
 // A join request carries the joiner's executable and INI CRCs. Generals' host
 // refuses any that differ from its own; Zero Hour's compares neither
@@ -13,23 +14,40 @@
 // simulation (batch 49: equal INI CRCs, in sync to a match's end).
 //
 // The rule, both games, natively:
-//   - the INI CRC must be the host's, as before (other game data: refused);
-//   - the executable CRC the host's: accepted as before, no warning;
-//   - otherwise accepted with a warning only when it is a known build of this
-//     very version and these scripts: one of the three retail Windows CRCs
-//     computed from the host's own version number and script files, or
-//     (from another native client) the marker below naming the same
-//     Windows-equivalent CRC. Anything else is refused (Zero Hour's native
-//     host too: an unknown executable, a mod, is not let in silently).
-// A guest a host refused for its CRCs, where the refusal carries no marker (a
-// Windows host), asks again with each retail Windows CRC in turn.
-// Whoever finds the other build tells the whole game in a system line of the
-// lobby's chat, which Windows clients show too.
+//   - the INI CRC must be the host's (other game data: refused). Generals also
+//     takes the INI CRC retail 1.08 computes for the same files
+//     (Common/NativeINIRetailCRC.h: upstream's #2143 changed what this source
+//     computes), from a known Windows build only;
+//   - the executable CRC the host's (or a marker naming it): accepted, no
+//     warning;
+//   - a known Windows build of this version and these scripts (the table in
+//     NativeLANBuild.cpp: retail CD, which is also the VC6 build's; Steam since
+//     its update of February 2025; Steam before it; the EA app), computed from
+//     the host's own script files, or another native build whose marker names
+//     the same Windows-equivalent CRC: accepted with a warning;
+//   - anything else: Zero Hour accepts it with a stronger warning ("an
+//     unknown build"), as Windows Zero Hour hosts accept anything; Generals
+//     refuses it, as Windows Generals hosts do.
+// A guest a host refused for its CRCs, where the refusal carries no marker of
+// a native host (a Windows host), asks again as each known Windows build in
+// turn (Generals: each with this INI CRC, then with retail 1.08's). A refusal
+// that does not answer the request in flight (it came before that request
+// went out, or from another host) is ignored.
+// The host tells the whole game, in a system line of the lobby's chat that
+// Windows clients show too, who runs which other build, a moment after each
+// join (so a later joiner hears of those already there); a native guest of a
+// host without a marker tells the game it is native the same way. What it
+// tells is kept for each slot, from the join that filled it; it goes with the
+// player.
 //
-// The marker: 20 bytes at a fixed place of a REQUEST_JOIN's, JOIN_ACCEPT's and
+// The marker: 24 bytes at a fixed place of a REQUEST_JOIN's, JOIN_ACCEPT's and
 // JOIN_DENY's unused tail (the union's longest member is the game list's
-// options); Windows clients send zeros there and never read it. The in-game
-// CRC checks and the desync report are untouched.
+// options), with a direction byte, so that a host that sends back what it was
+// sent is not taken for a native one. Windows clients never read it, and leave
+// whatever their stack held there (the VC6 build sends 134 to 204 nonzero
+// bytes of it in a join's tail); natively every lobby message is zeroed
+// before it is filled. The in-game CRC checks and the desync report are
+// untouched.
 #pragma once
 
 #ifndef _WIN32
@@ -38,41 +56,54 @@
 
 struct LANMessage;
 class LANAPI;
+class LANGameInfo;
+class UnicodeString;
 
-/// The retail Windows builds whose executable CRC a native client knows.
+/// The Windows builds whose executable CRC a native client knows.
 enum NativeLANWindowsBuild
 {
-	NATIVE_LAN_WINDOWS_CD,		///< the retail CD executable, and the VC6 build of this source
-	NATIVE_LAN_WINDOWS_STEAM,
-	NATIVE_LAN_WINDOWS_EAAPP,
+	NATIVE_LAN_WINDOWS_CD,			///< the retail CD executable, and the VC6 build of this source
+	NATIVE_LAN_WINDOWS_STEAM,		///< Steam's Game.dat since its update of February 2025
+	NATIVE_LAN_WINDOWS_STEAM_OLD,	///< Steam's executable before that update (upstream's #965)
+	NATIVE_LAN_WINDOWS_EAAPP,		///< the EA app's executable (upstream's #965)
 	NATIVE_LAN_WINDOWS_COUNT
 };
 
-/// The executable CRC a Windows build BUILD of this game reports, with this
-/// version number and these script files.
+/// The executable CRC a Windows build BUILD of this game reports, with these script files.
 UnsignedInt nativeLANWindowsExeCRC(Int build);
 
-/// Host: whether a REQUEST_JOIN's CRCs let its sender in (the rule above);
-/// one of another build is told to the game a moment later.
+/// Host: whether a REQUEST_JOIN's CRCs let its sender in (the rule above). What it found
+/// is kept for nativeLANAdmitted until the reply goes out.
 Bool nativeLANJoinAccepted(const LANMessage *msg, UnsignedInt senderIP);
 
-/// Writes this build's marker into MSG (a REQUEST_JOIN, JOIN_ACCEPT or JOIN_DENY).
-void nativeLANMark(LANMessage *msg);
+/// Host: the request's sender (IP, NAME) has SLOT of GAME: what the game is told of its build.
+void nativeLANAdmitted(LANGameInfo *game, Int slot, UnsignedInt ip, const UnicodeString &name);
+
+/// Host: REPLY (a JOIN_ACCEPT or JOIN_DENY) is about to go out: marked; the request is done with.
+void nativeLANJoinReplied(LANMessage *reply);
+
+/// Guest: writes this build's marker into the REQUEST_JOIN MSG.
+void nativeLANMarkRequest(LANMessage *msg);
 
 /// Guest: the REQUEST_JOIN MSG was sent to IP (0: to everybody); kept for asking again.
 void nativeLANJoinRequested(const LANMessage *msg, UnsignedInt ip);
 
-/// Guest: a JOIN_DENY for this client's pending join. True: it should ask
-/// again with nativeLANRetryMessage() to nativeLANRetryAddress().
-Bool nativeLANJoinRetry(const LANMessage *deny, UnsignedInt senderIP);
+/// Guest: what a JOIN_DENY for this client means for its pending join.
+enum NativeLANDeny
+{
+	NATIVE_LAN_DENY_FINAL,		///< the join failed, as before
+	NATIVE_LAN_DENY_RETRY,		///< ask again: nativeLANRetryMessage() to nativeLANRetryAddress()
+	NATIVE_LAN_DENY_IGNORE		///< no answer to the request in flight
+};
+Int nativeLANJoinDenied(const LANMessage *deny, UnsignedInt senderIP);
 LANMessage *nativeLANRetryMessage();
 UnsignedInt nativeLANRetryAddress();
 
-/// Guest (at LOCALIP): the host's JOIN_ACCEPT; joined to a host that is no
-/// native build, this client tells the game it is one.
-void nativeLANJoined(const LANMessage *accept, UnsignedInt localIP);
+/// Guest: the host's JOIN_ACCEPT for GAME; joined to a host that is no native
+/// build, this client tells the game it is one.
+void nativeLANJoined(const LANMessage *accept, LANGameInfo *game);
 
-/// Each lobby update: sends the warnings that are due.
+/// Each lobby update, before its datagrams go and come: tells the game what is due.
 void nativeLANBuildUpdate(LANAPI *lan);
 
 #endif // _WIN32

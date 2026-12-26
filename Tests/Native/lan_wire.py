@@ -77,29 +77,59 @@ LAN_FIELDS = {
 }
 _HEAD = [('name', 4, 'w13'), ('user', 30, 's2'), ('host', 32, 's2')]
 
-# A native build's marker in a join message's unused tail (batch 52; GameNetwork/NativeLANBuild.h):
-# "RTSNAT", version 1, platform (1 Linux, 2 macOS, 3 other), the Windows-equivalent executable CRC,
-# the sender's own, and crc() of those 16 bytes. Windows clients leave their stack there.
-MARKER_AT, MARKER_SIZE = 429, 20
+# A native build's marker in a join message's unused tail (batch 52, 52b; GameNetwork/NativeLANBuild.h):
+# "RTSNAT", version 2, platform (1 Linux, 2 macOS, 3 other), direction (1 a request, 2 a reply), three zeros,
+# the Windows-equivalent executable CRC, the sender's own, and crc() of those 20 bytes. Windows clients leave
+# their stack there.
+MARKER_AT, MARKER_SIZE = 429, 24
+MARKER_REQUEST, MARKER_REPLY = 1, 2
 
 
-def marker(windows_crc, exe_crc, platform=1):
-    body = b'RTSNAT' + bytes([1, platform]) + struct.pack('<II', windows_crc & 0xFFFFFFFF, exe_crc & 0xFFFFFFFF)
+def marker(windows_crc, exe_crc, platform=1, direction=MARKER_REQUEST, magic=b'RTSNAT', version=2):
+    body = magic + bytes([version, platform, direction, 0, 0, 0]) + struct.pack('<II', windows_crc & 0xFFFFFFFF, exe_crc & 0xFFFFFFFF)
     return body + struct.pack('<I', crc(body))
 
 
 def marked(message, mark):
     """MESSAGE with MARK (marker()) in its tail."""
-    return message[:MARKER_AT] + mark + message[MARKER_AT + MARKER_SIZE:]
+    return message[:MARKER_AT] + mark + message[MARKER_AT + len(mark):]
 
 
 def read_marker(message):
-    """{'platform', 'windows', 'exe'} of MESSAGE's marker, or None."""
+    """{'platform', 'direction', 'windows', 'exe'} of MESSAGE's marker, or None."""
     m = message[MARKER_AT:MARKER_AT + MARKER_SIZE]
-    if len(m) < MARKER_SIZE or m[:7] != b'RTSNAT\x01' or struct.unpack_from('<I', m, 16)[0] != crc(m[:16]):
+    if len(m) < MARKER_SIZE or m[:7] != b'RTSNAT\x02' or struct.unpack_from('<I', m, 20)[0] != crc(m[:20]):
         return None
-    windows, exe = struct.unpack_from('<II', m, 8)
-    return {'platform': m[7], 'windows': windows, 'exe': exe}
+    windows, exe = struct.unpack_from('<II', m, 12)
+    return {'platform': m[7], 'direction': m[8], 'windows': windows, 'exe': exe}
+
+
+def used(message):
+    """The bytes of a lobby MESSAGE its type's fields use (each string to its terminator), as a set of offsets;
+    the rest a client leaves as it was (batch 52b: natively zero, but for a join message's marker)."""
+    kind = struct.unpack_from('<I', message)[0]
+    kind = LAN_TYPES[kind] if kind < len(LAN_TYPES) else kind
+    out = set(range(4))
+    more = [('player', 38, 'w13')] if kind == 'REQUEST_GAME_LEAVE' else []     # (LANAPI::RequestGameLeave writes its name as PlayerInfo's)
+    for name, at, what in _HEAD + LAN_FIELDS.get(kind, []) + more:
+        if what == 'I':
+            size = 4
+        elif what == 'B':
+            size = 1
+        elif what[0] == 's':
+            size = min(int(what[1:]), len(_get(message, at, what)) + 1)
+        else:
+            size = min(2 * int(what[1:]), len(_get(message, at, what).encode("utf-16-le")) + 2)
+        out.update(range(at, at + size))
+    if kind in ('REQUEST_JOIN', 'JOIN_ACCEPT', 'JOIN_DENY'):
+        out.update(range(MARKER_AT, MARKER_AT + MARKER_SIZE))
+    return out
+
+
+def leftover(message):
+    """How many bytes of a lobby MESSAGE past its fields (used) are not zero."""
+    keep = used(message)
+    return sum(1 for k, x in enumerate(message) if x and k not in keep)
 
 
 def _get(data, at, what):

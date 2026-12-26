@@ -1,0 +1,1 @@
+		s_xfer->xferUser( m_buffer, sizeof( char ) * strlen( m_buffer ) );

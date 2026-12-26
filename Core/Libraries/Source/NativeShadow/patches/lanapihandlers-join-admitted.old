@@ -1,0 +1,1 @@
+					m_currentGame->setSlot(player,newSlot);

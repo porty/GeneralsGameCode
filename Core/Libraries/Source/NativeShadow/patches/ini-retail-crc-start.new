@@ -1,0 +1,1 @@
+	DEBUG_ASSERTCRASH( m_readBuffer, ("readLine(), read buffer is null") ); const unsigned nativeLineStart = m_readBufferNext; // native shadow (batch 52b): where this line starts in the file, for the retail Generals INI CRC

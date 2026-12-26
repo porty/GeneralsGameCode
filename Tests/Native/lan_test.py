@@ -1187,9 +1187,11 @@ def builds(test):
     each later join, for as long as that player stays; it refuses other game data (the INI CRC, before anything
     else) and, in Generals, an unknown executable, which Zero Hour lets in with a stronger warning; Generals also
     takes retail 1.08's INI CRC from a Windows build. As guest, a host that refuses its CRCs without a native
-    host's marker is asked again as each Windows build (Generals: with each INI CRC), refusals that answer no
-    request in flight are ignored, and alpha tells the game it is native once in. No message alpha sends has
-    anything but zeros past its fields."""
+    host's marker is asked again as each Windows build (Generals: the CD's with this INI CRC, then each with retail
+    1.08's), refusals that answer no request in flight are ignored (batch 52c: also each test alone, and a refusal
+    delivered again late), refused as every build alpha says so at the join's time limit (the last answer can
+    still let it in), and alpha tells the game it is native once in. No message alpha sends has anything but zeros
+    past its fields."""
     with open(lan_wire.GOLDEN) as f:
         golden = json.load(f)[test.game]
     told = [(lan_wire.read_lan_message(bytes.fromhex(h)), bytes.fromhex(h)) for h in golden['lobby']]
@@ -1387,12 +1389,15 @@ def builds(test):
     def accept(mark=None):
         d = theirs('JOIN_ACCEPT')
         return lan_wire.marked(d, mark) if mark else d
-    pairs = [(exe, ini)] + [(w, n) for w in windows for n in ([ini, retail_ini] if generals else [ini])]
-    since = {'chat': 0}     # (the lobby's chat lines heard before the last attempt)
+    # Its own CRCs, then each Windows build; in Generals the CD's with this INI CRC (the VC6 build of this source),
+    # then each with retail 1.08's (the retail executables run the original INI reader; batch 52c).
+    pairs = [(exe, ini)] + ([(windows[0], ini)] + [(w, retail_ini) for w in windows] if generals else [(w, ini) for w in windows])
+    since = {'chat': 0, 'seen': [], 'answers': []}     # (before the last attempt: the lobby's chat lines; its requests', answers' times)
 
-    def attempt(answer, what, delay=0.0):
+    def attempt(answer, what, delay=0.0, extra=None):
         """Alpha asks to join; ANSWER(n, crcs) is what the host sends back DELAY seconds after alpha's n-th request,
-        asked with CRCS (executable, INI): [datagram or (datagram, source)]. The (executable, INI) pairs asked with."""
+        asked with CRCS (executable, INI): [datagram or (datagram, source)]; EXTRA(now, seen, answers), each pass,
+        may send more (the times each request was heard, each answer sent). The (executable, INI) pairs asked with."""
         asked = len(heard('REQUEST_JOIN'))
         since['chat'] = len(heard('CHAT'))
         say(theirs('GAME_ANNOUNCE'))
@@ -1402,7 +1407,8 @@ def builds(test):
             a.click(LOBBY + 'ButtonJoin')
             if soon(lambda: len(heard('REQUEST_JOIN')) > asked, 3):
                 break
-        answered, seen, quiet = 0, [], time.monotonic() + 3
+        answered, seen, answers, quiet = 0, [], [], time.monotonic() + 3
+        since['seen'], since['answers'] = seen, answers
         while time.monotonic() < quiet:
             requests = [m for m, r in heard('REQUEST_JOIN')[asked:]]
             while len(seen) < len(requests):
@@ -1411,7 +1417,10 @@ def builds(test):
             while answered < len(requests) and time.monotonic() >= seen[answered] + delay:
                 for d in answer(answered, (requests[answered]['exeCRC'], requests[answered]['iniCRC'])) or []:
                     say(*(d if isinstance(d, tuple) else (d,)))
+                answers.append(time.monotonic())
                 answered += 1
+            if extra:
+                extra(time.monotonic(), seen, answers)
             time.sleep(0.02)
         requests = heard('REQUEST_JOIN')[asked:]
         got = [(m['exeCRC'], m['iniCRC']) for m, r in requests]
@@ -1420,9 +1429,16 @@ def builds(test):
               '%s: every request carries the marker, as a request' % what)
         return got
 
-    def failed(what):
+    def failed(what, text=None, not_before=None):
+        """Alpha shows a failure (with TEXT in it; not before the time NOT_BEFORE). OK'd away."""
         box = soon(lambda: a.state()['box'] is not None)
-        check(box, '%s: alpha says the join failed (%s)' % (what, a.state()['box']))
+        shown, said = time.monotonic(), a.state()['box']
+        check(box, '%s: alpha says the join failed (%s)' % (what, said))
+        if box and text is not None:
+            check(text in said, '%s: in these words: %s (%s)' % (what, text, said))
+        if box and not_before is not None:
+            check(shown >= not_before, '%s: not before %.1f s after the last request (%.1f s)' % (
+                what, not_before - since['seen'][-1], shown - since['seen'][-1]))
         if box:
             a.click('MessageBox.wnd:ButtonOk')
             soon(lambda: a.state()['box'] is None, 10)
@@ -1449,8 +1465,10 @@ def builds(test):
         a.at('Menus/LanLobbyMenu.wnd')
     asked = attempt(lambda n, c: [deny()], 'refused every time')
     check(asked == pairs, 'refused every time: alpha asks as itself, then as each Windows build%s (%s)' % (
-        ', with each INI CRC' if generals else '', ['%08X/%08X' % p for p in asked]))
-    failed('refused every time')
+        ' (the CD\'s with this INI CRC, then each with retail 1.08\'s)' if generals else '', ['%08X/%08X' % p for p in asked]))
+    # (The last request's answer may still be on its way, a refusal delivered twice having counted as the one
+    # before: the join's 5 s time limit, started again by the last request, ends it; then with the refusal's words.)
+    failed('refused every time', 'mismatch', since['seen'][-1] + 4.5)
     asked = attempt(lambda n, c: [deny(mk(0x1111, 0x2222, direction=REPLY))], 'refused by a native host')
     check(asked == pairs[:1], "a native host's refusal is final (%s)" % ['%08X/%08X' % p for p in asked])
     failed('refused by a native host')
@@ -1468,18 +1486,55 @@ def builds(test):
     check(asked == pairs[:1], 'it is ignored: alpha is let in as it asked (%s)' % ['%08X/%08X' % p for p in asked])
     joined('another host\'s refusal first', True)
     back()
+    # The same with one of the two wrong: a refusal naming the host's game from another address, and one from the
+    # host naming another game's address. Half a second late (inside the answer window), then the host's accept.
+    for what, d in (('a refusal of this game from another address', (deny(), '10.77.0.8')),
+                    ('a refusal from the host for another game', deny(host_ip=0x0A4D0008))):
+        asked = attempt(lambda n, c: [d, accept()] if n == 0 else [], what, delay=0.5)
+        check(asked == pairs[:1], '%s: ignored, alpha is let in as it asked (%s)' % (what, ['%08X/%08X' % p for p in asked]))
+        joined(what, True)
+        back()
     # The first refusal twice (two interfaces, a doubling network): one answer. A host of the Steam build.
-    steam = pairs.index((windows[1], ini))
+    steam = pairs.index((windows[1], retail_ini if generals else ini))
     asked = attempt(lambda n, c: [accept()] if n == steam else [deny(), deny()] if n == 0 else [deny()], 'the first refusal twice')
     check(asked == pairs[:steam + 1], 'alpha asks each build once, and is let in as the Steam build (%s)' % ['%08X/%08X' % p for p in asked])
     joined('the first refusal twice', True)
     back()
     # A slow host of the EA app build: each answer 1.2 s late; the join's 5 s time limit starts again at each request.
-    ea = pairs.index((windows[3], ini))
+    ea = pairs.index((windows[3], retail_ini if generals else ini))
     asked = attempt(lambda n, c: [accept()] if n == ea else [deny()], 'a slow host', delay=1.2)
     check(asked == pairs[:ea + 1], 'alpha keeps asking, and is let in as the EA app build (%s)' % ['%08X/%08X' % p for p in asked])
     joined('a slow host', True)
     back()
+    # A refusal delivered again late (batch 52c; Fable's dupdeny_late): a host of the LAST pair's build answers each
+    # request 1 s after it, and the first refusal comes once more, OFFSET s after the second request (the first
+    # retry) was heard or after the first refusal went out. One that arrives after the retry left cannot be told
+    # from the retry's answer: alpha then asks the next pair early, and asks the last one before its turn; the
+    # host's accept of it still lets alpha in (52b gave up at the last refusal it counted, the slot held by the
+    # host). One sent before the retry left is no answer to it (the window of two lobby updates): alpha asks
+    # nothing before the host's answer to the request before.
+    for after, offset in (('request', 0.0), ('request', 0.05), ('refusal', 0.15), ('refusal', 0.18)):
+        what = 'the first refusal again %d ms after the %s' % (offset * 1000, 'second request' if after == 'request' else 'first refusal')
+        dup = []
+
+        def extra(now, seen, answers):
+            base = (seen[1] if len(seen) > 1 else None) if after == 'request' else (answers[0] if answers else None)
+            if not dup and base is not None and now >= base + offset:
+                say(deny())
+                dup.append(time.monotonic())
+        asked = attempt(lambda n, c: [accept()] if c == pairs[-1] else [deny()], what, delay=1.0, extra=extra)
+        seen, answers = since['seen'], since['answers']
+        early = [k for k in range(1, len(seen)) if k - 1 < len(answers) and seen[k] < answers[k - 1]]
+        before = bool(dup) and len(seen) > 1 and dup[0] < seen[1] - 0.06
+        note('%s: sent %+.2f s from the retry heard; requests heard before the answer to the one before: %s' % (
+            what, dup[0] - seen[1] if dup and len(seen) > 1 else float('nan'), early))
+        check(asked == pairs, '%s: alpha asks each pair once, in order (%s)' % (what, ['%08X/%08X' % p for p in asked]))
+        if after == 'request':
+            check(early, '%s: taken as the retry\'s answer (alpha asks ahead of the host\'s answers)' % what)
+        elif before:
+            check(not early, '%s: sent before the retry left, it answers nothing (%s)' % (what, early))
+        joined(what, True)
+        back()
     if generals:
         # Retail Generals 1.08: its executable and its INI CRC.
         cd108 = pairs.index((windows[0], retail_ini))

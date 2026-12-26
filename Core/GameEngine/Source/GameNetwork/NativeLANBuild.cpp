@@ -1,5 +1,5 @@
 // LAN games between a native client and Windows builds of the same game
-// version (GameNetwork/NativeLANBuild.h, batch 52, review fixes 52b).
+// version (GameNetwork/NativeLANBuild.h, batch 52, review fixes 52b, 52c).
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #ifndef _WIN32
@@ -297,14 +297,32 @@ Int windowsBuildOf(UnsignedInt exe)
 LANMessage s_request;
 UnsignedInt s_requestAddress = 0;
 Bool s_requested = FALSE;
+Bool s_allRefused = FALSE;			///< every pair was asked and refused for the CRCs: the join's time limit ends it
 Int s_nextAttempt = 0;
 UnsignedInt s_cycle = 0;			///< lobby updates so far
 UnsignedInt s_answerFrom = 0;		///< the first update whose refusals can answer the request in flight
 
-/// How many INI CRCs a guest asks with: this build's, and in Generals retail 1.08's (when it is another).
-Int iniCRCsToAsk()
+/// The ATTEMPT-th pair a refused guest asks with (from 0): the Windows BUILD and whether with retail 1.08's INI
+/// CRC (RETAIL) rather than this build's; FALSE past the last.
+///
+/// Zero Hour: each Windows build with this INI CRC (Zero Hour's reader did not change). Generals, when retail
+/// 1.08's INI CRC is another (Common/NativeINIRetailCRC.h): the CD's with this INI CRC (the VC6 build of this
+/// source: GlobalData::generateExeCRC's CD constant, its only one; the Steam and EA app constants there are
+/// unused), then each Windows build with retail's. The retail CD, Steam (before 2025 and Game.dat of February
+/// 2025) and EA app executables are EA's builds of the original reader, from before upstream's #2143 (January
+/// 2026): they compute retail's INI CRC, so no host says Steam's or the EA app's executable CRC with this one
+/// (batch 52c; batch 52b asked those three pairs too).
+Bool attemptPair(Int attempt, Int &build, Bool &retail)
 {
-	return retailINICRC() != 0 ? 2 : 1;
+	if (retailINICRC() == 0)
+	{
+		build = attempt;
+		retail = FALSE;
+		return attempt >= 0 && attempt < NATIVE_LAN_WINDOWS_COUNT;
+	}
+	build = attempt == 0 ? Int(NATIVE_LAN_WINDOWS_CD) : attempt - 1;
+	retail = attempt != 0;
+	return attempt >= 0 && attempt <= NATIVE_LAN_WINDOWS_COUNT;
 }
 
 void requestSent()
@@ -439,6 +457,7 @@ void nativeLANJoinRequested(const LANMessage *msg, UnsignedInt ip)
 	s_request = *msg;
 	s_requestAddress = ip;
 	s_requested = TRUE;
+	s_allRefused = FALSE;
 	s_nextAttempt = 0;
 	requestSent();
 }
@@ -459,23 +478,38 @@ Int nativeLANJoinDenied(const LANMessage *deny, UnsignedInt senderIP)
 	{
 		// (A native host's refusal is final: another version, scripts or game data.)
 		s_requested = FALSE;
+		s_allRefused = FALSE;
 		return NATIVE_LAN_DENY_FINAL;
 	}
-	const Int inis = iniCRCsToAsk();
-	if (s_nextAttempt >= NATIVE_LAN_WINDOWS_COUNT * inis)
+	Int build;
+	Bool retail;
+	if (!attemptPair(s_nextAttempt, build, retail))
 	{
-		s_requested = FALSE;
-		return NATIVE_LAN_DENY_FINAL;
+		// Every pair has been asked. This refusal may not be the last request's answer: a refusal delivered twice
+		// (taken in after the request it answered had been followed by the next) counts as the next one's, and
+		// the last request's own answer, a JOIN_ACCEPT too, can still come. So the join ends at its time limit,
+		// which the last request started again (LANAPI::update: nativeLANJoinTimedOut says why it failed).
+		if (!s_allRefused)
+			DEBUG_LOG(("nativeLANJoinDenied - refused as every build: the join fails at its time limit unless the host lets us in"));
+		s_allRefused = TRUE;
+		return NATIVE_LAN_DENY_IGNORE;
 	}
-	const Int attempt = s_nextAttempt++;
-	const Int build = attempt / inis;
+	++s_nextAttempt;
 	s_request.GameToJoin.exeCRC = nativeLANWindowsExeCRC(build);
-	s_request.GameToJoin.iniCRC = attempt % inis == 0 ? TheGlobalData->m_iniCRC : retailINICRC();
+	s_request.GameToJoin.iniCRC = retail ? retailINICRC() : TheGlobalData->m_iniCRC;
 	mark(&s_request, MARKER_REQUEST);
 	requestSent();
 	DEBUG_LOG(("nativeLANJoinDenied - the host refused our CRCs: asking as a Windows build (%d, executable %08X, INI %08X)",
 		build, s_request.GameToJoin.exeCRC, s_request.GameToJoin.iniCRC));
 	return NATIVE_LAN_DENY_RETRY;
+}
+
+Int nativeLANJoinTimedOut()
+{
+	const Bool refused = s_requested && s_allRefused;
+	s_requested = FALSE;
+	s_allRefused = FALSE;
+	return refused ? Int(LANAPIInterface::RET_CRC_MISMATCH) : Int(LANAPIInterface::RET_TIMEOUT);
 }
 
 LANMessage *nativeLANRetryMessage()
@@ -491,6 +525,7 @@ UnsignedInt nativeLANRetryAddress()
 void nativeLANJoined(const LANMessage *accept, LANGameInfo *game)
 {
 	s_requested = FALSE;
+	s_allRefused = FALSE;
 	useGame(game);
 	Marker marker;
 	if (readMarker(accept, MARKER_REPLY, marker))

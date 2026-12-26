@@ -1,0 +1,2 @@
+		case ACT_JOIN:
+			OnGameJoin(ReturnType(nativeLANJoinTimedOut()), nullptr); // native shadow (batch 52c): refused as every Windows build, the guest says so (not "timed out") once the last request had its time

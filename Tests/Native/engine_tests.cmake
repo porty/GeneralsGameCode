@@ -122,6 +122,15 @@ add_test(NAME native_xfer_crc
  COMMAND native_xfer_crc_test ${CMAKE_CURRENT_SOURCE_DIR}/Reference/xfer_crc_windows.txt)
 set_tests_properties(native_xfer_crc PROPERTIES TIMEOUT 30)
 
+# The INI CRC as retail Generals 1.08 computes it (Common/NativeINIRetailCRC.h,
+# batches 52b, 52c): nativeINIRetailLineText and INI::readLine's native shadow
+# against the original Generals reader (9be5485a4^, copied in the test), fixed
+# lines and files and random files through INI::load.
+add_executable(native_ini_retail_crc_test ini_retail_crc.cpp)
+rts_native_engine_test(native_ini_retail_crc_test)
+add_test(NAME native_ini_retail_crc COMMAND native_ini_retail_crc_test)
+set_tests_properties(native_ini_retail_crc PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+
 # The CRC word dump's files (Common/CRCWordDump.h, CRCWordDump.cpp; batch 27):
 # links planted at a dump's name are not written through, a second dump of a
 # frame does not overwrite the first, RTS_CRC_DUMP_FRAME is parsed strictly,

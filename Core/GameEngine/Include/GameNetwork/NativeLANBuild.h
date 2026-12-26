@@ -1,5 +1,5 @@
 // LAN games between a native client and Windows builds of the same game
-// version (batch 52, review fixes 52b): native builds only, called by the
+// version (batch 52, review fixes 52b, 52c): native builds only, called by the
 // native shadows of LANAPI.cpp and LANAPIhandlers.cpp
 // (Core/Libraries/Source/NativeShadow).
 //
@@ -30,9 +30,14 @@
 //     refuses it, as Windows Generals hosts do.
 // A guest a host refused for its CRCs, where the refusal carries no marker of
 // a native host (a Windows host), asks again as each known Windows build in
-// turn (Generals: each with this INI CRC, then with retail 1.08's). A refusal
-// that does not answer the request in flight (it came before that request
-// went out, or from another host) is ignored.
+// turn (Generals: the CD's with this INI CRC, the VC6 build of this source's,
+// then each with retail 1.08's: the retail executables run the original INI
+// reader). A refusal that does not answer the request in flight (it came
+// before that request went out, or from another host) is ignored. Refused as
+// every build, the guest waits for the join's time limit, which the last
+// request started again, before it shows the refusal: a refusal delivered
+// twice counts as the next request's answer, so the last request's own
+// answer, which may let it in, can still be on its way (batch 52c).
 // The host tells the whole game, in a system line of the lobby's chat that
 // Windows clients show too, who runs which other build, a moment after each
 // join (so a later joiner hears of those already there); a native guest of a
@@ -98,6 +103,10 @@ enum NativeLANDeny
 Int nativeLANJoinDenied(const LANMessage *deny, UnsignedInt senderIP);
 LANMessage *nativeLANRetryMessage();
 UnsignedInt nativeLANRetryAddress();
+
+/// Guest: the join reached its time limit: why it failed (a LANAPIInterface::ReturnType): RET_CRC_MISMATCH when
+/// it was refused as every build, else RET_TIMEOUT.
+Int nativeLANJoinTimedOut();
 
 /// Guest: the host's JOIN_ACCEPT for GAME; joined to a host that is no native
 /// build, this client tells the game it is one.

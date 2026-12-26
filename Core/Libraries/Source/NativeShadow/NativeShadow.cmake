@@ -134,7 +134,8 @@
 #                       of the same version joins with a warning (batch 52)
 #                       (52b: by slot, with a marker direction, retries only
 #                       for an answer to the request in flight; every lobby
-#                       message zeroed before it is filled)
+#                       message zeroed before it is filled; 52c: refused as
+#                       every build, the join fails at its time limit)
 #   GameEngine/.../INI/INI.cpp, Generals' Common/GameEngine.cpp  the INI CRC
 #                       retail Generals 1.08 computes, beside this one's
 #                       (batch 52b)
@@ -1588,6 +1589,7 @@ rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-broadcast-failed)	# a lobb
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-join-mark)
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-join-kept)
 rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-build-warnings)
+rts_shadow_patch(core_gamenetwork LANAPI.cpp 1 lanapi-join-timeout)	# batch 52c: refused as every build, the mismatch is shown at the join's time limit (the last request's answer can still let it in)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-include)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-crcs)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-admitted)	# batch 52b: what the game is told, by slot, at the admission

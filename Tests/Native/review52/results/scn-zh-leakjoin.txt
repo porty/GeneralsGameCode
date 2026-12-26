@@ -1,0 +1,7 @@
+lan: zh leakjoin in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-leakjoin/leakjoin-1giy2_hx
+lan: [  1.8] 1 client(s) at the main menu
+lan: [  4.5] canaries: {19: ('bash', '00b48dcdb7f495df'), 322: ('native_w3d_engine', '004e20d02a6faef8'), 325: ('bwrap', '003ef6744279c1c4'), 326: ('native_w3d_engine', '00b78986d6a1a430')}
+lan: ok   REVIEW: the join request does not carry the stack canary (a FAIL: it is broadcast)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

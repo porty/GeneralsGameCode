@@ -1,0 +1,10 @@
+lan: zh winlobby in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/live/zh-winlobby/winlobby-4kqcm4d6
+lan: ok   the native lobby sees the Windows player (['wina', 'Алфа'])
+lan: ok   the native client sees the Windows game (['wina'])
+lan: ok   the native guest shows its line (['Алфа is running a different build (Linux); the game may go out of sync.'])
+lan: [ 30.1] the line 1.8 s after the game screen; requests ['8D27B955']
+lan: [ 37.9] system lines on the wire: [('Алфа', '0A4D00091A2C079D', 'Алфа is running a different build (Linux); the game may go out of sync.')]
+lan: [ 37.9] the Windows side's game name in its messages: ['0A4D00091A2C079D']
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

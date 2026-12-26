@@ -1,0 +1,9 @@
+lan: zh dupdeny in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-dupdeny/dupdeny-sctlhmp7
+lan: [  1.8] 1 client(s) at the main menu
+lan: [  7.3] asked with 8D27B955 DA2B4B18 A7471E47 044645BB; the host let it in: True
+lan: [  7.3] alpha: top Menus/LanLobbyMenu.wnd, box Game has detected a mismatch. This means the multiplayer game has lost synchronization data between the players. It is possible that your opponent has modified his version and you may want to include him on your Ignore List
+lan: ok   the host (EA app build) is asked with its CRC and lets alpha in
+lan: FAIL REVIEW: alpha is in the game the host let it into (a FAIL: alpha shows a failure, the host has a ghost) (Menus/LanLobbyMenu.wnd, Game has detected a mismatch. This means the multiplayer game has lost synchronization data between the players. It is possible that your opponent has modified his version and you may want to include him on your Ignore List)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 1 check(s)

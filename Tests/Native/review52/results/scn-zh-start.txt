@@ -1,0 +1,9 @@
+lan: zh start in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-start/start-wt9_zi50
+lan: [  1.8] 1 client(s) at the main menu
+lan: ok   the Windows build is let in
+lan: [  9.4] GAME_START 5.8 s after the join; timers 5; system lines ['wcd is running a different build (Windows); the game may go out of sync.']
+lan: ok   the game starts
+lan: ok   the warning was sent before the start
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

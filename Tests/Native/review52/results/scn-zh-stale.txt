@@ -1,0 +1,15 @@
+lan: zh stale in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-stale/stale-6pz0dqbl
+lan: [  1.7] 1 client(s) at the main menu
+lan: [  3.7] A1 (Windows CRC, the host's name): {'type': 'JOIN_DENY', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '', 'gameIP': 172818433, 'playerIP': 172818452, 'reason': 3}
+lan: ok   A: the Windows CRC with a taken name is refused for the name
+lan: ok   A: the same build from that address is let in ({'type': 'JOIN_ACCEPT', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '0A4D00011A21803D', 'gameIP': 172818433, 'playerIP': 172818452, 'slot': 1})
+lan: [  9.1] A: warnings shown ['same is running a different build (Windows); the game may go out of sync.']; system lines sent ['same is running a different build (Windows); the game may go out of sync.']
+lan: FAIL A: no warning about a guest of the host's own build (REVIEW: a FAIL here is the stale warning)
+lan: ok   B: the Windows build is let in
+lan: ok   B: then the same build from that address ({'type': 'JOIN_ACCEPT', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '0A4D00011A21803D', 'gameIP': 172818433, 'playerIP': 172818453, 'slot': 1})
+lan: [ 15.4] B: system lines sent ['same2 is running a different build (Windows); the game may go out of sync.']
+lan: FAIL B: no warning that names the same-build guest (REVIEW: a FAIL here is the stale warning)
+lan: ok   C (control): the same build alone gets no warning ([])
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 2 check(s)

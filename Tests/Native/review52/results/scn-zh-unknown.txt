@@ -1,0 +1,8 @@
+lan: zh unknown in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-unknown/unknown-bmndaz3_
+lan: [  1.8] 1 client(s) at the main menu
+lan: [  3.3] alpha: exe 8D27B955 ini FEAAE3F3 windows DA2B4B18 A7471E47 044645BB
+lan: [  3.9] the installed Steam build (8F0FB815), our INI CRC: ('JOIN_DENY', 4)
+lan: FAIL REVIEW: the Steam build of today is let in (a FAIL: refused as unknown)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 1 check(s)

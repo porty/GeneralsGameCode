@@ -1,0 +1,8 @@
+lan: zh echo in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-echo/echo-qvbs7w48
+lan: [  1.8] 1 client(s) at the main menu
+lan: [  3.5] alpha's marker: {'platform': 1, 'windows': 3660270360, 'exe': 2368190805}
+lan: [  6.5] asked with 8D27B955
+lan: FAIL REVIEW: a refusal that echoes the guest's own marker is not taken for a native host's (a FAIL: no retry, the join is given up)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 1 check(s)

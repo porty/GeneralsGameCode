@@ -1,0 +1,10 @@
+lan: zh late in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-late/late-7q8tnk66
+lan: [  1.8] 1 client(s) at the main menu
+lan: ok   the Windows build is let in
+lan: ok   one warning is sent (['wcd is running a different build (Windows); the game may go out of sync.'])
+lan: ok   another native build joins later
+lan: [ 14.4] system lines after the later join: ['nat2 is running a different build (Linux); the game may go out of sync.']
+lan: FAIL REVIEW: the later guest is told of the Windows guest already there (a FAIL: it never learns)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 1 check(s)

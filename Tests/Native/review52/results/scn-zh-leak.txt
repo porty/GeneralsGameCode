@@ -1,0 +1,16 @@
+lan: zh leak in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/zh-leak/leak-aolle3xv
+lan: [  1.8] 1 client(s) at the main menu
+lan: [  6.3] pid 19 bash canary 007998dc491ff1be
+lan: [  6.3] pid 322 native_w3d_engine canary 0044f1b1b9dac025
+lan: [  6.3] pid 325 bwrap canary 00919a20fa90fd12
+lan: [  6.3] pid 326 native_w3d_engine canary 00e4c20330bf1455
+lan: [  6.4] LOBBY_ANNOUNCE      10 sent, up to 308 nonzero bytes past its fields, canary in 0, addresses into: [heap], [stack], anon, libSDL3.so.0.4.18, libc.so.6, native_w3d_engine
+lan: [  6.4] REQUEST_LOCATIONS    1 sent, up to 255 nonzero bytes past its fields, canary in 0, addresses into: [heap], [stack], anon, native_w3d_engine
+lan: [  6.4] REQUEST_LOBBY_LEAVE   2 sent, up to 229 nonzero bytes past its fields, canary in 0, addresses into: [heap], [stack], anon, libc.so.6, native_w3d_engine
+lan: [  6.4] GAME_OPTIONS         1 sent, up to 135 nonzero bytes past its fields, canary in 0, addresses into: [heap], [stack], anon, native_w3d_engine
+lan: [  6.4] GAME_ANNOUNCE        1 sent, up to 109 nonzero bytes past its fields, canary in 0, addresses into: [heap], [stack], anon, native_w3d_engine
+lan: ok   REVIEW: no lobby message carries the stack canary (a FAIL: it is broadcast)
+lan: FAIL REVIEW: no lobby message carries an address of the process (a FAIL: they are broadcast)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 1 check(s)

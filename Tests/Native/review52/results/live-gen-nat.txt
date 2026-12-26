@@ -1,0 +1,24 @@
+lan: generals windows in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/live/gen-nat/windows-gc80lods
+lan: ok   the native lobby sees the Windows player (['wina', 'Алфа'])
+lan: ok   the native client reads its chat (['[wina] Hello from Windows'])
+lan: ok   the Windows player joins the native game ({'state': 5, 'name': 'wina', 'ip': 172818441, 'color': -1, 'start': -1, 'template': -1, 'team': -1, 'accepted': False, 'hasMap': True, 'muted': False})
+lan: ok   the native host warns of the Windows build, to the game (['wina is running a different build (Windows); the game may go out of sync.'])
+lan: ok   the native host sees it accept
+lan: [ 53.7] the match begins
+lan: ok   the native player reads the chat of the match (['[wina] Chat from Windows'])
+lan: ok   the Windows player places a beacon
+lan: ok   its text arrives ([{'id': 673, 'template': 'MultiplayerBeacon', 'owner': 3, 'x': 1083.112, 'y': 269.295, 'hidden': True, 'caption': 'Here'}])
+lan: ok   the native player places a beacon
+lan: ok   and selects it
+lan: [ 87.1] frame 966, disconnect screen False, mismatch False, (30, 4)
+lan: [ 98.1] frame 1292, disconnect screen False, mismatch False, (30, 4)
+lan: [109.1] frame 1623, disconnect screen False, mismatch False, (30, 4)
+lan: [120.1] frame 1954, disconnect screen False, mismatch False, (30, 4)
+lan: ok   in sync to frame 1984 (mismatch: False)
+lan: ok   the disconnect screen when the Windows client dies
+lan: ok   it is voted out, or had left
+lan: ok   the native client plays on ({'top': 'Menus/LanGameOptionsMenu.wnd', 'settled': True, 'quitting': False, 'shell': False, 'inGame': True, 'mode': 1, 'loading': False, 'netGame': True, 'frame': 2174, 'games': 1, 'paused': False, 'disconnect': False, 'mismatch': False, 'box': None, 'net': {'runAhead': 4, 'fps': 30, 'router': True, 'local': 0, 'players': 1, 'stalling': False, 'inPackets': 0.0
+lan: ok   the native client writes each of 885 match packets of the Windows build as it came (3 with its commands in another order): {'KEEPALIVE': 11, 'PROGRESS': 21, 'ACKBOTH': 831, 'FRAMEINFO': 882, 'RUNAHEADMETRICS': 14, 'LOADCOMPLETE': 1, 'repeat': 2364, 'GAMECOMMAND': 30, 'CHAT': 1}
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

@@ -1,0 +1,23 @@
+lan: zh windows in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/live/zh-win/windows-rz6sagco
+lan: ok   the native lobby sees the Windows player (['wina', 'Алфа'])
+lan: ok   the native client reads its chat (['[wina] Hello from Windows'])
+lan: ok   the native client sees the Windows game (['wina'])
+lan: ok   the native guest tells the game it is native (['Алфа is running a different build (Linux); the game may go out of sync.'])
+lan: [ 47.8] the match begins
+lan: ok   the native player reads the chat of the match (['[wina] Chat from Windows'])
+lan: ok   the Windows player places a beacon
+lan: ok   its text arrives ([{'id': 224, 'template': 'MultiplayerBeacon', 'owner': 2, 'x': 1242.07, 'y': 1889.156, 'hidden': True, 'caption': 'Here'}])
+lan: ok   the native player places a beacon
+lan: ok   and selects it
+lan: [ 81.2] frame 966, disconnect screen False, mismatch False, (30, 4)
+lan: [ 92.2] frame 1296, disconnect screen False, mismatch False, (30, 4)
+lan: [103.2] frame 1626, disconnect screen False, mismatch False, (30, 4)
+lan: [114.2] frame 1956, disconnect screen False, mismatch False, (30, 4)
+lan: ok   in sync to frame 1986 (mismatch: False)
+lan: ok   the disconnect screen when the Windows client dies
+lan: ok   it is voted out, or had left
+lan: ok   the native client plays on ({'top': 'Menus/LanGameOptionsMenu.wnd', 'settled': True, 'quitting': False, 'shell': False, 'inGame': True, 'mode': 1, 'loading': False, 'netGame': True, 'frame': 2111, 'games': 1, 'paused': False, 'disconnect': False, 'mismatch': False, 'box': None, 'net': {'runAhead': 4, 'fps': 30, 'router': True, 'local': 1, 'players': 1, 'stalling': False, 'inPackets': 19.
+lan: ok   the native client writes each of 1746 match packets of the Windows build as it came (2 with its commands in another order): {'PROGRESS': 21, 'LOADCOMPLETE': 1, 'ACKBOTH': 833, 'FRAMEINFO': 1703, 'GAMECOMMAND': 32, 'RUNAHEAD': 14, 'KEEPALIVE': 10, 'repeat': 1534, 'CHAT': 1}
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

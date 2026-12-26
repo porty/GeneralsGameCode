@@ -1,0 +1,10 @@
+lan: generals unknown in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/scn/generals-unknown/unknown-8qcc1bud
+lan: [  1.6] 1 client(s) at the main menu
+lan: [  3.1] alpha: exe 44ADD081 ini 98FA8CC7 windows FCD27C0E C304ABA8 D9FC3DD9
+lan: [  3.5] the installed Steam build (41BDE945), our INI CRC: ('JOIN_DENY', 4)
+lan: FAIL REVIEW: the Steam build of today is let in (a FAIL: refused as unknown)
+lan: [  4.0] retail Generals 1.08 CD (exe FCD27C0E, INI 772766FB): ('JOIN_DENY', 4)
+lan: FAIL REVIEW: a retail Generals 1.08 CD player is let in (a FAIL: refused for the INI CRC)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 2 check(s)

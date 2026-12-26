@@ -1,0 +1,9 @@
+lan: zh winlobby in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/live/zh-steam/winlobby-dj55bl23
+lan: FAIL the native lobby sees the Windows player (['Алфа'])
+lan: FAIL the Windows player joins the native game
+lan: FAIL the native host shows its line ([])
+lan: [108.7] system lines on the wire: []
+lan: [108.7] the Windows side's game name in its messages: []
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 3 check(s)

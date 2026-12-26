@@ -1,0 +1,10 @@
+lan: generals winlobby in /home/shorty/.t3/worktrees/GeneralsGameCode/t3-81dcb0e9-5da98558cf23f6dc/build/f52-runs/live/gen-winlobby/winlobby-95wu5pi6
+lan: ok   the native lobby sees the Windows player (['wina', 'Алфа'])
+lan: ok   the native client sees the Windows game (['wina'])
+lan: ok   the native guest shows its line (['Алфа is running a different build (Linux); the game may go out of sync.'])
+lan: [ 30.6] the line 2.1 s after the game screen; requests ['44ADD081', 'FCD27C0E']
+lan: [ 38.3] system lines on the wire: [('Алфа', '0A4D00091A2CC0FD', 'Алфа is running a different build (Linux); the game may go out of sync.')]
+lan: [ 38.3] the Windows side's game name in its messages: ['0A4D00091A2CC0FD']
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

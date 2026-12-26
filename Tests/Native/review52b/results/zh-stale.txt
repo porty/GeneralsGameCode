@@ -1,0 +1,18 @@
+lan: zh stale in scn/zh-stale/stale-98e0lkye
+lan: [  1.8] 1 client(s) at the main menu
+lan: ok   A: the Windows CRC with a taken name is refused for the name ({'type': 'JOIN_DENY', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '', 'gameIP': 172818433, 'playerIP': 172818452, 'reason': 3})
+lan: ok   A: the same build from that address is let in ({'type': 'JOIN_ACCEPT', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '0A4D00011B550CF3', 'gameIP': 172818433, 'playerIP': 172818452, 'slot': 1})
+lan: [ 10.6] A: warnings shown []; system lines sent []
+lan: ok   A: no warning about a guest of the host's own build
+lan: ok   B: the Windows build is let in
+lan: ok   B: then the same build from that address ({'type': 'JOIN_ACCEPT', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '0A4D00011B550CF3', 'gameIP': 172818433, 'playerIP': 172818453, 'slot': 1})
+lan: [ 16.7] B: system lines sent []
+lan: ok   B: no warning at all (the Windows guest left within the delay)
+lan: [ 23.0] B2: system lines sent ['wx is running a different build (Windows, Steam); the game may go out of sync.']
+lan: ok   B2: the one in the slot is named with its own build (['wx is running a different build (Windows, Steam); the game may go out of sync.'])
+lan: ok   B3: the second request of a guest already in is refused for the name ({'type': 'JOIN_DENY', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '', 'gameIP': 172818433, 'playerIP': 172818456, 'reason': 3})
+lan: ok   B3: it is still named, once (['twice is running a different build (Windows); the game may go out of sync.'])
+lan: ok   C (control): the same build alone gets no warning ([])
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

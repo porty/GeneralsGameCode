@@ -1,0 +1,11 @@
+lan: zh start in scn/zh-start/start-2x3jhjme
+lan: [  1.8] 1 client(s) at the main menu
+lan: ok   the first guest is let in
+lan: [ 10.6] GAME_START 5.5 s after the (last) join; timers [5, 4, 3, 2, 1]
+lan: ok   the game starts
+lan: [ 22.6] system lines in all: ['wcd is running a different build (Windows); the game may go out of sync.']
+lan: ok   no system line goes out after GAME_START (the table is dropped when the game starts)
+lan: ok   the warning was sent before the start
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

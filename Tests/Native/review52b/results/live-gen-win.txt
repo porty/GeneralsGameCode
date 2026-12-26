@@ -1,0 +1,25 @@
+lan: generals windows in scn/live-gen-win/windows-zwt9ydrx
+lan: ok   the native lobby sees the Windows player (['wina', 'Алфа'])
+lan: ok   the native client reads its chat (['[wina] Hello from Windows'])
+lan: [ 32.1] the Windows client's lobby messages: 4 of 4 with nonzero bytes past their fields, at most 263
+lan: ok   the native client's 12 lobby messages are zero past their fields ([0])
+lan: ok   the native client sees the Windows game (['wina'])
+lan: ok   the native guest tells the game it is native (['Алфа is running a different build (Linux); the game may go out of sync.'])
+lan: [ 48.2] the match begins
+lan: ok   the native player reads the chat of the match (['[wina] Chat from Windows'])
+lan: ok   the Windows player places a beacon
+lan: ok   its text arrives ([{'id': 673, 'template': 'MultiplayerBeacon', 'owner': 2, 'x': 1230.755, 'y': 1784.848, 'hidden': True, 'caption': 'Here'}])
+lan: ok   the native player places a beacon
+lan: ok   and selects it
+lan: [ 81.0] frame 963, disconnect screen False, mismatch False, (30, 4)
+lan: [ 92.0] frame 1291, disconnect screen False, mismatch False, (30, 4)
+lan: [103.0] frame 1621, disconnect screen False, mismatch False, (30, 4)
+lan: [114.0] frame 1951, disconnect screen False, mismatch False, (30, 4)
+lan: ok   in sync to frame 1980 (mismatch: False)
+lan: ok   the disconnect screen when the Windows client dies
+lan: ok   it is voted out, or had left
+lan: ok   the native client plays on ({'top': 'Menus/LanGameOptionsMenu.wnd', 'settled': True, 'quitting': False, 'shell': False, 'inGame': True, 'mode': 1, 'loading': False, 'netGame': True, 'frame': 2169, 'games': 1, 'paused': False, 'disconnect': False, 'mismatch': False, 'box': None, 'net': {'runAhead': 4, 'fps': 30, 'router': True, 'local': 1, 'players': 1, 'stalling': False, 'inPackets': 0.0, 'outPackets': 6.276, 'inBytes': 0.0, 'outBytes': 142.828, 'unknownPackets': 0.0, 'connected': [0, 1, 0, 0, 0, 0, 0, 0]}, 'victory': True, 'defeat': False, 'endFrame': 1993, 'lastGame': {'endFrame': 
+lan: ok   the native client writes each of 1728 match packets of the Windows build as it came (2 with its commands in another order): {'PROGRESS': 21, 'LOADCOMPLETE': 1, 'ACKBOTH': 905, 'repeat': 1454, 'FRAMEINFO': 1701, 'RUNAHEAD': 14, 'KEEPALIVE': 10, 'GAMECOMMAND': 30, 'CHAT': 1}
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

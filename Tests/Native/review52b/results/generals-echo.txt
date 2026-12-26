@@ -1,0 +1,8 @@
+lan: generals echo in scn/generals-echo/echo-fdfdj2__
+lan: [  1.6] 1 client(s) at the main menu
+lan: [  3.3] alpha's marker: {'platform': 1, 'direction': 1, 'windows': 4241652750, 'exe': 3987497514}
+lan: [  6.3] asked with EDAC622A FCD27C0E
+lan: ok   a refusal that echoes the guest's own marker is not taken for a native host's
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

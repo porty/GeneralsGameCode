@@ -1,0 +1,11 @@
+lan: zh dupdeny_late in scn/zh-duplate-0ms/dupdeny_late-yc29ya0i
+lan: [  1.8] 1 client(s) at the main menu
+lan: [ 11.7] the host answers after 1.0 s; the first refusal again 0.0 s after the second request
+lan: [ 11.7] asked with D5B78994/FEAAE3F3 DA2B4B18/FEAAE3F3 8F0FB815/FEAAE3F3 A7471E47/FEAAE3F3 044645BB/FEAAE3F3
+lan: [ 11.7] the host let alpha in as pair 4 of 4: True; alpha: top Menus/LanLobbyMenu.wnd, box Game has detected a mismatch. This means the multiplayer game has lost synchronization data between the players. It is possible that your opponent has modified his version and you may want to include him on your Ignore List
+lan: ok   every pair up to the host's was asked
+lan: ok   the host was asked as its build and answered JOIN_ACCEPT
+lan: FAIL REVIEW: alpha is in the game the host let it into (a FAIL: alpha shows a failure while the host holds its slot) (Menus/LanLobbyMenu.wnd, Game has detected a mismatch. This means the multiplayer game has lost synchronization data between the players. It is possible that your opponent has modified his version and you may want to include him on your Ignore List)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: FAILED: 1 check(s)

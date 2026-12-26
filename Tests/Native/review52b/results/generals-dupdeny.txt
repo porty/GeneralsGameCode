@@ -1,0 +1,8 @@
+lan: generals dupdeny in scn/generals-dupdeny/dupdeny-vlw6stg0
+lan: [  1.6] 1 client(s) at the main menu
+lan: [  9.8] asked with EDAC622A/98FA8CC7 FCD27C0E/98FA8CC7 FCD27C0E/772766FB 41BDE945/98FA8CC7 41BDE945/772766FB C304ABA8/98FA8CC7 C304ABA8/772766FB D9FC3DD9/98FA8CC7 D9FC3DD9/772766FB; the host let it in: True; alpha: top Menus/LanGameOptionsMenu.wnd, box None
+lan: ok   each pair asked once, in order
+lan: ok   alpha is in the game the host let it into (Menus/LanGameOptionsMenu.wnd, None)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

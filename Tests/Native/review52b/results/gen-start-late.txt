@@ -1,0 +1,12 @@
+lan: generals start in scn/gen-start-late/start-ygok2nqn
+lan: [  1.6] 1 client(s) at the main menu
+lan: ok   the first guest is let in
+lan: [ 12.8] timers heard: [5, 4, 3, 2, 1]
+lan: [ 13.5] the late Windows guest: JOIN_DENY
+lan: [ 14.0] GAME_START 0.9 s after the (last) join; timers [5, 4, 3, 2, 1]
+lan: ok   the game starts
+lan: [ 26.0] system lines in all: []
+lan: ok   no system line goes out after GAME_START (the table is dropped when the game starts)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

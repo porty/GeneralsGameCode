@@ -1,0 +1,16 @@
+lan: generals fill in scn/generals-fill/fill-sj0inpas
+lan: [  1.7] 1 client(s) at the main menu
+lan: [  7.7] 60 refusals heard for 60 requests under the host's name (the inbox holds a few at a time)
+lan: ok   nothing is told after them ([])
+lan: ok   a Windows guest is then let in ({'type': 'JOIN_ACCEPT', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '0A4D00011B550C71', 'gameIP': 172818433, 'playerIP': 172818452, 'slot': 1})
+lan: ok   and named (['wreal is running a different build (Windows); the game may go out of sync.'])
+lan: [ 19.1] full game: ['wreal is running a different build (Windows); the game may go out of sync.', 'wsteam is running a different build (Windows, Steam); the game may go out of sync.', 'nat is running a different build (macOS); the game may go out of sync.']; slots [('Алфа', 5), ('wreal', 5), ('wsteam', 5), ('nat', 5), ('Closed', 1), ('Closed', 1), ('Closed', 1), ('Closed', 1)]
+lan: ok   three guests of three builds: each named once, in slot order
+lan: ok   a full game refuses the next Windows guest ({'type': 'JOIN_DENY', 'name': 'Алфа', 'user': b'', 'host': b'', 'game': '0A4D00011B550C71', 'gameIP': 172818433, 'playerIP': 172818455, 'reason': 2})
+lan: ok   this build in the freed slot, from the Windows guest's address: the other two are named, not it (['wreal is running a different build (Windows); the game may go out of sync.', 'nat is running a different build (macOS); the game may go out of sync.'])
+lan: [ 29.3] slots after the host replaced the Windows guest: [('Алфа', 5), ('Normal Army', 2), ('twin', 5), ('nat', 5), ('Closed', 1), ('Closed', 1), ('Closed', 1), ('Closed', 1)]; told []
+lan: ok   the host replaces the Windows guest by a computer player: nothing told ([])
+lan: ok   this build under the Windows guest's name and address, in another slot: only the native guest is named (['nat is running a different build (macOS); the game may go out of sync.'])
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

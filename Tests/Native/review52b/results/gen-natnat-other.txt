@@ -1,0 +1,14 @@
+lan: generals natnat in scn/gen-natnat-other/natnat-oa03_zvg
+lan: [  1.7] 2 client(s) at the main menu
+lan: [  1.7] alpha exe EDAC622A ini 98FA8CC7 retail 772766FB; bravo exe 393AF418 ini 98FA8CC7 retail 772766FB
+lan: [ 11.5] bravo asked with 393AF418/98FA8CC7(marker 1)
+lan: [ 11.5] system lines: [('10.77.0.1', 'bravo is running a different build (Linux); the game may go out of sync.')]
+lan: ok   one request, with bravo's own CRCs and a request marker
+lan: ok   let in at once
+lan: ok   another native build: the host tells the game once, the guest nothing
+lan: ok   bravo is in the game
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: ok   bravo ends cleanly (0)
+lan: ok   bravo's log has no crash and no sanitizer's report
+lan: PASS

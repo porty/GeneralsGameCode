@@ -1,0 +1,11 @@
+lan: generals late in scn/gen-late/late-om3yp2df
+lan: [  1.6] 1 client(s) at the main menu
+lan: ok   the Windows build is let in
+lan: ok   one warning is sent (['wcd is running a different build (Windows); the game may go out of sync.'])
+lan: ok   another native build joins later
+lan: [ 14.4] system lines after the later join: ['wcd is running a different build (Windows); the game may go out of sync.', 'nat2 is running a different build (Linux); the game may go out of sync.']
+lan: ok   the later guest is told of the Windows guest already there
+lan: ok   and the game of the later guest, once each (['wcd is running a different build (Windows); the game may go out of sync.', 'nat2 is running a different build (Linux); the game may go out of sync.'])
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

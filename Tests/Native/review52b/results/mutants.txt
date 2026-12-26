@@ -1,0 +1,6 @@
+window-1: s_answerFrom = s_cycle + 1
+window-3: s_answerFrom = s_cycle + 3
+deny-any-sender: the senderIP test dropped from nativeLANJoinDenied's first condition
+deny-any-field: the GameNotJoined.gameIP test dropped from it
+no-progress-drop: '|| game->isGameInProgress()' dropped in nativeLANBuildUpdate
+exhaust-ignore (trial fix): NATIVE_LAN_DENY_IGNORE, s_requested kept, where the attempts are used up

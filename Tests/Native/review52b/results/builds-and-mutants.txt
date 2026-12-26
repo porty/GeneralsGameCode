@@ -1,0 +1,7 @@
+zh-builds-orig: 155 ok, 0 FAIL, lan: PASS
+gen-builds-orig: 174 ok, 0 FAIL, lan: PASS
+zh-builds-window1: 155 ok, 0 FAIL, lan: PASS
+zh-builds-window3: 121 ok, 5 FAIL, lan: FAILED: 4 check(s)
+zh-builds-anysender: 155 ok, 0 FAIL, lan: PASS
+zh-builds-anyfield: 155 ok, 0 FAIL, lan: PASS
+zh-builds-trialfix (IGNORE instead of FINAL when the list is used up): 155 ok, 0 FAIL; lan: ok   refused every time: alpha says the join failed (Connection timed out)

@@ -1,0 +1,9 @@
+lan: zh gstart in scn/zh-gstart-mut/gstart-_ongd1k1
+lan: [  1.7] 1 client(s) at the main menu
+lan: [  4.1] GAME_START sent (the VC6 build's)
+lan: [ 65.4] alpha: top Menus/LanGameOptionsMenu.wnd, box None, lan True
+lan: [ 65.4] alpha's system lines: []
+lan: ok   alpha tells nothing once the game has started (the line was not yet due)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

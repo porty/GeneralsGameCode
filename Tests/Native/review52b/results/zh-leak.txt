@@ -1,0 +1,18 @@
+lan: zh leak in scn/zh-leak/leak-_fzeqz8z
+lan: [  1.8] 1 client(s) at the main menu
+lan: [ 13.0] CHAT                   3 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] GAME_ANNOUNCE          4 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] GAME_OPTIONS          11 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] JOIN_ACCEPT            1 sent, up to   0 nonzero bytes past its fields, 1 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] JOIN_DENY              2 sent, up to   0 nonzero bytes past its fields, 2 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] LOBBY_ANNOUNCE        11 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] REQUEST_GAME_LEAVE     1 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] REQUEST_LOBBY_LEAVE    3 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: [ 13.0] REQUEST_LOCATIONS      2 sent, up to   0 nonzero bytes past its fields, 0 with a marker, canary in 0, addresses into: -
+lan: ok   the client's canary was read (4 processes)
+lan: ok   no lobby message has a nonzero byte past its fields
+lan: ok   no lobby message carries the stack canary
+lan: ok   no lobby message carries an address of the process (anywhere in it)
+lan: ok   alpha ends cleanly (0)
+lan: ok   alpha's log has no crash and no sanitizer's report
+lan: PASS

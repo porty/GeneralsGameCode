@@ -5288,7 +5288,8 @@ comes from the host asked, names that game, and arrives in the second lobby
 update after the request went out or later (the lobby takes in, then sends;
 an earlier deny was sent before the request). Otherwise it is ignored (a
 duplicate deny no longer ends the join or leaves the host with a ghost
-slot). The handler resets the action's expiry on each retry. The marker is
+slot; batch 52c: it still did when the host's pair was the last one asked,
+see there). The handler resets the action's expiry on each retry. The marker is
 now version 2, 24 bytes, with a **direction** byte (1 request, 2 reply): a
 host that echoes a request's tail is not taken for a native host. Version 1
 markers are not read (an earlier native build counts as an unknown one).
@@ -5406,14 +5407,200 @@ foundation tests only):
 **Not done, not shown**
 - Steam's values are computed, not seen: Steam's `Game.dat` needs Steam.
   The EA app's and old Steam's constants are upstream's, unverified.
-- A duplicate deny delayed by more than about 400 ms (two lobby updates)
-  after the next request went out cannot be told from that request's
-  answer; it then counts as one (one Windows build skipped).
+- A duplicate deny that arrives after the next request went out cannot be
+  told from that request's answer; it then counts as one. (Corrected in
+  batch 52c, measured by Fable: any deny taken in from the lobby update
+  after the one that sent the retry counts, that is a duplicate arriving
+  from about 0 to 200 ms after the retry left, not only one "delayed by more
+  than about 400 ms"; and no build is skipped: the guest asks the next pair
+  early. At the end of the list that made the guest give up while the last
+  pair's answer was still on its way: fixed in 52c.)
 - Nothing tests a game started within the two seconds before a warning:
   the table is dropped when the game starts (the warning is not shown).
 - Real retail Generals 1.08 against a native client: the INI CRC is shown
   equal on the Steam data, the join is tested by wire only.
 
+## Batch 52c: review fixes for batch 52b (2026-12-27)
+
+Branch `t3/fix-52b-reviews` from e5d044635 (batch 52b's tip). Fable's review
+of 52b found one low bug, one nit and test gaps (probes on its review
+branch, `Tests/Native/review52b/`, commit fa4e52eab); Astra's found nothing
+new. Native only again: `NativeLANBuild.cpp`, one new shadow patch of
+`LANAPI.cpp`, tests and docs. Commits bd18a9557 (code and tests), 3e004bd3a
+(the at-once duplicate case), 1cdf0e5e6 (`windows` notes the pairs asked),
+edb7c8c21 (the new test's failure pattern), then this record.
+
+**A. A late accept after a duplicate deny** (Fable's low finding). A
+refusal delivered twice that arrives after the guest's next request went out
+cannot be told from that request's answer, so it counts as one and the guest
+asks the next pair early. 52b ended the join with "mismatch" at the refusal
+that used up the list: when the host's pair was the last one asked, its
+JOIN_ACCEPT then reached a guest that had given up, while the host held the
+slot (Fable's `dupdeny_late`, both games). Now a CRC refusal that finds the
+list used up is ignored and remembered; the join ends at its time limit
+(the lobby's 5 s, which each request starts again), and `lanapi-join-timeout`
+(in `LANAPI::update`'s timeout, `ACT_JOIN` only) asks
+`nativeLANJoinTimedOut`, which says `RET_CRC_MISMATCH` when every pair was
+refused ("Game has detected a mismatch…", as before) and `RET_TIMEOUT`
+otherwise. A JOIN_ACCEPT before the limit is taken. A refusal for another
+reason, or a native host's, is still final at once. The cost: a guest
+refused by every build sees the refusal about 5 s after its last request
+(before, at once).
+
+**B. Generals' list of pairs** (Fable's nit). 52b asked each Windows build
+with both INI CRCs (eight requests after its own). Three of those pairs
+exist nowhere: Steam's (2025 `Game.dat`), Steam's before 2025 and the EA
+app's executable CRC with this source's INI CRC. Checked: this source sends
+only the CD constant (`GlobalData::generateExeCRC` under VC6 and
+`RETAIL_COMPATIBLE_CRC`; its Steam and EA app defines are unused), and every
+other Windows build that says a Steam or EA app CRC is one of EA's
+executables, built from the original Generals reader: upstream's #2143
+(9be5485a4, which changed the INI CRC) is from January 2026, after Steam's
+`Game.dat` of February 2025. Those compute retail 1.08's INI CRC
+(0x772766FB on the Steam data). The CD's CRC goes with both: the VC6 build
+of this source (this INI CRC) and retail 1.08 (retail's). So Generals now
+asks: its own, the CD's with this INI CRC, then the CD's, Steam's, Steam's
+before 2025 and the EA app's with retail's (five after its own). Zero Hour
+is unchanged (four; its reader did not change). The host side still lets in
+any known Windows build with this INI CRC (harmless; a mod could, in
+principle, coincide).
+
+**C. Tests.**
+- `lan_test.py builds`, guest part: the all-refused case checks the box's
+  words ("mismatch") and that it comes no earlier than 4.5 s after the last
+  request (measured 4.9 s); a refusal naming the host's game from another
+  address, and the host's refusal naming another game's address, each alone
+  half a second late, then the accept (each must be ignored); Fable's
+  `dupdeny_late` four times with a host of the **last** pair answering each
+  request after 1 s: the first refusal again 0 ms and 50 ms after the
+  second request was heard (taken as its answer: alpha asks ahead of the
+  host's answers, every pair once, and is let in), and 150 ms and 180 ms
+  after the first refusal went out (on this machine 0.1 to 0.27 s before the
+  retry was heard, the lobby updating every 150 to 200 ms in the test
+  client: such a refusal answers nothing, so no request may be heard before
+  the host's answer to the one before; the check applies only when the
+  refusal really was sent more than 60 ms before the retry was heard). The
+  Generals pairs follow B (the Steam and EA app hosts of the older cases are
+  asked with retail's INI CRC).
+- `native_ini_retail_crc` (new ctest, links the Zero Hour engine, which has
+  the shadowed reader too): `nativeINIRetailLineText` on fixed lines, each
+  detail alone (tab, `\v`, `\f`, CR as spaces; other control characters
+  and DEL kept; NUL ends the line; bytes above 127 kept; the comment cut
+  without a trailing space; the newline as one space and the end of the
+  line; the last line without a newline); fixed files through `INI::load`
+  against CRCs of lines written out by hand (a comment longer than 1028
+  bytes split where both readers split it, 1028 bytes and a newline, CR LF,
+  a NUL inside a value, a file loaded with another Xfer in between); 400
+  random files through `INI::load` and 100000 in memory against the
+  original Generals reader, copied verbatim from 9be5485a4^ as the oracle
+  (its file read and VC6's `isspace` of a signed char replaced), also
+  checking that each merged-reader piece starts where the original's line
+  does. Its `findINIBlockParse` takes every block name with a parser that
+  reads nothing, so any bytes load and every line reaches the CRC; the
+  reader's own assertions (tabs, a full buffer) are counted by a crash
+  handler in builds with assertions. A line of 1028 bytes or more with no
+  `;` or NUL in it (or 1027 and its newline) has no defined retail value
+  (the original's `strlen` runs past its buffer, into `m_seps`): left out of
+  the random files; natively the 1028 bytes are the line.
+
+**D. The duplicate-deny threshold** (52b's record corrected in place).
+52b said a duplicate counts only when delayed by more than about 400 ms
+after the next request went out, and that a build is then skipped. Fable
+measured otherwise: a refusal taken in from the lobby update after the one
+that sent the retry counts as the retry's answer, so a duplicate arriving
+from about 0 to 200 ms after the retry left (as soon as it is on the wire)
+counts, and nothing is skipped: the guest asks the next pair early and, at
+the end of the list, gave up (A). `builds` now shows both sides: a
+duplicate sent once the retry is on the wire counts; one sent before it
+left does not.
+
+**E. Known risk: retail Generals 1.08 games may go out of sync.** All six
+Generals 1.08 recordings of `GeneralsReplays` go out of sync with this
+source at their first mismatch, frames 2832 to 7512
+(`Tests/Native/retail_windows_replays_generals.txt`), natively and in the
+VC6 build of this source alike (equal since batch 47); the cause is open
+(it needs the retail executable or Windows' `msvcrt.dll`, "Suggested next
+steps", 2). So a native Generals client that joins or hosts a real retail
+1.08 game, now possible with retail's INI CRC (52b, B), may part from it
+mid-game, and the warning in the lobby ("…running a different build
+(Windows, retail 1.08)…") is the only guard. Zero Hour's ten 1.04
+recordings mismatch too (frames 112 to 9726,
+`retail_windows_replays_zh.txt`, also equal to the VC6 build's): the same
+risk against retail Zero Hour 1.04, whose CD build's CRC a native host has
+let in with a warning since batch 52.
+
+**F. Mutants** (-O2; scratch scripts: each mutant compiled with the
+object's own command and linked into a copy of the engine or the test, the
+tree untouched).
+- `builds`, 10 mutants of `NativeLANBuild.cpp`: the answer window at
+  `s_cycle + 1` (killed in both games: the 180 ms case in Zero Hour, the
+  150 ms in Generals, and the at-once case in both in a second run; the
+  fixed 150/180 ms offsets land before or after the window depending on the
+  frame's phase, hence the third case) and at `+ 3`; the deny's sender test
+  alone off, its game-address test alone off (each killed by its new case);
+  52b's end at the refusal that uses up the list (killed in both games: the
+  all-refused case comes too early, and the 0 ms duplicate strands the guest
+  as Fable found); the time limit saying "timed out"; Generals' 52b list
+  (eight pairs) and a list without the VC6 pair: all killed. Survivor:
+  `refused-kept` (the all-refused flag not cleared by a new request): it is
+  cleared at the time limit, a final refusal and a join as well; only a guest
+  that leaves the lobby during the 5 s wait (the lobby resets its pending
+  action) and then joins a host that never answers would see "mismatch"
+  instead of "timed out". Kept as defence; not tested.
+- `native_ini_retail_crc`, 18 mutants of the reader (`NativeINIRetailCRC.cpp`
+  and the shadowed `INI::readLine`): tab, `\v`, `\f`, CR each kept; every
+  control character made a space; NUL not ending the line; bytes above 127
+  made spaces; the comment kept; the newline dropped, kept as `\n`, or not
+  ending the line; a space added at the end of the file; the length capped
+  at 1027; any Xfer taken; the line's start or length off by one in the
+  patch; the merged reader's line CRC'd instead: 17 killed. Survivor:
+  `isspace(c)` of the signed char in place of the four characters, the same
+  in glibc's C locale (a negative char is no space there; the test runs in
+  the C locale, the engine sets no other).
+
+**G. Live check against the VC6 build under Wine** (the VC6 build of this
+branch's code, `g_generals` in the `zerohour-build` image, the declared
+dependencies fetched by CMake; the -O2 engine; `lan_test.py generals ENGINE
+OUT windows exe=VC6 host=windows`, which now notes the pairs asked): the VC6
+host refused alpha's own executable CRC (7F80442F, this tree's), alpha asked
+again as the CD's with this INI CRC (FCD27C0E/98FA8CC7), was let in, told
+the game it runs Linux; in sync to frame 1977; the VC6 client's 4 lobby
+messages carry up to 263 nonzero bytes past their fields, the native
+client's 12 none. PASS.
+
+**H. Results** at 1cdf0e5e6 (the matrices), edb7c8c21 (the one test run
+again), 0 skips in every tree (trees with batch 51's options, the default
+tree with the foundation tests only):
+- `ctest_matrix.sh -j 4`: -O2 with `--long` 324 of 324 (94 min); the
+  default tree 112 of 112; Clang ASan/UBSan 298 of 299 (82 min): the one
+  failure was `native_ini_retail_crc` itself passing (52 checks, 0 failed)
+  while its failure pattern "FAIL" matched the engine log's "ASSERTION
+  FAILURE" lines (the reader's own tab and full-buffer assertions, 1110 of
+  them, which the test meets on purpose). Fixed in edb7c8c21 (the pattern
+  is "FAIL " and "FAILED"); the test alone then passes in all three trees
+  (the matrix was not run again for that one property). One test more than
+  52b in each tree: `native_ini_retail_crc`. Under ASan `builds` passes in
+  both games (Zero Hour 286 s, Generals 308 s).
+- `builds` alone before the matrices (-O2): both pass, Zero Hour 257 s,
+  Generals 280 s (about 40 s longer each than 52b's: the new cases);
+  `native_ini_retail_crc` 1 s (52 checks; 400 random files loaded, 100000
+  in memory, about 826000 lines).
+- Windows text (`windows_epp_upstream.py pair`, fresh MinGW i686 trees of
+  the branch and of a `git archive` of 20b090624, dependencies fetched into
+  each tree): release 2014 of 2014 the same; debug 2012 the same and
+  Path.cpp in both games by `__LINE__` (656 vs 655), as expected.
+
+**Not done, not shown**
+- A real retail Generals 1.08 or Steam/EA app executable against a native
+  client: by wire and by the VC6 build only (as 52b).
+- The duplicate cases are timed from outside: on another machine (another
+  frame rate) the 150/180 ms duplicates may fall after the retry left (then
+  the "answers nothing" check does not apply, it is skipped, not failed); the
+  at-once case adapts to the measured reaction.
+- A guest that leaves the lobby during the 5 s wait (F, `refused-kept`).
+- The host side still accepts Steam's or the EA app's executable CRC with
+  this source's INI CRC in Generals (a pair B says no build has): harmless,
+  left as it was.
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
@@ -5814,7 +6001,7 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-27, after batch 52b)
+## State of the port (2026-12-27, after batch 52c)
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
@@ -5845,7 +6032,15 @@ to upstream, never run on hosted CI.
   Generals retail 1.08's INI CRC is accepted too (this source computes
   another since upstream's #2143). An unknown executable is let in with a
   stronger warning by a Zero Hour host, refused by a Generals host, as
-  their Windows hosts do ("Batch 52b", A-E).
+  their Windows hosts do ("Batch 52b", A-E). A native guest refused by a
+  Windows host asks again as each Windows build (Generals: the CD's with
+  this INI CRC, then each build with retail's), takes a late accept of its
+  last request, and shows a refusal by every build at the join's 5 s time
+  limit ("Batch 52c", A-B). **Risk:** all six retail Generals 1.08
+  recordings (and the ten Zero Hour 1.04 ones) go out of sync with this
+  source, natively and in its VC6 build alike, cause open: a game with a
+  real retail executable may part mid-game, and the lobby's warning is the
+  only guard ("Batch 52c", E).
 - Saves: native saves carry the original blocks plus a native block (version
   12) and a marker; Windows saves load natively, and VC6 loads native saves
   as Windows saves (batch 46 on; 51d/51e for the detection of damage).
@@ -5891,7 +6086,10 @@ not the retail executables.
 - A native Zero Hour LAN host refuses other INI data, where a Windows host
   lets everyone in (an unknown executable gets a warning); a native client
   marks its join messages in their unused tail and zeroes the rest of every
-  lobby message, where Windows sends stack bytes (batches 52, 52b).
+  lobby message, where Windows sends stack bytes (batches 52, 52b). A
+  native guest refused for its CRCs by a Windows host asks again as the
+  Windows builds and, refused by all, says so about 5 s after its last
+  request; a Windows guest says so at once (52c).
 - `WideChar` is 4 bytes natively and crosses files and the wire as UTF-16
   (`WideCharWire.h`); INI integers of 2^32 or more are refused natively.
 - Debug-only: Windows units' `__LINE__` in the debug tree differs at
@@ -5939,7 +6137,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   INI CRC is shown equal on the Steam data, the join tested by wire only
   ("Batch 52b", not done). A Steam update changes the Steam values ("Batch
   52b", C, says how to take them again). Upstream's #2143 INI CRC change
-  (NET-11) needs a person to report it.
+  (NET-11) needs a person to report it. A game against a retail executable
+  may go out of sync (the recordings' mismatches below; "Batch 52c", E).
 - The recordings' own mismatches (beyond the VC6 build): need the retail
   executable or Windows' msvcrt.dll ("Suggested next steps", 2).
 - A real Windows machine: the v4 stand-in address and the VC6 area limit
@@ -5973,8 +6172,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
   `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
   Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
-  with `--long` about 90 min, ASan about 75 min at -j 4. At batch 52b's tip: -O2
-  `--long` 323 tests, ASan 298, default 111. Assertion counts
+  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 52c's tip: -O2
+  `--long` 324 tests, ASan 299, default 112. Assertion counts
   (`--allow-assertion`) are checked only in builds with assertions (ASan,
   default), so run a changed retail test in the ASan tree too. Give a
   backgrounded matrix a long enough time limit; a stopped run counts for

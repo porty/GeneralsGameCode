@@ -5486,7 +5486,8 @@ not the retail executables.
 
 **Upstream bugs found** (in Windows builds too; none reported yet. Upstream's
 `AI_POLICY.md` bars autonomous agents from pull requests and from comments in
-issues: a person has to report them)
+issues: a person has to report them). The maintained list, each entry checked
+against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
 - Saves: a particle system waiting for its slave makes a save no load
   accepts; the loaded train's car ring (endless `getPulled`); the endless
   draw of a halted game (batch 48b, "Batch 48b"'s list and 48's bug 3); the

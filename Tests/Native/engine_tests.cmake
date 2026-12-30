@@ -226,6 +226,13 @@ rts_native_engine_test(native_guard_mode_xfer_test)
 add_test(NAME native_guard_mode_xfer COMMAND native_guard_mode_xfer_test)
 set_tests_properties(native_guard_mode_xfer PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 
+# Which unit boards which transport (PartitionSolver): VC6's order of equal
+# sizes, not this C++ library's (batch 53c; native shadow partitionsolver-*).
+add_executable(native_partition_solver_test partition_solver.cpp)
+rts_native_engine_test(native_partition_solver_test)
+add_test(NAME native_partition_solver COMMAND native_partition_solver_test)
+set_tests_properties(native_partition_solver PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+
 # The save game's file (NativeFileReplace.cpp; batches 48b, 48c): written beside the save
 # and renamed over it, whatever is at that name already.
 add_executable(native_save_file_test save_file.cpp)
@@ -267,6 +274,11 @@ if(TARGET native_engine_generals)
  target_link_libraries(native_guard_mode_xfer_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
  add_test(NAME native_guard_mode_xfer_generals COMMAND native_guard_mode_xfer_generals_test)
  set_tests_properties(native_guard_mode_xfer_generals PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+ add_executable(native_partition_solver_generals_test partition_solver.cpp)
+ rts_native_like_gameengine(native_partition_solver_generals_test g_gameengine)
+ target_link_libraries(native_partition_solver_generals_test PRIVATE native_headless_startup_generals native_engine_generals)
+ add_test(NAME native_partition_solver_generals COMMAND native_partition_solver_generals_test)
+ set_tests_properties(native_partition_solver_generals PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
  add_executable(native_save_file_generals_test save_file.cpp)
  rts_native_like_gameengine(native_save_file_generals_test g_gameengine)
  target_link_libraries(native_save_file_generals_test PRIVATE native_headless_startup_generals native_engine_generals)

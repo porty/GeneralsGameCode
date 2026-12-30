@@ -271,6 +271,16 @@ target_link_libraries(native_vc6_trig_callers_test PRIVATE core_wwmath core_wwli
 add_test(NAME native_vc6_trig_callers COMMAND native_vc6_trig_callers_test)
 set_tests_properties(native_vc6_trig_callers PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 
+# VC6's std::sort (STLport 4.5.3's; batch 53c), whose order of equal elements the
+# simulation takes on every platform, and no use of the C++ library's own.
+add_executable(native_vc6_sort_test vc6_sort.cpp)
+target_include_directories(native_vc6_sort_test PRIVATE ../../Core/Libraries/Source/Lib/Include)
+add_test(NAME native_vc6_sort COMMAND native_vc6_sort_test)
+set_tests_properties(native_vc6_sort PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+add_test(NAME native_no_library_order COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/library_order.py ${CMAKE_BINARY_DIR})
+add_test(NAME native_no_library_order_self_test COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/library_order.py --self-test)
+set_tests_properties(native_no_library_order native_no_library_order_self_test PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "library_order: FAIL")
+
 # Aggregate target for CI: every executable defined by the native test tree.
 set(native_test_targets)
 foreach(dir ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../Memory ${CMAKE_CURRENT_SOURCE_DIR}/../LZHL)

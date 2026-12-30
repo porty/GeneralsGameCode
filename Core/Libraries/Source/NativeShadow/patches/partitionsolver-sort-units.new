@@ -1,0 +1,1 @@
+	rts_vc6_stl::sortAll(m_data, greater_than); // native shadow (batch 53c): units of one size in the order VC6's STLport leaves them, the same with every C++ library

@@ -141,6 +141,8 @@
 #   GameEngine/.../INI/INI.cpp, Generals' Common/GameEngine.cpp  the INI CRC
 #                       retail Generals 1.08 computes, beside this one's
 #                       (batch 52b)
+#   <game>/.../Common/PartitionSolver.cpp  equal elements sorted as VC6's STLport
+#                       leaves them, not as this C++ library does (batch 53c)
 # Keyed on the build (not _WIN32): a 64-bit Windows build, if one is ever
 # configured (none is: cmake/mingw.cmake refuses x86_64), would not get them.
 
@@ -782,6 +784,14 @@ foreach(game zh generals)
   rts_shadow_patch(generals_common GameEngine.cpp 1 gameengine-ini-retail-begin)
   rts_shadow_patch(generals_common GameEngine.cpp 1 gameengine-ini-retail-end)
  endif()
+ # Batch 53c: scripts that load a team into transports sort units and transports
+ # by size with std::sort, which leaves 17 and more of equal sizes in an order
+ # each C++ library chooses for itself (libstdc++, libc++ and VC6's STLport all
+ # differ): which unit boards which transport. STLport's order everywhere
+ # (Lib/VC6Sort.h; native_vc6_sort, native_partition_solver_*).
+ rts_shadow_patch(${game}_common PartitionSolver.cpp 1 partitionsolver-include)
+ rts_shadow_patch(${game}_common PartitionSolver.cpp 1 partitionsolver-sort-units)
+ rts_shadow_patch(${game}_common PartitionSolver.cpp 1 partitionsolver-sort-spaces)
  rts_shadow_dir(${game}_specialpower "${rts_shadow_game}/Source/GameLogic/Object/SpecialPower" "${rts_shadow_root}/${game}/GameLogicSpecialPower")
  rts_shadow_patch(${game}_specialpower SpecialPowerModule.cpp 1 specialpower-load-timer)
  rts_shadow_dir(${game}_upgrade "${rts_shadow_game}/Source/GameLogic/Object/Upgrade" "${rts_shadow_root}/${game}/GameLogicUpgrade")

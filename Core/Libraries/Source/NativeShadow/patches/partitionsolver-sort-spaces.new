@@ -1,0 +1,1 @@
+	rts_vc6_stl::sortAll(m_spacesForData, greater_than); // native shadow (batch 53c): as above

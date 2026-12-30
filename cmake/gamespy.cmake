@@ -18,3 +18,11 @@ if(GAMESPY_INTERFACE_DEFINITIONS)
     list(REMOVE_ITEM GAMESPY_INTERFACE_DEFINITIONS GSI_WINSOCK2)
     set_target_properties(gamespy PROPERTIES INTERFACE_COMPILE_DEFINITIONS "${GAMESPY_INTERFACE_DEFINITIONS}")
 endif()
+
+# GameSpy's debug output names macOS _MACOSX, which nothing sets there: its last branch, for no known
+# platform, does not compile (debug builds only). For that file alone: the headers' _MACOSX parts are
+# not looked at by the game's own code.
+if(APPLE)
+    set_source_files_properties("${gamespy_SOURCE_DIR}/src/common/gsdebug.c" TARGET_DIRECTORY gscommon
+        PROPERTIES COMPILE_DEFINITIONS _MACOSX)
+endif()

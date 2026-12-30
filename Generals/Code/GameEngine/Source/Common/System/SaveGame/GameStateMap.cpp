@@ -462,9 +462,9 @@ void GameStateMap::clearScratchPadMaps()
 {
 
 #ifndef _WIN32
-	// Natively through the local file system; the working directory is left alone.
-	FilenameList mapFiles;
-	TheLocalFileSystem->getFileListInDirectory( AsciiString::TheEmptyString, TheGameState->getSaveDirectory(), "*.map", mapFiles, FALSE );
+	// Natively through the local file system (no working directory), without TheGameState: it is gone before this object's destructor.
+	FilenameList mapFiles; AsciiString saveDirectory = TheGlobalData->getPath_UserData(); saveDirectory.concat( "Save\\" );
+	TheLocalFileSystem->getFileListInDirectory( AsciiString::TheEmptyString, saveDirectory, "*.map", mapFiles, FALSE );
 	for( FilenameList::const_iterator it = mapFiles.begin(); it != mapFiles.end(); ++it )
 		DeleteFile( it->str() );
 #else

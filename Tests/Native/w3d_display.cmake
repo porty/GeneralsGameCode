@@ -569,9 +569,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # Data/w3d_campaign_${game}.lsan.expect: the count and bytes LeakSanitizer
   # reports for each suppression; batch 39b, the review: a further leak of
   # the same kind cannot hide behind them). Builds without LeakSanitizer
-  # report nothing and expect nothing.
+  # report nothing and expect nothing (macOS' AddressSanitizer has none).
   set(rts_lsan_expect_args "")
-  if(RTS_BUILD_OPTION_ASAN)
+  if(RTS_BUILD_OPTION_ASAN AND NOT APPLE)
    set(rts_lsan_expect_args ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_campaign_${game}.lsan.expect ${CMAKE_CURRENT_SOURCE_DIR}/Data/w3d_match.lsan.supp)
   else()
    set(rts_lsan_expect_args none none)

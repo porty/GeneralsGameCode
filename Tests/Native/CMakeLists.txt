@@ -61,9 +61,14 @@ set_tests_properties(native_client_launcher PROPERTIES TIMEOUT 120 SKIP_RETURN_C
 add_executable(native_crc_oracle tools/crc_oracle.c)
 # Its modes (Tests/Native/crc_oracle_test.sh) on the stream the self-test
 # leaves in the build tree, LeakSanitizer on in the sanitizer trees.
+# (macOS' AddressSanitizer has none and refuses detect_leaks=1; batch 53.)
+set(rts_detect_leaks "detect_leaks=1")
+if(APPLE)
+ set(rts_detect_leaks "detect_leaks=0")
+endif()
 add_test(NAME native_crc_oracle
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/crc_oracle_test.sh $<TARGET_FILE:native_crc_oracle> ${CMAKE_CURRENT_BINARY_DIR}/crc_oracle)
-set_tests_properties(native_crc_oracle PROPERTIES TIMEOUT 60 ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1"
+set_tests_properties(native_crc_oracle PROPERTIES TIMEOUT 60 ENVIRONMENT "ASAN_OPTIONS=${rts_detect_leaks}"
  FAIL_REGULAR_EXPRESSION "crc_oracle_test: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 # miles_lengths.sh's isolation (Tests/Native/Reference/miles_lengths/
 # miles_lengths_test.sh): fake bwraps refused before anything runs, HOME kept

@@ -1198,6 +1198,11 @@ int checkDetailSweep(const char *list)
 	if (cpus.empty() || !TheGameLODManager)
 		return s_failures;
 	const char *const gpu = "NVIDIA GeForce RTX 3090/PCIe/SSE2";
+#if defined(__APPLE__)
+	const char *const software = "llvmpipe, the tests' stand-in";	// (batch 53: the renderer there is a GPU)
+#else
+	const char *const software = nullptr;	// the tests' own renderer, llvmpipe
+#endif
 	// The clocks cpudetect might measure: none (arm64), low TSC rates, the
 	// host's own (-1: cpudetect's measurement left in place).
 	const Int clocks[] = { 0, 400, 800, 1200, 1315, 2400, -1 };
@@ -1223,7 +1228,7 @@ int checkDetailSweep(const char *list)
 			for (const Int clock : clocks)
 			{
 				rtsNativeLodTestClock(clock);
-				d3d8shim::setTestAdapterRenderer(hardware ? gpu : nullptr);
+				d3d8shim::setTestAdapterRenderer(hardware ? gpu : software);
 				CpuType type = XX;
 				Int freq = -1;
 				testMinimumRequirements(nullptr, &type, &freq, nullptr, nullptr, nullptr, nullptr);

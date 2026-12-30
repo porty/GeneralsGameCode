@@ -472,7 +472,7 @@ add_test(NAME native_retail_zh_crc_words_2v2
   ${CMAKE_CURRENT_BINARY_DIR}/retail_zh_crc_words_2v2 ${CMAKE_CURRENT_SOURCE_DIR}/../../GeneralsReplays/GeneralsZH/1.04
   00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep)
 set_tests_properties(native_retail_zh_crc_words_2v2 PROPERTIES
- TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "retail" ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1"
+ TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "retail" ENVIRONMENT "ASAN_OPTIONS=${rts_detect_leaks}"
  FAIL_REGULAR_EXPRESSION "retail_crc_words.sh: FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 
 # Vanilla Generals (RTS_BUILD_GENERALS): the same device layer and driver over

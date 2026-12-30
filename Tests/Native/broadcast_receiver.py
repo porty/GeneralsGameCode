@@ -82,17 +82,18 @@ def main(exe):
     check(lobby.opened, ['open', index, '0a4d00ff'], "macOS's receiver: its interface and network")
     everything()
     check(lobby.heard(), ['all-1', 'own', 'net-1', 'all-2', '.'], "macOS's receiver: its own network's broadcasts, in order")
-    # The interface goes away with the lobby open: its index stays the receiver's, and nothing of the other network is heard.
+    # The interface goes down with the lobby open: its index stays the receiver's, and nothing of the other network is
+    # heard. The same for a lobby opened meanwhile (the address is still there); both hear their network once it is back.
     us.cable(False)
     ip('link', 'set', 'eth0', 'down', fd=us.fd)
     send('other-net', '255.255.255.255', 'eth1')
     check(lobby.heard(), ['.'], "macOS's receiver: its interface down, nothing of the other network")
-    late = Receiver(us, exe, 'wildcard', '10.77.0.1')
-    check(late.opened, ['closed', 'ENETDOWN'], "macOS's receiver: none is opened on an interface that is down")
-    late.close()
-    late = Receiver(us, exe, 'kernel', '10.77.0.1')
-    check(late.opened, ['closed', 'ENETDOWN'], "Linux's receiver: the same")
-    late.close()
+    late = {kind: Receiver(us, exe, kind, '10.77.0.1') for kind in ('wildcard', 'kernel')}
+    check(late['wildcard'].opened, ['open', index, '0a4d00ff'], "macOS's receiver opened with the interface down: the same interface")
+    check(late['kernel'].opened, ['open', '0', '00000000'], "Linux's receiver opened then")
+    send('other-net', '255.255.255.255', 'eth1')
+    for kind, receiver in late.items():
+        check(receiver.heard(), ['.'], '%s: nothing of the other network' % kind)
     ip('link', 'set', 'eth0', 'up', fd=us.fd)
     us.cable(True)
     for _ in range(50):     # (the bridge's port forwards again)
@@ -101,7 +102,15 @@ def main(exe):
             break
     else:
         check('silence', 'back', "macOS's receiver: hears its network again")
+    for kind, receiver in late.items():
+        check(set(receiver.heard()), {'back', '.'}, '%s opened with the interface down: hears its network again' % kind)
+        receiver.close()
     lobby.close()
+    # An address that is gone: no receiver, rather than one for every network.
+    for kind in ('wildcard', 'kernel'):
+        lobby = Receiver(us, exe, kind, '10.77.0.9')
+        check(lobby.opened, ['closed', 'ENETDOWN'], '%s: no interface has the address: none is opened' % kind)
+        lobby.close()
 
     lobby = Receiver(us, exe, 'kernel', '10.77.0.1')
     check(lobby.opened, ['open', '0', '00000000'], "Linux's receiver: the kernel filters")

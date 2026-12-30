@@ -28,7 +28,7 @@ struct BroadcastReceiver
 /// what is sent to that address, so the LAN lobby needs this second one.
 /// Other sockets may bind the same (another game, another instance): each
 /// gets every broadcast. Not for sending. Non-blocking; fd -1: none (errno;
-/// ENETDOWN: IP is on no interface that is up).
+/// ENETDOWN: no interface has the address IP).
 /// OWN is the socket bound to IP itself: the datagrams of both are stamped with
 /// the time of their arrival, for receiveFirst.
 /// Linux: bound to 255.255.255.255 and the interface, the kernel's filter. Elsewhere openWildcardReceiver.

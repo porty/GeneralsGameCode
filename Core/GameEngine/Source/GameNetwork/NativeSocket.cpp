@@ -35,7 +35,8 @@ struct Interface
 	unsigned flags = 0;	///< IFF_...
 };
 
-std::vector<Interface> interfaces()
+/// The interfaces with an IPv4 address; CONNECTED: those that are up and connected.
+std::vector<Interface> interfaces(bool connected)
 {
 	std::vector<Interface> out;
 	ifaddrs *list = nullptr;
@@ -45,7 +46,7 @@ std::vector<Interface> interfaces()
 	{
 		// (Running: a cable or a peer. WinSock lists no disconnected adapter;
 		// a container bridge without containers would otherwise be offered.)
-		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING))
+		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (connected && (i->ifa_flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING)))
 			continue;
 		sockaddr_in address = {}, mask = {};
 		memcpy(&address, i->ifa_addr, sizeof(address));
@@ -57,10 +58,11 @@ std::vector<Interface> interfaces()
 	return out;
 }
 
-/// The interface whose address IP is (the loopback's network: any of 127/8); no name: none that is up.
+/// The interface whose address IP is (the loopback's network: any of 127/8); no name: none. One without its
+/// cable too: it keeps its address, and a lobby on it hears its network once the cable is back.
 Interface interfaceOf(uint32_t ip)
 {
-	const std::vector<Interface> all = interfaces();
+	const std::vector<Interface> all = interfaces(false);
 	for (const Interface &i : all)
 		if (i.address == ip)
 			return i;
@@ -284,8 +286,8 @@ namespace
 BroadcastReceiver openReceiver(int own, uint32_t ip, uint16_t port, bool wildcard)
 {
 	// The network IP is on, now: what the receiver hears is held to it from here on, whatever becomes of the
-	// interface. None (the interface went down since the address was chosen): no receiver, rather than one that
-	// hears every network's games (batch 53c).
+	// interface. None (the address went since it was chosen): no receiver, rather than one that hears every
+	// network's games (batch 53c).
 	BroadcastReceiver receiver;
 	const Interface device = interfaceOf(ip);
 	const unsigned index = device.name.empty() ? 0 : if_nametoindex(device.name.c_str());
@@ -359,7 +361,7 @@ BroadcastReceiver openWildcardReceiver(int own, uint32_t ip, uint16_t port)
 std::vector<uint32_t> localAddresses()
 {
 	std::vector<uint32_t> out;
-	for (const Interface &i : interfaces())
+	for (const Interface &i : interfaces(true))
 		if (!(i.flags & IFF_LOOPBACK) && std::find(out.begin(), out.end(), i.address) == out.end())
 			out.push_back(i.address);
 	if (out.empty())

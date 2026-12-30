@@ -1,0 +1,23 @@
+a * fsin(t)    2 of 2000000000 floats apart from the x87 at 24 bits
+    a=0x1.cb8ee4p-7 t=-0x1.fbf84ep-1: x87 bc405e87, VC6Trig bc405e86
+    a=-0x1.bac07ep+2 t=0x1.b45dc2p-1: x87 c0a6a5d5, VC6Trig c0a6a5d6
+a * fcos(t)    1 of 2000000000 floats apart from the x87 at 24 bits
+    a=0x1.9e9fp-4 t=-0x1.103bbep+1: x87 bd5ad7f3, VC6Trig bd5ad7f2
+a + fsin(t)    11 of 2000000000 floats apart from the x87 at 24 bits
+    a=-0x1.b89d14p-2 t=-0x1.4f0654p+0: x87 bfb2b47d, VC6Trig bfb2b47e
+    a=0x1.3c5658p+2 t=-0x1.4f0654p+0: x87 407e85eb, VC6Trig 407e85ea
+    a=-0x1.05d0cp-3 t=-0x1.a27364p+1: x87 ba25830d, VC6Trig ba25830e
+    a=0x1.6273a2p+4 t=0x1.2e32e6p+1: x87 41b6db19, VC6Trig 41b6db1a
+    a=0x1.7e8578p-2 t=-0x1.880a8ap-2: x87 b74bbb73, VC6Trig b74bbb72
+    a=-0x1.aed826p+1 t=-0x1.2e32e6p+1: x87 c0823b2b, VC6Trig c0823b2c
+1 - fcos(t)    27300 of 2000000000 floats apart from the x87 at 24 bits
+    a=0x1.9bbc0ap+2 t=-0x1.82de04p-17: x87 2e922891, VC6Trig 2e922890
+    a=0x1.b5ce5ap+4 t=0x1.1cb43cp-16: x87 2f1e5032, VC6Trig 2f1e5030
+    a=0x1.dd39c6p+9 t=-0x1.4b9864p-14: x87 3156c1b7, VC6Trig 3156c1b6
+    a=0x1.f58584p+5 t=-0x1.ea23ccp-17: x87 2eea9b43, VC6Trig 2eea9b40
+    a=-0x1.94333cp+1 t=0x1.98af84p-16: x87 2fa31bfb, VC6Trig 2fa31bfc
+    a=0x1.d65488p+8 t=-0x1.0ae162p-15: x87 300b1c93, VC6Trig 300b1c94
+
+real	0m50.944s
+user	6m45.088s
+sys	0m0.059s

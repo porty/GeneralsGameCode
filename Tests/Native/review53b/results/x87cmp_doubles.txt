@@ -1,0 +1,58 @@
+-- doubles: any exponent -40..62
+fsin                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.792 at (-0x1.0bb07787e15bcp+58, 0x0p+0)
+fcos                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.794 at (-0x1.4e87cce95f064p+34, 0x0p+0)
+fptan                  n=800000000 floats apart=2 nan-ness apart=0 nan sign apart=0 >1ulp=8676283 >2ulp=0 worst=1.937 at (0x1.b85ff22002236p+49, 0x0p+0)
+    example (-0x1.031572e283497p+34, 0x0p+0) = (-17386818442.051357, 0)
+    example (0x1.005e95d128952p+21, 0x0p+0) = (2100178.7271281863, 0)
+-- doubles: about k*pi/2, k<2^20
+fsin                   n=800000000 floats apart=2828269 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=1.000 at (0x1.01ce94166356bp+19, 0x0p+0)
+    example (-0x1.59f6359445388p+17, 0x0p+0) = (-177132.41858735331, 0)
+    example (0x1.3de307dbfbb04p+19, 0x0p+0) = (651032.24560341286, 0)
+    example (-0x1.1a59c386adeadp+13, 0x0p+0) = (-9035.2204717242512, 0)
+    example (-0x1.200852385ad45p+18, 0x0p+0) = (-294945.28468962415, 0)
+    example (-0x1.9c55835e7e839p+18, 0x0p+0) = (-422230.05264246796, 0)
+    example (0x1.5084c0f58bdadp+16, 0x0p+0) = (86148.753746739312, 0)
+    example (0x1.c8a2a9a2c7b05p+19, 0x0p+0) = (935189.30112060963, 0)
+    example (0x1.7bdcdbe75f6e9p+16, 0x0p+0) = (97244.858999218457, 0)
+fcos                   n=800000000 floats apart=590706 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=1.000 at (-0x1.bd60a4e264b67p+18, 0x0p+0)
+    example (-0x1.bd60a4e264b67p+18, 0x0p+0) = (-456066.57631795708, 0)
+    example (-0x1.738adbf339dcap+13, 0x0p+0) = (-11889.357397510572, 0)
+    example (0x1.70d7b573ac89cp+12, 0x0p+0) = (5901.4817997684258, 0)
+    example (0x1.28af24dcbccc7p+11, 0x0p+0) = (2373.4732497870896, 0)
+    example (-0x1.f04601c4ee368p+12, 0x0p+0) = (-7940.3754319482032, 0)
+    example (0x1.fbf4cd9919e78p+11, 0x0p+0) = (4063.6500974183982, 0)
+    example (-0x1.4c233485fb787p+15, 0x0p+0) = (-42513.602584703876, 0)
+    example (0x1.2644400fc1bd8p+15, 0x0p+0) = (37666.125120214827, 0)
+fptan                  n=800000000 floats apart=91058 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.503 at (-0x1.5e14b45a4bc8bp+20, 0x0p+0)
+    example (-0x1.1735841c2564dp+20, 0x0p+0) = (-1143640.256871599, 0)
+    example (-0x1.6bd5f061e2f4fp+20, 0x0p+0) = (-1490271.0238980835, 0)
+    example (-0x1.4bd4aa549423ap+20, 0x0p+0) = (-1359178.645649089, 0)
+    example (0x1.44c31ba4e0f68p+20, 0x0p+0) = (1330225.7277536038, 0)
+    example (0x1.d9fcdfe935c24p+19, 0x0p+0) = (970726.997218017, 0)
+    example (0x1.82cf001ce9464p+19, 0x0p+0) = (792184.00352920266, 0)
+    example (0x1.2f8e6f95c770dp+20, 0x0p+0) = (1243366.9740671546, 0)
+    example (0x1.087b9ad8c5727p+20, 0x0p+0) = (1083321.6779226752, 0)
+-- doubles: about k*pi/2, k<2^52
+fsin                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.798 at (0x1.de34ac892965ap+50, 0x0p+0)
+fcos                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.796 at (-0x1.de2a24a8bde6dp+50, 0x0p+0)
+fptan                  n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=20693368 >2ulp=0 worst=1.958 at (0x1.44eec1cd981dap+52, 0x0p+0)
+-- doubles: |x| < 8
+fsin                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.795 at (0x1.a4445851fcef8p-1, 0x0p+0)
+fcos                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.864 at (0x1.fa3d7231a75bdp+2, 0x0p+0)
+fptan                  n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=20901213 >2ulp=0 worst=1.947 at (0x1.62f1a76592306p+2, 0x0p+0)
+-- doubles: 2^20..2^63
+fsin                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.793 at (-0x1.55280df9087c8p+41, 0x0p+0)
+fcos                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.792 at (0x1.a829240f5451cp+6, 0x0p+0)
+fptan                  n=800000000 floats apart=2 nan-ness apart=0 nan sign apart=0 >1ulp=19689634 >2ulp=0 worst=1.940 at (-0x1.e3e85c9e68c03p+40, 0x0p+0)
+    example (0x1.92a12503231d4p-8, 0x0p+0) = (0.0061436381685208881, 0)
+    example (0x1.6070551e23829p+12, 0x0p+0) = (5639.0207806956396, 0)
+-- doubles: about (k+1/2)*pi/2
+fsin                   n=800000000 floats apart=1 nan-ness apart=0 nan sign apart=0 >1ulp=1 >2ulp=0 worst=1.191 at (-0x1.6e2f76423876ap+23, 0x0p+0)
+    example (-0x1.6e2f76423876ap+23, 0x0p+0) = (-11999163.129337031, 0)
+fcos                   n=800000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.802 at (0x1.d7c73d9f54c41p+20, 0x0p+0)
+fptan                  n=800000000 floats apart=1 nan-ness apart=0 nan sign apart=0 >1ulp=36525610 >2ulp=0 worst=1.986 at (-0x1.40d668ab0944cp+24, 0x0p+0)
+    example (0x1.3519908049f2cp+22, 0x0p+0) = (5064292.1252820902, 0)
+
+real	3m21.423s
+user	26m42.363s
+sys	0m0.102s

@@ -1,0 +1,15 @@
+fsin |x|<2^20          n=2466250752 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.861 at (0x1.33333p+13, 0x0p+0)
+fsin 2^20..2^63        n=721420288 floats apart=2 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.794 at (0x1.28d126p+47, 0x0p+0)
+    example (0x1.7b855ep+59, 0x0p+0) = (8.5460523957406925e+17, 0)
+    example (-0x1.7b855ep+59, 0x0p+0) = (-8.5460523957406925e+17, 0)
+fsin >=2^63, inf, NaN  n=1107296256 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.000 at (0x0p+0, 0x0p+0)
+fcos |x|<2^20          n=2466250752 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.804 at (0x1.442c78p+10, 0x0p+0)
+fcos 2^20..2^63        n=721420288 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.945 at (0x1.1f89fcp+50, 0x0p+0)
+fcos >=2^63, inf, NaN  n=1107296256 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.000 at (0x0p+0, 0x0p+0)
+fptan |x|<2^20         n=2466250752 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=18658786 >2ulp=0 worst=1.929 at (0x1.769fd4p+8, 0x0p+0)
+fptan 2^20..2^63       n=721420288 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=18822920 >2ulp=0 worst=1.927 at (0x1.b455e8p+44, 0x0p+0)
+fptan (none)           n=0 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.000 at (0x0p+0, 0x0p+0)
+
+real	1m40.354s
+user	13m8.722s
+sys	0m0.251s

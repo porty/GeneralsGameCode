@@ -1,0 +1,21 @@
+any two floats         n=1984407639 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.994 at (-0x1.81d3fp+56, -0x1.08dad4p+40)
+exponents within 3     n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.972 at (0x1.be22a8p-7, -0x1.da623ep-5)
+at the interval limits n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.733 at (-0x1.2bfe78p-1, 0x1.56d9b2p+0)
+multiples of 1/8 below 4096 n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.722 at (0x1.6254p+11, 0x1.2c48p+11)
+float(sin), float(cos) of a float n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.691 at (-0x1.9645b4p-2, 0x1.d5fa7ap-1)
+tiny quotient (float denormal result) n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.500 at (-0x1.442afep-96, 0x1.1f8edp+68)
+doubles, any           n=1998047003 floats apart=0 nan-ness apart=1340 nan sign apart=0 >1ulp=2807485 >2ulp=6717 worst=354.626 at (0x0.00d06f7d7a27ap-1022, 0x1.711dfbe10acb4p-619)
+    example (-0x1.10067a3c0adccp+1022, -0x1.12ce85a169735p+1023) = (-4.7755665926238123e+307, -9.6487922991145612e+307)
+    example (-0x1.af5e724ae11b4p+1023, 0x1.4cf25fe33240dp+1023) = (-1.5145878255619501e+308, 1.1690158844122077e+308)
+    example (-0x1.bba750931381ap+1023, -0x1.1f39c18a33efcp+1023) = (-1.5577206695974997e+308, -1.0084834106168505e+308)
+    example (0x1.74d0715a5ed19p+1023, 0x1.88f0de3448115p+1022) = (1.3089952757504308e+308, 6.8983119275360045e+307)
+    example (0x1.965364c03189bp+1022, 0x1.664702f12d05ep+1023) = (7.1332912327236623e+307, 1.2579546912881326e+308)
+    example (0x1.4b484692f7d7cp+1022, -0x1.7503dedfd9ab4p+1023) = (5.8158590305155559e+307, -1.3097006242256512e+308)
+    example (-0x1.12d4ae45a308ep+1023, 0x1.5b03150f1d2d1p+1023) = (-9.6496369915853736e+307, 1.2184007073752925e+308)
+    example (0x1.7fb46663cfd65p+1022, -0x1.5c4e709687bccp+1023) = (6.7361648657804616e+307, -1.2229453787461638e+308)
+doubles, exponents within 3 n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=1600409 >2ulp=0 worst=1.496 at (-0x1.02a32b309d854p-3, 0x1.fd4ed5a041994p-2)
+a float and a double   n=2000000000 floats apart=0 nan-ness apart=0 nan sign apart=0 >1ulp=0 >2ulp=0 worst=0.751 at (-0x1.6018c9753ea21p-1, 0x1p+0)
+
+real	2m51.315s
+user	22m32.484s
+sys	0m0.285s

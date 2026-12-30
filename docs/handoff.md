@@ -5601,16 +5601,148 @@ tree with the foundation tests only):
 - The host side still accepts Steam's or the EA app's executable CRC with
   this source's INI CRC in Generals (a pair B says no build has): harmless,
   left as it was.
+## Batch 53: macOS arm64 (2026-12-31)
+
+Branch `t3/macos-arm64-port` from `port/64bit-review-fixes` at fcf5c26d5.
+The first build on a Mac, and the first run on a real arm64 machine: an
+Apple M3 Pro (11 cores, 36 GB), macOS 15.8.3, Apple clang 17.0.0
+(clang-1700.4.4.1), the retail games read from `~/Games`. Homebrew: cmake
+4.5.1, ninja 1.13.2, sdl3 3.4.22, openal-soft 1.25.2 (the only package
+installed for this), mpg123 1.33.7, ffmpeg 9.1.
+
+**A. The key check: the 16 Windows replays give VC6's CRCs.**
+`native_retail_{zh,generals}_windows_replays` pass at -O2, all 7849 checks
+equal to the pins, on real arm64 hardware, compiled by Apple Clang, with
+Apple's libm. The simulation does reach the system's libm: the float math
+goes through the C library's double functions rounded to float
+(`RTS_VC6_EMULATION`), so an Apple libm result that differs from glibc's in
+a double's last place shows only where the rounding to float falls the other
+way. In these 16 replays it never does; nothing proves that it cannot in
+another game. No pin or reference value was changed.
+
+**B. The build.** Presets `macos-arm64-release` (-O2, both games, SDL3,
+OpenAL Soft, OpenGL, FFmpeg) and `macos-arm64-asan` (Apple's ASan and UBSan,
+assertions; no LeakSanitizer there). Needed: Apple's linker has no
+`--start-group`, `--wrap` or version script (`w3d_display.cmake`,
+`engine_tests.cmake`: the tests that wrap a call define it themselves;
+`native_client_{zh,generals}_exports`, about ELF, are not registered); no
+`pthread_barrier` (one in the test); a forward-compatible GL context; C++20 for the
+tests with libc++; GameSpy's `gsdebug.c` in debug builds (`cmake/gamespy.cmake`).
+
+**C. Port bugs found and fixed**
+1. `gimex.h` (EAC's compression headers) took `__APPLE__` for a big-endian
+   PowerPC: sizes of RefPack, BTree and Huffman data were read and written
+   byte-swapped. The first compressed file crashed; a transferred map would
+   have been unreadable on another machine.
+2. `base64.cpp` asked `#ifdef BIG_ENDIAN`, which the C libraries define as a
+   value on every machine: it encoded as on a big-endian one. By reading
+   glibc's headers the same on Linux; only WWLib's `ini.cpp` uses it. New
+   check in `native_wwlib_64bit` (**to be run on Linux**).
+3. Generals' `GameStateMap` destructor used `TheGameState` after it was
+   deleted (Zero Hour's was fixed in an early batch); found by Apple's
+   UBSan. Why the Linux Clang tree never reported it was not looked into.
+4. `NativeSocket.cpp`: Darwin's `MSG_PEEK` leaves a socket's pending error
+   in place, so an ICMP error came back at every look; the broadcast
+   receiver is held to its network by `IP_BOUND_IF` (Linux:
+   `SO_BINDTODEVICE`). Only run on loopback.
+5. `FatalSignal.cpp`: the backtrace and registers on Darwin; macOS names no
+   sender for a raised SIGFPE or SIGTRAP.
+6. `GLDevice.cpp`: Apple's linker warns of every vertex output that a
+   fragment shader leaves unread; counted as shader errors before.
+7. User data: `$XDG_DATA_HOME` when set, else `~/Library/Application Support`.
+8. `FatalSignal.cpp`: Darwin gives a raised SIGSEGV a fault's code, so the
+   handler returned to let the fault repeat and the client ran on after
+   reporting a fatal signal. On macOS the signal is always raised again (new
+   case `raised-segv`, all platforms).
+
+**D. The tests on a Mac.** SDL's offscreen driver has no OpenGL there (no
+EGL) and there is no llvmpipe, so the tests' windows are hidden Cocoa ones on
+the machine's GPU (`macos_test_windows.h`; nothing appears on the screen).
+- Mouse events are in window units, two pixels each on a Retina display: the
+  drivers convert (`windowUnits`).
+- The reference grids were recorded at llvmpipe's detail level, Low; a GPU
+  gets High. The tests name a software renderer to the detail choice
+  (`detailRenderer`); the client itself gets High on the M3.
+- `render_backend_gl.cpp` has tolerances of its own for Apple's renderer
+  (`kAppleTolerances`; llvmpipe's are unchanged). Two differences are the
+  driver's: a 16-bit target is blended at a higher precision than it stores,
+  and `GL_MIRROR_CLAMP_TO_EDGE` is missing, so MIRRORONCE falls back to
+  MIRROR (in the game too).
+- The films' sound: FFmpeg's decoders are not bit-exact between machines, so
+  arm64 macOS has its own table, `retail_movies_audio_macos_arm64.tsv`, made
+  with the `ffmpeg` program and not with the test. Linux's is unchanged.
+- `sandbox-exec` (`Tests/Native/tools/macos_sandbox.sh`) takes bubblewrap's
+  part for the launcher and, by hand, for the whole run of ctest: writes only
+  below one directory, no network but loopback.
+
+**E. Results** (sandboxed, `HOME`, `XDG_*` and `TMPDIR` in the build tree;
+the installs' listings equal before and after)
+- -O2 (`macos-arm64-release`), all 323 tests: **273 passed, 50 skipped, 0
+  failed**. Put together from parts at -j2 each, at most 4 jobs at once: 151
+  without retail data (146 passed, 5 skipped), 153 with it (110, 43), 17
+  `long` (15, 2) and the 2 `display` ones. The long ones ran before C3 and
+  C8 were fixed; Generals' replays again after C3.
+- Skipped: 32 LAN tests (Linux network namespaces); 13 display-mode tests
+  (SDL's offscreen display, no OpenGL there); `native_headless_isolation`
+  and `native_x87_compare_replay_script` (bubblewrap);
+  `native_render_backend_d3d8_values` and `native_d3d8_shim_values` (MinGW);
+  `native_display_window_offscreen` (as the display-mode ones). Not
+  registered: the client export tests (B) and those that need the Liberation
+  fonts. Inside passing tests: the trap-trace and refault cases of
+  `native_fatal_signal`, run d of `w3d_match_deterministic`, a memory limit
+  case of `native_render_backend` (no RLIMIT_AS).
+- ASan and UBSan (`macos-arm64-asan`): the 151 without retail data 146
+  passed, 5 skipped (the same); 35 chosen retail tests (init, skirmish,
+  replay, saves, damaged files, coverage, W3D frame, menu, match, campaign
+  and movie of both games) 35 passed. The rest was not run there.
+- The first runs' failures, all explained and fixed in the tests or the port,
+  are in the commits' messages.
+
+**F. The clients.** Both games through `native_client.sh` in a real window
+(1280 x 960 pixels, 700 frames, `--audio openal`, volumes 0): the main menu
+over the shell map, "GL Apple M3 Pro; audio OpenAL Soft", exit 0, the
+install unchanged. Then a skirmish in a visible window for each, played by
+the tests' driver through the menus (USA against China, 1800 logic frames: a
+power plant built, a dozer trained and moved, the score screen, back to the
+setup). Nobody listened to the sound or played by hand.
+
+**G. LAN with the Linux machine:** planned, not run:
+`docs/lan-mac-linux-test.md`.
+
+**H. To check on Linux** (nothing of this batch was built there)
+- The matrices, among them: `native_wwlib_64bit` (base64, C2),
+  `native_render_backend_gl` (compares all images now instead of stopping at
+  the first bad one, and prints more), `native_udp_loopback`,
+  `native_fatal_signal`, `native_save_file`, `native_client_launcher`,
+  `native_shadow_sources`, `native_shadow_vc6_sites`, the W3D tests (the
+  mouse coordinates go through `windowUnits`, 1:1 there).
+- The Windows text check: shared files touched are `gimex.h`, `base64.cpp`
+  (both `#if` lines only), both `GlobalData.cpp` and Generals'
+  `GameStateMap.cpp` (native branches, line counts kept), and
+  `endian_compat.h`, `wchar_compat.h`, `StdLocalFileSystem.cpp`.
+
+**Not done, not shown**
+- LAN: the tests need Linux's network namespaces and skip; no two native
+  clients have met on a Mac, not even on loopback.
+- Full screen and display changes: those tests need the offscreen driver and
+  skip. The two `display` tests (a plain window) pass.
+- No keyboard, mouse or ear: input is SDL events.
+- No x86-64 Mac, no universal build, no app bundle or package. Homebrew's
+  libraries tie the build to this macOS version.
+- `GlobalMemoryStatus` answers zeros on macOS (logs only).
+- TSan was not built on the Mac: weak memory ordering is exercised only by
+  the tests' passing.
+
 ## What has NOT been verified (be honest about this)
 
-- Anything on a real Linux arm64 machine: batch 45 built for aarch64 and
+- Anything on a real Linux arm64 machine (macOS arm64 is one since batch
+  53): batch 45 built for aarch64 and
   ran the whole matrix under qemu-user on x86-64 (no weak memory ordering,
   no GPU, no timing; see "Batch 45: Linux arm64").
-- Anything on macOS beyond header probes and cross-compiles
-  (the macOS fixes were made by inspection; `_NSGetArgv`, `CLOCK_MONOTONIC`
-  fallback, no-`LINK_GROUP` path, libc++ float `from_chars` fallback have never
-  been compiled on a Mac). The CI jobs in `.github/workflows/linux-foundation.yml`
-  have never run.
+- macOS: built, tested and run on one Apple Silicon Mac in batch 53 ("Batch
+  53: macOS arm64" lists what is not: LAN, full screen, real input, x86-64
+  Macs, other macOS versions). The CI jobs in
+  `.github/workflows/linux-foundation.yml` have never run.
 - VC6 and MSVC builds, a full MinGW link of the plain Windows configuration,
   any Windows run. Windows safety is checked by MinGW i686 `-fsyntax-only` and
   `-E -P` comparisons of every unit against the pre-change tree, plus reasoning
@@ -5741,7 +5873,8 @@ Other presets: `linux-amd64-asan`, `linux-amd64-clang-asan`,
 `linux-arm64-release`, `linux-arm64-asan`, `linux-arm64-play` and
 `linux-arm64-experimental` (batch 45: the -O2 one built by
 `cmake/toolchains/linux-aarch64-cross.cmake` and tested under qemu-user,
-`scripts/linux-arm64/Dockerfile.cross`), `macos-arm64-experimental` and
+`scripts/linux-arm64/Dockerfile.cross`), `macos-arm64-release` and
+`macos-arm64-asan` (batch 53), `macos-arm64-experimental` and
 `macos-x86_64-experimental` (never run), `mingw-w64-i686*`, `vc6*`. The batch
 matrix uses those presets with `-DRTS_BUILD_GENERALS=ON
 -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
@@ -5967,8 +6100,8 @@ estimates) are still the best starting scope. Reasonable ordering:
    against a Windows build (VC6's was by hand); more setups (each new one
    found a gap until the last round).
 4. Delete the duplicated terrain height code.
-5. Run the macOS jobs (or a Mac) and fix what breaks (batch 45's record
-   lists what macOS arm64 still needs). Linux arm64 passed under qemu-user
+5. macOS arm64: done in batch 53 (its "Not done" list is what is left; next
+   the LAN test of `docs/lan-mac-linux-test.md`). Linux arm64 passed under qemu-user
    (batch 45); still to do there: a real arm64 machine (weak memory
    ordering, a GPU, timing), an ASan / TSan arm64 tree, arm64 packages.
 6. Phase 1 proper, from batch 26: (a) a native client entry point (WinMain's
@@ -6001,13 +6134,13 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-27, after batch 52c)
+## State of the port (2026-12-31, after batch 53)
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
 
 **What it is.** TheSuperHackers' GeneralsGameCode (Generals 1.08 and Zero
-Hour 1.04) built as a 64-bit native Linux program, with the Windows 32-bit
+Hour 1.04) built as a 64-bit native Linux and macOS program, with the Windows 32-bit
 builds (VC6, MSVC, MinGW) kept as they were. Branch
 `port/64bit-review-fixes` and the batch branches on top of it; never pushed
 to upstream, never run on hosted CI.
@@ -6048,6 +6181,15 @@ to upstream, never run on hosted CI.
   replays and saves are refused or played, never crash (batches 50-50b).
 - Zero Hour maps in Generals (version 4 trigger areas, upstream's #3634):
   read as VC6 reads them, past the end of the file, kept compact (51c-51e).
+
+**macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; branch
+`t3/macos-arm64-port`, not yet built on Linux again)
+- Both engines, both clients and the test suite build and run; the 16
+  Windows replays give VC6's CRCs at all 7849 checks, on Apple's libm and
+  real arm64 hardware. The clients draw through Apple's OpenGL 4.1 (the
+  system's deprecated one), sound opens through OpenAL Soft.
+- Not run: LAN (`docs/lan-mac-linux-test.md` is the plan for a game against
+  a Linux machine), full screen, real input by hand. No app bundle.
 
 **What matches VC6, and how that is proven.** The oracle is the VC6 build
 of this source (docker image `zerohour-build`), run headless under Wine,
@@ -6148,7 +6290,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   campaign's saves.
 - The client on real hardware: input devices and methods, a sound card,
   other GPUs ("What has NOT been verified").
-- macOS (never compiled on a Mac) and a real arm64 machine.
+- macOS: the LAN game with a Linux machine, full screen, a package ("Batch
+  53", not done). A real arm64 Linux machine.
 - Duplicate terrain height code; memory-pool sizes for 64-bit objects.
 - The debug build's own assertion texts in the ASan replays are not pinned
   (51e G).
@@ -6161,6 +6304,21 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   (`--generals`, `--audio openal`; the install is read-only for the game,
   user files go to a scratch directory). Needs SDL3, OpenAL Soft, libmpg123
   and FFmpeg's development packages.
+- *macOS* (Apple Silicon; `brew install cmake ninja pkgconf sdl3 openal-soft
+  mpg123 ffmpeg`): `cmake --preset macos-arm64-release`, `cmake --build
+  build/macos-arm64-release --target native_tests -j8`, `sh
+  Tests/Native/tools/native_client.sh --audio openal build/macos-arm64-release`
+  (the default installs are ~/Games'; the window is in pixels, so on a Retina
+  display give `-- -xres 1600 -yres 1200` or so). The tests, with HOME, XDG_*
+  and TMPDIR in a directory of the build folder and the installs named:
+  `sh Tests/Native/tools/macos_sandbox.sh "$PWD/build" ctest --test-dir
+  build/macos-arm64-release -j4 -LE display`: no file outside `build/` is
+  written and no network reached. In the `macos-arm64-asan` tree set
+  `ASAN_SYMBOLIZER_PATH` to an llvm-symbolizer (Homebrew's `llvm`): Apple's
+  runtime otherwise starts `atos`, which waits for ever for a debugger's
+  permission when a report is printed. Tests that crash on purpose leave
+  reports in ~/Library/Logs/DiagnosticReports (the system's, outside any
+  sandbox).
 - *The matrix*: trees configured with
   `-DRTS_BUILD_GENERALS=ON -DRTS_BUILD_SDL3_DEVICE=ON -DRTS_BUILD_OPENAL_AUDIO=ON
   -DRTS_BUILD_NATIVE_FOUNDATION_TESTS=ON -DRTS_BUILD_RENDER_BACKEND=ON

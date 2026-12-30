@@ -56,7 +56,7 @@ runner has executed any of these jobs, so the CI matrix is not evidence.
 | Linux x86_64, the review fixes of batch 39 (batch 39b) | as the row above | `native_retail_{zh,generals}_w3d_match_{usa,china,gla}` (the setup's factions, start positions and seed chosen; each action proved by the new objects' IDs, builder and producer and the unit's arrival at the clicked point; a pick check before each unit click), `native_retail_zh_w3d_match_random`, `native_retail_zh_w3d_match_drop_{select,place,train,move}` (click-dropping mutants that must fail their check), `native_retail_zh_w3d_match_deterministic` (lockstep: equal logic CRCs hidden, shown, 1024 x 768, with extra client frames), the campaign tests' exact leak expectations (`lsan_expect.py`), `native_fatal_signal` (signals, real faults, re-fault, stack overflows on created threads, closed and full stderr, the malloc arena and the loader's lock held), `native_retail_zh_client_signal_{segv,fpe,ill,stack_thread,exit139}`, `native_client_{zh,generals}_exports`, `native_wide_text` (tokenizer, LocalFile's wide I/O, MSVC wide formats), `native_gdi_reference_selftest` | Run locally (batch 39b; GCC/Clang ASan+UBSan, GCC -O2, TSan, default); every match test 10 times at -O2 (90 of 90); GDI metrics against Windows: the capture tool exists, not yet run on Windows |
 | Linux x86_64, TrueType text and the native detail level (batch 41) | as the row above, and the Liberation fonts (or Microsoft's core fonts) installed; none: the bitmap font | `native_d3d8_shim_truetype` (stb_truetype behind CreateFont / GetTextMetrics / GetTextExtentPoint32W / ExtTextOutW: the face's file, the search order and override, the bitmap fallback, damaged files, metrics and every ASCII advance against the files' tables, glyphs, bold, limits, threads), `checkMenu`'s options-menu text overlap and detail-level checks (`native_retail_{zh,generals}_w3d_menu`), the frame tests' arrow-key checks in frames, `d3d8_shim_mutants.py`'s 'ttf' mode | Run locally (batch 41; GCC/Clang ASan+UBSan, GCC -O2, TSan, default), Liberation 2.1.5; the detail level High by hand on an RTX 3090; macOS's font directories and Arial.ttf not run; Windows' GDI numbers not captured; unhinted glyphs (softer than Windows' at small sizes); no CJK face for the alternate Unicode font |
 | Linux arm64 | `linux-arm64-experimental` | Clang cross build (Debian arm64 sysroot) of `native_cpu_detect_test` and its libraries, run under qemu-aarch64 user mode (batch 6) | One test run under emulation; the rest not built |
-| macOS arm64 | `macos-arm64-experimental` | `clang --target=arm64-apple-darwin -c` of the architecture-specific headers (intrin_compat.h, SimulationFloatingPoint.h) with freestanding stand-in headers; no macOS SDK | Compiled (headers only); never run |
+| macOS arm64 | `macos-arm64-release`, `macos-arm64-asan` (`macos-arm64-experimental`: the foundation only) | batch 53: the whole native suite of both games with Apple Clang (handoff.md, "Batch 53: macOS arm64"): the headless and W3D engines over the retail installs, the 16 Windows replays, the clients | Run on an Apple M3 Pro (macOS 15.8.3, Apple clang 17): every CRC of the 16 replays equals VC6's; both clients to the main menu and through matches on Apple's OpenGL 4.1. Not run: LAN between machines (`docs/lan-mac-linux-test.md`), full screen and display changes, real input by hand, other macOS versions |
 | macOS x86_64 | `macos-x86_64-experimental` | as above with `--target=x86_64-apple-darwin` | Compiled (headers only); never run |
 | macOS universal | `CMAKE_OSX_ARCHITECTURES="x86_64;arm64"` | configure check accepts the list (tested with `cmake -P`); code is selected per architecture by predefined macros | Never configured on macOS |
 | Windows i686 | MinGW-w64 toolchain | `-fsyntax-only` of the touched engine units; `-E` output compared with the previous batch; object symbol sets for split units; the Windows references in `Tests/Native/Reference` (original code and, where rewritten, the new Windows branch) run under Wine | Compiled (syntax only) and reference code run under Wine; no full Windows link or game run; VC6 and MSVC not available here |
@@ -83,13 +83,17 @@ one real dependency it found, AudioEventRTS's default constructor copying
 `RTS_BUILD_OPTION_UBSAN` and `RTS_BUILD_OPTION_TSAN` are GCC/Clang only;
 TSan cannot be combined with ASan.
 
-The macOS and arm64 presets enable the foundation tests and build `native_tests`:
+The macOS and arm64 presets enable the foundation tests and build
+`native_tests`. On an Apple Silicon Mac, with the libraries of Homebrew
+(`cmake ninja pkgconf sdl3 openal-soft mpg123 ffmpeg`; batch 53):
 
 ```sh
-cmake --preset macos-arm64-experimental
-cmake --build --preset macos-arm64-experimental
-ctest --preset macos-arm64-experimental
+cmake --preset macos-arm64-release
+cmake --build build/macos-arm64-release --target native_tests -j8
+sh Tests/Native/tools/native_client.sh --audio openal build/macos-arm64-release
 ```
+
+The tests: "How to run things" in handoff.md.
 
 Precompiled headers with Clang: Clang 19 with libstdc++ fails any unit that
 includes `<string>` after a PCH containing `<stdlib.h>` but not `<string>`
@@ -97,8 +101,8 @@ includes `<string>` after a PCH containing `<stdlib.h>` but not `<string>`
 conversion errors; `-fsyntax-only` passes). This is independent of the
 forced includes. `Precompiled/precompiled.h`, the first entry of every PCH
 here, now includes `<string>` under Clang with libstdc++; Linux Clang builds
-with PCH pass the native tests. Apple Clang uses libc++ and was not tested;
-if it fails, configure with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
+with PCH pass the native tests. Apple Clang 17 (libc++) builds with PCH
+(batch 53).
 
 ## Intentional changes that also apply to Windows
 
@@ -135,7 +139,7 @@ does on Windows builds too:
   `gethostname` (cut at the first dot) and `$USER`/`getlogin`.
 - Process arguments before main (`Utility/process_arguments.h`, CommandLine's
   native source for `__argc/__argv`): `/proc/self/cmdline`, `_NSGetArgc/_NSGetArgv`
-  (macOS path not compiled yet).
+  (run on macOS since batch 53).
 - Timed mutex locks: `pthread_mutex_clocklock` where available, otherwise
   `pthread_mutex_timedlock`; macOS polls `trylock` against a steady deadline.
   ThreadSanitizer builds use `pthread_mutex_timedlock` (GCC 14's libtsan does
@@ -264,7 +268,7 @@ does on Windows builds too:
   [headless milestone](headless-milestone.md) (batch 9).
 - Dict pairs: natively the pair array is aligned after its 6-byte header
   (Windows keeps the original, misaligned layout; it is never serialized).
-- macOS specifics fixed by inspection only (never built): `timeGetTime` uses
+- macOS specifics (fixed by inspection, built and run since batch 53): `timeGetTime` uses
   `CLOCK_MONOTONIC` (no `CLOCK_BOOTTIME`), WWMath/WWLib link without a RESCAN
   group, INI Reals use sscanf with libc++ (no float `from_chars` before LLVM 20
   or on older deployment targets).

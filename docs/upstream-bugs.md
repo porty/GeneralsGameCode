@@ -1682,6 +1682,11 @@ original release (`Network::processDestroyPlayerCommand` 670-675,
   pointer cast in a `WWASSERT`** (`headless-milestone.md`), **`WideChar`
   width** and **`BitFlags::toHexString`'s `%I64X`**: 64-bit or non-Windows
   only.
+- **`gimex.h`'s byte order on macOS** (every `__APPLE__` taken for PowerPC)
+  and **`base64.cpp`'s `#ifdef BIG_ENDIAN`** (a value in the C libraries)
+  (batch 53): not on Windows. **`GameStateMap`'s destructor** calls a member
+  of the deleted `TheGameState` that reads nothing of it (both games in
+  upstream): undefined, without an effect.
 - **A script's timer one frame longer than VC6's** and the other x87 sites
   (batches 44-49b): the text's order differs from what VC6 computes; Windows
   builds are consistent with each other.

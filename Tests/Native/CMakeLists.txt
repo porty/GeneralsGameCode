@@ -266,6 +266,20 @@ foreach(level "" 0 3)
     add_test(NAME ${rts_trig_test} COMMAND ${rts_trig_test}_test)
     set_tests_properties(${rts_trig_test} PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 endforeach()
+# VC6Trig.h by itself keeps the compiler from fusing its products and sums (batch
+# 53c), also where it may elsewhere (Clang: the form that heeds pragmas) and the
+# processor can (x86-64: -mfma, skipped without; arm64: always).
+add_executable(native_vc6_trig_contract_test vc6_trig.cpp)
+target_include_directories(native_vc6_trig_contract_test PRIVATE ../../Core/Libraries/Source/Lib/Include)
+target_compile_options(native_vc6_trig_contract_test PRIVATE -O2
+    $<IF:$<CXX_COMPILER_ID:GNU>,-ffp-contract=fast,-ffp-contract=fast-honor-pragmas>
+    $<$<BOOL:$<IN_LIST:${CMAKE_SYSTEM_PROCESSOR},x86_64;AMD64>>:-mfma>)
+add_test(NAME native_vc6_trig_contract COMMAND native_vc6_trig_contract_test)
+set_tests_properties(native_vc6_trig_contract PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+# And it does not compile where they may be reordered.
+add_test(NAME native_vc6_trig_fast_math COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -ffast-math -fsyntax-only
+    -I${PROJECT_SOURCE_DIR}/Core/Libraries/Source/Lib/Include ${CMAKE_CURRENT_SOURCE_DIR}/vc6_trig.cpp)
+set_tests_properties(native_vc6_trig_fast_math PROPERTIES TIMEOUT 60 PASS_REGULAR_EXPRESSION "not with -ffast-math")
 add_executable(native_vc6_trig_callers_test vc6_trig_callers.cpp)
 target_link_libraries(native_vc6_trig_callers_test PRIVATE core_wwmath core_wwlib core_wwdebug core_libraries core_debug core_wwcommon corei_always Threads::Threads)
 add_test(NAME native_vc6_trig_callers COMMAND native_vc6_trig_callers_test)

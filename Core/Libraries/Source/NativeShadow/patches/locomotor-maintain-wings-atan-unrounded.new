@@ -1,1 +1,1 @@
-		angleTowardMaintainPos = (isNearlyZero(dx) && isNearlyZero(dy)) ? angleTowardMaintainPos + aimDir : (Real)(rts_vc6_trig::fpatan((double)dy, (double)dx) + (double)aimDir); // native shadow (batch 47): VC6 adds aimDir to fpatan's unrounded result (atan2 in double here)
+		angleTowardMaintainPos = (isNearlyZero(dx) && isNearlyZero(dy)) ? angleTowardMaintainPos + aimDir : (Real)rts_vc6_trig::fpatanPlus((double)dy, (double)dx, (double)aimDir); // native shadow (batch 47): VC6 adds aimDir to fpatan's unrounded result

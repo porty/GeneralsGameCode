@@ -24,7 +24,9 @@
 // that depends on its register allocation, so native shadow patches use these
 // helpers site by site (the VC6 objects' disassembly decides). The unrounded
 // value is Lib/VC6Trig.h's double here, next to the x87's and the same on every
-// platform (batch 53b); a product rounds once to float through double.
+// platform (batch 53b); a product rounds once to float through double. A sum or
+// difference may cancel the leading bits, so it takes the x87's 64 (VC6Trig.h's
+// Sum; batch 53c: 1 - cos of a small angle, a heading less nearly the same one).
 // Included through Lib/VC6CrtMath.h (wwmath.h's native shadow).
 
 #pragma once
@@ -94,11 +96,12 @@ template <class Matrix> inline void preRotateYSinUnrounded(Matrix &m, float thet
 // products of (1 - c) taken as ((1 - c)*a)*b, and the shared terms stored.
 template <class Matrix, class Vector> inline void axisRotationTryToRotate(Matrix &m, const Vector &axis, float angle)
 {
-	const double c = rts_vc6_trig::fcos((double)angle);
+	const rts_vc6_trig::Sum cosine = rts_vc6_trig::fcosSum((double)angle);
+	const double c = rts_vc6_trig::rounded(cosine);
 	const double s = rts_vc6_trig::fsin((double)angle);
 	const float x = axis[0], y = axis[1], z = axis[2];
 	const float xx = x * x, yy = y * y, zz = z * z;
-	const float omc = (float)(1.0 - c);
+	const float omc = (float)rts_vc6_trig::minus(1.0, cosine);
 	const float t1 = (omc * y) * x;
 	const float t2 = (float)(z * s);
 	const float omcz = omc * z;
@@ -265,7 +268,7 @@ template <int LAST, class Coord> inline float lengthLast(const Coord &c)
 // fpatan's unrounded result.
 template <float (*Normalize)(float)> inline float atan2DiffUnrounded(float y, float x, float a)
 {
-	return Normalize((float)(rts_vc6_trig::fpatan((double)y, (double)x) - (double)a));
+	return Normalize((float)rts_vc6_trig::fpatanPlus((double)y, (double)x, -(double)a));
 }
 
 // Matrix3D::In_Place_Pre_Rotate_Y / _Z with fsin's and fcos's results both
@@ -302,7 +305,7 @@ template <class Matrix, class Vector> inline void axisRotationNeutron(Matrix &m,
 {
 	axisRotationTryToRotate(m, axis, angle);
 	const float x = axis[0], y = axis[1], z = axis[2];
-	const float t1 = (y * x) * (float)(1.0 - rts_vc6_trig::fcos((double)angle));
+	const float t1 = (y * x) * (float)rts_vc6_trig::minus(1.0, rts_vc6_trig::fcosSum((double)angle));
 	const float t2 = (float)(z * rts_vc6_trig::fsin((double)angle));
 	m[0][1] = t1 - t2;
 	m[1][0] = t2 + t1;
@@ -328,19 +331,19 @@ inline float flattenCornerX(float x, float xc, float ys)
 // result unrounded, and the caller subtracts it before any store rounds it.
 template <float (*Normalize)(float), class Matrix> inline float zRotationDiffUnrounded(float a, const Matrix &m)
 {
-	return Normalize((float)((double)a - rts_vc6_trig::fpatan((double)m[1][0], (double)m[0][0])));
+	return Normalize((float)(0.0 - rts_vc6_trig::fpatanPlus((double)m[1][0], (double)m[0][0], -(double)a)));
 }
 
 // Sin and Cos where the expression that calls them uses their result (batch
 // 49): fsin's and fcos's results stay in the register, so VC6 rounds only the
 // product or sum they go into. Elsewhere (a variable of type Real) the result
 // may be stored or not; those are not these.
-struct UnroundedTrig { double value; };
-inline UnroundedTrig sinUnrounded(float x) { return { rts_vc6_trig::fsin((double)x) }; }
-inline UnroundedTrig cosUnrounded(float x) { return { rts_vc6_trig::fcos((double)x) }; }
-inline float operator*(float a, UnroundedTrig t) { return (float)(a * t.value); }
-inline float operator*(UnroundedTrig t, float a) { return (float)(t.value * a); }
-inline float operator+(float a, UnroundedTrig t) { return (float)(a + t.value); }
+struct UnroundedTrig { rts_vc6_trig::Sum value; };
+inline UnroundedTrig sinUnrounded(float x) { return { rts_vc6_trig::fsinSum((double)x) }; }
+inline UnroundedTrig cosUnrounded(float x) { return { rts_vc6_trig::fcosSum((double)x) }; }
+inline float operator*(float a, UnroundedTrig t) { return (float)(a * rts_vc6_trig::rounded(t.value)); }
+inline float operator*(UnroundedTrig t, float a) { return (float)(rts_vc6_trig::rounded(t.value) * a); }
+inline float operator+(float a, UnroundedTrig t) { return (float)rts_vc6_trig::plus(t.value, (double)a); }
 
 // A float constant divisor as VC6 compiles x / C: a multiplication by C's
 // reciprocal rounded to float (batch 47; the macro PathfindConstants.h keeps

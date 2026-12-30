@@ -22,9 +22,12 @@
 // Lib/VC6CrtMath.h's acos, asin and pow, bit for bit (batch 53b: a native
 // shadow that no longer applies would fall back to the C library's or to
 // GameMath's, which part from them on the arguments here), and the whole of it
-// hashes to one committed value, like native_vc6_trig.
+// hashes to one committed value, like native_vc6_trig. So do the expressions of
+// Lib/VC6Expr.h that add to a sine, cosine or arc tangent or subtract from one,
+// with the 64 bits of the x87's result, not a double's (batch 53c).
 
 #include "WWMath/wwmath.h"
+#include "WWMath/matrix3d.h"
 #include "Lib/trig.h"
 #include "Lib/VC6CrtMath.h"
 
@@ -34,7 +37,7 @@
 
 namespace
 {
-const uint64_t CallersHash = 0xc5777494d0dbcfbbULL;
+const uint64_t CallersHash = 0xb89afca1d1af47e8ULL;
 
 int failures = 0;
 uint64_t hash = 0xcbf29ce484222325ULL;
@@ -75,6 +78,27 @@ void angle(float x)
 	equal("Cos", x, 0, Cos(x), cosFloat(x));
 	equal("Tan", x, 0, Tan(x), tanFloat(x));
 }
+
+float asIs(float a) { return a; }
+
+// The angle X (small, or near pi), and the heading of (X, Y) less A.
+void expressions(float x, float y, float a)
+{
+	using namespace rts_vc6_trig;
+	// (An axis of 1, 1, 0: the element is 1 - cos itself.)
+	const float axis[3] = { 1.0f, 1.0f, 0.0f };
+	const float omc = (float)minus(1.0, fcosSum((double)x));
+	float m[3][4];
+	rts_vc6_expr::axisRotationTryToRotate(m, axis, x);
+	equal("axisRotationTryToRotate", x, 0, m[0][1], omc);
+	rts_vc6_expr::axisRotationNeutron(m, axis, x);
+	equal("axisRotationNeutron", x, 0, m[0][1], omc);
+	equal("1 + cosUnrounded", x, 0, 1.0f + rts_vc6_expr::cosUnrounded(x), (float)plus(fcosSum((double)x), 1.0));
+	equal("-1 + sinUnrounded", x, 0, -1.0f + rts_vc6_expr::sinUnrounded(x), (float)plus(fsinSum((double)x), -1.0));
+	Matrix3D turned(true);
+	turned.Set(x, 0, 0, 0, y, 1, 0, 0, 0, 0, 1, 0);
+	equal("zRotationDiffUnrounded", x, y, rts_vc6_expr::zRotationDiffUnrounded<asIs>(a, turned), (float)(0.0 - fpatanPlus((double)y, (double)x, -(double)a)));
+}
 }
 
 int main()
@@ -99,6 +123,14 @@ int main()
 		equal("ASin", c, 0, ASin(c), asine);
 		const float base = fabsf(y), power = (float)((q >> 48) & 7) * 0.5f;
 		equal("WWMath::Powf", base, power, WWMath::Powf(base, power), (float)rts_vc6_crt::pow((double)base, (double)power));
+	}
+	for (int i = 0; i < 20000; ++i)
+	{
+		const uint64_t q = next(&state);
+		const float x = (float)((int)((q >> 24) & 0xffffff) - (1 << 23)) * 0x1p-11f, y = (float)((int)(q & 0xffffff) - (1 << 23)) * 0x1p-11f;
+		const float small = (float)ldexp(1.0 + (double)(q >> 12) * 0x1p-52, -(i % 22));
+		expressions(i & 1 ? small : 3.14159274f - small, y, 0);
+		expressions(x, y, rts_vc6_trig::atan2Float(y, x));
 	}
 	// Those that no C library gives the x87's float for (batch 53b).
 	static const uint32_t apart[] = { 0x46199998u, 0x49795cacu };

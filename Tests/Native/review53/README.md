@@ -92,3 +92,8 @@ Build of the interposer (macOS):
 
     cc -O2 -ffp-contract=off -dynamiclib libm_swap.c BUILD/_deps/gamemath-build/libgm.a -o libm_swap.dylib
     cc -O2 libm_swap_run.c -o libm_swap_run
+
+- `full_pass_macos_arm64.txt`: the one complete pass of the suite at 5b3fab24b
+  (323 tests: 273 passed, 50 skipped, 0 failed) and the 16 replay lines.
+- `mutants_macos_arm64.txt`: which tests failed when the fixes of batch 53
+  were deliberately broken.

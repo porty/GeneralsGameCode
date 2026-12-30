@@ -1,0 +1,70 @@
+# round 1 (base64, SO_ERROR, IP_BOUND_IF, refaults, user data, GL log filter never): failing tests of 306 (the long ones left out)
+  native_d3d8_shim_composite_gl
+  native_d3d8_shim_gl_window
+  native_fatal_signal
+  native_headless_main_multi_instance
+  native_headless_main_pool_report
+  native_headless_main_selftest
+  native_render_backend_gl
+  native_render_backend_gl_release
+  native_retail_generals_client
+  native_retail_generals_client_display
+  native_retail_generals_client_intro
+  native_retail_generals_client_signal_11
+  native_retail_generals_saveload
+  native_retail_generals_saveload_ai
+  native_retail_generals_saveload_campaign
+  native_retail_generals_v4_maps
+  native_retail_generals_w3d_campaign
+  native_retail_generals_w3d_frame
+  native_retail_generals_w3d_frame_300
+  native_retail_generals_w3d_match_china
+  native_retail_generals_w3d_match_gla
+  native_retail_generals_w3d_match_high
+  native_retail_generals_w3d_match_usa
+  native_retail_generals_w3d_saveload
+  native_retail_generals_ww3d2_render_gl
+  native_retail_zh_client
+  native_retail_zh_client_display
+  native_retail_zh_client_fullscreen
+  native_retail_zh_client_intro
+  native_retail_zh_client_signal_11
+  native_retail_zh_crc_words
+  native_retail_zh_saveload
+  native_retail_zh_saveload_ai
+  native_retail_zh_saveload_campaign
+  native_retail_zh_w3d_campaign
+  native_retail_zh_w3d_env_pinned
+  native_retail_zh_w3d_frame
+  native_retail_zh_w3d_frame_300
+  native_retail_zh_w3d_match_china
+  native_retail_zh_w3d_match_deterministic
+  native_retail_zh_w3d_match_gla
+  native_retail_zh_w3d_match_high
+  native_retail_zh_w3d_match_random
+  native_retail_zh_w3d_match_stretched
+  native_retail_zh_w3d_match_usa
+  native_retail_zh_w3d_saveload
+  native_retail_zh_ww3d2_render_gl
+  native_retail_zh_ww3d2_render_window
+  native_shadow_sources
+  native_udp_loopback
+  native_w3d_file_paths
+  native_w3d_file_paths_generals
+  native_wwlib_64bit
+# round 2a (signal text x2, terminal name, GameStateMap, GL log filter always, Apple tolerances halved): failing tests of 306 (the long ones left out)
+  native_fatal_signal
+  native_render_backend_gl
+  native_render_backend_gl_release
+  native_retail_generals_client_signal_11
+  native_retail_zh_client_signal_11
+  native_retail_zh_client_signal_fpe
+  native_retail_zh_client_signal_segv
+  native_retail_zh_client_signal_trap
+  native_shadow_sources
+# round 2b (gimex.h, GLWindow's forward-compatible flag): failing tests of 306 (the long ones left out)
+  native_compression_bounds
+# sanitizer tree (macos-arm64-asan), native_retail_generals_init with GameStateMap reverted:
+1/1 Test #81: native_retail_generals_init ......***Failed  Error regular expression found in output. Regex=[engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer]  5.
+build/macos-arm64-asan/native_shadow/generals/GameEngineSaveGame/GameStateMap.cpp:466:67: runtime error: member call on address 0x611000294400 which does not point to an object of type 'GameState'
+# and with the fix: 100% tests passed out of 1

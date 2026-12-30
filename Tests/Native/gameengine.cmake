@@ -184,6 +184,14 @@ set_tests_properties(native_x87_compare_replay_script PROPERTIES TIMEOUT 300 SKI
 add_test(NAME native_ctest_matrix_script
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/ctest_matrix_test.sh ${CMAKE_CURRENT_BINARY_DIR}/ctest_matrix_test)
 set_tests_properties(native_ctest_matrix_script PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "ctest_matrix_test: FAIL")
+# GameStateMap's destructor does not use the deleted GameState (batch 53b; Tests/Native/gamestatemap_teardown.sh).
+add_test(NAME native_gamestatemap_teardown COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gamestatemap_teardown.sh ${PROJECT_SOURCE_DIR})
+set_tests_properties(native_gamestatemap_teardown PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "gamestatemap_teardown: FAIL")
+# macos_sandbox.sh's own probe, with stand-ins for uname and sandbox-exec (batch
+# 53b): it removes nothing it did not make (Tests/Native/macos_sandbox_test.sh).
+add_test(NAME native_macos_sandbox_script
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/macos_sandbox_test.sh ${CMAKE_CURRENT_BINARY_DIR}/macos_sandbox_test)
+set_tests_properties(native_macos_sandbox_script PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "macos_sandbox_test: FAIL")
 add_test(NAME native_headless_root_guard
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/root_guard.sh $<TARGET_FILE:native_headless_engine>
   ${CMAKE_CURRENT_BINARY_DIR}/headless_root_guard)
@@ -511,6 +519,7 @@ if(RTS_BUILD_GENERALS)
  rts_native_like_gameengine(native_headless_engine_generals g_gameengine)
  rts_native_game_version(native_headless_engine_generals generals)
  target_link_libraries(native_headless_engine_generals PRIVATE native_engine_generals)
+ rts_no_host_trig(native_no_host_trig_generals native_headless_engine_generals native_engine_generals)
  add_test(NAME native_headless_engine_generals
   COMMAND native_headless_engine_generals --root ${CMAKE_CURRENT_BINARY_DIR}/headless_engine_generals_root --frames 3)
  set_tests_properties(native_headless_engine_generals PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
@@ -519,7 +528,6 @@ if(RTS_BUILD_GENERALS)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_init init --frames 30 -logAssets)
  add_test(NAME native_retail_generals_skirmish
- rts_no_host_trig(native_no_host_trig_generals native_headless_engine_generals native_engine_generals)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_skirmish skirmish ${rts_retail_map} 1500)
  add_test(NAME native_retail_generals_replay

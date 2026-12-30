@@ -155,16 +155,21 @@ retail_check_root() {
 	esac
 	protected=$(retail_protected) || exit 2
 	[ -n "$protected" ] || { echo "retail: FAIL: no protected path resolved; refusing"; exit 2; }
+	# (No here-document: under macos_sandbox.sh Apple's /bin/sh cannot make one, and
+	# the loop checked nothing; batch 53b. An exit in the loop is the pipeline's status.)
+	printf '%s\n' "$protected" | {
+	checked=0
 	while IFS= read -r d; do
 		[ -n "$d" ] || continue
+		checked=$((checked + 1))
 		case "${r%/}/" in "${d%/}"/*) echo "retail: FAIL: '$1' lies inside '$d' (protected); refusing"; exit 2 ;; esac
 		case "${d%/}/" in "${r%/}"/*) echo "retail: FAIL: '$1' contains '$d' (protected); refusing"; exit 2 ;; esac
 		retail_identity_within "$r" "$d" && { echo "retail: FAIL: '$1' lies inside '$d' (protected, by identity); refusing"; exit 2; }
 		retail_identity_within "$d" "$r" && { echo "retail: FAIL: '$1' contains '$d' (protected, by identity); refusing"; exit 2; }
 		retail_physically_overlap "$r" "$d" && { echo "retail: FAIL: '$1' overlaps '$d' physically (a bind mount?); refusing"; exit 2; }
-	done <<EOF_PROTECTED
-$protected
-EOF_PROTECTED
+	done
+	[ $checked -gt 0 ] || { echo "retail: FAIL: '$1' was checked against no protected path; refusing"; exit 2; }
+	} || exit 2
 	return 0
 }
 

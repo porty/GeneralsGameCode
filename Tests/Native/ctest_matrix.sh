@@ -20,6 +20,12 @@
 # parsed lines say: an aborted run, a ctest error), or when the parsed results
 # do not add up to the "K/N" total ctest announced (a test missing from the
 # parsed lines). Exit 1 if any tree failed, 2 on a usage error.
+#
+# macOS (batch 53b): no bubblewrap keeps the tests from the installs there, so
+# outside a sandbox the script runs itself once per tree in tools/macos_sandbox.sh:
+# only the tree can be written, HOME, TMPDIR and XDG_* are directories in it
+# (TREE/matrix-home), the installs stay where they were looked for. Without a
+# working sandbox-exec the tree fails and no test runs.
 set -u
 usage="usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] [--display] BUILD_DIR..."
 jobs=8 include= exclude= long=0 display=0
@@ -35,6 +41,37 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ $# -gt 0 ] || { echo "$usage"; exit 2; }
+if [ "$(uname)" = Darwin ] && [ -z "${RTS_MACOS_SANDBOX:-}" ]; then
+	here=$(cd "$(dirname "$0")" && pwd) || exit 2
+	export RTS_RETAIL_ZH_DIR="${RTS_RETAIL_ZH_DIR:-${HOME:-}/Games/Command & Conquer Generals - Zero Hour}"
+	export RTS_RETAIL_GENERALS_DIR="${RTS_RETAIL_GENERALS_DIR:-${HOME:-}/Games/Command and Conquer Generals}"
+	status=0
+	: > "${CTEST_MATRIX_SUMMARY:-/dev/null}"
+	for given in "$@"; do
+		tree=$(cd "$given" 2> /dev/null && pwd -P) && [ -f "$tree/CTestTestfile.cmake" ] || { echo "ctest_matrix: no ctest tree at '$given'"; status=1; continue; }
+		h=$tree/matrix-home
+		mkdir -p "$h/tmp" "$h/config" "$h/cache" "$h/data" "$h/state" "$h/runtime" || exit 2
+		chmod 700 "$h/runtime"
+		rm -f "$h/summary.txt"
+		(
+			export HOME="$h" TMPDIR="$h/tmp" XDG_CONFIG_HOME="$h/config" XDG_CACHE_HOME="$h/cache" XDG_DATA_HOME="$h/data" \
+				XDG_STATE_HOME="$h/state" XDG_RUNTIME_DIR="$h/runtime" CTEST_MATRIX_SUMMARY="$h/summary.txt"
+			set -- "$tree"
+			[ $display -eq 0 ] || set -- --display "$@"
+			[ $long -eq 0 ] || set -- --long "$@"
+			[ -z "$exclude" ] || set -- -LE "$exclude" "$@"
+			[ -z "$include" ] || set -- -L "$include" "$@"
+			exec sh "$here/tools/macos_sandbox.sh" "$tree" sh "$here/ctest_matrix.sh" -j "$jobs" "$@"
+		) || status=1
+		if [ -s "$h/summary.txt" ]; then
+			cat "$h/summary.txt" >> "${CTEST_MATRIX_SUMMARY:-/dev/null}"
+		else
+			echo "ctest_matrix: $tree: no tests ran in the sandbox"
+			status=1
+		fi
+	done
+	exit $status
+fi
 # The labels left out, joined (the -LE given in parentheses when joined).
 left=
 [ $long -eq 1 ] || left='^long$'

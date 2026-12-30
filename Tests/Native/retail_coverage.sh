@@ -42,10 +42,11 @@ fail=0
 run_ok() {
 	[ "$1" -eq 0 ] && grep -q '^engine: PASS' "$2" && ! grep -qE 'runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer|engine: crash' "$2"
 }
-first=1
+first=1 ran=0
 printf '%s\n' "$cases" > "$out_dir/cases.txt"
 while IFS='|' read -r name map seed mode; do
 	[ -n "$name" ] || continue
+	ran=$((ran + 1))
 	out="$out_dir/$name"
 	# shellcheck disable=SC2086 # $mode is empty or one option
 	sh "$here/retail.sh" "$game" "$exe" "$out" skirmish "$map" "$frames" --seed "$seed" $mode > "$out.log" 2>&1
@@ -79,5 +80,6 @@ while IFS='|' read -r name map seed mode; do
 		echo "retail_coverage.sh: $name: $(grep '^replay: played' "$out.replay.log")"
 	fi
 done < "$out_dir/cases.txt"
+[ "$ran" -gt 0 ] && [ "$ran" -eq "$(printf '%s\n' "$cases" | grep -c .)" ] || { echo "retail_coverage.sh: FAIL: $ran case(s) ran, not every one"; fail=1; }
 [ $fail -eq 0 ] && echo "retail_coverage.sh: PASS"
 exit $fail

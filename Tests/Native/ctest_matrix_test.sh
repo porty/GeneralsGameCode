@@ -8,7 +8,10 @@
 #   - "***Exception: SegFault": the failed test is named (native_c), not
 #     "SegFault";
 #   - the label options ctest is given: -LE '^long$' by default, joined to a
-#     -LE given, beside a -L given, none with --long.
+#     -LE given, beside a -L given, none with --long;
+#   - on macOS (a stand-in uname; batch 53b) the script runs itself per tree in
+#     macos_sandbox.sh, with the options and the trees' own HOME and TMPDIR, and
+#     runs no test when there is no sandbox.
 #   ctest_matrix_test.sh SCRATCH
 set -u
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -16,6 +19,9 @@ mkdir -p "$1" || exit 2
 t=$(mktemp -d "$(cd "$1" && pwd -P)/ctest_matrix_test.XXXXXX") || exit 2
 [ -n "$t" ] && [ -d "$t" ] || exit 2
 fail=0
+# (On a Mac the cases with the mock ctest are not to be wrapped: they write beside the tree.)
+RTS_MACOS_SANDBOX=ctest_matrix_test
+export RTS_MACOS_SANDBOX
 mkdir -p "$t/bin" "$t/tree" || exit 2
 : > "$t/tree/CTestTestfile.cmake"
 # The mock prints the case's lines ($t/lines) and exits with $t/rc.
@@ -64,5 +70,38 @@ labels "-LE joined" "-LE|(retail)|^long\$|^display\$|" -LE retail
 labels "-L beside" "-L|thread|-LE|^long\$|^display\$|" -L thread
 labels "-LE with --long" "-LE|(retail)|^display\$|" -LE retail --long
 labels "-LE with --long --display" "-LE|retail|" -LE retail --long --display
+# On macOS: a copy of the script beside a stand-in for the sandbox script, which
+# notes what it is given and runs it as the real one does (RTS_MACOS_SANDBOX set).
+mkdir -p "$t/mac/tools" "$t/tree two" "$t/macbin"
+: > "$t/tree two/CTestTestfile.cmake"
+cp "$here/ctest_matrix.sh" "$t/mac/"
+printf '#!/bin/sh\necho Darwin\n' > "$t/macbin/uname"
+chmod +x "$t/macbin/uname"
+printf '%s\n' '#!/bin/sh' "[ ! -f '$t/broken' ] || { echo 'macos_sandbox.sh: the sandbox does not hold'; exit 2; }" \
+	"echo \"writable=\$1 home=\$HOME tmp=\$TMPDIR\" >> '$t/sandboxed'" 'RTS_MACOS_SANDBOX=$1; export RTS_MACOS_SANDBOX; shift; exec "$@"' > "$t/mac/tools/macos_sandbox.sh"
+P 1 1 native_a > "$t/lines"
+echo 0 > "$t/rc"
+rm -f "$t/args"
+out=$(unset RTS_MACOS_SANDBOX; PATH="$t/macbin:$t/bin:$PATH" CTEST_MATRIX_SUMMARY="$t/summary" sh "$t/mac/ctest_matrix.sh" -j 3 --long -L 'a b' "$t/tree" "$t/tree two" 2>&1)
+rc=$?
+wanted="writable=$t/tree home=$t/tree/matrix-home tmp=$t/tree/matrix-home/tmp
+writable=$t/tree two home=$t/tree two/matrix-home tmp=$t/tree two/matrix-home/tmp"
+if [ $rc -ne 0 ] || [ "$(cat "$t/sandboxed" 2> /dev/null)" != "$wanted" ] || [ "$(grep -c '1 passed, 0 skipped, 0 failed$' "$t/summary")" -ne 2 ] \
+	|| [ "$(cat "$t/args")" != "--test-dir|$t/tree two|-R|^native_|-L|a b|-LE|^display\$|-j|3|--output-on-failure|" ]; then
+	echo "ctest_matrix_test: FAIL: on macOS each tree in the sandbox: exit $rc: $out; $(cat "$t/sandboxed" "$t/args")"
+	fail=1
+else
+	echo "ctest_matrix_test: on macOS each tree runs in the sandbox: ok"
+fi
+: > "$t/broken"
+rm -f "$t/args"
+out=$(unset RTS_MACOS_SANDBOX; PATH="$t/macbin:$t/bin:$PATH" sh "$t/mac/ctest_matrix.sh" "$t/tree" 2>&1)
+rc=$?
+if [ $rc -ne 1 ] || [ -e "$t/args" ]; then
+	echo "ctest_matrix_test: FAIL: on macOS without a sandbox: exit $rc: $out"
+	fail=1
+else
+	echo "ctest_matrix_test: on macOS without a sandbox no test runs: ok"
+fi
 [ $fail -eq 0 ] && echo "ctest_matrix_test: ok" && rm -rf "$t"
 exit $fail

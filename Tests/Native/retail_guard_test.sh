@@ -112,6 +112,17 @@ if ! grep -q "output in $root/run\." "$scratch/out.txt"; then
 	fail=1
 fi
 
+# No here-document in the scripts the suite runs (batch 53b): Apple's /bin/sh
+# makes a temporary file for one, which macos_sandbox.sh does not let it, and a
+# loop fed by it then runs zero times: pins "ok" and guards passed with nothing
+# compared. (tools/vc6_replays.sh is for Linux with Docker.)
+documents=$(grep -nE "<<-?[ ]*['\"\\\\]?[A-Za-z_]" "$here"/*.sh "$here"/tools/*.sh | grep -vE '/vc6_replays\.sh:|/retail_guard_test\.sh:|:[0-9]+:[[:space:]]*#')
+if [ -n "$documents" ]; then
+	echo "retail_guard_test: FAIL: here-documents, which fail in the macOS sandbox:"
+	printf '%s\n' "$documents"
+	fail=1
+fi
+
 if [ "$(cat "$install/sentinel.txt")" != keep ] || [ "$before" != "$(snapshot)" ]; then
 	echo "retail_guard_test: FAIL: the install changed"
 	fail=1

@@ -38,13 +38,21 @@ profile='(version 1)
 RTS_MACOS_SANDBOX=$writable
 export RTS_MACOS_SANDBOX
 # The sandbox is checked before it is relied on: a file outside cannot be made.
-probe=$(mktemp -d "${TMPDIR:-/tmp}/rts-sandbox-probe.XXXXXX") || exit 2
-case $(cd "$probe" && pwd -P)/ in
-"$writable"/*) outside=$(dirname "$writable")/.rts-sandbox-probe.$$ ;;
-*) outside=$probe/file ;;
-esac
-if /usr/bin/sandbox-exec -D "WRITABLE=$writable" -p "$profile" /bin/sh -c ': > "$1"' sh "$outside" 2> /dev/null || [ -e "$outside" ]; then
-	rm -f "$outside"
+# In a new directory of the probe's own (batch 53b: a file named by the process
+# ID beside WRITABLE could be somebody's, and was removed), outside WRITABLE:
+# TMPDIR may lie in it. Only what the probe made is removed.
+probe=
+for d in "${TMPDIR:-/tmp}" "$(dirname "$writable")" /tmp /var/tmp; do
+	probe=$(mktemp -d "$d/rts-sandbox-probe.XXXXXX" 2> /dev/null) || { probe=; continue; }
+	probe=$(cd "$probe" && pwd -P) || exit 2
+	case $probe/ in
+	"$writable"/*) rmdir "$probe"; probe= ;;
+	*) break ;;
+	esac
+done
+[ -n "$probe" ] || { echo "macos_sandbox.sh: no directory outside '$writable' to check the sandbox with"; exit 2; }
+if /usr/bin/sandbox-exec -D "WRITABLE=$writable" -p "$profile" /bin/sh -c ': > "$1"' sh "$probe/file" 2> /dev/null || [ -e "$probe/file" ]; then
+	rm -f "$probe/file"
 	rmdir "$probe"
 	echo "macos_sandbox.sh: the sandbox does not hold (a file outside '$writable' could be written)"
 	exit 2

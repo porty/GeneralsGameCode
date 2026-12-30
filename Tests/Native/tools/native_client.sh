@@ -56,7 +56,7 @@
 #                       resolution when the display has that mode, else as
 #                       --fullscreen (RTS_NATIVE_FULLSCREEN=exclusive; on
 #                       Wayland SDL emulates the mode by scaling)
-#   --no-sandbox        run without bwrap: refused unless no file or folder of
+#   --no-sandbox        run without the sandbox: refused unless no file or folder of
 #                       the install is writable by this user (find -writable)
 #
 # Game options are the game's command line (-xres 1024 -yres 768, -nologo,
@@ -92,16 +92,42 @@
 # no file or folder of the install is writable by this user; writes outside
 # the scratch directory are then not prevented.
 #
+# macOS (batch 53): the sandbox is sandbox-exec's (macos_sandbox.sh beside
+# this script: no writes outside the scratch directory and /dev; the network
+# open), or the caller's when it runs in macos_sandbox.sh already
+# (RTS_MACOS_SANDBOX: the scratch directory must lie in it). The default
+# install is ~/Games' (then Steam's); --hidden is a hidden window of the Cocoa
+# driver (SDL's offscreen driver has no OpenGL there); no display check.
+#
 # Exit: the client's status; 77 without a display (no WAYLAND_DISPLAY or
 # DISPLAY, and not --hidden) or without the install; 2 on a usage or setup
 # error (the scratch directory and the install overlapping, a link in the
 # scratch directory, an output path in the environment, a writable install
 # without bwrap, ...); 3 if the install changed.
-# RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one).
+# RTS_NATIVE_CLIENT_BWRAP names the bwrap to run (tests: a missing one; on
+# macOS any value: no sandbox).
 set -u
 usage="usage: native_client.sh [--generals] [--install DIR] [--scratch DIR] [--audio openal] [--cursor os|drawn] [--font-dir DIR] [--font bitmap] [--movies off] [--video-log] [--frames N] [--screenshot N] [--raise N:WHAT] [--hidden] [--fullscreen] [--exclusive] [--no-sandbox] BUILD_DIR [-- game options]"
 game=zh install= scratch=./native-client-scratch audio= cursor= fontdir= font= movies= videolog=0 frames= shot= raise= hidden=0 windowed=1 exclusive=0 sandbox=1
 bwrap=${RTS_NATIVE_CLIENT_BWRAP:-bwrap}
+mac=0
+[ "$(uname)" = Darwin ] && mac=1
+outer=${RTS_MACOS_SANDBOX:-}
+macbox=$(cd "$(dirname "$0")" && pwd)/macos_sandbox.sh
+# realpath -m: absolute, the links of the existing part resolved, the rest
+# need not exist. macOS's realpath has no -m.
+absolute() {
+	if [ $mac -eq 0 ]; then realpath -m -- "$1"; return; fi
+	p=$1 rest=
+	case $p in /*) ;; *) p=$(pwd -P)/$p ;; esac
+	while [ ! -d "$p" ]; do
+		[ ! -e "$p" ] && [ ! -L "$p" ] || return 1
+		case $(basename "$p") in .) ;; ..) return 1 ;; *) rest=/$(basename "$p")$rest ;; esac
+		p=$(dirname "$p")
+	done
+	p=$(cd "$p" && pwd -P) || return 1
+	printf '%s\n' "${p%/}$rest"
+}
 while [ $# -gt 0 ]; do
 	case $1 in
 	--generals) game=generals; shift ;;
@@ -156,7 +182,7 @@ if [ -n "$fontdir" ]; then
 		d=${rest%%:*}
 		rest=${rest#*:}
 		[ -n "$d" ] || continue
-		a=$(realpath -m -- "$d") || { echo "native_client.sh: --font-dir: $d cannot be resolved"; exit 2; }
+		a=$(absolute "$d") || { echo "native_client.sh: --font-dir: $d cannot be resolved"; exit 2; }
 		if [ ! -d "$a" ]; then
 			echo "native_client.sh: warning: --font-dir $d ($a) is no directory: no font from it"
 		elif [ -x "$probe" ] && ! RTS_NATIVE_FONT_DIR=$a RTS_NATIVE_FONT= "$probe" 2> /dev/null | grep -q '^font: .*: /'; then
@@ -189,7 +215,14 @@ if [ $game = zh ]; then exe=$build/Tests/Native/generalszh-native; else exe=$bui
 [ -x "$exe" ] || { echo "native_client.sh: no client at $exe (build native_client_$game)"; exit 2; }
 exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")
 
-if [ -z "$install" ]; then
+if [ -z "$install" ] && [ $mac -eq 1 ]; then
+	if [ $game = zh ]; then install=${RTS_RETAIL_ZH_DIR:-} name="Command & Conquer Generals - Zero Hour"
+	else install=${RTS_RETAIL_GENERALS_DIR:-} name="Command and Conquer Generals"; fi
+	for d in "$HOME/Games" "$HOME/Library/Application Support/Steam/steamapps/common"; do
+		[ -n "$install" ] || { [ -d "$d/$name/Data" ] && install=$d/$name; }
+	done
+	[ -n "$install" ] || install=$HOME/Games/$name
+elif [ -z "$install" ]; then
 	if [ $game = zh ]; then
 		install=${RTS_RETAIL_ZH_DIR:-$HOME/.local/share/Steam/steamapps/common/Command & Conquer Generals - Zero Hour}
 	else
@@ -199,14 +232,14 @@ fi
 [ -d "$install/Data" ] || { echo "native_client.sh: SKIP: no install at '$install'"; exit 77; }
 install=$(cd "$install" && pwd -P)
 
-if [ $hidden -eq 0 ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+if [ $mac -eq 0 ] && [ $hidden -eq 0 ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
 	echo "native_client.sh: SKIP: no display (neither WAYLAND_DISPLAY nor DISPLAY is set; --hidden runs without one)"
 	exit 77
 fi
 
 # The scratch directory, resolved and checked before anything is created.
 command -v realpath > /dev/null 2>&1 || { echo "native_client.sh: needs realpath (coreutils)"; exit 2; }
-scratch=$(realpath -m -- "$scratch") || { echo "native_client.sh: the scratch directory cannot be resolved"; exit 2; }
+scratch=$(absolute "$scratch") || { echo "native_client.sh: the scratch directory cannot be resolved"; exit 2; }
 case $scratch/ in "$install"/*) echo "native_client.sh: the scratch directory lies inside the install ($scratch)"; exit 2 ;; esac
 case $install/ in "$scratch"/*) echo "native_client.sh: the install lies inside the scratch directory ($scratch)"; exit 2 ;; esac
 home=$scratch/home
@@ -227,21 +260,36 @@ havebwrap=0
 if [ $sandbox -eq 1 ] && command -v "$bwrap" > /dev/null 2>&1 && "$bwrap" --ro-bind / / -- true > /dev/null 2>&1; then
 	havebwrap=1
 fi
-if [ $havebwrap -eq 0 ]; then
+# macOS: sandbox-exec, or the sandbox this script already runs in (which must
+# hold the scratch directory; that the install is not writable is checked
+# below: access(2) answers for the sandbox).
+havemacbox=0
+if [ $mac -eq 1 ] && [ $sandbox -eq 1 ] && [ -z "$outer" ] && [ -z "${RTS_NATIVE_CLIENT_BWRAP:-}" ]; then
+	/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true > /dev/null 2>&1 && [ -f "$macbox" ] && havemacbox=1
+elif [ $mac -eq 1 ] && [ -n "$outer" ]; then
+	case $scratch/ in "$outer"/*) ;; *) echo "native_client.sh: the scratch directory lies outside the caller's sandbox ($outer)"; exit 2 ;; esac
+fi
+if [ $havebwrap -eq 0 ] && [ $havemacbox -eq 0 ]; then
 	# Without a sandbox only an install this user cannot write anywhere.
-	writable=$(find "$install" -writable -print 2> /dev/null | head -n 1)
+	if [ $mac -eq 1 ]; then
+		writable=$(find "$install" -exec sh -c 'for f; do [ ! -w "$f" ] || { printf "%s\n" "$f"; exit; }; done' sh {} + 2> /dev/null | head -n 1)
+	else
+		writable=$(find "$install" -writable -print 2> /dev/null | head -n 1)
+	fi
 	if ! find "$install" > /dev/null 2>&1; then
 		echo "native_client.sh: refused without bwrap: parts of the install cannot be listed (their writability unknown)"
 		exit 2
 	fi
 	if [ -n "$writable" ]; then
 		if [ $sandbox -eq 1 ]; then
+			[ $mac -eq 0 ] || bwrap="sandbox-exec"
 			echo "native_client.sh: no usable bwrap ($bwrap), and the install is writable by this user ($writable): refused"
 		else
 			echo "native_client.sh: --no-sandbox refused: the install is writable by this user ($writable)"
 		fi
 		exit 2
 	fi
+	[ $mac -eq 1 ] && [ -n "$outer" ] && echo "native_client.sh: in the caller's sandbox: writes only in $outer" ||
 	echo "native_client.sh: no sandbox: the install is read-only for this user; writes elsewhere are not prevented"
 fi
 
@@ -256,6 +304,9 @@ setup() {
 if [ $havebwrap -eq 1 ]; then
 	"$bwrap" --ro-bind / / --dev /dev --bind "$scratch" "$scratch" --die-with-parent -- \
 		sh -c "cd \"\$1\" && mkdir -p $subdirs && chmod 700 home/runtime" sh "$scratch" \
+		|| { echo "native_client.sh: the scratch directory's folders could not be made in the sandbox"; exit 2; }
+elif [ $havemacbox -eq 1 ]; then
+	sh "$macbox" --network "$scratch" sh -c "cd \"\$1\" && mkdir -p $subdirs && chmod 700 home/runtime" sh "$scratch" \
 		|| { echo "native_client.sh: the scratch directory's folders could not be made in the sandbox"; exit 2; }
 else
 	(setup) || exit 2
@@ -296,6 +347,10 @@ for r in "$runtime" "$session"; do
 done
 
 listing() {
+	if [ $mac -eq 1 ]; then
+		find "$install" -exec stat -f '%N %z %Fm %HT' {} + 2>/dev/null | LC_ALL=C sort
+		return
+	fi
 	find "$install" -printf '%P\t%s\t%T@\t%y\n' 2>/dev/null | LC_ALL=C sort
 }
 before=$(listing)
@@ -311,7 +366,9 @@ dropped=$(env | sed -n 's/^\(RTS_[A-Za-z0-9_]*\)=.*/\1/p')
 run() {
 	set -- "$exe" "$@"
 	# (env -u keeps the variables named out of the game's environment.)
-	if [ $hidden -eq 1 ]; then
+	if [ $hidden -eq 1 ] && [ $mac -eq 1 ]; then
+		set -- env SDL_VIDEO_DRIVER=cocoa SDL_MAC_BACKGROUND_APP=1 RTS_NATIVE_HIDDEN_WINDOW=1 "$@"
+	elif [ $hidden -eq 1 ]; then
 		set -- env -u WAYLAND_DISPLAY -u DISPLAY SDL_VIDEO_DRIVER=offscreen RTS_NATIVE_HIDDEN_WINDOW=1 "$@"
 	else
 		[ -z "$wayland" ] || set -- env WAYLAND_DISPLAY="$wayland" "$@"
@@ -344,6 +401,8 @@ run() {
 			[ -e "$node" ] && set -- --dev-bind "$node" "$node" "$@"
 		done
 		"$bwrap" --ro-bind / / --dev /dev --proc /proc "$@"
+	elif [ $havemacbox -eq 1 ]; then
+		(cd "$install" && TMPDIR=$home/tmp sh "$macbox" --network "$scratch" "$@")
 	else
 		(cd "$install" && "$@")
 	fi

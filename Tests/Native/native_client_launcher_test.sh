@@ -85,6 +85,13 @@ nothing_in() {
 
 bwrap_ok=0
 if command -v bwrap > /dev/null 2>&1 && bwrap --ro-bind / / -- true > /dev/null 2>&1; then bwrap_ok=1; fi
+# macOS (batch 53): the launcher's sandbox is sandbox-exec's, which refuses
+# with EPERM; not inside another one (this test itself run in macos_sandbox.sh).
+mac=0 denied='Read-only file system'
+if [ "$(uname)" = Darwin ]; then
+	mac=1 denied='Operation not permitted'
+	[ -z "${RTS_MACOS_SANDBOX:-}" ] && /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true > /dev/null 2>&1 && bwrap_ok=1
+fi
 
 if [ $bwrap_ok -eq 1 ]; then
 	ran=1
@@ -97,16 +104,16 @@ if [ $bwrap_ok -eq 1 ]; then
 	args=$(grep '^arg=' "$rep" 2> /dev/null | tr '\n' '|')
 	[ "$args" = "arg=-win|arg=-setCwd|arg=$install|arg=-extra|arg=an argument with spaces|" ] && r=ok || r=no
 	check $r "the client's arguments intact (-win -setCwd INSTALL and the game options): $args"
-	grep -q '^outside=.*Read-only file system' "$rep" 2> /dev/null && [ ! -e "$outside/x" ] && r=ok || r=no
+	grep -q "^outside=.*$denied" "$rep" 2> /dev/null && [ ! -e "$outside/x" ] && r=ok || r=no
 	check $r "a write outside the scratch directory fails (EROFS): $(grep '^outside=' "$rep" 2> /dev/null)"
-	grep -q '^install=.*Read-only file system' "$rep" 2> /dev/null && [ ! -e "$install/Data/new" ] && r=ok || r=no
+	grep -q "^install=.*$denied" "$rep" 2> /dev/null && [ ! -e "$install/Data/new" ] && r=ok || r=no
 	check $r "a write into the install fails (EROFS)"
 	grep -qx 'scratch=written' "$rep" 2> /dev/null && r=ok || r=no; check $r "a write into the scratch user data works"
 	grep -q 'the install is unchanged' "$work/spaces.log" && r=ok || r=no; check $r "the launcher found the install unchanged"
 
 	# 2. A client stopping on the refused write: the launcher exits non-zero.
 	launch outside STANDIN_MODE=write-outside -- --install "$install" --scratch "$work/scratch two" "$build"
-	[ $status -eq 5 ] && [ ! -e "$outside/y" ] && grep -q 'Read-only file system' "$work/scratch two/home/err.txt" 2> /dev/null && r=ok || r=no
+	[ $status -eq 5 ] && [ ! -e "$outside/y" ] && grep -q "$denied" "$work/scratch two/home/err.txt" 2> /dev/null && r=ok || r=no
 	check $r "a client whose write outside the scratch directory fails (EROFS) and exits 5: the launcher exits 5 (status $status)"
 
 	# 3. Inherited RTS_* variables left out; an output path refused.
@@ -135,6 +142,7 @@ if [ $bwrap_ok -eq 1 ]; then
 	# stand-in): a name found in XDG_RUNTIME_DIR passed as an absolute path;
 	# a name found nowhere not passed on (ctest gives each test its own
 	# XDG_RUNTIME_DIR: batch 38b's display runs fell back to X11 so).
+	if [ $mac -eq 0 ]; then
 	sock="$work/rt"
 	mkdir -p "$sock"
 	# (bound from inside its folder: a socket's name is at most 108 bytes)
@@ -156,6 +164,7 @@ if [ $bwrap_ok -eq 1 ]; then
 		check $r "a Wayland name found nowhere is not passed on (X11 then) (status $status)"
 	else
 		check no "a Unix socket could be made for the Wayland cases"
+	fi
 	fi
 
 	# 6. --font-dir relative to the current directory (batch 41b, the review:

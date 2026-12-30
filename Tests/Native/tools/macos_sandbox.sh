@@ -3,7 +3,9 @@
 # (and to devices), and reach no network but loopback; the retail installs and
 # the account's Library stay unwritten whatever the engine or a test does.
 #
-#   macos_sandbox.sh WRITABLE COMMAND [ARGUMENT...]
+#   macos_sandbox.sh [--network] WRITABLE COMMAND [ARGUMENT...]
+#
+# --network: the network stays open (native_client.sh: a player's LAN games).
 #
 # bwrap's role in the Linux runs, by the system's sandbox-exec(1) (deprecated
 # in its manual page, present in every macOS; no privileges needed). A
@@ -13,7 +15,9 @@
 # HOME, TMPDIR and XDG_* stay as given: the caller names ones in WRITABLE.
 # Exit: COMMAND's status; 2 on a usage or setup error.
 set -u
-[ $# -ge 2 ] || { echo "usage: macos_sandbox.sh WRITABLE COMMAND [ARGUMENT...]"; exit 2; }
+network=0
+[ "${1:-}" = --network ] && { network=1; shift; }
+[ $# -ge 2 ] || { echo "usage: macos_sandbox.sh [--network] WRITABLE COMMAND [ARGUMENT...]"; exit 2; }
 [ "$(uname)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] || { echo "macos_sandbox.sh: no sandbox-exec here"; exit 2; }
 writable=$(cd "$1" 2> /dev/null && pwd -P) || { echo "macos_sandbox.sh: no directory '$1'"; exit 2; }
 [ "$writable" != / ] || { echo "macos_sandbox.sh: '/' refused"; exit 2; }
@@ -21,7 +25,8 @@ shift
 profile='(version 1)
 (allow default)
 (deny file-write*)
-(allow file-write* (subpath (param "WRITABLE")) (subpath "/dev"))
+(allow file-write* (subpath (param "WRITABLE")) (subpath "/dev"))'
+[ $network -eq 1 ] || profile="$profile"'
 (deny network*)
 (allow network* (local unix-socket) (remote unix-socket))
 (allow network-bind network-inbound (local ip "localhost:*"))

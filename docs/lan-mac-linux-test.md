@@ -90,6 +90,9 @@ characters.
    **both** machines and before the next match, save the recording ("The
    replays" below): the next match overwrites it.
 5. **Linux hosts**, steps 2 to 4 again (and save both recordings again).
+   Between two matches once: the guest leaves the setup screen, the host closes
+   its game and creates another at once, the guest joins that one. It enters the
+   new game (a late answer about the old one is ignored; batch 53c).
 6. **Map transfer.** Put a user map in the host's
    `SCRATCH/home/data/.../Maps/NAME/NAME.map` (the folder beside
    `Options.ini`), host it, let the other join and start: it is sent before
@@ -109,7 +112,9 @@ but the lobby empty: `openBroadcastReceiver` and `nextArrival` in
 NativeSocket.cpp. On macOS that is a socket on the wildcard address held to
 its interface by `IP_BOUND_IF`, which drops what came over another interface
 or was not a broadcast (`IP_RECVIF`, `IP_RECVDSTADDR`): only ever run on one
-Mac's loopback.
+Mac's loopback, and on two networks through Linux's `IP_PKTINFO`
+(`native_broadcast_receiver`). The lobby's "socket error" also means that no interface
+has the chosen address any more (batch 53c).
 
 Look at the destination of the Mac's packets in tcpdump: BSD kernels may send
 to the network's own broadcast address (192.168.1.255) where the game asked

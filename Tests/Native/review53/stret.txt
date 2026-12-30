@@ -1,0 +1,102 @@
+# __sincos_stret against sin and cos: per binade, the first inputs whose doubles differ (FLOAT: the floats differ too)
+STB sign 0 exponent 117: sin differs 4, cos differs 0
+ST sin x=3ab26d01 stret=3f564d9fac6efe6e plain=3f564d9fac6efe6f
+ST sin x=3abdb929 stret=3f57b724950fe78e plain=3f57b724950fe78d
+ST sin x=3abe61f0 stret=3f57cc3d739bd176 plain=3f57cc3d739bd175
+ST sin x=3add1318 stret=3f5ba262242d0b40 plain=3f5ba262242d0b3f
+STB sign 0 exponent 118: sin differs 7, cos differs 0
+ST sin x=3b26fcc8 stret=3f64df97850f7774 plain=3f64df97850f7775
+ST sin x=3b3fad55 stret=3f67f5a862e6d2e6 plain=3f67f5a862e6d2e7
+ST sin x=3b4cb88e stret=3f69970f05c25938 plain=3f69970f05c25937
+ST sin x=3b632a00 stret=3f6c653c4606297c plain=3f6c653c4606297b
+STB sign 0 exponent 119: sin differs 31, cos differs 0
+ST sin x=3b9a6774 stret=3f734ce9d1bab94c plain=3f734ce9d1bab94d
+ST sin x=3ba8a0c8 stret=3f751412e720688c plain=3f751412e720688d
+ST sin x=3bab7493 stret=3f756e8bf74a9926 plain=3f756e8bf74a9925
+ST sin x=3bbc3cdb stret=3f778792e4cf20fc plain=3f778792e4cf20fd
+STB sign 0 exponent 120: sin differs 126, cos differs 0
+ST sin x=3c01b47e stret=3f803684a6c2571e plain=3f803684a6c2571f
+ST sin x=3c020579 stret=3f8040a3f1eba234 plain=3f8040a3f1eba235
+ST sin x=3c048dfa stret=3f8091b3675a9aa6 plain=3f8091b3675a9aa7
+ST sin x=3c05cc9f stret=3f80b987b11e597a plain=3f80b987b11e597b
+STB sign 0 exponent 121: sin differs 470, cos differs 0
+ST sin x=3c80b7e5 stret=3f9016d13c8abe74 plain=3f9016d13c8abe75
+ST sin x=3c811763 stret=3f9022c09bb264c6 plain=3f9022c09bb264c5
+ST sin x=3c841b2e stret=3f908336d83a58f2 plain=3f908336d83a58f3
+ST sin x=3c84b366 stret=3f90963d355be6ce plain=3f90963d355be6cf
+STB sign 0 exponent 122: sin differs 1901, cos differs 0
+ST sin x=3d0004be stret=3f9fffda08fe4afc plain=3f9fffda08fe4afd
+ST sin x=3d005549 stret=3fa009fd21771a20 plain=3fa009fd21771a1f
+ST sin x=3d00ad5a stret=3fa014fdde714f8c plain=3fa014fdde714f8b
+ST sin x=3d00d257 stret=3fa0199ce8c3a92c plain=3fa0199ce8c3a92b
+STB sign 0 exponent 123: sin differs 7546, cos differs 0
+ST sin x=3d800900 stret=3faffce9cef110f4 plain=3faffce9cef110f5
+ST sin x=3d8027db stret=3fb0024e59354782 plain=3fb0024e59354781
+ST sin x=3d802d70 stret=3fb003009fb13524 plain=3fb003009fb13525
+ST sin x=3d8036b8 stret=3fb004290ac95ef0 plain=3fb004290ac95eef
+STB sign 0 exponent 124: sin differs 30188, cos differs 0
+ST sin x=3e0004b7 stret=3fbfebda53b9d1c8 plain=3fbfebda53b9d1c9
+ST sin x=3e00079c stret=3fbfec922191abf8 plain=3fbfec922191abf9
+ST sin x=3e000cf4 stret=3fbfede57607f0cc plain=3fbfede57607f0cd
+ST sin x=3e000da4 stret=3fbfee111e1304f6 plain=3fbfee111e1304f5
+STB sign 0 exponent 125: sin differs 120701, cos differs 0
+ST sin x=3e800109 stret=3fcfab2f05b009c8 plain=3fcfab2f05b009c7
+ST sin x=3e80010a stret=3fcfab2f43b2aad0 plain=3fcfab2f43b2aad1
+ST sin x=3e800145 stret=3fcfab3d8e4d9126 plain=3fcfab3d8e4d9127
+ST sin x=3e800194 stret=3fcfab50b11c510e plain=3fcfab50b11c510d
+STB sign 0 exponent 126: sin differs 166671, cos differs 0
+ST sin x=3f000021 stret=3fdeaeefb1bf1650 plain=3fdeaeefb1bf1651
+ST sin x=3f000077 stret=3fdeaf028ff2eb34 plain=3fdeaf028ff2eb33
+ST sin x=3f0000ea stret=3fdeaf1bcaeb601a plain=3fdeaf1bcaeb601b
+ST sin x=3f000107 stret=3fdeaf2227b311ca plain=3fdeaf2227b311c9
+STB sign 1 exponent 117: sin differs 4, cos differs 0
+ST sin x=bab26d01 stret=bf564d9fac6efe6e plain=bf564d9fac6efe6f
+ST sin x=babdb929 stret=bf57b724950fe78e plain=bf57b724950fe78d
+ST sin x=babe61f0 stret=bf57cc3d739bd176 plain=bf57cc3d739bd175
+ST sin x=badd1318 stret=bf5ba262242d0b40 plain=bf5ba262242d0b3f
+STB sign 1 exponent 118: sin differs 7, cos differs 0
+ST sin x=bb26fcc8 stret=bf64df97850f7774 plain=bf64df97850f7775
+ST sin x=bb3fad55 stret=bf67f5a862e6d2e6 plain=bf67f5a862e6d2e7
+ST sin x=bb4cb88e stret=bf69970f05c25938 plain=bf69970f05c25937
+ST sin x=bb632a00 stret=bf6c653c4606297c plain=bf6c653c4606297b
+STB sign 1 exponent 119: sin differs 31, cos differs 0
+ST sin x=bb9a6774 stret=bf734ce9d1bab94c plain=bf734ce9d1bab94d
+ST sin x=bba8a0c8 stret=bf751412e720688c plain=bf751412e720688d
+ST sin x=bbab7493 stret=bf756e8bf74a9926 plain=bf756e8bf74a9925
+ST sin x=bbbc3cdb stret=bf778792e4cf20fc plain=bf778792e4cf20fd
+STB sign 1 exponent 120: sin differs 126, cos differs 0
+ST sin x=bc01b47e stret=bf803684a6c2571e plain=bf803684a6c2571f
+ST sin x=bc020579 stret=bf8040a3f1eba234 plain=bf8040a3f1eba235
+ST sin x=bc048dfa stret=bf8091b3675a9aa6 plain=bf8091b3675a9aa7
+ST sin x=bc05cc9f stret=bf80b987b11e597a plain=bf80b987b11e597b
+STB sign 1 exponent 121: sin differs 470, cos differs 0
+ST sin x=bc80b7e5 stret=bf9016d13c8abe74 plain=bf9016d13c8abe75
+ST sin x=bc811763 stret=bf9022c09bb264c6 plain=bf9022c09bb264c5
+ST sin x=bc841b2e stret=bf908336d83a58f2 plain=bf908336d83a58f3
+ST sin x=bc84b366 stret=bf90963d355be6ce plain=bf90963d355be6cf
+STB sign 1 exponent 122: sin differs 1901, cos differs 0
+ST sin x=bd0004be stret=bf9fffda08fe4afc plain=bf9fffda08fe4afd
+ST sin x=bd005549 stret=bfa009fd21771a20 plain=bfa009fd21771a1f
+ST sin x=bd00ad5a stret=bfa014fdde714f8c plain=bfa014fdde714f8b
+ST sin x=bd00d257 stret=bfa0199ce8c3a92c plain=bfa0199ce8c3a92b
+STB sign 1 exponent 123: sin differs 7546, cos differs 0
+ST sin x=bd800900 stret=bfaffce9cef110f4 plain=bfaffce9cef110f5
+ST sin x=bd8027db stret=bfb0024e59354782 plain=bfb0024e59354781
+ST sin x=bd802d70 stret=bfb003009fb13524 plain=bfb003009fb13525
+ST sin x=bd8036b8 stret=bfb004290ac95ef0 plain=bfb004290ac95eef
+STB sign 1 exponent 124: sin differs 30188, cos differs 0
+ST sin x=be0004b7 stret=bfbfebda53b9d1c8 plain=bfbfebda53b9d1c9
+ST sin x=be00079c stret=bfbfec922191abf8 plain=bfbfec922191abf9
+ST sin x=be000cf4 stret=bfbfede57607f0cc plain=bfbfede57607f0cd
+ST sin x=be000da4 stret=bfbfee111e1304f6 plain=bfbfee111e1304f5
+STB sign 1 exponent 125: sin differs 120701, cos differs 0
+ST sin x=be800109 stret=bfcfab2f05b009c8 plain=bfcfab2f05b009c7
+ST sin x=be80010a stret=bfcfab2f43b2aad0 plain=bfcfab2f43b2aad1
+ST sin x=be800145 stret=bfcfab3d8e4d9126 plain=bfcfab3d8e4d9127
+ST sin x=be800194 stret=bfcfab50b11c510e plain=bfcfab50b11c510d
+STB sign 1 exponent 126: sin differs 166671, cos differs 0
+ST sin x=bf000021 stret=bfdeaeefb1bf1650 plain=bfdeaeefb1bf1651
+ST sin x=bf000077 stret=bfdeaf028ff2eb34 plain=bfdeaf028ff2eb33
+ST sin x=bf0000ea stret=bfdeaf1bcaeb601a plain=bfdeaf1bcaeb601b
+ST sin x=bf000107 stret=bfdeaf2227b311ca plain=bfdeaf2227b311c9
+# __sincos_stret against sin and cos, every finite float: sin's double differs 655290 (the float too: 0), cos's differs 0; of 534773760 random doubles, either differs 81855

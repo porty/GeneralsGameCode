@@ -1,0 +1,10 @@
+NEAR sin 0000000000000000 40c3333300000000 bfd63f4bb0000000 +0
+0   libm_swap4.dylib                    0x0000000105961110 near + 192
+1   libm_swap4.dylib                    0x0000000105960978 my_sin + 64
+2   native_headless_engine              0x0000000105276e44 _Z3Sinf + 16
+3   native_headless_engine              0x0000000105021570 _ZN13StealthUpdate6updateEv + 528
+4   native_headless_engine              0x0000000105081294 _ZN9GameLogic6updateEv + 960
+5   native_headless_engine              0x0000000104dc1944 main + 15360
+6   dyld                                0x00000001810ceb98 start + 6076
+libm_swap mode 0: sin 49683975 calls, 0 doubles differ (0 as floats) cos 44090925 calls, 0 doubles differ (0 as floats) tan 0 calls, 0 doubles differ (0 as floats) atan 0 calls, 0 doubles differ (0 as floats) atan2 15549731 calls, 0 doubles differ (0 as floats) sincos_stret 2527833 calls, 0 doubles differ (0 as floats)
+libm_swap mode 0: sin 0 calls, 0 doubles differ (0 as floats) cos 0 calls, 0 doubles differ (0 as floats) tan 0 calls, 0 doubles differ (0 as floats) atan 0 calls, 0 doubles differ (0 as floats) atan2 0 calls, 0 doubles differ (0 as floats) sincos_stret 0 calls, 0 doubles differ (0 as floats)

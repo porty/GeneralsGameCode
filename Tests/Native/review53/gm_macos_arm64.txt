@@ -1,0 +1,6 @@
+# GameMath's double function against this libm's, every finite float: per function and range of binades,
+# inputs whose doubles differ, and whose floats differ
+GM sin all: doubles 95193882 floats 0; 2^-12..2^8: doubles 7345066 (of 335544320) floats 0
+GM cos all: doubles 94947902 floats 0; 2^-12..2^8: doubles 7116146 (of 335544320) floats 0
+GM tan all: doubles 1014433346 floats 0; 2^-12..2^8: doubles 117735610 (of 335544320) floats 0
+GM atan all: doubles 8394796 floats 0; 2^-12..2^8: doubles 8377630 (of 335544320) floats 0

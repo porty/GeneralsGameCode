@@ -12,6 +12,7 @@
 #include "GameClient/GameText.h"
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/LANGameInfo.h"
+#include "GameNetwork/LANWireString.h"
 
 #include <cstddef>
 #include <cstring>
@@ -295,6 +296,7 @@ Int windowsBuildOf(UnsignedInt exe)
 
 // ---- the guest's join, asked again as each Windows build
 LANMessage s_request;
+uint16_t s_requestGame[g_lanGameNameLength + 1];	///< the game asked for: its name (host address and creation seed) as the wire has it
 UnsignedInt s_requestAddress = 0;
 Bool s_requested = FALSE;
 Bool s_allRefused = FALSE;			///< every pair was asked and refused for the CRCs: the join's time limit ends it
@@ -323,6 +325,11 @@ Bool attemptPair(Int attempt, Int &build, Bool &retail)
 	build = attempt == 0 ? Int(NATIVE_LAN_WINDOWS_CD) : attempt - 1;
 	retail = attempt != 0;
 	return attempt >= 0 && attempt <= NATIVE_LAN_WINDOWS_COUNT;
+}
+
+Bool isRequestedGame(const uint16_t (&name)[g_lanGameNameLength + 1])
+{
+	return LANWireString::read(name).compare(LANWireString::read(s_requestGame)) == 0;
 }
 
 void requestSent()
@@ -452,9 +459,10 @@ void nativeLANJoinReplied(LANMessage *reply)
 	mark(reply, MARKER_REPLY);
 }
 
-void nativeLANJoinRequested(const LANMessage *msg, UnsignedInt ip)
+void nativeLANJoinRequested(const LANMessage *msg, UnsignedInt ip, LANGameInfo *game)
 {
 	s_request = *msg;
+	LANWireString::write(s_requestGame, game->getName().str());
 	s_requestAddress = ip;
 	s_requested = TRUE;
 	s_allRefused = FALSE;
@@ -467,9 +475,11 @@ Int nativeLANJoinDenied(const LANMessage *deny, UnsignedInt senderIP)
 	if (!s_requested)
 		return NATIVE_LAN_DENY_FINAL;
 	if (senderIP != s_request.GameToJoin.gameIP || deny->GameNotJoined.gameIP != s_request.GameToJoin.gameIP
-		|| Int(s_cycle - s_answerFrom) < 0)
+		|| Int(s_cycle - s_answerFrom) < 0 || (deny->GameNotJoined.reason == LANAPIInterface::RET_GAME_FULL && !isRequestedGame(deny->GameNotJoined.gameName)))
 	{
-		// Another host's, or sent before the request in flight went out (an earlier refusal delivered again).
+		// Another host's, or sent before the request in flight went out (an earlier refusal delivered again), or
+		// about another game of this host (a full game's refusal alone names it; a Windows host's others hold
+		// what its stack did there).
 		DEBUG_LOG(("nativeLANJoinDenied - not an answer to the request in flight: ignored"));
 		return NATIVE_LAN_DENY_IGNORE;
 	}
@@ -508,10 +518,15 @@ Bool nativeLANJoinAnswered(const LANMessage *accept, UnsignedInt senderIP)
 {
 	// (Which of this join's requests it answers does not matter: a host whose accept comes late, after a
 	// refusal counted twice moved this client on to the next pair, has still let it in.)
-	if (s_requested && senderIP == s_request.GameToJoin.gameIP && accept->GameJoined.gameIP == s_request.GameToJoin.gameIP)
+	// The game's name says which of the host's games: one it has since closed, asked for by a join that was
+	// given up, has another (batch 53c). Every host writes the name into its announcement, by which this
+	// client knows the game, and into its accept from the same string.
+	if (s_requested && senderIP == s_request.GameToJoin.gameIP && accept->GameJoined.gameIP == s_request.GameToJoin.gameIP
+		&& isRequestedGame(accept->GameJoined.gameName))
 		return TRUE;
-	DEBUG_LOG(("nativeLANJoinAnswered - an accept from %08X of the game of %08X, this join asked %08X: ignored",
-		senderIP, accept->GameJoined.gameIP, s_request.GameToJoin.gameIP));
+	DEBUG_LOG(("nativeLANJoinAnswered - an accept from %08X of the game '%ls' of %08X, this join asked %08X for '%ls': ignored",
+		senderIP, LANWireString::read(accept->GameJoined.gameName).str(), accept->GameJoined.gameIP, s_request.GameToJoin.gameIP,
+		LANWireString::read(s_requestGame).str()));
 	return FALSE;
 }
 

@@ -90,8 +90,8 @@ void nativeLANJoinReplied(LANMessage *reply);
 /// Guest: writes this build's marker into the REQUEST_JOIN MSG.
 void nativeLANMarkRequest(LANMessage *msg);
 
-/// Guest: the REQUEST_JOIN MSG was sent to IP (0: to everybody); kept for asking again.
-void nativeLANJoinRequested(const LANMessage *msg, UnsignedInt ip);
+/// Guest: the REQUEST_JOIN MSG for GAME was sent to IP (0: to everybody); kept for asking again.
+void nativeLANJoinRequested(const LANMessage *msg, UnsignedInt ip, LANGameInfo *game);
 
 /// Guest: what a JOIN_DENY for this client means for its pending join.
 enum NativeLANDeny
@@ -105,8 +105,9 @@ LANMessage *nativeLANRetryMessage();
 UnsignedInt nativeLANRetryAddress();
 
 /// Guest: whether a JOIN_ACCEPT for this client answers its pending join: it comes from the host that was asked,
-/// and names that host's game. An accept of an earlier join that was given up (another host's) does not; an
-/// accept of an earlier request to the same host does (batch 53b).
+/// and names the game that was asked for, by host and name. An accept of an earlier join that was given up (another
+/// host's, or an earlier game's of this one) does not; an accept of an earlier request for the same game does
+/// (batches 53b, 53c).
 Bool nativeLANJoinAnswered(const LANMessage *accept, UnsignedInt senderIP);
 
 /// Guest: the join reached its time limit: why it failed (a LANAPIInterface::ReturnType): RET_CRC_MISMATCH when

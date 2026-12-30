@@ -1,1 +1,1 @@
-	m_pendingAction = ACT_JOIN; nativeLANJoinRequested(&msg, ip); // native shadow (batch 52): kept, to ask again as a Windows build
+	m_pendingAction = ACT_JOIN; nativeLANJoinRequested(&msg, ip, game); // native shadow (batch 52): kept, to ask again as a Windows build

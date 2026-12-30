@@ -104,7 +104,7 @@ Upstream's `AI_POLICY.md` (at `023c9b3ca`) sets the rules:
 | NET-10 | `UDP::GetStatus` never reports a lost address | both | lobby goes deaf | no | not reported |
 | NET-11 | Generals' INI CRC is no longer retail 1.08's (#2143): LAN joins refused both ways | Gen | retail incompatibility | no | not reported |
 | NET-12 | Lobby messages carry uninitialised stack bytes, broadcast | both | information leak | no (a listener on the LAN reads them) | not reported |
-| NET-13 | A join takes any host's `JOIN_ACCEPT`, a late one of an earlier attempt too | both | wrong game entered, failed join | datagram | not reported |
+| NET-13 | A join takes any `JOIN_ACCEPT`: another host's, or a late one for another game | both | wrong game entered, failed join | datagram | not reported |
 | LOG-1 | `Locomotor::moveTowardsPositionTreads` reads `relAngle` unset | both | uninitialised read (desync risk) | no | not reported |
 | LOG-2 | `AIAttackState::update` compares a freed Weapon's address | both | allocator-dependent logic | no | not reported |
 | LOG-3 | `Object::onDestroy` reads a freed tunnel | both (cause: Gen) | use after free | no | not reported |
@@ -1295,7 +1295,7 @@ non-ASan trees only.
   LAN receives the broadcasts.
 - **Handoff:** batch 52b, "F" (found by the batch 52 review).
 
-### NET-13. A join takes any host's `JOIN_ACCEPT`, a late one of an earlier attempt too
+### NET-13. A join takes any `JOIN_ACCEPT`: another host's, or a late one for another game
 - **Games / builds:** both (Core), all builds.
 - **Upstream code:** `Core/GameEngine/Source/GameNetwork/LANAPIhandlers.cpp`
   `LANAPI::handleJoinAccept` 433-481: with a join pending
@@ -1311,21 +1311,28 @@ non-ASan trees only.
   answer comes now: with A's game still listed the player enters A's game,
   while B, which accepts a moment later, holds a slot for a player who never
   shows; with A's game gone from the list the join to B fails, although
-  B accepts it.
+  B accepts it. The same with one host: A closes its game and makes another,
+  the player asks for that one, and A's answer for the first comes now.
 - **Reproduce:** a host that answers `REQUEST_JOIN` later than the guest's
   time limit, and a second one. LAN test `builds` does it with written
   messages ("late accept" cases: A listed, A gone, an accept from B's address
-  for A's game and the other way round).
-- **Suggested fix:** remember the address asked in `RequestGameJoin` /
-  `RequestGameJoinDirectConnect` and ignore an accept (and a refusal) unless
-  `senderIP` and `gameIP` are it.
+  for A's game and the other way round, the same host's last game listed and
+  gone).
+- **Suggested fix:** remember the address and the name of the game asked for in
+  `RequestGameJoin` and ignore an accept (and a refusal) unless `senderIP` and
+  `gameIP` are that address, and an accept unless `gameName` is that name: it
+  is the host's address and a creation seed (`RequestGameCreate`), the same
+  string in the announcement and in the accept. Most refusals leave their
+  `gameName` unset (NET-12), only `RET_GAME_FULL`'s names the game.
 - **Native fix:** `lanapihandlers-join-answered` with
   `nativeLANJoinAnswered` (`NativeLANBuild.cpp`): sender and game address
-  must be the asked host's; an earlier attempt's accept from the same host is
-  still taken. (Refusals: `lanapihandlers-join-retry`, batches 52b and 52c.)
+  must be the asked host's, and the name the asked game's (batch 53c); an
+  earlier request's accept for the same game is still taken. (Refusals:
+  `lanapihandlers-join-retry`, batches 52b and 52c; a full game's by its name,
+  53c.)
 - **Severity:** wrong state, failed join. **Untrusted input:** datagram (any
   machine on the LAN can end or redirect a join it sees asked).
-- **Handoff:** batch 53b (found by a review of batch 53).
+- **Handoff:** batches 53b and 53c (found by reviews of batches 53 and 53b).
 
 ---
 

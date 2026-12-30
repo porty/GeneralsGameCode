@@ -72,14 +72,22 @@ set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL
 
 # No object of the simulation calls the C library's sin, cos, atan2 and the like
 # (no_host_trig.sh; batch 53b): PROGRAM, linked from ENGINE and the libraries
-# below, imports them for the objects of no_host_trig_allowed.txt only.
+# below, imports them for the objects of no_host_trig_allowed.txt only. ALLOWED:
+# the lists beside that one; OBJECTS: object libraries PROGRAM has besides.
 function(rts_no_host_trig test program engine)
+ cmake_parse_arguments(arg "" "" "ALLOWED;LIBRARIES;OBJECTS" ${ARGN})
  set(libraries)
- foreach(library ${engine} z_wwdownload core_wwmath core_wwlib core_wwdebug core_compression gamespy core_libraries core_debug gamemath)
+ foreach(library ${engine} ${arg_LIBRARIES} z_wwdownload core_wwmath core_wwlib core_wwdebug core_compression gamespy core_libraries core_debug gamemath)
   list(APPEND libraries $<TARGET_FILE:${library}>)
  endforeach()
+ foreach(library ${arg_OBJECTS})
+  list(APPEND libraries $<TARGET_OBJECTS:${library}>)
+ endforeach()
+ list(TRANSFORM arg_ALLOWED PREPEND ",${CMAKE_CURRENT_SOURCE_DIR}/")
+ list(JOIN arg_ALLOWED "" allowed)
  add_test(NAME ${test}
-  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed.txt $<TARGET_FILE:${program}> ${libraries})
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed.txt${allowed} $<TARGET_FILE:${program}> ${libraries}
+  COMMAND_EXPAND_LISTS)
  set_tests_properties(${test} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}" FAIL_REGULAR_EXPRESSION "no_host_trig: FAIL")
 endfunction()
 
@@ -105,6 +113,10 @@ add_test(NAME native_no_host_trig_self_test
   $<TARGET_FILE:native_headless_engine> $<TARGET_FILE:native_engine> $<TARGET_FILE:core_wwmath> $<TARGET_FILE:rts_host_trig_probe>)
 set_tests_properties(native_no_host_trig_self_test PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
  PASS_REGULAR_EXPRESSION "render_backend_libm_probe.cpp cosf.*FAIL: 7 call")
+# And its checks on the lines GNU's and Apple's nm print (no_host_trig_test.sh; batch 53c).
+add_test(NAME native_no_host_trig_script
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_test.sh ${CMAKE_CURRENT_BINARY_DIR}/no_host_trig_test)
+set_tests_properties(native_no_host_trig_script PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "no_host_trig_test: FAIL")
 # The same driver over a synthetic map (--map): GameEngine::init with -file,
 # the frames that start the game, and the map's terrain logic, objects, sides
 # and waypoints checked against the file.

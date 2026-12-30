@@ -1,19 +1,21 @@
 # The renderer's and the W3D device layer's objects that may call the C
-# library's transcendental functions (no_host_trig.sh; batch 53b): what is
-# drawn, and the view (where the player clicks: the order sent is the same on
-# every machine). The rest of those libraries has none, the parts whose results
-# the logic reads among them (W3DModelDraw's bones, the animations, the terrain).
-HeightMap.cpp            the camera's pitch: which part of the terrain is drawn
-W3DControlBar.cpp        the power bar
-W3DLaserDraw.cpp         laser beams
-W3DView.cpp              the camera
-W3DVolumetricShadow.cpp  shadows
-W3DWater.cpp             water
-W3dWaypointBuffer.cpp    waypoint lines
-camera.cpp               the view's planes
-dazzle.cpp               light flares
-dx8wrapper.cpp           the gamma ramp
-mapper.cpp               texture coordinates
-projector.cpp            projected textures
-ww3d.cpp                 a gamma table
-BaseHeightMap.cpp?       pow(256, 1), a constant, for the bounding box ("?": folded by an optimizer)
+# library's transcendental functions, and which (no_host_trig.sh; batches 53b
+# and 53c): what is drawn, and the view (where the player clicks: the order sent
+# is the same on every machine). The rest of those libraries has none, the parts
+# whose results the logic reads among them (W3DModelDraw's bones, the
+# animations, the terrain).
+HeightMap.cpp            asin          the camera's pitch: which part of the terrain is drawn
+W3DControlBar.cpp        log10         the power bar
+W3DLaserDraw.cpp         cos           laser beams
+W3DView.cpp              asin,cos,sin,tan  the camera
+W3DVolumetricShadow.cpp  asin,tan      shadows
+W3DWater.cpp             acos,cos,sin  water
+W3dWaypointBuffer.cpp    cos,sin       waypoint lines
+camera.cpp               tan           the view's planes
+dazzle.cpp               pow           light flares
+dx8wrapper.cpp           pow           the gamma ramp
+mapper.cpp               cos,sin       texture coordinates
+projector.cpp            tan           projected textures
+ww3d.cpp                 pow           a gamma table
+OpenALAudioManager.cpp?  pow           the sound volume ("?": where OpenAL is built)
+BaseHeightMap.cpp?       pow           pow(256, 1), a constant, for the bounding box ("?": folded by an optimizer)

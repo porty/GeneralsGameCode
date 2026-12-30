@@ -160,14 +160,6 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    ${rts_w3d_group} rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
-  # No call of the C library's sin, cos and the like in the renderer and the
-  # device layer outside what is drawn (batch 53b; the logic reads bones).
-  add_test(NAME native_no_host_trig_w3d${suffix}
-   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed_w3d.txt -
-    $<TARGET_FILE:${p}_gameenginedevice> $<TARGET_FILE:${p}_ww3d2>)
-  set_tests_properties(native_no_host_trig_w3d${suffix} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
-   FAIL_REGULAR_EXPRESSION "no_host_trig: FAIL")
-
   # The playable client (batch 38): WinMain's role natively
   # (Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMain.cpp: the
   # window, the engine's own GameMain, the teardown) over the same device
@@ -187,6 +179,15 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    $<TARGET_OBJECTS:${p}_gameengine>)
   rts_native_like_gameengine(native_client_${game} ${p}_gameengine)
   rts_native_game_version(native_client_${game} ${game})
+  # No call of the C library's sin, cos and the like in the client itself: its own
+  # engine library, the renderer and the device layer (the logic reads bones),
+  # outside what the lists name (batches 53b and 53c).
+  set(rts_client_objects native_w3d_device_${game})
+  if(TARGET native_w3d_platform_${game})
+   list(APPEND rts_client_objects native_w3d_platform_${game})
+  endif()
+  rts_no_host_trig(native_no_host_trig_w3d${suffix} native_client_${game} ${p}_gameengine ALLOWED no_host_trig_allowed_w3d.txt
+   LIBRARIES ${p}_gameenginedevice ${p}_ww3d2 rts_d3d8_shim_gl rts_render_backend_gl OBJECTS ${rts_client_objects})
   # (Exported symbols: the fatal-signal report's backtrace names functions.
   # Only the C++ ones, batch 39b: client_exports.map.)
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)

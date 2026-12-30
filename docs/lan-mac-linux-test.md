@@ -145,15 +145,25 @@ A match on a map that is not part of the game (step 6) needs the map: give the
 folder that holds the map's folder as the last arguments, `--maps
 "$PWD/build/lan-zh/home/data/.../Maps"` (the one with `NAME/NAME.map` in it).
 
-What the results say. A recording holds the checksums both players sent
-during the match, and playback compares its own simulation with them.
-- All four pass (exit 0): the two machines computed the same match.
-- One fails: the simulations parted somewhere, between the live match and that
-  playback or between the two players. Which machine is off, and why (floating
-  point, a race, an uninitialised value, a damaged file), it does not say.
-  Compare the four: a recording that fails on one machine only points at
-  a difference between the machines; one that fails on both, at the live match
-  (or the recording). Note the frame of the first mismatch from each.
+What the results say. A recording holds the checksums that arrived during the
+match, but playback compares its own simulation with **one player's only**: the
+recording's local player, the one on whose machine it was made (Recorder.cpp,
+handleCRCMessage). It does so at the checkpoints the match had, one every 100
+logic frames (about 3 seconds), and says so only for the first that differs.
+What lies after the last checkpoint is not compared at all.
+- `match1-mac.rep` passing on a machine: that machine's playback had the
+  checksums the Mac computed live, at every checkpoint. It says nothing about
+  the Linux player's live ones; `match1-linux.rep` does, in the same way.
+- All four pass (exit 0): at every checkpoint both machines had the same
+  checksums live, and both playbacks have them too. Hence play both recordings
+  on both machines: one recording, or each only where it was made, shows less.
+- One fails: that playback parted from the live simulation of the machine the
+  recording is from, at the frame it names or in the 100 frames before it.
+  Which of the two is off, and why (floating point, a race, an uninitialised
+  value, a damaged file), it does not say. A recording that fails on the
+  machine it was made on points at something that is not repeatable there, or
+  at the live match; one that fails on the other machine only, at a difference
+  between the two. Note the frame of the first mismatch from each.
 - A disconnect or a "sync error" in the live match while all four pass points
   at the network layer.
 

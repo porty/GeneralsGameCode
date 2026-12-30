@@ -49,8 +49,10 @@ bool showDestinations(int fd);
 
 /// Whether a datagram that came on the interface ARRIVEDON (0: not known), sent to DESTINATION, is one the
 /// broadcast receiver of the interface WANTED (0: any) is there for: Linux's kernel decides this itself, a socket
-/// bound to 255.255.255.255 and a device; macOS's leaves it to us (batch 53b).
-bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination);
+/// bound to 255.255.255.255 and a device; macOS's leaves it to us (batch 53b). SUBNET is the broadcast address of
+/// the interface's own network (0: none), which counts too: BSD kernels may put it in 255.255.255.255's place when
+/// they send, and WinSock takes both.
+bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination, uint32_t subnet);
 
 /// Whether receiveFirst reads the broadcast socket's next datagram first, from
 /// the two arrival times (nanoseconds; -1: no datagram, 0: none known, as a

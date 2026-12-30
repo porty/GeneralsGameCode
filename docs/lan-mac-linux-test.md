@@ -111,6 +111,12 @@ its interface by `IP_BOUND_IF`, which drops what came over another interface
 or was not a broadcast (`IP_RECVIF`, `IP_RECVDSTADDR`): only ever run on one
 Mac's loopback.
 
+Look at the destination of the Mac's packets in tcpdump: BSD kernels may send
+to the network's own broadcast address (192.168.1.255) where the game asked
+for 255.255.255.255. The Mac's receiver takes both, as WinSock does; Linux's
+takes 255.255.255.255 only and would not hear the Mac then. Nobody has seen
+which macOS does here: note it.
+
 ## The replays
 
 Each machine records each match in `SCRATCH/home/data/.../Replays`, always

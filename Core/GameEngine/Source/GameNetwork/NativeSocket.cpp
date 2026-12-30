@@ -99,6 +99,18 @@ unsigned boundInterface(int fd)
 	return index;
 }
 
+/// Whether TO is the broadcast address of a network the interface INDEX is on: TO then, else 0.
+uint32_t subnetBroadcast(unsigned index, uint32_t to)
+{
+	char name[IF_NAMESIZE];
+	if (to == INADDR_BROADCAST || !if_indextoname(index, name))
+		return 0;
+	for (const Interface &i : interfaces())
+		if (i.name == name && !i.loopback && i.mask < 0xfffffffeu && to == (i.address | ~i.mask))
+			return to;	// (a network of one or two addresses, /32 and /31, has none)
+	return 0;
+}
+
 /// Whether showDestinations was asked of FD.
 bool showsDestinations(int fd)
 {
@@ -127,7 +139,7 @@ int64_t nextBroadcast(int fd)
 	{
 		if (!nextArrival(fd, arrival))
 			return -1;
-		if (isBroadcastFor(wanted, arrival.interface, arrival.destination))
+		if (isBroadcastFor(wanted, arrival.interface, arrival.destination, subnetBroadcast(arrival.interface, arrival.destination)))
 			return arrival.time;
 		char byte;
 		if (recv(fd, &byte, 1, 0) < 0 && errno != EMSGSIZE)
@@ -139,9 +151,9 @@ int64_t nextBroadcast(int fd)
 
 } // namespace
 
-bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination)
+bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination, uint32_t subnet)
 {
-	return destination == INADDR_BROADCAST && (wanted == 0 || arrivedOn == wanted);
+	return (destination == INADDR_BROADCAST || (subnet != 0 && destination == subnet)) && (wanted == 0 || arrivedOn == wanted);
 }
 
 bool showDestinations(int fd)

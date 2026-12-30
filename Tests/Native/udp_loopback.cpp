@@ -126,10 +126,12 @@ int main()
 
   // The broadcast receiver's filter where the kernel has none (macOS; batch 53b): the interface it is there
   // for, and only what was sent to everybody. 0: a receiver for any interface, an arrival that is not known.
-  CHECK(NativeSocket::isBroadcastFor(4, 4, INADDR_BROADCAST) && NativeSocket::isBroadcastFor(0, 4, INADDR_BROADCAST));
-  CHECK(!NativeSocket::isBroadcastFor(4, 5, INADDR_BROADCAST) && !NativeSocket::isBroadcastFor(4, 0, INADDR_BROADCAST));
-  CHECK(!NativeSocket::isBroadcastFor(4, 4, 0xC0A80005) && !NativeSocket::isBroadcastFor(0, 4, 0xC0A80005));
-  CHECK(!NativeSocket::isBroadcastFor(4, 4, 0xC0A800FF) && !NativeSocket::isBroadcastFor(4, 4, 0)); // (a subnet's: Linux's receiver gets none either)
+  CHECK(NativeSocket::isBroadcastFor(4, 4, INADDR_BROADCAST, 0) && NativeSocket::isBroadcastFor(0, 4, INADDR_BROADCAST, 0xC0A800FF));
+  CHECK(!NativeSocket::isBroadcastFor(4, 5, INADDR_BROADCAST, 0) && !NativeSocket::isBroadcastFor(4, 0, INADDR_BROADCAST, 0));
+  CHECK(!NativeSocket::isBroadcastFor(4, 4, 0xC0A80005, 0xC0A800FF) && !NativeSocket::isBroadcastFor(0, 4, 0xC0A80005, 0));
+  // The network's own broadcast address counts on its interface; another network's, or an unknown one, does not.
+  CHECK(NativeSocket::isBroadcastFor(4, 4, 0xC0A800FF, 0xC0A800FF) && !NativeSocket::isBroadcastFor(4, 5, 0xC0A800FF, 0xC0A800FF));
+  CHECK(!NativeSocket::isBroadcastFor(4, 4, 0xC0A801FF, 0xC0A800FF) && !NativeSocket::isBroadcastFor(4, 4, 0xC0A800FF, 0) && !NativeSocket::isBroadcastFor(4, 4, 0, 0));
   // And the filter on a socket: one on the wildcard address of the loopback interface, as the receiver on macOS.
   // What is sent to 127.0.0.1 is seen for what it is, and dropped by receiveFirst before and between what was
   // sent to everybody; the own socket's datagram is not held up by it.

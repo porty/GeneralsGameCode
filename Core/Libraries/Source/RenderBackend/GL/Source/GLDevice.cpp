@@ -374,6 +374,7 @@ public:
 		if (m_allocationFailureIn >= 0 && m_allocationFailureIn-- == 0)
 			throw std::bad_alloc();
 	}
+	void injectProgramLog(const std::string &log) override { m_injectedProgramLog = log; }
 	void injectGLError(const char *function, uint32_t skip) override
 	{
 		m_injectName = function ? function : "";
@@ -823,6 +824,7 @@ private:
 	std::unordered_map<std::string, Program> m_programs;
 	std::deque<std::string> m_messages;
 	std::string m_injectName;
+	std::string m_injectedProgramLog;	// (injectProgramLog)
 	// m_lost: status() says NOT_RESET until a reset succeeds (draws, clears
 	// and presents are dropped, as D3D8 drops them on a lost device);
 	// m_glLost: the context's objects are gone (no GL call is made) until a
@@ -2260,15 +2262,18 @@ Program *GLDeviceImpl::program(const glsl::ProgramKey &key)
 		m_gl.GetProgramiv(names.prog, GL_LINK_STATUS, &linked);
 		m_gl.GetProgramiv(names.prog, GL_INFO_LOG_LENGTH, &length);
 		allocationPoint();
+		std::string log;
 		if (length > 1)
 		{
-			std::string log(size_t(length), '\0');
+			log.resize(size_t(length));
 			m_gl.GetProgramInfoLog(names.prog, length, nullptr, &log[0]);
-			if (programLogMatters(linked != 0, log))
-			{
-				++m_stats.shaderLogs;
-				note("program log: %s", log.c_str());
-			}
+		}
+		if (!m_injectedProgramLog.empty())
+			log = m_injectedProgramLog;
+		if (programLogMatters(linked != 0, log))
+		{
+			++m_stats.shaderLogs;
+			note("program log: %s", log.c_str());
 		}
 		ok = linked != 0;
 	}

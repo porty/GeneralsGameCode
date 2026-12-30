@@ -195,6 +195,8 @@ struct Tolerance
 	uint8_t channels[4] = {};	// R, G, B, A bounds instead of MAXCHANNEL when any is set
 	Patch patch = {};			// the pixels held to bounds of their own
 	const uint8_t *channelBounds() const { return channels[0] | channels[1] | channels[2] | channels[3] ? channels : nullptr; }
+	/// Whether a comparison under this tolerance's bounds holds.
+	bool holds(const Diff &d) const { return d.pixels <= maxPixels && d.over == 0 && d.explained <= ties && d.inPatch <= patch.maxPixels; }
 };
 
 const Tolerance kExact = { 0, 0, 0, "identical" };
@@ -382,7 +384,7 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 			if (d.inPatch)
 				std::printf("     image %zu: %u pixel(s) of the patch beyond the scene's bounds, within its own (at most %u)\n", k, d.inPatch,
 					tol.patch.maxPixels);
-			if (d.pixels > tol.maxPixels || d.over > 0 || d.explained > tol.ties || d.inPatch > tol.patch.maxPixels)
+			if (!tol.holds(d))
 			{
 				std::printf("     image %zu: %u of %u pixels differ, by up to %u, %u beyond %u unexplained, %u identified ties (tolerance %u pixels, %u ties)\n",
 					k, d.pixels, d.total, d.maxChannel, d.over, tol.maxChannel, d.explained, tol.maxPixels, tol.ties);
@@ -2215,7 +2217,58 @@ void testDestAlphaPatch()
 	}
 }
 
-/// What a program's log counts for (RenderBackend/GL.h, programLogMatters).
+/// What a patch and a tolerance let through, to the pixel and the unit (batch
+/// 53c), on every platform: the patches themselves apply on Apple's GPUs only.
+void testPatchBounds()
+{
+	std::printf("-- a tolerance's patch: its edges, its channels, its count\n");
+	Image a;
+	a.w = 8, a.h = 6;
+	a.rgba.assign(size_t(a.w) * a.h * 4, 100);
+	const Patch patch = { 2, 1, 6, 4, { 10, 20, 30, 40 }, 3 };
+	Tolerance tol = { 5, 48, 0, "", {}, patch };
+	const auto with = [&](std::vector<std::pair<uint32_t, uint32_t>> at, int channel, int by) {
+		Image b = a;
+		for (const auto &p : at)
+			b.rgba[(size_t(p.second) * a.w + p.first) * 4 + size_t(channel)] = uint8_t(100 + by);
+		return compare(a, b, tol.maxChannel, nullptr, tol.channelBounds(), tol.patch);
+	};
+	uint32_t wrong = 0;
+	for (uint32_t y = 0; y < a.h; ++y)
+		for (uint32_t x = 0; x < a.w; ++x)
+		{
+			const bool inside = x >= 2 && x <= 5 && y >= 1 && y <= 3;
+			const Diff d = with({ { x, y } }, 0, 10);
+			wrong += d.inPatch != uint32_t(inside) || d.over != uint32_t(!inside) || tol.holds(d) != inside;
+		}
+	check(wrong == 0, "the patch is x 2 to 5, y 1 to 3: a pixel within its bounds counts there and nowhere else");
+	for (int c = 0; c < 4; ++c)
+		for (int sign : { 1, -1 })
+		{
+			const Diff at = with({ { 2, 1 } }, c, sign * patch.channels[c]), beyondIt = with({ { 2, 1 } }, c, sign * (patch.channels[c] + 1));
+			wrong += at.inPatch != 1 || at.over != 0 || beyondIt.inPatch != 0 || beyondIt.over != 1 || tol.holds(beyondIt);
+		}
+	check(wrong == 0, "each channel within its own bound there, and not one more");
+	const Diff atMost = with({ { 2, 1 }, { 5, 1 }, { 2, 3 } }, 1, 20), tooMany = with({ { 2, 1 }, { 5, 1 }, { 2, 3 }, { 5, 3 } }, 1, 20);
+	check(atMost.inPatch == 3 && tol.holds(atMost) && tooMany.inPatch == 4 && tooMany.over == 0 && !tol.holds(tooMany), "three such pixels, not four");
+	Diff d;
+	tol.maxPixels = 7, tol.ties = 2;
+	d.pixels = 7, d.explained = 2, d.inPatch = 3;
+	const bool full = tol.holds(d);
+	const auto more = [&](uint32_t Diff::*count) { Diff e = d; ++(e.*count); return !tol.holds(e); };
+	check(full && more(&Diff::pixels) && more(&Diff::explained) && more(&Diff::inPatch) && more(&Diff::over), "every count of a tolerance is held to its limit");
+	for (const AppleTolerance &t : kAppleTolerances)
+	{
+		const Patch &p = t.tol.patch;
+		const bool none = p.maxPixels == 0 && p.x1 == 0 && p.y1 == 0;
+		check(none || (p.x0 == 8 && p.y0 == 8 && p.x1 == 16 && p.y1 == 16 && p.maxPixels == 64 && p.channels[0] == 165 && p.channels[1] == 165 && p.channels[2] == 165
+			&& p.channels[3] == 255), std::string("the patch of: ") + t.scene);
+	}
+}
+
+/// What a program's log counts for (RenderBackend/GL.h, programLogMatters), and
+/// that a device goes by it: given a driver's log in place of its own (macOS's
+/// warnings, which Mesa does not write; batch 53c).
 void testProgramLogs()
 {
 	std::printf("-- the program log's filter\n");
@@ -2226,6 +2279,29 @@ void testProgramLogs()
 	check(programLogMatters(true, "WARNING: something else\n") && programLogMatters(true, unread + "ERROR: 0:1\n") && programLogMatters(true, "ERROR: 0:1\n" + unread)
 			&& programLogMatters(true, "WARNING: Output of vertex shader 'v_fog' was undefined\n") && programLogMatters(true, "note: " + unread),
 		"any other line counts, before or after them");
+	struct { const char *what; std::string log; bool links; uint32_t logs, failures; } cases[] = {
+		{ "a program with unread outputs only: no shader log", unread + unread, true, 0, 0 },
+		{ "one with another line: a shader log", unread + "WARNING: something else\n", true, 1, 0 },
+		{ "one that did not link: a shader log, whatever it says", unread, false, 1, 1 },
+	};
+	for (const auto &c : cases)
+	{
+		std::string why;
+		const std::unique_ptr<GLDevice> d = createGLDevice(8, 8, nullptr, DEFAULT_MEMORY_BUDGET, glOptions(GL_PLAIN), &why);
+		check(d != nullptr, why.empty() ? "a device" : why);
+		if (!d)
+			continue;
+		d->injectProgramLog(c.log);
+		if (!c.links)
+			d->injectGLError("glLinkProgram", 0);
+		const TLVertex t[3] = { { 0, 0, 0.5f, 1, 0xffffffff }, { 4, 0, 0.5f, 1, 0xffffffff }, { 0, 4, 0.5f, 1, 0xffffffff } };
+		d->setFvf(kTL);
+		d->drawPrimitiveUP(PT_TRIANGLELIST, 1, t, sizeof(TLVertex));
+		const GLStats &s = d->stats();
+		char what[200];
+		std::snprintf(what, sizeof(what), "%s (%u of %u; %u failed)", c.what, s.shaderLogs, c.logs, s.programFailures);
+		check(s.shaderLogs == c.logs && s.programFailures == c.failures, what);
+	}
 }
 
 /// Bump environment mapping: BUMPENVMAP (U8V8) and BUMPENVMAPLUMINANCE
@@ -4268,6 +4344,7 @@ int main(int argc, char **argv)
 
 	testProgramLogs();
 	testDestAlphaPatch();
+	testPatchBounds();
 	runScene("coverage and the top-left rule", sceneFillRule, kExact);
 	runScene("a quad split along either diagonal", sceneQuadDiagonals, kExact);
 	runScene("a closed fan of 12", sceneFan, kExact);

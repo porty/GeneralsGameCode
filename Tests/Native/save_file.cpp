@@ -132,10 +132,10 @@ extern "C" int fcntl(int fd, int what, ...)
 	// The third argument by the command: none, an int or a pointer.
 	switch (what)
 	{
-	case F_GETFD: case F_GETFL: case F_GETOWN:
+	case F_GETFD: case F_GETFL: case F_GETOWN: case F_GETNOSIGPIPE:
 		result = library(fd, what);
 		break;
-	case F_DUPFD: case F_DUPFD_CLOEXEC: case F_SETFD: case F_SETFL: case F_SETOWN: case F_RDAHEAD: case F_NOCACHE: case F_FULLFSYNC:
+	case F_DUPFD: case F_DUPFD_CLOEXEC: case F_SETFD: case F_SETFL: case F_SETOWN: case F_SETNOSIGPIPE: case F_RDAHEAD: case F_NOCACHE: case F_FULLFSYNC:
 	{
 		const int value = what == F_FULLFSYNC ? 0 : va_arg(args, int);	// (F_FULLFSYNC's is ignored and mostly not given)
 		result = s_failDup && what == F_DUPFD_CLOEXEC ? failed(s_failDup) : library(fd, what, value);

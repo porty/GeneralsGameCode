@@ -159,6 +159,9 @@ public:
 	/// from now is not made and reports GL_OUT_OF_MEMORY, as a driver
 	/// refusing it would.
 	virtual void injectGLError(const char *function, uint32_t skip) = 0;
+	/// The programs linked from now on have LOG in place of the driver's own
+	/// (batch 53c; empty: the driver's again).
+	virtual void injectProgramLog(const std::string &log) = 0;
 	/// The (SKIP + 1)-th allocation point of the device's program creation
 	/// from now (the generated sources, each shader's and the program's log,
 	/// the cache entry) throws std::bad_alloc, as a failed allocation there

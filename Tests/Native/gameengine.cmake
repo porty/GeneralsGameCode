@@ -198,7 +198,10 @@ add_test(NAME native_ctest_matrix_script
 set_tests_properties(native_ctest_matrix_script PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "ctest_matrix_test: FAIL")
 # GameStateMap's destructor does not use the deleted GameState (batch 53b; Tests/Native/gamestatemap_teardown.sh).
 add_test(NAME native_gamestatemap_teardown COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gamestatemap_teardown.sh ${PROJECT_SOURCE_DIR})
-set_tests_properties(native_gamestatemap_teardown PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "gamestatemap_teardown: FAIL")
+add_test(NAME native_gamestatemap_teardown_self_test
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gamestatemap_teardown.sh --self-test ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/gamestatemap_teardown)
+set_tests_properties(native_gamestatemap_teardown native_gamestatemap_teardown_self_test PROPERTIES TIMEOUT 30
+ FAIL_REGULAR_EXPRESSION "gamestatemap_teardown: .*FAIL")
 # macos_sandbox.sh's own probe, with stand-ins for uname and sandbox-exec (batch
 # 53b): it removes nothing it did not make (Tests/Native/macos_sandbox_test.sh).
 add_test(NAME native_macos_sandbox_script

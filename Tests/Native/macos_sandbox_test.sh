@@ -1,9 +1,10 @@
 #!/bin/sh
 # tools/macos_sandbox.sh's own check of the sandbox (batch 53b), on any system:
 # a copy of the script that calls a stand-in for sandbox-exec, which holds
-# (refuses the probe's write) or leaks (runs it). Whatever lies beside WRITABLE
-# or in TMPDIR stays, nothing is left behind, a leak is refused (exit 2), and
-# COMMAND runs with its own arguments and exit status when it holds.
+# (refuses the probe's write unless it is below WRITABLE, as the real one),
+# leaks (runs it) or leaks and says it failed (batch 53c). Whatever lies beside
+# WRITABLE or in TMPDIR stays, nothing is left behind, a leak is refused (exit
+# 2), and COMMAND runs with its own arguments and exit status when it holds.
 #   macos_sandbox_test.sh SCRATCH
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -14,7 +15,16 @@ fail=0
 mkdir -p "$t/bin" "$t/beside/writable/tmp" "$t/tmp"
 printf '#!/bin/sh\necho Darwin\n' > "$t/bin/uname"
 # (sandbox-exec -D WRITABLE=... -p PROFILE COMMAND...; the probe is the command that writes "$1".)
-printf '%s\n' '#!/bin/sh' 'shift 4' 'if [ "$1" = /bin/sh ] && [ "$2" = -c ] && [ -f "$STUB/holds" ]; then exit 1; fi' 'exec "$@"' > "$t/bin/sandbox-exec"
+printf '%s\n' '#!/bin/sh' \
+	'writable=${2#WRITABLE=}' \
+	'shift 4' \
+	'if [ "$1" = /bin/sh ] && [ "$2" = -c ]; then' \
+	'	case $(cat "$STUB/state") in' \
+	'	holds) case $5 in "$writable"/*) ;; *) exit 1 ;; esac ;;' \
+	'	quietly) "$@"; exit 1 ;;' \
+	'	esac' \
+	'fi' \
+	'exec "$@"' > "$t/bin/sandbox-exec"
 chmod +x "$t/bin/uname" "$t/bin/sandbox-exec"
 sed "s#/usr/bin/sandbox-exec#$t/bin/sandbox-exec#g" "$here/tools/macos_sandbox.sh" > "$t/macos_sandbox.sh"
 grep -q "$t/bin/sandbox-exec" "$t/macos_sandbox.sh" || { echo "macos_sandbox_test: FAIL: no sandbox-exec in the script"; exit 1; }
@@ -26,16 +36,15 @@ listing() { (cd "$t" && find beside tmp | sort; cat "$t"/beside/rts-sandbox-prob
 before=$(listing)
 STUB=$t/bin PATH=$t/bin:$PATH
 export STUB PATH
-for state in holds leaks; do
-	rm -f "$t/bin/holds"
-	[ $state = leaks ] || : > "$t/bin/holds"
+for state in holds leaks quietly; do
+	echo $state > "$t/bin/state"
 	for tmp in "$t/tmp" "$t/beside/writable/tmp"; do
 		out=$(TMPDIR=$tmp sh "$t/macos_sandbox.sh" "$t/beside/writable" expr "a b" : "a b" 2>&1)
 		rc=$?
 		case $state in
 		holds) [ $rc -eq 0 ] && [ "$out" = 3 ] ;;
 		*) [ $rc -eq 2 ] && case $out in *"does not hold"*) true ;; *) false ;; esac ;;
-		esac || { echo "macos_sandbox_test: FAIL: the sandbox $state, TMPDIR $tmp: exit $rc: $out"; fail=1; }
+		esac || { echo "macos_sandbox_test: FAIL: the sandbox: $state, TMPDIR $tmp: exit $rc: $out"; fail=1; }
 	done
 done
 [ "$before" = "$(listing)" ] || { echo "macos_sandbox_test: FAIL: files beside the sandbox changed:"; listing | head -n 20; fail=1; }

@@ -23,8 +23,9 @@
 #
 # macOS (batch 53b): no bubblewrap keeps the tests from the installs there, so
 # outside a sandbox the script runs itself once per tree in tools/macos_sandbox.sh:
-# only the tree can be written, HOME, TMPDIR and XDG_* are directories in it
-# (TREE/matrix-home), the installs stay where they were looked for. Without a
+# only the tree can be written, HOME, TMPDIR and XDG_* are directories in a new
+# one in it (TREE/matrix-home.XXXXXX, removed when all passed; batch 53c), the
+# installs stay where they were looked for. Without a
 # working sandbox-exec the tree fails and no test runs.
 set -u
 usage="usage: ctest_matrix.sh [-j N] [-L LABEL | -LE LABEL] [--long] [--display] BUILD_DIR..."
@@ -49,26 +50,32 @@ if [ "$(uname)" = Darwin ] && [ -z "${RTS_MACOS_SANDBOX:-}" ]; then
 	: > "${CTEST_MATRIX_SUMMARY:-/dev/null}"
 	for given in "$@"; do
 		tree=$(cd "$given" 2> /dev/null && pwd -P) && [ -f "$tree/CTestTestfile.cmake" ] || { echo "ctest_matrix: no ctest tree at '$given'"; status=1; continue; }
-		h=$tree/matrix-home
-		mkdir -p "$h/tmp" "$h/config" "$h/cache" "$h/data" "$h/state" "$h/runtime" || exit 2
-		chmod 700 "$h/runtime"
-		rm -f "$h/summary.txt"
+		# A new directory of this run's (batch 53c: a fixed name could be somebody's, or a link to elsewhere): made
+		# exclusively, looked at where it really is, and filled in the sandbox only.
+		h=$(mktemp -d "$tree/matrix-home.XXXXXX") || { echo "ctest_matrix: $tree: no directory for the run"; status=1; continue; }
+		[ "$(cd "$h" && pwd -P)" = "$h" ] || { echo "ctest_matrix: $h is not where it was made"; status=1; continue; }
 		(
-			export HOME="$h" TMPDIR="$h/tmp" XDG_CONFIG_HOME="$h/config" XDG_CACHE_HOME="$h/cache" XDG_DATA_HOME="$h/data" \
-				XDG_STATE_HOME="$h/state" XDG_RUNTIME_DIR="$h/runtime" CTEST_MATRIX_SUMMARY="$h/summary.txt"
 			set -- "$tree"
 			[ $display -eq 0 ] || set -- --display "$@"
 			[ $long -eq 0 ] || set -- --long "$@"
 			[ -z "$exclude" ] || set -- -LE "$exclude" "$@"
 			[ -z "$include" ] || set -- -L "$include" "$@"
-			exec sh "$here/tools/macos_sandbox.sh" "$tree" sh "$here/ctest_matrix.sh" -j "$jobs" "$@"
-		) || status=1
-		if [ -s "$h/summary.txt" ]; then
+			exec sh "$here/tools/macos_sandbox.sh" "$tree" sh -c '
+				mkdir "$0/tmp" "$0/config" "$0/cache" "$0/data" "$0/state" "$0/runtime" && chmod 700 "$0/runtime" || exit 2
+				export HOME="$0" TMPDIR="$0/tmp" XDG_CONFIG_HOME="$0/config" XDG_CACHE_HOME="$0/cache" XDG_DATA_HOME="$0/data" \
+					XDG_STATE_HOME="$0/state" XDG_RUNTIME_DIR="$0/runtime" CTEST_MATRIX_SUMMARY="$0/summary.txt"
+				exec sh "$@"' "$h" "$here/ctest_matrix.sh" -j "$jobs" "$@"
+		)
+		rc=$?
+		[ $rc -eq 0 ] || status=1
+		if [ -s "$h/summary.txt" ] && [ ! -L "$h/summary.txt" ]; then
 			cat "$h/summary.txt" >> "${CTEST_MATRIX_SUMMARY:-/dev/null}"
 		else
 			echo "ctest_matrix: $tree: no tests ran in the sandbox"
-			status=1
+			status=1 rc=1
 		fi
+		# (rm follows no link; a failed run keeps it, unless nothing came of it.)
+		if [ $rc -eq 0 ]; then rm -rf "$h"; else rmdir "$h" 2> /dev/null; fi
 	done
 	exit $status
 fi

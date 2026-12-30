@@ -5762,6 +5762,176 @@ Nothing of the port had to be changed; two test checks were made exact again.
 - TSan was not built on the Mac: weak memory ordering is exercised only by
   the tests' passing.
 
+## Batch 53b: review fixes for batch 53 (2026-12-31)
+
+Branch `t3/fix-53-reviews` from `t3/macos-arm64-port` at 5b3fab24b, rebased
+on `t3/macos-arm64-linux-check` (batch 53 on Linux) at 077d91248.
+Done on Linux x86-64; **nothing of it has run on a Mac yet** (I below).
+
+**A. One sine, cosine and arc tangent on every platform** (high). Batch 53's
+replays agreed on the Mac although the simulation called the system's libm:
+most sites round the double to a float, but a dozen sites use it unrounded
+(`Lib/VC6Expr.h`), and there one bit is another game.
+- *Measured first.* The reviews' probe (every finite float, hashed by
+  binade; four distributions of 2^31 pairs for atan2) on glibc 2.44 against
+  its tables from macOS 15.8:
+
+  | | floats that differ | doubles that differ |
+  |---|---|---|
+  | sin | 0 | 2.2% of a sample; 282 of 510 binades |
+  | cos | 0 | 2.0%; 278 |
+  | tan | 0 | 35%; 310 |
+  | atan | 0 | 2.9%; 70 |
+  | atan2 | 0 | 0.13 to 0.63% by distribution |
+
+  So a match between a Mac and a Linux machine had been a matter of time.
+  Two Linux machines too: glibc picks a variant by the CPU, and its FMA and
+  other variants part in 35 sines, 26 cosines and 10 atan2s of the same
+  sample. GCC also makes one `sincos` of a pair, Apple Clang
+  `__sincos_stret`.
+- *Chosen:* `Lib/VC6Trig.h`, the x87's `fsin`, `fcos`, `fptan` and `fpatan` in
+  plain double arithmetic (fdlibm's polynomials, the x87's own reduction with
+  pi cut to 66 bits, one rounding to the float). Against the CPU's x87 (an
+  AMD Zen 5) on 394 million floats of 2^-27 to 2^20 and 268 million pairs,
+  the values VC6 has:
+
+  | | floats off | doubles off by more than 1 unit | worst |
+  |---|---|---|---|
+  | glibc | 4 sines, 1 cosine | 29 million | 5e7 units, near multiples of pi/2 |
+  | GameMath (`gm_sin`...) | the same 5 | as glibc | the same |
+  | VC6Trig.h | 0 | 0 | 0.86 units (the double nearest a 64-bit value: 0.5) |
+
+  A C library's sine is the true one; the x87's is that of an angle reduced
+  with a shorter pi. GameMath, already a dependency, would have given equal
+  bits everywhere, but not VC6's.
+- *Where:* every use in `VC6Expr.h`, 19 patches of the unrounded sites,
+  `wwmath.h`'s Sin, Cos, Tan, Atan, Atan2, Acos, Asin and their float forms
+  (acos and asin: `VC6CrtMath.h`'s, as `ACos` and `ASin` already),
+  its lookup tables, and `Lib/Trig.cpp` (patches `wwmath-trig-*`,
+  `wwmath-tables-*`, `trig-x87-*`). Native shadows only.
+- *StealthUpdate's float tie* (sin(9830.3984375f): the x87 beb1fa5d, every
+  C library beb1fa5e) goes with it: a double that lands on the middle of two
+  floats is moved to the exact value's side. Shown against VC6's bytes:
+  `cl /O2` makes the bare `fsin` of `(float)sin((double)x)`, and those bytes
+  run on this CPU give VC6Trig.h's float at both ties and at pi. (It only
+  sets an opacity.)
+- *What else the logic can reach:* nothing of libm. The objects of the
+  headless engines that import a function whose last bits are open are
+  Drawable (wobble), FXList, ParticleSys, ProcessAnimateWindow, Statistics
+  (the sound volume's log), TerrainVisual (the drawn waves; the logic's
+  height map is another) and wwmath's unused `vp.cpp`; Pow, ACos and ASin are
+  `VC6CrtMath.h`'s; sqrt, floor, fmod, ldexp are exact by IEEE-754. Tried as
+  well: all 16 replays with a preloaded library that skews every such result by
+  0.1% give the pinned CRCs.
+- *Tests:* `native_no_host_trig` (both games, and `_w3d` for the renderer and
+  the device layer: nm over the libraries against a list of allowed client
+  objects; with a self-test), `native_vc6_trig` (2.3 million results hashed to
+  one value; also compiled at -O0 and -O3; on x86 against the CPU's x87),
+  `native_vc6_trig_callers` (WWMath's and Trig.cpp's functions return them).
+- *Speed:* sin 10.7 ns (glibc 12.7), cos 10.8 (11.7), atan2 15.0 (15.3) with
+  GCC; about the same with Clang. The headless engine on two replays (user time, three runs each, in turn with
+  5b3fab24b's): 6.6 s against 6.8 s, and 16.7 against 16.6: no difference beyond the noise.
+
+**B. A late accept of another host** (medium). `handleJoinAccept` took any
+`JOIN_ACCEPT` for this machine while a join was pending: host A's, after its
+join was given up, completed or ended the join to B. Now sender and game
+address must be the asked host's (`nativeLANJoinAnswered`,
+`lanapihandlers-join-answered`); an accept of an earlier request to the same
+host still counts. LAN test `builds` (both games) has four such accepts (A
+listed, A gone, each check alone) and the host's own behind its refusal.
+Upstream's bug: NET-13.
+
+**C. macOS's broadcast receiver** (medium). `IP_BOUND_IF` alone let a wildcard
+socket take unicasts and what other interfaces brought. It now asks for
+`IP_RECVIF` and `IP_RECVDSTADDR` and drops what is not a broadcast on its
+interface, in the arrival-order look too, where the unwanted one would have
+stood in front (the network's own broadcast address, x.y.z.255, counts as one:
+BSD kernels may send to it instead of 255.255.255.255; then Linux's receiver,
+bound to 255.255.255.255, would not hear a Mac, which only a run with two machines can show); a failing `setsockopt` closes the receiver (the lobby says
+so). `NativeSocket::isBroadcastFor` decides; `native_udp_loopback` checks it and,
+through Linux's `IP_PKTINFO`, the filter on `lo`.
+
+**D. The test tools** (medium and low)
+- `macos_sandbox.sh`'s probe wrote and removed a file named after its process
+  ID beside the writable directory: now in a private `mktemp -d`, and only what
+  it made goes (`native_macos_sandbox_script`, with stand-ins for
+  `sandbox-exec`; the old script fails it).
+- Loops fed by here-documents ran zero times under the sandbox (the shell
+  makes a temporary file for one where it may not write) and passed: `retail_crc_pins.sh`,
+  `retail_guard.sh`, `retail_coverage.sh` read from pipes and fail when nothing
+  ran; `native_retail_guard` fails on a here-document in a test script.
+- `ctest_matrix.sh` on macOS runs each tree in the sandbox itself (HOME and
+  TMPDIR in TREE/matrix-home), or refuses.
+- Apple's GPU tolerances and the missing MIRRORONCE apply on macOS only, no
+  longer to every renderer named Apple (Mesa's on Asahi Linux).
+  A1R5G5B5's allowance (any colour, 170 pixels) is held to the quad that
+  blends with the target's alpha, 64 pixels, colours within 165;
+  `testDestAlphaPatch` checks the quad on every platform.
+- `save_file.cpp`'s `fcntl` reads its third argument by the command's type.
+- Tests that see a revert in release trees: `GameStateMap`'s destructor
+  (`native_gamestatemap_teardown` reads the source: the call through the deleted
+  object reads nothing of it, so only UBSan notices it run) and the filter of
+  macOS's program log (`programLogMatters`, in `native_render_backend_gl`).
+
+**E. The LAN plan** (`docs/lan-mac-linux-test.md`): its replay check named a
+command that does not work. Now `retail.sh ... replay-file` with absolute
+paths, `--maps` for a user map, both recordings saved after each match (the
+next overwrites them); a difference shows that the sides differ, not why.
+
+**F. Results** (Linux x86-64, Ryzen 9 9950X3D)
+- `ctest_matrix.sh -j 4`, 0 skips in each: -O2 `--long` 335 of 335 (103 min),
+  default 120 of 120 (4 min), Clang ASan/UBSan 310 of 310 (91 min). In the first run
+  of the last two `native_no_host_trig` and its self-test failed, the list's fault: a
+  build without an optimizer, or with RTS_DEBUG, has calls that -O2 folds or
+  leaves out (`SimulationMathCrc`, which nothing calls; `Transport`'s simulated latency;
+  a constant in `BaseHeightMap`). "OBJECT?" in the list now says "in some
+  builds"; after that the default tree ran again as a whole, in the Clang tree
+  the `no_host_trig` tests only.
+- The 16 Windows replays: VC6's pins at every one of the 7849 checks, no pin
+  changed. The same on arm64 (cross-built, GCC 15.2, qemu-user): all 16 pass; there
+  `native_vc6_trig` (also at -O0 and -O3) and `_callers` give the committed hashes, and
+  `no_host_trig.sh` the same list.
+- Mutants: each half of B's check removed fails its own case of `builds`, the
+  whole patch removed enters A's game or shows "Unknown error"; three of A's
+  `wwmath.h` patches undone fail `native_vc6_trig_callers`.
+
+**G. The Windows text check** against 20b090624: release 2014 the same; debug
+2012 the same and the two known Path.cpp ones.
+
+**H. Not done, not shown**
+- *A desync lead, not fixed:* `PartitionSolver::solve` (both games; scripts that
+  load a team into transports) sorts units and transports by size with
+  `std::sort`. Units of one size, the common case, come out in an order the
+  library chooses: libc++ (macOS) and libstdc++ may differ, for more units
+  than their insertion sorts take, and VC6's STLport may differ from both. Read in the
+  source, not run (no libc++ here).
+- An Intel CPU's `fsin` was not measured (Intel and AMD may differ in the last of
+  64 bits); `native_vc6_trig` compares with the CPU it runs on and names any
+  float that differs.
+- `Cosh`, `Sinh`, `Exp`, `Log` of `wwmath.h` still call the C library: nothing
+  in the engine uses them in the logic, and `native_no_host_trig` fails when that
+  changes.
+- LAN test `builds` failed once in five runs under a full machine at batch 52c's
+  "the first refusal again 280 ms after the first refusal" (a matter of 60 ms);
+  not looked into.
+
+**I. To rerun on the Mac** (nothing above ran there; `native_vc6_trig` is the
+first to look at: the same hash, or the match with Linux is off):
+
+    cmake --preset macos-arm64-release
+    cmake --build build/macos-arm64-release --target native_tests -j8
+    ctest --test-dir build/macos-arm64-release -R 'native_(vc6_trig|no_host_trig|udp_loopback|macos_sandbox_script|gamestatemap_teardown|save_file|retail_guard|ctest_matrix_script|shadow|d3d8_shim_inject_fresh_skip|fatal_signal|render_backend_gl)' --output-on-failure
+    sh Tests/Native/ctest_matrix.sh -j 4 --long build/macos-arm64-release
+
+(`native_d3d8_shim_inject_fresh_skip` and `native_fatal_signal` for the check
+of batch 53 on Linux, which made both stricter: "Batch 53", I.) The last one
+runs itself in the sandbox and holds the replays, the GL tests
+with the narrowed A1R5G5B5 tolerance (its bound comes from the software device, not
+from a Mac: if `render_backend_gl` prints pixels beyond it, look there first)
+and the loops of D that ran zero times before. Then the ASan tree
+(`macos-arm64-asan`), and the LAN plan (E).
+
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine (macOS arm64 is one since batch
@@ -6163,7 +6333,7 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-31, after batch 53)
+## State of the port (2026-12-31, after batch 53b)
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
@@ -6211,13 +6381,16 @@ to upstream, never run on hosted CI.
 - Zero Hour maps in Generals (version 4 trigger areas, upstream's #3634):
   read as VC6 reads them, past the end of the file, kept compact (51c-51e).
 
-**macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; branch
-`t3/macos-arm64-port`; the Linux trees and the Windows text checked again
-after it, "Batch 53", I)
+**macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; batch 53b's
+fixes have not run there yet: "Batch 53b", I)
 - Both engines, both clients and the test suite build and run; the 16
-  Windows replays give VC6's CRCs at all 7849 checks, on Apple's libm and
-  real arm64 hardware. The clients draw through Apple's OpenGL 4.1 (the
-  system's deprecated one), sound opens through OpenAL Soft.
+  Windows replays give VC6's CRCs at all 7849 checks on real arm64 hardware.
+  The clients draw through Apple's OpenGL 4.1 (the system's deprecated one),
+  sound opens through OpenAL Soft.
+- No simulation result comes from the system's libm on any platform since
+  batch 53b: sine, cosine and arc tangent are the x87's, in `Lib/VC6Trig.h`
+  ("Batch 53b", A). A new site takes them from there; `native_no_host_trig`
+  fails otherwise.
 - Not run: LAN (`docs/lan-mac-linux-test.md` is the plan for a game against
   a Linux machine), full screen, real input by hand. No app bundle.
 
@@ -6288,7 +6461,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   order of messages and a lost address (batch 49b, I); `normalizeAngle`
   never ends on an angle of 2^27 and more (batch 49); Generals' INI CRC is
   no longer retail 1.08's since #2143, and lobby messages broadcast
-  uninitialised stack bytes (batch 52b, NET-11 and NET-12).
+  uninitialised stack bytes (batch 52b, NET-11 and NET-12); a join takes any
+  host's late accept (batch 53b, NET-13).
 - Logic: `Locomotor::rotateTowardsPosition`'s uninitialised `relAngle`
   (49b I); `AIAttackState::update` compares a freed weapon's address,
   Generals' `Object::onDestroy` reads a freed tunnel,
@@ -6320,8 +6494,14 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   campaign's saves.
 - The client on real hardware: input devices and methods, a sound card,
   other GPUs ("What has NOT been verified").
-- macOS: the LAN game with a Linux machine, full screen, a package ("Batch
-  53", not done). A real arm64 Linux machine.
+- macOS: batch 53b's reruns, the LAN game with a Linux machine, full screen,
+  a package ("Batch 53", not done). A real arm64 Linux machine. An Intel CPU's
+  `fsin` against `Lib/VC6Trig.h` (`native_vc6_trig` says; only an AMD one was
+  measured).
+- `PartitionSolver::solve` (scripts that load teams into transports) sorts by
+  size with `std::sort`: units of equal size may come out in another order from
+  libc++ than from libstdc++, so another unit may board which transport on a
+  Mac than on Linux ("Batch 53b", H).
 - Duplicate terrain height code; memory-pool sizes for 64-bit objects.
 - The debug build's own assertion texts in the ASan replays are not pinned
   (51e G).
@@ -6339,11 +6519,10 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   build/macos-arm64-release --target native_tests -j8`, `sh
   Tests/Native/tools/native_client.sh --audio openal build/macos-arm64-release`
   (the default installs are ~/Games'; the window is in pixels, so on a Retina
-  display give `-- -xres 1600 -yres 1200` or so). The tests, with HOME, XDG_*
-  and TMPDIR in a directory of the build folder and the installs named:
-  `sh Tests/Native/tools/macos_sandbox.sh "$PWD/build" ctest --test-dir
-  build/macos-arm64-release -j4 -LE display`: no file outside `build/` is
-  written and no network reached. In the `macos-arm64-asan` tree set
+  display give `-- -xres 1600 -yres 1200` or so). The tests: `sh
+  Tests/Native/ctest_matrix.sh -j 4 [--long] build/macos-arm64-release`, which
+  runs each tree in `macos_sandbox.sh` (HOME, XDG_* and TMPDIR in the tree, no
+  file outside it written, no network reached; batch 53b). In the `macos-arm64-asan` tree set
   `ASAN_SYMBOLIZER_PATH` to an llvm-symbolizer (Homebrew's `llvm`): Apple's
   runtime otherwise starts `atos`, which waits for ever for a debugger's
   permission when a report is printed. Tests that crash on purpose leave
@@ -6360,8 +6539,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
   `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
   Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
-  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 52c's and 53's tips: -O2
-  `--long` 324 tests, ASan 299, default 112. Assertion counts
+  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 53b's tip: -O2
+  `--long` 335 tests, ASan 310, default 120. Assertion counts
   (`--allow-assertion`) are checked only in builds with assertions (ASan,
   default), so run a changed retail test in the ASan tree too. Give a
   backgrounded matrix a long enough time limit; a stopped run counts for

@@ -84,7 +84,6 @@ Function *libraryFunction(Function *, const char *name)
 #define __real_fsync(...) libraryFunction(fsync, "fsync")(__VA_ARGS__)
 #define __real_fchmod(...) libraryFunction(fchmod, "fchmod")(__VA_ARGS__)
 #define __real_flock(...) libraryFunction(flock, "flock")(__VA_ARGS__)
-#define __real_fcntl(...) libraryFunction(fcntl, "fcntl")(__VA_ARGS__)
 #define __wrap_fclose fclose
 #define __wrap_rename rename
 #define __wrap_fsync fsync
@@ -125,11 +124,29 @@ extern "C" int __wrap_flock(int fd, int how)
 #if defined(__APPLE__)
 extern "C" int fcntl(int fd, int what, ...)
 {
+	typedef int Fcntl(int, int, ...);
+	Fcntl *const library = libraryFunction(static_cast<Fcntl *>(nullptr), "fcntl");
 	va_list args;
 	va_start(args, what);
-	void *const value = va_arg(args, void *);	// (an int or a pointer: one 8-byte slot)
+	int result;
+	// The third argument by the command: none, an int or a pointer.
+	switch (what)
+	{
+	case F_GETFD: case F_GETFL: case F_GETOWN:
+		result = library(fd, what);
+		break;
+	case F_DUPFD: case F_DUPFD_CLOEXEC: case F_SETFD: case F_SETFL: case F_SETOWN: case F_RDAHEAD: case F_NOCACHE: case F_FULLFSYNC:
+	{
+		const int value = what == F_FULLFSYNC ? 0 : va_arg(args, int);	// (F_FULLFSYNC's is ignored and mostly not given)
+		result = s_failDup && what == F_DUPFD_CLOEXEC ? failed(s_failDup) : library(fd, what, value);
+		break;
+	}
+	default:	// (the locks', F_GETPATH's, F_PREALLOCATE's: pointers)
+		result = library(fd, what, va_arg(args, void *));
+		break;
+	}
 	va_end(args);
-	return s_failDup && what == F_DUPFD_CLOEXEC ? failed(s_failDup) : __real_fcntl(fd, what, value);
+	return result;
 }
 #else
 extern "C" int __wrap_fcntl(int fd, int what, long value)

@@ -105,6 +105,17 @@ struct Diff
 	uint32_t pixels = 0, maxChannel = 0, total = 0;
 	uint32_t over = 0;		// pixels differing by more than the tolerance's channel bound (and not explained as ties)
 	uint32_t explained = 0;	// of the rest: identified ties, within the bound of an alternative software image
+	uint32_t inPatch = 0;	// of the rest: within the patch and its own bounds
+};
+
+/// A rectangle of every image of a scene that is held to bounds of its own
+/// (R, G, B, A), for at most MAXPIXELS pixels beyond the scene's.
+struct Patch
+{
+	uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+	uint8_t channels[4] = {};
+	uint32_t maxPixels = 0;
+	bool holds(uint32_t x, uint32_t y) const { return x >= x0 && x < x1 && y >= y0 && y < y1; }
 };
 
 uint32_t pixelDiff(const Image &a, const Image &b, uint32_t i)
@@ -129,9 +140,10 @@ bool beyond(const Image &a, const Image &b, uint32_t i, const uint32_t bounds[4]
 /// images with the scene's texel-boundary coordinates nudged either way), a
 /// pixel beyond BOUND is a tie when an alternative differs from A there
 /// (the sample lies on a texel boundary) and B is within BOUND of that
-/// alternative: counted in explained, not in over.
+/// alternative: counted in explained, not in over. A pixel of PATCH within
+/// PATCH's bounds is counted in inPatch instead.
 Diff compare(const Image &a, const Image &b, uint32_t bound = 0, const std::vector<Image> *alternatives = nullptr,
-	const uint8_t *channelBounds = nullptr)
+	const uint8_t *channelBounds = nullptr, const Patch &patch = Patch())
 {
 	uint32_t bounds[4] = { bound, bound, bound, bound };
 	if (channelBounds)
@@ -157,8 +169,11 @@ Diff compare(const Image &a, const Image &b, uint32_t bound = 0, const std::vect
 		if (alternatives)
 			for (const Image &alt : *alternatives)
 				tie = tie || (alt.w == a.w && alt.h == a.h && pixelDiff(alt, a, i) != 0 && !beyond(alt, b, i, bounds));
+		const uint32_t inside[4] = { patch.channels[0], patch.channels[1], patch.channels[2], patch.channels[3] };
 		if (tie)
 			++d.explained;
+		else if (patch.holds(i % a.w, i / a.w) && !beyond(a, b, i, inside))
+			++d.inPatch;
 		else
 			++d.over;
 	}
@@ -178,6 +193,7 @@ struct Tolerance
 	uint32_t maxChannel, maxPixels, ties;
 	const char *why;
 	uint8_t channels[4] = {};	// R, G, B, A bounds instead of MAXCHANNEL when any is set
+	Patch patch = {};			// the pixels held to bounds of their own
 	const uint8_t *channelBounds() const { return channels[0] | channels[1] | channels[2] | channels[3] ? channels : nullptr; }
 };
 
@@ -275,8 +291,25 @@ struct SceneStats
 std::vector<SceneStats> s_sceneStats;
 std::vector<Kind> s_glKinds;
 
-/// Apple's OpenGL (4.1 over Metal, on Apple's GPUs): the renderer says "Apple".
+/// Apple's OpenGL (4.1 over Metal, on Apple's GPUs), so on macOS only: Mesa's
+/// driver for the same GPUs (Asahi Linux: "Apple M1 (G13G B1)") is another
+/// implementation, which nobody has measured.
 bool s_appleGpu = false;
+bool isAppleOpenGL(const std::string &renderer)
+{
+#if defined(__APPLE__)
+	return renderer.find("Apple") != std::string::npos;
+#else
+	(void)renderer;
+	return false;
+#endif
+}
+
+/// Where renderTargets blends with the target's own alpha: its second quad,
+/// 8 to 15 in both directions, in the target's image, in its texels and,
+/// sampled pixel by pixel, in the back buffer (the copy beside it holds only
+/// the target's upper half).
+const uint32_t kDestAlphaFrom = 8, kDestAlphaTo = 16;
 
 /// The tolerances measured on an Apple M3 Pro (macOS 15.8, "4.1 Metal -
 /// 89.4", batch 53) for the scenes that llvmpipe's do not fit; every other
@@ -298,10 +331,14 @@ const AppleTolerance kAppleTolerances[] = {
 	// format's bits until the pass ends; the software device rounds after each
 	// draw. So where the software device's 1-bit alpha is 0, a DESTALPHA blend
 	// takes the fraction there (the clear's 0x60 / 255: 33 becomes 115), and
-	// the alpha falls on either side of a half: only the number of pixels is
-	// bounded for A1R5G5B5.
+	// the alpha falls on either side of a half. So in that quad, and only
+	// there, A1R5G5B5's colours may be off by the alpha's error (the clear's
+	// 0.38 is lost first, then what the triangle leaves: 0.61 at most, 156 of
+	// 255) and the step of 5 bits, and its alpha is not compared
+	// (testDestAlphaPatch).
 	{ "X1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 9, 110, 0, "one step of 5 bits: blended at a higher precision", { 9, 9, 9, 0 } } },
-	{ "A1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 255, 170, 0, "the 1-bit alpha not rounded before DESTALPHA reads it" } },
+	{ "A1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 9, 170, 0, "one step of 5 bits; the 1-bit alpha not rounded before DESTALPHA reads it", { 9, 9, 9, 0 },
+		{ kDestAlphaFrom, kDestAlphaFrom, kDestAlphaTo, kDestAlphaTo, { 165, 165, 165, 255 }, 64 } } },
 	{ "A4R4G4B4, X4R4G4B4 render targets: drawn, read, locked, copied, sampled",
 		{ 17, 160, 0, "one step of 4 bits: blended at a higher precision", { 17, 17, 17, 17 } } },
 	{ "index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", { 1, 60, 0, "Apple's Gouraud interpolation: a quantization step" } },
@@ -335,13 +372,17 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 		for (size_t k = 0; k < images; ++k)
 		{
 			const Diff d = compare(sw.snaps[k], g.snaps[k], tol.maxChannel, k < sw.alternatives.size() ? &sw.alternatives[k] : nullptr,
-				tol.channelBounds());
+				tol.channelBounds(), tol.patch);
+			worst.inPatch = std::max(worst.inPatch, d.inPatch);
 			worst.explained = std::max(worst.explained, d.explained);
 			if (d.pixels > worst.pixels)
 				worst.pixels = d.pixels, worst.total = d.total;
 			worst.maxChannel = std::max(worst.maxChannel, d.maxChannel);
 			worst.over = std::max(worst.over, d.over);
-			if (d.pixels > tol.maxPixels || d.over > 0 || d.explained > tol.ties)
+			if (d.inPatch)
+				std::printf("     image %zu: %u pixel(s) of the patch beyond the scene's bounds, within its own (at most %u)\n", k, d.inPatch,
+					tol.patch.maxPixels);
+			if (d.pixels > tol.maxPixels || d.over > 0 || d.explained > tol.ties || d.inPatch > tol.patch.maxPixels)
 			{
 				std::printf("     image %zu: %u of %u pixels differ, by up to %u, %u beyond %u unexplained, %u identified ties (tolerance %u pixels, %u ties)\n",
 					k, d.pixels, d.total, d.maxChannel, d.over, tol.maxChannel, d.explained, tol.maxPixels, tol.ties);
@@ -2135,6 +2176,57 @@ void sceneRenderTarget1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5, FMT_A1R5G5
 void sceneRenderTargetX1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5 }); }
 void sceneRenderTargetA1555(Ctx &c) { renderTargets(c, { FMT_A1R5G5B5 }); }
 void sceneRenderTarget4444(Ctx &c) { renderTargets(c, { FMT_A4R4G4B4, FMT_X4R4G4B4 }); }
+
+/// The patch of Apple's A1R5G5B5 tolerance (kAppleTolerances), on every
+/// platform: a target that keeps its alpha's bits (A8R8G8B8 on the software
+/// device, much as Apple's tile memory does) is beyond A1R5G5B5's bounds in
+/// that quad only and there within the patch's; and a pixel off anywhere else,
+/// or by more, is seen.
+void testDestAlphaPatch()
+{
+	std::printf("-- A1R5G5B5's DESTALPHA patch (Apple's tolerance)\n");
+	Tolerance tol = {};
+	for (const AppleTolerance &a : kAppleTolerances)
+		if (std::strncmp(a.scene, "A1R5G5B5", 8) == 0)
+			tol = a.tol;
+	Ctx rounded{ SOFTWARE, {}, {} }, kept{ SOFTWARE, {}, {} };
+	renderTargets(rounded, { FMT_A1R5G5B5 });
+	renderTargets(kept, { FMT_A8R8G8B8 });
+	check(tol.patch.maxPixels == 64 && rounded.snaps.size() == 3 && kept.snaps.size() == 3, "the scene's three images, and its patch");
+	const uint8_t colours[4] = { 9, 9, 9, 255 };	// (8 bits of alpha against 1: compared in the patch only)
+	for (size_t k = 0; k < rounded.snaps.size() && k < kept.snaps.size(); ++k)
+	{
+		const Image &a = rounded.snaps[k];
+		const Diff d = compare(a, kept.snaps[k], 9, nullptr, colours, tol.patch);
+		const Diff whole = compare(a, kept.snaps[k], 9, nullptr, colours);
+		char what[200];
+		std::snprintf(what, sizeof(what), "image %zu: %u pixels part by the unrounded alpha, all in the patch (%u outside or by more)", k, whole.over, d.over);
+		check(whole.over > 0 && d.over == 0 && d.inPatch == whole.over, what);
+		const uint32_t outside[4] = { 9, 9, 9, 255 },
+			inside[4] = { tol.patch.channels[0], tol.patch.channels[1], tol.patch.channels[2], tol.patch.channels[3] };
+		for (uint32_t i = 0; d.over > 0 && i < a.w * a.h; ++i)
+			if (beyond(a, kept.snaps[k], i, tol.patch.holds(i % a.w, i / a.w) ? inside : outside))
+				std::printf("       (%u, %u): rounded %08x kept %08x\n", i % a.w, i / a.w, a.at(i % a.w, i / a.w), kept.snaps[k].at(i % a.w, i / a.w));
+		Image off = a;
+		off.rgba[(size_t(kDestAlphaFrom) * a.w + kDestAlphaFrom - 1) * 4] ^= 0x80;	// left of the patch
+		off.rgba[(size_t(kDestAlphaTo) * a.w - a.w + kDestAlphaFrom) * 4 + 1] ^= 0x7f;	// its last row
+		const Diff one = compare(a, off, 9, nullptr, tol.channels, tol.patch);
+		check(one.over == 1 && one.pixels == 2, "a red off by 128 beside the patch is seen");
+	}
+}
+
+/// What a program's log counts for (RenderBackend/GL.h, programLogMatters).
+void testProgramLogs()
+{
+	std::printf("-- the program log's filter\n");
+	const std::string unread = "WARNING: Output of vertex shader 'v_fog' not read by fragment shader\n";
+	check(!programLogMatters(true, "") && !programLogMatters(true, unread) && !programLogMatters(true, unread + unread + std::string(1, '\0')),
+		"macOS's warnings of unread vertex outputs do not count");
+	check(programLogMatters(false, unread), "they do when the program did not link");
+	check(programLogMatters(true, "WARNING: something else\n") && programLogMatters(true, unread + "ERROR: 0:1\n") && programLogMatters(true, "ERROR: 0:1\n" + unread)
+			&& programLogMatters(true, "WARNING: Output of vertex shader 'v_fog' was undefined\n") && programLogMatters(true, "note: " + unread),
+		"any other line counts, before or after them");
+}
 
 /// Bump environment mapping: BUMPENVMAP (U8V8) and BUMPENVMAPLUMINANCE
 /// (X8L8V8U8, L6V5U5) perturbing the next stage's coordinates.
@@ -4157,7 +4249,7 @@ int main(int argc, char **argv)
 	}
 	std::printf("GL: %s, %s; clip control (0..1 depth) %s, DXT through S3TC by default %s\n", probe->renderer().c_str(), probe->version().c_str(),
 		probe->usesClipControl() ? "yes" : "no", probe->usesNativeDxt() ? "yes" : "no");
-	s_appleGpu = probe->renderer().find("Apple") != std::string::npos;
+	s_appleGpu = isAppleOpenGL(probe->renderer());
 	if (!anyDriver && !s_appleGpu && probe->renderer().find("llvmpipe") == std::string::npos)
 		std::printf("note: not llvmpipe; the tolerances were measured there\n");
 	s_glKinds.push_back(probe->usesClipControl() ? GL_CLIP_CONTROL : GL_PLAIN);
@@ -4174,6 +4266,8 @@ int main(int argc, char **argv)
 		return s_failures == 0 ? 0 : 1;
 	}
 
+	testProgramLogs();
+	testDestAlphaPatch();
 	runScene("coverage and the top-left rule", sceneFillRule, kExact);
 	runScene("a quad split along either diagonal", sceneQuadDiagonals, kExact);
 	runScene("a closed fan of 12", sceneFan, kExact);

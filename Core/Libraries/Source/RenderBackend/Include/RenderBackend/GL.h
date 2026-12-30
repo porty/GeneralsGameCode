@@ -198,4 +198,10 @@ std::unique_ptr<GLDevice> createGLDevice(uint32_t width, uint32_t height, const 
 /// GLDeviceOptions::window), whether or not their creation succeeded yet.
 uint32_t glDevicesOnWindow(const void *window);
 
+/// Whether a program's log is kept and counted (GLStats::shaderLogs): not one
+/// that is empty or, of a program that LINKED, only says that the fragment
+/// shader does not read some outputs of the vertex shader, which the two
+/// generated shaders may do (macOS's driver warns of each; batch 53).
+bool programLogMatters(bool linked, const std::string &log);
+
 } // namespace rb

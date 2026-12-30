@@ -1078,7 +1078,12 @@ int main(int argc, char **argv)
 		// Apple's OpenGL (batch 53, M3 Pro): 1543 and 1652 pixels; in the
 		// default filter's frame 5 of them on a texel's edge take the other
 		// texel (3 identified ties, 2 whose coordinate the nudges do not reach).
+		// (Apple's own OpenGL, so macOS only: Mesa names an Apple GPU too.)
+#if defined(__APPLE__)
 		const bool apple = glRendererName.find("Apple") != std::string::npos;
+#else
+		const bool apple = false;
+#endif
 		const uint32_t kPixels = 2600, kChannel = 2, kTies = apple ? 3 : 0, kOver = apple ? 2 : 0;
 		const ImageComparison a = compareImages(glRgba, rgba, alternatives, int(kChannel));
 		const ImageComparison b = compareImages(glTrilinear, trilinear, trilinearAlternatives, int(kChannel));

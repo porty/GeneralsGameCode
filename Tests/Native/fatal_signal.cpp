@@ -566,7 +566,13 @@ int main(int argc, char **argv)
 		}
 		check(all && std::strcmp(w3dnative::signalCodeName(SIGTRAP, 99), "") == 0, "the SIGTRAP codes are named:" + got);
 	}
+#if defined(__APPLE__)
+	// Darwin: raise is code 0 with the sender, but no sender for the signals
+	// that are exceptions too (the cases below).
+	reported("abort", SIGABRT, "probe: fatal signal 6 (SIGABRT), si_code 0, raised by the process itself");
+#else
 	reported("abort", SIGABRT, "probe: fatal signal 6 (SIGABRT), si_code -6 (SI_TKILL), raised by the process itself");
+#endif
 	{
 		const Outcome o = run("pipe-closed");
 		check(o.signaled && o.sig == SIGABRT, "pipe-closed: stderr's reader gone, the process still ends with SIGABRT, not SIGPIPE (" + died(o) + ")");
@@ -587,16 +593,29 @@ int main(int argc, char **argv)
 	if (emulator.empty())
 	{
 		const Outcome o = run("pipe-race");
-		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog - 0.2,
-			"pipe-race: stderr filled by another writer after each ready poll, the process ends with SIGABRT before the watchdog's time ("
+#if defined(__APPLE__)
+		// No way there to write a pipe without blocking but to change the
+		// other writers' descriptor: the watchdog ends it.
+		const double limit = kWatchdog + 1;
+#else
+		const double limit = kWatchdog - 0.2;
+#endif
+		check(o.signaled && o.sig == SIGABRT && o.seconds < limit,
+			"pipe-race: stderr filled by another writer after each ready poll, the process ends with SIGABRT before the watchdog's time (on macOS: by it; "
 				+ died(o) + ", " + std::to_string(o.seconds) + " s)");
 	}
 	{
 		const Outcome o = run("loader-held");
 		check(o.signaled && o.sig == SIGABRT && o.seconds < kWatchdog + 8,
 			"loader-held: the loader's lock held, the process ends with SIGABRT by the watchdog (" + died(o) + ")");
+#if defined(__APPLE__)
+		// dyld's dladdr does not wait for a library being loaded: the report completes.
+		check(has(o, "probe: return addresses (") && (has(o, "probe: backtrace (") || has(o, "did not finish in time (the watchdog)")),
+			"loader-held: the raw return addresses were written, then the names or the watchdog's line");
+#else
 		check(has(o, "probe: return addresses (") && has(o, "did not finish in time (the watchdog)"),
 			"loader-held: the raw return addresses were written, then the watchdog's line");
+#endif
 	}
 #if !defined(ADDRESS_SANITIZED)
 	{
@@ -608,8 +627,17 @@ int main(int argc, char **argv)
 	std::printf("(malloc-held: not under AddressSanitizer, whose allocator is not the C library's)\n");
 #endif
 #if !defined(SANITIZED)
+#if defined(__APPLE__)
+	// The page at 0 is mapped without access (__PAGEZERO): SEGV_ACCERR.
+	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 2 (SEGV_ACCERR) at address 0x0,");
+#else
 	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 1 (SEGV_MAPERR) at address 0x0,");
-#if defined(__aarch64__)
+#endif
+#if defined(__APPLE__) && defined(__aarch64__)
+	reported("fpe", SIGFPE, "probe: fatal signal 8 (SIGFPE), si_code 0, raised or a trap (macOS names no sender)");
+	reported("ill", SIGILL, "probe: fatal signal 4 (SIGILL), si_code 2 (ILL_ILLTRP) at address 0x");
+	reported("trap", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 0, raised or a trap (macOS names no sender)");
+#elif defined(__aarch64__)
 	reported("fpe", SIGFPE, "probe: fatal signal 8 (SIGFPE), si_code -6 (SI_TKILL), raised by the process itself");
 	reported("ill", SIGILL, "probe: fatal signal 4 (SIGILL), si_code 1 (ILL_ILLOPC) at address 0x");
 	reported("trap", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 1 (TRAP_BRKPT) at address 0x");
@@ -620,7 +648,15 @@ int main(int argc, char **argv)
 	reported("trap", SIGTRAP, "probe: fatal signal 5 (SIGTRAP), si_code 128 (SI_KERNEL): a breakpoint instruction");
 #endif
 #endif
-	if (emulator.empty())
+#if defined(__APPLE__)
+	std::printf("skip trap-trace, refault: macOS neither queues a signal with a chosen code nor shows a tracer the siginfo\n");
+	const bool traceable = false;
+	const int threadOverflow = SIGBUS;	// a pthread's guard page is a protection failure Darwin reports as SIGBUS
+#else
+	const bool traceable = emulator.empty();
+	const int threadOverflow = SIGSEGV;
+#endif
+	if (traceable)
 	{
 		const Outcome o = run("trap-trace");
 		if (o.exited && o.code == kQueueRefused && has(o, "rt_tgsigqueueinfo refused"))
@@ -635,7 +671,7 @@ int main(int argc, char **argv)
 			"gpf: a non-canonical address: SI_KERNEL and no address, not \"at address 0x0\" (" + died(o) + ")");
 	}
 #endif
-	if (emulator.empty())
+	if (traceable)
 	{
 		const Outcome o = run("refault", true);
 		check(o.signaled && o.sig == SIGSEGV && o.segvDeliveries == 2 && o.lastSegvCode == SEGV_MAPERR,
@@ -645,7 +681,9 @@ int main(int argc, char **argv)
 	for (const char *mode : { "stack-main", "stack-shim", "stack-scope" })
 	{
 		const Outcome o = run(mode);
-		check(o.signaled && o.sig == SIGSEGV && has(o, "probe: fatal signal 11 (SIGSEGV)") && has(o, "probe: backtrace ("),
+		const int sig = std::strcmp(mode, "stack-main") == 0 ? SIGSEGV : threadOverflow;
+		const std::string line = "probe: fatal signal " + std::to_string(sig) + " (" + w3dnative::signalName(sig) + ")";
+		check(o.signaled && o.sig == sig && has(o, line.c_str()) && has(o, "probe: backtrace ("),
 			std::string(mode) + ": a stack overflow on that thread is reported (" + died(o) + ")");
 	}
 #else

@@ -17,6 +17,7 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameLogic/GameLogic.h"
 
+#include "../macos_test_windows.h"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -585,7 +586,13 @@ bool createWindow(std::string &why)
 	// exported SDL_VIDEO_DRIVER or GALLIUM_DRIVER chose a real display or the
 	// GPU; the tests pin RTS_W3D_ANY_DRIVER, w3d_display.cmake).
 	const bool anyDriver = std::getenv("RTS_W3D_ANY_DRIVER") != nullptr;
-	if (!anyDriver)
+	if (!anyDriver && macosTestWindows(true))
+	{
+		// (The cursor drawn into the frame, as on the offscreen driver.)
+		setenv("RTS_NATIVE_CURSOR", "drawn", 1);
+		std::printf("frame: hidden windows of the Cocoa driver\n");
+	}
+	else if (!anyDriver)
 	{
 		setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
 		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
@@ -608,7 +615,19 @@ bool createWindow(std::string &why)
 	// RTS_W3D_SHOWN_WINDOW=1: the window shown (on SDL's offscreen driver
 	// nothing appears on a display; the window has the focus from its
 	// creation, as the client's: checkInput's focused path).
-	const bool shown = std::getenv("RTS_W3D_SHOWN_WINDOW") != nullptr;
+	bool shown = std::getenv("RTS_W3D_SHOWN_WINDOW") != nullptr;
+#if defined(__APPLE__)
+	// (Batch 53) No offscreen driver there: a shown window would be on the
+	// user's screen, full screen over it. It stays hidden (checkInput's
+	// unfocused path), and the display tests, which need a shown one, skip.
+	if (!anyDriver && (std::getenv("RTS_W3D_DISPLAY") || std::getenv("RTS_W3D_MATCH_DISPLAY_CHANGES")))
+	{
+		why = "the display tests need SDL's offscreen driver, which has no OpenGL on macOS (they would use the user's screen)";
+		return false;
+	}
+	if (!anyDriver)
+		shown = false;
+#endif
 	// Batch 43: full screen's kind as the client reads it
 	// (RTS_NATIVE_FULLSCREEN), and the test hooks (the driver's only): the
 	// display's full-screen modes in place of SDL's (its offscreen driver

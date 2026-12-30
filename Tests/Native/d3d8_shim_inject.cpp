@@ -86,12 +86,13 @@ bool s_freshSkipped = false;	///< freshFontScenario could not run the test again
 /// executable's path (macOS: _NSGetExecutablePath), else argv[0] when it
 /// names a path (made absolute at start); empty when none is known.
 /// RTS_INJECT_TEST_NO_PROC_EXE (tests of this function only) passes over
-/// /proc/self/exe as if it did not exist.
+/// /proc/self/exe (and macOS' own way to the path) as if it did not exist.
 std::string selfExecutable()
 {
 	if (!std::getenv("RTS_INJECT_TEST_NO_PROC_EXE") && std::filesystem::exists("/proc/self/exe"))
 		return "/proc/self/exe";
 #if defined(__APPLE__)
+	if (!std::getenv("RTS_INJECT_TEST_NO_PROC_EXE"))
 	{
 		uint32_t size = 0;
 		_NSGetExecutablePath(nullptr, &size);

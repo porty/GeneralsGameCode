@@ -28,6 +28,7 @@ retail_require_isolation() {
 
 retail_find_data() {
 	steam="${HOME:-}/.local/share/Steam/steamapps/common"
+	[ "$(uname)" = Darwin ] && steam="${HOME:-}/Games"	# (batch 53)
 	case $1 in
 	zh) data=${RTS_RETAIL_ZH_DIR:-"$steam/Command & Conquer Generals - Zero Hour"} ;;
 	generals) data=${RTS_RETAIL_GENERALS_DIR:-"$steam/Command and Conquer Generals"} ;;
@@ -132,7 +133,8 @@ retail_protected() {
 		[ -n "$home" ] || continue
 		steam_root="$home/.local/share/Steam"
 		for p in "$steam_root" "$home/.steam" "$steam_root/steamapps/common/Command & Conquer Generals - Zero Hour" \
-			"$steam_root/steamapps/common/Command and Conquer Generals"; do
+			"$steam_root/steamapps/common/Command and Conquer Generals" \
+			"$home/Games/Command & Conquer Generals - Zero Hour" "$home/Games/Command and Conquer Generals"; do
 			[ -e "$p" ] || continue
 			retail_canonical "$p" || { echo "retail: FAIL: cannot resolve '$p'" >&2; return 1; }
 		done

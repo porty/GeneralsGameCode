@@ -73,7 +73,9 @@ grep -q 'the install is unchanged' "$log" && r=ok || r=no; check $r "the install
 # The hidden run is llvmpipe's on any machine (the test names Mesa's EGL
 # vendor file; glvnd would pick the GPU vendor's otherwise).
 if [ "$variant" != display ]; then
-	grep -q '^client: GL llvmpipe' "$log" && r=ok || r=no; check $r "the hidden run's GL is llvmpipe ($(sed -n 's/^client: GL \([^;]*\);.*/\1/p' "$log" | head -n 1))"
+	renderer=llvmpipe
+	[ "$(uname)" = Darwin ] && renderer=Apple	# (batch 53: a hidden window's OpenGL on macOS is the GPU's)
+	grep -q "^client: GL $renderer" "$log" && r=ok || r=no; check $r "the hidden run's GL is $renderer ($(sed -n 's/^client: GL \([^;]*\);.*/\1/p' "$log" | head -n 1))"
 fi
 if [ "$variant" = fullscreen ]; then
 	grep -q '^display: the device presents [0-9]* x [0-9]* full screen; the window desktop full screen' "$log" && r=ok || r=no

@@ -2,7 +2,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <string>
 #include <sstream>
 #include <unistd.h>
 
@@ -10,7 +12,8 @@ const char *DebugGetDefaultCommands() { return ""; }
 
 int main()
 {
-    char directory[] = "/tmp/fable-widths-XXXXXX";
+    std::string made = (std::filesystem::temp_directory_path() / "fable-widths-XXXXXX").string(); // ($TMPDIR, else /tmp)
+    char *const directory = made.data();
     if (!mkdtemp(directory) || chdir(directory)) return 1;
     Debug::Initialize();
     Debug::Command("debug.io flat add widths.log");

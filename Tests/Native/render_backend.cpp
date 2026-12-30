@@ -2026,6 +2026,10 @@ void hostileAddressSpace()
 	return;
 #endif
 #endif
+#if defined(__APPLE__)
+	skip(kAddressSpaceCheck, "macOS does not enforce RLIMIT_AS; alloc-failure covers it there");
+	return;
+#endif
 	long pages = 0;
 	if (FILE *f = std::fopen("/proc/self/statm", "r"))
 	{

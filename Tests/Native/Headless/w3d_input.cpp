@@ -117,8 +117,8 @@ void pushMotion(float x, float y)
 	SDL_Event e = {};
 	e.type = SDL_EVENT_MOUSE_MOTION;
 	e.motion.windowID = windowId();
-	e.motion.x = x;
-	e.motion.y = y;
+	e.motion.x = windowUnits(x);
+	e.motion.y = windowUnits(y);
 	push(e);
 }
 
@@ -130,8 +130,8 @@ void pushButton(Uint8 button, bool down, float x, float y, Uint8 clicks = 1)
 	e.button.button = button;
 	e.button.down = down;
 	e.button.clicks = clicks;
-	e.button.x = x;
-	e.button.y = y;
+	e.button.x = windowUnits(x);
+	e.button.y = windowUnits(y);
 	push(e);
 }
 
@@ -143,8 +143,8 @@ void pushWheel(float notches, float x, float y)
 	e.wheel.y = notches;
 	e.wheel.integer_y = Sint32(notches);
 	e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
-	e.wheel.mouse_x = x;
-	e.wheel.mouse_y = y;
+	e.wheel.mouse_x = windowUnits(x);
+	e.wheel.mouse_y = windowUnits(y);
 	push(e);
 }
 
@@ -682,11 +682,11 @@ int checkInput()
 	{
 		SDL_Window *sdl = window->getWindow();
 		const int bigW = width * 3 / 2, bigH = height * 3 / 2;
-		SDL_SetWindowSize(sdl, bigW, bigH);
+		SDL_SetWindowSize(sdl, int(windowUnits(float(bigW))), int(windowUnits(float(bigH))));
 		int cw = 0, ch = 0;
 		const bool resized = framesUntil([&] {
 			SDL_SyncWindow(sdl);
-			SDL_GetWindowSize(sdl, &cw, &ch);
+			SDL_GetWindowSizeInPixels(sdl, &cw, &ch);
 			return cw == bigW && ch == bigH;
 		}, 30);
 		frames(2);
@@ -714,10 +714,10 @@ int checkInput()
 				fmt("on the stretched window a click where the radar's point (%d, %d) shows (%.0f, %.0f) moves the camera there: (%.0f, %.0f), "
 					"the radar's world point (%.0f, %.0f)", pixel.x, pixel.y, x, y, camAfter.x, camAfter.y, world.x, world.y));
 		}
-		SDL_SetWindowSize(sdl, width, height);
+		SDL_SetWindowSize(sdl, int(windowUnits(float(width))), int(windowUnits(float(height))));
 		framesUntil([&] {
 			SDL_SyncWindow(sdl);
-			SDL_GetWindowSize(sdl, &cw, &ch);
+			SDL_GetWindowSizeInPixels(sdl, &cw, &ch);
 			return cw == width && ch == height;
 		}, 30);
 		frames(2);
@@ -1139,9 +1139,28 @@ void textOverlaps(GameWindow *parent, std::vector<std::string> &out, int &count)
 		}
 }
 
+const char *detailRenderer()
+{
+	const char *gpu = std::getenv("RTS_W3D_TEST_GPU_RENDERER");
+	if (gpu && *gpu)
+		return gpu;
+#if defined(__APPLE__)
+	if (!std::getenv("RTS_W3D_ANY_DRIVER"))
+		return "llvmpipe, the tests' stand-in";
+#endif
+	return nullptr;
+}
+
+float windowUnits(float pixels)
+{
+	SDL_Window *w = SDL_GetWindowFromID(windowId());
+	const float density = w ? SDL_GetWindowPixelDensity(w) : 1.0f;
+	return density > 0.0f ? pixels / density : pixels;
+}
+
 void applyDetailHooks()
 {
-	if (const char *gpu = std::getenv("RTS_W3D_TEST_GPU_RENDERER"); gpu && *gpu)
+	if (const char *gpu = detailRenderer())
 	{
 		d3d8shim::setTestAdapterRenderer(gpu);
 		std::printf("input: detail hook: the adapter named \"Render backend OpenGL (%s)\" (RTS_W3D_TEST_GPU_RENDERER)\n", gpu);
@@ -1240,8 +1259,7 @@ int checkDetailSweep(const char *list)
 		int(sizeof(clocks) / sizeof(clocks[0])), wrong, runs));
 	// The real CPU, the test's hooks as the environment set them.
 	rtsNativeCpuTestSignature(nullptr, 0);
-	const char *hook = std::getenv("RTS_W3D_TEST_GPU_RENDERER");
-	d3d8shim::setTestAdapterRenderer(hook && *hook ? hook : nullptr);
+	d3d8shim::setTestAdapterRenderer(detailRenderer());
 	const char *mhz = std::getenv("RTS_W3D_TEST_CPU_MHZ");
 	rtsNativeLodTestClock(mhz && *mhz ? Int(std::atoi(mhz)) : -1);
 	return s_failures;
@@ -1296,7 +1314,7 @@ int checkMenu()
 	// "really low" natively (the shell map would be turned off).
 	{
 		const w3dnative::DeviceReport report = w3dnative::deviceReport();
-		const char *hook = std::getenv("RTS_W3D_TEST_GPU_RENDERER");
+		const char *hook = detailRenderer();
 		const std::string renderer = hook && *hook ? hook : report.renderer;
 		const std::string description = "Render backend OpenGL (" + renderer + ")";
 		const bool hardware = d3d8shim::hardwareRenderer("rb_gl", description.c_str());
@@ -1312,7 +1330,7 @@ int checkMenu()
 				int(recommended), int(level)));
 		check(TheGameLODManager && !TheGameLODManager->isReallyLowMHz(), fmt("GameLOD's CPU clock is not \"really low\" (cpudetect's %d MHz%s)",
 			int(CPUDetectClass::Get_Processor_Speed()), std::getenv("RTS_W3D_TEST_CPU_MHZ") ? ", the test's clock in its place" : ""));
-		if (hook && *hook)
+		if (std::getenv("RTS_W3D_TEST_GPU_RENDERER"))
 			check(hardware, "the test's renderer (RTS_W3D_TEST_GPU_RENDERER) is a GPU's: the High branch is what runs");
 	}
 	check(TheShell && TheShell->isShellActive() && topIs("MainMenu.wnd") && drawables > 50 && motion > 1.0,

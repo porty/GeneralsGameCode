@@ -41,10 +41,18 @@ run c RTS_W3D_MATCH_CLIENT_FRAMES=3 RTS_W3D_MATCH_WINDOW=1024x768 RTS_W3D_SHOWN_
 # the offscreen display with the back buffer stretched, 1024 x 768 and back,
 # windowed again; w3d_match.cpp, RTS_W3D_MATCH_DISPLAY_CHANGES), the window
 # shown, 800 x 600 one of the display's modes.
+# Not on macOS (batch 53): it needs SDL's offscreen display, which has no
+# OpenGL there (a real display would be switched).
+displays=1
+[ "$(uname -s)" = Darwin ] && displays=0
+if [ $displays -eq 1 ]; then
 run d RTS_W3D_MATCH_DISPLAY_CHANGES=1 RTS_W3D_SHOWN_WINDOW=1 RTS_W3D_TEST_DISPLAY_MODES=800x600
 changes=$(grep -c 'match: ok   display change' "$root/d.log" 2>/dev/null || echo 0)
 [ "$changes" -eq 4 ] && r=ok || r=no
 check $r "run d changed the display four times during the match ($changes)"
+else
+	echo "w3d_match_det.sh: note: run d (display changes) is not run on macOS"
+fi
 crcs=$(grep -c '^crc: ' "$root/a/crc.txt" 2>/dev/null || echo 0)
 commands=$(grep -c '^command: ' "$root/a/crc.txt" 2>/dev/null || echo 0)
 [ "$crcs" -ge 10 ] && [ "$commands" -ge 5 ] && r=ok || r=no
@@ -57,6 +65,7 @@ for other in b c; do
 		diff "$root/a/crc.txt" "$root/$other/crc.txt" | head -20
 	fi
 done
+if [ $displays -eq 1 ]; then
 # Run d: the logic CRCs equal run a's, and its commands at the same logic
 # frames; a command's ground point may differ (a resolution's round trip
 # leaves the tactical view a pixel shorter: Display::setDisplayMode scales
@@ -75,5 +84,6 @@ else
 	check no "run d's commands at run a's logic frames"
 fi
 cmp -s "$root/a/crc.txt" "$root/d/crc.txt" || { echo "w3d_match_det.sh: note: run d's command lines differ from run a's in their points:"; diff "$root/a/crc.txt" "$root/d/crc.txt" | head -10; }
+fi
 [ $fail -eq 0 ] && echo "w3d_match_det.sh: PASS" && exit 0
 exit 1

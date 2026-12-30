@@ -66,8 +66,8 @@ for tree in "$@"; do
 	passed=$(printf '%s\n' "$results" | grep -cE ' Passed ')
 	skipped=$(printf '%s\n' "$results" | grep -E '\*\*\*Skipped' | name)
 	failed=$(printf '%s\n' "$results" | grep -E . | grep -vE ' Passed |\*\*\*Skipped' | name)
-	nskipped=$(printf '%s' "$skipped" | wc -w)
-	nfailed=$(printf '%s' "$failed" | wc -w)
+	nskipped=$(($(printf '%s' "$skipped" | wc -w)))	# (macOS's wc pads the number)
+	nfailed=$(($(printf '%s' "$failed" | wc -w)))
 	total=$((passed + nskipped + nfailed))
 	# The announced total: the N of "K/N" (every result line has the same N).
 	announced=$(printf '%s\n' "$results" | sed -nE 's/^ *[0-9]+\/([0-9]+) Test .*/\1/p' | sort -u | tr '\n' ' ' | sed 's/ $//')

@@ -373,8 +373,8 @@ void pushMotion(float x, float y)
 	SDL_Event e = {};
 	e.type = SDL_EVENT_MOUSE_MOTION;
 	e.motion.windowID = windowId();
-	e.motion.x = std::floor(x) + 0.5f;
-	e.motion.y = std::floor(y) + 0.5f;
+	e.motion.x = w3dframe::windowUnits(std::floor(x) + 0.5f);
+	e.motion.y = w3dframe::windowUnits(std::floor(y) + 0.5f);
 	SDL_PushEvent(&e);
 }
 
@@ -386,8 +386,8 @@ void pushButton(Uint8 button, bool down, float x, float y)
 	e.button.button = button;
 	e.button.down = down;
 	e.button.clicks = 1;
-	e.button.x = std::floor(x) + 0.5f;
-	e.button.y = std::floor(y) + 0.5f;
+	e.button.x = w3dframe::windowUnits(std::floor(x) + 0.5f);
+	e.button.y = w3dframe::windowUnits(std::floor(y) + 0.5f);
 	SDL_PushEvent(&e);
 }
 

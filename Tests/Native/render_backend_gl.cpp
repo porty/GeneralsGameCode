@@ -41,6 +41,7 @@
 #include "RenderBackend/GL.h"
 #include "RenderBackend/Recorder.h"
 
+#include "macos_test_windows.h"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -274,11 +275,48 @@ struct SceneStats
 std::vector<SceneStats> s_sceneStats;
 std::vector<Kind> s_glKinds;
 
+/// Apple's OpenGL (4.1 over Metal, on Apple's GPUs): the renderer says "Apple".
+bool s_appleGpu = false;
+
+/// The tolerances measured on an Apple M3 Pro (macOS 15.8, "4.1 Metal -
+/// 89.4", batch 53) for the scenes that llvmpipe's do not fit; every other
+/// scene keeps its own there. They replace a scene's tolerance on Apple's
+/// renderer only.
+struct AppleTolerance
+{
+	const char *scene;
+	Tolerance tol;
+};
+const AppleTolerance kAppleTolerances[] = {
+	{ "DXT1 and DXT5 blocks, S3TC", { 2, 4, 0, "Apple's S3TC palette rounding" } },
+	{ "every texture operation and argument modifier, TEMP", { 1, 30, 0, "Apple's GPU arithmetic: a quantization step" } },
+	{ "directional, point and spot lights, specular, material sources", { 1, 2200, 0, "Apple's Gouraud interpolation: a quantization step" } },
+	{ "mipmapped cube and volume maps minified, trilinear", { 3, 700, 0, "trilinear: Apple's filter and level weights" } },
+	{ "address modes and the border colour", { 1, 260, 0, "Apple's bilinear weights: a quantization step" } },
+	{ "trilinear filtering, LOD bias, MAXMIPLEVEL, SetLOD", { 3, 500, 0, "trilinear: Apple's filter and level weights" } },
+	// Apple's GPUs blend in tile memory, which keeps more than a 16-bit
+	// format's bits until the pass ends; the software device rounds after each
+	// draw. So where the software device's 1-bit alpha is 0, a DESTALPHA blend
+	// takes the fraction there (the clear's 0x60 / 255: 33 becomes 115), and
+	// the alpha falls on either side of a half: only the number of pixels is
+	// bounded for A1R5G5B5.
+	{ "X1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 9, 110, 0, "one step of 5 bits: blended at a higher precision", { 9, 9, 9, 0 } } },
+	{ "A1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 255, 170, 0, "the 1-bit alpha not rounded before DESTALPHA reads it" } },
+	{ "A4R4G4B4, X4R4G4B4 render targets: drawn, read, locked, copied, sampled",
+		{ 17, 160, 0, "one step of 4 bits: blended at a higher precision", { 17, 17, 17, 17 } } },
+	{ "index and vertex buffers, DISCARD and NOOVERWRITE, nested locks", { 1, 60, 0, "Apple's Gouraud interpolation: a quantization step" } },
+	{ "bump environment mapping", { 1, 10, 0, "Apple's GPU arithmetic: a quantization step" } },
+};
+
 /// Runs SCENE on the software device and on each GL kind; checks the GL
 /// images against the software ones under TOL.
 void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 {
 	std::printf("-- %s\n", name);
+	if (s_appleGpu)
+		for (const AppleTolerance &a : kAppleTolerances)
+			if (std::strcmp(a.scene, name) == 0)
+				tol = a.tol;
 	Ctx sw{ SOFTWARE, {}, {} };
 	s_label = "software";
 	scene(sw);
@@ -293,7 +331,8 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 		checkClean(g);
 		Diff worst;
 		bool same = g.snaps.size() == sw.snaps.size();
-		for (size_t k = 0; same && k < g.snaps.size(); ++k)
+		const size_t images = same ? g.snaps.size() : 0;
+		for (size_t k = 0; k < images; ++k)
 		{
 			const Diff d = compare(sw.snaps[k], g.snaps[k], tol.maxChannel, k < sw.alternatives.size() ? &sw.alternatives[k] : nullptr,
 				tol.channelBounds());
@@ -313,6 +352,17 @@ void runScene(const char *name, void (*scene)(Ctx &), Tolerance tol)
 							std::printf("       (%u, %u): software %08x gl %08x\n", x, y, sw.snaps[k].at(x, y), g.snaps[k].at(x, y));
 							++shown;
 						}
+				// The ones beyond the channel bound, which the first eight need not hold.
+				uint32_t bounds[4];
+				for (int ch = 0; ch < 4; ++ch)
+					bounds[ch] = tol.channelBounds() ? tol.channelBounds()[ch] : tol.maxChannel;
+				for (uint32_t i = 0, shown = 0; d.over > 0 && i < d.total && shown < 8; ++i)
+					if (beyond(sw.snaps[k], g.snaps[k], i, bounds))
+					{
+						const uint32_t x = i % g.snaps[k].w, y = i / g.snaps[k].w;
+						std::printf("       beyond the bound (%u, %u): software %08x gl %08x\n", x, y, sw.snaps[k].at(x, y), g.snaps[k].at(x, y));
+						++shown;
+					}
 				same = false;
 			}
 		}
@@ -1365,7 +1415,12 @@ void sceneAddressing(Ctx &c)
 	d.setTextureStageState(0, TSS_COLOROP, TOP_SELECTARG1);
 	d.setTextureStageState(0, TSS_ALPHAOP, TOP_SELECTARG1);
 	d.setTextureStageState(0, TSS_BORDERCOLOR, 0x80ff00ff);
-	const uint32_t modes[5] = { TADDRESS_WRAP, TADDRESS_MIRROR, TADDRESS_CLAMP, TADDRESS_BORDER, TADDRESS_MIRRORONCE };
+	const uint32_t modes[5] = { TADDRESS_WRAP, TADDRESS_MIRROR, TADDRESS_CLAMP, TADDRESS_BORDER,
+		// OpenGL 4.1 without ARB_texture_mirror_clamp_to_edge (Apple's) has no
+		// such mode: the device falls back to MIRROR. The game never sets it.
+		s_appleGpu ? TADDRESS_MIRROR : TADDRESS_MIRRORONCE };
+	if (s_appleGpu)
+		std::printf("note: MIRRORONCE is not compared: Apple's OpenGL has no GL_MIRROR_CLAMP_TO_EDGE\n");
 	for (int f = 0; f < 2; ++f)
 		for (int m = 0; m < 5; ++m)
 		{
@@ -2077,6 +2132,8 @@ void renderTargets(Ctx &c, const std::vector<Format> &formats)
 void sceneRenderTargets32(Ctx &c) { renderTargets(c, { FMT_A8R8G8B8, FMT_X8R8G8B8 }); }
 void sceneRenderTarget565(Ctx &c) { renderTargets(c, { FMT_R5G6B5 }); }
 void sceneRenderTarget1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5, FMT_A1R5G5B5 }); }
+void sceneRenderTargetX1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5 }); }
+void sceneRenderTargetA1555(Ctx &c) { renderTargets(c, { FMT_A1R5G5B5 }); }
 void sceneRenderTarget4444(Ctx &c) { renderTargets(c, { FMT_A4R4G4B4, FMT_X4R4G4B4 }); }
 
 /// Bump environment mapping: BUMPENVMAP (U8V8) and BUMPENVMAPLUMINANCE
@@ -4034,6 +4091,8 @@ void testPresentToWindow()
 /// set them (or --any-driver): the tolerances were measured on llvmpipe.
 void softwareContext()
 {
+	if (macosTestWindows(false))
+		return;
 	setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
 	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
 	setenv("GALLIUM_DRIVER", "llvmpipe", 0);
@@ -4098,7 +4157,8 @@ int main(int argc, char **argv)
 	}
 	std::printf("GL: %s, %s; clip control (0..1 depth) %s, DXT through S3TC by default %s\n", probe->renderer().c_str(), probe->version().c_str(),
 		probe->usesClipControl() ? "yes" : "no", probe->usesNativeDxt() ? "yes" : "no");
-	if (!anyDriver && probe->renderer().find("llvmpipe") == std::string::npos)
+	s_appleGpu = probe->renderer().find("Apple") != std::string::npos;
+	if (!anyDriver && !s_appleGpu && probe->renderer().find("llvmpipe") == std::string::npos)
 		std::printf("note: not llvmpipe; the tolerances were measured there\n");
 	s_glKinds.push_back(probe->usesClipControl() ? GL_CLIP_CONTROL : GL_PLAIN);
 	if (probe->usesClipControl())
@@ -4156,7 +4216,13 @@ int main(int argc, char **argv)
 	Tolerance t4444 = { 17, 40, 0, "one step of each channel's precision (4 bits: 17); llvmpipe truncates when packing" };
 	t4444.channels[0] = t4444.channels[1] = t4444.channels[2] = t4444.channels[3] = 17;
 	runScene("R5G6B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget565, t565);
-	runScene("X1R5G5B5, A1R5G5B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget1555, t1555);
+	if (s_appleGpu)
+	{
+		runScene("X1R5G5B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTargetX1555, t1555);
+		runScene("A1R5G5B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTargetA1555, t1555);
+	}
+	else
+		runScene("X1R5G5B5, A1R5G5B5 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget1555, t1555);
 	runScene("A4R4G4B4, X4R4G4B4 render targets: drawn, read, locked, copied, sampled", sceneRenderTarget4444, t4444);
 	runScene("bump environment mapping", sceneBump, kExact);
 	runScene("stencil operations, compare functions, blending, write masks, ZBIAS", sceneRasterState, { 1, 180, 0, "blending in 8 bits (llvmpipe) against the software device's float blend" });

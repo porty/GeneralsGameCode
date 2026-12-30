@@ -23,6 +23,8 @@ if ! command -v "$nm" > /dev/null 2>&1; then
 fi
 undefined=$("$nm" -u "$lib") || { echo "render_backend_no_libm: FAIL: nm could not read $lib"; exit 1; }
 names=$(printf '%s\n' "$undefined" | awk 'NF { print $NF }' | sed 's/@.*//' | sort -u)
+# (Mach-O's C symbols have an underscore in front: _pow; batch 53.)
+[ "$(uname)" != Darwin ] || names=$(printf '%s\n' "$names" | sed 's/^_//' | sort -u)
 libm=$("$cxx" -print-file-name=libm.so.6 2>/dev/null)
 if [ -n "$libm" ] && [ -f "$libm" ] && math=$("$nm" -D --defined-only "$libm" 2>/dev/null | awk 'NF { print $NF }' | sed 's/@.*//' | sort -u) && [ -n "$math" ]; then
 	source="libm's $(printf '%s\n' "$math" | grep -c .) exported names ($libm)"

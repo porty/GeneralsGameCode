@@ -101,8 +101,8 @@ void pushClick(float x, float y)
 	SDL_Event m = {};
 	m.type = SDL_EVENT_MOUSE_MOTION;
 	m.motion.windowID = windowId();
-	m.motion.x = x;
-	m.motion.y = y;
+	m.motion.x = w3dframe::windowUnits(x);
+	m.motion.y = w3dframe::windowUnits(y);
 	SDL_PushEvent(&m);
 	for (int down = 1; down >= 0; --down)
 	{
@@ -112,8 +112,8 @@ void pushClick(float x, float y)
 		e.button.button = SDL_BUTTON_LEFT;
 		e.button.down = down != 0;
 		e.button.clicks = 1;
-		e.button.x = x;
-		e.button.y = y;
+		e.button.x = w3dframe::windowUnits(x);
+		e.button.y = w3dframe::windowUnits(y);
 		SDL_PushEvent(&e);
 	}
 }
@@ -504,12 +504,12 @@ int checkMovies()
 		SDL_Event m = {};
 		m.type = SDL_EVENT_MOUSE_MOTION;
 		m.motion.windowID = windowId();
-		m.motion.x = 300.0f;
-		m.motion.y = 400.0f;
+		m.motion.x = w3dframe::windowUnits(300.0f);
+		m.motion.y = w3dframe::windowUnits(400.0f);
 		SDL_PushEvent(&m);
 		frames(2);
-		m.motion.x = 380.0f;
-		m.motion.y = 460.0f;
+		m.motion.x = w3dframe::windowUnits(380.0f);
+		m.motion.y = w3dframe::windowUnits(460.0f);
 		SDL_PushEvent(&m);
 		const bool settled = framesUntilSeconds([] {
 			return menuUp() && TheShell->isAnimFinished() && (!TheTransitionHandler || TheTransitionHandler->isFinished());

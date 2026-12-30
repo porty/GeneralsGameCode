@@ -47,6 +47,9 @@
 #include <set>
 #include <string>
 #include <vector>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 
 Snapshot *rtsNativeSaveState();	// Common/System/SaveGame/NativeSaveState.cpp
 Snapshot *rtsNativeSaveMarker();	// the same (batch 51d)
@@ -1032,6 +1035,13 @@ int runSaveAt(const Options &options)
 std::pair<long, long> residentKiB()
 {
 	std::pair<long, long> kib(-1, -1);
+#if defined(__APPLE__)
+	mach_task_basic_info_data_t info = {};
+	mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+	if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS)
+		kib = { long(info.resident_size / 1024), long(info.resident_size_max / 1024) };
+	return kib;
+#endif
 	if (FILE *f = std::fopen("/proc/self/status", "r"))
 	{
 		char line[256];
@@ -1058,6 +1068,9 @@ int runLoadSave(const Options &options)
 	// peak reset to the resident memory before it (/proc/self/clear_refs 5).
 	const long before = residentKiB().first;
 	bool reset = false;
+#if defined(__APPLE__)
+	reset = before >= 0;	// (no reset there: the process' peak so far, at least the load's own; batch 53)
+#endif
 	if (FILE *f = std::fopen("/proc/self/clear_refs", "w"))
 		reset = std::fputs("5", f) >= 0, reset = std::fclose(f) == 0 && reset;
 	if (!load(leaf, true, "the load in a fresh process"))

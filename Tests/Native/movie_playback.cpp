@@ -95,6 +95,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <iterator>
 #include <mutex>
 #include <random>
@@ -355,11 +356,33 @@ int runRetail(const std::string &game, const std::string &table)
 	double worstAv = 0;
 	std::string worstAvName;
 	const auto start = std::chrono::steady_clock::now();
+#if defined(__APPLE__) && defined(__aarch64__)
+	// (Batch 53) The sound's digests of the ffmpeg program there, beside the
+	// table: FFmpeg's C code, decoding in float, gives other last bits.
+	std::map<std::string, std::vector<std::string>> localSound;
+	{
+		const std::string name = table.substr(0, table.find_last_of('/') + 1) + "retail_movies_audio_macos_arm64.tsv";
+		std::ifstream sound(name);
+		std::string row;
+		while (std::getline(sound, row))
+			if (!row.empty() && row[0] != '#')
+			{
+				const std::vector<std::string> s = split(row);
+				if (s.size() == 4 && s[0] == game)
+					localSound[s[1]] = s;
+			}
+		check(!localSound.empty(), fmt("%zu sound digests of this platform's ffmpeg in %s", localSound.size(), name.c_str()));
+	}
+#endif
 	while (std::getline(t, line))
 	{
 		if (line.empty() || line[0] == '#')
 			continue;
-		const std::vector<std::string> f = split(line);
+		std::vector<std::string> f = split(line);
+#if defined(__APPLE__) && defined(__aarch64__)
+		if (f.size() == 22 && localSound.count(f[0]) && localSound[f[0]][2] == f[17])
+			f[18] = localSound[f[0]][3];
+#endif
 		if (f.size() != 22)
 		{
 			check(false, "a table row has 22 fields: " + line);

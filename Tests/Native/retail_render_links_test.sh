@@ -27,7 +27,7 @@ fail=0 ran=0
 kept="must not change"
 printf '%s\n' "$kept" > "$scratch/kept"
 plain() {	# a regular file, not a link, with one name
-	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1")" = 1 ]
+	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1" 2> /dev/null || stat -f %l "$1")" = 1 ]
 }
 run_case() {	# run_case ISOLATION PPM_KIND
 	root="$scratch/root with space-$1-$2" out="$scratch/out with space-$1-$2" outside="$scratch/outside-$1-$2"

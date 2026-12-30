@@ -45,7 +45,8 @@ static bool exitedWith(int status, int code) { return status != -1 && WIFEXITED(
 
 int main()
 {
-    char directory[] = "/tmp/native-logging-XXXXXX";
+    std::string made = (std::filesystem::temp_directory_path() / "native-logging-XXXXXX").string(); // ($TMPDIR, else /tmp)
+    char *const directory = made.data();
     if (!mkdtemp(directory) || chdir(directory)) return 1;
     Debug::Initialize();
     Debug::Command("debug.add l + *");
@@ -106,6 +107,6 @@ int main()
                 for (int i = 0; i < 3; ++i) if (!site()) return 2;
                 return 0; }), 0)) return 10;
     }
-    std::filesystem::current_path("/tmp");
+    std::filesystem::current_path("/");
     std::filesystem::remove_all(directory);
 }

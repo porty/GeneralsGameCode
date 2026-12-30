@@ -232,7 +232,7 @@ if(TARGET rts_d3d8_shim)
  set_tests_properties(native_d3d8_shim_inject_fresh_argv0 PROPERTIES TIMEOUT 600 ENVIRONMENT "${rts_native_font_env};RTS_INJECT_TEST_NO_PROC_EXE=1"
   FAIL_REGULAR_EXPRESSION "FAIL|SKIP|/proc/self/exe run again|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
  add_test(NAME native_d3d8_shim_inject_fresh_skip
-  COMMAND sh -c "PATH=\"$(dirname \"$0\"):$PATH\" native_d3d8_shim_test --inject-fresh > \"$1\" 2>&1; s=$?; cat \"$1\"; echo \"exit $s\"; [ $s -eq 77 ] && grep -q \"^SKIP CreateFontA's first font search in a fresh process: this test cannot run itself again (no /proc/self/exe, argv.0. .native_d3d8_shim_test. names no path)\" \"$1\""
+  COMMAND sh -c "PATH=\"$(dirname \"$0\"):$PATH\" native_d3d8_shim_test --inject-fresh > \"$1\" 2>&1; s=$?; cat \"$1\"; echo \"exit $s\"; [ $s -eq 77 ] && grep -q \"^SKIP CreateFontA's first font search in a fresh process: this test cannot run itself again (no /proc/self/exe,.* argv.0. .native_d3d8_shim_test. names no path)\" \"$1\""
    $<TARGET_FILE:native_d3d8_shim_test> ${CMAKE_CURRENT_BINARY_DIR}/d3d8_shim_inject_fresh_skip.log)
  set_tests_properties(native_d3d8_shim_inject_fresh_skip PROPERTIES TIMEOUT 120 ENVIRONMENT "${rts_native_font_env};RTS_INJECT_TEST_NO_PROC_EXE=1"
   FAIL_REGULAR_EXPRESSION "runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")

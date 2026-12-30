@@ -111,7 +111,18 @@ int checkMenu();
 /// the native detail level's High branch runs on llvmpipe), with
 /// RTS_W3D_TEST_CPU_MHZ that clock replaces the one cpudetect measured.
 /// Neither is read by the client: the hooks are the test driver's.
+/// (On macOS, batch 53, the tests' OpenGL is the machine's GPU: unless
+/// RTS_W3D_ANY_DRIVER the adapter names a software rasterizer there without
+/// the variable, so that the tests run at the detail level llvmpipe gives,
+/// which the reference grids were recorded at.)
 void applyDetailHooks();
+
+/// The renderer the hooks name, or null (the variable's, or macOS' stand-in).
+const char *detailRenderer();
+
+/// A back buffer coordinate in SDL's window units, as SDL's mouse events have
+/// them (batch 53: on a Retina display two pixels a unit; elsewhere the same).
+float windowUnits(float pixels);
 
 /// The detail level a new install gets on many CPUs (batch 41c, the review of
 /// 41b; the driver's init mode with RTS_W3D_DETAIL_SWEEP, after its frames):

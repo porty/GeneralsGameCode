@@ -41,7 +41,8 @@ extern "C" __attribute__((noinline,visibility("default"))) bool NativeApplicatio
 int main(int argc, char **argv)
 {
     // Every test run gets its own directory, including shutdown output.
-    char directory[]="/tmp/generals-foundation-test-XXXXXX";
+    std::string made=(std::filesystem::temp_directory_path()/"generals-foundation-test-XXXXXX").string(); // ($TMPDIR, else /tmp)
+    char *const directory=made.data();
     REQUIRE(mkdtemp(directory));
     REQUIRE(chdir(directory)==0);
     const bool fromFile = argc > 1 && std::strcmp(argv[1], "--dbgcmd") == 0;

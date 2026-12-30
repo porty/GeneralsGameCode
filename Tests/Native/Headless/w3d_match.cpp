@@ -1518,11 +1518,12 @@ int checkMatchBody(const char *kind)
 		int ww = 0, wh = 0;
 		if (std::sscanf(size, "%dx%d", &ww, &wh) == 2 && ww > 0 && wh > 0)
 		{
-			SDL_SetWindowSize(sdlWindow->getWindow(), ww, wh);
+			const float density = std::max(SDL_GetWindowPixelDensity(sdlWindow->getWindow()), 1.0f);
+			SDL_SetWindowSize(sdlWindow->getWindow(), int(float(ww) / density), int(float(wh) / density));
 			framesUntilSeconds([&] {
 				int cw = 0, ch = 0;
 				SDL_SyncWindow(sdlWindow->getWindow());
-				SDL_GetWindowSize(sdlWindow->getWindow(), &cw, &ch);
+				SDL_GetWindowSizeInPixels(sdlWindow->getWindow(), &cw, &ch);
 				return cw == ww && ch == wh;
 			}, 30.0);
 			frames(2);

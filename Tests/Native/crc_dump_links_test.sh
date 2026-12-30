@@ -34,7 +34,7 @@ links() {	# links ROOT OUTSIDE WORDS_KIND: plants the links, WORDS_KIND names th
 	ln -s "$2/created-through-a-link" "$1/words/crc.f100.2.words"
 }
 plain() {	# a regular file, not a link, with one name
-	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1")" = 1 ]
+	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1" 2> /dev/null || stat -f %l "$1")" = 1 ]
 }
 run_case() {	# run_case ISOLATION WORDS_KIND
 	root="$scratch/root-$1-$2" outside="$scratch/outside-$1-$2" log="$scratch/out-$1-$2.txt"
@@ -45,7 +45,7 @@ run_case() {	# run_case ISOLATION WORDS_KIND
 	bad=
 	cmp -s "$scratch/kept" "$outside/symlinked" || bad="$bad the symbolic link's target was written;"
 	cmp -s "$scratch/kept" "$outside/hardlinked" || bad="$bad the hard link's target was written;"
-	[ "$(stat -c %h "$outside/hardlinked")" = 1 ] || bad="$bad the hard link is still there;"
+	[ "$(stat -c %h "$outside/hardlinked" 2> /dev/null || stat -f %l "$outside/hardlinked")" = 1 ] || bad="$bad the hard link is still there;"
 	[ -e "$outside/created-through-a-link" ] && bad="$bad the dangling link's target was created;"
 	[ $rc -eq 0 ] || bad="$bad the run failed (exit $rc);"
 	{ plain "$root/words/crc.f100.words" && [ -s "$root/words/crc.f100.words" ]; } || bad="$bad no new crc.f100.words;"

@@ -28,6 +28,7 @@
 #include "RenderBackend/Recorder.h"
 #if defined(RTS_D3D8_SHIM_TEST_GL)
 #include "RenderBackend/GL.h"
+#include "macos_test_windows.h"
 #include <SDL3/SDL.h>
 #endif
 #include "RenderBackend/Software.h"
@@ -3098,15 +3099,18 @@ int runCompositeGL(const std::string &goldenPath)
 	runComposite(goldenPath, &reference, &referenceLines);
 	const std::vector<std::vector<uint8_t>> alternatives = compositeAlternatives();
 	std::printf("-- the composite scene through the shim onto a GL device\n");
-	setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
-	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
-	setenv("GALLIUM_DRIVER", "llvmpipe", 0);
-	for (const char *vendor : { "/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json" })
-		if (access(vendor, R_OK) == 0)
-		{
-			setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 0);
-			break;
-		}
+	if (!macosTestWindows(false))
+	{
+		setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
+		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+		setenv("GALLIUM_DRIVER", "llvmpipe", 0);
+		for (const char *vendor : { "/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json" })
+			if (access(vendor, R_OK) == 0)
+			{
+				setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 0);
+				break;
+			}
+	}
 	struct RecordedGL
 	{
 		std::unique_ptr<rb::GLDevice> device;

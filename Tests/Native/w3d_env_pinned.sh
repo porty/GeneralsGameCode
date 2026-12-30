@@ -29,11 +29,19 @@ done
 if grep -q "RTS_W3D_ANY_DRIVER set" "$log"; then
 	echo "w3d_env_pinned.sh: FAIL the engine saw RTS_W3D_ANY_DRIVER (not pinned)"; fail=1
 fi
-if ! grep -q "^frame: video driver offscreen$" "$log"; then
-	echo "w3d_env_pinned.sh: FAIL the engine did not run on SDL's offscreen video driver"; fail=1
+# macOS (batch 53): SDL's offscreen driver has no OpenGL there; createWindow
+# sets the Cocoa driver, its window hidden.
+driver=offscreen
+[ "$(uname -s)" = Darwin ] && driver=cocoa
+if ! grep -q "^frame: video driver $driver$" "$log"; then
+	echo "w3d_env_pinned.sh: FAIL the engine did not run on SDL's $driver video driver"; fail=1
 fi
-if ! grep -qi "llvmpipe" "$log"; then
-	echo "w3d_env_pinned.sh: FAIL the GL renderer is not Mesa's llvmpipe"; fail=1
+# (macOS: the machine's own renderer, named by the report's own line; the
+# tests' stand-in for the detail level names llvmpipe elsewhere.)
+renderer=llvmpipe
+[ $driver = cocoa ] && renderer="^frame: GL Apple"
+if ! grep -qi "$renderer" "$log"; then
+	echo "w3d_env_pinned.sh: FAIL the GL renderer is not the expected one ($renderer)"; fail=1
 fi
 if [ $status -ne 0 ]; then
 	echo "w3d_env_pinned.sh: FAIL the run ended with status $status"; fail=1

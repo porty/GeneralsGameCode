@@ -15,6 +15,7 @@
 #include "D3D8Shim/Window.h"
 #include "RenderBackend/GL.h"
 
+#include "macos_test_windows.h"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -148,7 +149,7 @@ int main(int argc, char **argv)
 	bool anyDriver = false;
 	for (int i = 1; i < argc; ++i)
 		anyDriver = anyDriver || std::strcmp(argv[i], "--any-driver") == 0;
-	if (!anyDriver)
+	if (!anyDriver && !macosTestWindows(false))
 	{
 		setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
 		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
@@ -173,6 +174,9 @@ int main(int argc, char **argv)
 	wo.height = 48;
 	wo.hidden = true;
 	wo.resizable = true;
+#if defined(__APPLE__)
+	wo.highDensity = false;	// the sizes below are SDL's and pixels alike: not on a Retina display's two pixels a unit
+#endif
 	std::unique_ptr<d3d8shim::GLWindow> window = d3d8shim::GLWindow::create(wo, &why);
 	if (!window)
 	{

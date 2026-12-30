@@ -1015,6 +1015,9 @@ flags = []
 i = 1
 while i < len(argv):
     a = argv[i]
+    if argv[i:i + 1] + argv[i + 2:i + 3] == ['-Xclang', '-Xclang'] and argv[i + 1] in ('-include', '-include-pch'):
+        i += 4      # (CMake's precompiled header with Apple Clang)
+        continue
     if a in ('-o', '-c', '-MF', '-MT', '-MQ', '-include'):
         i += 2
         continue

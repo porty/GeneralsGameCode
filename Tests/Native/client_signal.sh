@@ -57,6 +57,23 @@ case $what in
 	exit=*) sig= ;;
 	*) sig=$what code='si_code -6 (SI_TKILL), raised by the process itself' ;;
 esac
+# macOS (batch 53): Darwin's codes (Tests/Native/fatal_signal.cpp): the page at
+# 0 is mapped without access; UDF is an ill-formed trap; raise is code 0, the
+# sender named for SIGABRT only; a BRK is code 0 too; a thread's guard page
+# is a SIGBUS.
+if [ "$(uname)" = Darwin ]; then
+	nosender='si_code 0, raised or a trap (macOS names no sender)'
+	case $what in
+	segv) code='si_code 2 (SEGV_ACCERR) at address 0x0,' ;;
+	fpe) code=$nosender ;;
+	trap) sig=5 code=$nosender ;;
+	ill) code='si_code 2 (ILL_ILLTRP) at address 0x' ;;
+	stack-thread) sig=10 code='si_code [12] (BUS_ADR\(ALN\|ERR\)) at address 0x' ;;
+	exit=*) ;;
+	6) code='si_code 0, raised by the process itself' ;;
+	*) code=$nosender ;;
+	esac
+fi
 check "$(has "^client: 200 frames: raising ")" "the client did $what at frame 200"
 if [ -n "$sig" ]; then
 	name=SIG$(kill -l "$sig")

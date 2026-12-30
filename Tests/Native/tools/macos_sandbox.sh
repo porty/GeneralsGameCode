@@ -22,10 +22,14 @@ network=0
 writable=$(cd "$1" 2> /dev/null && pwd -P) || { echo "macos_sandbox.sh: no directory '$1'"; exit 2; }
 [ "$writable" != / ] || { echo "macos_sandbox.sh: '/' refused"; exit 2; }
 shift
+# (xcrun_db: for the tests that compile, the c++ of the command line tools keeps
+# a cache of that name in the account's own temporary directory, whatever TMPDIR
+# says, and fails when it cannot renew it.)
 profile='(version 1)
 (allow default)
 (deny file-write*)
-(allow file-write* (subpath (param "WRITABLE")) (subpath "/dev"))'
+(allow file-write* (subpath (param "WRITABLE")) (subpath "/dev")
+ (regex #"^/private/var/folders/.*/T/xcrun_db[^/]*$"))'
 [ $network -eq 1 ] || profile="$profile"'
 (deny network*)
 (allow network* (local unix-socket) (remote unix-socket))

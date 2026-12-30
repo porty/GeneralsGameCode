@@ -175,6 +175,10 @@ def prepare(entry, syntax_only, pch_dir, mode='compile'):
         if a == '-o':
             skip = True
             continue
+        if (a.startswith('-fsanitize') or a.startswith('-fno-sanitize')) and '-include-pch' in args:
+            # Clang's binary PCH: of use only with the flags it was made with.
+            out.append(a)
+            continue
         if a == '-c' or a.startswith('-fsanitize') or a.startswith('-fno-sanitize') or a == '-Winvalid-pch':
             continue
         if a == '-include' and i + 1 < len(args) and args[i + 1].endswith('cmake_pch.hxx') and mode == 'nopch':

@@ -310,6 +310,10 @@ bool isAppleOpenGL(const std::string &renderer)
 /// sampled pixel by pixel, in the back buffer (the copy beside it holds only
 /// the target's upper half).
 const uint32_t kDestAlphaFrom = 8, kDestAlphaTo = 16;
+/// The most pixels of an image whose stored 1-bit alpha is another one when
+/// the target keeps its alpha's bits between the draws (keptAlphaImages;
+/// testDestAlphaPatch counts them).
+const uint32_t kKeptAlphaTies = 41;
 
 /// The tolerances measured on an Apple M3 Pro (macOS 15.8, "4.1 Metal -
 /// 89.4", batch 53) for the scenes that llvmpipe's do not fit; every other
@@ -335,9 +339,13 @@ const AppleTolerance kAppleTolerances[] = {
 	// there, A1R5G5B5's colours may be off by the alpha's error (the clear's
 	// 0.38 is lost first, then what the triangle leaves: 0.61 at most, 156 of
 	// 255) and the step of 5 bits, and its alpha is not compared
-	// (testDestAlphaPatch).
+	// (testDestAlphaPatch). Before that quad the triangle has left its own
+	// alpha in the target, As * As + Ad * (1 - As), with the clear's 0.376
+	// as Ad and not 0: stored as 1 bit it is another one for As between
+	// 0.587 and 0.707, a band across the triangle. Those pixels are not
+	// allowed for by place but computed (keptAlphaImages: the "ties").
 	{ "X1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 9, 110, 0, "one step of 5 bits: blended at a higher precision", { 9, 9, 9, 0 } } },
-	{ "A1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 9, 170, 0, "one step of 5 bits; the 1-bit alpha not rounded before DESTALPHA reads it", { 9, 9, 9, 0 },
+	{ "A1R5G5B5 render targets: drawn, read, locked, copied, sampled", { 9, 170, kKeptAlphaTies, "one step of 5 bits; the 1-bit alpha not rounded before the next blend reads it", { 9, 9, 9, 0 },
 		{ kDestAlphaFrom, kDestAlphaFrom, kDestAlphaTo, kDestAlphaTo, { 165, 165, 165, 255 }, 64 } } },
 	{ "A4R4G4B4, X4R4G4B4 render targets: drawn, read, locked, copied, sampled",
 		{ 17, 160, 0, "one step of 4 bits: blended at a higher precision", { 17, 17, 17, 17 } } },
@@ -2174,7 +2182,30 @@ void sceneRenderTargets32(Ctx &c) { renderTargets(c, { FMT_A8R8G8B8, FMT_X8R8G8B
 void sceneRenderTarget565(Ctx &c) { renderTargets(c, { FMT_R5G6B5 }); }
 void sceneRenderTarget1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5, FMT_A1R5G5B5 }); }
 void sceneRenderTargetX1555(Ctx &c) { renderTargets(c, { FMT_X1R5G5B5 }); }
-void sceneRenderTargetA1555(Ctx &c) { renderTargets(c, { FMT_A1R5G5B5 }); }
+/// ROUNDED (renderTargets of A1R5G5B5 on the software device) with the alpha
+/// of a target that keeps its alpha's bits until the last draw: the software
+/// device's own image of A8R8G8B8, whose alpha is rounded to 1 bit at the end.
+std::vector<std::vector<Image>> keptAlphaImages(const std::vector<Image> &rounded)
+{
+	Ctx kept{ SOFTWARE, {}, {} };
+	renderTargets(kept, { FMT_A8R8G8B8 });
+	std::vector<std::vector<Image>> images;
+	for (size_t k = 0; k < rounded.size() && k < kept.snaps.size(); ++k)
+	{
+		Image image = rounded[k];
+		for (size_t i = 3; i < image.rgba.size(); i += 4)
+			image.rgba[i] = kept.snaps[k].rgba[i] >= 128 ? 255 : 0;
+		images.push_back({ image });
+	}
+	return images;
+}
+/// Apple's OpenGL only (main): the images it may match pixel by pixel instead.
+void sceneRenderTargetA1555(Ctx &c)
+{
+	renderTargets(c, { FMT_A1R5G5B5 });
+	if (!c.gl())
+		c.alternatives = keptAlphaImages(c.snaps);
+}
 void sceneRenderTarget4444(Ctx &c) { renderTargets(c, { FMT_A4R4G4B4, FMT_X4R4G4B4 }); }
 
 /// The patch of Apple's A1R5G5B5 tolerance (kAppleTolerances), on every
@@ -2193,8 +2224,10 @@ void testDestAlphaPatch()
 	renderTargets(rounded, { FMT_A1R5G5B5 });
 	renderTargets(kept, { FMT_A8R8G8B8 });
 	check(tol.patch.maxPixels == 64 && rounded.snaps.size() == 3 && kept.snaps.size() == 3, "the scene's three images, and its patch");
+	const std::vector<std::vector<Image>> alternatives = keptAlphaImages(rounded.snaps);
+	check(alternatives.size() == rounded.snaps.size(), "and the images with the alpha's bits kept");
 	const uint8_t colours[4] = { 9, 9, 9, 255 };	// (8 bits of alpha against 1: compared in the patch only)
-	for (size_t k = 0; k < rounded.snaps.size() && k < kept.snaps.size(); ++k)
+	for (size_t k = 0; k < rounded.snaps.size() && k < kept.snaps.size() && k < alternatives.size(); ++k)
 	{
 		const Image &a = rounded.snaps[k];
 		const Diff d = compare(a, kept.snaps[k], 9, nullptr, colours, tol.patch);
@@ -2212,6 +2245,21 @@ void testDestAlphaPatch()
 		off.rgba[(size_t(kDestAlphaTo) * a.w - a.w + kDestAlphaFrom) * 4 + 1] ^= 0x7f;	// its last row
 		const Diff one = compare(a, off, 9, nullptr, tol.channels, tol.patch);
 		check(one.over == 1 && one.pixels == 2, "a red off by 128 beside the patch is seen");
+		// The stored alpha: another one only where the kept bits make it so.
+		const std::vector<Image> &alternative = alternatives[k];
+		const Diff stored = compare(a, alternative[0], 9, &alternative, tol.channels, tol.patch);
+		std::snprintf(what, sizeof(what), "image %zu: %u pixels store another alpha when its bits are kept (at most %u)", k, stored.explained, tol.ties);
+		check(stored.explained > 0 && stored.explained <= tol.ties && stored.explained == stored.pixels && stored.over == 0, what);
+		uint32_t unseen = 0, flipped = 0;
+		for (uint32_t i = 0; i < a.w * a.h; ++i)
+			if (!tol.patch.holds(i % a.w, i / a.w) && alternative[0].rgba[i * 4 + 3] == a.rgba[i * 4 + 3])
+			{
+				Image flip = a;
+				flip.rgba[i * 4 + 3] ^= 0xff;
+				++flipped;
+				unseen += compare(a, flip, 9, &alternative, tol.channels, tol.patch).over != 1;
+			}
+		check(flipped > 0 && unseen == 0, "another alpha on any other pixel beside the patch is seen");
 	}
 }
 

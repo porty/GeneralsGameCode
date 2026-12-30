@@ -6,14 +6,15 @@ real network. Nobody has seen native clients play over anything but network
 namespaces of one Linux machine (batch 49).
 
 What it should show: the lobby's broadcasts cross between Darwin and Linux,
-the two builds let each other in, a match stays in sync although one uses
-Apple's libm on arm64 and the other glibc on x86-64, and a map goes from one
-to the other.
+the two builds let each other in, a match stays in sync between arm64 and
+x86-64 (the simulation's sin, cos, tan, atan2 and the like are the port's own
+on both, not the system's, since batch 53b), and a map goes from one to the
+other.
 
 ## Before
 
-- **The same commit** on both machines (`git rev-parse HEAD`), and the same
-  game data (Zero Hour 1.04 / Generals 1.08; the INI CRC must be equal, or
+- **The same commit** on both machines (`git rev-parse HEAD`), batch 53b or
+  later, and the same game data (Zero Hour 1.04 / Generals 1.08; the INI CRC must be equal, or
   the host refuses the join).
 - Both on one network segment (same subnet, no guest Wi-Fi with client
   isolation), VPNs off: the lobby broadcasts to 255.255.255.255, which
@@ -85,8 +86,10 @@ characters.
 3. **Match.** A two-player map both have, both accept, start; build, fight a
    little, at least 10 minutes. Failures to note: "sync error"/mismatch
    screens, a disconnect screen, one side slower than the other.
-4. **Leave** the match by the menu on one side; the other wins.
-5. **Linux hosts**, steps 2 to 4 again.
+4. **Leave** the match by the menu on one side; the other wins. Then, on
+   **both** machines and before the next match, save the recording ("The
+   replays" below): the next match overwrites it.
+5. **Linux hosts**, steps 2 to 4 again (and save both recordings again).
 6. **Map transfer.** Put a user map in the host's
    `SCRATCH/home/data/.../Maps/NAME/NAME.map` (the folder beside
    `Options.ini`), host it, let the other join and start: it is sent before
@@ -102,23 +105,51 @@ root; the owner's to run):
     sudo tcpdump -ni any 'udp port 8086 or udp port 8088'      # Linux
 
 Broadcasts leaving but not arriving: the access point or a firewall. Arriving
-but the lobby empty: `openBroadcastReceiver` in NativeSocket.cpp (on macOS:
-`IP_BOUND_IF` and a socket on the wildcard address, only ever run on
-loopback).
+but the lobby empty: `openBroadcastReceiver` and `nextArrival` in
+NativeSocket.cpp. On macOS that is a socket on the wildcard address held to
+its interface by `IP_BOUND_IF`, which drops what came over another interface
+or was not a broadcast (`IP_RECVIF`, `IP_RECVDSTADDR`): only ever run on one
+Mac's loopback.
 
-## After: the replays
+## The replays
 
-Each machine records the match: the newest `.rep` in
-`SCRATCH/home/data/.../Replays`. It holds both players' CRCs. Copy both
-(rename them), and play each on **both** machines without a window:
+Each machine records each match in `SCRATCH/home/data/.../Replays`, always
+under the same name (`00000000.rep`): the next match overwrites it. So after
+**each** match, on **each** machine, before starting another:
 
-    mkdir -p build/lan-check
-    build/macos-arm64-release/Tests/Native/native_headless_engine --data INSTALL --root build/lan-check --replay FILE.rep     # native_headless_engine_generals for Generals
+    mkdir -p "$PWD/build/lan-reps"
+    find "$PWD/build/lan-zh" -name 00000000.rep        # shows the one to copy
+    cp THAT_FILE "$PWD/build/lan-reps/match1-mac.rep"  # match1-linux.rep on Linux; match2-... next
 
-On Linux the same from its tree. All four must pass their CRC checks: a
-mismatch in the live game that no replay shows is a network fault, one that
-the Mac's and the Linux machine's playback show differently is a
-floating-point one.
+Then copy the files to the other machine too (scp), so that each has both
+recordings of every match, and play **each recording on both** machines
+without a window. The replay runs in a scratch directory and reads the
+install only; every path must be absolute:
 
-Keep for the record: both commits, both replays, the clients' output, and the
-time and words of anything unexpected.
+    sh Tests/Native/retail.sh zh "$PWD/build/macos-arm64-release/Tests/Native/native_headless_engine" "$PWD/build/lan-check" replay-file "$PWD/build/lan-reps/match1-mac.rep"
+    echo "exit $?"
+
+On Linux the same with `build/linux-amd64-play`. Generals: `generals` instead
+of `zh`, and `native_headless_engine_generals`. The installs are Steam's
+on Linux and `~/Games`' on the Mac; others: `RTS_RETAIL_ZH_DIR` and
+`RTS_RETAIL_GENERALS_DIR`. Exit 77 means skipped (no install found, or no
+bubblewrap on Linux), not passed.
+
+A match on a map that is not part of the game (step 6) needs the map: give the
+folder that holds the map's folder as the last arguments, `--maps
+"$PWD/build/lan-zh/home/data/.../Maps"` (the one with `NAME/NAME.map` in it).
+
+What the results say. A recording holds the checksums both players sent
+during the match, and playback compares its own simulation with them.
+- All four pass (exit 0): the two machines computed the same match.
+- One fails: the simulations parted somewhere, between the live match and that
+  playback or between the two players. Which machine is off, and why (floating
+  point, a race, an uninitialised value, a damaged file), it does not say.
+  Compare the four: a recording that fails on one machine only points at
+  a difference between the machines; one that fails on both, at the live match
+  (or the recording). Note the frame of the first mismatch from each.
+- A disconnect or a "sync error" in the live match while all four pass points
+  at the network layer.
+
+Keep for the record: both commits, all recordings, the clients' output, and
+the time and words of anything unexpected.

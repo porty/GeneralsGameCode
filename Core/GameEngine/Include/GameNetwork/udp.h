@@ -97,7 +97,7 @@ class UDP
 
 	Int m_lastError;
 #ifndef _WIN32
-	Int m_broadcastFd; ///< the socket that receives broadcasts, -1: none (GameNetwork/NativeSocket.h; the native shadow of udp.cpp)
+	Int m_broadcastFd; UnsignedInt m_broadcastInterface, m_broadcastSubnet; ///< the socket that receives broadcasts, -1: none, and its filter (GameNetwork/NativeSocket.h; the native shadow of udp.cpp)
 #endif
 
  public:

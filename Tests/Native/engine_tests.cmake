@@ -37,6 +37,13 @@ add_executable(native_udp_loopback_test udp_loopback.cpp)
 rts_native_engine_test(native_udp_loopback_test)
 add_test(NAME native_udp_loopback COMMAND native_udp_loopback_test)
 set_tests_properties(native_udp_loopback PROPERTIES TIMEOUT 30)
+# The LAN lobby's broadcast receiver on two networks, macOS's kind too (batch 53c; Linux: private network namespaces).
+add_executable(native_broadcast_receiver_test broadcast_receiver.cpp ${PROJECT_SOURCE_DIR}/Core/GameEngine/Source/GameNetwork/NativeSocket.cpp)
+target_include_directories(native_broadcast_receiver_test PRIVATE ${PROJECT_SOURCE_DIR}/Core/GameEngine/Include)
+add_test(NAME native_broadcast_receiver
+ COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/broadcast_receiver.py $<TARGET_FILE:native_broadcast_receiver_test>)
+set_tests_properties(native_broadcast_receiver PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
+ FAIL_REGULAR_EXPRESSION "broadcast_receiver: .*FAIL|runtime error|AddressSanitizer")
 
 # WWDownload FTP.cpp (z_wwdownload, the game's own object): the non-blocking
 # connect of Cftp::ConnectToServer against a loopback server.

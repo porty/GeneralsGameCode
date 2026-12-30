@@ -7,7 +7,10 @@
 	m_broadcastFd = -1;
 	if (status && retval == 0 && myIP != INADDR_ANY)
 	{
-		m_broadcastFd = NativeSocket::openBroadcastReceiver(fd, myIP, myPort);
+		const NativeSocket::BroadcastReceiver receiver = NativeSocket::openBroadcastReceiver(fd, myIP, myPort);
+		m_broadcastFd = receiver.fd;
+		m_broadcastInterface = receiver.interface;
+		m_broadcastSubnet = receiver.subnet;
 		if (m_broadcastFd == -1)
 			retval = -1;
 	}

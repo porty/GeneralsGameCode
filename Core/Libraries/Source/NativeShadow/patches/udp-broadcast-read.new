@@ -1,2 +1,2 @@
     // native shadow: what was sent to the socket's own address and what was broadcast, in the order it came, and a datagram longer than LEN an error as in WinSock (NativeSocket.h)
-    retval=NativeSocket::receiveFirst(fd,m_broadcastFd,msg,len,from);
+    retval=NativeSocket::receiveFirst(fd,{m_broadcastFd,m_broadcastInterface,m_broadcastSubnet},msg,len,from);

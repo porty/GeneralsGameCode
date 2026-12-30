@@ -1,5 +1,5 @@
   fd=0;
-  m_broadcastFd=-1; // native shadow
+  m_broadcastFd=-1; m_broadcastInterface=m_broadcastSubnet=0; // native shadow
 }
 
 UDP::~UDP()

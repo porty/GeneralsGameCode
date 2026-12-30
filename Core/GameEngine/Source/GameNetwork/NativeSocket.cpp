@@ -30,9 +30,9 @@ namespace
 struct Interface
 {
 	std::string name;
-	uint32_t address;
-	uint32_t mask;
-	bool loopback;
+	uint32_t address = 0;
+	uint32_t mask = 0;
+	unsigned flags = 0;	///< IFF_...
 };
 
 std::vector<Interface> interfaces()
@@ -51,23 +51,23 @@ std::vector<Interface> interfaces()
 		memcpy(&address, i->ifa_addr, sizeof(address));
 		if (i->ifa_netmask)
 			memcpy(&mask, i->ifa_netmask, sizeof(mask));
-		out.push_back({ i->ifa_name, ntohl(address.sin_addr.s_addr), ntohl(mask.sin_addr.s_addr), (i->ifa_flags & IFF_LOOPBACK) != 0 });
+		out.push_back({ i->ifa_name, ntohl(address.sin_addr.s_addr), ntohl(mask.sin_addr.s_addr), unsigned(i->ifa_flags) });
 	}
 	freeifaddrs(list);
 	return out;
 }
 
-/// The interface whose address IP is (the loopback's network: any of 127/8).
-std::string interfaceOf(uint32_t ip)
+/// The interface whose address IP is (the loopback's network: any of 127/8); no name: none that is up.
+Interface interfaceOf(uint32_t ip)
 {
 	const std::vector<Interface> all = interfaces();
 	for (const Interface &i : all)
 		if (i.address == ip)
-			return i.name;
+			return i;
 	for (const Interface &i : all)
-		if (i.loopback && (i.address & i.mask) == (ip & i.mask))
-			return i.name;
-	return std::string();
+		if ((i.flags & IFF_LOOPBACK) && (i.address & i.mask) == (ip & i.mask))
+			return i;
+	return Interface();
 }
 
 /// Has the kernel keep each datagram's time of arrival.
@@ -81,68 +81,21 @@ void stampArrivals(int fd)
 #endif
 }
 
-/// The interface FD was bound to (0: none), so that a receiver's filter needs no memory of its own.
-unsigned boundInterface(int fd)
-{
-	unsigned index = 0;
-	socklen_t length = sizeof(index);
-#if defined(IP_BOUND_IF)
-	if (getsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, &length) != 0)
-		return 0;
-#elif defined(SO_BINDTOIFINDEX)
-	if (getsockopt(fd, SOL_SOCKET, SO_BINDTOIFINDEX, &index, &length) != 0)
-		return 0;
-#else
-	(void)length;
-	(void)fd;
-#endif
-	return index;
-}
-
-/// Whether TO is the broadcast address of a network the interface INDEX is on: TO then, else 0.
-uint32_t subnetBroadcast(unsigned index, uint32_t to)
-{
-	char name[IF_NAMESIZE];
-	if (to == INADDR_BROADCAST || !if_indextoname(index, name))
-		return 0;
-	for (const Interface &i : interfaces())
-		if (i.name == name && !i.loopback && i.mask < 0xfffffffeu && to == (i.address | ~i.mask))
-			return to;	// (a network of one or two addresses, /32 and /31, has none)
-	return 0;
-}
-
-/// Whether showDestinations was asked of FD.
-bool showsDestinations(int fd)
-{
-	int on = 0;
-	socklen_t length = sizeof(on);
-#if defined(IP_RECVDSTADDR)
-	return getsockopt(fd, IPPROTO_IP, IP_RECVDSTADDR, &on, &length) == 0 && on != 0;
-#elif defined(IP_PKTINFO)
-	return getsockopt(fd, IPPROTO_IP, IP_PKTINFO, &on, &length) == 0 && on != 0;
-#else
-	(void)length;
-	(void)fd;
-	return on != 0;
-#endif
-}
-
-/// When the next datagram of the broadcast receiver FD came, as nextArrival. One of another interface or not
+/// When the next datagram of the broadcast receiver came, as nextArrival. One of another interface or not
 /// sent to everybody (a receiver on the wildcard address gets both; batch 53b) is taken off the queue first.
-int64_t nextBroadcast(int fd)
+int64_t nextBroadcast(const BroadcastReceiver &receiver)
 {
 	Arrival arrival;
-	if (!showsDestinations(fd))
-		return nextArrival(fd, arrival) ? arrival.time : -1;
-	const unsigned wanted = boundInterface(fd);
+	if (receiver.interface == 0)
+		return nextArrival(receiver.fd, arrival) ? arrival.time : -1;	// (the kernel has done that)
 	for (int dropped = 0; dropped < 1000; ++dropped)	// (a flood of others' datagrams does not hold the game up)
 	{
-		if (!nextArrival(fd, arrival))
+		if (!nextArrival(receiver.fd, arrival))
 			return -1;
-		if (isBroadcastFor(wanted, arrival.interface, arrival.destination, subnetBroadcast(arrival.interface, arrival.destination)))
+		if (isBroadcastFor(receiver.interface, arrival.interface, arrival.destination, receiver.subnet))
 			return arrival.time;
 		char byte;
-		if (recv(fd, &byte, 1, 0) < 0 && errno != EMSGSIZE)
+		if (recv(receiver.fd, &byte, 1, 0) < 0 && errno != EMSGSIZE)
 			return -1;
 	}
 	errno = EAGAIN;
@@ -153,9 +106,21 @@ int64_t nextBroadcast(int fd)
 
 bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination, uint32_t subnet)
 {
-	return (destination == INADDR_BROADCAST || (subnet != 0 && destination == subnet)) && (wanted == 0 || arrivedOn == wanted);
+	return wanted != 0 && arrivedOn == wanted && (destination == INADDR_BROADCAST || (subnet != 0 && destination == subnet));
 }
 
+uint32_t subnetBroadcast(uint32_t address, uint32_t mask, unsigned flags)
+{
+	if ((flags & (IFF_BROADCAST | IFF_POINTOPOINT | IFF_LOOPBACK)) != IFF_BROADCAST || mask == 0 || mask >= 0xfffffffeu)
+		return 0;	// (a network of one or two addresses, /32 and /31, has none)
+	return address | ~mask;
+}
+
+namespace
+{
+
+/// Has the kernel tell each datagram's destination and interface (macOS: IP_RECVDSTADDR and IP_RECVIF; Linux:
+/// IP_PKTINFO).
 bool showDestinations(int fd)
 {
 	const int on = 1;
@@ -171,6 +136,8 @@ bool showDestinations(int fd)
 	return false;
 #endif
 }
+
+} // namespace
 
 bool nextArrival(int fd, Arrival &arrival)
 {
@@ -274,9 +241,9 @@ int receive(int fd, void *data, size_t size, sockaddr_in *from)
 	return int(got);
 }
 
-int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from)
+int receiveFirst(int own, const BroadcastReceiver &broadcast, void *data, size_t size, sockaddr_in *from)
 {
-	if (broadcast < 0)
+	if (broadcast.fd < 0)
 		return receive(own, data, size, from);
 	Arrival first;
 	const int64_t toUs = nextArrival(own, first) ? first.time : -1;
@@ -285,7 +252,7 @@ int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *f
 	const int64_t toAll = nextBroadcast(broadcast);	// (a datagram left on the queue is one for the game)
 	if (toAll < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
 		return -1;	// (the same, of the broadcast socket: now, as one WinSock socket would report it, the own datagram left queued; batch 51c)
-	return receive(broadcastFirst(toUs, toAll) ? broadcast : own, data, size, from);
+	return receive(broadcastFirst(toUs, toAll) ? broadcast.fd : own, data, size, from);
 }
 
 bool isLocalAddress(uint32_t ip)
@@ -310,67 +277,90 @@ bool isLocalAddress(uint32_t ip)
 	return found;
 }
 
-int openBroadcastReceiver(int own, uint32_t ip, uint16_t port)
+namespace
 {
+
+/// openBroadcastReceiver and openWildcardReceiver.
+BroadcastReceiver openReceiver(int own, uint32_t ip, uint16_t port, bool wildcard)
+{
+	// The network IP is on, now: what the receiver hears is held to it from here on, whatever becomes of the
+	// interface. None (the interface went down since the address was chosen): no receiver, rather than one that
+	// hears every network's games (batch 53c).
+	BroadcastReceiver receiver;
+	const Interface device = interfaceOf(ip);
+	const unsigned index = device.name.empty() ? 0 : if_nametoindex(device.name.c_str());
+	if (index == 0)
+	{
+		errno = ENETDOWN;
+		return receiver;
+	}
 	const int fd = socket(AF_INET, SOCK_DGRAM, 0);
 	if (fd < 0)
-		return -1;
+		return receiver;
 	const int on = 1;
 	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
 	sockaddr_in at = {};
 	at.sin_family = AF_INET;
 	at.sin_port = htons(port);
-	at.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+	at.sin_addr.s_addr = htonl(wildcard ? INADDR_ANY : INADDR_BROADCAST);
+	bool filter = wildcard;
+	bool bound = true;
 #ifdef __linux__
-	// Only the chosen address's network, as WinSock (Linux 5.7 and later let
-	// any process bind its own socket to a device; without it, every one).
-	const std::string device = interfaceOf(ip);
-	if (!device.empty())
-		setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, device.c_str(), socklen_t(device.size() + 1));
-	const bool bound = bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
+	// Only the chosen address's network, as WinSock (Linux 5.7 and later let any process bind its own socket to a
+	// device; before, the filter does it).
+	if (!wildcard && setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, device.name.c_str(), socklen_t(device.name.size() + 1)) != 0)
+		filter = true;
 #else
-	// (BSD and macOS: a socket on the wildcard address beside the one on the
-	// specific address, which keeps what is sent to it; 255.255.255.255 is no
-	// address to bind to there. Untested on a network with two machines.
-	// The wildcard address also gets what is sent to the machine's other
-	// addresses, and IP_BOUND_IF, SO_BINDTODEVICE's role (batch 53), is only
-	// known to restrict what is sent: each datagram's own destination and
-	// interface are asked for and receiveFirst drops the others (batch 53b).
-	// Without an answer to any of these the socket would hear other networks'
-	// games: no receiver then.)
-	bool bound = showDestinations(fd);
 #ifdef SO_REUSEPORT
-	bound = bound && setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) == 0;
+	bound = setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) == 0;
 #endif
-	const std::string device = interfaceOf(ip);
-	const unsigned index = device.empty() ? 0 : if_nametoindex(device.c_str());
 #ifdef IP_BOUND_IF
-	if (index != 0)
-		bound = bound && setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index)) == 0;
-#else
-	(void)index;
+	bound = bound && setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index)) == 0;
 #endif
-	at.sin_addr.s_addr = htonl(INADDR_ANY);
+#endif
+	// Without the datagrams' destinations and interfaces the socket would hear other networks' games: no receiver.
+	bound = bound && (!filter || showDestinations(fd));
 	bound = bound && bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
-#endif
 	const int flags = fcntl(fd, F_GETFL, 0);
 	if (!bound || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
 	{
 		const int error = errno;
 		close(fd);
 		errno = error;
-		return -1;
+		return receiver;
 	}
 	stampArrivals(own);
 	stampArrivals(fd);
-	return fd;
+	receiver.fd = fd;
+	if (filter)
+	{
+		receiver.interface = index;
+		receiver.subnet = subnetBroadcast(device.address, device.mask, device.flags);
+	}
+	return receiver;
+}
+
+} // namespace
+
+BroadcastReceiver openBroadcastReceiver(int own, uint32_t ip, uint16_t port)
+{
+#ifdef __linux__
+	return openReceiver(own, ip, port, false);
+#else
+	return openWildcardReceiver(own, ip, port);
+#endif
+}
+
+BroadcastReceiver openWildcardReceiver(int own, uint32_t ip, uint16_t port)
+{
+	return openReceiver(own, ip, port, true);
 }
 
 std::vector<uint32_t> localAddresses()
 {
 	std::vector<uint32_t> out;
 	for (const Interface &i : interfaces())
-		if (!i.loopback && std::find(out.begin(), out.end(), i.address) == out.end())
+		if (!(i.flags & IFF_LOOPBACK) && std::find(out.begin(), out.end(), i.address) == out.end())
 			out.push_back(i.address);
 	if (out.empty())
 		out.push_back(INADDR_LOOPBACK);

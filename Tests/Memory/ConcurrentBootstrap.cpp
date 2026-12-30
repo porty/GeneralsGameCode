@@ -26,6 +26,23 @@ void userMemoryManagerGetDmaParms(Int *count, const PoolInitRec **params)
 }
 void userMemoryManagerInitPools() {}
 #include <pthread.h>
+#if defined(__APPLE__)
+// Darwin has no pthread barriers: one meeting of the threads.
+struct pthread_barrier_t { pthread_mutex_t lock; pthread_cond_t met; int missing; };
+static int pthread_barrier_init(pthread_barrier_t *b, const void *, int n) {
+ b->missing = n;
+ return pthread_mutex_init(&b->lock,nullptr) || pthread_cond_init(&b->met,nullptr);
+}
+static int pthread_barrier_wait(pthread_barrier_t *b) {
+ pthread_mutex_lock(&b->lock);
+ if (--b->missing == 0) pthread_cond_broadcast(&b->met);
+ while (b->missing > 0) pthread_cond_wait(&b->met,&b->lock);
+ return pthread_mutex_unlock(&b->lock);
+}
+static int pthread_barrier_destroy(pthread_barrier_t *b) {
+ return pthread_cond_destroy(&b->met) || pthread_mutex_destroy(&b->lock);
+}
+#endif
 static pthread_barrier_t barrier;
 static void *worker(void *) {
  pthread_barrier_wait(&barrier);

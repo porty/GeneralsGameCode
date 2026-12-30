@@ -48,6 +48,24 @@
 #include <execinfo.h>
 #include <ucontext.h>
 #define RTS_FATAL_SIGNAL_BACKTRACE 1
+#elif defined(__APPLE__)
+// (batch 53) The same calls in libSystem (its backtrace follows the frame
+// pointers, which arm64 always has; the handler's frame leads to the fault's).
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <mach/mach.h>
+#include <sys/ucontext.h>
+#define RTS_FATAL_SIGNAL_BACKTRACE 1
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0	// (older Darwin; SIGPIPE is ignored while the report writes)
+#endif
+// SI_KERNEL and SI_TKILL are Linux's: Darwin gives a raised signal the code 0,
+// a fault the code of its kind and its address always.
+#ifdef SI_KERNEL
+#define RTS_IS_SI_KERNEL(code) ((code) == SI_KERNEL)
+#else
+#define RTS_IS_SI_KERNEL(code) false
 #endif
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -109,6 +127,16 @@ std::atomic<int> s_outputFd{ -1 };
 /// opened so: send() takes MSG_DONTWAIT per call. A regular file keeps
 /// stderr's own description (its offset: a description of its own would
 /// write over what is there).
+///
+/// macOS (batch 53) has no /proc, and opening /dev/fd/2 duplicates the
+/// description: a terminal is opened by its name (found at installation, a
+/// description of the report's own); a pipe has no name to open, so its writes
+/// are kOutputBlocking: at most 512 bytes (PIPE_BUF) when poll says there is
+/// room, a write another writer blocks ended by the watchdog.
+#if defined(__APPLE__)
+char s_terminal[1024] = "";				///< stderr's terminal at installation ("": none)
+#endif
+
 void openOutput()
 {
 	struct stat st;
@@ -129,7 +157,12 @@ void openOutput()
 		s_outputKind.store(kOutputSocket);
 		return;
 	}
-	const int fd = open("/proc/self/fd/2", O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+#if defined(__APPLE__)
+	const char *own = isatty(STDERR_FILENO) ? s_terminal : "";
+#else
+	const char *own = "/proc/self/fd/2";
+#endif
+	const int fd = open(own, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
 	if (fd >= 0)
 	{
 		s_outputFd.store(fd);
@@ -441,9 +474,9 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 		}
 		if (kernelFault(sig, info))
 		{
-			if (info->si_code == SI_KERNEL && sig == SIGTRAP)
+			if (RTS_IS_SI_KERNEL(info->si_code) && sig == SIGTRAP)
 				put(": a breakpoint instruction (x86's int3; the pc is after it)");
-			else if (info->si_code == SI_KERNEL)
+			else if (RTS_IS_SI_KERNEL(info->si_code))
 				put(": no address (the kernel gives none: a general protection fault, such as a non-canonical address)");
 			else
 			{
@@ -462,11 +495,23 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 			}
 		}
 	}
-#if defined(RTS_FATAL_SIGNAL_BACKTRACE) && defined(__x86_64__)
+#if defined(__GLIBC__) && defined(__x86_64__)
 	if (context != nullptr)
 	{
 		put(", pc ");
 		putHex((unsigned long long)static_cast<const ucontext_t *>(context)->uc_mcontext.gregs[REG_RIP]);
+	}
+#elif defined(__APPLE__) && defined(__aarch64__)
+	if (context != nullptr)
+	{
+		put(", pc ");
+		putHex((unsigned long long)arm_thread_state64_get_pc(static_cast<const ucontext_t *>(context)->uc_mcontext->__ss));
+	}
+#elif defined(__APPLE__) && defined(__x86_64__)
+	if (context != nullptr)
+	{
+		put(", pc ");
+		putHex((unsigned long long)static_cast<const ucontext_t *>(context)->uc_mcontext->__ss.__rip);
 	}
 #elif defined(RTS_FATAL_SIGNAL_BACKTRACE) && defined(__aarch64__)
 	if (context != nullptr)
@@ -549,8 +594,12 @@ const char *signalCodeName(int sig, int code)
 	{
 	case SI_USER: return "SI_USER";
 	case SI_QUEUE: return "SI_QUEUE";
+#ifdef SI_TKILL
 	case SI_TKILL: return "SI_TKILL";
+#endif
+#ifdef SI_KERNEL
 	case SI_KERNEL: return "SI_KERNEL";
+#endif
 	default: break;
 	}
 	if (code <= 0)
@@ -643,6 +692,10 @@ bool installFatalSignalHandlers(const char *tag, const char *marker, unsigned wa
 	if (marker != nullptr && std::strlen(marker) < sizeof(s_marker))
 		std::strcpy(s_marker, marker);
 	s_watchdogSeconds = watchdogSeconds < 1 ? 1 : watchdogSeconds;
+#if defined(__APPLE__)
+	if (ttyname_r(STDERR_FILENO, s_terminal, sizeof(s_terminal)) != 0)
+		s_terminal[0] = '\0';
+#endif
 #if defined(RTS_FATAL_SIGNAL_BACKTRACE)
 	// The first call loads libgcc's unwinder (it allocates): not in a handler.
 	void *frames[2];

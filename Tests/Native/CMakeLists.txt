@@ -1,4 +1,9 @@
 find_package(Threads REQUIRED)
+if(APPLE AND NOT CMAKE_CXX_STANDARD)
+    # The tests that set no standard use the compiler's: C++17 with GCC and
+    # Clang, but C++14 with Apple Clang, without std::filesystem (batch 53).
+    set(CMAKE_CXX_STANDARD 20)
+endif()
 # RTS_NATIVE_TEST_TIMEOUT_SCALE (batch 45): for a tree whose executables run
 # under an emulator (an arm64 build tested through qemu-user on x86-64, where
 # the W3D client's matches over llvmpipe take ten times as long). Every

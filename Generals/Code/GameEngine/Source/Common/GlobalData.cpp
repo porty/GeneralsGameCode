@@ -1368,18 +1368,17 @@ UnsignedInt GlobalData::generateExeCRC()
 AsciiString GlobalData::BuildUserDataPathFromIni()
 {
 	AsciiString base;
-#if defined(__APPLE__)
-	if (const char *home = getenv("HOME"))
-		if (home[0] != '\0')
-			base.format("%s/Library/Application Support", home);
-#else
+	// (macOS sets no XDG_DATA_HOME, but honours one: the tests and the launcher
+	// name their scratch directory with it.)
 	if (const char *xdg = getenv("XDG_DATA_HOME"))
 		if (xdg[0] == '/')
 			base = xdg;
 	if (base.isEmpty())
 		if (const char *home = getenv("HOME"))
-			if (home[0] != '\0')
-				base.format("%s/.local/share", home);
+#if defined(__APPLE__)
+			if (home[0] != '\0') base.format("%s/Library/Application Support", home);
+#else
+			if (home[0] != '\0') base.format("%s/.local/share", home);
 #endif
 	if (base.isEmpty())
 		return base;

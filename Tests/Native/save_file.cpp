@@ -67,36 +67,71 @@ int failed(int error)
 	return -1;
 }
 }
+#if defined(__APPLE__)
+// (batch 53) Apple's ld has no --wrap; the program's own definition of a C
+// library function is the one its static code calls (two-level namespace: the
+// libraries keep theirs), and RTLD_NEXT finds the library's.
+#include <dlfcn.h>
+#include <cstdarg>
+template <typename Function>
+Function *libraryFunction(Function *, const char *name)
+{
+	static Function *const found = reinterpret_cast<Function *>(dlsym(RTLD_NEXT, name));
+	return found;
+}
+#define __real_fclose(...) libraryFunction(fclose, "fclose")(__VA_ARGS__)
+#define __real_rename(...) libraryFunction(rename, "rename")(__VA_ARGS__)
+#define __real_fsync(...) libraryFunction(fsync, "fsync")(__VA_ARGS__)
+#define __real_fchmod(...) libraryFunction(fchmod, "fchmod")(__VA_ARGS__)
+#define __real_flock(...) libraryFunction(flock, "flock")(__VA_ARGS__)
+#define __real_fcntl(...) libraryFunction(fcntl, "fcntl")(__VA_ARGS__)
+#define __wrap_fclose fclose
+#define __wrap_rename rename
+#define __wrap_fsync fsync
+#define __wrap_fchmod fchmod
+#define __wrap_flock flock
+#else
 extern "C" int __real_fclose(FILE *file);
+extern "C" int __real_rename(const char *from, const char *to);
+extern "C" int __real_fsync(int fd);
+extern "C" int __real_fchmod(int fd, mode_t mode);
+extern "C" int __real_flock(int fd, int how);
+// (The C library calls it fcntl64 where file offsets have 64 bits.)
+extern "C" int __real_fcntl(int fd, int what, long value);
+#endif
 extern "C" int __wrap_fclose(FILE *file)
 {
 	const int result = __real_fclose(file);
 	once(s_afterClose);
 	return s_failClose ? failed(s_failClose) : result;	// (NFS says EDQUOT at the close)
 }
-extern "C" int __real_rename(const char *from, const char *to);
 extern "C" int __wrap_rename(const char *from, const char *to)
 {
 	return s_failRename ? failed(s_failRename) : __real_rename(from, to);
 }
-extern "C" int __real_fsync(int fd);
 extern "C" int __wrap_fsync(int fd)
 {
 	return s_failSync ? failed(s_failSync) : __real_fsync(fd);
 }
-extern "C" int __real_fchmod(int fd, mode_t mode);
 extern "C" int __wrap_fchmod(int fd, mode_t mode)
 {
 	return s_failMode ? failed(s_failMode) : __real_fchmod(fd, mode);
 }
-extern "C" int __real_flock(int fd, int how);
 extern "C" int __wrap_flock(int fd, int how)
 {
 	once(s_beforeLock);
 	return s_failLock ? failed(s_failLock) : __real_flock(fd, how);
 }
-// (The C library calls it fcntl64 where file offsets have 64 bits.)
-extern "C" int __real_fcntl(int fd, int what, long value);
+#if defined(__APPLE__)
+extern "C" int fcntl(int fd, int what, ...)
+{
+	va_list args;
+	va_start(args, what);
+	void *const value = va_arg(args, void *);	// (an int or a pointer: one 8-byte slot)
+	va_end(args);
+	return s_failDup && what == F_DUPFD_CLOEXEC ? failed(s_failDup) : __real_fcntl(fd, what, value);
+}
+#else
 extern "C" int __wrap_fcntl(int fd, int what, long value)
 {
 	return s_failDup && what == F_DUPFD_CLOEXEC ? failed(s_failDup) : __real_fcntl(fd, what, value);
@@ -105,6 +140,7 @@ extern "C" int __wrap_fcntl64(int fd, int what, long value)
 {
 	return __wrap_fcntl(fd, what, value);
 }
+#endif
 
 namespace
 {
@@ -152,7 +188,12 @@ mode_t mode(const fs::path &p)
 int openFiles()
 {
 	int n = 0;
-	for (const auto &e : fs::directory_iterator("/proc/self/fd"))
+#if defined(__APPLE__)
+	const char *const list = "/dev/fd";
+#else
+	const char *const list = "/proc/self/fd";
+#endif
+	for (const auto &e : fs::directory_iterator(list))
 		(void)e, ++n;
 	return n;
 }

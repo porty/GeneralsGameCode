@@ -61,12 +61,18 @@
 #include <cstring>
 #include <ctime>
 #include <dlfcn.h>
-#include <sys/syscall.h>
 #include <fcntl.h>
-#include <malloc.h>
 #include <poll.h>
 #include <string>
+#if defined(__APPLE__)
+#include <cstdarg>
+#include <malloc/malloc.h>
+#include <sys/stat.h>
+#else
+#include <malloc.h>
 #include <sys/ptrace.h>
+#include <sys/syscall.h>
+#endif
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <thread>
@@ -128,6 +134,7 @@ void waitForever()
 // malloc-held: a stream whose writes block, standing in for stderr while
 // malloc_stats holds the main arena's lock and writes to it.
 int s_heldFd = -1;
+#if !defined(__APPLE__)
 ssize_t blockingWrite(void *, const char *, size_t)
 {
 	const char c = '1';
@@ -136,6 +143,7 @@ ssize_t blockingWrite(void *, const char *, size_t)
 	waitForever();
 	return 0;
 }
+#endif
 
 // pipe-race: the pipe's read end and a non-blocking description of its
 // write end (the "other writer"); -1 when not armed.
@@ -143,7 +151,16 @@ int s_raceRead = -1, s_raceFill = -1;
 
 } // namespace
 
+#if defined(__APPLE__)
+// (batch 53) Apple's ld has no --wrap: the program's own poll is the one its
+// code calls, the library's is found by RTLD_NEXT (main() looks it up before
+// any handler runs).
+int (*s_libraryPoll)(pollfd *, nfds_t, int) = nullptr;
+#define __real_poll s_libraryPoll
+#define __wrap_poll poll
+#else
 extern "C" int __real_poll(pollfd *fds, nfds_t n, int timeout);
+#endif
 
 /// Every poll() of this executable (FatalSignal.cpp's included: -Wl,--wrap=poll).
 extern "C" int __wrap_poll(pollfd *fds, nfds_t n, int timeout)
@@ -210,10 +227,21 @@ void waitByte(int fd)
 	else if (mode == "pipe-race")
 	{
 		int p[2];
+#if defined(__APPLE__)
+		// (No /proc: a FIFO, which has a name to open a second description by.)
+		const std::string fifo = s_marker + ".fifo";
+		unlink(fifo.c_str());
+		if (mkfifo(fifo.c_str(), 0600) == 0 && (p[0] = open(fifo.c_str(), O_RDONLY | O_NONBLOCK)) >= 0
+			&& (p[1] = open(fifo.c_str(), O_WRONLY)) >= 0)
+		{
+			const int fill = open(fifo.c_str(), O_WRONLY | O_NONBLOCK);
+			unlink(fifo.c_str());
+#else
 		if (pipe(p) == 0)
 		{
 			const std::string self = "/proc/self/fd/" + std::to_string(p[1]);
 			const int fill = open(self.c_str(), O_WRONLY | O_NONBLOCK);
+#endif
 			fcntl(p[0], F_SETFL, O_NONBLOCK);
 			dup2(p[1], STDERR_FILENO);	// stderr's own description stays blocking
 			close(p[1]);
@@ -260,6 +288,7 @@ void waitByte(int fd)
 		// a positive code after the instruction ran. A process may queue a
 		// kernel code to itself (rt_tgsigqueueinfo refuses that only for
 		// another process).
+#if !defined(__APPLE__)
 		siginfo_t info;
 		std::memset(&info, 0, sizeof(info));
 		info.si_signo = SIGTRAP;
@@ -274,6 +303,7 @@ void waitByte(int fd)
 			std::fflush(stdout);
 			_exit(kQueueRefused);
 		}
+#endif
 	}
 	else if (mode == "gpf")
 	{
@@ -302,12 +332,24 @@ void waitByte(int fd)
 		if (pipe(p) == 0)
 		{
 			s_heldFd = p[1];
+#if defined(__APPLE__)
+			// Every lock of the default zone, held by another thread for good.
+			std::thread t([] {
+				malloc_zone_t *const zone = malloc_default_zone();
+				zone->introspect->force_lock(zone);
+				const char c = '1';
+				const ssize_t w = write(s_heldFd, &c, 1);
+				(void)w;
+				waitForever();
+			});
+#else
 			cookie_io_functions_t io = {};
 			io.write = blockingWrite;
 			FILE *held = fopencookie(nullptr, "w", io);
 			setvbuf(held, nullptr, _IONBF, 0);
 			stderr = held;	// malloc_stats writes here, holding the arena's lock
 			std::thread t([] { malloc_stats(); });
+#endif
 			t.detach();
 			waitByte(p[0]);
 			raise(SIGABRT);
@@ -352,6 +394,13 @@ std::string readFile(const std::string &path)
 	return data;
 }
 
+const int kWaitOptions = WNOHANG;
+#if defined(__APPLE__)
+const int kWaitTraced = 0;	// (nothing is traced: Darwin's ptrace gives no siginfo)
+#else
+const int kWaitTraced = __WALL;
+#endif
+
 Outcome run(const std::string &mode, bool traced = false)
 {
 	Outcome o;
@@ -369,7 +418,9 @@ Outcome run(const std::string &mode, bool traced = false)
 		close(out[1]);
 		if (traced)
 		{
+#if !defined(__APPLE__)
 			ptrace(PTRACE_TRACEME, 0, nullptr, nullptr);
+#endif
 			raise(SIGSTOP);
 		}
 		child(mode);
@@ -384,9 +435,10 @@ Outcome run(const std::string &mode, bool traced = false)
 		ssize_t n;
 		while ((n = read(out[0], b, sizeof(b))) > 0)
 			o.output.append(b, size_t(n));
-		const pid_t w = waitpid(pid, &status, WNOHANG | (traced ? __WALL : 0));
+		const pid_t w = waitpid(pid, &status, kWaitOptions | (traced ? kWaitTraced : 0));
 		if (w == pid)
 		{
+#if !defined(__APPLE__)
 			if (traced && WIFSTOPPED(status))
 			{
 				const int sig = WSTOPSIG(status);
@@ -403,6 +455,7 @@ Outcome run(const std::string &mode, bool traced = false)
 				ptrace(PTRACE_CONT, pid, nullptr, reinterpret_cast<void *>(intptr_t(deliver)));
 				continue;
 			}
+#endif
 			done = true;
 			break;
 		}
@@ -481,6 +534,9 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	s_blockLibrary = argv[1];
+#if defined(__APPLE__)
+	s_libraryPoll = reinterpret_cast<int (*)(pollfd *, nfds_t, int)>(dlsym(RTLD_NEXT, "poll"));
+#endif
 	char cwd[4096];
 	s_marker = std::string(getcwd(cwd, sizeof(cwd)) ? cwd : ".") + "/fatal-signal-marker";
 

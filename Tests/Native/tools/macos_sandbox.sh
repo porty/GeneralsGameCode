@@ -1,0 +1,44 @@
+#!/bin/sh
+# macOS (batch 53): runs COMMAND so that it can write only below WRITABLE
+# (and to devices), and reach no network but loopback; the retail installs and
+# the account's Library stay unwritten whatever the engine or a test does.
+#
+#   macos_sandbox.sh WRITABLE COMMAND [ARGUMENT...]
+#
+# bwrap's role in the Linux runs, by the system's sandbox-exec(1) (deprecated
+# in its manual page, present in every macOS; no privileges needed). A
+# sandboxed process cannot apply a second profile, so what COMMAND starts must
+# not use this script again: the retail tests do not (retail_guard.sh), and
+# native_client.sh sees RTS_MACOS_SANDBOX, which holds WRITABLE.
+# HOME, TMPDIR and XDG_* stay as given: the caller names ones in WRITABLE.
+# Exit: COMMAND's status; 2 on a usage or setup error.
+set -u
+[ $# -ge 2 ] || { echo "usage: macos_sandbox.sh WRITABLE COMMAND [ARGUMENT...]"; exit 2; }
+[ "$(uname)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] || { echo "macos_sandbox.sh: no sandbox-exec here"; exit 2; }
+writable=$(cd "$1" 2> /dev/null && pwd -P) || { echo "macos_sandbox.sh: no directory '$1'"; exit 2; }
+[ "$writable" != / ] || { echo "macos_sandbox.sh: '/' refused"; exit 2; }
+shift
+profile='(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write* (subpath (param "WRITABLE")) (subpath "/dev"))
+(deny network*)
+(allow network* (local unix-socket) (remote unix-socket))
+(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))'
+RTS_MACOS_SANDBOX=$writable
+export RTS_MACOS_SANDBOX
+# The sandbox is checked before it is relied on: a file outside cannot be made.
+probe=$(mktemp -d "${TMPDIR:-/tmp}/rts-sandbox-probe.XXXXXX") || exit 2
+case $(cd "$probe" && pwd -P)/ in
+"$writable"/*) outside=$(dirname "$writable")/.rts-sandbox-probe.$$ ;;
+*) outside=$probe/file ;;
+esac
+if /usr/bin/sandbox-exec -D "WRITABLE=$writable" -p "$profile" /bin/sh -c ': > "$1"' sh "$outside" 2> /dev/null || [ -e "$outside" ]; then
+	rm -f "$outside"
+	rmdir "$probe"
+	echo "macos_sandbox.sh: the sandbox does not hold (a file outside '$writable' could be written)"
+	exit 2
+fi
+rmdir "$probe"
+exec /usr/bin/sandbox-exec -D "WRITABLE=$writable" -p "$profile" "$@"

@@ -101,6 +101,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_property(TEST ${test} PROPERTY ENVIRONMENT_MODIFICATION ${mods})
  endfunction()
 
+ # GNU ld needs archives that refer to each other in one group; Apple's ld
+ # searches every archive again until nothing is left undefined, and CMake has
+ # no RESCAN feature for it (batch 53).
+ if(APPLE)
+  set(rts_w3d_device_group "@p@_gameenginedevice" "@p@_ww3d2")
+ else()
+  set(rts_w3d_device_group "$<LINK_GROUP:RESCAN,@p@_gameenginedevice,@p@_ww3d2>")
+ endif()
  set(rts_w3d_games zh)
  if(RTS_BUILD_GENERALS)
   list(APPEND rts_w3d_games generals)
@@ -121,6 +129,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   # device library (its include directories, the shim's first, and
   # definitions; the libraries it links but the one carrying the device's
   # own sources).
+  string(REPLACE "@p@" "${p}" rts_w3d_group "${rts_w3d_device_group}")
   add_library(native_w3d_device_${game} OBJECT ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeGameEngine.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMouse.cpp
    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeDisplay.cpp
@@ -149,7 +158,7 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   target_compile_definitions(native_w3d_engine${suffix} PRIVATE RTS_NATIVE_W3D_CLIENT)
   # The device library and the renderer refer to each other: one group.
   target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
-   "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
+   ${rts_w3d_group} rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
   # The playable client (batch 38): WinMain's role natively
   # (Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMain.cpp: the
@@ -175,10 +184,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   set_target_properties(native_client_${game} PROPERTIES OUTPUT_NAME ${client_name} ENABLE_EXPORTS ON)
   # (The launcher's --font-dir check runs the client's font search: font_probe.cpp.)
   add_dependencies(native_client_${game} native_font_probe)
-  target_link_options(native_client_${game} PRIVATE
-   "-Wl,--version-script=${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map")
-  set_property(TARGET native_client_${game} APPEND PROPERTY LINK_DEPENDS
-   ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map)
+  # (Not on macOS, batch 53: Mach-O's two-level namespace binds a library's
+  # symbols to the library they came from, so the client's cannot preempt them.)
+  if(NOT APPLE)
+   target_link_options(native_client_${game} PRIVATE
+    "-Wl,--version-script=${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map")
+   set_property(TARGET native_client_${game} APPEND PROPERTY LINK_DEPENDS
+    ${PROJECT_SOURCE_DIR}/Core/GameEngineDevice/Source/W3DNativeDevice/client_exports.map)
+  endif()
   if(game STREQUAL "zh")
    # The fatal-signal report itself (batch 39b; fatal_signal.cpp): each case
    # in a child process: the signals' and faults' reports, the re-fault for
@@ -194,7 +207,9 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
     ${PROJECT_SOURCE_DIR}/Dependencies/Utility)
    target_link_libraries(native_fatal_signal_test PRIVATE rts_d3d8_shim_gl ${CMAKE_DL_LIBS})
    # pipe-race's poll wrapper (batch 39c): every poll of the test, the report's included.
-   target_link_options(native_fatal_signal_test PRIVATE "-Wl,--wrap=poll")
+   if(NOT APPLE) # (fatal_signal.cpp defines poll itself there)
+    target_link_options(native_fatal_signal_test PRIVATE "-Wl,--wrap=poll")
+   endif()
    add_dependencies(native_fatal_signal_test native_fatal_signal_block)
    add_test(NAME native_fatal_signal COMMAND native_fatal_signal_test $<TARGET_FILE:native_fatal_signal_block>
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -202,12 +217,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   endif()
   # No exported symbol of the client clashes with a library's (batch 39b:
   # GameSpy's MD5Init and the like preempted libmd's; client_exports.py).
-  add_test(NAME native_client_${game}_exports COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/client_exports.py
-   $<TARGET_FILE:native_client_${game}>)
-  set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL"
-   ENVIRONMENT "NM=${CMAKE_NM};READELF=${CMAKE_READELF}")  # the toolchain's: a cross build's client (batch 45)
+  if(NOT APPLE) # ELF symbols (nm, readelf, ldd); see the two-level namespace above
+   add_test(NAME native_client_${game}_exports COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/client_exports.py
+    $<TARGET_FILE:native_client_${game}>)
+   set_tests_properties(native_client_${game}_exports PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "client_exports.py: FAIL"
+    ENVIRONMENT "NM=${CMAKE_NM};READELF=${CMAKE_READELF}")  # the toolchain's: a cross build's client (batch 45)
+  endif()
   target_link_libraries(native_client_${game} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
-   "$<LINK_GROUP:RESCAN,${p}_gameenginedevice,${p}_ww3d2>" rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
+   ${rts_w3d_group} rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
   # A retail skirmish map drawn by W3DDisplay: Tournament Desert, the frame
   # after FRAMES engine frames and the control bar's slide-in (logic paused

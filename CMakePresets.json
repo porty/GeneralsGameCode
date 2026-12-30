@@ -339,6 +339,44 @@
             }
         },
         {
+            "name": "macos-arm64-release",
+            "displayName": "Native macOS arm64, both games, optimized release (clients and tests)",
+            "description": "linux-amd64-play's options on macOS arm64 with Apple Clang: release engine options compiled with -O2 (RelWithDebInfo), the SDL3 window, OpenAL Soft audio, the OpenGL renderer and movies when FFmpeg is found. The libraries come from Homebrew (sdl3, openal-soft, mpg123, ffmpeg, pkgconf); openal-soft is keg-only, hence the prefix path. Homebrew's libraries need the macOS they were built for, hence no older deployment target.",
+            "inherits": "linux-amd64-release",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "RTS_BUILD_GENERALS": "ON",
+                "RTS_BUILD_SDL3_DEVICE": "ON",
+                "RTS_BUILD_OPENAL_AUDIO": "ON",
+                "RTS_BUILD_RENDER_BACKEND": "ON",
+                "RTS_BUILD_RENDER_BACKEND_GL": "ON",
+                "RTS_BUILD_FFMPEG_VIDEO": "AUTO",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_PREFIX_PATH": "/opt/homebrew;/opt/homebrew/opt/openal-soft"
+            }
+        },
+        {
+            "name": "macos-arm64-asan",
+            "displayName": "Native macOS arm64, both games, Apple Clang ASan+UBSan (debug)",
+            "description": "macos-arm64-release with RTS_BUILD_OPTION_DEBUG, AddressSanitizer and UndefinedBehaviorSanitizer (no LeakSanitizer in Apple Clang).",
+            "inherits": "macos-arm64-release",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "RTS_BUILD_OPTION_DEBUG": "ON",
+                "RTS_BUILD_OPTION_ASAN": "ON",
+                "RTS_BUILD_OPTION_UBSAN": "ON"
+            }
+        },
+        {
             "name": "macos-x86_64-experimental",
             "displayName": "Experimental native macOS x86_64 foundation",
             "description": "Experimental; builds the portable native foundation tests, not the game.",
@@ -527,6 +565,20 @@
             ]
         },
         {
+            "name": "macos-arm64-release",
+            "configurePreset": "macos-arm64-release",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
+            "name": "macos-arm64-asan",
+            "configurePreset": "macos-arm64-asan",
+            "targets": [
+                "native_tests"
+            ]
+        },
+        {
             "name": "macos-x86_64-experimental",
             "configurePreset": "macos-x86_64-experimental",
             "targets": [
@@ -680,6 +732,30 @@
             "name": "macos-arm64-experimental",
             "inherits": "default",
             "configurePreset": "macos-arm64-experimental",
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
+        },
+        {
+            "name": "macos-arm64-release",
+            "inherits": "default",
+            "configurePreset": "macos-arm64-release",
+            "filter": {
+                "include": {
+                    "name": "^native_"
+                }
+            }
+        },
+        {
+            "name": "macos-arm64-asan",
+            "inherits": "default",
+            "configurePreset": "macos-arm64-asan",
+            "environment": {
+                "ASAN_OPTIONS": "halt_on_error=1",
+                "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+            },
             "filter": {
                 "include": {
                     "name": "^native_"

@@ -21,6 +21,9 @@
 
 #include <stddef.h>
 #include <wchar.h>
+#if defined(__APPLE__)
+#include <wctype.h>
+#endif
 
 // WCHAR
 typedef wchar_t WCHAR;
@@ -30,7 +33,9 @@ typedef WCHAR* LPWSTR;
 #define _wcsicmp wcscasecmp
 // _wtoi and iswascii (MSVC CRT).
 #define _wtoi(str) static_cast<int>(wcstol((str), NULL, 10))
+#if !defined(__APPLE__) // (Darwin's <wctype.h> has the function, the same test)
 #define iswascii(c) (static_cast<unsigned int>(c) < 0x80u)
+#endif
 #define wcsicmp wcscasecmp
 
 // MultiByteToWideChar

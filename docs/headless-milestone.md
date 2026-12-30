@@ -1626,6 +1626,8 @@ function is accurate to the x87 result: `fsin` of large arguments (1e20f,
 say) reduces with a 66-bit pi and gives a different value from glibc's
 exact reduction, so this is not a general x87 emulation; the measured
 agreement is for the game's range of arguments.
+(Since batch 53b the native builds take these functions from `Lib/VC6Trig.h`,
+which reduces as the x87 does; `docs/handoff.md`, "Batch 53b", A.)
 
 The replays still mismatch at the first CRC check: 14 of 16 at logic frame
 112, `_Golden_Replay__1` at 113, the Generals 1v1v1v1v1v1 replay at 166

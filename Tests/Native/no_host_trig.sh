@@ -39,7 +39,7 @@ imports() { # FILE-OF-NM-LINES: "OBJECT FUNCTION" of each undefined symbol that 
 			print o, f
 		}' "$1" | sort -u
 }
-work=$(mktemp -d) || exit 2
+work=$(mktemp -d "${TMPDIR:-/tmp}/no_host_trig.XXXXXX") || exit 2	# (named: Apple's mktemp -d alone does not look at TMPDIR)
 trap 'rm -rf "$work"' EXIT
 sed 's/#.*//' "$allowed" | awk 'NF { print $1 }' | sort -u > "$work/listed"
 sed 's/?$//' "$work/listed" > "$work/allowed"

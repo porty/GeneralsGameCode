@@ -123,6 +123,15 @@ if [ -n "$documents" ]; then
 	fail=1
 fi
 
+# Nor a mktemp without a template: Apple's then takes the account's temporary
+# directory whatever TMPDIR says, which the sandbox does not let it write.
+bare=$(grep -nE '\$\(mktemp( -d)?\)' "$here"/*.sh "$here"/tools/*.sh | grep -vE '/retail_guard_test\.sh:|:[0-9]+:[[:space:]]*#')
+if [ -n "$bare" ]; then
+	echo "retail_guard_test: FAIL: mktemp without a template, which fails in the macOS sandbox:"
+	printf '%s\n' "$bare"
+	fail=1
+fi
+
 if [ "$(cat "$install/sentinel.txt")" != keep ] || [ "$before" != "$(snapshot)" ]; then
 	echo "retail_guard_test: FAIL: the install changed"
 	fail=1

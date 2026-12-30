@@ -35,7 +35,9 @@
 #   WWMath/wwmath.h     Is_Valid_Double's 64-bit type (batch 51), Pow / Powf (with
 #                       Lib/Trig.cpp's ACos / ASin: the C runtime's pow, acos
 #                       and asin as the VC6 build gets them under Wine,
-#                       Lib/VC6CrtMath.h; batch 44)
+#                       Lib/VC6CrtMath.h; batch 44); every sine, cosine, tangent
+#                       and arc from Lib/VC6Trig.h, wwmath.cpp's tables too
+#                       (batch 53b)
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
 #   WW3D2/render2dsentence.cpp  characters above U+FFFF (a 32-bit WCHAR, signed)
 #   WW3D2/dx8renderer.cpp, .../Draw/W3DTank(Truck)Draw.cpp  the texture mapper
@@ -193,6 +195,25 @@ rts_shadow_patch(wwmath wwmath.h 1 wwmath-double-bits)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-include)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-pow)
 rts_shadow_patch(wwmath wwmath.h 1 wwmath-crt-powf)
+# Batch 53b: sine, cosine, tangent and their inverses from Lib/VC6Trig.h (the
+# x87's, the same bits on every platform) and Lib/VC6CrtMath.h, never from the
+# system's C library; the lookup tables too (native_no_host_trig).
+rts_shadow_patch(wwmath wwmath.h 3 wwmath-trig-cosf)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-cos)
+rts_shadow_patch(wwmath wwmath.h 3 wwmath-trig-sinf)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-sin)
+rts_shadow_patch(wwmath wwmath.h 2 wwmath-trig-tanf)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-tan)
+rts_shadow_patch(wwmath wwmath.h 2 wwmath-trig-atanf)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-atan)
+rts_shadow_patch(wwmath wwmath.h 2 wwmath-trig-atan2f)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-atan2)
+rts_shadow_patch(wwmath wwmath.h 2 wwmath-trig-acosf)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-acos)
+rts_shadow_patch(wwmath wwmath.h 2 wwmath-trig-asinf)
+rts_shadow_patch(wwmath wwmath.h 1 wwmath-trig-asin)
+rts_shadow_patch(wwmath wwmath.cpp 1 wwmath-tables-arc)
+rts_shadow_patch(wwmath wwmath.cpp 1 wwmath-tables-sin)
 # Matrix3D::Rotate_Vector's sums in the order of the VC6 build's one compiled
 # copy (batch 44: a missile's orientation an ulp off for a frame).
 rts_shadow_patch(wwmath matrix3d.cpp 1 matrix3d-rotate-vector)
@@ -206,6 +227,9 @@ rts_shadow_dir(lib "${PROJECT_SOURCE_DIR}/Core/Libraries/Source/Lib" "${rts_shad
 rts_shadow_patch(lib Trig.cpp 1 trig-crt-include)
 rts_shadow_patch(lib Trig.cpp 1 trig-crt-acos)
 rts_shadow_patch(lib Trig.cpp 1 trig-crt-asin)
+rts_shadow_patch(lib Trig.cpp 1 trig-x87-sin)
+rts_shadow_patch(lib Trig.cpp 1 trig-x87-cos)
+rts_shadow_patch(lib Trig.cpp 1 trig-x87-tan)
 # INI.cpp (batch 44): VC6 turns a division by a constant into a multiplication
 # by its reciprocal rounded to float (x / 100.0f is x * 0.01f), which differs
 # in the last bit for some x: the percentages (HealthBonus_Veteran) and colors.

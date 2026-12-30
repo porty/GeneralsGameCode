@@ -1,2 +1,2 @@
 		Real desiredAngle = WWMath::Atan2(goalPos.y - obj->getPosition()->y, goalPos.x - obj->getPosition()->x); (void)desiredAngle;
-		Real amount = normalizeAngle((Real)(atan2((double)(goalPos.y - obj->getPosition()->y), (double)(goalPos.x - obj->getPosition()->x)) - (double)angle)); // native shadow (batch 44): as above
+		Real amount = normalizeAngle((Real)(rts_vc6_trig::fpatan((double)(goalPos.y - obj->getPosition()->y), (double)(goalPos.x - obj->getPosition()->x)) - (double)angle)); // native shadow (batch 44): as above

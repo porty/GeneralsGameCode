@@ -1,0 +1,1 @@
+		_FastSinTable[a]=rts_vc6_trig::sinFloat(cv); // native shadow (batch 53b)

@@ -1,2 +1,2 @@
-	jcos = maxDistance * cos((double)toppleAngle); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
-	jsin = maxDistance * sin((double)toppleAngle);
+	jcos = maxDistance * rts_vc6_trig::fcos((double)toppleAngle); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
+	jsin = maxDistance * rts_vc6_trig::fsin((double)toppleAngle);

@@ -1,2 +1,2 @@
-		target.x = (Real)(i * sin((double)toppleAngle)) + building->getPosition()->x + jcos; // native shadow (batch 49): VC6's order, Sin's and Cos's results multiplied unrounded
-		target.y = (Real)(i * cos((double)toppleAngle)) + building->getPosition()->y + jsin;
+		target.x = (Real)(i * rts_vc6_trig::fsin((double)toppleAngle)) + building->getPosition()->x + jcos; // native shadow (batch 49): VC6's order, Sin's and Cos's results multiplied unrounded
+		target.y = (Real)(i * rts_vc6_trig::fcos((double)toppleAngle)) + building->getPosition()->y + jsin;

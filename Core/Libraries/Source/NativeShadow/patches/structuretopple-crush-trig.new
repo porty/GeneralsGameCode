@@ -1,2 +1,2 @@
-		jcos = j * cos((double)toppleAngle); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
-		jsin = j * sin((double)toppleAngle);
+		jcos = j * rts_vc6_trig::fcos((double)toppleAngle); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
+		jsin = j * rts_vc6_trig::fsin((double)toppleAngle);

@@ -250,6 +250,26 @@ add_subdirectory(../LZHL ${CMAKE_CURRENT_BINARY_DIR}/LZHL)
 add_executable(native_vc6_crt_math_test vc6_crt_math.cpp)
 target_include_directories(native_vc6_crt_math_test PRIVATE ../../Core/Libraries/Source/Lib/Include)
 add_test(NAME native_vc6_crt_math COMMAND native_vc6_crt_math_test)
+# The simulation's own sine, cosine and arc tangent (batch 53b): one hash of
+# their results on every platform, compiled as the build compiles and at -O0
+# and -O3, and the engine's functions that must return them.
+foreach(level "" 0 3)
+    set(rts_trig_test native_vc6_trig)
+    if(NOT level STREQUAL "")
+        set(rts_trig_test native_vc6_trig_o${level})
+    endif()
+    add_executable(${rts_trig_test}_test vc6_trig.cpp)
+    target_include_directories(${rts_trig_test}_test PRIVATE ../../Core/Libraries/Source/Lib/Include)
+    if(NOT level STREQUAL "")
+        target_compile_options(${rts_trig_test}_test PRIVATE -O${level})
+    endif()
+    add_test(NAME ${rts_trig_test} COMMAND ${rts_trig_test}_test)
+    set_tests_properties(${rts_trig_test} PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
+endforeach()
+add_executable(native_vc6_trig_callers_test vc6_trig_callers.cpp)
+target_link_libraries(native_vc6_trig_callers_test PRIVATE core_wwmath core_wwlib core_wwdebug core_libraries core_debug core_wwcommon corei_always Threads::Threads)
+add_test(NAME native_vc6_trig_callers COMMAND native_vc6_trig_callers_test)
+set_tests_properties(native_vc6_trig_callers PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer|LeakSanitizer")
 
 # Aggregate target for CI: every executable defined by the native test tree.
 set(native_test_targets)

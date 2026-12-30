@@ -1,2 +1,2 @@
-		desiredPos.x += (Real)(cos((double)angleTowardMaintainPos) * (double)turnRadius); // native shadow (batch 47): VC6 multiplies Cos's unrounded fcos result
-		desiredPos.y += (Real)(sin((double)angleTowardMaintainPos) * (double)turnRadius); // and Sin's fsin result (products rounded once, through double here)
+		desiredPos.x += (Real)(rts_vc6_trig::fcos((double)angleTowardMaintainPos) * (double)turnRadius); // native shadow (batch 47): VC6 multiplies Cos's unrounded fcos result
+		desiredPos.y += (Real)(rts_vc6_trig::fsin((double)angleTowardMaintainPos) * (double)turnRadius); // and Sin's fsin result (products rounded once, through double here)

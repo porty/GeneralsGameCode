@@ -1,0 +1,2 @@
+		_FastAcosTable[a]=acos(RTS_VC6_DOUBLE_ARG(cv));
+		_FastAsinTable[a]=asin(RTS_VC6_DOUBLE_ARG(cv));

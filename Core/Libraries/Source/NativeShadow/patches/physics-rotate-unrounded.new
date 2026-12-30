@@ -1,6 +1,6 @@
-				const double pitchAngle = atan2((double)xvec.Z, (double)xy); // native shadow (batch 44): as VC6 computes it, fpatan's result unrounded,
+				const double pitchAngle = rts_vc6_trig::fpatan((double)xvec.Z, (double)xy); // native shadow (batch 44): as VC6 computes it, fpatan's result unrounded,
 				Real remainingAngle = (offset > 0) ? ((PI/2) - pitchAngle) : (-(PI/2) + pitchAngle);
-				const double s = sin((double)remainingAngle); // and Sin's,
+				const double s = rts_vc6_trig::fsin((double)remainingAngle); // and Sin's,
 				pitchRateToUse *= s;
 			}
 

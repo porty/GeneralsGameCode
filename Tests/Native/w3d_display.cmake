@@ -160,6 +160,14 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
   target_link_libraries(native_w3d_engine${suffix} PRIVATE native_w3d_device_${game} native_w3d_platform_${game}
    ${rts_w3d_group} rts_d3d8_shim_gl ${rts_native_engine_link_libraries})
 
+  # No call of the C library's sin, cos and the like in the renderer and the
+  # device layer outside what is drawn (batch 53b; the logic reads bones).
+  add_test(NAME native_no_host_trig_w3d${suffix}
+   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed_w3d.txt -
+    $<TARGET_FILE:${p}_gameenginedevice> $<TARGET_FILE:${p}_ww3d2>)
+  set_tests_properties(native_no_host_trig_w3d${suffix} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
+   FAIL_REGULAR_EXPRESSION "no_host_trig: FAIL")
+
   # The playable client (batch 38): WinMain's role natively
   # (Core/GameEngineDevice/Source/W3DNativeDevice/W3DNativeMain.cpp: the
   # window, the engine's own GameMain, the teardown) over the same device

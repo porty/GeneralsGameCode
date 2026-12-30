@@ -1,0 +1,2 @@
+		_FastAcosTable[a]=(float)rts_vc6_crt::acos((double)cv); // native shadow (batch 53b): bones are turned by these tables, the same everywhere
+		_FastAsinTable[a]=(float)rts_vc6_crt::asin((double)cv);

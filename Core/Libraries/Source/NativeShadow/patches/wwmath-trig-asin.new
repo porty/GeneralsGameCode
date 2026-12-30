@@ -1,0 +1,1 @@
+return rts_vc6_crt::asin(x)

@@ -1,0 +1,1 @@
+	return rts_vc6_trig::tanFloat(x); // native shadow (batch 53b): the x87's, the same on every platform (Lib/VC6Trig.h)

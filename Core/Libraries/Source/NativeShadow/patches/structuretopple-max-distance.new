@@ -1,1 +1,1 @@
-Real maxDistance = m_buildingHeight * (Real)(1.0 - sin((double)theta)); // native shadow (batch 49): as VC6 computes it, Sin's result unrounded, the difference rounded
+Real maxDistance = m_buildingHeight * (Real)(1.0 - rts_vc6_trig::fsin((double)theta)); // native shadow (batch 49): as VC6 computes it, Sin's result unrounded, the difference rounded

@@ -70,6 +70,19 @@ add_test(NAME native_engine_link_check
 # RUN_SERIAL: it runs the build system, which must not race the other tests.
 set_tests_properties(native_engine_link_check PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
 
+# No object of the simulation calls the C library's sin, cos, atan2 and the like
+# (no_host_trig.sh; batch 53b): PROGRAM, linked from ENGINE and the libraries
+# below, imports them for the objects of no_host_trig_allowed.txt only.
+function(rts_no_host_trig test program engine)
+ set(libraries)
+ foreach(library ${engine} z_wwdownload core_wwmath core_wwlib core_wwdebug core_compression gamespy core_libraries core_debug gamemath)
+  list(APPEND libraries $<TARGET_FILE:${library}>)
+ endforeach()
+ add_test(NAME ${test}
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed.txt $<TARGET_FILE:${program}> ${libraries})
+ set_tests_properties(${test} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}" FAIL_REGULAR_EXPRESSION "no_host_trig: FAIL")
+endfunction()
+
 # GameMain over the whole engine: the production GameEngine::init with the
 # headless engine (Headless/engine_main.cpp), over synthetic data.
 add_executable(native_headless_engine Headless/engine_main.cpp Headless/save_load.cpp Headless/save_load_script.cpp Headless/train_checks.cpp Headless/damaged_files.cpp)
@@ -83,6 +96,15 @@ add_test(NAME native_headless_engine
 # do not change the status (UBSan without halt_on_error).
 set_tests_properties(native_headless_engine PROPERTIES TIMEOUT 120
  FAIL_REGULAR_EXPRESSION "engine: crash|engine: FAIL|runtime error|AddressSanitizer|LeakSanitizer|ThreadSanitizer")
+rts_no_host_trig(native_no_host_trig native_headless_engine native_engine)
+# The check's own negative case: a library that calls such functions, unlisted.
+add_library(rts_host_trig_probe STATIC render_backend_libm_probe.cpp)
+add_dependencies(native_headless_engine rts_host_trig_probe)	# built with native_tests
+add_test(NAME native_no_host_trig_self_test
+ COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed.txt
+  $<TARGET_FILE:native_headless_engine> $<TARGET_FILE:native_engine> $<TARGET_FILE:core_wwmath> $<TARGET_FILE:rts_host_trig_probe>)
+set_tests_properties(native_no_host_trig_self_test PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
+ PASS_REGULAR_EXPRESSION "render_backend_libm_probe.cpp cosf.*FAIL: 7 call")
 # The same driver over a synthetic map (--map): GameEngine::init with -file,
 # the frames that start the game, and the map's terrain logic, objects, sides
 # and waypoints checked against the file.
@@ -497,6 +519,7 @@ if(RTS_BUILD_GENERALS)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_init init --frames 30 -logAssets)
  add_test(NAME native_retail_generals_skirmish
+ rts_no_host_trig(native_no_host_trig_generals native_headless_engine_generals native_engine_generals)
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail.sh generals $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_skirmish skirmish ${rts_retail_map} 1500)
  add_test(NAME native_retail_generals_replay

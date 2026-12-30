@@ -1,2 +1,2 @@
-	m_delayBurstLocation.x = building->getPosition()->x + (Real)(explosionRadius * cos((double)toppleAngle)); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
-		m_delayBurstLocation.y = building->getPosition()->y + (Real)(explosionRadius * sin((double)toppleAngle));
+	m_delayBurstLocation.x = building->getPosition()->x + (Real)(explosionRadius * rts_vc6_trig::fcos((double)toppleAngle)); // native shadow (batch 49): Cos's and Sin's results multiplied unrounded, as VC6 does
+		m_delayBurstLocation.y = building->getPosition()->y + (Real)(explosionRadius * rts_vc6_trig::fsin((double)toppleAngle));

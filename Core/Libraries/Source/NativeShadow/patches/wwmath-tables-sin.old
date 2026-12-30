@@ -1,0 +1,1 @@
+		_FastSinTable[a]=sin(RTS_VC6_DOUBLE_ARG(cv));

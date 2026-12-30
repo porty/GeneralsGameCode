@@ -23,13 +23,15 @@
 // feeds it straight into arithmetic instead of storing it; which call sites do
 // that depends on its register allocation, so native shadow patches use these
 // helpers site by site (the VC6 objects' disassembly decides). The unrounded
-// value is the double function here (its rounding to float matches fsin /
-// fcos; a product rounds once to float through double).
+// value is Lib/VC6Trig.h's double here, next to the x87's and the same on every
+// platform (batch 53b); a product rounds once to float through double.
 // Included through Lib/VC6CrtMath.h (wwmath.h's native shadow).
 
 #pragma once
 
 #include <math.h>
+
+#include "Lib/VC6Trig.h"
 
 namespace rts_vc6_expr
 {
@@ -63,8 +65,8 @@ inline float product24(float a, float b)
 // cosine stored as a float, the sine (fsin's result) multiplied unrounded.
 template <class Matrix> inline void preRotateXSinUnrounded(Matrix &m, float theta)
 {
-	const float c = (float)cos((double)theta);
-	const double s = sin((double)theta);
+	const float c = (float)rts_vc6_trig::fcos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
 	for (int j = 0; j < 3; ++j)
 	{
 		const float t1 = m[1][j];
@@ -76,8 +78,8 @@ template <class Matrix> inline void preRotateXSinUnrounded(Matrix &m, float thet
 
 template <class Matrix> inline void preRotateYSinUnrounded(Matrix &m, float theta)
 {
-	const float c = (float)cos((double)theta);
-	const double s = sin((double)theta);
+	const float c = (float)rts_vc6_trig::fcos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
 	for (int j = 0; j < 3; ++j)
 	{
 		const float t1 = m[0][j];
@@ -92,8 +94,8 @@ template <class Matrix> inline void preRotateYSinUnrounded(Matrix &m, float thet
 // products of (1 - c) taken as ((1 - c)*a)*b, and the shared terms stored.
 template <class Matrix, class Vector> inline void axisRotationTryToRotate(Matrix &m, const Vector &axis, float angle)
 {
-	const double c = cos((double)angle);
-	const double s = sin((double)angle);
+	const double c = rts_vc6_trig::fcos((double)angle);
+	const double s = rts_vc6_trig::fsin((double)angle);
 	const float x = axis[0], y = axis[1], z = axis[2];
 	const float xx = x * x, yy = y * y, zz = z * z;
 	const float omc = (float)(1.0 - c);
@@ -143,8 +145,8 @@ template <class Vector, class InvSqrt> inline void normalizedCrossZYX(const Vect
 // sum or difference.
 template <class Matrix> inline void rotateXUnrounded(Matrix &m, float theta)
 {
-	const double s = sin((double)theta);
-	const double c = cos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
+	const double c = rts_vc6_trig::fcos((double)theta);
 	for (int i = 0; i < 3; ++i)
 	{
 		const float t1 = m[i][1];
@@ -156,8 +158,8 @@ template <class Matrix> inline void rotateXUnrounded(Matrix &m, float theta)
 
 template <class Matrix> inline void rotateYUnrounded(Matrix &m, float theta)
 {
-	const double s = sin((double)theta);
-	const double c = cos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
+	const double c = rts_vc6_trig::fcos((double)theta);
 	for (int i = 0; i < 3; ++i)
 	{
 		const float t1 = m[i][0];
@@ -169,8 +171,8 @@ template <class Matrix> inline void rotateYUnrounded(Matrix &m, float theta)
 
 template <class Matrix> inline void rotateZUnrounded(Matrix &m, float theta)
 {
-	const double s = sin((double)theta);
-	const double c = cos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
+	const double c = rts_vc6_trig::fcos((double)theta);
 	for (int i = 0; i < 3; ++i)
 	{
 		const float t1 = m[i][0];
@@ -185,8 +187,8 @@ template <class Matrix> inline void rotateZUnrounded(Matrix &m, float theta)
 // ApplyRandomForceNugget::create).
 template <class Matrix> inline void rotateYCosUnrounded(Matrix &m, float theta)
 {
-	const float s = (float)sin((double)theta);
-	const double c = cos((double)theta);
+	const float s = (float)rts_vc6_trig::fsin((double)theta);
+	const double c = rts_vc6_trig::fcos((double)theta);
 	for (int i = 0; i < 3; ++i)
 	{
 		const float t1 = m[i][0];
@@ -263,15 +265,15 @@ template <int LAST, class Coord> inline float lengthLast(const Coord &c)
 // fpatan's unrounded result.
 template <float (*Normalize)(float)> inline float atan2DiffUnrounded(float y, float x, float a)
 {
-	return Normalize((float)(atan2((double)y, (double)x) - (double)a));
+	return Normalize((float)(rts_vc6_trig::fpatan((double)y, (double)x) - (double)a));
 }
 
 // Matrix3D::In_Place_Pre_Rotate_Y / _Z with fsin's and fcos's results both
 // unrounded (batch 49b, PhysicsBehavior::setAngles, a bounce's new angles).
 template <class Matrix> inline void preRotateYUnrounded(Matrix &m, float theta)
 {
-	const double s = sin((double)theta);
-	const double c = cos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
+	const double c = rts_vc6_trig::fcos((double)theta);
 	for (int j = 0; j < 3; ++j)
 	{
 		const float t1 = m[0][j];
@@ -283,8 +285,8 @@ template <class Matrix> inline void preRotateYUnrounded(Matrix &m, float theta)
 
 template <class Matrix> inline void preRotateZUnrounded(Matrix &m, float theta)
 {
-	const double s = sin((double)theta);
-	const double c = cos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
+	const double c = rts_vc6_trig::fcos((double)theta);
 	for (int j = 0; j < 3; ++j)
 	{
 		const float t1 = m[0][j];
@@ -300,8 +302,8 @@ template <class Matrix, class Vector> inline void axisRotationNeutron(Matrix &m,
 {
 	axisRotationTryToRotate(m, axis, angle);
 	const float x = axis[0], y = axis[1], z = axis[2];
-	const float t1 = (y * x) * (float)(1.0 - cos((double)angle));
-	const float t2 = (float)(z * sin((double)angle));
+	const float t1 = (y * x) * (float)(1.0 - rts_vc6_trig::fcos((double)angle));
+	const float t2 = (float)(z * rts_vc6_trig::fsin((double)angle));
 	m[0][1] = t1 - t2;
 	m[1][0] = t2 + t1;
 }
@@ -326,7 +328,7 @@ inline float flattenCornerX(float x, float xc, float ys)
 // result unrounded, and the caller subtracts it before any store rounds it.
 template <float (*Normalize)(float), class Matrix> inline float zRotationDiffUnrounded(float a, const Matrix &m)
 {
-	return Normalize((float)((double)a - atan2((double)m[1][0], (double)m[0][0])));
+	return Normalize((float)((double)a - rts_vc6_trig::fpatan((double)m[1][0], (double)m[0][0])));
 }
 
 // Sin and Cos where the expression that calls them uses their result (batch
@@ -334,8 +336,8 @@ template <float (*Normalize)(float), class Matrix> inline float zRotationDiffUnr
 // product or sum they go into. Elsewhere (a variable of type Real) the result
 // may be stored or not; those are not these.
 struct UnroundedTrig { double value; };
-inline UnroundedTrig sinUnrounded(float x) { return { sin((double)x) }; }
-inline UnroundedTrig cosUnrounded(float x) { return { cos((double)x) }; }
+inline UnroundedTrig sinUnrounded(float x) { return { rts_vc6_trig::fsin((double)x) }; }
+inline UnroundedTrig cosUnrounded(float x) { return { rts_vc6_trig::fcos((double)x) }; }
 inline float operator*(float a, UnroundedTrig t) { return (float)(a * t.value); }
 inline float operator*(UnroundedTrig t, float a) { return (float)(t.value * a); }
 inline float operator+(float a, UnroundedTrig t) { return (float)(a + t.value); }

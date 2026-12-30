@@ -1,0 +1,1 @@
+	return (Real)cos((double)x);

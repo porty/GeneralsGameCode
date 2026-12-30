@@ -103,8 +103,13 @@ add_dependencies(native_headless_engine rts_host_trig_probe)	# built with native
 add_test(NAME native_no_host_trig_self_test
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig.sh ${CMAKE_CURRENT_SOURCE_DIR}/no_host_trig_allowed.txt
   $<TARGET_FILE:native_headless_engine> $<TARGET_FILE:native_engine> $<TARGET_FILE:core_wwmath> $<TARGET_FILE:rts_host_trig_probe>)
+# (Mach-O's C names have an underscore in front.)
+set(rts_c_symbol_prefix "")
+if(APPLE)
+ set(rts_c_symbol_prefix "_")
+endif()
 set_tests_properties(native_no_host_trig_self_test PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "NM=${CMAKE_NM}"
- PASS_REGULAR_EXPRESSION "render_backend_libm_probe.cpp cosf.*FAIL: 7 call")
+ PASS_REGULAR_EXPRESSION "render_backend_libm_probe.cpp ${rts_c_symbol_prefix}cosf.*FAIL: 7 call")
 # The same driver over a synthetic map (--map): GameEngine::init with -file,
 # the frames that start the game, and the map's terrain logic, objects, sides
 # and waypoints checked against the file.

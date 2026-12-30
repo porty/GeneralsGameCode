@@ -630,11 +630,12 @@ int main(int argc, char **argv)
 #endif
 #if !defined(SANITIZED)
 	// (Batch 53) Darwin gives a raised one a fault's code; the process ends all the same.
-	reported("raised-segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code ");
 #if defined(__APPLE__)
+	reported("raised-segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code ");
 	// The page at 0 is mapped without access (__PAGEZERO): SEGV_ACCERR.
 	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 2 (SEGV_ACCERR) at address 0x0,");
 #else
+	reported("raised-segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code -6 (SI_TKILL), raised by the process itself");
 	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 1 (SEGV_MAPERR) at address 0x0,");
 #endif
 #if defined(__APPLE__) && defined(__aarch64__)

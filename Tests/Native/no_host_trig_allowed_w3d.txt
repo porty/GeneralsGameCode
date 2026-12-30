@@ -16,3 +16,4 @@ dx8wrapper.cpp           the gamma ramp
 mapper.cpp               texture coordinates
 projector.cpp            projected textures
 ww3d.cpp                 a gamma table
+BaseHeightMap.cpp?       pow(256, 1), a constant, for the bounding box ("?": folded by an optimizer)

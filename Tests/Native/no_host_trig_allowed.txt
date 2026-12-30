@@ -1,7 +1,7 @@
 # The objects of the simulation's libraries that may call the C library's
 # transcendental functions (no_host_trig.sh; batch 53b): the client's part,
 # whose results neither the logic nor its CRC reads. A new line needs that
-# reason; the logic's sites take Lib/VC6Trig.h's.
+# reason; the logic's sites take Lib/VC6Trig.h's. "?": in some builds only.
 Drawable.cpp              the drawn transform's wobble and pitch (instance matrix)
 FXList.cpp                where effects are drawn (GameClientRandom)
 ParticleSys.cpp           particles
@@ -9,3 +9,5 @@ ProcessAnimateWindow.cpp  windows sliding in
 Statistics.cpp            MuLaw, of the sound volume
 TerrainVisual.cpp         the client's height map under a seismic wave (the logic has its own)
 vp.cpp                    VectorProcessorClass::Power, which nothing in the engine calls
+SimulationMathCrc.cpp?    a diagnostic nothing in the engine calls (at -O2 its constants are folded)
+Transport.cpp?            RTS_DEBUG's simulated network latency: when a packet arrives, not what is in it

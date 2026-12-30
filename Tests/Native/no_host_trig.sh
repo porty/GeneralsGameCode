@@ -14,7 +14,8 @@
 # ALLOWED: the list of objects that may call them ("OBJECT  why", OBJECT the
 # source's name): the client's, whose results the logic never reads. An
 # object of the list that no library calls them from fails too: the list, or
-# this script's reading of nm, is out of date.
+# this script's reading of nm, is out of date; but not an "OBJECT?", which calls
+# them in some builds only (under RTS_DEBUG, or where no optimizer folds them).
 # Skipped (77) without nm. NM names it (a cross build's: CMAKE_NM).
 set -u
 [ $# -ge 3 ] || { echo "usage: no_host_trig.sh ALLOWED EXECUTABLE LIBRARY..."; exit 2; }
@@ -40,7 +41,9 @@ imports() { # FILE-OF-NM-LINES: "OBJECT FUNCTION" of each undefined symbol that 
 }
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT
-sed 's/#.*//' "$allowed" | awk 'NF { print $1 }' | sort -u > "$work/allowed"
+sed 's/#.*//' "$allowed" | awk 'NF { print $1 }' | sort -u > "$work/listed"
+sed 's/?$//' "$work/listed" > "$work/allowed"
+grep -v '?$' "$work/listed" > "$work/expected"
 [ -s "$work/allowed" ] || fail "no object in $allowed"
 : > "$work/calls"
 for library in "$@"; do
@@ -51,7 +54,7 @@ for library in "$@"; do
 done
 awk 'NR == FNR { ok[$1] = 1; next } !($1 in ok)' "$work/allowed" "$work/calls" > "$work/bad"
 [ ! -s "$work/bad" ] || { sed 's/^/no_host_trig: /' "$work/bad"; fail "$(wc -l < "$work/bad" | tr -d ' ') call(s) of the C library's functions outside $allowed"; }
-awk 'NR == FNR { used[$1] = 1; next } !($1 in used)' "$work/calls" "$work/allowed" > "$work/stale"
+awk 'NR == FNR { used[$1] = 1; next } !($1 in used)' "$work/calls" "$work/expected" > "$work/stale"
 [ ! -s "$work/stale" ] || fail "listed in $allowed, and calls none of them: $(tr '\n' ' ' < "$work/stale")"
 if [ "$exe" != - ]; then
 "$nm" -u "$exe" 2> /dev/null | awk 'NF { print "x U", $NF }' > "$work/nm"

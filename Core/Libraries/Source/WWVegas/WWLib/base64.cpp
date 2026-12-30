@@ -83,7 +83,7 @@ int const PacketChars = 4;
 */
 typedef union {
 	struct {
-#ifdef BIG_ENDIAN
+#if defined(BIG_ENDIAN) && (!defined(BYTE_ORDER) || BYTE_ORDER == BIG_ENDIAN) // (the C libraries define it as a value)
 		unsigned char C1;
 		unsigned char C2;
 		unsigned char C3;
@@ -95,7 +95,7 @@ typedef union {
 		unsigned char pad;
 	} Char;
 	struct {
-#ifdef BIG_ENDIAN
+#if defined(BIG_ENDIAN) && (!defined(BYTE_ORDER) || BYTE_ORDER == BIG_ENDIAN) // (the C libraries define it as a value)
 		unsigned O1:6;
 		unsigned O2:6;
 		unsigned O3:6;

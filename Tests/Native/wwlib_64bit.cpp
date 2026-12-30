@@ -16,6 +16,7 @@
 //   native_wwlib_64bit_test DIR   (DIR: a new directory for the files)
 
 #include "WWLib/TARGA.h"
+#include "WWLib/base64.h"
 #include "WWMath/vector3.h"
 #include "WWMath/wwmath.h"
 
@@ -389,6 +390,17 @@ void wwmath()
 	check(!Vector3(nanf, 0, 0).Is_Valid() && Vector3(1, 2, 3).Is_Valid(), "Vector3::Is_Valid through Is_Valid_Float");
 }
 
+/// (Batch 53) The packet's byte order: BIG_ENDIAN is a value the C libraries
+/// define on every processor, not a statement about this one.
+void base64()
+{
+	char text[16] = {}, back[16] = {};
+	const int n = Base64_Encode("Many", 4, text, 15);
+	check(n == 8 && std::strcmp(text, "TWFueQ==") == 0, std::string("Base64_Encode: Many is TWFueQ== (") + text + ")");
+	const int m = Base64_Decode("TWFueQ==", 8, back, 15);
+	check(m == 4 && std::strcmp(back, "Many") == 0, std::string("Base64_Decode: and back (") + back + ")");
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -407,6 +419,7 @@ int main(int argc, char **argv)
 	targa();
 	damagedTarga();
 	wwmath();
+	base64();
 	std::printf("%s (%d failure(s))\n", s_failures == 0 ? "PASS" : "FAIL", s_failures);
 	return s_failures == 0 ? 0 : 1;
 }

@@ -90,7 +90,19 @@ int64_t nextArrival(int fd)
 	message.msg_control = control;
 	message.msg_controllen = sizeof(control);
 	if (recvmsg(fd, &message, MSG_PEEK) < 0)
+	{
+#ifdef __APPLE__
+		// (Batch 53) Darwin's peek leaves a pending error on the socket, where
+		// every later look would find it again: taken here, as Linux's does.
+		const int error = errno;
+		int pending = 0;
+		socklen_t length = sizeof(pending);
+		if (error != EAGAIN && error != EWOULDBLOCK)
+			getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length);
+		errno = error;
+#endif
 		return -1;
+	}
 	for (cmsghdr *c = CMSG_FIRSTHDR(&message); c; c = CMSG_NXTHDR(&message, c))
 	{
 		if (c->cmsg_level != SOL_SOCKET)
@@ -196,15 +208,24 @@ int openBroadcastReceiver(int own, uint32_t ip, uint16_t port)
 		setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, device.c_str(), socklen_t(device.size() + 1));
 	const bool bound = bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
 #else
-	// (BSD and macOS, untested: a socket on the wildcard address beside the
-	// one on the specific address, which keeps what is sent to it.)
+	// (BSD and macOS: a socket on the wildcard address beside the one on the
+	// specific address, which keeps what is sent to it; 255.255.255.255 is no
+	// address to bind to there. Untested on a network with two machines.)
 #ifdef SO_REUSEPORT
 	setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
 #endif
-	at.sin_addr.s_addr = htonl(INADDR_ANY);
-	const bool bound = bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
+#ifdef IP_BOUND_IF
+	// macOS (batch 53): only the chosen address's network, SO_BINDTODEVICE's role.
+	const std::string device = interfaceOf(ip);
+	const unsigned index = device.empty() ? 0 : if_nametoindex(device.c_str());
+	if (index != 0)
+		setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index));
+#else
 	(void)interfaceOf;
 	(void)ip;
+#endif
+	at.sin_addr.s_addr = htonl(INADDR_ANY);
+	const bool bound = bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
 #endif
 	const int flags = fcntl(fd, F_GETFL, 0);
 	if (!bound || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)

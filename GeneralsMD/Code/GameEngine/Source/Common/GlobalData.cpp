@@ -1374,6 +1374,7 @@ UnsignedInt GlobalData::generateExeCRC()
 AsciiString GlobalData::BuildUserDataPathFromRegistry()
 {
 	AsciiString base;
+	// $XDG_DATA_HOME first, on every native platform.
 	// (macOS sets no XDG_DATA_HOME, but honours one: the tests and the launcher
 	// name their scratch directory with it.)
 	if (const char *xdg = getenv("XDG_DATA_HOME"))

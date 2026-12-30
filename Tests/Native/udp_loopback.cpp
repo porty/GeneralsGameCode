@@ -142,14 +142,19 @@ int main()
     CHECK(sender.Bind(LOOPBACK, 0) == UDP::OK);
     CHECK(sender.Write(reply, sizeof(reply), LOOPBACK, ntohs(ownAt.sin_port)) == (Int)sizeof(reply));
    }
+#ifdef __APPLE__
+   const short failed = POLLIN; // (Darwin's poll calls a socket with a pending error readable, not POLLERR)
+#else
+   const short failed = POLLERR;
+#endif
    pollfd waits[2] = { { own, POLLIN, 0 }, { other, POLLIN, 0 } };
    for (int i = 0; i < 200; ++i)
    {
     poll(waits, 2, 5);
-    if ((waits[1].revents & POLLERR) && (!withDatagram || (waits[0].revents & POLLIN)))
+    if ((waits[1].revents & failed) && (!withDatagram || (waits[0].revents & POLLIN)))
      break;
    }
-   CHECK((waits[1].revents & POLLERR) && (!withDatagram || (waits[0].revents & POLLIN)));
+   CHECK((waits[1].revents & failed) && (!withDatagram || (waits[0].revents & POLLIN)));
    errno = 0;
    CHECK(NativeSocket::receiveFirst(own, other, buffer, sizeof(buffer), &from) == -1 && errno == ECONNREFUSED);
    errno = 0;

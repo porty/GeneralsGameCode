@@ -256,6 +256,24 @@ GLenum glBlend(uint32_t f, bool source)
 	}
 }
 
+/// Whether a linked program's log only says that the fragment shader does not
+/// read some outputs of the vertex shader, which the two shaders are generated
+/// to allow (macOS's driver warns of each; batch 53).
+bool onlyUnreadOutputs(const std::string &log)
+{
+	size_t at = 0;
+	while (at < log.size())
+	{
+		const size_t end = std::min(log.find('\n', at), log.size());
+		const std::string line = log.substr(at, end - at).c_str();	// (without the terminator)
+		if (!line.empty() && (line.compare(0, 32, "WARNING: Output of vertex shader") != 0
+			|| line.find("not read by fragment shader") == std::string::npos))
+			return false;
+		at = end + 1;
+	}
+	return true;
+}
+
 GLenum glAddress(uint32_t a, bool mirrorOnce)
 {
 	switch (a)
@@ -2264,8 +2282,11 @@ Program *GLDeviceImpl::program(const glsl::ProgramKey &key)
 		{
 			std::string log(size_t(length), '\0');
 			m_gl.GetProgramInfoLog(names.prog, length, nullptr, &log[0]);
-			++m_stats.shaderLogs;
-			note("program log: %s", log.c_str());
+			if (!linked || !onlyUnreadOutputs(log))
+			{
+				++m_stats.shaderLogs;
+				note("program log: %s", log.c_str());
+			}
 		}
 		ok = linked != 0;
 	}

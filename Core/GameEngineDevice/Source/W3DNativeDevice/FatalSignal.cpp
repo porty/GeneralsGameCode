@@ -488,6 +488,12 @@ void onFatalSignal(int sig, siginfo_t *info, void *context)
 		{
 			if (info->si_pid == getpid())
 				put(", raised by the process itself");
+#if defined(__APPLE__)
+			// Darwin fills in no sender for the signals its kernel also uses
+			// for exceptions (SIGFPE, SIGTRAP, ...), and gives a BRK code 0.
+			else if (info->si_pid == 0)
+				put(", raised or a trap (macOS names no sender)");
+#endif
 			else
 			{
 				put(", sent by process ");

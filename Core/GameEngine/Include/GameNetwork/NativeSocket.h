@@ -32,6 +32,26 @@ int openBroadcastReceiver(int own, uint32_t ip, uint16_t port);
 /// other socket's datagram left queued for the next call (batch 51c).
 int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *from);
 
+/// What the kernel says of a socket's next datagram.
+struct Arrival
+{
+	int64_t time = 0;			///< when it came, in nanoseconds (0: not known)
+	unsigned interface = 0;		///< the interface it came on (0: not known); after showDestinations
+	uint32_t destination = 0;	///< the address it was sent to (host byte order); after showDestinations
+};
+
+/// Looks at FD's next datagram, which stays queued; false: there is none, or an error (errno).
+bool nextArrival(int fd, Arrival &arrival);
+
+/// Has the kernel tell each datagram's destination and interface (macOS: IP_RECVDSTADDR and IP_RECVIF; Linux:
+/// IP_PKTINFO). From then on receiveFirst, given FD as its broadcast socket, drops what isBroadcastFor refuses.
+bool showDestinations(int fd);
+
+/// Whether a datagram that came on the interface ARRIVEDON (0: not known), sent to DESTINATION, is one the
+/// broadcast receiver of the interface WANTED (0: any) is there for: Linux's kernel decides this itself, a socket
+/// bound to 255.255.255.255 and a device; macOS's leaves it to us (batch 53b).
+bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination);
+
 /// Whether receiveFirst reads the broadcast socket's next datagram first, from
 /// the two arrival times (nanoseconds; -1: no datagram, 0: none known, as a
 /// kernel that did not stamp it): a datagram before none, a known time before

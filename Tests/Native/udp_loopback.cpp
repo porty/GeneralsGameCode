@@ -3,7 +3,8 @@
 // WinSock-style status codes and the socket options; a datagram longer than the
 // buffer, an error as in WinSock, and receiveFirst's order of two sockets'
 // datagrams (GameNetwork/NativeSocket.h, batch 51b), and a pending error of
-// either before the other's datagram (batch 51c).
+// either before the other's datagram (batch 51c); the broadcast receiver's
+// filter of interfaces and destinations (batch 53b, macOS's).
 #include "Utility/compat.h"
 #include "Headless/headless_startup.h"
 #include "Precompiled/BasePrecomp.h"
@@ -20,6 +21,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #x); std::abort(); } } while (0)
@@ -121,6 +123,75 @@ int main()
   CHECK(!NativeSocket::broadcastFirst(5, 0) && NativeSocket::broadcastFirst(0, 5));
   CHECK(!NativeSocket::broadcastFirst(0, 0));
   CHECK(NativeSocket::broadcastFirst(6, 5) && !NativeSocket::broadcastFirst(5, 6) && !NativeSocket::broadcastFirst(5, 5));
+
+  // The broadcast receiver's filter where the kernel has none (macOS; batch 53b): the interface it is there
+  // for, and only what was sent to everybody. 0: a receiver for any interface, an arrival that is not known.
+  CHECK(NativeSocket::isBroadcastFor(4, 4, INADDR_BROADCAST) && NativeSocket::isBroadcastFor(0, 4, INADDR_BROADCAST));
+  CHECK(!NativeSocket::isBroadcastFor(4, 5, INADDR_BROADCAST) && !NativeSocket::isBroadcastFor(4, 0, INADDR_BROADCAST));
+  CHECK(!NativeSocket::isBroadcastFor(4, 4, 0xC0A80005) && !NativeSocket::isBroadcastFor(0, 4, 0xC0A80005));
+  CHECK(!NativeSocket::isBroadcastFor(4, 4, 0xC0A800FF) && !NativeSocket::isBroadcastFor(4, 4, 0)); // (a subnet's: Linux's receiver gets none either)
+  // And the filter on a socket: one on the wildcard address of the loopback interface, as the receiver on macOS.
+  // What is sent to 127.0.0.1 is seen for what it is, and dropped by receiveFirst before and between what was
+  // sent to everybody; the own socket's datagram is not held up by it.
+  {
+#ifdef __APPLE__
+   const char *const loopbackName = "lo0";
+#else
+   const char *const loopbackName = "lo";
+#endif
+   const unsigned index = if_nametoindex(loopbackName);
+   const int own = rawLoopbackSocket(), all = socket(AF_INET, SOCK_DGRAM, 0), sender = socket(AF_INET, SOCK_DGRAM, 0);
+   const int on = 1;
+   sockaddr_in any = {};
+   any.sin_family = AF_INET;
+   CHECK(index != 0 && own >= 0 && all >= 0 && sender >= 0 && bind(all, reinterpret_cast<const sockaddr *>(&any), sizeof(any)) == 0);
+   CHECK(fcntl(all, F_SETFL, O_NONBLOCK) == 0 && setsockopt(sender, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on)) == 0);
+   // (Bound to the loopback interface: nothing of this leaves the machine.)
+#ifdef __APPLE__
+   CHECK(setsockopt(sender, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index)) == 0 && setsockopt(all, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index)) == 0);
+   const bool confined = true;
+#else
+   const bool confined = setsockopt(sender, SOL_SOCKET, SO_BINDTODEVICE, loopbackName, socklen_t(strlen(loopbackName) + 1)) == 0
+    && setsockopt(all, SOL_SOCKET, SO_BINDTODEVICE, loopbackName, socklen_t(strlen(loopbackName) + 1)) == 0;
+#endif
+   CHECK(NativeSocket::showDestinations(all));
+   sockaddr_in toUs = boundTo(all), toAll = toUs;
+   toUs.sin_addr.s_addr = htonl(LOOPBACK);
+   toAll.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+   const auto send1 = [&](const sockaddr_in &to, unsigned char byte) {
+    return sendto(sender, &byte, 1, 0, reinterpret_cast<const sockaddr *>(&to), sizeof(to)) == 1;
+   };
+   pollfd wait = { all, POLLIN, 0 };
+   CHECK(send1(toUs, 1) && poll(&wait, 1, 5000) == 1);
+   NativeSocket::Arrival arrival;
+   CHECK(NativeSocket::nextArrival(all, arrival) && arrival.destination == LOOPBACK && arrival.interface == index);
+   CHECK(NativeSocket::receiveFirst(own, all, buffer, sizeof(buffer), &from) == -1 && (errno == EAGAIN || errno == EWOULDBLOCK));
+   CHECK(!NativeSocket::nextArrival(all, arrival)); // (it is gone)
+   CHECK(send1(toUs, 2) && send1(boundTo(own), 3) && poll(&wait, 1, 5000) == 1);
+   for (int i = 0; i < 200 && !NativeSocket::nextArrival(own, arrival); ++i)
+    usleep(5000);
+   CHECK(NativeSocket::receiveFirst(own, all, buffer, sizeof(buffer), &from) == 1 && buffer[0] == 3);
+   const bool heard = confined && send1(toAll, 4);
+   const bool came = heard && poll(&wait, 1, 1000) == 1 && NativeSocket::nextArrival(all, arrival) && arrival.destination == INADDR_BROADCAST;
+#ifdef __linux__
+   CHECK(came || !confined); // (Darwin may refuse to send one there, or send a subnet's in its place)
+#endif
+   if (came)
+   {
+    CHECK(arrival.interface == index);
+    CHECK(send1(toUs, 5) && send1(toAll, 6));
+    usleep(50000);
+    CHECK(NativeSocket::receiveFirst(own, all, buffer, sizeof(buffer), &from) == 1 && buffer[0] == 4);
+    CHECK(NativeSocket::receiveFirst(own, all, buffer, sizeof(buffer), &from) == 1 && buffer[0] == 6);
+    CHECK(NativeSocket::receiveFirst(own, all, buffer, sizeof(buffer), &from) == -1);
+    printf("udp_loopback: the receiver's filter: broadcasts on %s taken, 127.0.0.1's dropped\n", loopbackName);
+   }
+   else
+    printf("udp_loopback: no broadcast on %s here: the receiver's filter checked with 127.0.0.1's datagrams only\n", loopbackName);
+   close(own);
+   close(all);
+   close(sender);
+  }
 
   // A pending error of the second socket (batch 51c): an ICMP port
   // unreachable on a connected UDP socket is ECONNREFUSED, which looking at

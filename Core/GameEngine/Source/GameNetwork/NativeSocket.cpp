@@ -8,6 +8,9 @@
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#ifdef __APPLE__
+#include <net/if_dl.h>
+#endif
 #include <netinet/in.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -78,9 +81,88 @@ void stampArrivals(int fd)
 #endif
 }
 
-/// When the next datagram of FD came, in nanoseconds (0: unknown); -1: there is none, or an error (errno).
-int64_t nextArrival(int fd)
+/// The interface FD was bound to (0: none), so that a receiver's filter needs no memory of its own.
+unsigned boundInterface(int fd)
 {
+	unsigned index = 0;
+	socklen_t length = sizeof(index);
+#if defined(IP_BOUND_IF)
+	if (getsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, &length) != 0)
+		return 0;
+#elif defined(SO_BINDTOIFINDEX)
+	if (getsockopt(fd, SOL_SOCKET, SO_BINDTOIFINDEX, &index, &length) != 0)
+		return 0;
+#else
+	(void)length;
+	(void)fd;
+#endif
+	return index;
+}
+
+/// Whether showDestinations was asked of FD.
+bool showsDestinations(int fd)
+{
+	int on = 0;
+	socklen_t length = sizeof(on);
+#if defined(IP_RECVDSTADDR)
+	return getsockopt(fd, IPPROTO_IP, IP_RECVDSTADDR, &on, &length) == 0 && on != 0;
+#elif defined(IP_PKTINFO)
+	return getsockopt(fd, IPPROTO_IP, IP_PKTINFO, &on, &length) == 0 && on != 0;
+#else
+	(void)length;
+	(void)fd;
+	return on != 0;
+#endif
+}
+
+/// When the next datagram of the broadcast receiver FD came, as nextArrival. One of another interface or not
+/// sent to everybody (a receiver on the wildcard address gets both; batch 53b) is taken off the queue first.
+int64_t nextBroadcast(int fd)
+{
+	Arrival arrival;
+	if (!showsDestinations(fd))
+		return nextArrival(fd, arrival) ? arrival.time : -1;
+	const unsigned wanted = boundInterface(fd);
+	for (int dropped = 0; dropped < 1000; ++dropped)	// (a flood of others' datagrams does not hold the game up)
+	{
+		if (!nextArrival(fd, arrival))
+			return -1;
+		if (isBroadcastFor(wanted, arrival.interface, arrival.destination))
+			return arrival.time;
+		char byte;
+		if (recv(fd, &byte, 1, 0) < 0 && errno != EMSGSIZE)
+			return -1;
+	}
+	errno = EAGAIN;
+	return -1;
+}
+
+} // namespace
+
+bool isBroadcastFor(unsigned wanted, unsigned arrivedOn, uint32_t destination)
+{
+	return destination == INADDR_BROADCAST && (wanted == 0 || arrivedOn == wanted);
+}
+
+bool showDestinations(int fd)
+{
+	const int on = 1;
+#if defined(IP_RECVDSTADDR) && defined(IP_RECVIF)
+	return setsockopt(fd, IPPROTO_IP, IP_RECVDSTADDR, &on, sizeof(on)) == 0
+		&& setsockopt(fd, IPPROTO_IP, IP_RECVIF, &on, sizeof(on)) == 0;
+#elif defined(IP_PKTINFO)
+	return setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &on, sizeof(on)) == 0;
+#else
+	(void)on;
+	(void)fd;
+	errno = ENOPROTOOPT;
+	return false;
+#endif
+}
+
+bool nextArrival(int fd, Arrival &arrival)
+{
+	arrival = Arrival();
 	char byte = 0;
 	alignas(cmsghdr) char control[256];
 	iovec part = { &byte, 1 };
@@ -101,10 +183,38 @@ int64_t nextArrival(int fd)
 			getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length);
 		errno = error;
 #endif
-		return -1;
+		return false;
 	}
 	for (cmsghdr *c = CMSG_FIRSTHDR(&message); c; c = CMSG_NXTHDR(&message, c))
 	{
+		if (c->cmsg_level == IPPROTO_IP)
+		{
+#if defined(IP_RECVDSTADDR) && defined(IP_RECVIF)
+			if (c->cmsg_type == IP_RECVDSTADDR)
+			{
+				in_addr to = {};
+				memcpy(&to, CMSG_DATA(c), sizeof(to));
+				arrival.destination = ntohl(to.s_addr);
+			}
+			else if (c->cmsg_type == IP_RECVIF)
+			{
+				// (A sockaddr_dl, cut to what its lengths say: the index lies in its first bytes.)
+				unsigned short index = 0;
+				static_assert(sizeof(index) == sizeof(sockaddr_dl::sdl_index), "sdl_index");
+				memcpy(&index, CMSG_DATA(c) + offsetof(sockaddr_dl, sdl_index), sizeof(index));
+				arrival.interface = index;
+			}
+#elif defined(IP_PKTINFO)
+			if (c->cmsg_type == IP_PKTINFO)
+			{
+				in_pktinfo info = {};
+				memcpy(&info, CMSG_DATA(c), sizeof(info));
+				arrival.destination = ntohl(info.ipi_addr.s_addr);
+				arrival.interface = unsigned(info.ipi_ifindex);
+			}
+#endif
+			continue;
+		}
 		if (c->cmsg_level != SOL_SOCKET)
 			continue;
 #ifdef SO_TIMESTAMPNS
@@ -112,21 +222,19 @@ int64_t nextArrival(int fd)
 		{
 			timespec t = {};
 			memcpy(&t, CMSG_DATA(c), sizeof(t));
-			return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+			arrival.time = int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
 		}
 #else
 		if (c->cmsg_type == SCM_TIMESTAMP)
 		{
 			timeval t = {};
 			memcpy(&t, CMSG_DATA(c), sizeof(t));
-			return int64_t(t.tv_sec) * 1000000000 + int64_t(t.tv_usec) * 1000;
+			arrival.time = int64_t(t.tv_sec) * 1000000000 + int64_t(t.tv_usec) * 1000;
 		}
 #endif
 	}
-	return 0;
+	return true;
 }
-
-} // namespace
 
 bool broadcastFirst(int64_t toUs, int64_t toAll)
 {
@@ -158,10 +266,11 @@ int receiveFirst(int own, int broadcast, void *data, size_t size, sockaddr_in *f
 {
 	if (broadcast < 0)
 		return receive(own, data, size, from);
-	const int64_t toUs = nextArrival(own);
+	Arrival first;
+	const int64_t toUs = nextArrival(own, first) ? first.time : -1;
 	if (toUs < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
 		return -1;	// (an error of the socket, which the look has taken from it)
-	const int64_t toAll = nextArrival(broadcast);
+	const int64_t toAll = nextBroadcast(broadcast);	// (a datagram left on the queue is one for the game)
 	if (toAll < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
 		return -1;	// (the same, of the broadcast socket: now, as one WinSock socket would report it, the own datagram left queued; batch 51c)
 	return receive(broadcastFirst(toUs, toAll) ? broadcast : own, data, size, from);
@@ -210,22 +319,27 @@ int openBroadcastReceiver(int own, uint32_t ip, uint16_t port)
 #else
 	// (BSD and macOS: a socket on the wildcard address beside the one on the
 	// specific address, which keeps what is sent to it; 255.255.255.255 is no
-	// address to bind to there. Untested on a network with two machines.)
+	// address to bind to there. Untested on a network with two machines.
+	// The wildcard address also gets what is sent to the machine's other
+	// addresses, and IP_BOUND_IF, SO_BINDTODEVICE's role (batch 53), is only
+	// known to restrict what is sent: each datagram's own destination and
+	// interface are asked for and receiveFirst drops the others (batch 53b).
+	// Without an answer to any of these the socket would hear other networks'
+	// games: no receiver then.)
+	bool bound = showDestinations(fd);
 #ifdef SO_REUSEPORT
-	setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
+	bound = bound && setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) == 0;
 #endif
-#ifdef IP_BOUND_IF
-	// macOS (batch 53): only the chosen address's network, SO_BINDTODEVICE's role.
 	const std::string device = interfaceOf(ip);
 	const unsigned index = device.empty() ? 0 : if_nametoindex(device.c_str());
+#ifdef IP_BOUND_IF
 	if (index != 0)
-		setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index));
+		bound = bound && setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, sizeof(index)) == 0;
 #else
-	(void)interfaceOf;
-	(void)ip;
+	(void)index;
 #endif
 	at.sin_addr.s_addr = htonl(INADDR_ANY);
-	const bool bound = bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
+	bound = bound && bind(fd, reinterpret_cast<const sockaddr *>(&at), sizeof(at)) == 0;
 #endif
 	const int flags = fcntl(fd, F_GETFL, 0);
 	if (!bound || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)

@@ -504,6 +504,17 @@ Int nativeLANJoinDenied(const LANMessage *deny, UnsignedInt senderIP)
 	return NATIVE_LAN_DENY_RETRY;
 }
 
+Bool nativeLANJoinAnswered(const LANMessage *accept, UnsignedInt senderIP)
+{
+	// (Which of this join's requests it answers does not matter: a host whose accept comes late, after a
+	// refusal counted twice moved this client on to the next pair, has still let it in.)
+	if (s_requested && senderIP == s_request.GameToJoin.gameIP && accept->GameJoined.gameIP == s_request.GameToJoin.gameIP)
+		return TRUE;
+	DEBUG_LOG(("nativeLANJoinAnswered - an accept from %08X of the game of %08X, this join asked %08X: ignored",
+		senderIP, accept->GameJoined.gameIP, s_request.GameToJoin.gameIP));
+	return FALSE;
+}
+
 Int nativeLANJoinTimedOut()
 {
 	const Bool refused = s_requested && s_allRefused;

@@ -1,0 +1,3 @@
+		if (m_pendingAction == ACT_JOIN && nativeLANJoinAnswered(msg, senderIP)) // Are we trying to join? (native shadow, batch 53b: this host, not one whose join was given up)
+		{
+			m_currentGame = LookupGame(LANWireString::read(msg->GameJoined.gameName));

@@ -104,6 +104,11 @@ Int nativeLANJoinDenied(const LANMessage *deny, UnsignedInt senderIP);
 LANMessage *nativeLANRetryMessage();
 UnsignedInt nativeLANRetryAddress();
 
+/// Guest: whether a JOIN_ACCEPT for this client answers its pending join: it comes from the host that was asked,
+/// and names that host's game. An accept of an earlier join that was given up (another host's) does not; an
+/// accept of an earlier request to the same host does (batch 53b).
+Bool nativeLANJoinAnswered(const LANMessage *accept, UnsignedInt senderIP);
+
 /// Guest: the join reached its time limit: why it failed (a LANAPIInterface::ReturnType): RET_CRC_MISMATCH when
 /// it was refused as every build, else RET_TIMEOUT.
 Int nativeLANJoinTimedOut();

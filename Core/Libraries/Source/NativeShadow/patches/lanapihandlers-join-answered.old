@@ -1,0 +1,3 @@
+		if (m_pendingAction == ACT_JOIN) // Are we trying to join?
+		{
+			m_currentGame = LookupGame(LANWireString::read(msg->GameJoined.gameName));

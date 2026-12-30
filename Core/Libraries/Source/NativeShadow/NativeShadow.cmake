@@ -1619,6 +1619,7 @@ rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-crcs)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-admitted)	# batch 52b: what the game is told, by slot, at the admission
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-reply)
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-joined)
+rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-answered)	# batch 53b: a late accept of a join given up is not the next join's answer
 rts_shadow_patch(core_gamenetwork LANAPIhandlers.cpp 1 lanapihandlers-join-retry)
 # Batch 52b: every lobby message zeroed before it is filled. The originals send
 # what the stack held in the bytes their fields leave (strings past their end,

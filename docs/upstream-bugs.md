@@ -104,6 +104,7 @@ Upstream's `AI_POLICY.md` (at `023c9b3ca`) sets the rules:
 | NET-10 | `UDP::GetStatus` never reports a lost address | both | lobby goes deaf | no | not reported |
 | NET-11 | Generals' INI CRC is no longer retail 1.08's (#2143): LAN joins refused both ways | Gen | retail incompatibility | no | not reported |
 | NET-12 | Lobby messages carry uninitialised stack bytes, broadcast | both | information leak | no (a listener on the LAN reads them) | not reported |
+| NET-13 | A join takes any host's `JOIN_ACCEPT`, a late one of an earlier attempt too | both | wrong game entered, failed join | datagram | not reported |
 | LOG-1 | `Locomotor::moveTowardsPositionTreads` reads `relAngle` unset | both | uninitialised read (desync risk) | no | not reported |
 | LOG-2 | `AIAttackState::update` compares a freed Weapon's address | both | allocator-dependent logic | no | not reported |
 | LOG-3 | `Object::onDestroy` reads a freed tunnel | both (cause: Gen) | use after free | no | not reported |
@@ -123,8 +124,8 @@ Upstream's `AI_POLICY.md` (at `023c9b3ca`) sets the rules:
 | OTH-3 | `ThingTemplate` does not initialise `m_assetScale` | both | uninitialised member (mods) | mod data | not reported |
 | OTH-4 | Static init order: `_CPU_Detect_Init` before `StringClass::m_Mutex` | both | formal, benign | no | not reported |
 
-Count: Saves 12, Files/maps 24, Network 12, Logic 7, Interface/UI 6,
-Audio 1, Other 4 (66 entries); "Fixed upstream" 5; "Not listed" 9.
+Count: Saves 12, Files/maps 24, Network 13, Logic 7, Interface/UI 6,
+Audio 1, Other 4 (67 entries); "Fixed upstream" 5; "Not listed" 9.
 
 ---
 
@@ -1293,6 +1294,38 @@ non-ASan trees only.
 - **Severity:** information leak. **Untrusted input:** no; anyone on the
   LAN receives the broadcasts.
 - **Handoff:** batch 52b, "F" (found by the batch 52 review).
+
+### NET-13. A join takes any host's `JOIN_ACCEPT`, a late one of an earlier attempt too
+- **Games / builds:** both (Core), all builds.
+- **Upstream code:** `Core/GameEngine/Source/GameNetwork/LANAPIhandlers.cpp`
+  `LANAPI::handleJoinAccept` 433-481: with a join pending
+  (`m_pendingAction == ACT_JOIN`) the only other check is that the message
+  names this machine as the player (`GameJoined.playerIP == m_localIP`, 435).
+  Neither the sender nor `GameJoined.gameIP` is compared with the game that
+  was asked for; the game is looked up by the name in the message (439), and
+  a name not in the list ends the join with `RET_UNKNOWN` (444) or, in
+  a debug build, stops at the `DEBUG_CRASH` before it. `handleJoinDeny`
+  (483) has the same check only: a late refusal ends the next join.
+- **Symptom:** ask host A for a game, give up (the request times out after
+  `m_actionTimeout`, or the player leaves the list), ask host B. A's
+  answer comes now: with A's game still listed the player enters A's game,
+  while B, which accepts a moment later, holds a slot for a player who never
+  shows; with A's game gone from the list the join to B fails, although
+  B accepts it.
+- **Reproduce:** a host that answers `REQUEST_JOIN` later than the guest's
+  time limit, and a second one. LAN test `builds` does it with written
+  messages ("late accept" cases: A listed, A gone, an accept from B's address
+  for A's game and the other way round).
+- **Suggested fix:** remember the address asked in `RequestGameJoin` /
+  `RequestGameJoinDirectConnect` and ignore an accept (and a refusal) unless
+  `senderIP` and `gameIP` are it.
+- **Native fix:** `lanapihandlers-join-answered` with
+  `nativeLANJoinAnswered` (`NativeLANBuild.cpp`): sender and game address
+  must be the asked host's; an earlier attempt's accept from the same host is
+  still taken. (Refusals: `lanapihandlers-join-retry`, batches 52b and 52c.)
+- **Severity:** wrong state, failed join. **Untrusted input:** datagram (any
+  machine on the LAN can end or redirect a join it sees asked).
+- **Handoff:** batch 53b (found by a review of batch 53).
 
 ---
 

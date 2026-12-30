@@ -1189,7 +1189,7 @@ def builds(test):
     takes retail 1.08's INI CRC from a Windows build. As guest, a host that refuses its CRCs without a native
     host's marker is asked again as each Windows build (Generals: the CD's with this INI CRC, then each with retail
     1.08's), refusals that answer no request in flight are ignored (batch 52c: also each test alone, and a refusal
-    delivered again late), refused as every build alpha says so at the join's time limit (the last answer can
+    delivered again late), an accept that is not from the host it asks is ignored (batch 53b), refused as every build alpha says so at the join's time limit (the last answer can
     still let it in), and alpha tells the game it is native once in. No message alpha sends has anything but zeros
     past its fields."""
     with open(lan_wire.GOLDEN) as f:
@@ -1557,6 +1557,51 @@ def builds(test):
     asked = attempt(lambda n, c: [accept(mk(0x1111, 0x2222, direction=REPLY))], 'a native host')
     check(asked == pairs[:1], 'let in at once (%s)' % ['%08X/%08X' % p for p in asked])
     joined('a native host', False)
+    back()
+    # An accept that is not from the host alpha asks (batch 53b): a join given up (timed out, or refused as every
+    # build) and then let in late by that host, 10.77.0.8. With its game in the list the original code put alpha
+    # into that game; with its game gone, it ended the join of the other host's with an error. And each of the two
+    # tests (the sender, the game's address) alone. The host alpha asks answers 0.7 s after the wrong accept.
+    THERE = '0A4D00080BADF00D'
+    late = dict(lan_wire.read_lan_message(theirs('JOIN_ACCEPT')), name='gone', game=THERE, gameIP=0x0A4D0008)
+    listed = lan_wire.read_lan_message(theirs('GAME_ANNOUNCE'))
+    listed = dict(listed, name='gone', game=THERE, options=listed['options'].replace(b'Hwina,A4D0009', b'Hgone,A4D0008'))
+    here = lan_wire.read_lan_message(theirs('JOIN_ACCEPT'))
+    late, listed = (lan_wire.lan_message(m.pop('type'), **m) for m in (late, listed))
+    for what, list_it, wrong in (
+            ('a late accept from a host whose game is listed', True, (late, '10.77.0.8')),
+            ('a late accept from a host whose game is gone', False, (late, '10.77.0.8')),
+            ('an accept of this game from another address', False, (accept(), '10.77.0.8')),
+            ('an accept from the host for another game', True, (lan_wire.lan_message('JOIN_ACCEPT', **{
+                k: v for k, v in dict(here, game=THERE, gameIP=0x0A4D0008).items() if k != 'type'}), THEM))):
+        steps = []
+
+        def extra(now, seen, answers):
+            if not answers:
+                return
+            if not steps:
+                if list_it:
+                    say(listed, '10.77.0.8')
+                    check(soon(lambda: len(a.games_seen()) == 2, 3), '%s: both games are in the list (%s)' % (what, a.games_seen()))
+                say(*wrong)
+                steps.append(time.monotonic())
+            elif len(steps) == 1 and now >= steps[0] + 0.7:
+                check(a.top_now() == 'Menus/LanLobbyMenu.wnd'.lower() and a.state()['box'] is None,
+                      '%s: alpha still waits for the host it asked (%s, %s)' % (what, a.top_now(), a.state()['box']))
+                say(accept())
+                steps.append(now)
+        asked = attempt(lambda n, c: [], what, extra=extra)
+        check(asked == pairs[:1] and len(steps) == 2, '%s: ignored (%s)' % (what, ['%08X/%08X' % p for p in asked]))
+        joined(what, True)      # (told in the game of the host it asked: 'other')
+        back()
+        if list_it:
+            say(lan_wire.lan_message('REQUEST_GAME_LEAVE', name='gone', game=THERE), '10.77.0.8')
+            check(soon(lambda: len(a.games_seen()) < 2, 10), '%s: the other game is gone from the list (%s)' % (what, a.games_seen()))
+    # An accept from the host alpha asks always counts, whichever of its requests it answers: here right behind a
+    # refusal of the same request, before alpha has asked again.
+    asked = attempt(lambda n, c: [deny(), accept()] if n == 0 else [], 'the host\'s accept behind its refusal')
+    check(asked in (pairs[:1], pairs[:2]), 'the host\'s accept behind its refusal: alpha is let in (%s)' % ['%08X/%08X' % p for p in asked])
+    joined('the host\'s accept behind its refusal', True)
     back()
     # A host that lets in what it is sent (Zero Hour's compares no CRC) and has no marker: alpha tells the game,
     # and again when someone joins after it.

@@ -5637,7 +5637,7 @@ tests with libc++; GameSpy's `gsdebug.c` in debug builds (`cmake/gamespy.cmake`)
 2. `base64.cpp` asked `#ifdef BIG_ENDIAN`, which the C libraries define as a
    value on every machine: it encoded as on a big-endian one. By reading
    glibc's headers the same on Linux; only WWLib's `ini.cpp` uses it. New
-   check in `native_wwlib_64bit` (**to be run on Linux**).
+   check in `native_wwlib_64bit` (passes on Linux: I).
 3. Generals' `GameStateMap` destructor used `TheGameState` after it was
    deleted (Zero Hour's was fixed in an early batch); found by Apple's
    UBSan. Why the Linux Clang tree never reported it was not looked into.
@@ -5709,17 +5709,46 @@ setup). Nobody listened to the sound or played by hand.
 **G. LAN with the Linux machine:** planned, not run:
 `docs/lan-mac-linux-test.md`.
 
-**H. To check on Linux** (nothing of this batch was built there)
-- The matrices, among them: `native_wwlib_64bit` (base64, C2),
-  `native_render_backend_gl` (compares all images now instead of stopping at
-  the first bad one, and prints more), `native_udp_loopback`,
-  `native_fatal_signal`, `native_save_file`, `native_client_launcher`,
-  `native_shadow_sources`, `native_shadow_vc6_sites`, the W3D tests (the
-  mouse coordinates go through `windowUnits`, 1:1 there).
-- The Windows text check: shared files touched are `gimex.h`, `base64.cpp`
-  (both `#if` lines only), both `GlobalData.cpp` and Generals'
-  `GameStateMap.cpp` (native branches, line counts kept), and
-  `endian_compat.h`, `wchar_compat.h`, `StdLocalFileSystem.cpp`.
+**H. What was to be checked on Linux**: done, see I. Shared files of the
+Windows build touched: `gimex.h`, `base64.cpp` (both `#if` lines only), both
+`GlobalData.cpp` and Generals' `GameStateMap.cpp` (native branches, line
+counts kept), `endian_compat.h`, `wchar_compat.h`, `StdLocalFileSystem.cpp`.
+
+**I. The same code on Linux x86-64** (2026-12-31, branch
+`t3/macos-arm64-linux-check` from 5b3fab24b; GCC and Clang, glibc, llvmpipe).
+Nothing of the port had to be changed; two test checks were made exact again.
+- Windows text (`windows_epp_upstream.py pair`, fresh MinGW i686 trees of
+  5b3fab24b and of a `git archive` of 20b090624): release 2014 of 2014 the
+  same; debug 2012 the same and Path.cpp in both games by `__LINE__` (656 vs
+  655), as before.
+- `ctest_matrix.sh -j 4`, 0 skips in every tree, the counts of 52c: -O2 with
+  `--long` 324 of 324 (100 min); the default tree 112 of 112 (4 min); Clang
+  ASan/UBSan 299 of 299 (88 min). No test was added by batch 53: its new
+  checks (base64, `raised-segv`) are in existing tests, and the tests it does
+  not register are left out on macOS only.
+- The Linux tests are as strict as before, by three comparisons with
+  fcf5c26d5: (1) the generated `CTestTestfile.cmake` of the three trees (each
+  test's command, timeout, environment, skip code and failure pattern): one
+  line differs, the first fix below. (2) The preprocessed text of the 2476
+  units of the Clang tree (`windows_epp_upstream.py pair` on two Linux trees):
+  2181 the same, 247 Windows-only ones that preprocess in neither tree, 48
+  differ (18 of 8 port files, the rest tests), each read: `windowUnits`
+  divides by a density that is 1 on SDL's offscreen driver, the
+  `macosTestWindows` branch is constant false, no tolerance, sandbox or skip
+  changed. (3) The scripts' diffs, read: macOS's cases stand behind `uname`.
+  `render_backend_gl` is stricter (every image compared after a bad one).
+  Apple's tolerances go by the renderer's name: Mesa on an Apple machine under
+  Linux would get them too, with `--any-driver` only (llvmpipe otherwise).
+- Fixed (tests only): `native_d3d8_shim_inject_fresh_skip`'s pattern let any
+  text stand after "no /proc/self/exe,": now each platform's own message;
+  `raised-segv` checked only "si_code " on Linux too: now the whole line
+  (-6, SI_TKILL, raised by the process itself), macOS keeps the prefix.
+- What of the port changed on Linux: the base64 packet order (C2; it encodes
+  RFC 4648's text now, "Many" as TWFueQ==), and Generals' `GameStateMap`
+  destructor without the deleted `TheGameState` (C3). The rest compiles to
+  the same behaviour.
+- **To be run again on a Mac** (for the two test changes, not built there):
+  `native_d3d8_shim_inject_fresh_skip` and `native_fatal_signal`.
 
 **Not done, not shown**
 - LAN: the tests need Linux's network namespaces and skip; no two native
@@ -6183,7 +6212,8 @@ to upstream, never run on hosted CI.
   read as VC6 reads them, past the end of the file, kept compact (51c-51e).
 
 **macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; branch
-`t3/macos-arm64-port`, not yet built on Linux again)
+`t3/macos-arm64-port`; the Linux trees and the Windows text checked again
+after it, "Batch 53", I)
 - Both engines, both clients and the test suite build and run; the 16
   Windows replays give VC6's CRCs at all 7849 checks, on Apple's libm and
   real arm64 hardware. The clients draw through Apple's OpenGL 4.1 (the
@@ -6330,7 +6360,7 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
   `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
   Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
-  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 52c's tip: -O2
+  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 52c's and 53's tips: -O2
   `--long` 324 tests, ASan 299, default 112. Assertion counts
   (`--allow-assertion`) are checked only in builds with assertions (ASan,
   default), so run a changed retail test in the ASan tree too. Give a

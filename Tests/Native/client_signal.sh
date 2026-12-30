@@ -71,6 +71,7 @@ if [ "$(uname)" = Darwin ]; then
 	stack-thread) sig=10 code='si_code [12] (BUS_ADR\(ALN\|ERR\)) at address 0x' ;;
 	exit=*) ;;
 	6) code='si_code 0, raised by the process itself' ;;
+	11) code='si_code 2 (SEGV_ACCERR) at address 0x0,' ;;	# (a fault's code for a raised one)
 	*) code=$nosender ;;
 	esac
 fi

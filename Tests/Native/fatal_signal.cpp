@@ -254,6 +254,8 @@ void waitByte(int fd)
 	w3dnative::installFatalSignalHandlers("probe", s_marker.c_str(), kWatchdog);
 	if (mode == "abort" || mode == "pipe-closed" || mode == "pipe-full" || mode == "pipe-race")
 		raise(SIGABRT);
+	else if (mode == "raised-segv")
+		raise(SIGSEGV);
 	else if (mode == "segv" || mode == "refault")
 		*s_null = 1;
 	else if (mode == "fpe")
@@ -627,6 +629,8 @@ int main(int argc, char **argv)
 	std::printf("(malloc-held: not under AddressSanitizer, whose allocator is not the C library's)\n");
 #endif
 #if !defined(SANITIZED)
+	// (Batch 53) Darwin gives a raised one a fault's code; the process ends all the same.
+	reported("raised-segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code ");
 #if defined(__APPLE__)
 	// The page at 0 is mapped without access (__PAGEZERO): SEGV_ACCERR.
 	reported("segv", SIGSEGV, "probe: fatal signal 11 (SIGSEGV), si_code 2 (SEGV_ACCERR) at address 0x0,");

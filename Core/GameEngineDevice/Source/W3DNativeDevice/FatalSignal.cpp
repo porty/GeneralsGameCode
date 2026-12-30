@@ -396,6 +396,11 @@ bool refaults(int sig, const siginfo_t *info)
 {
 	if (!kernelFault(sig, info))
 		return false;
+#if defined(__APPLE__)
+	// (Batch 53) Darwin gives a raised SIGSEGV a fault's code too (2, address
+	// 0): returning carried on after a reported signal. Always raised again.
+	return false;
+#endif
 	if (sig != SIGTRAP)
 		return true;
 #if defined(__aarch64__)

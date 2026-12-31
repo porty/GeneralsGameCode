@@ -12,7 +12,8 @@ directory, so the owner's saves are neither read nor written.
 
 starts one client on ADDRESS with the network closed (this Mac's own addresses
 only: the lobby's broadcasts are refused before they are sent), goes to the LAN
-lobby, and checks its sockets, its address and its clean end.
+lobby, and checks its sockets, its address and its clean end; then that a second
+one, killed, leaves no process.
 """
 import os
 import signal
@@ -22,8 +23,20 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+class _Client(subprocess.Popen):
+    """kill() ends all that was started for the client, not the outermost process alone: its process group (nothing
+    below it makes another)."""
+
+    def kill(self):
+        if self.poll() is None:     # (not yet waited for: the number is still this group's)
+            try:
+                os.killpg(self.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 def start_client_macos(game, exe, root, user_data, fd, log, network=True, env=None, frames=30):
-    """The client as a Popen, the leader of a process group of its own (kill_client_macos).
+    """The client as a Popen whose kill() ends it and all that was started for it.
 
     GAME      'zh' or 'generals'; the install is ~/Games' (retail_guard.sh), or RTS_RETAIL_ZH_DIR's / RTS_RETAIL_GENERALS_DIR's
     EXE       native_w3d_engine or native_w3d_engine_generals
@@ -31,7 +44,7 @@ def start_client_macos(game, exe, root, user_data, fd, log, network=True, env=No
     USER_DATA a folder copied as the user's data before the run, or None. Its Options.ini has to hold
               "IPAddress = A.B.C.D": without it the game takes the lowest address, which may be a VPN's
     FD        the client's end of a socket pair (commands and answers); the caller closes its copy afterwards
-    LOG       the path of the client's output
+    LOG       the client's output: an open file
     NETWORK   False: this Mac's own addresses only (a dry run)
     ENV       further variables
     """
@@ -52,20 +65,8 @@ def start_client_macos(game, exe, root, user_data, fd, log, network=True, env=No
     if network:
         command.append('--network')
     command += [root, '/bin/sh', os.path.join(HERE, 'retail.sh'), game, os.path.abspath(exe), root, 'init', '--frames', str(frames)]
-    with open(log, 'wb') as out:
-        return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=e, cwd=root,
-                                pass_fds=[fd], start_new_session=True)
-
-
-def kill_client_macos(process):
-    """The client and all that start_client_macos started for it ended at once: its process group (nothing below it
-    makes another)."""
-    if process.poll() is None:      # (not yet waited for: the number is still this group's)
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    process.wait()
+    return _Client(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=e, cwd=root,
+                   pass_fds=[fd], start_new_session=True)
 
 
 def user_data_with_address(folder, address):
@@ -89,11 +90,13 @@ def _check(game, exe, root, address):
             self.seen, self.buffer = [], b''
             self.socket, theirs = socket.socketpair()
             data = user_data_with_address(os.path.join(out, 'user'), address)
-            self.process = start_client_macos(game, exe, out, data, theirs.fileno(), self.log, network=False)
+            with open(self.log, 'wb') as log:
+                self.process = start_client_macos(game, exe, out, data, theirs.fileno(), log, network=False)
             theirs.close()
 
         def kill(self):
-            kill_client_macos(self.process)
+            self.process.kill()
+            self.process.wait()
 
     os.makedirs(root, exist_ok=True)
     out = tempfile.mkdtemp(prefix='mac-', dir=root)
@@ -116,6 +119,13 @@ def _check(game, exe, root, address):
         p.at('Menus/LanLobbyMenu.wnd')
         status = p.done()
         lan_test.check(status == 0, 'it ends cleanly (%s)' % (status if status == 0 else p.tail()))
+        p = Mac(tempfile.mkdtemp(prefix='killed-', dir=out))
+        lan_test.Client.ready(p)
+        def group():
+            return subprocess.run(['/usr/bin/pgrep', '-g', str(p.process.pid)], stdout=subprocess.PIPE, text=True).stdout.split()
+        before = group()
+        p.kill()
+        lan_test.check(len(before) > 1 and lan_test.soon(lambda: not group(), 5), 'killed, it leaves none of its %d processes' % len(before))
     except lan_test.LanError as error:
         lan_test.check(False, str(error))
     finally:

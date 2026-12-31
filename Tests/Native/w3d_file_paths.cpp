@@ -64,7 +64,12 @@ int main()
 	const size_t kDeep = 330;
 	std::string deep = fixture.root();
 	for (int i = 0; deep.size() + 2 < kDeep; ++i)
-		deep += "/" + std::string(std::min<size_t>(59, kDeep - deep.size() - 2), char('a' + i)) + std::to_string(i % 10);
+	{
+		const size_t left = kDeep - deep.size() - 2;
+		// (A folder takes 3 characters or more: not 1 or 2 left over, which would end it short of kDeep.)
+		const size_t letters = left > 59 && left - 59 < 3 ? 56 : std::min<size_t>(59, left);
+		deep += "/" + std::string(letters, char('a' + i)) + std::to_string(i % 10);
+	}
 	std::error_code ec;
 	std::filesystem::create_directories(deep, ec);
 	setenv("XDG_DATA_HOME", deep.c_str(), 1);

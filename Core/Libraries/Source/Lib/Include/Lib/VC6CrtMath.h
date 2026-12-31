@@ -307,23 +307,28 @@ inline double pow(double x, double y)
 // result in the register: the double, not its float (batch 54; the callers are
 // StructureToppleUpdate::doToppleDoneStuff and BridgeBehavior::createScaffolding,
 // all others store it). The two games' texts bring the vector to unit length
-// each in its own way.
-template <class Coord> inline double toAngleUnrounded(const Coord &v)
+// each in its own way: Generals by the length's reciprocal.
+template <bool Generals, class Coord> inline double toAngleUnroundedOf(const Coord &v)
 {
 	const float length = sqrtf(v.x * v.x + v.y * v.y);
 	if (length == 0.0f)
 		return 0.0;
-#if RTS_GENERALS
-	float c = v.x * (1.0f / length);
-#else
-	float c = v.x / length;
-#endif
+	float c = Generals ? v.x * (1.0f / length) : v.x / length;
 	if (c < -1.0f)
 		c = -1.0f;
 	else if (c > 1.0f)
 		c = 1.0f;
 	const double angle = acos((double)c);
 	return v.y < 0.0f ? -angle : angle;
+}
+
+template <class Coord> inline double toAngleUnrounded(const Coord &v)
+{
+#if RTS_GENERALS
+	return toAngleUnroundedOf<true>(v);
+#else
+	return toAngleUnroundedOf<false>(v);
+#endif
 }
 
 // The same angle and a float added, as the x87 at 24 bits adds them.

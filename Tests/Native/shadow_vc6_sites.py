@@ -758,6 +758,10 @@ SITES += [
     near('bridge-scaffold-angle', '/GameLogicObjectBehavior/BridgeBehavior.cpp', 'Real leftAngle = angleV.toAngle();', 0, 1, 2, 1,
          'Coord2D angleV; angleV.x = in[0]; angleV.y = in[1]; const Real leftAngle = angleV.toAngle(); (void)leftAngle;', 'out[0] = rightAngle;',
          'in[0] = uni(-300.0f, 300.0f); in[1] = uni(-300.0f, 300.0f);'),
+    # Generals' toAngle (the shadows of both games are compiled as Zero Hour's here): by the length's reciprocal.
+    dict(name='toangle-generals', direct=('r = (float)rts_vc6_trig::plus({ rts_vc6_crt::toAngleUnroundedOf<true>(v), 0.0 }, 6.2831855f);',
+         'r = (float)rts_vc6_trig::plus({ rts_vc6_crt::toAngleUnroundedOf<false>(v), 0.0 }, 6.2831855f);'), games=['core'], ins=2, outs=1,
+         body=body('Coord2D v; v.x = in[0]; v.y = in[1]; float r;', 'out[0] = r;'), gen='in[0] = uni(-300.0f, 300.0f); in[1] = uni(-300.0f, 300.0f);'),
     near('physics-angles-unrounded', OU + 'PhysicsUpdate.cpp', 'xfrm.In_Place_Pre_Rotate_X( -roll );', 0, 2, 3, 9,
          'Real yaw = in[0], pitch = in[1], roll = in[2]; Matrix3D xfrm(1); xfrm.In_Place_Pre_Rotate_X( -roll );', 'for (int i = 0; i < 9; ++i) out[i] = xfrm[i / 3][i %% 3];',
          'in[0] = uni(-3.1415927f, 3.1415927f); in[1] = uni(-1.5f, 1.5f); in[2] = uni(-3.1415927f, 3.1415927f);', same_outs=[6]),

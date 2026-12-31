@@ -16,7 +16,10 @@ PHASES, separated by commas, in the lobby, one after another:
                      frame frames= (18000: 10 minutes), then the guest leaves
                      by the menu (leave=host: the host)
     ai-SIDE          the same with a computer player on each side's team
-                     (aiframes=)
+                     (aiframes=, aimap=, ai=2..4: easy to brutal). The bots alone
+                     spend all their money on sites they never finish: here they
+                     give an order each botevery=60 logic frames, and the
+                     computer players fight
     regame-SIDE      the guest leaves the setup screen, SIDE closes its game and
                      opens another at once, the guest joins that one; both leave
     map-SIDE         SIDE hosts a user map the other lacks (mapframes=1500)
@@ -260,7 +263,7 @@ class Half:
             me.pick('ComboBoxTeam%d' % mine, mine)
             if hosting:
                 for i in (2, 3):
-                    me.pick('ComboBoxPlayer%d' % i, self.option('ai', lan_test.EASY))
+                    me.pick('ComboBoxPlayer%d' % i, self.option('ai', lan_test.MEDIUM))
                     me.pick('ComboBoxTeam%d' % i, i - 2)
         # Whoever is done says so; the guest accepts once the host has nothing left to change.
         def seen(mark):
@@ -288,10 +291,10 @@ class Half:
         me.do('delay', 5)
         note('%s: the match begins (%s)' % (self.side, [(p['name'], p['side']) for p in me.do('players')]))
 
-    def play(self, tag, frames, leaves):
-        """To logic frame FRAMES, a line in the log every 30 s, one chat line each; then LEAVES leaves by the menu."""
+    def play(self, tag, frames, leaves, every=10):
+        """The bot gives an order each EVERY logic frames. To logic frame FRAMES, a line in the log every 30 s, one chat line each; then LEAVES leaves by the menu."""
         me = self.me
-        me.do('bot', {'linux': 11, 'macos': 12}[self.side] + 100 * self.games, 10)
+        me.do('bot', {'linux': 11, 'macos': 12}[self.side] + 100 * self.games, every)
         chatted, told, pictured, last, since = False, 0.0, 0, 0, time.monotonic()
         stalled = 0.0
         while True:
@@ -375,9 +378,11 @@ class Half:
 
     def ai(self, host):
         tag = 'ai-' + host
-        self.set_up(host, tag, map_name=self.options.get('aimap', ''), ai=True)
+        if host == self.side:
+            note('%s: official maps for four: %s' % (self.side, sorted(m['path'].split('/')[-1] for m in self.me.do('maps') if m['official'] and m['multi'] and m['players'] == 4)))
+        self.set_up(host, tag, map_name=self.option('aimap', {'macos': 'tournament tundra', 'linux': 'lone eagle'}[host]), ai=True)
         self.start(host)
-        self.play(tag, self.option('aiframes', 9000), 'macos' if host == 'linux' else 'linux')
+        self.play(tag, self.option('aiframes', 18000), 'macos' if host == 'linux' else 'linux', self.option('botevery', 60))
 
     def regame(self, host):
         me, hosting = self.me, host == self.side

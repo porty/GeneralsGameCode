@@ -5766,7 +5766,7 @@ Nothing of the port had to be changed; two test checks were made exact again.
 
 Branch `t3/fix-53-reviews` from `t3/macos-arm64-port` at 5b3fab24b, rebased
 on `t3/macos-arm64-linux-check` (batch 53 on Linux) at 077d91248.
-Done on Linux x86-64; **nothing of it has run on a Mac yet** (I below).
+Done on Linux x86-64; run on the Mac afterwards (J below).
 
 **A. One sine, cosine and arc tangent on every platform** (high). Batch 53's
 replays agreed on the Mac although the simulation called the system's libm:
@@ -5915,7 +5915,7 @@ next overwrites them); a difference shows that the sides differ, not why.
   "the first refusal again 280 ms after the first refusal" (a matter of 60 ms);
   not looked into.
 
-**I. To rerun on the Mac** (nothing above ran there; `native_vc6_trig` is the
+**I. To rerun on the Mac** (done: J; `native_vc6_trig` is the
 first to look at: the same hash, or the match with Linux is off):
 
     cmake --preset macos-arm64-release
@@ -5930,6 +5930,60 @@ with the narrowed A1R5G5B5 tolerance (its bound comes from the software device, 
 from a Mac: if `render_backend_gl` prints pixels beyond it, look there first)
 and the loops of D that ran zero times before. Then the ASan tree
 (`macos-arm64-asan`), and the LAN plan (E).
+
+**J. Batch 53b on the Mac** (2026-12-31, branch `t3/macos-check-53b` from
+47fcffad4; the M3 Pro of batch 53, macOS 15.8, Apple Clang 17). I's list, run.
+- *The bits are Linux's*: `native_vc6_trig` 0892457f177c19a4 of 2261062 values
+  (-O2, -O0, -O3, and all three under ASan), `_callers` c5777494d0dbcfbb.
+  `native_no_host_trig`: the list's objects only (`__sincosf_stret` among theirs).
+- *-O2*, `ctest_matrix.sh -j 4 --long` (sandboxed): 332 tests, **282 passed, 50
+  skipped, 0 failed** (42 min). The 16 Windows replays: VC6's pins at all 7849
+  checks. The installs' listings equal before and after. Skipped: 32 LAN
+  (network namespaces), 13 display-mode and `native_display_window_offscreen`
+  (SDL's offscreen driver has no OpenGL there), `native_headless_isolation` and
+  `native_x87_compare_replay_script` (bubblewrap), `native_render_backend_d3d8_values`
+  and `native_d3d8_shim_values` (MinGW). The two `display` tests were not run.
+  Both clients link.
+- *ASan and UBSan*: the matrix without `--long`, as on Linux: 307 tests, **261
+  passed, 46 skipped** (the same, without `lan_long`, a long one, and `lan_orders`, not registered there; the
+  two `w3d_file_paths` after their fix, run again alone). The 29 long
+  tests, not in the ASan matrix on Linux, one by one: 15 of the 16 replay tests
+  pass, as do the damaged files', the fuzz, `render_backend_gl` and the
+  compression ones; the two `lan_long` skip.
+  - Not finished: `windows_replay_asan_12-11-35` ("about 3 hours"; cut at 2 h,
+    its 348 checks to frame 34810 equal the pins, no report).
+  - Fail there by design, not on -O2: `saveload_wide` of both games. Every load
+    of the 70 setups that ran has the uninterrupted game's CRCs, no sanitizer report;
+    but the campaigns raise the debug engine's own assertions, which the script
+    judges (48 setups), and an hour is not enough. Nor is it for
+    `saveload_scenarios`: 143 of 283 (Zero Hour) and 121 of 217
+    (Generals, stopped after 40 min) passed until then, none failed.
+- *The probe case* (batch 53's review, `origin/t3/fable-review-53`:
+  `Locomotor::rotateObjAroundLocoPivot`, Generals 15-00-59, the check at frame
+  7210): under the review's interposer that puts every double `atan2` of the
+  system one unit up, the replay now has all 183 pins; the engine makes 0 calls
+  of `atan2`, `sin`, `cos`, `tan`, `atan` and `__sincos_stret` in it (7,077,892 of
+  `atan2` before). And the site does take `VC6Trig.h`'s value: in a private build
+  that call (logic frame 7189) returns bff929e2b84c3a00; one unit more there, and
+  the check at 7210 differs, 24 of 183 in all.
+- *Fixed* (tests only; no engine or Windows text changed):
+  - `native_no_host_trig_self_test` asked for "cosf" where Mach-O has "_cosf".
+  - `no_host_trig.sh`'s `mktemp -d`: Apple's does not look at TMPDIR without a
+    template, so all five failed in the sandbox. `native_retail_guard` now fails
+    on a `mktemp` without one, on every platform.
+  - `render_backend_gl`, A1R5G5B5: D's narrowed bound missed a band of the
+    triangle (up to 35 pixels), whose blend writes its alpha over the clear's:
+    unrounded in Apple's tile memory. Not widened but computed: a pixel may match
+    the software device's image with the alpha's bits kept (41 pixels at most);
+    `testDestAlphaPatch` checks that everywhere.
+  - `w3d_file_paths` ended its folder 1 or 2 characters short at 10 of the possible
+    root lengths, this ASan tree's among them (any platform).
+  - `windows_replay_asan_20_51_02_quarantine`: the expected use-after-free, to the
+    letter, but Apple's UBSan names the same freed object first (its vtable check).
+    `retail_windows_replays.sh` leaves those lines out on macOS only, for the freed
+    region's own address, between the last check and the report.
+- *To run on Linux*: `native_render_backend_gl*`, `native_no_host_trig*`,
+  `native_retail_guard`, `native_w3d_file_paths*`, `native_retail_windows_replays_baseline`.
 
 
 ## What has NOT been verified (be honest about this)
@@ -6381,8 +6435,8 @@ to upstream, never run on hosted CI.
 - Zero Hour maps in Generals (version 4 trigger areas, upstream's #3634):
   read as VC6 reads them, past the end of the file, kept compact (51c-51e).
 
-**macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; batch 53b's
-fixes have not run there yet: "Batch 53b", I)
+**macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; batch 53b
+there: "Batch 53b", J)
 - Both engines, both clients and the test suite build and run; the 16
   Windows replays give VC6's CRCs at all 7849 checks on real arm64 hardware.
   The clients draw through Apple's OpenGL 4.1 (the system's deprecated one),
@@ -6494,7 +6548,7 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   campaign's saves.
 - The client on real hardware: input devices and methods, a sound card,
   other GPUs ("What has NOT been verified").
-- macOS: batch 53b's reruns, the LAN game with a Linux machine, full screen,
+- macOS: the LAN game with a Linux machine, full screen,
   a package ("Batch 53", not done). A real arm64 Linux machine. An Intel CPU's
   `fsin` against `Lib/VC6Trig.h` (`native_vc6_trig` says; only an AMD one was
   measured).

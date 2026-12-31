@@ -464,9 +464,8 @@ if(TARGET rts_d3d8_shim_gl AND RTS_BUILD_SDL3_DEVICE AND RTS_BUILD_ZEROHOUR)
    TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS retail FAIL_REGULAR_EXPRESSION "${rts_retail_fail}")
   # Windows-recorded replays played to their ends by both engines, every logic
   # CRC equal (batch 40; retail_engines_agree.sh): the headless engine is the
-  # same simulation without a renderer. Each replay mismatches its Windows
-  # recording at the first check; the two engines must not part afterwards
-  # either. Zero Hour's 2v2v2 places a structure on uneven ground before
+  # same simulation without a renderer. Neither may leave the recording (batch
+  # 54). Zero Hour's 2v2v2 places a structure on uneven ground before
   # frame 100 and throws a terrorist off a combat bike at frame 5790 (animated
   # debris); Generals' 2v4 places a structure before frame 100. Not in
   # AddressSanitizer builds, as the Windows replay tests (gameengine.cmake).

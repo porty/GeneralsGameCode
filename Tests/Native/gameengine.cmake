@@ -405,12 +405,12 @@ add_test(NAME native_retail_zh_saveload_scenarios
 set_tests_properties(native_retail_zh_saveload_scenarios PROPERTIES
  TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "retail;long" FAIL_REGULAR_EXPRESSION "retail_saveload_wide.sh: FAIL|${rts_saveload_fail}")
 # Replays recorded by Windows (retail VC6 clients, the GeneralsReplays
-# submodule): each played to its end with --continue-after-mismatch, natively
-# not CRC-equal to VC6; checks that real multiplayer games run without crashes
-# or unexpected assertions before the first mismatch, and reports that frame.
+# submodule), each played to its end: every CRC the recorded game sent must be
+# the native one (batch 54: no mismatch is allowed), and no crash or unexpected
+# assertion on the way.
 #
 # In AddressSanitizer builds (batch 51b) each replay is its own test, judged by
-# its CRC lines (the pins, all VC6's) and by sanitizer reports, not by the
+# its CRC lines and by sanitizer reports, not by the
 # debug build's assertions (RTS_WINDOWS_REPLAY_CHECKS_ONLY): any report fails.
 # ASan's quarantine is on (batch 51c), as in every other test, except where
 # the simulation depends on a freed block's address being handed out again,
@@ -489,12 +489,12 @@ else()
  rts_add_asan_replay(zh native_headless_engine golden1 "!Golden Replay #1.rep")
 endif()
 
-# The Windows replay tests' first-mismatch baselines (retail_windows_replays_<game>.txt):
-# with a fake engine and install, a first mismatch earlier than its baseline, or
-# a replay without one, fails (Tests/Native/retail_windows_replays_test.sh).
-add_test(NAME native_retail_windows_replays_baseline
+# How the Windows replay tests judge, with a fake engine and install
+# (Tests/Native/retail_windows_replays_test.sh): a mismatch at any check, a
+# check left out or a sanitizer report other than the expected one fails.
+add_test(NAME native_retail_windows_replays_judges
  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_windows_replays_test.sh ${CMAKE_CURRENT_BINARY_DIR}/retail_windows_replays_test)
-set_tests_properties(native_retail_windows_replays_baseline PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+set_tests_properties(native_retail_windows_replays_judges PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77
  FAIL_REGULAR_EXPRESSION "retail_windows_replays_test: FAIL")
 
 # The CRC word dump and the CRC oracle on 366648.rep's first CRC check
@@ -595,7 +595,8 @@ if(RTS_BUILD_GENERALS)
  # install as shipped, and two variants with the area chunk last
  # (retail_v4_maps.py): a water area that the point read past the end makes,
  # and an area whose head the end of the file cuts. Each played back from a
- # recording made natively whose CRC messages are the VC6 build's (under Wine).
+ # recording made natively whose CRC messages are the VC6 build's (under Wine;
+ # on real Windows it plays them clean too, batch 54).
  add_test(NAME native_retail_generals_v4_maps
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/retail_v4_maps.sh $<TARGET_FILE:native_headless_engine_generals>
    ${CMAKE_CURRENT_BINARY_DIR}/retail_generals_v4_maps ${Python3_EXECUTABLE})

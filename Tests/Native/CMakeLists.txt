@@ -245,11 +245,15 @@ endforeach()
 add_subdirectory(../Memory ${CMAKE_CURRENT_BINARY_DIR}/Memory)
 add_subdirectory(../LZHL ${CMAKE_CURRENT_BINARY_DIR}/LZHL)
 
-# Lib/VC6CrtMath.h (batch 44): the VC6 build's acos, asin and pow (Wine's
-# msvcrt.dll at precision 24) against a probe's records (tools/vc6_crt_probe.c).
+# Lib/VC6CrtMath.h (batches 44 and 54): the VC6 build's acos, asin and pow against
+# what a real Windows gave tools/vc6_crt_probe.c (Data/vc6_crt_windows.txt);
+# _full: of every float.
 add_executable(native_vc6_crt_math_test vc6_crt_math.cpp)
 target_include_directories(native_vc6_crt_math_test PRIVATE ../../Core/Libraries/Source/Lib/Include)
-add_test(NAME native_vc6_crt_math COMMAND native_vc6_crt_math_test)
+add_test(NAME native_vc6_crt_math COMMAND native_vc6_crt_math_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/vc6_crt_windows.txt)
+add_test(NAME native_vc6_crt_math_full COMMAND native_vc6_crt_math_test ${CMAKE_CURRENT_SOURCE_DIR}/Data/vc6_crt_windows.txt --full 4)
+set_tests_properties(native_vc6_crt_math_full PROPERTIES TIMEOUT 7200 PROCESSORS 4 LABELS long)
+set_tests_properties(native_vc6_crt_math native_vc6_crt_math_full PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL|runtime error|AddressSanitizer")
 # The simulation's own sine, cosine and arc tangent (batch 53b): one hash of
 # their results on every platform, compiled as the build compiles and at -O0
 # and -O3, and the engine's functions that must return them.

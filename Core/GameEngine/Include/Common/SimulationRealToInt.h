@@ -23,17 +23,16 @@
 // SSE cvttss2si or a 32-bit x87 fistp gives INT_MIN for NaN and for any value
 // outside Int, arm64's fcvtzs gives 0 for NaN and saturates otherwise.
 //
-// What the retail game does here is not verified. VC6 generates no SSE code and
-// normally compiles a float to int cast as a call to the CRT's _ftol, which
-// converts to 64 bits (fistp qword) and returns the low 32: Wine's msvcrt
-// _ftol (probed under Wine with a MinGW i686 caller) gives 0 for NaN and
-// infinities, the low 32 bits for values inside the 64-bit range (3e9 gives
-// -1294967296) and truncation otherwise. The retail executables could not be
-// inspected (their code is not readable as plain x86 on disk), so the VC6 call
-// site's instruction is inferred, not seen.
+// VC6 generates no SSE code and compiles a float to int cast as a call to the
+// CRT's _ftol, which converts to 64 bits (fistp qword) and returns the low 32:
+// Windows 11's msvcrt.dll (batch 54, tools/vc6_crt_probe.c; Wine's agrees)
+// gives 0 for NaN and infinities, the low 32 bits for values inside the 64-bit
+// range (3e9 gives -1294967296) and truncation otherwise. (The retail
+// executables could not be inspected: their code is not readable as plain x86
+// on disk.)
 //
 // A lockstep simulation needs one result on every CPU; natively this returns
-// _ftol's, the most likely retail behavior, deterministically.
+// _ftol's, deterministically.
 #pragma once
 
 #include "Lib/BaseType.h"

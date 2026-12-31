@@ -2,7 +2,7 @@
 // x87 conversion, low 32 bits): 0 for NaN, infinities and values outside the
 // 64-bit range, the low 32 bits inside it, truncation toward zero
 // (SimulationRealToInt.h). The expected values are what Wine's msvcrt _ftol
-// returned for the same inputs.
+// returned for the same inputs, and Windows 11's (batch 54).
 #include <climits>
 #include <cmath>
 #include <cstdio>

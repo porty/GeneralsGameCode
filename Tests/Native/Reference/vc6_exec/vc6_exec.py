@@ -409,7 +409,7 @@ def _(v, g):  # the matrix's inlined Rotate_Z, Translates and mul (no native sha
     return [Run(0x140, 0x348, dict(esi=OBJ, esp=SP), at(OBJ + 8, *v[:12]) + at(SP + 0x14, *v[12:14]), st=[v[14]], out=words(SP + 0x50, 12))]
 
 
-# Batch 44's (trig-crt-asin has no VC6 code: it is the C runtime's, Wine's here).
+# Batch 44's (trig-crt-asin has no VC6 code: it is the C runtime's: tools/vc6_crt_probe.c).
 
 @site('ini-rgb', 'INI.cpp', '?parseRGBColor@INI', games=('core',))
 def _(v, g):  # the three integers read

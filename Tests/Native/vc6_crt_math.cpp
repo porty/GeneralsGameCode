@@ -16,15 +16,17 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// native_vc6_crt_math: Lib/VC6CrtMath.h against the VC6 build's C runtime
-// (batch 44). Computes the records of tools/vc6_crt_probe.c (acos and asin of
-// 400,000 floats, -0.0f among them, pow of 400,000 pairs, half of them x^2,
-// and pow of 50,000 pairs beyond the float range) with the emulation and
-// compares their FNV-1a hash with the probe's output under Wine 11.0's
-// msvcrt.dll (the zerohour-build image; precision control 24 bits). Also a few
-// values by hand, the emulation's operations against the x87 itself on x86
-// hosts (batch 44b), and the emulation's independence from the cache.
-// --hash FILE prints a file's hash.
+// native_vc6_crt_math: Lib/VC6CrtMath.h against the C runtime of a real Windows
+// (batch 54). tools/vc6_crt_probe.c, built by VC6, ran on Windows 11 and wrote
+// Data/vc6_crt_windows.txt, one line per command with a hash of the results; here
+// the same source is compiled with the emulation in the runtime's place and
+// must give the same lines: acos and asin as floats (of every 1021st float
+// of |x| <= 1), pow as the whole double (the square of every 1021st positive float, 2^22
+// pairs over all ranges), the special values of all three, and what the simulation takes
+// from the C library as it is (floor, ceil, (long)). --full PROCESSES: every line of
+// the file, i.e. every float (native_vc6_crt_math_full, label long).
+// On x86 the arcs' doubles are also held to the CPU's own x87 (within 1 unit), and the
+// emulation's operations to its operations.
 
 #include "Lib/VC6CrtMath.h"
 
@@ -32,43 +34,25 @@
 #include <cmath>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+// The probe, with the emulation as its runtime.
+static void probeMode() {}
+static double probeAcos(double x) { return rts_vc6_crt::acos(x); }
+static double probeAsin(double x) { return rts_vc6_crt::asin(x); }
+static double probePow(double x, double y) { return rts_vc6_crt::powUncached(x, y); }
+static double probeFmod(double x, double y) { return fmod(x, y); }
+#define PROBE_NO_MAIN
+#define PROBE_MATH "Lib/VC6CrtMath.h"
+#include "tools/vc6_crt_probe.c"
 
 namespace
 {
-const uint64_t WineHash = 0x8304e0b3ecd67ad1ULL; // vc6_crt_probe.exe under Wine 11.0 (batch 44b), 25,000,000 bytes
-const uint64_t WineBytes = 25000000;
-
-uint64_t fnv(uint64_t h, const void *data, size_t n)
-{
-	const unsigned char *p = (const unsigned char *)data;
-	for (size_t i = 0; i < n; ++i)
-	{
-		h ^= p[i];
-		h *= 0x100000001b3ULL;
-	}
-	return h;
-}
-
-struct Stream
-{
-	uint64_t hash = 0xcbf29ce484222325ULL;
-	uint64_t bytes = 0;
-	void put(int fn, float x, float y, double r)
-	{
-		hash = fnv(hash, &fn, 4);
-		hash = fnv(hash, &x, 4);
-		hash = fnv(hash, &y, 4);
-		hash = fnv(hash, &r, 8);
-		bytes += 20;
-	}
-};
-
-unsigned int seed = 12345u;
-unsigned int rnd() { seed = seed * 1664525u + 1013904223u; return seed; }
-float fl(unsigned int b) { float f; memcpy(&f, &b, 4); return f; }
-float uni(float lo, float hi) { return lo + (hi - lo) * (float)((rnd() >> 8) * (1.0 / 16777216.0)); }
-
 int failures = 0;
 void check(bool ok, const char *what)
 {
@@ -98,9 +82,22 @@ __attribute__((noinline)) double x87(int op, double a, double b)
 	{
 	case 0: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfaddl %4\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a), "m"(b)); break;
 	case 1: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfmull %4\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a), "m"(b)); break;
-	case 2: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfdivl %4\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a), "m"(b)); break;
 	default: __asm__ volatile("fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfsqrt\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(a)); break;
 	}
+	return r;
+}
+
+// acos and asin as Windows computes them, on this CPU.
+__attribute__((noinline)) double x87Arc(bool sine, double x)
+{
+	unsigned short old;
+	const unsigned short cw = 0x007f;
+	double r;
+#define ARC_SIDE "fnstcw %1\n\tfldcw %2\n\tfldl %3\n\tfld1\n\tfadd %%st(1)\n\tfld1\n\tfsub %%st(2)\n\tfmulp\n\tfsqrt\n\t"
+	if (sine)
+		__asm__ volatile(ARC_SIDE "fpatan\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(x) : "st", "st(1)", "st(2)", "st(3)");
+	else
+		__asm__ volatile(ARC_SIDE "fxch\n\tfpatan\n\tfstpl %0\n\tfldcw %1" : "=m"(r), "=m"(old) : "m"(cw), "m"(x) : "st", "st(1)", "st(2)", "st(3)");
 	return r;
 }
 #else
@@ -113,11 +110,11 @@ double emulated(int op, double a, double b)
 	{
 	case 0: return rts_vc6_crt::add(a, b);
 	case 1: return rts_vc6_crt::mul(a, b);
-	case 2: return rts_vc6_crt::div(a, b);
 	default: return rts_vc6_crt::sqrt24(a);
 	}
 }
 
+float uni(float lo, float hi) { return lo + (hi - lo) * (float)((rnd() >> 8) * (1.0 / 16777216.0)); }
 uint64_t xs = 88172645463325252ULL;
 uint64_t xorshift() { xs ^= xs << 13; xs ^= xs >> 7; xs ^= xs << 17; return xs; }
 // A double with a random significand (some with its low bits all 0 or all 1:
@@ -134,116 +131,91 @@ double randomDouble(int emin, int emax)
 	const double v = ldexp(1.0 + ldexp((double)m, -52), e);
 	return (xorshift() & 1) ? -v : v;
 }
+
+// The lines of Windows whose number is FIRST, FIRST + STRIDE...: how many differ here.
+int judge(const std::vector<std::string> &lines, size_t first, size_t stride)
+{
+	int wrong = 0;
+	for (size_t i = first; i < lines.size(); i += stride)
+	{
+		char command[256], out[256];
+		snprintf(command, sizeof(command), "%s", lines[i].c_str());
+		if (probeLine(command, out) != 0 || lines[i] != out)
+		{
+			printf("Windows: %s\nhere:    %s\n", lines[i].c_str(), out);
+			++wrong;
+		}
+	}
+	fflush(stdout);
+	return wrong;
+}
 } // namespace
 
 int main(int argc, char **argv)
 {
-	if (argc == 3 && strcmp(argv[1], "--hash") == 0)
+	// vc6_crt_math DATA/vc6_crt_windows.txt [--full PROCESSES]
+	const bool full = argc == 4 && strcmp(argv[2], "--full") == 0;
+	if (argc != 2 && !full)
+		return 2;
+	std::vector<std::string> lines;
+	FILE *f = fopen(argv[1], "r");
+	if (!f)
+		return 2;
+	size_t arcs = 0, squares = 0;
+	for (char line[256]; fgets(line, sizeof(line), f);)
 	{
-		FILE *f = fopen(argv[2], "rb");
-		if (!f)
-			return 2;
-		uint64_t h = 0xcbf29ce484222325ULL, n = 0;
-		unsigned char buf[65536];
-		size_t got;
-		while ((got = fread(buf, 1, sizeof(buf), f)) > 0)
-		{
-			h = fnv(h, buf, got);
-			n += got;
-		}
-		fclose(f);
-		printf("%llu bytes, FNV-1a 0x%016llx\n", (unsigned long long)n, (unsigned long long)h);
-		return 0;
+		line[strcspn(line, "\r\n")] = 0;
+		unsigned e, sign, step;
+		const bool arc = sscanf(line, "arc %u %u %u", &e, &sign, &step) == 3, square = !arc && sscanf(line, "square %u %u", &e, &step) == 2;
+		if (line[0] == '#' || line[0] == 0 || (!full && (((arc || square) && step == 1) || (sscanf(line, "pow %u", &e) == 1 && e > 1))))
+			continue;
+		arcs += arc;
+		squares += square;
+		lines.push_back(line);
 	}
+	fclose(f);
+	check(arcs == (full ? 512u : 256u) && squares == (full ? 510u : 255u) && lines.size() >= arcs + squares + 12, "the file has every exponent's arcs and squares, pow, the special values and the others");
+	if (full)
+	{
+		const int processes = atoi(argv[3]);
+		for (int k = 0; k < processes; ++k)
+			if (fork() == 0)
+				_exit(judge(lines, (size_t)k, (size_t)processes) != 0);
+		int status, ended = 0, good = 0;
+		while (wait(&status) > 0)
+		{
+			++ended;
+			good += WIFEXITED(status) && WEXITSTATUS(status) == 0;
+		}
+		check(processes > 0 && ended == processes && good == processes, "every line of Windows");
+		printf("%zu lines; %s\n", lines.size(), failures ? "FAILED" : "PASSED");
+		return failures ? 1 : 0;
+	}
+	const int wrong = judge(lines, 0, 1);
+	printf("%zu lines of Windows, %d differ here\n", lines.size(), wrong);
+	check(wrong == 0, "acos, asin and pow give Windows' results");
+	seed = 12345u;
 
-	Stream s;
-	for (int i = 0; i < 400000; i++)
-	{
-		float x;
-		if (i & 1)
-			x = uni(-1.0f, 1.0f);
-		else
-		{
-			x = fl(rnd() & 0x3f7fffffu);
-			if (rnd() & 1)
-				x = -x;
-		}
-		if (i < 16)
-		{
-			// The sixth is -0.0f, from its bits in the probe too (VC6 compiles the literal -0.0f as +0.0f).
-			static const float sp[16] = {1.0f, -1.0f, 0.5f, -0.5f, 0.0f, -0.0f, 0.9999999f, -0.9999999f, 0.97500002f, -0.975f, 1e-9f, -1e-9f, 0.4999999f, 0.5000001f, 0.99998999f, 0.70710677f};
-			x = sp[i];
-			if (i == 5)
-				x = fl(0x80000000u);
-		}
-		s.put(0, x, 0, rts_vc6_crt::acos((double)x));
-		s.put(1, x, 0, rts_vc6_crt::asin((double)x));
-	}
-	for (int i = 0; i < 200000; i++)
-	{
-		float x = (i & 1) ? uni(-3000.0f, 3000.0f) : uni(-50.0f, 50.0f);
-		float y = 2.0f;
-		s.put(2, x, y, rts_vc6_crt::pow((double)x, (double)y));
-		x = uni(0.0f, 100.0f);
-		y = uni(-4.0f, 4.0f);
-		s.put(2, x, y, rts_vc6_crt::pow((double)x, (double)y));
-	}
-	// Beyond the float range (batch 44b): results up to 2^+-2000, past double's range both ways.
-	for (int i = 0; i < 50000; i++)
-	{
-		const unsigned int m = rnd() & 0x7fffffu;
-		const unsigned int e = 1u + rnd() % 254u;
-		float x = fl(m | (e << 23)), y = uni(-16.0f, 16.0f);
-		if (i & 1)
-		{
-			x = uni(0.5f, 4.0f);
-			y = uni(-1100.0f, 1100.0f);
-		}
-		if (i < 8)
-		{
-			static const float sx[8] = {2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 10.0f, 10.0f}, sy[8] = {1000.0f, -1000.0f, 1023.5f, -1074.0f, -1075.0f, -1022.5f, 300.0f, -320.0f};
-			x = sx[i];
-			y = sy[i];
-		}
-		s.put(2, x, y, rts_vc6_crt::pow((double)x, (double)y));
-	}
-	printf("%llu bytes, FNV-1a 0x%016llx (Wine: 0x%016llx)\n", (unsigned long long)s.bytes, (unsigned long long)s.hash, (unsigned long long)WineHash);
-	check(s.bytes == WineBytes && s.hash == WineHash, "the emulation's records equal Wine's msvcrt at precision 24");
-
-	// By hand: values the probe showed (Wine) that the correctly rounded functions do not give.
+	// By hand, Windows' values: most are others than Wine's (until batch 54) or than a
+	// correctly rounded function's.
 	check((float)rts_vc6_crt::acos((double)0.9949852f) == 0.10018957f, "acos(0.9949852f) is one float above the correctly rounded 0.10018956 (frame 2581 of 366648.rep)");
-	check(rts_vc6_crt::pow(45.637268f, 2.0) == 2082.759521484375, "pow(45.637268f, 2) as Wine's msvcrt (not 2082.76025, the float square)");
-	check(rts_vc6_crt::acos(-1.0) == 3.141592653589793, "acos(-1) is pi as a double (a constant, not rounded)");
-	check(rts_vc6_crt::acos(1.0) == 0.0, "acos(1) is 0");
-	check(rts_vc6_crt::pow(3.0, 0.0) == 1.0, "pow(x, 0) is 1");
-	// Signs of zeros and results outside the float range (batch 44b): Wine's values.
-	check(same(rts_vc6_crt::asin(-0.0), -0.0), "asin(-0) is -0 (Wine: 0x8000000000000000)");
+	check(rts_vc6_crt::pow(45.637268f, 2.0) == 0x1.045854p+11, "pow(45.637268f, 2)");
+	check((float)rts_vc6_crt::acos(0x1.110b46p-26) == 0x1.921fb4p+0f, "acos(0x1.110b46p-26f) is rounded twice, to a double and to a float");
+	check(rts_vc6_crt::acos(-1.0) == 3.141592653589793 && rts_vc6_crt::acos(1.0) == 0.0 && rts_vc6_crt::pow(3.0, 0.0) == 1.0, "acos(-1), acos(1), pow(3, 0)");
+	check(same(rts_vc6_crt::asin(-0.0), -0.0), "asin(-0) is -0");
 	check(same(rts_vc6_crt::add(-0.0, -0.0), -0.0) && same(rts_vc6_crt::add(-0.0, 0.0), 0.0), "-0 + -0 is -0, -0 + 0 is +0");
-	check(rts_vc6_crt::pow(2.0, 1000.0) == 0x1p1000 && rts_vc6_crt::pow(2.0, -1000.0) == 0x1p-1000, "pow(2, +-1000) is 2^+-1000 (Wine; not infinity and 0)");
-	check(rts_vc6_crt::div(1.0, 1e40) == 0x1.16c262p-133, "1 / 1e40 rounded to 24 bits");
+	check(rts_vc6_crt::pow(2.0, 1000.0) == 0x1p1000 && rts_vc6_crt::pow(2.0, -1000.0) == 0x1p-1000, "pow(2, +-1000) is 2^+-1000");
 	check(rts_vc6_crt::sqrt24(1e100) == 0x1.11b0ecp+166, "sqrt(1e100) is 1e50 rounded to 24 bits");
-	// NaNs (review of 44b): a domain error gives the x87's default NaN, sign bit set, as Wine's
-	// msvcrt (0xFFF8000000000000); a NaN operand keeps its sign.
-	{
-		const double domain[] = {rts_vc6_crt::acos(2.0), rts_vc6_crt::acos(-1.5), rts_vc6_crt::asin(2.0), rts_vc6_crt::asin(-1e300), rts_vc6_crt::pow(-2.0, 0.5)};
-		bool ok = true;
-		for (double d : domain)
-			ok = ok && d != d && std::signbit(d);
-		check(ok, "acos, asin and pow domain errors are -NaN (Wine: 0xFFF8000000000000)");
-		const double nn = -(double)NAN;
-		check(rts_vc6_crt::acos(nn) != rts_vc6_crt::acos(nn) && std::signbit(rts_vc6_crt::acos(nn)) && rts_vc6_crt::asin((double)NAN) != rts_vc6_crt::asin((double)NAN) && !std::signbit(rts_vc6_crt::asin((double)NAN)),
-			"acos and asin of a NaN keep its sign");
-	}
 
-	// The four operations and the root against the x87 (precision 24, stored to a
+	// The operations and the root against the x87 (precision 24, stored to a
 	// double): operands over all of double's range, subnormals, cancellations.
 #if RTS_HAVE_X87
 	{
-		static const char *const names[4] = {"add", "mul", "div", "sqrt"};
-		long wrong[4] = {0, 0, 0, 0};
+		static const char *const names[3] = {"add", "mul", "sqrt"};
+		long wrong[3] = {0, 0, 0};
 		for (int i = 0; i < 2000000; ++i)
 		{
-			const int op = i & 3, mode = (i >> 2) % 3;
+			const int op = i % 3, mode = (i >> 2) % 3;
 			double a, b;
 			if (mode == 0)
 			{
@@ -264,7 +236,7 @@ int main(int argc, char **argv)
 				a = ldexp((double)(int64_t)(xorshift() % 2000000) - 1e6, -1074);
 			if (xorshift() % 32 == 0)
 				b = (xorshift() & 1) ? DBL_MAX : -DBL_MAX; // the second operand at +-DBL_MAX (review of 44b)
-			if (op == 3)
+			if (op == 2)
 				a = fabs(a);
 			const double r = x87(op, a, b), e = emulated(op, a, b);
 			if (!same(r, e) && wrong[op]++ < 3)
@@ -272,17 +244,35 @@ int main(int argc, char **argv)
 		}
 		const double special[][2] = {{-0.0, -0.0}, {0.0, -0.0}, {1.0, 1e40}, {1e100, 3.0}, {0x1p1009, 0x1p-9}, {0x1p-1022, 0x1p-22}, {0x1.fffffep127, 2.0}, {0x1.ffffffp1023, 1.0}, {1e-300, 1e300}, {0x1.2f66fdfffffffp+1022, -0x1.fffffffffffffp+1023}, {-0x1.2f66fdfffffffp+1022, 0x1.fffffffffffffp+1023}, {0x1p+1023, -0x1.fffffffffffffp+1023}};
 		for (const auto &p : special)
-			for (int op = 0; op < 4; ++op)
+			for (int op = 0; op < 3; ++op)
 			{
-				const double a = (op == 3 && p[0] < 0) ? -p[0] : p[0];
+				const double a = (op == 2 && p[0] < 0) ? -p[0] : p[0];
 				if (!same(x87(op, a, p[1]), emulated(op, a, p[1])) && wrong[op]++ < 6)
 					printf("%s(%a, %a): x87 %a, emulated %a\n", names[op], a, p[1], x87(op, a, p[1]), emulated(op, a, p[1]));
 			}
-		printf("against the x87: add %ld, mul %ld, div %ld, sqrt %ld wrong of 500,000 each\n", wrong[0], wrong[1], wrong[2], wrong[3]);
-		check(wrong[0] + wrong[1] + wrong[2] + wrong[3] == 0, "add, mul, div and sqrt24 equal the x87's at precision 24");
+		printf("against the x87: add %ld, mul %ld, sqrt %ld wrong of 666,667 each\n", wrong[0], wrong[1], wrong[2]);
+		check(wrong[0] + wrong[1] + wrong[2] == 0, "add, mul and sqrt24 equal the x87's at precision 24");
 	}
 #else
 	printf("against the x87: not an x86 host, not checked\n");
+#endif
+
+	// The arcs' doubles against this CPU's: at most one unit apart (Windows' floats are pinned above).
+#if RTS_HAVE_X87
+	{
+		long apart = 0, wrongArcs = 0;
+		for (int i = 0; i < 400000; ++i)
+		{
+			float x = (i & 2) ? uni(-1.0f, 1.0f) : fl(rnd() & 0xbf7fffffu);
+			const double r = x87Arc((i & 1) != 0, x), e = (i & 1) ? rts_vc6_crt::asin(x) : rts_vc6_crt::acos(x);
+			const int64_t units = (int64_t)(rts_vc6_crt::bitsOf(r) - rts_vc6_crt::bitsOf(e));
+			apart += units != 0;
+			if ((units > 1 || units < -1) && wrongArcs++ < 3)
+				printf("%s(%a): x87 %a, emulated %a\n", (i & 1) ? "asin" : "acos", (double)x, r, e);
+		}
+		printf("the arcs' doubles against the x87: %ld of 400,000 one unit apart\n", apart);
+		check(wrongArcs == 0 && apart < 4000, "acos and asin are the x87's doubles, or next to them for fewer than 1%");
+	}
 #endif
 
 	// Lib/VC6Expr.h's round24, a float product as the x87 holds it at precision

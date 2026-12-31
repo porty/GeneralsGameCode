@@ -319,9 +319,10 @@ foreach(frame 2202 3802)
 endforeach()
 # Ten minute LAN matches of native clients (batch 49; lan_test.py's "match" on a
 # bad network: GCC -O2 against Clang, two computer players; in Zero Hour three
-# clients). The VC6 build plays both with the CRCs they hold, at every check, to
-# their ends. Zero Hour's fails without the fix of the script timers (a computer
-# player that sells off).
+# clients). The VC6 build plays both on real Windows with the CRCs they hold, at
+# every check, to their ends (four of each recording's checks were made with
+# Wine's acos, asin and pow and now hold Windows' values, batch 54). Zero Hour's
+# fails without the fix of the script timers (a computer player that sells off).
 # Assertion builds: the original's own, pinned by text and number (docs/handoff.md,
 # batch 49, says where each comes from); one more, one less or another fails.
 add_test(NAME native_retail_zh_lan_replay

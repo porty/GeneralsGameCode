@@ -3,8 +3,8 @@
    control 24 bits, round to nearest): _CIacos, _CIasin, _CIpow, _CIfmod, floor,
    ceil and _ftol of the system's MSVCRT.DLL. One source, three builds:
 
-     Windows    cl /nologo /O2 /MD vc6_crt_probe.c             (VC6, C:\dev\vc6.cmd
-                of scripts/windows-vm/setup.ps1; also run it under Wine)
+     Windows    cl /nologo /O2 /MD vc6_crt_probe.c             (in VC6's
+                environment; also run it under Wine)
      the x87    cc -O2 -DPROBE_X87 vc6_crt_probe.c -lm         (any x86 machine: the
                 instructions Windows uses, on that machine's CPU)
      the port   native_vc6_crt_math includes it with PROBE_MATH naming a header

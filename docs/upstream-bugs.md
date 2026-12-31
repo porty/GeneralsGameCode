@@ -50,7 +50,10 @@ Upstream's `AI_POLICY.md` (at `023c9b3ca`) sets the rules:
   `docs/headless-milestone.md`) where the bug was found.
 - **Not run on Windows:** some entries are read from the code and were not
   run on Windows; the entry says so. "VC6" means this source's VC6 build
-  run under Wine (the port's oracle; handoff, "State of the port").
+  run under Wine, unless the entry says Windows (since batch 54 the port's
+  reference is that build on a real Windows; handoff, "State of the port").
+  The functions known to differ between the two are `acos`, `asin` and `pow`;
+  no entry is about them.
 
 ## Summary
 
@@ -924,8 +927,8 @@ transfer (`LANAPICallbacks.cpp` 242 `TheMapCache->updateCache()`).
   ignored and the unset local is returned (`readByte` 873-879,
   `readAsciiString` 948-952 likewise).
 - **Symptom:** on a version-4 map the areas past the data are made from an
-  uninitialised stack value, which is an address in VC6 (Wine: 0x0026F8C0 in
-  `-replay`, 0x0026F8D8 for a new game, 0x0026F720 in `-loadsave`). The
+  uninitialised stack value, which is an address in VC6 (Windows 11: 0x001AF8F4
+  in `-replay`; Wine: 0x0026F8C0 there, 0x0026F8D8 for a new game, 0x0026F720 in `-loadsave`). The
   shipped Twilight Flame makes 17 such areas of 1,243,392 points each (251
   MB saves). Two Windows machines whose stacks differ may build different
   games. A save does not load across start paths, even Windows' own.
@@ -1734,8 +1737,10 @@ original release (`Network::processDestroyPlayerCommand` 670-675,
   retail data, not code.
 - **A save made from the ESC menu loaded without input** (batch 48, 1): a
   native save block's field; the original's load leaves the input on.
-- **The recordings' own CRC mismatches** (VC6 and native both): need the
-  retail executable or Windows' `msvcrt.dll`; no defect found.
+- **The recordings' own CRC mismatches** (VC6 and native both): not a defect of
+  this source. They were Wine's: its `msvcrt.dll` has another `acos`, `asin` and
+  `pow` than Windows. On Windows the VC6 build plays all 16 recordings clean, and
+  so do the native builds (batch 54).
 
 ## Found while compiling this list (not in the handoff)
 

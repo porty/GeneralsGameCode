@@ -33,7 +33,7 @@
 // arc rounded to a double; pow's result has 24 bits.
 // The same CPU instructions in this order give Windows' doubles bit for bit: for acos
 // and asin of every float of |x| <= 1, x^2 of every positive float, and 10^8
-// other pairs (Tests/Native/tools/vc6_crt_wide_probe.c). Until batch 54 this
+// other pairs (Tests/Native/tools/vc6_crt_probe.c). Until batch 54 this
 // file reproduced Wine's msvcrt.dll (musl's functions compiled for the x87),
 // which gives another float for 5% of the probe's arcs cosine, 13% of its arcs
 // sine and 86% of its squares: under Wine, the VC6 build and every native build left the

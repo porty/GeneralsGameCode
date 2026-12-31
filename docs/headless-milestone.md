@@ -9932,6 +9932,12 @@ without the movie option; batch 42's, trees without 41c and 43b.)
 
 ## Batch 44: the Windows replays against a VC6 build under Wine (2026-12-09)
 
+*Corrected in batch 54 (`handoff.md`): "VC6" here and in batches 47 to 53 is the VC6
+build under Wine, whose `acos`, `asin` and `pow` are not Windows'. On a real Windows
+it plays all 16 recordings clean. What is said below of the CRT's three
+functions, of the retail executable ("not the retail exe") and of where a replay parts holds for
+Wine only; the findings in VC6's own code hold.*
+
 On the worktree branch `t3/vc6-replay-crc-dump`, from dd7c46d11. The task:
 settle the Windows replay desync (all 16 `GeneralsReplays` replays
 mismatched natively at their first check) with a per-frame CRC and word
@@ -10785,6 +10791,9 @@ scenarios were found.
   handoff's open items.
 
 ## Batch 47: the ten replays that mismatched natively before the VC6 build (2026-12-12)
+
+*Under Wine (see the note at batch 44): on real Windows nothing parts, and since
+batch 54 natively neither.*
 
 Branch `t3/vc6-desync-leads` from `port/64bit-review-fixes` (f8d629e0f). Not
 pushed. The task: for each of the ten Windows replays whose native first

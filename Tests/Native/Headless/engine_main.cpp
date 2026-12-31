@@ -55,8 +55,9 @@
 //   46d, a player eliminated while the game goes on); --maps DIR (copies DIR's contents into the user data's Maps folder
 //   first, for replays recorded on custom maps); --continue-after-mismatch (a
 //   replay plays to its end after a CRC mismatch, which is reported, not
-//   failed: Windows replays from a VC6 build, which native builds do not match;
-//   a playback that stops early after the mismatch is reported, not failed).
+//   failed: for looking at a recording that parts; no test uses it for the
+//   Windows recordings, which must play clean since batch 54; a playback that
+//   stops early after the mismatch is reported, not failed).
 //   --dump-objects-at FRAME: with --replay, every object (ID, template, owner,
 //   position) after logic frame FRAME, the state whose CRC the driver labels
 //   "crc: frame FRAME" (Tests/Native/tools/replay_object_check.py), and its

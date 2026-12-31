@@ -8,14 +8,16 @@ namespaces of one Linux machine (batch 49).
 What it should show: the lobby's broadcasts cross between Darwin and Linux,
 the two builds let each other in, a match stays in sync between arm64 and
 x86-64 (the simulation's sin, cos, tan, atan2 and the like are the port's own
-on both, not the system's, since batch 53b), and a map goes from one to the
+on both, not the system's, since batch 53b; `acos`, `asin` and `pow` are
+Windows' on both since batch 54), and a map goes from one to the
 other.
 
 ## Before
 
-- **The same commit** on both machines (`git rev-parse HEAD`), batch 53b or
-  later, and the same game data (Zero Hour 1.04 / Generals 1.08; the INI CRC must be equal, or
-  the host refuses the join).
+- **The same commit** on both machines (`git rev-parse HEAD`), batch 54 or
+  later (an older build computes other angles and distances and parts from it),
+  and the same game data (Zero Hour 1.04 / Generals 1.08; the INI CRC must be
+  equal, or the host refuses the join).
 - Both on one network segment (same subnet, no guest Wi-Fi with client
   isolation), VPNs off: the lobby broadcasts to 255.255.255.255, which
   follows the machine's default route.

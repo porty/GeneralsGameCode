@@ -91,6 +91,20 @@ template <class Matrix> inline void preRotateYSinUnrounded(Matrix &m, float thet
 	}
 }
 
+// In_Place_Pre_Rotate_Z likewise (batch 54, StructureToppleUpdate::doToppleDoneStuff).
+template <class Matrix> inline void preRotateZSinUnrounded(Matrix &m, float theta)
+{
+	const float c = (float)rts_vc6_trig::fcos((double)theta);
+	const double s = rts_vc6_trig::fsin((double)theta);
+	for (int j = 0; j < 3; ++j)
+	{
+		const float t1 = m[0][j];
+		const float t2 = m[1][j];
+		m[0][j] = c * t1 - (float)(s * t2);
+		m[1][j] = (float)(s * t1) + c * t2;
+	}
+}
+
 // Matrix3D's rotation about a unit axis (Matrix3D(axis, angle), Set(axis, s, c))
 // as Locomotor.cpp's tryToRotateVector3D gets it: cos and sin unrounded, the
 // products of (1 - c) taken as ((1 - c)*a)*b, and the shared terms stored.

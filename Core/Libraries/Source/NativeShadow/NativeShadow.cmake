@@ -34,8 +34,8 @@
 #   WWLib/TARGA.h       the Targa 2.0 footer's and extension's 32-bit fields
 #   WWMath/wwmath.h     Is_Valid_Double's 64-bit type (batch 51), Pow / Powf (with
 #                       Lib/Trig.cpp's ACos / ASin: the C runtime's pow, acos
-#                       and asin as the VC6 build gets them under Wine,
-#                       Lib/VC6CrtMath.h; batch 44); every sine, cosine, tangent
+#                       and asin as the VC6 build gets them on Windows,
+#                       Lib/VC6CrtMath.h; batches 44 and 54); every sine, cosine, tangent
 #                       and arc from Lib/VC6Trig.h, wwmath.cpp's tables too
 #                       (batch 53b)
 #   WW3D2/FramGrab.cpp  ConvertFrame's 32-bit pixels and rows
@@ -334,8 +334,8 @@ rts_shadow_patch(w3dparticles W3DScreenshot.cpp 1 w3dscreenshot-folder)
 # terms in another order (p3 + a + b as (a + b) + p3), computes 1.0 - fy and
 # its products at the game's x87 precision (24 bits; GCC in double), and folds
 # the normal's cross product with its constant axes (0*a - b*c as b*-c), which
-# decides the signs of its zeros: the Windows replays' CRCs (VC6 builds under
-# Wine, compared word by word with RTS_DEBUG_CRC_WORD_DUMP). HeadlessTerrain.cpp
+# decides the signs of its zeros: the Windows replays' CRCs (VC6 builds
+# compared word by word with RTS_DEBUG_CRC_WORD_DUMP). HeadlessTerrain.cpp
 # computes the same.
 rts_shadow_patch(w3dparticles BaseHeightMap.cpp 1 baseheightmap-height)
 rts_shadow_patch(w3dparticles BaseHeightMap.cpp 1 baseheightmap-normal)
@@ -1085,7 +1085,7 @@ endforeach()
 # the first module of that name) and casts from BehaviorModule.
 rts_shadow_patch(generals_aiupdate DeliverPayloadAIUpdate.cpp 1 deliverpayload-minefield-cast)
 # Batch 47: more logic float expressions as VC6 compiles them (the Windows
-# replays' CRCs against a VC6 build under Wine; Lib/VC6Expr.h).
+# replays' CRCs against a VC6 build's word dumps; Lib/VC6Expr.h).
 foreach(game zh generals)
  if(game STREQUAL "zh")
   set(rts_shadow_game "${PROJECT_SOURCE_DIR}/GeneralsMD/Code/GameEngine")
@@ -1104,7 +1104,9 @@ foreach(game zh generals)
  # Buildings that fall (batch 49): the collapse's speed, rounded at each step (a
  # double 1.0 made it double natively, and the ruin went a frame late), and the
  # topple's, its crushed ground (weapons fired along it), its rotations and its
- # burst: Sin's and Cos's results unrounded, sums in VC6's order. And how near
+ # burst: Sin's and Cos's results unrounded, sums in VC6's order; the heading
+ # it is turned to when it lies (batch 54: ACos's result unrounded, which only
+ # Windows' msvcrt shows, a double where Wine's has a float). And how near
  # a crushed vehicle's one crush point has to be.
  rts_shadow_patch(${game}_objectupdate StructureCollapseUpdate.cpp 1 structurecollapse-fall-rate)
  rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-burst-trig)
@@ -1116,6 +1118,7 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-crush-last-trig)
  rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-line-trig)
  rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-line-end-trig)
+ rts_shadow_patch(${game}_objectupdate StructureToppleUpdate.cpp 1 structuretopple-done-rotate)
  rts_shadow_patch(${game}_objectupdate PhysicsUpdate.cpp 1 physics-crush-too-far)
  # Places on a circle (batch 49: a starting unit an ulp off in a VC6 build's
  # first frame): "r * Cos(a)" and the like, whose product VC6 makes from fcos's
@@ -1671,6 +1674,7 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-truedir-zyx)
  rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-launch-rotate)
  rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-turn-dot)
+ rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-turn-limit)
  rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-turn-axis)
  rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-intermediate-speed)
  rts_shadow_patch(${game}_objectupdate NeutronMissileUpdate.cpp 1 neutron-noturn-dist-zyx)
@@ -1684,6 +1688,7 @@ foreach(game zh generals)
  rts_shadow_patch(${game}_commonsystem BuildAssistant.cpp 1 buildassistant-move-cos)
  rts_shadow_patch(${game}_commonsystem Geometry.cpp 1 geometry-bounding-sphere-sum)
  rts_shadow_patch(${game}_aiupdate RailroadGuideAIUpdate.cpp 1 railroad-align-x-zyx)
+ rts_shadow_patch(${game}_objectbehavior BridgeBehavior.cpp 1 bridge-scaffold-angle)
  rts_shadow_patch(${game}_objectbehavior BridgeBehavior.cpp 1 bridge-scaffold-buildup-zyx)
  rts_shadow_patch(${game}_objectbehavior BridgeBehavior.cpp 1 bridge-scaffold-riseto-zyx)
  rts_shadow_patch(${game}_objectbehavior BridgeBehavior.cpp 1 bridge-scaffold-tiles-zyx)

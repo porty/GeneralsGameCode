@@ -1,0 +1,4 @@
+	Real toppleAngle = m_toppleDirection.toAngle();
+
+	Matrix3D xfrm = *building->getTransformMatrix();
+	xfrm.In_Place_Pre_Rotate_Z(toppleAngle-origAngle);

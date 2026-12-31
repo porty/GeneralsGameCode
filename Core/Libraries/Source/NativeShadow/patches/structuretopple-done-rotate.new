@@ -1,0 +1,4 @@
+	const Real turn = rts_vc6_crt::toAnglePlus(m_toppleDirection, -origAngle); // native shadow (batch 54): VC6 subtracts from ACos's unrounded result (Lib/VC6CrtMath.h)
+
+	Matrix3D xfrm = *building->getTransformMatrix();
+	rts_vc6_expr::preRotateZSinUnrounded(xfrm, turn); // and multiplies fsin's result unrounded (Lib/VC6Expr.h)

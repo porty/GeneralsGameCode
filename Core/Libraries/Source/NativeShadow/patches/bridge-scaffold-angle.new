@@ -1,0 +1,1 @@
+	Real rightAngle = rts_vc6_crt::toAnglePlus(angleV, TWO_PI); // native shadow (batch 54): VC6 adds to ACos's unrounded result (Lib/VC6CrtMath.h)

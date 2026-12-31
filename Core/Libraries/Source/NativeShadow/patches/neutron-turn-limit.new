@@ -1,0 +1,1 @@
+	if (!(rts_vc6_crt::acos((double)c) >= (double)maxTurnRate)) // native shadow (batch 54): VC6 compares ACos's unrounded result (a NaN counts as less, test ah,1)

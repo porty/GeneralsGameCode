@@ -45,7 +45,7 @@
 //
 // Windows builds configured with RTS_DEBUG_CRC_WORD_DUMP=ON (cmake/
 // config-debug.cmake; off by default) define RTS_CRC_WORD_DUMP and get the
-// same dump, so that a VC6 build under Wine or Windows can be compared with a
+// same dump, so that a VC6 build on Windows (or under Wine) can be compared with a
 // native one word by word (docs/headless-milestone.md, batch 44). The
 // prefix is then a Windows path (under Wine, Z:/... names a Unix path).
 #pragma once

@@ -18,7 +18,7 @@ the VC6 build computes, batch 44's reading of its asm), and the original's must
 differ from them on at least one input (else these inputs could not see a
 reverted patch). The sites:
 
-  trig-crt-asin             Trig.cpp ASin: _CIasin as Wine's msvcrt (Lib/VC6CrtMath.h)
+  trig-crt-asin             Trig.cpp ASin: _CIasin as Windows' msvcrt (Lib/VC6CrtMath.h)
   ini-rgb                   INI::parseRGBColor: * (1.0f / 255.0f)
   thing-unit-direction-zyx  Thing::getUnitDirectionVector3D: Normalize summed z first
   locomotor-angle-minspeed  locoUpdate_moveTowardsAngle: fcos/fsin unrounded times minSpeed
@@ -58,6 +58,12 @@ C3 alone (true when unordered): the six locomotors' force clamp, the lift's
 brake distance, a rectangle's "point inside" (vc6_exec runs VC6's code on the
 same inputs); and batch 51c's of that kind: the tracked and wheeled
 locomotors' braking compares and every locomotor's "speedDelta != 0";
+
+and batch 54's: ACos's result used from the register, where Windows' msvcrt
+leaves a double (Wine's a 24-bit value, which rounding again does not change,
+so these showed only on Windows): the uplink cannon's turn and its rotation,
+the neutron missile's turn limit, the heading a toppled building is turned to
+and a bridge scaffold's second angle.
 
 each in both games' copies where both have it. --search prints, per site, the
 first inputs (from a fixed random sequence) where the two differ, and the
@@ -739,9 +745,19 @@ SITES += [
     # The shadow sums again after the text's own sum (an #if of the two games).
     near('uplink-target-dist-zyx', OU + 'ParticleUplinkCannonUpdate.cpp', 'Real targetDistance = buildingToInitialTargetVector.length();', 2, 1, 3, 1,
          coord('buildingToInitialTargetVector', 0) + ' Real targetDistance = buildingToInitialTargetVector.length();', '\n out[0] = targetDistance;', GEN3),
-    near('uplink-target-rotate', OU + 'ParticleUplinkCannonUpdate.cpp', 'mtx.Rotate_Z( -angle );', 1, 1, 2, 2,
-         'Real targetDistance = in[0], angle = in[1]; Matrix3D mtx( Vector3( 1.0f, 0.0f, 0.0f ) ); mtx.Scale( targetDistance ); mtx.Rotate_Z( -angle );', 'out[0] = v.X; out[1] = v.Y;',
-         'in[0] = uni(100.0f, 3000.0f); in[1] = uni(-3.1415927f, 3.1415927f);', same_outs=[0]),
+    near('uplink-target-rotate', OU + 'ParticleUplinkCannonUpdate.cpp', 'mtx.Rotate_Z( -angle );', 1, 1, 3, 2,
+         'Real targetDistance = in[0]; const Real dotProduct = in[1]; const Vector3 buildingToTargetVector(0.0f, in[2], 0.0f); Real angle = (Real)ACos(dotProduct); if (buildingToTargetVector.Y >= 0) angle = -angle; Matrix3D mtx( Vector3( 1.0f, 0.0f, 0.0f ) ); mtx.Scale( targetDistance ); mtx.Rotate_Z( -angle );', 'out[0] = v.X; out[1] = v.Y;',
+         'in[0] = uni(100.0f, 3000.0f); in[1] = uni(-0.99999f, 0.99999f); in[2] = uni(-1.0f, 1.0f);'),
+    near('neutron-turn-limit', OU + 'NeutronMissileUpdate.cpp', 'Vector3 newDir;', 0, 1, 2, 1,
+         'const Real c = in[0], maxTurnRate = in[1]; const Real angle = (Real)ACos(c); (void)angle; float r = 0.0f;', 'r = 1.0f; out[0] = r;',
+         'in[0] = uni(0.5f, 1.0f); in[1] = (float)rts_vc6_crt::acos((double)in[0]); if (rnd() & 256) in[1] = nextafterf(in[1], rnd() & 256 ? 0.0f : 4.0f);'),
+    near('structuretopple-done-rotate', OU + 'StructureToppleUpdate.cpp', 'building->setOrientation(origAngle);', 1, 4, 12, 9,
+         'struct { Matrix3D m; const Matrix3D *getTransformMatrix() const { return &m; } } b = {Matrix3D(in[0], in[1], in[2], 0.0f, in[3], in[4], in[5], 0.0f, in[6], in[7], in[8], 0.0f)}, *building = &b; Coord2D m_toppleDirection; m_toppleDirection.x = in[9]; m_toppleDirection.y = in[10]; const Real origAngle = in[11];',
+         'for (int i = 0; i < 9; ++i) out[i] = xfrm[i / 3][i %% 3];',
+         'for (int k = 0; k < 9; ++k) in[k] = uni(-1.0f, 1.0f); const float t = ' + ANGLE + '; in[9] = (float)cos(t); in[10] = (float)sin(t); in[11] = ' + ANGLE + ';', same_outs=[6, 7, 8]),
+    near('bridge-scaffold-angle', '/GameLogicObjectBehavior/BridgeBehavior.cpp', 'Real leftAngle = angleV.toAngle();', 0, 1, 2, 1,
+         'Coord2D angleV; angleV.x = in[0]; angleV.y = in[1]; const Real leftAngle = angleV.toAngle(); (void)leftAngle;', 'out[0] = rightAngle;',
+         'in[0] = uni(-300.0f, 300.0f); in[1] = uni(-300.0f, 300.0f);'),
     near('physics-angles-unrounded', OU + 'PhysicsUpdate.cpp', 'xfrm.In_Place_Pre_Rotate_X( -roll );', 0, 2, 3, 9,
          'Real yaw = in[0], pitch = in[1], roll = in[2]; Matrix3D xfrm(1); xfrm.In_Place_Pre_Rotate_X( -roll );', 'for (int i = 0; i < 9; ++i) out[i] = xfrm[i / 3][i %% 3];',
          'in[0] = uni(-3.1415927f, 3.1415927f); in[1] = uni(-1.5f, 1.5f); in[2] = uni(-3.1415927f, 3.1415927f);', same_outs=[6]),
@@ -1226,7 +1242,7 @@ r = subprocess.run([cxx] + flags + ['-include', 'Lib/BaseType.h', '-c', '-o', tr
 if r.returncode == 0:
     r = subprocess.run([cxx] + flags + ['-o', exe, src, trigobj, '-lm'], capture_output=True, text=True)
 if not check(r.returncode == 0, 'the probe compiles (%s)' % src):
-    print(r.stderr[-4000:])
+    print('\n'.join([line for line in r.stderr.splitlines() if ' error: ' in line][:20]) or r.stderr[-4000:])
     sys.exit(1)
 
 if search:

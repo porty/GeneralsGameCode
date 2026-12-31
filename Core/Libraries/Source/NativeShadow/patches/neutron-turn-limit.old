@@ -1,0 +1,1 @@
+	if (WWMath::Fabs(angle) < maxTurnRate)

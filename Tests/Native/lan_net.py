@@ -358,6 +358,8 @@ class Client:
 def install(game):
     """The retail install, as retail.sh finds it."""
     steam = os.path.join(os.environ.get('RTS_HEADLESS_REAL_HOME') or os.path.expanduser('~'), '.local/share/Steam/steamapps/common')
+    if sys.platform == 'darwin':
+        steam = os.path.expanduser('~/Games')   # (as retail_guard.sh)
     if game == 'zh':
         return os.environ.get('RTS_RETAIL_ZH_DIR') or os.path.join(steam, 'Command & Conquer Generals - Zero Hour')
     return os.environ.get('RTS_RETAIL_GENERALS_DIR') or os.path.join(steam, 'Command and Conquer Generals')

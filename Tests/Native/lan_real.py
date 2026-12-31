@@ -231,7 +231,9 @@ class Half:
             until('%s joins' % self.other, lambda: me.slot(1)['state'] == HUMAN and me.slot(1)['name'] == self.other, 300, 0.3)
         else:
             self.join_game()
-        warning = 'is running a different build (%s)' % {'macos': 'macOS', 'linux': 'Linux'}[self.other_side]
+        # (The host says it to all in the game, so it names the guest on both sides.)
+        guest = self.other_side if hosting else self.side
+        warning = '%s is running a different build (%s)' % (NAMES[guest], {'macos': 'macOS', 'linux': 'Linux'}[guest])
         got = soon(lambda: any(warning in line for line in me.chat_seen()), 20)
         check(got or self.options.get('samebuild'), '%s, %s, is told: "%s ..." (%s)' % (self.side, 'the host' if hosting else 'the guest', warning, me.chat_seen()[-4:]))
         mine = 0 if hosting else 1

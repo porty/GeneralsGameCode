@@ -63,6 +63,7 @@ from lan_test import GAME, HUMAN, LOBBY, Player, below, check, note, soon, tga, 
 
 NAMES = {'linux': 'LinuxBox', 'macos': 'MacBook'}
 SCORE = 'ScoreScreen.wnd:'
+MAPS = 'LanMapSelectMenu.wnd:'
 MESSAGE_OK = 'MessageBox.wnd:ButtonOk'
 
 
@@ -108,6 +109,22 @@ class Me(Player):
         if self.process.poll() is None:
             self.process.kill()     # (bwrap --die-with-parent, and the engine ends when its socket closes)
             self.process.wait()
+
+    def pick_map(self, players, name='', user=False):
+        """The host's map: the first listed for PLAYERS at least whose name or path holds NAME. (Not Player's: the menu
+        opens on the list the game's present map is in, which here is a user map, the first in the map cache.)"""
+        self.click(GAME + 'ButtonSelectMap')
+        until('the map list', lambda: self.window(MAPS + 'ListboxMap')['shown'], 30)
+        self.click(MAPS + ('RadioButtonUserMaps' if user else 'RadioButtonSystemMaps'))
+        self.do('frames', 10)
+        names = {m['name'] for m in self.do('maps') if m['players'] >= players and m['multi'] and m['official'] != user
+                 and name.lower() in (m['path'] + m['name']).lower()}
+        rows = [i for i, r in enumerate(self.rows(MAPS + 'ListboxMap')) if any(n and n in ' '.join(r) for n in names)]
+        if not rows:
+            raise LanError('no map for %d players: %s in %s' % (players, name or 'any', self.rows(MAPS + 'ListboxMap')))
+        self.do('row', MAPS + 'ListboxMap', rows[0])
+        self.click(MAPS + 'ButtonOK')
+        until('the host picks a map', lambda: name.lower() in self.setup()['map'].lower(), 15)
 
     def chat_new(self):
         """The chat lines not told yet, into the log."""
@@ -446,6 +463,8 @@ class Half:
             elif 'scorescreen' in top:
                 me.click(SCORE + 'ButtonOk')
             elif 'langameoptions' in top:
+                if me.window(MAPS + 'ButtonBack')['enabled']:
+                    me.click(MAPS + 'ButtonBack')
                 me.back(GAME)
             elif 'lanlobby' in top:
                 return

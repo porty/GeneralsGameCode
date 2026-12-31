@@ -5899,7 +5899,7 @@ next overwrites them); a difference shows that the sides differ, not why.
 2012 the same and the two known Path.cpp ones.
 
 **H. Not done, not shown**
-- *A desync lead, not fixed:* `PartitionSolver::solve` (both games; scripts that
+- *A desync lead, not fixed* (fixed in batch 53c, A): `PartitionSolver::solve` (both games; scripts that
   load a team into transports) sorts units and transports by size with
   `std::sort`. Units of one size, the common case, come out in an order the
   library chooses: libc++ (macOS) and libstdc++ may differ, for more units
@@ -5931,6 +5931,164 @@ from a Mac: if `render_backend_gl` prints pixels beyond it, look there first)
 and the loops of D that ran zero times before. Then the ASan tree
 (`macos-arm64-asan`), and the LAN plan (E).
 
+
+## Batch 53c: review fixes for batch 53b (2026-12-31)
+
+Branch `t3/fix-53b-reviews` from `t3/fix-53-reviews` at 47fcffad4. Two reviews
+of batch 53b, every finding checked before it was fixed. Done on Linux x86-64;
+**its tests have not run on a Mac yet** (I below).
+
+**A. `std::sort` with ties** (high; a desync between a Mac and a Linux
+machine). `PartitionSolver::solve` (both games: a script that loads a team into
+transports) sorts units and transports by size, and units of one size come out
+in the library's order from 17 elements on: libstdc++, libc++ and VC6's STLport
+4.5.3 give three orders.
+- *Fixed:* `Lib/VC6Sort.h`, STLport's introsort step by step under its notice,
+  and three native patches (`partitionsolver-*`). VC6's own order, from its
+  build under Wine, over 6005 inputs hashes to 72e14d3c; `native_vc6_sort` pins
+  it (libstdc++'s own: 4a205f5c, 4371 of the inputs in another order).
+- `native_partition_solver` (both games) runs the engine's solver on 1000 teams
+  against VC6's order and a hash (160d7c81); `std::sort` answers 620 of them
+  differently, none with 16 elements or fewer.
+- *Guard:* `native_no_library_order` reads what a native build compiles (2075
+  files, 386 of them shadows) for `sort`, `nth_element`, heaps, `qsort`,
+  `shuffle`, the `<random>` distributions and the like, outside a list of four
+  files. It does not see the order of a `hash_map`'s elements (H).
+
+**B. Differences of an unrounded sine, cosine or angle** (medium). Batch 53b's
+double lies within a unit of the x87's 64-bit result, but `1 - fcos(angle)` of a
+small angle cancels the leading bits: up to all floats of a class differed
+(angles near 2^-10). `VC6Trig.h` now keeps value and tail (`Sum`), and
+`VC6Expr.h` and seven patches subtract and add with both (`minus`, `plus`).
+- *Found on the way:* the same in `fpatan - angle`, a unit's heading less the one
+  it already has, which locomotors ask every frame: 8.4% of the floats differed
+  when the unit is on its heading. `fpatanPlus` takes a Newton step there: 159
+  of 32 million left.
+- Against this CPU's x87 at 24-bit precision: 1 - fcos, 1 - fsin and a + fcos 0
+  of 16 million apart in each of 12 ranges of angles.
+- No replay pin moved: the 16 replays give VC6's CRCs at all 7849 checks as
+  before.
+
+**C. `Lib/VC6Trig.h`'s contract** (medium)
+- A double halfway between two floats is moved only if the x87's 64 bits do not
+  lie there themselves (sin(0x1.000003p-40) stays, sin(0x1.7b855ep+59) moves). All
+  2^32 floats give the x87's float for fsin, fcos and fptan.
+- An infinity gives the x87's NaN (sign bit set) on arm64 too, whose own has the
+  sign clear; of two NaNs the x87's choice. `native_vc6_trig` pins the bits
+  (before, it hid them), and has a new hash: 2ad5f542a8e9eda5 of 2662454 values.
+- fpatan is right from the smallest double to DBL_MAX (the sums overflowed from
+  2^1022, the products underflowed near 2^-1074).
+- The header turns product-sum fusion off for itself (`native_vc6_trig_contract`:
+  compiled with it allowed) and does not compile under `-ffast-math` or its parts
+  (`_fast_math`). Out of its reach, both Clang's: `-ffp-contract=fast`, which its
+  code generator follows in spite of the pragma, and
+  `-funsafe-math-optimizations`, which defines no macro. The build passes neither.
+- *Speed* (GCC, this CPU, ns): sin 4.3 to 7.1, atan2 8.5 to 13.5, a heading less
+  another 18; less the same one 610.
+
+**D. A late accept for another game of the same host** (medium; NET-13). Batch
+53b compared the host's address only. The accept names its game (the host's
+address and a seed, 16 characters, the same in the announcement), so the name
+asked for is kept and compared; a full game's refusal names it too. Both games'
+Windows hosts write the name, so a late accept for a retry of the same game
+still counts, theirs included. LAN test `builds` has the cases (the host's last
+game still listed, and gone; its late refusal). *Changed with it:* a host that
+starts a new game between the click and its answer accepts under the new name;
+that join now ends at its time limit.
+
+**E. macOS's broadcast receiver** (medium)
+- Its interface is looked up once, when it is opened, and kept with it
+  (`BroadcastReceiver`): no interface has the address, no receiver (ENETDOWN; the
+  lobby shows its socket error); one without its cable is still the one, and is heard
+  when the cable is back; a datagram whose interface the kernel does not tell is dropped.
+- A network's own broadcast address counts only on an interface with
+  IFF_BROADCAST and without IFF_POINTOPOINT, and with a mask of 30 bits or
+  fewer (`subnetBroadcast`).
+- macOS's receiver runs on Linux for the tests (`openWildcardReceiver`):
+  `native_broadcast_receiver`, a machine with two networks and a second address
+  in private namespaces, holds both kinds to what they hear and drop, also
+  with the interface down. The four mutants that survived fail now.
+
+**F. The scripts and tests**
+- `ctest_matrix.sh` on macOS makes a new `TREE/matrix-home.XXXXXX` per run,
+  checks where it is and fills it inside the sandbox; the fixed `matrix-home` could be a
+  link or hold somebody's `summary.txt`. The test has both, and pins `-LE`,
+  `--display`, HOME, TMPDIR and the five XDG variables.
+- `no_host_trig.sh`: the lists name object *and* function; nm output without any
+  call fails (`NR == FNR` took an empty first file for the second one's); the test over the
+  clients (`_w3d`) covers their own engine library, the device layer's
+  objects and the executable. `native_no_host_trig_script` has GNU's and Apple's
+  output (the underscore) and every way it must fail.
+- `macos_sandbox_test.sh`'s stand-in judges a path as the real sandbox does, and
+  has one that leaks and says it failed. `gamestatemap_teardown.sh` allows only
+  `TheGameState->STATIC(` in the function and the destructor (a copy of the
+  pointer or `(*TheGameState)` passed), with a self-test.
+- `native_render_backend_gl`: the tolerance's patch to the pixel, the channel's
+  unit and the count; a program's log given to the device (`injectProgramLog`), so
+  that `GLDevice.cpp`'s use of `programLogMatters` is tested without a Mac.
+- `save_file.cpp`: F_SETNOSIGPIPE's argument is an int (macOS only, not compiled here).
+- `docs/lan-mac-linux-test.md`: a playback compares with the checksums of the
+  recording's own player only, at the checkpoints; what the four playbacks show together.
+
+**G. Results** (Linux x86-64, Ryzen 9 9950X3D)
+- At 98a0ad0ac: -O2 `--long` 345 of 345, default 129 of 129, Clang ASan/UBSan 317 of 320;
+  0 skipped in each, no sanitizer report. The three:
+  - `native_no_host_trig_w3d` and its Generals twin found W3DVolumetricShadow.cpp's cos of a
+    constant, which Clang calls at -O0 and an optimizer folds. It is on the list now; both pass
+    in the ASan and the -O2 tree.
+  - **`native_retail_windows_replays_baseline` reached its 120 s limit, not run again** (the
+    machine had to be rebooted). Every check it printed was ok; another batch's ctest ran at the same
+    time. It passes at -O2. Rerun it alone in the ASan tree.
+- The 16 Windows replays: VC6's CRC at every one of the 7849 checks, no pin
+  changed.
+- arm64 (cross-built, GCC 15.2, qemu-user): `native_vc6_trig` at -O0, -O2, -O3 and with
+  fusion allowed 2ad5f542a8e9eda5, `native_vc6_sort` 72e14d3c, and with the engine's code (cross-built `linux-arm64-release`)
+  `native_vc6_trig_callers` b89afca1d1af47e8 and `native_partition_solver` 160d7c81 in both games: all as on x86-64.
+- *Mutants*, each fix undone or bent and the test that fails: 8 of `VC6Sort.h` and each
+  sort of the solver (both games); 13 of `VC6Trig.h`, 4 of `VC6Expr.h`; 16 of
+  `NativeSocket.cpp`; 2 of the LAN lobby; 17 of the two sandbox
+  scripts, 12 of `no_host_trig.sh`, 10 of the GL test. One of the sandbox probe survives:
+  its exit status alone, without the file it wrote, says nothing the file does not.
+- *The Windows text check* against 20b090624: release 2014 units the same; debug
+  2012 the same and the two known Path.cpp ones (a line number in a debug dump).
+
+**H. Not done, not shown**
+- Save files are not byte-identical across C++ libraries: a `hash_map` is saved in
+  its own order. The readers go by the key; harmless, but a save cannot be
+  compared as bytes.
+- Constants: a libm call on a constant is folded by the compiler with its own
+  arithmetic (`cos((0.2 * PI) / 180.0)`, client). None in the logic was found;
+  `native_no_host_trig` sees one only in a build without optimization.
+- Uninitialised values were not swept in this round.
+- *Wine or Windows:* the VC6 numbers here (the replays' CRCs, the sort's order) come
+  from VC6 programs under Wine. The sort is VC6's own compiled code, no DLL in it; the
+  replay pins may move with batch 54 (see "What matches VC6" in "State of the port").
+- A NaN that plain arithmetic makes (0/0, infinity less infinity) has another sign bit
+  on arm64 than on x86, and the logic CRC takes a float's bits. No replay has one.
+- `fpatanPlus` differs from this CPU's x87 in 5 of a million headings less the
+  same heading (its last of 64 bits is not the correctly rounded one there); an
+  Intel CPU was not measured.
+- `F_SETNOSIGPIPE` and the `sandbox-exec` side of F are read, not run.
+
+**I. To rerun on the Mac** (neither batch 53b nor this one ran there):
+
+    cmake --preset macos-arm64-release
+    cmake --build build/macos-arm64-release --target native_tests -j8
+    ctest --test-dir build/macos-arm64-release --output-on-failure -R '^native_(vc6_trig.*|vc6_sort|partition_solver.*|no_library_order.*|no_host_trig.*|udp_loopback|broadcast_receiver|macos_sandbox_script|ctest_matrix_script|gamestatemap_teardown.*|save_file.*|retail_guard|shadow.*|d3d8_shim_inject_fresh_skip|fatal_signal|render_backend_gl)$'
+    sh Tests/Native/ctest_matrix.sh -j 4 --long build/macos-arm64-release
+
+First to look at: `native_vc6_trig` (2ad5f542a8e9eda5), `native_vc6_trig_callers`
+(b89afca1d1af47e8), `native_vc6_sort` (72e14d3c) and `native_partition_solver`
+(160d7c81) must give the same values, or a match with Linux parts.
+`native_vc6_trig_contract` is the one that says whether Apple Clang heeds the header's
+pragma. `native_no_host_trig*`: Apple Clang may call another function in a listed
+object (its line in the list then wants it, with the reason).
+`native_broadcast_receiver` skips there (77: no network namespaces);
+`native_udp_loopback` has macOS's receiver on lo0. The matrix makes and removes
+`build/macos-arm64-release/matrix-home.*`; an old `matrix-home` there is batch 53b's
+and can go. Then the ASan tree (`macos-arm64-asan`) and the LAN plan
+(`docs/lan-mac-linux-test.md`), whose step with a guest that leaves and joins the
+host's next game now has D behind it.
 
 ## What has NOT been verified (be honest about this)
 
@@ -6333,7 +6491,7 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-31, after batch 53b)
+## State of the port (2026-12-31, after batch 53c)
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
@@ -6382,7 +6540,7 @@ to upstream, never run on hosted CI.
   read as VC6 reads them, past the end of the file, kept compact (51c-51e).
 
 **macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; batch 53b's
-fixes have not run there yet: "Batch 53b", I)
+and 53c's fixes have not run there yet: "Batch 53c", I)
 - Both engines, both clients and the test suite build and run; the 16
   Windows replays give VC6's CRCs at all 7849 checks on real arm64 hardware.
   The clients draw through Apple's OpenGL 4.1 (the system's deprecated one),
@@ -6390,13 +6548,20 @@ fixes have not run there yet: "Batch 53b", I)
 - No simulation result comes from the system's libm on any platform since
   batch 53b: sine, cosine and arc tangent are the x87's, in `Lib/VC6Trig.h`
   ("Batch 53b", A). A new site takes them from there; `native_no_host_trig`
-  fails otherwise.
+  fails otherwise. One that adds to such a result or subtracts from it before it
+  is stored takes `plus`, `minus` or `fpatanPlus` ("Batch 53c", B).
+- No order comes from the C++ library: `Lib/VC6Sort.h` has VC6's `std::sort`
+  ("Batch 53c", A), and `native_no_library_order` fails on a new call of the
+  library's in the logic.
 - Not run: LAN (`docs/lan-mac-linux-test.md` is the plan for a game against
   a Linux machine), full screen, real input by hand. No app bundle.
 
 **What matches VC6, and how that is proven.** The oracle is the VC6 build
 of this source (docker image `zerohour-build`), run headless under Wine,
-not the retail executables.
+not the retail executables. **On real Windows the same source plays all 16
+recordings without a mismatch** (found on 2026-12-31 while batch 53c ran, not by
+it), and under Wine none: "VC6's" values below are Wine's until batch 54 has the
+cause.
 - The 16 Windows replays of the `GeneralsReplays` submodule (10 Zero Hour,
   6 Generals): the native engines compute VC6's CRC at every one of 7849
   checks (to each replay's end, past the recordings' own mismatches). The
@@ -6462,7 +6627,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   never ends on an angle of 2^27 and more (batch 49); Generals' INI CRC is
   no longer retail 1.08's since #2143, and lobby messages broadcast
   uninitialised stack bytes (batch 52b, NET-11 and NET-12); a join takes any
-  host's late accept (batch 53b, NET-13).
+  host's late accept, and the asked host's for another game (batches 53b and 53c,
+  NET-13).
 - Logic: `Locomotor::rotateTowardsPosition`'s uninitialised `relAngle`
   (49b I); `AIAttackState::update` compares a freed weapon's address,
   Generals' `Object::onDestroy` reads a freed tunnel,
@@ -6494,14 +6660,13 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   campaign's saves.
 - The client on real hardware: input devices and methods, a sound card,
   other GPUs ("What has NOT been verified").
-- macOS: batch 53b's reruns, the LAN game with a Linux machine, full screen,
+- macOS: batch 53c's reruns, the LAN game with a Linux machine, full screen,
   a package ("Batch 53", not done). A real arm64 Linux machine. An Intel CPU's
   `fsin` against `Lib/VC6Trig.h` (`native_vc6_trig` says; only an AMD one was
   measured).
-- `PartitionSolver::solve` (scripts that load teams into transports) sorts by
-  size with `std::sort`: units of equal size may come out in another order from
-  libc++ than from libstdc++, so another unit may board which transport on a
-  Mac than on Linux ("Batch 53b", H).
+- Between platforms ("Batch 53c", H): saves are not the same bytes (the order of
+  `hash_map`s; harmless), libm calls on constants that the compiler folds,
+  NaNs of plain arithmetic (another sign on arm64), uninitialised values.
 - Duplicate terrain height code; memory-pool sizes for 64-bit objects.
 - The debug build's own assertion texts in the ASan replays are not pinned
   (51e G).
@@ -6539,8 +6704,8 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   and TMPDIR in a scratch directory, `RTS_RETAIL_ZH_DIR` and
   `RTS_RETAIL_GENERALS_DIR` set, and DISPLAY and WAYLAND_DISPLAY unset.
   Report passed, skipped and failed for each tree; 0 skips is the norm. -O2
-  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 53b's tip: -O2
-  `--long` 335 tests, ASan 310, default 120. Assertion counts
+  with `--long` about 95 min, ASan about 80 min at -j 4. At batch 53c's tip: -O2
+  `--long` 345 tests, ASan 320, default 129. Assertion counts
   (`--allow-assertion`) are checked only in builds with assertions (ASan,
   default), so run a changed retail test in the ASan tree too. Give a
   backgrounded matrix a long enough time limit; a stopped run counts for

@@ -19,3 +19,4 @@ projector.cpp            tan           projected textures
 ww3d.cpp                 pow           a gamma table
 OpenALAudioManager.cpp?  pow           the sound volume ("?": where OpenAL is built)
 BaseHeightMap.cpp?       pow           pow(256, 1), a constant, for the bounding box ("?": folded by an optimizer)
+W3DVolumetricShadow.cpp?  cos        cos((0.2 * PI) / 180.0), a constant, shadows ("?": the same)

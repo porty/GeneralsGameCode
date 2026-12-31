@@ -219,6 +219,29 @@ runc 1 'the report is not the expected one: the access is not "READ of size 8";)
 # A check after the report.
 good "crc check: frame 310 computed 00000C00 recorded 00000CFF" > "$t/report"
 runc 1 "the report is not the expected one: a check at frame 310 after it;)"
+# UBSan's word on the same freed object just before the report: macOS's (its
+# vtable check), accepted there only; and there not for another address or
+# place, after the report, before the last check, or another finding.
+same() {	# same ADDRESS PLACE_IN_SUMMARY [FINDING]
+	printf '/src/Object.cpp:725:38: runtime error: %s 0x%s which does not point to an object of type '"'Object'"'\n' "${3:-member call on address}" "$1"
+	printf '0x%s: note: object has invalid vptr\nSUMMARY: UndefinedBehaviorSanitizer: undefined-behavior %s \n' "$1" "$2"
+}
+{ same 6000 /src/Object.cpp:725:38; same 6000 /src/Object.cpp:725:38 "member access within address"; good; } > "$t/report"
+if [ "$(uname)" = Darwin ]; then
+	runc 0 "checks: 'c d.rep': 2 of 3 ok, to the log's end at frame 210"
+else
+	runc 1 "another report, an assertion or a FAIL: /src/Object.cpp:725:38: runtime error: member call"
+fi
+{ same 6010 /src/Object.cpp:725:38; good; } > "$t/report"
+runc 1 "another report, an assertion or a FAIL: /src/Object.cpp:725:38: runtime error: member call"
+{ same 6000 /src/Other.cpp:1:1; good; } > "$t/report"
+runc 1 "another report, an assertion or a FAIL: "
+{ same 6000 /src/Object.cpp:725:38 "load of address"; good; } > "$t/report"
+runc 1 "another report, an assertion or a FAIL: /src/Object.cpp:725:38: runtime error: load"
+{ good; same 6000 /src/Object.cpp:725:38; } > "$t/report"
+runc 1 "another report, an assertion or a FAIL: /src/Object.cpp:725:38: runtime error: member call"
+{ same 6000 /src/Object.cpp:725:38; echo 'crc check: frame 210 computed 000000B0 recorded 000000BF'; good; } > "$t/report"
+runc 1 "another report, an assertion or a FAIL: /src/Object.cpp:725:38: runtime error: member call"
 # An assertion of the port's own, before the report, with CHECKS_ONLY=1.
 { echo 'engine: assertion after GameEngine::init: NativeSaveState: a lost block (NativeSaveState.cpp:1)'; good; } > "$t/report"
 runc 1 "a native assertion: engine: assertion after GameEngine::init: NativeSaveState"

@@ -75,6 +75,37 @@ early=0
 only=${RTS_WINDOWS_REPLAY_ONLY:-}
 checks_only=${RTS_WINDOWS_REPLAY_CHECKS_ONLY:-0}
 expect=${RTS_WINDOWS_REPLAY_EXPECT_REPORT:-}
+# without_same_object LOG: LOG; on macOS without the UndefinedBehaviorSanitizer
+# lines that say what the expected AddressSanitizer report says, a step
+# earlier: Apple's checks the object's vtable (-fsanitize=vptr) at the member
+# call that then reads the freed object. Only lines after the last check and
+# before the report, and only of the object at the start of the very region the
+# report names as freed: "member call on" (or "access within") that address, and the SUMMARY
+# line of the same place. Another address, place, text or order stays.
+without_same_object() {
+	[ "$(uname)" = Darwin ] || { cat "$1"; return; }
+	awk '
+		NR == FNR {
+			if (/^crc check: frame / && !error) check = FNR
+			if (/ERROR: AddressSanitizer: / && !error) error = FNR
+			if (error && region == "" && /is located .* inside of [0-9]+-byte region \[0x/) { region = $0; sub(/.*\[/, "", region); sub(/,.*/, "", region) }
+			next
+		}
+		region != "" && FNR > check && FNR < error {
+			at = index($0, ": runtime error: ")
+			if (at) {
+				text = substr($0, at + 17)
+				if (index(text, "member call on address " region " which does not point to an object of type ") == 1 ||
+					index(text, "member access within address " region " which does not point to an object of type ") == 1) { place = substr($0, 1, at - 1); next }
+				place = ""
+			}
+			if (place != "" && $0 ~ /^SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /) {
+				s = $0; sub(/^SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /, "", s); sub(/ *$/, "", s)
+				if (s == place) { place = ""; next }
+			}
+		}
+		{ print }' "$1" "$1"
+}
 # report_is_expected LOG: whether LOG's sanitizer report is exactly the one
 # expected (above), and nothing else a sanitizer, an assertion or the
 # engine's verdict prints is in it. Prints why not.
@@ -88,7 +119,7 @@ report_is_expected() {
 	# assertions); else an assertion line fails too.
 	others='Sanitizer|runtime error|engine: crash|engine: FAIL'
 	[ "$checks_only" = 1 ] || others="$others|^engine: assertion"
-	other=$(grep -E "$others" "$1" | grep -vE '^==[0-9]+==ERROR: AddressSanitizer: |^SUMMARY: AddressSanitizer: ' | head -n 1)
+	other=$(without_same_object "$1" | grep -E "$others" | grep -vE '^==[0-9]+==ERROR: AddressSanitizer: |^SUMMARY: AddressSanitizer: ' | head -n 1)
 	if [ -n "$other" ]; then
 		echo "another report, an assertion or a FAIL: $other"
 		return 1

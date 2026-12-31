@@ -5706,8 +5706,8 @@ the tests' driver through the menus (USA against China, 1800 logic frames: a
 power plant built, a dozer trained and moved, the score screen, back to the
 setup). Nobody listened to the sound or played by hand.
 
-**G. LAN with the Linux machine:** planned, not run:
-`docs/lan-mac-linux-test.md`.
+**G. LAN with the Linux machine:** run since: "The LAN game between a Mac and
+a Linux machine" below.
 
 **H. What was to be checked on Linux**: done, see I. Shared files of the
 Windows build touched: `gimex.h`, `base64.cpp` (both `#if` lines only), both
@@ -5932,6 +5932,30 @@ and the loops of D that ran zero times before. Then the ASan tree
 (`macos-arm64-asan`), and the LAN plan (E).
 
 
+## The LAN game between a Mac and a Linux machine (2026-12-31)
+
+Branch `t3/lan-game-linux` from 98a0ad0ac (`t3/fix-53b-reviews`); tests and
+documents only, no engine code changed. The record is
+`docs/lan-mac-linux-test.md`, "The run".
+
+- Ten matches over a real network, macOS arm64 against Linux x86-64: six of
+  Zero Hour, four of Generals, each machine as host in half of them, four on a
+  user map sent by the host. The CRC of each of the 104,008 logic frames both
+  computed was equal. All 20 recordings reproduce both sides' live CRCs on
+  both machines.
+- No port bug was found. The code is that before batch 54's new acos, asin and
+  pow, so a run after it would have to be made again for those.
+- `Tests/Native/lan_real.py`: one machine's half of such a game, by the game's
+  own menus; `rehearse` plays both halves in a private network on Linux,
+  `listen`, `compare` and `replays` are the checks. `lan_real_macos.py` starts
+  the client on a Mac (hidden window, `macos_sandbox.sh`), written by the Mac's
+  side. By hand only, not in ctest: it needs a second machine.
+- For the next such run: rehearse a changed script before the real run (the
+  first real one stopped because the map menu opens on the list the present
+  map is in, and a user map sorts first on a Mac). The bot of `w3d_lan.cpp`
+  alone builds and never fights: give each side a computer ally
+  (`ai-macos`, `ai-linux`).
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine (macOS arm64 is one since batch
@@ -5952,8 +5976,9 @@ and the loops of D that ran zero times before. Then the ASan tree
   is GCC under Wine, not VC6.
 - Anything that needs a GPU, a real audio device, real input, a window on
   a screen or a peer on a real network. LAN games have run between clients in
-  network namespaces of one machine, and against a VC6 build under Wine there
-  (batch 49), never against a retail game or over a real link.
+  network namespaces of one machine, against a VC6 build under Wine there
+  (batch 49), and between a Mac and a Linux machine over a home network
+  (2026-12-31), never against a retail game or by hand.
   (The renderer runs natively over the shim's
   software device and, since batch 37, the GL device on llvmpipe in a hidden
   window on SDL's offscreen driver: one retail model compared with the
@@ -6391,8 +6416,9 @@ fixes have not run there yet: "Batch 53b", I)
   batch 53b: sine, cosine and arc tangent are the x87's, in `Lib/VC6Trig.h`
   ("Batch 53b", A). A new site takes them from there; `native_no_host_trig`
   fails otherwise.
-- Not run: LAN (`docs/lan-mac-linux-test.md` is the plan for a game against
-  a Linux machine), full screen, real input by hand. No app bundle.
+- LAN: ten matches of both games against a Linux x86-64 machine, in sync at
+  every frame (`docs/lan-mac-linux-test.md`, "The run").
+- Not run: full screen, real input by hand. No app bundle.
 
 **What matches VC6, and how that is proven.** The oracle is the VC6 build
 of this source (docker image `zerohour-build`), run headless under Wine,
@@ -6494,8 +6520,7 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   campaign's saves.
 - The client on real hardware: input devices and methods, a sound card,
   other GPUs ("What has NOT been verified").
-- macOS: batch 53b's reruns, the LAN game with a Linux machine, full screen,
-  a package ("Batch 53", not done). A real arm64 Linux machine. An Intel CPU's
+- macOS: batch 53b's reruns, full screen, a package ("Batch 53", not done). A real arm64 Linux machine. An Intel CPU's
   `fsin` against `Lib/VC6Trig.h` (`native_vc6_trig` says; only an AMD one was
   measured).
 - `PartitionSolver::solve` (scripts that load teams into transports) sorts by

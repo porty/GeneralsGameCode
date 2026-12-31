@@ -1,9 +1,80 @@
-# LAN test between a Mac and a Linux machine (plan, not run yet)
+# LAN test between a Mac and a Linux machine
 
-Written in batch 53 (docs/handoff.md). Two native clients on two real
-machines: macOS arm64 against Linux x86-64. Nothing here has been run over a
-real network. Nobody has seen native clients play over anything but network
-namespaces of one Linux machine (batch 49).
+Written in batch 53 (docs/handoff.md) as a plan, run on 2026-12-31: "The run"
+below has what was done and seen; the plan after it is for a run by hand. Two
+native clients on two real machines: macOS arm64 against Linux x86-64.
+
+## The run (2026-12-31)
+
+An M3 Pro Mac (macOS 15.8, 192.168.60.10 on en14, a ping of 0.4 ms) and an x86-64 Linux
+machine (192.168.60.123), both with the engine of 98a0ad0ac (batch 53c's tip
+at that time) at -O2, on one home network. No person played: each machine ran
+one client in a hidden window without sound (`native_w3d_engine`, the W3D
+client with the test driver), clicked through the game's own menus by
+`Tests/Native/lan_real.py`, started on each side with nothing but its own
+address. The two scripts know of each other only what the game shows (names,
+chat lines, the game list, the slots).
+
+    python3 -I Tests/Native/lan_real.py zh ENGINE SCRATCH linux|macos OWN_ADDRESS lobby,match-macos,match-linux,map-macos,map-linux
+
+**Result: ten matches, all in sync.** "Compared" is the number of logic frames
+both machines computed live; the CRC of every one was equal, 104,008 in all.
+
+| Match | Host | Map | Compared | End |
+|---|---|---|---|---|
+| ZH, two players | Mac | Tournament Desert | 18,151 | Linux leaves by the menu, the Mac wins |
+| ZH, two players | Linux | Winter Wolf | 18,048 | the Mac leaves, Linux wins |
+| ZH, a computer ally each | Mac | Tournament Tundra | 16,054 | the Mac's player destroyed at 13,489; Linux plays on to 18,017 |
+| ZH, a computer ally each | Linux | Lone Eagle | 18,123 | the Mac leaves at 10 minutes; Linux down to one building |
+| ZH, the host's user map | Mac | sent | 1,633 | Linux leaves |
+| ZH, the host's user map | Linux | sent | 1,617 | the Mac leaves |
+| Generals, a computer ally each | Mac | Tournament Tundra | 14,901 | the Mac's player destroyed at 12,888; Linux plays on to 18,009 |
+| Generals, a computer ally each | Linux | Lone Eagle | 12,226 | both players destroyed (9,434 and 11,078) |
+| Generals, the host's user map | Mac | sent | 1,634 | Linux leaves |
+| Generals, the host's user map | Linux | sent | 1,621 | the Mac leaves |
+
+18,000 frames are 10 minutes. The first two matches have building only: the
+scripted players spend all their money on sites they never finish and destroy
+nothing. The four with computer allies (medium) have the fighting.
+
+- **Lobby:** each saw the other in at most 11 seconds, mostly under one; chat
+  with accents and Cyrillic arrived whole both ways, in the lobby and in the
+  match.
+- **The Mac's broadcasts arrive addressed to 255.255.255.255** (read from the
+  packet's header, `lan_real.py listen`): macOS did not rewrite them to the
+  network's own broadcast address, so Linux's receiver hears them.
+- **The warning** is the host's line to everybody in the game and names the
+  guest on both screens: "LinuxBox is running a different build (Linux); the
+  game may go out of sync." when the Mac hosts, "MacBook ... (macOS) ..." when
+  Linux does. No refusal.
+- **The host's next game** (step 5): the guest left, the host closed its game
+  and opened another at once, the guest was in that one (Linux hosting).
+- **Map transfer:** the map (1 MB), its preview, `map.ini`, `map.str` and
+  `readme.txt` arrived byte for byte, each way, in both games.
+- **Recordings:** all 20 (each match from each side), played without a window
+  on Linux and again on the Mac, have both machines' live CRCs at every frame
+  played.
+- **macOS blocked nothing.** The client was started from T3 Code, for which
+  macOS had a local network decision stored already; another program may be
+  asked for it (nobody was at the screen to see a dialog). Both firewalls were
+  off. Both machines have a VPN (Tailscale) whose address is the lowest: the
+  LAN address had to be chosen (`IPAddress` in Options.ini, as the Options
+  menu writes it).
+- **Slow stretches:** the first two matches fell to 8 to 25 frames a second for
+  minutes. Not the port's network: the Linux machine was drawing in software
+  with a load of up to 86 on 32 cores from other work, and the Mac had cores
+  to spare. The match waits for the slower machine, as the original does; no
+  disconnect screen came, nothing went out of sync.
+- **A match the host leaves goes on** for the others (both "Linux plays on").
+
+Not shown: a person's mouse and keyboard, sound, a visible window, Wi-Fi, a
+lossy link, more than two machines, a Windows player, Direct Connect (not
+needed: the broadcasts crossed).
+
+The recordings and each side's CRC lists: branch `t3/lan-game-mac-recordings`
+of the fork, `lan-recordings/`. `lan_real.py compare` and `replays` check them.
+
+# The plan, for a run by hand
 
 What it should show: the lobby's broadcasts cross between Darwin and Linux,
 the two builds let each other in, a match stays in sync between arm64 and
@@ -80,7 +151,7 @@ characters.
    seconds. Send a chat line each way.
 2. **Join, Mac hosts.** Mac: Create Game. Linux: the game shows in the list;
    join. Expected: the setup screen on both and, about two seconds later, a
-   system line that the other "is running a different build (Linux)"
+   system line that the guest "is running a different build (Linux)"
    ("(macOS)" when Linux hosts); "the game may go out of sync". Any refusal
    is a failure: note its words.
 3. **Match.** A two-player map both have, both accept, start; build, fight a
@@ -119,8 +190,8 @@ has the chosen address any more (batch 53c).
 Look at the destination of the Mac's packets in tcpdump: BSD kernels may send
 to the network's own broadcast address (192.168.1.255) where the game asked
 for 255.255.255.255. The Mac's receiver takes both, as WinSock does; Linux's
-takes 255.255.255.255 only and would not hear the Mac then. Nobody has seen
-which macOS does here: note it.
+takes 255.255.255.255 only and would not hear the Mac then. On macOS 15.8 they
+arrived at 255.255.255.255 ("The run").
 
 ## The replays
 
@@ -159,7 +230,10 @@ What lies after the last checkpoint is not compared at all.
 - `match1-mac.rep` passing on a machine: that machine's playback had the
   checksums the Mac computed live, at every checkpoint. It says nothing about
   the Linux player's live ones; `match1-linux.rep` does, in the same way.
-- All four pass (exit 0): at every checkpoint both machines had the same
+- The recording of whoever left by the menu ends with exit 1 and "played N of M
+  frames ... no CRC mismatch": its header counts the frames the client ran on
+  after leaving, playback ends with the last command. That is a pass here.
+- All four pass: at every checkpoint both machines had the same
   checksums live, and both playbacks have them too. Hence play both recordings
   on both machines: one recording, or each only where it was made, shows less.
 - One fails: that playback parted from the live simulation of the machine the

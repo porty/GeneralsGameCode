@@ -102,11 +102,11 @@ debug/optimized and sanitizer builds. Model bones load natively (WW3D2's
 hierarchy code and a headless W3DModelDraw); the device layer is a library
 (`Core/GameEngineDevice/HeadlessDevice`).
 
-The open problem is CRC compatibility with Windows. Since batch 44 (below,
-and `headless-milestone.md`, batch 44) the native engines follow the
-recordings for thousands of frames (first mismatches at check frames
-2030-8334, six of them where a VC6 build of this source under Wine
-mismatches too; one, Kana, still at its first check as in VC6). Before
+CRC compatibility with Windows, the open problem of the paragraphs below, is
+reached: since batch 54 all 16 Windows recordings play to their ends natively
+with every recorded CRC ("Batch 54", near the end). What follows is history.
+Where it says that a VC6 build of this source mismatches the recordings too, that
+was under Wine, whose `acos`, `asin` and `pow` are not Windows'. Before
 batch 44, all 16 Windows-recorded
 replays of the `GeneralsReplays` submodule (VC6 retail clients) mismatched
 natively at their first CRC check (the CRC of frame 100: first mismatch
@@ -508,7 +508,8 @@ fsin/fcos/fpatan results kept unrounded in registers, sums in another order
 (inlined Length2/dot/Normalize z first, Matrix3D::Rotate_Vector's rows,
 the terrain height), folded zeros (cross products with constant axes);
 each fixed where it is by native shadows (`Lib/VC6Expr.h`) and the
-native-only headless terrain. The native first mismatches moved from each
+native-only headless terrain. (Batch 54: it was Wine's CRT, not the retail
+exe; on real Windows the VC6 build plays all 16 clean.) The native first mismatches moved from each
 replay's first check (frame 110) to frames 2030-8334 (Kana's stays at
 110, as in VC6); six replays now
 mismatch exactly where the VC6 build does (366648 word for word from 3200).
@@ -4252,7 +4253,7 @@ encoded.
 **Not shown**
 - ZH 12-11-35 under ASan past check 974, and its ctest (`..._asan_12-11-35`,
   timeout 4 h) was never run.
-- The stand-in address on a real Windows machine: only Wine's VC6 was run
+- The stand-in address on a real Windows machine (measured in batch 54, F): only Wine's VC6 was run
   (F). The two end-of-file stops of #3634 are shown equivalent by argument
   and by VC6's logged area, not by a failing test.
 - arm64: the 16 replays only, not a ctest matrix; no GCC ASan or TSan tree
@@ -5525,7 +5526,8 @@ steps", 2). So a native Generals client that joins or hosts a real retail
 mid-game, and the warning in the lobby ("…running a different build
 (Windows, retail 1.08)…") is the only guard. Zero Hour's ten 1.04
 recordings mismatch too (frames 112 to 9726,
-`retail_windows_replays_zh.txt`, also equal to the VC6 build's): the same
+`retail_windows_replays_zh.txt`, also equal to the VC6 build's; withdrawn in batch
+54: that was Wine): the same
 risk against retail Zero Hour 1.04, whose CD build's CRC a native host has
 let in with a warning since batch 52.
 
@@ -5932,6 +5934,180 @@ and the loops of D that ran zero times before. Then the ASan tree
 (`macos-arm64-asan`), and the LAN plan (E).
 
 
+## Batch 54: real Windows, not Wine, is the reference; all 16 recordings play clean (2026-12-31)
+
+Branch `t3/match-real-windows` from `t3/fix-53b-reviews` at 98a0ad0ac (batch 53c's
+code; its own record was not committed yet). **Interrupted; G says what is not done.** The VC6 build of this
+source plays all 16 `GeneralsReplays` recordings to the end on a real Windows
+11, every recorded CRC equal, and under Wine none. Batches 44 to 53 took the
+VC6 build under Wine for "VC6" and brought the native builds to its CRCs. Now
+the native builds give real Windows' CRCs, which are the recordings' own: **0
+mismatches in 7849 checks, both games, to the end of each recording.**
+
+**A. The cause: `acos`, `asin` and `pow` of `MSVCRT.DLL`.** The VC6 game imports
+`_CIacos`, `_CIasin` and `_CIpow` from the system's DLL and calls them with the
+x87 at 24-bit precision. Windows computes them with the x87's own instructions
+in that mode, Wine with musl's C code compiled for the x87. The same program
+(`Tests/Native/tools/vc6_crt_probe.c`, built by VC6) run in both, share of the
+arguments whose *float* differs:
+
+| function | arguments | another float under Wine |
+| --- | --- | --- |
+| acos | 400,000 floats of -1..1 | 5.0% |
+| asin | the same | 13.2% |
+| pow(x, 2) | 200,000 | 85.9% |
+| pow | 200,000 pairs in the game's range | 80.5% |
+| pow, results to 2^+-1000 | 50,000 | 20.8% |
+| floor, ceil, fmod, (long) | | 0 (but fmod(x, infinity) and fmod(-0, y), client only) |
+
+- The control: the same two executables, 19 recordings (the 16 and the three v4 ones)
+  on Windows 7879 of 7879 checks equal, under Wine (11.23) 1946, each of the 16 parting at
+  its frame of D's first column.
+- With only these three functions exchanged, the native builds went from
+  mismatches at frames 2832-9726 to 10 of 16 recordings clean; the other six
+  had their first mismatch thousands of frames later, from C.
+- The control word is 027F at the start and 007F in the game on both. The CPU
+  dispatch in D3DX8 was not measured alone: the VC6 build and the native ones
+  (which have the C paths) agree at every check.
+
+**B. What Windows computes** (by black box, on inputs and results; no Microsoft
+code was read, copied or committed). `VC6CrtMath.h`'s header has the formulas:
+
+    acos(x)    fpatan(sqrt((1 + x) * (1 - x)), x)
+    asin(x)    fpatan(x, sqrt((1 + x) * (1 - x)))
+    pow(x, y)  l = fyl2x(|x|, y), k = nearest integer, (f2xm1(l - k) + 1) * 2^k
+
+- Sums, product and root at 24 bits, the transcendental instructions at 64. The
+  arcs come back in st(0) rounded to a *double* (Wine leaves a float there), so a
+  stored float is rounded twice; pow's result has 24 bits.
+- *Does it depend on the CPU?* Not that we can see: with every 64-bit
+  intermediate moved by 4 units of its last place either way, no float result
+  of the 2^31 arcs and 2^31 squares changes, apart from exact powers of two, where
+  an exact result was moved off itself. An Intel CPU was not measured.
+- *On the Windows version?* One was measured (Windows 11 10.0.26200, `msvcrt.dll`
+  7.0.26100). But the recordings come from other people's machines, by the retail
+  executables (their headers: built 10 March and 10 November 2005, recorded in March 2007
+  and from September 2024 to July 2026), and play clean: whatever Windows and CPUs those
+  were gave the same results where the games asked.
+- *Implemented* in `Lib/VC6CrtMath.h` in double arithmetic and `fma`, no 80-bit
+  type, no libm: the same bits with GCC and Clang, x86-64 and arm64 (G).
+  `VC6CrtMathData.h` (musl's tables) is gone. `native_vc6_crt_math` holds it to
+  hashes and values from the real Windows (`Data/vc6_crt_windows.txt`, 1062
+  lines), `native_vc6_crt_math_full` (long) every float.
+
+**C. Four places where the unrounded result counts.** VC6 keeps `ACos`'s
+result in the register across some inlined calls. Wine's was a float already, so
+nothing showed. All 61 objects of both games that call acos, asin or `toAngle`
+were read; four use the double:
+- the particle uplink cannon's turn and the neutron missile's turn limit;
+- `StructureToppleUpdate::doToppleDoneStuff`, the heading of a toppled
+  building: the Golden replay's last mismatch (frame 57533, a tower; the find
+  by per-frame word dumps on Windows against native ones);
+- `BridgeBehavior::createScaffolding`'s second angle.
+
+All four are native shadows, pinned in `native_shadow_vc6_sites` against VC6's own
+bytes. `Fast_Slerp` (`quat.cpp`) has one too, used for drawables only: left.
+
+**D. Per recording, the first mismatch** (check frame; "before" is batches 47 to
+53, equal to VC6 under Wine):
+
+| recording | before | after A | now |
+| --- | --- | --- | --- |
+| ZH 00-03-45 | 3812 | 18210 | none, 208 checks |
+| ZH 00-31-22 | 8312 | none | none, 554 |
+| ZH 00-41-30 | 3312 | 17510 | none, 370 |
+| ZH 05-01-50 | 6212 | 17310 | none, 197 |
+| ZH 11-25-57 (Kana) | 112 | none | none, 78 |
+| ZH 12-11-35 | 4812 | none | none, 991 |
+| ZH 15-07-24 | 4212 | 20910 | none, 855 |
+| ZH 18-13-02 | 4512 | 30010 | none, 360 |
+| ZH 366648 | 3613 | none | none, 134 |
+| ZH Golden | 9726 | 57533 | none, 1766 |
+| Generals 10-54-36 | 7512 | 29210 | none, 566 |
+| Generals 15-00-59 | 5312 | none | none, 183 |
+| Generals 20_17_41 | 6433 | none | none, 352 |
+| Generals 20-49-07 | 3632 | none | none, 363 |
+| Generals 20_51_02 | 2832 | none | none, 256 |
+| Generals CW_050307 | 5612 | none | none, 616 |
+
+**E. The tests hold the recordings themselves now.**
+- `retail_windows_replays.sh` no longer plays on past a mismatch: every check
+  must be the recording's own CRC and the pinned one, and the recording must end.
+  The pins (`retail_windows_replays_<game>_checks.txt`) are written from the
+  logs of real Windows. The first-mismatch baselines and the frame 0/100/200
+  pins are gone with what they stood in for.
+- `retail_engines_agree.sh` asks a clean playback of both engines.
+- The two LAN recordings (`Data/lan_match_*.rep`, batch 49) held CRCs that native
+  clients computed the way Wine does: four checks of 180 and of 173 are others on
+  Windows (the games come together again after each). Those messages now hold
+  what Windows computes for the same commands, and the VC6 build on Windows
+  plays both clean. The far-orders, flatten and v4 recordings needed nothing.
+- `Tests/Native/tools/vc6_windows_replays.ps1` plays the recordings with the VC6
+  build on Windows, `vc6_replays_check.py` judges the logs.
+
+**F. What older batches concluded, corrected**
+- "The community source built by VC6 is not the retail executable, full replays
+  need the retail exe or Windows' msvcrt.dll" (44), "both mismatch at the same
+  check of each replay" (47 to 53): only under Wine. This source is in step with
+  retail 1.08 and 1.04 on all 16 recordings.
+- "The CRCs equal VC6's at 7849 checks" (47b to 53c) meant Wine's. The fixes those batches
+  made to reach them were in VC6's own code (order of sums, reciprocals, x87
+  registers, NaN compares, sort order), not in the DLL, and all still hold:
+  without them the recordings do not play clean.
+- *The risk of batch 52c, E* (a game with a retail executable parts mid-game,
+  natively and with this source's VC6 build): withdrawn. What it rested on was
+  Wine.
+- *New, the other way round:* a Windows build run **under Wine or Proton with
+  Wine's own `msvcrt.dll`** gets out of step with real Windows players and with the
+  native builds, at the frames of the table's first column. That is the state of
+  the VC6 build and, by its imports, of the retail game too (not run). A player on
+  Linux in a mixed LAN game should use the native client.
+- The four reference fixtures of `Tests/Native/Reference/reference.sh` (random
+  values, XferCRC, wide characters, quoted-printable) and VC6's `std::sort` hash of batch
+  53c (72e14d3c) had been captured under Wine: made again on the real Windows, all the
+  same.
+- *Zero Hour's maps in Generals* (51c to 51e): the stack address that VC6 reads past
+  the end of the file is 0x001AF8F4 on this Windows, in every playback (Wine:
+  0x0026F8C0). The head map with its count raised plays with 88 areas and ends while
+  loading with 89 (twice; 90 to 130 too): room for between 1,845,446,436
+  and 1,866,658,464 bytes of points, where Wine had 1.777 to 1.808 GB. The native limit
+  stays at 1,792,000,000 bytes and the native address at 0x0012F900: both differ from
+  machine to machine, and no CRC of the three recordings depends on them.
+- *What the Wine tools still show* (`vc6_replays.sh`, `vc6_wine_replay.sh`):
+  without a Windows machine, that a change of the source leaves the VC6 build's
+  simulation alone up to the frames in the first column, and to the end of the
+  v4 recordings; and the words behind a CRC. Nothing about acos, asin or pow.
+
+**G. Status: stopped on 2026-12-31 before a reboot; not finished**
+- *The -O2 `--long` matrix* (GCC, `build/rel`, built from 4f8799aa8; `-j 4`) was stopped
+  near its end. Of 346 tests **342 passed, 1 failed, 3 did not finish, 0 skipped**.
+  Passed among them: both games' `windows_replays`, `engines_agree` and LAN
+  recordings, the v4 maps, `native_vc6_crt_math`, `native_shadow_vc6_sites`.
+  - *Failed:* `native_vc6_trig_callers`. It printed no differing function, only the
+    whole's hash: a8306491d7ae0bd7, committed b89afca1d1af47e8. The hash covers
+    `acos`, `asin` and `pow`, whose values this batch changed. To do: check the new hash
+    with Clang and on arm64, then commit it. Not done yet, so the test fails at this tip.
+  - *Not finished:* `native_engine_link_check`, `native_retail_generals_w3d_lan_long`,
+    `native_vc6_crt_math_full`.
+- *Not covered by that run:* the commits after 4f8799aa8. They change texts, comments,
+  one helper in `VC6CrtMath.h` (`toAngleUnrounded` with the game as a template
+  parameter, meant to give the same code) and `native_shadow_vc6_sites`
+  (`toangle-generals`; the script passed by hand). The tree must be built again.
+- **Still to do:** the rebase onto batch 53c (not committed when this stopped; this
+  branch is on 98a0ad0ac), the **Clang ASan/UBSan tree** and the **default tree**
+  (neither built nor run), the ASan replays' settings in `gameengine.cmake`
+  (`QUARANTINE_OFF`, the expected report of 20_51_02, 15-07-24 left out: chosen on the
+  old simulations), the LAN recordings' `--allow-assertion` counts, a replay per
+  game on arm64, and the Mac.
+- *Done:* the Windows text check against 20b090624, before the last helper
+  change (native only): release 2014 the same, debug 2012 and the two known Path.cpp
+  ones. `native_vc6_crt_math`'s program on arm64 (GCC, qemu-user) at -O0, -O2 and -O3: Windows' values.
+- The VM `gamewin` still has this batch's worktree `C:\src\b54` and scratch `C:\src\b54p`. The
+  installs' `generalszh.exe` and `generalsv.exe` are word-dump builds; the ones before
+  are in `C:\src\b54p\oldexe`. The v4 maps (`NativeV4 *`) and recordings lie in the account's
+  user data. `C:\src\b54\GeneralsReplays` is a junction into the clone: remove it
+  with `rmdir` before the worktree.
+
 ## What has NOT been verified (be honest about this)
 
 - Anything on a real Linux arm64 machine (macOS arm64 is one since batch
@@ -5942,14 +6118,15 @@ and the loops of D that ran zero times before. Then the ASan tree
   53: macOS arm64" lists what is not: LAN, full screen, real input, x86-64
   Macs, other macOS versions). The CI jobs in
   `.github/workflows/linux-foundation.yml` have never run.
-- VC6 and MSVC builds, a full MinGW link of the plain Windows configuration,
-  any Windows run. Windows safety is checked by MinGW i686 `-fsyntax-only` and
-  `-E -P` comparisons of every unit against the pre-change tree, plus reasoning
-  about VC6.
-- CRC compatibility with the retail Windows executables: never run here. A
-  VC6 build of this source is (since batch 44, under Wine), and no Microsoft
-  msvcrt.dll exists on this machine (Wine's builtin only). The x87 reference
-  is GCC under Wine, not VC6.
+- MSVC builds, a full MinGW link of the plain Windows configuration, the
+  Windows builds' interface. The VC6 build has run on a real Windows 11 headless, playing
+  recordings (batch 54). Otherwise Windows safety is checked by MinGW i686
+  `-fsyntax-only` and `-E -P` comparisons of every unit against the pre-change tree,
+  plus reasoning about VC6.
+- The retail Windows executables themselves: never run here. What stands for them
+  are 16 recordings made with them, which the native builds and the VC6 build on
+  Windows play with every CRC equal (batch 54). One Windows version and one
+  CPU (AMD) were measured for the C runtime's functions.
 - Anything that needs a GPU, a real audio device, real input, a window on
   a screen or a peer on a real network. LAN games have run between clients in
   network namespaces of one machine, and against a VC6 build under Wine there
@@ -6251,23 +6428,12 @@ estimates) are still the best starting scope. Reasonable ordering:
    miles_lengths.sh's box, the new tests), and batch 24 if the merge review
    did not cover it (the comparison script's sandbox and verdicts, the CRC
    pins).
-2. The Windows replay desync. Batch 44 did the VC6 dump (a VC6 build under
-   Wine, `RTS_DEBUG_CRC_WORD_DUMP`) and fixed the first differences of all
-   replays up to frames 2030-8334 (`headless-milestone.md`, batch 44, "Not
-   done": the ten replays still ahead of VC6's own mismatch, the unreviewed
-   x87 and reciprocal sites, the retail exe or Windows' msvcrt.dll for the
-   rest; batch 44b fixed its review's findings, the open leads untouched).
-   Batch 47 brought the ten replays to VC6's own mismatch frame (all 16 now
-   equal the VC6 build through it) and added the audit script; its next
-   leads are the frames where native first differs from a VC6 build that
-   plays on past the mismatch (`headless-milestone.md`, batch 47), and the
-   reached unrounded sites it lists. Batch 49 (places on a circle, script
-   timers) moved most of those frames far back, batch 49b brought 14 of
-   the 16 replays to VC6's CRC at every check to their ends, and batch 51b
-   the last two (a NaN compare at a Scorpion tank; batch 49b had named VC6's
-   own uninitialised angle). Beyond those, the recordings' own
-   mismatches need the retail exe or Windows' msvcrt.dll.
-   What follows is the state before batch 44.
+2. The Windows replay desync: **solved in batch 54** (all 16 recordings play
+   clean natively; the last cause was Wine's `acos`, `asin` and `pow`, taken for
+   Windows'). Left of it: the x87 sites that no recording reaches and that batch 47's
+   audit lists (`headless-milestone.md`, batch 47); more recordings, above all of
+   factions and maps the 16 do not have, would find what is left.
+   What follows is the state before batch 44, for the record.
    With native and the x87 reference agreeing
    through frame 111 on two replays, and (batch 40) the W3D engine and the
    headless engine agreeing on every CRC of all 16 replays, the cause lies
@@ -6333,7 +6499,9 @@ enforced nothing, scripts that wrote outside their directories). Keep that
 separation. The `-E` comparison against the pre-change tree is the main
 protection for Windows behavior.
 
-## State of the port (2026-12-31, after batch 53b)
+## State of the port (2026-12-31, after batch 54)
+
+*Batch 54 was interrupted: its matrices are not complete ("Batch 54", G).*
 
 Read this section alone first. The batch records above are the history and
 the evidence; the section names below point into them.
@@ -6368,11 +6536,11 @@ to upstream, never run on hosted CI.
   Windows host asks again as each Windows build (Generals: the CD's with
   this INI CRC, then each build with retail's), takes a late accept of its
   last request, and shows a refusal by every build at the join's 5 s time
-  limit ("Batch 52c", A-B). **Risk:** all six retail Generals 1.08
-  recordings (and the ten Zero Hour 1.04 ones) go out of sync with this
-  source, natively and in its VC6 build alike, cause open: a game with a
-  real retail executable may part mid-game, and the lobby's warning is the
-  only guard ("Batch 52c", E).
+  limit ("Batch 52c", A-B). The simulation is in step with
+  retail 1.08 and 1.04 on all 16 recordings (batch 54), so the risk that batch
+  52c named is withdrawn; a live game against a retail executable has still not
+  been played, and the warning stays. A Windows build under Wine or Proton with Wine's
+  `msvcrt.dll` does part from Windows and native players ("Batch 54", F).
 - Saves: native saves carry the original blocks plus a native block (version
   12) and a marker; Windows saves load natively, and VC6 loads native saves
   as Windows saves (batch 46 on; 51d/51e for the detection of damage).
@@ -6384,7 +6552,8 @@ to upstream, never run on hosted CI.
 **macOS arm64** (batch 53: one M3 Pro, macOS 15.8, Apple Clang; batch 53b's
 fixes have not run there yet: "Batch 53b", I)
 - Both engines, both clients and the test suite build and run; the 16
-  Windows replays give VC6's CRCs at all 7849 checks on real arm64 hardware.
+  Windows replays gave the CRCs then pinned (Wine's) at all 7849 checks on real
+  arm64 hardware; batch 54's functions have not run there yet.
   The clients draw through Apple's OpenGL 4.1 (the system's deprecated one),
   sound opens through OpenAL Soft.
 - No simulation result comes from the system's libm on any platform since
@@ -6394,23 +6563,22 @@ fixes have not run there yet: "Batch 53b", I)
 - Not run: LAN (`docs/lan-mac-linux-test.md` is the plan for a game against
   a Linux machine), full screen, real input by hand. No app bundle.
 
-**What matches VC6, and how that is proven.** The oracle is the VC6 build
-of this source (docker image `zerohour-build`), run headless under Wine,
-not the retail executables.
-- The 16 Windows replays of the `GeneralsReplays` submodule (10 Zero Hour,
-  6 Generals): the native engines compute VC6's CRC at every one of 7849
-  checks (to each replay's end, past the recordings' own mismatches). The
-  values are pinned in `Tests/Native/retail_windows_replays_<game>_checks.txt`
-  (every line "vc6" since batch 51b) and held by
-  `native_retail_<game>_windows_replays` (label long). The x87 sites are pinned against VC6's own bytes
-  (`Tests/Native/tools/shadow_vc6_sites.py`, `native_shadow_vc6_sites`).
+**What matches Windows, and how that is proven.** The reference is real Windows:
+recordings made by the retail executables, and the VC6 build of this source on
+a Windows 11 (batch 54). Until batch 53c it was the VC6 build under Wine.
+- The 16 Windows recordings of the `GeneralsReplays` submodule (10 Zero Hour,
+  6 Generals): the native engines play each to its end with **every recorded
+  CRC, 7849 checks, no mismatch**, and so does the VC6 build on Windows. Held by
+  `native_retail_<game>_windows_replays` (label long), which allow none, and pinned in
+  `Tests/Native/retail_windows_replays_<game>_checks.txt`.
+- `acos`, `asin` and `pow` are Windows' `msvcrt.dll`'s, bit for bit as floats
+  (`Lib/VC6CrtMath.h`; `native_vc6_crt_math` against results from Windows). The
+  x87 sites are pinned against VC6's own bytes
+  (`Tests/Native/shadow_vc6_sites.py`, `native_shadow_vc6_sites`).
 - The three Generals v4 recordings (`Data/generals_v4_*.rep`), the far-off
-  orders replays (`Data/*_far_orders.rep`), LAN recordings (batch 49) and
-  338 of 358 synthetic maps (batch 50b) give VC6's CRCs.
-- The recordings themselves were made by the retail executables; the VC6
-  build and native both mismatch them at the same check of each replay and
-  play on with the recorded commands (`-ignoreReplaySyncErrors`). Going
-  further needs the retail executable or Windows' msvcrt.dll.
+  orders and flatten replays and the LAN recordings (batch 49) hold the CRCs that the
+  VC6 build computes on Windows. 338 of 358 synthetic maps (batch 50b) gave VC6's
+  under Wine; not repeated on Windows.
 - Windows' own text is checked instead of run: every Windows unit
   preprocessed (MinGW i686, debug and release) equals upstream's at
   20b090624, apart from the known differences (below).
@@ -6421,11 +6589,12 @@ not the retail executables.
   and why" in batch 50b, with what batches 51b-51c changed (the NaN compares
   that play meets now take VC6's branch).
 - Zero Hour maps in Generals: VC6's stand-in for the bytes past the end of
-  the file is a stack address (Wine: 0x0026F8C0 in a replay, 0x0026F8D8 for
-  a new game, 0x0026F720 loading a save); native uses 0x0012F900. A map
+  the file is a stack address (Windows 11: 0x001AF8F4 in a replay; Wine:
+  0x0026F8C0, 0x0026F8D8 for a new game, 0x0026F720 loading a save); native uses 0x0012F900. A map
   whose game depends on that address can part two Windows machines too.
   Saves of such maps are not portable in either direction (51d B). The
-  "too many points" limit is VC6's measured room under Wine (51e E).
+  "too many points" limit is VC6's measured room under Wine (51e E); a Windows
+  11 has 3% more (batch 54, F).
 - A save loaded in the Windows layout (no native block) gives another CRC on
   each run, as on Windows (time-seeded logic random numbers; 51e J).
 - A native Zero Hour LAN host refuses other INI data, where a Windows host
@@ -6483,12 +6652,11 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   INI CRC is shown equal on the Steam data, the join tested by wire only
   ("Batch 52b", not done). A Steam update changes the Steam values ("Batch
   52b", C, says how to take them again). Upstream's #2143 INI CRC change
-  (NET-11) needs a person to report it. A game against a retail executable
-  may go out of sync (the recordings' mismatches below; "Batch 52c", E).
-- The recordings' own mismatches (beyond the VC6 build): need the retail
-  executable or Windows' msvcrt.dll ("Suggested next steps", 2).
-- A real Windows machine: the v4 stand-in address and the VC6 area limit
-  (only Wine's were measured); a VC6 save of a v4 map loaded by VC6.
+  (NET-11) needs a person to report it. A live game
+  against a retail executable was never played.
+- Real Windows beyond one machine: another Windows version, an Intel CPU, a VC6 save of a
+  v4 map loaded by VC6, live games. (The v4 stand-in address and the area limit are
+  measured since batch 54.)
 - Saves: a committed check against a Windows build (VC6's was by hand,
   batch 46); more setups (each round found a gap until 46f); the Challenge
   campaign's saves.
@@ -6555,7 +6723,16 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   Offline, give `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` and
   `-DFETCHCONTENT_SOURCE_DIR_<DX8|GAMESPY|STB|STLPORT|GAMEMATH>=…`, and copy
   lzhl and zlib into the tree's `_deps` first (51e's record).
-- *The VC6 comparison*: `scripts/docker-build.sh` builds VC6 into
+- *The VC6 comparison, on Windows* (the reference; for a Windows 10 or 11 with VC6 SP6,
+  CMake, Ninja and Git; `scripts/windows-vm/setup.ps1`, commit 1428ea467, installs them): in a checkout, inside VC6's environment, `cmake --preset vc6
+  -DRTS_DEBUG_CRC_WORD_DUMP=ON`, `cmake --build build\vc6 --target z_generals
+  g_generals`, then
+  `Tests\Native\tools\vc6_windows_replays.ps1 -Build build\vc6 -Out logs -Zh INSTALL
+  -Generals INSTALL [-V4 DIR]` (about 6 minutes with 6 at once on 8 cores), and here
+  `python3 Tests/Native/tools/vc6_replays_check.py LOG_DIR`: every check must be the recorded
+  and the pinned one. `vc6_crt_probe.c` beside it says what the C runtime gives.
+- *The VC6 build under Wine* (no Windows needed; shows only what "Batch 54", F
+  says): `scripts/docker-build.sh` builds VC6 into
   `build/docker` (the image `zerohour-build`; the first configure fetches
   the dependencies); configure it again with `-DRTS_DEBUG_CRC_WORD_DUMP=ON`
   and build `z_generals g_generals` (the command is in
@@ -6565,5 +6742,5 @@ against upstream's 023c9b3ca, is `docs/upstream-bugs.md`; add new finds there.
   `GIT_CONFIG_*`). Then, with the installs named,
   `sh Tests/Native/tools/vc6_replays.sh build/docker OUT_DIR 5`: the 16
   replays and the three v4 recordings under Wine in bwrap without network,
-  each check against its pin (about 5 minutes at 5 at once on 32 cores;
+  judged by what is known of Wine's runs (about 5 minutes at 5 at once on 32 cores;
   `vc6_wine_replay.sh` plays one recording).

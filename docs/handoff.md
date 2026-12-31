@@ -6079,7 +6079,7 @@ bytes. `Fast_Slerp` (`quat.cpp`) has one too, used for drawables only: left.
   v4 recordings; and the words behind a CRC. Nothing about acos, asin or pow.
 
 **G. Status: stopped on 2026-12-31 before a reboot; not finished**
-- *The -O2 `--long` matrix* (GCC, `build/rel`, built from 4f8799aa8; `-j 4`) was stopped
+- *The -O2 `--long` matrix* (GCC, `build/rel`, built from 99c7f9240; `-j 4`) was stopped
   near its end. Of 346 tests **342 passed, 1 failed, 3 did not finish, 0 skipped**.
   Passed among them: both games' `windows_replays`, `engines_agree` and LAN
   recordings, the v4 maps, `native_vc6_crt_math`, `native_shadow_vc6_sites`.
@@ -6089,7 +6089,7 @@ bytes. `Fast_Slerp` (`quat.cpp`) has one too, used for drawables only: left.
     with Clang and on arm64, then commit it. Not done yet, so the test fails at this tip.
   - *Not finished:* `native_engine_link_check`, `native_retail_generals_w3d_lan_long`,
     `native_vc6_crt_math_full`.
-- *Not covered by that run:* the commits after 4f8799aa8. They change texts, comments,
+- *Not covered by that run:* the commits after 99c7f9240. They change texts, comments,
   one helper in `VC6CrtMath.h` (`toAngleUnrounded` with the game as a template
   parameter, meant to give the same code) and `native_shadow_vc6_sites`
   (`toangle-generals`; the script passed by hand). The tree must be built again.
